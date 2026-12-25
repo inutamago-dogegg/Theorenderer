@@ -1,0 +1,875 @@
+use eframe::{egui::*, egui_wgpu, wgpu};
+use serde::{Deserialize, Serialize};
+use std::{
+    env, fs,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use theo_core::{
+    Edit, Editor, Project,
+    storage::{self, Mode},
+};
+mod doc;
+use doc::Doc;
+const DARK: Color32 = Color32::from_rgb(57, 57, 54);
+const WHITE: Color32 = Color32::from_rgb(238, 237, 232);
+const RED: Color32 = Color32::from_rgb(206, 49, 29);
+const PAPER: Color32 = Color32::from_rgb(237, 234, 230);
+const PANEL: Color32 = Color32::from_rgb(212, 208, 200);
+fn setup() -> egui_wgpu::WgpuSetup {
+    let mut setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
+    setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    setup.device_descriptor = Arc::new(|_| wgpu::DeviceDescriptor {
+        required_features: wgpu::Features::PASSTHROUGH_SHADERS,
+        // 同じ装置でビルド時の DXIL だけを使う。
+        experimental_features: unsafe { wgpu::ExperimentalFeatures::enabled() },
+        ..Default::default()
+    });
+    egui_wgpu::WgpuSetup::CreateNew(setup)
+}
+pub fn run() -> eframe::Result {
+    let opts = eframe::NativeOptions {
+        viewport: ViewportBuilder::default()
+            .with_inner_size([1280., 800.])
+            .with_min_inner_size([960., 600.]),
+        wgpu_options: egui_wgpu::WgpuConfiguration {
+            wgpu_setup: setup(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Theorenderer",
+        opts,
+        Box::new(|cc| {
+            style(&cc.egui_ctx);
+            let home = PathBuf::from(env::var_os("USERPROFILE").unwrap_or_default());
+            let settings = env::var_os("THEORENDERER_CONFIG")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join("AppData/Local/Theorenderer"));
+            let projects = env::var_os("THEORENDERER_PROJECTS")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join("Documents/Theorenderer"));
+            Ok(Box::new(Studio::new(
+                settings,
+                projects,
+                cc.wgpu_render_state.clone(),
+            )))
+        }),
+    )
+}
+fn style(ctx: &Context) {
+    let mut fonts = FontDefinitions::default();
+    let dir = PathBuf::from(env::var_os("SystemRoot").unwrap_or_else(|| "C:/Windows".into()))
+        .join("Fonts");
+    if let Some(bytes) = ["YuGothM.ttc", "meiryo.ttc", "msgothic.ttc"]
+        .into_iter()
+        .find_map(|name| fs::read(dir.join(name)).ok())
+    {
+        fonts
+            .font_data
+            .insert("日本語".into(), Arc::new(FontData::from_owned(bytes)));
+        for list in fonts.families.values_mut() {
+            list.push("日本語".into())
+        }
+    }
+    ctx.set_fonts(fonts);
+    ctx.set_theme(Theme::Light);
+    let mut v = Visuals::light();
+    v.panel_fill = PANEL;
+    v.window_fill = PAPER;
+    v.extreme_bg_color = PAPER;
+    v.override_text_color = Some(Color32::from_rgb(39, 39, 37));
+    v.selection.bg_fill = RED;
+    v.selection.stroke = Stroke::new(1., Color32::WHITE);
+    v.widgets.inactive.weak_bg_fill = PAPER;
+    v.widgets.inactive.bg_stroke = Stroke::new(1., Color32::from_rgb(147, 144, 136));
+    ctx.set_visuals(v);
+    ctx.global_style_mut(|s| {
+        s.spacing.interact_size = vec2(36., 27.);
+        s.spacing.button_padding = vec2(9., 5.);
+        s.spacing.item_spacing = vec2(7., 6.);
+    });
+}
+#[derive(Serialize, Deserialize, Clone)]
+struct Recent {
+    name: String,
+    path: PathBuf,
+    opened: String,
+    #[serde(skip)]
+    preview: Option<TextureId>,
+}
+fn date() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+        + 9 * 3600;
+    let mut days = secs / 86400;
+    let mut year = 1970;
+    loop {
+        let n = if leap(year) { 366 } else { 365 };
+        if days < n {
+            break;
+        }
+        days -= n;
+        year += 1;
+    }
+    let mut month = 1;
+    for n in [
+        31,
+        if leap(year) { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ] {
+        if days < n {
+            break;
+        }
+        days -= n;
+        month += 1;
+    }
+    format!(
+        "{year}/{month:02}/{:02}  {:02}:{:02}",
+        days + 1,
+        secs / 3600 % 24,
+        secs / 60 % 60
+    )
+}
+fn leap(y: u32) -> bool {
+    y.is_multiple_of(4) && (!y.is_multiple_of(100) || y.is_multiple_of(400))
+}
+struct Gpu {
+    state: egui_wgpu::RenderState,
+    renderer: render::Renderer,
+}
+impl Gpu {
+    fn image(&self, p: &Project, id: &mut Option<TextureId>) -> std::io::Result<()> {
+        let tex = self.renderer.screen(p, p.workspace.time)?;
+        let view = tex.create_view(&Default::default());
+        let mut r = self.state.renderer.write();
+        let f = wgpu::FilterMode::Nearest;
+        if let Some(id) = id {
+            r.update_egui_texture_from_wgpu_texture(&self.state.device, &view, f, *id)
+        } else {
+            *id = Some(r.register_native_texture(&self.state.device, &view, f))
+        }
+        Ok(())
+    }
+}
+#[derive(PartialEq, Clone, Copy, Debug)]
+enum Dialog {
+    New,
+    Open,
+    Recover,
+    Confirm,
+    Commands,
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Exit {
+    Home,
+    Quit,
+}
+struct Studio {
+    config: PathBuf,
+    projects: PathBuf,
+    recent: Vec<Recent>,
+    gpu: Option<Gpu>,
+    doc: Option<Doc>,
+    dialog: Option<Dialog>,
+    leaving: Option<Exit>,
+    after_save: bool,
+    quit: bool,
+    ime: bool,
+    search: String,
+    command: String,
+    name: String,
+    location: String,
+    width: u32,
+    height: u32,
+    white: bool,
+    error: String,
+    creating: Option<Doc>,
+    focus: bool,
+}
+impl eframe::App for Studio {
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        self.show(ui)
+    }
+}
+impl Studio {
+    fn new(config: PathBuf, projects: PathBuf, state: Option<egui_wgpu::RenderState>) -> Self {
+        let gpu = state.map(|state| Gpu {
+            renderer: render::Renderer::init(state.device.clone(), state.queue.clone()),
+            state,
+        });
+        let recent = fs::read(config.join("recent.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        Self {
+            config,
+            projects,
+            recent,
+            gpu,
+            doc: None,
+            dialog: None,
+            leaving: None,
+            after_save: false,
+            quit: false,
+            ime: false,
+            search: String::new(),
+            command: String::new(),
+            name: String::new(),
+            location: String::new(),
+            width: 1920,
+            height: 1080,
+            white: true,
+            error: String::new(),
+            creating: None,
+            focus: false,
+        }
+    }
+    fn enter(&mut self, doc: Doc) {
+        self.dialog = None;
+        self.error.clear();
+        self.search.clear();
+        self.recent.retain(|r| {
+            if r.path != doc.path {
+                return true;
+            }
+            if let (Some(g), Some(id)) = (&self.gpu, r.preview) {
+                g.state.renderer.write().free_texture(&id)
+            }
+            false
+        });
+        self.recent.insert(
+            0,
+            Recent {
+                name: doc.editor.project().name.clone(),
+                path: doc.path.clone(),
+                opened: date(),
+                preview: None,
+            },
+        );
+        if let Err(e) = fs::create_dir_all(&self.config).and_then(|_| {
+            fs::write(
+                self.config.join("recent.json"),
+                serde_json::to_vec(&self.recent)?,
+            )
+        }) {
+            self.error = format!("一覧を保存できません。{e}")
+        }
+        self.doc = Some(doc);
+    }
+    fn open(&mut self, path: PathBuf, choice: Option<bool>) {
+        let path = if path.ends_with("project.json") {
+            path.parent().unwrap().to_owned()
+        } else {
+            path
+        };
+        match storage::open(&path) {
+            Err(e) => {
+                self.location = path.display().to_string();
+                self.dialog = Some(Dialog::Open);
+                self.error = if !path.join("project.json").exists() {
+                    "場所が変わったか、削除されています".into()
+                } else {
+                    e.to_string()
+                };
+            }
+            Ok(saved) => {
+                let recovery = storage::recover(&path);
+                if recovery.is_ok() && choice.is_none() {
+                    self.location = path.display().to_string();
+                    self.dialog = Some(Dialog::Recover);
+                    return;
+                }
+                let recovered = choice == Some(true) && recovery.is_ok();
+                let p = if recovered { recovery.unwrap() } else { saved };
+                self.enter(Doc::new(path, p, recovered))
+            }
+        }
+    }
+    fn create(&mut self) -> Result<(), String> {
+        let name = self.name.trim();
+        if name.is_empty()
+            || name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+            || name.ends_with('.')
+            || self.location.trim().is_empty()
+        {
+            return Err("作品名と保存先を確認してください".into());
+        }
+        let root = PathBuf::from(&self.location);
+        let path = root.join(name);
+        if path.exists() {
+            return Err("同じ名前のフォルダがあります。別の名前を指定してください".into());
+        }
+        if let Some(g) = &self.gpu {
+            let limits = g.state.device.limits();
+            if self.width.max(self.height) > limits.max_texture_dimension_2d
+                || u64::from(self.width.next_multiple_of(64)) * u64::from(self.height) * 4
+                    > limits.max_storage_buffer_binding_size
+            {
+                return Err("作品が描画装置の上限を超えています".into());
+            }
+        }
+        let mut p = Project::new(name.into(), self.width, self.height)?;
+        p.white = self.white;
+        fs::create_dir_all(root).map_err(|e| e.to_string())?;
+        let mut doc = Doc::new(path, p, false);
+        doc.fit();
+        doc.write(Mode::Create);
+        self.creating = Some(doc);
+        Ok(())
+    }
+    fn leave(&mut self, dest: Exit) {
+        self.leaving = Some(dest);
+        if let Some(d) = &mut self.doc {
+            if d.painting {
+                d.painting = false;
+                if d.editor.finish(false) > 0 {
+                    d.changed()
+                }
+            }
+            if d.dirty || d.waiting() {
+                self.dialog = Some(Dialog::Confirm);
+                return;
+            }
+            d.write(Mode::WorkspaceOnly);
+            self.after_save = true;
+        } else {
+            self.finish_leave()
+        }
+    }
+    fn finish_leave(&mut self) {
+        if let Some(d) = self.doc.take()
+            && let (Some(g), Some(id)) = (&self.gpu, d.texture)
+        {
+            g.state.renderer.write().free_texture(&id)
+        }
+        self.quit = self.leaving.take() == Some(Exit::Quit);
+        self.dialog = None;
+        self.after_save = false;
+    }
+    fn shortcut(&mut self, ctx: &Context) {
+        let mut blocked = self.ime;
+        ctx.input(|i| {
+            for e in &i.events {
+                if let Event::Ime(ime) = e {
+                    blocked = true;
+                    self.ime = matches!(ime,ImeEvent::Preedit{text,..} if !text.is_empty())
+                }
+            }
+        });
+        if blocked {
+            return;
+        }
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            if self.dialog.is_some() {
+                self.dialog = None;
+                self.leaving = None;
+                self.error.clear()
+            } else if let Some(d) = &mut self.doc {
+                d.cancel()
+            }
+            return;
+        }
+        if self.dialog.is_none()
+            && self.doc.as_ref().is_some_and(|d| d.solo)
+            && ctx.input(|i| i.key_pressed(Key::Tab))
+        {
+            self.doc.as_mut().unwrap().solo = false;
+            ctx.memory_mut(|m| m.stop_text_input());
+            return;
+        }
+        if self.dialog.is_some()
+            || ctx
+                .memory(|m| m.focused())
+                .is_some_and(|id| egui_text_focused(ctx, id))
+        {
+            return;
+        }
+        let pressed = |k| ctx.input(|i| i.key_pressed(k));
+        if ctx.input(|i| i.modifiers.command || i.modifiers.ctrl) {
+            if pressed(Key::K) {
+                self.command.clear();
+                self.dialog = Some(Dialog::Commands);
+                self.focus = true
+            } else if let Some(d) = &mut self.doc {
+                if pressed(Key::S) {
+                    d.write(Mode::Save)
+                }
+                if pressed(Key::Z) {
+                    d.editor.undo();
+                    d.changed()
+                }
+                if pressed(Key::Y) {
+                    d.editor.redo();
+                    d.changed()
+                }
+            }
+        } else if let Some(d) = &mut self.doc {
+            for key in [Key::B, Key::E, Key::H] {
+                if pressed(key) {
+                    d.tool(key)
+                }
+            }
+            if pressed(Key::Tab) {
+                d.solo = !d.solo
+            }
+        }
+    }
+    fn show(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        if ctx.input(|i| i.viewport().close_requested())
+            && !self.quit
+            && (self.doc.is_some() || self.creating.is_some())
+        {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            if self.doc.is_some() && !self.after_save {
+                self.leave(Exit::Quit)
+            }
+        }
+        self.shortcut(&ctx);
+        if let Some(d) = &mut self.creating {
+            d.poll(&ctx);
+            if d.saved {
+                let doc = self.creating.take().unwrap();
+                self.enter(doc)
+            } else if !d.waiting() {
+                self.error = d.error.clone();
+                self.creating = None
+            }
+        }
+        if let Some(d) = &mut self.doc {
+            d.poll(&ctx);
+            if self.after_save && !d.waiting() {
+                if d.saved && !d.dirty && !d.painting {
+                    self.finish_leave()
+                } else {
+                    self.after_save = false;
+                    self.leaving = None
+                }
+            }
+        }
+        if self.quit {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            return;
+        }
+        if self.doc.is_some() {
+            self.work(ui)
+        } else {
+            self.home(ui)
+        }
+        if let Some(dialog) = self.dialog {
+            self.modal(&ctx, dialog)
+        }
+        if self.creating.is_some()
+            || self.doc.as_ref().is_some_and(|d| d.waiting() || d.refresh)
+            || self.quit
+        {
+            ctx.request_repaint_after(Duration::from_millis(20))
+        }
+    }
+    fn home(&mut self, ui: &mut Ui) {
+        header(ui, |ui| {
+            brand(ui);
+            ui.label("作品一覧");
+        });
+        CentralPanel::default()
+            .frame(
+                Frame::new()
+                    .fill(Color32::from_rgb(189, 186, 178))
+                    .inner_margin(30),
+            )
+            .show(ui, |ui| {
+                ui.add_space(ui.available_height() * 0.05);
+                let margin = ((ui.available_width() - 1072.) * 0.5).max(0.);
+                let width = (ui.available_width().min(1072.) - 40.) / 3.;
+                ui.horizontal(|ui| {
+                    ui.add_space(margin);
+                    ui.heading("プロジェクト");
+                    ui.add_space(15.);
+                    if primary(ui, "新規作成").clicked() {
+                        self.new_dialog()
+                    }
+                    if ui.button("開く").clicked() {
+                        self.location = self.projects.display().to_string();
+                        self.error.clear();
+                        self.dialog = Some(Dialog::Open)
+                    }
+                    ui.add_space(20.);
+                    ui.add(
+                        TextEdit::singleline(&mut self.search)
+                            .hint_text("名前で検索")
+                            .desired_width(240.),
+                    );
+                });
+                ui.add_space(16.);
+                if !self.error.is_empty() && self.dialog.is_none() {
+                    ui.colored_label(RED, &self.error);
+                }
+                if self.recent.is_empty() {
+                    ui.label("最近開いた作品はありません");
+                }
+                let mut open = None;
+                ScrollArea::vertical().show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add_space(margin);
+                        ui.allocate_ui(vec2(width * 3. + 40., ui.available_height()), |ui| {
+                            ui.spacing_mut().item_spacing = vec2(19., 20.);
+                            ui.horizontal_wrapped(|ui| {
+                                for r in &mut self.recent {
+                                    if !r.name.to_lowercase().contains(&self.search.to_lowercase())
+                                    {
+                                        continue;
+                                    }
+                                    if r.preview.is_none()
+                                        && let Some(g) = &self.gpu
+                                        && let Ok(p) = storage::open(&r.path)
+                                    {
+                                        let _ = g.image(&p, &mut r.preview);
+                                    }
+                                    let card = Frame::new()
+                                        .fill(PANEL)
+                                        .corner_radius(4)
+                                        .inner_margin(0)
+                                        .show(ui, |ui| {
+                                            ui.vertical(|ui| {
+                                                ui.set_width(width);
+                                                ui.spacing_mut().item_spacing = vec2(7., 9.);
+                                                let (rect, _) = ui.allocate_exact_size(
+                                                    vec2(width, width * 9. / 16.),
+                                                    Sense::hover(),
+                                                );
+                                                ui.painter().rect_filled(
+                                                    rect,
+                                                    2,
+                                                    Color32::from_rgb(107, 104, 96),
+                                                );
+                                                if let Some(id) = r.preview {
+                                                    ui.painter().image(
+                                                        id,
+                                                        rect,
+                                                        Rect::from_min_max(
+                                                            Pos2::ZERO,
+                                                            pos2(1., 1.),
+                                                        ),
+                                                        Color32::WHITE,
+                                                    );
+                                                }
+                                                ui.horizontal(|ui| {
+                                                    ui.add_space(12.);
+                                                    ui.label(
+                                                        RichText::new(&r.name).strong().size(17.),
+                                                    );
+                                                });
+                                                ui.horizontal(|ui| {
+                                                    ui.add_space(12.);
+                                                    ui.label(&r.opened);
+                                                });
+                                                ui.add_space(6.);
+                                            });
+                                        });
+                                    if card.response.interact(Sense::click()).clicked() {
+                                        open = Some(r.path.clone())
+                                    }
+                                }
+                            });
+                        });
+                    });
+                });
+                if let Some(path) = open {
+                    self.open(path, None)
+                }
+            });
+    }
+    fn new_dialog(&mut self) {
+        self.location = self.projects.display().to_string();
+        self.name.clear();
+        self.dialog = Some(Dialog::New);
+        self.error.clear();
+        self.focus = true;
+    }
+    fn work(&mut self, ui: &mut Ui) {
+        let d = self.doc.as_mut().unwrap();
+        if d.refresh {
+            if let Some(g) = &self.gpu
+                && let Err(e) = g.image(d.editor.project(), &mut d.texture)
+            {
+                d.error = e.to_string()
+            }
+            d.refresh = false;
+        }
+        let mut home = false;
+        if !d.solo {
+            header(ui, |ui| {
+                if dark_button(ui, "‹ 作品一覧").clicked() {
+                    home = true
+                }
+                brand(ui);
+                ui.label(RichText::new("制作").strong().color(WHITE));
+                ui.separator();
+                ui.label(format!(
+                    "{}{}",
+                    d.editor.project().name,
+                    if d.dirty { " *" } else { "" }
+                ));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if dark_button(ui, "保存   Ctrl+S").clicked() {
+                        d.write(Mode::Save)
+                    }
+                    if dark_button(ui, "コマンド   Ctrl+K").clicked() {
+                        self.dialog = Some(Dialog::Commands);
+                        self.command.clear();
+                        self.focus = true;
+                    }
+                });
+            });
+            Panel::top("bar")
+                .exact_size(42.)
+                .resizable(false)
+                .frame(Frame::new().fill(Color32::from_rgb(228, 225, 218)))
+                .show(ui, |ui| d.toolbar(ui));
+        }
+        if !d.solo || !d.error.is_empty() {
+            Panel::bottom("status")
+                .exact_size(28.)
+                .resizable(false)
+                .frame(Frame::new().fill(DARK))
+                .show(ui, |ui| {
+                    ui.horizontal_centered(|ui| {
+                        ui.add_space(10.);
+                        ui.visuals_mut().override_text_color = Some(WHITE);
+                        ui.label(format!("{:.0} %", d.editor.project().workspace.zoom * 100.));
+                        ui.separator();
+                        if !d.error.is_empty() {
+                            ui.colored_label(Color32::from_rgb(255, 155, 123), &d.error);
+                        } else if d.waiting() {
+                            ui.label("保存中…");
+                        } else if d.saved {
+                            ui.label("保存しました");
+                        } else {
+                            ui.label(&self.error);
+                        }
+                    });
+                });
+        }
+        CentralPanel::default()
+            .frame(Frame::new().fill(PANEL))
+            .show(ui, |ui| d.body(ui));
+        if home {
+            self.leave(Exit::Home)
+        }
+    }
+    fn modal(&mut self, ctx: &Context, kind: Dialog) {
+        Modal::new(Id::unique(format!("{kind:?}"))).show(ctx, |ui| {
+            ui.set_width(410.);
+            ui.add_space(6.);
+            match kind {
+                Dialog::New => {
+                    ui.heading("新規作成");
+                    ui.separator();
+                    ui.label("作品名");
+                    let r = ui.text_edit_singleline(&mut self.name);
+                    if self.focus {
+                        r.request_focus();
+                        self.focus = false
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label("幅");
+                        ui.add(DragValue::new(&mut self.width).range(1..=8192));
+                        ui.label("高さ");
+                        ui.add(DragValue::new(&mut self.height).range(1..=8192));
+                        ui.label("px");
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("背景");
+                        ui.radio_value(&mut self.white, true, "白");
+                        ui.radio_value(&mut self.white, false, "透明");
+                    });
+                    ui.label("保存先");
+                    ui.add(TextEdit::singleline(&mut self.location).desired_width(400.));
+                    if self.creating.is_some() {
+                        ui.label("作成中…");
+                        return;
+                    }
+                    if primary(ui, "作成").clicked() {
+                        if let Err(e) = self.create() {
+                            self.error = e
+                        }
+                        ctx.request_repaint()
+                    }
+                }
+                Dialog::Open => {
+                    ui.heading("作品を開く");
+                    ui.label("作品フォルダ");
+                    ui.add(TextEdit::singleline(&mut self.location).desired_width(400.));
+                    if primary(ui, "この作品を開く").clicked() {
+                        self.open(PathBuf::from(&self.location), None)
+                    }
+                }
+                Dialog::Recover => {
+                    ui.heading("未保存の続きがあります");
+                    for (name, value) in [("続きを開く", true), ("最後の保存版を開く", false)]
+                    {
+                        if ui.button(name).clicked() {
+                            self.open(self.location.clone().into(), Some(value))
+                        }
+                    }
+                }
+                Dialog::Confirm => {
+                    ui.heading("変更を保存しますか？");
+                    let d = self.doc.as_mut().unwrap();
+                    if d.waiting() {
+                        ui.label("保存中…");
+                        return;
+                    }
+                    if primary(ui, "保存").clicked() {
+                        d.write(Mode::Save);
+                        self.after_save = true;
+                        self.dialog = None;
+                    }
+                    if ui.button("保存しない").clicked() {
+                        if let Err(e) = storage::discard_recovery(&d.path) {
+                            self.error = e.to_string();
+                            return;
+                        }
+                        self.finish_leave()
+                    }
+                }
+                Dialog::Commands => {
+                    ui.heading("コマンド");
+                    let r = ui.add(
+                        TextEdit::singleline(&mut self.command)
+                            .hint_text("名前で検索")
+                            .desired_width(400.),
+                    );
+                    if self.focus {
+                        r.request_focus();
+                        self.focus = false
+                    }
+                    let list: &[(&str, &str)] = if self.doc.is_some() {
+                        &[
+                            ("筆", "B"),
+                            ("消しゴム", "E"),
+                            ("移動", "H"),
+                            ("保存", "Ctrl+S"),
+                            ("取り消し", "Ctrl+Z"),
+                            ("やり直し", "Ctrl+Y"),
+                            ("作品だけ表示", "Tab"),
+                            ("全体を表示", ""),
+                            ("配置を初期状態に戻す", ""),
+                            ("作品一覧", ""),
+                        ]
+                    } else {
+                        &[("新規作成", ""), ("開く", "")]
+                    };
+                    for &(name, key) in list {
+                        if name.contains(&self.command)
+                            && ui.button(format!("{name}    {key}")).clicked()
+                        {
+                            self.dialog = None;
+                            match name {
+                                "新規作成" => self.new_dialog(),
+                                "開く" => {
+                                    self.location = self.projects.display().to_string();
+                                    self.dialog = Some(Dialog::Open)
+                                }
+                                "作品一覧" => self.leave(Exit::Home),
+                                _ => {
+                                    let d = self.doc.as_mut().unwrap();
+                                    match name {
+                                        "筆" => d.tool(Key::B),
+                                        "消しゴム" => d.tool(Key::E),
+                                        "移動" => d.tool(Key::H),
+                                        "保存" => d.write(Mode::Save),
+                                        "取り消し" => {
+                                            d.editor.undo();
+                                            d.changed()
+                                        }
+                                        "やり直し" => {
+                                            d.editor.redo();
+                                            d.changed()
+                                        }
+                                        "作品だけ表示" => d.solo = !d.solo,
+                                        "全体を表示" => d.fit(),
+                                        _ => d.reset(),
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !self.error.is_empty() {
+                ui.colored_label(RED, &self.error);
+            }
+            if ui.button("キャンセル").clicked() {
+                self.dialog = None;
+                self.leaving = None;
+                self.error.clear()
+            }
+        });
+    }
+}
+fn primary(ui: &mut Ui, name: &str) -> Response {
+    ui.add(Button::new(RichText::new(name).color(Color32::WHITE)).fill(RED))
+}
+fn dark_button(ui: &mut Ui, name: &str) -> Response {
+    ui.add(
+        Button::new(RichText::new(name).color(WHITE))
+            .fill(Color32::from_rgb(66, 66, 63))
+            .stroke(Stroke::new(1., Color32::from_rgb(35, 35, 34))),
+    )
+}
+fn header(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
+    Panel::top("header")
+        .resizable(false)
+        .exact_size(46.)
+        .frame(
+            Frame::new()
+                .fill(DARK)
+                .inner_margin(Margin::symmetric(10, 0)),
+        )
+        .show(ui, |ui| {
+            ui.horizontal_centered(|ui| {
+                ui.visuals_mut().override_text_color = Some(WHITE);
+                content(ui)
+            });
+        });
+}
+fn brand(ui: &mut Ui) {
+    let (r, _) = ui.allocate_exact_size(vec2(23., 18.), Sense::hover());
+    for x in [3., 13.] {
+        ui.painter().line_segment(
+            [
+                r.left_bottom() + vec2(x, 0.),
+                r.left_top() + vec2(x + 5., 0.),
+            ],
+            Stroke::new(6., Color32::from_rgb(250, 80, 54)),
+        );
+    }
+    ui.label(
+        RichText::new("Theorenderer")
+            .strong()
+            .size(19.)
+            .color(WHITE),
+    );
+    ui.add_space(12.);
+}
+#[cfg(test)]
+mod tests;
+
+fn egui_text_focused(ctx: &Context, id: Id) -> bool {
+    eframe::egui::text_edit::TextEditState::load(ctx, id).is_some()
+}

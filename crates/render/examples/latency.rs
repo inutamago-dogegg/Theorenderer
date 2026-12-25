@@ -14,7 +14,7 @@ fn main() {
                 e.begin([200., y]).unwrap();
                 e.line([232., y]).unwrap();
                 e.finish(false);
-                let pending = renderer.submit(e.project(), 0.).unwrap();
+                let pending = renderer.screen(e.project(), 0.).unwrap();
                 let elapsed = start.elapsed().as_secs_f64() * 1000.;
                 if i >= 3 {
                     times.push(elapsed)

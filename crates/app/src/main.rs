@@ -1,7 +1,12 @@
+mod ui;
 use std::{env, fs::File, io::Write, path::Path, process::ExitCode};
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if args.is_empty() {
+        ui::run()?;
+        return Ok(());
+    }
     let usage = "使い方: theorenderer render <作品フォルダ> --time <秒> --out <png>";
     let [cmd, root, t, seconds, o, out] = args.as_slice() else {
         return Err(usage.into());

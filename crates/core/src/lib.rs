@@ -2,9 +2,9 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
 pub mod storage;
 pub type Pixel = [u8; 4];
-const SIDE: u32 = 64;
+pub const SIDE: u32 = 64;
 type Tile = Arc<Vec<Pixel>>;
-type Tiles = BTreeMap<u64, Tile>;
+pub type Tiles = BTreeMap<u64, Tile>;
 fn offset(x: u32, y: u32) -> (u64, usize) {
     (
         ((y / SIDE) as u64) << 32 | u64::from(x / SIDE),
@@ -50,6 +50,9 @@ impl Layer {
         let (k, i) = offset(x, y);
         self.tiles.get(&k).map_or([0; 4], |t| t[i])
     }
+    pub fn tiles(&self) -> &Tiles {
+        &self.tiles
+    }
     pub fn rgba(&self, width: u32, height: u32) -> Vec<u8> {
         let mut out = vec![0; width as usize * height as usize * 4];
         for (&k, tile) in &self.tiles {
@@ -85,8 +88,13 @@ impl Default for Brush {
         }
     }
 }
+fn one() -> u32 {
+    1
+}
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Workspace {
+    #[serde(default = "one")]
+    pub version: u32,
     pub selected: u64,
     pub brush: Brush,
     pub zoom: f32,
@@ -97,6 +105,7 @@ pub struct Workspace {
 impl Workspace {
     fn new(selected: u64) -> Self {
         Self {
+            version: 1,
             selected,
             brush: Brush::default(),
             zoom: 1.,
@@ -108,6 +117,8 @@ impl Workspace {
 }
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Project {
+    #[serde(default)]
+    pub white: bool,
     pub name: String,
     width: u32,
     height: u32,
@@ -134,6 +145,7 @@ impl Project {
             name,
             width,
             height,
+            white: false,
             next: 2,
             layers: vec![Layer::new(1, "レイヤー1".into())],
             motion: Motion::default(),
@@ -163,6 +175,7 @@ struct Stroke {
     layer: usize,
     brush: Brush,
     last: [f32; 2],
+    pressure: f32,
     before: Tiles,
     coverage: BTreeMap<u64, Vec<u8>>,
 }
@@ -246,6 +259,13 @@ impl Editor {
         Ok(())
     }
     pub fn begin(&mut self, at: [f32; 2]) -> Result<(), &'static str> {
+        self.begin_pressure(at, None)
+    }
+    pub fn begin_pressure(
+        &mut self,
+        at: [f32; 2],
+        pressure: Option<f32>,
+    ) -> Result<(), &'static str> {
         let layer = self.selected()?;
         if !self.project.layers[layer].visible {
             return Err("非表示のレイヤーには描けません");
@@ -259,12 +279,20 @@ impl Editor {
             layer,
             brush,
             last: at,
+            pressure: force(pressure),
             before: Tiles::new(),
             coverage: BTreeMap::new(),
         });
-        self.line(at)
+        self.line_pressure(at, pressure)
     }
     pub fn line(&mut self, to: [f32; 2]) -> Result<(), &'static str> {
+        self.line_pressure(to, None)
+    }
+    pub fn line_pressure(
+        &mut self,
+        to: [f32; 2],
+        pressure: Option<f32>,
+    ) -> Result<(), &'static str> {
         let s = self.active.as_mut().ok_or("描画を開始してください")?;
         if !to.iter().all(|v| v.is_finite()) {
             return Err("座標が不正です");
@@ -274,17 +302,28 @@ impl Editor {
         let [x, y] = to;
         let dx = x - a;
         let dy = y - b;
-        let r = s.brush.diameter * 0.5 + 0.5;
+        let prev = s.pressure;
+        s.pressure = force(pressure);
+        let r = s.brush.diameter * 0.5 * prev.max(s.pressure) + 0.5;
         let p = &mut self.project;
         let tiles = &mut p.layers[s.layer].tiles;
         // 線分からの距離で塗り、一筆の中では被覆率の最大値だけを使う。
         for j in (b.min(y) - r) as u32..((b.max(y) + r).ceil() as u32).min(p.height) {
-            for i in (a.min(x) - r) as u32..((a.max(x) + r).ceil() as u32).min(p.width) {
+            // この走査行から筆半径以内の線分だけを調べる。
+            let (left, right) = if dy.abs() < f32::EPSILON {
+                (a.min(x), a.max(x))
+            } else {
+                let near = |v: f32| a + dx * ((j as f32 + 0.5 - b + v) / dy).clamp(0., 1.);
+                let (lo, hi) = (near(-r), near(r));
+                (lo.min(hi), lo.max(hi))
+            };
+            for i in (left - r) as u32..((right + r).ceil() as u32).min(p.width) {
                 let u = i as f32 + 0.5 - a;
                 let v = j as f32 + 0.5 - b;
                 let t =
                     ((u * dx + v * dy) / (dx * dx + dy * dy).max(f32::MIN_POSITIVE)).clamp(0., 1.);
-                let alpha = ((r - ((u - t * dx).powi(2) + (v - t * dy).powi(2)).sqrt())
+                let radius = 0.5 + s.brush.diameter * 0.5 * (prev + (s.pressure - prev) * t);
+                let alpha = ((radius - ((u - t * dx).powi(2) + (v - t * dy).powi(2)).sqrt())
                     .clamp(0., 1.)
                     * s.brush.opacity as f32)
                     .round() as u8;
@@ -391,3 +430,7 @@ fn paint(mut dst: Pixel, b: &Brush, alpha: u8) -> Pixel {
 }
 #[cfg(test)]
 mod tests;
+
+fn force(p: Option<f32>) -> f32 {
+    p.filter(|v| v.is_finite()).unwrap_or(1.).clamp(0., 1.)
+}
