@@ -1,0 +1,79 @@
+# P0 受け入れ項目
+
+[製品要件](../docs/Theorenderer-P0.md)第1〜3節と[普通のキー](../docs/tasks/p0-motion-keys.md)に対応する。段階4の旧依頼にあった保存確認と復旧方法の選択は、更新後の R7・R9・D80 に従い設けない。実測、環境、未検証範囲は [検証記録](VALIDATION.md) を参照。
+
+実装のパスは `crates/` から。画面は `app/src/ui.rs` の Studio、作品は `app/src/ui/doc.rs` の Doc、核は `core/src/lib.rs`、保存は `core/src/storage.rs` と `core/src/storage/tiles.rs`。試験名は各行の自動確認の範囲を示す。実ウィンドウでの操作の合格とは別に扱う。
+
+| 要件 | 実装箇所と操作結果 | 自動試験 |
+|---|---|---|
+| R1 | 画面 home・enter・open。絵、名前、日時、名前検索、移動した作品の再指定、空の一覧 | shots、management_create_and_missing、search_and_workspace_roundtrip |
+| R2 | app/src/ui/creation.rs、folder.rs、ui.rs。空き番号、全選択、Enter、既定寸法と白、透明、保存先と実際のパス、入力中の検査 | new_enter_and_number、new_locations、new_validation、new_size_choices、new_composing、new_tab_order、management_create_and_missing、folder_cancel_invalid_and_create、shots |
+| R1・R2・R7・R11 | ui/title.rs、core/src/storage.rs。制作画面・一覧の改名、Ctrl+K、保存と続きの保全、編集中の拒否、フォルダ変更後の再開 | new_title_roundtrip、実ウィンドウの edit、saved、pending、final |
+| R3 | 作品 toolbar・canvas・history、核 Editor の begin_pressure・line_pressure・finish。筆、消しゴム、筆圧、軌跡、タイル単位の履歴 | continuous_stroke、pressure_and_diagonal、cancel_and_noop、stroke_layers_and_keys |
+| R4 | 作品 layers・settings、核 Editor::edit・undo・redo。選択、追加、表示、名前、順序、削除、不透明度 | layers_and_keys、stroke_layers_and_keys、text_field_and_window_close |
+| R5 | 作品 canvas・fit。ポインター中心の拡縮、移動、全体表示、物理画素への整列 | zoom_pan_layout_commands_ime（ホイールと H）、canvas_physical_pixels（等倍、縮小、拡大） |
+| R6 | 作品 initial・body・reset、画面 shortcut。境界、タブの移動と閉鎖、Tab、初期配置 | dock_and_session、zoom_pan_layout_commands_ime |
+| R7 | 画面 leave・finish_leave・picked、作品 flush・poll、保存 Writer・publish。最後の一筆まで非同期で残し、失敗時は移動を止めて別の場所へ保存 | switch_and_create_resume、quit_drains_old_writes_and_last_stroke、save_failure_and_reopen、text_field_and_window_close |
+| R8 | 画面 open、作品 new・canvas、保存 session・read。選択、道具、設定、位置、倍率、欄、時刻を再開 | search_and_workspace_roundtrip、dock_and_session、snapshots_and_recovery、versioned_workspace_and_white |
+| R9 | 保存 resume・previous・recover、作品 restore、核 Editor::restore。続きの自動再開、戻した直後に閉じても取り消し可能。破損時は保存時点と通知 | crash_and_recover、interrupted_recovery_keeps_last_publication、restore_undo_even_after_exit_and_corrupt_fallback、cleanup_preserves_undo_only_tiles |
+| R10 | app/src/main.rs の run、render/src/lib.rs の compose・frame・screen・png、render/src/blend.hlsl。透過、sRGB、異常終了値と理由 | cli_matches_screen、cli_errors、incremental_equals_full、screen_and_png_background |
+| R11 | 画面 shortcut・modal。Ctrl+K、コマンド名で絞り込み、キー表示、Esc | zoom_pan_layout_commands_ime、command_search_executes、shots |
+| 入力と読み上げ | 画面 shortcut・home・modal、作品 toolbar・settings・name_splitters。変換中や入力欄で道具を切り替えない。見出しと操作部品を関連付ける | zoom_pan_layout_commands_ime、text_field_and_window_close、shots、canvas_physical_pixels |
+| 普通のキー | 核 Motion::set、Keyframe、KeyTime、Project::value・opacity、保存 decode_keys・check_kinds・read。対象ID、項目、秒数で評価し、小数を保って描画直前に丸める。並べ替え、同時刻の更新、変更、保存後もIDを保つ。重複IDと未知の項目・時刻は拒否 | layers_and_keys、ordinary_keys_keep_ids_and_fractions、reject_duplicate_and_future_keys、cli_matches_screen |
+
+## 保存と描画の横断確認
+
+- 保存の8段階（準備、画素、動き、作業状態、入口の作成、照合、前版の保持、公開）と破損は failure_at_every_step、corrupt_before_publish、revisions_and_interruption、interrupted_recovery_keeps_last_publication で調べる。
+- 形式の保護と続きの更新は future_formats_are_read_only、replace_broken_recovery_only、recovery_expires_only_after_publish、checkpoint_supersedes_recovery_after_cleanup。作品内の参照、丸ごとの複製と欠損は sparse_writes_and_local_references。長期の大きさは core/examples/retention.rs で別に測る。
+- render/tests/probe.rs の dxil_roundtrip、egui_png、dxc_recompile、warp_draw で DXIL、egui と PNG の画素、SDK 探索パスなしの再コンパイルと診断行番号、WARP を確認する。
+- 試験本体は core/src/tests.rs、app/src/ui/tests.rs、app/tests/cli.rs、render/src/lib.rs、render/tests/probe.rs。画面はウィンドウを作らず、フォルダ選択結果と入力イベントを試験側から渡す。
+
+## 実ウィンドウでの入力再生
+
+`node tests/replay.mjs` を通常試験と別に実行する。実装は `app/src/ui/replay.rs` と Studio の raw_input_hook。強制終了直前の同期点は `core/src/storage.rs` の Step::Publish。いずれも replay feature 限定。下表は実ウィンドウで今回確認した範囲。
+
+|対象|入力と判定|実測|
+|---|---|---|
+|R1〜R7 のうち作成・編集・移動|edit で初期値のまま Enter で作品1を作り、一筆描いて上の名前をダブルクリックし「夕映えの湖」に変更し、ブラシ、E、Ctrl+Z/Y の画素を検査。レイヤー追加、描画、非表示と再表示、ドラッグ移動、日本語への改名、Alt の色取り、[ ]、不透明度ドラッグの一段取り消しを検査。Ctrl+S 後に追筆し、朝のスケッチを作成して描き、一覧の夕映えの湖から続行。時点への復帰と Ctrl+Z を画素で確認|合格|
+|R8|欄の境界をドラッグし、ホイール、中ボタン、太さ変更、描画、直後の閉じる入力を再生。saved で一覧から開き、選択レイヤー、道具、ブラシ設定、倍率、位置、各欄の矩形とタブを照合|一致|
+|R9|saved で続きの完了後、pending で次の続きの公開直前に強制終了。pending と final で一覧から開き、選択を求められず最後に完了した絵に戻る|合格|
+|合成と CLI|通常終了と強制終了後の計3回、再起動した画面側の合成 RGBA、直前の確定状態の合成 RGBA、render の PNG を復号した全画素を照合|3回一致|
+|表示倍率|一覧と制作をアプリ内で100%と150%に切り替え、自身の描画を保存|両倍率で取得|
+
+入力は eframe の途中から渡す。OS のクリックがアプリに届くこと、OS のマウスとの結び付き、日本語入力の変換、ペンの筆圧、Windows のフォルダを選ぶ画面は未検証。
+
+## レビュー後の回帰試験
+
+|対象|実装と判定|試験|
+|---|---|---|
+|R7・R9 の同時編集|core/src/storage.rs の Writer::open と Lease が読み込み前から最後の書き込みまで OS の排他ロックを保持する。app/src/ui.rs の open は移動先を確保してから元の作品を離れる。使用中の通知を出し、現在の絵を維持する|review_exclusive、review_paths_and_copy、crash_and_recover|
+|R7 の競合と R10 の読み取り|保存、続き、画面設定の入口を前回と照合。変更時は上書きせずコピーを選べる。CLI は編集ロックを取らずに描画できる|review_external、review_changed_recovery、cli_matches_screen|
+|R1 の作品一覧|app/src/ui.rs の home で行を絞り、app/src/ui/preview.rs で非同期に面積平均を取る。スクロール前後の GPU テクスチャ寸法、枚数と解放、半透明の斜線を検査|review_cards、review_card_edges、shots、再生の edit-list|
+|R4 の取り消し|app/src/ui/doc.rs の settings・commit_opacity でプレビューと履歴の確定を分ける。core/src/lib.rs の Editor::edit で同値の編集を除外。数値入力、矢印キー、名前、並べ替え、表示、道具の設定を確認|review_opacity、review_cancel_noop_tools、review_keyboard_numeric、review_name_order_visibility、review_unchanged_history|
+
+## 描画画面の操作
+
+|対象|実装と期待値|確認した試験|
+|---|---|---|
+|レイヤー|ui/doc/layers.rs で目、縮小画、名前の順。手前を上に表示し、挿入線、端送り、Esc、移動一回の履歴と Ctrl+K を確認|layer_drag_and_history、layer_edge_scroll、review_name_order_visibility|
+|改名と設定|ダブルクリックで編集。確定、取消、変換中のキー、スライダー一操作の履歴を確認|rename_composition_shortcuts、review_opacity|
+|縮小画|ui/preview.rs で筆を離してから変更した絵だけを非同期に縮小|thumbnails_only_changed|
+|上の帯と欄|ui/doc.rs で履歴の矢印、見出しからの配置復帰、道具欄の幅を確認|narrow_tools_and_header、dock_and_session|
+|書体|ui/fonts.rs でシステム書体の名前、太さ、代替時の文字を確認|system_faces、fallback_faces|
+|太さ、色|ui/doc.rs と core の Project::sample で合成色と透明部分、履歴の保存、文字入力との分離を確認|pick_and_recent_colors、rename_composition_shortcuts、incremental_equals_full|
+
+実ウィンドウでも「夕映えの湖」の空、山、湖、光を入力し、編集から再開まで52.648秒で完走した。日本語は文字イベントで渡した。
+
+near_yellows で青だけが1違う2色を交互に描き、Alt で取った色、合成色、履歴の順と重複の有無を検査した。
+
+## 道具の帯と画面点検
+
+|対象|実装と確認内容|試験|
+|---|---|---|
+|帯・E|ui/doc/controls.rs と doc.rs。道具ごとの項目と重複、固定位置、両倍率、再開後の太さと不透明度|audit_band、audit_tool_memory|
+|A|core と ui/doc/layers.rs。目で選択を変えず、非表示の描画先をその場で表示|audit_eye_and_hidden|
+|B・色|ui/doc/panes.rs と controls.rs。欄別の復帰と位置、色見本からの復帰、ドラッグした色で描画、同色の重複防止|audit_color_and_panes、pick_and_recent_colors|
+|C|ui/commands.rs。上下と Enter、別名、変換中の抑止、該当なし、レイヤー操作|audit_commands|
+|D・一覧|ui.rs と ui/title.rs。長い名前、場所の表示、左端、検索0件、壊れた一覧、移動後のカード|audit_card_names、audit_home、management_create_and_missing|
+|F・G・H|core と ui.rs。削除後の命名、書き込み中の復帰項目、復帰後の案内、Tab の表示|audit_names_and_status|
+|入力と幅|ui/creation.rs と ui/doc.rs。入力枠、初期幅、倍率と幅の保持|audit_width_and_focus|
