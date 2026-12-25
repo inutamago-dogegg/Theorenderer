@@ -1,0 +1,28 @@
+{
+  "id": "main-camera-3-beat-2",
+  "name": "camera",
+  "i": 2,
+  "r": {
+    "ask": "注視点はそのままに、カメラの動きにもっと緊張感を出して。",
+    "main": [
+      "カメラ"
+    ],
+    "open": true
+  },
+  "format": "beat",
+  "n": 2,
+  "pilot": false,
+  "changes": {
+    "カメラ": 5.436432210821719,
+    "注視点": 0
+  },
+  "outside": {},
+  "attempts": [
+    {
+      "date": "2026-12-25T13:09:07.991Z",
+      "model": "gpt-6.3-astra",
+      "ms": 33510,
+      "chars": 910
+    }
+  ]
+}

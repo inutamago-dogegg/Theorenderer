@@ -1,0 +1,49 @@
+{
+  "attempts": [
+    {
+      "raw": "[]\n",
+      "chars": 3,
+      "ms": 46819
+    }
+  ],
+  "grade": {
+    "valid": true,
+    "requested": false,
+    "direct": [
+      "a"
+    ],
+    "missed": [
+      "c0",
+      "c1",
+      "c2",
+      "c3",
+      "c4",
+      "c5",
+      "c6",
+      "c7",
+      "c8",
+      "flag",
+      "e0",
+      "e1",
+      "e2",
+      "e3",
+      "e4",
+      "e5",
+      "e6",
+      "e7",
+      "w",
+      "h",
+      "s0",
+      "s1",
+      "s2",
+      "s3",
+      "s4"
+    ],
+    "extra": [],
+    "kept": false,
+    "pass": false,
+    "changes": 0,
+    "chars": 3,
+    "ms": 46819
+  }
+}
