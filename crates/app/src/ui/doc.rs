@@ -343,12 +343,15 @@ impl Doc {
             ui.color_edit_button_srgb(&mut b.color);
             ui.separator();
             let diameter = ui.label("ブラシの太さ");
-            ui.add(
-                Slider::new(&mut b.diameter, 1.0..=500.0)
-                    .logarithmic(true)
-                    .suffix(" px"),
-            )
-            .labelled_by(diameter.id);
+            let _size = ui
+                .add(
+                    Slider::new(&mut b.diameter, 1.0..=500.0)
+                        .logarithmic(true)
+                        .suffix(" px"),
+                )
+                .labelled_by(diameter.id);
+            #[cfg(feature = "replay")]
+            replay::mark("size", &_size);
             ui.separator();
             percent(ui, &mut b.opacity, "不透明度");
             ui.separator();
@@ -484,7 +487,10 @@ impl Doc {
     }
     fn layers(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            if ui.button("レイヤーを追加").clicked() {
+            let add = ui.button("レイヤーを追加");
+            #[cfg(feature = "replay")]
+            replay::mark("add", &add);
+            if add.clicked() {
                 self.edit(Edit::Add(format!(
                     "レイヤー{}",
                     self.editor.project().layers().len() + 1
@@ -501,7 +507,12 @@ impl Doc {
             if i + 1 < n && ui.button(format!("「{name}」を上へ")).clicked() {
                 self.edit(Edit::Move(i + 1))
             }
-            if i > 0 && ui.button(format!("「{name}」を下へ")).clicked() {
+            if i > 0 && {
+                let down = ui.button(format!("「{name}」を下へ"));
+                #[cfg(feature = "replay")]
+                replay::mark("down", &down);
+                down.clicked()
+            } {
                 self.edit(Edit::Move(i - 1))
             }
             if n > 1 && ui.button(format!("「{name}」を削除")).clicked() {
@@ -530,8 +541,12 @@ impl Doc {
                 ui.add_space(4.);
 
                 let mut visible = layer.visible;
-                if ui
-                    .checkbox(&mut visible, "表示")
+                let check = ui.checkbox(&mut visible, "表示");
+                #[cfg(feature = "replay")]
+                if id == layer.id {
+                    replay::mark("visible", &check);
+                }
+                if check
                     .on_hover_text(format!(
                         "「{}」を{}",
                         layer.name,
@@ -585,6 +600,8 @@ impl Doc {
         let name = ui
             .add(TextEdit::singleline(&mut self.rename).id(Id::unique("rename")))
             .labelled_by(label.id);
+        #[cfg(feature = "replay")]
+        replay::mark("rename", &name);
         if name.lost_focus() && !self.rename.trim().is_empty() && self.rename != l.name {
             self.edit(Edit::Rename(self.rename.clone()))
         }

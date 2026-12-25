@@ -1,3 +1,4 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod ui;
 use std::{env, fs::File, io::Write, path::Path, process::ExitCode};
 
@@ -49,6 +50,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 fn main() -> ExitCode {
+    #[cfg(all(windows, not(debug_assertions)))]
+    if std::env::args_os().len() > 1 {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn AttachConsole(pid: u32) -> i32;
+            fn GetStdHandle(id: u32) -> *mut std::ffi::c_void;
+            fn GetFileType(handle: *mut std::ffi::c_void) -> u32;
+        }
+        // Respect redirected stderr. GUI processes do not inherit a console by default.
+        unsafe {
+            if GetFileType(GetStdHandle(-12i32 as u32)) == 0 {
+                AttachConsole(u32::MAX);
+            }
+        }
+    }
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(reason) => {

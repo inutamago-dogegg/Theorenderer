@@ -26,3 +26,17 @@
 - 形式の保護と続きの更新は future_formats_are_read_only、replace_broken_recovery_only、recovery_expires_only_after_publish、checkpoint_supersedes_recovery_after_cleanup。作品内の参照、丸ごとの複製と欠損は sparse_writes_and_local_references。長期の大きさは core/examples/retention.rs で別に測る。
 - render/tests/probe.rs の dxil_roundtrip、egui_png、dxc_recompile、warp_draw で DXIL、egui と PNG の画素、SDK 探索パスなしの再コンパイルと診断行番号、WARP を確認する。
 - 試験本体は core/src/tests.rs、app/src/ui/tests.rs、app/tests/cli.rs、render/src/lib.rs、render/tests/probe.rs。画面はウィンドウを作らず、フォルダ選択結果と入力イベントを試験側から渡す。
+
+## 実ウィンドウでの入力再生
+
+`node tests/replay.mjs` を通常試験と別に実行する。実装は `app/src/ui/replay.rs` と Studio の raw_input_hook。強制終了直前の同期点は `core/src/storage.rs` の Step::Publish。いずれも replay feature 限定。下表は実ウィンドウで今回確認した範囲。
+
+|対象|入力と判定|実測|
+|---|---|---|
+|R1〜R7 のうち作成・編集・移動|edit で Alpha を作り、ブラシ、E、Ctrl+Z/Y の画素を検査。レイヤー追加、描画、非表示と再表示、下へ移動、Sky への改名を検査。Ctrl+S 後に追筆し、Beta を作成して描き、一覧の Alpha から続行。時点への復帰と Ctrl+Z を画素で確認|合格|
+|R8|欄の境界をドラッグし、ホイール、中ボタン、太さ変更、描画、直後の閉じる入力を再生。saved で一覧から開き、選択レイヤー、道具、ブラシ設定、倍率、位置、各欄の矩形とタブを照合|一致|
+|R9|saved で続きの完了後、pending で次の続きの公開直前に強制終了。pending と final で一覧から開き、選択を求められず最後に完了した絵に戻る|合格|
+|合成と CLI|通常終了と強制終了後の計3回、再起動した画面側の合成 RGBA、直前の確定状態の合成 RGBA、render の PNG を復号した全画素を照合|3回一致|
+|表示倍率|一覧と制作をアプリ内で100%と150%に切り替え、自身の描画を保存|両倍率で取得|
+
+入力は eframe の途中から渡す。OS のクリックがアプリに届くこと、OS のマウスとの結び付き、日本語入力の変換、ペンの筆圧、Windows のフォルダを選ぶ画面は未検証。
