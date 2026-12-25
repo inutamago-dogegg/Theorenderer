@@ -62,6 +62,18 @@
 |書体|ui/fonts.rs でシステム書体の名前、太さ、代替時の文字を確認|system_faces、fallback_faces|
 |太さ、色|ui/doc.rs と core の Project::sample で合成色と透明部分、履歴の保存、文字入力との分離を確認|pick_and_recent_colors、rename_composition_shortcuts、incremental_equals_full|
 
-実ウィンドウでも「夕映えの湖」の空、山、湖、光を入力し、編集から再開まで56.817秒で完走した。日本語は文字イベントで渡した。
+実ウィンドウでも「夕映えの湖」の空、山、湖、光を入力し、編集から再開まで52.648秒で完走した。日本語は文字イベントで渡した。
 
 near_yellows で青だけが1違う2色を交互に描き、Alt で取った色、合成色、履歴の順と重複の有無を検査した。
+
+## 道具の帯と画面点検
+
+|対象|実装と確認内容|試験|
+|---|---|---|
+|帯・E|ui/doc/controls.rs と doc.rs。道具ごとの項目と重複、固定位置、両倍率、再開後の太さと不透明度|audit_band、audit_tool_memory|
+|A|core と ui/doc/layers.rs。目で選択を変えず、非表示の描画先をその場で表示|audit_eye_and_hidden|
+|B・色|ui/doc/panes.rs と controls.rs。欄別の復帰と位置、色見本からの復帰、ドラッグした色で描画、同色の重複防止|audit_color_and_panes、pick_and_recent_colors|
+|C|ui/commands.rs。上下と Enter、別名、変換中の抑止、該当なし、レイヤー操作|audit_commands|
+|D・一覧|ui.rs と ui/title.rs。長い名前、場所の表示、左端、検索0件、壊れた一覧、移動後のカード|audit_card_names、audit_home、management_create_and_missing|
+|F・G・H|core と ui.rs。削除後の命名、書き込み中の復帰項目、復帰後の案内、Tab の表示|audit_names_and_status|
+|入力と幅|ui/creation.rs と ui/doc.rs。入力枠、初期幅、倍率と幅の保持|audit_width_and_focus|

@@ -36,4 +36,7 @@ for(const phase of ['edit','saved','pending','final']){
  if(kill?!killed:code!==0||!fs.existsSync(file('close')))throw Error(phase+' '+step+' exit '+code);
  console.log(phase,fs.readFileSync(file('gpu'),'utf8'),Date.now()-start,'ms');
 }
+for(const shot of ['edit-create','edit-work-100','edit-work-150','final-list','saved-opened']){
+ if(!fs.existsSync(path.join(root,shot+'.png'))) throw Error('missing '+shot);
+}
 fs.writeFileSync(path.join(root,'elapsed-ms'),String(Date.now()-start));

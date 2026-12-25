@@ -1,0 +1,151 @@
+use super::*;
+use eframe::egui::ecolor::{hsv_from_rgb, rgb_from_hsv};
+fn swatch(rgb: [u8; 3]) -> Color32 {
+    Color32::from_rgb(rgb[0], rgb[1], rgb[2])
+}
+
+impl Doc {
+    pub(super) fn controls(&mut self, ui: &mut Ui) {
+        ui.spacing_mut().item_spacing.x = 5.;
+        ui.menu_button("表示", |ui| {
+            for t in Tab::PANES {
+                let label = t.show_label();
+                if ui.button(label).clicked() {
+                    self.show_pane(t);
+                    ui.close();
+                }
+            }
+        });
+        if self.hand {
+            return;
+        }
+        ui.separator();
+        let brush = &self.editor.project().workspace.brush;
+        if !brush.erase {
+            let hit = ui.add_sized(
+                [39., 26.],
+                Button::new("")
+                    .fill(swatch(brush.color))
+                    .stroke(Stroke::new(1., Color32::GRAY)),
+            );
+            hit.widget_info(|| WidgetInfo::labeled(Role::Button, true, "色を選ぶ"));
+            if hit.on_hover_text("色を選ぶ").clicked() {
+                self.show_pane(Tab::Settings);
+            }
+        }
+        let b = &mut self.editor.workspace().brush;
+        ui.spacing_mut().slider_width = ((ui.available_width() - 345.) * 0.5).clamp(38., 155.);
+        let diameter = ui.label(if b.erase {
+            "消しゴムの太さ"
+        } else {
+            "ブラシの太さ"
+        });
+        let size = ui
+            .add(
+                Slider::new(&mut b.diameter, 1.0..=500.0)
+                    .logarithmic(true)
+                    .suffix(" px"),
+            )
+            .labelled_by(diameter.id);
+        #[cfg(feature = "replay")]
+        replay::mark("size", &size);
+        size.on_hover_text("細くする [　太くする ]");
+        percent(
+            ui,
+            &mut b.opacity,
+            if b.erase {
+                "消しゴムの不透明度"
+            } else {
+                "ブラシの不透明度"
+            },
+        );
+    }
+}
+fn gradient(ui: &Ui, r: Rect, colors: [Color32; 4]) {
+    let mut mesh = Mesh::default();
+    for (p, c) in [
+        r.left_top(),
+        r.right_top(),
+        r.left_bottom(),
+        r.right_bottom(),
+    ]
+    .into_iter()
+    .zip(colors)
+    {
+        mesh.colored_vertex(p, c);
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(1, 3, 2);
+    ui.painter().add(mesh);
+}
+pub(super) fn plane(ui: &mut Ui, rgb: &mut [u8; 3], hue: &mut f32) {
+    let (h0, mut sat, mut value) = hsv_from_rgb(rgb.map(|v| v as f32 / 255.));
+    if sat > 0. && value > 0. {
+        *hue = h0;
+    }
+    let height = (ui.available_height()
+        - if ui.available_height() < 230. {
+            103.
+        } else {
+            151.
+        })
+    .clamp(52., 188.);
+    let w = ui.available_width().max(36.);
+    let (r, hit) = ui.allocate_exact_size(vec2(w, height), Sense::click_and_drag());
+    hit.widget_info(|| WidgetInfo::labeled(Role::Button, true, "色の鮮やかさと明るさ"));
+    let (bar, h) = ui.allocate_exact_size(vec2(w, 13.), Sense::click_and_drag());
+    h.widget_info(|| WidgetInfo::labeled(Role::Button, true, "色相"));
+    let mut changed = false;
+    if (h.clicked() || h.is_pointer_button_down_on())
+        && let Some(p) = h.interact_pointer_pos()
+    {
+        *hue = ((p.x - bar.left()) / w).clamp(0., 0.99999);
+        if sat == 0. || value == 0. {
+            sat = 1.;
+            value = 1.;
+        }
+        changed = true;
+    }
+    if (hit.clicked() || hit.is_pointer_button_down_on())
+        && let Some(p) = hit.interact_pointer_pos()
+    {
+        sat = ((p.x - r.left()) / w).clamp(0., 1.);
+        value = (1. - (p.y - r.top()) / height).clamp(0., 1.);
+        changed = true;
+    }
+    let to_rgb = |h, s, v| rgb_from_hsv((h, s, v)).map(|x| (x * 255.).round() as u8);
+    if changed {
+        *rgb = to_rgb(*hue, sat, value);
+    }
+    let color = |h| swatch(to_rgb(h, 1., 1.));
+    for i in 0..6 {
+        let a = i as f32 / 6.;
+        let b = (i + 1) as f32 / 6.;
+        let rect = Rect::from_x_y_ranges(
+            lerp(bar.x_range(), a)..=lerp(bar.x_range(), b),
+            bar.y_range(),
+        );
+        gradient(ui, rect, [color(a), color(b), color(a), color(b)]);
+    }
+    gradient(
+        ui,
+        r,
+        [Color32::WHITE, color(*hue), Color32::WHITE, color(*hue)],
+    );
+    gradient(
+        ui,
+        r,
+        [
+            Color32::TRANSPARENT,
+            Color32::TRANSPARENT,
+            Color32::BLACK,
+            Color32::BLACK,
+        ],
+    );
+    let p = r.min + vec2(sat * w, (1. - value) * height);
+    let x = bar.left() + *hue * w;
+    for (width, c) in [(3., Color32::BLACK), (1.5, Color32::WHITE)] {
+        ui.painter().circle_stroke(p, 4., Stroke::new(width, c));
+        ui.painter().vline(x, bar.y_range(), Stroke::new(width, c));
+    }
+}

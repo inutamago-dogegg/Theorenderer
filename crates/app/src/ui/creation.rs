@@ -3,7 +3,7 @@ use std::{path::Path, sync::mpsc};
 const DUP: &str = "同じ名前のフォルダがあります。別の作品名を入力してください。";
 const MISSING: &str = "保存先が見つかりません。別のフォルダを選んでください。";
 const BAD: &str = "ここには保存できません。書き込めるフォルダを選んでください。";
-const LARGE: &str = "作品が大きすぎます。幅か高さを小さくしてください。";
+const LARGE: &str = "この環境で作成できるサイズを超えています。幅か高さを小さくしてください。";
 pub(super) fn folder_name(name: &str) -> String {
     let mut s: String = name
         .chars()
@@ -36,16 +36,18 @@ pub(super) fn folder_name(name: &str) -> String {
 pub(super) struct Form {
     pub manual: bool,
     worker: Option<mpsc::Sender<Check>>,
-    pub pending: Option<mpsc::Receiver<Result<String, &'static str>>>,
+    pub pending: Option<mpsc::Receiver<Answer>>,
     pub submit: bool,
     pub checked: String,
     pub duplicate: bool,
+    suggestion: Option<String>,
     pub size: bool,
 }
+type Answer = (Result<String, &'static str>, Option<String>);
 struct Check {
     name: String,
     auto: bool,
-    reply: mpsc::Sender<Result<String, &'static str>>,
+    reply: mpsc::Sender<Answer>,
 }
 fn inspect(
     dir: &Path,
@@ -154,7 +156,12 @@ impl Studio {
                     }
                     let result = inspect(&dir, default, &check.name, check.auto, !tested);
                     tested |= result.is_ok();
-                    let _ = check.reply.send(result);
+                    let suggestion = if result == Err(DUP) {
+                        inspect(&dir, false, "", true, false).ok()
+                    } else {
+                        None
+                    };
+                    let _ = check.reply.send((result, suggestion));
                 }
             });
         }
@@ -185,7 +192,7 @@ impl Studio {
         let ctx = ui.ctx().clone();
         if let Some(rx) = &self.form.pending {
             match rx.try_recv() {
-                Ok(Ok(name)) => {
+                Ok((Ok(name), _)) => {
                     if !self.form.manual && self.name == self.form.checked && self.name != name {
                         self.name = name;
                         self.form.checked = self.name.clone();
@@ -193,7 +200,8 @@ impl Studio {
                     }
                     self.form.pending = None;
                 }
-                Ok(Err(e)) => {
+                Ok((Err(e), suggestion)) => {
+                    self.form.suggestion = suggestion;
                     self.form.duplicate = e == DUP;
                     self.error = e.into();
                     self.form.pending = None;
@@ -212,7 +220,7 @@ impl Studio {
         }
         ui.spacing_mut().interact_size.y = 28.;
         ui.spacing_mut().item_spacing = vec2(8., 6.);
-        ui.heading("作品を新しく作る");
+        ui.heading("新しい作品");
         ui.separator();
         let submit = ctx.input(|i| i.key_pressed(Key::Enter))
             && !self.ime
@@ -225,6 +233,10 @@ impl Studio {
                 TextEdit::singleline(&mut self.name).align(Align2::LEFT_CENTER),
             )
             .labelled_by(label.id);
+        if r.has_focus() {
+            ui.painter()
+                .rect_stroke(r.rect, 2, Stroke::new(2., RED), StrokeKind::Inside);
+        }
         let submit = submit
             && (r.has_focus()
                 || r.lost_focus()
@@ -243,7 +255,20 @@ impl Studio {
             ui.colored_label(RED, "作品名を入力してください。");
         }
         if self.form.duplicate {
-            ui.colored_label(RED, &self.error);
+            ui.horizontal(|ui| {
+                ui.colored_label(
+                    RED,
+                    format!("「{}」は使用済みです。", fitted(ui, &self.name, 170., 13.)),
+                );
+                if let Some(next) = &self.form.suggestion
+                    && ui.button(format!("「{next}」を使う")).clicked()
+                {
+                    self.name = next.clone();
+                    self.form.manual = false;
+                    self.focus = true;
+                    self.inspect(false);
+                }
+            });
         }
         ui.label("保存先");
         ui.horizontal(|ui| {
@@ -258,7 +283,7 @@ impl Studio {
                 });
             let b = ui.add_sized([38., 30.], Button::new(""));
             ui.ctx()
-                .accesskit_node_builder(b.id, |n| n.set_label("保存先を選ぶ"));
+                .accesskit_node_builder(b.id, |n| n.set_label("保存先を変更"));
             let p = ui.painter();
             let a = b.rect.center() - vec2(9., 6.);
             p.rect_stroke(
@@ -272,13 +297,20 @@ impl Studio {
                 [a + vec2(0., 4.), a + vec2(18., 4.)],
                 Stroke::new(1.5, DARK),
             );
-            if b.on_hover_text("保存先を選ぶ").clicked() {
+            if b.on_hover_text("保存先を変更").clicked() {
                 self.picker.start(Purpose::Create, self.location.clone())
             }
         });
         path_line(ui, &self.location.join(folder_name(&self.name)), true);
         if !self.error.is_empty() && !self.form.duplicate {
-            ui.colored_label(RED, &self.error);
+            ui.colored_label(
+                RED,
+                format!(
+                    "「{}」{}",
+                    fitted(ui, &self.location.display().to_string(), 162., 13.),
+                    self.error
+                ),
+            );
         }
         ui.label("大きさ");
         let sizes = [
@@ -292,7 +324,7 @@ impl Studio {
         let size = |(w, h)| format!("{w} × {h} px");
         ui.horizontal(|ui| {
             let combo = ComboBox::from_id_salt("preset")
-                .width(165.)
+                .width(138.)
                 .selected_text(if sizes.contains(&current) {
                     size(current)
                 } else {
@@ -307,12 +339,23 @@ impl Studio {
                 });
             ui.ctx()
                 .accesskit_node_builder(combo.response.id, |n| n.set_label("大きさ"));
-            for (label, v) in [("幅", &mut self.width), ("高さ", &mut self.height)] {
+            for (label, v) in [
+                ("幅（px）", &mut self.width),
+                ("高さ（px）", &mut self.height),
+            ] {
                 let l = ui.label(label);
-                ui.add_sized([62., 28.], DragValue::new(v).range(1..=99999))
+                let number = ui
+                    .add_sized([61., 28.], DragValue::new(v).range(1..=99999))
                     .labelled_by(l.id);
+                if number.has_focus() {
+                    ui.painter().rect_stroke(
+                        number.rect,
+                        2,
+                        Stroke::new(2., RED),
+                        StrokeKind::Inside,
+                    );
+                }
             }
-            ui.label("px");
         });
         self.form.size = self.too_large();
         if self.form.size {
@@ -324,7 +367,14 @@ impl Studio {
             ui.radio_value(&mut self.white, false, "透明");
         });
         ui.separator();
-        let action = format!("「{}」を作る", short(&self.name, 12));
+        let action = if self.name.trim().is_empty() {
+            "作成".to_string()
+        } else {
+            format!(
+                "「{}」を作成",
+                fitted(ui, &self.name, ui.available_width() - 210., 14.)
+            )
+        };
         ui.horizontal(|ui| {
             let w = ui.available_width();
             let button = (ui
@@ -354,7 +404,10 @@ impl Studio {
             }
         });
         if self.creating.is_some() {
-            ui.label("作品を作っています…");
+            ui.label(format!(
+                "「{}」を作成中…",
+                fitted(ui, &self.name, 280., 13.)
+            ));
         }
         if self.form.submit && self.form.pending.is_none() {
             self.form.submit = false;

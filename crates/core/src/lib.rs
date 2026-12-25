@@ -351,7 +351,24 @@ impl Editor {
             .layers
             .iter()
             .position(|l| l.id == self.project.workspace.selected)
-            .ok_or("描くレイヤーを選び直してください。")
+            .ok_or("レイヤー一覧から描く先を選んでください。")
+    }
+    pub fn toggle_visibility(&mut self, id: u64) -> Result<(), &'static str> {
+        self.selected()?;
+        let p = &mut self.project;
+        let i = p
+            .layers
+            .iter()
+            .position(|l| l.id == id)
+            .ok_or("レイヤー一覧から描く先を選んでください。")?;
+        self.undo.push(Change::Layers(
+            p.layers.clone(),
+            p.motion.clone(),
+            p.workspace.selected,
+        ));
+        p.layers[i].visible = !p.layers[i].visible;
+        self.redo.clear();
+        Ok(())
     }
     pub fn edit(&mut self, edit: Edit) -> Result<(), &'static str> {
         let i = self.selected()?;
@@ -385,7 +402,7 @@ impl Editor {
             }
             Edit::Delete => {
                 if p.layers.len() == 1 {
-                    return Err("レイヤーを追加してから削除してください。");
+                    return Err("最後のレイヤーは削除できません。");
                 }
                 p.layers.remove(i);
                 p.motion.keys.retain(|k| k.target != id);
@@ -414,7 +431,7 @@ impl Editor {
         let brush = self.project.workspace.brush.clone();
         if !brush.diameter.is_finite() || brush.diameter <= 0. || !at.iter().all(|v| v.is_finite())
         {
-            return Err("描き始められません。ブラシの太さと位置を確認してください。");
+            return Err("ブラシの太さか描画位置を確認してください。");
         }
         self.active = Some(Stroke {
             layer,
@@ -439,7 +456,7 @@ impl Editor {
             .as_mut()
             .ok_or("線が途切れました。もう一度描き始めてください。")?;
         if !to.iter().all(|v| v.is_finite()) {
-            return Err("位置を読み取れません。もう一度描き始めてください。");
+            return Err("ペンの位置を読み取れません。もう一度描いてください。");
         }
         let [a, b] = s.last;
         s.last = to;
