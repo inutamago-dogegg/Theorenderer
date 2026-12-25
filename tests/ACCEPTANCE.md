@@ -1,0 +1,28 @@
+# P0 受け入れ項目
+
+[製品要件](../docs/Theorenderer-P0.md)第1〜3節と[普通のキー](../docs/tasks/p0-motion-keys.md)に対応する。段階4の旧依頼にあった保存確認と復旧方法の選択は、更新後の R7・R9・D80 に従い設けない。実測、環境、未検証範囲は [検証記録](VALIDATION.md) を参照。
+
+実装のパスは `crates/` から。画面は `app/src/ui.rs` の Studio、作品は `app/src/ui/doc.rs` の Doc、核は `core/src/lib.rs`、保存は `core/src/storage.rs` と `core/src/storage/tiles.rs`。試験名は各行の自動確認の範囲を示す。実ウィンドウでの操作の合格とは別に扱う。
+
+| 要件 | 実装箇所と操作結果 | 自動試験 |
+|---|---|---|
+| R1 | 画面 home・enter・open。絵、名前、日時、名前検索、移動した作品の再指定、空の一覧 | shots、management_create_and_missing、search_and_workspace_roundtrip |
+| R2 | 画面 new_dialog・create・picked、app/src/ui/folder.rs。名前、寸法、背景、保存先、同名の拒否、選択の取り消し | management_create_and_missing、folder_cancel_invalid_and_create |
+| R3 | 作品 toolbar・canvas・history、核 Editor の begin_pressure・line_pressure・finish。筆、消しゴム、筆圧、軌跡、タイル単位の履歴 | continuous_stroke、pressure_and_diagonal、cancel_and_noop、stroke_layers_and_keys |
+| R4 | 作品 layers・settings、核 Editor::edit・undo・redo。選択、追加、表示、名前、順序、削除、不透明度 | layers_and_keys、stroke_layers_and_keys、text_field_and_window_close |
+| R5 | 作品 canvas・fit。ポインター中心の拡縮、移動、全体表示、物理画素への整列 | zoom_pan_layout_commands_ime（ホイールと H）、canvas_physical_pixels（等倍、縮小、拡大） |
+| R6 | 作品 initial・body・reset、画面 shortcut。境界、タブの移動と閉鎖、Tab、初期配置 | dock_and_session、zoom_pan_layout_commands_ime |
+| R7 | 画面 leave・finish_leave・picked、作品 flush・poll、保存 Writer・publish。最後の一筆まで非同期で残し、失敗時は移動を止めて別の場所へ保存 | switch_and_create_resume、quit_drains_old_writes_and_last_stroke、save_failure_and_reopen、text_field_and_window_close |
+| R8 | 画面 open、作品 new・canvas、保存 session・read。選択、道具、設定、位置、倍率、欄、時刻を再開 | search_and_workspace_roundtrip、dock_and_session、snapshots_and_recovery、versioned_workspace_and_white |
+| R9 | 保存 resume・previous・recover、作品 restore、核 Editor::restore。続きの自動再開、戻した直後に閉じても取り消し可能。破損時は保存時点と通知 | crash_and_recover、interrupted_recovery_keeps_last_publication、restore_undo_even_after_exit_and_corrupt_fallback、cleanup_preserves_undo_only_tiles |
+| R10 | app/src/main.rs の run、render/src/lib.rs の compose・frame・screen・png、render/src/blend.hlsl。透過、sRGB、異常終了値と理由 | cli_matches_screen、cli_errors、incremental_equals_full、screen_and_png_background |
+| R11 | 画面 shortcut・modal。Ctrl+K、コマンド名で絞り込み、キー表示、Esc | zoom_pan_layout_commands_ime、command_search_executes、shots |
+| 入力と読み上げ | 画面 shortcut・home・modal、作品 toolbar・settings・name_splitters。変換中や入力欄で道具を切り替えない。見出しと操作部品を関連付ける | zoom_pan_layout_commands_ime、text_field_and_window_close、shots、canvas_physical_pixels |
+| 普通のキー | 核 Motion::set、Keyframe、KeyTime、Project::value・opacity、保存 decode_keys・check_kinds・read。対象ID、項目、秒数で評価し、小数を保って描画直前に丸める。並べ替え、同時刻の更新、変更、保存後もIDを保つ。重複IDと未知の項目・時刻は拒否 | layers_and_keys、ordinary_keys_keep_ids_and_fractions、reject_duplicate_and_future_keys、cli_matches_screen |
+
+## 保存と描画の横断確認
+
+- 保存の8段階（準備、画素、動き、作業状態、入口の作成、照合、前版の保持、公開）と破損は failure_at_every_step、corrupt_before_publish、revisions_and_interruption、interrupted_recovery_keeps_last_publication で調べる。
+- 形式の保護と続きの更新は future_formats_are_read_only、replace_broken_recovery_only、recovery_expires_only_after_publish、checkpoint_supersedes_recovery_after_cleanup。作品内の参照、丸ごとの複製と欠損は sparse_writes_and_local_references。長期の大きさは core/examples/retention.rs で別に測る。
+- render/tests/probe.rs の dxil_roundtrip、egui_png、dxc_recompile、warp_draw で DXIL、egui と PNG の画素、SDK 探索パスなしの再コンパイルと診断行番号、WARP を確認する。
+- 試験本体は core/src/tests.rs、app/src/ui/tests.rs、app/tests/cli.rs、render/src/lib.rs、render/tests/probe.rs。画面はウィンドウを作らず、フォルダ選択結果と入力イベントを試験側から渡す。
