@@ -5,7 +5,7 @@
 ## 読む順番
 
 1. [Theorenderer-Implementation.md](docs/Theorenderer-Implementation.md)　仕様が重なるときの優先順、P0〜P5の開発順と完了条件
-2. [Theorenderer-UX.md](docs/Theorenderer-UX.md)　画面と操作。D42〜D45、D47〜D49、D62〜D71は未決。D46はCで確定
+2. [Theorenderer-UX.md](docs/Theorenderer-UX.md)　画面と操作。D42、D44、D46〜D49は確定、D62は一部確定。D43、D45、D63〜D71は未決。配置の案は [Theorenderer-Layout.md](docs/Theorenderer-Layout.md)
 3. [Theorenderer-Drawing.md](docs/Theorenderer-Drawing.md)、[Theorenderer-Architecture.md](docs/Theorenderer-Architecture.md)、[Theorenderer-AI-and-Project-Format.md](docs/Theorenderer-AI-and-Project-Format.md)
 4. 必要に応じて `docs/` の残り
 
