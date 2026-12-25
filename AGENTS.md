@@ -1,6 +1,6 @@
 # Theorenderer
 
-映像と絵を作るWindowsアプリ。3D空間、画面内の描画、独立した2D作品を同じ作品形式で扱う。まだ仕様と試作だけで、製品のコードはない。
+映像と絵を作るWindowsアプリ。3D空間、画面内の描画、独立した2D作品を同じ作品形式で扱う。製品版はP0([Theorenderer-P0.md](docs/Theorenderer-P0.md))から作り始めた。
 
 ## 読む順番
 
