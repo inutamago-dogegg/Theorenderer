@@ -7,24 +7,24 @@ body:not(.coast) .only3,.coast .old,.coast.move #options,.coast.move #medium,.co
 .coords{display:flex;gap:4px}.coords input{width:59px!important;display:block}.coast #prop .row{margin-top:7px}.coast #prop input[type=range]{min-width:30px;flex:1;width:75px}
 #sceneBar input{width:83px}.flow{display:flex;gap:12px;align-items:center;justify-content:center;height:100%}.flow b{padding:14px;background:#edeae6;border-top:3px solid #ce311d}
 #scene3{color:#fff;background:#494943}.coast #prop h3{overflow-wrap:anywhere}
-#catalog,#agentBox{width:min(850px,90vw);max-height:90vh;background:#edeae6}#fxGrid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:12px 0}#fxGrid button{width:100%;text-align:left;margin:2px 0}.fxrow{padding:6px 0;border-bottom:1px solid #aaa}.fxrow button{float:right;padding:1px 6px}.coast #prop .fxrow input[type=range]{width:96%;display:block}#stackBox{border-top:1px solid #aaa;margin-top:8px}.flow{overflow:auto;justify-content:start;padding:12px}.flow>*{flex-shrink:0}#agentBox textarea{display:block;width:100%;margin:8px 0}#agentBox p{white-space:pre-wrap}#agentBox select{max-width:300px}#agentBox input[type=text]{width:350px}.coast #side #prop{max-height:55vh}.axes button{flex:1;padding:4px}.coast #layers{user-select:none}.coast #layers .active button.grow{font-weight:bold}.coast #layers .active{background:#ffe6cd}#edge3[hidden]{display:none!important}#depth3{accent-color:#ce311d}</style>
-<header><b><i></i>Theorenderer</b><button class=mode onclick="mode('A')">制作</button><button class=mode onclick="mode('B')">資料</button><button class=mode onclick="mode('C')">ノード</button><div class=grow></div><select id=scene3 onchange="switchScene();this.blur()"><option>天窓海岸</option><option>潮見の水路</option></select><div class=grow></div><button class=only3 onclick="openAi3()">AI に依頼</button><button class=old onclick="compare()">案を比較</button><button onclick="help.showModal()">操作一覧</button><button class=on onclick="save()">PNG 書き出し</button></header>
-<nav><button id=undo onclick="undoIt()">↶</button><button id=redo onclick="undoIt(true)">↷</button><select id=medium aria-label="描画モード" onchange="setMedium(this.value)"><option value=r>ラスター</option><option value=v>ベクター</option></select><div class="row only3" id=sceneBar>色調<select id=tone3 onchange="snapshot();p.tone=this.selectedIndex;draw()"><option>晴天</option><option>夕映え</option><option>青写真</option><option>白黒</option></select><input type=range id=amt3 title="色調の強さ" onpointerdown="snapshot()" oninput="p.amount=+this.value;draw()">視点<input type=range min=1 max=8 step=.1 id=eye3 onpointerdown="snapshot()" oninput="p.eye=+this.value;draw()"><button onclick="sea.sphere()">＋ 球</button><label class=btn>GLB を配置<input hidden type=file accept=".glb" onchange="if(this.files[0])sea.importModel(this.files[0]);this.value=''"></label></div><div id=options class=row></div><button id=custom onclick="presetUI()">ブラシ設定</button><div class=grow></div><button onclick="zoom(.8)">−</button><button id=scale onclick="fit()"></button><button onclick="zoom(1.25)">＋</button><button onclick="fit()">全体表示</button></nav>
+#catalog,#agentBox{width:min(850px,90vw);max-height:90vh;background:#edeae6}#fxGrid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:12px 0}#fxGrid button{width:100%;text-align:left;margin:2px 0}.fxrow{padding:6px 0;border-bottom:1px solid #aaa}.fxrow button{float:right;padding:1px 6px}.coast #prop .fxrow input[type=range]{width:96%;display:block}#stackBox{border-top:1px solid #aaa;margin-top:8px}.flow{overflow:auto;justify-content:start;padding:12px}.flow>*{flex-shrink:0}#agentBox textarea{display:block;width:100%;margin:8px 0}#agentBox p{white-space:pre-wrap}#agentBox select{max-width:300px}#agentBox input[type=text]{width:350px}.coast #side #prop{max-height:55vh}.axes button{flex:1;padding:4px}.coast #layers{user-select:none}.coast #layers .active button.grow{font-weight:bold}.coast #layers .active{background:#ffe6cd}#edge3[hidden]{display:none!important}#depth3{accent-color:#ce311d}#views3{position:absolute;top:3px;left:12px;z-index:4}#handles{position:absolute;z-index:3;pointer-events:none;filter:drop-shadow(1px 1px 2px #20212a)}#handles [data-h]{pointer-events:all;cursor:move}#handles [data-h]:hover{stroke:#ffed41;fill:#ffed41}#thumb{position:absolute;right:10px;bottom:10px;width:23%;border:2px solid white;z-index:4;cursor:pointer}#frameLabel{position:absolute;right:12px;bottom:12px;background:#222b;color:white;padding:2px 7px;z-index:5;pointer-events:none}#where{max-width:50%}#workInfo button{font-size:12px}</style>
+<header><b><i></i>Theorenderer</b><button class=mode onclick="mode('A')">制作</button><button class=mode onclick="mode('B')">資料</button><button class=mode onclick="mode('C')">ノード</button><div class=grow></div><select id=scene3 onchange="switchScene();this.blur()"><option>天窓海岸</option><option>潮見の水路</option></select><div class=grow></div><button class=only3 onclick="openAi3()">モデルを置換</button><button class=old onclick="compare()">案を比較</button><button onclick="help.showModal()">操作一覧</button><button class=on onclick="save()">PNG 書き出し</button></header>
+<nav><button id=undo onclick="undoIt()">↶</button><button id=redo onclick="undoIt(true)">↷</button><select id=medium aria-label="描画モード" onchange="setMedium(this.value)"><option value=r>ラスター</option><option value=v>ベクター</option></select><div class="row only3" id=sceneBar>色調<select id=tone3 onchange="snapshot();p.tone=this.selectedIndex;draw()"><option>晴天</option><option>夕映え</option><option>青写真</option><option>白黒</option></select><input type=range id=amt3 title="色調の強さ" onpointerdown="snapshot()" oninput="p.amount=+this.value;draw()"><input hidden type=range min=1 max=8 step=.1 id=eye3 onpointerdown="snapshot()" oninput="p.eye=+this.value;draw()"><button onclick="sea.sphere()">＋ 球</button><label class=btn>GLB を配置<input hidden type=file accept=".glb" onchange="if(this.files[0])sea.importModel(this.files[0]);this.value=''"></label></div><div id=options class=row></div><button id=custom onclick="presetUI()">ブラシ設定</button><div class=grow></div><button onclick="zoom(.8)">−</button><button id=scale onclick="fit()"></button><button onclick="zoom(1.25)">＋</button><button onclick="fit()">全体表示</button></nav>
 <main id=main><div id=tools class=rail></div>
-<aside id=board><h3>参考画像<div class=grow></div><label class=btn>追加<input type=file accept="image/*" hidden multiple onchange="upload(this,true)"></label></h3><div class=pad><div id=refs></div><div class=row><input type=color id=sample><button onclick="ink($('sample').value)">描画色に</button><button class=old onclick="snapshot();p.sky=$('sample').value;render()">空の色に</button></div><textarea id=memo rows=3 placeholder="気になったところ" oninput="refs[ri].memo=this.value"></textarea><div id=votes class=row></div></div></aside>
-<div id=stage><div id=where style="position:absolute;top:3px;left:16px;color:white;font-size:12px;z-index:2;background:#393936;padding:3px 9px;pointer-events:none"></div><canvas id=art width=1600 height=900></canvas><canvas hidden id=edge3 width=1600 height=900 style="position:absolute;pointer-events:none;filter:drop-shadow(0 0 1px #08314b)"></canvas><label class=only3 style="position:absolute;right:12px;top:3px;background:#393936;color:white;padding:3px 7px;z-index:2"><input id=edgeToggle checked type=checkbox onchange="outline()">選択の輪郭</label><div id=brush></div></div>
+<aside id=board><h3>参考画像<div class=grow></div><label class=btn>追加<input type=file accept="image/*" hidden multiple onchange="upload(this,true)"></label></h3><div class=pad><div id=refs></div><div class=row><input type=color id=sample><button onclick="ink($('sample').value)">描画色に</button><button class=old onclick="snapshot();p.sky=$('sample').value;render()">空の色に</button></div><textarea id=memo rows=3 placeholder="気になったところ" oninput="refs[ri].memo=this.value"></textarea><div id=votes class=row></div><h3>好きな部分を残す</h3><div id=refTitle></div><input id=origin3 placeholder="出典・URL" oninput="refs[ri].origin=this.value" style="width:100%"><div class=row><select id=kind3><option>配色</option><option>光</option><option>形</option><option>構図</option><option>質感</option><option>動き</option><option>モチーフ</option><option>その他</option></select><button onclick="like3()">＋ 記録</button></div><textarea id=likeText rows=2 placeholder="好きな理由（空欄でも可）"></textarea><h3>記録した部分</h3><input id=findLike placeholder="分類・出典・メモで絞り込み" oninput="showLikes()" style="width:100%"><div id=likes3></div></div></aside>
+<div id=stage><div id=views3><button id=workButton onclick="workMode(true)">シーン</button><button id=outButton onclick="workMode(false)">完成画面</button> <span id=workInfo><button onclick="focusObj()">選択へ F</button><button onclick="orbit={a:.49,b:.38,d:17,c:[0,2,-3]};fit();draw()">視点を戻す</button></span></div><svg id=handles viewBox="0 0 1600 900"></svg><canvas id=thumb width=320 height=180 hidden onclick="workMode(false)"></canvas><span id=frameLabel hidden>完成画面</span><div id=where style="position:absolute;top:3px;left:16px;color:white;font-size:12px;z-index:2;background:#393936;padding:3px 9px;pointer-events:none"></div><canvas id=art width=1600 height=900></canvas><canvas hidden id=edge3 width=1600 height=900 style="position:absolute;pointer-events:none;filter:drop-shadow(0 0 1px #08314b)"></canvas><label class=only3 style="position:absolute;right:12px;top:3px;background:#393936;color:white;padding:3px 7px;z-index:2"><input id=edgeToggle checked type=checkbox onchange="outline()">選択の輪郭</label><div id=brush></div></div>
 <aside id=side><div id=prop></div><h3>レイヤー<div class=grow></div><label class=btn>画像を配置<input type=file accept="image/*" hidden onchange="upload(this,false)"></label><button onclick="add()" title="新しい描画レイヤー">＋</button></h3><div id=layers></div><div class="pad row"><button onclick="order(1)">上へ</button><button onclick="order(-1)">下へ</button><button onclick="duplicate()">複製</button><button onclick="removeLayer()">削除</button></div></aside>
 <div id=dock><div id=net></div><div class=row style="padding:5px 10px"><button id=play onclick="pause()">▶</button><button onclick="seek(0)">|◀</button><span id=clock></span><small class=opt>6秒　30 fps</small><input style="flex:1" type=range id=time min=0 max=179 oninput="seek(+this.value)"><button id=key onclick="key()">キーを追加</button><button id=expand onclick="expanded=!expanded;timeline();resize()">時間軸</button></div><div id=tracks></div></div>
 </main><footer><span id=info></span><div class=grow></div><span id=pos></span><span>　1600 × 900 px</span></footer>
-<dialog id=settings style='width:390px'><button style='float:right' onclick='settings.close()'>閉じる</button><h2>ブラシ設定</h2><div id=controls></div><hr><div class=row><input id=pn placeholder='設定名'><button onclick='keep()'>現在の設定を登録</button></div><div id=presets></div></dialog><dialog id=help><button style="float:right" onclick="help.close()">閉じる</button><h2>操作一覧</h2><p class=only3>天窓海岸　Shift は一覧順に範囲選択、Ctrl は個別の追加・解除。Ctrl を押したままなぞると連続選択。Ctrl+A は全3D、Esc は解除または移動の中止。Alt＋ホイールで前後、Shift 併用で微調整。「奥行 Z」では下にドラッグすると手前へ移動します。V で物体を選び、ドラッグで移動します。Z は奥行きです。色を選ぶと混合率が 100% になります。右側でシェーダーと強さを変更できます。配置キーは位置と倍率を記録します。手描きは ＋ で追加した平面レイヤーに描けます。GLB は非圧縮の形状と基本色に対応します。</p><p>1 制作　2 資料　3 ノード　／　Space 再生・停止　← → 1コマ　Ctrl Z / Ctrl Y</p><p>V 移動　B ブラシ　P ドット　E 消しゴム　I スポイト　L 直線　R 長方形　O 楕円　T 文字　H 手のひら</p><p>[ ] 太さ　Alt＋クリック 色を採る　ホイール 拡大・縮小　中ボタン 画面移動</p><p>図形はドラッグ、文字はクリックで配置。Vで動かし、右側で再編集できます。水門は扉・歯車・支柱を選んで描けます。輪郭の内側に制限した線は、はみ出し可にすると隠れた部分も表示されます。上段でラスターとベクターを選び、Bで描きます。Eは現在のモードの消しゴムを選びます。ラスターでは部分消去、ベクターではBで描いた線を一本ずつ消去します。図形の削除はレイヤーから行います。画面全体に自由に描くときはレイヤーの＋を押してください。ドットは1600×900の画素に揃います。</p><p>資料の画像をクリックして色を採ります。ノードは左の出力から中央の入力へ接続。水門の開度を手で調整するとキー駆動に戻ります。</p><p>操作検討用のHTMLです。画像は端末内で扱います。再読み込みで作業内容は消えるため、必要な絵はPNGに書き出してください。</p></dialog>
+<dialog id=settings style='width:390px'><button style='float:right' onclick='settings.close()'>閉じる</button><h2>ブラシ設定</h2><div id=controls></div><hr><div class=row><input id=pn placeholder='設定名'><button onclick='keep()'>現在の設定を登録</button></div><div id=presets></div></dialog><dialog id=help><button style="float:right" onclick="help.close()">閉じる</button><h2>操作一覧</h2><p class=only3>天窓海岸　Shift は一覧順に範囲選択、Ctrl は個別の追加・解除。Ctrl を押したままなぞると連続選択。Ctrl+A は全3D、Esc は解除または移動の中止。Alt＋ホイールで前後、Shift 併用で微調整。シーンでは矢印や面をドラッグ。Alt＋左ドラッグで周回、中ドラッグで平行移動、Fで選択対象へ。重なりは同じ場所を再クリック。V で物体を選び、ドラッグで移動します。Z は奥行きです。色を選ぶと混合率が 100% になります。右側でシェーダーと強さを変更できます。配置キーは位置と倍率を記録します。手描きは ＋ で追加した平面レイヤーに描けます。GLB は非圧縮の形状と基本色に対応します。</p><p>1 制作　2 資料　3 ノード　／　Space 再生・停止　← → 1コマ　Ctrl Z / Ctrl Y</p><p>V 移動　B ブラシ　P ドット　E 消しゴム　I スポイト　L 直線　R 長方形　O 楕円　T 文字　H 手のひら</p><p>[ ] 太さ　Alt＋クリック 色を採る　ホイール 拡大・縮小　中ボタン 画面移動</p><p>図形はドラッグ、文字はクリックで配置。Vで動かし、右側で再編集できます。水門は扉・歯車・支柱を選んで描けます。輪郭の内側に制限した線は、はみ出し可にすると隠れた部分も表示されます。上段でラスターとベクターを選び、Bで描きます。Eは現在のモードの消しゴムを選びます。ラスターでは部分消去、ベクターではBで描いた線を一本ずつ消去します。図形の削除はレイヤーから行います。画面全体に自由に描くときはレイヤーの＋を押してください。ドットは1600×900の画素に揃います。</p><p>資料の画像をクリックして色を採ります。ノードは左の出力から中央の入力へ接続。水門の開度を手で調整するとキー駆動に戻ります。</p><p>操作検討用のHTMLです。画像は端末内で扱います。再読み込みで作業内容は消えるため、必要な絵はPNGに書き出してください。</p></dialog>
 <dialog id=compareBox><div class=row><h2>本編と比べる</h2><div class=grow></div><small>サンプル 2案・AI通信なし</small><button onclick="candidate=1;preview()">案 A</button><button onclick="candidate=2;preview()">案 B</button></div><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><div>本編<canvas id=orig></canvas></div><div><span id=which></span><canvas id=variant></canvas></div></div><div class=row id=diff></div><div class=row><button onclick="pause()" id=sync>同期再生</button><div class=grow></div><button onclick="compareBox.close()">キャンセル</button><button class=on onclick="accept()">チェックした変更を適用</button></div></dialog>
 <dialog id=catalog><button style="float:right" onclick="catalog.close()">閉じる</button><h2>シェーダーを追加</h2><span id=fxCount></span>　<label><input type=checkbox id=replaceFx>今の効果を置き換える</label><div id=fxGrid></div>動きは ▶ で再生。残像は配置キーが2つ以上あると軌跡を追います。<br>水面と SSR は画面内の反射、レイ反射は朱色の太陽との交差のみ。最大8個。</dialog><dialog id=agentBox><button style="float:right" onclick="agentBox.close()">閉じる</button><h2>選択した物体を編集</h2><p id=target3></p>
-<div class=row>同じ位置に置き換え<select id=source3></select><button onclick="swapNow()">置き換える</button><label class=btn>GLB で置換<input type=file hidden accept=".glb" onchange="if(this.files[0])sea.importModel(this.files[0],true);this.value=''"></label></div>
-<hr><h3>AI に依頼</h3><select id=route3 onchange="routeUI()"><option value=resume>Codex の既存セッション</option><option value=new>Codex の新規セッション</option><option value=inline>アプリ内で相談（Codex・単発）</option><option value=manual>ChatGPT などにコピー</option></select> <input id=thread3 placeholder="Codex セッションID（UUID）" type=text>
+<div class=row>座標・回転・倍率を保って置換<select id=source3></select><button onclick="swapNow()">置き換える</button><label class=btn>GLB で置換<input type=file hidden accept=".glb" onchange="if(this.files[0])sea.importModel(this.files[0],true);this.value=''"></label></div>
+<div hidden><hr><h3>AI に依頼</h3><select id=route3 onchange="routeUI()"><option value=resume>Codex の既存セッション</option><option value=new>Codex の新規セッション</option><option value=inline>アプリ内で相談（Codex・単発）</option><option value=manual>ChatGPT などにコピー</option></select> <input id=thread3 placeholder="Codex セッションID（UUID）" type=text>
 <textarea id=query3 rows=3 placeholder="例　球を同じ位置の糸杉に置き換えて、淡い青の輪郭光をつけて"></textarea>
 <button id=send3 class=on onclick="ask3()">送信</button> <button onclick="copy3()">依頼文をコピー</button> <button onclick="example3()">置換例を試す</button>
 <p id=notice3></p><details><summary>送信内容を確認</summary><textarea readonly id=packet3 rows=5></textarea></details>
-<textarea id=reply3 rows=3 placeholder="AI からの JSON を貼り付けるか、送信後の返答を確認"></textarea><button onclick="check3()">変更内容を確認</button><p id=plan3></p><button class=on hidden id=apply3 onclick="commit3()">選択した物体に適用</button></dialog><script>
+<textarea id=reply3 rows=3 placeholder="AI からの JSON を貼り付けるか、送信後の返答を確認"></textarea><button onclick="check3()">変更内容を確認</button><p id=plan3></p><button class=on hidden id=apply3 onclick="commit3()">選択した物体に適用</button></div></dialog><script>
 const $=s=>document.getElementById(s),ctx=$('art').getContext('2d'),colors=['#83cde1','#ffb386','#889ee1'],names=['空と光','海面','水門','帆船','HUD'],labels=['太陽高度','波の強さ','水門の開度','船の位置','HUD 不透明度'],fresh=()=>({paint:{},gate:['#336261','#ab5b31','#edc38a'],v:[65,48,36,33,90],sky:colors[0],on:[1,1,1,1,1],lock:[0,0,0,0,1],keys:[{},{},{},{},{}],wire:0,speed:2}),copy=structuredClone;
 let p=fresh(),hist=[],m='A',sel=2,chosen=2,t=35,playing=false,ab=false,proposal=null,ri=0,pick='',refs=[],pending=false;
 function val(q,i,f=t){if(i==2&&q.wire)return 50+43*Math.sin(f/180*Math.PI*2*q.speed);let k=Object.keys(q.keys[i]).map(Number).sort((a,b)=>a-b),a=k.filter(x=>x<=f).pop()??k[0],b=k.find(x=>x>=f)??a;return k.length?(a==b?q.keys[i][a]:q.keys[i][a]+(q.keys[i][b]-q.keys[i][a])*(f-a)/(b-a)):q.v[i]}
@@ -89,13 +89,13 @@ function add(l=blank()){snapshot();p.layers.push(l);idx=p.layers.length-1;render
 function removeLayer(){if(!L())return;snapshot();p.layers.splice(idx,1);idx=p.layers.length-1;render()}
 function order(n){if(!L()||!p.layers[idx+n])return;snapshot();let a=p.layers;[a[idx],a[idx+n]]=[a[idx+n],a[idx]];idx+=n;render()}
 function duplicate(){if(!L())return;let a=copy(L());a.x+=16;a.y+=16;a.name+=' コピー';add(a)}
-function upload(el,ref){for(let f of el.files){let a=new Image;a.onload=()=>{if(ref){refs.unshift({src:a.src});ri=0;board()}else{let w=Math.min(a.width,1200,730*a.width/a.height);add({kind:10,name:f.name,on:true,alpha:100,x:80,y:60,w,h:w*a.height/a.width,id:pics.push(a)-1});setTool(0)}};a.src=URL.createObjectURL(f)}el.value=''}
+function upload(el,ref){for(let f of el.files){let a=new Image;a.onload=()=>{if(ref){refs.unshift({src:a.src,name:f.name});ri=0;board()}else{let w=Math.min(a.width,1200,730*a.width/a.height);add({kind:10,name:f.name,on:true,alpha:100,x:80,y:60,w,h:w*a.height/a.width,id:pics.push(a)-1});setTool(0)}};a.src=URL.createObjectURL(f)}el.value=''}
 function layer(a){let out=a.kind==1?temp:mask,x=out.getContext('2d');x.clearRect(0,0,1600,900);x.save();x.translate(a.x,a.y);if(a.kind==1){for(let b of a.marks.filter(b=>!b.vector).concat(a.marks.filter(b=>b.vector))){x.save();x.globalAlpha=b.alpha/100;x.strokeStyle=x.fillStyle=b.color;x.lineWidth=b.width;x.lineCap=b.tip||'round';x.lineJoin=b.tip=='square'?'bevel':'round';if(b.kind==3)x.globalCompositeOperation='destination-out';let prev=b.pts[0];x.beginPath();x.moveTo(...prev);for(let pt of b.pts){if(b.kind==2){let n=b.width,d=Math.max(1,Math.ceil(Math.hypot(pt[0]-prev[0],pt[1]-prev[1])/n*2));for(let i=0;i<=d;i++)x.rect(...pt.map((v,j)=>Math.floor((prev[j]+(v-prev[j])*i/d)/n)*n),n,n)}else x.lineTo(...pt);prev=pt}if(b.kind==2)x.fill();else if(b.pts.length==1){x.beginPath();x.arc(...prev,b.width/2,0,7);x.fill()}else x.stroke();x.restore()}}
 else if(a.kind==10)x.drawImage(pics[a.id],0,0,a.w,a.h);else{x.fillStyle=x.strokeStyle=a.color;x.lineWidth=a.width;x.beginPath();if(a.kind==5){x.moveTo(0,0);x.lineTo(a.w,a.h)}if(a.kind==6)x.rect(0,0,a.w,a.h);if(a.kind==7)x.ellipse(a.w/2,a.h/2,Math.abs(a.w/2),Math.abs(a.h/2),0,0,7);if(a.kind==8){x.font=(a.bold?'bold ':'')+a.font+'px "Yu Gothic UI",sans-serif';x.textBaseline='top';x.fillText(a.text,0,0)}else if(a.fill&&a.kind!=5)x.fill();else x.stroke()}x.restore();if(a.kind!=1&&a.marks?.length){coat(x,a.marks,new DOMMatrix().translate(a.x,a.y),a)}return out}
-function compose(c,q){if(q.objects){let x=c.getContext('2d');x.clearRect(0,0,1600,900);x.drawImage(view3(q),0,0)}else if(q.hide){c.width=1600;c.height=900}else paint(c,q,t);let x=c.getContext('2d');x.setTransform(1,0,0,1,0,0);for(let a of q.layers)if(a.on){x.globalAlpha=cl(a.alpha,0,100)/100;x.drawImage(layer(a),0,0)}x.globalAlpha=1}
-function draw(){compose(canvas,p);$('time').value=t;$('clock').textContent='0'+Math.floor(t/30)+':'+String(t%30).padStart(2,'0');document.querySelectorAll('.track i').forEach(n=>n.style.left=t/179*100+'%');$('key').textContent=(t in p.keys[sel]?'キーを削除':'キーを追加');if($('val')){$('val').value=Math.round(val(p,sel));$('percent').textContent=$('val').value+'%'}if(p.objects)refresh3();outline();if($('compareBox').open)preview()}
-function setTool(i){if(i==2&&vector){tool=2;setMedium('r');return}tool=i;canvas.classList.toggle('pixel',i==2);$('brush').style.display='none';opts();render()}
-function status(){document.body.classList.toggle('move',tool==0);if(p.objects&&!L()){$('where').textContent=p.empty?'未選択':(selection().length>1?selection().length+'件　基準：':'選択中　')+current().name;msg(tool==0?'ドラッグで移動　Alt＋ホイールで前後　Shift 範囲　Ctrl 追加・解除　Esc 解除':'描画する場合はレイヤーの ＋ で描画レイヤーを追加');return}$('where').textContent='描く先　'+paintTarget()+(vector&&tool==3?'　線を一本消す':'')+(tool==3&&$('erase')?'　'+$('erase').selectedOptions[0].textContent:'');msg(tools[tool]+'　/　'+paintTarget()+(m=='C'?'　　水門：'+(p.wire?'周期':'開度キー'):'') )}
+function compose(c,q){if(q.objects){let x=c.getContext('2d');x.clearRect(0,0,1600,900);x.drawImage(outputOnly?sea.draw(q):view3(q),0,0)}else if(q.hide){c.width=1600;c.height=900}else paint(c,q,t);let x=c.getContext('2d');x.setTransform(1,0,0,1,0,0);for(let a of q.layers)if(a.on&&(!q.objects||!work||outputOnly)){x.globalAlpha=cl(a.alpha,0,100)/100;x.drawImage(layer(a),0,0)}x.globalAlpha=1}
+function draw(){compose(canvas,p);$('time').value=t;$('clock').textContent='0'+Math.floor(t/30)+':'+String(t%30).padStart(2,'0');document.querySelectorAll('.track i').forEach(n=>n.style.left=t/179*100+'%');$('key').textContent=(t in p.keys[sel]?'キーを削除':'キーを追加');if($('val')){$('val').value=Math.round(val(p,sel));$('percent').textContent=$('val').value+'%'}if(p.objects)refresh3();outline();tabUI();if($('compareBox').open)preview()}
+function setTool(i){if(work&&i!==0&&i!==9){work=false;dx=dy=0;zoomK=1}if(i==2&&vector){tool=2;setMedium('r');return}tool=i;canvas.classList.toggle('pixel',i==2);$('brush').style.display='none';opts();render()}
+function status(){document.body.classList.toggle('move',tool==0);if(p.objects&&!L()){$('where').textContent=p.empty?'未選択':(selection().length>1?selection().length+'件　基準：':'選択中　')+current().name;msg(work?'Alt＋左ドラッグ 周回　中ドラッグ 平行移動　ホイール 距離　F 選択へ　矢印・面をドラッグ':tool==0?'ドラッグで移動　Alt＋ホイールで前後　Shift 範囲　Ctrl 追加・解除　Esc 解除':'描画する場合はレイヤーの ＋ で描画レイヤーを追加');return}$('where').textContent='描く先　'+paintTarget()+(vector&&tool==3?'　線を一本消す':'')+(tool==3&&$('erase')?'　'+$('erase').selectedOptions[0].textContent:'');msg(tools[tool]+'　/　'+paintTarget()+(m=='C'?'　　水門：'+(p.wire?'周期':'開度キー'):'') )}
 function ink(v){color=v;opts()}
 function opts(){tools[3]=vector?'ベクター消しゴム':'ラスター消しゴム';$('custom').hidden=![1,2,3].includes(tool);$('tools').innerHTML=tools.map((s,i)=>'<button data-key="'+short[i]+'" aria-label="'+s+'" title="'+s+' ('+short[i]+')" onclick="setTool('+i+')" class="'+(i==tool?'on':'')+'"><svg viewBox="0 0 24 24"><path d="'+icons[i]+'"/></svg></button>').join('');
 $('options').innerHTML='<div class=group><b>'+tools[tool]+'</b></div><input aria-label="描画色" type=color value="'+color+'" oninput="color=this.value">'+([1,2,3,5,6,7].includes(tool)?'太さ <input aria-label="太さ" type=number min=1 max=300 value="'+(tool==2?pixel:size)+'" onchange="if(tool==2)pixel=cl(+this.value,1,300);else size=cl(+this.value,1,300);opts()"> px　':'')+([6,7].includes(tool)?'<label><input type=checkbox '+(solid?'checked':'')+' onchange="solid=this.checked">塗りつぶし</label>':'')+([0,4,9].includes(tool)?'':'不透明度<input type=range min=1 max=100 value="'+opacity+'" oninput="opacity=+this.value;this.nextSibling.textContent=opacity+\'%\'"><span>'+opacity+'%</span>')+'<div class=opt>'+['#272725','#ffffff','#fff2c6','#953e30','#fa5036','#306675','#154dc7','#477257'].map(v=>'<button class=chip title="'+v+'" style="background:'+v+'" onclick="ink(this.title)"></button>').join('')+'</div>'}
@@ -113,7 +113,7 @@ $('prop').append(el);$('clip').selectedIndex=+!!u.free;$('clip').onchange=e=>{sn
 $('fold').ontoggle=e=>{if(e.target.isConnected)fold=e.target.open};for(let [name,attr] of [['inkshow','noInk'],['maskshow','noMask']])$(name).onchange=e=>{snapshot();u[attr]=!e.target.checked;draw()};
 let btn=document.createElement('button');btn.style.margin='0 10px 8px';btn.textContent='加筆をすべて消す';btn.disabled=!lines.some(b=>!b.mask);btn.onclick=()=>{snapshot();if(a)a.marks=lines.filter(b=>b.mask);else p.paint[target()]=lines.filter(b=>b.mask);render()};$('prop').append(btn)}
 if(p.objects)coastUI(item);else { $('layers').nextElementSibling.style.display='';if(m=='C')graph()}timeline();resize();status();draw()}
-function resize(){let s=$('stage'),r=s.getBoundingClientRect();z=Math.min((r.width-36)/1600,(r.height-36)/900)*zoomK;Object.assign(canvas.style,{width:1600*z+'px',height:900*z+'px',left:(r.width-1600*z)/2+dx+'px',top:(r.height-900*z)/2+dy+'px'});$('edge3').style.cssText=canvas.style.cssText+';position:absolute;pointer-events:none;filter:drop-shadow(0 0 1px #123)';$('scale').textContent=Math.round(z*100)+'%';if(m=='C'&&!p.objects)wire()}
+function resize(){let s=$('stage'),r=s.getBoundingClientRect();z=Math.min((r.width-36)/1600,(r.height-36)/900)*zoomK;Object.assign(canvas.style,{width:1600*z+'px',height:900*z+'px',left:(r.width-1600*z)/2+dx+'px',top:(r.height-900*z)/2+dy+'px'});$('edge3').style.cssText=canvas.style.cssText+';position:absolute;pointer-events:none;filter:drop-shadow(0 0 1px #123)';$('handles').style.cssText=canvas.style.cssText+';position:absolute;pointer-events:none;display:none';if(p.objects)gizmo();$('scale').textContent=Math.round(z*100)+'%';if(m=='C'&&!p.objects)wire()}
 function zoom(n){zoomK=cl(zoomK*n,.25,25);resize()}
 function fit(){zoomK=1;dx=dy=0;resize()}
 function mode(v){m=v;$('main').className=v;document.querySelectorAll('.mode').forEach((a,i)=>a.classList.toggle('on','ABC'[i]==v));if(v=='B')board();if(v=='C'){idx=-1;sel=2}render()}
@@ -129,9 +129,9 @@ function keep(){presets.push({name:$('pn').value||'設定 '+(presets.length+1),t
 function restore(i){({tool,size,pixel,opacity,tip,smooth,color}=presets[i]);setTool(tool);$('settings').close()}
 function point(e){let r=canvas.getBoundingClientRect();return [Math.floor((e.clientX-r.left)/z),Math.floor((e.clientY-r.top)/z)]}
 function sample(c,x,y){return '#'+[...c.getContext('2d').getImageData(x,y,1,1).data.slice(0,3)].map(i=>i.toString(16).padStart(2,'0')).join('')}
-canvas.onwheel=e=>{e.preventDefault();if(gesture)return;if(p.objects&&!L()&&!p.empty&&tool===0&&e.altKey){stop();let now=performance.now();if(!lastWheel||now-lastWheel>350)snapshot();lastWheel=now;depthMove(-Math.sign(e.deltaY)*(e.shiftKey?.05:.5));return}let [x,y]=point(e),k=z;zoom(e.deltaY<0?1.22:1/1.22);dx+=(x-800)*(k-z);dy+=(y-450)*(k-z);resize()};
+canvas.onwheel=e=>{e.preventDefault();if(gesture)return;if(work&&p.objects){orbit.d=cl(orbit.d*Math.exp(Math.sign(e.deltaY)*.115),.4,115);cycle=null;draw();return}if(p.objects&&!L()&&!p.empty&&tool===0&&e.altKey){stop();let now=performance.now();if(!lastWheel||now-lastWheel>350)snapshot();lastWheel=now;depthMove(-Math.sign(e.deltaY)*(e.shiftKey?.05:.5));return}let [x,y]=point(e),k=z;zoom(e.deltaY<0?1.22:1/1.22);dx+=(x-800)*(k-z);dy+=(y-450)*(k-z);resize()};
 canvas.onpointerdown=e=>{if(e.button==2)return;let [x,y]=point(e),k=e.button==1?9:e.altKey?4:tool;canvas.setPointerCapture(e.pointerId);gesture={k,x,y,sx:e.clientX,sy:e.clientY,dx,dy};if(k==9)return;stop();if(k==4){ink(sample(canvas,x,y));gesture=null;return}
-if(k==0){idx=p.layers.findLastIndex(a=>a.on&&layer(a).getContext('2d').getImageData(x,y,1,1).data[3]);if(!L()&&p.objects){start3(hit3(x,y),e);return}if(!L()){sel=x<330&&y<120?4:Math.abs(x-(115+10.5*val(p,3))*1.25)<104&&y>500&&y<780?3:x>610&&x<1150&&y>160&&y<650?2:y>560?1:0;for(let i of [1,2,0])if(p.on[2]&&!p.hide){paint(mask,p,t,'g'+i);if(mask.getContext('2d').getImageData(x,y,1,1).data[3]){sel=2;gatePart=i;break}}if(sel!=3)gesture=null}else{gesture.ax=L().x;gesture.ay=L().y}if(gesture)snapshot()}
+if(k==0){idx=work?-1:p.layers.findLastIndex(a=>a.on&&layer(a).getContext('2d').getImageData(x,y,1,1).data[3]);if(!L()&&p.objects){start3(hit3(x,y),e);return}if(!L()){sel=x<330&&y<120?4:Math.abs(x-(115+10.5*val(p,3))*1.25)<104&&y>500&&y<780?3:x>610&&x<1150&&y>160&&y<650?2:y>560?1:0;for(let i of [1,2,0])if(p.on[2]&&!p.hide){paint(mask,p,t,'g'+i);if(mask.getContext('2d').getImageData(x,y,1,1).data[3]){sel=2;gatePart=i;break}}if(sel!=3)gesture=null}else{gesture.ax=L().x;gesture.ay=L().y}if(gesture)snapshot()}
 else if(k<=3){
 if(p.objects&&!L()){gesture=null;msg('レイヤーの ＋ から描画レイヤーを追加してください');return}let a=L(),id=target();if(a?!a.on:p.hide||!p.on[sel]){gesture=null;msg('描く先が非表示です。表示を戻すか、＋でレイヤーを追加してください');return}
 let M=a?new DOMMatrix().translate(-a.x,-a.y):matrix(p,id,t).inverse();
@@ -140,9 +140,14 @@ snapshot();let pt=M.transformPoint({x,y}),marks=a?(a.marks??=[]):(p.paint[id]??=
 marks.push({vector:vector&&k==1,mask:isMask,kind:isMask&&eraseMode=='cut'?1:k,tip,width:k==2?pixel:size,alpha:opacity,color,pts:gesture.pts})}
 else{add({kind:k,name:tools[k]+' '+(p.layers.length+1),x,y,on:true,alpha:opacity,color,width:size,fill:solid,w:1,h:1,font:58,text:'水路',bold:false});if(k==8){gesture=null;setTool(0);setTimeout(()=>$('prop').querySelector('[aria-label="文字"]')?.select(),10) ;return}}render()}
 canvas.onpointermove=e=>{let [x,y]=point(e),r=$('stage').getBoundingClientRect();$('pos').textContent=x+', '+y;canvas.style.cursor=tool==9?'grab':tool==0?'move':'crosshair';let d=(tool==2?pixel:size)*z;Object.assign($('brush').style,{display:[1,2,3].includes(tool)?'block':'none',borderRadius:tool==2?0:'50%',width:d+'px',height:d+'px',left:e.clientX-r.left-d/2+'px',top:e.clientY-r.top-d/2+'px'});if(!gesture)return;let g=gesture,a=L();if(g.tr||g.sweep){move3(g,x,y);return}if(g.lines){removeStroke(g,x,y);return}if(g.k==9){dx=g.dx+e.clientX-g.sx;dy=g.dy+e.clientY-g.sy;resize();return}if(g.k==0){if(!a){p.v[3]=cl(((x/1.25-115)/10.5),0,100);if(Object.keys(p.keys[3]).length)p.keys[3][t]=p.v[3]}else{a.x=g.ax+x-g.x;a.y=g.ay+y-g.y}}else if(g.k<=3){let pts=g.pts,last=pts.at(-1),r=g.k==2?1:1-smooth/105,pt=g.M.transformPoint({x,y});pts.push([last[0]+(pt.x-last[0])*r,last[1]+(pt.y-last[1])*r])}else{a.w=x-g.x;a.h=y-g.y}draw()}
-canvas.onpointerleave=()=>$('brush').style.display='none';canvas.onlostpointercapture=()=>{if(gesture){if(gesture.collapse!=null&&!gesture.started)selectMany(gesture.collapse);gesture=null;render()}}
-function board(){$('refs').innerHTML=refs.map((r,i)=>'<img class="ref '+(ri==i?'on':'')+'" src="'+r.src+'" onclick="pickRef(event,'+i+')">').join('');$('memo').value=refs[ri].memo||'';$('votes').innerHTML=['好き','保留','合わない'].map(a=>'<button class="'+(a==refs[ri].vote?'on':'')+'" onclick="refs[ri].vote=this.textContent;board()">'+a+'</button>').join('')}
-function pickRef(e,i){ri=i;let a=e.target,c=document.createElement('canvas');c.width=a.naturalWidth;c.height=a.naturalHeight;c.getContext('2d').drawImage(a,0,0);$('sample').value=sample(c,e.offsetX/a.clientWidth*c.width,e.offsetY/a.clientHeight*c.height);board()}
+canvas.onpointerleave=()=>$('brush').style.display='none';canvas.onlostpointercapture=()=>{if(gesture){if(gesture.handle&&!gesture.started){let i=hit3(gesture.x,gesture.y);if(i>=0){if(!cycle&&selection().includes(i))cycle={key:maskKey,x:gesture.x,y:gesture.y,used:[i]};selectWhole(nextHit(i,gesture.x,gesture.y))}}else if(gesture.pick!=null&&!gesture.started){selectWhole(nextHit(gesture.pick,gesture.x,gesture.y))}else cycle=null;gesture=null;render();if(p.objects&&!L())focus3()}}
+function board(){showLikes();$('refs').innerHTML=refs.map((r,i)=>'<img class="ref '+(ri==i?'on':'')+'" src="'+r.src+'" onclick="pickRef(event,'+i+')">').join('');$('memo').value=refs[ri].memo||'';$('votes').innerHTML=['好き','保留','合わない'].map(a=>'<button class="'+(a==refs[ri].vote?'on':'')+'" onclick="refs[ri].vote=this.textContent;board()">'+a+'</button>').join('')}
+function like3(){let r=refs[ri];(r.likes??=[]).push({tag:$('kind3').value,note:$('likeText').value,point:r.point,color:r.point?$('sample').value:null});$('likeText').value='';showLikes()}
+function showLikes(){let r=refs[ri];$('refTitle').textContent=(r.name||'作例 '+(ri+1))+(r.point?' ・ '+r.point:' ・ 全体');$('origin3').value=r.origin||'';let filter=$('findLike').value.toLowerCase()
+$('likes3').innerHTML=refs.flatMap((r,i)=>(r.likes||[]).map((l,j)=>{if(![l.tag,r.name,r.origin,l.note].join(' ').toLowerCase().includes(filter))return ''
+return '<div style="padding:6px 0;border-bottom:1px solid #999"><button style="float:right" onclick="refs['+i+'].likes.splice('+j+',1);showLikes()">×</button><button onclick="recall3('+i+','+j+')">'+esc(l.tag)+' · '+esc(r.name||'作例 '+(i+1))+'</button><div>'+esc(l.note)+'</div>'+(l.color?'<button onclick="ink(this.textContent)" style="border-left:20px solid '+l.color+'">'+l.color+'</button> '+l.point:'全体')+'</div>'})).join('')}
+function recall3(i,j){ri=i;let r=refs[i],l=r.likes[j];r.point=l.point;if(l.color)$('sample').value=l.color;board();$('refs').querySelector('.on')?.scrollIntoView({block:'nearest'})}
+function pickRef(e,i){refs[i].point=Math.round(e.offsetX/e.target.clientWidth*100)+'%, '+Math.round(e.offsetY/e.target.clientHeight*100)+'%';ri=i;let a=e.target,c=document.createElement('canvas');c.width=a.naturalWidth;c.height=a.naturalHeight;c.getContext('2d').drawImage(a,0,0);$('sample').value=sample(c,e.offsetX/a.clientWidth*c.width,e.offsetY/a.clientHeight*c.height);board()}
 function edit(v){p.v[sel]=v;if(sel==2)p.wire=0;if(Object.keys(p.keys[sel]).length)p.keys[sel][t]=v;timeline();draw()}
 function key(){if(p.objects)return key3();snapshot();stop();let k=p.keys[sel];p.v[sel]=val(p,sel);if(sel==2)p.wire=0;if(t in k)delete k[t];else k[t]=p.v[sel];expanded=true;render()}
 function timeline(){if(p.objects)return track3();$('expand').textContent=expanded?'時間軸を閉じる':'時間軸';$('tracks').innerHTML=expanded?[...new Set([sel,...p.keys.map((a,i)=>Object.keys(a).length?i:sel)])].map(i=>'<div class=track onpointerdown="seek(Math.round(179*cl((event.clientX-this.getBoundingClientRect().left)/this.clientWidth,0,1)));select('+i+')"><span>'+names[i]+'</span>'+Object.keys(p.keys[i]).map(j=>'<b style="left:'+100*j/179+'%">◆</b>').join('')+'<i style="left:'+100*t/179+'%"></i></div>').join(''):''}
@@ -155,26 +160,27 @@ function trial(){let a=copy(p);for(let i of parts){a.keys[i]={};a.v[i]=(candidat
 function preview(){$('which').textContent=candidate==1?'案 A':'案 B';compose($('orig'),p);compose($('variant'),trial())}
 function accept(){snapshot();p=trial();$('compareBox').close();render()}
 function rewire(i){snapshot();p.wire=i;source=-1;render()}
-function save(){let a=document.createElement('a');a.href=canvas.toDataURL();a.download=(p.objects?'Coast-':'Canal-')+t+'.png';a.click()}
+function save(){let a=document.createElement('a');if(p.objects){outputOnly=true;try{compose(print3,p)}finally{outputOnly=false}}a.href=(p.objects?print3:canvas).toDataURL();a.download=(p.objects?'Coast-':'Canal-')+t+'.png';a.click()}
 window.onkeydown=e=>{if(p.objects&&!document.querySelector('dialog[open]')&&e.key==='Escape'){if(gesture){let started=gesture.started;gesture=null;if(started){[p,idx]=hist.pop();redoStack.length=0}}else p.empty=true;render();return}
 if(p.objects&&!gesture&&!e.target.matches('input,textarea,select')&&!document.querySelector('dialog[open]')&&e.ctrlKey&&e.key.toLowerCase()==='a'){e.preventDefault();p.empty=false;p.multi=order3();idx=-1;setTool(0);return}if(e.target.matches('input,textarea,select')||document.querySelector('dialog[open]')||gesture)return;let k=e.key.toUpperCase();if(e.ctrlKey){if(k=='Z'||k=='Y'){e.preventDefault();undoIt(k=='Y'||e.shiftKey)}return}if(k==' '){e.preventDefault();pause()}if(k=='ARROWLEFT'||k=='ARROWRIGHT')seek(t+(k=='ARROWLEFT'?-1:1));if(['1','2','3'].includes(k))mode('ABC'[k-1]);if(short.includes(k))setTool(short.indexOf(k));if(k=='['||k==']'){let n=k=='['?-1:1;if(tool==2)pixel=cl(pixel+n,1,300);else size=cl(size+n,1,300);opts()}}
-for(let i of [1,2]){let c=document.createElement('canvas'),q=fresh();q.sky=colors[i];q.v=[i*29,60,20*i,28*i,0];paint(c,q,12*i);refs.push({src:c.toDataURL()})}
+for(let i of [1,2]){let c=document.createElement('canvas'),q=fresh();q.sky=colors[i];q.v=[i*29,60,20*i,28*i,0];paint(c,q,12*i);refs.push({src:c.toDataURL(),name:"水路 "+i})}
 const sea=(()=>{const cv=document.createElement('canvas');cv.width=1600;cv.height=900;const g=cv.getContext('webgl2',{antialias:true,preserveDrawingBuffer:true}),p=g.createProgram()
 function shader(t,s){let h=g.createShader(t);g.shaderSource(h,'#version 300 es\nprecision highp float;\n'+s);g.compileShader(h);if(!g.getShaderParameter(h,g.COMPILE_STATUS))throw Error(g.getShaderInfoLog(h));g.attachShader(p,h)}
 shader(g.VERTEX_SHADER,`
 layout(location=0)in vec3 a;layout(location=1)in vec3 n;layout(location=2)in vec3 c;
 out vec3 N,C,L,W;uniform float pass,aspect,height;uniform vec4 tr;
-uniform float morph,clock3,yaw;
+uniform float morph,clock3,yaw,editCam;uniform vec3 camEye,camR,camUp,camFw;
 void main(){vec3 pos=a;float mf=morph*(.5-.5*cos(clock3*6.283));
 pos*=mix(vec3(1.),vec3(1.35,.64,1.12),mf);pos.x+=sin(a.y*2.+clock3*6.283)*.38*mf;mat2 r=mat2(cos(yaw),-sin(yaw),sin(yaw),cos(yaw));pos.xz=r*pos.xz;vec3 w=pos*tr.w+tr.xyz;W=w;N=n;N.xz=r*n.xz;C=c;
 vec3 d=normalize(vec3(-.85,1.,.48)),u=normalize(cross(d,vec3(0,1,0)));
 vec3 q=w-vec3(0,2,-3);
 L=vec3(dot(q,u)/23.,dot(q,cross(u,d))/23.,-dot(q,d)/50.);
 float z=12.-w.z,y=w.y-height;float f=z*.995-y*.1;
+if(editCam>.5&&pass!=1.){vec3 v=w-camEye;float l=dot(camFw,v);gl_Position=vec4(dot(camR,v)*2.05/aspect,dot(camUp,v)*2.05,l*1.0002-.12,l);return;}
 gl_Position=pass==1.?vec4(L,1.):vec4(w.x*2.05/aspect,(y*.995+z*.1)*2.05,f*1.001-.16,f);
 }`)
 shader(g.FRAGMENT_SHADER,`
-uniform vec4 frame,paintColor;uniform float layerId,clock3,ghost;uniform vec2 stack3[8];
+uniform vec4 frame,paintColor;uniform float editCam,layerId,clock3,ghost;uniform vec2 stack3[8];
 in vec3 N,C,L,W;out vec4 col;uniform highp sampler2DShadow sm;uniform float pass,aspect,height,tone,amount;uniform vec2 res;
 uniform highp sampler2D depths,sceneTex;
 uniform vec4 orb;
@@ -231,7 +237,7 @@ if(styleId==20.&&pass==0.)fx=texture(sceneTex,(floor(gl_FragCoord.xy/9.)*9.+4.5)
 b=mix(b,fx,strength);}
 if(ghost>0.)b=mix(b,vec3(.5,.88,1.),.45);
 float lum=dot(b,vec3(.28,.6,.12));
-if(W.z<frame.z-.01&&abs(pt.x)<3.115*frame.w&&abs(pt.y)<3.37*frame.w)b=mix(vec3(.09,.13,.28),vec3(1.,.965,.83),lum);
+if(editCam<.5&&W.z<frame.z-.01&&abs(pt.x)<3.115*frame.w&&abs(pt.y)<3.37*frame.w)b=mix(vec3(.09,.13,.28),vec3(1.,.965,.83),lum);
 vec3 t=tone==1.?b*vec3(1.14,.79,.69)+vec3(.09,.01,.07):tone==2.?vec3(.035,.15,.32)+lum*vec3(.78,.85,.68):tone==3.?vec3(lum):b;
 col=vec4(mix(b,t,amount)*(1.-.23*dot(uv,uv))+(fract(sin(dot(gl_FragCoord.xy,vec2(12.98,78.23)))*43758.)-.5)*.018,ghost>0.?ghost:1.);}`)
 g.linkProgram(p);g.useProgram(p);g.enable(g.DEPTH_TEST)
@@ -291,15 +297,16 @@ g.bindFramebuffer(g.FRAMEBUFFER,fb);g.framebufferTexture2D(g.FRAMEBUFFER,g.DEPTH
 let loc=k=>g.getUniformLocation(p,k),u=(k,v)=>g.uniform1f(loc(k),v)
 function buffer3(n,unit){let tex=g.createTexture();g.activeTexture(g.TEXTURE0+unit);g.bindTexture(g.TEXTURE_2D,tex);g.uniform1i(loc(n),unit);g.texImage2D(g.TEXTURE_2D,0,g.RGBA8,1600,900,0,g.RGBA,g.UNSIGNED_BYTE,null);for(let k of [g.TEXTURE_MAG_FILTER,g.TEXTURE_MIN_FILTER])g.texParameteri(g.TEXTURE_2D,k,g.NEAREST);for(let k of [g.TEXTURE_WRAP_S,g.TEXTURE_WRAP_T])g.texParameteri(g.TEXTURE_2D,k,g.CLAMP_TO_EDGE);g.activeTexture(g.TEXTURE0)}
 buffer3('depths',1);buffer3('sceneTex',2)
-let shadowKey='';function draw(q,x,y){let pick=x!=null,w=1600,h=900;u('aspect',w/h);u('height',q.eye);u('tone',q.tone);u('amount',q.amount/100);g.uniform2f(loc('res'),w,h)
+let shadowKey='';function draw(q,x,y){let use=work&&!outputOnly,cam=camera();u('editCam',+use);for(let [k,v] of Object.entries({camEye:cam.eye,camR:cam.r,camUp:cam.up,camFw:cam.fw}))g.uniform3fv(loc(k),v)
+let pick=x!=null,w=1600,h=900;u('aspect',w/h);u('height',q.eye);u('tone',q.tone);u('amount',q.amount/100);g.uniform2f(loc('res'),w,h)
 let frame=q.objects.find(a=>(a.mesh??a.id)===6);g.uniform4fv(loc('frame'),frame?.on?pose(frame):[0,0,0,0])
 if(pick&&x>=0){g.enable(g.SCISSOR_TEST);g.scissor(x,899-y,1,1)}
 u('clock3',t/30);
 let orb=q.objects.find(a=>(a.mesh??a.id)==32&&a.on);g.uniform4fv(loc('orb'),orb?pose(orb):[0,0,0,0]);g.uniform3fv(loc('orbColor'),orb?.mix?rgb(orb.color.slice(1)):[1,.26,.13])
 let needs=n=>q.objects.some(a=>a.on&&layers3(a).some(f=>n.includes(f.id)&&f.power));
-let key=pick?null:JSON.stringify(q.objects.map(a=>[a.mesh??a.id,a.on,a.yaw,pose(a),layers3(a).some(f=>f.id==7)?[t,layers3(a)]:0]));let passes=pick||key===shadowKey?[0]:[1,0];if(!pick)shadowKey=key;if(!pick){if(needs([9,10,11]))passes.splice(-1,0,3);if(needs([6,9,11,20]))passes.splice(-1,0,4)}for(let i of passes){g.bindFramebuffer(g.FRAMEBUFFER,i==1?fb:null);g.bindTexture(g.TEXTURE_2D,i==1?null:tex);g.viewport(0,0,i==1?3072:w,i==1?3072:h);g.clear(g.COLOR_BUFFER_BIT|g.DEPTH_BUFFER_BIT);u('pass',pick?2:i)
+let key=pick?null:JSON.stringify(q.objects.map(a=>[a.mesh??a.id,a.on,a.yaw,pose(a),layers3(a).some(f=>f.id==7)?[t,layers3(a)]:0]));let passes=pick||key===shadowKey?[0]:[1,0];if(!pick)shadowKey=key;if(!pick&&!use){if(needs([9,10,11]))passes.splice(-1,0,3);if(needs([6,9,11,20]))passes.splice(-1,0,4)}for(let i of passes){g.bindFramebuffer(g.FRAMEBUFFER,i==1?fb:null);g.bindTexture(g.TEXTURE_2D,i==1?null:tex);g.viewport(0,0,i==1?3072:w,i==1?3072:h);g.clear(g.COLOR_BUFFER_BIT|g.DEPTH_BUFFER_BIT);u('pass',pick?2:i)
 for(let [index,a] of q.objects.entries()){if(!a.on)continue
-u('yaw',(a.yaw||0)*Math.PI/180);let o=items[a.mesh??a.id],stack=layers3(a);u('layerId',index+1);u('ghost',0);u('morph',(stack.find(f=>f.id==7)?.power||0)/100);let s=new Float32Array(16);stack.forEach((f,j)=>s.set([f.id,f.power/100],2*j));g.uniform2fv(loc('stack3[0]'),s);g.uniform4f(loc('paintColor'),...rgb(a.color.slice(1)),a.mix/100);g.uniform4fv(loc('tr'),pose(a));g.bindBuffer(g.ARRAY_BUFFER,o.b);for(let j=0;j<3;j++){g.enableVertexAttribArray(j);g.vertexAttribPointer(j,3,g.FLOAT,false,36,j*12)}g.drawArrays(g.TRIANGLES,0,o.count)}
+u('yaw',(a.yaw||0)*Math.PI/180);let o=items[a.mesh??a.id],stack=layers3(a);u('layerId',index+1);u('ghost',0);u('morph',(stack.find(f=>f.id==7)?.power||0)/100);let s=new Float32Array(16);stack.forEach((f,j)=>s.set([f.id,use&&[6,9,10,11,20].includes(f.id)?0:f.power/100],2*j));g.uniform2fv(loc('stack3[0]'),s);g.uniform4f(loc('paintColor'),...rgb(a.color.slice(1)),a.mix/100);g.uniform4fv(loc('tr'),pose(a));g.bindBuffer(g.ARRAY_BUFFER,o.b);for(let j=0;j<3;j++){g.enableVertexAttribArray(j);g.vertexAttribPointer(j,3,g.FLOAT,false,36,j*12)}g.drawArrays(g.TRIANGLES,0,o.count)}
 if(i==3||i==4){g.activeTexture(i==3?g.TEXTURE1:g.TEXTURE2);g.copyTexSubImage2D(g.TEXTURE_2D,0,0,0,0,0,w,h);g.activeTexture(g.TEXTURE0)}
 if(i===0&&!pick){g.enable(g.BLEND);g.blendFuncSeparate(g.SRC_ALPHA,g.ONE_MINUS_SRC_ALPHA,g.ONE,g.ONE_MINUS_SRC_ALPHA);g.depthMask(false)
 for(let a of q.objects){let pow=layers3(a).find(f=>f.id===8)?.power;if(!pow||!a.on)continue;u('yaw',(a.yaw||0)*Math.PI/180);let o=items[a.mesh??a.id];g.bindBuffer(g.ARRAY_BUFFER,o.b);for(let j=0;j<3;j++)g.vertexAttribPointer(j,3,g.FLOAT,false,36,j*12)
@@ -333,17 +340,17 @@ let imported=item(f.name,0,0,5,1);if(swap){if($('agentBox').open){draft3={mesh:i
 
 return {draw,base,importModel,sphere(){ball(0,0,0,1,1,1,gold,24);insertModel(item('金色の球',0,1,4,1))}}})()
 let cachedScene=document.createElement('canvas'),lastScene='';cachedScene.width=1600;cachedScene.height=900
-function view3(q){let k=JSON.stringify([q.objects,q.tone,q.amount,q.eye,t]);if(lastScene!==k){let c=cachedScene.getContext('2d');c.clearRect(0,0,1600,900);c.drawImage(sea.draw(q),0,0);lastScene=k}return cachedScene}
+function view3(q){let k=JSON.stringify([work&&!outputOnly?orbit:null,q.objects,q.tone,q.amount,q.eye,t]);if(lastScene!==k){let c=cachedScene.getContext('2d');c.clearRect(0,0,1600,900);c.drawImage(sea.draw(q),0,0);lastScene=k}return cachedScene}
 let other={p,idx,tool,hist,redo:[],t},current=()=>p.objects[p.active]
-p={...fresh(),layers:[],objects:copy(sea.base),active:5,eye:3,tone:0,amount:100};hist=[];tool=0
-function switchScene(){stop();let old={p,idx,tool,hist,t,redo:redoStack.slice()};({p,idx,tool,hist,t}=other);redoStack.splice(0,redoStack.length,...other.redo);other=old;document.body.classList.toggle('coast',!!p.objects);opts();mode('A');fit()}
+p={...fresh(),layers:[],objects:copy(sea.base),active:5,multi:[5,31],eye:3,tone:0,amount:100};hist=[];tool=0
+function switchScene(){work=false;cycle=null;stop();let old={p,idx,tool,hist,t,redo:redoStack.slice()};({p,idx,tool,hist,t}=other);redoStack.splice(0,redoStack.length,...other.redo);other=old;document.body.classList.toggle('coast',!!p.objects);opts();mode('A');fit()}
 function pose(o,t=windowTime()){let a=Object.keys(o.keys).map(Number).sort((a,b)=>a-b);if(!a.length)return o.tr;let l=a.filter(i=>i<=t).pop()??a[0],r=a.find(i=>i>=t)??l;return o.keys[l].map((v,j)=>v+(o.keys[r][j]-v)*(t-l)/(r-l||1))}
 function insertModel(o){if(!p.objects||p.objects.length>=250)return;snapshot();p.empty=false;p.multi=null;p.anchor=p.active=p.objects.push(o)-1;idx=-1;setTool(0);focus3()}
-function choose3(i,e){if(e&&(e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.detail)return;idx=-1;selectMany(i,e);setTool(0)}
+function choose3(i,e){cycle=null;if(e&&(e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.detail)return;idx=-1;if(e&&!e.ctrlKey&&!e.shiftKey&&!e.metaKey)selectWhole(i);else selectMany(i,e);setTool(0)}
 function focus3(){let row=$('layers').querySelector('[onclick="choose3('+p.active+',event)"]');if(row)row.scrollIntoView({block:'nearest'})}
-function edit3(k,v){let o=current();if(typeof k=='number'){let tr=pose(o).slice();tr[k]=k==3?Math.max(.01,v):k==2?Math.min(11.8,v):v;if(k===2)tr=nearer(pose(o),v-pose(o)[2]);put(tr)}else{for(let i of selection()){let obj=p.objects[i];obj[k]=v;if(k=='color'&&!obj.mix)obj.mix=100}if(k=='color'){o.mix=100;$('mix3').value=100}}draw()}
+function edit3(k,v){let o=current();if(typeof k=='number'){let tr=pose(o).slice();tr[k]=k==3?Math.max(.01,v):k==2?Math.min(11.8,v):v;put(tr)}else{for(let i of selection()){let obj=p.objects[i];obj[k]=v;if(k=='color'&&!obj.mix)obj.mix=100}if(k=='color'){o.mix=100;$('mix3').value=100}}draw()}
 function key3(){snapshot();stop();let remove=selection().every(i=>t in p.objects[i].keys);for(let i of selection()){let o=p.objects[i];if(remove){o.tr=o.keys[t];delete o.keys[t]}else o.keys[t]=pose(o).slice()}render()}
-function refresh3(){let o=current();if($('depth3')){$('depth3').value=pose(o)[2];$('yaw3').value=o.yaw||0;$('yawLabel').textContent=Math.round(o.yaw||0)+'°'}$('key').textContent=selection().every(i=>t in p.objects[i].keys)?'キーを削除':'配置キーを追加';pose(o).forEach((v,j)=>{let e=$('xyz'+j);if(e&&document.activeElement!==e)e.value=+v.toFixed(2)})}
+function refresh3(){let o=current();if($('yaw3')){$('yaw3').value=o.yaw||0;$('yawLabel').textContent=Math.round(o.yaw||0)+'°'}$('key').textContent=selection().every(i=>t in p.objects[i].keys)?'キーを削除':'配置キーを追加';pose(o).forEach((v,j)=>{let e=$('xyz'+j);if(e&&document.activeElement!==e)e.value=+v.toFixed(2)})}
 const effects=['標準','トゥーン','フレネル','陰影なし','モノクロ','縞模様','グリッチ','モーフ変形','残像','水面反射','環境遮蔽 SSAO','鏡面反射 SSR','球のレイ反射','輪郭光','階調化','二色刷り','走査線','虹色','明滅','色反転','モザイク']
 function coastUI(item){
 let o=current(),a=L()
@@ -370,12 +377,12 @@ function example3(){$('reply3').value=JSON.stringify({summary:'サンプル（AI
 function check3(){invalidate3();try{let txt=$('reply3').value,x=JSON.parse(txt.slice(txt.indexOf('{'),txt.lastIndexOf('}')+1)),changes=[]
 if(x.mesh!=null){if(!Number.isInteger(x.mesh)||x.mesh<3||!sea.base[x.mesh])throw Error();changes.push('置換 → '+sea.base[x.mesh].name)}
 if(x.color!=null){if(typeof x.color!='string'||!/^#[0-9a-f]{6}$/i.test(x.color))throw Error();changes.push('色 '+x.color)}
-if(x.scale!=null){if(!Number.isFinite(x.scale)||x.scale<.01||x.scale>10)throw Error();changes.push('倍率 ×'+x.scale)}
+if(x.mesh!=null)delete x.scale;if(x.scale!=null){if(!Number.isFinite(x.scale)||x.scale<.01||x.scale>10)throw Error();changes.push('倍率 ×'+x.scale)}
 if(x.effects!=null){if(!Array.isArray(x.effects)||x.effects.some(n=>!Number.isInteger(n)||n<=0||!effects[n]))throw Error();if(x.effects.length)changes.push('追加 '+x.effects.map(n=>effects[n]).join('、'));if(targets3.some(i=>new Set([...layers3(p.objects[i]).map(f=>f.id),...x.effects]).size>8))throw Error()}
 $('plan3').textContent=(typeof x.summary=='string'?x.summary:'')+'\n'+changes.join('　');if(changes.length){draft3=x;$('apply3').hidden=false}}catch{$('plan3').textContent='形式、候補ID、倍率または効果数（最大8個）を確認してください。'}}
 function swapNow(){draft3={mesh:+$('source3').value};commit3()}
-function commit3(){let x=draft3;if(!x)return;bulk(o=>{if(x.mesh!=null){o.mesh=x.mesh;o.name=sea.base[x.mesh].name;o.color=sea.base[x.mesh].color;o.mix=0}
-if(x.scale){let scale=tr=>[...tr.slice(0,3),tr[3]*x.scale];o.tr=scale(o.tr);for(let k in o.keys)o.keys[k]=scale(o.keys[k])}
+function commit3(){let x=draft3;if(!x)return;bulk(o=>{if(x.mesh!=null){o.mesh=x.mesh;o.name=sea.base[x.mesh].name}
+if(x.scale&&!Number.isInteger(x.mesh)){let scale=tr=>[...tr.slice(0,3),tr[3]*x.scale];o.tr=scale(o.tr);for(let k in o.keys)o.keys[k]=scale(o.keys[k])}
 if(x.color){o.color=x.color;o.mix=100}for(let id of x.effects||[])if(!o.stack.some(f=>f.id==id))o.stack.push({id,power:100})});$('agentBox').close();invalidate3()}
 function windowTime(){return t}
 function layers3(a){return a.stack??[]}
@@ -391,9 +398,89 @@ ids=add?[...new Set([...ids,...range])]:range
 }else{ids=add?(ids.includes(i)?ids.filter(k=>k!==i):ids.concat(i)):[i];p.anchor=i}
 p.empty=!ids.length;p.multi=ids;p.active=ids.includes(i)?i:ids.at(-1)??i
 }
+let work=false,outputOnly=false,orbit={a:.49,b:.38,d:17,c:[0,2,-3]},camDrag=null,cycle=null,internal=false,allKeys=false
+const addV=(a,b,s=1)=>a.map((v,i)=>v+b[i]*s),dotV=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0),basis=[[1,0,0],[0,1,0],[0,0,1]]
+function camera(){
+let {a,b,d,c}=orbit,ca=Math.cos(a),sa=Math.sin(a),cb=Math.cos(b),sb=Math.sin(b),r=[ca,0,-sa],up=[-sa*sb,cb,-ca*sb],fw=[-sa*cb,-sb,-ca*cb]
+return {r,up,fw,eye:addV(c,fw,-d)}}
+function project(pt,cam=camera()){
+let v=addV(pt,cam.eye,-1),d=dotV(v,cam.fw)
+return [800+922.5*dotV(v,cam.r)/d,450-922.5*dotV(v,cam.up)/d,d]}
+function intersect(x,y,point,normal,cam){
+let ray=addV(addV(cam.fw,cam.r,(x-800)/922.5),cam.up,(450-y)/922.5),div=dotV(ray,normal)
+if(Math.abs(div)<.0001)return null
+let t=dotV(addV(point,cam.eye,-1),normal)/div
+return t>.05?addV(cam.eye,ray,t):null}
+function workMode(v){if(!p.objects)return;
+work=v;cycle=null;stop();gesture=null;dx=dy=0;zoomK=1
+if(v){idx=-1;tool=0;opts()}resize();render()}
+function focusObj(){if(!work||p.empty)return;orbit.c=pose(current()).slice(0,3);orbit.d=Math.max(4,Math.min(20,pose(current())[3]*7));cycle=null;draw()}
+function gizmo(){
+let el=$('handles'),use=work&&p.objects&&!L()&&!p.empty&&!playing&&current().on&&tool===0
+el.style.display=use?'block':'none';if(!use)return
+let point=pose(current()).slice(0,3),[x,y,d]=project(point)
+if(d<=0){el.innerHTML='';return}
+let size=115/Math.max(z,.25)/.65*.65,colors=['#ff5147','#84ef63','#4aa7ff'],vec=basis.map(a=>{let [i,j]=project(addV(point,a,size*d/922.5));return [i-x,j-y]})
+let h='<g transform="translate('+x+' '+y+')">'
+for(let j=0;j<3;j++){let a=vec[(j+1)%3],b=vec[(j+2)%3]
+let pts=[[.15,.15],[.38,.15],[.38,.38],[.15,.38]].map(([s,t])=>addV(a.map(v=>v*s),b,t).join(',')).join(' ')
+h+='<polygon data-h="p'+j+'" points="'+pts+'" fill="'+colors[j]+'" fill-opacity=".56" stroke="'+colors[j]+'" stroke-width="2"/>'}
+vec.forEach(([i,j],k)=>{if(Math.hypot(i,j)<18)return
+let r=Math.atan2(j,i)*180/Math.PI
+h+='<g data-h="a'+k+'" stroke="'+colors[k]+'" fill="'+colors[k]+'"><path d="M0 0 L'+i+' '+j+'" stroke-width="6"/><path d="M0 0 L'+i+' '+j+'" stroke-width="18" stroke="transparent"/><path transform="translate('+i+' '+j+') rotate('+r+')" d="M-6 -9 L18 0 L-6 9Z"/><text x="'+(i*1.27)+'" y="'+(j*1.27+7)+'" text-anchor="middle" font-family="Arial" font-weight="bold" font-size="23">'+'XYZ'[k]+'</text></g>'})
+el.innerHTML=h+'<circle data-h="free" r="10" fill="white" stroke="#333" stroke-width="2"/></g>'
+}
+function beginHandle(e){
+if(e.button||e.altKey||e.ctrlKey||e.shiftKey||!e.target.closest('[data-h]'))return
+let mode=e.target.closest('[data-h]').dataset.h,[x,y]=point(e)
+stop();canvas.setPointerCapture(e.pointerId);gesture={k:0,x,y,tr:pose(current()).slice(),handle:mode,cam:camera()}
+}
+function workMove(g,x,y){
+let cam=g.cam,mode=g.handle||'free',n=+mode[1],origin=g.tr.slice(0,3),normal=cam.fw
+if(mode[0]=='p')normal=basis[n]
+if(mode[0]=='a')normal=addV(cam.fw,basis[n],-cam.fw[n])
+let from=intersect(g.x,g.y,origin,normal,cam),to=intersect(x,y,origin,normal,cam)
+if(!from||!to)return
+let delta=addV(to,from,-1)
+if(mode[0]=='a')delta=basis[n].map(v=>v*delta[n])
+put([...addV(origin,delta),g.tr[3]]);draw()
+}
+function selectWhole(i){if(![5,31].includes(i))internal=false;if(!internal&&[5,31].includes(i)){p.multi=[5,31];p.active=i;p.anchor=i;p.empty=false}else selectMany(i)}
+function inside3(){internal=!internal;selectWhole(p.active);cycle=null;render()}
+function nextHit(i,x,y){
+if(i<0)return i
+if(!cycle||cycle.key!==maskKey||Math.hypot(x-cycle.x,y-cycle.y)>5){cycle={key:maskKey,x,y,used:[i]};return i}
+let omit=new Set(cycle.used);if(!internal&&(omit.has(5)||omit.has(31))){omit.add(5);omit.add(31)}
+let q={...p,objects:p.objects.map((o,k)=>omit.has(k)?{...o,on:false}:o)},j=sea.draw(q,x,y)
+if(j<0||j>=p.objects.length||omit.has(j)){cycle.used=[i];return i}cycle.used.push(j);return j}
+function tabUI(){
+let w=p.objects&&work
+$('views3').hidden=!p.objects;$('workButton').classList.toggle('on',!!w);$('outButton').classList.toggle('on',!work)
+$('workInfo').hidden=!w;$('where').style.top=p.objects?'36px':'3px'
+$('thumb').hidden=!w;$('frameLabel').hidden=!w
+if(w&&!camDrag&&(!(playing||gesture?.started)||performance.now()-lastThumb>170)){lastThumb=performance.now();
+let key=JSON.stringify([p.objects,t,p.eye,p.amount,p.tone,p.layers])
+if(key!==thumbKey){let c=$('thumb').getContext('2d');outputOnly=true;try{compose(print3,p);c.drawImage(print3,0,0,320,180);thumbKey=key}finally{outputOnly=false}}}
+gizmo()}
+let lastThumb=0;let print3=document.createElement('canvas'),thumbKey=''
+print3.width=1600;print3.height=900
+$('handles').onpointerdown=beginHandle
+canvas.addEventListener('pointerdown',e=>{
+if(!p.objects||!work||!(e.button===1||e.altKey&&e.button===0))return
+e.stopImmediatePropagation();e.preventDefault();canvas.setPointerCapture(e.pointerId);camDrag={x:e.clientX,y:e.clientY,pan:e.button===1,orig:copy(orbit),cam:camera()};cycle=null
+},true)
+canvas.addEventListener('pointermove',e=>{
+if(!camDrag)return;e.stopImmediatePropagation()
+let {x,y,pan,orig,cam}=camDrag,a=e.clientX-x,b=e.clientY-y
+if(pan){let s=orig.d/(922.5*z);orbit.c=addV(addV(orig.c,cam.r,-a*s),cam.up,b*s)}
+else{orbit.a=orig.a-a*.007;orbit.b=cl(orig.b+b*.007,-1.47,1.47)}
+draw()},true)
+canvas.addEventListener('lostpointercapture',()=>{if(camDrag){camDrag=null;draw()}})
+window.addEventListener('keydown',e=>{if(p.objects&&work&&!gesture&&!document.querySelector('dialog[open]')&&!e.target.matches('input,select,textarea')&&e.key.toLowerCase()==='f'&&!e.ctrlKey)focusObj()})
+
 let maskKey='',pixels,outlineKey='',lastWheel=0,axis3='xy',keepXY=true
 function sceneMask(){
-let key=JSON.stringify([p.eye,p.objects.map(a=>[a.on,a.mesh??a.id,pose(a),a.yaw,layers3(a).find(f=>f.id==7)?[t,a.stack]:null])])
+let key=JSON.stringify([work?orbit:null,p.eye,p.objects.map(a=>[a.on,a.mesh??a.id,pose(a),a.yaw,layers3(a).find(f=>f.id==7)?[t,a.stack]:null])])
 if(key!==maskKey){pixels=sea.draw(p,-1,-1);maskKey=key}
 return pixels
 }
@@ -402,7 +489,7 @@ let b=sceneMask(),i=4*((899-y)*1600+x);return b[i+1]===255?b[i]-1:-1}
 function outline(){
 let c=$('edge3')
 c.hidden=!p.objects||!!L()||p.empty||tool!==0||playing||!!gesture?.started||!$('edgeToggle').checked
-if(c.hidden)return
+if(camDrag){c.hidden=true;return}if(c.hidden)return
 let b=sceneMask(),key=maskKey+':'+selection().join(',')
 if(key===outlineKey)return
 let ids=new Uint8Array(256);for(let i of selection())ids[i+1]=1
@@ -431,32 +518,32 @@ function placeUI(){
 let div=$('prop').querySelector('.coords')
 if(!div)return
 let panel=document.createElement('div')
-panel.innerHTML='<div class="row axes">'+[['xy','自由'],['x','横 X'],['y','縦 Y'],['z','奥行 Z']].map(([k,n])=>'<button class="'+(axis3===k?'on':'')+'" data-axis="'+k+'" onclick="axis3=this.dataset.axis;render()">'+n+'</button>').join('')+'</div><div class=row>奥<input aria-label="前後移動" type=range min=-50 max=11.8 step=.01 id=depth3>手前</div><label style="font-size:12px"><input id=keepXY type=checkbox '+(keepXY?'checked':'')+' onchange="keepXY=this.checked">前後移動で基準点を画面に固定</label><div class=row>回転<input aria-label="Y軸回転" type=range min=-180 max=180 id=yaw3><span id=yawLabel></span></div>'
+panel.innerHTML=([5,31].includes(p.active)?'<button id=group3 onclick="inside3()">'+(internal?'階段全体に戻る':'階段の内部を編集')+'</button>':'')+'<div class=row>回転<input aria-label="Y軸回転" type=range min=-180 max=180 id=yaw3><span id=yawLabel></span></div><label><input type=checkbox '+(allKeys?'checked':'')+' onchange="allKeys=this.checked">軌跡全体を移動</label>'
 div.after(panel)
-let depth=$('depth3'),yaw=$('yaw3')
-depth.min=Math.min(-50,pose(current())[2]);yaw.disabled=selection().some(i=>(p.objects[i].mesh??p.objects[i].id)===6)
-for(let el of [depth,yaw]){el.onpointerdown=()=>{stop();snapshot()};el.onkeydown=e=>{if(e.key.startsWith('Arrow')){stop();snapshot()}};el.onchange=()=>el.blur()}
-depth.oninput=()=>depthMove(+depth.value-pose(current())[2])
+let yaw=$('yaw3')
+yaw.disabled=selection().some(i=>(p.objects[i].mesh??p.objects[i].id)===6)
+for(let el of [yaw]){el.onpointerdown=()=>{stop();snapshot()};el.onkeydown=e=>{if(e.key.startsWith('Arrow')){stop();snapshot()}};el.onchange=()=>el.blur()}
 yaw.oninput=()=>{let d=+yaw.value-(current().yaw||0);for(let i of selection()){let a=p.objects[i];a.yaw=((a.yaw||0)+d+540)%360-180}draw()}
 }
-function writePose(a,tr){a.tr=tr;if(Object.keys(a.keys).length)a.keys[t]=tr}
+function writePose(a,tr){if(allKeys&&Object.keys(a.keys).length){let prev=pose(a);for(let k in a.keys)a.keys[k]=a.keys[k].map((v,j)=>j==3?v*tr[3]/prev[3]:v+tr[j]-prev[j]);a.tr=tr;return}a.tr=tr;if(Object.keys(a.keys).length)a.keys[t]=tr}
 function put(tr){let prev=pose(current()),ids=selection(),dz=Math.min(tr[2]-prev[2],11.8-Math.max(...ids.map(i=>pose(p.objects[i])[2])))
 for(let i of ids){let a=p.objects[i],v=pose(a);writePose(a,[v[0]+tr[0]-prev[0],v[1]+tr[1]-prev[1],v[2]+dz,v[3]*tr[3]/prev[3]])}}
 function start3(i,e){
-if(i<0){gesture=null;p.empty=true;render();return}
+if(i<0){gesture=null;p.empty=true;cycle=null;render();return}
 if(e.shiftKey||e.ctrlKey||e.metaKey){
 let add=!selection().includes(i);selectMany(i,e)
 if(!e.shiftKey)Object.assign(gesture,{sweep:true,seen:new Set([i]),add});else gesture=null
 render();focus3();return}
-if(selection().includes(i)&&selection().length>1){gesture.collapse=i;p.active=i}else selectMany(i,e)
+gesture.pick=i;gesture.cam=camera()
+if(selection().includes(i)&&selection().length>1)p.active=i;else selectWhole(i)
 gesture.tr=pose(current()).slice();gesture.axis=axis3
 render();focus3()
 }
 function move3(g,x,y){
 if(g.sweep){let n=Math.max(1,Math.ceil(Math.hypot(x-g.x,y-g.y)/5)),change=false;for(let j=1;j<=n;j++)change=sweep3(hit3(Math.round(g.x+(x-g.x)*j/n),Math.round(g.y+(y-g.y)*j/n)),g)||change;g.x=x;g.y=y;if(change){render();focus3()}return}
 if(!g.started&&Math.hypot(x-g.x,y-g.y)<4)return
-if(!g.started){snapshot();g.started=true}
-let tr=g.tr.slice(),dist=12-tr[2],u=(g.x-800)/922.5,v=(450-g.y)/922.5
+if(!g.started){snapshot();g.started=true;cycle=null}
+if(work){workMove(g,x,y);return}let tr=g.tr.slice(),dist=12-tr[2],u=(g.x-800)/922.5,v=(450-g.y)/922.5
 if(g.axis==='z')tr=nearer(tr,(y-g.y)*Math.max(.006,dist/520))
 else{
 let ny=v+(g.axis==='x'?0:g.y-y)/922.5,nu=u+(x-g.x)/922.5
@@ -478,6 +565,7 @@ document.body.classList.add('coast')
 window.addEventListener('dragover',e=>e.preventDefault());window.addEventListener('drop',e=>{e.preventDefault();if(p.objects&&e.dataTransfer.files[0])sea.importModel(e.dataTransfer.files[0])})
 opts();mode('A');new ResizeObserver(resize).observe($('stage'));requestAnimationFrame(loop);
 </script></html>
+
 
 
 
