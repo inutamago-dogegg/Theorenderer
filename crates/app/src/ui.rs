@@ -50,6 +50,15 @@ pub fn run() -> eframe::Result {
         },
         ..Default::default()
     };
+    #[cfg(feature = "replay")]
+    let opts = if env::var_os("THEORENDERER_REPLAY").is_some() {
+        eframe::NativeOptions {
+            viewport: opts.viewport.with_active(false),
+            ..opts
+        }
+    } else {
+        opts
+    };
     eframe::run_native(
         "Theorenderer",
         opts,
@@ -227,7 +236,11 @@ enum Exit {
     Home,
     Quit,
 }
+#[cfg(feature = "replay")]
+mod replay;
 struct Studio {
+    #[cfg(feature = "replay")]
+    replay: Option<replay::Run>,
     config: PathBuf,
     projects: PathBuf,
     recent: Vec<Recent>,
@@ -253,7 +266,18 @@ struct Studio {
 }
 impl eframe::App for Studio {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
-        self.show(ui)
+        self.show(ui);
+        #[cfg(feature = "replay")]
+        if let Some(mut r) = self.replay.take() {
+            r.tick(self, ui.ctx());
+            self.replay = Some(r);
+        }
+    }
+    #[cfg(feature = "replay")]
+    fn raw_input_hook(&mut self, _: &Context, input: &mut RawInput) {
+        if let Some(r) = &mut self.replay {
+            r.input(input)
+        }
     }
 }
 impl Studio {
@@ -276,6 +300,8 @@ impl Studio {
             leaving: None,
             alternate: None,
             after_save: false,
+            #[cfg(feature = "replay")]
+            replay: replay::Run::new(),
             quit: false,
             ime: false,
             search: String::new(),
@@ -636,7 +662,10 @@ impl Studio {
                             if ui.button("作品を開く").clicked() {
                                 self.pick_open()
                             }
-                            if ui.button("作品を新しく作る").clicked() {
+                            let new = ui.button("作品を新しく作る");
+                            #[cfg(feature = "replay")]
+                            replay::mark("作品を新しく作る", &new);
+                            if new.clicked() {
                                 self.new_dialog()
                             }
                             let search = ui.add_sized(
@@ -723,6 +752,8 @@ impl Studio {
                                                 ui.add_space(6.);
                                             });
                                         });
+                                    #[cfg(feature = "replay")]
+                                    replay::mark(&r.name, &card.response);
                                     if card.response.interact(Sense::click()).clicked() {
                                         open = Some(r.path.clone())
                                     }
@@ -1045,14 +1076,20 @@ impl Studio {
     }
 }
 fn primary(ui: &mut Ui, name: &str) -> Response {
-    ui.add(Button::new(RichText::new(name).color(Color32::WHITE)).fill(RED))
+    let r = ui.add(Button::new(RichText::new(name).color(Color32::WHITE)).fill(RED));
+    #[cfg(feature = "replay")]
+    replay::mark(name, &r);
+    r
 }
 fn dark_button(ui: &mut Ui, name: &str) -> Response {
-    ui.add(
+    let r = ui.add(
         Button::new(RichText::new(name).color(WHITE))
             .fill(Color32::from_rgb(66, 66, 63))
             .stroke(Stroke::new(1., Color32::from_rgb(35, 35, 34))),
-    )
+    );
+    #[cfg(feature = "replay")]
+    replay::mark(name, &r);
+    r
 }
 fn header(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
     Panel::top("header")

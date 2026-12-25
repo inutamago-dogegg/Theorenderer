@@ -447,6 +447,14 @@ fn publish(
                 }
             }
             Step::Publish => {
+                #[cfg(feature = "replay")]
+                if mode == Mode::Recovery
+                    && let Some(marker) = std::env::var_os("THEORENDERER_REPLAY_PENDING")
+                {
+                    fs::write(marker, entry)?;
+                    std::thread::sleep(std::time::Duration::from_secs(30));
+                    return Err(std::io::Error::other("replay timeout"));
+                }
                 fs::rename(dir.join("pending.json"), root.join(entry))?;
             }
         }

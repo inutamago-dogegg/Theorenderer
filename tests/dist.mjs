@@ -1,0 +1,92 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {execFileSync,spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+import assert from 'node:assert/strict';
+process.chdir(fileURLToPath(new URL('..',import.meta.url)));
+const tmp=path.resolve('target/tmp');
+fs.mkdirSync(tmp,{recursive:true});
+const env={...process.env,TEMP:tmp,TMP:tmp};
+const messages=execFileSync('cargo',['rustc','-p','theorenderer','--release','--locked','--offline','--message-format=json-render-diagnostics','--','-Ctarget-feature=+crt-static'],
+ {env,windowsHide:true,encoding:'utf8',maxBuffer:32<<20,stdio:['ignore','pipe','inherit']});
+const exe='target/release/theorenderer.exe';
+const b=fs.readFileSync(exe);
+assert(!b.includes('THEORENDERER_REPLAY'),'replay feature present');
+// PE32+ optional header and import / delay-import descriptors.
+const u=i=>b.readUInt32LE(i),h=i=>b.readUInt16LE(i);
+const pe=u(60),opt=pe+24;
+assert.equal(u(pe),0x4550);
+assert.equal(h(opt),0x20b);
+assert.equal(h(opt+68),2,'expected Windows GUI subsystem');
+function offset(rva){
+ for(let i=0;i<h(pe+6);i++){
+  const section=opt+h(pe+20)+40*i;
+  const delta=rva-u(section+12);
+  if(delta>=0&&delta<u(section+16))return u(section+20)+delta;
+ }
+ throw Error('invalid RVA '+rva);
+}
+const dlls=[];
+for(const [index,size,name] of [[1,20,12],[13,32,4]]){
+ const rva=u(opt+112+8*index);
+ if(!rva)continue;
+ for(let i=offset(rva);u(i+name);i+=size){
+  const start=offset(u(i+name));
+  const dll=b.toString('ascii',start,b.indexOf(0,start));
+  dlls.push(dll);
+  assert(!/^(dxcompiler|dxil|vcruntime|msvcp\d)/i.test(dll),dll);
+  assert(/^(api|ext)-ms-/i.test(dll)||fs.existsSync(path.join(process.env.SystemRoot,'System32',dll)),dll);
+ }
+}
+console.log('Windows GUI',dlls.join(', '));
+const result=spawnSync(exe,['render'],{env,encoding:'utf8',windowsHide:true});
+assert.equal(result.status,1);
+assert.match(result.stderr,/使い方/);
+console.log(result.status,result.stderr);
+const manifests=new Map();
+for(const line of messages.trim().split(/\r?\n/)){
+ const a=JSON.parse(line);
+ if(a.reason==='compiler-artifact'&&a.package_id.startsWith('registry+'))manifests.set(a.package_id,path.dirname(a.manifest_path));
+}
+assert(manifests.size>0);
+const stage=fs.mkdtempSync(path.resolve('target/package-'));
+// Some workspace crates publish only SPDX metadata. Use the same standard
+// license texts from dependencies in this locked build.
+function standard(prefix,file,pattern){
+ const dir=[...manifests.values()].find(p=>path.basename(p).startsWith(prefix));
+ const src=path.join(dir,file);
+ assert.match(fs.readFileSync(src,'utf8'),pattern);
+ return src;
+}
+const apache=standard('ahash-','LICENSE-APACHE',/Apache License/);
+const boost=standard('error-code-','LICENSE',/Boost Software License/);
+const index=[];
+for(const [id,dir] of manifests){
+ const name=path.basename(dir);
+ const files=fs.readdirSync(dir,{withFileTypes:true}).filter(f=>f.isFile()&&/^(licen[cs]e|copying|notice|copyright|unlicense)/i.test(f.name));
+ const license=fs.readFileSync(path.join(dir,'Cargo.toml'),'utf8').match(/^license = "(.*)"/m)?.[1];
+ index.push([name,license,id].join(' '));
+
+ const dest=path.join(stage,'licenses',name);
+ fs.mkdirSync(dest,{recursive:true});
+ if(!files.length){
+  if(license==='BSL-1.0')fs.copyFileSync(boost,path.join(dest,'BSL-1.0.txt'));
+  else{
+   assert(['Apache-2.0','MIT OR Apache-2.0','(MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0'].includes(license),name);
+   fs.copyFileSync(apache,path.join(dest,'Apache-2.0.txt'));
+  }
+ }
+ if(name.startsWith('epaint_default_fonts-')){
+  const fonts=path.join(dir,'fonts');
+  for(const file of fs.readdirSync(fonts).filter(f=>f.endsWith('.txt')))fs.copyFileSync(path.join(fonts,file),path.join(dest,file));
+ }
+ for(const f of files)fs.copyFileSync(path.join(dir,f.name),path.join(dest,f.name));
+}
+fs.writeFileSync(path.join(stage,'licenses','index.txt'),index.sort().join('\n'));
+fs.copyFileSync(exe,path.join(stage,'theorenderer.exe'));
+if(fs.existsSync('dist')){
+ assert(fs.existsSync('dist/licenses/index.txt')&&fs.readdirSync('dist').every(n=>['theorenderer.exe','licenses'].includes(n)),'unexpected dist contents');
+ fs.renameSync('dist',stage+'-previous');
+}
+fs.renameSync(stage,'dist');
+console.log('dist',index.length);

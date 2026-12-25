@@ -8,3 +8,6 @@ serde = { version = "1", features = ["derive","rc"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 crc32fast = "1"
 flate2 = "1"
+
+[features]
+replay = []
