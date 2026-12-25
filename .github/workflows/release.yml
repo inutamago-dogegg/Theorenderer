@@ -1,0 +1,101 @@
+name: release
+
+# crates/app/Cargo.tomlの版番号を上げてmainに入れると、配布版を作ってReleasesに出す。
+# 無料枠を使いすぎないように、番号が変わらないマージでは作らない。
+# 今はWindowsだけ。MacとLinuxで描画できるようになったら、buildのmatrixに足す。
+on:
+  push:
+    branches: [main]
+    paths: ["crates/app/Cargo.toml"]
+  # 配布の仕組みを変えたプルリクエストでは、作れることだけを確かめて公開しない。
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "tests/dist.mjs"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.read.outputs.tag }}
+      build: ${{ steps.read.outputs.build }}
+      publish: ${{ steps.read.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: read
+        run: |
+          tag="v$(sed -n 's/^version = "\(.*\)"/\1/p' crates/app/Cargo.toml | head -1)"
+          build=true
+          publish=false
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            if [ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
+              echo "$tag は公開済みです" >> "$GITHUB_STEP_SUMMARY"
+              build=false
+            else
+              publish=true
+            fi
+          fi
+          printf 'tag=%s\nbuild=%s\npublish=%s\n' "$tag" "$build" "$publish" | tee -a "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: windows-x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: シェーダーのコンパイラを取得
+        run: node tests/dxc.mjs
+      # dist.mjsは通信せずにビルドするので、先に部品をそろえる。
+      - run: cargo fetch --locked
+      - name: 配布版を作る
+        run: node tests/dist.mjs
+      - name: 圧縮する
+        run: |
+          $version = '${{ needs.version.outputs.tag }}'.TrimStart('v')
+          $name = "Theorenderer-$version-${{ matrix.name }}"
+          Rename-Item dist $name
+          Compress-Archive $name "$name.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-${{ runner.os }}
+          path: Theorenderer-*.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: [version, build]
+    if: needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: app-*
+          path: dist
+          merge-multiple: true
+      - name: Releasesに出す
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "Theorenderer ${TAG#v}" \
+            --generate-notes --notes-file .github/release-notes.md
