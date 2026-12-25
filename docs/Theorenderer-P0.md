@@ -57,6 +57,33 @@
 
 結果と実装量はこの節に追記する。
 
+#### 2026-12-25　段階1の結果（採用）
+
+egui 0.38.1 と wgpu 30.0.2 の Direct3D 12 経路を採用する。DXC で生成した DXIL を渡し、作品と egui を同じ装置で描けた。初回の確認2はテクスチャ更新を1件残して終了時に失敗した。試験側で描画前に set の各更新を適用し、描画命令の送信後に free を処理して再試験した。
+
+Windows、Rust 1.98.1。実機は NVIDIA GeForce RTX 4080 SUPER（ドライバー 32.0.16.1088）。4スレッドで4件合格、失敗・除外とも0件。最終実行は試験本体3.48秒、依存取得済みの状態で再ビルドを含むコマンド全体26.37秒。各試験で装置を作り、DXC の作業先を target/tmp 内でプロセスとスレッドごとに分けた。
+
+| 確認 | 判定・試験 | 実測 |
+|---|---|---|
+| 1 | 合格 dxil_roundtrip | vs/ps/cs 各 6.0。頂点・画素処理で作ったテクスチャの赤成分 17、18 に、計算処理で定数 5 と書き込みバッファの初期値 3、7 を加え、u32 で 25、30 を読み戻した。 |
+| 2 | 合格 egui_png | 共通の draw を別々に実行。画面なしの PNG を復号し、座標から求めた期待値と照合後、egui 合成後の作品領域と全 RGBA を比較。不透明な 2×1 は差 0/8 バイト。透明・半透明・不透明（α 0、128、255）の 67×37 は差 0/9,916 バイト。1行268バイトを512バイト間隔で読み戻し、行末の余白を除いた。 |
+| 3 | 合格 dxc_recompile | DXC の子プロセスの環境を空にして SystemRoot、TEMP、TMP だけを設定。取得した x64 版を絶対パスで起動。外部ヘッダーなしの同じ HLSL ファイルを書き換え、赤成分が 17、18 から 29、30 に変化。未定義の missing は input.hlsl の3行12列でエラー。 |
+| 4 | 合格 warp_draw | ハードウェアと WARP を種別で選び、作成したデバイスの名前と選択先を照合。Microsoft Basic Render Driver（Cpu）でも確認1は 25、30、確認2は差 0/8 と 0/9,916 バイト。 |
+
+試作では透明な描画先に等倍で配置し、egui-wgpu の PREDICTABLE と最近傍補間を使用。製品の表示設定や装置の既定値は未決。実ウィンドウ、SDK 未導入の別の PC、物理 GPU がない PC での自動切り替えは未検証。実装量は crates/render/tests の Rust 431行、HLSL 16行、取得用 tests/dxc.mjs 13行（空行込み、マニフェストとロックファイルを除く）。
+
+[Microsoft DXC v1.10.2611](https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/dxc_2026_11_26.zip) の ZIP SHA-256 は c3a3a2ae487b80907671eb2b141749a875fe316f50de228d1bf20eb96374f113。Microsoft のリリース情報と照合済み。ライセンスは同梱の LICENSE-MS.txt（Microsoft DirectX Shader Compiler 使用許諾）、LICENCE-MIT.txt、LICENSE-LLVM.txt を参照。展開先 target/dxc の bin/x64 に dxc.exe、dxcompiler.dll、dxil.dll がある。Git への収録は未決。
+
+リポジトリ直下の PowerShell で CARGO_HOME は設定済みのまま、次を上から実行し、失敗したら止める。今回の環境では Cargo の Schannel が 0x8009030E で失敗したため、依存取得時のみ Node.js で公式 crates.io の索引とアーカイブをローカルに中継した。以下は通常の Cargo 接続が使える場合の手順。
+
+```powershell
+New-Item -ItemType Directory -Force target/tmp | Out-Null
+$env:TEMP = $env:TMP = "$PWD\target\tmp"
+node tests/dxc.mjs
+if ($LASTEXITCODE) { throw "DXC 取得失敗" }
+cargo test --workspace --locked -- --test-threads=4 --show-output
+```
+
 ## 5　触って決めてもらうこと(提案)
 
 既存ツールの定番に合わせて先に作り、触れる版で本人に確かめる。返事があるまで提案のまま。
