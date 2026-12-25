@@ -1,0 +1,31 @@
+{
+  "id": "main-gate-2-keys-3",
+  "name": "gate",
+  "i": 1,
+  "r": {
+    "ask": "扉はそのまま、歯車の遅れだけを合計9コマにして。",
+    "main": [
+      "gear_42.rotation"
+    ],
+    "delay": 9
+  },
+  "format": "keys",
+  "n": 3,
+  "pilot": false,
+  "changes": {
+    "gate_01.progress": 2.8238250663462175e-10,
+    "gear_42.rotation": 7.635106911021934
+  },
+  "outside": {},
+  "miss": [],
+  "link": [],
+  "pass": true,
+  "attempts": [
+    {
+      "date": "2026-12-25T13:09:50.347Z",
+      "model": "gpt-6.3-astra",
+      "ms": 42224,
+      "chars": 2591
+    }
+  ]
+}

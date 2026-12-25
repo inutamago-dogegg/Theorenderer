@@ -1,0 +1,37 @@
+{
+  "id": "main-gate-1-keys-2",
+  "name": "gate",
+  "i": 0,
+  "r": {
+    "ask": "扉の開始を固定し、停止を0.6秒遅らせて開く途中を比例伸縮。停止後の揺れと手直しはそのまま移し、歯車も同じ遅れと倍率で追従させて。",
+    "main": [
+      "gate_01.progress"
+    ],
+    "linked": [
+      "gear_42.rotation"
+    ],
+    "beat": "stop",
+    "offset": 72,
+    "hand": true
+  },
+  "format": "keys",
+  "n": 2,
+  "pilot": false,
+  "changes": {
+    "gate_01.progress": 0.07510229687534267,
+    "gear_42.rotation": 13.518413424411257
+  },
+  "outside": {},
+  "miss": [],
+  "link": [],
+  "hand": true,
+  "pass": true,
+  "attempts": [
+    {
+      "date": "2026-12-25T13:04:42.976Z",
+      "model": "gpt-6.3-astra",
+      "ms": 41004,
+      "chars": 2616
+    }
+  ]
+}
