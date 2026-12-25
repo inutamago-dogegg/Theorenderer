@@ -7,11 +7,9 @@ on:
   push:
     branches: [main]
     paths: ["crates/app/Cargo.toml"]
-  # 配布の仕組みを変えたプルリクエストでは、作れることだけを確かめて公開しない。
+  # プルリクエストに「配布版を試す」のラベルを付けると、作れることだけを確かめて公開しない。
   pull_request:
-    paths:
-      - ".github/workflows/release.yml"
-      - "tests/dist.mjs"
+    types: [labeled]
   workflow_dispatch:
 
 permissions:
@@ -23,6 +21,7 @@ concurrency:
 
 jobs:
   version:
+    if: github.event_name != 'pull_request' || github.event.label.name == '配布版を試す'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
