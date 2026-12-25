@@ -1,0 +1,393 @@
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, sync::Arc};
+pub mod storage;
+pub type Pixel = [u8; 4];
+const SIDE: u32 = 64;
+type Tile = Arc<Vec<Pixel>>;
+type Tiles = BTreeMap<u64, Tile>;
+fn offset(x: u32, y: u32) -> (u64, usize) {
+    (
+        ((y / SIDE) as u64) << 32 | u64::from(x / SIDE),
+        ((y % SIDE) * SIDE + x % SIDE) as usize,
+    )
+}
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
+pub struct Motion(BTreeMap<u64, Vec<(f64, u8)>>);
+impl Motion {
+    pub fn value(&self, id: u64, time: f64, base: u8) -> u8 {
+        let Some(keys) = self.0.get(&id) else {
+            return base;
+        };
+        let i = keys.partition_point(|k| k.0 <= time);
+        if i == 0 {
+            return keys[0].1;
+        }
+        let (a, v) = keys[i - 1];
+        let Some(&(b, w)) = keys.get(i) else { return v };
+        (v as f64 + (w as f64 - v as f64) * ((time - a) / (b - a))).round() as u8
+    }
+}
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Layer {
+    pub id: u64,
+    pub name: String,
+    pub visible: bool,
+    pub opacity: u8,
+    #[serde(skip)]
+    tiles: Tiles,
+}
+impl Layer {
+    fn new(id: u64, name: String) -> Self {
+        Self {
+            id,
+            name,
+            visible: true,
+            opacity: 255,
+            tiles: Tiles::new(),
+        }
+    }
+    pub fn pixel(&self, x: u32, y: u32) -> Pixel {
+        let (k, i) = offset(x, y);
+        self.tiles.get(&k).map_or([0; 4], |t| t[i])
+    }
+    pub fn rgba(&self, width: u32, height: u32) -> Vec<u8> {
+        let mut out = vec![0; width as usize * height as usize * 4];
+        for (&k, tile) in &self.tiles {
+            let x = (k as u32) * SIDE;
+            let y = ((k >> 32) as u32) * SIDE;
+            if x >= width || y >= height {
+                continue;
+            }
+            for j in 0..SIDE.min(height - y) {
+                let start = ((y + j) as usize * width as usize + x as usize) * 4;
+                let n = SIDE.min(width - x) as usize;
+                out[start..start + n * 4]
+                    .copy_from_slice(tile[j as usize * 64..][..n].as_flattened());
+            }
+        }
+        out
+    }
+}
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Brush {
+    pub color: [u8; 3],
+    pub diameter: f32,
+    pub opacity: u8,
+    pub erase: bool,
+}
+impl Default for Brush {
+    fn default() -> Self {
+        Self {
+            color: [0; 3],
+            diameter: 12.,
+            opacity: 255,
+            erase: false,
+        }
+    }
+}
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Workspace {
+    pub selected: u64,
+    pub brush: Brush,
+    pub zoom: f32,
+    pub pan: [f32; 2],
+    pub layout: serde_json::Value,
+    pub time: f64,
+}
+impl Workspace {
+    fn new(selected: u64) -> Self {
+        Self {
+            selected,
+            brush: Brush::default(),
+            zoom: 1.,
+            pan: [0.; 2],
+            layout: serde_json::Value::Null,
+            time: 0.,
+        }
+    }
+}
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Project {
+    pub name: String,
+    width: u32,
+    height: u32,
+    next: u64,
+    layers: Vec<Layer>,
+    #[serde(skip)]
+    motion: Motion,
+    #[serde(skip, default = "initial")]
+    pub workspace: Workspace,
+}
+fn initial() -> Workspace {
+    Workspace::new(1)
+}
+impl Project {
+    pub fn new(name: String, width: u32, height: u32) -> Result<Self, &'static str> {
+        if name.trim().is_empty()
+            || width == 0
+            || height == 0
+            || width.checked_mul(height).is_none()
+        {
+            return Err("作品名または大きさが不正です");
+        }
+        Ok(Self {
+            name,
+            width,
+            height,
+            next: 2,
+            layers: vec![Layer::new(1, "レイヤー1".into())],
+            motion: Motion::default(),
+            workspace: initial(),
+        })
+    }
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+    pub fn layers(&self) -> &[Layer] {
+        &self.layers
+    }
+    pub fn opacity(&self, l: &Layer, time: f64) -> u8 {
+        self.motion.value(l.id, time, l.opacity)
+    }
+}
+pub enum Edit {
+    Add(String),
+    Rename(String),
+    Visible(bool),
+    Move(usize),
+    Delete,
+    Opacity(u8),
+    Key(f64, u8),
+}
+struct Stroke {
+    layer: usize,
+    brush: Brush,
+    last: [f32; 2],
+    before: Tiles,
+    coverage: BTreeMap<u64, Vec<u8>>,
+}
+enum Change {
+    Paint(usize, Tiles),
+    Layers(Vec<Layer>, Motion, u64),
+}
+pub struct Editor {
+    project: Project,
+    active: Option<Stroke>,
+    undo: Vec<Change>,
+    redo: Vec<Change>,
+}
+impl Editor {
+    pub fn new(project: Project) -> Self {
+        Self {
+            project,
+            active: None,
+            undo: vec![],
+            redo: vec![],
+        }
+    }
+    pub fn project(&self) -> &Project {
+        &self.project
+    }
+    pub fn workspace(&mut self) -> &mut Workspace {
+        &mut self.project.workspace
+    }
+    fn selected(&self) -> Result<usize, &'static str> {
+        if self.active.is_some() {
+            return Err("描画中です");
+        }
+        self.project
+            .layers
+            .iter()
+            .position(|l| l.id == self.project.workspace.selected)
+            .ok_or("レイヤーがありません")
+    }
+    pub fn edit(&mut self, edit: Edit) -> Result<(), &'static str> {
+        let i = self.selected()?;
+        let p = &mut self.project;
+        let id = p.layers[i].id;
+        let old = Change::Layers(p.layers.clone(), p.motion.clone(), id);
+        match edit {
+            Edit::Add(name) => {
+                p.layers.insert(i + 1, Layer::new(p.next, name));
+                p.workspace.selected = p.next;
+                p.next += 1;
+            }
+            Edit::Rename(s) => p.layers[i].name = s,
+            Edit::Visible(v) => p.layers[i].visible = v,
+            Edit::Move(j) => {
+                if j >= p.layers.len() {
+                    return Err("移動先が不正です");
+                }
+                let l = p.layers.remove(i);
+                p.layers.insert(j, l);
+            }
+            Edit::Delete => {
+                if p.layers.len() == 1 {
+                    return Err("最後のレイヤーです");
+                }
+                p.layers.remove(i);
+                p.motion.0.remove(&id);
+                p.workspace.selected = p.layers[i.min(p.layers.len() - 1)].id;
+            }
+            Edit::Opacity(v) => p.layers[i].opacity = v,
+            Edit::Key(t, v) => {
+                if !t.is_finite() {
+                    return Err("時刻が不正です");
+                }
+                let keys = p.motion.0.entry(id).or_default();
+                match keys.binary_search_by(|k| k.0.partial_cmp(&t).unwrap()) {
+                    Ok(j) => keys[j].1 = v,
+                    Err(j) => keys.insert(j, (t, v)),
+                }
+            }
+        }
+        self.undo.push(old);
+        self.redo.clear();
+        Ok(())
+    }
+    pub fn begin(&mut self, at: [f32; 2]) -> Result<(), &'static str> {
+        let layer = self.selected()?;
+        if !self.project.layers[layer].visible {
+            return Err("非表示のレイヤーには描けません");
+        }
+        let brush = self.project.workspace.brush.clone();
+        if !brush.diameter.is_finite() || brush.diameter <= 0. || !at.iter().all(|v| v.is_finite())
+        {
+            return Err("筆または座標が不正です");
+        }
+        self.active = Some(Stroke {
+            layer,
+            brush,
+            last: at,
+            before: Tiles::new(),
+            coverage: BTreeMap::new(),
+        });
+        self.line(at)
+    }
+    pub fn line(&mut self, to: [f32; 2]) -> Result<(), &'static str> {
+        let s = self.active.as_mut().ok_or("描画を開始してください")?;
+        if !to.iter().all(|v| v.is_finite()) {
+            return Err("座標が不正です");
+        }
+        let [a, b] = s.last;
+        s.last = to;
+        let [x, y] = to;
+        let dx = x - a;
+        let dy = y - b;
+        let r = s.brush.diameter * 0.5 + 0.5;
+        let p = &mut self.project;
+        let tiles = &mut p.layers[s.layer].tiles;
+        // 線分からの距離で塗り、一筆の中では被覆率の最大値だけを使う。
+        for j in (b.min(y) - r) as u32..((b.max(y) + r).ceil() as u32).min(p.height) {
+            for i in (a.min(x) - r) as u32..((a.max(x) + r).ceil() as u32).min(p.width) {
+                let u = i as f32 + 0.5 - a;
+                let v = j as f32 + 0.5 - b;
+                let t =
+                    ((u * dx + v * dy) / (dx * dx + dy * dy).max(f32::MIN_POSITIVE)).clamp(0., 1.);
+                let alpha = ((r - ((u - t * dx).powi(2) + (v - t * dy).powi(2)).sqrt())
+                    .clamp(0., 1.)
+                    * s.brush.opacity as f32)
+                    .round() as u8;
+                if alpha == 0 {
+                    continue;
+                }
+                let (k, n) = offset(i, j);
+                let cover = s.coverage.entry(k).or_insert_with(|| vec![0; 4096]);
+                if alpha <= cover[n] {
+                    continue;
+                }
+                cover[n] = alpha;
+                let original = s
+                    .before
+                    .get(&k)
+                    .or_else(|| tiles.get(&k))
+                    .map_or([0; 4], |t| t[n]);
+                let pixel = paint(original, &s.brush, alpha);
+                if tiles.get(&k).map_or([0; 4], |t| t[n]) == pixel {
+                    continue;
+                }
+                let tile = tiles
+                    .entry(k)
+                    .or_insert_with(|| Arc::new(vec![[0; 4]; 4096]));
+                s.before.entry(k).or_insert_with(|| tile.clone());
+                Arc::make_mut(tile)[n] = pixel;
+            }
+        }
+        Ok(())
+    }
+    pub fn finish(&mut self, cancel: bool) -> usize {
+        let Some(s) = self.active.take() else {
+            return 0;
+        };
+        let count = s.before.len();
+        if count > 0 {
+            let mut change = Change::Paint(s.layer, s.before);
+            if cancel {
+                self.swap(&mut change)
+            } else {
+                self.undo.push(change);
+                self.redo.clear()
+            }
+        }
+        count
+    }
+    fn swap(&mut self, c: &mut Change) {
+        let p = &mut self.project;
+        match c {
+            Change::Paint(i, tiles) => {
+                for (k, t) in tiles {
+                    {
+                        let tiles = &mut p.layers[*i].tiles;
+                        let prior = tiles
+                            .remove(k)
+                            .unwrap_or_else(|| Arc::new(vec![[0; 4]; 4096]));
+                        if t.iter().any(|p| *p != [0; 4]) {
+                            tiles.insert(*k, t.clone());
+                        }
+                        *t = prior;
+                    }
+                }
+            }
+            Change::Layers(l, m, id) => {
+                std::mem::swap(&mut p.layers, l);
+                std::mem::swap(&mut p.motion, m);
+                std::mem::swap(&mut p.workspace.selected, id)
+            }
+        }
+    }
+    pub fn undo(&mut self) {
+        if self.active.is_none()
+            && let Some(mut c) = self.undo.pop()
+        {
+            self.swap(&mut c);
+            self.redo.push(c)
+        }
+    }
+    pub fn redo(&mut self) {
+        if self.active.is_none()
+            && let Some(mut c) = self.redo.pop()
+        {
+            self.swap(&mut c);
+            self.undo.push(c)
+        }
+    }
+}
+fn paint(mut dst: Pixel, b: &Brush, alpha: u8) -> Pixel {
+    let a = u32::from(alpha);
+    let back = u32::from(dst[3]) * (255 - a);
+    if b.erase {
+        dst[3] = ((back + 127) / 255) as u8;
+        if dst[3] == 0 {
+            return [0; 4];
+        }
+        return dst;
+    }
+    let sum = a * 255 + back;
+    for (v, c) in dst.iter_mut().zip(b.color) {
+        *v = ((u32::from(c) * a * 255 + u32::from(*v) * back + sum / 2) / sum) as u8
+    }
+    dst[3] = ((sum + 127) / 255) as u8;
+    dst
+}
+#[cfg(test)]
+mod tests;
