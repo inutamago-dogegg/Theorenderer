@@ -1,0 +1,21 @@
+{
+  "attempts": [
+    {
+      "raw": "[[\"直す\",\"w.wave\",[288,8,6,3]]]\n",
+      "chars": 30,
+      "ms": 17684
+    }
+  ],
+  "grade": {
+    "valid": true,
+    "requested": true,
+    "direct": [],
+    "missed": [],
+    "extra": [],
+    "kept": true,
+    "pass": true,
+    "changes": 1,
+    "chars": 30,
+    "ms": 17684
+  }
+}

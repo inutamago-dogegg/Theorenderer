@@ -1,0 +1,30 @@
+{
+  "attempts": [
+    {
+      "raw": "[[\"直す\",\"end\",[\"start\",108]]]\n",
+      "chars": 29,
+      "ms": 25582
+    }
+  ],
+  "grade": {
+    "valid": true,
+    "requested": true,
+    "direct": [],
+    "missed": [],
+    "extra": [],
+    "kept": true,
+    "pass": true,
+    "changes": 1,
+    "chars": 29,
+    "ms": 25582,
+    "final": {
+      "valid": true,
+      "requested": true,
+      "direct": [],
+      "missed": [],
+      "extra": [],
+      "kept": true,
+      "pass": true
+    }
+  }
+}

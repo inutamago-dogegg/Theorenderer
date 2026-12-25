@@ -1,0 +1,21 @@
+{
+  "attempts": [
+    {
+      "raw": "[[\"直す\",\"exit\",[\"end\",60]]]\n",
+      "chars": 27,
+      "ms": 43666
+    }
+  ],
+  "grade": {
+    "valid": true,
+    "requested": true,
+    "direct": [],
+    "missed": [],
+    "extra": [],
+    "kept": true,
+    "pass": true,
+    "changes": 1,
+    "chars": 27,
+    "ms": 43666
+  }
+}
