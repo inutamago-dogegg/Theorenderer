@@ -1,0 +1,11 @@
+[package]
+name = "theorenderer"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+theo-core = { path = "../core" }
+render = { path = "../render" }
+
+[dev-dependencies]
+png = "0.18"
