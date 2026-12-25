@@ -148,3 +148,12 @@ RTX 4080 SUPER での今回の測定。3840×2160、200 px の中央値は先の
 - 1280×800、アプリ倍率100%と150%。run-aJkDHy の edit-work-100.png と edit-work-150.png で、太さ、不透明度の数値、色の面、作品サイズ、背景に欠けや重なりなし。edit-create.png の入力枠、final-list.png の作品名と日時の左端、saved-opened.png の配置も目視した。
 - node tests/replay.mjs で下のレイヤーを隠して選択を変えずに描画し、Ctrl+K で Undo を検索してキーで実行。道具欄だけを閉じて開き直した。再開後の道具欄は65、右欄は346ポイント。最近の6色に同値はなく、黄色は #FFF2BC と #FFF2BB。
 - node tests/dist.mjs の後、配布版で projects/作品1 を時刻0で描画。dist.png と final-cli.png のバイト列が一致した。端末の時間帯変更や任意の複雑な欄配置は未検証。
+
+## 上の帯の再点検
+
+- Windows、RTX 4080 SUPER。cargo test --workspace --offline --locked は77件成功、失敗・無視0件。本体の合計64.24秒。cargo fmt --all -- --check と cargo clippy --offline --locked --workspace --all-targets --features replay -- -D warnings も成功。
+- shots の100%・150%でスライダー中央の線と8ポイント上の背景を採取。sRGB を線形化し相対輝度に0.05を加えた比を求め、各組3対1以上を合格条件とした。帯 #E4E1DA と赤 #CE311D は3.94、帯と残り #161616 は13.86、赤と残りは3.52、レイヤー欄 #D4D0C8 と赤は3.35。両倍率で同値。
+- 画面点検表第2・4節。描きながら幅や濃さを確認し、その場で調整する。太さと不透明度は変更前後とも表示中のつまみを1回ドラッグ。Krita のツールバーと CLIP STUDIO PAINT のツールスライダーも直接調整できる。太さは道具の区別を明示し、不透明度は画面では短く読み上げ名には対象を残した。実際の読み上げ音声、使い心地は未検証。
+- node tests/replay.mjs は1回実行。target/replay/run-vSxLxt の edit-erase.png で消しゴムの表示を確認。後の山の描画で消しゴムの太さ180pxを待って6秒で失敗（実値12px、終了値101）。ブラシの位置を使い続けていた再生処理を修正した。
+- 修正後の cargo test --offline --locked -p theorenderer --features replay --bin theorenderer diameter_input_target は1件成功（0.89秒）。ブラシ14px、消しゴム180px、ブラシ320pxの順で再生用の座標から数値を入力。Clippyも再度成功。その後 node tests/replay.mjs をもう一度実行し、RTX 4080 SUPER の実ウィンドウで最後まで通った（23.7秒、target/replay/run-OyqzYk）。
+- 今回変更しなかった点検項目。最近の作品の日付は開いた日時。太さと道具の不透明度はドラッグ中のEscで元の値に戻らない。白紙には描き始めの案内がなく、保存失敗時の案内には絵が画面に残る旨がない。復帰ボタンに「状態」の語が残る。
