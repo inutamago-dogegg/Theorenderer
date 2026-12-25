@@ -12,7 +12,7 @@ pub(super) enum Tab {
 fn initial() -> DockState<Tab> {
     let mut dock = DockState::new(vec![Tab::Canvas]);
     let tree = dock.main_surface_mut();
-    let [work, _] = tree.split_left(NodeIndex::root(), 0.075, vec![Tab::Tools]);
+    let [work, _] = tree.split_left(NodeIndex::root(), 0.09, vec![Tab::Tools]);
     let [_, side] = tree.split_right(work, 0.76, vec![Tab::Settings]);
     tree.split_below(side, 0.37, vec![Tab::Layers]);
     dock
@@ -23,6 +23,10 @@ pub(super) struct Doc {
     pub(super) dock: DockState<Tab>,
     pub solo: bool,
     pub dirty: bool,
+    pub checkpoint: Project,
+    pub continued: bool,
+    pub failed: bool,
+    pub status: String,
     pub refresh: bool,
     pub hand: bool,
     pub painting: bool,
@@ -32,9 +36,9 @@ pub(super) struct Doc {
     pub texture: Option<TextureId>,
     pub error: String,
     writer: Writer,
-    pending: VecDeque<(Mode, u64, Receipt)>,
+    pending: VecDeque<(Mode, u64, Receipt, Option<Project>)>,
     revision: u64,
-    pub recover_at: Option<std::time::Instant>,
+    pub needs_write: bool,
     pub saved: bool,
 
     pressure: Option<f32>,
@@ -54,6 +58,10 @@ impl Doc {
         Self {
             writer: Writer::new(path.clone()),
             path,
+            checkpoint: p.clone(),
+            continued: recovered,
+            failed: false,
+            status: String::new(),
             editor: Editor::new(p),
             dock,
             solo: false,
@@ -68,7 +76,7 @@ impl Doc {
             error: String::new(),
             pending: VecDeque::new(),
             revision: 0,
-            recover_at: None,
+            needs_write: false,
             saved: false,
 
             pressure: None,
@@ -86,11 +94,39 @@ impl Doc {
     }
     pub fn changed(&mut self) {
         self.rename.clear();
-        self.dirty = true;
+        self.dirty = !self.editor.project().same_art(&self.checkpoint);
+        self.continued = true;
         self.revision += 1;
         self.refresh = true;
-        self.recover_at
-            .get_or_insert_with(|| std::time::Instant::now() + Duration::from_secs(2));
+        self.needs_write = true;
+    }
+    pub fn restore(&mut self) {
+        if !self.dirty || self.waiting() {
+            return;
+        }
+        self.finish_input();
+        let mut saved = self.checkpoint.clone();
+        let selected = saved.workspace.selected;
+        saved.workspace = self.editor.project().workspace.clone();
+        if !saved
+            .layers()
+            .iter()
+            .any(|l| l.id == saved.workspace.selected)
+        {
+            saved.workspace.selected = selected
+        }
+        self.editor.restore(saved);
+        self.changed();
+    }
+    pub fn history(&mut self, undo: bool) {
+        if undo && self.editor.can_undo() {
+            self.editor.undo()
+        } else if !undo && self.editor.can_redo() {
+            self.editor.redo()
+        } else {
+            return;
+        }
+        self.changed()
     }
     pub fn edit(&mut self, edit: Edit) {
         match self.editor.edit(edit) {
@@ -101,67 +137,110 @@ impl Doc {
             Err(e) => self.error = e.into(),
         }
     }
-    pub fn write(&mut self, mode: Mode) {
+    fn finish_input(&mut self) {
         if self.painting {
             self.painting = false;
             if self.editor.finish(false) > 0 {
                 self.changed()
             }
         }
+        self.commit_name();
         self.editor.workspace().layout = serde_json::json!({"dock":self.dock,"hand":self.hand});
+    }
+    pub fn write(&mut self, mode: Mode) {
+        self.queue(mode, None)
+    }
+    pub fn flush(&mut self, copy: Option<PathBuf>) {
+        self.finish_input();
+        let mode = if self.continued || self.waiting() || copy.is_some() {
+            Mode::Recovery
+        } else {
+            Mode::WorkspaceOnly
+        };
+        self.queue(mode, copy);
+    }
+    fn queue(&mut self, mode: Mode, copy: Option<PathBuf>) {
+        self.finish_input();
+        let p = self.editor.project();
+        let undo = if mode == Mode::Recovery {
+            self.editor.before_restore()
+        } else {
+            None
+        };
+        let receipt = self.writer.enqueue(
+            p,
+            mode,
+            undo,
+            copy.map(|path| (path, self.checkpoint.clone())),
+        );
         self.pending.push_back((
             mode,
             self.revision,
-            self.writer.submit(self.editor.project(), mode),
+            receipt,
+            matches!(mode, Mode::Create | Mode::Save).then(|| p.clone()),
         ));
-        self.recover_at = None;
-        self.error.clear();
+        self.needs_write = false;
+        self.failed = false;
+        if mode != Mode::Recovery {
+            self.error.clear();
+        }
     }
     pub fn waiting(&self) -> bool {
         !self.pending.is_empty()
     }
     pub fn poll(&mut self, ctx: &Context) {
         self.saved = false;
-        while let Some((mode, rev, rx)) = self.pending.front() {
+        while let Some((mode, rev, rx, checkpoint)) = self.pending.front() {
             let result = match rx.try_recv() {
                 Ok(r) => r,
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                Err(_) => Err(std::io::Error::other("保存処理が停止しました")),
+                Err(_) => Err(std::io::Error::other("書き込みが中断されました")),
             };
+            self.failed = result.is_err() && *mode != Mode::WorkspaceOnly;
             match result {
-                Ok(()) if *mode != Mode::Recovery => {
-                    self.saved = true;
-                    if *rev == self.revision {
-                        self.dirty = false;
+                Ok(()) => {
+                    if *mode != Mode::Recovery || self.error.starts_with("続きを残せません")
+                    {
+                        self.error.clear();
                     }
+                    if let Some(p) = checkpoint {
+                        self.checkpoint = p.clone();
+                        self.saved = true;
+                        self.dirty = !self.editor.project().same_art(p);
+                        self.continued = *rev != self.revision;
+                    }
+                    self.status = match mode {
+                        Mode::Save => "この時点を保存しました",
+                        Mode::Recovery => "続きを残しました",
+                        _ => "",
+                    }
+                    .into();
                 }
-                Ok(()) => (),
                 Err(e) => {
-                    self.error = format!(
-                        "{}に失敗しました。{e}",
-                        if *mode == Mode::Recovery {
-                            "復旧記録の作成"
-                        } else {
-                            "保存"
-                        }
-                    );
-                    self.dirty = true;
+                    let what = if *mode == Mode::Recovery {
+                        "続きを残せません"
+                    } else if *mode == Mode::Create {
+                        "作品を作れません"
+                    } else if *mode == Mode::WorkspaceOnly {
+                        "画面の状態を残せません"
+                    } else {
+                        "この時点の保存に失敗しました"
+                    };
+                    self.error = if *mode == Mode::Recovery && self.error.contains("保存に失敗")
+                    {
+                        format!("この時点の保存に失敗し、続きも残せません。{}", reason(&e))
+                    } else {
+                        format!("{what}。{}", reason(&e))
+                    };
+                    if *mode == Mode::Save && self.continued {
+                        self.needs_write = true
+                    }
                 }
             }
             self.pending.pop_front();
         }
         if self.waiting() {
-            ctx.request_repaint_after(Duration::from_millis(30))
-        } else if let Some(at) = self.recover_at {
-            if at <= std::time::Instant::now() && !self.painting {
-                self.write(Mode::Recovery);
-                ctx.request_repaint()
-            } else {
-                ctx.request_repaint_after(
-                    at.saturating_duration_since(std::time::Instant::now())
-                        .max(Duration::from_millis(40)),
-                )
-            }
+            ctx.request_repaint_after(Duration::from_millis(20))
         }
     }
     pub fn tool(&mut self, key: Key) {
@@ -182,7 +261,7 @@ impl Doc {
         }
         let mut dock = std::mem::replace(&mut self.dock, DockState::new(vec![]));
         let mut style = egui_dock::Style::from_egui(ui.style().as_ref());
-        style.separator.extra = 64.;
+        style.separator.extra = 100.;
         DockArea::new(&mut dock)
             .style(style)
             .tab_context_menus(false)
@@ -195,10 +274,10 @@ impl Doc {
         ui.horizontal_centered(|ui| {
             ui.add_space(10.);
             let b = &mut self.editor.workspace().brush;
-            ui.label("色");
+            ui.label("描画色");
             ui.color_edit_button_srgb(&mut b.color);
             ui.separator();
-            ui.label("太さ");
+            ui.label("ブラシの太さ");
             ui.add(
                 Slider::new(&mut b.diameter, 1.0..=500.0)
                     .logarithmic(true)
@@ -208,7 +287,7 @@ impl Doc {
             ui.label("不透明度");
             percent(ui, &mut b.opacity);
             ui.separator();
-            if ui.button("全体を表示").clicked() {
+            if ui.button("作品全体を表示").clicked() {
                 self.fit()
             }
             if ui.button("配置を初期状態に戻す").clicked() {
@@ -336,7 +415,7 @@ impl Doc {
     }
     fn layers(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            if ui.button("追加").clicked() {
+            if ui.button("レイヤーを追加").clicked() {
                 self.edit(Edit::Add(format!(
                     "レイヤー{}",
                     self.editor.project().layers().len() + 1
@@ -349,13 +428,14 @@ impl Doc {
                 .position(|l| l.id == p.workspace.selected)
                 .unwrap_or(0);
             let n = p.layers().len();
-            if i + 1 < n && ui.button("上へ").clicked() {
+            let name = short(&p.layers()[i].name, 7);
+            if i + 1 < n && ui.button(format!("「{name}」を上へ")).clicked() {
                 self.edit(Edit::Move(i + 1))
             }
-            if i > 0 && ui.button("下へ").clicked() {
+            if i > 0 && ui.button(format!("「{name}」を下へ")).clicked() {
                 self.edit(Edit::Move(i - 1))
             }
-            if n > 1 && ui.button("削除").clicked() {
+            if n > 1 && ui.button(format!("「{name}」を削除")).clicked() {
                 self.edit(Edit::Delete)
             }
         });
@@ -366,15 +446,28 @@ impl Doc {
         for layer in p.layers().iter().rev() {
             ui.horizontal(|ui| {
                 let mut visible = layer.visible;
-                if ui.checkbox(&mut visible, "表示").changed() {
+                if ui
+                    .checkbox(&mut visible, "表示")
+                    .on_hover_text(format!(
+                        "「{}」を{}",
+                        layer.name,
+                        if layer.visible { "隠す" } else { "表示" }
+                    ))
+                    .changed()
+                {
                     select = Some(layer.id);
                     action = Some(Edit::Visible(visible))
                 }
                 if ui
                     .selectable_label(
                         id == layer.id,
-                        RichText::new(&layer.name).color(if id == layer.id { WHITE } else { DARK }),
+                        RichText::new(short(&layer.name, 11)).color(if id == layer.id {
+                            WHITE
+                        } else {
+                            DARK
+                        }),
                     )
+                    .on_hover_text(&layer.name)
                     .clicked()
                 {
                     select = Some(layer.id)
@@ -473,9 +566,9 @@ impl TabViewer for Doc {
                 Frame::new().fill(DARK).inner_margin(5).show(ui, |ui| {
                     ui.set_min_height(ui.available_height());
                     for (key, label) in [
-                        (Key::B, "筆   B"),
-                        (Key::E, "消し   E"),
-                        (Key::H, "移動   H"),
+                        (Key::B, "ブラシ B"),
+                        (Key::E, "消しゴム E"),
+                        (Key::H, "移動 H"),
                     ] {
                         let active = if self.hand {
                             key == Key::H

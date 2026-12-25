@@ -7,8 +7,8 @@ use std::{
     thread,
 };
 type Result<T> = io::Result<T>;
-const NEW: &str = "新しい版で作られています";
-const BAD: &str = "作品のデータが壊れています";
+const NEW: &str = "新しい版で作られています。アプリを更新してください";
+const BAD: &str = "作品の一部を読み込めません";
 fn require(ok: bool) -> Result<()> {
     if ok { Ok(()) } else { Err(Error::other(BAD)) }
 }
@@ -47,6 +47,11 @@ fn folder(root: &Path, n: u64) -> PathBuf {
 }
 fn read(root: &Path, entry: &str) -> Result<Project> {
     let m = manifest(&fs::read(root.join(entry))?)?;
+    let prefix = if entry.ends_with("undo.json") {
+        "undo-"
+    } else {
+        ""
+    };
     let dir = folder(root, m.generation);
     let mut p = m.project;
     require(
@@ -60,7 +65,7 @@ fn read(root: &Path, entry: &str) -> Result<Project> {
     for l in &p.layers {
         require(l.id > 0 && l.id < p.next && ids.insert(l.id))?
     }
-    let bytes = fs::read(dir.join("motion.json"))?;
+    let bytes = fs::read(dir.join(format!("{prefix}motion.json")))?;
     version(&bytes)?;
     let keys: Keys = serde_json::from_slice(&bytes)?;
     if keys.kind != "opacity-keys" {
@@ -71,7 +76,7 @@ fn read(root: &Path, entry: &str) -> Result<Project> {
         require(ids.contains(id) && !track.is_empty() && track.windows(2).all(|w| w[0].0 < w[1].0))?
     }
     p.motion = keys.keys;
-    let pixels = fs::read(dir.join("pixels.bin"))?;
+    let pixels = fs::read(dir.join(format!("{prefix}pixels.bin")))?;
     require(crc32fast::hash(&pixels) == m.pixels_crc)?;
     let (records, tail) = pixels.as_chunks::<{ 16 + 4096 * 4 }>();
     for record in records {
@@ -92,7 +97,7 @@ fn read(root: &Path, entry: &str) -> Result<Project> {
         )?;
     }
     require(tail.is_empty())?;
-    p.workspace = fs::read(dir.join("workspace.json"))
+    p.workspace = fs::read(dir.join(format!("{prefix}workspace.json")))
         .ok()
         .filter(|b| crc32fast::hash(b) == m.workspace_crc)
         .and_then(|b| serde_json::from_slice::<Workspace>(&b).ok())
@@ -159,6 +164,60 @@ fn session(root: &Path, p: &Project) -> Result<()> {
 pub fn open(root: &Path) -> Result<Project> {
     read(root, "project.json")
 }
+pub struct Resume {
+    pub continued: bool,
+    pub project: Project,
+    pub checkpoint: Project,
+    pub undo: Option<Project>,
+    pub notice: Option<String>,
+}
+pub fn resume(root: &Path) -> Result<Resume> {
+    let checkpoint = open(root)?;
+    let mut result = Resume {
+        continued: false,
+        project: checkpoint.clone(),
+        checkpoint,
+        undo: None,
+        notice: None,
+    };
+    let path = root.join("recovery.json");
+    if !path.try_exists()? {
+        return Ok(result);
+    }
+    let saved = manifest(&fs::read(root.join("project.json"))?)?;
+    let current = fs::read(path).and_then(|bytes| manifest(&bytes));
+    if current
+        .as_ref()
+        .is_ok_and(|m| m.generation <= saved.generation)
+    {
+        return Ok(result);
+    }
+    match current.and_then(|m| Ok((m.generation, read(root, "recovery.json")?))) {
+        Ok((n, p)) => {
+            result.continued = true;
+            result.project = p;
+            let undo = format!("revision-{n}/undo.json");
+            if root.join(&undo).exists() {
+                match read(root, &undo) {
+                    Ok(before) => result.undo = Some(before),
+                    Err(_) => {
+                        result.notice = Some(
+                            "戻す前の絵を読み込めません。作品フォルダを確認してください。".into(),
+                        )
+                    }
+                }
+            }
+        }
+        Err(e) => {
+            result.notice = Some(if e.to_string() == NEW {
+                format!("{NEW}。")
+            } else {
+                "保存した後の変更を読み込めなかったため、保存した時点で開きました。作品フォルダを確認してください。".into()
+            })
+        }
+    }
+    Ok(result)
+}
 pub fn previous(root: &Path) -> Result<Project> {
     let current = manifest(&fs::read(root.join("project.json"))?)?;
     read(
@@ -170,7 +229,10 @@ pub fn recover(root: &Path) -> Result<Project> {
     let saved = manifest(&fs::read(root.join("project.json"))?)?;
     let recovery = manifest(&fs::read(root.join("recovery.json"))?)?;
     if recovery.generation <= saved.generation {
-        return Err(Error::new(ErrorKind::NotFound, "未保存の続きはありません"));
+        return Err(Error::new(
+            ErrorKind::NotFound,
+            "保存した後の変更はありません",
+        ));
     }
     read(root, "recovery.json")
 }
@@ -214,6 +276,15 @@ pub(super) fn save(
     root: &Path,
     p: &Project,
     mode: Mode,
+    check: impl FnMut(Step) -> Result<()>,
+) -> Result<()> {
+    publish(root, p, mode, None, check)
+}
+fn publish(
+    root: &Path,
+    p: &Project,
+    mode: Mode,
+    undo: Option<&Project>,
     mut check: impl FnMut(Step) -> Result<()>,
 ) -> Result<()> {
     let entry = if mode == Mode::Recovery {
@@ -224,9 +295,10 @@ pub(super) fn save(
     let mut generation = 1;
     let mut dir = PathBuf::new();
     let mut old = None;
-    let mut pixels = vec![];
-    let mut motion = vec![];
-    let mut workspace = vec![];
+    let mut parts = vec![("", p, 0, 0, 0)];
+    if let Some(before) = undo {
+        parts.push(("undo-", before, 0, 0, 0));
+    }
     let mut lock = None;
     for step in STEPS {
         check(step)?;
@@ -253,13 +325,15 @@ pub(super) fn save(
                         .checked_add(1)
                         .ok_or_else(|| Error::other(BAD))?;
                     old = Some(bytes);
-                    if mode == Mode::Recovery && root.join(entry).try_exists()? {
-                        let bytes = fs::read(root.join(entry))?;
+                    if root.join("recovery.json").try_exists()? {
+                        let bytes = fs::read(root.join("recovery.json"))?;
                         if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
                             if value["version"].as_u64().is_some_and(|v| v > 1) {
                                 return Err(Error::other(NEW));
                             }
                             if let Some(n) = value["generation"].as_u64() {
+                                generation = generation
+                                    .max(n.checked_add(1).ok_or_else(|| Error::other(BAD))?);
                                 protect(&folder(root, n))?;
                             }
                         }
@@ -283,42 +357,60 @@ pub(super) fn save(
                     }
                 }
             }
-            Step::Pixels => {
-                for layer in &p.layers {
-                    for (&k, tile) in &layer.tiles {
-                        pixels.extend(layer.id.to_le_bytes());
-                        pixels.extend(k.to_le_bytes());
-                        pixels.extend_from_slice(tile.as_flattened());
+            Step::Pixels | Step::Motion | Step::Workspace | Step::Manifest | Step::Verify => {
+                for (prefix, project, pc, mc, wc) in &mut parts {
+                    let p = *project;
+                    let path = |name: &str| dir.join(format!("{prefix}{name}"));
+                    let name = if prefix.is_empty() {
+                        "pending.json"
+                    } else {
+                        "undo.json"
+                    };
+                    match step {
+                        Step::Pixels => {
+                            let mut bytes = vec![];
+                            for layer in &p.layers {
+                                for (&k, tile) in &layer.tiles {
+                                    bytes.extend(layer.id.to_le_bytes());
+                                    bytes.extend(k.to_le_bytes());
+                                    bytes.extend_from_slice(tile.as_flattened());
+                                }
+                            }
+                            *pc = crc32fast::hash(&bytes);
+                            write(&path("pixels.bin"), &bytes)?;
+                        }
+                        Step::Motion => {
+                            let bytes = serde_json::to_vec(&Keys {
+                                kind: "opacity-keys".into(),
+                                version: 1,
+                                keys: p.motion.clone(),
+                            })?;
+                            *mc = crc32fast::hash(&bytes);
+                            write(&path("motion.json"), &bytes)?;
+                        }
+                        Step::Workspace => {
+                            let bytes = serde_json::to_vec(&p.workspace)?;
+                            *wc = crc32fast::hash(&bytes);
+                            write(&path("workspace.json"), &bytes)?;
+                        }
+                        Step::Manifest => {
+                            let m = Manifest {
+                                version: 1,
+                                blend: "sRGB".into(),
+                                generation,
+                                project: p.clone(),
+                                pixels_crc: *pc,
+                                motion_crc: *mc,
+                                workspace_crc: *wc,
+                            };
+                            write(&dir.join(name), &serde_json::to_vec(&m)?)?;
+                        }
+                        Step::Verify => {
+                            require(read(root, &format!("revision-{generation}/{name}"))? == *p)?
+                        }
+                        _ => unreachable!(),
                     }
                 }
-                write(&dir.join("pixels.bin"), &pixels)?;
-            }
-            Step::Motion => {
-                motion = serde_json::to_vec(&Keys {
-                    kind: "opacity-keys".into(),
-                    version: 1,
-                    keys: p.motion.clone(),
-                })?;
-                write(&dir.join("motion.json"), &motion)?;
-            }
-            Step::Workspace => {
-                workspace = serde_json::to_vec(&p.workspace)?;
-                write(&dir.join("workspace.json"), &workspace)?;
-            }
-            Step::Manifest => {
-                let m = self::Manifest {
-                    version: 1,
-                    blend: "sRGB".into(),
-                    generation,
-                    project: p.clone(),
-                    pixels_crc: crc32fast::hash(&pixels),
-                    motion_crc: crc32fast::hash(&motion),
-                    workspace_crc: crc32fast::hash(&workspace),
-                };
-                write(&dir.join("pending.json"), &serde_json::to_vec(&m)?)?;
-            }
-            Step::Verify => {
-                require(read(root, &format!("revision-{generation}/pending.json"))? == *p)?;
             }
             Step::Backup => {
                 if mode == Mode::Save {
@@ -336,31 +428,63 @@ pub(super) fn save(
     Ok(())
 }
 pub type Receipt = mpsc::Receiver<Result<()>>;
-type Job = (Project, Mode, mpsc::Sender<Result<()>>);
+struct Job {
+    project: Project,
+    mode: Mode,
+    undo: Option<Project>,
+    copy: Option<(PathBuf, Project)>,
+    reply: mpsc::Sender<Result<()>>,
+}
 pub struct Writer(mpsc::Sender<Job>);
 impl Writer {
     pub fn new(root: PathBuf) -> Self {
         let (tx, rx) = mpsc::channel::<Job>();
         thread::spawn(move || {
-            for (p, mode, reply) in rx {
-                let _ = reply.send(if mode == Mode::WorkspaceOnly {
-                    session(&root, &p)
+            for job in rx {
+                let result = if let Some((path, checkpoint)) = job.copy {
+                    path.parent()
+                        .map_or(Ok(()), fs::create_dir_all)
+                        .and_then(|()| save(&path, &checkpoint, Mode::Create, |_| Ok(())))
+                        .and_then(|()| {
+                            publish(
+                                &path,
+                                &job.project,
+                                Mode::Recovery,
+                                job.undo.as_ref(),
+                                |_| Ok(()),
+                            )
+                        })
+                } else if job.mode == Mode::WorkspaceOnly {
+                    session(&root, &job.project)
                 } else {
-                    save(&root, &p, mode, |_| Ok(()))
-                });
+                    publish(&root, &job.project, job.mode, job.undo.as_ref(), |_| Ok(()))
+                };
+                let _ = job.reply.send(result);
             }
         });
         Self(tx)
     }
     pub fn submit(&self, p: &Project, mode: Mode) -> Receipt {
+        self.enqueue(p, mode, None, None)
+    }
+    pub fn enqueue(
+        &self,
+        p: &Project,
+        mode: Mode,
+        undo: Option<&Project>,
+        copy: Option<(PathBuf, Project)>,
+    ) -> Receipt {
         let (tx, rx) = mpsc::channel();
-        self.0
-            .send((p.clone(), mode, tx))
-            .expect("保存処理が停止しました");
+        let _ = self.0.send(Job {
+            project: p.clone(),
+            mode,
+            undo: undo.cloned(),
+            copy,
+            reply: tx,
+        });
         rx
     }
 }
-
 fn protect(dir: &Path) -> Result<()> {
     for name in ["motion.json", "workspace.json"] {
         if let Ok(data) = fs::read(dir.join(name))
@@ -430,6 +554,10 @@ fn cleanup(root: &Path) -> Result<()> {
                             | "workspace.json"
                             | "previous.json"
                             | "pending.json"
+                            | "undo.json"
+                            | "undo-motion.json"
+                            | "undo-workspace.json"
+                            | "undo-pixels.bin"
                     )
                 )
         }) {
@@ -442,19 +570,6 @@ fn cleanup(root: &Path) -> Result<()> {
         }
         fs::remove_file(marker)?;
         fs::remove_dir(path)?;
-    }
-    Ok(())
-}
-pub fn discard_recovery(root: &Path) -> Result<()> {
-    let lock = File::options()
-        .read(true)
-        .write(true)
-        .open(root.join(".write.lock"))?;
-    lock.try_lock()?;
-    let path = root.join("recovery.json");
-    if path.try_exists()? && recover(root).is_ok() {
-        protect(&folder(root, manifest(&fs::read(&path)?)?.generation))?;
-        fs::remove_file(path)?
     }
     Ok(())
 }
