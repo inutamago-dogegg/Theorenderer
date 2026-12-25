@@ -46,7 +46,32 @@ impl Picker {
         Some((kind, answer))
     }
 }
+#[cfg(unix)]
 pub(super) mod native {
+    use super::*;
+    pub fn settings() -> PathBuf {
+        dirs::config_dir().expect("Home directory unavailable")
+    }
+    pub fn documents() -> Option<PathBuf> {
+        dirs::document_dir()
+    }
+    #[cfg(not(test))]
+    pub fn choose(initial: PathBuf) -> Result<Option<PathBuf>, ()> {
+        Ok(rfd::FileDialog::new().set_directory(initial).pick_folder())
+    }
+}
+#[cfg(windows)]
+pub(super) mod native {
+    pub fn settings() -> PathBuf {
+        unsafe {
+            SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, None)
+                .ok()
+                .map(|p| take(p))
+        }
+        .unwrap_or_else(|| {
+            PathBuf::from(env::var_os("USERPROFILE").unwrap_or_default()).join("AppData/Local")
+        })
+    }
     use super::*;
     use windows::{
         Win32::{System::Com::*, UI::Shell::*},

@@ -6,7 +6,7 @@
 
 Windows x64 10.0.26300、rustc 1.98.1、cargo 1.98.1、egui・eframe 0.38.1、egui_dock 0.23.0、wgpu 30.0.2、Direct3D 12。実機の NVIDIA GeForce RTX 4080 SUPER とソフトウェア描画の Microsoft Basic Render Driver を区別した。依存の版と検査値は Cargo.lock を使う。
 
-リポジトリ直下で PowerShell から実行する。CARGO_HOME は既存の .cargo-home を維持。作品・設定は試験ごとに target/tmp 以下へ分ける。DXC 未取得の環境では最初に `node tests/dxc.mjs` を実行する。同スクリプトは Microsoft の v1.10.2611 の ZIP を SHA-256 照合後に展開する。手元の target/dxc.zip の実測は `c3a3a2ae487b80907671eb2b141749a875fe316f50de228d1bf20eb96374f113`。ビルド時に blend.hlsl を DXIL にし実行ファイルへ埋め込む。
+リポジトリ直下で PowerShell から実行する。CARGO_HOME は既存の .cargo-home を維持。作品・設定は試験ごとに target/tmp 以下へ分ける。Windows で HLSL を再変換する場合は最初に `node tests/dxc.mjs` を実行する。同スクリプトは Microsoft の v1.10.2611 の ZIP を SHA-256 照合後に展開する。手元の target/dxc.zip の実測は `c3a3a2ae487b80907671eb2b141749a875fe316f50de228d1bf20eb96374f113`。通常ビルドには DXC 不要。crates/render/shaders 内の DXIL または SPIR-V を埋め込む。
 
 ```powershell
 New-Item -ItemType Directory -Force target/tmp | Out-Null
@@ -94,7 +94,7 @@ cargo build --release --locked
 
 ## 実際のウィンドウ
 
-Windows x64 10.0.26300、NVIDIA GeForce RTX 4080 SUPER、Direct3D 12、eframe 0.38.1、Node.js 24.11.1。リポジトリのルートで DXC と Cargo の依存を用意した状態から `node tests/replay.mjs`。通常試験には含めない。release に replay を付けてビルドし、毎回新しい `target/replay/run-*` に実行ファイル、設定、作品、画像、照合結果を置く。実行中は実ウィンドウが開く。ハードウェアのアダプターを検査する。
+Windows x64 10.0.26300、NVIDIA GeForce RTX 4080 SUPER、Direct3D 12、eframe 0.38.1、Node.js 24.11.1。リポジトリのルートで Cargo の依存を用意した状態から `node tests/replay.mjs`。通常試験には含めない。release に replay を付けてビルドし、毎回新しい `target/replay/run-*` に実行ファイル、設定、作品、画像、照合結果を置く。実行中は実ウィンドウが開く。ハードウェアのアダプターを検査する。
 
 - 今回は `target/replay/run-aJkDHy`。ビルドを除き、最初の起動から最後の終了まで **52.648 秒**。4起動、うち親が起動した2プロセスを強制終了。画面28枚と CLI 3枚。egui の request_screenshot で一覧と制作の100%と150%を含む画像を取得した。Windows の倍率は変更していない。
 - raw_input_hook で端末由来の入力イベントを置き換え、閉じる要求は保持する。ボタンや入力欄の Response と作品の表示領域から位置を求める。各段階の待ち上限は6秒。親も進行を監視し、停止箇所を各段階の step ファイル、異常を panic.txt に残す。
@@ -105,7 +105,7 @@ Windows x64 10.0.26300、NVIDIA GeForce RTX 4080 SUPER、Direct3D 12、eframe 0.
 
 ## 配布用の検査
 
-`node tests/dist.mjs` で通常 feature の release を作る。既存の生成済み dist は target に退避する。配布物は `dist/theorenderer.exe` と `dist/licenses`。起動は exe をダブルクリックする。再生と配布を続けて行うときは配布を最後に行う。
+`node tests/dist.mjs dist-next` で通常 feature の Windows release を未使用の出力先に作る。引数なし、既存の出力先は拒否する。
 
 通常リンクで VCRUNTIME140.dll を参照していたため配布時に CRT を静的リンクした。PE ヘッダーは Windows GUI、通常と遅延のインポートは Windows 標準のみ。DXC は同梱しない。再生用環境変数名は再生版にあり配布版になかった。依存153パッケージの一覧とライセンスを収録。epaint_default_fonts とその書体のライセンスを除外し、ttf と ttc の同梱なし。アプリ本体の利用許諾は別途未設定。
 
@@ -157,3 +157,12 @@ RTX 4080 SUPER での今回の測定。3840×2160、200 px の中央値は先の
 - node tests/replay.mjs は1回実行。target/replay/run-vSxLxt の edit-erase.png で消しゴムの表示を確認。後の山の描画で消しゴムの太さ180pxを待って6秒で失敗（実値12px、終了値101）。ブラシの位置を使い続けていた再生処理を修正した。
 - 修正後の cargo test --offline --locked -p theorenderer --features replay --bin theorenderer diameter_input_target は1件成功（0.89秒）。ブラシ14px、消しゴム180px、ブラシ320pxの順で再生用の座標から数値を入力。Clippyも再度成功。その後 node tests/replay.mjs をもう一度実行し、RTX 4080 SUPER の実ウィンドウで最後まで通った（23.7秒、target/replay/run-OyqzYk）。
 - 今回変更しなかった点検項目。最近の作品の日付は開いた日時。太さと道具の不透明度はドラッグ中のEscで元の値に戻らない。白紙には描き始めの案内がなく、保存失敗時の案内には絵が画面に残る旨がない。復帰ボタンに「状態」の語が残る。
+
+## OS 別の描画と作品の交換
+
+- Windows x64、RTX 4080 SUPER。RUST_TEST_THREADS=4、cargo test --workspace --offline --locked で80件成功、失敗・無視0件。各本体合計55.32秒。THEORENDERER_WARP=1 でも80件成功、失敗・無視0件、71.37秒。書式、通常・replay の Clippy も成功。
+- node tests/shaders.mjs --update で HLSL から生成。shader_hashes で DXC の ZIP、実行ファイル・DLL、生成済み5本の SHA-256 と再生成結果を照合。validate_spirv で4本を Naga で読み取り検証した。DXC がなければ再変換は SKIP と出る。Windows CI では --require-dxc で必須。
+- Windows の通常と WARP の CROSS_OUTPUT に別々のフォルダを指定。portable_project で131×79、時刻1秒。両出力を CI と同じ入力構成に並べて CROSS_INPUT で比較した。差0/10,349画素、最大0、RGBAの平均絶対差0。もう一方の作品を開き直した結果も同じ。ここで用いた両出力は Windows のもの。
+- node tests/replay.mjs は1回。target/replay/run-BPR1vu、elapsed-ms は96,807。前回停止した消しゴムの数値入力を含め完走。node tests/dist.mjs dist-next は Windows GUI、ライセンス153件。引数なしは終了値1。
+- GitHub の公式タグを API で照合。checkout v6.0.2、cache v5.0.3、upload-artifact v4.6.2、download-artifact v4.3.0。PRでは Windows と Linux、手動では単独・両方・Mac を含む全OSを選択。Mac は手動だけ。Linux は lavapipe、Mac は Metal を指定。Mac の window は起動したアプリ自身の画像に swift tests/mac-window.swift で文字認識を行う。
+- Mac と Linux は cargo tree による依存解決のみ。ビルド、保存・復旧、標準フォルダ選択、実フォントと欠落時の警告、Cmd、Mac の窓、GitHub Actions の実行、Windows と Linux 間の画素差は未検証。

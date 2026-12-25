@@ -1,13 +1,8 @@
-use std::{env, path::PathBuf, process::Command};
 fn main() {
-    let dxc = "../../target/dxc/bin/x64/dxc.exe";
-    println!("cargo:rerun-if-changed=src/blend.hlsl");
-    println!("cargo:rerun-if-changed={dxc}");
-    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("blend.dxil");
-    let status = Command::new(dxc)
-        .args(["-T", "cs_6_0", "-E", "blend", "src/blend.hlsl", "-Fo"])
-        .arg(out)
-        .status()
-        .expect("リポジトリ直下で node tests/dxc.mjs を実行してください");
-    assert!(status.success(), "合成シェーダーのコンパイルに失敗しました");
+    println!("cargo:rustc-check-cfg=cfg(has_dxc)");
+    let path = "../../target/dxc/bin/x64/dxc.exe";
+    println!("cargo:rerun-if-changed={path}");
+    if std::path::Path::new(path).is_file() {
+        println!("cargo:rustc-cfg=has_dxc");
+    }
 }

@@ -111,7 +111,14 @@ fn key(h: &mut H, key: Key) {
     h.run_steps(3)
 }
 fn ctrl(h: &mut H, key: Key) {
-    h.key_press_modifiers(Modifiers::CTRL, key);
+    h.key_press_modifiers(
+        if cfg!(target_os = "macos") {
+            Modifiers::COMMAND
+        } else {
+            Modifiers::CTRL
+        },
+        key,
+    );
     h.run_steps(4)
 }
 #[test]
@@ -1039,6 +1046,9 @@ fn review_paths_and_copy() {
     stroke(&mut b);
     idle(&mut b);
     let alias = base.join("alias");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&path, &alias).unwrap();
+    #[cfg(windows)]
     assert!(
         Command::new("cmd.exe")
             .args(["/d", "/c", "mklink", "/J"])
@@ -1054,6 +1064,7 @@ fn review_paths_and_copy() {
     for same in [
         path.join(""),
         relative,
+        #[cfg(windows)]
         PathBuf::from(path.to_str().unwrap().to_uppercase()),
         alias,
     ] {
@@ -1228,9 +1239,9 @@ fn layer_drag_and_history() {
     drag(&mut h, a, b);
     assert_eq!(doc(&h).editor.project().layers()[0].id, 2);
     assert_eq!(doc(&h).selected_index(), 0);
-    click(&mut h, "元に戻す Ctrl+Z");
+    click(&mut h, shortcut!("元に戻す ", "Z"));
     assert_eq!(doc(&h).editor.project().layers()[1].id, 2);
-    click(&mut h, "やり直す Ctrl+Y");
+    click(&mut h, shortcut!("やり直す ", "Y"));
     assert_eq!(doc(&h).editor.project().layers()[0].id, 2);
     ctrl(&mut h, Key::Z);
     ctrl(&mut h, Key::Z);
@@ -1731,7 +1742,12 @@ fn audit_band() {
         h.set_pixels_per_point(scale);
         h.run_steps(5);
         let fixed = |h: &H| {
-            ["元に戻す Ctrl+Z", "やり直す Ctrl+Y", "全体を表示"].map(|s| h.get_by_label(s).rect())
+            [
+                shortcut!("元に戻す ", "Z"),
+                shortcut!("やり直す ", "Y"),
+                "全体を表示",
+            ]
+            .map(|s| h.get_by_label(s).rect())
         };
         let positions = fixed(&h);
         for (key_code, name) in [
@@ -1906,9 +1922,12 @@ fn audit_names_and_status() {
     assert!(doc(&h).status.is_empty());
     click(&mut h, &label);
     idle(&mut h);
-    h.get_by_label("Ctrl+Zで続きに戻れます");
+    h.get_by_label(shortcut!("", "Zで続きに戻れます"));
     ctrl(&mut h, Key::Z);
-    assert!(h.query_by_label("Ctrl+Zで続きに戻れます").is_none());
+    assert!(
+        h.query_by_label(shortcut!("", "Zで続きに戻れます"))
+            .is_none()
+    );
     key(&mut h, Key::Tab);
     h.get_by_label("Tabで戻す");
     key(&mut h, Key::Tab);

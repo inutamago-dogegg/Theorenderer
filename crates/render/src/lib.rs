@@ -3,8 +3,24 @@ use std::{cell::RefCell, collections::HashMap, sync::Arc};
 use theo_core::Project;
 use theo_core::{SIDE, Tiles};
 use wgpu::{util::DeviceExt, *};
+#[cfg(windows)]
+pub const BACKENDS: Backends = Backends::DX12;
+#[cfg(target_os = "linux")]
+pub const BACKENDS: Backends = Backends::VULKAN;
+#[cfg(target_os = "macos")]
+pub const BACKENDS: Backends = Backends::METAL;
+pub fn device_descriptor() -> DeviceDescriptor<'static> {
+    DeviceDescriptor {
+        #[cfg(windows)]
+        required_features: Features::PASSTHROUGH_SHADERS,
+        // Windows だけが固定の DXIL を直接使用する。
+        #[cfg(windows)]
+        experimental_features: unsafe { ExperimentalFeatures::enabled() },
+        ..Default::default()
+    }
+}
 pub fn warp_only() -> bool {
-    std::env::var_os("THEORENDERER_WARP").is_some_and(|v| v == "1")
+    cfg!(windows) && std::env::var_os("THEORENDERER_WARP").is_some_and(|v| v == "1")
 }
 pub fn is_warp(adapter: &Adapter) -> bool {
     let info = adapter.get_info();
@@ -27,10 +43,10 @@ pub struct Renderer {
 impl Renderer {
     pub fn new() -> Result<Self> {
         let instance = Instance::new(InstanceDescriptor {
-            backends: Backends::DX12,
+            backends: BACKENDS,
             ..InstanceDescriptor::new_without_display_handle()
         });
-        let adapters = pollster::block_on(instance.enumerate_adapters(Backends::DX12));
+        let adapters = pollster::block_on(instance.enumerate_adapters(BACKENDS));
         let forced = warp_only();
         let mut last = if forced {
             "Microsoft Basic Render Driver が見つかりません。".to_owned()
@@ -44,31 +60,30 @@ impl Renderer {
                 {
                     continue;
                 }
-                let request = adapter.request_device(&DeviceDescriptor {
-                    required_features: Features::PASSTHROUGH_SHADERS,
-                    // DXIL を直接渡すデバイスにのみ許可する。
-                    experimental_features: unsafe { ExperimentalFeatures::enabled() },
-                    ..Default::default()
-                });
+                let request = adapter.request_device(&device_descriptor());
                 match pollster::block_on(request) {
                     Ok((d, q)) => return Ok(Self::init(d, q)),
                     Err(e) => last = e.to_string(),
                 }
             }
         }
+        let api = if cfg!(windows) {
+            "Direct3D 12"
+        } else if cfg!(target_os = "macos") {
+            "Metal"
+        } else {
+            "Vulkan"
+        };
         Err(Error::other(format!(
-            "描画を始められません。Direct3D 12 対応のドライバーを確認してください。{last}"
+            "描画を始められません。{api} 対応のドライバーを確認してください。{last}"
         )))
     }
     pub fn init(d: Device, q: Queue) -> Self {
         // wgpu の検証外なので、ビルドした固定のシェーダーと下記の配置だけを使う。
+        #[cfg(windows)]
         let module = unsafe {
             d.create_shader_module_passthrough(ShaderModuleDescriptorPassthrough {
-                dxil: Some(
-                    include_bytes!(concat!(env!("OUT_DIR"), "/blend.dxil"))
-                        .as_slice()
-                        .into(),
-                ),
+                dxil: Some(include_bytes!("../shaders/blend.dxil").as_slice().into()),
                 entry_points: vec![PassthroughShaderEntryPoint {
                     name: "blend".into(),
                     workgroup_size: (8, 8, 1),
@@ -77,6 +92,11 @@ impl Renderer {
                 ..Default::default()
             })
         };
+        #[cfg(not(windows))]
+        let module = d.create_shader_module(ShaderModuleDescriptor {
+            label: Some("blend"),
+            source: util::make_spirv(include_bytes!("../shaders/blend.spv")),
+        });
         let buffer = |ty| BindingType::Buffer {
             ty,
             has_dynamic_offset: false,
