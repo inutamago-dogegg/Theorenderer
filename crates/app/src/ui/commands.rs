@@ -66,12 +66,17 @@ impl Studio {
             add(Tool(Key::B), "ブラシ", "B", "筆 brush");
             add(Tool(Key::E), "消しゴム", "E", "eraser");
             add(Tool(Key::H), "表示を移動", "H", "手のひら pan");
-            add(Save, "保存", "Ctrl+S", "save");
+            add(Save, "保存", shortcut!("", "S"), "save");
             if d.editor.can_undo() {
-                add(Undo, "元に戻す", "Ctrl+Z", "undo 取り消し 取消 戻る");
+                add(
+                    Undo,
+                    "元に戻す",
+                    shortcut!("", "Z"),
+                    "undo 取り消し 取消 戻る",
+                );
             }
             if d.editor.can_redo() {
-                add(Redo, "やり直す", "Ctrl+Y", "redo やり直し");
+                add(Redo, "やり直す", shortcut!("", "Y"), "redo やり直し");
             }
             if d.dirty {
                 add(Restore, &d.restore_label(), "", "保存した時点に戻す 復元");

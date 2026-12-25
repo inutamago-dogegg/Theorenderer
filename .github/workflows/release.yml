@@ -2,7 +2,6 @@ name: release
 
 # crates/app/Cargo.tomlの版番号を上げてmainに入れると、配布版を作ってReleasesに出す。
 # 無料枠を使いすぎないように、番号が変わらないマージでは作らない。
-# 今はWindowsだけ。MacとLinuxで描画できるようになったら、buildのmatrixに足す。
 on:
   push:
     branches: [main]
@@ -51,28 +50,58 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: windows-latest, name: windows-x64 }
+        os: [windows-latest, macos-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    env:
+      VERSION_TAG: ${{ needs.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
-      - name: シェーダーのコンパイラを取得
-        run: node tests/dxc.mjs
+      - name: Linuxの描画装置と書体
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq mesa-vulkan-drivers libvulkan1 libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 fonts-noto-cjk xvfb
       # dist.mjsは通信せずにビルドするので、先に部品をそろえる。
       - run: cargo fetch --locked
-      - name: 配布版を作る
-        run: node tests/dist.mjs
-      - name: 圧縮する
+      - name: 配布版を作る(Windows)
+        if: runner.os == 'Windows'
         run: |
-          $version = '${{ needs.version.outputs.tag }}'.TrimStart('v')
-          $name = "Theorenderer-$version-${{ matrix.name }}"
-          Rename-Item dist $name
-          Compress-Archive $name "$name.zip"
+          node tests/dist.mjs dist-release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $name = "Theorenderer-$($env:VERSION_TAG.TrimStart('v'))-windows-x64"
+          Rename-Item dist-release $name
+          Compress-Archive $name "target/$name.zip"
+      - name: 配布版を作る(Mac・Linux)
+        if: runner.os != 'Windows'
+        run: |
+          cargo build -p theorenderer --release --locked
+          ./tests/dist.sh
+      - name: 開いて画面を確かめる(Mac)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir disk
+          hdiutil attach -quiet -mountpoint disk target/Theorenderer-*.dmg
+          codesign --verify --strict disk/Theorenderer.app
+          open disk/Theorenderer.app
+          sleep 8
+          screencapture -x target/mac-window.png
+          swift tests/mac-window.swift target/mac-window.png Theorenderer 新しい作品
+      - name: 開いて終わらないことを確かめる(Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir check
+          tar xzf target/Theorenderer-*-linux-*.tar.gz -C check
+          status=0
+          XDG_RUNTIME_DIR="$RUNNER_TEMP" timeout 15 xvfb-run -a check/*/theorenderer || status=$?
+          test "$status" = 124
       - uses: actions/upload-artifact@v7
         with:
           name: app-${{ runner.os }}
-          path: Theorenderer-*.zip
+          path: |
+            target/Theorenderer-*.zip
+            target/Theorenderer-*.dmg
+            target/Theorenderer-*.tar.gz
           if-no-files-found: error
           retention-days: 1
 

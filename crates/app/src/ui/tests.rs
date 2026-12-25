@@ -111,7 +111,14 @@ fn key(h: &mut H, key: Key) {
     h.run_steps(3)
 }
 fn ctrl(h: &mut H, key: Key) {
-    h.key_press_modifiers(Modifiers::CTRL, key);
+    h.key_press_modifiers(
+        if cfg!(target_os = "macos") {
+            Modifiers::COMMAND
+        } else {
+            Modifiers::CTRL
+        },
+        key,
+    );
     h.run_steps(4)
 }
 #[test]
@@ -563,6 +570,33 @@ fn shots() {
                 println!("scale={scale} heading={heading} empty={empty}");
             }
             let image = h.render().unwrap();
+            if name == "work" {
+                for label in ["ブラシの太さ", "ブラシの不透明度", "レイヤーの不透明度"]
+                {
+                    let r = h
+                        .query_all_by_role(accesskit::Role::Slider)
+                        .find(|n| n.accesskit_node().label().as_deref() == Some(label))
+                        .unwrap()
+                        .rect();
+                    let pixel = |x: f32, y: f32| {
+                        image
+                            .get_pixel(
+                                ((r.left() + x) * scale) as u32,
+                                ((r.center().y + y) * scale) as u32,
+                            )
+                            .0
+                    };
+                    let bg = pixel(20., -8.);
+                    let fill = pixel(20., 0.);
+                    let rail = pixel(120., 0.);
+                    println!("{label} {scale}: {r:?} {bg:?} {fill:?} {rail:?}");
+                    assert!(contrast(bg, fill) >= 3.);
+                    if label == "ブラシの太さ" {
+                        assert!(contrast(bg, rail) >= 3.);
+                        assert!(contrast(rail, fill) >= 3.);
+                    }
+                }
+            }
             assert_eq!(
                 image.dimensions(),
                 ((1280. * scale) as u32, (800. * scale) as u32)
@@ -1012,6 +1046,9 @@ fn review_paths_and_copy() {
     stroke(&mut b);
     idle(&mut b);
     let alias = base.join("alias");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&path, &alias).unwrap();
+    #[cfg(windows)]
     assert!(
         Command::new("cmd.exe")
             .args(["/d", "/c", "mklink", "/J"])
@@ -1027,6 +1064,7 @@ fn review_paths_and_copy() {
     for same in [
         path.join(""),
         relative,
+        #[cfg(windows)]
         PathBuf::from(path.to_str().unwrap().to_uppercase()),
         alias,
     ] {
@@ -1201,9 +1239,9 @@ fn layer_drag_and_history() {
     drag(&mut h, a, b);
     assert_eq!(doc(&h).editor.project().layers()[0].id, 2);
     assert_eq!(doc(&h).selected_index(), 0);
-    click(&mut h, "元に戻す Ctrl+Z");
+    click(&mut h, shortcut!("元に戻す ", "Z"));
     assert_eq!(doc(&h).editor.project().layers()[1].id, 2);
-    click(&mut h, "やり直す Ctrl+Y");
+    click(&mut h, shortcut!("やり直す ", "Y"));
     assert_eq!(doc(&h).editor.project().layers()[0].id, 2);
     ctrl(&mut h, Key::Z);
     ctrl(&mut h, Key::Z);
@@ -1704,7 +1742,12 @@ fn audit_band() {
         h.set_pixels_per_point(scale);
         h.run_steps(5);
         let fixed = |h: &H| {
-            ["元に戻す Ctrl+Z", "やり直す Ctrl+Y", "全体を表示"].map(|s| h.get_by_label(s).rect())
+            [
+                shortcut!("元に戻す ", "Z"),
+                shortcut!("やり直す ", "Y"),
+                "全体を表示",
+            ]
+            .map(|s| h.get_by_label(s).rect())
         };
         let positions = fixed(&h);
         for (key_code, name) in [
@@ -1714,13 +1757,18 @@ fn audit_band() {
         ] {
             key(&mut h, key_code);
             assert_eq!(positions, fixed(&h));
+            assert_eq!(
+                h.query_all_by_label("不透明度").count(),
+                usize::from(key_code != Key::H)
+            );
+            assert!(h.query_by_label("制作").is_none());
             assert_eq!(h.query_by_label("色を選ぶ").is_some(), key_code == Key::B);
             for tool in ["ブラシ", "消しゴム"] {
                 for prop in ["太さ", "不透明度"] {
                     let label = format!("{tool}の{prop}");
                     let sliders = h
-                        .query_all_by_label(&label)
-                        .filter(|n| n.accesskit_node().role() == accesskit::Role::Slider)
+                        .query_all_by_role(accesskit::Role::Slider)
+                        .filter(|n| n.accesskit_node().label().as_deref() == Some(label.as_str()))
                         .collect::<Vec<_>>();
                     assert_eq!(sliders.len(), usize::from(tool == name), "{label}");
                     for r in sliders {
@@ -1874,9 +1922,12 @@ fn audit_names_and_status() {
     assert!(doc(&h).status.is_empty());
     click(&mut h, &label);
     idle(&mut h);
-    h.get_by_label("Ctrl+Zで続きに戻れます");
+    h.get_by_label(shortcut!("", "Zで続きに戻れます"));
     ctrl(&mut h, Key::Z);
-    assert!(h.query_by_label("Ctrl+Zで続きに戻れます").is_none());
+    assert!(
+        h.query_by_label(shortcut!("", "Zで続きに戻れます"))
+            .is_none()
+    );
     key(&mut h, Key::Tab);
     h.get_by_label("Tabで戻す");
     key(&mut h, Key::Tab);
@@ -1919,4 +1970,42 @@ fn audit_width_and_focus() {
     close_pane(&mut h, doc::Tab::Settings);
     command(&mut h, "設定を表示");
     assert_eq!(wide, doc(&h).rect.left());
+}
+
+fn contrast(a: [u8; 4], b: [u8; 4]) -> f32 {
+    let luminance = |rgba: [u8; 4]| {
+        let [r, g, b, _] = rgba.map(|v| {
+            let v = v as f32 / 255.;
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    };
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+#[cfg(feature = "replay")]
+#[test]
+fn diameter_input_target() {
+    let mut h = ready();
+    for (tool, value) in [(Key::B, "14"), (Key::E, "180"), (Key::B, "320")] {
+        key(&mut h, tool);
+        let pos = replay::click_position(&h.ctx, "diameter", Some(doc(&h))).unwrap();
+        h.hover_at(pos);
+        h.step();
+        h.drag_at(pos);
+        h.step();
+        h.drop_at(pos);
+        h.run_steps(3);
+        ctrl(&mut h, Key::A);
+        enter_text(&mut h, value);
+        key(&mut h, Key::Enter);
+        let b = &doc(&h).editor.project().workspace.brush;
+        assert_eq!(b.erase, tool == Key::E);
+        assert_eq!(b.diameter, value.parse::<f32>().unwrap());
+    }
 }

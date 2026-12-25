@@ -31,18 +31,14 @@ impl Part {
                     .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
         )?;
         let dir = root.join(&self.kind);
-        if dir.try_exists()? {
-            tiles::local(&dir)?;
-        }
+        tiles::exists(&dir)?;
         let ext = match self.kind.as_str() {
             "assets" | "pictures" => "",
             "shaders" => ".hlsl",
             _ => ".json",
         };
         let path = dir.join(format!("{}{ext}", self.hash));
-        if path.try_exists()? {
-            tiles::local(&path)?
-        }
+        tiles::exists(&path)?;
         Ok(path)
     }
     fn load(&self, root: &Path) -> Result<Vec<u8>> {
@@ -63,19 +59,19 @@ impl Store<'_> {
             hash: digest(data),
         };
         let path = file.path(self.root)?;
-        if !path.try_exists()? {
+        if !tiles::exists(&path)? {
             let parent = path.parent().unwrap();
-            if !parent.try_exists()? {
+            if !tiles::exists(parent)? {
                 fs::create_dir(parent)?;
                 write(&parent.join(".theorenderer"), kind.as_bytes())?;
             }
             tiles::local(parent)?;
             let tmp = parent.join(format!(".{}-{}.tmp", file.hash, std::process::id()));
-            if tmp.try_exists()? {
+            if tiles::exists(&tmp)? {
                 return Err(Error::new(ErrorKind::AlreadyExists, BAD));
             }
             write(&tmp, data)?;
-            fs::rename(tmp, &path)?;
+            replace_entry(&tmp, parent, path.file_name().unwrap())?;
         } else {
             require(fs::read(path)? == data)?
         }
@@ -340,8 +336,7 @@ pub(super) fn references(root: &Path, m: &Manifest) -> Result<BTreeSet<Part>> {
     let dir = folder(root, m.generation);
     tiles::local(&dir)?;
     let undo = dir.join("undo.json");
-    if undo.try_exists()? {
-        tiles::local(&undo)?;
+    if tiles::exists(&undo)? {
         let u = manifest(&fs::read(undo)?)?;
         require(u.generation == m.generation)?;
         refs.extend(u.files)

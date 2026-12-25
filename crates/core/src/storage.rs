@@ -117,6 +117,7 @@ fn folder(root: &Path, n: u64) -> PathBuf {
     root.join(format!("revision-{n}"))
 }
 fn read(root: &Path, entry: &str) -> Result<Project> {
+    tiles::local(root)?;
     for name in [
         "title.json",
         "workspace.json",
@@ -124,9 +125,7 @@ fn read(root: &Path, entry: &str) -> Result<Project> {
         "recovery.json",
     ] {
         let file = root.join(name);
-        if file.try_exists()? {
-            tiles::local(&file)?;
-        }
+        tiles::exists(&file)?;
     }
     let input = root.join(entry);
     tiles::local(input.parent().unwrap())?;
@@ -161,9 +160,7 @@ fn read(root: &Path, entry: &str) -> Result<Project> {
     }
     tiles::local(&dir.join(format!("{prefix}motion.json")))?;
     let work = dir.join(format!("{prefix}workspace.json"));
-    if work.try_exists()? {
-        tiles::local(&work)?;
-    }
+    tiles::exists(&work)?;
     let bytes = fs::read(dir.join(format!("{prefix}motion.json")))?;
     version(&bytes)?;
     let mut keys = decode_keys(&bytes)?;
@@ -221,9 +218,7 @@ struct Session {
 }
 fn session(root: &Path, p: &Project, lease: &mut Lease) -> Result<()> {
     let file = root.join(".write.lock");
-    if file.try_exists()? {
-        tiles::local(&file)?;
-    }
+    tiles::exists(&file)?;
     let lock = File::options()
         .create(true)
         .truncate(false)
@@ -242,7 +237,7 @@ fn session(root: &Path, p: &Project, lease: &mut Lease) -> Result<()> {
     }
     protect(&folder(root, current.generation))?;
     let path = root.join("workspace.json");
-    if path.try_exists()? {
+    if tiles::exists(&path)? {
         let bytes = fs::read(&path)?;
         if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes)
             && v["version"].as_u64().is_some_and(|n| n > 1)
@@ -268,6 +263,8 @@ fn session(root: &Path, p: &Project, lease: &mut Lease) -> Result<()> {
     lease.replace(root, &tmp, "workspace.json")
 }
 pub fn title(root: &Path) -> Option<String> {
+    tiles::local(root).ok()?;
+    tiles::local(&root.join("title.json")).ok()?;
     let bytes = fs::read(root.join("title.json")).ok()?;
     version(&bytes).ok()?;
     let v: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
@@ -297,7 +294,7 @@ pub fn resume(root: &Path) -> Result<Resume> {
         notice: None,
     };
     let path = root.join("recovery.json");
-    if !path.try_exists()? {
+    if !tiles::exists(&path)? {
         return Ok(result);
     }
     let saved = manifest(&fs::read(root.join("project.json"))?)?;
@@ -319,7 +316,7 @@ pub fn resume(root: &Path) -> Result<Resume> {
             result.continued = true;
             result.project = p;
             let undo = format!("revision-{n}/undo.json");
-            if root.join(&undo).exists() {
+            if tiles::exists(&root.join(&undo))? {
                 match read(root, &undo) {
                     Ok(before) => result.undo = Some(before),
                     Err(_) => {
@@ -349,6 +346,8 @@ pub fn resume(root: &Path) -> Result<Resume> {
     Ok(result)
 }
 pub fn previous(root: &Path) -> Result<Project> {
+    tiles::local(root)?;
+    tiles::local(&root.join("project.json"))?;
     let current = manifest(&fs::read(root.join("project.json"))?)?;
     read(
         root,
@@ -356,6 +355,9 @@ pub fn previous(root: &Path) -> Result<Project> {
     )
 }
 pub fn recover(root: &Path) -> Result<Project> {
+    tiles::local(root)?;
+    tiles::local(&root.join("project.json"))?;
+    tiles::local(&root.join("recovery.json"))?;
     let saved = manifest(&fs::read(root.join("project.json"))?)?;
     let recovery = manifest(&fs::read(root.join("recovery.json"))?)?;
     if recovery.generation <= saved.generation
@@ -398,7 +400,38 @@ pub(super) const STEPS: [Step; 8] = [
     Step::Backup,
     Step::Publish,
 ];
+// POSIX rename is atomic, but the directory entries need their own sync.
+fn replace_entry(tmp: &Path, root: &Path, name: impl AsRef<Path>) -> Result<()> {
+    let dest = root.join(name);
+    tiles::local(root)?;
+    tiles::local(tmp.parent().unwrap())?;
+    tiles::local(tmp)?;
+    tiles::exists(&dest)?;
+    #[cfg(unix)]
+    {
+        File::open(tmp.parent().unwrap())?.sync_all()?;
+        File::open(root)?.sync_all()?;
+        if let Some(parent) = root.parent() {
+            File::open(if parent.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                parent
+            })?
+            .sync_all()?;
+        }
+    }
+    fs::rename(tmp, dest)?;
+    #[cfg(unix)]
+    {
+        File::open(root)?.sync_all()?;
+        if tmp.parent() != Some(root) {
+            File::open(tmp.parent().unwrap())?.sync_all()?;
+        }
+    }
+    Ok(())
+}
 fn write(path: &Path, bytes: &[u8]) -> Result<()> {
+    tiles::local(path.parent().unwrap())?;
     let mut f = File::create_new(path)?;
     f.write_all(bytes)?;
     f.sync_all()?;

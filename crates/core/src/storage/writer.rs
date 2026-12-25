@@ -12,9 +12,7 @@ fn entries(root: &Path) -> Result<Entries> {
     let mut data = Entries::default();
     for (slot, name) in data.iter_mut().zip(ENTRIES) {
         let path = root.join(name);
-        if path.try_exists()? {
-            tiles::local(&path)?;
-        }
+        tiles::exists(&path)?;
         match fs::read(path) {
             Ok(b) => *slot = Some(b),
             Err(e) if e.kind() == ErrorKind::NotFound => (),
@@ -30,6 +28,7 @@ pub(super) struct Lease {
 }
 impl Lease {
     fn acquire(root: &Path) -> Result<Self> {
+        tiles::local(root)?;
         let mut options = File::options();
         options.read(true).write(true).create(true).truncate(false);
         #[cfg(windows)]
@@ -38,9 +37,7 @@ impl Lease {
             options.share_mode(3); // Do not allow deletion of the locked file.
         }
         let lock = root.join(".edit.lock");
-        if lock.try_exists()? {
-            tiles::local(&lock)?;
-        }
+        tiles::exists(&lock)?;
         let file = options.open(lock)?;
         file.try_lock().map_err(|e| match e {
             fs::TryLockError::WouldBlock => Error::from(ErrorKind::WouldBlock),
@@ -53,6 +50,7 @@ impl Lease {
         })
     }
     pub(super) fn verify(&self, root: &Path) -> Result<()> {
+        tiles::local(root)?;
         if self.expected != entries(root)?
             || self.watched != guard::watch(root).map_err(|_| Error::other(CONFLICT))?
         {
@@ -61,9 +59,11 @@ impl Lease {
         Ok(())
     }
     pub(super) fn replace(&mut self, root: &Path, tmp: &Path, name: &str) -> Result<()> {
+        tiles::local(tmp.parent().unwrap())?;
+        tiles::local(tmp)?;
         let bytes = fs::read(tmp)?;
         self.verify(root)?;
-        fs::rename(tmp, root.join(name))?;
+        replace_entry(tmp, root, name)?;
         self.expected[ENTRIES.iter().position(|n| *n == name).unwrap()] = Some(bytes);
         Ok(())
     }
@@ -110,8 +110,9 @@ impl Writer {
         lease.replace(root, &tmp, "title.json")
     }
     pub fn open(root: PathBuf) -> Result<(Self, Resume)> {
+        // 作品フォルダの別名は同じロックへまとめ、作品内のリンクは拒む。
         let root = root.canonicalize()?;
-        fs::metadata(root.join("project.json"))?;
+        tiles::local(&root.join("project.json"))?;
         let lease = Lease::acquire(&root)?;
         let state = resume(&root)?;
         lease.verify(&root)?;
