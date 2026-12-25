@@ -1,0 +1,32 @@
+{
+  "id": "main-walk-2-beat-3",
+  "name": "walk",
+  "i": 1,
+  "r": {
+    "ask": "左足の上がる高さだけを今の半分にして。",
+    "main": [
+      "左足"
+    ],
+    "scale": 0.5
+  },
+  "format": "beat",
+  "n": 3,
+  "pilot": false,
+  "changes": {
+    "腰": 0,
+    "左足": 1.236203090507726,
+    "右足": 0
+  },
+  "outside": {},
+  "miss": [],
+  "link": [],
+  "pass": true,
+  "attempts": [
+    {
+      "date": "2026-12-25T13:11:37.868Z",
+      "model": "gpt-6.3-astra",
+      "ms": 42634,
+      "chars": 1392
+    }
+  ]
+}
