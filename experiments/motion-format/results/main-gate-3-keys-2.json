@@ -1,0 +1,29 @@
+{
+  "id": "main-gate-3-keys-2",
+  "name": "gate",
+  "i": 2,
+  "r": {
+    "ask": "扉と歯車をもっと重く感じるように。",
+    "main": [
+      "gate_01.progress",
+      "gear_42.rotation"
+    ],
+    "open": true
+  },
+  "format": "keys",
+  "n": 2,
+  "pilot": false,
+  "changes": {
+    "gate_01.progress": 0.08125919558421903,
+    "gear_42.rotation": 17.01914342892086
+  },
+  "outside": {},
+  "attempts": [
+    {
+      "date": "2026-12-25T13:05:26.326Z",
+      "model": "gpt-6.3-astra",
+      "ms": 48786,
+      "chars": 2691
+    }
+  ]
+}

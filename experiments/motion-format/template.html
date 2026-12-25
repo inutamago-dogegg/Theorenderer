@@ -1,0 +1,68 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><title>動きの比較</title>
+<style>body{background:#101926;color:#f4f6fa;font:16px system-ui;margin:4vw auto;width:92%;max-width:1120px}button,input{accent-color:#f7c579}button{padding:.6em 1em;border:0;border-radius:6px}input{width:60%;vertical-align:middle}section{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}canvas{width:100%;background:#1c3042;border-radius:8px}h2{font-size:18px;color:#92ded2}header{position:sticky;top:0;background:#101926;padding:12px 0}p{color:#b9c8d7}</style>
+<style>
+body{margin:24px auto;font-family:"Yu Gothic UI",sans-serif}h1{margin:0;font-size:26px}p{margin:8px 0;line-height:1.6}
+header{display:flex;align-items:center;gap:10px;z-index:1;border-bottom:1px solid #34485c;flex-wrap:wrap}
+input{flex:1;min-width:100px;accent-color:#f7c579}output{min-width:6em;font-variant-numeric:tabular-nums}
+button,select{cursor:pointer;background:#273c50;color:#fff;padding:8px 12px;border:0;border-radius:6px}
+button:first-child{background:#92ded2;color:#101926;font-weight:bold}
+section>div{color:#c9d8e4;text-align:center;font-size:14px}canvas{display:block;margin-top:6px}
+h2{margin:24px 0 6px;font-size:17px}section{gap:1.2vw}
+</style>
+<h1>動きの比較</h1><p>各依頼の初回を、元の動きと同じ時刻で再生します。つまみを動かすと一時停止します。</p>
+<header><button>停止</button><button id="reset">先頭へ</button><select aria-label="再生速度"><option value="1">等速</option><option value="0.5">0.5倍速</option><option value="0.25">0.25倍速</option></select><input aria-label="コマ位置" type="range" min="0" max="150" value="0"> <output></output></header>
+<script>
+const data=/*DATA*/,draws=[],slider=document.querySelector('input'),btn=document.querySelector('button')
+for(const [key,title] of Object.entries({gate:'扉と歯車をもっと重く感じるように。',walk:'腰と両足の動きをもっと軽快にして。',letters:'4文字の登場をもっとリズミカルにして。',camera:'注視点はそのままに、カメラの動きにもっと緊張感を出して。'})){
+  document.body.insertAdjacentHTML('beforeend','<h2>'+title+'</h2><section></section>')
+  const row=document.body.lastElementChild
+  for(let i=0;i<3;i++){
+    const el=document.createElement('div')
+    row.append(el)
+    el.innerHTML=['元','案1','案2'][i]+'<canvas width="600" height="300"></canvas>'
+    const c=el.lastChild.getContext('2d'),s=data[key][i]
+    c.scale(2,2)
+    draws.push(t=>{
+      c.clearRect(0,0,300,150);c.save();c.fillStyle='#f7c579';c.strokeStyle='#92ded2';c.lineWidth=4;c.font='16px system-ui'
+      const line=(x,y,a,b)=>{c.beginPath();c.moveTo(x,y);c.lineTo(a,b);c.stroke()}
+      const dot=(x,y,r)=>{c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fill()}
+      if(!s)c.fillText('比較待ち',115,80)
+      else{
+        const [a,b,d]=s.map(v=>v[t])
+        if(key==='gate'){
+          line(15,132,285,132);c.fillRect(60,65-a*60,96,67)
+          c.translate(215,76);c.rotate(b*Math.PI/180);dot(0,0,24)
+          for(let j=0;j<8;j++){c.rotate(Math.PI/4);c.fillRect(-5,20,10,10)}
+          c.fillStyle='#20364b';dot(13,0,5)
+        }else if(key==='walk'){
+          const x=56+a
+          line(10,132,290,132);dot(x,36,12);line(x,48,x,86)
+          for(const [side,h] of [[-1,b],[1,d]]){
+            const foot=x+side*14+(h||0)*.5
+            line(x,86,foot,128-h);c.fillRect(foot-4,125-h,15,6);c.strokeStyle='#f7c579'
+          }
+        }else if(key==='letters'){
+          c.font='bold 44px system-ui';s.forEach((v,j)=>{c.globalAlpha=Math.max(0,Math.min(1,v[t]));c.fillText('アイウエ'[j],33+j*62,91)})
+        }else{
+          line(48+a,110,48+b,38);dot(48+b,38,7);c.fillRect(31+a,100,34,23)
+          c.fillText('注視点',24+b,24);c.fillText('カメラ',24+a,143)
+        }
+      }
+      c.restore()
+    })
+  }
+}
+const speed=document.querySelector('select')
+let playing=true,start=performance.now()
+function sync(){start=performance.now()-slider.value*1000/(30*speed.value)}
+speed.onchange=sync
+document.querySelector('#reset').onclick=()=>{slider.value=0;sync()}
+slider.oninput=()=>{playing=false;btn.textContent='再生'}
+btn.onclick=()=>{playing=!playing;sync();btn.textContent=playing?'停止':'再生'}
+function tick(now){
+  if(playing)slider.value=Math.floor(Math.max(0,now-start)*.03*speed.value)%151
+  document.querySelector('output').value=slider.value+' コマ'
+  draws.forEach(f=>f(+slider.value));requestAnimationFrame(tick)
+}
+requestAnimationFrame(tick)
+</script></html>
