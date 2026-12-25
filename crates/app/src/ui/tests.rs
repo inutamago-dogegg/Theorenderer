@@ -130,6 +130,8 @@ fn management_create_and_missing() {
     click(&mut h, "作品を新しく作る");
     h.event(Event::Text("あさ".into()));
     h.run_steps(2);
+    wait(&mut h, |s| s.form.pending.is_none());
+    assert!(h.state().error.contains("同じ名前"));
     click(&mut h, "「あさ」を作る");
     assert!(h.state().error.contains("同じ名前"));
     click(&mut h, "キャンセル");
@@ -1404,4 +1406,266 @@ fn narrow_tools_and_header() {
         assert!(h.query_by_label("消しゴムの太さ").is_none());
         h.check_accessibility();
     }
+}
+fn form(h: &mut H) {
+    click(h, "作品を新しく作る");
+    wait(h, |s| s.form.pending.is_none());
+}
+fn enter_text(h: &mut H, s: &str) {
+    h.event(Event::Text(s.into()));
+    h.run_steps(3);
+}
+#[test]
+fn new_enter_and_number() {
+    let base = root();
+    let dir = base.join("projects");
+    for i in [1, 3] {
+        fs::create_dir_all(dir.join(format!("作品{i}"))).unwrap();
+    }
+    let mut h = harness(&base);
+    form(&mut h);
+    assert_eq!(h.state().name, "作品2");
+    key(&mut h, Key::Enter);
+    wait(&mut h, |s| s.doc.is_some());
+    let d = doc(&h);
+    assert_eq!(d.path, dir.join("作品2"));
+    assert_eq!(d.editor.project().size(), (1920, 1080));
+    assert!(d.editor.project().white);
+    stroke(&mut h);
+    assert!(doc(&h).editor.can_undo());
+}
+#[test]
+fn new_locations() {
+    let base = root();
+    let mut h = harness(&base);
+    form(&mut h);
+    let a = base.join("a");
+    fs::create_dir_all(a.join("作品1")).unwrap();
+    h.state_mut().picker.answers.push_back(Some(a.clone()));
+    click(&mut h, "保存先を選ぶ");
+    wait(&mut h, |s| s.form.pending.is_none());
+    assert_eq!(h.state().name, "作品2");
+    drop(h);
+    let mut h = harness(&base);
+    form(&mut h);
+    assert_eq!(h.state().location, a);
+    enter_text(&mut h, "CON");
+    assert_eq!(h.state().name, "CON");
+    h.state_mut().picker.answers.push_back(Some(base.clone()));
+    click(&mut h, "保存先を選ぶ");
+    wait(&mut h, |s| s.form.pending.is_none());
+    assert_eq!(h.state().name, "CON");
+    key(&mut h, Key::Enter);
+    wait(&mut h, |s| s.doc.is_some());
+    assert_eq!(doc(&h).path, base.join("_CON"));
+    assert_eq!(doc(&h).editor.project().name, "CON");
+    for name in ["ab:cd.", "..", "a/b", "COM1.png", "LPT¹", "PRN"] {
+        let clean = creation::folder_name(name);
+        assert_ne!(name, clean);
+        assert!(!clean.ends_with('.'));
+        assert!(!clean.contains(['/', ':']));
+    }
+}
+#[test]
+fn new_validation() {
+    let base = root();
+    let mut h = harness(&base);
+    form(&mut h);
+    let a = base.join("a");
+    fs::create_dir(&a).unwrap();
+    h.state_mut().picker.answers.push_back(Some(a.clone()));
+    click(&mut h, "保存先を選ぶ");
+    wait(&mut h, |s| s.form.pending.is_none());
+    drop(h);
+    fs::remove_dir(&a).unwrap();
+    let mut h = harness(&base);
+    form(&mut h);
+    assert!(h.state().error.contains("見つかりません"));
+    assert!(!a.exists());
+    fs::write(&a, "file").unwrap();
+    key(&mut h, Key::Escape);
+    form(&mut h);
+    assert!(h.state().error.contains("保存できません"));
+    h.state_mut().picker.answers.push_back(Some(base.clone()));
+    click(&mut h, "保存先を選ぶ");
+    wait(&mut h, |s| s.form.pending.is_none());
+    h.state_mut().width = 99999;
+    h.run_steps(3);
+    assert!(h.state().form.size);
+    h.state_mut().width = 1920;
+    h.run_steps(3);
+    assert!(!h.state().form.size);
+    let dest = base.join("作品1");
+    fs::create_dir(&dest).unwrap();
+    fs::write(dest.join("keep"), "ok").unwrap();
+    key(&mut h, Key::Enter);
+    wait(&mut h, |s| s.form.duplicate);
+    assert_eq!(fs::read(dest.join("keep")).unwrap(), b"ok");
+    assert_eq!(h.state().name, "作品1");
+    assert!(h.state().doc.is_none());
+}
+#[test]
+fn new_composing() {
+    let base = root();
+    let mut h = harness(&base);
+    form(&mut h);
+    h.event(Event::Ime(ImeEvent::Preedit {
+        text: "そら".into(),
+        active_range_chars: None,
+    }));
+    h.step();
+    key(&mut h, Key::Enter);
+    key(&mut h, Key::Escape);
+    h.event(Event::Ime(ImeEvent::Commit("空".into())));
+    key(&mut h, Key::Enter);
+    assert_eq!(h.state().dialog, Some(Dialog::New));
+    assert!(h.state().creating.is_none());
+    key(&mut h, Key::Escape);
+    assert!(h.state().dialog.is_none());
+}
+fn double_title(h: &mut H, label: &str) {
+    let p = h.get_by_label(label).rect().center();
+    for _ in 0..2 {
+        h.hover_at(p);
+        h.step();
+        h.drag_at(p);
+        h.step();
+        h.drop_at(p);
+        h.step();
+    }
+    h.run_steps(3);
+    assert!(
+        h.state().title.editing.is_some(),
+        "{label}, doc={},error={}",
+        h.state().doc.is_some(),
+        h.state().error
+    );
+}
+#[test]
+fn new_title_roundtrip() {
+    let mut h = ready();
+    let dir = doc(&h).path.clone();
+    let base = dir.parent().unwrap();
+    stroke(&mut h);
+    wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
+    double_title(&mut h, "試験");
+    enter_text(&mut h, "破棄");
+    key(&mut h, Key::Escape);
+    assert_eq!(doc(&h).editor.project().name, "試験");
+    command(&mut h, "作品名を変更");
+    enter_text(&mut h, "冬");
+    key(&mut h, Key::Enter);
+    wait(&mut h, |s| !s.title.busy());
+    assert_eq!(doc(&h).editor.project().name, "冬");
+    ctrl(&mut h, Key::Z);
+    assert_eq!(pixel(&h), 0);
+    ctrl(&mut h, Key::Y);
+    click(&mut h, "‹ 作品一覧に戻る");
+    wait(&mut h, |s| s.doc.is_none());
+    let before = fs::read(dir.join("project.json")).unwrap();
+    let cont = fs::read(dir.join("recovery.json")).unwrap();
+    double_title(&mut h, "冬");
+    enter_text(&mut h, "春");
+    h.drag_at(pos2(30., 100.));
+    h.step();
+    h.drop_at(pos2(30., 100.));
+    h.run_steps(3);
+    wait(&mut h, |s| !s.title.busy());
+    assert_eq!(h.state().recent[0].name, "春");
+    assert_eq!(fs::read(dir.join("project.json")).unwrap(), before);
+    assert_eq!(fs::read(dir.join("recovery.json")).unwrap(), cont);
+    drop(h);
+    let mut h = harness(base);
+    assert_eq!(h.state().recent[0].name, "春");
+    let lock = storage::Writer::open(dir.clone()).unwrap();
+    double_title(&mut h, "春");
+    enter_text(&mut h, "夏");
+    key(&mut h, Key::Enter);
+    wait(&mut h, |s| !s.title.busy());
+    assert!(h.state().error.contains("別のウィンドウ"));
+    drop(lock);
+    let moved = base.join("別名");
+    fs::rename(&dir, &moved).unwrap();
+    h.state_mut().open(moved);
+    assert_eq!(doc(&h).editor.project().name, "春");
+    assert_eq!(pixel(&h), 255);
+}
+
+#[test]
+fn new_size_choices() {
+    let base = root();
+    let mut h = harness(&base);
+    form(&mut h);
+    let p = h.get_by_value("1920 × 1080 px").rect().center();
+    h.hover_at(p);
+    h.step();
+    h.drag_at(p);
+    h.step();
+    h.drop_at(p);
+    h.run_steps(5);
+    click(&mut h, "1080 × 1920 px");
+    assert_eq!((h.state().width, h.state().height), (1080, 1920));
+    h.state_mut().height = 1210;
+    h.run_steps(3);
+    h.get_by_value("指定した大きさ");
+    h.state_mut().height = 1080;
+    h.run_steps(3);
+    h.get_by_value("1080 × 1080 px");
+}
+
+#[test]
+fn new_tab_order() {
+    let base = root();
+    let mut h = harness(&base);
+    form(&mut h);
+    for label in [
+        "保存先を選ぶ",
+        "大きさ",
+        "幅",
+        "高さ",
+        "白",
+        "透明",
+        "「作品1」を作る",
+        "キャンセル",
+    ] {
+        key(&mut h, Key::Tab);
+        assert!(
+            h.query_all_by_label(label).any(|n| n.is_focused()),
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn near_yellows() {
+    let mut h = ready();
+    let at = doc(&h).rect.center();
+    for blue in [188, 187, 188] {
+        let rgb = [255, 242, blue];
+        h.state_mut()
+            .doc
+            .as_mut()
+            .unwrap()
+            .editor
+            .workspace()
+            .brush
+            .color = rgb;
+        stroke(&mut h);
+        h.state_mut()
+            .doc
+            .as_mut()
+            .unwrap()
+            .editor
+            .workspace()
+            .brush
+            .color = [0; 3];
+        sample_at(&mut h, at);
+        let p = doc(&h).editor.project();
+        assert_eq!(p.workspace.brush.color, rgb);
+        assert_eq!(p.sample(160, 100), Some(rgb));
+    }
+    assert_eq!(
+        doc(&h).editor.project().workspace.colors,
+        [[255, 242, 188], [255, 242, 187]]
+    );
 }

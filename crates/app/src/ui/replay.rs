@@ -258,15 +258,19 @@ impl Run {
                 Click("作品を新しく作る"),
                 New,
                 Shot("create"),
-                Text("夕映えの湖"),
-                Click("「夕映えの湖」を作る"),
-                Check("夕映えの湖", |d| {
-                    d.editor.project().name == "夕映えの湖"
-                }),
+                Press(Key::Enter),
+                Check("作品1", |d| d.editor.project().name == "作品1"),
                 Shot("new"),
                 Stroke(-300),
                 Check("brush", |d| ink(d, -300)),
                 Shot("brush"),
+                Click("project-title"),
+                Click("project-title"),
+                Text("夕映えの湖"),
+                Press(Key::Enter),
+                Check("夕映えの湖", |d| {
+                    d.editor.project().name == "夕映えの湖"
+                }),
                 Press(Key::CloseBracket),
                 Check("larger", |d| {
                     d.editor.project().workspace.brush.diameter == 14.
@@ -623,7 +627,7 @@ impl Run {
                 ));
             }
             New => {
-                if s.dialog != Some(Dialog::New) {
+                if s.dialog != Some(Dialog::New) || s.form.pending.is_some() {
                     return;
                 }
             }
@@ -725,7 +729,13 @@ impl Run {
                 };
                 self.drag(a, a, PointerButton::Primary);
             }
-            Text(t) => self.queue.push_back(vec![Event::Text(t.into())]),
+            Text(t) => {
+                if t == "夕映えの湖" && !c.memory(|m| m.has_focus(Id::unique("project-title")))
+                {
+                    return;
+                }
+                self.queue.push_back(vec![Event::Text(t.into())])
+            }
             Press(key) => {
                 let modifiers = if matches!(key, Key::S | Key::Z | Key::Y | Key::A) {
                     Modifiers {
