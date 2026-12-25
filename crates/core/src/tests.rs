@@ -23,8 +23,8 @@ fn sample() -> Project {
     e.workspace().brush.color = [255, 33, 5];
     e.begin([5., 6.]).unwrap();
     e.finish(false);
-    e.edit(Edit::Key(0., 10)).unwrap();
-    e.edit(Edit::Key(2., 210)).unwrap();
+    e.edit(Edit::Key(0., 10.)).unwrap();
+    e.edit(Edit::Key(2., 210.)).unwrap();
     let w = e.workspace();
     w.zoom = 1.75;
     w.pan = [2., 3.];
@@ -81,7 +81,7 @@ fn cancel_and_noop() {
 #[test]
 fn layers_and_keys() {
     let mut e = Editor::new(sample());
-    e.edit(Edit::Key(2., 110)).unwrap();
+    e.edit(Edit::Key(2., 110.)).unwrap();
     e.edit(Edit::Rename("改".into())).unwrap();
     e.edit(Edit::Move(0)).unwrap();
     let l = &e.project.layers[0];
@@ -328,4 +328,197 @@ fn checkpoint_supersedes_recovery_after_cleanup() {
     save(&root, &p, Save, |_| Ok(())).unwrap();
     assert_eq!(resume(&root).unwrap().project, p);
     assert!(recover(&root).is_err());
+}
+
+#[test]
+fn ordinary_keys_keep_ids_and_fractions() {
+    let mut e = Editor::new(sample());
+    let id = e.project.motion.keys[0].id;
+    e.edit(Edit::Key(0., 10.25)).unwrap();
+    assert_eq!(e.project.motion.keys[0].id, id);
+    e.edit(Edit::ChangeKey(id, 3., 19.75)).unwrap();
+    e.edit(Edit::Move(0)).unwrap();
+    let path = root();
+    save(&path, e.project(), Create, |_| Ok(())).unwrap();
+    let p = open(&path).unwrap();
+    assert_eq!(p, *e.project());
+    assert_eq!(p.motion.keys[1].id, id);
+    for (t, v) in [
+        (0., 210.),
+        (2., 210.),
+        (2.5, 114.875),
+        (3., 19.75),
+        (4., 19.75),
+    ] {
+        assert_eq!(p.value(2, "opacity", t), Some(v))
+    }
+    assert_eq!(p.opacity(&p.layers[0], 3.), 20);
+}
+#[test]
+fn reject_duplicate_and_future_keys() {
+    for (field, reason) in [
+        ("id", "作品の一部"),
+        ("time", "新しい版"),
+        ("property", "scale"),
+    ] {
+        let dir = root();
+        let p = sample();
+        save(&dir, &p, Create, |_| Ok(())).unwrap();
+        let file = dir.join("revision-1/motion.json");
+        let mut data: serde_json::Value =
+            serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        let keys = &mut data["keys"]["keys"];
+        match field {
+            "id" => keys[1]["id"] = keys[0]["id"].clone(),
+            "time" => keys[0]["time"]["kind"] = "beat".into(),
+            _ => keys[0]["property"] = "scale".into(),
+        }
+        let bytes = serde_json::to_vec(&data).unwrap();
+        fs::write(&file, &bytes).unwrap();
+        let entry = dir.join("project.json");
+        let mut m: serde_json::Value = serde_json::from_slice(&fs::read(&entry).unwrap()).unwrap();
+        m["motion_crc"] = crc32fast::hash(&bytes).into();
+        let before = serde_json::to_vec(&m).unwrap();
+        fs::write(&entry, &before).unwrap();
+        assert!(open(&dir).unwrap_err().to_string().contains(reason));
+        for mode in [Save, Recovery] {
+            assert!(save(&dir, &p, mode, |_| Ok(())).is_err());
+        }
+        assert_eq!(fs::read(file).unwrap(), bytes);
+        assert_eq!(fs::read(entry).unwrap(), before);
+    }
+}
+fn copy_tree(source: &std::path::Path, dest: &std::path::Path) {
+    fs::create_dir(dest).unwrap();
+    for entry in fs::read_dir(source).unwrap() {
+        let entry = entry.unwrap();
+        let to = dest.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_tree(&entry.path(), &to)
+        } else {
+            fs::copy(entry.path(), to).unwrap();
+        }
+    }
+}
+#[test]
+fn sparse_writes_and_local_references() {
+    let mut p = Project::new("大きい絵".into(), 3840, 2160).unwrap();
+    let tile = Arc::new(vec![[100, 20, 40, 255]; 4096]);
+    for y in 0..34u64 {
+        for x in 0..60 {
+            p.layers[0].tiles.insert(y << 32 | x, tile.clone());
+        }
+    }
+    let dir = root();
+    save(&dir, &p, Create, |_| Ok(())).unwrap();
+    let mut e = Editor::new(p.clone());
+    e.begin([24., 24.]).unwrap();
+    assert_eq!(e.finish(false), 1);
+    save(&dir, e.project(), Recovery, |_| Ok(())).unwrap();
+    let bytes = fs::metadata(dir.join("theorenderer-2.tiles"))
+        .unwrap()
+        .len()
+        + fs::metadata(dir.join("recovery.json")).unwrap().len()
+        + fs::read_dir(dir.join("revision-2"))
+            .unwrap()
+            .map(|f| f.unwrap().metadata().unwrap().len())
+            .sum::<u64>();
+    assert!(bytes < 2 * 16384, "{bytes}");
+    let duplicate = root();
+    copy_tree(&dir, &duplicate);
+    fs::write(dir.join("theorenderer-2.tiles"), [0]).unwrap();
+    assert_eq!(resume(&dir).unwrap().project, p);
+    assert_eq!(recover(&duplicate).unwrap(), *e.project());
+    fs::remove_file(duplicate.join("theorenderer-1.tiles")).unwrap();
+    assert!(open(&duplicate).is_err() && recover(&duplicate).is_err());
+}
+#[test]
+fn interrupted_recovery_keeps_last_publication() {
+    const FLAG: &str = "THEO_PENDING_TEST";
+    if let Some(path) = std::env::var_os(FLAG) {
+        let path = PathBuf::from(path);
+        let mut drawing = Editor::new(sample());
+        drawing.begin([240., 50.]).unwrap();
+        drawing.finish(false);
+        save(&path, drawing.project(), Recovery, |step| {
+            if step == Step::Publish {
+                fs::write(path.join("ready"), [])?;
+                loop {
+                    std::thread::park()
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+        return;
+    }
+    let path = root();
+    let p = sample();
+    save(&path, &p, Create, |_| Ok(())).unwrap();
+    let mut e = Editor::new(p.clone());
+    e.begin([82., 50.]).unwrap();
+    e.finish(false);
+    save(&path, e.project(), Recovery, |_| Ok(())).unwrap();
+    for stage in STEPS {
+        assert!(
+            save(&path, &p, Recovery, |step| if step == stage {
+                Err(io::Error::other("停止"))
+            } else {
+                Ok(())
+            })
+            .is_err()
+        );
+        assert_eq!(recover(&path).unwrap(), *e.project());
+    }
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "tests::interrupted_recovery_keeps_last_publication",
+        ])
+        .env(FLAG, &path)
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    while !path.join("ready").exists()
+        && start.elapsed().as_secs() < 15
+        && child.try_wait().unwrap().is_none()
+    {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    if child.try_wait().unwrap().is_none() {
+        child.kill().unwrap();
+    }
+    child.wait().unwrap();
+    assert!(path.join("ready").exists());
+    assert_eq!(resume(&path).unwrap().project, *e.project());
+    assert_eq!(open(&path).unwrap(), p);
+}
+
+#[test]
+fn cleanup_preserves_undo_only_tiles() {
+    let path = root();
+    let p = sample();
+    let writer = Writer::new(path.clone());
+    writer.submit(&p, Create).recv().unwrap().unwrap();
+    let mut e = Editor::new(p.clone());
+    e.begin([140., 90.]).unwrap();
+    e.finish(false);
+    writer
+        .submit(e.project(), Recovery)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let pack = path.join("theorenderer-2.tiles");
+    for n in 3..=4 {
+        writer
+            .enqueue(&p, Recovery, Some(e.project()), None)
+            .recv()
+            .unwrap()
+            .unwrap();
+        assert_eq!(resume(&path).unwrap().undo.as_ref(), Some(e.project()));
+        assert!(pack.exists() && !path.join(format!("theorenderer-{n}.tiles")).exists());
+    }
+    writer.submit(&p, Save).recv().unwrap().unwrap();
+    assert!(!pack.exists());
+    assert_eq!(previous(&path).unwrap(), p);
 }

@@ -45,8 +45,8 @@ fn cli_matches_screen() {
     e.workspace().brush.diameter = 6.;
     e.begin([16.5, 16.5]).unwrap();
     e.finish(false);
-    e.edit(Edit::Key(0., 0)).unwrap();
-    e.edit(Edit::Key(2., 255)).unwrap();
+    e.edit(Edit::Key(0., 0.)).unwrap();
+    e.edit(Edit::Key(2., 255.)).unwrap();
     e.edit(Edit::Add("非表示".into())).unwrap();
     e.begin([16.5, 16.5]).unwrap();
     e.finish(false);

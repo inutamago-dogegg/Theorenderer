@@ -12,19 +12,78 @@ fn offset(x: u32, y: u32) -> (u64, usize) {
     )
 }
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
-pub struct Motion(BTreeMap<u64, Vec<(f64, u8)>>);
+pub struct Motion {
+    last_id: u64,
+    keys: Vec<Keyframe>,
+}
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+struct Keyframe {
+    id: u64,
+    target: u64,
+    property: String,
+    time: KeyTime,
+    value: f64,
+}
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+struct KeyTime {
+    kind: String,
+    seconds: f64,
+}
 impl Motion {
-    pub fn value(&self, id: u64, time: f64, base: u8) -> u8 {
-        let Some(keys) = self.0.get(&id) else {
-            return base;
-        };
-        let i = keys.partition_point(|k| k.0 <= time);
-        if i == 0 {
-            return keys[0].1;
+    fn sort(&mut self) {
+        self.keys.sort_by(|a, b| {
+            a.target
+                .cmp(&b.target)
+                .then_with(|| a.time.seconds.total_cmp(&b.time.seconds))
+        })
+    }
+    fn set(
+        &mut self,
+        target: u64,
+        key: Option<u64>,
+        seconds: f64,
+        value: f64,
+    ) -> Result<(), &'static str> {
+        if !seconds.is_finite() {
+            return Err("時刻を秒数で指定してください。");
         }
-        let (a, v) = keys[i - 1];
-        let Some(&(b, w)) = keys.get(i) else { return v };
-        (v as f64 + (w as f64 - v as f64) * ((time - a) / (b - a))).round() as u8
+        if !(0.0..=255.).contains(&value) {
+            return Err("不透明度は0から255の間で指定してください。");
+        }
+        let existing = self
+            .keys
+            .iter()
+            .find(|k| k.target == target && k.time.seconds == seconds)
+            .map(|k| k.id);
+        if key.is_some() && existing.is_some() && key != existing {
+            return Err("同じ時刻にキーがあります。別の時刻を指定してください。");
+        }
+        if let Some(id) = key.or(existing) {
+            let k = self
+                .keys
+                .iter_mut()
+                .find(|k| k.id == id && k.target == target)
+                .ok_or("キーを選び直してください。")?;
+            k.time.seconds = seconds;
+            k.value = value;
+        } else {
+            self.last_id = self
+                .last_id
+                .checked_add(1)
+                .ok_or("キーを追加できません。作品を確認してください。")?;
+            self.keys.push(Keyframe {
+                id: self.last_id,
+                target,
+                property: "opacity".into(),
+                time: KeyTime {
+                    kind: "seconds".into(),
+                    seconds,
+                },
+                value,
+            });
+        }
+        self.sort();
+        Ok(())
     }
 }
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
@@ -165,7 +224,36 @@ impl Project {
         &self.layers
     }
     pub fn opacity(&self, l: &Layer, time: f64) -> u8 {
-        self.motion.value(l.id, time, l.opacity)
+        self.value(l.id, "opacity", time)
+            .unwrap_or(f64::from(l.opacity))
+            .round() as u8
+    }
+    pub fn value(&self, target: u64, property: &str, time: f64) -> Option<f64> {
+        if property != "opacity" || !time.is_finite() {
+            return None;
+        }
+        let base = self.layers.iter().find(|l| l.id == target)?.opacity;
+        let mut prev: Option<&Keyframe> = None;
+        for k in self
+            .motion
+            .keys
+            .iter()
+            .filter(|k| k.target == target && k.property == property)
+        {
+            if time <= k.time.seconds {
+                let Some(a) = prev else { return Some(k.value) };
+                if time == k.time.seconds {
+                    return Some(k.value);
+                }
+                return Some(
+                    a.value
+                        + (k.value - a.value)
+                            * ((time - a.time.seconds) / (k.time.seconds - a.time.seconds)),
+                );
+            }
+            prev = Some(k)
+        }
+        Some(prev.map_or(f64::from(base), |k| k.value))
     }
 }
 pub enum Edit {
@@ -175,7 +263,8 @@ pub enum Edit {
     Move(usize),
     Delete,
     Opacity(u8),
-    Key(f64, u8),
+    Key(f64, f64),
+    ChangeKey(u64, f64, f64),
 }
 struct Stroke {
     layer: usize,
@@ -246,20 +335,12 @@ impl Editor {
                     return Err("レイヤーを追加してから削除してください。");
                 }
                 p.layers.remove(i);
-                p.motion.0.remove(&id);
+                p.motion.keys.retain(|k| k.target != id);
                 p.workspace.selected = p.layers[i.min(p.layers.len() - 1)].id;
             }
             Edit::Opacity(v) => p.layers[i].opacity = v,
-            Edit::Key(t, v) => {
-                if !t.is_finite() {
-                    return Err("時刻を秒数で指定してください。");
-                }
-                let keys = p.motion.0.entry(id).or_default();
-                match keys.binary_search_by(|k| k.0.partial_cmp(&t).unwrap()) {
-                    Ok(j) => keys[j].1 = v,
-                    Err(j) => keys.insert(j, (t, v)),
-                }
-            }
+            Edit::Key(t, v) => p.motion.set(id, None, t, v)?,
+            Edit::ChangeKey(key, t, v) => p.motion.set(id, Some(key), t, v)?,
         }
         self.undo.push(old);
         self.redo.clear();

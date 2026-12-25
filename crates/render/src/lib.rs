@@ -8,6 +8,7 @@ struct Cached {
     tiles: Tiles,
 }
 pub struct Renderer {
+    scratch: RefCell<Option<Buffer>>,
     cache: RefCell<HashMap<u64, Cached>>,
     device: Device,
     queue: Queue,
@@ -98,6 +99,7 @@ impl Renderer {
             cache: None,
         });
         Self {
+            scratch: Default::default(),
             cache: Default::default(),
             device: d,
             queue: q,
@@ -110,7 +112,7 @@ impl Renderer {
     }
     /// 画面と PNG で共有する、乗算前の sRGB RGBA。
     pub fn frame(&self, project: &Project, time: f64) -> Result<Vec<u8>> {
-        let result = self.compose(project, time, false)?;
+        let result = self.compose(project, time, false, None)?;
         let size = result.size();
         let read = self.device.create_buffer(&BufferDescriptor {
             label: None,
@@ -136,10 +138,10 @@ impl Renderer {
             .to_vec())
     }
     pub fn submit(&self, project: &Project, time: f64) -> Result<Buffer> {
-        self.compose(project, time, true)
+        self.compose(project, time, true, None)
     }
     pub fn screen(&self, project: &Project, time: f64) -> Result<Texture> {
-        let result = self.submit(project, time)?;
+        let result = self.compose(project, time, true, self.scratch.take())?;
         let (width, height) = project.size();
         let tex = self.device.create_texture(&TextureDescriptor {
             label: None,
@@ -170,9 +172,17 @@ impl Renderer {
             tex.size(),
         );
         self.queue.submit([enc.finish()]);
+        // 同じキューでコピーが先に実行される。返したテクスチャは再利用しない。
+        self.scratch.replace(Some(result));
         Ok(tex)
     }
-    fn compose(&self, project: &Project, time: f64, screen: bool) -> Result<Buffer> {
+    fn compose(
+        &self,
+        project: &Project,
+        time: f64,
+        screen: bool,
+        scratch: Option<Buffer>,
+    ) -> Result<Buffer> {
         if !time.is_finite() {
             return Err(Error::other("時刻を秒数で指定してください。"));
         }
@@ -203,8 +213,9 @@ impl Renderer {
                 mapped_at_creation: false,
             })
         };
-        let result =
-            buffer(BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST);
+        let result = scratch.filter(|b| b.size() == size).unwrap_or_else(|| {
+            buffer(BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST)
+        });
 
         let mut enc = d.create_command_encoder(&Default::default());
         enc.clear_buffer(&result, 0, None);

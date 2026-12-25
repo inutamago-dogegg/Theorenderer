@@ -20,13 +20,21 @@ fn root() -> PathBuf {
     fs::create_dir_all(&path).unwrap();
     path.canonicalize().unwrap()
 }
+// egui_kittest が外側に足す 8pt を除き、実際のウィンドウと同じ面積にする。
+fn studio_ui(ui: &mut Ui, s: &mut Studio) {
+    let rect = ui.max_rect().expand(8.);
+    ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
+        ui.set_clip_rect(rect);
+        s.show(ui);
+    });
+}
 fn harness(path: &std::path::Path) -> H {
     Harness::builder()
         .with_size(vec2(1280., 800.))
         .with_theme(Theme::Light)
         .with_context_setup(style)
         .build_ui_state(
-            |ui, s: &mut Studio| s.show(ui),
+            studio_ui,
             Studio::new(path.join("config"), path.join("projects"), None),
         )
 }
@@ -116,8 +124,8 @@ fn management_create_and_missing() {
     h.drop_at(pos);
     h.run_steps(4);
     assert!(h.state().error.contains("場所"));
-    h.state_mut().location = new.display().to_string();
-    click(&mut h, "指定した作品を開く");
+    h.state_mut().picker.answers.push_back(Some(new.clone()));
+    click(&mut h, "作品フォルダを選ぶ");
     assert_eq!(doc(&h).path, new);
 }
 #[test]
@@ -228,8 +236,14 @@ fn save_failure_and_reopen() {
     assert!(doc(&h).dirty);
     click(&mut h, "‹ 作品一覧に戻る");
     wait(&mut h, |s| s.dialog == Some(Dialog::Blocked));
-    let copy = path.with_file_name("別の場所");
-    h.state_mut().location = copy.display().to_string();
+    let parent = path.with_file_name("別の場所");
+    fs::create_dir(&parent).unwrap();
+    let copy = parent.join("試験 のコピー");
+    h.state_mut().picker.answers.push_back(None);
+    click(&mut h, "別の場所に保存");
+    assert_eq!(h.state().dialog, Some(Dialog::Blocked));
+    assert_eq!(pixel(&h), 255);
+    h.state_mut().picker.answers.push_back(Some(parent));
     click(&mut h, "別の場所に保存");
     wait(&mut h, |s| s.doc.is_none());
     drop(lock);
@@ -471,7 +485,7 @@ fn shots() {
             .with_context_setup(style)
             .with_pixels_per_point(scale)
             .with_size(vec2(1280., 800.))
-            .build_ui_state(|ui, s: &mut Studio| s.show(ui), app);
+            .build_ui_state(studio_ui, app);
         for name in ["home", "new", "work", "commands", "blocked"] {
             match name {
                 "new" => {
@@ -637,4 +651,30 @@ fn search_and_workspace_roundtrip() {
     assert_eq!(w.zoom, before.zoom);
     assert_eq!(w.pan, before.pan);
     assert_eq!(w.time, before.time);
+}
+
+#[test]
+fn folder_cancel_invalid_and_create() {
+    let path = root();
+    let mut h = harness(&path);
+    h.state_mut().picker.answers.push_back(None);
+    click(&mut h, "作品を開く");
+    assert!(h.state().dialog.is_none());
+    h.state_mut().picker.answers.push_back(Some(path.clone()));
+    click(&mut h, "作品を開く");
+    assert!(h.state().error.contains("作品がありません"));
+    click(&mut h, "キャンセル");
+    click(&mut h, "作品を新しく作る");
+    assert_eq!(h.state().location, path.join("projects"));
+    h.state_mut().picker.answers.push_back(None);
+    click(&mut h, "保存先を選ぶ");
+    assert_eq!(h.state().location, path.join("projects"));
+    h.state_mut().picker.answers.push_back(Some(path.clone()));
+    click(&mut h, "保存先を選ぶ");
+    assert_eq!(h.state().location, path);
+    h.state_mut().name = "海".into();
+    h.run_steps(3);
+    click(&mut h, "「海」を作る");
+    wait(&mut h, |s| s.doc.is_some());
+    assert_eq!(doc(&h).path, path.join("海"));
 }
