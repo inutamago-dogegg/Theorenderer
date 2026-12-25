@@ -1,0 +1,120 @@
+<!doctype html><meta charset=utf-8><title>天窓海岸 | Theorenderer</title>
+<style>body{margin:0;background:#112431;color:white;font:14px system-ui}canvas{display:block;width:100vw;height:100vh;touch-action:none}aside{position:fixed;right:20px;top:20px;background:#102531ed;padding:20px;border-radius:12px;width:235px}input,select,button{accent-color:#ff9c54;max-width:100%;margin:6px 0;padding:5px}input[type=range],select{width:95%}button{cursor:pointer}small{display:block;color:#bdd2dd;margin-top:10px}</style>
+<canvas id="cv"></canvas><aside hidden id="panel">天窓海岸　 /　 Tab で閉じる<hr>色調<select id="tone"><option>晴天</option><option>夕映え</option><option>青写真</option><option>白黒</option></select>色の強さ<input type=range id="amount" value=100>視点の高さ<input type=range id="eye" min=1 max=8 step=.1 value=3>
+<hr>配置するもの<select id="obj"></select><button id="add">球を追加</button> <button id="del">取り除く</button>
+<input type=file id="file" accept=".glb">左右<input type=range id="xx" min=-12 max=12 step=.01>高さ<input type=range id="yy" min=-3 max=15 step=.01>奥行き<input type=range id="zz" min=-22 max=10 step=.01>大きさ<input type=range id="ss" min=.1 max=6 step=.01><button id="save">PNG 保存</button><small>選択中の物体を画面上でドラッグできます。GLB は静的な形状と基本色に対応。</small></aside>
+<script>
+const g=cv.getContext('webgl2',{antialias:true,preserveDrawingBuffer:true}),p=g.createProgram()
+function shader(t,s){let h=g.createShader(t);g.shaderSource(h,'#version 300 es\nprecision highp float;\n'+s);g.compileShader(h);if(!g.getShaderParameter(h,g.COMPILE_STATUS))throw Error(g.getShaderInfoLog(h));g.attachShader(p,h)}
+shader(g.VERTEX_SHADER,`
+layout(location=0)in vec3 a;layout(location=1)in vec3 n;layout(location=2)in vec3 c;
+out vec3 N,C,L,W;uniform float pass,aspect,height;uniform vec4 tr;
+void main(){vec3 w=a*tr.w+tr.xyz;W=w;N=n;C=c;
+vec3 d=normalize(vec3(-.85,1.,.48)),u=normalize(cross(d,vec3(0,1,0)));
+vec3 q=w-vec3(0,2,-3);
+L=vec3(dot(q,u)/23.,dot(q,cross(u,d))/23.,-dot(q,d)/50.);
+float z=12.-w.z,y=w.y-height;float f=z*.995-y*.1;
+gl_Position=pass>0.?vec4(L,1.):vec4(w.x*2.05/aspect,(y*.995+z*.1)*2.05,f*1.001-.16,f);
+}`)
+shader(g.FRAGMENT_SHADER,`
+in vec3 N,C,L,W;out vec4 col;uniform highp sampler2DShadow sm;uniform float pass,aspect,height,tone,amount;uniform vec2 res;
+void main(){if(pass>0.){col=vec4(1);return;}
+vec3 d=normalize(vec3(-.85,1.,.48));float sun=max(dot(N,d),0.);
+float s=0.;vec3 l=L*.5+.5;
+if(max(abs(L.x),abs(L.y))<.998){
+for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++)s+=texture(sm,l+vec3(float(i)/3072.,float(j)/3072.,-.00062/max(.15,sun)))/9.;
+}else s=1.;
+vec3 b=C*(vec3(.47,.57,.73)+N.y*.12+vec3(.62,.52,.34)*sun*s);
+if(C.r<0.)b=mix(vec3(.98,.94,.76),vec3(.055,.61,.91),smoothstep(-.05,.36,(W.y-height)/(12.-W.z)));
+else if(C.g<0.)b=mix(vec3(.04,.73,.75),vec3(.07,.43,.68),smoothstep(4.,70.,-W.z))*(.72+.28*s);
+else b=mix(b,vec3(.77,.90,.97),1.-exp(-max(0.,-W.z-5.)*.024));
+vec2 uv=(gl_FragCoord.xy/res-.5)*vec2(aspect,1.)/1.025;
+float z=15./(.995+uv.y*.1);vec2 pt=vec2(uv.x*z*1.000025,height+z*(uv.y*.995-.1))-vec2(.7,4.);
+pt=mat2(.995,-.1,.1,.995)*pt;
+float lum=dot(b,vec3(.28,.6,.12));
+if(W.z< -3.01&&abs(pt.x)<3.115&&abs(pt.y)<3.37)b=mix(vec3(.09,.13,.28),vec3(1.,.965,.83),lum);
+vec3 t=tone==1.?b*vec3(1.14,.79,.69)+vec3(.09,.01,.07):tone==2.?vec3(.035,.15,.32)+lum*vec3(.78,.85,.68):tone==3.?vec3(lum):b;
+col=vec4(mix(b,t,amount)*(1.-.23*dot(uv,uv))+(fract(sin(dot(gl_FragCoord.xy,vec2(12.98,78.23)))*43758.)-.5)*.018,1.);}`)
+g.linkProgram(p);g.useProgram(p);g.enable(g.DEPTH_TEST)
+let seed=282,R=()=>((seed=Math.imul(1664525,seed)+1013904223>>>0)/4294967296),V=[],items=[],cream='ffefd3',red='ff4221',gold='ffb220',pine='166450',pi=Math.PI
+function rgb(c){return typeof c=='string'?c.match(/../g).map(v=>parseInt(v,16)/255):c}
+function tri(a,b,c,k){let [x,y,z]=b.map((v,i)=>v-a[i]),[u,v,w]=c.map((v,i)=>v-a[i]),n=[y*w-z*v,z*u-x*w,x*v-y*u],h=Math.hypot(...n)||1;n=n.map(t=>t/h);for(let pt of [a,b,c])V.push(...pt,...n,...rgb(k))}
+function quad(a,b,c,d,k){tri(a,b,c,k);tri(a,c,d,k)}
+function box(x,y,z,w,h,d,k,r=0){let pts=Array.from({length:8},(_,i)=>{let a=i&1?w/2:-w/2,b=i&2?h/2:-h/2;return [x+a*Math.cos(r)-b*Math.sin(r),y+b*Math.cos(r)+a*Math.sin(r),z+(i&4?d:-d)/2]});for(let f of ['4576','0231','0264','5137','6732','0154'])quad(...[...f].map(i=>pts[i]),k)}
+function ball(x,y,z,w,h,d,k,m=8){function pt(i,j){let a=i*pi*2/m,b=j*pi/m-pi/2;return [x+w*Math.sin(a)*Math.cos(b),y+h*Math.sin(b),z+d*Math.cos(a)*Math.cos(b)]}for(let i=0;i<m;i++)for(let j=0;j<m;j++)quad(pt(i,j),pt(i+1,j),pt(i+1,j+1),pt(i,j+1),k)}
+function upload(){let b=g.createBuffer();g.bindBuffer(g.ARRAY_BUFFER,b);g.bufferData(g.ARRAY_BUFFER,new Float32Array(V),g.STATIC_DRAW);let o={b,count:V.length/9};V=[];return o}
+function item(name,x,y,z,s){items.push({...upload(),tr:[x,y,z,s]});obj.add(new Option(name));obj.selectedIndex=items.length-1}
+box(0,15,-100,400,200,1,[-1,0,0]);box(0,-2.15,-35,250,.3,150,[0,-1,0])
+for(let i=0;i<550;i++)box(R()*100-50,-1.99,8-R()*65,.1+R()*2,.006,.06,R()<.5?'85eced':'49c3dc')
+for(let i=0;i<35;i++){let x=R()*155-77,y=R()*16+1,z=-55-R()*28;for(let j=0;j<7;j++)ball(x+R()*12,y,z,2+R()*4,.3+R()*2,3,'ffffff',7)}
+for(let i=0;i<24;i++)ball(R()*105-52,-4,-38-R()*16,3+R()*8,3+R()*4,6,'50959e',6)
+
+for(let i=-6;i<6;i++)for(let j=0;j<5;j++)box(i*1.6+.8,-.6,10-j*1.6,1.593,1.2,1.593,['ffe5bd','ffedcc','ffdfb7'][Math.floor(R()*3)])
+box(0,-1.9,8,19.2,2.6,10,'d68055')
+for(let i=0;i<23;i++){let t=i/22;box(.7+t*1.6,i*.21-.12,3-i*.72,3.3,.24,.74,cream);box(.7+t*1.6,i*.21-.22,3-i*.72,3.26,.07,.7,'c55632')}
+for(let side of [-1,1]){
+box(.7+side*3.23*.995,4+side*.323,-3,.32,7.3,.23,'ffffff',.1)
+box(.7-side*.35,4+side*3.5,-3,6.8,.32,.23,'ffffff',.1)}
+box(1.04,.59,-3.0,6.8,.58,.24,'ffffff',.1)
+function tree(x,y,z,s){box(x,y+s*1.4,z,.23*s,2.9*s,.24*s,'763932');for(let j of [-1,1])box(x+j*.42*s,y+2.3*s,z,.14*s,s*1.7,.13*s,'803b2b',-j*.62)
+for(let i=0;i<95;i++){let a=R()*6.28,r=Math.sqrt(R())*1.95;ball(x+s*Math.sin(a)*r,y+s*(4-r*.51+R()*.68),z+s*Math.cos(a)*r,s*(.26+R()*.54),s*.51,s*.62,['ff9120','ffb715','ffce26','f56611'][i%4],5)}}
+function grass(x,y,z,w,d){for(let i=0;i<850;i++){let a=x+w*(R()-.5),b=z+d*(R()-.5),h=.05+R()*.34;tri([a,y,b],[a+.08,y,b],[a+R()*.19,y+h,b],['779826','adc627','fad349','397943'][i%4]);if(i%9==0)ball(a,y+h,b,.053,.06,.05,i%3?'ffffff':'ff7924',4)}}
+for(let [x,z,w,d,y] of [[-6,4,6,7,.55],[6,1,5,10,1.2],[7,7,7,3,.35],[-5,9,5,3,.25],[-9,-9,7,9,1.6]]){
+box(x,y-3,z,w,6,d,'ee9a69');box(x,y-.15,z,w+.18,.3,d+.16,cream);box(x,y,z,w-.45,.03,d-.45,'93a834');grass(x,y,z,w-.46,d-.46)}
+tree(-4.55,.55,4,1.1);tree(6,1.2,-1,1);tree(-8,1.6,-9,1.4)
+for(let [x,z,y] of [[4.5,2,1.2],[5.3,3,1.2],[-4,-1,-2],[-10,-7,1.6],[6,6,.35],[7,4,1.2]])ball(x,y+2,z,.49,1.9+R()*1.2,.52,pine,8)
+for(let i=0;i<6;i++){let x=-22+i*4,z=-18;box(x-2,0,z,.8,9,2,'f6b87e');box(x,6,z,4,1.3,2,cream)
+for(let j=0;j<20;j++){let a=pi*j/20,b=pi*(j+1)/20,q=t=>[x+1.61*Math.cos(t),3.8+1.61*Math.sin(t),z+1],A=q(a),B=q(b);quad(A,[A[0],5.4,z+1],[B[0],5.4,z+1],B,'ffe2b1');quad(A,B,[...B.slice(0,2),z-1],[...A.slice(0,2),z-1],'e58a52')}}
+box(-10,7,-18,25,.6,2.4,cream)
+for(let x of [8,12,16]){box(x,1,-10,3,10,5,'ff9060');box(x,6,-10,3.2,.3,5.2,cream);ball(x,7,-10,.52,2,.52,pine)}
+for(let i=0;i<78;i++)box(R()*10-5,.012,4+R()*6,.05+R()*.1,.01,.045,i%2?gold:'fa6f19',0)
+for(let i=0;i<110;i++){let x=R()*12-6,y=R()*4+.4;if(Math.abs(x)>2.2)box(x,y,R()*7,.028+R()*.064,.035,.08,i%2?gold:'ff7121',R()*6)}
+for(let j of [-1,1])for(let i=0;i<5;i++){let x=j*1.51+.7,z=3-i*.72;box(x+i*.071,.32+i*.21,z,.042,.82,.042,'b35323');for(let k=0;k<25;k++){let t=i+k/25;box(j*1.51+.7+t*.071,.73+t*.21,3-t*.72,.078,.063,.034,'ffd051')}}
+let world={...upload(),tr:[0,0,0,1]}
+ball(0,0,0,1,1,1,red,48);item('朱色の太陽',1.3,4.25,-1.45,1.18)
+tree(0,0,0,1);item('黄葉の木',5.3,.35,7,.83)
+obj.selectedIndex=0
+let fb=g.createFramebuffer(),tex=g.createTexture();g.bindTexture(g.TEXTURE_2D,tex);g.texImage2D(g.TEXTURE_2D,0,g.DEPTH_COMPONENT24,3072,3072,0,g.DEPTH_COMPONENT,g.UNSIGNED_INT,null)
+for(let [k,v] of [[g.TEXTURE_MIN_FILTER,g.LINEAR],[g.TEXTURE_MAG_FILTER,g.LINEAR],[g.TEXTURE_COMPARE_MODE,g.COMPARE_REF_TO_TEXTURE],[g.TEXTURE_COMPARE_FUNC,g.LEQUAL]])g.texParameteri(g.TEXTURE_2D,k,v)
+g.bindFramebuffer(g.FRAMEBUFFER,fb);g.framebufferTexture2D(g.FRAMEBUFFER,g.DEPTH_ATTACHMENT,g.TEXTURE_2D,tex,0);g.drawBuffers([g.NONE]);g.readBuffer(g.NONE)
+let loc=k=>g.getUniformLocation(p,k),u=(k,v)=>g.uniform1f(loc(k),v)
+function draw(){let w=cv.width=Math.round(innerWidth*Math.min(devicePixelRatio,2)),h=cv.height=Math.round(innerHeight*Math.min(devicePixelRatio,2));u('aspect',w/h);u('height',eye.value);u('tone',tone.selectedIndex);u('amount',amount.value/100);g.uniform2f(loc('res'),w,h)
+for(let i of [1,0]){g.bindFramebuffer(g.FRAMEBUFFER,i?fb:null);g.bindTexture(g.TEXTURE_2D,i?null:tex);g.viewport(0,0,i?3072:w,i?3072:h);g.clear(g.COLOR_BUFFER_BIT|g.DEPTH_BUFFER_BIT);u('pass',i)
+for(let o of [world,...items]){g.uniform4fv(loc('tr'),o.tr);g.bindBuffer(g.ARRAY_BUFFER,o.b);for(let j=0;j<3;j++){g.enableVertexAttribArray(j);g.vertexAttribPointer(j,3,g.FLOAT,false,36,j*12)}g.drawArrays(g.TRIANGLES,0,o.count)}}}
+let cur=()=>items[obj.selectedIndex],sl=[xx,yy,zz,ss],sync=()=>sl.forEach((e,i)=>e.value=cur()?.tr[i]??0)
+obj.onchange=sync;sl.forEach((e,i)=>e.oninput=()=>{if(cur())cur().tr[i]=+e.value});panel.oninput=onresize=draw
+onkeydown=e=>{if(e.key=='Tab'){e.preventDefault();panel.hidden=!panel.hidden}}
+cv.ondblclick=()=>panel.hidden=!panel.hidden
+cv.onpointermove=e=>{if(!panel.hidden&&e.buttons==1&&cur()){let t=cur().tr,f=(12-t[2])/innerHeight/1.025;t[0]+=e.movementX*f;t[1]-=e.movementY*f;sync();draw()}}
+add.onclick=()=>{ball(0,0,0,1,1,1,gold,24);item('金色の球',0,1,4,1);sync();draw()}
+del.onclick=()=>{if(cur()){g.deleteBuffer(cur().b);items.splice(obj.selectedIndex,1);obj.remove(obj.selectedIndex);sync();draw()}}
+save.onclick=()=>{let a=document.createElement('a');a.href=cv.toDataURL();a.download='Coast.png';a.click()}
+sync();draw()
+
+async function importModel(f){
+try{
+let buf=await f.arrayBuffer(),dv=new DataView(buf),size=dv.getUint32(12,true),doc=JSON.parse(new TextDecoder().decode(new Uint8Array(buf,20,size)))
+function read(i){let a=doc.accessors[i],b=doc.bufferViews[a.bufferView],T=({5121:Uint8Array,5123:Uint16Array,5125:Uint32Array,5126:Float32Array})[a.componentType],k=a.type=='VEC3'?3:1
+if(a.count>3000000||!T)throw Error()
+let v=new T(buf,size+28+(a.byteOffset||0)+(b.byteOffset||0),Math.ceil(((a.count-1)*(b.byteStride||k*T.BYTES_PER_ELEMENT))/T.BYTES_PER_ELEMENT)+k)
+return {count:a.count,get:j=>k==1?v[j]:Array.from(v.subarray(j*(b.byteStride||12)/4,j*(b.byteStride||12)/4+3))}}
+function visit(id,parent,depth){
+if(depth>64)throw Error()
+let n=doc.nodes[id],[x,y,z,w]=n.rotation||[0,0,0,1],t=n.translation||[0,0,0],s=n.scale||[1,1,1],m=n.matrix||[1-2*(y*y+z*z),2*(x*y+w*z),2*(x*z-w*y),0,2*(x*y-w*z),1-2*(x*x+z*z),2*(y*z+w*x),0,2*(x*z+w*y),2*(y*z-w*x),1-2*(x*x+y*y),0,...t,1]
+let transform=a=>parent(t.map((_,i)=>m[12+i]+a.reduce((v,u,j)=>v+u*m[i+4*j]*(n.matrix?1:s[j]),0)))
+if(n.mesh!=null)for(let pr of doc.meshes[n.mesh].primitives){
+if((pr.mode??4)!=4||pr.extensions?.KHR_draco_mesh_compression)throw Error()
+let pos=read(pr.attributes.POSITION),idx=pr.indices!=null?read(pr.indices):null,k=doc.materials?.[pr.material]?.pbrMetallicRoughness?.baseColorFactor?.slice(0,3).map(v=>Math.sqrt(v))||cream
+let a=i=>transform(pos.get(idx?idx.get(i):i))
+for(let i=0;i<(idx||pos).count;i+=3){if(V.length>13500000)throw Error();tri(a(i),a(i+1),a(i+2),k)}}
+for(let c of n.children||[])visit(c,transform,depth+1)}
+for(let id of doc.scenes[doc.scene||0].nodes)visit(id,a=>a,0)
+let lo=[Infinity,Infinity,Infinity],hi=lo.map(x=>-x)
+for(let i=0;i<V.length;i+=9)for(let j=0;j<3;j++){lo[j]=Math.min(lo[j],V[i+j]);hi[j]=Math.max(hi[j],V[i+j])}
+let span=Math.max(...hi.map((v,i)=>v-lo[i]));if(!(span>0))throw Error()
+for(let i=0;i<V.length;i+=9)for(let j=0;j<3;j++)V[i+j]=(V[i+j]-(j==1?lo[j]:(lo[j]+hi[j])/2))*2/span
+item(f.name,0,0,5,1);panel.hidden=false;sync();draw()
+}catch(e){V=[];alert('読み込めませんでした。非圧縮のGLB（50万三角形以内）を選んでください。')}}
+file.onchange=()=>{if(file.files[0])importModel(file.files[0]);file.value=''}
+ondragover=e=>e.preventDefault();ondrop=e=>{e.preventDefault();importModel(e.dataTransfer.files[0])}
+</script>
