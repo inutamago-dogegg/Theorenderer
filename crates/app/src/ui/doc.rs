@@ -795,21 +795,34 @@ impl Doc {
         });
     }
 }
-fn percent(ui: &mut Ui, value: &mut u8, label: &str) -> bool {
-    let id = ui.label(label).id;
-    percent_slider(ui, value, id, label)
+fn tool_slider(ui: &mut Ui, slider: Slider<'_>) -> Response {
+    // egui はレールとつまみに共通の背景色を使う。変更をスライダー内に限る。
+    let original = ui.style().clone();
+    let visuals = ui.visuals_mut();
+    visuals.widgets.inactive.bg_fill = Color32::from_gray(22);
+    visuals.slider_trailing_fill = true;
+    let response = ui.add(slider);
+    ui.set_style(original);
+    response
 }
-fn percent_slider(ui: &mut Ui, value: &mut u8, id: Id, _mark: &str) -> bool {
+fn percent(ui: &mut Ui, value: &mut u8, label: &str) -> bool {
+    ui.label("不透明度");
+    percent_slider(ui, value, None, label)
+}
+fn percent_slider(ui: &mut Ui, value: &mut u8, heading: Option<Id>, name: &str) -> bool {
     let mut v = (*value as f32 * 100. / 255.).round() as u32;
-    let slider = ui
-        .add(
-            Slider::new(&mut v, 0..=100)
-                .update_while_editing(false)
-                .suffix("%"),
-        )
-        .labelled_by(id);
+    let slider = tool_slider(
+        ui,
+        Slider::new(&mut v, 0..=100)
+            .update_while_editing(false)
+            .suffix("%"),
+    );
+    let slider = match heading {
+        Some(id) => slider.labelled_by(id),
+        None => slider.accessible_name(name),
+    };
     #[cfg(feature = "replay")]
-    replay::mark(_mark, &slider);
+    replay::mark(name, &slider);
     if slider.changed() {
         *value = ((v * 255 + 50) / 100) as u8;
         true

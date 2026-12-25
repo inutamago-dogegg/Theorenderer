@@ -946,21 +946,6 @@ impl Studio {
                 }
                 if ui.available_width() > 970. {
                     brand(ui);
-                    let (rect, _) = ui.allocate_exact_size(vec2(52., 46.), Sense::hover());
-                    let p = ui.painter();
-                    p.rect_filled(rect, 0, Color32::from_gray(38));
-                    p.rect_filled(
-                        Rect::from_min_max(rect.left_bottom() - vec2(0., 3.), rect.right_bottom()),
-                        0,
-                        Color32::from_rgb(250, 80, 54),
-                    );
-                    p.text(
-                        rect.center(),
-                        Align2::CENTER_CENTER,
-                        "制作",
-                        FontId::proportional(14.),
-                        WHITE,
-                    );
                 }
                 ui.separator();
                 let w = (ui.available_width() - 500.).clamp(50., 320.);
