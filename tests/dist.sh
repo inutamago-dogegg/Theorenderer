@@ -31,11 +31,36 @@ for p in json.load(sys.stdin)["packages"]:
                 apache = f
     if not found:
         bare.append(p)
-# 許諾文を同梱しない部品には、同じApache-2.0の文を付ける。
+mit = """MIT License
+
+Copyright (c) {}
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+"""
+# 許諾文を同梱しない部品には、同じApache-2.0の文か、作者名を入れたMITの文を付ける。
 for p in bare:
     name = p["name"] + "-" + p["version"]
     if "Apache-2.0" in (p["license"] or "") and apache:
         shutil.copyfile(apache, out / (name + "-Apache-2.0.txt"))
+    elif "MIT" in (p["license"] or ""):
+        holder = ", ".join(p["authors"]) or p["repository"] or p["name"]
+        (out / (name + "-MIT.txt")).write_text(mit.format(holder), encoding="utf-8")
     else:
         print("許諾文なし:", name, p["license"], file=sys.stderr)
 (out / "index.txt").write_text("\n".join(sorted(index)) + "\n", encoding="utf-8")

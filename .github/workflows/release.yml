@@ -86,7 +86,7 @@ jobs:
           open disk/Theorenderer.app
           sleep 8
           screencapture -x target/mac-window.png
-          swift tests/mac-window.swift target/mac-window.png Theorenderer 作品一覧
+          swift tests/mac-window.swift target/mac-window.png Theorenderer 新しい作品
       - name: 開いて終わらないことを確かめる(Linux)
         if: runner.os == 'Linux'
         run: |
