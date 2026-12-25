@@ -1,0 +1,31 @@
+{
+  "id": "main-camera-2-keys-3",
+  "name": "camera",
+  "i": 1,
+  "r": {
+    "ask": "注視点の追従の遅れだけを合計12コマにして。",
+    "main": [
+      "注視点"
+    ],
+    "delay": 12
+  },
+  "format": "keys",
+  "n": 3,
+  "pilot": false,
+  "changes": {
+    "カメラ": 0,
+    "注視点": 7.152317880794702
+  },
+  "outside": {},
+  "miss": [],
+  "link": [],
+  "pass": true,
+  "attempts": [
+    {
+      "date": "2026-12-25T13:13:39.732Z",
+      "model": "gpt-6.3-astra",
+      "ms": 22709,
+      "chars": 491
+    }
+  ]
+}
