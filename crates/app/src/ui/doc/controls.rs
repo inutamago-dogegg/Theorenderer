@@ -35,20 +35,21 @@ impl Doc {
         }
         let b = &mut self.editor.workspace().brush;
         ui.spacing_mut().slider_width = ((ui.available_width() - 345.) * 0.5).clamp(38., 155.);
-        let diameter = ui.label(if b.erase {
+        let name = if b.erase {
             "消しゴムの太さ"
         } else {
             "ブラシの太さ"
-        });
-        let size = ui
-            .add(
-                Slider::new(&mut b.diameter, 1.0..=500.0)
-                    .logarithmic(true)
-                    .suffix(" px"),
-            )
-            .labelled_by(diameter.id);
+        };
+        let diameter = ui.label(name);
+        let size = tool_slider(
+            ui,
+            Slider::new(&mut b.diameter, 1.0..=500.0)
+                .logarithmic(true)
+                .suffix(" px"),
+        )
+        .labelled_by(diameter.id);
         #[cfg(feature = "replay")]
-        replay::mark("size", &size);
+        replay::mark(name, &size);
         size.on_hover_text("細くする [　太くする ]");
         percent(
             ui,

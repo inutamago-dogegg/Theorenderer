@@ -126,7 +126,7 @@ impl Doc {
         let l = &self.editor.project().layers()[i];
         let mut alpha = self.opacity.unwrap_or(l.opacity);
         ui.spacing_mut().slider_width = (ui.available_width() - 75.).clamp(40., 160.);
-        if percent_slider(ui, &mut alpha, heading, "レイヤーの不透明度") && !self.cancelled
+        if percent_slider(ui, &mut alpha, Some(heading), "レイヤーの不透明度") && !self.cancelled
         {
             self.opacity = Some(alpha);
             self.refresh = true;
