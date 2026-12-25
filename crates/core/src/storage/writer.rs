@@ -1,0 +1,189 @@
+use super::*;
+pub type Receipt = mpsc::Receiver<Result<()>>;
+pub const CONFLICT: &str = "開いた後に作品が変更されました。上書きせず別の場所に保存してください。";
+const ENTRIES: [&str; 4] = [
+    "project.json",
+    "recovery.json",
+    "workspace.json",
+    "title.json",
+];
+type Entries = [Option<Vec<u8>>; 4];
+fn entries(root: &Path) -> Result<Entries> {
+    let mut data = Entries::default();
+    for (slot, name) in data.iter_mut().zip(ENTRIES) {
+        let path = root.join(name);
+        if path.try_exists()? {
+            tiles::local(&path)?;
+        }
+        match fs::read(path) {
+            Ok(b) => *slot = Some(b),
+            Err(e) if e.kind() == ErrorKind::NotFound => (),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(data)
+}
+pub(super) struct Lease {
+    _file: File,
+    expected: Entries,
+    pub(super) watched: guard::Watched,
+}
+impl Lease {
+    fn acquire(root: &Path) -> Result<Self> {
+        let mut options = File::options();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            options.share_mode(3); // Do not allow deletion of the locked file.
+        }
+        let lock = root.join(".edit.lock");
+        if lock.try_exists()? {
+            tiles::local(&lock)?;
+        }
+        let file = options.open(lock)?;
+        file.try_lock().map_err(|e| match e {
+            fs::TryLockError::WouldBlock => Error::from(ErrorKind::WouldBlock),
+            fs::TryLockError::Error(e) => e,
+        })?;
+        Ok(Self {
+            _file: file,
+            expected: entries(root)?,
+            watched: guard::watch(root)?,
+        })
+    }
+    pub(super) fn verify(&self, root: &Path) -> Result<()> {
+        if self.expected != entries(root)?
+            || self.watched != guard::watch(root).map_err(|_| Error::other(CONFLICT))?
+        {
+            return Err(Error::other(CONFLICT));
+        }
+        Ok(())
+    }
+    pub(super) fn replace(&mut self, root: &Path, tmp: &Path, name: &str) -> Result<()> {
+        let bytes = fs::read(tmp)?;
+        self.verify(root)?;
+        fs::rename(tmp, root.join(name))?;
+        self.expected[ENTRIES.iter().position(|n| *n == name).unwrap()] = Some(bytes);
+        Ok(())
+    }
+    fn create(root: &Path, p: &Project) -> Result<Self> {
+        fs::create_dir(root)?;
+        let mut lease = Self::acquire(root)?;
+        publish(root, p, Mode::Create, None, Some(&mut lease), |_| Ok(()))?;
+        Ok(lease)
+    }
+}
+type Owner = std::sync::Arc<std::sync::Mutex<Option<Lease>>>;
+struct Job {
+    owner: Owner,
+    project: Project,
+    mode: Mode,
+    undo: Option<Project>,
+    copy: Option<(PathBuf, Project)>,
+    reply: mpsc::Sender<Result<()>>,
+}
+#[derive(Clone)]
+pub struct Writer(mpsc::Sender<Job>, Owner, PathBuf);
+impl Writer {
+    // Display names belong to the folder, independently of painting history.
+    pub fn rename(&self, name: &str) -> Result<()> {
+        let root = &self.2;
+        let mut owner = self.1.lock().unwrap();
+        let lease = owner.as_mut().ok_or_else(|| Error::other(CONFLICT))?;
+        lease.verify(root)?;
+        if let Some(old) = &lease.expected[3] {
+            version(old)?;
+        }
+        let tmp = root.join(format!(
+            ".title-{}-{}.tmp",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        write(
+            &tmp,
+            &serde_json::to_vec(&serde_json::json!({"version":1,"name":name}))?,
+        )?;
+        lease.replace(root, &tmp, "title.json")
+    }
+    pub fn open(root: PathBuf) -> Result<(Self, Resume)> {
+        let root = root.canonicalize()?;
+        fs::metadata(root.join("project.json"))?;
+        let lease = Lease::acquire(&root)?;
+        let state = resume(&root)?;
+        lease.verify(&root)?;
+        Ok((Self::start(root, Some(lease)), state))
+    }
+    pub fn new(root: PathBuf) -> Self {
+        Self::start(root, None)
+    }
+    fn start(root: PathBuf, lease: Option<Lease>) -> Self {
+        let (tx, rx) = mpsc::channel::<Job>();
+        let path = root.clone();
+        thread::spawn(move || {
+            for job in rx {
+                let result = (|| {
+                    if let Some((path, checkpoint)) = &job.copy {
+                        if let Some(parent) = path.parent() {
+                            fs::create_dir_all(parent)?;
+                        }
+                        let mut copy = Lease::create(path, checkpoint)?;
+                        return publish(
+                            path,
+                            &job.project,
+                            Mode::Recovery,
+                            job.undo.as_ref(),
+                            Some(&mut copy),
+                            |_| Ok(()),
+                        );
+                    }
+                    let mut owner = job.owner.lock().unwrap();
+                    if job.mode == Mode::Create {
+                        *owner = Some(Lease::create(&root, &job.project)?);
+                        return Ok(());
+                    }
+                    let lease = owner.as_mut().ok_or_else(|| Error::other(CONFLICT))?;
+                    if job.mode == Mode::WorkspaceOnly {
+                        session(&root, &job.project, lease)
+                    } else {
+                        publish(
+                            &root,
+                            &job.project,
+                            job.mode,
+                            job.undo.as_ref(),
+                            Some(lease),
+                            |_| Ok(()),
+                        )
+                    }
+                })();
+                drop(job.owner);
+                let _ = job.reply.send(result);
+            }
+        });
+        Self(tx, std::sync::Arc::new(std::sync::Mutex::new(lease)), path)
+    }
+    pub fn submit(&self, p: &Project, mode: Mode) -> Receipt {
+        self.enqueue(p, mode, None, None)
+    }
+    pub fn enqueue(
+        &self,
+        p: &Project,
+        mode: Mode,
+        undo: Option<&Project>,
+        copy: Option<(PathBuf, Project)>,
+    ) -> Receipt {
+        let (tx, rx) = mpsc::channel();
+        let _ = self.0.send(Job {
+            owner: self.1.clone(),
+            project: p.clone(),
+            mode,
+            undo: undo.cloned(),
+            copy,
+            reply: tx,
+        });
+        rx
+    }
+}

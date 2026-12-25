@@ -302,8 +302,7 @@ impl Renderer {
         if project.white {
             dispatch(&cache.entry(first).or_insert_with(create).texture, 0, 1);
         }
-        for l in project.layers().iter().filter(|l| l.visible) {
-            let opacity = project.opacity(l, time);
+        for (l, opacity) in project.screen_layers(time).map_err(Error::other)? {
             if opacity == 0 {
                 continue;
             }
