@@ -123,6 +123,10 @@ impl Renderer {
             pipeline,
         }
     }
+    pub fn release_images(&self) {
+        self.cache.borrow_mut().clear();
+        self.scratch.take();
+    }
     pub fn name(&self) -> String {
         self.device.adapter_info().name
     }

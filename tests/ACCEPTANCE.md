@@ -40,3 +40,12 @@
 |表示倍率|一覧と制作をアプリ内で100%と150%に切り替え、自身の描画を保存|両倍率で取得|
 
 入力は eframe の途中から渡す。OS のクリックがアプリに届くこと、OS のマウスとの結び付き、日本語入力の変換、ペンの筆圧、Windows のフォルダを選ぶ画面は未検証。
+
+## レビュー後の回帰試験
+
+|対象|実装と判定|試験|
+|---|---|---|
+|R7・R9 の同時編集|core/src/storage.rs の Writer::open と Lease が読み込み前から最後の書き込みまで OS の排他ロックを保持する。app/src/ui.rs の open は移動先を確保してから元の作品を離れる。使用中の通知を出し、現在の絵を維持する|review_exclusive、review_paths_and_copy、crash_and_recover|
+|R7 の競合と R10 の読み取り|保存、続き、画面設定の入口を前回と照合。変更時は上書きせずコピーを選べる。CLI は編集ロックを取らずに描画できる|review_external、review_changed_recovery、cli_matches_screen|
+|R1 の作品一覧|app/src/ui.rs の home で行を絞り、app/src/ui/preview.rs で非同期に面積平均を取る。スクロール前後の GPU テクスチャ寸法、枚数と解放、半透明の斜線を検査|review_cards、review_card_edges、shots、再生の edit-list|
+|R4 の取り消し|app/src/ui/doc.rs の settings・commit_opacity でプレビューと履歴の確定を分ける。core/src/lib.rs の Editor::edit で同値の編集を除外。数値入力、矢印キー、名前、並べ替え、表示、道具の設定を確認|review_opacity、review_cancel_noop_tools、review_keyboard_numeric、review_name_order_visibility、review_unchanged_history|

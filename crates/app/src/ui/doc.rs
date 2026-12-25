@@ -78,6 +78,7 @@ pub(super) struct Doc {
     pub checkpoint: Project,
     pub continued: bool,
     pub failed: bool,
+    pub conflict: bool,
     pub status: String,
     pub refresh: bool,
     pub hand: bool,
@@ -97,9 +98,15 @@ pub(super) struct Doc {
     panning: bool,
     fit: bool,
     rename: String,
+    pub(super) opacity: Option<u8>,
+    cancelled: bool,
 }
 impl Doc {
     pub fn new(path: PathBuf, p: Project, recovered: bool) -> Self {
+        let writer = Writer::new(path.clone());
+        Self::with_writer(path, p, recovered, writer)
+    }
+    pub fn with_writer(path: PathBuf, p: Project, recovered: bool, writer: Writer) -> Self {
         let layout = &p.workspace.layout;
         let hand = layout["hand"].as_bool().unwrap_or(false);
         let dock =
@@ -108,7 +115,8 @@ impl Doc {
                 .filter(|d| d.find_tab(&Tab::Canvas).is_some())
                 .unwrap_or_else(initial);
         Self {
-            writer: Writer::new(path.clone()),
+            writer,
+            conflict: false,
             path,
             checkpoint: p.clone(),
             continued: recovered,
@@ -135,6 +143,8 @@ impl Doc {
             panning: false,
             fit: false,
             rename: String::new(),
+            opacity: None,
+            cancelled: false,
         }
     }
     pub fn reset(&mut self) {
@@ -190,6 +200,7 @@ impl Doc {
         }
     }
     fn finish_input(&mut self) {
+        self.commit_opacity();
         if self.painting {
             self.painting = false;
             if self.editor.finish(false) > 0 {
@@ -248,7 +259,10 @@ impl Doc {
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
                 Err(_) => Err(std::io::Error::other("書き込みが中断されました")),
             };
-            self.failed = result.is_err() && *mode != Mode::WorkspaceOnly;
+            self.conflict = result
+                .as_ref()
+                .is_err_and(|e| e.to_string() == storage::CONFLICT);
+            self.failed = self.conflict || result.is_err() && *mode != Mode::WorkspaceOnly;
             match result {
                 Ok(()) => {
                     if *mode != Mode::Recovery || self.error.starts_with("続きを残せません")
@@ -284,7 +298,7 @@ impl Doc {
                     } else {
                         format!("{what}。{}", reason(&e))
                     };
-                    if *mode == Mode::Save && self.continued {
+                    if *mode == Mode::Save && self.continued && !self.conflict {
                         self.needs_write = true
                     }
                 }
@@ -302,6 +316,9 @@ impl Doc {
         }
     }
     pub fn cancel(&mut self) {
+        self.cancelled = true;
+        self.opacity = None;
+        self.rename.clear();
         self.editor.finish(true);
         self.painting = false;
         self.refresh = true;
@@ -587,6 +604,17 @@ impl Doc {
             self.edit(Edit::Rename(self.rename.clone()))
         }
     }
+    fn commit_opacity(&mut self) {
+        if let Some(v) = self.opacity.take() {
+            let p = self.editor.project();
+            if p.layers()
+                .iter()
+                .any(|l| l.id == p.workspace.selected && l.opacity != v)
+            {
+                self.edit(Edit::Opacity(v));
+            }
+        }
+    }
     fn settings(&mut self, ui: &mut Ui) {
         let p = self.editor.project();
         let Some(l) = p.layers().iter().find(|l| l.id == p.workspace.selected) else {
@@ -596,17 +624,26 @@ impl Doc {
         if self.rename.is_empty() && !ui.memory(|m| m.has_focus(Id::unique("rename"))) {
             self.rename = l.name.clone()
         }
-        let mut alpha = l.opacity;
+        let mut alpha = self.opacity.unwrap_or(l.opacity);
         let name = ui
             .add(TextEdit::singleline(&mut self.rename).id(Id::unique("rename")))
             .labelled_by(label.id);
         #[cfg(feature = "replay")]
         replay::mark("rename", &name);
-        if name.lost_focus() && !self.rename.trim().is_empty() && self.rename != l.name {
+        if name.lost_focus()
+            && !ui.input(|i| i.key_pressed(Key::Escape))
+            && !self.rename.trim().is_empty()
+            && self.rename != l.name
+        {
             self.edit(Edit::Rename(self.rename.clone()))
         }
-        if percent(ui, &mut alpha, "レイヤーの不透明度") {
-            self.edit(Edit::Opacity(alpha))
+        if percent(ui, &mut alpha, "レイヤーの不透明度") && !self.cancelled {
+            self.opacity = Some(alpha);
+            self.refresh = true;
+        }
+        if !ui.input(|i| i.pointer.primary_down()) {
+            self.cancelled = false;
+            self.commit_opacity();
         }
         ui.separator();
         let p = self.editor.project();
@@ -623,7 +660,11 @@ fn percent(ui: &mut Ui, value: &mut u8, label: &str) -> bool {
     let label = ui.label(label);
     let mut v = (*value as f32 * 100. / 255.).round() as u32;
     if ui
-        .add(Slider::new(&mut v, 0..=100).suffix("%"))
+        .add(
+            Slider::new(&mut v, 0..=100)
+                .update_while_editing(false)
+                .suffix("%"),
+        )
         .labelled_by(label.id)
         .changed()
     {

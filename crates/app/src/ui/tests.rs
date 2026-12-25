@@ -355,6 +355,7 @@ fn restore_undo_even_after_exit_and_corrupt_fallback() {
     ctrl(&mut h, Key::Z);
     idle(&mut h);
     assert_eq!(pixel(&h), 0);
+    drop(h);
     fs::write(path.join("recovery.json"), "{").unwrap();
     let mut h = harness(path.parent().unwrap());
     h.state_mut().open(path);
@@ -401,10 +402,12 @@ fn crash_and_recover() {
     {
         std::thread::sleep(Duration::from_millis(25))
     }
+    let busy = storage::Writer::open(dir.clone()).err().map(|e| e.kind());
     if child.try_wait().unwrap().is_none() {
         child.kill().unwrap()
     }
     child.wait().unwrap();
+    assert_eq!(busy, Some(std::io::ErrorKind::WouldBlock));
     assert!(path.join("ready").exists());
     let mut h = harness(&path);
     h.state_mut().open(dir.clone());
@@ -516,6 +519,9 @@ fn shots() {
                 _ => {}
             }
             h.run_steps(5);
+            if name == "home" {
+                wait(&mut h, |s| s.recent[0].preview.is_some())
+            }
             h.check_accessibility();
             if name == "empty" {
                 let heading = h.get_by_label("最近開いた作品").rect().left();
@@ -775,4 +781,368 @@ fn command_search_executes() {
     click(&mut h, "消しゴム    E");
     assert!(h.state().dialog.is_none());
     assert!(doc(&h).editor.project().workspace.brush.erase);
+}
+
+#[test]
+fn review_exclusive() {
+    let mut a = ready();
+    let path = doc(&a).path.clone();
+    let mut b = harness(&root());
+    b.state_mut().open(path.clone());
+    b.run_steps(4);
+    stroke(&mut a);
+    idle(&mut a);
+    if b.state().doc.is_some() {
+        click(&mut b, "レイヤーを追加");
+        idle(&mut b);
+    }
+    assert_eq!(
+        storage::resume(&path).unwrap().project.layers()[0].pixel(160, 100)[3],
+        255
+    );
+    assert!(b.state().doc.is_none());
+    assert!(b.state().error.contains("別のウィンドウ"));
+}
+#[test]
+fn review_external() {
+    let mut h = ready();
+    let path = doc(&h).path.join("project.json");
+    let mut bytes = fs::read(&path).unwrap();
+    bytes.push(b' ');
+    fs::write(&path, &bytes).unwrap();
+    stroke(&mut h);
+    ctrl(&mut h, Key::S);
+    idle(&mut h);
+    assert!(fs::read(&path).unwrap() == bytes);
+    assert!(doc(&h).failed);
+    assert_eq!(h.state().dialog, Some(Dialog::Blocked));
+    h.get_by_label("別の場所に保存");
+    let dest = root();
+    h.state_mut().picker.answers.push_back(Some(dest.clone()));
+    click(&mut h, "別の場所に保存");
+    wait(&mut h, |s| s.doc.is_none());
+    assert_eq!(
+        storage::resume(&dest.join("試験 のコピー"))
+            .unwrap()
+            .project
+            .layers()[0]
+            .pixel(160, 100)[3],
+        255
+    );
+    assert!(fs::read(&path).unwrap() == bytes);
+}
+#[test]
+fn review_opacity() {
+    let mut h = ready();
+    let r = h
+        .query_all_by_label("レイヤーの不透明度")
+        .find(|n| n.rect().width() >= 99.)
+        .unwrap()
+        .rect();
+
+    drag(
+        &mut h,
+        r.left_center() + vec2(82., 0.),
+        r.left_center() + vec2(20., 0.),
+    );
+    let value = doc(&h).editor.project().layers()[0].opacity;
+    assert!(value < 255);
+    ctrl(&mut h, Key::Z);
+    assert_eq!(doc(&h).editor.project().layers()[0].opacity, 255);
+    assert!(!doc(&h).editor.can_undo());
+    ctrl(&mut h, Key::Y);
+    assert_eq!(doc(&h).editor.project().layers()[0].opacity, value);
+}
+#[test]
+fn review_cards() {
+    let base = root();
+    let mut e = Editor::new(Project::new("4K".into(), 3840, 2160).unwrap());
+    e.begin([300., 200.]).unwrap();
+    e.line([350., 250.]).unwrap();
+    e.finish(false);
+    for scale in [1., 1.5] {
+        let state = screen_state();
+        let mut app = Studio::new(base.join("config"), base.clone(), Some(state.clone()));
+        for i in 0..36 {
+            let path = base.join(i.to_string());
+            if !path.exists() {
+                storage::Writer::new(path.clone())
+                    .submit(e.project(), Mode::Create)
+                    .recv()
+                    .unwrap()
+                    .unwrap();
+            }
+            app.recent.push(Recent {
+                name: format!("card{i}"),
+                path,
+                opened: String::new(),
+                preview: None,
+                unavailable: false,
+            });
+        }
+        let mut h = Harness::builder()
+            .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+                state.clone(),
+            ))
+            .with_pixels_per_point(scale)
+            .with_size(vec2(1280., 800.))
+            .with_context_setup(style)
+            .build_ui_state(studio_ui, app);
+        let mut first = None;
+        for n in 0..3 {
+            if n > 0 {
+                h.hover_at(pos2(450., 450.));
+                h.step();
+                h.event(Event::MouseWheel {
+                    unit: MouseWheelUnit::Point,
+                    phase: TouchPhase::Move,
+                    source: MouseWheelSource::Wheel,
+                    delta: vec2(0., if n == 1 { -1100. } else { -5000. }),
+                    modifiers: Modifiers::NONE,
+                });
+                h.run_steps(40);
+            }
+            h.run_steps(4);
+            wait(&mut h, |s| s.load.is_none());
+            h.render().unwrap();
+            let ids: Vec<_> = h
+                .state()
+                .recent
+                .iter()
+                .enumerate()
+                .filter_map(|(i, r)| r.preview.as_ref().map(|t| (i, t.id())))
+                .collect();
+            let renderer = state.renderer.read();
+            let mut bytes = 0;
+            for (_, id) in &ids {
+                let t = renderer.texture(id).unwrap().texture.as_ref().unwrap();
+                assert_eq!(t.width(), (344. * scale) as u32);
+                assert_eq!(t.height(), (193.5 * scale).ceil() as u32);
+                bytes += t.width() * t.height() * 4;
+            }
+            println!(
+                "scale={scale} step={n} cards={} bytes={bytes} range={:?}",
+                ids.len(),
+                ids.iter().map(|v| v.0).collect::<Vec<_>>()
+            );
+            assert!(!ids.is_empty() && ids.len() <= 12);
+            if n == 0 {
+                assert_eq!(ids[0].0, 0);
+                first = Some(ids[0].1);
+            } else {
+                assert!(renderer.texture(&first.unwrap()).is_none());
+            }
+            if n == 2 {
+                assert_eq!(ids.last().unwrap().0, 35);
+            }
+        }
+    }
+}
+#[test]
+fn review_card_edges() {
+    let mut e = Editor::new(Project::new("edge".into(), 64, 64).unwrap());
+    e.workspace().brush.color = [255, 0, 0];
+    e.workspace().brush.diameter = 1.;
+    e.begin([0.5, 0.5]).unwrap();
+    e.line([63.5, 63.5]).unwrap();
+    e.finish(false);
+    let im = preview::thumbnail(e.project(), [8, 8]);
+    for i in 0..8 {
+        let c = im.pixels()[i * 9];
+        assert!(c.a() > 0 && c.a() < 128);
+        assert_eq!(c.r(), c.a());
+        assert_eq!(c.g(), 0);
+    }
+}
+
+#[test]
+fn review_paths_and_copy() {
+    fn copy(src: &std::path::Path, dst: &std::path::Path) {
+        fs::create_dir(dst).unwrap();
+        for f in fs::read_dir(src).unwrap() {
+            let f = f.unwrap();
+            let dest = dst.join(f.file_name());
+            if f.path().is_dir() {
+                copy(&f.path(), &dest)
+            } else {
+                fs::copy(f.path(), dest).unwrap();
+            }
+        }
+    }
+    let a = ready();
+    let path = doc(&a).path.clone();
+    let base = path.parent().unwrap();
+    let duplicate = base.join("Copy");
+    copy(&path, &duplicate);
+    let mut b = harness(&root());
+    b.state_mut().open(duplicate.clone());
+    b.run_steps(4);
+    stroke(&mut b);
+    idle(&mut b);
+    let alias = base.join("alias");
+    assert!(
+        Command::new("cmd.exe")
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(&alias)
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let relative = PathBuf::from("../../target/tmp")
+        .join(base.file_name().unwrap())
+        .join("試験");
+    for same in [
+        path.join(""),
+        relative,
+        PathBuf::from(path.to_str().unwrap().to_uppercase()),
+        alias,
+    ] {
+        b.state_mut().open(same.clone());
+        assert!(
+            b.state().error.contains("別のウィンドウ"),
+            "{same:?} {}",
+            b.state().error
+        );
+        assert_eq!(doc(&b).path, duplicate);
+        assert_eq!(pixel(&b), 255);
+    }
+    assert_eq!(pixel(&a), 0);
+}
+#[test]
+fn review_cancel_noop_tools() {
+    let mut h = ready();
+    let r = h
+        .query_all_by_label("レイヤーの不透明度")
+        .find(|n| n.rect().width() >= 99.)
+        .unwrap()
+        .rect();
+    let left = r.left_center() + vec2(10., 0.);
+    let right = r.right_center() - vec2(3., 0.);
+    h.hover_at(right);
+    h.step();
+    h.drag_at(right);
+    h.step();
+    h.hover_at(left);
+    h.step();
+    assert!(doc(&h).opacity.is_some());
+    key(&mut h, Key::Escape);
+    h.drop_at(left);
+    h.run_steps(4);
+    assert!(!doc(&h).editor.can_undo());
+    assert_eq!(doc(&h).editor.project().layers()[0].opacity, 255);
+    drag(&mut h, left, right);
+    assert!(!doc(&h).editor.can_undo());
+    let size = h
+        .query_all_by_label("ブラシの太さ")
+        .find(|n| n.rect().width() >= 99.)
+        .unwrap()
+        .rect();
+    drag(&mut h, size.left_center(), size.center());
+    assert_ne!(doc(&h).editor.project().workspace.brush.diameter, 12.);
+    assert!(!doc(&h).editor.can_undo());
+}
+#[test]
+fn review_keyboard_numeric() {
+    let mut h = ready();
+    let slider = h
+        .query_all_by_label("レイヤーの不透明度")
+        .find(|n| n.rect().width() >= 99.)
+        .unwrap();
+    slider.focus();
+    h.run_steps(2);
+    key(&mut h, Key::ArrowLeft);
+    let alpha = |h: &H| doc(h).editor.project().layers()[0].opacity;
+    assert!(alpha(&h) < 255);
+    ctrl(&mut h, Key::Z);
+    assert_eq!(alpha(&h), 255);
+    let r = h
+        .query_all_by_label("レイヤーの不透明度")
+        .find(|n| n.rect().width() >= 99.)
+        .unwrap()
+        .rect();
+    let num = r.right_center() + vec2(24., 0.);
+    h.hover_at(num);
+    h.step();
+    h.drag_at(num);
+    h.step();
+    h.drop_at(num);
+    h.run_steps(3);
+    ctrl(&mut h, Key::A);
+    h.event(Event::Text("3".into()));
+    h.step();
+    h.event(Event::Text("5".into()));
+    h.step();
+    assert_eq!(alpha(&h), 255);
+    key(&mut h, Key::Enter);
+    assert_eq!(alpha(&h), 89);
+    ctrl(&mut h, Key::Z);
+    assert_eq!(alpha(&h), 255);
+    assert!(!doc(&h).editor.can_undo());
+}
+#[test]
+fn review_name_order_visibility() {
+    let mut h = ready();
+    let r = doc(&h).rect.right_top() + vec2(60., 40.);
+    drag(&mut h, r, r);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(2);
+    for t in ["A", "B"] {
+        h.event(Event::Text(t.into()));
+        h.step();
+    }
+    key(&mut h, Key::Enter);
+    assert_eq!(doc(&h).editor.project().layers()[0].name, "AB");
+    ctrl(&mut h, Key::Z);
+    assert!(!doc(&h).editor.can_undo());
+    click(&mut h, "表示");
+    assert!(!doc(&h).editor.project().layers()[0].visible);
+    ctrl(&mut h, Key::Z);
+    assert!(doc(&h).editor.project().layers()[0].visible);
+    click(&mut h, "レイヤーを追加");
+    click(&mut h, "「レイヤー2」を下へ");
+    assert_eq!(doc(&h).editor.project().layers()[0].id, 2);
+    ctrl(&mut h, Key::Z);
+    assert_eq!(doc(&h).editor.project().layers()[1].id, 2);
+}
+
+#[test]
+fn review_changed_recovery() {
+    let mut h = ready();
+    stroke(&mut h);
+    idle(&mut h);
+    let path = doc(&h).path.join("recovery.json");
+    let mut changed: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    changed["project"]["name"] = serde_json::json!("別の続き");
+    let bytes = serde_json::to_vec(&changed).unwrap();
+    fs::write(&path, &bytes).unwrap();
+    assert_eq!(
+        storage::resume(&doc(&h).path).unwrap().project.name,
+        "別の続き"
+    );
+    click(&mut h, "レイヤーを追加");
+    idle(&mut h);
+    assert_eq!(h.state().dialog, Some(Dialog::Blocked));
+    assert!(doc(&h).error.contains(storage::CONFLICT));
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    assert_eq!(doc(&h).editor.project().layers().len(), 2);
+}
+#[test]
+fn review_unchanged_history() {
+    let mut e = Editor::new(Project::new("no-op".into(), 5, 5).unwrap());
+    let first = e.project().layers()[0].clone();
+    e.edit(Edit::Visible(false)).unwrap();
+    e.undo();
+    for v in [
+        Edit::Move(0),
+        Edit::Rename(first.name),
+        Edit::Opacity(first.opacity),
+        Edit::Visible(first.visible),
+    ] {
+        e.edit(v).unwrap();
+    }
+    e.workspace().brush.color = [90, 50, 10];
+    assert!(!e.can_undo() && e.can_redo());
+    e.redo();
+    assert_eq!(e.project().workspace.brush.color, [90, 50, 10]);
 }

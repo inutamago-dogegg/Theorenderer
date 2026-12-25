@@ -211,6 +211,17 @@ impl Project {
             workspace: initial(),
         })
     }
+    pub fn preview_opacity(&self, opacity: u8) -> Self {
+        let mut p = self.clone();
+        if let Some(l) = p
+            .layers
+            .iter_mut()
+            .find(|l| l.id == self.workspace.selected)
+        {
+            l.opacity = opacity;
+        }
+        p
+    }
     pub fn same_art(&self, other: &Self) -> bool {
         self.layers == other.layers
             && self.motion == other.motion
@@ -314,6 +325,16 @@ impl Editor {
         let i = self.selected()?;
         let p = &mut self.project;
         let id = p.layers[i].id;
+        let layer = &p.layers[i];
+        if match &edit {
+            Edit::Visible(v) => *v == layer.visible,
+            Edit::Move(j) => *j == i,
+            Edit::Opacity(v) => *v == layer.opacity,
+            Edit::Rename(name) => *name == layer.name,
+            _ => false,
+        } {
+            return Ok(());
+        }
         let old = Change::Layers(p.layers.clone(), p.motion.clone(), id);
         match edit {
             Edit::Add(name) => {

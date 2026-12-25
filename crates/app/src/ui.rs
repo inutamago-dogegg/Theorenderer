@@ -12,6 +12,7 @@ use theo_core::{
 };
 mod doc;
 mod folder;
+mod preview;
 use doc::Doc;
 use folder::{Picker, Purpose};
 const DARK: Color32 = Color32::from_rgb(57, 57, 54);
@@ -146,7 +147,9 @@ struct Recent {
     path: PathBuf,
     opened: String,
     #[serde(skip)]
-    preview: Option<TextureId>,
+    preview: Option<TextureHandle>,
+    #[serde(skip)]
+    unavailable: bool,
 }
 fn date() -> String {
     let secs = SystemTime::now()
@@ -229,9 +232,8 @@ enum Dialog {
     Blocked,
     Commands,
 }
-#[derive(Clone, PartialEq)]
 enum Exit {
-    Open(PathBuf),
+    Open(Box<Doc>),
     New,
     Home,
     Quit,
@@ -244,6 +246,7 @@ struct Studio {
     config: PathBuf,
     projects: PathBuf,
     recent: Vec<Recent>,
+    load: Option<preview::Load>,
     gpu: Option<Gpu>,
     doc: Option<Doc>,
     dialog: Option<Dialog>,
@@ -294,6 +297,7 @@ impl Studio {
             config,
             projects,
             recent,
+            load: None,
             gpu,
             doc: None,
             dialog: None,
@@ -321,15 +325,12 @@ impl Studio {
         self.dialog = None;
         self.error.clear();
         self.search.clear();
-        self.recent.retain(|r| {
-            if r.path != doc.path {
-                return true;
-            }
-            if let (Some(g), Some(id)) = (&self.gpu, r.preview) {
-                g.state.renderer.write().free_texture(&id)
-            }
-            false
-        });
+        self.load = None;
+        for r in &mut self.recent {
+            r.preview = None;
+            r.unavailable = false;
+        }
+        self.recent.retain(|r| r.path != doc.path);
         self.recent.insert(
             0,
             Recent {
@@ -337,6 +338,7 @@ impl Studio {
                 path: doc.path.clone(),
                 opened: date(),
                 preview: None,
+                unavailable: false,
             },
         );
         if let Err(e) = fs::create_dir_all(&self.config).and_then(|_| {
@@ -355,22 +357,20 @@ impl Studio {
         } else {
             path
         };
-        if self.doc.is_some() {
-            self.leave(Exit::Open(path));
-            return;
-        }
-        match storage::resume(&path) {
+        match storage::Writer::open(path.clone()) {
             Err(e) => {
                 self.dialog = Some(Dialog::Open);
-                self.error = if !path.join("project.json").exists() {
+                self.error = if e.kind() == std::io::ErrorKind::WouldBlock {
+                    "この作品は別のウィンドウで開いています".into()
+                } else if !path.join("project.json").exists() {
                     "場所が変わったか、削除されています。作品フォルダを指定し直してください。"
                         .into()
                 } else {
                     format!("作品を開けません。{}", reason(&e))
                 };
             }
-            Ok(r) => {
-                let mut doc = Doc::new(path, r.project.clone(), r.continued);
+            Ok((writer, r)) => {
+                let mut doc = Doc::with_writer(path, r.project.clone(), r.continued, writer);
                 doc.checkpoint = r.checkpoint;
                 doc.dirty = !r.project.same_art(&doc.checkpoint);
 
@@ -381,7 +381,11 @@ impl Studio {
                 if let Some(notice) = r.notice {
                     doc.error = notice
                 }
-                self.enter(doc);
+                if self.doc.is_some() {
+                    self.leave(Exit::Open(Box::new(doc)))
+                } else {
+                    self.enter(doc);
+                }
             }
         }
     }
@@ -436,6 +440,7 @@ impl Studio {
     fn finish_leave(&mut self) {
         if let Some(mut d) = self.doc.take() {
             if let (Some(g), Some(id)) = (&self.gpu, d.texture.take()) {
+                g.renderer.release_images();
                 g.state.renderer.write().free_texture(&id)
             }
             if let Some(path) = self.alternate.take() {
@@ -448,7 +453,7 @@ impl Studio {
         self.after_save = false;
         match self.leaving.take() {
             Some(Exit::Quit) => self.quit = true,
-            Some(Exit::Open(path)) => self.open(path),
+            Some(Exit::Open(doc)) => self.enter(*doc),
             Some(Exit::New) => self.new_dialog(),
             _ => (),
         }
@@ -596,8 +601,13 @@ impl Studio {
         }
         if let Some(d) = &mut self.doc {
             d.poll(&ctx);
+            if d.conflict && !self.after_save {
+                self.dialog = Some(Dialog::Blocked);
+                d.conflict = false;
+            }
             if self.after_save && !d.waiting() {
                 if d.failed {
+                    d.conflict = false;
                     self.after_save = false;
                     self.dialog = Some(Dialog::Blocked);
                     self.alternate = None;
@@ -639,6 +649,7 @@ impl Studio {
         }
     }
     fn home(&mut self, ui: &mut Ui) {
+        preview::Load::poll(&mut self.load, &mut self.recent, ui.ctx());
         header(ui, |ui| {
             brand(ui);
             ui.label("作品一覧");
@@ -691,77 +702,85 @@ impl Studio {
                     });
                 }
                 let mut open = None;
-                ScrollArea::vertical().show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.add_space(margin);
-                        ui.allocate_ui(vec2(width * 3. + 40., ui.available_height()), |ui| {
-                            ui.spacing_mut().item_spacing = vec2(16., 20.);
-                            ui.horizontal_wrapped(|ui| {
-                                for r in &mut self.recent {
-                                    if !r.name.to_lowercase().contains(&self.search.to_lowercase())
-                                    {
-                                        continue;
-                                    }
-                                    if r.preview.is_none()
-                                        && let Some(g) = &self.gpu
-                                        && let Ok(p) = storage::resume(&r.path)
-                                    {
-                                        let _ = g.image(&p.project, &mut r.preview);
-                                    }
-                                    let card = Frame::new()
-                                        .fill(PANEL)
-                                        .corner_radius(2)
-                                        .stroke(Stroke::new(1., Color32::from_gray(155)))
-                                        .inner_margin(0)
-                                        .show(ui, |ui| {
-                                            ui.vertical(|ui| {
-                                                ui.set_width(width);
-                                                ui.spacing_mut().item_spacing = vec2(7., 9.);
-                                                let (rect, _) = ui.allocate_exact_size(
-                                                    vec2(width, width * 9. / 16.),
-                                                    Sense::hover(),
-                                                );
-                                                ui.painter().rect_filled(
-                                                    rect,
-                                                    2,
-                                                    Color32::from_rgb(107, 104, 96),
-                                                );
-                                                if let Some(id) = r.preview {
-                                                    ui.painter().image(
-                                                        id,
-                                                        rect,
-                                                        Rect::from_min_max(
-                                                            Pos2::ZERO,
-                                                            pos2(1., 1.),
-                                                        ),
-                                                        Color32::WHITE,
-                                                    );
-                                                }
-                                                ui.horizontal(|ui| {
-                                                    ui.add_space(12.);
-                                                    ui.label(
-                                                        RichText::new(short(&r.name, 15))
-                                                            .strong()
-                                                            .size(17.),
-                                                    );
-                                                });
-                                                ui.horizontal(|ui| {
-                                                    ui.add_space(12.);
-                                                    ui.label(&r.opened);
-                                                });
-                                                ui.add_space(6.);
-                                            });
-                                        });
-                                    #[cfg(feature = "replay")]
-                                    replay::mark(&r.name, &card.response);
-                                    if card.response.interact(Sense::click()).clicked() {
-                                        open = Some(r.path.clone())
-                                    }
+                let query = self.search.to_lowercase();
+                let mut cards = Vec::new();
+                for r in &mut self.recent {
+                    if r.name.to_lowercase().contains(&query) {
+                        cards.push(r)
+                    } else {
+                        r.preview = None;
+                    }
+                }
+                ui.spacing_mut().item_spacing = vec2(16., 20.);
+                let row_height = width * 9. / 16. + 90.;
+                ScrollArea::vertical().show_rows(
+                    ui,
+                    row_height,
+                    cards.len().div_ceil(3),
+                    |ui, rows| {
+                        for (i, row) in cards.chunks_mut(3).enumerate() {
+                            if !rows.contains(&i) {
+                                for r in row {
+                                    r.preview = None;
                                 }
-                            });
-                        });
-                    });
-                });
+                                continue;
+                            }
+                            ui.allocate_ui_with_layout(
+                                vec2(ui.available_width(), row_height),
+                                Layout::left_to_right(Align::Min),
+                                |ui| {
+                                    ui.add_space(margin);
+                                    for r in row {
+                                        let card = Frame::new()
+                                            .fill(PANEL)
+                                            .corner_radius(2)
+                                            .stroke(Stroke::new(1., Color32::from_gray(155)))
+                                            .inner_margin(0)
+                                            .show(ui, |ui| {
+                                                ui.vertical(|ui| {
+                                                    ui.set_width(width);
+                                                    ui.spacing_mut().item_spacing = vec2(7., 9.);
+                                                    let (rect, _) = ui.allocate_exact_size(
+                                                        vec2(width, width * 9. / 16.),
+                                                        Sense::hover(),
+                                                    );
+                                                    ui.painter().rect_filled(
+                                                        rect,
+                                                        2,
+                                                        Color32::from_rgb(107, 104, 96),
+                                                    );
+                                                    preview::Load::show(
+                                                        &mut self.load,
+                                                        r,
+                                                        ui,
+                                                        rect,
+                                                    );
+                                                    ui.horizontal(|ui| {
+                                                        ui.add_space(12.);
+                                                        ui.label(
+                                                            RichText::new(short(&r.name, 15))
+                                                                .strong()
+                                                                .size(17.),
+                                                        );
+                                                    });
+                                                    ui.horizontal(|ui| {
+                                                        ui.add_space(12.);
+                                                        ui.label(&r.opened);
+                                                    });
+                                                    ui.add_space(6.);
+                                                });
+                                            });
+                                        #[cfg(feature = "replay")]
+                                        replay::mark(&r.name, &card.response);
+                                        if card.response.interact(Sense::click()).clicked() {
+                                            open = Some(r.path.clone())
+                                        }
+                                    }
+                                },
+                            );
+                        }
+                    },
+                );
                 if let Some(path) = open {
                     self.open(path)
                 }
@@ -777,8 +796,10 @@ impl Studio {
     fn work(&mut self, ui: &mut Ui) {
         let d = self.doc.as_mut().unwrap();
         if d.refresh {
+            let p = d.editor.project();
+            let preview = d.opacity.map(|v| p.preview_opacity(v));
             if let Some(g) = &self.gpu
-                && let Err(e) = g.image(d.editor.project(), &mut d.texture)
+                && let Err(e) = g.image(preview.as_ref().unwrap_or(p), &mut d.texture)
             {
                 d.error = format!("描画できません。{}", reason(&e))
             }
@@ -1159,6 +1180,9 @@ fn short(name: &str, limit: usize) -> String {
 }
 fn reason(e: &std::io::Error) -> String {
     use std::io::ErrorKind::*;
+    if e.to_string() == storage::CONFLICT {
+        return storage::CONFLICT.into();
+    }
     match e.kind() {
         StorageFull => "空き容量が足りません。空きを増やすか、別の場所を選んでください。".into(),
         PermissionDenied => {
