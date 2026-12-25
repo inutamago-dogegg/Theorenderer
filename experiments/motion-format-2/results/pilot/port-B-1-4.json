@@ -1,0 +1,21 @@
+{
+  "attempts": [
+    {
+      "raw": "[[\"直す\",\"end\",[\"start\",132]],[\"直す\",\"flag.0\",[168,0]],[\"直す\",\"flag.1\",[192,\"full\"]]]\n",
+      "chars": 82,
+      "ms": 33639
+    }
+  ],
+  "grade": {
+    "valid": true,
+    "requested": true,
+    "direct": [],
+    "missed": [],
+    "extra": [],
+    "kept": true,
+    "pass": true,
+    "changes": 3,
+    "chars": 82,
+    "ms": 33639
+  }
+}

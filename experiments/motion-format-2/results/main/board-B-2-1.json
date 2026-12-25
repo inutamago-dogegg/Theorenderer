@@ -1,0 +1,21 @@
+{
+  "attempts": [
+    {
+      "raw": "[[\"直す\",\"beat1\",[\"end\",18]],[\"直す\",\"beat2\",[\"beat1\",18]],[\"直す\",\"beat3\",[\"beat2\",18]],[\"直す\",\"beat4\",[\"beat3\",18]],[\"直す\",\"beat5\",[\"beat4\",18]],[\"直す\",\"beat6\",[\"beat5\",18]],[\"直す\",\"beat7\",[\"beat6\",18]],[\"直す\",\"beat8\",[\"beat7\",18]]]\n",
+      "chars": 224,
+      "ms": 28529
+    }
+  ],
+  "grade": {
+    "valid": true,
+    "requested": true,
+    "direct": [],
+    "missed": [],
+    "extra": [],
+    "kept": true,
+    "pass": true,
+    "changes": 8,
+    "chars": 224,
+    "ms": 28529
+  }
+}

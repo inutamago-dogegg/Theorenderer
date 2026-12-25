@@ -1,0 +1,28 @@
+{
+  "id": "main-camera-3-keys-2",
+  "name": "camera",
+  "i": 2,
+  "r": {
+    "ask": "注視点はそのままに、カメラの動きにもっと緊張感を出して。",
+    "main": [
+      "カメラ"
+    ],
+    "open": true
+  },
+  "format": "keys",
+  "n": 2,
+  "pilot": false,
+  "changes": {
+    "カメラ": 7.164662707383884,
+    "注視点": 0
+  },
+  "outside": {},
+  "attempts": [
+    {
+      "date": "2026-12-25T13:09:07.462Z",
+      "model": "gpt-6.3-astra",
+      "ms": 39762,
+      "chars": 858
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "id": "main-gate-3-beat-1",
+  "name": "gate",
+  "i": 2,
+  "r": {
+    "ask": "扉と歯車をもっと重く感じるように。",
+    "main": [
+      "gate_01.progress",
+      "gear_42.rotation"
+    ],
+    "open": true
+  },
+  "format": "beat",
+  "n": 1,
+  "pilot": false,
+  "changes": {
+    "gate_01.progress": 0.08766202686872533,
+    "gear_42.rotation": 17.934267893832132
+  },
+  "outside": {},
+  "attempts": [
+    {
+      "date": "2026-12-25T12:59:15.163Z",
+      "model": "gpt-6.3-astra",
+      "ms": 68439,
+      "chars": 1015,
+      "error": "settle が不正"
+    },
+    {
+      "date": "2026-12-25T12:59:52.962Z",
+      "model": "gpt-6.3-astra",
+      "ms": 37660,
+      "chars": 1007
+    }
+  ]
+}

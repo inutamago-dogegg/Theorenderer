@@ -1,0 +1,27 @@
+{
+  "attempts": [
+    {
+      "raw": "[[\"直す\",\"end\",[\"start\",132]],[\"直す\",\"exit\",[\"end\",72]],[\"直す\",\"flag.0\",[168,0]],[\"直す\",\"flag.1\",[192,\"full\"]]]\n",
+      "chars": 107,
+      "ms": 40364
+    }
+  ],
+  "grade": {
+    "valid": true,
+    "requested": true,
+    "direct": [],
+    "missed": [
+      "s0",
+      "s1",
+      "s2",
+      "s3",
+      "s4"
+    ],
+    "extra": [],
+    "kept": true,
+    "pass": false,
+    "changes": 4,
+    "chars": 107,
+    "ms": 40364
+  }
+}
