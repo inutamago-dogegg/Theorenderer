@@ -329,6 +329,14 @@ impl Editor {
             redo: vec![],
         }
     }
+    pub fn rename_project(&mut self, name: String) {
+        self.project.name = name;
+        for change in self.undo.iter_mut().chain(&mut self.redo) {
+            if let Change::Restore(p) = change {
+                p.name.clone_from(&self.project.name);
+            }
+        }
+    }
     pub fn project(&self) -> &Project {
         &self.project
     }

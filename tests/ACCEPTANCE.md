@@ -7,7 +7,8 @@
 | 要件 | 実装箇所と操作結果 | 自動試験 |
 |---|---|---|
 | R1 | 画面 home・enter・open。絵、名前、日時、名前検索、移動した作品の再指定、空の一覧 | shots、management_create_and_missing、search_and_workspace_roundtrip |
-| R2 | 画面 new_dialog・create・picked、app/src/ui/folder.rs。名前、寸法、背景、保存先、同名の拒否、選択の取り消し | management_create_and_missing、folder_cancel_invalid_and_create |
+| R2 | app/src/ui/creation.rs、folder.rs、ui.rs。空き番号、全選択、Enter、既定寸法と白、透明、保存先と実際のパス、入力中の検査 | new_enter_and_number、new_locations、new_validation、new_size_choices、new_composing、new_tab_order、management_create_and_missing、folder_cancel_invalid_and_create、shots |
+| R1・R2・R7・R11 | ui/title.rs、core/src/storage.rs。制作画面・一覧の改名、Ctrl+K、保存と続きの保全、編集中の拒否、フォルダ変更後の再開 | new_title_roundtrip、実ウィンドウの edit、saved、pending、final |
 | R3 | 作品 toolbar・canvas・history、核 Editor の begin_pressure・line_pressure・finish。筆、消しゴム、筆圧、軌跡、タイル単位の履歴 | continuous_stroke、pressure_and_diagonal、cancel_and_noop、stroke_layers_and_keys |
 | R4 | 作品 layers・settings、核 Editor::edit・undo・redo。選択、追加、表示、名前、順序、削除、不透明度 | layers_and_keys、stroke_layers_and_keys、text_field_and_window_close |
 | R5 | 作品 canvas・fit。ポインター中心の拡縮、移動、全体表示、物理画素への整列 | zoom_pan_layout_commands_ime（ホイールと H）、canvas_physical_pixels（等倍、縮小、拡大） |
@@ -33,7 +34,7 @@
 
 |対象|入力と判定|実測|
 |---|---|---|
-|R1〜R7 のうち作成・編集・移動|edit で 夕映えの湖を作り、ブラシ、E、Ctrl+Z/Y の画素を検査。レイヤー追加、描画、非表示と再表示、ドラッグ移動、日本語への改名、Alt の色取り、[ ]、不透明度ドラッグの一段取り消しを検査。Ctrl+S 後に追筆し、朝のスケッチを作成して描き、一覧の夕映えの湖 から続行。時点への復帰と Ctrl+Z を画素で確認|合格|
+|R1〜R7 のうち作成・編集・移動|edit で初期値のまま Enter で作品1を作り、一筆描いて上の名前をダブルクリックし「夕映えの湖」に変更し、ブラシ、E、Ctrl+Z/Y の画素を検査。レイヤー追加、描画、非表示と再表示、ドラッグ移動、日本語への改名、Alt の色取り、[ ]、不透明度ドラッグの一段取り消しを検査。Ctrl+S 後に追筆し、朝のスケッチを作成して描き、一覧の夕映えの湖から続行。時点への復帰と Ctrl+Z を画素で確認|合格|
 |R8|欄の境界をドラッグし、ホイール、中ボタン、太さ変更、描画、直後の閉じる入力を再生。saved で一覧から開き、選択レイヤー、道具、ブラシ設定、倍率、位置、各欄の矩形とタブを照合|一致|
 |R9|saved で続きの完了後、pending で次の続きの公開直前に強制終了。pending と final で一覧から開き、選択を求められず最後に完了した絵に戻る|合格|
 |合成と CLI|通常終了と強制終了後の計3回、再起動した画面側の合成 RGBA、直前の確定状態の合成 RGBA、render の PNG を復号した全画素を照合|3回一致|
@@ -61,4 +62,6 @@
 |書体|ui/fonts.rs でシステム書体の名前、太さ、代替時の文字を確認|system_faces、fallback_faces|
 |太さ、色|ui/doc.rs と core の Project::sample で合成色と透明部分、履歴の保存、文字入力との分離を確認|pick_and_recent_colors、rename_composition_shortcuts、incremental_equals_full|
 
-実ウィンドウでも「夕映えの湖」の空、山、湖、光を入力し、編集から再開まで47.978秒で完走した。日本語は文字イベントで渡した。
+実ウィンドウでも「夕映えの湖」の空、山、湖、光を入力し、編集から再開まで56.817秒で完走した。日本語は文字イベントで渡した。
+
+near_yellows で青だけが1違う2色を交互に描き、Alt で取った色、合成色、履歴の順と重複の有無を検査した。

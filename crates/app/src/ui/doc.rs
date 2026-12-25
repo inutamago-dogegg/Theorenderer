@@ -90,7 +90,7 @@ pub(super) struct Doc {
     pub tools_rect: Rect,
     pub texture: Option<TextureId>,
     pub error: String,
-    writer: Writer,
+    pub(super) writer: Writer,
     pending: VecDeque<(Mode, u64, Receipt, Option<Project>)>,
     revision: u64,
     pub needs_write: bool,
@@ -297,6 +297,7 @@ impl Doc {
                     }
                     if let Some(p) = checkpoint {
                         self.checkpoint = p.clone();
+                        self.checkpoint.name.clone_from(&self.editor.project().name);
                         self.saved = true;
                         self.dirty = !self.editor.project().same_art(p);
                         self.continued = *rev != self.revision;
@@ -309,15 +310,18 @@ impl Doc {
                     .into();
                 }
                 Err(e) => {
-                    let what = if *mode == Mode::Recovery {
-                        "続きを残せません"
-                    } else if *mode == Mode::Create {
-                        "作品を作れません"
-                    } else if *mode == Mode::WorkspaceOnly {
-                        "画面の状態を残せません"
-                    } else {
-                        "この時点の保存に失敗しました"
-                    };
+                    let what =
+                        if *mode == Mode::Create && e.kind() == std::io::ErrorKind::AlreadyExists {
+                            "同じ名前のフォルダがあります。別の作品名を入力してください"
+                        } else if *mode == Mode::Recovery {
+                            "続きを残せません"
+                        } else if *mode == Mode::Create {
+                            "作品を作れません"
+                        } else if *mode == Mode::WorkspaceOnly {
+                            "画面の状態を残せません"
+                        } else {
+                            "この時点の保存に失敗しました"
+                        };
                     self.error = if *mode == Mode::Recovery && self.error.contains("保存に失敗")
                     {
                         format!("この時点の保存に失敗し、続きも残せません。{}", reason(&e))
