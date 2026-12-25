@@ -1292,8 +1292,8 @@ function bindProperties(){
       let n=node
       if(!n){
         snapshot()
-        const right=Math.max(0,...graphModel().nodes.map(n=>n.x+Math.max(500,plane.clientWidth*1.6)))
-        n=makeNode(effect?'effect':'object',right,0)
+        const below=Math.max(0,...graphModel().nodes.map(n=>n.y+block(n.id).offsetHeight+60))
+        n=makeNode(effect?'effect':'object',460,below)
         if(effect) n.effect=effect
         graphChanged()
       }
@@ -1490,15 +1490,16 @@ function pullWire(e,button){
 function insertOnLine(n,ev){
   const data=outputType(n.type)
   const key=compatible(n.type,data)[0]
-  if(!data||!key || incoming(n.id,key)) return
-  const point=localPoint(ev.clientX,ev.clientY)
+  if(!data||!key || incoming(n.id,key) || graphModel().edges.some(e=>e.from===n.id)) return
+  // つまんだ位置に関係なく、ノードが線に重なっていれば間に入れる。
+  const width=block(n.id).offsetWidth, height=block(n.id).offsetHeight
   for(const path of paths.children){
     const edge=path.edge
     if(!edge||edge.from===n.id||edge.to===n.id||outputType(findNode(edge.from).type)!==data) continue
     const length=path.getTotalLength()
     for(let i=0;i<=length;i+=6){
       const pt=path.getPointAtLength(i)
-      if(Math.hypot(pt.x-point.x,pt.y-point.y)*view().zoom>13) continue
+      if(pt.x<n.x||pt.x>n.x+width||pt.y<n.y||pt.y>n.y+height) continue
       const g=graphModel(), rest=g.edges.filter(e=>e!==edge)
       if(createsLoop(rest,edge.from,n.id)||createsLoop(rest,n.id,edge.to)) return
       g.edges=rest
