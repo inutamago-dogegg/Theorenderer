@@ -1,0 +1,22 @@
+# Theorenderer
+
+映像と絵を作るWindowsアプリ。3D空間、画面内の描画、独立した2D作品を同じ作品形式で扱う。まだ仕様と試作だけで、製品のコードはない。
+
+## 読む順番
+
+1. [Theorenderer-Implementation.md](docs/Theorenderer-Implementation.md)　仕様が重なるときの優先順、P0〜P5の開発順と完了条件
+2. [Theorenderer-UX.md](docs/Theorenderer-UX.md)　画面と操作。D42〜D45、D47〜D49、D62〜D71は未決。D46はCで確定
+3. [Theorenderer-Drawing.md](docs/Theorenderer-Drawing.md)、[Theorenderer-Architecture.md](docs/Theorenderer-Architecture.md)、[Theorenderer-AI-and-Project-Format.md](docs/Theorenderer-AI-and-Project-Format.md)
+4. 必要に応じて `docs/` の残り
+
+## 進め方
+
+- 機能を考える、決める、作る、確かめる作業の前に [theo-workflow](.claude/skills/theo-workflow/SKILL.md) を読む。
+- 使い勝手に関わる判断は、どぐえぐさんが決める。未決のものは文書に「提案」として書きため、まとめて聞く。
+- 決定は該当する文書に反映し、D番号を維持する。確定と提案を区別する。
+- 要件、設計、調査の文書は `docs/`、操作モックは `mocks/` に置く。
+- 文書と画面の文言は日本語で書く。製品はWindows専用。
+
+## 試作の扱い
+
+`mocks/` のHTMLは操作の見本。Start-Theorenderer.cmdはNode.jsとログイン済みのCodex CLIを使う。Theorenderer-Studio.zipは配布時点の古い写しで、最新は同じフォルダのHTMLとcjs。
