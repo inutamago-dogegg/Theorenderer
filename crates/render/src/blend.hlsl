@@ -1,4 +1,4 @@
-cbuffer Params : register(b0) { uint opacity; }
+cbuffer Params : register(b0) { uint opacity; uint mode; uint stride; }
 Texture2D<uint4> source : register(t0);
 RWStructuredBuffer<uint> outputPixels : register(u0);
 
@@ -8,7 +8,14 @@ void blend(uint3 id : SV_DispatchThreadID) {
     uint w, h;
     source.GetDimensions(w, h);
     if (id.x >= w || id.y >= h) return;
-    uint i = id.y * w + id.x;
+    uint i = id.y * stride + id.x;
+    if (mode == 1) { outputPixels[i] = 0xffffffff; return; }
+    if (mode == 2) {
+        uint c = outputPixels[i];
+        uint3 v = ((uint3(c,c>>8,c>>16)&255)*(c>>24)+127)/255;
+        outputPixels[i] = (c&0xff000000) | v.r | (v.g<<8) | (v.b<<16);
+        return;
+    }
     uint4 src = source.Load(int3(id.xy, 0));
     uint a = src.a * opacity;
     if (a == 0) return;

@@ -1,0 +1,511 @@
+use super::*;
+use egui_dock::{DockArea, DockState, NodeIndex, TabViewer};
+use std::collections::VecDeque;
+use storage::{Mode, Receipt, Writer};
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum Tab {
+    Tools,
+    Canvas,
+    Settings,
+    Layers,
+}
+fn initial() -> DockState<Tab> {
+    let mut dock = DockState::new(vec![Tab::Canvas]);
+    let tree = dock.main_surface_mut();
+    let [work, _] = tree.split_left(NodeIndex::root(), 0.075, vec![Tab::Tools]);
+    let [_, side] = tree.split_right(work, 0.76, vec![Tab::Settings]);
+    tree.split_below(side, 0.37, vec![Tab::Layers]);
+    dock
+}
+pub(super) struct Doc {
+    pub path: PathBuf,
+    pub editor: Editor,
+    pub(super) dock: DockState<Tab>,
+    pub solo: bool,
+    pub dirty: bool,
+    pub refresh: bool,
+    pub hand: bool,
+    pub painting: bool,
+    pub rect: Rect,
+    #[cfg(test)]
+    pub tools_rect: Rect,
+    pub texture: Option<TextureId>,
+    pub error: String,
+    writer: Writer,
+    pending: VecDeque<(Mode, u64, Receipt)>,
+    revision: u64,
+    pub recover_at: Option<std::time::Instant>,
+    pub saved: bool,
+
+    pressure: Option<f32>,
+    panning: bool,
+    fit: bool,
+    rename: String,
+}
+impl Doc {
+    pub fn new(path: PathBuf, p: Project, recovered: bool) -> Self {
+        let layout = &p.workspace.layout;
+        let hand = layout["hand"].as_bool().unwrap_or(false);
+        let dock =
+            serde_json::from_value::<DockState<Tab>>(layout.get("dock").unwrap_or(layout).clone())
+                .ok()
+                .filter(|d| d.find_tab(&Tab::Canvas).is_some())
+                .unwrap_or_else(initial);
+        Self {
+            writer: Writer::new(path.clone()),
+            path,
+            editor: Editor::new(p),
+            dock,
+            solo: false,
+            dirty: recovered,
+            refresh: true,
+            hand,
+            painting: false,
+            rect: Rect::NOTHING,
+            #[cfg(test)]
+            tools_rect: Rect::NOTHING,
+            texture: None,
+            error: String::new(),
+            pending: VecDeque::new(),
+            revision: 0,
+            recover_at: None,
+            saved: false,
+
+            pressure: None,
+            panning: false,
+            fit: false,
+            rename: String::new(),
+        }
+    }
+    pub fn reset(&mut self) {
+        self.dock = initial();
+        self.solo = false;
+    }
+    pub fn fit(&mut self) {
+        self.fit = true
+    }
+    pub fn changed(&mut self) {
+        self.rename.clear();
+        self.dirty = true;
+        self.revision += 1;
+        self.refresh = true;
+        self.recover_at
+            .get_or_insert_with(|| std::time::Instant::now() + Duration::from_secs(2));
+    }
+    pub fn edit(&mut self, edit: Edit) {
+        match self.editor.edit(edit) {
+            Ok(()) => {
+                self.rename.clear();
+                self.changed()
+            }
+            Err(e) => self.error = e.into(),
+        }
+    }
+    pub fn write(&mut self, mode: Mode) {
+        if self.painting {
+            self.painting = false;
+            if self.editor.finish(false) > 0 {
+                self.changed()
+            }
+        }
+        self.editor.workspace().layout = serde_json::json!({"dock":self.dock,"hand":self.hand});
+        self.pending.push_back((
+            mode,
+            self.revision,
+            self.writer.submit(self.editor.project(), mode),
+        ));
+        self.recover_at = None;
+        self.error.clear();
+    }
+    pub fn waiting(&self) -> bool {
+        !self.pending.is_empty()
+    }
+    pub fn poll(&mut self, ctx: &Context) {
+        self.saved = false;
+        while let Some((mode, rev, rx)) = self.pending.front() {
+            let result = match rx.try_recv() {
+                Ok(r) => r,
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(_) => Err(std::io::Error::other("保存処理が停止しました")),
+            };
+            match result {
+                Ok(()) if *mode != Mode::Recovery => {
+                    self.saved = true;
+                    if *rev == self.revision {
+                        self.dirty = false;
+                    }
+                }
+                Ok(()) => (),
+                Err(e) => {
+                    self.error = format!(
+                        "{}に失敗しました。{e}",
+                        if *mode == Mode::Recovery {
+                            "復旧記録の作成"
+                        } else {
+                            "保存"
+                        }
+                    );
+                    self.dirty = true;
+                }
+            }
+            self.pending.pop_front();
+        }
+        if self.waiting() {
+            ctx.request_repaint_after(Duration::from_millis(30))
+        } else if let Some(at) = self.recover_at {
+            if at <= std::time::Instant::now() && !self.painting {
+                self.write(Mode::Recovery);
+                ctx.request_repaint()
+            } else {
+                ctx.request_repaint_after(
+                    at.saturating_duration_since(std::time::Instant::now())
+                        .max(Duration::from_millis(40)),
+                )
+            }
+        }
+    }
+    pub fn tool(&mut self, key: Key) {
+        self.hand = key == Key::H;
+        if !self.hand {
+            self.editor.workspace().brush.erase = key == Key::E
+        }
+    }
+    pub fn cancel(&mut self) {
+        self.editor.finish(true);
+        self.painting = false;
+        self.refresh = true;
+    }
+    pub fn body(&mut self, ui: &mut Ui) {
+        if self.solo {
+            self.canvas(ui);
+            return;
+        }
+        let mut dock = std::mem::replace(&mut self.dock, DockState::new(vec![]));
+        let mut style = egui_dock::Style::from_egui(ui.style().as_ref());
+        style.separator.extra = 64.;
+        DockArea::new(&mut dock)
+            .style(style)
+            .tab_context_menus(false)
+            .show_leaf_close_all_buttons(false)
+            .show_leaf_collapse_buttons(false)
+            .show_inside(ui, self);
+        self.dock = dock;
+    }
+    pub fn toolbar(&mut self, ui: &mut Ui) {
+        ui.horizontal_centered(|ui| {
+            ui.add_space(10.);
+            let b = &mut self.editor.workspace().brush;
+            ui.label("色");
+            ui.color_edit_button_srgb(&mut b.color);
+            ui.separator();
+            ui.label("太さ");
+            ui.add(
+                Slider::new(&mut b.diameter, 1.0..=500.0)
+                    .logarithmic(true)
+                    .suffix(" px"),
+            );
+            ui.separator();
+            ui.label("不透明度");
+            percent(ui, &mut b.opacity);
+            ui.separator();
+            if ui.button("全体を表示").clicked() {
+                self.fit()
+            }
+            if ui.button("配置を初期状態に戻す").clicked() {
+                self.reset()
+            }
+        });
+    }
+    fn canvas(&mut self, ui: &mut Ui) {
+        let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+        self.rect = rect;
+        let (w, h) = self.editor.project().size();
+        let size = vec2(w as f32, h as f32);
+        let (pointer, delta, pressed, down, middle, space, wheel, pressure) = ui.input(|i| {
+            (
+                i.pointer.interact_pos(),
+                i.pointer.delta(),
+                i.pointer.primary_pressed(),
+                i.pointer.primary_down(),
+                i.pointer.middle_down(),
+                i.key_down(Key::Space),
+                i.smooth_scroll_delta.y,
+                i.events.iter().rev().find_map(|e| {
+                    if let Event::Touch { force, .. } = e {
+                        Some(*force)
+                    } else {
+                        None
+                    }
+                }),
+            )
+        });
+        if let Some(v) = pressure {
+            self.pressure = v
+        }
+        let inside = response.hovered();
+        let pos = pointer.unwrap_or(rect.center());
+        let ws = self.editor.workspace();
+        if self.fit {
+            ws.zoom = ((rect.width() - 40.) / size.x)
+                .min((rect.height() - 40.) / size.y)
+                .clamp(0.01, 64.);
+            ws.pan = [0.; 2];
+            self.fit = false
+        }
+        ws.zoom = ws.zoom.clamp(0.01, 64.);
+        let mut pan = Vec2::from(ws.pan);
+        if inside && wheel != 0. {
+            let next = (ws.zoom * (wheel * 0.003).exp()).clamp(0.01, 64.);
+            let anchor = pos - rect.center();
+            pan = anchor - (anchor - pan) * (next / ws.zoom);
+            ws.zoom = next;
+        }
+        if inside && (middle || pressed && (space || self.hand)) {
+            self.panning = true
+        }
+        if !down && !middle {
+            self.panning = false
+        }
+        if self.panning {
+            pan += delta
+        }
+        let limit = ((rect.size() + size * ws.zoom) * 0.5 - vec2(12., 12.)).max(Vec2::ZERO);
+        ws.pan = pan.clamp(-limit, limit).into();
+        let zoom = ws.zoom;
+        let image = Rect::from_center_size(rect.center() + Vec2::from(ws.pan), size * zoom);
+        let radius = ws.brush.diameter * zoom * 0.5;
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 0, Color32::from_rgb(107, 104, 96));
+        if !self.editor.project().white {
+            let clip = image.intersect(rect);
+            let grid = painter.with_clip_rect(clip);
+            for y in 0..(clip.height() / 12.).ceil() as i32 {
+                for x in 0..(clip.width() / 12.).ceil() as i32 {
+                    grid.rect_filled(
+                        Rect::from_min_size(
+                            clip.min + vec2(x as f32, y as f32) * 12.,
+                            Vec2::splat(12.),
+                        ),
+                        0,
+                        Color32::from_gray(if (x + y) % 2 == 0 { 218 } else { 238 }),
+                    );
+                }
+            }
+        }
+        if let Some(id) = self.texture {
+            painter.image(
+                id,
+                image,
+                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                Color32::WHITE,
+            );
+        }
+        if inside && !self.hand && !self.panning {
+            painter.circle_stroke(pos, radius, Stroke::new(3., Color32::BLACK));
+            painter.circle_stroke(pos, radius, Stroke::new(1., Color32::WHITE));
+        }
+        let point = ((pos - image.min) / zoom).into();
+        if inside && pressed && !self.panning && image.contains(pos) {
+            self.commit_name();
+            match self.editor.begin_pressure(point, self.pressure) {
+                Ok(()) => {
+                    self.painting = true;
+                    self.refresh = true;
+                    self.error.clear()
+                }
+                Err(e) => self.error = e.into(),
+            }
+        } else if self.painting && pointer.is_some() && delta != Vec2::ZERO {
+            if let Err(e) = self.editor.line_pressure(point, self.pressure) {
+                self.error = e.into()
+            }
+            self.refresh = true;
+        }
+        if !down {
+            self.pressure = None;
+            if self.painting {
+                self.painting = false;
+                if self.editor.finish(false) > 0 {
+                    self.changed()
+                }
+            }
+        }
+        if self.refresh {
+            ui.ctx().request_repaint()
+        }
+    }
+    fn layers(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("追加").clicked() {
+                self.edit(Edit::Add(format!(
+                    "レイヤー{}",
+                    self.editor.project().layers().len() + 1
+                )))
+            }
+            let p = self.editor.project();
+            let i = p
+                .layers()
+                .iter()
+                .position(|l| l.id == p.workspace.selected)
+                .unwrap_or(0);
+            let n = p.layers().len();
+            if i + 1 < n && ui.button("上へ").clicked() {
+                self.edit(Edit::Move(i + 1))
+            }
+            if i > 0 && ui.button("下へ").clicked() {
+                self.edit(Edit::Move(i - 1))
+            }
+            if n > 1 && ui.button("削除").clicked() {
+                self.edit(Edit::Delete)
+            }
+        });
+        let p = self.editor.project();
+        let id = p.workspace.selected;
+        let mut action = None;
+        let mut select = None;
+        for layer in p.layers().iter().rev() {
+            ui.horizontal(|ui| {
+                let mut visible = layer.visible;
+                if ui.checkbox(&mut visible, "表示").changed() {
+                    select = Some(layer.id);
+                    action = Some(Edit::Visible(visible))
+                }
+                if ui
+                    .selectable_label(
+                        id == layer.id,
+                        RichText::new(&layer.name).color(if id == layer.id { WHITE } else { DARK }),
+                    )
+                    .clicked()
+                {
+                    select = Some(layer.id)
+                }
+            });
+        }
+        if let Some(id) = select {
+            self.editor.workspace().selected = id;
+            self.rename.clear()
+        }
+        if let Some(a) = action {
+            self.edit(a)
+        }
+    }
+    fn commit_name(&mut self) {
+        let p = self.editor.project();
+        if !self.rename.trim().is_empty()
+            && p.layers()
+                .iter()
+                .any(|l| l.id == p.workspace.selected && l.name != self.rename)
+        {
+            self.edit(Edit::Rename(self.rename.clone()))
+        }
+    }
+    fn settings(&mut self, ui: &mut Ui) {
+        let p = self.editor.project();
+        let Some(l) = p.layers().iter().find(|l| l.id == p.workspace.selected) else {
+            return;
+        };
+        ui.label("レイヤー名");
+        if self.rename.is_empty() && !ui.memory(|m| m.has_focus(Id::unique("rename"))) {
+            self.rename = l.name.clone()
+        }
+        let mut alpha = l.opacity;
+        let name = ui.add(TextEdit::singleline(&mut self.rename).id(Id::unique("rename")));
+        if name.lost_focus() && !self.rename.trim().is_empty() && self.rename != l.name {
+            self.edit(Edit::Rename(self.rename.clone()))
+        }
+        ui.label("レイヤーの不透明度");
+        if percent(ui, &mut alpha) {
+            self.edit(Edit::Opacity(alpha))
+        }
+        ui.separator();
+        let p = self.editor.project();
+        let (w, h) = p.size();
+        ui.label(format!("作品   {w} × {h} px"));
+        ui.label(if p.white {
+            "背景   白"
+        } else {
+            "背景   透明"
+        });
+    }
+}
+fn percent(ui: &mut Ui, value: &mut u8) -> bool {
+    let mut v = (*value as f32 * 100. / 255.).round() as u32;
+    if ui.add(Slider::new(&mut v, 0..=100).suffix("%")).changed() {
+        *value = ((v * 255 + 50) / 100) as u8;
+        true
+    } else {
+        false
+    }
+}
+impl TabViewer for Doc {
+    type Tab = Tab;
+    fn id(&mut self, t: &mut Tab) -> Id {
+        Id::unique(("dock", *t as u8))
+    }
+    fn scroll_bars(&self, t: &Tab) -> [bool; 2] {
+        [false, *t != Tab::Canvas]
+    }
+    fn title(&mut self, tab: &mut Tab) -> WidgetText {
+        match tab {
+            Tab::Canvas => "作品",
+            Tab::Tools => "道具",
+            Tab::Settings => "設定",
+            Tab::Layers => "レイヤー",
+        }
+        .into()
+    }
+    #[cfg(test)]
+    fn on_tab_button(&mut self, t: &mut Tab, r: &Response) {
+        if *t == Tab::Tools {
+            self.tools_rect = r.rect
+        }
+    }
+    fn is_closeable(&self, t: &Tab) -> bool {
+        *t != Tab::Canvas
+    }
+    fn allowed_in_windows(&self, _: &mut Tab) -> bool {
+        false
+    }
+    fn ui(&mut self, ui: &mut Ui, t: &mut Tab) {
+        match t {
+            Tab::Canvas => self.canvas(ui),
+            Tab::Tools => {
+                Frame::new().fill(DARK).inner_margin(5).show(ui, |ui| {
+                    ui.set_min_height(ui.available_height());
+                    for (key, label) in [
+                        (Key::B, "筆   B"),
+                        (Key::E, "消し   E"),
+                        (Key::H, "移動   H"),
+                    ] {
+                        let active = if self.hand {
+                            key == Key::H
+                        } else if self.editor.project().workspace.brush.erase {
+                            key == Key::E
+                        } else {
+                            key == Key::B
+                        };
+                        if ui
+                            .add_sized(
+                                [ui.available_width(), 40.],
+                                Button::new(RichText::new(label).color(WHITE)).fill(if active {
+                                    RED
+                                } else {
+                                    Color32::from_rgb(66, 66, 63)
+                                }),
+                            )
+                            .clicked()
+                        {
+                            self.tool(key)
+                        }
+                    }
+                });
+            }
+            Tab::Settings => {
+                self.settings(ui);
+            }
+            Tab::Layers => {
+                self.layers(ui);
+            }
+        }
+    }
+}

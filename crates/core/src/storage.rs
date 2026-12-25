@@ -96,9 +96,65 @@ fn read(root: &Path, entry: &str) -> Result<Project> {
         .ok()
         .filter(|b| crc32fast::hash(b) == m.workspace_crc)
         .and_then(|b| serde_json::from_slice::<Workspace>(&b).ok())
-        .filter(|w| ids.contains(&w.selected) && w.zoom > 0. && w.brush.diameter > 0.)
+        .filter(|w| {
+            w.version == 1 && ids.contains(&w.selected) && w.zoom > 0. && w.brush.diameter > 0.
+        })
         .unwrap_or_else(|| Workspace::new(p.layers[0].id));
+    if entry == "project.json"
+        && let Ok(bytes) = fs::read(root.join("workspace.json"))
+        && let Ok(state) = serde_json::from_slice::<Session>(&bytes)
+        && state.version == 1
+        && state.generation == m.generation
+        && state.workspace.version == 1
+        && ids.contains(&state.workspace.selected)
+        && state.workspace.zoom > 0.
+        && state.workspace.brush.diameter > 0.
+        && state.crc == crc32fast::hash(&serde_json::to_vec(&state.workspace)?)
+    {
+        p.workspace = state.workspace;
+    }
     Ok(p)
+}
+#[derive(Serialize, Deserialize)]
+struct Session {
+    version: u32,
+    generation: u64,
+    workspace: Workspace,
+    crc: u32,
+}
+fn session(root: &Path, p: &Project) -> Result<()> {
+    let lock = File::options()
+        .read(true)
+        .write(true)
+        .open(root.join(".write.lock"))?;
+    lock.try_lock()?;
+    let current = manifest(&fs::read(root.join("project.json"))?)?;
+    protect(&folder(root, current.generation))?;
+    let path = root.join("workspace.json");
+    if path.try_exists()? {
+        let bytes = fs::read(&path)?;
+        if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes)
+            && v["version"].as_u64().is_some_and(|n| n > 1)
+        {
+            return Err(Error::other(NEW));
+        }
+    }
+    let tmp = root.join(format!(
+        ".workspace-{}-{}.tmp",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    let state = Session {
+        version: 1,
+        generation: current.generation,
+        workspace: p.workspace.clone(),
+        crc: crc32fast::hash(&serde_json::to_vec(&p.workspace)?),
+    };
+    write(&tmp, &serde_json::to_vec(&state)?)?;
+    fs::rename(tmp, path)
 }
 pub fn open(root: &Path) -> Result<Project> {
     read(root, "project.json")
@@ -123,6 +179,7 @@ pub enum Mode {
     Create,
     Save,
     Recovery,
+    WorkspaceOnly,
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Step {
@@ -190,19 +247,34 @@ pub(super) fn save(
                     let bytes = fs::read(root.join("project.json"))?;
                     let current = manifest(&bytes)?;
                     open(root)?;
+                    protect(&folder(root, current.generation))?;
                     generation = current
                         .generation
                         .checked_add(1)
                         .ok_or_else(|| Error::other(BAD))?;
                     old = Some(bytes);
                     if mode == Mode::Recovery && root.join(entry).try_exists()? {
-                        read(root, "recovery.json")?;
+                        let bytes = fs::read(root.join(entry))?;
+                        if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                            if value["version"].as_u64().is_some_and(|v| v > 1) {
+                                return Err(Error::other(NEW));
+                            }
+                            if let Some(n) = value["generation"].as_u64() {
+                                protect(&folder(root, n))?;
+                            }
+                        }
                     }
                 }
                 loop {
                     dir = folder(root, generation);
                     match fs::create_dir(&dir) {
-                        Ok(()) => break,
+                        Ok(()) => {
+                            write(
+                                &dir.join(".theorenderer"),
+                                format!("revision-{generation}").as_bytes(),
+                            )?;
+                            break;
+                        }
                         Err(e) if e.kind() == ErrorKind::AlreadyExists => {
                             generation =
                                 generation.checked_add(1).ok_or_else(|| Error::other(BAD))?
@@ -259,6 +331,7 @@ pub(super) fn save(
             }
         }
     }
+    let _ = cleanup(root);
     drop(lock);
     Ok(())
 }
@@ -270,7 +343,11 @@ impl Writer {
         let (tx, rx) = mpsc::channel::<Job>();
         thread::spawn(move || {
             for (p, mode, reply) in rx {
-                let _ = reply.send(save(&root, &p, mode, |_| Ok(())));
+                let _ = reply.send(if mode == Mode::WorkspaceOnly {
+                    session(&root, &p)
+                } else {
+                    save(&root, &p, mode, |_| Ok(()))
+                });
             }
         });
         Self(tx)
@@ -282,4 +359,102 @@ impl Writer {
             .expect("保存処理が停止しました");
         rx
     }
+}
+
+fn protect(dir: &Path) -> Result<()> {
+    for name in ["motion.json", "workspace.json"] {
+        if let Ok(data) = fs::read(dir.join(name))
+            && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&data)
+            && (v["version"].as_u64().is_some_and(|n| n > 1)
+                || name == "motion.json" && v["kind"].as_str().is_some_and(|s| s != "opacity-keys"))
+        {
+            return Err(Error::other(NEW));
+        }
+    }
+    Ok(())
+}
+fn cleanup(root: &Path) -> Result<()> {
+    let current = manifest(&fs::read(root.join("project.json"))?)?.generation;
+    let mut keep = vec![current];
+    for path in [
+        folder(root, current).join("previous.json"),
+        root.join("recovery.json"),
+    ] {
+        if path.try_exists()? {
+            let n = manifest(&fs::read(&path)?)?.generation;
+            if path.ends_with("previous.json") || n > current {
+                keep.push(n)
+            }
+        }
+    }
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let path = entry.path();
+        let name = entry.file_name();
+        let Some(n) = name
+            .to_str()
+            .and_then(|s| s.strip_prefix("revision-"))
+            .and_then(|s| s.parse::<u64>().ok())
+        else {
+            continue;
+        };
+        if keep.contains(&n)
+            || path != folder(root, n)
+            || !entry.file_type()?.is_dir()
+            || path.symlink_metadata()?.file_type().is_symlink()
+        {
+            continue;
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if path.symlink_metadata()?.file_attributes() & 0x400 != 0 {
+                continue;
+            }
+        }
+        let marker = path.join(".theorenderer");
+        if fs::read_to_string(&marker).ok() != Some(format!("revision-{n}"))
+            || protect(&path).is_err()
+        {
+            continue;
+        }
+        let files = fs::read_dir(&path)?.collect::<Result<Vec<_>>>()?;
+        if files.iter().any(|f| {
+            !f.file_type().is_ok_and(|k| k.is_file())
+                || !matches!(
+                    f.file_name().to_str(),
+                    Some(
+                        ".theorenderer"
+                            | "pixels.bin"
+                            | "motion.json"
+                            | "workspace.json"
+                            | "previous.json"
+                            | "pending.json"
+                    )
+                )
+        }) {
+            continue;
+        }
+        for f in files {
+            if f.path() != marker {
+                fs::remove_file(f.path())?
+            }
+        }
+        fs::remove_file(marker)?;
+        fs::remove_dir(path)?;
+    }
+    Ok(())
+}
+pub fn discard_recovery(root: &Path) -> Result<()> {
+    let lock = File::options()
+        .read(true)
+        .write(true)
+        .open(root.join(".write.lock"))?;
+    lock.try_lock()?;
+    let path = root.join("recovery.json");
+    if path.try_exists()? && recover(root).is_ok() {
+        protect(&folder(root, manifest(&fs::read(&path)?)?.generation))?;
+        fs::remove_file(path)?
+    }
+    Ok(())
 }

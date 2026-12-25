@@ -207,3 +207,109 @@ fn recovery_expires_only_after_publish() {
     save(&root, &later, Recovery, |_| Ok(())).unwrap();
     assert_eq!(recover(&root).unwrap(), later);
 }
+
+#[test]
+fn replace_broken_recovery_only() {
+    let root = root();
+    let p = sample();
+    save(&root, &p, Create, |_| Ok(())).unwrap();
+    let path = root.join("recovery.json");
+    fs::write(&path, "{").unwrap();
+    save(&root, &p, Recovery, |_| Ok(())).unwrap();
+    assert_eq!(recover(&root).unwrap(), p);
+    fs::write(&path, r#"{"version":99}"#).unwrap();
+    assert!(save(&root, &p, Recovery, |_| Ok(())).is_err());
+    assert_eq!(fs::read_to_string(path).unwrap(), r#"{"version":99}"#);
+}
+#[test]
+fn revisions_and_interruption() {
+    let root = root();
+    let mut p = sample();
+    save(&root, &p, Create, |_| Ok(())).unwrap();
+    let unknown = root.join("revision-99");
+    fs::create_dir(&unknown).unwrap();
+    fs::write(unknown.join("user"), "x").unwrap();
+    p.name = "現行".into();
+    save(&root, &p, Save, |_| Ok(())).unwrap();
+    for step in STEPS {
+        assert!(
+            save(&root, &p, Save, |s| if s == step {
+                Err(io::Error::other("停止"))
+            } else {
+                Ok(())
+            })
+            .is_err()
+        );
+        assert_eq!(open(&root).unwrap(), p);
+        assert_eq!(previous(&root).unwrap(), sample());
+    }
+    for _ in 0..3 {
+        save(&root, &p, Recovery, |_| Ok(())).unwrap();
+    }
+    assert_eq!(recover(&root).unwrap(), p);
+    assert_eq!(previous(&root).unwrap(), sample());
+    assert_eq!(
+        fs::read_dir(&root)
+            .unwrap()
+            .filter(|e| e.as_ref().unwrap().path().is_dir())
+            .count(),
+        4
+    );
+    fs::write(root.join("revision-1/unknown"), "残す").unwrap();
+    save(&root, &p, Save, |_| Ok(())).unwrap();
+    assert!(root.join("revision-1/unknown").exists());
+    assert!(unknown.join("user").exists());
+    fs::write(root.join("recovery.json"), "{").unwrap();
+    save(&root, &p, Save, |_| Ok(())).unwrap();
+    assert_eq!(open(&root).unwrap(), p);
+    assert_eq!(previous(&root).unwrap(), p);
+}
+#[test]
+fn versioned_workspace_and_white() {
+    let root = root();
+    let mut p = sample();
+    p.white = true;
+    save(&root, &p, Create, |_| Ok(())).unwrap();
+    assert_eq!(open(&root).unwrap(), p);
+    let path = root.join("revision-1/workspace.json");
+    let mut w: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(w["version"], 1);
+    w["version"] = 2.into();
+    fs::write(path, serde_json::to_vec(&w).unwrap()).unwrap();
+    assert!(save(&root, &p, Save, |_| Ok(())).is_err());
+}
+#[test]
+fn pressure_and_diagonal() {
+    let mut e = editor();
+    e.workspace().brush.diameter = 40.;
+    e.begin_pressure([20.5, 32.5], Some(0.2)).unwrap();
+    e.line_pressure([420.5, 32.5], None).unwrap();
+    e.finish(false);
+    let mut last = 0;
+    for x in 20..=420 {
+        let sum: u32 = (0..64)
+            .map(|y| u32::from(e.project.layers[0].pixel(x, y)[3]))
+            .sum();
+        assert!((sum as i32 - ((8. + 0.08 * (x - 20) as f32) * 255.).round() as i32).abs() <= 2);
+        if x > 20 {
+            assert!((18..=22).contains(&(sum - last)))
+        }
+        last = sum;
+    }
+    let mut e = editor();
+    e.begin([0.5, 0.5]).unwrap();
+    e.line([511.5, 127.5]).unwrap();
+    e.finish(false);
+    for x in 0..512 {
+        for y in 0..128 {
+            let distance = (127. * x as f32 - 511. * y as f32).abs()
+                / (511f32.powi(2) + 127f32.powi(2)).sqrt();
+            assert!(
+                (i32::from(e.project.layers[0].pixel(x, y)[3])
+                    - ((6.5 - distance).clamp(0., 1.) * 255.).round() as i32)
+                    .abs()
+                    <= 1
+            );
+        }
+    }
+}
