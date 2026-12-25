@@ -22,6 +22,15 @@ const PANEL: Color32 = Color32::from_rgb(212, 208, 200);
 fn setup() -> egui_wgpu::WgpuSetup {
     let mut setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    if render::warp_only() {
+        setup.native_adapter_selector = Some(Arc::new(|adapters, surface| {
+            adapters
+                .iter()
+                .find(|a| render::is_warp(a) && surface.is_none_or(|s| a.is_surface_supported(s)))
+                .cloned()
+                .ok_or_else(|| "Microsoft Basic Render Driver が見つかりません。".into())
+        }));
+    }
     setup.device_descriptor = Arc::new(|_| wgpu::DeviceDescriptor {
         required_features: wgpu::Features::PASSTHROUGH_SHADERS,
         // 同じ装置でビルド時の DXIL だけを使う。
@@ -186,11 +195,20 @@ impl Gpu {
         let tex = self.renderer.screen(p, p.workspace.time)?;
         let view = tex.create_view(&Default::default());
         let mut r = self.state.renderer.write();
-        let f = wgpu::FilterMode::Nearest;
+        let f = wgpu::SamplerDescriptor {
+            min_filter: wgpu::FilterMode::Linear,
+            mag_filter: wgpu::FilterMode::Nearest,
+            ..Default::default()
+        };
         if let Some(id) = id {
-            r.update_egui_texture_from_wgpu_texture(&self.state.device, &view, f, *id)
+            r.update_egui_texture_from_wgpu_texture_with_sampler_options(
+                &self.state.device,
+                &view,
+                f,
+                *id,
+            )
         } else {
-            *id = Some(r.register_native_texture(&self.state.device, &view, f))
+            *id = Some(r.register_native_texture_with_sampler_options(&self.state.device, &view, f))
         }
         Ok(())
     }
@@ -621,10 +639,12 @@ impl Studio {
                             if ui.button("作品を新しく作る").clicked() {
                                 self.new_dialog()
                             }
-                            ui.add_sized(
+                            let search = ui.add_sized(
                                 [158., 32.],
                                 TextEdit::singleline(&mut self.search).hint_text("作品名で検索"),
                             );
+                            ui.ctx()
+                                .accesskit_node_builder(search.id, |n| n.set_label("作品名で検索"));
                             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                                 ui.heading(RichText::new("最近開いた作品").size(19.).strong());
                             });
@@ -636,7 +656,10 @@ impl Studio {
                     ui.colored_label(RED, &self.error);
                 }
                 if self.recent.is_empty() {
-                    ui.label("まだ作品はありません");
+                    ui.horizontal(|ui| {
+                        ui.add_space(margin);
+                        ui.label("まだ作品はありません");
+                    });
                 }
                 let mut open = None;
                 ScrollArea::vertical().show(ui, |ui| {
@@ -842,17 +865,21 @@ impl Studio {
                 Dialog::New => {
                     ui.heading("作品を新しく作る");
                     ui.separator();
-                    ui.label("作品名");
-                    let r = ui.add(TextEdit::singleline(&mut self.name).desired_width(400.));
+                    let label = ui.label("作品名");
+                    let r = ui
+                        .add(TextEdit::singleline(&mut self.name).desired_width(400.))
+                        .labelled_by(label.id);
                     if self.focus {
                         r.request_focus();
                         self.focus = false
                     }
                     ui.horizontal(|ui| {
-                        ui.label("幅");
-                        ui.add(DragValue::new(&mut self.width).range(1..=8192));
-                        ui.label("高さ");
-                        ui.add(DragValue::new(&mut self.height).range(1..=8192));
+                        let label = ui.label("幅");
+                        ui.add(DragValue::new(&mut self.width).range(1..=8192))
+                            .labelled_by(label.id);
+                        let label = ui.label("高さ");
+                        ui.add(DragValue::new(&mut self.height).range(1..=8192))
+                            .labelled_by(label.id);
                         ui.label("px");
                     });
                     ui.horizontal(|ui| {
@@ -922,6 +949,8 @@ impl Studio {
                             .hint_text("コマンド名で検索")
                             .desired_width(400.),
                     );
+                    ui.ctx()
+                        .accesskit_node_builder(r.id, |n| n.set_label("コマンド名で検索"));
                     if self.focus {
                         r.request_focus();
                         self.focus = false

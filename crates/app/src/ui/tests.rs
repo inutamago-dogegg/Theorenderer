@@ -471,14 +471,10 @@ fn shots() {
         .unwrap()
         .unwrap();
     for scale in [1., 1.5] {
-        let state = egui_kittest::wgpu::create_render_state(
-            setup(),
-            egui_wgpu::RendererOptions::PREDICTABLE,
-        );
+        let state = screen_state();
         let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state.clone());
         let mut app = Studio::new(path.join("config"), path.clone(), Some(state));
-        app.open(project.clone());
-        app.finish_leave();
+        app.recent.clear();
         let mut h = Harness::builder()
             .renderer(gpu)
             .with_theme(Theme::Light)
@@ -486,8 +482,12 @@ fn shots() {
             .with_pixels_per_point(scale)
             .with_size(vec2(1280., 800.))
             .build_ui_state(studio_ui, app);
-        for name in ["home", "new", "work", "commands", "blocked"] {
+        for name in ["empty", "home", "new", "work", "commands", "blocked"] {
             match name {
+                "home" => {
+                    h.state_mut().open(project.clone());
+                    h.state_mut().finish_leave();
+                }
                 "new" => {
                     h.state_mut().new_dialog();
                     h.state_mut().name = "朝の湖と山の向こうから昇る太陽の絵・第二稿".into();
@@ -516,6 +516,13 @@ fn shots() {
                 _ => {}
             }
             h.run_steps(5);
+            h.check_accessibility();
+            if name == "empty" {
+                let heading = h.get_by_label("最近開いた作品").rect().left();
+                let empty = h.get_by_label("まだ作品はありません").rect().left();
+                assert_eq!(heading, empty);
+                println!("scale={scale} heading={heading} empty={empty}");
+            }
             let image = h.render().unwrap();
             assert_eq!(
                 image.dimensions(),
@@ -677,4 +684,95 @@ fn folder_cancel_invalid_and_create() {
     click(&mut h, "「海」を作る");
     wait(&mut h, |s| s.doc.is_some());
     assert_eq!(doc(&h).path, path.join("海"));
+}
+
+// egui の手動補間は拡大用の指定しか見ないため、実画面と同じサンプラーを使う。
+fn screen_state() -> egui_wgpu::RenderState {
+    let options = egui_wgpu::RendererOptions {
+        predictable_texture_filtering: false,
+        ..egui_wgpu::RendererOptions::PREDICTABLE
+    };
+    let state = egui_kittest::wgpu::create_render_state(setup(), options);
+    if render::warp_only() {
+        assert!(render::is_warp(&state.adapter));
+    }
+    println!("egui {}", state.device.adapter_info().name);
+    state
+}
+#[test]
+fn canvas_physical_pixels() {
+    let path = root();
+    let mut p = Project::new("縞".into(), 64, 64).unwrap();
+    p.white = true;
+    let mut e = Editor::new(p);
+    e.workspace().brush.diameter = 1.;
+    for x in (0..64).step_by(2) {
+        let x = x as f32 + 0.5;
+        e.begin([x, 0.5]).unwrap();
+        e.line([x, 63.5]).unwrap();
+        e.finish(false);
+    }
+    for scale in [1., 1.5] {
+        let state = screen_state();
+        let mut app = Studio::new(path.join("config"), path.clone(), Some(state.clone()));
+        let frame = app
+            .gpu
+            .as_ref()
+            .unwrap()
+            .renderer
+            .frame(e.project(), 0.)
+            .unwrap();
+        let mut d = Doc::new(path.join("縞"), e.project().clone(), false);
+        d.editor.workspace().pan = [0.25, 0.5];
+        app.doc = Some(d);
+        let mut h = Harness::builder()
+            .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+                state.clone(),
+            ))
+            .with_theme(Theme::Light)
+            .with_context_setup(style)
+            .with_pixels_per_point(scale)
+            .with_size(vec2(960., 600.))
+            .build_ui_state(studio_ui, app);
+        for (zoom, n) in [(1., 64u32), (0.5, 32), (2., 128)] {
+            h.state_mut().doc.as_mut().unwrap().editor.workspace().zoom = zoom;
+            h.run_steps(5);
+            h.check_accessibility();
+            for label in ["道具の幅を変える", "作品の幅を変える", "設定の高さを変える"]
+            {
+                h.get_by_label(label);
+            }
+            let image = h.render().unwrap();
+            let origin = ((doc(&h).rect.center() + vec2(0.25, 0.5)) * scale
+                - Vec2::splat(n as f32 * 0.5))
+            .round();
+            for y in 0..n {
+                for x in 0..n {
+                    let pixel = image.get_pixel(origin.x as u32 + x, origin.y as u32 + y).0;
+                    if n == 32 {
+                        assert!(
+                            pixel[..3].iter().all(|c| (127..=128).contains(c)) && pixel[3] == 255,
+                            "{scale} {x} {y} {pixel:?}"
+                        );
+                    } else {
+                        let stride = n / 64;
+                        let i = (((y / stride) * 64 + x / stride) * 4) as usize;
+                        assert_eq!(pixel, &frame[i..i + 4], "{scale} {zoom} {x} {y}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn command_search_executes() {
+    let mut h = ready();
+    ctrl(&mut h, Key::K);
+    h.event(Event::Text("消し".into()));
+    h.run_steps(3);
+    h.check_accessibility();
+    click(&mut h, "消しゴム    E");
+    assert!(h.state().dialog.is_none());
+    assert!(doc(&h).editor.project().workspace.brush.erase);
 }

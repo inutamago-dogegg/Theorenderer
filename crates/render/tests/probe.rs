@@ -62,20 +62,21 @@ fn device(warp: bool) -> (Device, Queue) {
         ..InstanceDescriptor::new_without_display_handle()
     });
     let adapters = pollster::block_on(instance.enumerate_adapters(Backends::DX12));
-    let adapter = adapters
-        .iter()
-        .find(|a| {
-            let info = a.get_info();
-            if warp {
-                info.device_type == DeviceType::Cpu && info.name == "Microsoft Basic Render Driver"
-            } else {
+    let software = || adapters.iter().find(|a| render::is_warp(a));
+    let adapter = if warp || render::warp_only() {
+        software()
+    } else {
+        adapters
+            .iter()
+            .find(|a| {
                 matches!(
-                    info.device_type,
+                    a.get_info().device_type,
                     DeviceType::DiscreteGpu | DeviceType::IntegratedGpu
                 )
-            }
-        })
-        .expect("指定した装置がありません");
+            })
+            .or_else(software)
+    }
+    .expect("指定した装置がありません");
     let (d, q) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
         required_features: Features::PASSTHROUGH_SHADERS,
         // DXIL の直接入力に限り、この試験用デバイスで有効にする。
@@ -403,7 +404,11 @@ fn compare(warp: bool) {
         renderer.free_texture(&id);
         let actual = pixels(&d, &q, &target, 1);
         let diff = actual.iter().zip(&decoded).filter(|(a, b)| a != b).count();
-        println!("warp={warp} {width}x{height} diff={diff}/{}", decoded.len());
+        println!(
+            "warp={} {width}x{height} diff={diff}/{}",
+            d.adapter_info().device_type == DeviceType::Cpu,
+            decoded.len()
+        );
         assert_eq!(actual.len(), decoded.len());
         assert_eq!(diff, 0);
     }

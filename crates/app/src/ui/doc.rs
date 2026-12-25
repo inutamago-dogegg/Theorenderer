@@ -9,6 +9,58 @@ pub(super) enum Tab {
     Settings,
     Layers,
 }
+impl Tab {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Canvas => "作品",
+            Self::Tools => "道具",
+            Self::Settings => "設定",
+            Self::Layers => "レイヤー",
+        }
+    }
+}
+fn pane_name(dock: &DockState<Tab>, path: egui_dock::NodePath) -> String {
+    if let Some(tabs) = dock[path].tabs() {
+        return tabs.iter().map(|t| t.name()).collect::<Vec<_>>().join("・");
+    }
+    format!(
+        "{}・{}",
+        pane_name(dock, path.left_node()),
+        pane_name(dock, path.right_node())
+    )
+}
+fn name_splitters(ui: &Ui, dock: &DockState<Tab>) {
+    let ctx = ui.ctx();
+    let Some(children) =
+        ctx.accesskit_node_builder(ui.unique_id(), |node| node.children().to_vec())
+    else {
+        return;
+    };
+    // egui_dock 0.23 は親ノード順に境界を生成するが、Response を公開しない。
+    let mut splits = dock.iter_all_nodes().filter(|(p, n)| {
+        n.is_parent()
+            && !(n.is_vertical()
+                && (dock[p.left_node()].is_collapsed() || dock[p.right_node()].is_collapsed()))
+    });
+    for child in children {
+        // この ID は egui がこの Ui の子に割り当てたハッシュの復元に限る。
+        let id = unsafe { Id::from_high_entropy_bits(child.0) };
+        ctx.accesskit_node_builder(id, |node| {
+            if node.role() == Role::Splitter
+                && !node.is_hidden()
+                && let Some((p, n)) = splits.next()
+            {
+                let side = if dock[p.left_node()].is_leaf() {
+                    p.left_node()
+                } else {
+                    p.right_node()
+                };
+                let dimension = if n.is_horizontal() { "幅" } else { "高さ" };
+                node.set_label(format!("{}の{}を変える", pane_name(dock, side), dimension));
+            }
+        });
+    }
+}
 fn initial() -> DockState<Tab> {
     let mut dock = DockState::new(vec![Tab::Canvas]);
     let tree = dock.main_surface_mut();
@@ -280,6 +332,7 @@ impl Doc {
             .show_leaf_close_all_buttons(false)
             .show_leaf_collapse_buttons(false)
             .show_inside(ui, self);
+        name_splitters(ui, &dock);
         self.dock = dock;
     }
     pub fn toolbar(&mut self, ui: &mut Ui) {
@@ -289,15 +342,15 @@ impl Doc {
             ui.label("描画色");
             ui.color_edit_button_srgb(&mut b.color);
             ui.separator();
-            ui.label("ブラシの太さ");
+            let diameter = ui.label("ブラシの太さ");
             ui.add(
                 Slider::new(&mut b.diameter, 1.0..=500.0)
                     .logarithmic(true)
                     .suffix(" px"),
-            );
+            )
+            .labelled_by(diameter.id);
             ui.separator();
-            ui.label("不透明度");
-            percent(ui, &mut b.opacity);
+            percent(ui, &mut b.opacity, "不透明度");
             ui.separator();
             if ui.button("作品全体を表示").clicked() {
                 self.fit()
@@ -311,7 +364,9 @@ impl Doc {
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         self.rect = rect;
         let (w, h) = self.editor.project().size();
-        let size = vec2(w as f32, h as f32);
+        // 倍率は作品の1画素に対応する物理画素数。egui の座標だけをポイントに直す。
+        let scale = ui.pixels_per_point();
+        let size = vec2(w as f32, h as f32) / scale;
         let (pointer, delta, pressed, down, middle, space, wheel, pressure) = ui.input(|i| {
             (
                 i.pointer.interact_pos(),
@@ -362,8 +417,10 @@ impl Doc {
         }
         let limit = ((rect.size() + size * ws.zoom) * 0.5 - vec2(12., 12.)).max(Vec2::ZERO);
         ws.pan = pan.clamp(-limit, limit).into();
-        let zoom = ws.zoom;
-        let image = Rect::from_center_size(rect.center() + Vec2::from(ws.pan), size * zoom);
+        let zoom = ws.zoom / scale;
+        let extent = size * ws.zoom;
+        let origin = rect.center() + Vec2::from(ws.pan) - extent * 0.5;
+        let image = Rect::from_min_size((origin * scale).round() / scale, extent);
         let radius = ws.brush.diameter * zoom * 0.5;
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0, Color32::from_rgb(107, 104, 96));
@@ -520,17 +577,18 @@ impl Doc {
         let Some(l) = p.layers().iter().find(|l| l.id == p.workspace.selected) else {
             return;
         };
-        ui.label("レイヤー名");
+        let label = ui.label("レイヤー名");
         if self.rename.is_empty() && !ui.memory(|m| m.has_focus(Id::unique("rename"))) {
             self.rename = l.name.clone()
         }
         let mut alpha = l.opacity;
-        let name = ui.add(TextEdit::singleline(&mut self.rename).id(Id::unique("rename")));
+        let name = ui
+            .add(TextEdit::singleline(&mut self.rename).id(Id::unique("rename")))
+            .labelled_by(label.id);
         if name.lost_focus() && !self.rename.trim().is_empty() && self.rename != l.name {
             self.edit(Edit::Rename(self.rename.clone()))
         }
-        ui.label("レイヤーの不透明度");
-        if percent(ui, &mut alpha) {
+        if percent(ui, &mut alpha, "レイヤーの不透明度") {
             self.edit(Edit::Opacity(alpha))
         }
         ui.separator();
@@ -544,9 +602,14 @@ impl Doc {
         });
     }
 }
-fn percent(ui: &mut Ui, value: &mut u8) -> bool {
+fn percent(ui: &mut Ui, value: &mut u8, label: &str) -> bool {
+    let label = ui.label(label);
     let mut v = (*value as f32 * 100. / 255.).round() as u32;
-    if ui.add(Slider::new(&mut v, 0..=100).suffix("%")).changed() {
+    if ui
+        .add(Slider::new(&mut v, 0..=100).suffix("%"))
+        .labelled_by(label.id)
+        .changed()
+    {
         *value = ((v * 255 + 50) / 100) as u8;
         true
     } else {
@@ -562,13 +625,7 @@ impl TabViewer for Doc {
         [false, *t != Tab::Canvas]
     }
     fn title(&mut self, tab: &mut Tab) -> WidgetText {
-        match tab {
-            Tab::Canvas => "作品",
-            Tab::Tools => "道具",
-            Tab::Settings => "設定",
-            Tab::Layers => "レイヤー",
-        }
-        .into()
+        tab.name().into()
     }
     #[cfg(test)]
     fn on_tab_button(&mut self, t: &mut Tab, r: &Response) {

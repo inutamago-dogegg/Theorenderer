@@ -3,6 +3,15 @@ use std::{cell::RefCell, collections::HashMap, sync::Arc};
 use theo_core::Project;
 use theo_core::{SIDE, Tiles};
 use wgpu::{util::DeviceExt, *};
+pub fn warp_only() -> bool {
+    std::env::var_os("THEORENDERER_WARP").is_some_and(|v| v == "1")
+}
+pub fn is_warp(adapter: &Adapter) -> bool {
+    let info = adapter.get_info();
+    info.backend == Backend::Dx12
+        && info.device_type == DeviceType::Cpu
+        && info.name == "Microsoft Basic Render Driver"
+}
 struct Cached {
     texture: Texture,
     tiles: Tiles,
@@ -22,10 +31,17 @@ impl Renderer {
             ..InstanceDescriptor::new_without_display_handle()
         });
         let adapters = pollster::block_on(instance.enumerate_adapters(Backends::DX12));
-        let mut last = String::new();
+        let forced = warp_only();
+        let mut last = if forced {
+            "Microsoft Basic Render Driver が見つかりません。".to_owned()
+        } else {
+            String::new()
+        };
         for cpu in [false, true] {
             for adapter in &adapters {
-                if (adapter.get_info().device_type == DeviceType::Cpu) != cpu {
+                if (adapter.get_info().device_type == DeviceType::Cpu) != cpu
+                    || (forced && !is_warp(adapter))
+                {
                     continue;
                 }
                 let request = adapter.request_device(&DeviceDescriptor {
