@@ -34,10 +34,9 @@ pub(super) fn publish(
                 if mode == Mode::Create && lease.is_none() {
                     fs::create_dir(root)?
                 }
+                tiles::local(root)?;
                 let lock_path = root.join(".write.lock");
-                if lock_path.try_exists()? {
-                    tiles::local(&lock_path)?;
-                }
+                tiles::exists(&lock_path)?;
                 let file = File::options()
                     .create(true)
                     .truncate(false)
@@ -50,14 +49,14 @@ pub(super) fn publish(
                     l.verify(root)?;
                 }
                 if mode != Mode::Create {
+                    tiles::local(&root.join("project.json"))?;
                     let bytes = fs::read(root.join("project.json"))?;
                     let current = manifest(&bytes)?;
                     source_generation = Some(current.generation);
                     let saved = open(root)?;
                     if mode == Mode::Save {
                         let previous = folder(root, current.generation).join("previous.json");
-                        if previous.try_exists()? {
-                            tiles::local(&previous)?;
+                        if tiles::exists(&previous)? {
                             let before = manifest(&fs::read(previous)?)?;
                             if let Ok(refs) = parts::references(root, &before) {
                                 obsolete.extend(refs)
@@ -84,7 +83,7 @@ pub(super) fn publish(
                         .checked_add(1)
                         .ok_or_else(|| Error::other(BAD))?;
                     old = Some(bytes);
-                    if root.join("recovery.json").try_exists()? {
+                    if tiles::exists(&root.join("recovery.json"))? {
                         let bytes = fs::read(root.join("recovery.json"))?;
                         if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
                             if let Ok(m) = manifest(&bytes)
@@ -102,9 +101,10 @@ pub(super) fn publish(
                                     .unwrap_or(0);
                                 candidate.motion.sort();
                                 candidate.validate().map_err(Error::other)?;
-                                let undo = folder(root, m.generation).join("undo.json");
-                                if undo.try_exists()? {
-                                    tiles::local(&undo)?;
+                                let revision = folder(root, m.generation);
+                                tiles::exists(&revision)?;
+                                let undo = revision.join("undo.json");
+                                if tiles::exists(&undo)? {
                                     let saved = manifest(&fs::read(undo)?)?;
                                     let mut before = saved.project.clone();
                                     parts::load(root, &mut before, &saved.files)?;
@@ -223,7 +223,7 @@ pub(super) fn publish(
                 if let Some(l) = &mut lease {
                     l.replace(root, &dir.join("pending.json"), entry)?
                 } else {
-                    fs::rename(dir.join("pending.json"), root.join(entry))?;
+                    replace_entry(&dir.join("pending.json"), root, entry)?;
                 }
             }
         }
@@ -236,13 +236,17 @@ pub(super) fn publish(
     Ok(())
 }
 pub(super) fn protect(dir: &Path) -> Result<()> {
+    if !tiles::exists(dir)? {
+        return Ok(());
+    }
     for name in [
         "motion.json",
         "undo-motion.json",
         "workspace.json",
         "undo-workspace.json",
     ] {
-        if let Ok(data) = fs::read(dir.join(name))
+        if tiles::exists(&dir.join(name))?
+            && let Ok(data) = fs::read(dir.join(name))
             && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&data)
         {
             if v["version"].as_u64().is_some_and(|n| n > 1) {
@@ -264,7 +268,7 @@ fn cleanup(root: &Path, obsolete: std::collections::BTreeSet<parts::Part>) -> Re
         folder(root, current).join("previous.json"),
         root.join("recovery.json"),
     ] {
-        if path.try_exists()? {
+        if tiles::exists(&path)? {
             let m = manifest(&fs::read(&path)?)?;
             let n = m.generation;
             if path.ends_with("previous.json") || n > current {
@@ -301,14 +305,16 @@ fn cleanup(root: &Path, obsolete: std::collections::BTreeSet<parts::Part>) -> Re
             }
         }
         let marker = path.join(".theorenderer");
-        if fs::read_to_string(&marker).ok() != Some(format!("revision-{n}"))
+        if tiles::local(&marker).is_err()
+            || fs::read_to_string(&marker).ok() != Some(format!("revision-{n}"))
             || protect(&path).is_err()
         {
             continue;
         }
         let files = fs::read_dir(&path)?.collect::<Result<Vec<_>>>()?;
         if files.iter().any(|f| {
-            !f.file_type().is_ok_and(|k| k.is_file())
+            tiles::local(&f.path()).is_err()
+                || !f.file_type().is_ok_and(|k| k.is_file())
                 || !matches!(
                     f.file_name().to_str(),
                     Some(

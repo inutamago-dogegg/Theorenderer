@@ -15,6 +15,10 @@ pub(super) fn folder_name(name: &str) -> String {
             }
         })
         .take(120)
+        .scan(0, |bytes, c| {
+            *bytes += c.len_utf8();
+            (*bytes <= 250).then_some(c)
+        })
         .collect();
     if s.ends_with(['.', ' ']) {
         s.push('_')
@@ -84,6 +88,17 @@ fn inspect(
             .map_err(|_| BAD)?
     {
         return Err(DUP);
+    }
+    #[cfg(unix)]
+    if !value.trim().is_empty() {
+        let wanted = folder_name(&value).to_lowercase();
+        if fs::read_dir(dir)
+            .map_err(|_| BAD)?
+            .flatten()
+            .any(|f| f.file_name().to_string_lossy().to_lowercase() == wanted)
+        {
+            return Err(DUP);
+        }
     }
     if probe_write {
         let stamp = SystemTime::now()

@@ -92,3 +92,15 @@ near_yellows で青だけが1違う2色を交互に描き、Alt で取った色�
 | T17 | eval、performance.rs | 1,000個のうち1個を変更。全再計算と結果を照合し、住所・補間・変換の回数で判定 |
 
 T16の欄の登録は次回。今回の画面試験はP0の操作と再開、PNGの一致まで。
+
+## 上の帯とスライダー
+
+- ui.rs で切り替え先のない「制作」を外し、作品名を左に詰めた。ui/doc/controls.rs の見出しは「ブラシの太さ」または「消しゴムの太さ」と「不透明度」。audit_band は両倍率で表示数、道具ごとの読み上げ名、手のひらへの切り替え、ボタン位置を照合する。
+- ui/doc.rs の tool_slider を帯とレイヤー欄で共用。shots は描画済み画像で数値までの赤と背景、太さの残りの線と背景、赤と残りの線のコントラスト比を確認する。レイヤーの不透明度は名前を維持。
+- replay 機能の diameter_input_target は ui/replay.rs の click_position を使い、ブラシと消しゴムを往復して直接入力先を照合。最初の実ウィンドウ再生は途中で失敗し、修正後の再生は最後まで通った。
+
+## OS 別の確認範囲
+
+- render は Windows で DXIL、Linux と Mac で SPIR-V を使う。tests/shaders.mjs と render/tests/probe.rs が変換物と HLSL の照合、Naga の検証を担当する。Windows のみ実測。
+- app/tests/cli.rs の portable_project は Windows の予約名、区切り、末尾のピリオドを含む表示名と Sky、sky の2層を使う。外側のフォルダは project、内部はアプリの固定名。CI の exchange で互いのフォルダを開いて PNG を再描画する。合成は同じ整数演算で、丸め差を許す理由がないため RGBA 完全一致を提案し、試験もこれを要求する。OS 間の実測は未検証。
+- core/src/storage.rs の排他は File::try_lock、公開は書き込み・sync_all・再読後の rename。Unix では公開前後にディレクトリも同期する。Windows の故障注入・強制終了試験は成功。Unix のロックと耐障害性は未検証。

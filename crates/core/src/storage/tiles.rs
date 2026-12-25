@@ -26,6 +26,14 @@ pub(super) fn local(path: &Path) -> Result<()> {
     }
     Ok(())
 }
+// リンク先がなくても、作品内のリンクを「未作成」として扱わない。
+pub(super) fn exists(path: &Path) -> Result<bool> {
+    match local(path) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
 fn index(root: &Path, m: &Manifest, prefix: &str) -> Result<Index> {
     let dir = folder(root, m.generation);
     local(&dir)?;
@@ -161,7 +169,7 @@ pub(super) fn collect(root: &Path, live: &[Manifest]) -> Result<()> {
     for m in live {
         keep.extend(index(root, m, "")?.values().map(|r| r.pack));
         let undo = folder(root, m.generation).join("undo.json");
-        if undo.try_exists()? {
+        if exists(&undo)? {
             let u = manifest(&fs::read(undo)?)?;
             require(u.generation == m.generation)?;
             keep.extend(index(root, &u, "undo-")?.values().map(|r| r.pack));

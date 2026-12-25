@@ -13,10 +13,9 @@ fn files(root: &Path, entry: &str, m: &Manifest) -> Result<BTreeSet<PathBuf>> {
         let source = if prefix.is_empty() {
             m
         } else {
-            if !before.try_exists()? {
+            if !tiles::exists(&before)? {
                 continue;
             }
-            tiles::local(&before)?;
             undo = manifest(&fs::read(&before)?)?;
             require(undo.generation == m.generation)?;
             out.insert(before);
@@ -24,7 +23,7 @@ fn files(root: &Path, entry: &str, m: &Manifest) -> Result<BTreeSet<PathBuf>> {
         };
         for name in ["pixels.bin", "motion.json", "workspace.json"] {
             let path = dir.join(format!("{prefix}{name}"));
-            if path.try_exists()? {
+            if tiles::exists(&path)? {
                 out.insert(path);
             }
         }
@@ -40,17 +39,15 @@ pub(super) fn watch(root: &Path) -> Result<Watched> {
     let mut out = Watched::new();
     for entry in ["project.json", "recovery.json"] {
         let path = root.join(entry);
-        if !path.try_exists()? {
+        if !tiles::exists(&path)? {
             continue;
         }
-        tiles::local(&path)?;
         if let Ok(m) = manifest(&fs::read(path)?)
             && let Ok(mut paths) = files(root, entry, &m)
         {
             if entry == "project.json" {
                 let previous = folder(root, m.generation).join("previous.json");
-                if previous.try_exists()? {
-                    tiles::local(&previous)?;
+                if tiles::exists(&previous)? {
                     paths.insert(previous.clone());
                     if let Ok(old) = manifest(&fs::read(&previous)?)
                         && let Ok(more) = files(root, entry, &old)
@@ -63,9 +60,7 @@ pub(super) fn watch(root: &Path) -> Result<Watched> {
                 if out.contains_key(&file) {
                     continue;
                 }
-                if file.try_exists()? {
-                    tiles::local(&file)?;
-                }
+                tiles::exists(&file)?;
                 out.insert(file.clone(), fs::read(file).ok().map(|data| digest(&data)));
             }
         }
@@ -74,8 +69,8 @@ pub(super) fn watch(root: &Path) -> Result<Watched> {
 }
 pub(super) fn archive(root: &Path, saved: &Manifest, generation: u64) -> Result<()> {
     let dest = root.join("legacy-v1");
-    if dest.try_exists()? {
-        tiles::local(&dest)?;
+    if tiles::exists(&dest)? {
+        tiles::local(&dest.join("project.json"))?;
         require(fs::read(dest.join("project.json"))? == fs::read(root.join("project.json"))?)?;
         open(&dest)?;
         return Ok(());
@@ -85,7 +80,7 @@ pub(super) fn archive(root: &Path, saved: &Manifest, generation: u64) -> Result<
     let mut paths = files(root, "project.json", saved)?;
     for name in ["workspace.json", "title.json"] {
         let path = root.join(name);
-        if path.try_exists()? {
+        if tiles::exists(&path)? {
             paths.insert(path);
         }
     }
@@ -100,10 +95,24 @@ pub(super) fn archive(root: &Path, saved: &Manifest, generation: u64) -> Result<
     for p in paths {
         tiles::local(&p)?;
         let dest = dir.join(p.strip_prefix(root).map_err(Error::other)?);
-        fs::create_dir_all(dest.parent().unwrap())?;
+        let parent = dest.parent().unwrap();
+        if !tiles::exists(parent)? {
+            fs::create_dir(parent)?;
+        }
         write(&dest, &fs::read(p)?)?;
     }
     let check = resume(&dir)?;
     require(check.checkpoint == open(root)?)?;
-    fs::rename(dir, dest)
+    #[cfg(unix)]
+    {
+        // 退避した世代内の索引と控えを先に確定し、最後に退避先を公開する。
+        for entry in fs::read_dir(&dir)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                File::open(entry.path())?.sync_all()?;
+            }
+        }
+        File::open(&dir)?.sync_all()?;
+    }
+    replace_entry(&dir, root, "legacy-v1")
 }
