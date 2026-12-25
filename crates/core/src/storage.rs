@@ -177,8 +177,18 @@ fn session(root: &Path, p: &Project, lease: &mut Lease) -> Result<()> {
     write(&tmp, &serde_json::to_vec(&state)?)?;
     lease.replace(root, &tmp, "workspace.json")
 }
+pub fn title(root: &Path) -> Option<String> {
+    let bytes = fs::read(root.join("title.json")).ok()?;
+    version(&bytes).ok()?;
+    let v: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    Some(v["name"].as_str()?.to_owned())
+}
 pub fn open(root: &Path) -> Result<Project> {
-    read(root, "project.json")
+    let mut p = read(root, "project.json")?;
+    if let Some(name) = title(root) {
+        p.name = name;
+    }
+    Ok(p)
 }
 pub struct Resume {
     pub continued: bool,
@@ -232,6 +242,12 @@ pub fn resume(root: &Path) -> Result<Resume> {
             } else {
                 "保存した後の変更を読み込めなかったため、保存した時点で開きました。作品フォルダを確認してください。".into()
             })
+        }
+    }
+    if let Some(name) = title(root) {
+        result.project.name.clone_from(&name);
+        if let Some(old) = &mut result.undo {
+            old.name = name;
         }
     }
     Ok(result)
@@ -475,8 +491,13 @@ fn publish(
 }
 pub type Receipt = mpsc::Receiver<Result<()>>;
 pub const CONFLICT: &str = "開いた後に作品が変更されました。上書きせず別の場所に保存してください。";
-const ENTRIES: [&str; 3] = ["project.json", "recovery.json", "workspace.json"];
-type Entries = [Option<Vec<u8>>; 3];
+const ENTRIES: [&str; 4] = [
+    "project.json",
+    "recovery.json",
+    "workspace.json",
+    "title.json",
+];
+type Entries = [Option<Vec<u8>>; 4];
 fn entries(root: &Path) -> Result<Entries> {
     let mut data = Entries::default();
     for (slot, name) in data.iter_mut().zip(ENTRIES) {
@@ -540,8 +561,32 @@ struct Job {
     copy: Option<(PathBuf, Project)>,
     reply: mpsc::Sender<Result<()>>,
 }
-pub struct Writer(mpsc::Sender<Job>, Owner);
+#[derive(Clone)]
+pub struct Writer(mpsc::Sender<Job>, Owner, PathBuf);
 impl Writer {
+    // Display names belong to the folder, independently of painting history.
+    pub fn rename(&self, name: &str) -> Result<()> {
+        let root = &self.2;
+        let mut owner = self.1.lock().unwrap();
+        let lease = owner.as_mut().ok_or_else(|| Error::other(CONFLICT))?;
+        lease.verify(root)?;
+        if let Some(old) = &lease.expected[3] {
+            version(old)?;
+        }
+        let tmp = root.join(format!(
+            ".title-{}-{}.tmp",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        write(
+            &tmp,
+            &serde_json::to_vec(&serde_json::json!({"version":1,"name":name}))?,
+        )?;
+        lease.replace(root, &tmp, "title.json")
+    }
     pub fn open(root: PathBuf) -> Result<(Self, Resume)> {
         let root = root.canonicalize()?;
         fs::metadata(root.join("project.json"))?;
@@ -555,6 +600,7 @@ impl Writer {
     }
     fn start(root: PathBuf, lease: Option<Lease>) -> Self {
         let (tx, rx) = mpsc::channel::<Job>();
+        let path = root.clone();
         thread::spawn(move || {
             for job in rx {
                 let result = (|| {
@@ -595,7 +641,7 @@ impl Writer {
                 let _ = job.reply.send(result);
             }
         });
-        Self(tx, std::sync::Arc::new(std::sync::Mutex::new(lease)))
+        Self(tx, std::sync::Arc::new(std::sync::Mutex::new(lease)), path)
     }
     pub fn submit(&self, p: &Project, mode: Mode) -> Receipt {
         self.enqueue(p, mode, None, None)

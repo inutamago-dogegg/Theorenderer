@@ -1,5 +1,7 @@
 use super::*;
+mod controls;
 mod layers;
+mod panes;
 use egui_dock::{DockArea, DockState, NodeIndex, TabViewer};
 use layers::{Icon, icon};
 use std::collections::VecDeque;
@@ -58,7 +60,15 @@ fn name_splitters(ui: &Ui, dock: &DockState<Tab>) {
                     p.right_node()
                 };
                 let dimension = if n.is_horizontal() { "幅" } else { "高さ" };
-                node.set_label(format!("{}の{}を変える", pane_name(dock, side), dimension));
+                let label = if n.is_horizontal()
+                    && dock[p.left_node()].is_parent()
+                    && dock[p.right_node()].is_parent()
+                {
+                    "作品".into()
+                } else {
+                    pane_name(dock, side)
+                };
+                node.set_label(format!("{label}の{dimension}を変える"));
             }
         });
     }
@@ -66,8 +76,8 @@ fn name_splitters(ui: &Ui, dock: &DockState<Tab>) {
 fn initial() -> DockState<Tab> {
     let mut dock = DockState::new(vec![Tab::Canvas]);
     let tree = dock.main_surface_mut();
-    let [work, _] = tree.split_left(NodeIndex::root(), 0.05, vec![Tab::Tools]);
-    let [_, side] = tree.split_right(work, 0.755, vec![Tab::Settings]);
+    let [work, side] = tree.split_right(NodeIndex::root(), 0.765, vec![Tab::Settings]);
+    tree.split_left(work, 0.055, vec![Tab::Tools]);
     tree.split_below(side, 0.49, vec![Tab::Layers]);
     dock
 }
@@ -90,7 +100,7 @@ pub(super) struct Doc {
     pub tools_rect: Rect,
     pub texture: Option<TextureId>,
     pub error: String,
-    writer: Writer,
+    pub(super) writer: Writer,
     pending: VecDeque<(Mode, u64, Receipt, Option<Project>)>,
     revision: u64,
     pub needs_write: bool,
@@ -101,6 +111,15 @@ pub(super) struct Doc {
     fit: bool,
     pub(super) thumbs: preview::LayerImages,
     hex: String,
+    hue: f32,
+    last_scale: Option<f32>,
+    other: (f32, u8),
+    places: Vec<panes::Place>,
+    pub saved_at: String,
+    pub restored: bool,
+    restore_until: Option<std::time::Instant>,
+    pub hidden: Option<u64>,
+    pub attempted: Pos2,
     reset_requested: bool,
     drag_layer: Option<usize>,
     reveal: bool,
@@ -125,6 +144,15 @@ impl Doc {
                 .filter(|d| d.find_tab(&Tab::Canvas).is_some())
                 .unwrap_or_else(initial);
         Self {
+            saved_at: stamp(&path),
+            restored: false,
+            restore_until: None,
+            hidden: None,
+            attempted: Pos2::ZERO,
+            hue: 0.,
+            last_scale: None,
+            places: serde_json::from_value(layout["places"].clone()).unwrap_or_default(),
+            other: serde_json::from_value(layout["other"].clone()).unwrap_or((12., 255)),
             writer,
             conflict: false,
             path,
@@ -167,6 +195,7 @@ impl Doc {
     }
     pub fn reset(&mut self) {
         self.dock = initial();
+        self.places.clear();
         self.solo = false;
     }
     pub fn fit(&mut self) {
@@ -174,6 +203,10 @@ impl Doc {
     }
     pub fn changed(&mut self) {
         self.rename.clear();
+        self.restored = false;
+        if self.hidden.take().is_some() {
+            self.error.clear();
+        }
         self.dirty = !self.editor.project().same_art(&self.checkpoint);
         self.continued = true;
         self.revision += 1;
@@ -197,6 +230,8 @@ impl Doc {
         }
         self.editor.restore(saved);
         self.changed();
+        self.restored = true;
+        self.restore_until = Some(std::time::Instant::now() + Duration::from_secs(5));
     }
     pub fn move_selected(&mut self, up: bool) {
         let i = self.selected_index();
@@ -234,7 +269,7 @@ impl Doc {
             }
         }
         self.commit_name();
-        self.editor.workspace().layout = serde_json::json!({"dock":self.dock,"hand":self.hand});
+        self.editor.workspace().layout = serde_json::json!({"dock":self.dock,"hand":self.hand,"places":self.places,"other":self.other});
     }
     pub fn write(&mut self, mode: Mode) {
         self.queue(mode, None)
@@ -278,12 +313,21 @@ impl Doc {
         !self.pending.is_empty()
     }
     pub fn poll(&mut self, ctx: &Context) {
+        if let Some(end) = self.restore_until {
+            let delay = end.saturating_duration_since(std::time::Instant::now());
+            if delay.is_zero() {
+                self.restored = false;
+                self.restore_until = None;
+            } else {
+                ctx.request_repaint_after(delay);
+            }
+        }
         self.saved = false;
         while let Some((mode, rev, rx, checkpoint)) = self.pending.front() {
             let result = match rx.try_recv() {
                 Ok(r) => r,
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                Err(_) => Err(std::io::Error::other("書き込みが中断されました")),
+                Err(_) => Err(std::io::Error::other("保存が中断されました")),
             };
             self.conflict = result
                 .as_ref()
@@ -291,38 +335,57 @@ impl Doc {
             self.failed = self.conflict || result.is_err() && *mode != Mode::WorkspaceOnly;
             match result {
                 Ok(()) => {
-                    if *mode != Mode::Recovery || self.error.starts_with("続きを残せません")
+                    if *mode != Mode::Recovery || self.error.starts_with("続きを自動保存できません")
                     {
                         self.error.clear();
                     }
                     if let Some(p) = checkpoint {
                         self.checkpoint = p.clone();
+                        self.checkpoint.name.clone_from(&self.editor.project().name);
                         self.saved = true;
                         self.dirty = !self.editor.project().same_art(p);
                         self.continued = *rev != self.revision;
                     }
-                    self.status = match mode {
-                        Mode::Save => "この時点を保存しました",
-                        Mode::Recovery => "続きを残しました",
-                        _ => "",
+                    if matches!(mode, Mode::Save | Mode::Create) {
+                        self.saved_at = stamp(&self.path);
                     }
-                    .into();
+                    self.status = if *mode == Mode::Save {
+                        format!("{} に保存しました", self.saved_at)
+                    } else {
+                        String::new()
+                    };
                 }
                 Err(e) => {
-                    let what = if *mode == Mode::Recovery {
-                        "続きを残せません"
-                    } else if *mode == Mode::Create {
-                        "作品を作れません"
-                    } else if *mode == Mode::WorkspaceOnly {
-                        "画面の状態を残せません"
-                    } else {
-                        "この時点の保存に失敗しました"
-                    };
-                    self.error = if *mode == Mode::Recovery && self.error.contains("保存に失敗")
+                    let title = &self.editor.project().name;
+                    let what =
+                        if *mode == Mode::Create && e.kind() == std::io::ErrorKind::AlreadyExists {
+                            "同じ名前のフォルダがあります。別の作品名を入力してください"
+                        } else if *mode == Mode::Recovery {
+                            "続きを自動保存できません"
+                        } else if *mode == Mode::Create {
+                            &format!("「{title}」を作成できません")
+                        } else if *mode == Mode::WorkspaceOnly {
+                            "次回の画面配置を保存できません"
+                        } else {
+                            &format!("「{title}」を保存できません")
+                        };
+                    self.error = if *mode == Mode::Recovery
+                        && self.error.contains("を保存できません")
                     {
-                        format!("この時点の保存に失敗し、続きも残せません。{}", reason(&e))
+                        format!(
+                            "「{title}」を保存できません。保存と自動保存の両方に失敗しました。{}",
+                            reason(&e)
+                        )
                     } else {
-                        format!("{what}。{}", reason(&e))
+                        format!(
+                            "{what}。{}",
+                            if e.kind() == std::io::ErrorKind::PermissionDenied {
+                                "この場所には保存できません。別の保存先を選んでください。"
+                                    .to_string()
+                            } else {
+                                reason(&e)
+                            }
+                        )
                     };
                     if *mode == Mode::Save && self.continued && !self.conflict {
                         self.needs_write = true
@@ -335,10 +398,45 @@ impl Doc {
             ctx.request_repaint_after(Duration::from_millis(20))
         }
     }
+    pub fn add_layer(&mut self) {
+        let p = self.editor.project();
+        let name = (1u64..)
+            .map(|n| format!("レイヤー{n}"))
+            .find(|name| !p.layers().iter().any(|l| l.name == *name))
+            .unwrap();
+        self.edit(Edit::Add(name));
+        self.reveal = true;
+    }
+    pub fn toggle(&mut self, id: u64) {
+        match self.editor.toggle_visibility(id) {
+            Ok(()) => {
+                if self.hidden.is_some() {
+                    self.error.clear();
+                }
+                self.changed()
+            }
+            Err(e) => self.error = e.into(),
+        }
+    }
+    pub fn restore_label(&self) -> String {
+        if self.saved_at.is_empty() {
+            "保存した時点に戻す".to_string()
+        } else {
+            format!("{} の状態に戻す", self.saved_at)
+        }
+    }
+    pub fn saving(&self) -> bool {
+        self.pending.iter().any(|p| p.0 == Mode::Save)
+    }
     pub fn tool(&mut self, key: Key) {
         self.hand = key == Key::H;
         if !self.hand {
-            self.editor.workspace().brush.erase = key == Key::E
+            let b = &mut self.editor.workspace().brush;
+            if b.erase != (key == Key::E) {
+                std::mem::swap(&mut b.diameter, &mut self.other.0);
+                std::mem::swap(&mut b.opacity, &mut self.other.1);
+                b.erase = !b.erase;
+            }
         }
     }
     pub fn cancel(&mut self) {
@@ -354,11 +452,38 @@ impl Doc {
     pub fn body(&mut self, ui: &mut Ui) {
         if self.solo {
             self.canvas(ui);
+            let pos = ui.max_rect().right_top() - vec2(96., -6.);
+            ui.scope_builder(
+                UiBuilder::new().max_rect(Rect::from_min_size(pos, vec2(92., 24.))),
+                |ui| {
+                    Frame::new()
+                        .fill(DARK)
+                        .inner_margin(3)
+                        .show(ui, |ui| ui.colored_label(WHITE, "Tabで戻す"));
+                },
+            );
             return;
         }
         let mut dock = std::mem::replace(&mut self.dock, DockState::new(vec![]));
         let mut style = egui_dock::Style::from_egui(ui.style().as_ref());
-        style.separator.extra = 63.;
+        let scale = ui.pixels_per_point();
+        if let Some(old) = self.last_scale.replace(scale)
+            && old != scale
+            && let Some((n, _)) = dock.main_surface().find_tab(&Tab::Tools)
+            && dock.main_surface()[n].tabs_count() == 1
+            && let Some(parent) = n.parent()
+            && let egui_dock::Node::Horizontal(split) = &mut dock.main_surface_mut()[parent]
+        {
+            let fraction = if n.is_left() {
+                split.fraction
+            } else {
+                1. - split.fraction
+            };
+            let width = (fraction * scale / old).clamp(0.01, 0.99);
+            split.fraction = if n.is_left() { width } else { 1. - width };
+        }
+        self.remember_panes(&dock);
+        style.separator.extra = 68.;
         style.separator.extra_interact_width = 8.;
         style.separator.width = 6.;
         style.separator.color_idle = Color32::from_rgb(147, 144, 136);
@@ -397,9 +522,10 @@ impl Doc {
                 }
             }
             ui.separator();
-            if ui.button("作品全体を表示").clicked() {
+            if ui.button("全体を表示").clicked() {
                 self.fit()
             }
+            self.controls(ui);
         });
     }
     fn canvas(&mut self, ui: &mut Ui) {
@@ -511,6 +637,16 @@ impl Doc {
         let point = ((pos - image.min) / zoom).into();
         if inside && pressed && !self.panning && image.contains(pos) {
             self.commit_name();
+            let l = &self.editor.project().layers()[self.selected_index()];
+            if !l.visible {
+                self.attempted = pos;
+                self.hidden = Some(l.id);
+                self.error = format!(
+                    "「{}」は非表示です。表示するか、別のレイヤーを選んでください。",
+                    l.name
+                );
+                return;
+            }
             match self.editor.begin_pressure(point, self.pressure) {
                 Ok(()) => {
                     self.painting = true;
@@ -570,101 +706,88 @@ impl Doc {
             ui.spacing_mut().interact_size.y = 22.;
             ui.spacing_mut().button_padding.y = 1.;
         }
-        ui.spacing_mut().slider_width = (ui.available_width() - 82.).clamp(36., 160.);
-        if !self.hand {
+        {
             let ws = self.editor.workspace();
             let b = &mut ws.brush;
-            let diameter = ui.label(if b.erase {
-                "消しゴムの太さ"
-            } else {
-                "ブラシの太さ"
-            });
-            let size = ui
-                .add(
-                    Slider::new(&mut b.diameter, 1.0..=500.0)
-                        .logarithmic(true)
-                        .suffix(" px"),
-                )
-                .labelled_by(diameter.id);
-            #[cfg(feature = "replay")]
-            replay::mark("size", &size);
-            size.on_hover_text("細くする [　太くする ]");
-            percent(ui, &mut b.opacity, "不透明度");
-            if !b.erase {
-                ui.horizontal(|ui| {
-                    let label = ui.label("描画色");
-                    ui.color_edit_button_srgb(&mut b.color)
-                        .labelled_by(label.id);
-                    let id = Id::unique("hex");
-                    if !ui.memory(|m| m.has_focus(id)) && self.hex.is_empty() {
-                        self.hex =
-                            format!("#{:02X}{:02X}{:02X}", b.color[0], b.color[1], b.color[2]);
+            controls::plane(ui, &mut b.color, &mut self.hue);
+            ui.horizontal(|ui| {
+                let label = ui.label("色");
+                let (rect, _) = ui.allocate_exact_size(vec2(32., 21.), Sense::hover());
+                ui.painter().rect_filled(
+                    rect,
+                    2,
+                    Color32::from_rgb(b.color[0], b.color[1], b.color[2]),
+                );
+                let id = Id::unique("hex");
+                if !ui.memory(|m| m.has_focus(id)) && self.hex.is_empty() {
+                    self.hex = format!("#{:02X}{:02X}{:02X}", b.color[0], b.color[1], b.color[2]);
+                }
+                let hex = ui
+                    .add(
+                        TextEdit::singleline(&mut self.hex)
+                            .id(id)
+                            .desired_width(76.)
+                            .char_limit(7)
+                            .align(Align2::LEFT_CENTER),
+                    )
+                    .labelled_by(label.id);
+                #[cfg(feature = "replay")]
+                replay::mark("hex", &hex);
+                if hex.lost_focus() || !hex.has_focus() {
+                    let text = self.hex.trim_start_matches('#');
+                    if hex.lost_focus()
+                        && !ui.input(|i| i.key_pressed(Key::Escape))
+                        && text.len() == 6
+                        && let Ok(v) = u32::from_str_radix(text, 16)
+                    {
+                        b.color = [(v >> 16) as u8, (v >> 8) as u8, v as u8];
                     }
-                    let hex = ui
-                        .add(
-                            TextEdit::singleline(&mut self.hex)
-                                .id(id)
-                                .desired_width(76.)
-                                .char_limit(7)
-                                .align(Align2::LEFT_CENTER),
-                        )
-                        .labelled_by(label.id);
-                    #[cfg(feature = "replay")]
-                    replay::mark("hex", &hex);
-                    if hex.lost_focus() || !hex.has_focus() {
-                        let text = self.hex.trim_start_matches('#');
-                        if hex.lost_focus()
-                            && !ui.input(|i| i.key_pressed(Key::Escape))
-                            && text.len() == 6
-                            && let Ok(v) = u32::from_str_radix(text, 16)
-                        {
-                            b.color = [(v >> 16) as u8, (v >> 8) as u8, v as u8];
+                    self.hex.clear();
+                }
+            });
+            if !ws.colors.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.;
+                    for &[r, g, blue] in &ws.colors {
+                        let (rect, hit) = ui.allocate_exact_size(
+                            Vec2::splat(((ui.max_rect().width() - 25.) / 6.).clamp(13., 23.)),
+                            Sense::click(),
+                        );
+                        ui.painter()
+                            .rect_filled(rect, 2, Color32::from_rgb(r, g, blue));
+                        ui.painter().rect_stroke(
+                            rect,
+                            2,
+                            Stroke::new(
+                                1.,
+                                if b.color == [r, g, blue] {
+                                    RED
+                                } else {
+                                    Color32::from_gray(135)
+                                },
+                            ),
+                            StrokeKind::Inside,
+                        );
+                        let name = format!("#{r:02X}{g:02X}{blue:02X} を描画色にする");
+                        hit.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+                        if hit.on_hover_text(name).clicked() {
+                            b.color = [r, g, blue];
                         }
-                        self.hex.clear();
                     }
                 });
-                if !ws.colors.is_empty() {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = 5.;
-                        for &[r, g, blue] in &ws.colors {
-                            let (rect, hit) =
-                                ui.allocate_exact_size(Vec2::splat(23.), Sense::click());
-                            ui.painter()
-                                .rect_filled(rect, 2, Color32::from_rgb(r, g, blue));
-                            ui.painter().rect_stroke(
-                                rect,
-                                2,
-                                Stroke::new(
-                                    1.,
-                                    if b.color == [r, g, blue] {
-                                        RED
-                                    } else {
-                                        Color32::from_gray(135)
-                                    },
-                                ),
-                                StrokeKind::Inside,
-                            );
-                            let name = format!("#{r:02X}{g:02X}{blue:02X} を描画色にする");
-                            hit.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
-                            if hit.on_hover_text(name).clicked() {
-                                b.color = [r, g, blue];
-                            }
-                        }
-                    });
-                }
             }
             ui.separator();
         }
         let p = self.editor.project();
         let (w, h) = p.size();
-        if compact {
+        if compact && ui.available_width() > 235. {
             ui.label(format!(
-                "{w} × {h} px　背景  {}",
+                "作品サイズ {w} × {h} px　背景  {}",
                 if p.white { "白" } else { "透明" }
             ));
             return;
         }
-        ui.label(format!("作品   {w} × {h} px"));
+        ui.label(format!("作品サイズ   {w} × {h} px"));
         ui.label(if p.white {
             "背景   白"
         } else {
@@ -706,8 +829,12 @@ impl TabViewer for Doc {
         tab.name().into()
     }
     fn on_tab_button(&mut self, _t: &mut Tab, r: &Response) {
+        #[cfg(feature = "replay")]
+        if *_t == Tab::Tools {
+            replay::mark("tools-tab", r);
+        }
         r.context_menu(|ui| {
-            if ui.button("配置を初期状態に戻す").clicked() {
+            if ui.button("画面配置をリセット").clicked() {
                 self.reset_requested = true;
                 ui.close();
             }
@@ -734,9 +861,9 @@ impl TabViewer for Doc {
                     ui.spacing_mut().item_spacing.y = 4.;
                     ui.set_min_height(ui.available_height().floor());
                     for (key, label) in [
-                        (Key::B, "ブラシ B"),
-                        (Key::E, "消しゴム E"),
-                        (Key::H, "移動 H"),
+                        (Key::B, "ブラシ（B）"),
+                        (Key::E, "消しゴム（E）"),
+                        (Key::H, "表示を移動（H）"),
                     ] {
                         let active = if self.hand {
                             key == Key::H
@@ -747,7 +874,7 @@ impl TabViewer for Doc {
                         };
                         let response = ui
                             .add_sized(
-                                [ui.available_width().min(42.), 40.],
+                                [ui.available_width().min(55.), 44.],
                                 Button::new("")
                                     .fill(if active {
                                         RED

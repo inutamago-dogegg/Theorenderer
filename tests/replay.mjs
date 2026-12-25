@@ -8,7 +8,7 @@ fs.mkdirSync('target/replay',{recursive:true});
 const root=fs.mkdtempSync(path.resolve('target/replay/run-'));
 console.log(root);
 const env={...process.env,TEMP:root,TMP:root,APPDATA:root,LOCALAPPDATA:root,
- THEORENDERER_CONFIG:path.join(root,'config'),THEORENDERER_PROJECTS:path.join(root,'projects')};
+ THEORENDERER_CONFIG:path.join(root,'config'),THEORENDERER_PROJECTS:'projects'};
 delete env.THEORENDERER_WARP;
 delete env.THEORENDERER_REPLAY_PENDING;
 execFileSync('cargo',['build','--release','--offline','--locked','--features','replay'],{env,stdio:'inherit',windowsHide:true});
@@ -19,7 +19,7 @@ const start=Date.now();
 for(const phase of ['edit','saved','pending','final']){
  const file=s=>path.join(root,phase+'-'+s);
  const kill=['saved','pending'].includes(phase);
- const child=spawn(exe,[],{env:{...env,THEORENDERER_REPLAY:root,REPLAY_PHASE:phase,
+ const child=spawn(exe,[],{cwd:root,env:{...env,THEORENDERER_REPLAY:root,REPLAY_PHASE:phase,
  ...(phase==='pending'?{THEORENDERER_REPLAY_PENDING:path.join(root,'publishing')}:{})},stdio:['ignore','inherit','inherit']});
  const exit=new Promise((resolve,reject)=>{child.once('error',reject);child.once('exit',resolve)});
  let step='',deadline=Date.now()+15000,killed=false;
@@ -35,5 +35,8 @@ for(const phase of ['edit','saved','pending','final']){
  const code=await exit;
  if(kill?!killed:code!==0||!fs.existsSync(file('close')))throw Error(phase+' '+step+' exit '+code);
  console.log(phase,fs.readFileSync(file('gpu'),'utf8'),Date.now()-start,'ms');
+}
+for(const shot of ['edit-create','edit-work-100','edit-work-150','final-list','saved-opened']){
+ if(!fs.existsSync(path.join(root,shot+'.png'))) throw Error('missing '+shot);
 }
 fs.writeFileSync(path.join(root,'elapsed-ms'),String(Date.now()-start));
