@@ -139,7 +139,7 @@ impl Project {
             || height == 0
             || width.checked_mul(height).is_none()
         {
-            return Err("作品名または大きさが不正です");
+            return Err("作品名を入力し、幅と高さを1以上にしてください。");
         }
         Ok(Self {
             name,
@@ -151,6 +151,12 @@ impl Project {
             motion: Motion::default(),
             workspace: initial(),
         })
+    }
+    pub fn same_art(&self, other: &Self) -> bool {
+        self.layers == other.layers
+            && self.motion == other.motion
+            && self.white == other.white
+            && self.size() == other.size()
     }
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)
@@ -180,6 +186,7 @@ struct Stroke {
     coverage: BTreeMap<u64, Vec<u8>>,
 }
 enum Change {
+    Restore(Box<Project>),
     Paint(usize, Tiles),
     Layers(Vec<Layer>, Motion, u64),
 }
@@ -206,13 +213,13 @@ impl Editor {
     }
     fn selected(&self) -> Result<usize, &'static str> {
         if self.active.is_some() {
-            return Err("描画中です");
+            return Err("描き終えてからレイヤーを変更してください。");
         }
         self.project
             .layers
             .iter()
             .position(|l| l.id == self.project.workspace.selected)
-            .ok_or("レイヤーがありません")
+            .ok_or("描くレイヤーを選び直してください。")
     }
     pub fn edit(&mut self, edit: Edit) -> Result<(), &'static str> {
         let i = self.selected()?;
@@ -229,14 +236,14 @@ impl Editor {
             Edit::Visible(v) => p.layers[i].visible = v,
             Edit::Move(j) => {
                 if j >= p.layers.len() {
-                    return Err("移動先が不正です");
+                    return Err("レイヤーの移動先を選び直してください。");
                 }
                 let l = p.layers.remove(i);
                 p.layers.insert(j, l);
             }
             Edit::Delete => {
                 if p.layers.len() == 1 {
-                    return Err("最後のレイヤーです");
+                    return Err("レイヤーを追加してから削除してください。");
                 }
                 p.layers.remove(i);
                 p.motion.0.remove(&id);
@@ -245,7 +252,7 @@ impl Editor {
             Edit::Opacity(v) => p.layers[i].opacity = v,
             Edit::Key(t, v) => {
                 if !t.is_finite() {
-                    return Err("時刻が不正です");
+                    return Err("時刻を秒数で指定してください。");
                 }
                 let keys = p.motion.0.entry(id).or_default();
                 match keys.binary_search_by(|k| k.0.partial_cmp(&t).unwrap()) {
@@ -268,12 +275,12 @@ impl Editor {
     ) -> Result<(), &'static str> {
         let layer = self.selected()?;
         if !self.project.layers[layer].visible {
-            return Err("非表示のレイヤーには描けません");
+            return Err("非表示のレイヤーです。表示してから描いてください。");
         }
         let brush = self.project.workspace.brush.clone();
         if !brush.diameter.is_finite() || brush.diameter <= 0. || !at.iter().all(|v| v.is_finite())
         {
-            return Err("筆または座標が不正です");
+            return Err("描き始められません。ブラシの太さと位置を確認してください。");
         }
         self.active = Some(Stroke {
             layer,
@@ -293,9 +300,12 @@ impl Editor {
         to: [f32; 2],
         pressure: Option<f32>,
     ) -> Result<(), &'static str> {
-        let s = self.active.as_mut().ok_or("描画を開始してください")?;
+        let s = self
+            .active
+            .as_mut()
+            .ok_or("線が途切れました。もう一度描き始めてください。")?;
         if !to.iter().all(|v| v.is_finite()) {
-            return Err("座標が不正です");
+            return Err("位置を読み取れません。もう一度描き始めてください。");
         }
         let [a, b] = s.last;
         s.last = to;
@@ -373,6 +383,7 @@ impl Editor {
     fn swap(&mut self, c: &mut Change) {
         let p = &mut self.project;
         match c {
+            Change::Restore(old) => std::mem::swap(p, old.as_mut()),
             Change::Paint(i, tiles) => {
                 for (k, t) in tiles {
                     {
@@ -393,6 +404,26 @@ impl Editor {
                 std::mem::swap(&mut p.workspace.selected, id)
             }
         }
+    }
+    pub fn restore(&mut self, saved: Project) {
+        self.finish(false);
+        self.undo.push(Change::Restore(Box::new(std::mem::replace(
+            &mut self.project,
+            saved,
+        ))));
+        self.redo.clear();
+    }
+    pub fn before_restore(&self) -> Option<&Project> {
+        match self.undo.last() {
+            Some(Change::Restore(p)) => Some(p),
+            _ => None,
+        }
+    }
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty() && self.active.is_none()
+    }
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty() && self.active.is_none()
     }
     pub fn undo(&mut self) {
         if self.active.is_none()

@@ -59,7 +59,7 @@ fn ready() -> H {
         .recv()
         .unwrap()
         .unwrap();
-    h.state_mut().open(dir, None);
+    h.state_mut().open(dir);
     h.run_steps(5);
     h
 }
@@ -89,20 +89,20 @@ fn ctrl(h: &mut H, key: Key) {
 fn management_create_and_missing() {
     let path = root();
     let mut h = harness(&path);
-    click(&mut h, "新規作成");
+    click(&mut h, "作品を新しく作る");
     h.event(Event::Text("あさ".into()));
     h.run_steps(2);
     click(&mut h, "透明");
-    click(&mut h, "作成");
+    click(&mut h, "「あさ」を作る");
     wait(&mut h, |s| s.doc.is_some());
     assert!(!doc(&h).editor.project().white);
     assert_eq!(doc(&h).editor.project().name, "あさ");
-    click(&mut h, "‹ 作品一覧");
+    click(&mut h, "‹ 作品一覧に戻る");
     wait(&mut h, |s| s.doc.is_none());
-    click(&mut h, "新規作成");
+    click(&mut h, "作品を新しく作る");
     h.event(Event::Text("あさ".into()));
     h.run_steps(2);
-    click(&mut h, "作成");
+    click(&mut h, "「あさ」を作る");
     assert!(h.state().error.contains("同じ名前"));
     click(&mut h, "キャンセル");
     let old = h.state().recent[0].path.clone();
@@ -117,7 +117,7 @@ fn management_create_and_missing() {
     h.run_steps(4);
     assert!(h.state().error.contains("場所"));
     h.state_mut().location = new.display().to_string();
-    click(&mut h, "この作品を開く");
+    click(&mut h, "指定した作品を開く");
     assert_eq!(doc(&h).path, new);
 }
 #[test]
@@ -145,11 +145,11 @@ fn stroke_layers_and_keys() {
     stroke(&mut h);
     assert!(doc(&h).error.contains("非表示"));
     click(&mut h, "表示");
-    click(&mut h, "追加");
+    click(&mut h, "レイヤーを追加");
     assert_eq!(doc(&h).editor.project().layers().len(), 2);
-    click(&mut h, "下へ");
+    click(&mut h, "「レイヤー2」を下へ");
     assert_eq!(doc(&h).editor.project().layers()[0].id, 2);
-    click(&mut h, "削除");
+    click(&mut h, "「レイヤー2」を削除");
     assert_eq!(doc(&h).editor.project().layers().len(), 1);
     ctrl(&mut h, Key::Z);
     assert_eq!(doc(&h).editor.project().layers().len(), 2);
@@ -181,7 +181,7 @@ fn zoom_pan_layout_commands_ime() {
     h.drop_at(p + vec2(80., 0.));
     h.step();
     assert!(doc(&h).editor.project().workspace.pan[0] > 10.);
-    click(&mut h, "全体を表示");
+    click(&mut h, "作品全体を表示");
     assert_eq!(doc(&h).editor.project().workspace.pan, [0.; 2]);
     key(&mut h, Key::Tab);
     assert!(doc(&h).solo);
@@ -210,6 +210,7 @@ fn save_failure_and_reopen() {
     let mut h = ready();
     stroke(&mut h);
     let path = doc(&h).path.clone();
+    idle(&mut h);
     let lock = fs::File::options()
         .write(true)
         .open(path.join(".write.lock"))
@@ -219,25 +220,132 @@ fn save_failure_and_reopen() {
     wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
     assert!(doc(&h).dirty && doc(&h).error.contains("失敗"));
     assert_eq!(doc(&h).editor.project().layers()[0].pixel(160, 100)[3], 255);
-    drop(lock);
-    click(&mut h, "‹ 作品一覧");
-    click(&mut h, "キャンセル");
+
+    click(&mut h, "‹ 作品一覧に戻る");
+    wait(&mut h, |s| s.dialog == Some(Dialog::Blocked));
+    assert!(doc(&h).error.contains("残せません"));
+    click(&mut h, "作品に戻る");
     assert!(doc(&h).dirty);
-    click(&mut h, "‹ 作品一覧");
-    click(&mut h, "保存");
+    click(&mut h, "‹ 作品一覧に戻る");
+    wait(&mut h, |s| s.dialog == Some(Dialog::Blocked));
+    let copy = path.with_file_name("別の場所");
+    h.state_mut().location = copy.display().to_string();
+    click(&mut h, "別の場所に保存");
     wait(&mut h, |s| s.doc.is_none());
-    let saved = storage::open(&path).unwrap();
+    drop(lock);
+    assert_eq!(
+        storage::open(&path).unwrap().layers()[0].pixel(160, 100)[3],
+        0
+    );
+    h.state_mut().open(copy.clone());
+    h.run_steps(4);
+    assert_eq!(pixel(&h), 255);
+    ctrl(&mut h, Key::S);
+    idle(&mut h);
+    let saved = storage::open(&copy).unwrap();
     assert_eq!(saved.layers()[0].pixel(160, 100)[3], 255);
     assert!(!saved.workspace.layout.is_null());
-    h.state_mut().open(path, None);
-    h.run_steps(4);
     assert_eq!(doc(&h).editor.project(), &saved);
+}
+fn idle(h: &mut H) {
+    wait(h, |s| {
+        s.doc
+            .as_ref()
+            .is_some_and(|d| !d.needs_write && !d.waiting())
+    })
+}
+fn pixel(h: &H) -> u8 {
+    doc(h).editor.project().layers()[0].pixel(160, 100)[3]
+}
+#[test]
+fn switch_and_create_resume() {
+    let mut h = ready();
+    let first = doc(&h).path.clone();
+    let second = first.with_file_name("夜");
+    storage::Writer::new(second.clone())
+        .submit(&Project::new("夜".into(), 320, 200).unwrap(), Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
     stroke(&mut h);
+    h.state_mut().open(second.clone());
+    wait(&mut h, |s| s.doc.as_ref().unwrap().path == second);
+    assert_eq!(pixel(&h), 0);
+    h.state_mut().open(first.clone());
+    wait(&mut h, |s| s.doc.as_ref().unwrap().path == first);
+    assert_eq!(pixel(&h), 255);
+    key(&mut h, Key::E);
+    stroke(&mut h);
+    click(&mut h, "作品を新しく作る");
+    wait(&mut h, |s| s.dialog == Some(Dialog::New));
+    h.event(Event::Text("あさ".into()));
+    h.run_steps(2);
+    click(&mut h, "「あさ」を作る");
+    wait(&mut h, |s| s.doc.is_some());
+    assert_eq!(doc(&h).editor.project().name, "あさ");
+    h.state_mut().open(first.clone());
+    wait(&mut h, |s| s.doc.as_ref().unwrap().path == first);
+    assert_eq!(pixel(&h), 0);
+}
+#[test]
+fn quit_drains_old_writes_and_last_stroke() {
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let path = d.path.clone();
+    for x in [10., 60., 110.] {
+        d.editor.begin([x, 100.]).unwrap();
+        d.editor.finish(false);
+        d.changed();
+        d.write(Mode::Recovery);
+    }
+    d.editor.begin([160., 100.]).unwrap();
+    d.painting = true;
     h.state_mut().leave(Exit::Quit);
+    wait(&mut h, |s| s.quit);
+    let mut reopened = harness(path.parent().unwrap());
+    reopened.state_mut().open(path.clone());
+    for x in [10, 60, 110, 160] {
+        assert_eq!(
+            doc(&reopened).editor.project().layers()[0].pixel(x, 100)[3],
+            255
+        );
+    }
+    assert_eq!(
+        storage::open(&path).unwrap().layers()[0].pixel(160, 100)[3],
+        0
+    );
+}
+#[test]
+fn restore_undo_even_after_exit_and_corrupt_fallback() {
+    let mut h = ready();
+    let path = doc(&h).path.clone();
+    stroke(&mut h);
+    ctrl(&mut h, Key::S);
+    idle(&mut h);
+    key(&mut h, Key::E);
+    stroke(&mut h);
+    idle(&mut h);
+    assert_eq!(pixel(&h), 0);
+    click(&mut h, "保存した時点に戻す");
+    assert_eq!(pixel(&h), 255);
+    ctrl(&mut h, Key::Z);
+    idle(&mut h);
+    assert_eq!(pixel(&h), 0);
+    click(&mut h, "保存した時点に戻す");
+    h.state_mut().leave(Exit::Quit);
+    wait(&mut h, |s| s.quit);
+    let mut h = harness(path.parent().unwrap());
+    h.state_mut().open(path.clone());
     h.run_steps(4);
-    assert_eq!(h.state().dialog, Some(Dialog::Confirm));
-    click(&mut h, "保存しない");
-    assert!(h.state().quit);
+    assert_eq!(pixel(&h), 255);
+    ctrl(&mut h, Key::Z);
+    idle(&mut h);
+    assert_eq!(pixel(&h), 0);
+    fs::write(path.join("recovery.json"), "{").unwrap();
+    let mut h = harness(path.parent().unwrap());
+    h.state_mut().open(path);
+    assert_eq!(pixel(&h), 255);
+    assert!(doc(&h).error.contains("保存した後の変更"));
 }
 #[test]
 fn crash_and_recover() {
@@ -245,13 +353,13 @@ fn crash_and_recover() {
     if let Some(path) = env::var_os(FLAG) {
         let path = PathBuf::from(path);
         let mut h = harness(&path);
-        h.state_mut().open(path.join("作品"), None);
+        h.state_mut().open(path.join("作品"));
         h.run_steps(5);
         stroke(&mut h);
         wait(&mut h, |s| {
             s.doc
                 .as_ref()
-                .is_some_and(|d| d.dirty && d.recover_at.is_none() && !d.waiting())
+                .is_some_and(|d| d.dirty && !d.needs_write && !d.waiting())
         });
         fs::write(path.join("ready"), []).unwrap();
         loop {
@@ -285,13 +393,10 @@ fn crash_and_recover() {
     child.wait().unwrap();
     assert!(path.join("ready").exists());
     let mut h = harness(&path);
-    h.state_mut().open(dir.clone(), None);
+    h.state_mut().open(dir.clone());
     h.run_steps(5);
-    click(&mut h, "最後の保存版を開く");
-    assert_eq!(doc(&h).editor.project(), &p);
-    h.state_mut().open(dir.clone(), None);
-    h.run_steps(5);
-    click(&mut h, "続きを開く");
+    assert_eq!(h.state().dialog, None);
+    h.get_by_label("保存した時点に戻す");
     assert_eq!(doc(&h).editor.project().layers()[0].pixel(160, 100)[3], 255);
     assert_eq!(storage::open(&dir).unwrap(), p);
 }
@@ -358,7 +463,7 @@ fn shots() {
         );
         let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state.clone());
         let mut app = Studio::new(path.join("config"), path.clone(), Some(state));
-        app.open(project.clone(), None);
+        app.open(project.clone());
         app.finish_leave();
         let mut h = Harness::builder()
             .renderer(gpu)
@@ -367,9 +472,34 @@ fn shots() {
             .with_pixels_per_point(scale)
             .with_size(vec2(1280., 800.))
             .build_ui_state(|ui, s: &mut Studio| s.show(ui), app);
-        for name in ["home", "work"] {
-            if name == "work" {
-                h.state_mut().open(project.clone(), None)
+        for name in ["home", "new", "work", "commands", "blocked"] {
+            match name {
+                "new" => {
+                    h.state_mut().new_dialog();
+                    h.state_mut().name = "朝の湖と山の向こうから昇る太陽の絵・第二稿".into();
+                }
+                "work" => {
+                    key(&mut h, Key::Escape);
+                    h.state_mut().open(project.clone())
+                }
+                "commands" => ctrl(&mut h, Key::K),
+                "blocked" => {
+                    key(&mut h, Key::Escape);
+                    let lock = fs::File::options()
+                        .write(true)
+                        .open(project.join(".write.lock"))
+                        .unwrap();
+                    lock.lock().unwrap();
+                    h.state_mut()
+                        .doc
+                        .as_mut()
+                        .unwrap()
+                        .edit(Edit::Rename("光の反射と水面に映り込む太陽の光".into()));
+                    h.state_mut().leave(Exit::Home);
+                    wait(&mut h, |s| s.dialog == Some(Dialog::Blocked));
+                    drop(lock);
+                }
+                _ => {}
             }
             h.run_steps(5);
             let image = h.render().unwrap();
@@ -433,10 +563,10 @@ fn dock_and_session() {
     h.run_steps(5);
     assert!(doc(&h).dock.find_tab(&doc::Tab::Tools).is_none());
     key(&mut h, Key::H);
-    click(&mut h, "‹ 作品一覧");
+    click(&mut h, "‹ 作品一覧に戻る");
     wait(&mut h, |s| s.doc.is_none());
     assert_eq!(fs::read(path.join("project.json")).unwrap(), original);
-    h.state_mut().open(path, None);
+    h.state_mut().open(path);
     h.run_steps(3);
     assert!(doc(&h).hand);
     assert!(doc(&h).dock.find_tab(&doc::Tab::Tools).is_none());
@@ -459,16 +589,22 @@ fn text_field_and_window_close() {
         .events
         .push(ViewportEvent::Close);
     h.run_steps(4);
-    assert_eq!(h.state().dialog, Some(Dialog::Confirm));
-    click(&mut h, "キャンセル");
-    assert!(!h.state().quit);
+    wait(&mut h, |s| s.quit);
+    assert!(
+        storage::resume(&h.state().recent[0].path)
+            .unwrap()
+            .project
+            .layers()[0]
+            .name
+            .contains("海")
+    );
 }
 
 #[test]
 fn search_and_workspace_roundtrip() {
     let mut h = ready();
     let path = doc(&h).path.clone();
-    click(&mut h, "追加");
+    click(&mut h, "レイヤーを追加");
     key(&mut h, Key::E);
     {
         let w = h.state_mut().doc.as_mut().unwrap().editor.workspace();
@@ -483,7 +619,7 @@ fn search_and_workspace_roundtrip() {
     ctrl(&mut h, Key::S);
     wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
     assert!(!doc(&h).dirty);
-    click(&mut h, "‹ 作品一覧");
+    click(&mut h, "‹ 作品一覧に戻る");
     wait(&mut h, |s| s.doc.is_none());
     h.state_mut().search = "別の作品".into();
     h.run_steps(2);
@@ -493,7 +629,7 @@ fn search_and_workspace_roundtrip() {
     assert!(h.query_by_label("試験").is_some());
     let mut restored = harness(path.parent().unwrap());
     assert_eq!(restored.state().recent[0].path, path);
-    restored.state_mut().open(path, None);
+    restored.state_mut().open(path);
     restored.run_steps(3);
     let w = &doc(&restored).editor.project().workspace;
     assert_eq!(w.brush, before.brush);

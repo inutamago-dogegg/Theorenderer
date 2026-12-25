@@ -313,3 +313,19 @@ fn pressure_and_diagonal() {
         }
     }
 }
+
+#[test]
+fn checkpoint_supersedes_recovery_after_cleanup() {
+    let root = root();
+    let mut p = sample();
+    save(&root, &p, Create, |_| Ok(())).unwrap();
+    for i in 0..5 {
+        p.name = format!("続き{i}");
+        save(&root, &p, Recovery, |_| Ok(())).unwrap();
+        assert_eq!(resume(&root).unwrap().project, p);
+    }
+    p.name = "保存した時点".into();
+    save(&root, &p, Save, |_| Ok(())).unwrap();
+    assert_eq!(resume(&root).unwrap().project, p);
+    assert!(recover(&root).is_err());
+}

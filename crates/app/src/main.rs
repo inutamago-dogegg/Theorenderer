@@ -18,14 +18,34 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .to_str()
         .and_then(|s| s.parse::<f64>().ok())
         .filter(|s| s.is_finite())
-        .ok_or("時刻には有限の秒数を指定してください")?;
-    let project =
-        theo_core::storage::open(Path::new(root)).map_err(|e| format!("作品を開けません。{e}"))?;
-    let png = render::png(&project, time).map_err(|e| format!("描画できません。{e}"))?;
-    let mut file = File::create_new(out).map_err(|e| format!("出力先を作成できません。{e}"))?;
+        .ok_or("時刻には 0 や 1.5 などの秒数を指定してください。")?;
+    let project = theo_core::storage::resume(Path::new(root)).map_err(|e| {
+        format!(
+            "作品を開けません。{} を確認してください。{e}",
+            Path::new(root).display()
+        )
+    })?;
+    if let Some(notice) = project.notice {
+        eprintln!("{notice}")
+    }
+    let project = project.project;
+    let png = render::png(&project, time).map_err(|e| {
+        format!(
+            "「{}」を描画できません。{e} 描画環境を確認してください。",
+            project.name
+        )
+    })?;
+    let mut file = File::create_new(out).map_err(|e| {
+        format!(
+            "{} を作成できません。別のファイル名か保存先を指定してください。{e}",
+            Path::new(out).display()
+        )
+    })?;
     file.write_all(&png)
         .and_then(|_| file.sync_all())
-        .map_err(|e| format!("PNG を書き込めません。{e}"))?;
+        .map_err(|e| {
+            format!("PNG を書き込めません。空き容量と書き込み権限を確認してください。{e}")
+        })?;
     Ok(())
 }
 fn main() -> ExitCode {

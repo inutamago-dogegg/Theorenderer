@@ -40,7 +40,7 @@ impl Renderer {
             }
         }
         Err(Error::other(format!(
-            "Direct3D 12 の装置を初期化できません。{last}"
+            "描画を始められません。Direct3D 12 対応のドライバーを確認してください。{last}"
         )))
     }
     pub fn init(d: Device, q: Queue) -> Self {
@@ -174,7 +174,7 @@ impl Renderer {
     }
     fn compose(&self, project: &Project, time: f64, screen: bool) -> Result<Buffer> {
         if !time.is_finite() {
-            return Err(Error::other("時刻が不正です"));
+            return Err(Error::other("時刻を秒数で指定してください。"));
         }
         let (width, height) = project.size();
         let d = &self.device;
@@ -182,7 +182,7 @@ impl Renderer {
         let stride = if screen {
             width
                 .checked_next_multiple_of(64)
-                .ok_or_else(|| Error::other("幅が不正です"))?
+                .ok_or_else(|| Error::other("作品の幅を小さくしてください。"))?
         } else {
             width
         };
@@ -191,7 +191,9 @@ impl Renderer {
         if width.max(height) > limits.max_texture_dimension_2d
             || size > limits.max_storage_buffer_binding_size
         {
-            return Err(Error::other("作品が描画装置の上限を超えています"));
+            return Err(Error::other(
+                "作品が大きすぎます。幅か高さを小さくしてください。",
+            ));
         }
         let buffer = |usage| {
             d.create_buffer(&BufferDescriptor {
