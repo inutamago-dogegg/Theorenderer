@@ -1,0 +1,39 @@
+{
+  "attempts": [
+    {
+      "raw": "[[\"直す\",\"end\",[\"start\",108]],[\"直す\",\"flag.0\",[\"end\",0]],[\"直す\",\"flag.1\",[[\"end\",24],\"full\"]]]\n",
+      "chars": 91,
+      "ms": 66916
+    }
+  ],
+  "grade": {
+    "valid": true,
+    "requested": true,
+    "direct": [],
+    "missed": [],
+    "extra": [
+      "flag"
+    ],
+    "kept": true,
+    "pass": false,
+    "changes": 3,
+    "chars": 91,
+    "ms": 66916,
+    "final": {
+      "valid": true,
+      "requested": false,
+      "direct": [
+        "flag",
+        "s0",
+        "s1",
+        "s2",
+        "s3",
+        "s4"
+      ],
+      "missed": [],
+      "extra": [],
+      "kept": true,
+      "pass": false
+    }
+  }
+}
