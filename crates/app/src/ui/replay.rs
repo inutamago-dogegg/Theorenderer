@@ -7,6 +7,14 @@ pub(super) fn mark(name: &str, r: &Response) {
 }
 #[derive(Debug, Clone, Copy)]
 enum Step {
+    Double,
+    Reorder,
+    Fade,
+    Named(&'static str),
+    Color(&'static str),
+    Diameter(&'static str),
+    Line((i32, i32), (i32, i32)),
+    Pick,
     Click(&'static str),
     Text(&'static str),
     Press(Key),
@@ -51,6 +59,187 @@ pub(super) struct Run {
     width: f32,
     done: bool,
 }
+// Every mark in the landscape goes through the same controls and pointer events.
+fn landscape(steps: &mut Vec<Step>) {
+    fn brush(s: &mut Vec<Step>, rgb: &'static str, size: &'static str) {
+        s.extend([
+            Click("hex"),
+            Press(Key::A),
+            Text(rgb),
+            Press(Key::Enter),
+            Color(rgb),
+            Click("diameter"),
+            Press(Key::A),
+            Text(size),
+            Press(Key::Enter),
+            Diameter(size),
+        ]);
+    }
+    fn name(s: &mut Vec<Step>, text: &'static str) {
+        s.extend([
+            Double,
+            Focus,
+            Press(Key::A),
+            Text(text),
+            Press(Key::Enter),
+            Named(text),
+        ]);
+    }
+    fn path(s: &mut Vec<Step>, pts: &[(i32, i32)]) {
+        for pair in pts.windows(2) {
+            s.push(Line(pair[0], pair[1]));
+        }
+    }
+    brush(steps, "536493", "500");
+    steps.push(Line((-950, -335), (950, -335)));
+    brush(steps, "A683A2", "420");
+    steps.push(Line((-950, -120), (950, -160)));
+    brush(steps, "F49676", "420");
+    steps.push(Line((-950, -40), (950, -20)));
+    brush(steps, "FFCE8A", "290");
+    steps.push(Line((-950, 55), (950, 40)));
+    brush(steps, "FFF2BC", "250");
+    steps.push(Line((320, -174), (320, -174)));
+    brush(steps, "FFE0AA", "14");
+    steps.extend([
+        Line((-740, -250), (-330, -250)),
+        Line((-610, -275), (-445, -275)),
+        Line((590, -335), (770, -335)),
+        Line((460, -200), (710, -200)),
+    ]);
+    steps.push(Click("row1"));
+    steps.push(Check("front", |d| d.selected_index() == 1));
+    name(steps, "山");
+    steps.extend([
+        Press(Key::E),
+        Click("diameter"),
+        Press(Key::A),
+        Text("180"),
+        Press(Key::Enter),
+        Diameter("180"),
+        Line((-390, -250), (390, -250)),
+        Press(Key::B),
+    ]);
+    brush(steps, "786483", "320");
+    path(
+        steps,
+        &[
+            (-940, 85),
+            (-560, -45),
+            (-120, 125),
+            (75, 65),
+            (380, 190),
+            (760, -22),
+            (940, 60),
+        ],
+    );
+    brush(steps, "364663", "380");
+    path(
+        steps,
+        &[
+            (-950, -20),
+            (-725, 10),
+            (-380, 155),
+            (-120, 230),
+            (260, 285),
+            (700, 145),
+            (950, 18),
+        ],
+    );
+    brush(steps, "19384B", "200");
+    path(
+        steps,
+        &[(-945, 35), (-640, 136), (-185, 232), (600, 210), (945, 68)],
+    );
+    steps.extend([
+        Click("add"),
+        Check("water", |d| d.editor.project().layers().len() == 3),
+    ]);
+    name(steps, "湖");
+    brush(steps, "387487", "500");
+    steps.push(Line((-950, 338), (950, 338)));
+    brush(steps, "22546A", "280");
+    steps.push(Line((-950, 476), (950, 465)));
+    brush(steps, "123546", "160");
+    steps.push(Line((-950, 526), (950, 535)));
+    brush(steps, "65A4A6", "12");
+    for (x, y, length) in [
+        (-810, 155, 440),
+        (-585, 180, 128),
+        (-180, 203, 280),
+        (510, 152, 335),
+        (645, 280, 190),
+        (-380, 385, 290),
+        (-250, 410, 165),
+        (425, 418, 240),
+        (-700, 250, 475),
+        (566, 300, 55),
+    ] {
+        steps.push(Line((x, y), (x + length, y)));
+    }
+    steps.extend([
+        Click("add"),
+        Check("light", |d| d.editor.project().layers().len() == 4),
+    ]);
+    name(steps, "光");
+    brush(steps, "FFBA74", "23");
+    for (x, y, w) in [
+        (198, 107, 242),
+        (168, 145, 286),
+        (246, 181, 124),
+        (201, 222, 230),
+        (284, 265, 106),
+        (213, 305, 160),
+        (292, 362, 61),
+        (262, 413, 97),
+    ] {
+        steps.push(Line((x, y), (x + w, y)));
+    }
+    brush(steps, "FFF2BB", "10");
+    for (x, y, w) in [
+        (225, 108, 170),
+        (298, 132, 110),
+        (217, 171, 160),
+        (253, 212, 108),
+        (274, 253, 60),
+        (311, 287, 51),
+        (277, 342, 44),
+    ] {
+        steps.push(Line((x, y), (x + w, y)));
+    }
+    brush(steps, "102F3C", "120");
+    path(steps, &[(-940, 287), (-705, 350), (-534, 433), (-210, 522)]);
+    brush(steps, "102F3C", "20");
+    for (x, y, h) in [
+        (-860, 340, 520),
+        (-740, 366, 400),
+        (-620, 405, 290),
+        (-508, 449, 190),
+    ] {
+        steps.push(Line((x, y), (x, y - h)));
+        for i in 1..=7 {
+            let yy = y - h + i * h / 10;
+            let radius = i * h / 40;
+            path(
+                steps,
+                &[
+                    (x - radius, yy + h / 10),
+                    (x, yy),
+                    (x + radius, yy + h / 10),
+                ],
+            );
+        }
+    }
+    brush(steps, "182F46", "9");
+    for (x, y, w) in [(-380, -316, 43), (-283, -350, 29), (-180, -295, 36)] {
+        path(steps, &[(x - w, y - 12), (x, y), (x + w, y - 14)]);
+    }
+    brush(steps, "FFCF87", "12");
+    steps.push(Pick);
+    steps.push(Check("pick", |d| {
+        d.editor.project().workspace.brush.color == [255, 242, 188]
+    }));
+}
 impl Run {
     pub(super) fn new() -> Option<Self> {
         let root = PathBuf::from(env::var_os("THEORENDERER_REPLAY")?);
@@ -69,13 +258,23 @@ impl Run {
                 Click("作品を新しく作る"),
                 New,
                 Shot("create"),
-                Text("Alpha"),
-                Click("「Alpha」を作る"),
-                Check("Alpha", |d| d.editor.project().name == "Alpha"),
+                Text("夕映えの湖"),
+                Click("「夕映えの湖」を作る"),
+                Check("夕映えの湖", |d| {
+                    d.editor.project().name == "夕映えの湖"
+                }),
                 Shot("new"),
                 Stroke(-300),
                 Check("brush", |d| ink(d, -300)),
                 Shot("brush"),
+                Press(Key::CloseBracket),
+                Check("larger", |d| {
+                    d.editor.project().workspace.brush.diameter == 14.
+                }),
+                Press(Key::OpenBracket),
+                Check("smaller", |d| {
+                    d.editor.project().workspace.brush.diameter == 12.
+                }),
                 Press(Key::E),
                 Check("erase tool", |d| d.editor.project().workspace.brush.erase),
                 Stroke(-300),
@@ -105,21 +304,28 @@ impl Run {
                 Shot("hide"),
                 Click("visible"),
                 Check("show", |d| d.editor.project().layers()[1].visible),
-                Click("down"),
+                Reorder,
                 Check("down", |d| {
                     d.editor.project().layers()[0].id == d.editor.project().workspace.selected
                 }),
                 Shot("down"),
-                Click("rename"),
+                Double,
                 Focus,
                 Press(Key::A),
-                Text("Sky"),
+                Text("空"),
                 Press(Key::Enter),
-                Check("rename", |d| d.editor.project().layers()[0].name == "Sky"),
+                Check("rename", |d| d.editor.project().layers()[0].name == "空"),
                 Shot("rename"),
+                Fade,
+                Check("fade", |d| d.editor.project().layers()[0].opacity < 140),
+                Press(Key::Z),
+                Check("single undo", |d| {
+                    d.editor.project().layers()[0].opacity == 255
+                        && d.editor.project().layers()[0].name == "空"
+                }),
                 Press(Key::S),
                 Check("checkpoint", |d| {
-                    ready(d) && !d.dirty && d.checkpoint.layers()[0].name == "Sky"
+                    ready(d) && !d.dirty && d.checkpoint.layers()[0].name == "空"
                 }),
                 Shot("checkpoint"),
                 Stroke(0),
@@ -127,18 +333,64 @@ impl Run {
                 Shot("extra"),
                 Click("作品を新しく作る"),
                 New,
-                Text("Beta"),
-                Click("「Beta」を作る"),
-                Check("Beta", |d| d.editor.project().name == "Beta"),
+                Text("朝のスケッチ"),
+                Click("「朝のスケッチ」を作る"),
+                Check("朝のスケッチ", |d| {
+                    d.editor.project().name == "朝のスケッチ"
+                }),
                 Stroke(0),
-                Check("Beta ink", |d| ink(d, 0)),
+                Check("朝のスケッチ ink", |d| ink(d, 0)),
+                Click("hex"),
+                Press(Key::A),
+                Text("93C5CC"),
+                Press(Key::Enter),
+                Color("93C5CC"),
+                Click("diameter"),
+                Press(Key::A),
+                Text("500"),
+                Press(Key::Enter),
+                Diameter("500"),
+                Line((-950, -320), (950, -320)),
+                Line((-950, 145), (950, 145)),
+                Click("hex"),
+                Press(Key::A),
+                Text("FFDE96"),
+                Press(Key::Enter),
+                Color("FFDE96"),
+                Click("diameter"),
+                Press(Key::A),
+                Text("285"),
+                Press(Key::Enter),
+                Diameter("285"),
+                Line((-430, -180), (-430, -180)),
+                Click("hex"),
+                Press(Key::A),
+                Text("457085"),
+                Press(Key::Enter),
+                Color("457085"),
+                Click("diameter"),
+                Press(Key::A),
+                Text("420"),
+                Press(Key::Enter),
+                Diameter("420"),
+                Line((-940, 230), (-170, 365)),
+                Line((-170, 365), (570, -80)),
+                Line((570, -80), (940, 165)),
+                Line((-940, 415), (940, 415)),
+                Click("hex"),
+                Press(Key::A),
+                Text("214758"),
+                Press(Key::Enter),
+                Color("214758"),
+                Line((-940, 100), (-250, 450)),
+                Line((-250, 450), (940, 300)),
                 Shot("beta"),
                 Click("‹ 作品一覧に戻る"),
                 Home,
-                Shot("list"),
-                Click("Alpha"),
+                Shot("switch"),
+                Click("夕映えの湖"),
                 Check("resume", |d| {
-                    d.editor.project().name == "Alpha" && ink(d, 0) && d.dirty
+                    d.editor.project().name == "夕映えの湖" && ink(d, 0) && d.dirty
                 }),
                 Shot("resume"),
                 Click("保存した時点に戻す"),
@@ -163,7 +415,7 @@ impl Run {
                 Close,
             ]),
             "saved" => steps.extend([
-                Click("Alpha"),
+                Click("夕映えの湖"),
                 Compare("edit"),
                 Shot("opened"),
                 Stroke(200),
@@ -172,7 +424,7 @@ impl Run {
                 Kill,
             ]),
             "pending" => steps.extend([
-                Click("Alpha"),
+                Click("夕映えの湖"),
                 Compare("saved"),
                 Shot("recovered"),
                 Stroke(300),
@@ -181,13 +433,28 @@ impl Run {
                 Kill,
             ]),
             "final" => steps.extend([
-                Click("Alpha"),
+                Click("夕映えの湖"),
                 Compare("saved"),
                 Check("rollback", |d| !ink(d, 300) && ink(d, 200)),
                 Shot("rollback"),
+                Click("‹ 作品一覧に戻る"),
+                Home,
+                Shot("list"),
+                Click("夕映えの湖"),
+                Check("list open", |d| d.editor.project().name == "夕映えの湖"),
                 Close,
             ]),
             _ => panic!(),
+        }
+        if phase == "edit" {
+            let tail = steps.split_off(
+                steps
+                    .iter()
+                    .rposition(|s| matches!(s, Step::Scale(150)))
+                    .unwrap(),
+            );
+            landscape(&mut steps);
+            steps.extend(tail);
         }
         Some(Self {
             root,
@@ -209,7 +476,7 @@ impl Run {
             .events
             .iter()
             .find_map(|e| {
-                if let Event::Key { modifiers, .. } = e {
+                if let Event::Key { modifiers, .. } | Event::PointerButton { modifiers, .. } = e {
                     Some(*modifiers)
                 } else {
                     None
@@ -269,7 +536,7 @@ impl Run {
     }
     fn compare(&self, s: &Studio, d: &Doc, prev: &str) {
         let p = d.editor.project();
-        assert_eq!(p.name, "Alpha");
+        assert_eq!(p.name, "夕映えの湖");
         let frame = s
             .gpu
             .as_ref()
@@ -323,7 +590,9 @@ impl Run {
             panic!(
                 "timeout {step:?} {} {:?}",
                 s.error,
-                s.doc.as_ref().map(|d| &d.error)
+                s.doc
+                    .as_ref()
+                    .map(|d| (&d.error, d.renaming, &d.editor.project().workspace.brush))
             );
         }
         if !self.queue.is_empty() {
@@ -370,12 +639,86 @@ impl Run {
                     return;
                 }
             }
-            Click(name) => {
-                let Some(r) = c.data_mut(|d| d.get_temp::<Rect>(Id::unique(("replay", name))))
+            Double => {
+                if self.start.elapsed() < Duration::from_millis(350) {
+                    return;
+                }
+                let Some(r) = c.data_mut(|d| d.get_temp::<Rect>(Id::unique(("replay", "row"))))
                 else {
                     return;
                 };
-                let a = if name == "size" {
+                for _ in 0..2 {
+                    self.drag(r.center(), r.center(), PointerButton::Primary);
+                }
+            }
+            Reorder | Fade => {
+                let rect = |name: &str| {
+                    c.data_mut(|d| d.get_temp::<Rect>(Id::unique(("replay", name))))
+                        .unwrap()
+                };
+                let (a, b) = if matches!(step, Reorder) {
+                    (
+                        rect("row2").center(),
+                        rect("row1").center_bottom() - vec2(0., 4.),
+                    )
+                } else {
+                    let l = rect("レイヤーの不透明度").left_center();
+                    (l + vec2(132., 0.), l + vec2(52., 0.))
+                };
+                self.drag(a, b, PointerButton::Primary);
+            }
+            Named(name) => {
+                let Some(d) = doc else { return };
+                if d.editor.project().layers()[d.selected_index()].name != name {
+                    return;
+                }
+            }
+            Color(hex) => {
+                let rgb = doc.unwrap().editor.project().workspace.brush.color;
+                if format!("{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]) != hex {
+                    return;
+                }
+            }
+            Diameter(size) => {
+                if doc.unwrap().editor.project().workspace.brush.diameter
+                    != size.parse::<f32>().unwrap()
+                {
+                    return;
+                }
+            }
+            Line(a, b) => {
+                let d = doc.unwrap();
+                let w = &d.editor.project().workspace;
+                let point = |(x, y): (i32, i32)| {
+                    d.rect.center()
+                        + Vec2::from(w.pan)
+                        + vec2(x as f32, y as f32) * w.zoom / c.pixels_per_point()
+                };
+                self.drag(point(a), point(b), PointerButton::Primary);
+            }
+            Pick => {
+                let d = doc.unwrap();
+                let w = &d.editor.project().workspace;
+                let pos = d.rect.center() + vec2(320., -174.) * w.zoom;
+                self.queue.push_back(vec![Event::PointerMoved(pos)]);
+                for pressed in [true, false] {
+                    self.queue.push_back(vec![Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::ALT,
+                    }]);
+                }
+            }
+            Click(name) => {
+                let target = if name == "diameter" { "size" } else { name };
+                let Some(r) = c.data_mut(|d| d.get_temp::<Rect>(Id::unique(("replay", target))))
+                else {
+                    return;
+                };
+                let a = if name == "diameter" {
+                    r.right_center() - vec2(18., 0.)
+                } else if name == "size" {
                     r.left_center() + vec2(55., 0.)
                 } else {
                     r.center()
@@ -462,7 +805,15 @@ impl Run {
                 }
             }
             Shot(name) => {
-                if name == "list"
+                if name.starts_with("work-") && !doc.is_some_and(ready) {
+                    return;
+                }
+                if let Some(d) = doc
+                    && d.thumbs.images.len() != d.editor.project().layers().len()
+                {
+                    return;
+                }
+                if matches!(name, "list" | "switch")
                     && (s.recent.len() != 2 || s.recent.iter().any(|r| r.preview.is_none()))
                 {
                     return;

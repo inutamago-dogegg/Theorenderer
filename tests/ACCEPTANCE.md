@@ -33,7 +33,7 @@
 
 |対象|入力と判定|実測|
 |---|---|---|
-|R1〜R7 のうち作成・編集・移動|edit で Alpha を作り、ブラシ、E、Ctrl+Z/Y の画素を検査。レイヤー追加、描画、非表示と再表示、下へ移動、Sky への改名を検査。Ctrl+S 後に追筆し、Beta を作成して描き、一覧の Alpha から続行。時点への復帰と Ctrl+Z を画素で確認|合格|
+|R1〜R7 のうち作成・編集・移動|edit で 夕映えの湖を作り、ブラシ、E、Ctrl+Z/Y の画素を検査。レイヤー追加、描画、非表示と再表示、ドラッグ移動、日本語への改名、Alt の色取り、[ ]、不透明度ドラッグの一段取り消しを検査。Ctrl+S 後に追筆し、朝のスケッチを作成して描き、一覧の夕映えの湖 から続行。時点への復帰と Ctrl+Z を画素で確認|合格|
 |R8|欄の境界をドラッグし、ホイール、中ボタン、太さ変更、描画、直後の閉じる入力を再生。saved で一覧から開き、選択レイヤー、道具、ブラシ設定、倍率、位置、各欄の矩形とタブを照合|一致|
 |R9|saved で続きの完了後、pending で次の続きの公開直前に強制終了。pending と final で一覧から開き、選択を求められず最後に完了した絵に戻る|合格|
 |合成と CLI|通常終了と強制終了後の計3回、再起動した画面側の合成 RGBA、直前の確定状態の合成 RGBA、render の PNG を復号した全画素を照合|3回一致|
@@ -49,3 +49,16 @@
 |R7 の競合と R10 の読み取り|保存、続き、画面設定の入口を前回と照合。変更時は上書きせずコピーを選べる。CLI は編集ロックを取らずに描画できる|review_external、review_changed_recovery、cli_matches_screen|
 |R1 の作品一覧|app/src/ui.rs の home で行を絞り、app/src/ui/preview.rs で非同期に面積平均を取る。スクロール前後の GPU テクスチャ寸法、枚数と解放、半透明の斜線を検査|review_cards、review_card_edges、shots、再生の edit-list|
 |R4 の取り消し|app/src/ui/doc.rs の settings・commit_opacity でプレビューと履歴の確定を分ける。core/src/lib.rs の Editor::edit で同値の編集を除外。数値入力、矢印キー、名前、並べ替え、表示、道具の設定を確認|review_opacity、review_cancel_noop_tools、review_keyboard_numeric、review_name_order_visibility、review_unchanged_history|
+
+## 描画画面の操作
+
+|対象|実装と期待値|確認した試験|
+|---|---|---|
+|レイヤー|ui/doc/layers.rs で目、縮小画、名前の順。手前を上に表示し、挿入線、端送り、Esc、移動一回の履歴と Ctrl+K を確認|layer_drag_and_history、layer_edge_scroll、review_name_order_visibility|
+|改名と設定|ダブルクリックで編集。確定、取消、変換中のキー、スライダー一操作の履歴を確認|rename_composition_shortcuts、review_opacity|
+|縮小画|ui/preview.rs で筆を離してから変更した絵だけを非同期に縮小|thumbnails_only_changed|
+|上の帯と欄|ui/doc.rs で履歴の矢印、見出しからの配置復帰、道具欄の幅を確認|narrow_tools_and_header、dock_and_session|
+|書体|ui/fonts.rs でシステム書体の名前、太さ、代替時の文字を確認|system_faces、fallback_faces|
+|太さ、色|ui/doc.rs と core の Project::sample で合成色と透明部分、履歴の保存、文字入力との分離を確認|pick_and_recent_colors、rename_composition_shortcuts、incremental_equals_full|
+
+実ウィンドウでも「夕映えの湖」の空、山、湖、光を入力し、編集から再開まで47.978秒で完走した。日本語は文字イベントで渡した。

@@ -395,6 +395,10 @@ mod tests {
             r.cache.borrow_mut().clear();
             let full = r.frame(p, 0.).unwrap();
             assert_eq!(cached, full);
+            for (n, px) in cached.as_chunks::<4>().0.iter().enumerate() {
+                let expected = (px[3] > 0).then_some([px[0], px[1], px[2]]);
+                assert_eq!(p.sample(n as u32 % 131, n as u32 / 131), expected);
+            }
             for l in p.layers() {
                 let cache = r.cache.borrow();
                 let c = &cache[&l.id];
