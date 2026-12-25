@@ -462,6 +462,11 @@ impl Run {
                 }
             }
             Shot(name) => {
+                if name == "list"
+                    && (s.recent.len() != 2 || s.recent.iter().any(|r| r.preview.is_none()))
+                {
+                    return;
+                }
                 let file = self.path(&format!("{name}.png"));
                 if !self.shot {
                     c.request_screenshot(move |image| {

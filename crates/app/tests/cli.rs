@@ -59,6 +59,7 @@ fn cli_matches_screen() {
         .recv()
         .unwrap()
         .unwrap();
+    let (owner, _) = Writer::open(root.clone()).unwrap();
     let p = open(&root).unwrap();
     let renderer = render::Renderer::new().unwrap();
     let frame = renderer.frame(&p, 1.).unwrap();
@@ -96,6 +97,7 @@ fn cli_matches_screen() {
         (67, 37, png::ColorType::Rgba)
     );
     assert_eq!(frame, png);
+    owner.submit(&p, Mode::Recovery).recv().unwrap().unwrap();
     println!(
         "{} 67×37 全 {} バイト一致。{}",
         renderer.name(),

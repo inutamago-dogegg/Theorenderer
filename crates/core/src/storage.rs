@@ -142,12 +142,13 @@ struct Session {
     workspace: Workspace,
     crc: u32,
 }
-fn session(root: &Path, p: &Project) -> Result<()> {
+fn session(root: &Path, p: &Project, lease: &mut Lease) -> Result<()> {
     let lock = File::options()
         .read(true)
         .write(true)
         .open(root.join(".write.lock"))?;
     lock.try_lock()?;
+    lease.verify(root)?;
     let current = manifest(&fs::read(root.join("project.json"))?)?;
     protect(&folder(root, current.generation))?;
     let path = root.join("workspace.json");
@@ -174,7 +175,7 @@ fn session(root: &Path, p: &Project) -> Result<()> {
         crc: crc32fast::hash(&serde_json::to_vec(&p.workspace)?),
     };
     write(&tmp, &serde_json::to_vec(&state)?)?;
-    fs::rename(tmp, path)
+    lease.replace(root, &tmp, "workspace.json")
 }
 pub fn open(root: &Path) -> Result<Project> {
     read(root, "project.json")
@@ -289,19 +290,21 @@ fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     drop(f);
     require(fs::read(path)? == bytes)
 }
+#[cfg(test)]
 pub(super) fn save(
     root: &Path,
     p: &Project,
     mode: Mode,
     check: impl FnMut(Step) -> Result<()>,
 ) -> Result<()> {
-    publish(root, p, mode, None, check)
+    publish(root, p, mode, None, None, check)
 }
 fn publish(
     root: &Path,
     p: &Project,
     mode: Mode,
     undo: Option<&Project>,
+    mut lease: Option<&mut Lease>,
     mut check: impl FnMut(Step) -> Result<()>,
 ) -> Result<()> {
     let entry = if mode == Mode::Recovery {
@@ -325,7 +328,7 @@ fn publish(
         check(step)?;
         match step {
             Step::Prepare => {
-                if mode == Mode::Create {
+                if mode == Mode::Create && lease.is_none() {
                     fs::create_dir(root)?
                 }
                 let file = File::options()
@@ -336,6 +339,9 @@ fn publish(
                     .open(root.join(".write.lock"))?;
                 file.try_lock()?;
                 lock = Some(file);
+                if let Some(l) = &lease {
+                    l.verify(root)?;
+                }
                 if mode != Mode::Create {
                     let bytes = fs::read(root.join("project.json"))?;
                     let current = manifest(&bytes)?;
@@ -455,7 +461,11 @@ fn publish(
                     std::thread::sleep(std::time::Duration::from_secs(30));
                     return Err(std::io::Error::other("replay timeout"));
                 }
-                fs::rename(dir.join("pending.json"), root.join(entry))?;
+                if let Some(l) = &mut lease {
+                    l.replace(root, &dir.join("pending.json"), entry)?
+                } else {
+                    fs::rename(dir.join("pending.json"), root.join(entry))?;
+                }
             }
         }
     }
@@ -464,41 +474,128 @@ fn publish(
     Ok(())
 }
 pub type Receipt = mpsc::Receiver<Result<()>>;
+pub const CONFLICT: &str = "開いた後に作品が変更されました。上書きせず別の場所に保存してください。";
+const ENTRIES: [&str; 3] = ["project.json", "recovery.json", "workspace.json"];
+type Entries = [Option<Vec<u8>>; 3];
+fn entries(root: &Path) -> Result<Entries> {
+    let mut data = Entries::default();
+    for (slot, name) in data.iter_mut().zip(ENTRIES) {
+        match fs::read(root.join(name)) {
+            Ok(b) => *slot = Some(b),
+            Err(e) if e.kind() == ErrorKind::NotFound => (),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(data)
+}
+struct Lease {
+    _file: File,
+    expected: Entries,
+}
+impl Lease {
+    fn acquire(root: &Path) -> Result<Self> {
+        let mut options = File::options();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            options.share_mode(3); // Do not allow deletion of the locked file.
+        }
+        let file = options.open(root.join(".edit.lock"))?;
+        file.try_lock().map_err(|e| match e {
+            fs::TryLockError::WouldBlock => Error::from(ErrorKind::WouldBlock),
+            fs::TryLockError::Error(e) => e,
+        })?;
+        Ok(Self {
+            _file: file,
+            expected: entries(root)?,
+        })
+    }
+    fn verify(&self, root: &Path) -> Result<()> {
+        if self.expected != entries(root)? {
+            return Err(Error::other(CONFLICT));
+        }
+        Ok(())
+    }
+    fn replace(&mut self, root: &Path, tmp: &Path, name: &str) -> Result<()> {
+        let bytes = fs::read(tmp)?;
+        self.verify(root)?;
+        fs::rename(tmp, root.join(name))?;
+        self.expected[ENTRIES.iter().position(|n| *n == name).unwrap()] = Some(bytes);
+        Ok(())
+    }
+    fn create(root: &Path, p: &Project) -> Result<Self> {
+        fs::create_dir(root)?;
+        let mut lease = Self::acquire(root)?;
+        publish(root, p, Mode::Create, None, Some(&mut lease), |_| Ok(()))?;
+        Ok(lease)
+    }
+}
+type Owner = std::sync::Arc<std::sync::Mutex<Option<Lease>>>;
 struct Job {
+    owner: Owner,
     project: Project,
     mode: Mode,
     undo: Option<Project>,
     copy: Option<(PathBuf, Project)>,
     reply: mpsc::Sender<Result<()>>,
 }
-pub struct Writer(mpsc::Sender<Job>);
+pub struct Writer(mpsc::Sender<Job>, Owner);
 impl Writer {
+    pub fn open(root: PathBuf) -> Result<(Self, Resume)> {
+        let root = root.canonicalize()?;
+        fs::metadata(root.join("project.json"))?;
+        let lease = Lease::acquire(&root)?;
+        let state = resume(&root)?;
+        lease.verify(&root)?;
+        Ok((Self::start(root, Some(lease)), state))
+    }
     pub fn new(root: PathBuf) -> Self {
+        Self::start(root, None)
+    }
+    fn start(root: PathBuf, lease: Option<Lease>) -> Self {
         let (tx, rx) = mpsc::channel::<Job>();
         thread::spawn(move || {
             for job in rx {
-                let result = if let Some((path, checkpoint)) = job.copy {
-                    path.parent()
-                        .map_or(Ok(()), fs::create_dir_all)
-                        .and_then(|()| save(&path, &checkpoint, Mode::Create, |_| Ok(())))
-                        .and_then(|()| {
-                            publish(
-                                &path,
-                                &job.project,
-                                Mode::Recovery,
-                                job.undo.as_ref(),
-                                |_| Ok(()),
-                            )
-                        })
-                } else if job.mode == Mode::WorkspaceOnly {
-                    session(&root, &job.project)
-                } else {
-                    publish(&root, &job.project, job.mode, job.undo.as_ref(), |_| Ok(()))
-                };
+                let result = (|| {
+                    if let Some((path, checkpoint)) = &job.copy {
+                        if let Some(parent) = path.parent() {
+                            fs::create_dir_all(parent)?;
+                        }
+                        let mut copy = Lease::create(path, checkpoint)?;
+                        return publish(
+                            path,
+                            &job.project,
+                            Mode::Recovery,
+                            job.undo.as_ref(),
+                            Some(&mut copy),
+                            |_| Ok(()),
+                        );
+                    }
+                    let mut owner = job.owner.lock().unwrap();
+                    if job.mode == Mode::Create {
+                        *owner = Some(Lease::create(&root, &job.project)?);
+                        return Ok(());
+                    }
+                    let lease = owner.as_mut().ok_or_else(|| Error::other(CONFLICT))?;
+                    if job.mode == Mode::WorkspaceOnly {
+                        session(&root, &job.project, lease)
+                    } else {
+                        publish(
+                            &root,
+                            &job.project,
+                            job.mode,
+                            job.undo.as_ref(),
+                            Some(lease),
+                            |_| Ok(()),
+                        )
+                    }
+                })();
+                drop(job.owner);
                 let _ = job.reply.send(result);
             }
         });
-        Self(tx)
+        Self(tx, std::sync::Arc::new(std::sync::Mutex::new(lease)))
     }
     pub fn submit(&self, p: &Project, mode: Mode) -> Receipt {
         self.enqueue(p, mode, None, None)
@@ -512,6 +609,7 @@ impl Writer {
     ) -> Receipt {
         let (tx, rx) = mpsc::channel();
         let _ = self.0.send(Job {
+            owner: self.1.clone(),
             project: p.clone(),
             mode,
             undo: undo.cloned(),
