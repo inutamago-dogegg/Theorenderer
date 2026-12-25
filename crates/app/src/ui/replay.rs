@@ -255,7 +255,7 @@ impl Run {
                 Scale(150),
                 Shot("home-150"),
                 Scale(100),
-                Click("作品を新しく作る"),
+                Click("新しい作品"),
                 New,
                 Shot("create"),
                 Press(Key::Enter),
@@ -303,6 +303,30 @@ impl Run {
                 Stroke(-100),
                 Check("layer", |d| ink(d, -100)),
                 Shot("layer"),
+                Click("eye1"),
+                Check("underlay hidden", |d| {
+                    !d.editor.project().layers()[0].visible && d.selected_index() == 1
+                }),
+                Stroke(-145),
+                Check("line on selected", |d| {
+                    d.selected_index() == 1 && ink(d, -145)
+                }),
+                Press(Key::K),
+                Text("Undo"),
+                Press(Key::Enter),
+                Check("alias undo", |d| !ink(d, -145) && ink(d, -100)),
+                Click("eye1"),
+                Check("underlay shown", |d| d.editor.project().layers()[0].visible),
+                Click("tools-tab"),
+                Check("closed tools", |d| {
+                    d.dock.find_tab(&doc::Tab::Tools).is_none()
+                }),
+                Press(Key::K),
+                Text("道具を表示"),
+                Press(Key::Enter),
+                Check("tools restored", |d| {
+                    doc::Tab::PANES.iter().all(|t| d.dock.find_tab(t).is_some())
+                }),
                 Click("visible"),
                 Check("hide", |d| !d.editor.project().layers()[1].visible),
                 Shot("hide"),
@@ -335,10 +359,10 @@ impl Run {
                 Stroke(0),
                 Check("extra", |d| ink(d, 0)),
                 Shot("extra"),
-                Click("作品を新しく作る"),
+                Click("新しい作品"),
                 New,
                 Text("朝のスケッチ"),
-                Click("「朝のスケッチ」を作る"),
+                Click("「朝のスケッチ」を作成"),
                 Check("朝のスケッチ", |d| {
                     d.editor.project().name == "朝のスケッチ"
                 }),
@@ -389,7 +413,7 @@ impl Run {
                 Line((-940, 100), (-250, 450)),
                 Line((-250, 450), (940, 300)),
                 Shot("beta"),
-                Click("‹ 作品一覧に戻る"),
+                Click("‹ 作品一覧"),
                 Home,
                 Shot("switch"),
                 Click("夕映えの湖"),
@@ -397,7 +421,7 @@ impl Run {
                     d.editor.project().name == "夕映えの湖" && ink(d, 0) && d.dirty
                 }),
                 Shot("resume"),
-                Click("保存した時点に戻す"),
+                Click("restore"),
                 Check("restore", |d| !ink(d, 0) && ink(d, -100)),
                 Shot("restore"),
                 Press(Key::Z),
@@ -441,7 +465,7 @@ impl Run {
                 Compare("saved"),
                 Check("rollback", |d| !ink(d, 300) && ink(d, 200)),
                 Shot("rollback"),
-                Click("‹ 作品一覧に戻る"),
+                Click("‹ 作品一覧"),
                 Home,
                 Shot("list"),
                 Click("夕映えの湖"),
@@ -720,7 +744,9 @@ impl Run {
                 else {
                     return;
                 };
-                let a = if name == "diameter" {
+                let a = if name == "tools-tab" {
+                    r.right_center() - vec2(10., 0.)
+                } else if name == "diameter" {
                     r.right_center() - vec2(18., 0.)
                 } else if name == "size" {
                     r.left_center() + vec2(55., 0.)
@@ -730,6 +756,11 @@ impl Run {
                 self.drag(a, a, PointerButton::Primary);
             }
             Text(t) => {
+                if matches!(t, "Undo" | "道具を表示")
+                    && (s.dialog != Some(Dialog::Commands) || s.focus)
+                {
+                    return;
+                }
                 if t == "夕映えの湖" && !c.memory(|m| m.has_focus(Id::unique("project-title")))
                 {
                     return;
@@ -737,7 +768,7 @@ impl Run {
                 self.queue.push_back(vec![Event::Text(t.into())])
             }
             Press(key) => {
-                let modifiers = if matches!(key, Key::S | Key::Z | Key::Y | Key::A) {
+                let modifiers = if matches!(key, Key::K | Key::S | Key::Z | Key::Y | Key::A) {
                     Modifiers {
                         ctrl: true,
                         command: true,

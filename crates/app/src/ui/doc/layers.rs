@@ -109,11 +109,7 @@ impl Doc {
                     #[cfg(feature = "replay")]
                     replay::mark("add", &add);
                     if add.clicked() {
-                        self.edit(Edit::Add(format!(
-                            "レイヤー{}",
-                            self.editor.project().layers().len() + 1
-                        )));
-                        self.reveal = true;
+                        self.add_layer();
                     }
                     let p = self.editor.project();
                     if p.layers().len() > 1 {
@@ -146,6 +142,7 @@ impl Doc {
             let row_h = if compact { 31. } else { 37. };
             let top = ui.cursor().top();
             let mut select = None;
+            let mut toggle = None;
             let mut edit = None;
             let mut commit = false;
             let mut rename = None;
@@ -180,12 +177,14 @@ impl Doc {
                 );
                 let eye = icon(&mut area, Icon::Eye(l.visible), &eye_name, true);
                 #[cfg(feature = "replay")]
-                if selected {
-                    replay::mark("visible", &eye);
+                {
+                    replay::mark(&format!("eye{}", l.id), &eye);
+                    if selected {
+                        replay::mark("visible", &eye);
+                    }
                 }
                 if eye.clicked() {
-                    select = Some(l.id);
-                    edit = Some(Edit::Visible(!l.visible));
+                    toggle = Some(l.id);
                 }
                 let thumb = Rect::from_center_size(at + vec2(59., 0.), vec2(48., 28.));
                 painter.rect_filled(thumb, 1, Color32::WHITE);
@@ -251,7 +250,7 @@ impl Doc {
                         painter.with_clip_rect(name_rect).text(
                             name_rect.left_center(),
                             Align2::LEFT_CENTER,
-                            &l.name,
+                            fitted(ui, &l.name, name_rect.width(), 13.),
                             FontId::proportional(13.),
                             DARK,
                         );
@@ -305,7 +304,13 @@ impl Doc {
             if commit {
                 self.commit_name();
             }
+            if let Some(id) = toggle {
+                self.toggle(id);
+            }
             if let Some(id) = select {
+                if self.hidden.take().is_some() {
+                    self.error.clear();
+                }
                 self.editor.workspace().selected = id;
             }
             if let Some(name) = rename {

@@ -49,14 +49,24 @@ impl Title {
                 RichText::new(name).color(WHITE)
             };
             let r = ui
-                .add_sized(
-                    [width, 26.],
-                    Label::new(text)
-                        .halign(Align::Min)
-                        .truncate()
-                        .sense(Sense::click()),
+                .allocate_ui_with_layout(
+                    vec2(width, 26.),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.add(
+                            Label::new(text)
+                                .halign(Align::Min)
+                                .truncate()
+                                .sense(Sense::click()),
+                        )
+                    },
                 )
-                .on_hover_text(name);
+                .inner
+                .on_hover_text(if card {
+                    format!("{}\n{}", name, path.display())
+                } else {
+                    name.to_string()
+                });
             #[cfg(feature = "replay")]
             if !card {
                 replay::mark("project-title", &r);
@@ -76,13 +86,16 @@ impl Title {
 }
 impl Studio {
     pub(super) fn save_recents(&mut self) {
+        if self.list_error {
+            return;
+        }
         if let Err(e) = fs::create_dir_all(&self.config).and_then(|_| {
             fs::write(
                 self.config.join("recent.json"),
                 serde_json::to_vec(&self.recent)?,
             )
         }) {
-            self.error = format!("作品一覧を保存できません。{}", reason(&e))
+            self.error = format!("最近開いた作品の一覧を更新できません。{}", reason(&e))
         }
     }
     pub(super) fn poll_title(&mut self, ctx: &Context) {
@@ -98,6 +111,13 @@ impl Studio {
                         .as_ref()
                         .filter(|d| d.path == path)
                         .map(|d| d.writer.clone());
+                    let old = self
+                        .recent
+                        .iter()
+                        .find(|r| r.path == path)
+                        .unwrap()
+                        .name
+                        .clone();
                     let (tx, rx) = mpsc::channel();
                     self.error.clear();
                     self.title.pending = Some(rx);
@@ -110,7 +130,7 @@ impl Studio {
  writer.rename(&name)
  })().map(|_|(path,name)).map_err(|e|{
  if e.kind()==std::io::ErrorKind::WouldBlock{
- "この作品は別のウィンドウで開いています。閉じてから名前を変えてください。".to_owned()
+ format!("「{old}」は別のウィンドウで開いています。閉じてから名前を変えてください。")
  }else{
  format!("作品名を変更できません。{}",reason(&e))
  }
