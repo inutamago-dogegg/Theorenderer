@@ -12,9 +12,9 @@ pub(super) enum Tab {
 fn initial() -> DockState<Tab> {
     let mut dock = DockState::new(vec![Tab::Canvas]);
     let tree = dock.main_surface_mut();
-    let [work, _] = tree.split_left(NodeIndex::root(), 0.09, vec![Tab::Tools]);
-    let [_, side] = tree.split_right(work, 0.76, vec![Tab::Settings]);
-    tree.split_below(side, 0.37, vec![Tab::Layers]);
+    let [work, _] = tree.split_left(NodeIndex::root(), 0.05, vec![Tab::Tools]);
+    let [_, side] = tree.split_right(work, 0.755, vec![Tab::Settings]);
+    tree.split_below(side, 0.49, vec![Tab::Layers]);
     dock
 }
 pub(super) struct Doc {
@@ -261,7 +261,19 @@ impl Doc {
         }
         let mut dock = std::mem::replace(&mut self.dock, DockState::new(vec![]));
         let mut style = egui_dock::Style::from_egui(ui.style().as_ref());
-        style.separator.extra = 100.;
+        style.separator.extra = 63.;
+        style.separator.extra_interact_width = 8.;
+        style.separator.width = 6.;
+        style.separator.color_idle = Color32::from_rgb(147, 144, 136);
+        style.tab_bar.bg_fill = PANEL;
+        style.tab_bar.corner_radius = CornerRadius::ZERO;
+        style.tab.tab_body.bg_fill = PANEL;
+        style.tab.tab_body.corner_radius = CornerRadius::ZERO;
+        style.tab.tab_body.stroke = Stroke::NONE;
+        style.tab.tab_body.inner_margin = Margin::ZERO;
+        style.tab_bar.hline_color = Color32::from_rgb(147, 144, 136);
+        style.tab.hline_below_active_tab_name = true;
+        style.main_surface_border_rounding = CornerRadius::ZERO;
         DockArea::new(&mut dock)
             .style(style)
             .tab_context_menus(false)
@@ -443,8 +455,23 @@ impl Doc {
         let id = p.workspace.selected;
         let mut action = None;
         let mut select = None;
+        ui.add_space(3.);
+        ui.spacing_mut().item_spacing.y = 0.;
         for layer in p.layers().iter().rev() {
-            ui.horizontal(|ui| {
+            let rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 29.));
+            if id == layer.id {
+                ui.painter()
+                    .rect_filled(rect, 0, Color32::from_rgb(255, 230, 205));
+            }
+            ui.painter().hline(
+                rect.x_range(),
+                rect.bottom(),
+                Stroke::new(1., Color32::from_gray(180)),
+            );
+            ui.allocate_ui_with_layout(rect.size(), Layout::left_to_right(Align::Center), |ui| {
+                ui.visuals_mut().selection.bg_fill = Color32::TRANSPARENT;
+                ui.add_space(4.);
+
                 let mut visible = layer.visible;
                 if ui
                     .checkbox(&mut visible, "表示")
@@ -461,11 +488,7 @@ impl Doc {
                 if ui
                     .selectable_label(
                         id == layer.id,
-                        RichText::new(short(&layer.name, 11)).color(if id == layer.id {
-                            WHITE
-                        } else {
-                            DARK
-                        }),
+                        RichText::new(short(&layer.name, 11)).color(DARK),
                     )
                     .on_hover_text(&layer.name)
                     .clicked()
@@ -564,6 +587,8 @@ impl TabViewer for Doc {
             Tab::Canvas => self.canvas(ui),
             Tab::Tools => {
                 Frame::new().fill(DARK).inner_margin(5).show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.y = 4.;
                     ui.set_min_height(ui.available_height());
                     for (key, label) in [
                         (Key::B, "ブラシ B"),
@@ -577,27 +602,93 @@ impl TabViewer for Doc {
                         } else {
                             key == Key::B
                         };
-                        if ui
+                        let response = ui
                             .add_sized(
-                                [ui.available_width(), 40.],
-                                Button::new(RichText::new(label).color(WHITE)).fill(if active {
-                                    RED
-                                } else {
-                                    Color32::from_rgb(66, 66, 63)
-                                }),
+                                [ui.available_width().min(42.), 40.],
+                                Button::new("")
+                                    .fill(if active {
+                                        RED
+                                    } else {
+                                        Color32::from_rgb(66, 66, 63)
+                                    })
+                                    .stroke(Stroke::new(1., Color32::from_gray(32))),
                             )
-                            .clicked()
-                        {
+                            .on_hover_text(label);
+                        let c = response.rect.center() - vec2(2., 2.);
+                        let painter = ui.painter();
+                        let line = |points: &[(f32, f32)]| {
+                            painter.add(Shape::line(
+                                points.iter().map(|&(x, y)| c + vec2(x, y)).collect(),
+                                Stroke::new(1.4, WHITE),
+                            ));
+                        };
+                        match key {
+                            Key::B => {
+                                line(&[
+                                    (-5., 3.),
+                                    (6., -10.),
+                                    (9., -9.),
+                                    (9., -7.),
+                                    (-2., 5.),
+                                    (-5., 3.),
+                                ]);
+                                line(&[(-5., 3.), (-8., 5.), (-10., 10.), (-4., 9.), (-2., 5.)]);
+                            }
+                            Key::E => {
+                                line(&[
+                                    (-10., 4.),
+                                    (2., -9.),
+                                    (10., -2.),
+                                    (0., 9.),
+                                    (-5., 9.),
+                                    (-10., 4.),
+                                ]);
+                                line(&[(-5., -1.), (3., 6.)]);
+                            }
+                            _ => line(&[
+                                (-7., 1.),
+                                (-7., -6.),
+                                (-5., -6.),
+                                (-4., -2.),
+                                (-4., -9.),
+                                (-2., -9.),
+                                (-1., -3.),
+                                (-1., -11.),
+                                (1., -11.),
+                                (2., -3.),
+                                (2., -8.),
+                                (4., -8.),
+                                (5., -2.),
+                                (6., -5.),
+                                (8., -4.),
+                                (7., 5.),
+                                (4., 9.),
+                                (-3., 9.),
+                                (-10., 2.),
+                                (-10., 0.),
+                                (-7., 1.),
+                            ]),
+                        }
+                        painter.text(
+                            response.rect.right_bottom() - vec2(3., 1.),
+                            Align2::RIGHT_BOTTOM,
+                            key.name(),
+                            FontId::proportional(11.),
+                            WHITE,
+                        );
+                        if response.clicked() {
                             self.tool(key)
                         }
                     }
                 });
             }
             Tab::Settings => {
-                self.settings(ui);
+                Frame::new()
+                    .inner_margin(8)
+                    .show(ui, |ui| self.settings(ui));
             }
             Tab::Layers => {
-                self.layers(ui);
+                Frame::new().inner_margin(6).show(ui, |ui| self.layers(ui));
             }
         }
     }

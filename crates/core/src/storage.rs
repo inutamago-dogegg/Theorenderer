@@ -1,3 +1,4 @@
+mod tiles;
 use super::*;
 use std::{
     fs::{self, File},
@@ -28,6 +29,29 @@ struct Keys {
     version: u32,
     keys: Motion,
 }
+fn check_kinds(v: &serde_json::Value) -> Result<()> {
+    if v["kind"] != "opacity-keys" {
+        return Err(Error::other(NEW));
+    }
+    if let Some(items) = v["keys"]["keys"].as_array() {
+        for k in items {
+            if k["time"]["kind"] != "seconds" {
+                return Err(Error::other(NEW));
+            }
+            if k["property"] != "opacity" {
+                return Err(Error::other(format!(
+                    "項目「{}」を開けません。アプリを更新してください。",
+                    k["property"].as_str().unwrap_or_default()
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+fn decode_keys(bytes: &[u8]) -> Result<Motion> {
+    check_kinds(&serde_json::from_slice(bytes)?)?;
+    Ok(serde_json::from_slice::<Keys>(bytes)?.keys)
+}
 fn version(bytes: &[u8]) -> Result<()> {
     let v: serde_json::Value = serde_json::from_slice(bytes)?;
     match v["version"].as_u64() {
@@ -53,7 +77,7 @@ fn read(root: &Path, entry: &str) -> Result<Project> {
         ""
     };
     let dir = folder(root, m.generation);
-    let mut p = m.project;
+    let mut p = m.project.clone();
     require(
         p.width > 0
             && p.height > 0
@@ -67,36 +91,27 @@ fn read(root: &Path, entry: &str) -> Result<Project> {
     }
     let bytes = fs::read(dir.join(format!("{prefix}motion.json")))?;
     version(&bytes)?;
-    let keys: Keys = serde_json::from_slice(&bytes)?;
-    if keys.kind != "opacity-keys" {
-        return Err(Error::other(NEW));
-    }
+    let mut keys = decode_keys(&bytes)?;
     require(crc32fast::hash(&bytes) == m.motion_crc)?;
-    for (id, track) in &keys.keys.0 {
-        require(ids.contains(id) && !track.is_empty() && track.windows(2).all(|w| w[0].0 < w[1].0))?
-    }
-    p.motion = keys.keys;
-    let pixels = fs::read(dir.join(format!("{prefix}pixels.bin")))?;
-    require(crc32fast::hash(&pixels) == m.pixels_crc)?;
-    let (records, tail) = pixels.as_chunks::<{ 16 + 4096 * 4 }>();
-    for record in records {
-        let id = u64::from_le_bytes(record[..8].try_into().unwrap());
-        let k = u64::from_le_bytes(record[8..16].try_into().unwrap());
+    let mut seen = std::collections::HashSet::new();
+    for k in &keys.keys {
         require(
-            (k as u32) < p.width.div_ceil(SIDE) && (k >> 32) < u64::from(p.height.div_ceil(SIDE)),
-        )?;
-        let l = p
-            .layers
-            .iter_mut()
-            .find(|l| l.id == id)
-            .ok_or_else(|| Error::other(BAD))?;
-        require(
-            l.tiles
-                .insert(k, Arc::new(record[16..].as_chunks::<4>().0.to_vec()))
-                .is_none(),
+            ids.contains(&k.target)
+                && k.id > 0
+                && k.id <= keys.last_id
+                && seen.insert(k.id)
+                && (0.0..=255.).contains(&k.value)
+                && k.time.seconds.is_finite(),
         )?;
     }
-    require(tail.is_empty())?;
+    keys.sort();
+    require(
+        keys.keys
+            .windows(2)
+            .all(|w| w[0].target != w[1].target || w[0].time.seconds < w[1].time.seconds),
+    )?;
+    p.motion = keys;
+    tiles::load(root, &m, prefix, &mut p)?;
     p.workspace = fs::read(dir.join(format!("{prefix}workspace.json")))
         .ok()
         .filter(|b| crc32fast::hash(b) == m.workspace_crc)
@@ -209,7 +224,9 @@ pub fn resume(root: &Path) -> Result<Resume> {
             }
         }
         Err(e) => {
-            result.notice = Some(if e.to_string() == NEW {
+            result.notice = Some(if e.to_string().starts_with("項目「") {
+                e.to_string()
+            } else if e.to_string() == NEW {
                 format!("{NEW}。")
             } else {
                 "保存した後の変更を読み込めなかったため、保存した時点で開きました。作品フォルダを確認してください。".into()
@@ -295,6 +312,10 @@ fn publish(
     let mut generation = 1;
     let mut dir = PathBuf::new();
     let mut old = None;
+    let mut base = tiles::Base::default();
+    let mut checkpoint = tiles::Base::default();
+    let mut prior_undo = tiles::Base::default();
+    let mut pack = vec![];
     let mut parts = vec![("", p, 0, 0, 0)];
     if let Some(before) = undo {
         parts.push(("undo-", before, 0, 0, 0));
@@ -318,7 +339,17 @@ fn publish(
                 if mode != Mode::Create {
                     let bytes = fs::read(root.join("project.json"))?;
                     let current = manifest(&bytes)?;
-                    open(root)?;
+                    let saved = open(root)?;
+                    checkpoint.add(root, &current, "", &saved)?;
+                    if let Ok(recovered) = recover(root) {
+                        let r = manifest(&fs::read(root.join("recovery.json"))?)?;
+                        base.add(root, &r, "", &recovered)?;
+                        let undo_path = format!("revision-{}/undo.json", r.generation);
+                        if let Ok(before) = read(root, &undo_path) {
+                            let m = manifest(&fs::read(root.join(undo_path))?)?;
+                            prior_undo.add(root, &m, "undo-", &before)?;
+                        }
+                    }
                     protect(&folder(root, current.generation))?;
                     generation = current
                         .generation
@@ -368,14 +399,8 @@ fn publish(
                     };
                     match step {
                         Step::Pixels => {
-                            let mut bytes = vec![];
-                            for layer in &p.layers {
-                                for (&k, tile) in &layer.tiles {
-                                    bytes.extend(layer.id.to_le_bytes());
-                                    bytes.extend(k.to_le_bytes());
-                                    bytes.extend_from_slice(tile.as_flattened());
-                                }
-                            }
+                            let bytes =
+                                base.encode(p, generation, &mut pack, &checkpoint, &prior_undo)?;
                             *pc = crc32fast::hash(&bytes);
                             write(&path("pixels.bin"), &bytes)?;
                         }
@@ -410,6 +435,9 @@ fn publish(
                         }
                         _ => unreachable!(),
                     }
+                }
+                if step == Step::Pixels {
+                    tiles::flush(root, generation, &pack)?;
                 }
             }
             Step::Backup => {
@@ -486,31 +514,44 @@ impl Writer {
     }
 }
 fn protect(dir: &Path) -> Result<()> {
-    for name in ["motion.json", "workspace.json"] {
+    for name in [
+        "motion.json",
+        "undo-motion.json",
+        "workspace.json",
+        "undo-workspace.json",
+    ] {
         if let Ok(data) = fs::read(dir.join(name))
             && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&data)
-            && (v["version"].as_u64().is_some_and(|n| n > 1)
-                || name == "motion.json" && v["kind"].as_str().is_some_and(|s| s != "opacity-keys"))
         {
-            return Err(Error::other(NEW));
+            if v["version"].as_u64().is_some_and(|n| n > 1) {
+                return Err(Error::other(NEW));
+            }
+            if name.ends_with("motion.json") {
+                check_kinds(&v)?
+            }
         }
     }
     Ok(())
 }
 fn cleanup(root: &Path) -> Result<()> {
-    let current = manifest(&fs::read(root.join("project.json"))?)?.generation;
+    let saved = manifest(&fs::read(root.join("project.json"))?)?;
+    let current = saved.generation;
+    let mut live = vec![saved];
     let mut keep = vec![current];
     for path in [
         folder(root, current).join("previous.json"),
         root.join("recovery.json"),
     ] {
         if path.try_exists()? {
-            let n = manifest(&fs::read(&path)?)?.generation;
+            let m = manifest(&fs::read(&path)?)?;
+            let n = m.generation;
             if path.ends_with("previous.json") || n > current {
+                live.push(m);
                 keep.push(n)
             }
         }
     }
+    tiles::collect(root, &live)?;
     for entry in fs::read_dir(root)? {
         let entry = entry?;
         let path = entry.path();
