@@ -14,7 +14,7 @@ After Effectsの流儀を基本にする。画面が平面の合成と3Dの両�
 | 続ける | 記録中の値は、別の時刻で変えるだけでキーが付く。同じ時刻なら上書き | 同上 [1] |
 | 動かさない値を変える | キーは付かず、全時間の値が変わる | 同上 [1] |
 | 全部を自動で記録する | 「自動記録」を入れると、触った値の記録が自動で始まる。初期値は切 | After Effectsの自動キーフレームモード [1] |
-| 緩急を付ける | キーを選んでF9。細かい調整はグラフ表示で取っ手を動かす | After Effects [1][2] |
+| 緩急を付ける | キーを選んでF9。細かい調整はグラフ表示で取っ手を動かす | After Effects [1][7] |
 | キーを移る | JとKで前後のキーへ | After Effects [2] |
 | 時間の幅を変える | 複数のキーを選び、端をドラッグして伸縮する | 動画ツールで一般的 |
 | 記録をやめる | ◆を切ると、その値のキーを全部消し、今の時刻の値で固定する。一度で取り消せる | After Effects [1] |
@@ -136,3 +136,4 @@ AIには最初から全部のキーを渡さず、次を順に取れるように
 4. [Iterative Motion Editing with Natural Language](https://arxiv.org/pdf/2312.11538)
 5. [Motion Canvas｜Time Events](https://motioncanvas.io/docs/time-events)
 6. [GSAP｜Timeline](https://greensock.com/docs/GSAP/Timeline)
+7. [School of Motion｜After Effectsの主なショートカット](https://www.schoolofmotion.com/blog/30-essential-keyboard-shortcuts-in-after-effects)
