@@ -2,7 +2,6 @@ name: release
 
 # crates/app/Cargo.tomlの版番号を上げてmainに入れると、配布版を作ってReleasesに出す。
 # 無料枠を使いすぎないように、番号が変わらないマージでは作らない。
-# 今はWindowsとLinux。Macは試験に通ったら、buildのmatrixに足す。
 on:
   push:
     branches: [main]
@@ -51,7 +50,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-24.04]
+        os: [windows-latest, macos-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -78,6 +77,16 @@ jobs:
         run: |
           cargo build -p theorenderer --release --locked
           ./tests/dist.sh
+      - name: 開いて画面を確かめる(Mac)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir disk
+          hdiutil attach -quiet -mountpoint disk target/Theorenderer-*.dmg
+          codesign --verify --strict disk/Theorenderer.app
+          open disk/Theorenderer.app
+          sleep 8
+          screencapture -x target/mac-window.png
+          swift tests/mac-window.swift target/mac-window.png Theorenderer 作品一覧
       - name: 開いて終わらないことを確かめる(Linux)
         if: runner.os == 'Linux'
         run: |
