@@ -45,7 +45,36 @@ nav,.rail{overflow:auto;scrollbar-width:thin}
 #nodes h3{padding:2px 7px}
 #nodes button,#strip button{padding:2px 9px}
 #graph{flex:1;min-height:0;width:100%;cursor:grab;touch-action:none;user-select:none}
-#graph g{cursor:move}
+#graph{position:relative;overflow:hidden;outline:none;background:radial-gradient(#939088 1px,transparent 1px) 0 0/20px 20px}
+#world{position:absolute;transform-origin:0 0}
+#paths{position:absolute;overflow:visible;width:1px;height:1px}
+#paths path{fill:none;pointer-events:stroke;cursor:pointer;stroke-width:5}
+#paths path.chosen{stroke:#ce311d;stroke-width:7}
+.block{position:absolute;width:174px;background:#edeae6;border-radius:4px;box-shadow:0 0 0 1px #6b6860;font-size:12px;cursor:move}
+.block.selected{box-shadow:0 0 0 3px #ce311d}
+.block strong{display:block;padding:5px 12px;color:#eeede8;background:#393936;border-radius:4px 4px 0 0}
+.block label{height:26px;padding:0 14px;display:flex;align-items:center;justify-content:space-between;position:relative}
+.block input,.block select{width:76px;min-width:0;padding:2px;font-size:12px;background:#e4e1da;border:1px solid #939088;text-align:right;cursor:ew-resize}
+.block select{width:148px;margin:2px 13px;cursor:pointer}
+.block input:focus{cursor:text}
+.block canvas{display:block;margin:2px 12px;width:150px;height:30px}
+.block output{float:right}
+#nodes .socket{position:absolute;width:24px;height:24px;border:0;border-radius:50%;padding:0;background:transparent;left:-12px;top:1px;cursor:crosshair}
+#nodes .socket.out{left:auto;right:-12px}
+.socket:after{content:"";display:block;margin:auto;width:12px;height:12px;border:2px solid #393936;border-radius:50%;background:var(--port)}
+.socket:not(.wired):not(.out):after{box-shadow:inset 0 0 0 3px #edeae6}
+.socket.possible{background:#fff9}
+.socket.snap,.socket:hover{background:#fa5036}
+#marquee{position:absolute;border:1px solid #ce311d;background:#fa503622;pointer-events:none}
+#nodeMenu{position:fixed;z-index:35;background:#d4d0c8;padding:6px;border:1px solid #939088;width:210px}
+#nodeMenu input,#nodeMenu button{display:block;width:100%;text-align:left;font-size:13px}
+#nodeChoices{max-height:245px;overflow:auto}
+#prop .bind{padding:1px 4px;min-width:24px;margin-left:2px}
+#prop .coords label{white-space:nowrap}
+#prop .fxrow .bind{float:none}
+#graph:focus-visible{outline:2px solid #ce311d;outline-offset:-2px}
+#graph .target{background:#ff765755}
+#graph .wired-row input{visibility:hidden}
 #graph text{fill:#eeede8;font-size:12px}
 #strip{background:#d4d0c8;padding:2px 10px;font-size:12px;border-top:1px solid var(--edge)}
 #strip.fold>*:not(:first-child){display:none}
@@ -97,8 +126,9 @@ body.full #nodes h3{padding-right:110px}
 <button data-run=A>A 下</button><button data-run=B>B 右下</button><button data-run=C>C 重ねる</button>
 <span id=measure class=grow></span><button data-run=reset>配置を初期状態に戻す</button></div>
 <section id=nodes hidden><div class=split id=vertical></div>
-<h3>ノード<span class=grow></span><button onclick="resetGraph()">図を整える</button><button data-run=fullNodes>全画面</button></h3>
-<svg id=graph></svg></section>
+<h3>ノード<span class=grow></span><button id=addNode title="追加 (Shift+A)">＋ 追加</button><button onclick="resetGraph()" title="全体を見る (Home)">全体を見る</button><button data-run=fullNodes>全画面</button></h3>
+<div id=graph tabindex=0><div id=world><svg id=paths></svg><div id=marquee hidden></div></div></div></section>
+<div id=nodeMenu hidden><input id=nodeQuery placeholder="ノードを検索"><div id=nodeChoices></div></div>
 <section id=pair hidden><h3>色調と球の位置を変更<button data-run=accept>この案を採用</button><button data-run=close>閉じる</button></h3>
 <div id=panes><div><canvas id=beforeArt width=1600 height=900></canvas><span>元の状態</span></div>
 <div><canvas id=afterArt width=1600 height=900></canvas><span>変更案</span></div></div></section>
@@ -108,7 +138,7 @@ body.full #nodes h3{padding-right:110px}
 <div class=row><select id=profile><option>シリーズ共通</option><option>Blenderに近い</option><option>CLIP STUDIO PAINTに近い</option></select></div>
 <p id=promptKey>変更したいキーを押してください</p><div id=keyRows></div></dialog>
 <dialog id=conflict style="width:420px"><p></p><button id=replaceKey>置き換える</button> <button onclick="$('conflict').close()">キャンセル</button></dialog>
-<dialog id=settings style='width:390px'><button style='float:right' onclick='settings.close()'>閉じる</button><h2>ブラシ設定</h2><div id=controls></div><hr><div class=row><input id=pn placeholder='設定名'><button onclick='keep()'>現在の設定を登録</button></div><div id=presets></div></dialog><dialog id=help><button style="float:right" onclick="help.close()">閉じる</button><h2>操作一覧</h2><p class=only3>天窓海岸　Shift は一覧順に範囲選択、Ctrl は個別の追加・解除。Ctrl を押したままなぞると連続選択。Ctrl+A は全3D、Esc は解除または移動の中止。Alt＋ホイールで前後、Shift 併用で微調整。シーンでは矢印や面をドラッグ。Alt＋左ドラッグで周回、中ドラッグで平行移動、「選択へ」で選択対象に注目。重なりは同じ場所を再クリック。移動で物体を選び、ドラッグで移動します。Z は奥行きです。色を選ぶと混合率が 100% になります。右側でシェーダーと強さを変更できます。配置キーは位置と倍率を記録します。手描きは ＋ で追加した平面レイヤーに描けます。GLB は非圧縮の形状と基本色に対応します。</p><p>Ctrl+K コマンド検索　Space 再生・停止　← → 1コマ　Ctrl+Z 取り消し　Ctrl+Y やり直し</p><p>現在の割り当ては「キー配列」で確認・変更できます。</p><p>[ ] 太さ　Alt＋クリック 色を採る　ホイール 拡大・縮小　中ボタン 画面移動</p><p>図形はドラッグ、文字はクリックで配置。移動で動かし、右側で再編集できます。水門は扉・歯車・支柱を選んで描けます。輪郭の内側に制限した線は、はみ出し可にすると隠れた部分も表示されます。上段でラスターとベクターを選び、ブラシで描きます。消しゴムは現在のモードの消しゴムを選びます。ラスターでは部分消去、ベクターではブラシで描いた線を一本ずつ消去します。図形の削除はレイヤーから行います。画面全体に自由に描くときはレイヤーの＋を押してください。ドットは1600×900の画素に揃います。</p><p>資料の画像をクリックして色を採ります。ノードはドラッグで移動、ホイールで拡大・縮小。空いた所をドラッグすると図全体が動きます。接続は作品に影響しません。</p><p>操作検討用のHTMLです。画像は端末内で扱います。読み込んだ画像とGLBは復帰できないため、必要な絵はPNGに書き出してください。</p></dialog>
+<dialog id=settings style='width:390px'><button style='float:right' onclick='settings.close()'>閉じる</button><h2>ブラシ設定</h2><div id=controls></div><hr><div class=row><input id=pn placeholder='設定名'><button onclick='keep()'>現在の設定を登録</button></div><div id=presets></div></dialog><dialog id=help><button style="float:right" onclick="help.close()">閉じる</button><h2>操作一覧</h2><p class=only3>天窓海岸　Shift は一覧順に範囲選択、Ctrl は個別の追加・解除。Ctrl を押したままなぞると連続選択。Ctrl+A は全3D、Esc は解除または移動の中止。Alt＋ホイールで前後、Shift 併用で微調整。シーンでは矢印や面をドラッグ。Alt＋左ドラッグで周回、中ドラッグで平行移動、「選択へ」で選択対象に注目。重なりは同じ場所を再クリック。移動で物体を選び、ドラッグで移動します。Z は奥行きです。色を選ぶと混合率が 100% になります。右側でシェーダーと強さを変更できます。配置キーは位置と倍率を記録します。手描きは ＋ で追加した平面レイヤーに描けます。GLB は非圧縮の形状と基本色に対応します。</p><p>Ctrl+K コマンド検索　Space 再生・停止　← → 1コマ　Ctrl+Z 取り消し　Ctrl+Y やり直し</p><p>現在の割り当ては「キー配列」で確認・変更できます。</p><p>[ ] 太さ　Alt＋クリック 色を採る　ホイール 拡大・縮小　中ボタン 画面移動</p><p>図形はドラッグ、文字はクリックで配置。移動で動かし、右側で再編集できます。水門は扉・歯車・支柱を選んで描けます。輪郭の内側に制限した線は、はみ出し可にすると隠れた部分も表示されます。上段でラスターとベクターを選び、ブラシで描きます。消しゴムは現在のモードの消しゴムを選びます。ラスターでは部分消去、ベクターではブラシで描いた線を一本ずつ消去します。図形の削除はレイヤーから行います。画面全体に自由に描くときはレイヤーの＋を押してください。ドットは1600×900の画素に揃います。</p><p>資料の画像をクリックして色を採ります。ノードはドラッグで移動、ホイールで拡大・縮小。空いた所をドラッグすると図全体が動きます。端子から線を引いてつなぎます。Shift+Aで追加、Homeで全体、Fで選択へ。</p><p>操作検討用のHTMLです。画像は端末内で扱います。読み込んだ画像とGLBは復帰できないため、必要な絵はPNGに書き出してください。</p></dialog>
 <dialog id=compareBox><div class=row><h2>本編と比べる</h2><div class=grow></div><small>サンプル 2案・AI通信なし</small><button onclick="candidate=1;preview()">案 A</button><button onclick="candidate=2;preview()">案 B</button></div><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><div>本編<canvas id=orig></canvas></div><div><span id=which></span><canvas id=variant></canvas></div></div><div class=row id=diff></div><div class=row><button onclick="pause()" id=sync>同期再生</button><div class=grow></div><button onclick="compareBox.close()">キャンセル</button><button class=on onclick="accept()">チェックした変更を適用</button></div></dialog>
 <dialog id=catalog><button style="float:right" onclick="catalog.close()">閉じる</button><h2>シェーダーを追加</h2><span id=fxCount></span>　<label><input type=checkbox id=replaceFx>今の効果を置き換える</label><div id=fxGrid></div>動きは ▶ で再生。残像は配置キーが2つ以上あると軌跡を追います。<br>水面と SSR は画面内の反射、レイ反射は朱色の太陽との交差のみ。最大8個。</dialog><dialog id=agentBox><button style="float:right" onclick="agentBox.close()">閉じる</button><h2>選択した物体を編集</h2><p id=target3></p>
 <div class=row>座標・回転・倍率を保って置換<select id=source3></select><button onclick="swapNow()">置き換える</button><label class=btn>GLB で置換<input type=file hidden accept=".glb" onchange="if(this.files[0])sea.importModel(this.files[0],true);this.value=''"></label></div>
@@ -185,7 +215,7 @@ function upload(el,ref){for(let f of el.files){let a=new Image;a.onload=()=>{if(
 function layer(a){let out=a.kind==1?temp:mask,x=out.getContext('2d');x.clearRect(0,0,1600,900);x.save();x.translate(a.x,a.y);if(a.kind==1){for(let b of a.marks.filter(b=>!b.vector).concat(a.marks.filter(b=>b.vector))){x.save();x.globalAlpha=b.alpha/100;x.strokeStyle=x.fillStyle=b.color;x.lineWidth=b.width;x.lineCap=b.tip||'round';x.lineJoin=b.tip=='square'?'bevel':'round';if(b.kind==3)x.globalCompositeOperation='destination-out';let prev=b.pts[0];x.beginPath();x.moveTo(...prev);for(let pt of b.pts){if(b.kind==2){let n=b.width,d=Math.max(1,Math.ceil(Math.hypot(pt[0]-prev[0],pt[1]-prev[1])/n*2));for(let i=0;i<=d;i++)x.rect(...pt.map((v,j)=>Math.floor((prev[j]+(v-prev[j])*i/d)/n)*n),n,n)}else x.lineTo(...pt);prev=pt}if(b.kind==2)x.fill();else if(b.pts.length==1){x.beginPath();x.arc(...prev,b.width/2,0,7);x.fill()}else x.stroke();x.restore()}}
 else if(a.kind==10)x.drawImage(pics[a.id],0,0,a.w,a.h);else{x.fillStyle=x.strokeStyle=a.color;x.lineWidth=a.width;x.beginPath();if(a.kind==5){x.moveTo(0,0);x.lineTo(a.w,a.h)}if(a.kind==6)x.rect(0,0,a.w,a.h);if(a.kind==7)x.ellipse(a.w/2,a.h/2,Math.abs(a.w/2),Math.abs(a.h/2),0,0,7);if(a.kind==8){x.font=(a.bold?'bold ':'')+a.font+'px "Yu Gothic UI",sans-serif';x.textBaseline='top';x.fillText(a.text,0,0)}else if(a.fill&&a.kind!=5)x.fill();else x.stroke()}x.restore();if(a.kind!=1&&a.marks?.length){coat(x,a.marks,new DOMMatrix().translate(a.x,a.y),a)}return out}
 function compose(c,q){if(q.objects){let x=c.getContext('2d');x.clearRect(0,0,1600,900);x.drawImage(outputOnly?sea.draw(q):view3(q),0,0)}else if(q.hide){c.width=1600;c.height=900}else paint(c,q,t);let x=c.getContext('2d');x.setTransform(1,0,0,1,0,0);for(let a of q.layers)if(a.on&&(!q.objects||!work||outputOnly)){x.globalAlpha=cl(a.alpha,0,100)/100;x.drawImage(layer(a),0,0)}x.globalAlpha=1}
-function draw(){compose(canvas,p);$('time').value=t;$('clock').textContent='0'+Math.floor(t/30)+':'+String(t%30).padStart(2,'0');document.querySelectorAll('.track i').forEach(n=>n.style.left=t/179*100+'%');$('key').textContent=(t in p.keys[sel]?'キーを削除':'キーを追加');if($('val')){$('val').value=Math.round(val(p,sel));$('percent').textContent=$('val').value+'%'}if(p.objects)refresh3();outline();tabUI();if($('compareBox').open)preview();if(comparing())drawPair()}
+function draw(){refreshValues();compose(canvas,p);$('time').value=t;$('clock').textContent='0'+Math.floor(t/30)+':'+String(t%30).padStart(2,'0');document.querySelectorAll('.track i').forEach(n=>n.style.left=t/179*100+'%');$('key').textContent=(t in p.keys[sel]?'キーを削除':'キーを追加');if($('val')){$('val').value=Math.round(val(p,sel));$('percent').textContent=$('val').value+'%'}if(p.objects)refresh3();outline();tabUI();if($('compareBox').open)preview();if(comparing())drawPair()}
 function setTool(i){if(work&&i!==0&&i!==9){work=false;dx=dy=0;zoomK=1}if(i==2&&vector){tool=2;setMedium('r');return}tool=i;canvas.classList.toggle('pixel',i==2);$('brush').style.display='none';opts();render()}
 function status(){document.body.classList.toggle('move',tool==0);if(p.objects&&!L()){$('where').textContent=p.empty?'未選択':(selection().length>1?selection().length+'件　基準：':'選択中　')+current().name;msg(work?'Alt＋左ドラッグ 周回　中ドラッグ 平行移動　ホイール 距離　F 選択へ　矢印・面をドラッグ':tool==0?'ドラッグで移動　Alt＋ホイールで前後　Shift 範囲　Ctrl 追加・解除　Esc 解除':'描画する場合はレイヤーの ＋ で描画レイヤーを追加');return}$('where').textContent='描く先　'+paintTarget()+(vector&&tool==3?'　線を一本消す':'')+(tool==3&&$('erase')?'　'+$('erase').selectedOptions[0].textContent:'');msg(tools[tool]+'　/　'+paintTarget()+(m=='C'?'　　水門：'+(p.wire?'周期':'開度キー'):'') )}
 function ink(v){color=v;opts()}
@@ -204,7 +234,7 @@ el.style.padding='0 10px 8px';el.innerHTML='<div class=row>加筆の範囲<selec
 $('prop').append(el);$('clip').selectedIndex=+!!u.free;$('clip').onchange=e=>{snapshot();u.free=!!e.target.selectedIndex;render()};if($('erase')){$('erase').value=eraseMode;$('erase').onchange=e=>{eraseMode=e.target.value;e.target.blur();status()}}
 $('fold').ontoggle=e=>{if(e.target.isConnected)fold=e.target.open};for(let [name,attr] of [['inkshow','noInk'],['maskshow','noMask']])$(name).onchange=e=>{snapshot();u[attr]=!e.target.checked;draw()};
 let btn=document.createElement('button');btn.style.margin='0 10px 8px';btn.textContent='加筆をすべて消す';btn.disabled=!lines.some(b=>!b.mask);btn.onclick=()=>{snapshot();if(a)a.marks=lines.filter(b=>b.mask);else p.paint[target()]=lines.filter(b=>b.mask);render()};$('prop').append(btn)}
-if(p.objects)coastUI(item);else { $('layers').nextElementSibling.style.display='';if(m=='C')graph()}timeline();resize();status();draw()}
+if(p.objects)coastUI(item);else { $('layers').nextElementSibling.style.display='';if(m=='C')graph()}timeline();resize();status();ensureGraph();draw()}
 function resize(){if(!opened||full==='nodes')return;let s=$('stage'),r=s.getBoundingClientRect();z=Math.min(r.width/1600,r.height/900)*zoomK;
 dx=cl(dx,-1600*z*.49,1600*z*.49)
 dy=cl(dy,-900*z*.49,900*z*.49)
@@ -234,8 +264,8 @@ if(!a&&!cfg().free&&!(k==3&&!vector&&eraseMode=='restore')){paint(mask,p,t,id);i
 snapshot();let pt=M.transformPoint({x,y}),marks=a?(a.marks??=[]):(p.paint[id]??=[]);gesture.M=M;if(vector&&k==3){gesture.lines=marks;removeStroke(gesture,x,y);render();return}gesture.pts=[[pt.x,pt.y]];let isMask=a?.kind!=1&&k==3&&eraseMode!='paint';if(a?.kind!=1){if(isMask)cfg().noMask=false;else cfg().noInk=false}
 marks.push({vector:vector&&k==1,mask:isMask,kind:isMask&&eraseMode=='cut'?1:k,tip,width:k==2?pixel:size,alpha:opacity,color,pts:gesture.pts})}
 else{add({kind:k,name:tools[k]+' '+(p.layers.length+1),x,y,on:true,alpha:opacity,color,width:size,fill:solid,w:1,h:1,font:58,text:'水路',bold:false});if(k==8){gesture=null;setTool(0);setTimeout(()=>$('prop').querySelector('[aria-label="文字"]')?.select(),10) ;return}}render()}
-canvas.onpointermove=e=>{let [x,y]=point(e),r=$('stage').getBoundingClientRect();$('pos').textContent=x+', '+y;canvas.style.cursor=tool==9?'grab':tool==0?'move':'crosshair';let d=(tool==2?pixel:size)*z;Object.assign($('brush').style,{display:[1,2,3].includes(tool)?'block':'none',borderRadius:tool==2?0:'50%',width:d+'px',height:d+'px',left:e.clientX-r.left-d/2+'px',top:e.clientY-r.top-d/2+'px'});if(!gesture)return;let g=gesture,a=L();if(g.tr||g.sweep){move3(g,x,y);return}if(g.lines){removeStroke(g,x,y);return}if(g.k==9){dx=g.dx+e.clientX-g.sx;dy=g.dy+e.clientY-g.sy;resize();return}if(g.k==0){if(!a){p.v[3]=cl(((x/1.25-115)/10.5),0,100);if(Object.keys(p.keys[3]).length)p.keys[3][t]=p.v[3]}else{a.x=g.ax+x-g.x;a.y=g.ay+y-g.y}}else if(g.k<=3){let pts=g.pts,last=pts.at(-1),r=g.k==2?1:1-smooth/105,pt=g.M.transformPoint({x,y});pts.push([last[0]+(pt.x-last[0])*r,last[1]+(pt.y-last[1])*r])}else{a.w=x-g.x;a.h=y-g.y}draw()}
-canvas.onpointerleave=()=>$('brush').style.display='none';canvas.onlostpointercapture=()=>{if(gesture){if(gesture.handle&&!gesture.started){let i=hit3(gesture.x,gesture.y);if(i>=0){if(!cycle&&selection().includes(i))cycle={key:maskKey,x:gesture.x,y:gesture.y,used:[i]};selectWhole(nextHit(i,gesture.x,gesture.y))}}else if(gesture.pick!=null&&!gesture.started){selectWhole(nextHit(gesture.pick,gesture.x,gesture.y))}else cycle=null;gesture=null;render();if(p.objects&&!L())focus3()}}
+canvas.onpointermove=e=>{let [x,y]=point(e),r=$('stage').getBoundingClientRect();$('pos').textContent=x+', '+y;canvas.style.cursor=tool==9?'grab':tool==0?'move':'crosshair';let d=(tool==2?pixel:size)*z;Object.assign($('brush').style,{display:[1,2,3].includes(tool)?'block':'none',borderRadius:tool==2?0:'50%',width:d+'px',height:d+'px',left:e.clientX-r.left-d/2+'px',top:e.clientY-r.top-d/2+'px'});if(!gesture)return;let g=gesture,a=L();if(g.tr||g.sweep){move3(g,x,y);return}if(g.lines){removeStroke(g,x,y);return}if(g.k==9){if(g.blank&&Math.hypot(e.clientX-g.sx,e.clientY-g.sy)>3)g.blank=false;dx=g.dx+e.clientX-g.sx;dy=g.dy+e.clientY-g.sy;resize();return}if(g.k==0){if(!a){p.v[3]=cl(((x/1.25-115)/10.5),0,100);if(Object.keys(p.keys[3]).length)p.keys[3][t]=p.v[3]}else{a.x=g.ax+x-g.x;a.y=g.ay+y-g.y}}else if(g.k<=3){let pts=g.pts,last=pts.at(-1),r=g.k==2?1:1-smooth/105,pt=g.M.transformPoint({x,y});pts.push([last[0]+(pt.x-last[0])*r,last[1]+(pt.y-last[1])*r])}else{a.w=x-g.x;a.h=y-g.y}draw()}
+canvas.onpointerleave=()=>$('brush').style.display='none';canvas.onlostpointercapture=()=>{if(gesture){if(gesture.blank){p.empty=true;cycle=null}if(gesture.handle&&!gesture.started){let i=hit3(gesture.x,gesture.y);if(i>=0){if(!cycle&&selection().includes(i))cycle={key:maskKey,x:gesture.x,y:gesture.y,used:[i]};selectWhole(nextHit(i,gesture.x,gesture.y))}}else if(gesture.pick!=null&&!gesture.started){selectWhole(nextHit(gesture.pick,gesture.x,gesture.y))}else cycle=null;gesture=null;render();if(p.objects&&!L())focus3()}}
 function board(){showLikes();$('refs').innerHTML=refs.map((r,i)=>'<img class="ref '+(ri==i?'on':'')+'" src="'+r.src+'" onclick="pickRef(event,'+i+')">').join('');$('memo').value=refs[ri].memo||'';$('votes').innerHTML=['好き','保留','合わない'].map(a=>'<button class="'+(a==refs[ri].vote?'on':'')+'" onclick="refs[ri].vote=this.textContent;board()">'+a+'</button>').join('')}
 function like3(){let r=refs[ri];(r.likes??=[]).push({tag:$('kind3').value,note:$('likeText').value,point:r.point,color:r.point?$('sample').value:null});$('likeText').value='';showLikes()}
 function showLikes(){let r=refs[ri];$('refTitle').textContent=(r.name||'作例 '+(ri+1))+(r.point?' ・ '+r.point:' ・ 全体');$('origin3').value=r.origin||'';let filter=$('findLike').value.toLowerCase()
@@ -392,7 +422,7 @@ g.bindFramebuffer(g.FRAMEBUFFER,fb);g.framebufferTexture2D(g.FRAMEBUFFER,g.DEPTH
 let loc=k=>g.getUniformLocation(p,k),u=(k,v)=>g.uniform1f(loc(k),v)
 function buffer3(n,unit){let tex=g.createTexture();g.activeTexture(g.TEXTURE0+unit);g.bindTexture(g.TEXTURE_2D,tex);g.uniform1i(loc(n),unit);g.texImage2D(g.TEXTURE_2D,0,g.RGBA8,1600,900,0,g.RGBA,g.UNSIGNED_BYTE,null);for(let k of [g.TEXTURE_MAG_FILTER,g.TEXTURE_MIN_FILTER])g.texParameteri(g.TEXTURE_2D,k,g.NEAREST);for(let k of [g.TEXTURE_WRAP_S,g.TEXTURE_WRAP_T])g.texParameteri(g.TEXTURE_2D,k,g.CLAMP_TO_EDGE);g.activeTexture(g.TEXTURE0)}
 buffer3('depths',1);buffer3('sceneTex',2)
-let shadowKey='';function draw(q,x,y){let use=work&&!outputOnly,cam=camera();u('editCam',+use);for(let [k,v] of Object.entries({camEye:cam.eye,camR:cam.r,camUp:cam.up,camFw:cam.fw}))g.uniform3fv(loc(k),v)
+let shadowKey='';function draw(q,x,y){q=evaluated(q);let use=work&&!outputOnly,cam=camera();u('editCam',+use);for(let [k,v] of Object.entries({camEye:cam.eye,camR:cam.r,camUp:cam.up,camFw:cam.fw}))g.uniform3fv(loc(k),v)
 let pick=x!=null,w=1600,h=900;u('aspect',w/h);u('height',q.eye);u('tone',q.tone);u('amount',q.amount/100);g.uniform2f(loc('res'),w,h)
 let frame=q.objects.find(a=>(a.mesh??a.id)===6);g.uniform4fv(loc('frame'),frame?.on?pose(frame):[0,0,0,0])
 if(pick&&x>=0){g.enable(g.SCISSOR_TEST);g.scissor(x,899-y,1,1)}
@@ -440,7 +470,7 @@ return {draw,base,importModel,sphere(add=true){
   if(add) insertModel(sphere)
 }}})()
 let cachedScene=document.createElement('canvas'),lastScene='';cachedScene.width=1600;cachedScene.height=900
-function view3(q){let k=JSON.stringify([work&&!outputOnly?orbit:null,q.objects,q.tone,q.amount,q.eye,t]);if(lastScene!==k){let c=cachedScene.getContext('2d');c.clearRect(0,0,1600,900);c.drawImage(sea.draw(q),0,0);lastScene=k}return cachedScene}
+function view3(q){let k=JSON.stringify([work&&!outputOnly?orbit:null,q.network,q.objects,q.tone,q.amount,q.eye,t]);if(lastScene!==k){let c=cachedScene.getContext('2d');c.clearRect(0,0,1600,900);c.drawImage(sea.draw(q),0,0);lastScene=k}return cachedScene}
 let other={p,idx,tool,hist,redo:[],t},current=()=>p.objects[p.active]
 p={...fresh(),layers:[],objects:copy(sea.base),active:5,multi:[5,31],eye:3,tone:0,amount:100};hist=[];tool=0
 function switchScene(){work=false;cycle=null;stop();let old={p,idx,tool,hist,t,redo:redoStack.slice()};({p,idx,tool,hist,t}=other);redoStack.splice(0,redoStack.length,...other.redo);other=old;document.body.classList.toggle('coast',!!p.objects);opts();mode('A');fit()}
@@ -518,7 +548,7 @@ function focusObj(){if(!work||p.empty)return;orbit.c=pose(current()).slice(0,3);
 function gizmo(){
 let el=$('handles'),use=work&&p.objects&&!L()&&!p.empty&&!playing&&current().on&&tool===0
 el.style.display=use?'block':'none';if(!use)return
-let point=pose(current()).slice(0,3),[x,y,d]=project(point)
+let point=pose(evaluated(p).objects[p.active]).slice(0,3),[x,y,d]=project(point)
 if(d<=0){el.innerHTML='';return}
 let size=115/Math.max(z,.25)/.65*.65,colors=['#ff5147','#84ef63','#4aa7ff'],vec=basis.map(a=>{let [i,j]=project(addV(point,a,size*d/922.5));return [i-x,j-y]})
 let h='<g transform="translate('+x+' '+y+')">'
@@ -533,17 +563,17 @@ el.innerHTML=h+'<circle data-h="free" r="10" fill="white" stroke="#333" stroke-w
 function beginHandle(e){
 if(e.button||e.altKey||e.ctrlKey||e.shiftKey||!e.target.closest('[data-h]'))return
 let mode=e.target.closest('[data-h]').dataset.h,[x,y]=point(e)
-stop();canvas.setPointerCapture(e.pointerId);gesture={k:0,x,y,tr:pose(current()).slice(),handle:mode,cam:camera()}
+stop();canvas.setPointerCapture(e.pointerId);gesture={k:0,x,y,tr:pose(current()).slice(),offset:displayOffset(),handle:mode,cam:camera()}
 }
 function workMove(g,x,y){
-let cam=g.cam,mode=g.handle||'free',n=+mode[1],origin=g.tr.slice(0,3),normal=cam.fw
+let cam=g.cam,mode=g.handle||'free',n=+mode[1],origin=g.tr.slice(0,3).map((v,i)=>v+(g.offset?.[i]||0)),normal=cam.fw
 if(mode[0]=='p')normal=basis[n]
 if(mode[0]=='a')normal=addV(cam.fw,basis[n],-cam.fw[n])
 let from=intersect(g.x,g.y,origin,normal,cam),to=intersect(x,y,origin,normal,cam)
 if(!from||!to)return
 let delta=addV(to,from,-1)
 if(mode[0]=='a')delta=basis[n].map(v=>v*delta[n])
-put([...addV(origin,delta),g.tr[3]]);draw()
+put([...addV(g.tr.slice(0,3),delta),g.tr[3]]);draw()
 }
 function selectWhole(i){if(![5,31].includes(i))internal=false;if(!internal&&[5,31].includes(i)){p.multi=[5,31];p.active=i;p.anchor=i;p.empty=false}else selectMany(i)}
 function inside3(){internal=!internal;selectWhole(p.active);cycle=null;render()}
@@ -560,7 +590,7 @@ $('workInfo').hidden=!w;$('where').style.top=p.objects?'36px':'3px'
 $('thumb').hidden=$('frameLabel').hidden=!p.objects
 $('frameLabel').textContent=w?'完成画面':'シーン'
 if(p.objects&&!w&&!comparing()){
-  const key=JSON.stringify([orbit,p.objects,t,p.eye,p.amount,p.tone])
+  const key=JSON.stringify([orbit,p.network,p.objects,t,p.eye,p.amount,p.tone])
   if(key!==thumbKey){
     work=true
     try {
@@ -570,7 +600,7 @@ if(p.objects&&!w&&!comparing()){
   }
 }
 if(w&&!camDrag&&(!(playing||gesture?.started)||performance.now()-lastThumb>170)){lastThumb=performance.now();
-let key=JSON.stringify([p.objects,t,p.eye,p.amount,p.tone,p.layers])
+let key=JSON.stringify([p.network,p.objects,t,p.eye,p.amount,p.tone,p.layers])
 if(key!==thumbKey){let c=$('thumb').getContext('2d');outputOnly=true;try{compose(print3,p);c.drawImage(print3,0,0,320,180);thumbKey=key}finally{outputOnly=false}}}
 gizmo()}
 let lastThumb=0;let print3=document.createElement('canvas'),thumbKey=''
@@ -591,7 +621,7 @@ canvas.addEventListener('lostpointercapture',()=>{if(camDrag){camDrag=null;draw(
 
 let maskKey='',pixels,outlineKey='',lastWheel=0,axis3='xy',keepXY=true
 function sceneMask(){
-let key=JSON.stringify([work?orbit:null,p.eye,p.objects.map(a=>[a.on,a.mesh??a.id,pose(a),a.yaw,layers3(a).find(f=>f.id==7)?[t,a.stack]:null])])
+let key=JSON.stringify([work?orbit:null,p.eye,t,p.network,p.objects.map(a=>[a.on,a.mesh??a.id,pose(a),a.yaw,layers3(a).find(f=>f.id==7)?[t,a.stack]:null])])
 if(key!==maskKey){pixels=sea.draw(p,-1,-1);maskKey=key}
 return pixels
 }
@@ -623,7 +653,23 @@ e.preventDefault();idx=-1;rowSweep={add:!selection().includes(i),seen:new Set(),
 function rowAt(e){let row=document.elementFromPoint(e.clientX,e.clientY)?.closest('button.grow');return +(row?.getAttribute('onclick')?.match(/^choose3\((\d+)/)?.[1]??-1)}
 window.addEventListener('pointermove',e=>{if(!rowSweep||!(e.buttons&1))return;let i=rowAt(e);if(i<0||i===rowSweep.last)return;let rows=order3(),a=rows.indexOf(rowSweep.last),b=rows.indexOf(i),step=Math.sign(b-a);for(let n=a+step;n!==b+step;n+=step)sweep3(rows[n],rowSweep);rowSweep.last=i;markRows()})
 for(let k of ['pointerup','pointercancel','blur'])window.addEventListener(k,()=>{if(rowSweep){rowSweep=null;setTool(0)}})
-function nearer(tr,d){let n=tr.slice(),step=Math.min(d,11.8-Math.max(...selection().map(i=>pose(p.objects[i])[2]))+pose(current())[2]-tr[2]);n[2]+=step;if(keepXY){let factor=(12-n[2])/(12-tr[2]);n[0]*=factor;n[1]=p.eye+(tr[1]-p.eye)*factor}return n}
+function displayOffset(scene=evaluated(p)){
+  const raw=pose(current())
+  return pose(scene.objects[p.active]).map((v,i)=>v-raw[i])
+}
+function nearer(tr,d){
+  const scene=evaluated(p), [x,y,z]=displayOffset(scene)
+  const nearest=Math.max(...selection().map(i=>pose(scene.objects[i])[2]))
+  const n=tr.slice()
+  n[2]+=Math.min(d,11.8-nearest+pose(current())[2]-tr[2])
+  if(keepXY){
+    // 投影後の位置を保って移動し、ノードの加算分を引いて手動値に戻す。
+    const factor=(12-n[2]-z)/(12-tr[2]-z)
+    n[0]=(tr[0]+x)*factor-x
+    n[1]=scene.eye+(tr[1]+y-scene.eye)*factor-y
+  }
+  return n
+}
 function depthMove(delta){put(nearer(pose(current()),delta));draw()}
 function placeUI(){
 let div=$('prop').querySelector('.coords')
@@ -637,24 +683,27 @@ for(let el of [yaw]){el.onpointerdown=()=>{stop();snapshot()};el.onkeydown=e=>{i
 yaw.oninput=()=>{let d=+yaw.value-(current().yaw||0);for(let i of selection()){let a=p.objects[i];a.yaw=((a.yaw||0)+d+540)%360-180}draw()}
 }
 function writePose(a,tr){if(allKeys&&Object.keys(a.keys).length){let prev=pose(a);for(let k in a.keys)a.keys[k]=a.keys[k].map((v,j)=>j==3?v*tr[3]/prev[3]:v+tr[j]-prev[j]);a.tr=tr;return}a.tr=tr;if(Object.keys(a.keys).length)a.keys[t]=tr}
-function put(tr){let prev=pose(current()),ids=selection(),dz=Math.min(tr[2]-prev[2],11.8-Math.max(...ids.map(i=>pose(p.objects[i])[2])))
+function put(tr){let prev=pose(current()),ids=selection(),scene=evaluated(p),dz=Math.min(tr[2]-prev[2],11.8-Math.max(...ids.map(i=>pose(scene.objects[i])[2])))
 for(let i of ids){let a=p.objects[i],v=pose(a);writePose(a,[v[0]+tr[0]-prev[0],v[1]+tr[1]-prev[1],v[2]+dz,v[3]*tr[3]/prev[3]])}}
 function start3(i,e){
-if(i<0){gesture=null;p.empty=true;cycle=null;render();return}
+if(i<0){
+  if(!work){gesture.k=9;gesture.blank=true;return}
+  gesture=null;p.empty=true;cycle=null;render();return
+}
 if(e.shiftKey||e.ctrlKey||e.metaKey){
 let add=!selection().includes(i);selectMany(i,e)
 if(!e.shiftKey)Object.assign(gesture,{sweep:true,seen:new Set([i]),add});else gesture=null
 render();focus3();return}
 gesture.pick=i;gesture.cam=camera()
 if(selection().includes(i)&&selection().length>1)p.active=i;else selectWhole(i)
-gesture.tr=pose(current()).slice();gesture.axis=axis3
+gesture.tr=pose(current()).slice();gesture.offset=displayOffset();gesture.axis=axis3
 render();focus3()
 }
 function move3(g,x,y){
 if(g.sweep){let n=Math.max(1,Math.ceil(Math.hypot(x-g.x,y-g.y)/5)),change=false;for(let j=1;j<=n;j++)change=sweep3(hit3(Math.round(g.x+(x-g.x)*j/n),Math.round(g.y+(y-g.y)*j/n)),g)||change;g.x=x;g.y=y;if(change){render();focus3()}return}
 if(!g.started&&Math.hypot(x-g.x,y-g.y)<4)return
 if(!g.started){snapshot();g.started=true;cycle=null}
-if(work){workMove(g,x,y);return}let tr=g.tr.slice(),dist=12-tr[2],u=(g.x-800)/922.5,v=(450-g.y)/922.5
+if(work){workMove(g,x,y);return}let tr=g.tr.slice(),dist=12-tr[2]-(g.offset?.[2]||0),u=(g.x-800)/922.5,v=(450-g.y)/922.5
 if(g.axis==='z')tr=nearer(tr,(y-g.y)*Math.max(.006,dist/520))
 else{
 let ny=v+(g.axis==='x'?0:g.y-y)/922.5,nu=u+(x-g.x)/922.5
@@ -828,42 +877,781 @@ dragOn($('vertical'), () => {
   }
 })
 
-// ノードの座標は配置ごとに保持する
-let graphs = {}
-function resetGraph(){ delete graphs[layout.place]; drawGraph() }
+// 端子の定義。入力が空の時間端子には再生時刻（秒）を使う。
+const kinds = {
+  number:['数',{value:['値',1]}],
+  color:['色',{value:['色','#ff7657']},'color'],
+  time:['時間',{}],
+  wave:['波',{time:['時間',null],period:['周期（秒）',3],amplitude:['振れ幅',1],phase:['位相（度）',0]}],
+  noise:['ゆらぎ',{time:['時間',null],seed:['種',1],speed:['速さ',2],amount:['量',1]}],
+  math:['計算',{a:['左',0],b:['右',1]}],
+  range:['範囲を変える',{value:['値',0],min:['入力の下限',-1],max:['入力の上限',1],low:['出力の下限',0],high:['出力の上限',100]}],
+  smooth:['なめらかに',{value:['値',0],start:['入り',0],end:['抜き',1]}],
+  mix:['色を混ぜる',{a:['色１','#ff7657'],b:['色２','#83cde1'],ratio:['割合',.5]},'color'],
+  object:['物体',{x:['左右'],y:['高さ'],z:['奥行き'],scale:['倍率'],yaw:['回転'],color:['色']},null],
+  effect:['物体の効果',{power:['強さ']},null],
+  screen:['画面全体',{amount:['色調の強さ'],eye:['視点の高さ']},null]
+}
+const outputType = type => kinds[type].length===2?'number':kinds[type][2]
+const inputs = type => kinds[type][1]
+const inputType = (type,key) => key==='color'||typeof inputs(type)[key][1]==='string'?'color':'number'
+const compatible = (type,data) => Object.keys(inputs(type)).filter(k=>inputType(type,k)===data)
+const wireColor = data => data==='number'?'#28749c':'#bc5633'
+const graphModel = () => p.network
+const findNode = id => graphModel().nodes.find(n=>n.id===Number(id))
+const incoming = (id,key) => graphModel().edges.find(e=>e.to===id && e.port===key)
+function makeNode(type,x,y,object=p.active){
+  const model=graphModel()
+  const values={}
+  for(const [key,[,v]] of Object.entries(inputs(type))) if(v!=null) values[key]=v
+  const n={id:model.next++,type,x,y,values}
+  if(type==='object'||type==='effect') n.object=object
+  if(type==='effect') n.effect=layers3(p.objects[object])[0]?.id || 13
+  if(type==='math') n.op=0
+  model.nodes.push(n)
+  return n
+}
+function seedGraph(){
+  p.network={nodes:[],edges:[],next:1}
+  makeNode('time',0,0)
+  makeNode('wave',226,0)
+  makeNode('object',460,0,32)
+  makeNode('range',695,0)
+  makeNode('effect',925,0,32).effect=13
+  p.network.edges=[
+    {from:1,to:2,port:'time'},{from:2,to:3,port:'y'},
+    {from:2,to:4,port:'value'},{from:4,to:5,port:'power'}
+  ]
+  p.objects[32].stack=[{id:13,power:0}]
+}
+seedGraph()
+function createsLoop(edges,from,to){
+  const pending=[to], seen=new Set()
+  while(pending.length){
+    const id=pending.pop()
+    if(id===from) return true
+    if(seen.has(id)) continue
+    seen.add(id)
+    for(const e of edges) if(e.from===id) pending.push(e.to)
+  }
+  return false
+}
+function validNetwork(q){
+  const g=q.network
+  if(!g || !Array.isArray(g.nodes)||!Array.isArray(g.edges)||!Number.isSafeInteger(g.next)) return false
+  const ids=new Map()
+  for(const n of g.nodes){
+    if(!Object.hasOwn(kinds,n.type)||!Number.isSafeInteger(n.id)||n.id>=g.next||ids.has(n.id)||
+      !Number.isFinite(n.x)||!Number.isFinite(n.y)||!n.values) return false
+    if(['effect','object'].includes(n.type)&&!q.objects[n.object]) return false
+    if(n.type==='effect' && (!Number.isInteger(n.effect)||!effects[n.effect])) return false
+    for(const [key,[,v]] of Object.entries(inputs(n.type))){
+      if(typeof v==='number'&&!Number.isFinite(n.values[key])) return false
+      if(typeof v==='string'&&!/^#[a-f0-9]{6}$/i.test(n.values[key])) return false
+    }
+    ids.set(n.id,n.type)
+  }
+  return g.edges.every(e=>ids.has(e.from)&&ids.has(e.to)&&
+    compatible(ids.get(e.to),outputType(ids.get(e.from))).includes(e.port)&&!createsLoop(g.edges,e.from,e.to))
+}
+function evaluator(g,frame){
+  const cache=new Map(), byId=new Map(g.nodes.map(n=>[n.id,n]))
+  const sources=new Map(g.edges.map(e=>[e.to+':'+e.port,e.from]))
+  function read(n,k){
+    const id=sources.get(n.id+':'+k)
+    return id==null ? n.values[k] ?? (k==='time'?frame/30:undefined) : compute(byId.get(id))
+  }
+  function compute(n){
+    if(cache.has(n.id)) return cache.get(n.id)
+    const v=k=>read(n,k)
+    let result
+    switch(n.type){
+      case 'number': case 'color': result=v('value'); break
+      case 'time': result=frame/30; break
+      case 'wave':
+        result=v('amplitude')*Math.sin(2*Math.PI*(v('time')/Math.max(.001,Math.abs(v('period')))+v('phase')/360))
+        break
+      case 'noise': {
+        const x=v('time')*v('speed'), i=Math.floor(x), f=x-i
+        const sample=j=>{
+          const a=Math.sin(j*127.1+v('seed')*311.7)*43758.5453
+          return (a-Math.floor(a))*2-1
+        }
+        result=(sample(i)+(sample(i+1)-sample(i))*f*f*(3-2*f))*v('amount')
+        break
+      }
+      case 'math': {
+        const a=v('a'),b=v('b')
+        result=[a+b,a-b,a*b,b===0?0:a/b][n.op]
+        break
+      }
+      case 'range': {
+        const f=(v('value')-v('min'))/(v('max')-v('min')||1)
+        result=v('low')+f*(v('high')-v('low'))
+        break
+      }
+      case 'smooth': {
+        const x=cl((v('value')-v('start'))/(v('end')-v('start')||1),0,1)
+        result=x*x*(3-2*x)
+        break
+      }
+      case 'mix': {
+        const part=(key,i)=>parseInt(v(key).slice(i,i+2),16)
+        result='#'+[1,3,5].map(i=>Math.round(part('a',i)+(part('b',i)-part('a',i))*cl(v('ratio'),0,1)).toString(16).padStart(2,'0')).join('')
+        break
+      }
+    }
+    if(typeof result==='number'&&!Number.isFinite(result)) result=0
+    cache.set(n.id,result)
+    return result
+  }
+  return {read,compute}
+}
+// 元のキーと手動設定は変更しない。描画、比較、当たり判定で同じ計算を使う。
+function evaluated(q,frame=t){
+  if(!q.network) return q
+  const result={...q,objects:q.objects.slice()}
+  const {read}=evaluator(q.network,frame)
+  for(const n of q.network.nodes){
+    if(outputType(n.type)) continue
+    if(n.type==='screen'){
+      if(read(n,'amount')!=null) result.amount=cl(read(n,'amount'),0,100)
+      if(read(n,'eye')!=null) result.eye=read(n,'eye')
+      continue
+    }
+    const base=result.objects[n.object]
+    if(!base) continue
+    const o={...base}
+    result.objects[n.object]=o
+    if(n.type==='effect'){
+      const power=read(n,'power')
+      if(power==null) continue
+      o.stack=layers3(o).map(f=>({...f}))
+      let fx=o.stack.find(f=>f.id===n.effect)
+      if(!fx && o.stack.length<8) o.stack.push(fx={id:n.effect})
+      if(fx) fx.power=cl(power,0,100)
+    } else {
+      const offsets=['x','y','z','scale'].map(k=>read(n,k))
+      if(offsets.some(v=>v!=null)){
+        o.tr=pose(o,frame).map((a,i)=>a+(offsets[i]??0))
+        o.tr[3]=Math.max(.001,o.tr[3])
+        o.keys={}
+      }
+      if(read(n,'yaw')!=null) o.yaw=(o.yaw||0)+read(n,'yaw')
+      if(read(n,'color')!=null){ o.color=read(n,'color'); o.mix=100 }
+    }
+  }
+  return result
+}
+function objectValue(name){
+  const o=evaluated(p).objects?.find(o=>o.name===name)
+  if(!o) return null
+  const [x,y,z,scale]=pose(o)
+  return {position:[x,y,z],x,y,z,scale,rotation:o.yaw||0,yaw:o.yaw||0,color:o.color,effects:copy(layers3(o))}
+}
+let graphs={}, selectionIds=new Set(), selectedEdge=null, clipboard=null
+const plane=$('graph'), world=$('world'), paths=$('paths')
+const block=id=>$('block'+id)
+const viewKey=()=>full==='nodes'?'full':layout.place
+const view=()=>graphs[viewKey()]??={x:18,y:10,zoom:1}
+function localPoint(x,y){
+  const r=plane.getBoundingClientRect(), v=view()
+  return {x:(x-r.left-v.x)/v.zoom,y:(y-r.top-v.y)/v.zoom}
+}
+function nodeRect(id){ return block(id)?.getBoundingClientRect().toJSON()??null }
+function portPoint(id,key){
+  const b=block(id)?.querySelector('[data-port="'+key+'"]')
+  if(!b) return null
+  const r=b.getBoundingClientRect()
+  return {x:r.left+r.width/2,y:r.top+r.height/2}
+}
+function socket(n,key,type){
+  const b=document.createElement('button')
+  b.className='socket'+(key==='out'?' out':'')
+  b.dataset.port=key
+  b.dataset.id=n.id
+  b.dataset.type=type
+  b.style.setProperty('--port',wireColor(type))
+  b.title=(key==='out'?'出力':inputs(n.type)[key][0])+'（'+(type==='color'?'色':'数')+'）　Alt+クリックで外す'
+  return b
+}
+function nodeElement(n){
+  const el=document.createElement('div')
+  el.className='block'
+  el.id='block'+n.id
+  el.dataset.node=n.id
+  const title=document.createElement('strong')
+  title.textContent=kinds[n.type][0]
+  el.append(title)
+  function selectField(key,options){
+    const field=document.createElement('select')
+    options.forEach(([id,name])=>field.add(new Option(name,id)))
+    field.value=n[key]
+    field.onchange=()=>{
+      snapshot()
+      n[key]=Number(field.value)
+      field.blur()
+      graphChanged()
+    }
+    el.append(field)
+  }
+  if(n.object!=null) selectField('object',p.objects.map((o,i)=>[i,o.name]))
+  if(n.type==='effect') selectField('effect',effects.map((v,i)=>[i,v]).slice(1))
+  if(n.type==='math') selectField('op',['足す','引く','掛ける','割る'].map((s,i)=>[i,s]))
+  if(outputType(n.type)){
+    const row=document.createElement('label')
+    row.append('出力',document.createElement('output'),socket(n,'out',outputType(n.type)))
+    el.append(row)
+  }
+  for(const [key,[label,v]] of Object.entries(inputs(n.type))){
+    const row=document.createElement('label')
+    row.append(socket(n,key,inputType(n.type,key)),label)
+    if(v!=null){
+      const field=document.createElement('input')
+      field.type=typeof v==='string'?'color':'text'
+      field.value=n.values[key]
+      field.setAttribute('aria-label',label)
+      field.dataset.param=key
+      let editing=false
+      field.oninput=()=>{
+        const value=field.type==='color'?field.value:Number(field.value)
+        if(field.type==='text'&&!Number.isFinite(value)) return
+        if(!editing) snapshot()
+        editing=true
+        n.values[key]=value
+        updatePicture()
+      }
+      field.onblur=()=>{ editing=false; field.value=n.values[key] }
+      field.onkeydown=e=>{if(!e.isComposing && e.key==='Enter') field.blur()}
+      row.append(field)
+    }
+    el.append(row)
+  }
+  if(['wave','noise','range'].includes(n.type)){
+    const plot=document.createElement('canvas')
+    plot.width=150
+    plot.height=30
+    el.append(plot)
+  }
+  world.append(el)
+  return el
+}
+function refreshValues(curves=false){
+  if(!p.network || $('nodes').hidden) return
+  const calc=evaluator(p.network,t)
+  for(const field of document.querySelectorAll('.virtual input')){
+    const target=targetNode('power',+field.dataset.effect)
+    if(target) field.value=calc.read(target,'power')
+  }
+  let samples
+  for(const n of p.network.nodes){
+    const el=block(n.id), out=el?.querySelector('output')
+    if(!out) continue
+    const v=calc.compute(n)
+    out.textContent=typeof v==='string'?v:Number(v.toFixed(3))
+    const plot=el.querySelector('canvas')
+    if(!plot) continue
+    const ctx=plot.getContext('2d')
+    if(curves||!plot.series){
+      samples??=Array.from({length:61},(_,i)=>evaluator(p.network,i*3))
+      plot.series=samples.map(s=>s.compute(n))
+    }
+    const a=plot.series, min=Math.min(...a), span=Math.max(...a)-min
+    ctx.clearRect(0,0,150,30)
+    ctx.beginPath()
+    a.forEach((v,i)=>ctx.lineTo(i*2.5,span?27-24*(v-min)/span:15))
+    ctx.strokeStyle='#393936'
+    ctx.stroke()
+    ctx.fillStyle='#ce311d'
+    ctx.fillRect(t/180*150,0,2,30)
+  }
+}
+
+let shownModel=null, modelNames='', graphFrame=0
+function updatePicture(){
+  lastScene=thumbKey=maskKey=outlineKey=''
+  if(!graphFrame) graphFrame=requestAnimationFrame(()=>{
+    graphFrame=0
+    refreshValues(true)
+    draw()
+  })
+}
+function graphChanged(){
+  selectedEdge=null
+  drawGraph()
+  bindProperties()
+  updatePicture()
+}
+function graphTransform(){
+  const v=view()
+  world.style.transform='translate('+v.x+'px,'+v.y+'px) scale('+v.zoom+')'
+  plane.style.backgroundPosition=v.x+'px '+v.y+'px'
+  plane.style.backgroundSize=20*v.zoom+'px '+20*v.zoom+'px'
+}
+function frameNodes(selected=false){
+  const nodes=graphModel()?.nodes.filter(n=>!selected||selectionIds.has(n.id))
+  if(!nodes?.length) return
+  const x=Math.min(...nodes.map(n=>n.x)), y=Math.min(...nodes.map(n=>n.y))
+  const w=Math.max(...nodes.map(n=>n.x+174))-x
+  const h=Math.max(...nodes.map(n=>n.y+block(n.id).offsetHeight))-y+18
+  const zoom=cl(Math.min((plane.clientWidth-34)/w,(plane.clientHeight-12)/h),.01,1.2)
+  Object.assign(view(),{zoom,x:plane.clientWidth/2-(x+w/2)*zoom,y:plane.clientHeight/2-(y+h/2-18)*zoom})
+  graphTransform()
+}
+function resetGraph(){ frameNodes() }
+function markSelection(){
+  for(const el of world.querySelectorAll('.block')) el.classList.toggle('selected',selectionIds.has(+el.dataset.node))
+  for(const path of paths.children) path.classList.toggle('chosen',path.edge===selectedEdge)
+}
+function linePath(a,b){
+  const radius=Math.max(40,Math.abs(a.x-b.x)*.45)
+  return 'M'+a.x+' '+a.y+' C'+(a.x+radius)+' '+a.y+' '+(b.x-radius)+' '+b.y+' '+b.x+' '+b.y
+}
+function anchor(n,key){
+  const b=block(n.id).querySelector('[data-port="'+key+'"]')
+  return {x:n.x+(key==='out'?174:0),y:n.y+b.parentElement.offsetTop+13}
+}
+function newPath(type){
+  const path=document.createElementNS('http://www.w3.org/2000/svg','path')
+  path.setAttribute('stroke',wireColor(type))
+  paths.append(path)
+  return path
+}
+function positionNodes(){
+  for(const n of graphModel().nodes) block(n.id).style.transform='translate('+n.x+'px,'+n.y+'px)'
+  for(const path of paths.children){
+    const e=path.edge
+    if(!e) continue
+    const a=anchor(findNode(e.from),'out'), b=anchor(findNode(e.to),e.port)
+    const obstacle=graphModel().nodes.find(n=>n.x>a.x&&n.x+174<b.x&&n.y<=a.y&&n.y+block(n.id).offsetHeight>=a.y)
+    if(obstacle){
+      const y=obstacle.y-14
+      path.setAttribute('d','M'+a.x+' '+a.y+' Q'+(a.x+20)+' '+y+' '+(a.x+50)+' '+y+
+        ' H'+(b.x-45)+' Q'+(b.x-20)+' '+y+' '+b.x+' '+b.y)
+    } else path.setAttribute('d',linePath(a,b))
+  }
+}
 function drawGraph(){
   if($('nodes').hidden) return
-  const svg = $('graph'), w = svg.clientWidth, h = svg.clientHeight
-  const small = layout.place === 'B'
-  const g = graphs[layout.place] ??= {x:0,y:0,zoom:1,points:small ?
-    [[.16,.25],[.5,.25],[.84,.25],[.84,.74],[.5,.74],[.16,.74]] :
-    [[.09,.5],[.27,.28],[.27,.72],[.49,.5],[.7,.5],[.9,.5]]}
-  const names = ['素材','光','影','合成','色調','出力']
-  const links = small ? [[0,1],[1,2],[2,3],[3,4],[4,5]] : [[0,1],[0,2],[1,3],[2,3],[3,4],[4,5]]
-  const points = g.points.map(([x,y]) => [x*w*g.zoom+g.x,y*h*g.zoom+g.y])
-  svg.innerHTML = links.map(([a,b]) => '<path stroke="#393936" stroke-width="2" d="M'+points[a]+' L'+points[b]+'"/>').join('') +
-    points.map(([x,y],i) => '<g data-index="'+i+'" transform="translate('+x+' '+y+') scale('+g.zoom+')">'+
-      '<rect x="-34" y="-13" width="68" height="26" rx="3" fill="#393936"/>'+
-      '<text text-anchor="middle" y="4">'+names[i]+'</text><circle cx="-34" r="4" fill="#fa5036"/></g>').join('')
-}
-dragOn($('graph'), e => {
-  const g = graphs[layout.place], i = e.target.closest('g')?.dataset.index
-  const [a,b] = g.points[i] || [g.x,g.y]
-  return (x,y) => {
-    if(i == null){ g.x = a+x; g.y = b+y }
-    else g.points[i] = [a+x/($('graph').clientWidth*g.zoom),b+y/($('graph').clientHeight*g.zoom)]
-    drawGraph()
+  const g=graphModel(), names=JSON.stringify(p.objects?.map(o=>o.name))
+  if(shownModel!==g || modelNames!==names){
+    world.querySelectorAll('.block').forEach(el=>el.remove())
+    paths.replaceChildren()
+    shownModel=g
+    modelNames=names
+    selectedEdge=null
   }
-})
-$('graph').onwheel = e => {
-  e.preventDefault()
-  const g = graphs[layout.place], r = $('graph').getBoundingClientRect()
-  const zoom = cl(g.zoom*(e.deltaY<0?1.15:1/1.15),.5,4)
-  g.x += (e.clientX-r.left-g.x)*(1-zoom/g.zoom)
-  g.y += (e.clientY-r.top-g.y)*(1-zoom/g.zoom)
-  g.zoom = zoom
-  drawGraph()
+  $('addNode').disabled=!g
+  if(!g) return
+  const fit=!graphs[viewKey()]
+  world.querySelectorAll('.block').forEach(el=>{ if(!findNode(el.dataset.node)) el.remove() })
+  for(const n of g.nodes){
+    const el=block(n.id)||nodeElement(n)
+    for(const b of el.querySelectorAll('.socket')){
+      const key=b.dataset.port
+      const used=key==='out'?g.edges.some(e=>e.from===n.id):!!incoming(n.id,key)
+      b.classList.toggle('wired',used)
+      b.parentElement.classList.toggle('wired-row',used)
+    }
+  }
+  paths.replaceChildren()
+  for(const e of g.edges) newPath(outputType(findNode(e.from).type)).edge=e
+  positionNodes()
+  markSelection()
+  if(fit) frameNodes()
+  else graphTransform()
+  refreshValues(true)
 }
+function ensureGraph(){
+  if(shownModel!==p.network || modelNames!==JSON.stringify(p.objects?.map(o=>o.name))) drawGraph()
+  bindProperties()
+}
+function targetNode(key,effect,object=p.active){
+  const matches=graphModel().nodes.filter(n=>n.object===object && (effect?n.type==='effect'&&n.effect===effect:n.type==='object'))
+  return matches.find(n=>incoming(n.id,key)) || matches[0]
+}
+function bindProperties(){
+  if(!p.network||L()||p.empty||!$('yaw3')) return
+  function bind(input,key,effect){
+    if(!input) return
+    const node=targetNode(key,effect)
+    const wired=node && incoming(node.id,key)
+    let b=input.parentElement.querySelector('.bind')
+    if(!b){
+      b=document.createElement('button')
+      b.className='bind'
+      input.before(b)
+    }
+    b.title=(wired?'ノードへ移動':'ノードで動かす')+'（'+(effect?effects[effect]:inputs('object')[key][0])+'）'
+    b.textContent=wired?'●':'○'
+    b.classList.toggle('on',!!wired)
+    b.dataset.key=key
+    b.onclick=e=>{
+      e.preventDefault()
+      mode('ノード')
+      let n=node
+      if(!n){
+        snapshot()
+        const right=Math.max(0,...graphModel().nodes.map(n=>n.x+Math.max(500,plane.clientWidth*1.6)))
+        n=makeNode(effect?'effect':'object',right,0)
+        if(effect) n.effect=effect
+        graphChanged()
+      }
+      selectionIds=new Set([n.id])
+      selectedEdge=null
+      markSelection()
+      frameNodes(true)
+      world.querySelectorAll('.target').forEach(el=>el.classList.remove('target'))
+      block(n.id).querySelector('[data-port="'+key+'"]').parentElement.classList.add('target')
+      view().x+=Math.min(plane.clientWidth*.22,190)
+      graphTransform()
+      plane.focus({preventScroll:true})
+    }
+  }
+  ;['x','y','z','scale'].forEach((key,i)=>bind($('xyz'+i),key))
+  bind($('yaw3'),'yaw')
+  bind($('pick3'),'color')
+  // 効果をノード側から追加した場合にも、設定から接続先へ戻れるようにする。
+  const box=$('stackBox')
+  box?.querySelectorAll('.virtual').forEach(row=>row.remove())
+  const shown=new Set(layers3(current()).map(f=>f.id))
+  for(const n of graphModel().nodes){
+    if(!box||n.type!=='effect'||n.object!==p.active||shown.has(n.effect)||!incoming(n.id,'power')) continue
+    const row=document.createElement('div')
+    row.className='fxrow virtual'
+    const name=document.createElement('b')
+    name.textContent=effects[n.effect]
+    row.append(name,' 強さ ')
+    const value=document.createElement('input')
+    value.type='range'
+    value.disabled=true
+    value.dataset.effect=n.effect
+    value.value=evaluator(graphModel(),t).read(n,'power')
+    row.append(value)
+    box.append(row)
+    shown.add(n.effect)
+  }
+  for(const row of document.querySelectorAll('#stackBox .fxrow')) bind(row.querySelector('input'),'power',effects.indexOf(row.querySelector('b').textContent))
+}
+function connect(from,to,port){
+  const g=graphModel()
+  if(createsLoop(g.edges,from,to)){ notify('輪になるため接続できません'); return false }
+  if(outputType(findNode(from).type)!==inputType(findNode(to).type,port)) return false
+  g.edges=g.edges.filter(e=>e.to!==to||e.port!==port)
+  g.edges.push({from,to,port})
+  return true
+}
+function removeWire(id,key){
+  const g=graphModel()
+  const kept=g.edges.filter(e=>key==='out'?e.from!==id:e.to!==id||e.port!==key)
+  if(kept.length!==g.edges.length){ snapshot(); g.edges=kept; graphChanged() }
+}
+function addAt(type,at,origin=null,object=p.active){
+  snapshot()
+  const n=makeNode(type,at.x,at.y,object)
+  if(type==='wave' && origin?.port==='yaw') n.values.amplitude=15
+  if(origin){
+    if(origin.port==='out') connect(origin.id,n.id,compatible(type,origin.type)[0])
+    else connect(n.id,origin.id,origin.port)
+  }
+  selectionIds=new Set([n.id])
+  graphChanged()
+  plane.focus({preventScroll:true})
+  return n
+}
+const menu=$('nodeMenu'), nodeQuery=$('nodeQuery')
+function closeMenu(){menu.hidden=true}
+function openMenu(x,y,origin=null){
+  if(!p.network) return
+  const at=localPoint(x,y)
+  at.x-=origin ? (origin.port==='out'?0:174) : 87
+  at.y-=39
+  const options=Object.keys(kinds).filter(type=>!origin || (origin.port==='out'?
+    compatible(type,origin.type).length:outputType(type)===origin.type))
+  menu.hidden=false
+  menu.style.left=cl(x,0,innerWidth-216)+'px'
+  menu.style.top=cl(y,0,innerHeight-300)+'px'
+  nodeQuery.value=''
+  let index=0
+  const choices=$('nodeChoices')
+  function highlightNode(){
+    Array.from(choices.children).forEach((b,i)=>b.classList.toggle('on',i===index))
+    choices.children[index]?.scrollIntoView({block:'nearest'})
+  }
+  nodeQuery.oninput=()=>{
+    index=0
+    choices.replaceChildren()
+    for(const type of options){
+      const name=kinds[type][0]
+      if(!name.includes(nodeQuery.value.trim())) continue
+      const b=document.createElement('button')
+      b.textContent=name
+      b.onclick=()=>{
+        closeMenu()
+        const n=addAt(type,at,origin)
+        const r=nodeRect(n.id), bounds=plane.getBoundingClientRect()
+        const v=view()
+        v.x+=Math.max(0,bounds.left+16-r.left)-Math.max(0,r.right-bounds.right+16)
+        v.y+=Math.max(0,bounds.top+4-r.top)-Math.max(0,r.bottom-bounds.bottom+4)
+        graphTransform()
+      }
+      choices.append(b)
+    }
+    highlightNode()
+  }
+  nodeQuery.onkeydown=e=>{
+    if(e.isComposing||e.keyCode===229) return
+    if(e.key==='Escape'){ closeMenu(); plane.focus() }
+    if(e.key==='Enter') choices.children[index]?.click()
+    if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+      e.preventDefault()
+      index=cl(index+(e.key==='ArrowUp'?-1:1),0,choices.children.length-1)
+      highlightNode()
+    }
+  }
+  nodeQuery.oninput()
+  nodeQuery.focus()
+}
+function centerMenu(){
+  const r=plane.getBoundingClientRect()
+  openMenu(r.left+r.width/2,r.top+r.height/2)
+}
+$('addNode').onclick=centerMenu
+window.addEventListener('pointerdown',e=>{if(!menu.contains(e.target)) closeMenu()},true)
+plane.ondblclick=e=>{if(e.target===plane) openMenu(e.clientX,e.clientY)}
+plane.oncontextmenu=e=>e.preventDefault()
+plane.onwheel=e=>{
+  e.preventDefault()
+  if(!p.network) return
+  const v=view()
+  if(!e.ctrlKey && (e.deltaX || (e.deltaMode===0&&Math.abs(e.deltaY)<40))){
+    v.x-=e.deltaX
+    v.y-=e.deltaY
+  } else {
+    const at=localPoint(e.clientX,e.clientY)
+    const zoom=cl(v.zoom*Math.exp(-Math.sign(e.deltaY)*.16),.01,3)
+    v.x+=at.x*(v.zoom-zoom)
+    v.y+=at.y*(v.zoom-zoom)
+    v.zoom=zoom
+  }
+  graphTransform()
+}
+function trackPointer(e,move,end){
+  e.preventDefault()
+  plane.setPointerCapture(e.pointerId)
+  plane.onpointermove=move
+  plane.onpointerup=up=>{
+    plane.onpointerup=plane.onpointermove=null
+    end(up)
+  }
+}
+function pullWire(e,button){
+  const {port,type}=button.dataset, id=+button.dataset.id
+  if(e.altKey) return removeWire(id,port)
+  const from=port==='out', existing=!from&&incoming(id,port)
+  const candidates=[...world.querySelectorAll('.socket')].filter(b=>
+    (b.dataset.port==='out')!==from && b.dataset.type===type)
+  candidates.forEach(b=>b.classList.add('possible'))
+  const line=newPath(type), start=anchor(findNode(id),port)
+  line.style.pointerEvents='none'
+  let nearest
+  function move(ev){
+    nearest?.classList.remove('snap')
+    nearest=null
+    let distance=18
+    for(const b of candidates){
+      const r=b.getBoundingClientRect()
+      const d=Math.hypot(ev.clientX-r.left-r.width/2,ev.clientY-r.top-r.height/2)
+      if(d<distance){distance=d;nearest=b}
+    }
+    nearest?.classList.add('snap')
+    const point=nearest?anchor(findNode(nearest.dataset.id),nearest.dataset.port):localPoint(ev.clientX,ev.clientY)
+    line.setAttribute('d',from?linePath(start,point):linePath(point,start))
+  }
+  trackPointer(e,move,up=>{
+    move(up)
+    candidates.forEach(b=>b.classList.remove('possible','snap'))
+    line.remove()
+    if(Math.hypot(up.clientX-e.clientX,up.clientY-e.clientY)<3) return
+    if(nearest){
+      const other=+nearest.dataset.id
+      const a=from?id:other, b=from?other:id
+      if(createsLoop(graphModel().edges,a,b)) return notify('輪になるため接続できません')
+      snapshot()
+      connect(a,b,from?nearest.dataset.port:port)
+      graphChanged()
+    } else if(document.elementFromPoint(up.clientX,up.clientY)===plane){
+      if(existing) removeWire(id,port)
+      else openMenu(up.clientX,up.clientY,{id,port,type})
+    }
+  })
+}
+
+function insertOnLine(n,ev){
+  const data=outputType(n.type)
+  const key=compatible(n.type,data)[0]
+  if(!data||!key || incoming(n.id,key)) return
+  const point=localPoint(ev.clientX,ev.clientY)
+  for(const path of paths.children){
+    const edge=path.edge
+    if(!edge||edge.from===n.id||edge.to===n.id||outputType(findNode(edge.from).type)!==data) continue
+    const length=path.getTotalLength()
+    for(let i=0;i<=length;i+=6){
+      const pt=path.getPointAtLength(i)
+      if(Math.hypot(pt.x-point.x,pt.y-point.y)*view().zoom>13) continue
+      const g=graphModel(), rest=g.edges.filter(e=>e!==edge)
+      if(createsLoop(rest,edge.from,n.id)||createsLoop(rest,n.id,edge.to)) return
+      g.edges=rest
+      connect(edge.from,n.id,key)
+      connect(n.id,edge.to,edge.port)
+      graphChanged()
+      return
+    }
+  }
+}
+plane.onpointerdown=e=>{
+  if(!p.network||e.target.closest('select,input[type=color]')) return
+  const el=e.target.closest('.block'), button=e.target.closest('.socket')
+  const v=view(), x=v.x,y=v.y
+  const start=localPoint(e.clientX,e.clientY)
+  const field=e.target.closest('input[type=text]')
+  if(field && document.activeElement===field) return
+  plane.focus({preventScroll:true})
+  if(!e.button && button) return pullWire(e,button)
+  if(!e.button && e.target.edge){
+    selectedEdge=e.target.edge
+    selectionIds.clear()
+    markSelection()
+    return
+  }
+  selectedEdge=null
+  let moved=false
+  if(!e.button && el){
+    const id=+el.dataset.node, n=findNode(id)
+    if(field){
+      const key=field.dataset.param, value=n.values[key]
+      trackPointer(e,ev=>{
+        const delta=ev.clientX-e.clientX
+        if(!moved && Math.abs(delta)<3) return
+        if(!moved) snapshot()
+        moved=true
+        n.values[key]=Number((value+delta*(ev.shiftKey?.01:.1)).toFixed(4))
+        field.value=n.values[key]
+        updatePicture()
+      },()=>{if(!moved){field.focus();field.select()}})
+      return
+    }
+    if(e.shiftKey && selectionIds.has(id)) selectionIds.delete(id)
+    else {
+      if(!e.shiftKey&&!selectionIds.has(id)) selectionIds.clear()
+      selectionIds.add(id)
+    }
+    markSelection()
+    const original=graphModel().nodes.filter(n=>selectionIds.has(n.id)).map(n=>[n,n.x,n.y])
+    trackPointer(e,ev=>{
+      const a=ev.clientX-e.clientX, b=ev.clientY-e.clientY
+      if(!moved&&Math.hypot(a,b)<3) return
+      if(!moved) snapshot()
+      moved=true
+      for(const [n,x,y] of original){ n.x=x+a/v.zoom; n.y=y+b/v.zoom }
+      positionNodes()
+    },up=>{ if(moved && original.length===1) insertOnLine(n,up) })
+    return
+  }
+  if(!e.button && e.shiftKey){
+    const box=$('marquee'), before=[...selectionIds]
+    box.hidden=false
+    trackPointer(e,ev=>{
+      const end=localPoint(ev.clientX,ev.clientY)
+      const left=Math.min(start.x,end.x),top=Math.min(start.y,end.y)
+      const w=Math.abs(start.x-end.x), h=Math.abs(start.y-end.y)
+      Object.assign(box.style,{left:left+'px',top:top+'px',width:w+'px',height:h+'px'})
+      selectionIds=new Set(before)
+      for(const n of graphModel().nodes){
+        if(n.x+174>=left&&n.x<=left+w&&n.y+block(n.id).offsetHeight>=top&&n.y<=top+h) selectionIds.add(n.id)
+      }
+      markSelection()
+    },()=>box.hidden=true)
+    return
+  }
+  trackPointer(e,ev=>{
+    moved=true
+    v.x=x+ev.clientX-e.clientX
+    v.y=y+ev.clientY-e.clientY
+    graphTransform()
+  },()=>{if(!moved){selectionIds.clear();markSelection()}})
+}
+function graphKey(e){
+  if($('nodes').hidden||!p.network||document.querySelector('dialog[open]')) return false
+  const key=e.key.toLowerCase()
+  const g=graphModel()
+  if(e.shiftKey&&key==='a'){centerMenu();return true}
+  if(key==='home'){frameNodes();return true}
+  if(!(plane.contains(document.activeElement)||plane.matches(':hover')||full==='nodes')) return false
+  if(key==='f'&&!e.ctrlKey){frameNodes(true);return true}
+  if(key==='delete'){
+    if(!selectedEdge&&!selectionIds.size) return true
+    snapshot()
+    g.nodes=g.nodes.filter(n=>!selectionIds.has(n.id))
+    g.edges=g.edges.filter(w=>w!==selectedEdge&&!selectionIds.has(w.from)&&!selectionIds.has(w.to))
+    selectionIds.clear()
+    graphChanged()
+    return true
+  }
+  if(!e.ctrlKey || !['c','v','d'].includes(key)) return false
+  if(key!=='v') clipboard=copy({
+    nodes:g.nodes.filter(n=>selectionIds.has(n.id)),
+    edges:g.edges.filter(w=>selectionIds.has(w.from)&&selectionIds.has(w.to))
+  })
+  if(key==='c'||!clipboard?.nodes.length) return true
+  snapshot()
+  const ids=new Map()
+  for(const n of copy(clipboard.nodes)){
+    ids.set(n.id,g.next)
+    n.id=g.next++
+    n.x+=36
+    n.y+=36
+    g.nodes.push(n)
+  }
+  for(const w of clipboard.edges) g.edges.push({...w,from:ids.get(w.from),to:ids.get(w.to)})
+  selectionIds=new Set(ids.values())
+  graphChanged()
+  return true
+}
+// 作品から出たドラッグをノードへ渡すときは、途中の仮移動を戻す。
+let layerDrag=null
+$('layers').addEventListener('pointerdown',e=>{
+  if(!p.network||e.button||e.ctrlKey||e.shiftKey||$('nodes').hidden) return
+  const id=rowAt(e)
+  if(id>=0) layerDrag=id
+},true)
+window.addEventListener('pointerup',e=>{
+  const g=gesture
+  const id=layerDrag??g?.pick
+  layerDrag=null
+  if(id==null||id<0||!p.network||$('nodes').hidden||!plane.contains(document.elementFromPoint(e.clientX,e.clientY))) return
+  if(g?.started) [p,idx]=hist.pop()
+  gesture=null
+  const point=localPoint(e.clientX,e.clientY)
+  addAt('object',{x:point.x-87,y:point.y-12},null,id)
+  render()
+},true)
+$('stage').addEventListener('pointerdown',e=>{
+  if(e.target!==$('stage')||e.button===2) return
+  const x=dx,y=dy
+  $('stage').setPointerCapture(e.pointerId)
+  $('stage').onpointermove=ev=>{
+    dx=x+ev.clientX-e.clientX
+    dy=y+ev.clientY-e.clientY
+    resize()
+  }
+  $('stage').onlostpointercapture=()=>{ $('stage').onpointermove=null }
+})
+$('stage').addEventListener('wheel',e=>{
+  if(e.target!==$('stage')) return
+  e.preventDefault()
+  zoom(e.deltaY<0?1.22:1/1.22)
+},{passive:false})
 
 // 同じレンダラーで元と案を順に描く
 function variation(){
@@ -1097,6 +1885,11 @@ window.addEventListener('keydown',e=>{
     if(large && e.key==='Escape' && !document.querySelector('dialog[open]')) maximize('')
     return
   }
+  if(graphKey(e)){
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    return
+  }
   const key = (e.ctrlKey?'Ctrl+':'')+(e.altKey?'Alt+':'')+(e.shiftKey?'Shift+':'')+
     (e.key===' '?'Space':e.key.length===1?e.key.toUpperCase():e.key)
   if($('bindings').open && editing && !$('conflict').open){
@@ -1129,6 +1922,14 @@ function sceneState({p,idx,t,tool}){
     const kept = q.objects.filter(o=>o.id<baseCount || sea.base[o.id]?.sphere)
     const indices = new Map(kept.map((o,i)=>[o.id,i]))
     const index = i=>indices.get(q.objects[i]?.id)
+    const removed=new Set()
+    for(const n of q.network.nodes){
+      if(n.object==null) continue
+      if(index(n.object)==null) removed.add(n.id)
+      else n.object=index(n.object)
+    }
+    q.network.nodes=q.network.nodes.filter(n=>!removed.has(n.id))
+    q.network.edges=q.network.edges.filter(e=>!removed.has(e.from)&&!removed.has(e.to))
     q.active=index(q.active) ?? 0
     q.multi=q.multi?.map(index).filter(Number.isInteger) ?? null
     q.anchor=index(q.anchor) ?? q.active
@@ -1174,7 +1975,7 @@ function validState(s){
   for(const id of ['A','B','C']){
     if(!(l.heights[id]>=.2 && l.heights[id]<=.7)) return false
     const g=s.graphs[id]
-    if(g && (![g.x,g.y,g.zoom].every(number)||g.points.length!==6||!g.points.every(a=>vector(a,2)))) return false
+    if(g && (![g.x,g.y,g.zoom].every(number)||g.zoom<.01||g.zoom>3)) return false
   }
   for(const r of s.references){
     if(!r || typeof r.name!=='string' || 'src' in r || !Array.isArray(r.likes??[])) return false
@@ -1190,7 +1991,7 @@ function validState(s){
     if(!Array.isArray(q.keys) || q.keys.length!==5 || !q.keys.every(k=>k && typeof k==='object') ||
       !Array.isArray(q.on) || !Array.isArray(q.gate) || !q.layers.every(l=>l && typeof l.name==='string' &&
       Number.isInteger(l.kind) && l.kind!==10 && (!l.marks || Array.isArray(l.marks)))) return false
-    if(q.objects && (![q.eye,q.tone,q.amount].every(number) || !Number.isInteger(q.active) || q.objects.length<baseCount || q.objects.length>250 || !q.objects[q.active] ||
+    if(q.objects && (!validNetwork(q) || ![q.eye,q.tone,q.amount].every(number) || !Number.isInteger(q.active) || q.objects.length<baseCount || q.objects.length>250 || !q.objects[q.active] ||
       q.multi?.some(i=>!q.objects[i]) || !q.objects.every((o,i)=>o.id===i && typeof o.name==='string' && (o.mesh==null || q.objects[o.mesh]) && vector(o.tr,4) &&
       Object.values(o.keys).every(v=>vector(v,4)) && (o.stack??[]).every(f=>effects[f.id])))) return false
   }
@@ -1199,7 +2000,16 @@ function validState(s){
 function loadState(){
   try {
     const s=JSON.parse(localStorage.getItem(storageKey))
-    if(!s || !validState(s)) return
+    if(!s) return
+    const previous=s.scene?.p?.objects?s.scene.p:s.other?.p
+    if(previous?.objects && !Object.hasOwn(previous,'network')){
+      previous.network=copy(p.network)
+      const sun=previous.objects[32]
+      if(sun && !layers3(sun).some(f=>f.id===13) && layers3(sun).length<8)
+        (sun.stack??=[]).push({id:13,power:0})
+      s.graphs={}
+    }
+    if(!validState(s)) return
     const coast=s.scene.p.objects || s.other.p.objects
     while(sea.base.length<coast.length) sea.sphere(false)
     ;({layout,comparison,profileIndex,bindings,graphs,lastOpened,work,orbit,zoomK,dx,dy,expanded,sel,internal,ri}=s)
@@ -1216,7 +2026,7 @@ for(const event of ['pointerup','change','input','wheel','keyup','click']){
   },true)
 }
 window.addEventListener('pagehide',persist)
-window.mock={state,artRect,run,commands:()=>[...actions.values()].map(({id,name})=>({id,name}))}
+window.mock={graph:()=>copy(p.network),nodeRect,portPoint,value:objectValue,state,artRect,run,commands:()=>[...actions.values()].map(({id,name})=>({id,name}))}
 $('stage').append($('pair'))
 loadState()
 projectMenu()
