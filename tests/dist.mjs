@@ -4,6 +4,8 @@ import {execFileSync,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 process.chdir(fileURLToPath(new URL('..',import.meta.url)));
+const out=process.argv[2];
+assert(process.argv.length===3 && /^[a-zA-Z0-9_-]+$/.test(out) && !fs.existsSync(out),'未使用の出力先を指定してください。例 node tests/dist.mjs dist-next');
 const tmp=path.resolve('target/tmp');
 fs.mkdirSync(tmp,{recursive:true});
 const env={...process.env,TEMP:tmp,TMP:tmp};
@@ -81,9 +83,5 @@ for(const [id,dir] of manifests){
 }
 fs.writeFileSync(path.join(stage,'licenses','index.txt'),index.sort().join('\n'));
 fs.copyFileSync(exe,path.join(stage,'theorenderer.exe'));
-if(fs.existsSync('dist')){
- assert(fs.existsSync('dist/licenses/index.txt')&&fs.readdirSync('dist').every(n=>['theorenderer.exe','licenses'].includes(n)),'unexpected dist contents');
- fs.renameSync('dist',stage+'-previous');
-}
-fs.renameSync(stage,'dist');
-console.log('dist',index.length);
+fs.renameSync(stage,out);
+console.log(out,index.length);

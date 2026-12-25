@@ -490,6 +490,7 @@ impl Run {
                 Check("list open", |d| d.editor.project().name == "夕映えの湖"),
                 Close,
             ]),
+            "window" => steps.extend([Shot("home"), Close]),
             _ => panic!(),
         }
         if phase == "edit" {
@@ -777,7 +778,8 @@ impl Run {
             Press(key) => {
                 let modifiers = if matches!(key, Key::K | Key::S | Key::Z | Key::Y | Key::A) {
                     Modifiers {
-                        ctrl: true,
+                        ctrl: !cfg!(target_os = "macos"),
+                        mac_cmd: cfg!(target_os = "macos"),
                         command: true,
                         ..Default::default()
                     }

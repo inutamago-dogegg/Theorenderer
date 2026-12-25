@@ -299,6 +299,31 @@ pub(super) const STEPS: [Step; 8] = [
     Step::Backup,
     Step::Publish,
 ];
+// POSIX rename is atomic, but the directory entries need their own sync.
+fn replace_entry(tmp: &Path, root: &Path, name: &str) -> Result<()> {
+    #[cfg(unix)]
+    {
+        File::open(tmp.parent().unwrap())?.sync_all()?;
+        File::open(root)?.sync_all()?;
+        if let Some(parent) = root.parent() {
+            File::open(if parent.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                parent
+            })?
+            .sync_all()?;
+        }
+    }
+    fs::rename(tmp, root.join(name))?;
+    #[cfg(unix)]
+    {
+        File::open(root)?.sync_all()?;
+        if tmp.parent() != Some(root) {
+            File::open(tmp.parent().unwrap())?.sync_all()?;
+        }
+    }
+    Ok(())
+}
 fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut f = File::create_new(path)?;
     f.write_all(bytes)?;
@@ -480,7 +505,7 @@ fn publish(
                 if let Some(l) = &mut lease {
                     l.replace(root, &dir.join("pending.json"), entry)?
                 } else {
-                    fs::rename(dir.join("pending.json"), root.join(entry))?;
+                    replace_entry(&dir.join("pending.json"), root, entry)?;
                 }
             }
         }
@@ -541,7 +566,7 @@ impl Lease {
     fn replace(&mut self, root: &Path, tmp: &Path, name: &str) -> Result<()> {
         let bytes = fs::read(tmp)?;
         self.verify(root)?;
-        fs::rename(tmp, root.join(name))?;
+        replace_entry(tmp, root, name)?;
         self.expected[ENTRIES.iter().position(|n| *n == name).unwrap()] = Some(bytes);
         Ok(())
     }

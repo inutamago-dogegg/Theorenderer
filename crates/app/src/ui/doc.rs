@@ -514,8 +514,18 @@ impl Doc {
         ui.horizontal_centered(|ui| {
             ui.add_space(10.);
             for (undo, kind, label, enabled) in [
-                (true, Icon::Undo, "元に戻す Ctrl+Z", self.editor.can_undo()),
-                (false, Icon::Redo, "やり直す Ctrl+Y", self.editor.can_redo()),
+                (
+                    true,
+                    Icon::Undo,
+                    shortcut!("元に戻す ", "Z"),
+                    self.editor.can_undo(),
+                ),
+                (
+                    false,
+                    Icon::Redo,
+                    shortcut!("やり直す ", "Y"),
+                    self.editor.can_redo(),
+                ),
             ] {
                 if icon(ui, kind, label, enabled).clicked() && enabled {
                     self.history(undo);
