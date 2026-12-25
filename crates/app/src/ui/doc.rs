@@ -1,5 +1,7 @@
 use super::*;
+mod layers;
 use egui_dock::{DockArea, DockState, NodeIndex, TabViewer};
+use layers::{Icon, icon};
 use std::collections::VecDeque;
 use storage::{Mode, Receipt, Writer};
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,6 +99,14 @@ pub(super) struct Doc {
     pressure: Option<f32>,
     panning: bool,
     fit: bool,
+    pub(super) thumbs: preview::LayerImages,
+    hex: String,
+    reset_requested: bool,
+    drag_layer: Option<usize>,
+    reveal: bool,
+    pub(super) renaming: bool,
+    focus_name: bool,
+    pub(super) composing: bool,
     rename: String,
     pub(super) opacity: Option<u8>,
     cancelled: bool,
@@ -142,6 +152,14 @@ impl Doc {
             pressure: None,
             panning: false,
             fit: false,
+            thumbs: Default::default(),
+            hex: String::new(),
+            reset_requested: false,
+            drag_layer: None,
+            reveal: false,
+            renaming: false,
+            focus_name: false,
+            composing: false,
             rename: String::new(),
             opacity: None,
             cancelled: false,
@@ -179,6 +197,14 @@ impl Doc {
         }
         self.editor.restore(saved);
         self.changed();
+    }
+    pub fn move_selected(&mut self, up: bool) {
+        let i = self.selected_index();
+        let next = if up { i + 1 } else { i.saturating_sub(1) };
+        if next != i && next < self.editor.project().layers().len() {
+            self.edit(Edit::Move(next));
+            self.reveal = true;
+        }
     }
     pub fn history(&mut self, undo: bool) {
         if undo && self.editor.can_undo() {
@@ -316,6 +342,8 @@ impl Doc {
         }
     }
     pub fn cancel(&mut self) {
+        self.drag_layer = None;
+        self.renaming = false;
         self.cancelled = true;
         self.opacity = None;
         self.rename.clear();
@@ -334,6 +362,7 @@ impl Doc {
         style.separator.extra_interact_width = 8.;
         style.separator.width = 6.;
         style.separator.color_idle = Color32::from_rgb(147, 144, 136);
+        style.tab_bar.show_scroll_bar_on_overflow = false;
         style.tab_bar.bg_fill = PANEL;
         style.tab_bar.corner_radius = CornerRadius::ZERO;
         style.tab.tab_body.bg_fill = PANEL;
@@ -351,32 +380,25 @@ impl Doc {
             .show_inside(ui, self);
         name_splitters(ui, &dock);
         self.dock = dock;
+        if self.reset_requested {
+            self.reset_requested = false;
+            self.reset();
+        }
     }
     pub fn toolbar(&mut self, ui: &mut Ui) {
         ui.horizontal_centered(|ui| {
             ui.add_space(10.);
-            let b = &mut self.editor.workspace().brush;
-            ui.label("描画色");
-            ui.color_edit_button_srgb(&mut b.color);
-            ui.separator();
-            let diameter = ui.label("ブラシの太さ");
-            let _size = ui
-                .add(
-                    Slider::new(&mut b.diameter, 1.0..=500.0)
-                        .logarithmic(true)
-                        .suffix(" px"),
-                )
-                .labelled_by(diameter.id);
-            #[cfg(feature = "replay")]
-            replay::mark("size", &_size);
-            ui.separator();
-            percent(ui, &mut b.opacity, "不透明度");
+            for (undo, kind, label, enabled) in [
+                (true, Icon::Undo, "元に戻す Ctrl+Z", self.editor.can_undo()),
+                (false, Icon::Redo, "やり直す Ctrl+Y", self.editor.can_redo()),
+            ] {
+                if icon(ui, kind, label, enabled).clicked() && enabled {
+                    self.history(undo);
+                }
+            }
             ui.separator();
             if ui.button("作品全体を表示").clicked() {
                 self.fit()
-            }
-            if ui.button("配置を初期状態に戻す").clicked() {
-                self.reset()
             }
         });
     }
@@ -468,6 +490,20 @@ impl Doc {
                 Color32::WHITE,
             );
         }
+        if inside && ui.input(|i| i.modifiers.alt) && !self.painting {
+            ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+            let tip = pos + vec2(5., -5.);
+            painter.line_segment([tip, tip + vec2(9., -9.)], Stroke::new(5., Color32::BLACK));
+            painter.line_segment([tip, tip + vec2(9., -9.)], Stroke::new(2., Color32::WHITE));
+            if pressed && image.contains(pos) {
+                let xy = (pos - image.min) / zoom;
+                if let Some(rgb) = self.editor.project().sample(xy.x as u32, xy.y as u32) {
+                    self.editor.workspace().brush.color = rgb;
+                    self.hex.clear();
+                }
+            }
+            return;
+        }
         if inside && !self.hand && !self.panning {
             painter.circle_stroke(pos, radius, Stroke::new(3., Color32::BLACK));
             painter.circle_stroke(pos, radius, Stroke::new(1., Color32::WHITE));
@@ -502,99 +538,11 @@ impl Doc {
             ui.ctx().request_repaint()
         }
     }
-    fn layers(&mut self, ui: &mut Ui) {
-        ui.horizontal_wrapped(|ui| {
-            let add = ui.button("レイヤーを追加");
-            #[cfg(feature = "replay")]
-            replay::mark("add", &add);
-            if add.clicked() {
-                self.edit(Edit::Add(format!(
-                    "レイヤー{}",
-                    self.editor.project().layers().len() + 1
-                )))
-            }
-            let p = self.editor.project();
-            let i = p
-                .layers()
-                .iter()
-                .position(|l| l.id == p.workspace.selected)
-                .unwrap_or(0);
-            let n = p.layers().len();
-            let name = short(&p.layers()[i].name, 7);
-            if i + 1 < n && ui.button(format!("「{name}」を上へ")).clicked() {
-                self.edit(Edit::Move(i + 1))
-            }
-            if i > 0 && {
-                let down = ui.button(format!("「{name}」を下へ"));
-                #[cfg(feature = "replay")]
-                replay::mark("down", &down);
-                down.clicked()
-            } {
-                self.edit(Edit::Move(i - 1))
-            }
-            if n > 1 && ui.button(format!("「{name}」を削除")).clicked() {
-                self.edit(Edit::Delete)
-            }
-        });
-        let p = self.editor.project();
-        let id = p.workspace.selected;
-        let mut action = None;
-        let mut select = None;
-        ui.add_space(3.);
-        ui.spacing_mut().item_spacing.y = 0.;
-        for layer in p.layers().iter().rev() {
-            let rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 29.));
-            if id == layer.id {
-                ui.painter()
-                    .rect_filled(rect, 0, Color32::from_rgb(255, 230, 205));
-            }
-            ui.painter().hline(
-                rect.x_range(),
-                rect.bottom(),
-                Stroke::new(1., Color32::from_gray(180)),
-            );
-            ui.allocate_ui_with_layout(rect.size(), Layout::left_to_right(Align::Center), |ui| {
-                ui.visuals_mut().selection.bg_fill = Color32::TRANSPARENT;
-                ui.add_space(4.);
-
-                let mut visible = layer.visible;
-                let check = ui.checkbox(&mut visible, "表示");
-                #[cfg(feature = "replay")]
-                if id == layer.id {
-                    replay::mark("visible", &check);
-                }
-                if check
-                    .on_hover_text(format!(
-                        "「{}」を{}",
-                        layer.name,
-                        if layer.visible { "隠す" } else { "表示" }
-                    ))
-                    .changed()
-                {
-                    select = Some(layer.id);
-                    action = Some(Edit::Visible(visible))
-                }
-                if ui
-                    .selectable_label(
-                        id == layer.id,
-                        RichText::new(short(&layer.name, 11)).color(DARK),
-                    )
-                    .on_hover_text(&layer.name)
-                    .clicked()
-                {
-                    select = Some(layer.id)
-                }
-            });
+    pub(super) fn commit_name(&mut self) {
+        if !self.renaming {
+            return;
         }
-        if let Some(id) = select {
-            self.editor.workspace().selected = id;
-            self.rename.clear()
-        }
-        if let Some(a) = action {
-            self.edit(a)
-        }
-    }
-    fn commit_name(&mut self) {
+        self.renaming = false;
         let p = self.editor.project();
         if !self.rename.trim().is_empty()
             && p.layers()
@@ -616,38 +564,106 @@ impl Doc {
         }
     }
     fn settings(&mut self, ui: &mut Ui) {
-        let p = self.editor.project();
-        let Some(l) = p.layers().iter().find(|l| l.id == p.workspace.selected) else {
-            return;
-        };
-        let label = ui.label("レイヤー名");
-        if self.rename.is_empty() && !ui.memory(|m| m.has_focus(Id::unique("rename"))) {
-            self.rename = l.name.clone()
+        let compact = ui.available_height() < 230.;
+        if compact {
+            ui.spacing_mut().item_spacing.y = 2.;
+            ui.spacing_mut().interact_size.y = 22.;
+            ui.spacing_mut().button_padding.y = 1.;
         }
-        let mut alpha = self.opacity.unwrap_or(l.opacity);
-        let name = ui
-            .add(TextEdit::singleline(&mut self.rename).id(Id::unique("rename")))
-            .labelled_by(label.id);
-        #[cfg(feature = "replay")]
-        replay::mark("rename", &name);
-        if name.lost_focus()
-            && !ui.input(|i| i.key_pressed(Key::Escape))
-            && !self.rename.trim().is_empty()
-            && self.rename != l.name
-        {
-            self.edit(Edit::Rename(self.rename.clone()))
+        ui.spacing_mut().slider_width = (ui.available_width() - 82.).clamp(36., 160.);
+        if !self.hand {
+            let ws = self.editor.workspace();
+            let b = &mut ws.brush;
+            let diameter = ui.label(if b.erase {
+                "消しゴムの太さ"
+            } else {
+                "ブラシの太さ"
+            });
+            let size = ui
+                .add(
+                    Slider::new(&mut b.diameter, 1.0..=500.0)
+                        .logarithmic(true)
+                        .suffix(" px"),
+                )
+                .labelled_by(diameter.id);
+            #[cfg(feature = "replay")]
+            replay::mark("size", &size);
+            size.on_hover_text("細くする [　太くする ]");
+            percent(ui, &mut b.opacity, "不透明度");
+            if !b.erase {
+                ui.horizontal(|ui| {
+                    let label = ui.label("描画色");
+                    ui.color_edit_button_srgb(&mut b.color)
+                        .labelled_by(label.id);
+                    let id = Id::unique("hex");
+                    if !ui.memory(|m| m.has_focus(id)) && self.hex.is_empty() {
+                        self.hex =
+                            format!("#{:02X}{:02X}{:02X}", b.color[0], b.color[1], b.color[2]);
+                    }
+                    let hex = ui
+                        .add(
+                            TextEdit::singleline(&mut self.hex)
+                                .id(id)
+                                .desired_width(76.)
+                                .char_limit(7)
+                                .align(Align2::LEFT_CENTER),
+                        )
+                        .labelled_by(label.id);
+                    #[cfg(feature = "replay")]
+                    replay::mark("hex", &hex);
+                    if hex.lost_focus() || !hex.has_focus() {
+                        let text = self.hex.trim_start_matches('#');
+                        if hex.lost_focus()
+                            && !ui.input(|i| i.key_pressed(Key::Escape))
+                            && text.len() == 6
+                            && let Ok(v) = u32::from_str_radix(text, 16)
+                        {
+                            b.color = [(v >> 16) as u8, (v >> 8) as u8, v as u8];
+                        }
+                        self.hex.clear();
+                    }
+                });
+                if !ws.colors.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.;
+                        for &[r, g, blue] in &ws.colors {
+                            let (rect, hit) =
+                                ui.allocate_exact_size(Vec2::splat(23.), Sense::click());
+                            ui.painter()
+                                .rect_filled(rect, 2, Color32::from_rgb(r, g, blue));
+                            ui.painter().rect_stroke(
+                                rect,
+                                2,
+                                Stroke::new(
+                                    1.,
+                                    if b.color == [r, g, blue] {
+                                        RED
+                                    } else {
+                                        Color32::from_gray(135)
+                                    },
+                                ),
+                                StrokeKind::Inside,
+                            );
+                            let name = format!("#{r:02X}{g:02X}{blue:02X} を描画色にする");
+                            hit.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+                            if hit.on_hover_text(name).clicked() {
+                                b.color = [r, g, blue];
+                            }
+                        }
+                    });
+                }
+            }
+            ui.separator();
         }
-        if percent(ui, &mut alpha, "レイヤーの不透明度") && !self.cancelled {
-            self.opacity = Some(alpha);
-            self.refresh = true;
-        }
-        if !ui.input(|i| i.pointer.primary_down()) {
-            self.cancelled = false;
-            self.commit_opacity();
-        }
-        ui.separator();
         let p = self.editor.project();
         let (w, h) = p.size();
+        if compact {
+            ui.label(format!(
+                "{w} × {h} px　背景  {}",
+                if p.white { "白" } else { "透明" }
+            ));
+            return;
+        }
         ui.label(format!("作品   {w} × {h} px"));
         ui.label(if p.white {
             "背景   白"
@@ -657,17 +673,21 @@ impl Doc {
     }
 }
 fn percent(ui: &mut Ui, value: &mut u8, label: &str) -> bool {
-    let label = ui.label(label);
+    let id = ui.label(label).id;
+    percent_slider(ui, value, id, label)
+}
+fn percent_slider(ui: &mut Ui, value: &mut u8, id: Id, _mark: &str) -> bool {
     let mut v = (*value as f32 * 100. / 255.).round() as u32;
-    if ui
+    let slider = ui
         .add(
             Slider::new(&mut v, 0..=100)
                 .update_while_editing(false)
                 .suffix("%"),
         )
-        .labelled_by(label.id)
-        .changed()
-    {
+        .labelled_by(id);
+    #[cfg(feature = "replay")]
+    replay::mark(_mark, &slider);
+    if slider.changed() {
         *value = ((v * 255 + 50) / 100) as u8;
         true
     } else {
@@ -680,14 +700,20 @@ impl TabViewer for Doc {
         Id::unique(("dock", *t as u8))
     }
     fn scroll_bars(&self, t: &Tab) -> [bool; 2] {
-        [false, *t != Tab::Canvas]
+        [false, *t == Tab::Settings]
     }
     fn title(&mut self, tab: &mut Tab) -> WidgetText {
         tab.name().into()
     }
-    #[cfg(test)]
-    fn on_tab_button(&mut self, t: &mut Tab, r: &Response) {
-        if *t == Tab::Tools {
+    fn on_tab_button(&mut self, _t: &mut Tab, r: &Response) {
+        r.context_menu(|ui| {
+            if ui.button("配置を初期状態に戻す").clicked() {
+                self.reset_requested = true;
+                ui.close();
+            }
+        });
+        #[cfg(test)]
+        if *_t == Tab::Tools {
             self.tools_rect = r.rect
         }
     }
@@ -702,9 +728,11 @@ impl TabViewer for Doc {
             Tab::Canvas => self.canvas(ui),
             Tab::Tools => {
                 Frame::new().fill(DARK).inner_margin(5).show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
+                    ui.spacing_mut().interact_size.x = 0.;
+                    ui.spacing_mut().button_padding.x = 0.;
+                    ui.set_min_width(ui.available_width().floor());
                     ui.spacing_mut().item_spacing.y = 4.;
-                    ui.set_min_height(ui.available_height());
+                    ui.set_min_height(ui.available_height().floor());
                     for (key, label) in [
                         (Key::B, "ブラシ B"),
                         (Key::E, "消しゴム E"),

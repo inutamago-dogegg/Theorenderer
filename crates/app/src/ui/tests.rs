@@ -30,6 +30,7 @@ fn studio_ui(ui: &mut Ui, s: &mut Studio) {
 }
 fn harness(path: &std::path::Path) -> H {
     Harness::builder()
+        .with_step_dt(1. / 30.)
         .with_size(vec2(1280., 800.))
         .with_theme(Theme::Light)
         .with_context_setup(style)
@@ -73,6 +74,25 @@ fn ready() -> H {
 }
 fn doc(h: &H) -> &Doc {
     h.state().doc.as_ref().unwrap()
+}
+fn rename_first(h: &mut H) {
+    let p = h.get_by_label("レイヤー1").rect().center();
+    for _ in 0..2 {
+        h.hover_at(p);
+        h.step();
+        h.drag_at(p);
+        h.step();
+        h.drop_at(p);
+        h.step();
+    }
+    h.run_steps(3);
+    assert!(doc(h).renaming);
+}
+fn command(h: &mut H, name: &str) {
+    ctrl(h, Key::K);
+    h.event(Event::Text(name.into()));
+    h.run_steps(4);
+    click(h, name);
 }
 fn stroke(h: &mut H) {
     let pos = doc(h).rect.center();
@@ -149,15 +169,15 @@ fn stroke_layers_and_keys() {
     h.drop_at(pos);
     h.step();
     assert_eq!(doc(&h).editor.project().layers()[0].pixel(160, 100)[3], 0);
-    click(&mut h, "表示");
+    click(&mut h, "『レイヤー1』を隠す");
     stroke(&mut h);
     assert!(doc(&h).error.contains("非表示"));
-    click(&mut h, "表示");
+    click(&mut h, "『レイヤー1』を表示");
     click(&mut h, "レイヤーを追加");
     assert_eq!(doc(&h).editor.project().layers().len(), 2);
-    click(&mut h, "「レイヤー2」を下へ");
+    command(&mut h, "『レイヤー2』を下へ");
     assert_eq!(doc(&h).editor.project().layers()[0].id, 2);
-    click(&mut h, "「レイヤー2」を削除");
+    click(&mut h, "『レイヤー2』を削除");
     assert_eq!(doc(&h).editor.project().layers().len(), 1);
     ctrl(&mut h, Key::Z);
     assert_eq!(doc(&h).editor.project().layers().len(), 2);
@@ -522,6 +542,13 @@ fn shots() {
             if name == "home" {
                 wait(&mut h, |s| s.recent[0].preview.is_some())
             }
+            if name == "work" {
+                wait(&mut h, |s| {
+                    s.doc
+                        .as_ref()
+                        .is_some_and(|d| d.thumbs.images.len() == d.editor.project().layers().len())
+                });
+            }
             h.check_accessibility();
             if name == "empty" {
                 let heading = h.get_by_label("最近開いた作品").rect().left();
@@ -578,7 +605,7 @@ fn dock_and_session() {
         doc(&h).dock.find_tab(&doc::Tab::Tools).unwrap().node,
         doc(&h).dock.find_tab(&doc::Tab::Canvas).unwrap().node
     );
-    click(&mut h, "配置を初期状態に戻す");
+    command(&mut h, "配置を初期状態に戻す");
     assert!((doc(&h).rect.width() - old.width()).abs() < 2.);
     let close = doc(&h).tools_rect.right_center() - vec2(10., 0.);
     println!("tab {:?} close {:?}", doc(&h).tools_rect, close);
@@ -602,8 +629,7 @@ fn dock_and_session() {
 fn text_field_and_window_close() {
     let mut h = ready();
     let r = doc(&h).rect;
-    let p = r.right_top() + vec2(60., 40.);
-    drag(&mut h, p, p);
+    rename_first(&mut h);
     h.event(Event::Text("海".into()));
     key(&mut h, Key::E);
     assert!(!doc(&h).editor.project().workspace.brush.erase);
@@ -1083,8 +1109,7 @@ fn review_keyboard_numeric() {
 #[test]
 fn review_name_order_visibility() {
     let mut h = ready();
-    let r = doc(&h).rect.right_top() + vec2(60., 40.);
-    drag(&mut h, r, r);
+    rename_first(&mut h);
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);
     h.run_steps(2);
     for t in ["A", "B"] {
@@ -1095,12 +1120,12 @@ fn review_name_order_visibility() {
     assert_eq!(doc(&h).editor.project().layers()[0].name, "AB");
     ctrl(&mut h, Key::Z);
     assert!(!doc(&h).editor.can_undo());
-    click(&mut h, "表示");
+    click(&mut h, "『レイヤー1』を隠す");
     assert!(!doc(&h).editor.project().layers()[0].visible);
     ctrl(&mut h, Key::Z);
     assert!(doc(&h).editor.project().layers()[0].visible);
     click(&mut h, "レイヤーを追加");
-    click(&mut h, "「レイヤー2」を下へ");
+    command(&mut h, "『レイヤー2』を下へ");
     assert_eq!(doc(&h).editor.project().layers()[0].id, 2);
     ctrl(&mut h, Key::Z);
     assert_eq!(doc(&h).editor.project().layers()[1].id, 2);
@@ -1145,4 +1170,238 @@ fn review_unchanged_history() {
     assert!(!e.can_undo() && e.can_redo());
     e.redo();
     assert_eq!(e.project().workspace.brush.color, [90, 50, 10]);
+}
+
+#[test]
+fn layer_drag_and_history() {
+    let mut h = ready();
+    assert!(h.query_by_label("『レイヤー1』を削除").is_none());
+    click(&mut h, "レイヤーを追加");
+    let a = h.get_by_label("レイヤー2").rect().center();
+    let b = h.get_by_label("レイヤー1").rect().center_bottom() - vec2(0., 4.);
+    assert!(a.y < b.y);
+    click(&mut h, "レイヤー1");
+    assert_eq!(doc(&h).selected_index(), 0);
+    h.hover_at(a);
+    h.step();
+    h.drag_at(a);
+    h.step();
+    h.hover_at(b);
+    h.step();
+    key(&mut h, Key::Escape);
+    h.drop_at(b);
+    h.run_steps(3);
+    assert_eq!(doc(&h).editor.project().layers()[1].id, 2);
+    drag(&mut h, a, b);
+    assert_eq!(doc(&h).editor.project().layers()[0].id, 2);
+    assert_eq!(doc(&h).selected_index(), 0);
+    click(&mut h, "元に戻す Ctrl+Z");
+    assert_eq!(doc(&h).editor.project().layers()[1].id, 2);
+    click(&mut h, "やり直す Ctrl+Y");
+    assert_eq!(doc(&h).editor.project().layers()[0].id, 2);
+    ctrl(&mut h, Key::Z);
+    ctrl(&mut h, Key::Z);
+    assert_eq!(doc(&h).editor.project().layers().len(), 1);
+    assert!(!doc(&h).editor.can_undo());
+}
+#[test]
+fn layer_edge_scroll() {
+    let mut h = ready();
+    for _ in 0..10 {
+        click(&mut h, "レイヤーを追加");
+    }
+    h.run_steps(12);
+    let a = h.get_by_label("レイヤー11").rect().center();
+    let b = pos2(a.x, 758.);
+    h.hover_at(a);
+    h.step();
+    h.drag_at(a);
+    h.step();
+    h.hover_at(b);
+    h.run_steps(46);
+    h.drop_at(b);
+    h.run_steps(4);
+    println!("drag {:?} {:?} index {}", a, b, doc(&h).selected_index());
+    assert_eq!(doc(&h).editor.project().layers()[0].id, 11);
+    ctrl(&mut h, Key::Z);
+    assert_eq!(doc(&h).editor.project().layers()[10].id, 11);
+}
+#[test]
+fn rename_composition_shortcuts() {
+    let mut h = ready();
+    rename_first(&mut h);
+    key(&mut h, Key::CloseBracket);
+    assert_eq!(doc(&h).editor.project().workspace.brush.diameter, 12.);
+    h.event(Event::Ime(ImeEvent::Preedit {
+        text: "そら".into(),
+        active_range_chars: None,
+    }));
+    h.step();
+    for k in [Key::Enter, Key::Escape] {
+        key(&mut h, k);
+        assert!(doc(&h).renaming);
+        assert!(!doc(&h).editor.can_undo());
+    }
+    h.event(Event::Ime(ImeEvent::Commit("空".into())));
+    h.run_steps(2);
+    key(&mut h, Key::Escape);
+    assert!(!doc(&h).renaming);
+    assert_eq!(doc(&h).editor.project().layers()[0].name, "レイヤー1");
+    assert!(!doc(&h).editor.can_undo());
+    key(&mut h, Key::CloseBracket);
+    assert_eq!(doc(&h).editor.project().workspace.brush.diameter, 14.);
+    key(&mut h, Key::OpenBracket);
+    assert_eq!(doc(&h).editor.project().workspace.brush.diameter, 12.);
+    h.state_mut()
+        .doc
+        .as_mut()
+        .unwrap()
+        .editor
+        .workspace()
+        .brush
+        .diameter = 300.;
+    key(&mut h, Key::CloseBracket);
+    assert_eq!(doc(&h).editor.project().workspace.brush.diameter, 325.);
+}
+#[test]
+fn thumbnails_only_changed() {
+    let mut h = ready();
+    click(&mut h, "レイヤーを追加");
+    wait(&mut h, |s| s.doc.as_ref().unwrap().thumbs.images.len() == 2);
+    let ids = |h: &H| [1, 2].map(|id| doc(h).thumbs.images[&id].id());
+    let before = ids(&h);
+    let pos = doc(&h).rect.center();
+    h.hover_at(pos);
+    h.step();
+    h.drag_at(pos);
+    h.run_steps(5);
+    assert!(doc(&h).painting);
+    assert_eq!(ids(&h), before);
+    h.drop_at(pos);
+    h.step();
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().thumbs.images[&2].id() != before[1]
+    });
+    let after = ids(&h);
+    assert_eq!(after[0], before[0]);
+    click(&mut h, "『レイヤー2』を隠す");
+    h.run_steps(4);
+    assert_eq!(ids(&h), after);
+    ctrl(&mut h, Key::Z);
+    ctrl(&mut h, Key::Z);
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().thumbs.images[&2].id() != after[1]
+    });
+    assert_eq!(ids(&h)[0], before[0]);
+}
+fn sample_at(h: &mut H, at: Pos2) {
+    h.hover_at(at);
+    h.step();
+    h.event(Event::ModifiersChanged(Modifiers::ALT));
+    for pressed in [true, false] {
+        h.event(Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::ALT,
+        });
+        h.step();
+    }
+    h.event(Event::ModifiersChanged(Modifiers::NONE));
+    h.run_steps(2);
+}
+#[test]
+fn pick_and_recent_colors() {
+    let mut h = ready();
+    let path = doc(&h).path.clone();
+    let tint = |h: &mut H, c| {
+        h.state_mut()
+            .doc
+            .as_mut()
+            .unwrap()
+            .editor
+            .workspace()
+            .brush
+            .color = c
+    };
+    tint(&mut h, [255, 0, 0]);
+    stroke(&mut h);
+    click(&mut h, "レイヤーを追加");
+    tint(&mut h, [0, 0, 255]);
+    stroke(&mut h);
+    h.state_mut().doc.as_mut().unwrap().edit(Edit::Opacity(128));
+    idle(&mut h);
+    let at = doc(&h).rect.center();
+    tint(&mut h, [255, 255, 255]);
+    sample_at(&mut h, at);
+    let ws = &doc(&h).editor.project().workspace;
+    assert_eq!(ws.brush.color, [127, 0, 128]);
+    assert_eq!(ws.colors, [[0, 0, 255], [255, 0, 0]]);
+    click(&mut h, "『レイヤー2』を隠す");
+    sample_at(&mut h, at);
+    assert_eq!(doc(&h).editor.project().workspace.brush.color, [255, 0, 0]);
+    click(&mut h, "『レイヤー2』を表示");
+    stroke(&mut h);
+    assert_eq!(
+        doc(&h).editor.project().workspace.colors,
+        [[255, 0, 0], [0, 0, 255]]
+    );
+    key(&mut h, Key::E);
+    stroke(&mut h);
+    key(&mut h, Key::B);
+    click(&mut h, "‹ 作品一覧に戻る");
+    wait(&mut h, |s| s.doc.is_none());
+    h.state_mut().open(path);
+    h.run_steps(4);
+    assert_eq!(
+        doc(&h).editor.project().workspace.colors,
+        [[255, 0, 0], [0, 0, 255]]
+    );
+    click(&mut h, "#0000FF を描画色にする");
+    assert_eq!(doc(&h).editor.project().workspace.brush.color, [0, 0, 255]);
+    let p = Project::new("透明".into(), 320, 200).unwrap();
+    h.state_mut().doc.as_mut().unwrap().editor = Editor::new(p);
+    tint(&mut h, [20, 40, 60]);
+    sample_at(&mut h, at);
+    assert_eq!(doc(&h).editor.project().workspace.brush.color, [20, 40, 60]);
+    assert!(!doc(&h).editor.can_undo());
+}
+#[test]
+fn narrow_tools_and_header() {
+    for scale in [1., 1.5] {
+        let mut h = ready();
+        h.set_pixels_per_point(scale);
+        h.run_steps(4);
+        let original = doc(&h).rect;
+        let start = original.left_center() - vec2(3., 0.);
+        drag(&mut h, start, start + vec2(45., 0.));
+        let expanded = doc(&h).rect;
+        assert!(expanded.left() > original.left() + 30.);
+        let from = expanded.left_center() - vec2(3., 0.);
+        drag(&mut h, from, from - vec2(90., 0.));
+        println!(
+            "scale {scale} tools boundary {} -> {}",
+            expanded.left(),
+            doc(&h).rect.left()
+        );
+        assert!(
+            doc(&h).rect.left() < expanded.left() - 30.
+                && doc(&h).rect.left() <= original.left() + 0.5
+        );
+        assert!(
+            h.query_all_by_role(accesskit::Role::ScrollBar)
+                .all(|n| n.rect().left() > doc(&h).rect.left()
+                    || n.rect().height() > n.rect().width())
+        );
+        h.get_by_label("道具").click_secondary();
+        h.run_steps(4);
+        click(&mut h, "配置を初期状態に戻す");
+        assert!((doc(&h).rect.left() - original.left()).abs() < 2.);
+        key(&mut h, Key::E);
+        assert!(h.query_by_label("描画色").is_none());
+        assert!(h.query_all_by_label("消しゴムの太さ").count() > 0);
+        key(&mut h, Key::H);
+        assert!(h.query_by_label("消しゴムの太さ").is_none());
+        h.check_accessibility();
+    }
 }

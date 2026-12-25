@@ -156,6 +156,8 @@ pub struct Workspace {
     pub version: u32,
     pub selected: u64,
     pub brush: Brush,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub colors: Vec<[u8; 3]>,
     pub zoom: f32,
     pub pan: [f32; 2],
     pub layout: serde_json::Value,
@@ -167,6 +169,7 @@ impl Workspace {
             version: 1,
             selected,
             brush: Brush::default(),
+            colors: Vec::new(),
             zoom: 1.,
             pan: [0.; 2],
             layout: serde_json::Value::Null,
@@ -233,6 +236,27 @@ impl Project {
     }
     pub fn layers(&self) -> &[Layer] {
         &self.layers
+    }
+    // Match blend.hlsl source-over, including its rounding after each layer.
+    pub fn sample(&self, x: u32, y: u32) -> Option<[u8; 3]> {
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        let mut dst = if self.white { [255u32; 4] } else { [0; 4] };
+        for l in self.layers.iter().filter(|l| l.visible) {
+            let src = l.pixel(x, y);
+            let a = u32::from(src[3]) * u32::from(self.opacity(l, self.workspace.time));
+            if a == 0 {
+                continue;
+            }
+            let back = dst[3] * (65025 - a);
+            let total = a * 255 + back;
+            for i in 0..3 {
+                dst[i] = (u32::from(src[i]) * a * 255 + dst[i] * back + total / 2) / total;
+            }
+            dst[3] = (total + 32512) / 65025;
+        }
+        (dst[3] != 0).then_some([dst[0] as u8, dst[1] as u8, dst[2] as u8])
     }
     pub fn opacity(&self, l: &Layer, time: f64) -> u8 {
         self.value(l.id, "opacity", time)
@@ -476,6 +500,12 @@ impl Editor {
             if cancel {
                 self.swap(&mut change)
             } else {
+                if !s.brush.erase {
+                    let colors = &mut self.project.workspace.colors;
+                    colors.retain(|c| *c != s.brush.color);
+                    colors.insert(0, s.brush.color);
+                    colors.truncate(6);
+                }
                 self.undo.push(change);
                 self.redo.clear()
             }

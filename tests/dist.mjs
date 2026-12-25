@@ -72,14 +72,11 @@ for(const [id,dir] of manifests){
  if(!files.length){
   if(license==='BSL-1.0')fs.copyFileSync(boost,path.join(dest,'BSL-1.0.txt'));
   else{
-   assert(['Apache-2.0','MIT OR Apache-2.0','(MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0'].includes(license),name);
+   assert(['Apache-2.0','MIT OR Apache-2.0'].includes(license),name);
    fs.copyFileSync(apache,path.join(dest,'Apache-2.0.txt'));
   }
  }
- if(name.startsWith('epaint_default_fonts-')){
-  const fonts=path.join(dir,'fonts');
-  for(const file of fs.readdirSync(fonts).filter(f=>f.endsWith('.txt')))fs.copyFileSync(path.join(fonts,file),path.join(dest,file));
- }
+ assert(!name.startsWith('epaint_default_fonts-'));
  for(const f of files)fs.copyFileSync(path.join(dir,f.name),path.join(dest,f.name));
 }
 fs.writeFileSync(path.join(stage,'licenses','index.txt'),index.sort().join('\n'));

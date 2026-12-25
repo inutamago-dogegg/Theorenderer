@@ -66,16 +66,32 @@ impl Load {
 
 // Integrate premultiplied sRGB over each card pixel. Empty tiles need no work.
 // No project-sized GPU allocation, even for multilayer projects.
-pub(super) fn thumbnail(p: &Project, [dw, dh]: [usize; 2]) -> ColorImage {
+pub(super) fn thumbnail(p: &Project, size: [usize; 2]) -> ColorImage {
+    reduce(
+        p.size(),
+        p.white,
+        size,
+        p.layers()
+            .iter()
+            .filter(|l| l.visible)
+            .map(|l| (l, p.opacity(l, p.workspace.time))),
+    )
+}
+fn reduce<'a>(
+    (w, h): (u32, u32),
+    white: bool,
+    [dw, dh]: [usize; 2],
+    layers: impl IntoIterator<Item = (&'a theo_core::Layer, u8)>,
+) -> ColorImage {
     use theo_core::SIDE;
-    let (w, h) = p.size();
-    let background = if p.white { [255.; 4] } else { [0.; 4] };
+
+    let background = if white { [255.; 4] } else { [0.; 4] };
     let mut sums = vec![background; dw * dh];
     let sx = dw as f32 / w as f32;
     let sy = dh as f32 / h as f32;
     let mut tiles = std::collections::BTreeMap::new();
-    for l in p.layers().iter().filter(|l| l.visible) {
-        let opacity = p.opacity(l, p.workspace.time) as f32 / 65025.;
+    for (l, alpha) in layers {
+        let opacity = alpha as f32 / 65025.;
         for (&key, data) in l.tiles() {
             tiles
                 .entry(key)
@@ -123,4 +139,67 @@ pub(super) fn thumbnail(p: &Project, [dw, dh]: [usize; 2]) -> ColorImage {
         })
         .collect();
     ColorImage::new([dw, dh], pixels)
+}
+
+// Only compare tile identities after an edit. The worker shares immutable tile data.
+#[derive(Default)]
+pub(super) struct LayerImages {
+    pub images: std::collections::HashMap<u64, TextureHandle>,
+    seen: std::collections::HashMap<u64, theo_core::Tiles>,
+    current: Option<(u64, [usize; 2])>,
+    worker: Option<Receiver<(u64, ColorImage)>>,
+}
+impl LayerImages {
+    pub fn update(&mut self, ctx: &Context, p: &Project, rev: u64) {
+        if let Some(rx) = &self.worker {
+            match rx.try_recv() {
+                Ok((id, image)) => {
+                    self.images
+                        .insert(id, ctx.load_texture("layer", image, TextureOptions::LINEAR));
+                }
+                Err(TryRecvError::Empty) => return,
+                Err(_) => self.seen.clear(),
+            }
+            self.worker = None;
+        }
+        let scale = ctx.pixels_per_point();
+        let size = [
+            (48. * scale).round() as usize,
+            (28. * scale).round() as usize,
+        ];
+        if self.current == Some((rev, size)) {
+            return;
+        }
+        if self.current.is_some_and(|(_, old)| old != size) {
+            self.seen.clear();
+        }
+        self.images
+            .retain(|id, _| p.layers().iter().any(|l| l.id == *id));
+        self.seen.retain(|id, _| self.images.contains_key(id));
+        for layer in p.layers().iter().rev() {
+            let tiles = layer.tiles();
+            if self.seen.get(&layer.id).is_some_and(|old| {
+                old.len() == tiles.len()
+                    && old
+                        .iter()
+                        .zip(tiles)
+                        .all(|((i, a), (j, b))| i == j && Arc::ptr_eq(a, b))
+            }) {
+                continue;
+            }
+            self.seen.insert(layer.id, tiles.clone());
+            let layer = layer.clone();
+            let dims = p.size();
+            let ctx = ctx.clone();
+            let (tx, rx) = mpsc::channel();
+            self.worker = Some(rx);
+            std::thread::spawn(move || {
+                let image = reduce(dims, false, size, [(&layer, 255)]);
+                let _ = tx.send((layer.id, image));
+                ctx.request_repaint();
+            });
+            return;
+        }
+        self.current = Some((rev, size));
+    }
 }

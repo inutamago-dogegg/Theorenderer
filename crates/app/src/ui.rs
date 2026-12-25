@@ -12,6 +12,7 @@ use theo_core::{
 };
 mod doc;
 mod folder;
+mod fonts;
 mod preview;
 use doc::Doc;
 use folder::{Picker, Purpose};
@@ -85,32 +86,7 @@ pub fn run() -> eframe::Result {
     )
 }
 fn style(ctx: &Context) {
-    let mut fonts = FontDefinitions::default();
-    let dir = PathBuf::from(env::var_os("SystemRoot").unwrap_or_else(|| "C:/Windows".into()))
-        .join("Fonts");
-    if let Some(bytes) = ["meiryo.ttc", "YuGothM.ttc", "msgothic.ttc"]
-        .into_iter()
-        .find_map(|name| fs::read(dir.join(name)).ok())
-    {
-        fonts
-            .font_data
-            .insert("日本語".into(), Arc::new(FontData::from_owned(bytes)));
-        for list in fonts.families.values_mut() {
-            list.push("日本語".into())
-        }
-    }
-    if fonts.font_data.contains_key("日本語")
-        && let Ok(bytes) = fs::read(dir.join("segoeuib.ttf"))
-    {
-        fonts
-            .font_data
-            .insert("Bold".into(), Arc::new(FontData::from_owned(bytes)));
-        fonts.families.insert(
-            FontFamily::Name("Bold".into()),
-            vec!["Bold".into(), "日本語".into()],
-        );
-    }
-    ctx.set_fonts(fonts);
+    ctx.set_fonts(fonts::system());
     ctx.set_theme(Theme::Light);
     let mut v = Visuals::light();
     v.panel_fill = PANEL;
@@ -468,8 +444,31 @@ impl Studio {
                 }
             }
         });
+        if let Some(d) = &mut self.doc {
+            d.composing = blocked;
+        }
         if blocked {
+            ctx.input_mut(|i| {
+                i.events.retain(|e| {
+                    !matches!(
+                        e,
+                        Event::Key {
+                            key: Key::Enter | Key::Escape,
+                            ..
+                        }
+                    )
+                })
+            });
             return;
+        }
+        if let Some(d) = &mut self.doc
+            && d.renaming
+            && ctx.input(|i| i.pointer.any_pressed())
+            && ctx
+                .read_response(Id::unique("rename"))
+                .is_some_and(|r| !r.contains_pointer())
+        {
+            d.commit_name();
         }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             if self.dialog.is_some() {
@@ -514,6 +513,24 @@ impl Studio {
                 }
             }
         } else if let Some(d) = &mut self.doc {
+            if pressed(Key::OpenBracket) || pressed(Key::CloseBracket) {
+                let b = &mut d.editor.workspace().brush;
+                let grow = pressed(Key::CloseBracket);
+                let x = b.diameter;
+                let below = |limit| x < limit || (!grow && x == limit);
+                let step = if below(10.) {
+                    1.
+                } else if below(30.) {
+                    2.
+                } else if below(100.) {
+                    5.
+                } else if below(200.) {
+                    10.
+                } else {
+                    25.
+                };
+                b.diameter = (x + if grow { step } else { -step }).clamp(1., 500.);
+            }
             for key in [Key::B, Key::E, Key::H] {
                 if pressed(key) {
                     d.tool(key)
@@ -681,7 +698,9 @@ impl Studio {
                             }
                             let search = ui.add_sized(
                                 [158., 32.],
-                                TextEdit::singleline(&mut self.search).hint_text("作品名で検索"),
+                                TextEdit::singleline(&mut self.search)
+                                    .align(Align2::LEFT_CENTER)
+                                    .hint_text("作品名で検索"),
                             );
                             ui.ctx()
                                 .accesskit_node_builder(search.id, |n| n.set_label("作品名で検索"));
@@ -919,7 +938,11 @@ impl Studio {
                     ui.separator();
                     let label = ui.label("作品名");
                     let r = ui
-                        .add(TextEdit::singleline(&mut self.name).desired_width(400.))
+                        .add(
+                            TextEdit::singleline(&mut self.name)
+                                .align(Align2::LEFT_CENTER)
+                                .desired_width(400.),
+                        )
                         .labelled_by(label.id);
                     if self.focus {
                         r.request_focus();
@@ -998,6 +1021,7 @@ impl Studio {
                     ui.heading("コマンドを探す");
                     let r = ui.add(
                         TextEdit::singleline(&mut self.command)
+                            .align(Align2::LEFT_CENTER)
                             .hint_text("コマンド名で検索")
                             .desired_width(400.),
                     );
@@ -1007,6 +1031,7 @@ impl Studio {
                         r.request_focus();
                         self.focus = false
                     }
+                    let (up, down);
                     let mut list = vec![("作品を新しく作る", ""), ("作品を開く", "")];
                     if let Some(d) = &self.doc {
                         list.extend([
@@ -1015,14 +1040,25 @@ impl Studio {
                             ("表示を移動", "H"),
                             ("この時点を保存", "Ctrl+S"),
                         ]);
+                        let i = d.selected_index();
+                        let layers = d.editor.project().layers();
+                        let name = short(&layers[i].name, 15);
+                        up = format!("『{name}』を上へ");
+                        down = format!("『{name}』を下へ");
+                        if i + 1 < layers.len() {
+                            list.push((&up, ""));
+                        }
+                        if i > 0 {
+                            list.push((&down, ""));
+                        }
                         if d.dirty && !d.waiting() {
                             list.push(("保存した時点に戻す", ""))
                         }
                         if d.editor.can_undo() {
-                            list.push(("取り消し", "Ctrl+Z"))
+                            list.push(("元に戻す", "Ctrl+Z"))
                         }
                         if d.editor.can_redo() {
-                            list.push(("やり直し", "Ctrl+Y"))
+                            list.push(("やり直す", "Ctrl+Y"))
                         }
                         list.extend([
                             (
@@ -1062,13 +1098,17 @@ impl Studio {
                                             "表示を移動" => d.tool(Key::H),
                                             "保存した時点に戻す" => d.restore(),
                                             "この時点を保存" => d.write(Mode::Save),
-                                            "取り消し" => d.history(true),
-                                            "やり直し" => d.history(false),
+                                            "元に戻す" => d.history(true),
+                                            "やり直す" => d.history(false),
                                             "作品だけ表示" | "道具と欄を表示" => {
                                                 d.solo = !d.solo
                                             }
                                             "作品全体を表示" => d.fit(),
-                                            _ => d.reset(),
+                                            "配置を初期状態に戻す" => d.reset(),
+                                            _ if name.ends_with("を上へ") => {
+                                                d.move_selected(true)
+                                            }
+                                            _ => d.move_selected(false),
                                         }
                                     }
                                 }
