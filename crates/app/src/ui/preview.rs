@@ -71,10 +71,7 @@ pub(super) fn thumbnail(p: &Project, size: [usize; 2]) -> ColorImage {
         p.size(),
         p.white,
         size,
-        p.layers()
-            .iter()
-            .filter(|l| l.visible)
-            .map(|l| (l, p.opacity(l, p.workspace.time))),
+        p.screen_layers(p.workspace.time).unwrap_or_default(),
     )
 }
 fn reduce<'a>(

@@ -16,7 +16,7 @@ type Index = BTreeMap<(u64, u64), Address>;
 fn path(root: &Path, n: u64) -> PathBuf {
     root.join(format!("theorenderer-{n}.tiles"))
 }
-fn local(path: &Path) -> Result<()> {
+pub(super) fn local(path: &Path) -> Result<()> {
     let meta = path.symlink_metadata()?;
     require(!meta.is_symlink())?;
     #[cfg(windows)]
@@ -191,4 +191,11 @@ pub(super) fn collect(root: &Path, live: &[Manifest]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+pub(super) fn paths(root: &Path, m: &Manifest, prefix: &str) -> Result<Vec<PathBuf>> {
+    Ok(index(root, m, prefix)?
+        .values()
+        .map(|a| path(root, a.pack))
+        .collect())
 }

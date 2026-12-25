@@ -1,0 +1,586 @@
+mod plan;
+use super::*;
+use fields::{fields_for, inherit, lookup};
+pub(crate) use plan::Plan;
+use plan::{base, op};
+use std::collections::{BTreeMap as Map, BTreeSet as Set};
+use std::sync::atomic::{AtomicU64, Ordering};
+use validate::ensure;
+
+#[derive(Clone, Debug)]
+pub(crate) struct Stamp {
+    pub serial: u64,
+    pub rewire: bool,
+    pub old_motion: Option<Motion>,
+    previous: u64,
+    dirty: Option<Vec<Addr>>,
+}
+impl Default for Stamp {
+    fn default() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self {
+            serial: NEXT.fetch_add(1, Ordering::Relaxed),
+            previous: 0,
+            dirty: None,
+            rewire: false,
+            old_motion: None,
+        }
+    }
+}
+// 計算の世代は作品の内容ではない。
+impl PartialEq for Stamp {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Project {
+    pub(crate) fn touch(&mut self, dirty: Option<Vec<Addr>>) {
+        self.stamp = Stamp {
+            previous: self.stamp.serial,
+            dirty,
+            ..Stamp::default()
+        };
+        self.revision += 1;
+    }
+    pub fn keys(&self, a: &Addr) -> &[Key] {
+        self.motion.track(a)
+    }
+}
+#[derive(Clone, Debug, PartialEq)]
+pub enum Source {
+    Placed,
+    Shared(Id),
+    Keys(Vec<u64>),
+    Wire(Id, Addr),
+    Node(Id),
+    Correction(Id),
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct StepValue {
+    pub source: Source,
+    pub value: Value,
+    pub active: bool,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Resolved {
+    pub value: Value,
+    pub source: Source,
+    pub steps: Vec<StepValue>,
+}
+#[derive(Default, Debug, PartialEq)]
+pub struct Counts {
+    pub computed: Map<Addr, u32>,
+    pub interpolated: Map<Addr, u32>,
+    pub transforms: Map<Id, u32>,
+    pub hits: usize,
+}
+#[derive(Debug, PartialEq)]
+pub struct Frame {
+    stamp: Stamp,
+    pub project: String,
+    pub revision: u64,
+    pub stage: Id,
+    pub time: Time,
+    pub values: Map<Addr, Resolved>,
+    pub transforms: Map<Id, Matrix>,
+    pub layers: Vec<Id>,
+    pub assets: Vec<Id>,
+}
+impl Frame {
+    pub fn current(&self, p: &Project, s: Id, t: Time) -> bool {
+        self.stamp.serial == p.stamp.serial
+            && self.project == p.project_id
+            && self.revision == p.revision
+            && self.stage == s
+            && self.time.compare(t).is_eq()
+    }
+}
+#[derive(Default)]
+pub struct Cache {
+    #[cfg(test)]
+    pub(crate) reverse: bool,
+    stamp: u64,
+    plan: Plan,
+    frame: Option<Frame>,
+    pub counts: Counts,
+}
+impl Cache {
+    pub fn into_frame(self) -> Option<Frame> {
+        self.frame
+    }
+    pub fn last(&self) -> Option<&Frame> {
+        self.frame.as_ref()
+    }
+}
+pub fn evaluate<'a>(p: &Project, stage: Id, t: Time, cache: &'a mut Cache) -> Checked<&'a Frame> {
+    ensure(t.valid() && stage.0 == Kind::Stage)?;
+    p.item(stage)?;
+    cache.counts = Counts::default();
+    let same = cache
+        .frame
+        .as_ref()
+        .is_some_and(|f| f.stage == stage && f.project == p.project_id);
+    let mut changed = vec![];
+    let mut key_change = false;
+    let full = if same && p.stamp.serial == cache.stamp {
+        false
+    } else if same
+        && p.stamp.previous == cache.stamp
+        && let Some(d) = &p.stamp.dirty
+    {
+        if let Some(old) = &p.stamp.old_motion {
+            key_change = true;
+            for a in d {
+                if old.neighbors(a, t) != p.motion.neighbors(a, t) {
+                    changed.push(a.clone())
+                }
+            }
+        } else {
+            changed.extend(d.iter().cloned())
+        }
+        false
+    } else {
+        true
+    };
+    let rewire = !full && p.stamp.previous == cache.stamp && p.stamp.rewire;
+    let new_plan = if full || key_change || rewire {
+        Some(Plan::new(p)?)
+    } else {
+        None
+    };
+    let plan = new_plan.as_ref().unwrap_or(&cache.plan);
+    if !full && !cache.frame.as_ref().unwrap().time.compare(t).is_eq() {
+        changed.extend(plan.timed.iter().chain(cache.plan.timed.iter()).cloned())
+    }
+    if !full && changed.is_empty() {
+        if let Some(plan) = new_plan {
+            cache.plan = plan;
+        }
+        let frame = cache.frame.as_mut().unwrap();
+        frame.time = t;
+        frame.revision = p.revision;
+        frame.stamp = p.stamp.clone();
+        cache.stamp = p.stamp.serial;
+        return Ok(frame);
+    }
+
+    let mut empty = Frame {
+        stamp: p.stamp.clone(),
+        project: p.project_id.clone(),
+        revision: p.revision,
+        stage,
+        time: t,
+        values: Map::new(),
+        transforms: Map::new(),
+        layers: vec![],
+        assets: vec![],
+    };
+    let mut objects = Set::new();
+    let todo = if full {
+        let mut all = Set::new();
+        for i in p.world.items.values().filter(|i| {
+            i.stage.is_none_or(|s| s == stage) && (i.id.0 != Kind::Stage || i.id == stage)
+        }) {
+            if i.id.0 == Kind::Object {
+                objects.insert(i.id);
+            }
+            if i.id.0 == Kind::Asset {
+                empty.assets.push(i.id)
+            }
+            for f in fields_for(i.id.0) {
+                if f.initial.is_some() || i.values.contains_key(f.name) {
+                    all.insert(i.id.at(f.name));
+                }
+            }
+        }
+        for l in p.layers_in(stage) {
+            empty.layers.push(l.uid());
+            for f in fields_for(Kind::Layer) {
+                if p.read_value(&l.uid().at(f.name)).is_ok() {
+                    all.insert(l.uid().at(f.name));
+                }
+            }
+        }
+        all.extend(
+            plan.timed
+                .iter()
+                .chain(plan.wires.keys())
+                .filter(|a| p.stage_of(a.0).is_ok_and(|s| s.is_none_or(|v| v == stage)))
+                .cloned(),
+        );
+        all
+    } else {
+        let mut roots = changed.clone();
+        roots.extend(changed.iter().map(base));
+        let mut all = if rewire {
+            cache.plan.expand(roots.clone())
+        } else {
+            Set::new()
+        };
+        all.extend(plan.expand(roots));
+        all.retain(|a| {
+            !a.1.starts_with('$') && p.stage_of(a.0).is_ok_and(|s| s.is_none_or(|s| s == stage))
+        });
+        let mut next: Vec<_> = all
+            .iter()
+            .filter(|a| {
+                a.0.0 == Kind::Object
+                    && matches!(
+                        a.1.split('.').next(),
+                        Some("position" | "rotation" | "scale")
+                    )
+            })
+            .map(|a| a.0)
+            .collect();
+        while let Some(id) = next.pop() {
+            if objects.insert(id)
+                && let Some(cs) = plan.children.get(&id)
+            {
+                next.extend(cs)
+            }
+        }
+        all
+    };
+    let prior = if full {
+        &empty
+    } else {
+        cache.frame.as_ref().unwrap()
+    };
+    let mut work = Work {
+        p,
+        plan,
+        time: t,
+        prior,
+        todo: &todo,
+        values: Map::new(),
+        visiting: Set::new(),
+        counts: &mut cache.counts,
+    };
+    #[cfg(test)]
+    let reverse = cache.reverse;
+    #[cfg(not(test))]
+    let reverse = false;
+    if reverse {
+        for a in todo.iter().rev() {
+            work.get(a)?;
+        }
+    } else {
+        for a in &todo {
+            work.get(a)?;
+        }
+    }
+    let mut matrices = Map::new();
+    for id in &objects {
+        work.matrix(*id, &objects, &mut matrices)?;
+    }
+    let changes = work.values;
+    if full {
+        cache.frame = Some(empty);
+    }
+    if let Some(plan) = new_plan {
+        cache.plan = plan
+    }
+    let frame = cache.frame.as_mut().unwrap();
+    if rewire {
+        frame.values.retain(|addr, _| p.stage_of(addr.0).is_ok());
+    }
+    frame.values.extend(changes);
+    frame.transforms.extend(matrices);
+    frame.revision = p.revision;
+    frame.stamp = p.stamp.clone();
+    frame.time = t;
+    cache.stamp = p.stamp.serial;
+    Ok(frame)
+}
+struct Work<'a> {
+    p: &'a Project,
+    plan: &'a Plan,
+    time: Time,
+    prior: &'a Frame,
+    todo: &'a Set<Addr>,
+    values: Map<Addr, Resolved>,
+    visiting: Set<Addr>,
+    counts: &'a mut Counts,
+}
+impl Work<'_> {
+    fn get(&mut self, a: &Addr) -> Checked<Value> {
+        if let Some(r) = self.values.get(a).or_else(|| {
+            if self.todo.contains(a) {
+                None
+            } else {
+                self.prior.values.get(a)
+            }
+        }) {
+            self.counts.hits += 1;
+            return Ok(r.value.clone());
+        }
+        if !self.visiting.insert(a.clone()) || self.visiting.len() > 512 {
+            return Err(CYCLE);
+        }
+        *self.counts.computed.entry(a.clone()).or_default() += 1;
+        let r = self.resolve(a)?;
+        let out = r.value.clone();
+        self.values.insert(a.clone(), r);
+        self.visiting.remove(a);
+        Ok(out)
+    }
+    fn lower(&mut self, a: &Addr) -> Checked<Resolved> {
+        let shared = self
+            .p
+            .item(a.0)
+            .ok()
+            .filter(|i| !i.values.contains_key(&a.1))
+            .and_then(|i| inherit(i, &a.1));
+        let (mut value, mut source) = if let Some(s) = shared {
+            (self.get(&s)?, Source::Shared(s.0))
+        } else {
+            (self.p.read_value(a)?, Source::Placed)
+        };
+        let mut steps = vec![StepValue {
+            source: source.clone(),
+            value: value.clone(),
+            active: true,
+        }];
+        if let Some((v, ids)) = self.p.motion.sample(a, self.time)? {
+            *self.counts.interpolated.entry(a.clone()).or_default() += 1;
+            let delta = a.0.0 == Kind::Correction && a.1 == "delta";
+            value = if delta { add(&value, &v)? } else { v };
+            source = Source::Keys(ids);
+            steps[0].active = delta;
+            steps.push(StepValue {
+                source: source.clone(),
+                value: value.clone(),
+                active: true,
+            });
+        }
+        Ok(Resolved {
+            value,
+            source,
+            steps,
+        })
+    }
+    fn resolve(&mut self, a: &Addr) -> Checked<Resolved> {
+        if a.0.0 == Kind::Node && a.1 == "out" {
+            let v = self.node(a.0)?;
+            if let Value::Number(x) = v {
+                ensure(x.is_finite())?
+            }
+            return Ok(Resolved {
+                value: v,
+                source: Source::Node(a.0),
+                steps: vec![],
+            });
+        }
+        let mut r = self.lower(a)?;
+        if let Some((id, from)) = self.plan.wires.get(a) {
+            r.value = self.get(from)?;
+            r.source = Source::Wire(*id, from.clone());
+            for s in &mut r.steps {
+                s.active = false
+            }
+            r.steps.push(StepValue {
+                source: r.source.clone(),
+                value: r.value.clone(),
+                active: true,
+            });
+        }
+        if let Some(ids) = self.plan.adjustments.get(a) {
+            for id in ids {
+                let enabled = self.get(&id.at("enabled"))? == Value::Bool(true);
+                let delta = self.get(&id.at("delta"))?;
+                if enabled {
+                    r.value = add(&r.value, &delta)?
+                }
+                r.steps.push(StepValue {
+                    source: Source::Correction(*id),
+                    value: delta,
+                    active: enabled,
+                });
+            }
+        }
+        lookup(a)?.check(&r.value)?;
+        Ok(r)
+    }
+    fn node(&mut self, id: Id) -> Checked<Value> {
+        let i = self.p.item(id)?;
+        let mut n = |s: &str| self.get(&id.at(s))?.number();
+        let x = match op(i) {
+            "time" => self.time.seconds(),
+            "constant" => n("input")?,
+            "color" => return self.get(&id.at("color")),
+            "add" => n("input")? + n("other")?,
+            "multiply" => n("input")? * n("other")?,
+            "wave" => {
+                let amp = n("input")?;
+                let period = n("period")?;
+                let phase = n("phase")?;
+                ensure(period > 0.)?;
+                amp * (self.time.seconds() * std::f64::consts::TAU / period + phase.to_radians())
+                    .sin()
+            }
+            "noise" => {
+                let v = n("input")?;
+                let mut seed = self.p.seed ^ id.1 ^ self.time.seconds().to_bits();
+                if let Some(Value::Int(s)) = i.values.get("seed") {
+                    seed ^= *s as u64
+                }
+                seed = (seed ^ (seed >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+                seed = (seed ^ (seed >> 27)).wrapping_mul(0x94d049bb133111eb);
+                v * ((seed ^ (seed >> 31)) as f64 / u64::MAX as f64 * 2. - 1.)
+            }
+            "base" => return Ok(self.lower(i.address("target")?)?.value),
+            _ => return Err(INVALID),
+        };
+        Ok(Value::Number(x))
+    }
+    fn matrix(&mut self, id: Id, dirty: &Set<Id>, out: &mut Map<Id, Matrix>) -> Checked<Matrix> {
+        if let Some(m) = out.get(&id) {
+            return Ok(*m);
+        }
+        let mut chain = vec![];
+        let mut cursor = Some(id);
+        let mut m = identity();
+        while let Some(x) = cursor {
+            if let Some(done) = out.get(&x).or_else(|| {
+                if dirty.contains(&x) {
+                    None
+                } else {
+                    self.prior.transforms.get(&x)
+                }
+            }) {
+                m = *done;
+                break;
+            }
+            if chain.len() > self.p.world.items.len() {
+                return Err(CYCLE);
+            }
+            chain.push(x);
+            cursor = self.p.item(x)?.link("parent");
+        }
+        for x in chain.into_iter().rev() {
+            let mut n = |s: &str| self.get(&x.at(s))?.number();
+            let mut local = identity();
+            for (axis, s) in ["position.x", "position.y", "position.z"]
+                .iter()
+                .enumerate()
+            {
+                local[axis][3] = n(s)?
+            }
+            for (j, s) in ["rotation.z", "rotation.y", "rotation.x"]
+                .iter()
+                .enumerate()
+            {
+                let (sin, cos) = n(s)?.to_radians().sin_cos();
+                let (a, b) = ((3 - j) % 3, (4 - j) % 3);
+                let mut r = identity();
+                r[a][a] = cos;
+                r[a][b] = -sin;
+                r[b][a] = sin;
+                r[b][b] = cos;
+                local = mul(local, r)
+            }
+            for (axis, s) in ["scale.x", "scale.y", "scale.z"].iter().enumerate() {
+                let scale = n(s)?;
+                for row in &mut local {
+                    row[axis] *= scale
+                }
+            }
+            m = mul(m, local);
+            ensure(m.iter().flatten().all(|v| v.is_finite()))?;
+            out.insert(x, m);
+            *self.counts.transforms.entry(x).or_default() += 1;
+        }
+        Ok(m)
+    }
+}
+pub type Matrix = [[f64; 4]; 4];
+fn identity() -> Matrix {
+    std::array::from_fn(|i| std::array::from_fn(|j| if i == j { 1. } else { 0. }))
+}
+fn mul(a: Matrix, b: Matrix) -> Matrix {
+    std::array::from_fn(|i| std::array::from_fn(|j| (0..4).map(|k| a[i][k] * b[k][j]).sum()))
+}
+pub(crate) fn add(a: &Value, b: &Value) -> Checked<Value> {
+    combine(a, b, 1.)
+}
+fn combine(a: &Value, b: &Value, sign: f64) -> Checked<Value> {
+    use Value::*;
+    Ok(match (a, b) {
+        (Number(x), Number(y)) => Number(x + sign * y),
+        (Color(x), Color(y)) => Color(std::array::from_fn(|i| x[i] + sign * y[i])),
+        (Vec2(x), Vec2(y)) => Vec2(std::array::from_fn(|i| x[i] + sign * y[i])),
+        (Vec3(x), Vec3(y)) => Vec3(std::array::from_fn(|i| x[i] + sign * y[i])),
+        _ => return Err(INVALID),
+    })
+}
+
+impl Editor {
+    /// 手で指定した仕上がりに合わせる。線があるときは式を残す。
+    pub fn set_at(
+        &mut self,
+        stage: Id,
+        a: Addr,
+        time: Time,
+        value: Value,
+        record: bool,
+    ) -> Checked<()> {
+        let f = lookup(&a)?;
+        f.check(&value)?;
+        let mut cache = Cache::default();
+        let frame = evaluate(self.project(), stage, time, &mut cache)?;
+        let r = frame.values.get(&a).ok_or(MISSING)?;
+        if value == r.value {
+            return Ok(());
+        }
+        if !matches!(r.source, Source::Wire(..))
+            && !r
+                .steps
+                .iter()
+                .any(|s| s.active && matches!(s.source, Source::Correction(_)))
+        {
+            return self.manual(vec![if record || !self.project.keys(&a).is_empty() {
+                Op::PutKey(Key::new(0, a, time, value))
+            } else {
+                Op::Set(a, value)
+            }]);
+        }
+        ensure(f.correction)?;
+        let diff = combine(&value, &r.value, -1.)?;
+        let zero = combine(&value, &value, -1.)?;
+        let old = r.steps.iter().rev().find_map(|s| {
+            if let Source::Correction(id) = s.source
+                && s.active
+            {
+                Some(id)
+            } else {
+                None
+            }
+        });
+        let id = old.unwrap_or_else(|| self.project.next_id(Kind::Correction));
+        let mut ops = vec![];
+        if old.is_none() {
+            ops.push(Op::Create(
+                Item::new(id, Some(stage))
+                    .with("target", Value::Address(a))
+                    .with("delta", zero.clone()),
+            ))
+        }
+        let delta = id.at("delta");
+        if record {
+            let prior = self
+                .project
+                .motion
+                .sample(&delta, time)?
+                .map_or(zero, |x| x.0);
+            ops.push(Op::PutKey(Key::new(0, delta, time, add(&prior, &diff)?)));
+        } else {
+            let prior = if old.is_some() {
+                self.project.read_value(&delta)?
+            } else {
+                zero
+            };
+            ops.push(Op::Set(delta, add(&prior, &diff)?));
+        }
+        self.manual(ops)
+    }
+}

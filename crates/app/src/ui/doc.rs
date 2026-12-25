@@ -104,6 +104,8 @@ pub(super) struct Doc {
     pending: VecDeque<(Mode, u64, Receipt, Option<Project>)>,
     revision: u64,
     pub needs_write: bool,
+    opened: theo_core::Workspace,
+    layout_ready: bool,
     pub saved: bool,
 
     pressure: Option<f32>,
@@ -143,7 +145,9 @@ impl Doc {
                 .ok()
                 .filter(|d| d.find_tab(&Tab::Canvas).is_some())
                 .unwrap_or_else(initial);
-        Self {
+        let mut doc = Self {
+            opened: p.workspace.clone(),
+            layout_ready: false,
             saved_at: stamp(&path),
             restored: false,
             restore_until: None,
@@ -191,7 +195,9 @@ impl Doc {
             rename: String::new(),
             opacity: None,
             cancelled: false,
-        }
+        };
+        doc.opened.layout = doc.layout();
+        doc
     }
     pub fn reset(&mut self) {
         self.dock = initial();
@@ -269,14 +275,25 @@ impl Doc {
             }
         }
         self.commit_name();
-        self.editor.workspace().layout = serde_json::json!({"dock":self.dock,"hand":self.hand,"places":self.places,"other":self.other});
+        self.editor.workspace().layout = self.layout();
+    }
+    fn layout(&self) -> serde_json::Value {
+        serde_json::json!({"dock":self.dock,"hand":self.hand,"places":self.places,"other":self.other})
     }
     pub fn write(&mut self, mode: Mode) {
         self.queue(mode, None)
     }
     pub fn flush(&mut self, copy: Option<PathBuf>) {
         self.finish_input();
-        let mode = if self.continued || self.waiting() || copy.is_some() {
+        if self.revision == 0
+            && !self.failed
+            && !self.waiting()
+            && copy.is_none()
+            && self.opened == self.editor.project().workspace
+        {
+            return;
+        }
+        let mode = if (self.continued && self.revision != 0) || self.waiting() || copy.is_some() {
             Mode::Recovery
         } else {
             Mode::WorkspaceOnly
@@ -505,6 +522,11 @@ impl Doc {
             .show_inside(ui, self);
         name_splitters(ui, &dock);
         self.dock = dock;
+        // 最初の配置で決まる幅や高さを、本人による変更と数えない。
+        if self.revision == 0 && self.last_scale.is_some() && !self.layout_ready {
+            self.opened.layout = self.layout();
+            self.layout_ready = true;
+        }
         if self.reset_requested {
             self.reset_requested = false;
             self.reset();

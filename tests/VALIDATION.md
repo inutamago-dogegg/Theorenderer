@@ -148,3 +148,23 @@ RTX 4080 SUPER での今回の測定。3840×2160、200 px の中央値は先の
 - 1280×800、アプリ倍率100%と150%。run-aJkDHy の edit-work-100.png と edit-work-150.png で、太さ、不透明度の数値、色の面、作品サイズ、背景に欠けや重なりなし。edit-create.png の入力枠、final-list.png の作品名と日時の左端、saved-opened.png の配置も目視した。
 - node tests/replay.mjs で下のレイヤーを隠して選択を変えずに描画し、Ctrl+K で Undo を検索してキーで実行。道具欄だけを閉じて開き直した。再開後の道具欄は65、右欄は346ポイント。最近の6色に同値はなく、黄色は #FFF2BC と #FFF2BB。
 - node tests/dist.mjs の後、配布版で projects/作品1 を時刻0で描画。dist.png と final-cli.png のバイト列が一致した。端末の時間帯変更や任意の複雑な欄配置は未検証。
+
+## F0　2026-12-26　保存と試写
+
+Windows x64、NVIDIA GeForce RTX 4080 SUPER。作品、設定、一時ファイルはこの作業ツリーの target 以下に分けた。追加取得はなし。sha2 0.10.9 は素材と保存内容の照合に使う（MIT または Apache-2.0）。
+
+- T01〜T15は `cargo test -p theo-core f0::` で15件合格。AIへの依頼は固定の編集列を使った。実際の通信はない。
+- T11の材料は origin/main の 6b1efec と同じ crates から変更前にビルドした試験用実行形式で作成。`crates/core/tests/fixtures/v1` は interrupted_recovery_keeps_last_publication の公開済み2世代、v1-restore は cleanup_preserves_undo_only_tiles の第3世代の続きと復元前を含む。版2で二度保存しても legacy-v1 から元の絵と続きが開いた。 読み込みに使う10ファイルは元とバイト単位で一致。掃除用の印2件は写していない。
+- T15の4K一筆は、画素群、続きの入口、追加世代の全ファイルを合計して27,133バイト。上限は32,768バイト未満。
+- T17は `cargo test -p theo-core --release t17_ -- --nocapture`。1,000個×10キー、4.5秒で物体507の高さの補正を0と1で交互に変更。編集確定後から結果が返るまで、差分と全体を交互に各100回測定。各組の結果は一致。同じ入力では計算、補間、変換がすべて0回。
+- 差分は高さと補正量が各1回、補間1回、変換1回、再利用11回。無関係な999個は0回。全体は16,034住所、補間と変換は各1,000回。
+
+| 測定 | 中央値 | 95パーセンタイル |
+|---|---:|---:|
+| 差分 | 0.06265 ms | 0.14600 ms |
+| 全体 | 106.73705 ms | 273.90310 ms |
+| 各組の差分÷全体 | 0.062542% | 0.105647% |
+
+`node tests/replay.mjs` は入力画面に切り替えない専用デスクトップで実行。run-FuYJ7Z で編集、保存、公開直前の停止、再開の4段階が合格。保存時と再開時の画面とCLI出力が一致。新しい層の合成や3Dの描画は未検証。
+
+最終確認では cargo fmt --check、cargo clippy --workspace --all-targets の通常と --features replay（両方とも警告をエラー扱い）、cargo test --workspace が合格。描画2件、GPUの試験4件、核34件、アプリ51件、CLI 2件の計93件。失敗・無視は0件。
