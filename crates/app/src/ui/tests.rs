@@ -1,4 +1,5 @@
 use super::*;
+use egui_kittest::kittest::NodeT as _;
 use egui_kittest::{Harness, kittest::Queryable};
 use std::{
     process::{Command, Stdio},
@@ -117,20 +118,22 @@ fn ctrl(h: &mut H, key: Key) {
 fn management_create_and_missing() {
     let path = root();
     let mut h = harness(&path);
-    click(&mut h, "作品を新しく作る");
+    click(&mut h, "新しい作品");
     h.event(Event::Text("あさ".into()));
     h.run_steps(2);
     click(&mut h, "透明");
-    click(&mut h, "「あさ」を作る");
+    click(&mut h, "「あさ」を作成");
     wait(&mut h, |s| s.doc.is_some());
     assert!(!doc(&h).editor.project().white);
     assert_eq!(doc(&h).editor.project().name, "あさ");
-    click(&mut h, "‹ 作品一覧に戻る");
+    click(&mut h, "‹ 作品一覧");
     wait(&mut h, |s| s.doc.is_none());
-    click(&mut h, "作品を新しく作る");
+    click(&mut h, "新しい作品");
     h.event(Event::Text("あさ".into()));
     h.run_steps(2);
-    click(&mut h, "「あさ」を作る");
+    wait(&mut h, |s| s.form.pending.is_none());
+    assert!(h.state().error.contains("同じ名前"));
+    click(&mut h, "「あさ」を作成");
     assert!(h.state().error.contains("同じ名前"));
     click(&mut h, "キャンセル");
     let old = h.state().recent[0].path.clone();
@@ -143,9 +146,10 @@ fn management_create_and_missing() {
     h.step();
     h.drop_at(pos);
     h.run_steps(4);
-    assert!(h.state().error.contains("場所"));
+    assert!(h.state().error.contains("見つかりません"));
     h.state_mut().picker.answers.push_back(Some(new.clone()));
-    click(&mut h, "作品フォルダを選ぶ");
+    click(&mut h, "「あさ」の場所を指定し直す");
+    assert_eq!(h.state().recent.len(), 1);
     assert_eq!(doc(&h).path, new);
 }
 #[test]
@@ -175,7 +179,7 @@ fn stroke_layers_and_keys() {
     click(&mut h, "『レイヤー1』を表示");
     click(&mut h, "レイヤーを追加");
     assert_eq!(doc(&h).editor.project().layers().len(), 2);
-    command(&mut h, "『レイヤー2』を下へ");
+    command(&mut h, "『レイヤー2』を一つ下へ");
     assert_eq!(doc(&h).editor.project().layers()[0].id, 2);
     click(&mut h, "『レイヤー2』を削除");
     assert_eq!(doc(&h).editor.project().layers().len(), 1);
@@ -209,7 +213,7 @@ fn zoom_pan_layout_commands_ime() {
     h.drop_at(p + vec2(80., 0.));
     h.step();
     assert!(doc(&h).editor.project().workspace.pan[0] > 10.);
-    click(&mut h, "作品全体を表示");
+    click(&mut h, "全体を表示");
     assert_eq!(doc(&h).editor.project().workspace.pan, [0.; 2]);
     key(&mut h, Key::Tab);
     assert!(doc(&h).solo);
@@ -246,25 +250,25 @@ fn save_failure_and_reopen() {
     lock.lock().unwrap();
     ctrl(&mut h, Key::S);
     wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
-    assert!(doc(&h).dirty && doc(&h).error.contains("失敗"));
+    assert!(doc(&h).dirty && doc(&h).error.contains("「試験」を保存できません"));
     assert_eq!(doc(&h).editor.project().layers()[0].pixel(160, 100)[3], 255);
 
-    click(&mut h, "‹ 作品一覧に戻る");
+    click(&mut h, "‹ 作品一覧");
     wait(&mut h, |s| s.dialog == Some(Dialog::Blocked));
-    assert!(doc(&h).error.contains("残せません"));
-    click(&mut h, "作品に戻る");
+    assert!(doc(&h).error.contains("自動保存"));
+    click(&mut h, "編集に戻る");
     assert!(doc(&h).dirty);
-    click(&mut h, "‹ 作品一覧に戻る");
+    click(&mut h, "‹ 作品一覧");
     wait(&mut h, |s| s.dialog == Some(Dialog::Blocked));
     let parent = path.with_file_name("別の場所");
     fs::create_dir(&parent).unwrap();
     let copy = parent.join("試験 のコピー");
     h.state_mut().picker.answers.push_back(None);
-    click(&mut h, "別の場所に保存");
+    click(&mut h, "別の場所にコピーを保存");
     assert_eq!(h.state().dialog, Some(Dialog::Blocked));
     assert_eq!(pixel(&h), 255);
     h.state_mut().picker.answers.push_back(Some(parent));
-    click(&mut h, "別の場所に保存");
+    click(&mut h, "別の場所にコピーを保存");
     wait(&mut h, |s| s.doc.is_none());
     drop(lock);
     assert_eq!(
@@ -310,11 +314,11 @@ fn switch_and_create_resume() {
     assert_eq!(pixel(&h), 255);
     key(&mut h, Key::E);
     stroke(&mut h);
-    click(&mut h, "作品を新しく作る");
+    click(&mut h, "新しい作品");
     wait(&mut h, |s| s.dialog == Some(Dialog::New));
     h.event(Event::Text("あさ".into()));
     h.run_steps(2);
-    click(&mut h, "「あさ」を作る");
+    click(&mut h, "「あさ」を作成");
     wait(&mut h, |s| s.doc.is_some());
     assert_eq!(doc(&h).editor.project().name, "あさ");
     h.state_mut().open(first.clone());
@@ -360,12 +364,14 @@ fn restore_undo_even_after_exit_and_corrupt_fallback() {
     stroke(&mut h);
     idle(&mut h);
     assert_eq!(pixel(&h), 0);
-    click(&mut h, "保存した時点に戻す");
+    let label = doc(&h).restore_label();
+    click(&mut h, &label);
     assert_eq!(pixel(&h), 255);
     ctrl(&mut h, Key::Z);
     idle(&mut h);
     assert_eq!(pixel(&h), 0);
-    click(&mut h, "保存した時点に戻す");
+    let label = doc(&h).restore_label();
+    click(&mut h, &label);
     h.state_mut().leave(Exit::Quit);
     wait(&mut h, |s| s.quit);
     let mut h = harness(path.parent().unwrap());
@@ -380,7 +386,7 @@ fn restore_undo_even_after_exit_and_corrupt_fallback() {
     let mut h = harness(path.parent().unwrap());
     h.state_mut().open(path);
     assert_eq!(pixel(&h), 255);
-    assert!(doc(&h).error.contains("保存した後の変更"));
+    assert!(doc(&h).error.contains("保存後の変更を復元できません"));
 }
 #[test]
 fn crash_and_recover() {
@@ -433,7 +439,7 @@ fn crash_and_recover() {
     h.state_mut().open(dir.clone());
     h.run_steps(5);
     assert_eq!(h.state().dialog, None);
-    h.get_by_label("保存した時点に戻す");
+    h.get_by_label(&doc(&h).restore_label());
     assert_eq!(doc(&h).editor.project().layers()[0].pixel(160, 100)[3], 255);
     assert_eq!(storage::open(&dir).unwrap(), p);
 }
@@ -552,7 +558,7 @@ fn shots() {
             h.check_accessibility();
             if name == "empty" {
                 let heading = h.get_by_label("最近開いた作品").rect().left();
-                let empty = h.get_by_label("まだ作品はありません").rect().left();
+                let empty = h.get_by_label("最近開いた作品はありません").rect().left();
                 assert_eq!(heading, empty);
                 println!("scale={scale} heading={heading} empty={empty}");
             }
@@ -605,7 +611,7 @@ fn dock_and_session() {
         doc(&h).dock.find_tab(&doc::Tab::Tools).unwrap().node,
         doc(&h).dock.find_tab(&doc::Tab::Canvas).unwrap().node
     );
-    command(&mut h, "配置を初期状態に戻す");
+    command(&mut h, "画面配置をリセット");
     assert!((doc(&h).rect.width() - old.width()).abs() < 2.);
     let close = doc(&h).tools_rect.right_center() - vec2(10., 0.);
     println!("tab {:?} close {:?}", doc(&h).tools_rect, close);
@@ -617,7 +623,7 @@ fn dock_and_session() {
     h.run_steps(5);
     assert!(doc(&h).dock.find_tab(&doc::Tab::Tools).is_none());
     key(&mut h, Key::H);
-    click(&mut h, "‹ 作品一覧に戻る");
+    click(&mut h, "‹ 作品一覧");
     wait(&mut h, |s| s.doc.is_none());
     assert_eq!(fs::read(path.join("project.json")).unwrap(), original);
     h.state_mut().open(path);
@@ -672,7 +678,7 @@ fn search_and_workspace_roundtrip() {
     ctrl(&mut h, Key::S);
     wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
     assert!(!doc(&h).dirty);
-    click(&mut h, "‹ 作品一覧に戻る");
+    click(&mut h, "‹ 作品一覧");
     wait(&mut h, |s| s.doc.is_none());
     h.state_mut().search = "別の作品".into();
     h.run_steps(2);
@@ -697,23 +703,23 @@ fn folder_cancel_invalid_and_create() {
     let path = root();
     let mut h = harness(&path);
     h.state_mut().picker.answers.push_back(None);
-    click(&mut h, "作品を開く");
+    click(&mut h, "作品フォルダを開く");
     assert!(h.state().dialog.is_none());
     h.state_mut().picker.answers.push_back(Some(path.clone()));
-    click(&mut h, "作品を開く");
+    click(&mut h, "作品フォルダを開く");
     assert!(h.state().error.contains("作品がありません"));
     click(&mut h, "キャンセル");
-    click(&mut h, "作品を新しく作る");
+    click(&mut h, "新しい作品");
     assert_eq!(h.state().location, path.join("projects"));
     h.state_mut().picker.answers.push_back(None);
-    click(&mut h, "保存先を選ぶ");
+    click(&mut h, "保存先を変更");
     assert_eq!(h.state().location, path.join("projects"));
     h.state_mut().picker.answers.push_back(Some(path.clone()));
-    click(&mut h, "保存先を選ぶ");
+    click(&mut h, "保存先を変更");
     assert_eq!(h.state().location, path);
     h.state_mut().name = "海".into();
     h.run_steps(3);
-    click(&mut h, "「海」を作る");
+    click(&mut h, "「海」を作成");
     wait(&mut h, |s| s.doc.is_some());
     assert_eq!(doc(&h).path, path.join("海"));
 }
@@ -842,10 +848,10 @@ fn review_external() {
     assert!(fs::read(&path).unwrap() == bytes);
     assert!(doc(&h).failed);
     assert_eq!(h.state().dialog, Some(Dialog::Blocked));
-    h.get_by_label("別の場所に保存");
+    h.get_by_label("別の場所にコピーを保存");
     let dest = root();
     h.state_mut().picker.answers.push_back(Some(dest.clone()));
-    click(&mut h, "別の場所に保存");
+    click(&mut h, "別の場所にコピーを保存");
     wait(&mut h, |s| s.doc.is_none());
     assert_eq!(
         storage::resume(&dest.join("試験 のコピー"))
@@ -1125,7 +1131,7 @@ fn review_name_order_visibility() {
     ctrl(&mut h, Key::Z);
     assert!(doc(&h).editor.project().layers()[0].visible);
     click(&mut h, "レイヤーを追加");
-    command(&mut h, "『レイヤー2』を下へ");
+    command(&mut h, "『レイヤー2』を一つ下へ");
     assert_eq!(doc(&h).editor.project().layers()[0].id, 2);
     ctrl(&mut h, Key::Z);
     assert_eq!(doc(&h).editor.project().layers()[1].id, 2);
@@ -1349,7 +1355,7 @@ fn pick_and_recent_colors() {
     key(&mut h, Key::E);
     stroke(&mut h);
     key(&mut h, Key::B);
-    click(&mut h, "‹ 作品一覧に戻る");
+    click(&mut h, "‹ 作品一覧");
     wait(&mut h, |s| s.doc.is_none());
     h.state_mut().open(path);
     h.run_steps(4);
@@ -1395,13 +1401,522 @@ fn narrow_tools_and_header() {
         );
         h.get_by_label("道具").click_secondary();
         h.run_steps(4);
-        click(&mut h, "配置を初期状態に戻す");
+        click(&mut h, "画面配置をリセット");
         assert!((doc(&h).rect.left() - original.left()).abs() < 2.);
         key(&mut h, Key::E);
-        assert!(h.query_by_label("描画色").is_none());
+        assert!(h.query_by_label("色を選ぶ").is_none());
         assert!(h.query_all_by_label("消しゴムの太さ").count() > 0);
         key(&mut h, Key::H);
         assert!(h.query_by_label("消しゴムの太さ").is_none());
         h.check_accessibility();
     }
+}
+fn form(h: &mut H) {
+    click(h, "新しい作品");
+    wait(h, |s| s.form.pending.is_none());
+}
+fn enter_text(h: &mut H, s: &str) {
+    h.event(Event::Text(s.into()));
+    h.run_steps(3);
+}
+#[test]
+fn new_enter_and_number() {
+    let base = root();
+    let dir = base.join("projects");
+    for i in [1, 3] {
+        fs::create_dir_all(dir.join(format!("作品{i}"))).unwrap();
+    }
+    let mut h = harness(&base);
+    form(&mut h);
+    assert_eq!(h.state().name, "作品2");
+    key(&mut h, Key::Enter);
+    wait(&mut h, |s| s.doc.is_some());
+    let d = doc(&h);
+    assert_eq!(d.path, dir.join("作品2"));
+    assert_eq!(d.editor.project().size(), (1920, 1080));
+    assert!(d.editor.project().white);
+    stroke(&mut h);
+    assert!(doc(&h).editor.can_undo());
+}
+#[test]
+fn new_locations() {
+    let base = root();
+    let mut h = harness(&base);
+    form(&mut h);
+    let a = base.join("a");
+    fs::create_dir_all(a.join("作品1")).unwrap();
+    h.state_mut().picker.answers.push_back(Some(a.clone()));
+    click(&mut h, "保存先を変更");
+    wait(&mut h, |s| s.form.pending.is_none());
+    assert_eq!(h.state().name, "作品2");
+    drop(h);
+    let mut h = harness(&base);
+    form(&mut h);
+    assert_eq!(h.state().location, a);
+    enter_text(&mut h, "CON");
+    assert_eq!(h.state().name, "CON");
+    h.state_mut().picker.answers.push_back(Some(base.clone()));
+    click(&mut h, "保存先を変更");
+    wait(&mut h, |s| s.form.pending.is_none());
+    assert_eq!(h.state().name, "CON");
+    key(&mut h, Key::Enter);
+    wait(&mut h, |s| s.doc.is_some());
+    assert_eq!(doc(&h).path, base.join("_CON"));
+    assert_eq!(doc(&h).editor.project().name, "CON");
+    for name in ["ab:cd.", "..", "a/b", "COM1.png", "LPT¹", "PRN"] {
+        let clean = creation::folder_name(name);
+        assert_ne!(name, clean);
+        assert!(!clean.ends_with('.'));
+        assert!(!clean.contains(['/', ':']));
+    }
+}
+#[test]
+fn new_validation() {
+    let base = root();
+    let mut h = harness(&base);
+    form(&mut h);
+    let a = base.join("a");
+    fs::create_dir(&a).unwrap();
+    h.state_mut().picker.answers.push_back(Some(a.clone()));
+    click(&mut h, "保存先を変更");
+    wait(&mut h, |s| s.form.pending.is_none());
+    drop(h);
+    fs::remove_dir(&a).unwrap();
+    let mut h = harness(&base);
+    form(&mut h);
+    assert!(h.state().error.contains("見つかりません"));
+    assert!(!a.exists());
+    fs::write(&a, "file").unwrap();
+    key(&mut h, Key::Escape);
+    form(&mut h);
+    assert!(h.state().error.contains("保存できません"));
+    h.state_mut().picker.answers.push_back(Some(base.clone()));
+    click(&mut h, "保存先を変更");
+    wait(&mut h, |s| s.form.pending.is_none());
+    h.state_mut().width = 99999;
+    h.run_steps(3);
+    assert!(h.state().form.size);
+    h.state_mut().width = 1920;
+    h.run_steps(3);
+    assert!(!h.state().form.size);
+    let dest = base.join("作品1");
+    fs::create_dir(&dest).unwrap();
+    fs::write(dest.join("keep"), "ok").unwrap();
+    key(&mut h, Key::Enter);
+    wait(&mut h, |s| s.form.duplicate);
+    assert_eq!(fs::read(dest.join("keep")).unwrap(), b"ok");
+    assert_eq!(h.state().name, "作品1");
+    assert!(h.state().doc.is_none());
+    click(&mut h, "「作品2」を使う");
+    wait(&mut h, |s| s.form.pending.is_none());
+    assert_eq!(h.state().name, "作品2");
+    assert!(h.state().error.is_empty());
+}
+#[test]
+fn new_composing() {
+    let base = root();
+    let mut h = harness(&base);
+    form(&mut h);
+    h.event(Event::Ime(ImeEvent::Preedit {
+        text: "そら".into(),
+        active_range_chars: None,
+    }));
+    h.step();
+    key(&mut h, Key::Enter);
+    key(&mut h, Key::Escape);
+    h.event(Event::Ime(ImeEvent::Commit("空".into())));
+    key(&mut h, Key::Enter);
+    assert_eq!(h.state().dialog, Some(Dialog::New));
+    assert!(h.state().creating.is_none());
+    key(&mut h, Key::Escape);
+    assert!(h.state().dialog.is_none());
+}
+fn double_title(h: &mut H, label: &str) {
+    let p = h.get_by_label(label).rect().center();
+    for _ in 0..2 {
+        h.hover_at(p);
+        h.step();
+        h.drag_at(p);
+        h.step();
+        h.drop_at(p);
+        h.step();
+    }
+    h.run_steps(3);
+    assert!(
+        h.state().title.editing.is_some(),
+        "{label}, doc={},error={}",
+        h.state().doc.is_some(),
+        h.state().error
+    );
+}
+#[test]
+fn new_title_roundtrip() {
+    let mut h = ready();
+    let dir = doc(&h).path.clone();
+    let base = dir.parent().unwrap();
+    stroke(&mut h);
+    wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
+    double_title(&mut h, "試験");
+    enter_text(&mut h, "破棄");
+    key(&mut h, Key::Escape);
+    assert_eq!(doc(&h).editor.project().name, "試験");
+    command(&mut h, "作品名を変更");
+    enter_text(&mut h, "冬");
+    key(&mut h, Key::Enter);
+    wait(&mut h, |s| !s.title.busy());
+    assert_eq!(doc(&h).editor.project().name, "冬");
+    ctrl(&mut h, Key::Z);
+    assert_eq!(pixel(&h), 0);
+    ctrl(&mut h, Key::Y);
+    click(&mut h, "‹ 作品一覧");
+    wait(&mut h, |s| s.doc.is_none());
+    let before = fs::read(dir.join("project.json")).unwrap();
+    let cont = fs::read(dir.join("recovery.json")).unwrap();
+    double_title(&mut h, "冬");
+    enter_text(&mut h, "春");
+    h.drag_at(pos2(30., 100.));
+    h.step();
+    h.drop_at(pos2(30., 100.));
+    h.run_steps(3);
+    wait(&mut h, |s| !s.title.busy());
+    assert_eq!(h.state().recent[0].name, "春");
+    assert_eq!(fs::read(dir.join("project.json")).unwrap(), before);
+    assert_eq!(fs::read(dir.join("recovery.json")).unwrap(), cont);
+    drop(h);
+    let mut h = harness(base);
+    assert_eq!(h.state().recent[0].name, "春");
+    let lock = storage::Writer::open(dir.clone()).unwrap();
+    double_title(&mut h, "春");
+    enter_text(&mut h, "夏");
+    key(&mut h, Key::Enter);
+    wait(&mut h, |s| !s.title.busy());
+    assert!(h.state().error.contains("別のウィンドウ"));
+    drop(lock);
+    let moved = base.join("別名");
+    fs::rename(&dir, &moved).unwrap();
+    h.state_mut().open(moved);
+    assert_eq!(doc(&h).editor.project().name, "春");
+    assert_eq!(pixel(&h), 255);
+}
+
+#[test]
+fn new_size_choices() {
+    let base = root();
+    let mut h = harness(&base);
+    form(&mut h);
+    let p = h.get_by_value("1920 × 1080 px").rect().center();
+    h.hover_at(p);
+    h.step();
+    h.drag_at(p);
+    h.step();
+    h.drop_at(p);
+    h.run_steps(5);
+    click(&mut h, "1080 × 1920 px");
+    assert_eq!((h.state().width, h.state().height), (1080, 1920));
+    h.state_mut().height = 1210;
+    h.run_steps(3);
+    h.get_by_value("指定した大きさ");
+    h.state_mut().height = 1080;
+    h.run_steps(3);
+    h.get_by_value("1080 × 1080 px");
+}
+
+#[test]
+fn new_tab_order() {
+    let base = root();
+    let mut h = harness(&base);
+    form(&mut h);
+    for label in [
+        "保存先を変更",
+        "大きさ",
+        "幅（px）",
+        "高さ（px）",
+        "白",
+        "透明",
+        "「作品1」を作成",
+        "キャンセル",
+    ] {
+        key(&mut h, Key::Tab);
+        assert!(
+            h.query_all_by_label(label).any(|n| n.is_focused()),
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn near_yellows() {
+    let mut h = ready();
+    let at = doc(&h).rect.center();
+    for blue in [188, 187, 188] {
+        let rgb = [255, 242, blue];
+        h.state_mut()
+            .doc
+            .as_mut()
+            .unwrap()
+            .editor
+            .workspace()
+            .brush
+            .color = rgb;
+        stroke(&mut h);
+        h.state_mut()
+            .doc
+            .as_mut()
+            .unwrap()
+            .editor
+            .workspace()
+            .brush
+            .color = [0; 3];
+        sample_at(&mut h, at);
+        let p = doc(&h).editor.project();
+        assert_eq!(p.workspace.brush.color, rgb);
+        assert_eq!(p.sample(160, 100), Some(rgb));
+    }
+    assert_eq!(
+        doc(&h).editor.project().workspace.colors,
+        [[255, 242, 188], [255, 242, 187]]
+    );
+}
+#[test]
+fn audit_eye_and_hidden() {
+    let mut h = ready();
+    click(&mut h, "レイヤーを追加");
+    click(&mut h, "『レイヤー1』を隠す");
+    assert_eq!(doc(&h).selected_index(), 1);
+    stroke(&mut h);
+    assert_eq!(pixel(&h), 0);
+    assert_eq!(doc(&h).editor.project().layers()[1].pixel(160, 100)[3], 255);
+    ctrl(&mut h, Key::Z);
+    ctrl(&mut h, Key::Z);
+    assert_eq!(doc(&h).selected_index(), 1);
+    assert!(doc(&h).editor.project().layers()[0].visible);
+    click(&mut h, "『レイヤー2』を隠す");
+    stroke(&mut h);
+    assert!(doc(&h).error.contains("レイヤー2"));
+    click(&mut h, "表示する");
+    stroke(&mut h);
+    assert_eq!(doc(&h).editor.project().layers()[1].pixel(160, 100)[3], 255);
+}
+#[test]
+fn audit_band() {
+    for scale in [1., 1.5] {
+        let mut h = ready();
+        h.set_pixels_per_point(scale);
+        h.run_steps(5);
+        let fixed = |h: &H| {
+            ["元に戻す Ctrl+Z", "やり直す Ctrl+Y", "全体を表示"].map(|s| h.get_by_label(s).rect())
+        };
+        let positions = fixed(&h);
+        for (key_code, name) in [
+            (Key::B, "ブラシ"),
+            (Key::E, "消しゴム"),
+            (Key::H, "表示を移動"),
+        ] {
+            key(&mut h, key_code);
+            assert_eq!(positions, fixed(&h));
+            assert_eq!(h.query_by_label("色を選ぶ").is_some(), key_code == Key::B);
+            for tool in ["ブラシ", "消しゴム"] {
+                for prop in ["太さ", "不透明度"] {
+                    let label = format!("{tool}の{prop}");
+                    let sliders = h
+                        .query_all_by_label(&label)
+                        .filter(|n| n.accesskit_node().role() == accesskit::Role::Slider)
+                        .collect::<Vec<_>>();
+                    assert_eq!(sliders.len(), usize::from(tool == name), "{label}");
+                    for r in sliders {
+                        let rect = r.rect();
+                        assert!(
+                            rect.left() > positions[2].right()
+                                && rect.right() <= 1280. / scale
+                                && rect.bottom() < 90.,
+                            "{rect:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+#[test]
+fn audit_tool_memory() {
+    let mut h = ready();
+    let path = doc(&h).path.clone();
+    for (k, x, a) in [(Key::B, 26., 103), (Key::E, 70., 187)] {
+        key(&mut h, k);
+        let b = &mut h.state_mut().doc.as_mut().unwrap().editor.workspace().brush;
+        b.diameter = x;
+        b.opacity = a;
+    }
+    click(&mut h, "‹ 作品一覧");
+    wait(&mut h, |s| s.doc.is_none());
+    h.state_mut().open(path);
+    h.run_steps(5);
+    for (k, x, a) in [(Key::B, 26., 103), (Key::E, 70., 187)] {
+        key(&mut h, k);
+        let b = &doc(&h).editor.project().workspace.brush;
+        assert_eq!((b.diameter, b.opacity), (x, a));
+    }
+}
+fn close_pane(h: &mut H, t: doc::Tab) {
+    let path = doc(h).dock.find_tab(&t).unwrap();
+    h.state_mut().doc.as_mut().unwrap().dock.remove_tab(path);
+    h.run_steps(4);
+}
+#[test]
+fn audit_color_and_panes() {
+    use doc::Tab;
+    let mut h = ready();
+    let border = doc(&h).rect.right_center() + vec2(3., 0.);
+    drag(&mut h, border, border - vec2(60., 0.));
+    let orig = doc(&h).rect;
+    close_pane(&mut h, Tab::Settings);
+    assert!(h.query_by_label("色相").is_none());
+    click(&mut h, "色を選ぶ");
+    assert_eq!(doc(&h).rect, orig);
+    let bar = h.get_by_label("色相").rect();
+    drag(&mut h, bar.left_center() + vec2(2., 0.), bar.center());
+    let plane = h.get_by_label("色の鮮やかさと明るさ").rect();
+    drag(&mut h, plane.min + vec2(4., 4.), plane.center());
+    let rgb = doc(&h).editor.project().workspace.brush.color;
+    assert!(rgb[1] > rgb[0] && rgb[2] > rgb[0]);
+    assert!(doc(&h).editor.project().workspace.colors.is_empty());
+    stroke(&mut h);
+    stroke(&mut h);
+    assert_eq!(doc(&h).editor.project().workspace.colors, [rgb]);
+    assert_eq!(doc(&h).editor.project().sample(160, 100), Some(rgb));
+    close_pane(&mut h, Tab::Layers);
+    click(&mut h, "表示");
+    click(&mut h, "レイヤーを表示");
+    assert_eq!(doc(&h).rect, orig);
+    close_pane(&mut h, Tab::Tools);
+    command(&mut h, "道具を表示");
+    assert_eq!(doc(&h).rect, orig);
+}
+#[test]
+fn audit_commands() {
+    fn command(h: &mut H, name: &str) {
+        ctrl(h, Key::K);
+        enter_text(h, name);
+        key(h, Key::Enter);
+    }
+    let mut h = ready();
+    command(&mut h, "レイヤーを追加");
+    assert_eq!(doc(&h).selected_index(), 1);
+    ctrl(&mut h, Key::K);
+    enter_text(&mut h, "Undo");
+    key(&mut h, Key::Enter);
+    assert_eq!(doc(&h).editor.project().layers().len(), 1);
+    ctrl(&mut h, Key::K);
+    enter_text(&mut h, "Redo");
+    key(&mut h, Key::Enter);
+    command(&mut h, "『レイヤー2』を隠す");
+    assert!(!doc(&h).editor.project().layers()[1].visible);
+    command(&mut h, "『レイヤー2』を削除");
+    assert_eq!(doc(&h).editor.project().layers().len(), 1);
+    ctrl(&mut h, Key::K);
+    key(&mut h, Key::ArrowDown);
+    assert_eq!(h.state().choice, 1);
+    key(&mut h, Key::ArrowUp);
+    assert_eq!(h.state().choice, 0);
+    enter_text(&mut h, "見つからない語");
+    h.get_by_label("「見つからない語」に一致する操作はありません");
+    key(&mut h, Key::Escape);
+    ctrl(&mut h, Key::K);
+    h.event(Event::Ime(ImeEvent::Preedit {
+        text: "ぶらし".into(),
+        active_range_chars: None,
+    }));
+    h.step();
+    h.event(Event::Ime(ImeEvent::Commit("ブラシ".into())));
+    key(&mut h, Key::Enter);
+    assert_eq!(h.state().dialog, Some(Dialog::Commands));
+}
+#[test]
+fn audit_home() {
+    let base = root();
+    let mut h = harness(&base);
+    h.state_mut().search = "海".into();
+    h.run_steps(3);
+    h.get_by_label("「海」に一致する作品はありません");
+    let config = base.join("config");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(config.join("recent.json"), b"bad").unwrap();
+    let mut h = harness(&base);
+    h.run_steps(3);
+    h.get_by_label("最近開いた作品の一覧を読み込めません。作品フォルダを開いてください。");
+    assert!(h.query_by_label("最近開いた作品はありません").is_none());
+    assert_eq!(fs::read(config.join("recent.json")).unwrap(), b"bad");
+}
+#[test]
+fn audit_names_and_status() {
+    let mut h = ready();
+    click(&mut h, "レイヤーを追加");
+    click(&mut h, "レイヤーを追加");
+    click(&mut h, "レイヤー2");
+    click(&mut h, "『レイヤー2』を削除");
+    click(&mut h, "レイヤーを追加");
+    let p = doc(&h).editor.project();
+    assert_eq!(
+        p.layers()
+            .iter()
+            .map(|l| l.name.clone())
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        3
+    );
+    ctrl(&mut h, Key::S);
+    idle(&mut h);
+    let label = doc(&h).restore_label();
+    assert!(label.contains(&date()[..10]));
+    stroke(&mut h);
+    h.get_by_label(&label);
+    idle(&mut h);
+    assert!(doc(&h).status.is_empty());
+    click(&mut h, &label);
+    idle(&mut h);
+    h.get_by_label("Ctrl+Zで続きに戻れます");
+    ctrl(&mut h, Key::Z);
+    assert!(h.query_by_label("Ctrl+Zで続きに戻れます").is_none());
+    key(&mut h, Key::Tab);
+    h.get_by_label("Tabで戻す");
+    key(&mut h, Key::Tab);
+    assert!(h.query_by_label("Tabで戻す").is_none());
+}
+
+#[test]
+fn audit_card_names() {
+    let mut h = ready();
+    let path = doc(&h).path.clone();
+    click(&mut h, "‹ 作品一覧");
+    wait(&mut h, |s| s.doc.is_none());
+    let name = "とても長い名前の作品に同じ名前を付けたときに保存先を確認できることを調べる";
+    h.state_mut().recent[0].name = name.into();
+    h.run_steps(4);
+    let label = h.get_by_label(name).rect();
+    let date = h.get_by_label(&h.state().recent[0].opened).rect();
+    assert_eq!(label.left(), date.left());
+    assert!(label.width() < 345.);
+    let at = label.left_top() + vec2(50., -50.);
+    h.hover_at(at);
+    h.run_steps(30);
+    h.get_by_role(accesskit::Role::Tooltip)
+        .get_by_value(&format!("{}\n{}", name, path.display()));
+}
+#[test]
+fn audit_width_and_focus() {
+    let mut h = ready();
+    let base = doc(&h).rect.left();
+    assert!(base <= 72.);
+    h.set_pixels_per_point(1.5);
+    h.run_steps(5);
+    h.set_pixels_per_point(1.);
+    h.run_steps(5);
+    assert!((doc(&h).rect.left() - base).abs() <= 1.);
+    let edge = doc(&h).rect.left_center() - vec2(3., 0.);
+    drag(&mut h, edge, edge + vec2(50., 0.));
+    let wide = doc(&h).rect.left();
+    assert!(wide > base + 30.);
+    close_pane(&mut h, doc::Tab::Settings);
+    command(&mut h, "設定を表示");
+    assert_eq!(wide, doc(&h).rect.left());
 }
