@@ -3283,6 +3283,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "theo-analysis"
+version = "0.1.0"
+dependencies = [
+ "image",
+]
+
+[[package]]
 name = "theo-core"
 version = "0.1.0"
 dependencies = [
