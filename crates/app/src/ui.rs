@@ -1,3 +1,12 @@
+macro_rules! shortcut {
+    ($left:literal,$right:literal) => {
+        if cfg!(target_os = "macos") {
+            concat!($left, "Cmd+", $right)
+        } else {
+            concat!($left, "Ctrl+", $right)
+        }
+    };
+}
 use eframe::{egui::*, egui_wgpu, wgpu};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -26,7 +35,7 @@ const PAPER: Color32 = Color32::from_rgb(237, 234, 230);
 const PANEL: Color32 = Color32::from_rgb(212, 208, 200);
 fn setup() -> egui_wgpu::WgpuSetup {
     let mut setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
-    setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    setup.instance_descriptor.backends = render::BACKENDS;
     if render::warp_only() {
         setup.native_adapter_selector = Some(Arc::new(|adapters, surface| {
             adapters
@@ -39,15 +48,16 @@ fn setup() -> egui_wgpu::WgpuSetup {
                 })
         }));
     }
-    setup.device_descriptor = Arc::new(|_| wgpu::DeviceDescriptor {
-        required_features: wgpu::Features::PASSTHROUGH_SHADERS,
-        // 同じ装置でビルド時の DXIL だけを使う。
-        experimental_features: unsafe { wgpu::ExperimentalFeatures::enabled() },
-        ..Default::default()
-    });
+    setup.device_descriptor = Arc::new(|_| render::device_descriptor());
     egui_wgpu::WgpuSetup::CreateNew(setup)
 }
 pub fn run() -> eframe::Result {
+    if fonts::system().font_data.is_empty() {
+        fonts::missing();
+        return Err(eframe::Error::AppCreation(
+            "Japanese font not found. Install Noto Sans CJK JP.".into(),
+        ));
+    }
     let opts = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_inner_size([1280., 800.])
@@ -72,15 +82,19 @@ pub fn run() -> eframe::Result {
         opts,
         Box::new(|cc| {
             style(&cc.egui_ctx);
-            let home = PathBuf::from(env::var_os("USERPROFILE").unwrap_or_default());
+
             let settings = env::var_os("THEORENDERER_CONFIG")
                 .map(PathBuf::from)
-                .unwrap_or_else(|| home.join("AppData/Local/Theorenderer"));
+                .unwrap_or_else(|| folder::native::settings().join("Theorenderer"));
             let projects = env::var_os("THEORENDERER_PROJECTS")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| {
                     folder::native::documents()
-                        .unwrap_or_else(|| home.join("Documents"))
+                        .unwrap_or_else(|| {
+                            std::env::home_dir()
+                                .expect("Home directory unavailable")
+                                .join("Documents")
+                        })
                         .join("Theorenderer")
                 });
             Ok(Box::new(Studio::new(
@@ -133,6 +147,30 @@ struct Recent {
     #[serde(skip)]
     unavailable: bool,
 }
+#[cfg(unix)]
+fn local(time: SystemTime) -> String {
+    let seconds = time
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as libc::time_t;
+    let mut out = std::mem::MaybeUninit::<libc::tm>::uninit();
+    // localtime_r writes a complete tm on success and keeps no pointer to it.
+    let t = unsafe {
+        if libc::localtime_r(&seconds, out.as_mut_ptr()).is_null() {
+            return String::new();
+        }
+        out.assume_init()
+    };
+    format!(
+        "{}/{:02}/{:02}  {:02}:{:02}",
+        t.tm_year + 1900,
+        t.tm_mon + 1,
+        t.tm_mday,
+        t.tm_hour,
+        t.tm_min
+    )
+}
+#[cfg(windows)]
 fn local(time: SystemTime) -> String {
     use windows::Win32::{
         Foundation::{FILETIME, SYSTEMTIME},
@@ -544,7 +582,7 @@ impl Studio {
             return;
         }
         let pressed = |k| ctx.input(|i| i.key_pressed(k));
-        if ctx.input(|i| i.modifiers.command || i.modifiers.ctrl) {
+        if ctx.input(|i| i.modifiers.command || (!cfg!(target_os = "macos") && i.modifiers.ctrl)) {
             if pressed(Key::K) {
                 self.command.clear();
                 self.dialog = Some(Dialog::Commands);
@@ -946,28 +984,13 @@ impl Studio {
                 }
                 if ui.available_width() > 970. {
                     brand(ui);
-                    let (rect, _) = ui.allocate_exact_size(vec2(52., 46.), Sense::hover());
-                    let p = ui.painter();
-                    p.rect_filled(rect, 0, Color32::from_gray(38));
-                    p.rect_filled(
-                        Rect::from_min_max(rect.left_bottom() - vec2(0., 3.), rect.right_bottom()),
-                        0,
-                        Color32::from_rgb(250, 80, 54),
-                    );
-                    p.text(
-                        rect.center(),
-                        Align2::CENTER_CENTER,
-                        "制作",
-                        FontId::proportional(14.),
-                        WHITE,
-                    );
                 }
                 ui.separator();
                 let w = (ui.available_width() - 500.).clamp(50., 320.);
                 self.title
                     .field(ui, &d.path, &d.editor.project().name, w, false);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if primary(ui, "保存   Ctrl+S").clicked() {
+                    if primary(ui, shortcut!("保存   ", "S")).clicked() {
                         d.write(Mode::Save)
                     }
                     if dark_button(ui, "作品フォルダを開く").clicked() {
@@ -976,7 +999,7 @@ impl Studio {
                     if dark_button(ui, "新しい作品").clicked() {
                         new = true
                     }
-                    if dark_button(ui, "操作を検索   Ctrl+K").clicked() {
+                    if dark_button(ui, shortcut!("操作を検索   ", "K")).clicked() {
                         self.dialog = Some(Dialog::Commands);
                         self.command.clear();
                         self.focus = true;
@@ -1029,7 +1052,7 @@ impl Studio {
                             )
                             .on_hover_text(&d.error);
                         } else if d.restored {
-                            ui.label("Ctrl+Zで続きに戻れます");
+                            ui.label(shortcut!("", "Zで続きに戻れます"));
                         } else if d.saving() {
                             ui.label("保存中…");
                         } else if d.waiting() {

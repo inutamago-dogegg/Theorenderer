@@ -1,70 +1,159 @@
-name: Windows の自動試験
-
+name: 描画と作品の互換性
 on:
   workflow_dispatch:
+    inputs:
+      os:
+        description: 試験するOS
+        type: choice
+        default: windows-linux
+        options: [windows-linux, windows, linux, macos, all]
   pull_request:
     paths:
       - 'Cargo.toml'
       - 'Cargo.lock'
-      - 'rust-toolchain'
-      - 'rust-toolchain.toml'
+      - 'rust-toolchain*'
       - '.cargo/config*'
       - 'crates/**/Cargo.toml'
       - 'crates/**/*.rs'
       - 'crates/**/*.hlsl'
       - 'crates/**/*.hlsli'
+      - 'crates/render/shaders/**'
       - 'tests/**/*.rs'
       - 'tests/**/*.mjs'
       - 'tests/**/*.hlsl'
+      - 'tests/**/*.swift'
       - '.github/workflows/test.yml'
-
 permissions:
   contents: read
-
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
-
+env:
+  RUST_TEST_THREADS: '4'
+  THEORENDERER_WARP: '1'
 jobs:
-  windows:
-    runs-on: windows-latest
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows","linux"]' || inputs.os == 'all' && '["windows","linux","macos"]' || inputs.os == 'windows-linux' && '["windows","linux"]' || format('["{0}"]', inputs.os)) }}
+    runs-on: ${{ matrix.os == 'linux' && 'ubuntu-latest' || format('{0}-latest', matrix.os) }}
     timeout-minutes: 30
-    env:
-      THEORENDERER_WARP: '1'
-      RUST_TEST_THREADS: '4'
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-
-      - name: Rust の版と試験用フォルダ
-        run: |
-          rustc -Vv
-          cargo -V
-          $tmp = New-Item -ItemType Directory -Force target/tmp
-          "TEMP=$($tmp.FullName)" >> $env:GITHUB_ENV
-          "TMP=$($tmp.FullName)" >> $env:GITHUB_ENV
-
       - uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target/debug
-          key: ${{ runner.os }}-${{ runner.arch }}-rust-${{ hashFiles('Cargo.lock', '**/Cargo.toml', 'crates/render/src/*.hlsl', 'tests/dxc.mjs') }}
-
+          key: ${{ runner.os }}-${{ runner.arch }}-rust-${{ hashFiles('Cargo.lock', '**/Cargo.toml', 'crates/render/shaders/*') }}
+      - name: Linux の描画装置と書体
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libwayland-dev libxkbcommon-dev fonts-noto-cjk
+          icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
+          test -f "$icd"
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: 試験用の一時フォルダ
+        shell: pwsh
+        run: |
+          rustc -Vv
+          cargo -V
+          $tmp = New-Item -ItemType Directory -Force target/tmp
+          "TEMP=$($tmp.FullName)" >> $env:GITHUB_ENV
+          "TMP=$($tmp.FullName)" >> $env:GITHUB_ENV
+          "TMPDIR=$($tmp.FullName)" >> $env:GITHUB_ENV
       - name: 書式
-        run: cargo fmt --check
-
-      - name: Microsoft DXC の取得と SHA-256 照合
-        id: dxc
-        if: ${{ !cancelled() }}
-        run: node tests/dxc.mjs
-
+        run: cargo fmt --all -- --check
+      - name: Windows 試験用の予備の日本語書体
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: |
+          $font = Join-Path $env:RUNNER_TEMP NotoSansCJKjp-Regular.otf
+          Invoke-WebRequest 'https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/OTF/Japanese/NotoSansCJKjp-Regular.otf' -OutFile $font
+          if ((Get-FileHash $font).Hash -ne '68a3fc98800b2a27b371f2fb79991daf3633bd89309d4ffaa6946fd587f375b5') { throw 'Noto SHA-256' }
+          "THEORENDERER_JAPANESE_FONT=$font" >> $env:GITHUB_ENV
+      - name: Microsoft DXC と HLSL 再変換の照合
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: |
+          node tests/dxc.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node tests/shaders.mjs --require-dxc
       - name: Clippy
-        if: ${{ !cancelled() && steps.dxc.outcome == 'success' }}
+        if: ${{ !cancelled() }}
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
-      - name: WARP で全試験
-        if: ${{ !cancelled() && steps.dxc.outcome == 'success' }}
+      - name: 全試験と固定作品の出力
+        if: ${{ !cancelled() }}
+        env:
+          CROSS_OUTPUT: ${{ github.workspace }}/target/cross
         run: cargo test --workspace --locked
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() && matrix.os != 'macos' }}
+        with:
+          name: ${{ matrix.os }}
+          path: target/cross
+          include-hidden-files: true
+          if-no-files-found: error
+      - name: Macの実ウィンドウから取得した画像で文字を確認
+        if: github.event_name == 'workflow_dispatch' && runner.os == 'macOS'
+        env:
+          THEORENDERER_CONFIG: ${{ github.workspace }}/target/window/config
+          THEORENDERER_PROJECTS: ${{ github.workspace }}/target/window/projects
+          THEORENDERER_REPLAY: ${{ github.workspace }}/target/window
+          REPLAY_PHASE: window
+        run: |
+          mkdir -p target/window
+          cargo run --locked -p theorenderer --features replay
+          swift tests/mac-window.swift target/window/window-home.png Theorenderer 作品一覧
+  exchange:
+    needs: test
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || inputs.os == 'windows-linux' || inputs.os == 'all') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target/debug
+          key: ${{ runner.os }}-${{ runner.arch }}-rust-${{ hashFiles('Cargo.lock', '**/Cargo.toml', 'crates/render/shaders/*') }}
+      - name: Linux の描画装置と書体
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libwayland-dev libxkbcommon-dev fonts-noto-cjk
+          icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
+          test -f "$icd"
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: 試験用の一時フォルダ
+        shell: pwsh
+        run: |
+          rustc -Vv
+          cargo -V
+          $tmp = New-Item -ItemType Directory -Force target/tmp
+          "TEMP=$($tmp.FullName)" >> $env:GITHUB_ENV
+          "TMP=$($tmp.FullName)" >> $env:GITHUB_ENV
+          "TMPDIR=$($tmp.FullName)" >> $env:GITHUB_ENV
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: target/peers
+          pattern: '*'
+      - name: PNG の差を記録して相手の作品を開き直す
+        env:
+          CROSS_INPUT: ${{ github.workspace }}/target/peers
+        run: cargo test --locked -p theorenderer --test cli portable_project -- --nocapture
