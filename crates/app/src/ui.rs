@@ -480,7 +480,7 @@ impl Studio {
         self.leaving = Some(dest);
         self.alternate = None;
         if let Some(d) = &mut self.doc {
-            if !d.jobs.is_empty() {
+            if !d.jobs.is_empty() || d.state.references.busy() {
                 self.dialog = Some(Dialog::Jobs);
                 return;
             }
@@ -1035,11 +1035,13 @@ impl Studio {
                     }
                 });
             });
-            Panel::top("bar")
-                .exact_size(42.)
-                .resizable(false)
-                .frame(Frame::new().fill(Color32::from_rgb(228, 225, 218)))
-                .show(ui, |ui| d.toolbar(ui));
+            if d.screen_id() != "references" {
+                Panel::top("bar")
+                    .exact_size(42.)
+                    .resizable(false)
+                    .frame(Frame::new().fill(Color32::from_rgb(228, 225, 218)))
+                    .show(ui, |ui| d.toolbar(ui));
+            }
         }
         if !d.jobs.is_empty() {
             Panel::bottom("jobs").show(ui, |ui| d.job_list(ui));
@@ -1177,14 +1179,18 @@ impl Studio {
                 }
                 Dialog::Jobs => {
                     let d = self.doc.as_mut().unwrap();
-                    if d.jobs.is_empty() {
+                    let finished = d.jobs.is_empty() && !d.state.references.busy();
+                    if finished {
                         ui.label("処理が終わりました。");
                     } else {
                         ui.heading("処理が続いています");
+                        if d.state.references.busy() {
+                            ui.label("資料を取り込み中…");
+                        }
                         d.job_list(ui);
                     }
                     if ui
-                        .button(if d.jobs.is_empty() {
+                        .button(if finished {
                             "閉じる"
                         } else {
                             "処理を取りやめて閉じる"
@@ -1192,6 +1198,7 @@ impl Studio {
                         .clicked()
                     {
                         d.jobs.clear();
+                        d.state.references.cancel_imports();
                         if let Some(dest) = self.leaving.take() {
                             self.leave(dest)
                         }

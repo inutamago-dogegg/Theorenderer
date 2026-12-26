@@ -1,2 +1,519 @@
-use super::Registry;
-pub(super) fn register(_: &mut Registry) {}
+use super::*;
+use incoming::{Input, Receiver, Target};
+use std::{collections::VecDeque, path::Path, thread};
+use theo_core::{Id as KeyId, Item, Kind as K, Op, Value as V, fields::references::CATEGORIES};
+mod board;
+mod media;
+#[cfg(test)]
+pub(super) use media::matching_path;
+
+pub(super) fn poll(d: &mut Doc, ui: &Ui) {
+    if d.state.references.busy() && !d.previewing() && !d.painting && d.state.owner.is_none() {
+        media::poll(d, ui)
+    }
+}
+pub(super) fn tab() -> doc::Tab {
+    doc::Tab::Extra("references".into())
+}
+pub(super) fn register(r: &mut Registry) {
+    r.pane(tab(), "資料", side);
+    r.screen("references", "資料", full);
+    for kind in [
+        incoming::Kind::Image,
+        incoming::Kind::Video,
+        incoming::Kind::Folder,
+        incoming::Kind::Text,
+    ] {
+        for target in [Target::Pane(tab()), Target::Screen("references")] {
+            r.receiver(Receiver {
+                kind,
+                target,
+                run: media::receive,
+            });
+        }
+    }
+    r.command(registry::Command {
+        id: "references.toggle",
+        name: "資料を開く・閉じる",
+        screen: None,
+        key: Some(KeyboardShortcut::new(Modifiers::NONE, Key::Num2)),
+        run: toggle,
+    });
+}
+pub(super) fn escape(d: &mut Doc) {
+    if let Some(a) = d.state.references.drag.take() {
+        d.state.references.draft = a
+    } else {
+        toggle(d)
+    }
+}
+fn toggle(d: &mut Doc) {
+    d.cancel_mark();
+    if d.screen_id() == "references" {
+        d.state.screen = Some("canvas");
+        d.state.references.play = false;
+    } else {
+        d.state.screen = Some("references");
+    }
+}
+#[derive(Default)]
+pub(super) struct State {
+    current: Option<KeyId>,
+    queue: VecDeque<PathBuf>,
+    video: Option<media::Player>,
+    drafts: std::collections::BTreeMap<KeyId, (Draft, bool, f64)>,
+    search: String,
+    draft: Draft,
+    link: Option<KeyId>,
+    free: bool,
+    zoom: f32,
+    pan: Vec2,
+    compare: usize,
+    play: bool,
+    at: f64,
+    frame: Option<media::Picture>,
+    request: Option<media::Request>,
+    step: i8,
+    pending: VecDeque<media::Job>,
+    message: String,
+    drag: Option<Draft>,
+    last: f64,
+}
+#[derive(Default, Clone)]
+struct Draft {
+    points: Vec<[f64; 2]>,
+    color: Option<[f64; 4]>,
+    memo: String,
+    category: usize,
+    start: Option<f64>,
+    end: Option<f64>,
+}
+fn text<'a>(i: &'a Item, k: &str) -> &'a str {
+    match i.values.get(k) {
+        Some(V::Text(t) | V::Choice(t)) => t,
+        _ => "",
+    }
+}
+fn list(i: &Item, k: &str) -> Vec<KeyId> {
+    match i.values.get(k) {
+        Some(V::List(v)) => v.clone(),
+        _ => vec![],
+    }
+}
+fn order(i: &Item) -> i64 {
+    match i.values.get("order") {
+        Some(V::Int(n)) => *n,
+        _ => i.id.1 as i64,
+    }
+}
+fn refs(d: &Doc) -> Vec<Item> {
+    let mut v: Vec<_> = d.editor.project().items(K::Reference).cloned().collect();
+    v.sort_by_key(order);
+    v
+}
+impl State {
+    pub(super) fn busy(&self) -> bool {
+        !self.pending.is_empty() || !self.queue.is_empty()
+    }
+    pub(super) fn cancel_imports(&mut self) {
+        self.pending.clear();
+        self.queue.clear();
+    }
+    fn select(&mut self, id: KeyId) {
+        if let Some(key) = self.current {
+            self.drafts
+                .insert(key, (std::mem::take(&mut self.draft), self.free, self.at));
+        }
+        self.current = Some(id);
+        self.message.clear();
+        self.video = None;
+        self.request = None;
+        self.play = false;
+        self.at = 0.;
+        self.step = 0;
+        self.zoom = 1.;
+        self.pan = Vec2::ZERO;
+        (self.draft, self.free, self.at) = self.drafts.remove(&id).unwrap_or_default();
+        self.frame = None;
+        self.drag = None;
+    }
+    fn recall(&mut self, n: &Item) {
+        if let Some(id) = n.link("reference") {
+            self.select(id)
+        }
+        self.draft = Draft::default();
+        self.at = 0.;
+        self.free = text(n, "shape") == "freehand";
+        if let Some(V::Points(v)) = n.values.get("region") {
+            self.draft.points = v.clone()
+        }
+        if let Some(V::Color(v)) = n.values.get("color") {
+            self.draft.color = Some(*v)
+        }
+        if let Some(V::Time(t)) = n.values.get("start") {
+            self.at = t.seconds();
+            self.draft.start = Some(self.at)
+        }
+        if let Some(V::Time(t)) = n.values.get("end") {
+            self.draft.end = Some(t.seconds())
+        }
+        self.draft.category = CATEGORIES
+            .iter()
+            .position(|v| *v == text(n, "category"))
+            .unwrap_or(7);
+        self.draft.memo = text(n, "memo").into();
+    }
+}
+fn side(d: &mut Doc, ui: &mut Ui) {
+    let mut s = std::mem::take(&mut d.state.references);
+
+    Frame::new().inner_margin(6).show(ui, |ui| {
+        ScrollArea::vertical().show(ui, |ui| {
+            if ui.button("大きく見る").clicked() {
+                d.state.screen = Some("references")
+            }
+            let items = refs(d);
+            if let Some(i) = items
+                .iter()
+                .find(|i| Some(i.id) == s.current)
+                .or(items.first())
+            {
+                if Some(i.id) != s.current {
+                    s.select(i.id)
+                }
+                s.play = false;
+                media::update(d, &mut s, i, ui);
+            }
+            library(d, &mut s, ui, false);
+        });
+    });
+    d.state.references = s;
+}
+fn full(d: &mut Doc, ui: &mut Ui) {
+    let mut s = std::mem::take(&mut d.state.references);
+
+    ui.visuals_mut().selection.bg_fill = Color32::from_rgb(244, 185, 155);
+    Frame::new().inner_margin(8).show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("制作に戻る").clicked() {
+                d.state.screen = Some("canvas");
+                s.play = false
+            }
+            media::add(d, &mut s, ui);
+        });
+        ui.separator();
+        let width = ui.available_width();
+        if width <= 650. && !s.message.is_empty() {
+            ui.label(&s.message);
+        }
+        if s.link.is_some() {
+            ui.label("つなぎ先の記録を選ぶか、新しい場所を残してください。");
+        }
+        if width > 650. {
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui_with_layout(
+                    vec2(192., ui.available_height()),
+                    Layout::top_down(Align::Min),
+                    |ui| {
+                        ScrollArea::vertical()
+                            .id_salt("shelf")
+                            .show(ui, |ui| library(d, &mut s, ui, true));
+                    },
+                );
+                ui.separator();
+                ui.vertical(|ui| detail(d, &mut s, ui));
+            });
+        } else {
+            ui.collapsing("資料と記録を探す", |ui| {
+                ScrollArea::vertical()
+                    .max_height(160.)
+                    .show(ui, |ui| library(d, &mut s, ui, true));
+            });
+            detail(d, &mut s, ui);
+        }
+    });
+    d.state.references = s;
+}
+fn detail(d: &mut Doc, s: &mut State, ui: &mut Ui) {
+    let items = refs(d);
+    let Some(i) = items
+        .iter()
+        .find(|i| Some(i.id) == s.current)
+        .or(items.first())
+    else {
+        ui.label("画像や動画をここにドロップするか、貼り付けてください。");
+        ui.label(&s.message);
+        return;
+    };
+    if Some(i.id) != s.current {
+        s.select(i.id)
+    }
+    ScrollArea::vertical().id_salt("detail").show(ui, |ui| {
+        board::show(d, s, i, ui);
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            for (j, c) in CATEGORIES.iter().enumerate() {
+                ui.selectable_value(&mut s.draft.category, j, *c);
+            }
+        });
+        ui.add(
+            TextEdit::multiline(&mut s.draft.memo)
+                .desired_rows(1)
+                .desired_width(f32::INFINITY)
+                .hint_text("惹かれたところ（任意）"),
+        );
+        ui.horizontal_wrapped(|ui| {
+            if primary(ui, "ここを残す").clicked() {
+                save(d, s, i)
+            }
+            if ui
+                .add_enabled(!s.draft.points.is_empty(), Button::new("囲みを外す"))
+                .clicked()
+            {
+                s.draft.points.clear();
+                s.draft.color = None;
+            }
+            if let Some(color) = s.draft.color {
+                board::swatch(d, ui, color)
+            }
+        });
+        ui.collapsing("出所と今回の使い方", |ui| {
+            for (k, label) in [
+                ("name", "作品名"),
+                ("source", "出所"),
+                ("author", "作者"),
+                ("version", "版"),
+                ("preference", "好み"),
+                ("fit", "今回使うか"),
+                ("readability", "見やすさ"),
+            ] {
+                edit(d, ui, i, k, label);
+            }
+        });
+    });
+}
+fn edit(d: &mut Doc, ui: &mut Ui, i: &Item, k: &str, label: &str) {
+    ui.horizontal(|ui| {
+        ui.label(label);
+        let mut v = text(i, k).to_owned();
+        if ui
+            .add(
+                TextEdit::singleline(&mut v)
+                    .id_salt((i.id, k))
+                    .desired_width(f32::INFINITY),
+            )
+            .changed()
+        {
+            d.apply_ops(vec![Op::Set(i.id.at(k), V::Text(v))])
+        }
+    });
+}
+fn save(d: &mut Doc, s: &mut State, i: &Item) {
+    let id = d.editor.project().next_id(K::Note);
+    let a = &s.draft;
+    let mut n = Item::new(id, None)
+        .with("reference", V::Ref(Some(i.id)))
+        .with("version", V::Text(text(i, "version").into()))
+        .with("category", V::Text(CATEGORIES[a.category].into()))
+        .with("memo", V::Text(a.memo.clone()))
+        .with(
+            "shape",
+            V::Choice(if s.free { "freehand" } else { "rectangle" }.into()),
+        )
+        .with("region", V::Points(a.points.clone()));
+    if let Some(c) = a.color {
+        n = n.with("color", V::Color(c))
+    }
+    if text(i, "type") != "image" {
+        let t = s.frame.as_ref().map_or(s.at, |f| f.time);
+        let x = a.start.unwrap_or(t);
+        let y = a.end.unwrap_or(t);
+        n = n
+            .with("start", V::Time(x.min(y).into()))
+            .with("end", V::Time(x.max(y).into()));
+    }
+    let mut ops = vec![Op::Create(n)];
+    if let Some(old) = s.link.and_then(|k| d.editor.project().item(k).ok()) {
+        let mut v = list(old, "related");
+        v.push(id);
+        ops.push(Op::Set(old.id.at("related"), V::List(v)));
+    }
+    d.apply_ops(ops);
+    if d.editor.project().item(id).is_ok() {
+        s.draft = Default::default();
+        s.link = None;
+        s.message = "記録しました".into()
+    }
+}
+fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool) {
+    if !expanded {
+        media::add(d, s, ui)
+    }
+    if !s.message.is_empty() {
+        ui.label(&s.message);
+    }
+    if s.busy() {
+        ui.label("取り込み中…");
+    }
+    let items = refs(d);
+    if items.is_empty() {
+        ui.label("ここに画像や動画をドロップ");
+        return;
+    }
+    ui.add(
+        TextEdit::singleline(&mut s.search)
+            .hint_text("作品名・出所・分類・言葉")
+            .desired_width(f32::INFINITY),
+    );
+    let notes: Vec<_> = d.editor.project().items(K::Note).cloned().collect();
+    let mut found = false;
+    for (idx, i) in items.iter().enumerate() {
+        let matches = |a: &Item| {
+            a.values.values().any(
+                |v| matches!(v,V::Text(t) if t.to_lowercase().contains(&s.search.to_lowercase())),
+            )
+        };
+        let all = s.search.is_empty() || matches(i);
+        let group: Vec<_> = notes
+            .iter()
+            .filter(|n| n.link("reference") == Some(i.id) && (all || matches(n)))
+            .collect();
+        if !all && group.is_empty() {
+            continue;
+        }
+        found = true;
+        ui.separator();
+        let selected = s.current == Some(i.id);
+        let title = text(i, "name");
+        if ui
+            .selectable_label(
+                selected,
+                if title.is_empty() {
+                    "名前のない資料"
+                } else {
+                    title
+                },
+            )
+            .clicked()
+        {
+            s.select(i.id);
+            d.state.screen = Some("references")
+        }
+        if selected {
+            if let Some(pic) = &s.frame
+                && ui
+                    .add(
+                        Image::new(&pic.texture)
+                            .max_size(vec2(ui.available_width(), 124.))
+                            .sense(Sense::click()),
+                    )
+                    .clicked()
+            {
+                d.state.screen = Some("references")
+            }
+            ui.horizontal_wrapped(|ui| {
+                for (label, to) in [("上へ", idx.checked_sub(1)), ("下へ", Some(idx + 1))] {
+                    if let Some(j) = to.filter(|j| *j < items.len())
+                        && ui.small_button(label).clicked()
+                    {
+                        d.apply_ops(vec![
+                            Op::Set(i.id.at("order"), V::Int(order(&items[j]))),
+                            Op::Set(items[j].id.at("order"), V::Int(order(i))),
+                        ]);
+                    }
+                }
+            });
+        }
+        for n in group {
+            ui.push_id(n.id, |ui| {
+                let mut label = text(n, "category").to_owned();
+                if let Some(V::Time(t)) = n.values.get("start") {
+                    label.push_str(&format!("　{:.3} 秒", t.seconds()));
+                }
+                if !text(n, "memo").is_empty() {
+                    label.push('　');
+                    label.push_str(text(n, "memo"));
+                }
+                if let Some(V::Color(c)) = n.values.get("color") {
+                    let [r, g, b, _] = c.map(|x| (x * 255.).round() as u8);
+                    ui.colored_label(Color32::from_rgb(r, g, b), "■");
+                }
+                if ui.add(Button::new(label).wrap()).clicked() {
+                    s.recall(n);
+                    d.state.screen = Some("references")
+                }
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .small_button(if s.link == Some(n.id) {
+                            "つなぐのをやめる"
+                        } else {
+                            "ここからつなぐ"
+                        })
+                        .clicked()
+                    {
+                        s.link = if s.link == Some(n.id) {
+                            None
+                        } else {
+                            Some(n.id)
+                        }
+                    }
+                    if let Some(first) = s
+                        .link
+                        .filter(|k| *k != n.id)
+                        .and_then(|k| notes.iter().find(|a| a.id == k))
+                        && ui.small_button("ここへ").clicked()
+                    {
+                        let mut ids = list(first, "related");
+                        if !ids.contains(&n.id) {
+                            ids.push(n.id);
+                            d.apply_ops(vec![Op::Set(first.id.at("related"), V::List(ids))])
+                        }
+                        s.link = None;
+                    }
+                    ui.menu_button("…", |ui| {
+                        edit(d, ui, n, "memo", "言葉");
+                        if ui.button("記録を削除").clicked() {
+                            if s.link == Some(n.id) {
+                                s.link = None;
+                            }
+                            let mut ops = vec![];
+                            for a in &notes {
+                                let mut v = list(a, "related");
+                                if v.contains(&n.id) {
+                                    v.retain(|k| *k != n.id);
+                                    ops.push(Op::Set(a.id.at("related"), V::List(v)))
+                                }
+                            }
+                            ops.push(Op::Remove(n.id));
+                            d.apply_ops(ops);
+                            ui.close();
+                        }
+                    });
+                });
+                for k in list(n, "related") {
+                    if let Some(a) = notes.iter().find(|a| a.id == k)
+                        && ui
+                            .link(format!("→ {} {}", text(a, "category"), text(a, "memo")))
+                            .clicked()
+                    {
+                        s.recall(a);
+                        d.state.screen = Some("references")
+                    }
+                }
+            });
+        }
+    }
+    if !found {
+        ui.label("一致する資料や記録はありません");
+    }
+}
+
+#[cfg(test)]
+impl State {
+    pub(super) fn seconds(&self) -> Option<f64> {
+        self.frame.as_ref().map(|f| f.time)
+    }
+    pub(super) fn loaded(&self) -> bool {
+        self.frame.is_some()
+    }
+}

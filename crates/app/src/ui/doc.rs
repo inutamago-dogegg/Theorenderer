@@ -83,7 +83,7 @@ fn initial() -> DockState<Tab> {
     let tree = dock.main_surface_mut();
     let [work, side] = tree.split_right(NodeIndex::root(), 0.765, vec![Tab::Settings]);
     tree.split_left(work, 0.055, vec![Tab::Tools]);
-    tree.split_below(side, 0.49, vec![Tab::Layers]);
+    tree.split_below(side, 0.49, vec![Tab::Layers, references::tab()]);
     dock
 }
 pub(super) struct Doc {
@@ -520,6 +520,10 @@ impl Doc {
         }
     }
     pub fn cancel(&mut self) {
+        if self.screen_id() == "references" {
+            references::escape(self);
+            return;
+        }
         self.cancel_preview();
         self.cancel_mark();
         if let Some((size, alpha)) = self.brush_drag.take() {
@@ -538,6 +542,7 @@ impl Doc {
         self.refresh = true;
     }
     pub fn body(&mut self, ui: &mut Ui) {
+        references::poll(self, ui);
         if !ui.input(|i| i.pointer.primary_down()) {
             self.brush_drag = None;
             self.brush_cancelled = false;
@@ -546,6 +551,11 @@ impl Doc {
             self.cancel_mark()
         }
 
+        if self.screen_id() == "references" {
+            self.receive(ui, &Tab::Canvas);
+            self.screen(ui);
+            return;
+        }
         if self.solo {
             self.receive(ui, &Tab::Canvas);
             self.screen(ui);

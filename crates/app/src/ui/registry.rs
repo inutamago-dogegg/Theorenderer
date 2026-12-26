@@ -157,6 +157,7 @@ pub static REG: std::sync::LazyLock<Registry> = std::sync::LazyLock::new(|| {
 #[derive(Default)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub struct View {
+    pub references: references::State,
     // 各機能はここに pub scene: scene::State, のように一行追加する。State は機能内で Default を実装する。
     pub screen: Option<&'static str>,
     pub tool: Option<&'static str>,
@@ -628,8 +629,7 @@ impl Doc {
             return;
         }
         for &(id, _, name) in &reg.screens {
-            if ui.selectable_label(self.screen_id() == id, name).clicked() && self.screen_id() != id
-            {
+            if self.screen_id() != id && ui.selectable_label(false, name).clicked() {
                 self.cancel_mark();
                 self.state.screen = Some(id)
             }

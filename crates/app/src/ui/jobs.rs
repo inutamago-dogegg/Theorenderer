@@ -61,6 +61,7 @@ impl Doc {
             .into_owned();
         let item = Item::new(self.editor.project().next_id(Kind::Asset), None)
             .with("type", Value::Choice(kind.into()))
+            .with("source", Value::Text(path.to_string_lossy().into_owned()))
             .with("name", Value::Text(name.clone()));
         self.enqueue(
             &format!("「{name}」の取り込み"),

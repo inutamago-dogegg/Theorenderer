@@ -32,6 +32,15 @@ impl AssetFile {
     pub(crate) fn new(path: PathBuf, hash: String, bytes: u64) -> Self {
         Self { path, hash, bytes }
     }
+    /// 原本を結び直す前に、作品に取り込んだ内容と照合する。
+    pub fn matches_original(&self, path: &Path) -> Result<bool> {
+        let mut file = File::open(path)?;
+        Ok(file.metadata()?.len() == self.bytes
+            && stream(&mut file, io::sink(), &AtomicBool::new(false))?.0 == self.hash)
+    }
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
+    }
     pub fn sha256(&self) -> &str {
         &self.hash
     }
