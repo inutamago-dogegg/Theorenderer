@@ -765,8 +765,16 @@ impl Doc {
             painter.circle_stroke(pos, radius, Stroke::new(3., Color32::BLACK));
             painter.circle_stroke(pos, radius, Stroke::new(1., Color32::WHITE));
         }
-        let point = ((pos - image.min) / zoom).into();
+        let point = || {
+            let p = self.editor.project();
+            motion::layer_point(
+                p,
+                p.layers()[self.selected_index()].uid(),
+                (pos - image.min) / zoom,
+            )
+        };
         if inside && pressed && !self.panning && image.contains(pos) {
+            let point = point();
             self.commit_name();
             let l = &self.editor.project().layers()[self.selected_index()];
             if !l.visible {
@@ -787,7 +795,7 @@ impl Doc {
                 Err(e) => self.error = e.into(),
             }
         } else if self.painting && pointer.is_some() && delta != Vec2::ZERO {
-            if let Err(e) = self.editor.line_pressure(point, self.pressure) {
+            if let Err(e) = self.editor.line_pressure(point(), self.pressure) {
                 self.error = e.into()
             }
             self.refresh = true;

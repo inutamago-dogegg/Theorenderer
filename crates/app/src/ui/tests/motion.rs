@@ -278,3 +278,225 @@ fn motion_recording() {
     ctrl(&mut h, Key::Z);
     assert_eq!(doc(&h).editor.project().keys(&a).len(), 1);
 }
+
+#[test]
+fn motion_path_screen() {
+    let path = root();
+    let make_state = || {
+        egui_kittest::wgpu::create_render_state(setup(), egui_wgpu::RendererOptions::PREDICTABLE)
+    };
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/motion");
+    fs::create_dir_all(&dir).unwrap();
+    for (w, height) in [(1280., 800.), (960., 600.)] {
+        let state = make_state();
+        let mut app = Studio::new(path.join("config"), path.clone(), Some(state.clone()));
+        let p = Project::new("朝の光".into(), 320, 200).unwrap();
+        let mut d = Doc::new(path.join(format!("朝の光{w}")), p, false);
+        let id = Target(Kind::Object, 1);
+        let a = id.at("position.y");
+        let stage = d.editor.project().selected_stage();
+        d.editor
+            .manual(vec![Op::Create(
+                Item::new(id, Some(stage))
+                    .with("name", Value::Text("球".into()))
+                    .with("shape", Value::Choice("sphere".into())),
+            )])
+            .unwrap();
+        let mut ops = vec![];
+        for (t, x) in [(0., -3.), (0.6, 0.), (1.2, 3.)] {
+            ops.push(Op::PutKey(theo_core::Key::new(
+                0,
+                id.at("position.x"),
+                t.into(),
+                Value::Number(x),
+            )))
+        }
+        d.editor.manual(ops).unwrap();
+        let layer = d.editor.project().layers()[0].uid();
+        d.editor.workspace().brush.color = [23, 126, 109];
+        d.editor.begin([151., 106.]).unwrap();
+        d.editor.line([160., 94.]).unwrap();
+        d.editor.line([169., 106.]).unwrap();
+        d.editor.finish(false);
+        d.editor
+            .manual(
+                [(0., -75.), (0.6, 0.), (1.2, 75.)]
+                    .into_iter()
+                    .map(|(t, v)| {
+                        Op::PutKey(theo_core::Key::new(
+                            0,
+                            layer.at("position.x"),
+                            t.into(),
+                            Value::Number(v),
+                        ))
+                    })
+                    .collect(),
+            )
+            .unwrap();
+        let project = d.editor.project().clone();
+        let project_path = path.join(format!("saved{w}"));
+        storage::Writer::new(project_path.clone())
+            .submit(&project, Mode::Create)
+            .recv()
+            .unwrap()
+            .unwrap();
+        app.open(project_path);
+        app.doc.as_mut().unwrap().select([id]);
+        let mut h = Harness::builder()
+            .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+                state.clone(),
+            ))
+            .with_theme(Theme::Light)
+            .with_context_setup(style)
+            .with_size(vec2(w, height))
+            .build_ui_state(studio_ui, app);
+        h.run_steps(5);
+        click(&mut h, "時間");
+        let save = |h: &mut H, tag: &str| {
+            h.render()
+                .unwrap()
+                .save(dir.join(format!("{tag}-{w}.png")))
+                .unwrap()
+        };
+
+        click(&mut h, "道筋");
+        click(&mut h, "前後の残像");
+        let center = doc(&h).rect.center();
+        let unit = doc(&h).editor.project().workspace.zoom * 25.;
+        h.hover_at(center);
+        h.step();
+        h.drag_at(center);
+        h.step();
+        h.hover_at(center - vec2(0., unit));
+        h.run_steps(2);
+        assert_eq!(doc(&h).displayed().keys(&a).len(), 3);
+        key(&mut h, Key::Escape);
+        h.drop_at(center - vec2(0., unit));
+        h.run_steps(3);
+        assert!(doc(&h).displayed().keys(&a).is_empty());
+        drag(&mut h, center, center - vec2(0., unit * 1.6));
+        let keys = doc(&h).editor.project().keys(&a);
+        assert_eq!(keys.len(), 3, "{}", doc(&h).error);
+        assert_eq!(keys[0].value, Value::Number(0.));
+        assert_eq!(keys[2].value, Value::Number(0.));
+        let handle = center - vec2(2., 1.6 / 3.) * unit;
+        drag(&mut h, handle, handle - vec2(0., unit));
+        assert!(matches!(
+            doc(&h).editor.project().keys(&a)[0].curve,
+            Curve::Bezier(_)
+        ));
+        let before = doc(&h).editor.project().motion_keys().to_vec();
+        let pos = h.get_by_label("動き全体の左右").rect().center();
+        drag(&mut h, pos, pos + vec2(20., 0.));
+        assert_ne!(doc(&h).editor.project().motion_factor(id, "motion.x"), 0.);
+        click(&mut h, "左右を戻す");
+        assert_eq!(doc(&h).editor.project().motion_factor(id, "motion.x"), 0.);
+        assert_eq!(doc(&h).editor.project().motion_keys(), before);
+        key(&mut h, Key::K);
+        h.run_steps(4);
+        save(&mut h, "path");
+        for (key, label) in [("motion.size", "大きさ"), ("motion.speed", "速さ")] {
+            let pos = h
+                .get_by_label(&format!("動き全体の{label}"))
+                .rect()
+                .center();
+            drag(&mut h, pos, pos + vec2(15., 0.));
+            assert!(doc(&h).editor.project().motion_factor(id, key) > 1.);
+            click(&mut h, &format!("{label}を戻す"));
+            assert_eq!(doc(&h).editor.project().motion_factor(id, key), 1.);
+        }
+        click(&mut h, "横から見る");
+        drag(
+            &mut h,
+            center - vec2(0., unit * 1.6),
+            center - vec2(unit, unit * 1.6),
+        );
+        assert_eq!(doc(&h).editor.project().keys(&id.at("position.z")).len(), 3);
+        ctrl(&mut h, Key::Z);
+        click(&mut h, "横から見る");
+        h.state_mut().doc.as_mut().unwrap().select([layer]);
+        h.run_steps(4);
+        drag(&mut h, center, center + vec2(0., 40.));
+        let keys = doc(&h).editor.project().keys(&layer.at("position.y"));
+        assert_eq!(keys.len(), 3);
+        assert_eq!(keys[1].value, Value::Number(40.));
+        let handle = center + vec2(-50., 40. / 3.);
+        drag(&mut h, handle, handle + vec2(0., 26.));
+        assert!(matches!(
+            doc(&h).editor.project().keys(&layer.at("position.y"))[0].curve,
+            Curve::Bezier(_)
+        ));
+        h.hover_at(center + vec2(115., 70.));
+        h.run_steps(4);
+        save(&mut h, "path-layer");
+        ctrl(&mut h, Key::Z);
+        assert_eq!(
+            doc(&h).editor.project().keys(&layer.at("position.y"))[0].curve,
+            Curve::Linear
+        );
+    }
+}
+#[test]
+fn motion_path_storage() {
+    let mut e = Editor::new(Project::new("跳ねる".into(), 64, 64).unwrap());
+    let id = e.project().layers()[0].uid();
+    let a = id.at("position.x");
+    let mut ops = vec![];
+    for (t, x) in [(0., 0.), (1., 10.), (2., 0.)] {
+        ops.push(Op::PutKey(theo_core::Key::new(
+            0,
+            a.clone(),
+            t.into(),
+            Value::Number(x),
+        )))
+    }
+    e.manual(ops).unwrap();
+    let original = e.project().motion_keys().to_vec();
+    e.manual(vec![
+        Op::Set(id.at("motion.x"), Value::Number(3.)),
+        Op::Set(id.at("motion.size"), Value::Number(1.5)),
+        Op::Set(id.at("motion.speed"), Value::Number(2.)),
+    ])
+    .unwrap();
+    let dir = root().join("跳ねる");
+    storage::Writer::new(dir.clone())
+        .submit(e.project(), Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let p = storage::resume(&dir).unwrap().project;
+    assert_eq!(p.motion_keys(), original);
+    let mut cache = theo_core::Cache::default();
+    for (t, x) in [(0., 3.), (0.5, 13.), (0.75, 8.), (1., 3.)] {
+        let frame = theo_core::evaluate(&p, p.selected_stage(), t.into(), &mut cache).unwrap();
+        assert_eq!(frame.values[&a].value, Value::Number(x));
+        assert_eq!(frame.values[&id.at("scale.x")].value, Value::Number(1.5));
+    }
+    let mut e = Editor::new(p);
+    e.workspace().time = 0.5;
+    assert_eq!(
+        crate::ui::motion::layer_point(e.project(), id, vec2(48., 35.)),
+        [34., 34.]
+    );
+    e.manual(vec![Op::Stop(a.clone(), 0.5.into())]).unwrap();
+    assert!(e.project().keys(&a).is_empty());
+    assert_eq!(e.project().read_value(&a), Ok(Value::Number(10.)));
+    e.undo();
+    assert_eq!(e.project().motion_keys(), original);
+    e.manual(vec![
+        Op::PutKey(theo_core::Key::new(
+            0,
+            id.at("visible"),
+            0.0.into(),
+            Value::Bool(true),
+        )),
+        Op::PutKey(theo_core::Key::new(
+            0,
+            id.at("visible"),
+            1.0.into(),
+            Value::Bool(false),
+        )),
+    ])
+    .unwrap();
+    assert!(!crate::ui::motion::visible(e.project(), id.1, true));
+}

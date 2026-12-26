@@ -131,6 +131,7 @@ pub fn evaluate<'a>(p: &Project, stage: Id, t: Time, cache: &'a mut Cache) -> Ch
         if let Some(old) = &p.stamp.old_motion {
             key_change = true;
             for a in d {
+                let t = p.motion_time(a, t);
                 if old.neighbors(a, t) != p.motion.neighbors(a, t) {
                     changed.push(a.clone())
                 }
@@ -341,7 +342,7 @@ impl Work<'_> {
             value: value.clone(),
             active: true,
         }];
-        if let Some((v, ids)) = self.p.motion.sample(a, self.time)? {
+        if let Some((v, ids)) = self.p.motion.sample(a, self.p.motion_time(a, self.time))? {
             *self.counts.interpolated.entry(a.clone()).or_default() += 1;
             let delta = a.0.0 == Kind::Correction && a.1 == "delta";
             value = if delta { add(&value, &v)? } else { v };
@@ -383,6 +384,17 @@ impl Work<'_> {
                 value: r.value.clone(),
                 active: true,
             });
+        }
+        if matches!(a.0.0, Kind::Layer | Kind::Object)
+            && let Value::Number(v) = &mut r.value
+        {
+            match a.1.as_str() {
+                "position.x" => *v += self.p.motion_factor(a.0, "motion.x"),
+                "position.y" => *v += self.p.motion_factor(a.0, "motion.y"),
+                "position.z" => *v += self.p.motion_factor(a.0, "motion.z"),
+                "scale.x" | "scale.y" | "scale.z" => *v *= self.p.motion_factor(a.0, "motion.size"),
+                _ => {}
+            }
         }
         if let Some(ids) = self.plan.adjustments.get(a) {
             for id in ids {

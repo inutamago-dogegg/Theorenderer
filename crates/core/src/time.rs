@@ -242,3 +242,29 @@ impl Motion {
         Ok(Some((v, vec![left.id, right.id])))
     }
 }
+
+impl Project {
+    pub fn motion_factor(&self, id: Id, key: &str) -> f64 {
+        match self.read_value(&id.at(key)) {
+            Ok(Value::Number(v)) => v,
+            _ => 1.,
+        }
+    }
+    pub fn original_at(&self, a: &Addr, t: Time) -> Checked<Value> {
+        Ok(match self.motion.sample(a, t)? {
+            Some((v, _)) => v,
+            None => self.read_value(a)?,
+        })
+    }
+    pub(crate) fn motion_time(&self, a: &Addr, t: Time) -> Time {
+        if !matches!(a.0.0, Kind::Object | Kind::Layer) || self.keys(a).is_empty() {
+            return t;
+        }
+        let speed = self.motion_factor(a.0, "motion.speed");
+        if speed == 1. {
+            t
+        } else {
+            (t.seconds() * speed).into()
+        }
+    }
+}

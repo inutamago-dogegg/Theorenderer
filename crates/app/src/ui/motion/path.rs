@@ -1,0 +1,437 @@
+use super::*;
+use registry::Gesture;
+use theo_core::Id as Target;
+
+#[derive(Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct View {
+    pub open: bool,
+    pub side: bool,
+    ghosts: bool,
+    count: u32,
+    step: u32,
+    fade: f32,
+    #[serde(skip)]
+    drag: Option<(Pos2, Grip)>,
+}
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            open: false,
+            side: false,
+            ghosts: false,
+            count: 4,
+            step: 4,
+            fade: 0.65,
+            drag: None,
+        }
+    }
+}
+type Axes = [&'static str; 2];
+fn axes(d: &Doc, id: Target) -> Axes {
+    [
+        if id.0 == Kind::Object && d.state.motion.view.side {
+            "position.z"
+        } else {
+            "position.x"
+        },
+        "position.y",
+    ]
+}
+const BLUE: Color32 = Color32::from_rgb(16, 105, 151);
+const GOLD: Color32 = Color32::from_rgb(206, 85, 26);
+fn target_id(d: &Doc) -> Option<Target> {
+    let ids = d.selection();
+    match ids.as_slice() {
+        [id] if matches!(id.0, Kind::Layer | Kind::Object) => Some(*id),
+        _ => None,
+    }
+}
+pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
+    let Some(id) = target_id(d) else {
+        ui.label("動かす物体かレイヤーを一つ選びます");
+        return;
+    };
+    ui.horizontal_wrapped(|ui| {
+        if id.0 == Kind::Object {
+            ui.checkbox(&mut d.state.motion.view.side, "横から見る");
+            ui.separator();
+        }
+        ui.strong("動き全体");
+        for (key, label, base) in [
+            ("motion.x", "左右", 0.),
+            ("motion.y", "上下", 0.),
+            ("motion.z", "奥行き", 0.),
+            ("motion.size", "大きさ", 1.),
+            ("motion.speed", "速さ", 1.),
+        ] {
+            if id.0 == Kind::Layer && key == "motion.z" {
+                continue;
+            }
+            let mut v = d.displayed().motion_factor(id, key);
+            let unit = if base == 1. {
+                "倍"
+            } else if id.0 == Kind::Layer {
+                "px"
+            } else {
+                "m"
+            };
+            ui.label(label);
+            let r = ui.add(
+                DragValue::new(&mut v)
+                    .speed(if unit == "px" { 1. } else { 0.02 })
+                    .suffix(unit)
+                    .range(if base == 1. { 0.01..=100. } else { -1e6..=1e6 }),
+            );
+            ui.ctx()
+                .accesskit_node_builder(r.id, |n| n.set_label(format!("動き全体の{label}")));
+            if r.changed() {
+                d.preview_ops(vec![Op::Set(id.at(key), Value::Number(v))]);
+            }
+            if v != base && ui.small_button(format!("{label}を戻す")).clicked() {
+                d.apply_ops(vec![Op::Set(id.at(key), Value::Number(base))]);
+            }
+        }
+    });
+    let ready = times(d.displayed(), id, axes(d, id)).len() >= 2;
+    ui.horizontal_wrapped(|ui| {
+        let m = &mut d.state.motion.view;
+        ui.checkbox(&mut m.ghosts, "前後の残像");
+        if m.ghosts {
+            ui.label("片側");
+            ui.add(DragValue::new(&mut m.count).range(1..=16).suffix("枚"));
+            ui.label("間隔");
+            ui.add(DragValue::new(&mut m.step).range(1..=120).suffix("コマ"));
+            ui.label("薄れ方");
+            ui.add(Slider::new(&mut m.fade, 0.0..=1.0).show_value(false));
+            ui.colored_label(BLUE, "前");
+            ui.colored_label(GOLD, "後");
+        }
+        if !ready {
+            ui.label("別の時刻にも位置を記録します");
+        }
+    });
+}
+fn times(p: &Project, id: Target, xy: Axes) -> Vec<Time> {
+    let mut v: Vec<_> = xy
+        .iter()
+        .flat_map(|a| p.keys(&id.at(a)))
+        .map(|k| k.time)
+        .collect();
+    v.sort_by(|a, b| a.seconds().total_cmp(&b.seconds()));
+    v.dedup_by(|a, b| a.seconds() == b.seconds());
+    v
+}
+fn units(p: &Project, id: Target, r: Rect) -> Vec2 {
+    if id.0 == Kind::Object {
+        vec2(1., -1.) * r.height() / 8.
+    } else {
+        r.size() / vec2(p.size().0 as f32, p.size().1 as f32)
+    }
+}
+fn number(p: &Project, a: &Addr, t: Time) -> f64 {
+    match p.original_at(a, t) {
+        Ok(Value::Number(v)) => v,
+        _ => 0.,
+    }
+}
+fn position(p: &Project, id: Target, t: Time, xy: Axes) -> Vec2 {
+    vec2(
+        (number(p, &id.at(xy[0]), t)
+            + p.motion_factor(
+                id,
+                if xy[0] == "position.x" {
+                    "motion.x"
+                } else {
+                    "motion.z"
+                },
+            )) as f32,
+        (number(p, &id.at(xy[1]), t) + p.motion_factor(id, "motion.y")) as f32,
+    )
+}
+pub(in crate::ui) fn layer_point(p: &Project, id: Target, point: Vec2) -> [f32; 2] {
+    let t = (p.workspace.time * p.motion_factor(id, "motion.speed")).into();
+    let center = vec2(p.size().0 as f32, p.size().1 as f32) * 0.5;
+    let offset = position(p, id, t, ["position.x", "position.y"]);
+    let scale = ["scale.x", "scale.y"]
+        .map(|k| (number(p, &id.at(k), t) * p.motion_factor(id, "motion.size")) as f32);
+    (center + (point - center - offset) / Vec2::from(scale)).into()
+}
+#[derive(Clone, Copy)]
+struct Grip {
+    pos: Pos2,
+    time: Time,
+    handle: Option<(Time, usize)>,
+}
+fn segment(
+    p: &Project,
+    id: Target,
+    a: Time,
+    b: Time,
+    field: &str,
+) -> (Point, f64, f64, [[f64; 2]; 2]) {
+    let addr = id.at(field);
+    let x = number(p, &addr, a);
+    let y = number(p, &addr, b);
+    let key = p
+        .keys(&addr)
+        .iter()
+        .find(|k| k.time.compare(a).is_eq())
+        .cloned()
+        .unwrap_or_else(|| Point::new(0, addr, a, Value::Number(x)));
+    let curve = match key.curve {
+        Curve::Bezier(c) => c,
+        _ => [
+            [1. / 3., if x == y { 0. } else { 1. / 3. }],
+            [2. / 3., if x == y { 0. } else { 2. / 3. }],
+        ],
+    };
+    (key, x, if x == y { 1. } else { y - x }, curve)
+}
+fn grips(p: &Project, id: Target, r: Rect, ts: &[Time], xy: Axes) -> Vec<Grip> {
+    let unit = units(p, id, r);
+    let at = |t| r.center() + position(p, id, t, xy) * unit;
+    let mut v: Vec<_> = ts
+        .iter()
+        .map(|&time| Grip {
+            pos: at(time),
+            time,
+            handle: None,
+        })
+        .collect();
+    for pair in ts.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let parts = [0, 1].map(|i| segment(p, id, a, b, xy[i]));
+        for h in 0..2 {
+            let [x, y] = parts
+                .each_ref()
+                .map(|(_, _, span, c)| (span * c[h][1]) as f32);
+            v.push(Grip {
+                pos: at(a) + vec2(x, y) * unit,
+                time: a,
+                handle: Some((b, h)),
+            });
+        }
+    }
+    v
+}
+fn nearest(d: &Doc, r: Rect, pos: Pos2) -> Option<Grip> {
+    if !d.state.motion.open || !d.state.motion.view.open {
+        return None;
+    }
+    let id = target_id(d)?;
+    let p = d.editor.project();
+    let xy = axes(d, id);
+    let ts = times(p, id, xy);
+    grips(p, id, r, &ts, xy)
+        .into_iter()
+        .filter(|g| g.pos.distance(pos) < 9.)
+        .min_by(|a, b| a.pos.distance(pos).total_cmp(&b.pos.distance(pos)))
+}
+pub(super) fn hit(d: &Doc, r: Rect, pos: Pos2) -> bool {
+    nearest(d, r, pos).is_some()
+}
+pub(super) fn input(d: &mut Doc, r: Rect, event: Gesture) {
+    let pos = match event {
+        Gesture::Start(pos) => {
+            d.state.motion.view.drag = nearest(d, r, pos).map(|g| (pos, g));
+            d.state.playing = false;
+            return;
+        }
+        Gesture::Cancel => {
+            d.state.motion.view.drag = None;
+            d.cancel_preview();
+            return;
+        }
+        Gesture::Move(pos) | Gesture::End(pos) => pos,
+    };
+    let Some((start, g)) = d.state.motion.view.drag else {
+        return;
+    };
+    let Some(id) = target_id(d) else { return };
+    let p = d.editor.project();
+    let delta = (pos - start) / units(p, id, r);
+    let mut ops = vec![];
+    let xy = axes(d, id);
+    for (axis, k) in xy.iter().enumerate() {
+        let addr = id.at(k);
+        let diff = delta[axis] as f64;
+        if diff == 0. {
+            continue;
+        }
+        let mut anchors = times(p, id, xy);
+        if let Some((end, h)) = g.handle {
+            let (mut key, _, span, mut curve) = segment(p, id, g.time, end, k);
+            curve[h][1] += diff / span;
+            key.curve = Curve::Bezier(curve);
+            ops.push(Op::PutKey(key));
+            // Keep the next segment fixed when this axis had no key at the join.
+            anchors.retain(|t| *t == end);
+        } else {
+            let mut key = segment(p, id, g.time, g.time, k).0;
+            key.value = Value::Number(number(p, &addr, g.time) + diff);
+            ops.push(Op::PutKey(key));
+            let i = anchors.partition_point(|t| t.seconds() < g.time.seconds());
+            anchors = anchors[i.saturating_sub(1)..(i + 2).min(anchors.len())].to_vec();
+            anchors.retain(|t| t.seconds() != g.time.seconds());
+        }
+        for t in anchors {
+            if !p.keys(&addr).iter().any(|k| k.time.compare(t).is_eq()) {
+                ops.push(Op::PutKey(Point::new(
+                    0,
+                    addr.clone(),
+                    t,
+                    Value::Number(number(p, &addr, t)),
+                )))
+            }
+        }
+    }
+    if ops.is_empty() {
+        d.cancel_preview()
+    } else {
+        d.preview_ops(ops)
+    }
+    if matches!(event, Gesture::End(_)) {
+        d.state.motion.view.drag = None;
+        d.commit_preview()
+    }
+}
+fn wrap(t: f64, offset: i32, f: f64, [a, b]: [f64; 2]) -> f64 {
+    a + ((t - a) * f + offset as f64).rem_euclid(((b - a) * f - 1e-9).ceil().max(1.)) / f
+}
+
+pub(super) fn paint(d: &Doc, g: &Painter, r: Rect, ghosts: bool) {
+    let view = &d.state.motion.view;
+    if !view.open || (ghosts && !view.ghosts) {
+        return;
+    }
+    let Some(id) = target_id(d) else { return };
+    let p = d.displayed();
+    let xy = axes(d, id);
+    let ts = times(p, id, xy);
+    if ts.is_empty()
+        && (!ghosts
+            || ["scale.x", "scale.y", "size", "opacity", "visible"]
+                .iter()
+                .all(|k| p.keys(&id.at(k)).is_empty()))
+    {
+        return;
+    }
+    let unit = units(p, id, r);
+    let speed = p.motion_factor(id, "motion.speed");
+    let f = fps(p);
+    let at = |t| r.center() + position(p, id, t, xy) * unit;
+    if ghosts {
+        let range = d
+            .state
+            .motion
+            .range
+            .filter(|[a, b]| *b <= duration(p) && (*a..*b).contains(&p.workspace.time))
+            .unwrap_or([0., duration(p)]);
+        for n in (1..=view.count.min(16)).rev() {
+            for (sign, color) in [(-1, BLUE), (1, GOLD)] {
+                let t: Time = (wrap(
+                    p.workspace.time,
+                    sign * (n * view.step.min(120)) as i32,
+                    f,
+                    range,
+                ) * speed)
+                    .into();
+                if matches!(p.original_at(&id.at("visible"), t), Ok(Value::Bool(false))) {
+                    continue;
+                }
+                let opacity = 0.42 * (1. - view.fade * (n - 1) as f32 / view.count as f32);
+                let scale = ["scale.x", "scale.y"]
+                    .map(|k| (number(p, &id.at(k), t) * p.motion_factor(id, "motion.size")) as f32);
+                let center = at(t);
+                if let Ok(l) = p.layer(id) {
+                    let alpha = number(p, &id.at("opacity"), t) as f32 / 255.;
+                    for (&key, data) in l.tiles() {
+                        let side = theo_core::SIDE;
+                        let xy = vec2(
+                            (key as u32 * side) as f32,
+                            ((key >> 32) as u32 * side) as f32,
+                        );
+                        let s = vec2(scale[0], scale[1]);
+                        let min = center + (xy * unit - r.size() * 0.5) * s;
+                        let max = min + unit * side as f32 * s;
+                        let rect = Rect::from_two_pos(min, max);
+                        if !g.clip_rect().intersects(rect) {
+                            continue;
+                        }
+                        let cache = Id::unique(("残像", id.1, key));
+                        let stored = g.ctx().data_mut(|m| {
+                            m.get_temp::<(std::sync::Arc<Vec<[u8; 4]>>, TextureHandle)>(cache)
+                        });
+                        let texture = if let Some((old, tex)) = stored
+                            && std::sync::Arc::ptr_eq(&old, data)
+                        {
+                            tex
+                        } else {
+                            let image = ColorImage::from_rgba_unmultiplied(
+                                [side as usize; 2],
+                                data.as_flattened(),
+                            );
+                            let tex = g.ctx().load_texture("残像", image, TextureOptions::LINEAR);
+                            g.ctx()
+                                .data_mut(|m| m.insert_temp(cache, (data.clone(), tex.clone())));
+                            tex
+                        };
+                        let flip = vec2((scale[0] < 0.) as u8 as f32, (scale[1] < 0.) as u8 as f32);
+                        g.image(
+                            texture.id(),
+                            rect,
+                            Rect::from_min_max(Pos2::ZERO + flip, pos2(1., 1.) - flip),
+                            color.gamma_multiply(alpha * opacity),
+                        );
+                    }
+                } else {
+                    let size = match p.original_at(&id.at("size"), t) {
+                        Ok(Value::Vec3(v)) => v[0] as f32,
+                        _ => 1.,
+                    };
+                    g.circle_filled(
+                        center,
+                        (unit.x * size * scale[0] * 0.5).abs(),
+                        color.gamma_multiply(opacity),
+                    );
+                }
+            }
+        }
+        return;
+    }
+    let start = ts[0].seconds();
+    let end = ts.last().unwrap().seconds();
+    let step = speed / f;
+    let first = (start / step).ceil();
+    let count = ((end / step).floor() - first + 1.).max(0.) as usize;
+    let dots: Vec<_> = (0..count)
+        .step_by(count.div_ceil(4096).max(1))
+        .map(|i| at(((first + i as f64) * step).into()))
+        .collect();
+    let mut line = vec![at(ts[0])];
+    line.extend_from_slice(&dots);
+    line.push(at(*ts.last().unwrap()));
+    g.add(Shape::line(line, Stroke::new(1.3, BLUE)));
+    for pos in dots {
+        g.circle_filled(pos, 1.8, BLUE);
+    }
+    let grips = grips(p, id, r, &ts, xy);
+    for grip in grips.iter().rev() {
+        if let Some((b, h)) = grip.handle {
+            g.line_segment(
+                [at(if h == 0 { grip.time } else { b }), grip.pos],
+                Stroke::new(1., GOLD),
+            );
+            g.circle(grip.pos, 4., WHITE, Stroke::new(1.6, GOLD));
+        } else {
+            g.circle(grip.pos, 5., BLUE, Stroke::new(1.5, WHITE));
+        }
+    }
+}
+#[test]
+fn loop_positions() {
+    assert!((wrap(1., -1, 30., [1., 3.]) - 89. / 30.).abs() < 1e-9);
+    assert!((wrap(89. / 30., 1, 30., [1., 3.]) - 1.).abs() < 1e-9);
+    assert!((wrap(1., -13, 30., [1., 1.2]) - 35. / 30.).abs() < 1e-9);
+}

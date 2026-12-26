@@ -11,6 +11,7 @@ impl State {
             .ok()
             .filter(|[a, b]| *a >= 0. && b > a);
         Self {
+            view: serde_json::from_value(layout["motionView"].clone()).unwrap_or_default(),
             range,
             ..Self::default()
         }
@@ -69,10 +70,10 @@ pub(super) fn curve(d: &mut Doc, c: Curve) {
         d.apply_ops(ops)
     }
 }
-fn bounds(keys: &[Point]) -> (f64, f64) {
+fn bounds(p: &Project, keys: &[Point]) -> (f64, f64) {
     keys.iter()
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), k| {
-            (lo.min(k.time.seconds()), hi.max(k.time.seconds()))
+            (lo.min(key_time(p, k)), hi.max(key_time(p, k)))
         })
 }
 fn transform(
@@ -86,7 +87,7 @@ fn transform(
     clear_collision(d);
     let p = d.editor.project();
     let f = fps(p);
-    let (lo, hi) = bounds(&keys);
+    let (lo, hi) = bounds(p, &keys);
     let span = if pivot == Some(lo) { hi - lo } else { lo - hi };
     let scale = if pivot.is_some() {
         (1. + delta / span).max(0.)
@@ -95,10 +96,10 @@ fn transform(
     };
     let mut taken = std::collections::BTreeSet::new();
     for k in &mut keys {
-        let t = k.time.seconds();
+        let t = key_time(p, k);
         let at = pivot.map_or(t + delta, |a| a + (t - a) * scale);
         let frame = (at * f).round();
-        let time = frame / f;
+        let time = frame / f * p.motion_factor(k.target, "motion.speed");
         if time < 0.
             || !taken.insert((k.addr(), frame as i64))
             || p.keys(&k.addr()).iter().any(|x| {
@@ -204,7 +205,7 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
         graph(d, ui);
         return;
     }
-    let total = duration(p).max(points(p).map(|k| k.time.seconds()).fold(0., f64::max));
+    let total = duration(p).max(points(p).map(|k| key_time(p, k)).fold(0., f64::max));
     let f = fps(p);
     let m = &mut d.state.motion;
     let (r, res) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
@@ -278,7 +279,7 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
             select = Some(a.0)
         }
         for k in d.displayed().keys(a) {
-            let c = pos2(x(k.time.seconds()), cy);
+            let c = pos2(x(key_time(p, k)), cy);
             if !body.contains(c) {
                 continue;
             }
@@ -303,7 +304,7 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
     let cursor = x(p.workspace.time);
     g.vline(cursor, r.y_range(), Stroke::new(1.5, RED));
     g.circle_filled(pos2(cursor, r.top() + 5.), 4., RED);
-    let (lo, hi) = bounds(&selected(d));
+    let (lo, hi) = bounds(p, &selected(d));
     if lo < hi {
         for t in [lo, hi] {
             g.rect_filled(
@@ -452,8 +453,8 @@ fn graph(d: &mut Doc, ui: &mut Ui) {
         format!(
             "{}　{:.2} → {:.2} 秒　{}",
             name(p, &k.addr()),
-            start.time.seconds(),
-            end.time.seconds(),
+            key_time(p, &start),
+            key_time(p, end),
             if discrete {
                 "切り替え"
             } else if speed {
@@ -505,6 +506,6 @@ pub(super) fn copy_selected(d: &mut Doc) -> bool {
 }
 pub(super) fn paste(d: &mut Doc) {
     let keys = d.state.motion.copy.clone();
-    let delta = d.editor.project().workspace.time - bounds(&keys).0;
+    let delta = d.editor.project().workspace.time - bounds(d.editor.project(), &keys).0;
     transform(d, keys, delta, None, true, false)
 }

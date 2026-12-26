@@ -1,6 +1,8 @@
 use super::*;
 use registry::Row;
 use theo_core::{Addr, Curve, Key as Point, Kind, Op, Time, Value, fields::lookup};
+mod path;
+pub(super) use path::layer_point;
 mod tracks;
 use tracks::*;
 #[derive(Default)]
@@ -16,6 +18,7 @@ pub struct State {
     graph: usize,
     drag: Option<Drag>,
     options: bool,
+    view: path::View,
 }
 pub(super) fn register(r: &mut Registry) {
     r.row_action("motion", diamond);
@@ -23,11 +26,12 @@ pub(super) fn register(r: &mut Registry) {
         id: "motion.position",
         order: 0,
         paint: guide,
-        hit: |_, _, _| false,
-        input: |_, _, _| {},
+        hit: path::hit,
+        input: path::input,
     })
 }
 pub(super) fn save(d: &Doc, l: &mut serde_json::Value) {
+    l["motionView"] = serde_json::json!(d.state.motion.view);
     if let Some(range) = d.state.motion.range {
         l["repeat"] = serde_json::json!(range)
     }
@@ -51,7 +55,7 @@ fn jump(d: &mut Doc, key: Key) {
     let t = p.workspace.time;
     let f = fps(p);
     let last = (duration(p) * f).ceil() - 1.;
-    let times = || points(p).map(|k| k.time.seconds());
+    let times = || points(p).map(|k| key_time(p, k));
     let next = match key {
         Key::J => times()
             .filter(|x| *x < t)
@@ -172,8 +176,22 @@ pub(super) fn toggle(d: &mut Doc, ui: &mut Ui) {
         play(d)
     }
 }
-fn put(p: &Project, a: Addr, v: Value) -> Op {
-    let t = p.workspace.time;
+fn key_time(p: &Project, k: &Point) -> f64 {
+    k.time.seconds() / p.motion_factor(k.target, "motion.speed")
+}
+fn put(p: &Project, a: Addr, mut v: Value) -> Op {
+    let t = p.workspace.time * p.motion_factor(a.0, "motion.speed");
+    if matches!(a.0.0, Kind::Layer | Kind::Object)
+        && let Value::Number(x) = &mut v
+    {
+        match a.1.as_str() {
+            "position.x" => *x -= p.motion_factor(a.0, "motion.x"),
+            "position.y" => *x -= p.motion_factor(a.0, "motion.y"),
+            "position.z" => *x -= p.motion_factor(a.0, "motion.z"),
+            "scale.x" | "scale.y" | "scale.z" => *x /= p.motion_factor(a.0, "motion.size"),
+            _ => {}
+        }
+    }
     let mut k = p
         .keys(&a)
         .iter()
@@ -259,7 +277,13 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
     if !d.state.motion.open || d.solo {
         return;
     }
-    let height = if d.state.motion.graph > 0 { 220. } else { 168. };
+    let height = if d.state.motion.view.open {
+        230.
+    } else if d.state.motion.graph > 0 {
+        220.
+    } else {
+        168.
+    };
     Panel::bottom("motion")
         .resizable(false)
         .exact_size(height)
@@ -313,7 +337,18 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
                 ui.label(format!("{} コマ", (t * f).round() as i64));
                 ui.separator();
                 ui.toggle_value(&mut d.state.motion.auto, "自動記録");
-                ui.toggle_value(&mut d.state.motion.options, "長さと繰り返し");
+                if ui
+                    .toggle_value(&mut d.state.motion.options, "長さと繰り返し")
+                    .clicked()
+                {
+                    d.state.motion.view.open = false;
+                }
+                if ui
+                    .toggle_value(&mut d.state.motion.view.open, "道筋")
+                    .clicked()
+                {
+                    d.state.motion.options = false;
+                }
                 ui.separator();
                 for (i, name) in ["キー", "値", "速さ"].iter().enumerate() {
                     let text = RichText::new(*name).color(if d.state.motion.graph == i {
@@ -324,7 +359,9 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
                     ui.selectable_value(&mut d.state.motion.graph, i, text);
                 }
             });
-            if d.state.motion.options {
+            if d.state.motion.view.open {
+                path::tools(d, ui)
+            } else if d.state.motion.options {
                 settings(d, ui)
             } else {
                 tools(d, ui)
@@ -484,6 +521,12 @@ fn guide(d: &Doc, painter: &Painter, image: Rect) {
     if !d.state.motion.open {
         return;
     }
+    let g = painter.with_clip_rect(painter.clip_rect().intersect(image));
+    path::paint(d, &g, image, true);
+    spheres(d, painter, image);
+    path::paint(d, &g, image, false);
+}
+fn spheres(d: &Doc, painter: &Painter, image: Rect) {
     let p = d.displayed();
     let stage = p.selected_stage();
     let spheres = p.items(Kind::Object).filter(|o| {
@@ -510,7 +553,14 @@ fn guide(d: &Doc, painter: &Painter, image: Rect) {
             continue;
         };
         let unit = image.height() / 8.;
-        let center = image.center() + vec2(matrix[0][3] as f32, -matrix[1][3] as f32) * unit;
+        let side = d.state.motion.view.open
+            && d.state.motion.view.side
+            && matches!(d.selection().as_slice(),[id] if id.0==Kind::Object);
+        let center = image.center()
+            + vec2(
+                matrix[if side { 2 } else { 0 }][3] as f32,
+                -matrix[1][3] as f32,
+            ) * unit;
         let size = match f.values.get(&o.id.at("size")).map(|r| &r.value) {
             Some(Value::Vec3(v)) => v[0] as f32,
             _ => 1.,
@@ -536,7 +586,11 @@ fn guide(d: &Doc, painter: &Painter, image: Rect) {
         g.text(
             image.left_bottom() + vec2(6., -5.),
             Align2::LEFT_BOTTOM,
-            "位置の目安（正面）",
+            if side {
+                "位置の目安（横）"
+            } else {
+                "位置の目安（正面）"
+            },
             FontId::proportional(11.),
             DARK,
         );
@@ -578,7 +632,7 @@ pub(super) fn visible(p: &Project, id: u64, base: bool) -> bool {
     p.keys(&a)
         .iter()
         .rev()
-        .find(|k| k.time.seconds() <= p.workspace.time)
+        .find(|k| key_time(p, k) <= p.workspace.time)
         .or_else(|| p.keys(&a).first())
         .map_or(base, |k| matches!(k.value, Value::Bool(true)))
 }
