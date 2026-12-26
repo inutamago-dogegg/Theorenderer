@@ -1,7 +1,12 @@
+mod passes;
 pub mod scene;
+#[cfg(test)]
+mod t16;
+pub use passes::{Draw, Effect, Feature, Gpu, Input, Pass, Step};
 use std::io::{Error, Result};
 use std::{cell::RefCell, collections::HashMap, sync::Arc};
 use theo_core::Project;
+use theo_core::{Content, Id, Time};
 use theo_core::{SIDE, Tiles};
 use wgpu::{util::DeviceExt, *};
 #[cfg(windows)]
@@ -34,7 +39,10 @@ struct Cached {
     tiles: Tiles,
 }
 pub struct Renderer {
-    scratch: RefCell<Option<Buffer>>,
+    features: Vec<Feature>,
+    resources: RefCell<passes::Resources>,
+    images: RefCell<passes::Images>,
+    evaluation: RefCell<theo_core::Cache>,
     cache: RefCell<HashMap<u64, Cached>>,
     device: Device,
     queue: Queue,
@@ -136,7 +144,10 @@ impl Renderer {
             cache: None,
         });
         Self {
-            scratch: Default::default(),
+            features: passes::features(),
+            resources: Default::default(),
+            images: Default::default(),
+            evaluation: Default::default(),
             cache: Default::default(),
             device: d,
             queue: q,
@@ -146,14 +157,19 @@ impl Renderer {
     }
     pub fn release_images(&self) {
         self.cache.borrow_mut().clear();
-        self.scratch.take();
+        self.images.take();
+        self.resources.borrow_mut().clear();
+        self.evaluation.take();
     }
     pub fn name(&self) -> String {
         self.device.adapter_info().name
     }
     /// 画面と PNG で共有する、乗算前の sRGB RGBA。
     pub fn frame(&self, project: &Project, time: f64) -> Result<Vec<u8>> {
-        let result = self.compose(project, time, false, None)?;
+        self.frame_at(project, project.selected_stage(), time.into())
+    }
+    pub fn frame_at(&self, project: &Project, stage: Id, time: Time) -> Result<Vec<u8>> {
+        let result = self.compose(project, stage, time, false)?;
         let size = result.size();
         let read = self.device.create_buffer(&BufferDescriptor {
             label: None,
@@ -179,10 +195,13 @@ impl Renderer {
             .to_vec())
     }
     pub fn submit(&self, project: &Project, time: f64) -> Result<Buffer> {
-        self.compose(project, time, true, None)
+        self.compose(project, project.selected_stage(), time.into(), true)
     }
     pub fn screen(&self, project: &Project, time: f64) -> Result<Texture> {
-        let result = self.compose(project, time, true, self.scratch.take())?;
+        self.screen_at(project, project.selected_stage(), time.into())
+    }
+    pub fn screen_at(&self, project: &Project, stage: Id, time: Time) -> Result<Texture> {
+        let result = self.compose(project, stage, time, true)?;
         let (width, height) = project.size();
         let tex = self.device.create_texture(&TextureDescriptor {
             label: None,
@@ -213,18 +232,10 @@ impl Renderer {
             tex.size(),
         );
         self.queue.submit([enc.finish()]);
-        // 同じキューでコピーが先に実行される。返したテクスチャは再利用しない。
-        self.scratch.replace(Some(result));
         Ok(tex)
     }
-    fn compose(
-        &self,
-        project: &Project,
-        time: f64,
-        screen: bool,
-        scratch: Option<Buffer>,
-    ) -> Result<Buffer> {
-        if !time.is_finite() {
+    fn compose(&self, project: &Project, stage: Id, time: Time, screen: bool) -> Result<Buffer> {
+        if !time.valid() {
             return Err(Error::other("時刻を秒数で指定してください。"));
         }
         let (width, height) = project.size();
@@ -254,12 +265,28 @@ impl Renderer {
                 mapped_at_creation: false,
             })
         };
-        let result = scratch.filter(|b| b.size() == size).unwrap_or_else(|| {
-            buffer(BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST)
-        });
 
+        let mut evaluation = self.evaluation.borrow_mut();
+        let frame =
+            theo_core::evaluate(project, stage, time, &mut evaluation).map_err(Error::other)?;
+        let mut images = self.images.take();
+        let context = (
+            frame.project.clone(),
+            stage,
+            width,
+            height,
+            stride,
+            project.white,
+        );
+        if images.context.as_ref() != Some(&context) {
+            images = passes::Images {
+                context: Some(context),
+                ..Default::default()
+            };
+        }
+        let allocate =
+            || buffer(BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST);
         let mut enc = d.create_command_encoder(&Default::default());
-        enc.clear_buffer(&result, 0, None);
         let mut cache = self.cache.borrow_mut();
         cache.retain(|id, c| {
             c.texture.width() == width
@@ -279,16 +306,31 @@ impl Renderer {
                 sample_count: 1,
                 dimension: TextureDimension::D2,
                 format: TextureFormat::Rgba8Uint,
-                usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                usage: TextureUsages::RENDER_ATTACHMENT
+                    | TextureUsages::TEXTURE_BINDING
+                    | TextureUsages::COPY_DST
+                    | TextureUsages::COPY_SRC,
                 view_formats: &[],
             }),
         };
-        let mut dispatch = |source: &Texture, opacity: u8, mode: u8| {
+        let dispatch = |enc: &mut CommandEncoder,
+                        result: &Buffer,
+                        source: &Texture,
+                        opacity: u8,
+                        mode: u8,
+                        tile: Option<u64>| {
             let view = source.create_view(&Default::default());
             let mut params = [0; 16];
             params[0] = opacity;
             params[4] = mode;
             params[8..12].copy_from_slice(&stride.to_le_bytes());
+            let (w, h) = if let Some(k) = tile {
+                let origin = (k as u32 * SIDE) | (((k >> 32) as u32 * SIDE) << 16);
+                params[12..].copy_from_slice(&origin.to_le_bytes());
+                (SIDE, SIDE)
+            } else {
+                (width, height)
+            };
             let constants = d.create_buffer_init(&util::BufferInitDescriptor {
                 label: None,
                 contents: &params,
@@ -316,56 +358,219 @@ impl Renderer {
                 let mut pass = enc.begin_compute_pass(&Default::default());
                 pass.set_pipeline(&self.pipeline);
                 pass.set_bind_group(0, &group, &[]);
-                pass.dispatch_workgroups(width.div_ceil(8), height.div_ceil(8), 1);
+                pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
             }
         };
+
         let first = project.layers()[0].id;
-        if project.white {
-            dispatch(&cache.entry(first).or_insert_with(create).texture, 0, 1);
-        }
-        for (l, opacity) in project.screen_layers(time).map_err(Error::other)? {
+        let base = cache.entry(first).or_insert_with(create).texture.clone();
+        let mut steps = Vec::new();
+        let mut commands = vec![];
+        let mut sources = HashMap::new();
+        let mut changed = std::collections::BTreeSet::new();
+        let mut reuse = images.steps.len();
+        for layer in project.layers_in(stage).map(Some).chain([None]) {
+            let opacity = match layer {
+                Some(l) => project.layer_opacity(frame, l).map_err(Error::other)?,
+                None => 255,
+            };
             if opacity == 0 {
                 continue;
             }
-            let c = cache.entry(l.id).or_insert_with(create);
-            let upload = |k: u64, bytes: &[u8]| {
-                let x = (k as u32) * SIDE;
-                let y = ((k >> 32) as u32) * SIDE;
-                let mut dest = c.texture.as_image_copy();
-                dest.origin = Origin3d { x, y, z: 0 };
-                q.write_texture(
-                    dest,
-                    bytes,
-                    TexelCopyBufferLayout {
-                        bytes_per_row: Some(SIDE * 4),
-                        ..Default::default()
-                    },
-                    Extent3d {
-                        width: SIDE.min(width - x),
-                        height: SIDE.min(height - y),
-                        depth_or_array_layers: 1,
-                    },
-                );
+            let input = Input {
+                project,
+                frame,
+                layer,
             };
-            c.tiles.retain(|k, _| {
-                if l.tiles().contains_key(k) {
-                    true
-                } else {
-                    upload(*k, &[0; 16384]);
-                    false
+            if let Some(l) = layer
+                && l.content == Content::Raster
+            {
+                let mut dirty = !cache.contains_key(&l.id);
+                let c = cache.entry(l.id).or_insert_with(create);
+                let mut upload = |k: u64, bytes: &[u8]| {
+                    changed.insert(k);
+                    dirty = true;
+                    let x = (k as u32) * SIDE;
+                    let y = ((k >> 32) as u32) * SIDE;
+                    let mut dest = c.texture.as_image_copy();
+                    dest.origin = Origin3d { x, y, z: 0 };
+                    q.write_texture(
+                        dest,
+                        bytes,
+                        TexelCopyBufferLayout {
+                            bytes_per_row: Some(SIDE * 4),
+                            ..Default::default()
+                        },
+                        Extent3d {
+                            width: SIDE.min(width - x),
+                            height: SIDE.min(height - y),
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                };
+                c.tiles.retain(|k, _| {
+                    if l.tiles().contains_key(k) {
+                        true
+                    } else {
+                        upload(*k, &[0; 16384]);
+                        false
+                    }
+                });
+                for (&k, t) in l.tiles() {
+                    if !c.tiles.get(&k).is_some_and(|old| Arc::ptr_eq(old, t)) {
+                        upload(k, t.as_flattened());
+                        c.tiles.insert(k, t.clone());
+                    }
                 }
-            });
-            for (&k, t) in l.tiles() {
-                if !c.tiles.get(&k).is_some_and(|old| Arc::ptr_eq(old, t)) {
-                    upload(k, t.as_flattened());
-                    c.tiles.insert(k, t.clone());
+
+                if dirty {
+                    reuse = reuse.min(steps.len());
+                }
+                steps.push(passes::Stamp {
+                    layer: Some(l.id),
+                    name: "",
+                    key: vec![],
+                    effect: false,
+                    opacity,
+                });
+                commands.push((Some(c.texture.clone()), None, layer));
+            }
+            let mut extra = vec![];
+            for feature in &self.features {
+                feature(&input, &mut extra)?;
+            }
+            let mut names = std::collections::HashSet::new();
+            for Step { name, key, pass } in extra {
+                if name.is_empty() || !names.insert(name) {
+                    return Err(Error::other("描画名が重複しているか空です。"));
+                }
+                let id = layer.map(|l| l.id);
+                let command = match pass {
+                    Pass::Draw(draw) => {
+                        let texture = if let Some((_, texture)) = images
+                            .sources
+                            .remove(&(id, name))
+                            .filter(|(old, _)| old == &key)
+                        {
+                            texture
+                        } else {
+                            let texture = create().texture;
+                            draw(
+                                &input,
+                                &mut Gpu {
+                                    resources: &mut self.resources.borrow_mut(),
+                                    device: d,
+                                    queue: q,
+                                    encoder: &mut enc,
+                                    stride,
+                                },
+                                &texture,
+                            )?;
+                            texture
+                        };
+                        sources.insert((id, name), (key.clone(), texture.clone()));
+                        (Some(texture), None, layer)
+                    }
+                    Pass::Effect(effect) => (None, Some(effect), layer),
+                };
+                steps.push(passes::Stamp {
+                    layer: id,
+                    name,
+                    key,
+                    effect: command.1.is_some(),
+                    opacity,
+                });
+                commands.push(command);
+            }
+        }
+        reuse = reuse.min(
+            steps
+                .iter()
+                .zip(&images.steps)
+                .take_while(|(a, b)| a == b)
+                .count(),
+        );
+        let result = if reuse == steps.len()
+            && reuse == images.steps.len()
+            && let Some(out) = images.output.take()
+        {
+            out
+        } else if !changed.is_empty()
+            && steps == images.steps
+            && images.effects.is_empty()
+            && let Some(out) = images.output.take()
+        {
+            // 層順・濃さ・追加描画が同じなら、消したタイルも含めてその範囲だけを重ね直す。
+            for tile in changed {
+                dispatch(
+                    &mut enc,
+                    &out,
+                    &base,
+                    0,
+                    if project.white { 1 } else { 3 },
+                    Some(tile),
+                );
+                for (step, (texture, _, _)) in steps.iter().zip(&commands) {
+                    if let Some(tex) = texture {
+                        dispatch(&mut enc, &out, tex, step.opacity, 0, Some(tile));
+                    }
                 }
             }
-            dispatch(&c.texture, opacity, 0);
-        }
-        if screen {
-            dispatch(&cache.entry(first).or_insert_with(create).texture, 0, 2);
-        }
+            out
+        } else {
+            let result = allocate();
+            images.effects.retain(|&i, _| i < reuse);
+            let start = if let Some((&i, previous)) = images.effects.iter().max_by_key(|(i, _)| **i)
+            {
+                enc.copy_buffer_to_buffer(previous, 0, &result, 0, size);
+                i + 1
+            } else {
+                enc.clear_buffer(&result, 0, None);
+                if project.white {
+                    dispatch(&mut enc, &result, &base, 0, 1, None);
+                }
+                0
+            };
+            for (i, (texture, effect, layer)) in commands.into_iter().enumerate().skip(start) {
+                if let Some(tex) = texture {
+                    dispatch(&mut enc, &result, &tex, steps[i].opacity, 0, None);
+                }
+                if let Some(effect) = effect {
+                    let out = allocate();
+                    effect(
+                        &Input {
+                            project,
+                            frame,
+                            layer,
+                        },
+                        &mut Gpu {
+                            resources: &mut self.resources.borrow_mut(),
+                            device: d,
+                            queue: q,
+                            encoder: &mut enc,
+                            stride,
+                        },
+                        &result,
+                        &out,
+                    )?;
+                    enc.copy_buffer_to_buffer(&out, 0, &result, 0, size);
+                    images.effects.insert(i, out);
+                }
+            }
+            result
+        };
+        images.steps = steps;
+        images.sources = sources;
+        images.output = Some(result.clone());
+        self.images.replace(images);
+        let result = if screen {
+            let out = allocate();
+            enc.copy_buffer_to_buffer(&result, 0, &out, 0, size);
+            dispatch(&mut enc, &out, &base, 0, 2, None);
+            out
+        } else {
+            result
+        };
         q.submit([enc.finish()]);
         Ok(result)
     }
@@ -412,7 +617,7 @@ mod tests {
             }
             let p = e.project();
             let cached = r.frame(p, 0.).unwrap();
-            r.cache.borrow_mut().clear();
+            r.release_images();
             let full = r.frame(p, 0.).unwrap();
             assert_eq!(cached, full);
             for (n, px) in cached.as_chunks::<4>().0.iter().enumerate() {
