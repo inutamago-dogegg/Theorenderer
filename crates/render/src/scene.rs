@@ -6,6 +6,7 @@ use std::{
     sync::Arc,
 };
 use theo_core::{Frame, Id, Kind, Value};
+pub mod coast;
 mod glb;
 mod gpu;
 mod lighting;
@@ -70,8 +71,10 @@ impl Part {
     }
 }
 pub struct Scene {
+    window: Option<(Id, Vec4, Vec4)>,
     lights: Vec<Lamp>,
     tone: bool,
+    illustrated: bool,
     parts: Vec<(Id, Part)>,
     parents: HashMap<Id, Id>,
     view: Mat4,
@@ -149,7 +152,9 @@ impl Scene {
         let sky = link(f.stage, "sky").unwrap_or(Id(Kind::Sky, 0));
         let brightness = num(sky, "brightness", 1.);
         let mut s = Self {
+            window: None,
             lights: vec![],
+            illustrated: get(f.stage, "illustrated") == Some(&Value::Bool(true)),
             tone: choice(f.stage, "toneMap") == "smooth",
             parts: vec![],
             parents: HashMap::new(),
@@ -226,11 +231,34 @@ impl Scene {
                 _ => Vec3::ONE,
             };
             let world = matrix(rows);
+            if name == "coast"
+                && matches!(get(id,"part"),Some(Value::Text(key)) if key=="写真枠")
+                && get(id, "duotone") == Some(&Value::Bool(true))
+            {
+                s.window = Some((id, color(id, "dark"), color(id, "bright")));
+            }
             let parts = match name {
+                "coast" => {
+                    let key = match get(id, "part") {
+                        Some(Value::Text(key)) => key.as_str(),
+                        _ => "",
+                    };
+                    let parts = coast::parts(key, num(id, "detail", 1.).clamp(0.1, 2.));
+                    if parts.is_empty() {
+                        return Err(Error::other(format!(
+                            "物体 {} の形「{key}」が見つかりません。作品は変更していません。形を選び直してください。",
+                            id.1
+                        )));
+                    }
+                    parts
+                }
                 "group" | "" => continue,
                 "glb" => {
                     let Some(asset) = link(id, "model") else {
-                        continue;
+                        return Err(Error::other(format!(
+                            "物体 {} にモデルがありません。作品は変更していません。GLBを選んでください。",
+                            id.1
+                        )));
                     };
                     let model = models.entry(asset).or_insert_with(|| {
                         let model = Model::read(
@@ -241,6 +269,12 @@ impl Scene {
                         s.warnings.extend(model.warnings.clone());
                         model
                     });
+                    if model.parts.is_empty() {
+                        return Err(Error::other(format!(
+                            "モデル {} を読み込めません。作品は変更していません。GLBを確認してください。",
+                            asset.1
+                        )));
+                    }
                     model.parts.clone()
                 }
                 _ => vec![Part {
@@ -252,10 +286,14 @@ impl Scene {
                 p.local = Mat4::from_scale(size) * p.world;
                 p.world = world * p.local;
                 if let Some(&b) = bindings.get(&id) {
-                    p.color = color(b, "color");
+                    if name == "coast" {
+                        p.color *= color(b, "color")
+                    } else {
+                        p.color = color(b, "color")
+                    }
                     p.surface.x = num(b, "roughness", 0.5);
                     p.surface.y = num(b, "metallic", 0.);
-                    p.surface.z = num(b, "emission", 0.);
+                    let emission = num(b, "emission", 0.);
                     p.flat = choice(b, "shading") == "flat";
                     p.uv = Vec4::new(
                         num(b, "repeat.x", 1.),
@@ -263,7 +301,7 @@ impl Scene {
                         num(b, "offset.x", 0.),
                         num(b, "offset.y", 0.),
                     );
-                    p.glow = p.color.truncate() * p.surface.z;
+                    p.glow = p.color.truncate() * emission;
                     for (slot, key) in std::iter::once(&mut p.image).chain(p.maps.iter_mut()).zip([
                         "image",
                         "normalImage",
@@ -279,18 +317,21 @@ impl Scene {
                                 })
                                 .clone();
                             if slot.is_none() {
-                                s.warnings.push(format!("画像 {}", img.1));
+                                return Err(Error::other(format!(
+                                    "材質の画像 {} を読み込めません。作品は変更していません。画像を確認してください。",
+                                    img.1
+                                )));
                             }
                         }
                     }
                 }
+
                 if !p.mesh.is_empty() && p.color.w > 0. && p.world.inverse().is_finite() {
-                    p.bounds = *bounds.entry(Arc::as_ptr(&p.mesh)).or_insert_with(|| {
-                        p.mesh.iter().map(|v| Vec3::from_slice(v)).fold(
-                            (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
-                            |(a, b), v| (a.min(v), b.max(v)),
-                        )
-                    });
+                    if p.bounds.0 == p.bounds.1 {
+                        p.bounds = *bounds
+                            .entry(Arc::as_ptr(&p.mesh))
+                            .or_insert_with(|| extent(&p.mesh));
+                    }
                     s.parts.push((id, p))
                 }
             }
@@ -380,4 +421,97 @@ impl Scene {
         }
         hit
     }
+}
+
+fn extent(mesh: &[Vertex]) -> (Vec3, Vec3) {
+    mesh.iter().map(|v| Vec3::from_slice(v)).fold(
+        (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
+        |(a, b), v| (a.min(v), b.max(v)),
+    )
+}
+pub(super) fn feature(input: &crate::Input, steps: &mut Vec<crate::Step>) -> Result<()> {
+    if input
+        .layer
+        .is_some_and(|l| l.content == theo_core::Content::Scene3D)
+    {
+        let f = input.frame;
+        // カメラだけの空の層は下の絵を隠さない。
+        if f.transforms.is_empty()
+            && f.values
+                .get(&f.stage.at("sky"))
+                .and_then(|r| r.value.id())
+                .is_none()
+        {
+            return Ok(());
+        }
+        let mut key = f.render_stamp().to_le_bytes().to_vec();
+        key.extend(f.time.seconds().to_le_bytes());
+        steps.push(crate::Step {
+            name: "scene",
+            key,
+            pass: crate::Pass::Draw(draw),
+        });
+    }
+    Ok(())
+}
+fn draw(input: &crate::Input, g: &mut crate::Gpu, target: &wgpu::Texture) -> Result<()> {
+    use std::io::Read;
+    #[derive(Default)]
+    struct Files {
+        hash: HashMap<Id, String>,
+        bytes: HashMap<Id, Vec<u8>>,
+    }
+    let mut requested = std::collections::BTreeSet::new();
+    for (a, v) in &input.frame.values {
+        if matches!(a.0.0, Kind::Object | Kind::Binding)
+            && let Some(id @ Id(Kind::Asset, _)) = v.value.id()
+        {
+            requested.insert(id);
+        }
+    }
+    let files = g.store(|_| Files::default());
+    files.hash.retain(|id, _| requested.contains(id));
+    files.bytes.retain(|id, _| requested.contains(id));
+    for id in requested {
+        let file = input.project.asset_file(id).map_err(Error::other)?;
+        if files.hash.get(&id).map(String::as_str) != Some(file.sha256()) {
+            let mut bytes = Vec::new();
+            file.open_verified()?.read_to_end(&mut bytes)?;
+            files.bytes.insert(id, bytes);
+            files.hash.insert(id, file.sha256().to_owned());
+        }
+    }
+    let (w, h) = input.project.size();
+    let scene = Scene::from_frame(input.frame, w, h, &files.bytes)?;
+    let painter = g.store(|gpu| Painter::prepare(gpu.device, gpu.queue));
+    let output = painter.draw(&scene, w, h)?;
+    let row = (4 * w).next_multiple_of(256);
+    let size = u64::from(row) * u64::from(h);
+    struct Transfer(wgpu::Buffer);
+    let create = |d: &wgpu::Device| {
+        Transfer(d.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size,
+            usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        }))
+    };
+    let device = g.device;
+    let scratch = g.store(|gpu| create(gpu.device));
+    if scratch.0.size() < size {
+        *scratch = create(device);
+    }
+    let buffer = scratch.0.clone();
+    let copy = wgpu::TexelCopyBufferInfo {
+        buffer: &buffer,
+        layout: wgpu::TexelCopyBufferLayout {
+            bytes_per_row: Some(row),
+            ..Default::default()
+        },
+    };
+    g.encoder
+        .copy_texture_to_buffer(output.as_image_copy(), copy, output.size());
+    g.encoder
+        .copy_buffer_to_texture(copy, target.as_image_copy(), output.size());
+    Ok(())
 }

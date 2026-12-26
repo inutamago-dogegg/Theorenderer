@@ -34,7 +34,12 @@ impl Scene {
             self.ambient.extend(self.fog),
             self.horizon.extend(1.),
             self.top.extend(1.),
-            Vec4::new(self.lights.len() as f32, self.tone as u8 as f32, 0., 0.),
+            Vec4::new(
+                self.lights.len() as f32,
+                self.tone as u8 as f32,
+                self.illustrated as u8 as f32,
+                0.,
+            ),
         ] {
             data.extend(v.to_array())
         }
@@ -104,6 +109,16 @@ impl Scene {
         data.resize(start + 16 * LAYERS, 0.);
         data.extend(bias);
         data.resize(start + 20 * LAYERS, 0.);
+        if let Some((id, dark, bright)) = self.window
+            && let Some((_, part)) = self.parts.iter().find(|(o, _)| *o == id)
+        {
+            let inv = (part.world * Mat4::from_rotation_z(0.1)).inverse();
+            data.extend(inv.to_cols_array());
+            data.extend(dark.to_array());
+            data.extend(bright.to_array());
+        } else {
+            data.extend([0.; 24]);
+        }
         Ok((data, maps))
     }
 }

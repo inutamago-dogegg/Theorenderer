@@ -65,5 +65,5 @@ impl Renderer {
 }
 
 pub(super) fn features() -> Vec<Feature> {
-    vec![]
+    vec![scene::feature]
 }

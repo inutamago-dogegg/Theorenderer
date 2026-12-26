@@ -1,0 +1,27 @@
+[
+  {
+    "entry": "vs",
+    "profile": "vs",
+    "src": "src/scene/scene.hlsl"
+  },
+  {
+    "entry": "ps",
+    "profile": "ps",
+    "src": "src/scene/scene.hlsl"
+  },
+  {
+    "entry": "shadow",
+    "profile": "vs",
+    "src": "src/scene/scene.hlsl"
+  },
+  {
+    "entry": "sky",
+    "profile": "vs",
+    "src": "src/scene/scene.hlsl"
+  },
+  {
+    "entry": "background",
+    "profile": "ps",
+    "src": "src/scene/scene.hlsl"
+  }
+]

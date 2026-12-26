@@ -6,6 +6,7 @@ cbuffer Frame : register(b0) {
  Lamp lamps[32];
  float4x4 maps[65];
  float4 bias[65];
+ float4x4 frameInverse; float4 dark,bright;
 };
 #ifdef __spirv__
 #define B(n) [[vk::binding(n,0)]]
@@ -41,7 +42,7 @@ Pixel vs(Input i){
  return o;
 }
 
-float3 skyColor(float y){return lerp(horizon.rgb,zenith.rgb,smoothstep(-.05,.36,y));}
+float3 skyColor(float y){float t=smoothstep(-.05,.36,y); if(settings.z>0)return pow(lerp(pow(horizon.rgb,1./2.2),pow(zenith.rgb,1./2.2),t),2.2); return lerp(horizon.rgb,zenith.rgb,t);}
 float3 display(float3 c){
  float3 t=max(0,c-.65);
  return settings.y>0 ? min(c,.65)+.35*t/(.35+t) : c;
@@ -82,6 +83,16 @@ float contact(float3 p,float3 n){
  }
  return 1-occ*.06;
 }
+float3 throughFrame(float3 world,float3 rgb){
+ if(bright.w==0)return rgb;
+ float3 origin=mul(frameInverse,float4(eye.xyz,1)).xyz;
+ float3 dest=mul(frameInverse,float4(world,1)).xyz;
+ if(origin.z*dest.z>=0)return rgb;
+ float2 hit=lerp(origin.xy,dest.xy,origin.z/(origin.z-dest.z));
+ if(any(abs(hit)>float2(3.115,3.37)))return rgb;
+ float lum=dot(pow(saturate(rgb),1./2.2),float3(.28,.6,.12));
+ return pow(lerp(pow(dark.rgb,1./2.2),pow(bright.rgb,1./2.2),lum),2.2);
+}
 float4 ps(Pixel i,bool face:SV_IsFrontFace):SV_Target {
  float4 base=i.color*paint.Sample(linearWrap,i.uv);
  float3 orm=material.Sample(linearWrap,i.uv).rgb;
@@ -101,7 +112,8 @@ float4 ps(Pixel i,bool face:SV_IsFrontFace):SV_Target {
  float r=clamp(i.surface.x*orm.g,.09,1),m=saturate(i.surface.y*orm.b),a2=r*r*r*r;
  float3 f0=lerp(.04,base.rgb,m);
  float3 env=lerp(skyColor(reflect(-v,n).y),ambient.rgb,r*r);
- ao*=contact(i.world,n);
+ if(settings.z==0)ao*=contact(i.world,n);
+ float shade=1;
  float3 rgb=glow+ao*(base.rgb*(1-m)*ambient.rgb*(.82+.18*n.y)
  +env*(f0+(1-f0)*pow(1-nv,5))*(1-r*.85));
  [loop]for(int j=0;j<(int)settings.x;j++){
@@ -116,6 +128,7 @@ float4 ps(Pixel i,bool face:SV_IsFrontFace):SV_Target {
  if(light.dir.w==2)att*=smoothstep(light.params.x,light.params.y,dot(l,light.dir.xyz));
  }
  float nl=saturate(dot(n,l));
+ if(settings.z>0 && abs(n.x)>.9999)nl=saturate(dot(n*float3(-1,1,1),l));
  if(att*nl<=0)continue;
  float s=1;
  int layer=(int)light.power.w;
@@ -131,6 +144,7 @@ float4 ps(Pixel i,bool face:SV_IsFrontFace):SV_Target {
  s=lerp(s,visibility(layer+1,i.world,n,nl,light.params.z,unused),edge);
  }
  }
+ if(light.dir.w==0)shade*=s;
  float3 h=normalize(v+l);
  float nh=saturate(dot(n,h));
  float q=nh*nh*(a2-1)+1,k=(r+1)*(r+1)/8;
@@ -138,7 +152,15 @@ float4 ps(Pixel i,bool face:SV_IsFrontFace):SV_Target {
  float3 spec=f*a2/(4*q*q*(nv*(1-k)+k)*(nl*(1-k)+k));
  rgb+=light.power.rgb*att*nl*s*((1-f)*(1-m)*base.rgb+spec)/3.14159265;
  }
- return float4(display(lerp(horizon.rgb,rgb,exp(-ambient.w*distance(eye.xyz,i.world)))),base.a);
+ float distanceToEye=distance(eye.xyz,i.world);
+ if(settings.z>0){
+ float haze=1-exp(-ambient.w*max(0,distanceToEye-17));
+ rgb=lerp(rgb,float3(.56,.79,.94),haze*.83);
+ }else rgb=lerp(horizon.rgb,rgb,exp(-ambient.w*distanceToEye));
+ if(i.surface.z<0)rgb=base.rgb*lerp(1,float3(2.8,.32,.8),smoothstep(16,82,distanceToEye))*(.49+.51*shade);
+ rgb=throughFrame(i.world,display(rgb));
+ if(settings.z>0){float4 projected=mul(vp,float4(i.world,1));float2 uv=projected.xy/projected.w*float2(.867,.488);rgb*=pow(saturate(1-.23*dot(uv,uv)),2.2);}
+ return float4(rgb,base.a);
 }
 struct Sky {float4 p:SV_Position;float3 dir:TEXCOORD0;};
 Sky sky(uint id:SV_VertexID){
@@ -149,5 +171,8 @@ Sky sky(uint id:SV_VertexID){
  return o;
 }
 float4 background(Sky i):SV_Target{
- return float4(display(skyColor(normalize(i.dir).y)),1);
+ float3 dir=normalize(i.dir);
+ float3 rgb=throughFrame(eye.xyz+dir*10000,display(skyColor(dir.y)));
+ if(settings.z>0){float4 q=mul(vp,float4(dir,0));float2 uv=q.xy/max(.0001,q.w)*float2(.867,.488);rgb*=pow(saturate(1-.23*dot(uv,uv)),2.2);}
+ return float4(rgb,1);
 }

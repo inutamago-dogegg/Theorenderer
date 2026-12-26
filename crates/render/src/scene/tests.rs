@@ -433,36 +433,14 @@ fn glb_and_damage() {
 #[cfg(all(windows, has_dxc))]
 #[test]
 fn shader_sources_match() {
-    let dir = std::path::Path::new("src/scene");
-    for entry in ["vs", "ps", "shadow", "sky", "background"] {
-        let stage = if matches!(entry, "ps" | "background") {
-            "ps_6_0"
-        } else {
-            "vs_6_0"
-        };
-        for ext in ["dxil", "spv"] {
-            let name = format!("{entry}.{ext}");
-            let output = std::path::Path::new("../../target")
-                .join(format!("scene-{}-{name}", std::process::id()));
-            let mut cmd = std::process::Command::new("../../target/dxc/bin/x64/dxc.exe");
-            if ext == "spv" {
-                cmd.arg("-spirv");
-            }
-            assert!(
-                cmd.args(["-E", entry, "-T", stage])
-                    .arg(dir.join("scene.hlsl"))
-                    .arg("-Fo")
-                    .arg(&output)
-                    .status()
-                    .unwrap()
-                    .success()
-            );
-            assert!(
-                std::fs::read(output).unwrap() == std::fs::read(dir.join(&name)).unwrap(),
-                "{name}"
-            );
-        }
-    }
+    assert!(
+        std::process::Command::new("node")
+            .current_dir("../..")
+            .args(["tests/shaders.mjs", "--require-dxc"])
+            .status()
+            .unwrap()
+            .success()
+    );
 }
 
 #[test]
@@ -541,7 +519,7 @@ fn skinned_image_and_partial_import() {
 fn spirv() {
     use wgpu::naga;
     for entry in ["vs", "ps", "sky", "background", "shadow"] {
-        let bytes = std::fs::read(format!("src/scene/{entry}.spv")).unwrap();
+        let bytes = std::fs::read(format!("shaders/scene/{entry}.spv")).unwrap();
         let module = naga::front::spv::parse_u8_slice(&bytes, &Default::default()).unwrap();
         naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),

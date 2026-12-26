@@ -30,6 +30,21 @@ pub(super) fn fields(m: &mut Fields) {
                 num(k, "metallic", "金属度", "比率", 0.).range(0., 1.),
                 num(k, "emission", "発光", "倍", 0.),
                 link(k, "image", "画像", Asset),
+                link(k, "normalImage", "法線の画像", Asset),
+                link(k, "metallicRoughnessImage", "金属度と粗さの画像", Asset),
+                link(k, "emissiveImage", "発光の画像", Asset),
+                link(k, "occlusionImage", "陰影の画像", Asset),
+                field(
+                    k,
+                    "shading",
+                    "面の見せ方",
+                    Type::Choice(&["smooth", "flat"]),
+                )
+                .default_value(Value::Choice("smooth".into())),
+                num(k, "repeat.x", "横の繰り返し", "倍", 1.),
+                num(k, "repeat.y", "縦の繰り返し", "倍", 1.),
+                num(k, "offset.x", "画像の左右", "", 0.),
+                num(k, "offset.y", "画像の上下", "", 0.),
                 link(k, "graph", "計算", Graph),
             ],
         )
@@ -37,6 +52,21 @@ pub(super) fn fields(m: &mut Fields) {
     add(
         m,
         [
+            field(
+                Stage,
+                "toneMap",
+                "明るい部分",
+                Type::Choice(&["linear", "smooth"]),
+            )
+            .default_value(Value::Choice("linear".into())),
+            num(Light, "angle", "照らす角度", "度", 45.).range(1., 175.),
+            num(Light, "softness", "影の柔らかさ", "", 1.).range(0., 4.),
+            flag(Light, "visible", "表示", true).animated(),
+            num(Object, "detail", "細部の量", "倍", 1.).range(0.1, 2.),
+            flag(Object, "duotone", "枠の中を二色にする", false),
+            color(Object, "dark", "暗い色"),
+            color(Object, "bright", "明るい色"),
+            flag(Stage, "illustrated", "絵のような陰影", false),
             link(Stage, "camera", "完成画面のカメラ", Camera),
             link(Stage, "sky", "空", Sky),
             field(Stage, "duration", "長さ", Type::Time),
@@ -48,7 +78,7 @@ pub(super) fn fields(m: &mut Fields) {
                 "shape",
                 "形",
                 Type::Choice(&[
-                    "group", "sphere", "box", "plane", "cylinder", "cone", "torus", "glb",
+                    "group", "sphere", "box", "plane", "cylinder", "cone", "torus", "glb", "coast",
                 ]),
             )
             .default_value(Value::Choice("group".into())),

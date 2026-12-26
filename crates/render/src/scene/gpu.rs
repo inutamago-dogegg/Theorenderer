@@ -98,7 +98,11 @@ macro_rules! shader {
         // 検証済みの固定バイナリだけを、下記の入出力配置で使う。
         let module = unsafe {
             $d.create_shader_module_passthrough(ShaderModuleDescriptorPassthrough {
-                dxil: Some(include_bytes!(concat!($name, ".dxil")).as_slice().into()),
+                dxil: Some(
+                    include_bytes!(concat!("../../shaders/scene/", $name, ".dxil"))
+                        .as_slice()
+                        .into(),
+                ),
                 entry_points: vec![PassthroughShaderEntryPoint {
                     name: $name.into(),
                     workgroup_size: (1, 1, 1),
@@ -110,7 +114,11 @@ macro_rules! shader {
         #[cfg(not(windows))]
         let module = $d.create_shader_module(ShaderModuleDescriptor {
             label: Some($name),
-            source: util::make_spirv(include_bytes!(concat!($name, ".spv"))),
+            source: util::make_spirv(include_bytes!(concat!(
+                "../../shaders/scene/",
+                $name,
+                ".spv"
+            ))),
         });
         module
     }};
@@ -130,7 +138,9 @@ pub struct Painter {
 }
 impl Painter {
     pub fn new(renderer: &crate::Renderer) -> Self {
-        let d = &renderer.device;
+        Self::prepare(&renderer.device, &renderer.queue)
+    }
+    pub(super) fn prepare(d: &Device, q: &Queue) -> Self {
         let entry = |binding, ty| BindGroupLayoutEntry {
             binding,
             ty,
@@ -269,7 +279,7 @@ impl Painter {
                 ..Default::default()
             }),
             d: d.clone(),
-            q: renderer.queue.clone(),
+            q: q.clone(),
             shadow: pipeline(&shader!(d, "shadow"), "shadow", None, false),
             sky: pipeline(
                 &shader!(d, "sky"),
@@ -396,16 +406,22 @@ impl Painter {
             )
         };
         let z = |p: &Part| s.view.transform_point3(p.world.w_axis.truncate()).z;
+        // 同じ深さの面は作品内での初出順を守る。アドレスは同じ形の判定だけに使う。
+        let mut rank = HashMap::new();
+        for (index, entry) in order.iter().enumerate() {
+            rank.entry(key(entry)).or_insert(index);
+        }
         order.sort_by(|a, b| {
             a.0.transparent().cmp(&b.0.transparent()).then_with(|| {
                 if a.0.transparent() {
                     z(a.0).total_cmp(&z(b.0))
                 } else {
-                    key(a).cmp(&key(b))
+                    rank[&key(a)].cmp(&rank[&key(b)])
                 }
             })
         });
         let mut batches = vec![];
+        let mut plain: Option<BindGroup> = None;
         for group in
             order.chunk_by(|a, b| key(a) == key(b) && a.0.transparent() == b.0.transparent())
         {
@@ -420,56 +436,65 @@ impl Painter {
                 instances.extend(part.glow.extend(part.flat as u8 as f32).to_array());
             }
 
-            let mut views = vec![];
-            for (i, pic) in std::iter::once(&p.image).chain(&p.maps).enumerate() {
-                if pic
-                    .as_ref()
-                    .is_some_and(|im| im.width().max(im.height()) > max)
-                {
-                    return Err(Error::other("材質の画像が大きすぎます"));
+            let untextured = p.image.is_none() && p.maps.iter().all(Option::is_none);
+            let bind = if let Some(b) = plain.as_ref().filter(|_| untextured) {
+                b.clone()
+            } else {
+                let mut views = vec![];
+                for (i, pic) in std::iter::once(&p.image).chain(&p.maps).enumerate() {
+                    if pic
+                        .as_ref()
+                        .is_some_and(|im| im.width().max(im.height()) > max)
+                    {
+                        return Err(Error::other("材質の画像が大きすぎます"));
+                    }
+                    let slot = match i {
+                        3 => 0,
+                        4 => 2,
+                        _ => i,
+                    };
+                    let v = if let Some((_, _, v)) =
+                        cache.images.iter().find(|(a, k, _)| *k == slot && a == pic)
+                    {
+                        v.clone()
+                    } else {
+                        let v = upload(d, q, pic, slot);
+                        cache.images.push((pic.clone(), slot, v.clone()));
+                        v
+                    };
+                    views.push(v);
                 }
-                let slot = match i {
-                    3 => 0,
-                    4 => 2,
-                    _ => i,
-                };
-                let v = if let Some((_, _, v)) =
-                    cache.images.iter().find(|(a, k, _)| *k == slot && a == pic)
-                {
-                    v.clone()
-                } else {
-                    let v = upload(d, q, pic, slot);
-                    cache.images.push((pic.clone(), slot, v.clone()));
-                    v
-                };
-                views.push(v);
-            }
-            let mut entries = vec![
-                first.clone(),
-                BindGroupEntry {
-                    binding: 1,
-                    resource: BindingResource::TextureView(&map),
-                },
-                BindGroupEntry {
-                    binding: 7,
-                    resource: BindingResource::Sampler(&self.sampler),
-                },
-                BindGroupEntry {
-                    binding: 8,
-                    resource: BindingResource::Sampler(&self.compare),
-                },
-            ];
-            for (i, v) in views.iter().enumerate() {
-                entries.push(BindGroupEntry {
-                    binding: 2 + i as u32,
-                    resource: BindingResource::TextureView(v),
+                let mut entries = vec![
+                    first.clone(),
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: BindingResource::TextureView(&map),
+                    },
+                    BindGroupEntry {
+                        binding: 7,
+                        resource: BindingResource::Sampler(&self.sampler),
+                    },
+                    BindGroupEntry {
+                        binding: 8,
+                        resource: BindingResource::Sampler(&self.compare),
+                    },
+                ];
+                for (i, v) in views.iter().enumerate() {
+                    entries.push(BindGroupEntry {
+                        binding: 2 + i as u32,
+                        resource: BindingResource::TextureView(v),
+                    });
+                }
+                let bind = d.create_bind_group(&BindGroupDescriptor {
+                    label: None,
+                    layout: &self.full,
+                    entries: &entries,
                 });
-            }
-            let bind = d.create_bind_group(&BindGroupDescriptor {
-                label: None,
-                layout: &self.full,
-                entries: &entries,
-            });
+                if untextured {
+                    plain = Some(bind.clone());
+                }
+                bind
+            };
             let verts = if let Some((_, v)) = cache
                 .meshes
                 .iter()
@@ -578,7 +603,7 @@ impl Painter {
             });
             pass.set_bind_group(0, shadow_base.as_ref().unwrap_or(&base), &[]);
             if shadow {
-                if !s.shadow {
+                if !s.shadow || (layer == 0 && s.illustrated) {
                     continue;
                 }
                 pass.set_pipeline(&self.shadow)
