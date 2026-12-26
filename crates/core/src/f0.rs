@@ -159,6 +159,7 @@ fn complete() -> Editor {
         seed: 7,
     };
     let line = Line {
+        style: Default::default(),
         id: 1,
         ink,
         points: vec![Point {
@@ -658,4 +659,38 @@ fn reference_roundtrip() {
     save(&root, e.project(), Create, |_| Ok(())).unwrap();
     assert_eq!(&open(&root).unwrap(), e.project());
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn scene_material_roundtrip() {
+    let mut e = complete();
+    let light = Id(K::Light, 1);
+    let mut ops = vec![
+        set(MAT, "shading", Choice("flat".into())),
+        set(SLOT, "repeat.x", Number(2.)),
+        set(MAT, "offset.y", Number(-0.4)),
+        set(FIRST, "toneMap", Choice("smooth".into())),
+    ];
+    if e.project().item(light).is_err() {
+        ops.push(Op::Create(Item::new(light, Some(FIRST))));
+    }
+    ops.push(set(light, "softness", Number(0.37)));
+    ops.push(set(light, "angle", Number(36.)));
+    for key in [
+        "normalImage",
+        "metallicRoughnessImage",
+        "emissiveImage",
+        "occlusionImage",
+    ] {
+        ops.push(set(MAT, key, Ref(Some(PIC))));
+    }
+    e.manual(ops).unwrap();
+    let root = path();
+    save(&root, e.project(), Create, |_| Ok(())).unwrap();
+    let p = open(&root).unwrap();
+    assert_eq!(frame(e.project()), frame(&p));
+    assert_eq!(
+        frame(&p).values[&OTHER.at("normalImage")].value,
+        Ref(Some(PIC))
+    );
 }

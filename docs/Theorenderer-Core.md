@@ -62,6 +62,14 @@ Fields = Map<(Kind, FieldName), Field>
 | Layer.blend | 選択 | [通常・加算・乗算・スクリーン](Theorenderer-Production-Scope.md) | 合成方法 | 保持／不可／不可 |
 | Stage.camera | カメラへの参照 | 同じ舞台の一台 | 完成画面のカメラ | 不可／不可／不可 |
 | Camera.fov | 数 | 度、0より大きく180未満 | 画角 | 直線／可／加算 |
+| Light.softness | 数 | 影の地図の画素、0〜4 | 影の柔らかさ | 直線／可／加算 |
+| Light.type / shadow | 選択／真偽 | directional・point・spot／影の有無 | 光ごと | 段階 |
+| Light.range / angle | 数 | 距離／全開角1〜175度 | 点・スポットの範囲／スポットの角度 | 直線／可／加算 |
+| Material.image / emissiveImage | 素材参照 | sRGB、αは線形 | 下地色／発光色 | 段階 |
+| Material.normalImage / metallicRoughnessImage / occlusionImage | 素材参照 | 線形 | 接線空間の法線／緑が粗さ、青が金属度／赤が遮蔽 | 段階 |
+| Material.repeat.x・y / offset.x・y | 数 | UVの倍率／移動量 | 倍率を掛けてから移動 | 直線／可／加算 |
+| Material.shading | 選択 | flat・smooth | 面ごと／頂点法線の補間 | 段階 |
+| Stage.toneMap | 選択 | direct・smooth | そのまま／高輝度をなだらかに圧縮 | 段階 |
 | Material.roughness | 数 | 比率、0〜1 | 粗さ | 直線／可／加算 |
 | Binding.color | 色 | 線形RGBとα、各0〜1 | 色 | 直線／可／加算 |
 | Object.parent | 物体への参照 | 同じ舞台または親なし | 親 | 不可／不可／不可 |

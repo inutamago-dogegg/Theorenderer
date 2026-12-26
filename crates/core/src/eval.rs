@@ -87,6 +87,10 @@ pub struct Frame {
     pub assets: Vec<Id>,
 }
 impl Frame {
+    /// 編集を取り消して別の変更をした場合も区別する、プロセス内だけの識別子。
+    pub fn render_stamp(&self) -> u64 {
+        self.stamp.serial
+    }
     pub fn current(&self, p: &Project, s: Id, t: Time) -> bool {
         self.stamp.serial == p.stamp.serial
             && self.project == p.project_id

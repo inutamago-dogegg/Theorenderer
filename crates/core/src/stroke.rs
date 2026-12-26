@@ -1,5 +1,12 @@
 use super::*;
 impl Editor {
+    pub fn begin_grid(&mut self, at: [f32; 2]) -> Result<(), &'static str> {
+        self.start_stroke(
+            at,
+            None,
+            Some(self.project.workspace.brush.diameter.round().max(1.)),
+        )
+    }
     pub fn begin(&mut self, at: [f32; 2]) -> Result<(), &'static str> {
         self.begin_pressure(at, None)
     }
@@ -7,6 +14,14 @@ impl Editor {
         &mut self,
         at: [f32; 2],
         pressure: Option<f32>,
+    ) -> Result<(), &'static str> {
+        self.start_stroke(at, pressure, None)
+    }
+    fn start_stroke(
+        &mut self,
+        at: [f32; 2],
+        pressure: Option<f32>,
+        grid: Option<f32>,
     ) -> Result<(), &'static str> {
         let layer = self.selected()?;
         let mut ancestor = self.project.layers[layer].parent;
@@ -30,6 +45,7 @@ impl Editor {
             return Err("ブラシの太さか描画位置を確認してください。");
         }
         self.active = Some(Stroke {
+            grid,
             layer,
             brush,
             last: at,
@@ -54,14 +70,17 @@ impl Editor {
         if !to.iter().all(|v| v.is_finite()) {
             return Err("ペンの位置を読み取れません。もう一度描いてください。");
         }
-        let [a, b] = s.last;
+        let snap = |v: f32| s.grid.map_or(v, |g| ((v / g).floor() + 0.5) * g);
+        let [a, b] = s.last.map(snap);
         s.last = to;
-        let [x, y] = to;
+        let [x, y] = to.map(snap);
         let dx = x - a;
         let dy = y - b;
         let prev = s.pressure;
         s.pressure = force(pressure);
-        let r = s.brush.diameter * 0.5 * prev.max(s.pressure) + 0.5;
+        let r = s
+            .grid
+            .unwrap_or(s.brush.diameter * 0.5 * prev.max(s.pressure) + 0.5);
         let p = &mut self.project;
         let protect = p.layers[s.layer].protect_alpha;
         let tiles = &mut p.layers[s.layer].tiles;
@@ -81,10 +100,28 @@ impl Editor {
                 let t =
                     ((u * dx + v * dy) / (dx * dx + dy * dy).max(f32::MIN_POSITIVE)).clamp(0., 1.);
                 let radius = 0.5 + s.brush.diameter * 0.5 * (prev + (s.pressure - prev) * t);
-                let alpha = ((radius - ((u - t * dx).powi(2) + (v - t * dy).powi(2)).sqrt())
-                    .clamp(0., 1.)
-                    * s.brush.opacity as f32)
-                    .round() as u8;
+                let alpha = if let Some(g) = s.grid {
+                    let cu = snap(i as f32) - a;
+                    let cv = snap(j as f32) - b;
+                    let step = if dx.abs() >= dy.abs() && dx != 0. {
+                        cu / dx
+                    } else if dy != 0. {
+                        cv / dy
+                    } else {
+                        0.
+                    };
+                    if !(0.0..=1.).contains(&step)
+                        || (dx * step / g).round() * g != cu
+                        || (dy * step / g).round() * g != cv
+                    {
+                        continue;
+                    }
+                    s.brush.opacity
+                } else {
+                    ((radius - ((u - t * dx).powi(2) + (v - t * dy).powi(2)).sqrt()).clamp(0., 1.)
+                        * s.brush.opacity as f32)
+                        .round() as u8
+                };
                 if alpha == 0 {
                     continue;
                 }
@@ -145,6 +182,21 @@ impl Editor {
                         )
                     })
                     .collect();
+                if let Some(group) = self.project.layers[s.layer].values.get("drawing_group")
+                    && matches!(group,Value::Text(s) if !s.is_empty())
+                {
+                    let ops = self
+                        .project
+                        .layers
+                        .iter()
+                        .filter(|l| {
+                            l.content == Content::Raster
+                                && l.values.get("drawing_group") == Some(group)
+                        })
+                        .map(|l| Op::PatchTiles(l.uid(), after.clone()))
+                        .collect();
+                    return if self.manual(ops).is_ok() { count } else { 0 };
+                }
                 let batch = self
                     .project
                     .batch(Origin::Screen, vec![Op::PatchTiles(id, after)]);

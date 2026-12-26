@@ -226,8 +226,10 @@ struct Gpu {
     renderer: render::Renderer,
 }
 impl Gpu {
-    fn image(&self, p: &Project, id: &mut Option<TextureId>) -> std::io::Result<()> {
-        let tex = self.renderer.screen(p, p.workspace.time)?;
+    fn image(&self, p: &Project, draft: bool, id: &mut Option<TextureId>) -> std::io::Result<()> {
+        let tex =
+            self.renderer
+                .screen_quality(p, p.selected_stage(), p.workspace.time.into(), draft)?;
         let view = tex.create_view(&Default::default());
         let mut r = self.state.renderer.write();
         let f = wgpu::SamplerDescriptor {
@@ -580,6 +582,7 @@ impl Studio {
                 self.leaving = None;
                 self.error.clear()
             } else if let Some(d) = &mut self.doc {
+                d.state.compare.view.reset();
                 if d.previewing() {
                     ctx.stop_dragging();
                 }
@@ -601,6 +604,9 @@ impl Studio {
                 .is_some_and(|id| egui_text_focused(ctx, id))
         {
             return;
+        }
+        if let Some(d) = &mut self.doc {
+            d.state.compare.view.keys(ctx);
         }
         if let Some(d) = &mut self.doc
             && d.registered_key(ctx)
@@ -990,12 +996,22 @@ impl Studio {
     }
     fn work(&mut self, ui: &mut Ui) {
         let d = self.doc.as_mut().unwrap();
+        if d.screen_id() == "scene"
+            && let Some(g) = &self.gpu
+        {
+            d.state.scene.prepare(&g.renderer);
+        }
+        d.view_refresh(ui);
         if d.refresh {
             let mut texture = d.texture;
             let p = d.displayed();
             let preview = d.opacity.map(|v| p.preview_opacity(v));
             if let Some(g) = &self.gpu
-                && let Err(e) = g.image(preview.as_ref().unwrap_or(p), &mut texture)
+                && let Err(e) = g.image(
+                    preview.as_ref().unwrap_or(p),
+                    d.screen_id() == "scene" && d.previewing(),
+                    &mut texture,
+                )
             {
                 d.error = format!("作品を表示できません。{}", reason(&e))
             }
@@ -1056,10 +1072,7 @@ impl Studio {
                         ui.spacing_mut().interact_size.y = 23.;
                         ui.add_space(10.);
                         ui.visuals_mut().override_text_color = Some(WHITE);
-                        ui.label(format!(
-                            "表示倍率 {:.0} %",
-                            d.editor.project().workspace.zoom * 100.
-                        ));
+                        ui.label(d.view_scale());
                         ui.separator();
                         if d.dirty {
                             let label = d.restore_label();

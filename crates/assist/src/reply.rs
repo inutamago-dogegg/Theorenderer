@@ -1,0 +1,336 @@
+use super::*;
+const LIMIT: usize = 128;
+const BAD: &str = "返事の項目が合いません。送った内容に合わせて直してください。";
+const ACTIONS: &[&str] = &[
+    "set",
+    "add",
+    "replace",
+    "material",
+    "light",
+    "effect",
+    "key",
+    "wire",
+    "text",
+    "shape",
+    "hlsl",
+    "expression",
+];
+pub fn schema() -> Json {
+    json!({"type":"object","additionalProperties":false,"required":["edits"],"properties":{"edits":{"type":"array","maxItems":LIMIT,"items":{"type":"object","additionalProperties":false,"required":["op","target","field","value","seconds"],"properties":{
+ "op":{"type":"string","enum":ACTIONS},"target":{"type":"string"},"field":{"type":"string"},
+ "value":{"description":"追加時は項目辞書をJSON文字列にする。それ以外は値そのもの。","anyOf":[{"type":"string"},{"type":"number"},{"type":"boolean"},{"type":"null"},{"type":"array","items":{"anyOf":[{"type":"string"},{"type":"number"},{"type":"array","items":{"type":"number"}}]}}]},
+ "seconds":{"type":["number","null"]}}}}}})
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Envelope {
+    edits: Vec<Json>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Edit {
+    op: String,
+    target: String,
+    field: String,
+    value: Json,
+    seconds: Json,
+}
+pub struct Reply(Vec<Json>);
+pub fn parse(text: &str) -> Checked<Reply> {
+    if text.len() > 2_000_000 {
+        return Err(BAD);
+    }
+    let read = |s: &str| serde_json::from_str::<Envelope>(s.trim()).ok();
+    let e = read(text)
+        .or_else(|| {
+            text.split("```")
+                .skip(1)
+                .step_by(2)
+                .find_map(|s| read(s.strip_prefix("json").unwrap_or(s)))
+        })
+        .ok_or(BAD)?;
+    if e.edits.is_empty() || e.edits.len() > LIMIT {
+        return Err(BAD);
+    }
+    Ok(Reply(e.edits))
+}
+#[derive(Debug)]
+pub struct ReviewOnly {
+    pub index: usize,
+    pub target: Id,
+    pub language: String,
+    pub code: String,
+}
+#[derive(Debug)]
+pub struct Conflict {
+    pub index: usize,
+    pub address: Addr,
+    pub before: Option<Value>,
+    pub current: Option<Value>,
+    pub proposed: Value,
+    pub time: Option<Time>,
+}
+#[derive(Clone, Copy)]
+pub enum Choice {
+    Mine,
+    Theirs,
+}
+#[derive(Default)]
+pub struct Report {
+    pub usable: Vec<usize>,
+    pub rejected: Vec<(usize, &'static str)>,
+    pub review: Vec<ReviewOnly>,
+    pub conflicts: Vec<Conflict>,
+    pub variant: Option<Id>,
+}
+fn key(p: &Project, a: &Addr, t: Time) -> Option<Key> {
+    p.keys(a)
+        .iter()
+        .find(|k| k.time.compare(t).is_eq())
+        .cloned()
+}
+fn decode<T: serde::de::DeserializeOwned>(j: &Json) -> Checked<T> {
+    serde_json::from_value(j.clone()).map_err(|_| BAD)
+}
+impl Request {
+    fn mark(&self, j: &Json) -> Checked<Id> {
+        self.marks
+            .get(j.as_str().ok_or(BAD)?)
+            .copied()
+            .ok_or(MISSING)
+    }
+    fn value(&self, a: &Addr, j: &Json) -> Checked<Value> {
+        let f = lookup(a)?;
+        if self.excluded_fields.contains(a) || matches!(f.name, "fixed" | "source" | "out") {
+            return Err(LOCKED);
+        }
+        let v = match f.ty {
+            Type::Ref(_) => Value::Ref(if j.is_null() {
+                None
+            } else {
+                Some(self.mark(j)?)
+            }),
+            Type::Address if j.as_array().is_some_and(|x| x.len() == 2) => {
+                let target = self.mark(&j[0])?.at(j[1].as_str().ok_or(BAD)?);
+                if self.excluded_fields.contains(&target) {
+                    return Err(LOCKED);
+                }
+                Value::Address(target)
+            }
+            Type::Time => Value::Time(Time::from(j.as_f64().ok_or(BAD)?)),
+            Type::Choice(_) => Value::Choice(decode(j)?),
+            Type::Address => return Err(BAD),
+            _ if supported(&f.ty) => decode(&json!({(format!("{:?}",f.ty)):j}))?,
+            _ => return Err(BAD),
+        };
+        f.check(&v)?;
+        Ok(v)
+    }
+    fn add(&self, p: &Project, e: &Edit) -> Checked<(Id, Op)> {
+        let k = match e.field.as_str() {
+            "Object" => Kind::Object,
+            "Light" => Kind::Light,
+            "Material" => Kind::Material,
+            "Binding" => Kind::Binding,
+            "Effect" => Kind::Effect,
+            "EffectUse" => Kind::EffectUse,
+            "Wire" => Kind::Wire,
+            "Text" | "Shape" => Kind::Layer,
+            _ => return Err(BAD),
+        };
+        let id = p.next_id(k);
+        let fields: Map<String, Json> =
+            serde_json::from_str(e.value.as_str().ok_or(BAD)?).map_err(|_| BAD)?;
+        let mut item = Item::new(id, Some(self.stage));
+        for (name, j) in fields {
+            let v = self.value(&id.at(&name), &j)?;
+            item.values.insert(name, v);
+        }
+        if k == Kind::Layer {
+            let content = if e.field == "Text" {
+                Content::Text
+            } else {
+                Content::Shape
+            };
+            let l = Layer::screen(
+                id.1,
+                self.stage,
+                if e.field == "Text" {
+                    "文字"
+                } else {
+                    "図形"
+                }
+                .into(),
+                content,
+            );
+            if item
+                .values
+                .contains_key(if e.field == "Text" { "shape" } else { "text" })
+            {
+                return Err(BAD);
+            }
+            // Let core assign built-in layer fields on a private copy. The final
+            // single Layer operation still passes through the AI grant below.
+            let mut scratch = Editor::new(p.clone());
+            let mut ops = vec![Op::Layer(Box::new(l), p.layers().len())];
+            ops.extend(
+                item.values
+                    .into_iter()
+                    .map(|(name, v)| Op::Set(id.at(&name), v)),
+            );
+            scratch.manual(ops)?;
+            let l = scratch.project().layer(id)?.clone();
+            return Ok((id, Op::Layer(Box::new(l), p.layers().len())));
+        }
+        Ok((id, Op::Create(item)))
+    }
+    pub fn propose(
+        &self,
+        editor: &mut Editor,
+        reply: &Reply,
+        choices: &Map<usize, Choice>,
+    ) -> Checked<Report> {
+        let current = editor.project();
+        if current.project_id != self.base.project_id {
+            return Err(MISSING);
+        }
+        current.item(self.stage)?;
+        let mut grant = self.grant.clone();
+        grant.fixed.extend(current.fixed());
+        let meta = Item::new(current.next_id(Kind::Variant), Some(self.stage));
+        let mut report = Report::default();
+        let mut preview = current.clone();
+        let mut batch = current.batch(Origin::Ai, vec![]);
+        for (index, j) in reply.0.iter().enumerate() {
+            let result = (|| -> Checked<()> {
+                if j.get("seconds").is_none() || j.get("value").is_none() {
+                    return Err(BAD);
+                }
+                let e: Edit = decode(j)?;
+                let id = *self.marks.get(&e.target).ok_or(MISSING)?;
+                if !grant.scope.as_ref().is_some_and(|s| s.contains(&id))
+                    || grant.fixed.contains(&id)
+                {
+                    return Err(LOCKED);
+                }
+                if current.stage_of(id)? != self.base.stage_of(id)? {
+                    return Err(MISSING);
+                }
+                if !ACTIONS.contains(&e.op.as_str()) || (e.op != "key" && !e.seconds.is_null()) {
+                    return Err(BAD);
+                }
+                if matches!(e.op.as_str(), "hlsl" | "expression") || e.field == "source" {
+                    report.review.push(ReviewOnly {
+                        index,
+                        target: id,
+                        language: e.op,
+                        code: decode(&e.value)?,
+                    });
+                    return Ok(());
+                }
+                let mut candidate = grant.clone();
+                let op = if e.op == "add" {
+                    let (new, op) = self.add(&preview, &e)?;
+                    candidate.scope.as_mut().ok_or(LOCKED)?.insert(new);
+                    op
+                } else {
+                    let a = id.at(&e.field);
+                    let valid = match e.op.as_str() {
+                        "replace" => id.0 == Kind::Object && e.field == "shape",
+                        "material" => matches!(id.0, Kind::Binding | Kind::Material),
+                        "light" => id.0 == Kind::Light,
+                        "effect" => matches!(id.0, Kind::Effect | Kind::EffectUse),
+                        "wire" => id.0 == Kind::Wire,
+                        "text" => matches!(current.layer(id)?.content, Content::Text),
+                        "shape" => matches!(current.layer(id)?.content, Content::Shape),
+                        "set" | "key" => true,
+                        _ => false,
+                    };
+                    if !valid {
+                        return Err(BAD);
+                    }
+                    let v = self.value(&a, &e.value)?;
+                    if id.0 == Kind::Layer
+                        && matches!(e.field.as_str(), "text" | "shape")
+                        && !matches!(
+                            (&current.layer(id)?.content, e.field.as_str()),
+                            (Content::Text, "text") | (Content::Shape, "shape")
+                        )
+                    {
+                        return Err(BAD);
+                    }
+                    let time = if e.op == "key" {
+                        Some(Time::from(
+                            e.seconds.as_f64().filter(|s| *s >= 0.).ok_or(BAD)?,
+                        ))
+                    } else {
+                        None
+                    };
+                    let read = |p: &Project| match time {
+                        Some(t) => key(p, &a, t).map(|k| k.value),
+                        None => p.read_value(&a).ok(),
+                    };
+                    let before = read(&self.base);
+                    let now = read(current);
+                    let changed = match time {
+                        Some(t) => key(&self.base, &a, t) != key(current, &a, t),
+                        None => before != now,
+                    };
+                    if changed && (time.is_some() || now.as_ref() != Some(&v)) {
+                        match choices.get(&index) {
+                            Some(Choice::Mine) => return Ok(()),
+                            Some(Choice::Theirs) => {}
+                            None => {
+                                report.conflicts.push(Conflict {
+                                    index,
+                                    address: a,
+                                    before,
+                                    current: now,
+                                    proposed: v,
+                                    time,
+                                });
+                                return Ok(());
+                            }
+                        }
+                    }
+                    if let Some(t) = time {
+                        let mut k = key(&preview, &a, t).unwrap_or_else(|| {
+                            Key::new(preview.next_id(Kind::Key).1, a, t, v.clone())
+                        });
+                        k.value = v;
+                        k.manual = false;
+                        Op::PutKey(k)
+                    } else {
+                        Op::Set(a, v)
+                    }
+                };
+                let mut trial = batch.clone();
+                trial.ops.push((index as u64 + 1, op));
+                let mut test = Editor::new(current.clone());
+                test.propose(meta.clone(), trial.clone(), &candidate)?;
+                let variant = test.project().variant(meta.id)?;
+                // Core can redirect a shared edit to a local assignment. Never silently
+                // bypass that assignment's omissions or conflict check.
+                if let (Some((_, Op::Set(requested, _))), Some((_, Op::Set(actual, _)))) =
+                    (trial.ops.last(), variant.batch.ops.last())
+                    && requested != actual
+                {
+                    return Err(LOCKED);
+                }
+                preview = variant.overlay()?;
+                grant = candidate;
+                batch = trial;
+                report.usable.push(index);
+                Ok(())
+            })();
+            if let Err(reason) = result {
+                report.rejected.push((index, reason))
+            }
+        }
+        if report.conflicts.is_empty() && !batch.ops.is_empty() {
+            report.variant = Some(meta.id);
+            editor.propose(meta, batch, &grant)?;
+        }
+        Ok(report)
+    }
+}

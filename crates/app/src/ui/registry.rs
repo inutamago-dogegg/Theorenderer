@@ -158,6 +158,9 @@ pub static REG: std::sync::LazyLock<Registry> = std::sync::LazyLock::new(|| {
 #[cfg_attr(not(test), allow(dead_code))]
 pub struct View {
     pub references: references::State,
+    pub scene: scene::State,
+    pub drawing: drawing::State,
+    pub compare: compare::State,
     // 各機能はここに pub scene: scene::State, のように一行追加する。State は機能内で Default を実装する。
     pub screen: Option<&'static str>,
     pub tool: Option<&'static str>,
@@ -167,6 +170,18 @@ pub struct View {
     pub owner: Option<(MarkInput, Rect)>,
     preview: Option<Preview>,
     cache: theo_core::Cache,
+}
+impl View {
+    pub(super) fn for_project(p: &Project) -> Self {
+        Self {
+            screen: p
+                .layers()
+                .iter()
+                .any(|l| matches!(l.content, theo_core::Content::Scene3D))
+                .then_some("scene"),
+            ..Self::default()
+        }
+    }
 }
 impl Doc {
     pub fn screen_id(&self) -> &'static str {
@@ -229,8 +244,10 @@ impl Doc {
         down: bool,
         pos: Pos2,
     ) -> bool {
-        for m in marks {
-            (m.paint)(self, painter, image)
+        if !self.state.compare.view.mode().active() {
+            for m in marks {
+                (m.paint)(self, painter, image)
+            }
         }
         if self.state.owner.is_none()
             && pressed
@@ -281,7 +298,9 @@ fn source(s: &Source) -> &'static str {
 }
 impl Doc {
     pub fn rows(&mut self) -> Vec<Row> {
-        let ids = self.selection();
+        self.rows_for(self.selection())
+    }
+    pub(super) fn rows_for(&mut self, ids: Vec<Item>) -> Vec<Row> {
         let Some(&first) = ids.first() else {
             return vec![];
         };
@@ -382,7 +401,7 @@ impl Doc {
             }
         }
     }
-    fn show_row(&mut self, ui: &mut Ui, row: &Row, reg: &Registry) {
+    pub(super) fn show_row(&mut self, ui: &mut Ui, row: &Row, reg: &Registry) {
         ui.push_id((&row.ids, row.field.name), |ui| {
             ui.horizontal_wrapped(|ui| {
                 let label = ui.label(row.field.label).id;
@@ -390,7 +409,14 @@ impl Doc {
                 let mut part = None;
                 let mut dragging = false;
                 let changed = match &mut value {
-                    Value::Number(x) => number(ui, x, row, row.mixed, 1., label, &mut dragging),
+                    Value::Number(x) => {
+                        let speed = match (row.field.kind, row.field.name) {
+                            (Kind::Sky, "fog") => 0.001,
+                            (Kind::Material | Kind::Binding | Kind::Sky | Kind::Light, _) => 0.01,
+                            _ => 1.,
+                        };
+                        number(ui, x, row, row.mixed, speed, label, &mut dragging)
+                    }
                     Value::Int(x) => number(ui, x, row, row.mixed, 1., label, &mut dragging),
                     Value::Bool(x) => ui
                         .add(Checkbox::without_text(x).indeterminate(row.mixed))
@@ -629,7 +655,11 @@ impl Doc {
             return;
         }
         for &(id, _, name) in &reg.screens {
-            if self.screen_id() != id && ui.selectable_label(false, name).clicked() {
+            if id == "canvas" && self.screen_id() == id {
+                continue;
+            }
+            if ui.selectable_label(self.screen_id() == id, name).clicked() && self.screen_id() != id
+            {
                 self.cancel_mark();
                 self.state.screen = Some(id)
             }
