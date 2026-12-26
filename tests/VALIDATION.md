@@ -171,3 +171,11 @@ RTX 4080 SUPER での今回の測定。3840×2160、200 px の中央値は先の
 - node tests/replay.mjs は1回。target/replay/run-BPR1vu、elapsed-ms は96,807。前回停止した消しゴムの数値入力を含め完走。node tests/dist.mjs dist-next は Windows GUI、ライセンス153件。引数なしは終了値1。
 - GitHub の公式タグを API で照合。checkout v6.0.2、cache v5.0.3、upload-artifact v4.6.2、download-artifact v4.3.0。PRでは Windows と Linux、手動では単独・両方・Mac を含む全OSを選択。Mac は手動だけ。Linux は lavapipe、Mac は Metal を指定。Mac の window は起動したアプリ自身の画像に swift tests/mac-window.swift で文字認識を行う。
 - Mac と Linux は cargo tree による依存解決のみ。ビルド、保存・復旧、標準フォルダ選択、実フォントと欠落時の警告、Cmd、Mac の窓、GitHub Actions の実行、Windows と Linux 間の画素差は未検証。
+
+## F6　2026-12-26　Windows
+
+依頼の途中で自分の絵を直し、残したい所だけ選べるかを調べた。設定と作品の保存先は target 内。cargo test -p theo-assist --locked は8件成功、試験本体3.70秒。送信時の不透明度255を本人が90、返事が50に変更し、選ぶ前は案なし。返事を選び、保存・再開後に不透明度だけ採ると50、一度戻すと90。偽の子が始めた孫の遅延書き込みは取消後に起きなかった。
+
+VS Code 拡張の codex-cli 0.180.0-alpha.5.1 で版、exec と resume のヘルプを確認。実際の依頼、画面、Mac、Linux は未検証。
+
+F6 再点検。Windows で theo-assist の10件が成功。名前だけを外した時の別の欄と絵、伏せた項目への配線、文字の追加時の不透明度と合成方法、終了値0で完了通知がない時の読み直しを追加確認した。添付の試験はダミーのバイト列で、実画像の表示は未検証。対象クレートの fmt と clippy も成功。
