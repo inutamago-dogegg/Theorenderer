@@ -2009,3 +2009,147 @@ fn diameter_input_target() {
         assert_eq!(b.diameter, value.parse::<f32>().unwrap());
     }
 }
+#[test]
+fn escape_restores_brush_sliders_until_release() {
+    let mut h = ready();
+    for label in ["ブラシの太さ", "ブラシの不透明度"] {
+        let rect = h
+            .query_all_by_role(accesskit::Role::Slider)
+            .find(|n| n.accesskit_node().label().as_deref() == Some(label))
+            .unwrap()
+            .rect();
+        let read = |h: &H| {
+            let b = &doc(h).editor.project().workspace.brush;
+            (b.diameter, b.opacity)
+        };
+        let before = read(&h);
+        let pos = rect.left_center() + vec2(15., 0.);
+        h.hover_at(pos);
+        h.step();
+        h.drag_at(pos);
+        h.step();
+        h.hover_at(rect.center());
+        h.step();
+        assert_ne!(before, read(&h));
+        key(&mut h, Key::Escape);
+        assert_eq!(before, read(&h));
+        h.hover_at(pos);
+        h.step();
+        h.drop_at(pos);
+        h.run_steps(3);
+        assert_eq!(before, read(&h));
+    }
+}
+#[test]
+fn feature_registration() {
+    use registry::{Command as Entry, Mark, Tool};
+    let mut r = Registry::default();
+    r.pane(doc::Tab::Extra("test.side".into()), "試験", |d, _| {
+        d.state.playing = true
+    });
+    r.screen("test", |d, _| {
+        assert!(d.state.playing);
+        assert_eq!(d.editor.project().workspace.time, 2.);
+        assert_eq!(d.selection().len(), 2);
+        assert_eq!(d.state.groups.len(), 1)
+    });
+    r.tool(Tool {
+        id: "test",
+        name: "試験",
+        key: Key::F,
+        aliases: "",
+        activate: |d| d.editor.workspace().time = 2.,
+    });
+    let cmd = |id, screen| Entry {
+        id,
+        name: "操作",
+        screen: Some(screen),
+        key: Some(KeyboardShortcut::new(Modifiers::NONE, Key::A)),
+        run: |d| {
+            d.state
+                .groups
+                .push(theo_core::Id(theo_core::Kind::Object, 1))
+        },
+    };
+    r.command(cmd("a", "canvas"));
+    r.command(cmd("b", "test"));
+    r.validate();
+    r.command(cmd("c", "test"));
+    assert!(std::panic::catch_unwind(|| r.validate()).is_err());
+    for (id, order) in [("front", 2), ("back", 1)] {
+        r.mark(Mark {
+            id,
+            order,
+            paint: |_, _, _| {},
+            hit: |_, _, _| true,
+            input: |d, _, g| d.status = format!("{g:?}"),
+        });
+    }
+    assert_eq!(r.marks[0].id, "back");
+    r.marks[0].input = |_, _, _| panic!("奥の印に入力が届いた");
+    r.marks[1].hit = |_, rect, pos| rect.contains(pos);
+    r.row_action("key", |d, _, row| {
+        assert!(row.mixed);
+        assert_eq!(row.source, "置いた値");
+        d.set_row(row, theo_core::Value::Number(80.))
+    });
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.add_layer();
+    let ids: Vec<_> = d
+        .editor
+        .project()
+        .layers()
+        .iter()
+        .map(|l| l.uid())
+        .collect();
+    d.select(ids);
+    d.editor
+        .manual(vec![theo_core::Op::Set(
+            d.selection()[0].at("opacity"),
+            theo_core::Value::Number(30.),
+        )])
+        .unwrap();
+    d.activate(&r.tools[0]);
+    (r.commands[0].run)(d);
+    let row = d
+        .rows()
+        .into_iter()
+        .find(|x| x.field.name == "opacity")
+        .unwrap();
+    let _ = Harness::builder().build_ui(|ui| {
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::splat(50.));
+        let outside = pos2(100., 100.);
+        assert!(d.marks(&r.marks, ui.painter(), rect, true, true, rect.center()));
+        assert!(d.status.starts_with("Start"));
+        assert!(d.marks(&r.marks, ui.painter(), rect, false, true, outside));
+        assert!(d.status.starts_with("Move"));
+        d.cancel();
+        assert_eq!(d.status, "Cancel");
+        assert!(!d.marks(&r.marks, ui.painter(), rect, false, false, outside));
+        d.marks(&r.marks, ui.painter(), rect, true, true, rect.center());
+        d.marks(&r.marks, ui.painter(), rect, false, false, outside);
+        assert!(d.status.starts_with("End"));
+        assert!(d.state.owner.is_none());
+        (r.panes[0].draw)(d, ui);
+        (r.screens[0].1)(d, ui);
+        (r.actions[0].1)(d, ui, &row)
+    });
+    assert!(d.editor.project().layers().iter().all(|l| l.opacity == 80));
+    d.history(true);
+    assert_eq!(d.editor.project().layers()[0].opacity, 30);
+}
+
+#[test]
+fn unavailable_pane_keeps_its_place() {
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let tab = doc::Tab::Extra("missing".into());
+    d.show_pane(tab.clone());
+    let mut p = d.editor.project().clone();
+    p.workspace.layout = serde_json::json!({"dock":d.dock});
+    let mut restored = Doc::new(root(), p, false);
+    assert!(restored.dock.find_tab(&tab).is_none());
+    restored.show_pane(tab.clone());
+    assert!(restored.dock.find_tab(&tab).is_some());
+}
