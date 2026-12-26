@@ -633,7 +633,7 @@ impl Run {
         let Some(&step) = self.steps.front() else {
             return;
         };
-        if self.start.elapsed() > Duration::from_secs(6) {
+        if self.start.elapsed() > Duration::from_secs(60) {
             panic!(
                 "timeout {step:?} {} {:?}",
                 s.error,

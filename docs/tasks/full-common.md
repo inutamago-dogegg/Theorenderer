@@ -14,12 +14,12 @@
 
 ## 作品に入力し、結果を受け取る（F0 画面登録・第2回）
 
-複数の物を選び、位置の一軸だけをそろえたい。ドラッグ一回で確定し、Escなら元のまま。文字は入力して確定するまで一回の編集として扱う。[Unity](https://docs.unity3d.com/es/2021.1/Manual/EditingValueProperties.html)と[Blender](https://docs.blender.org/manual/en/latest/interface/controls/buttons/fields.html)と同じく、数値は一回のドラッグで動かせる。途中の値は欄に保持する。毎フレーム作品を書き換えると途中の値が履歴に残るため。変更前は動かした回数だけ取り消しが必要だった。節は開いた状態から始める。
+複数の物を選び、位置の一軸だけをそろえたい。ドラッグ一回で確定し、Escなら元のまま。文字は入力して確定するまで一回の編集として扱う。[Unity](https://docs.unity3d.com/es/2021.1/Manual/EditingValueProperties.html)と[Blender](https://docs.blender.org/manual/en/latest/interface/controls/buttons/fields.html)と同じく、数値は一回のドラッグで動かせる。絵を見ながら決められるよう、設定欄と作品上の矢印は同じ仮の値を使う。ドラッグ中は開始時からの編集列を毎回 `doc.preview_ops(ops)` に渡し、描画・評価は `doc.displayed()` を読む。放したら `commit_preview()`、Esc なら `cancel_preview()`。保存は常に確定済みの作品を読む。節は開いた状態から始める。
 
 - 機能内に `#[derive(Default)] pub(super) struct State` を置き、`registry::View` に `pub scene: scene::State,` のように一行足す。作品ごとに `doc.state.scene` で参照する。保存する内容は作品側に置く。
 - `section(対象の種類, "配置", &["position.x", "position.y"])` で節を作る。順序は節の登録順。未指定の行は末尾。画面は `screen("references", "資料", draw)` で登録する。
-- `receiver` は画面か欄と入力の種類を組にする。届くのはファイルのパス、貼り付け画像、文字と画面座標。ファイルの取り込みは各機能から核につなぐ。文字欄への貼り付けを優先する。
+- `receiver` は画面か欄と入力の種類を組にする。GLB、画像、動画のファイルは裏で作品に写し、成功したときだけ `Input::Asset(id)` と元の画面座標を渡す。内容は `Project::asset_file(id)` で読む。フォルダとテキストファイルはパスで、貼り付け画像と文字はそのまま渡す。文字欄への貼り付けを優先する。
 - `sample` は渡された作品名で毎回新しい作品を作る関数を受け取る。同名なら連番にする。見本を選ぶまで作品は作らない。
-- `start_job` に渡す処理は `report` に作業名と分かる場合だけ割合を渡し、`cancelled` を途中で確認する。作品に直接書き込まず編集列を返す。提案として、途中で作品を編集した場合は結果を適用せず再実行を案内する。閉じる際は編集に戻るか、処理を取りやめて閉じるか選ぶ。
+- `start_job` に渡す処理は `report` に作業名と分かる場合だけ割合を渡し、`cancelled` を途中で確認する。作品に直接書き込まず編集列を返す。同じ作品の現在の状態で列全体を検証し、一回の編集で反映する。対象が消えた場合などは一部だけ反映せず、理由と次の操作を伝える。閉じる際は編集に戻るか、処理を取りやめて閉じるか選ぶ。
 
 実機のファイル操作と画面の目視は未検証。通常起動では機能の登録が空のため追加の入口は出ない。

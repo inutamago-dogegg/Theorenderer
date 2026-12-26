@@ -112,7 +112,7 @@ pub(super) struct Doc {
     pub error: String,
     pub(super) writer: Writer,
     pending: VecDeque<(Mode, u64, Receipt, Option<Project>)>,
-    pub(super) revision: u64,
+    revision: u64,
     pub needs_write: bool,
     opened: theo_core::Workspace,
     layout_ready: bool,
@@ -251,6 +251,7 @@ impl Doc {
         self.fit = true
     }
     pub fn changed(&mut self) {
+        self.cancel_preview();
         self.rename.clear();
         self.restored = false;
         if self.hidden.take().is_some() {
@@ -519,6 +520,7 @@ impl Doc {
         }
     }
     pub fn cancel(&mut self) {
+        self.cancel_preview();
         self.cancel_mark();
         if let Some((size, alpha)) = self.brush_drag.take() {
             let b = &mut self.editor.workspace().brush;
