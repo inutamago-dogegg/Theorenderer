@@ -112,7 +112,7 @@ pub(super) struct Doc {
     pub error: String,
     pub(super) writer: Writer,
     pending: VecDeque<(Mode, u64, Receipt, Option<Project>)>,
-    revision: u64,
+    pub(super) revision: u64,
     pub needs_write: bool,
     opened: theo_core::Workspace,
     layout_ready: bool,

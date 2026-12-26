@@ -125,8 +125,9 @@ macro_rules! shader {
 }
 pub struct Painter {
     cache: std::sync::Mutex<Cache>,
-    sampler: Sampler,
+    // DXIL の s0, s1 を再作成時にも同じ順に割り当てるため、生成の逆順で解放する。
     compare: Sampler,
+    sampler: Sampler,
     d: Device,
     q: Queue,
     base: BindGroupLayout,
@@ -558,7 +559,7 @@ impl Painter {
             depth_slice: None,
             resolve_target: Some(&resolve),
             ops: Operations {
-                load: LoadOp::Clear(Color::BLACK),
+                load: LoadOp::Clear(Color::TRANSPARENT),
                 store: StoreOp::Discard,
             },
         })];
@@ -607,7 +608,7 @@ impl Painter {
                     continue;
                 }
                 pass.set_pipeline(&self.shadow)
-            } else {
+            } else if !s.clear_sky {
                 pass.set_pipeline(&self.sky);
                 pass.draw(0..3, 0..1)
             }
@@ -665,6 +666,29 @@ impl Painter {
         let mut pixels = Vec::with_capacity(w as usize * h as usize * 4);
         for line in bytes.chunks_exact(row as usize) {
             pixels.extend_from_slice(&line[..w as usize * 4])
+        }
+        if s.clear_sky {
+            // 作業視点も完成画面と同じく、線形光の乗算済みの縁を戻す。
+            for [red, green, blue, a] in pixels.as_chunks_mut::<4>().0 {
+                if *a == 0 || *a == 255 {
+                    continue;
+                }
+                for channel in [red, green, blue] {
+                    let c = f32::from(*channel) / 255.;
+                    let linear = if c <= 0.04045 {
+                        c / 12.92
+                    } else {
+                        ((c + 0.055) / 1.055).powf(2.4)
+                    };
+                    let v = linear * 255. / f32::from(*a);
+                    let srgb = if v <= 0.0031308 {
+                        12.92 * v
+                    } else {
+                        1.055 * v.powf(1. / 2.4) - 0.055
+                    };
+                    *channel = (srgb * 255.).round() as u8;
+                }
+            }
         }
         Ok(pixels)
     }

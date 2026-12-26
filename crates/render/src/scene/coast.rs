@@ -425,6 +425,7 @@ impl Preset {
         let radius = (hi - lo).length() * 0.53;
         let view = Mat4::look_at_rh(center + vec3(0.5, 0.6, 1.) * radius * 2., center, Vec3::Y);
         let s = Scene {
+            clear_sky: false,
             parts: parts
                 .into_iter()
                 .map(|p| (Id(Kind::Object, 1), p))

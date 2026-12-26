@@ -14,6 +14,9 @@ mod shape;
 #[cfg(test)]
 mod tests;
 pub use glb::Model;
+pub fn valid_image(bytes: &[u8]) -> bool {
+    glb::decode(bytes).is_some()
+}
 pub use gpu::Painter;
 type Vertex = [f32; 8];
 #[derive(Clone)]
@@ -85,6 +88,7 @@ pub struct Scene {
     fog: f32,
     top: Vec3,
     horizon: Vec3,
+    clear_sky: bool,
     pub warnings: Vec<String>,
 }
 fn matrix(rows: [[f64; 4]; 4]) -> Mat4 {
@@ -162,6 +166,7 @@ impl Scene {
             projection,
 
             shadow: true,
+            clear_sky: get(f.stage, "clearSky") == Some(&Value::Bool(true)),
             ambient: color(sky, "ambient").truncate() * brightness,
             fog: num(sky, "fog", 0.).max(0.),
             top: color(sky, "top").truncate(),
@@ -316,6 +321,13 @@ impl Scene {
                                     assets.get(&img).and_then(|bytes| glb::decode(bytes))
                                 })
                                 .clone();
+                            if key == "image"
+                                && slot
+                                    .as_ref()
+                                    .is_some_and(|img| img.pixels().any(|pixel| pixel[3] != 255))
+                            {
+                                p.blend = true;
+                            }
                             if slot.is_none() {
                                 return Err(Error::other(format!(
                                     "材質の画像 {} を読み込めません。作品は変更していません。画像を確認してください。",
@@ -454,6 +466,7 @@ pub(super) fn feature(input: &crate::Input, steps: &mut Vec<crate::Step>) -> Res
             return Ok(());
         }
         let mut key = f.render_stamp().to_le_bytes().to_vec();
+        key.push(input.draft as u8);
         key.extend(f.time.seconds().to_le_bytes());
         steps.push(crate::Step {
             name: "scene",
@@ -491,7 +504,8 @@ fn draw(input: &crate::Input, g: &mut crate::Gpu, target: &wgpu::Texture) -> Res
         }
     }
     let (w, h) = input.project.size();
-    let scene = Scene::from_frame(input.frame, w, h, &files.bytes)?;
+    let mut scene = Scene::from_frame(input.frame, w, h, &files.bytes)?;
+    scene.shadow = !input.draft;
     let painter = g.store(|gpu| Painter::prepare(gpu.device, gpu.queue));
     let output = painter.draw(&scene, w, h)?;
     let row = (4 * w).next_multiple_of(256);

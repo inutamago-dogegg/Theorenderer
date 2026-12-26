@@ -25,10 +25,14 @@ impl Progress {
     }
 }
 type ImportAction = Box<dyn FnOnce(&mut Doc, incoming::Input, Pos2) + Send>;
+pub(super) enum Import {
+    Place(ImportAction, Pos2),
+    Assign(Vec<theo_core::Addr>),
+}
 pub struct Job {
     start: Instant,
     project_id: String,
-    import: Option<(ImportAction, Pos2)>,
+    import: Option<Import>,
     progress: Progress,
     result: mpsc::Receiver<Result<Vec<Op>, String>>,
 }
@@ -53,6 +57,15 @@ impl Doc {
         run: impl FnOnce(&mut Doc, incoming::Input, Pos2) + Send + 'static,
         pos: Pos2,
     ) {
+        self.import_checked(path, kind, Import::Place(Box::new(run), pos), |_| Ok(()))
+    }
+    pub(super) fn import_checked(
+        &mut self,
+        path: PathBuf,
+        kind: &'static str,
+        action: Import,
+        validate: fn(&storage::AssetFile) -> Result<(), String>,
+    ) {
         use theo_core::{Item, Kind, Value};
         let root = self.path.clone();
         let name = path
@@ -65,7 +78,7 @@ impl Doc {
             .with("name", Value::Text(name.clone()));
         self.enqueue(
             &format!("「{name}」の取り込み"),
-            Some((Box::new(run), pos)),
+            Some(action),
             move |p| {
                 let task = storage::import_asset(&root, &path, item).map_err(|e| e.to_string())?;
                 while !task.is_finished() {
@@ -81,6 +94,9 @@ impl Doc {
                 {
                     scene::validate_glb(file)?;
                 }
+                if let Op::Imported(_, file) = &op {
+                    validate(file)?;
+                }
                 Ok(vec![op])
             },
         )
@@ -88,7 +104,7 @@ impl Doc {
     fn enqueue(
         &mut self,
         name: &str,
-        import: Option<(ImportAction, Pos2)>,
+        import: Option<Import>,
         work: impl FnOnce(Progress) -> Result<Vec<Op>, String> + Send + 'static,
     ) {
         let progress = Progress {
@@ -141,11 +157,22 @@ impl Doc {
                 }
                 Ok(mut ops) => {
                     // 同時に始めた取り込みでも、確定の順に未使用の番号を割り当てる。
-                    let imported = if let (Some((run, pos)), [Op::Imported(item, _)]) =
+                    let imported = if let (Some(action), [Op::Imported(item, _)]) =
                         (job.import.take(), ops.as_mut_slice())
                     {
                         item.id = self.editor.project().next_id(theo_core::Kind::Asset);
-                        Some((run, pos, item.id))
+                        let id = item.id;
+                        match action {
+                            Import::Place(run, pos) => Some((run, pos, id)),
+                            Import::Assign(targets) => {
+                                ops.extend(
+                                    targets
+                                        .into_iter()
+                                        .map(|a| Op::Set(a, theo_core::Value::Ref(Some(id)))),
+                                );
+                                None
+                            }
+                        }
                     } else {
                         None
                     };

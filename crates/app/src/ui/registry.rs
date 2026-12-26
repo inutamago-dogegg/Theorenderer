@@ -293,7 +293,9 @@ fn source(s: &Source) -> &'static str {
 }
 impl Doc {
     pub fn rows(&mut self) -> Vec<Row> {
-        let ids = self.selection();
+        self.rows_for(self.selection())
+    }
+    pub(super) fn rows_for(&mut self, ids: Vec<Item>) -> Vec<Row> {
         let Some(&first) = ids.first() else {
             return vec![];
         };
@@ -402,7 +404,14 @@ impl Doc {
                 let mut part = None;
                 let mut dragging = false;
                 let changed = match &mut value {
-                    Value::Number(x) => number(ui, x, row, row.mixed, 1., label, &mut dragging),
+                    Value::Number(x) => {
+                        let speed = match (row.field.kind, row.field.name) {
+                            (Kind::Sky, "fog") => 0.001,
+                            (Kind::Material | Kind::Binding | Kind::Sky | Kind::Light, _) => 0.01,
+                            _ => 1.,
+                        };
+                        number(ui, x, row, row.mixed, speed, label, &mut dragging)
+                    }
                     Value::Int(x) => number(ui, x, row, row.mixed, 1., label, &mut dragging),
                     Value::Bool(x) => ui
                         .add(Checkbox::without_text(x).indeterminate(row.mixed))

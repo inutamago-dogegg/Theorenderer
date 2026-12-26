@@ -66,6 +66,7 @@ pub(super) fn fields(m: &mut Fields) {
             flag(Object, "duotone", "枠の中を二色にする", false),
             color(Object, "dark", "暗い色"),
             color(Object, "bright", "明るい色"),
+            flag(Stage, "clearSky", "空を透明にする", false),
             flag(Stage, "illustrated", "絵のような陰影", false),
             link(Stage, "camera", "完成画面のカメラ", Camera),
             link(Stage, "sky", "空", Sky),
@@ -94,7 +95,8 @@ pub(super) fn fields(m: &mut Fields) {
                 "projection",
                 "投影",
                 Type::Choice(&["perspective", "orthographic"]),
-            ),
+            )
+            .default_value(Value::Choice("perspective".into())),
             num(Camera, "fov", "画角", "度", 45.).range(f64::from_bits(1), 180f64.next_down()),
             num(Camera, "width", "幅", "m", 10.),
             num(Camera, "near", "手前", "m", 0.01),
