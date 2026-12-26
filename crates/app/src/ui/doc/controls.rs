@@ -8,7 +8,7 @@ impl Doc {
     pub(super) fn controls(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing.x = 5.;
         ui.menu_button("表示", |ui| {
-            for t in Tab::PANES {
+            for t in Tab::panes() {
                 let label = t.show_label();
                 if ui.button(label).clicked() {
                     self.show_pane(t);
@@ -34,6 +34,7 @@ impl Doc {
             }
         }
         let b = &mut self.editor.workspace().brush;
+        let before = (b.diameter, b.opacity);
         ui.spacing_mut().slider_width = ((ui.available_width() - 345.) * 0.5).clamp(38., 155.);
         let name = if b.erase {
             "消しゴムの太さ"
@@ -50,8 +51,9 @@ impl Doc {
         .labelled_by(diameter.id);
         #[cfg(feature = "replay")]
         replay::mark(name, &size);
+        let changed = size.changed();
         size.on_hover_text("細くする [　太くする ]");
-        percent(
+        let alpha = percent(
             ui,
             &mut b.opacity,
             if b.erase {
@@ -60,6 +62,11 @@ impl Doc {
                 "ブラシの不透明度"
             },
         );
+        if self.brush_cancelled {
+            (b.diameter, b.opacity) = before
+        } else if (changed || alpha) && ui.input(|i| i.pointer.primary_down()) {
+            self.brush_drag.get_or_insert(before);
+        }
     }
 }
 fn gradient(ui: &Ui, r: Rect, colors: [Color32; 4]) {

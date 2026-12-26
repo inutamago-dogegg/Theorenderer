@@ -311,7 +311,8 @@ impl Doc {
                 if self.hidden.take().is_some() {
                     self.error.clear();
                 }
-                self.editor.workspace().selected = id;
+                self.select([theo_core::Id(theo_core::Kind::Layer, id)]);
+                self.state.groups.clear();
             }
             if let Some(name) = rename {
                 self.rename = name;

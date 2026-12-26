@@ -6,7 +6,8 @@ enum Action {
     Open,
     Home,
     Title,
-    Tool(Key),
+    Tool(&'static registry::Tool),
+    Custom(registry::Run),
     Save,
     Restore,
     Undo,
@@ -14,7 +15,7 @@ enum Action {
     Solo,
     Fit,
     Reset,
-    Pane(Tab),
+    Pane(&'static Tab),
     Add,
     Delete,
     Toggle,
@@ -63,9 +64,17 @@ impl Studio {
         add(Open, "作品フォルダを開く", "", "作品を開く open");
         if let Some(d) = &self.doc {
             add(Title, "作品名を変更", "", "改名 rename");
-            add(Tool(Key::B), "ブラシ", "B", "筆 brush");
-            add(Tool(Key::E), "消しゴム", "E", "eraser");
-            add(Tool(Key::H), "表示を移動", "H", "手のひら pan");
+            for t in &REG.tools {
+                add(Tool(t), t.name, t.key.name(), t.aliases)
+            }
+            for c in REG
+                .commands
+                .iter()
+                .filter(|c| c.screen.is_none_or(|s| s == d.screen_id()))
+            {
+                let key = c.key.map(|k| ctx.format_shortcut(&k)).unwrap_or_default();
+                add(Custom(c.run), c.name, &key, "")
+            }
             add(Save, "保存", shortcut!("", "S"), "save");
             if d.editor.can_undo() {
                 add(
@@ -116,7 +125,12 @@ impl Studio {
                     "レイヤーを下へ",
                 );
             }
-            for tab in Tab::PANES {
+            for tab in REG
+                .panes
+                .iter()
+                .map(|p| &p.tab)
+                .filter(|t| **t != Tab::Canvas)
+            {
                 add(Pane(tab), &tab.show_label(), "", "開く");
             }
             add(
@@ -180,7 +194,8 @@ impl Studio {
                         self.title
                             .begin(d.path.clone(), d.editor.project().name.clone());
                     }
-                    Tool(key) => d.tool(key),
+                    Tool(t) => d.activate(t),
+                    Custom(run) => run(d),
                     Save => d.write(Mode::Save),
                     Restore => d.restore(),
                     Undo => d.history(true),
@@ -188,7 +203,7 @@ impl Studio {
                     Solo => d.solo = !d.solo,
                     Fit => d.fit(),
                     Reset => d.reset(),
-                    Pane(tab) => d.show_pane(tab),
+                    Pane(tab) => d.show_pane(tab.clone()),
                     Add => d.add_layer(),
                     Delete => d.edit(Edit::Delete),
                     Toggle => d.toggle(d.editor.project().workspace.selected),

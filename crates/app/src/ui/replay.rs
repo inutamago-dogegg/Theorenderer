@@ -343,7 +343,7 @@ impl Run {
                 Text("道具を表示"),
                 Press(Key::Enter),
                 Check("tools restored", |d| {
-                    doc::Tab::PANES.iter().all(|t| d.dock.find_tab(t).is_some())
+                    doc::Tab::panes().all(|t| d.dock.find_tab(&t).is_some())
                 }),
                 Click("visible"),
                 Check("hide", |d| !d.editor.project().layers()[1].visible),
