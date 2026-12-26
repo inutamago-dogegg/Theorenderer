@@ -26,7 +26,8 @@ impl Progress {
 }
 pub struct Job {
     start: Instant,
-    revision: u64,
+    project_id: String,
+    import: Option<(incoming::Receive, Pos2)>,
     progress: Progress,
     result: mpsc::Receiver<Result<Vec<Op>, String>>,
 }
@@ -42,6 +43,47 @@ impl Doc {
         name: &str,
         work: impl FnOnce(Progress) -> Result<Vec<Op>, String> + Send + 'static,
     ) {
+        self.enqueue(name, None, work)
+    }
+    pub(super) fn import_file(
+        &mut self,
+        path: PathBuf,
+        kind: &'static str,
+        run: incoming::Receive,
+        pos: Pos2,
+    ) {
+        use theo_core::{Item, Kind, Value};
+        let root = self.path.clone();
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let item = Item::new(self.editor.project().next_id(Kind::Asset), None)
+            .with("type", Value::Choice(kind.into()))
+            .with("name", Value::Text(name.clone()));
+        self.enqueue(
+            &format!("「{name}」の取り込み"),
+            Some((run, pos)),
+            move |p| {
+                let task = storage::import_asset(&root, &path, item).map_err(|e| e.to_string())?;
+                while !task.is_finished() {
+                    if p.cancelled() {
+                        task.cancel();
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                task.finish().map(|op| vec![op]).map_err(|e| e.to_string())
+            },
+        )
+    }
+    fn enqueue(
+        &mut self,
+        name: &str,
+        import: Option<(incoming::Receive, Pos2)>,
+        work: impl FnOnce(Progress) -> Result<Vec<Op>, String> + Send + 'static,
+    ) {
         let progress = Progress {
             status: Arc::new(Mutex::new((name.into(), None))),
             stop: Arc::default(),
@@ -53,7 +95,8 @@ impl Doc {
         }) {
             Ok(_) => self.jobs.push(Job {
                 start: Instant::now(),
-                revision: self.revision,
+                project_id: self.editor.project().project_id.clone(),
+                import,
                 progress,
                 result,
             }),
@@ -69,7 +112,7 @@ impl Doc {
             return;
         }
         ctx.request_repaint_after(Duration::from_millis(100));
-        if self.painting || self.state.owner.is_some() {
+        if self.previewing() || self.painting || self.state.owner.is_some() {
             return;
         }
         for i in (0..self.jobs.len()).rev() {
@@ -84,11 +127,37 @@ impl Doc {
             }
             let name = job.progress.status.lock().unwrap().0.clone();
             match result {
-                Ok(ops) if self.revision == job.revision => self.apply_ops(ops),
-                Ok(_) => {
+                Ok(_) if job.project_id != self.editor.project().project_id => {
                     self.error = format!(
-                        "「{name}」の途中で作品が変わったため、結果を反映しませんでした。編集は残っています。もう一度実行してください。"
+                        "「{name}」の結果は別の作品のため反映できません。今の作品は変わっていません。元の作品でやり直してください。"
                     )
+                }
+                Ok(mut ops) => {
+                    // 同時に始めた取り込みでも、確定の順に未使用の番号を割り当てる。
+                    let imported = if let (Some((run, pos)), [Op::Imported(item, _)]) =
+                        (job.import, ops.as_mut_slice())
+                    {
+                        item.id = self.editor.project().next_id(theo_core::Kind::Asset);
+                        Some((run, pos, item.id))
+                    } else {
+                        None
+                    };
+                    let revision = self.editor.project().revision;
+                    match self.editor.manual(ops) {
+                        Ok(()) => {
+                            if revision != self.editor.project().revision {
+                                self.changed()
+                            }
+                            if let Some((run, pos, id)) = imported {
+                                run(self, incoming::Input::Asset(id), pos)
+                            }
+                        }
+                        Err(e) => {
+                            self.error = format!(
+                                "「{name}」の結果を反映できません。{e}。編集は残っています。対象を確認してもう一度実行してください。"
+                            )
+                        }
+                    }
                 }
                 Err(e) => {
                     self.error = format!(
