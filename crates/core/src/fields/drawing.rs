@@ -1,0 +1,84 @@
+use super::*;
+pub(super) fn fields(m: &mut Fields) {
+    add(
+        m,
+        [
+            text(Layer, "name", "名前"),
+            flag(Layer, "visible", "表示", true).animated(),
+            flag(Layer, "fixed", "固定", false),
+            num(Layer, "opacity", "不透明度", "0〜255（表示は%）", 255.).range(0., 255.),
+            field(
+                Layer,
+                "blend",
+                "合成方法",
+                Type::Choice(&["Normal", "Add", "Multiply", "Screen"]),
+            ),
+            link(Layer, "parent", "フォルダ", Layer),
+            link(Layer, "mask", "マスク", Layer),
+            flag(Layer, "clip", "下の層で切る", false),
+            flag(Layer, "protect_alpha", "透明部分を保護", false),
+            link(Layer, "follow", "追従先", Object),
+            field(Layer, "resolution", "解像度", Type::Vec2),
+            field(Layer, "grid", "変形", Type::Grid),
+            field(Layer, "palette", "配色", Type::Palette),
+            field(Layer, "frames", "連番", Type::Frames),
+            text(Layer, "text", "文字").animated(),
+            text(Layer, "font", "書体"),
+            text(Layer, "align", "揃え方"),
+            text(Layer, "shape", "形"),
+            num(Layer, "size", "文字サイズ", "px", 12.),
+            num(Layer, "radius", "角丸", "px", 0.),
+            num(Layer, "stroke", "線幅", "px", 1.),
+            color(Layer, "color", "色"),
+            color(Layer, "outline", "枠の色"),
+            link(Layer, "image", "画像", Asset).animated(),
+            field(Layer, "crop", "切り抜き", Type::Points),
+            text(Layer, "filter", "補間"),
+            link(Paint, "object", "物体", Object),
+            link(Paint, "layer", "描く層", Layer),
+            link(Paint, "cell", "セル", Cell),
+            link(Paint, "mask", "マスク", Layer),
+            link(Cell, "drawing", "絵", Layer),
+            flag(Paint, "inside", "輪郭の内側", true),
+            flag(Paint, "detached", "退避", false),
+            field(
+                Paint,
+                "space",
+                "座標",
+                Type::Choice(&["local", "projection", "uv"]),
+            ),
+            field(
+                Paint,
+                "channel",
+                "描く先",
+                Type::Choice(&["base", "final", "roughness", "emission", "normal"]),
+            ),
+            text(Paint, "part", "部品"),
+        ],
+    );
+    for n in ["position.x", "position.y", "width", "height"] {
+        add(
+            m,
+            [num(
+                Layer,
+                n,
+                match n {
+                    "position.x" => "左右",
+                    "position.y" => "上下",
+                    "width" => "幅",
+                    _ => "高さ",
+                },
+                "px",
+                0.,
+            )],
+        )
+    }
+    add(
+        m,
+        [
+            num(Layer, "rotation", "回転", "度", 0.),
+            num(Layer, "scale.x", "横倍率", "倍", 1.),
+            num(Layer, "scale.y", "縦倍率", "倍", 1.),
+        ],
+    );
+}

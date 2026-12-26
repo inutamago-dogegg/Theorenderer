@@ -1,0 +1,186 @@
+use super::*;
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+};
+use std::time::Instant;
+use theo_core::Op;
+
+#[derive(Clone)]
+pub struct Progress {
+    status: Arc<Mutex<(String, Option<f32>)>>,
+    stop: Arc<AtomicBool>,
+}
+#[cfg_attr(not(test), allow(dead_code))]
+impl Progress {
+    pub fn report(&self, what: impl Into<String>, fraction: Option<f32>) {
+        *self.status.lock().unwrap() = (
+            what.into(),
+            fraction.filter(|v| v.is_finite()).map(|v| v.clamp(0., 1.)),
+        );
+    }
+    pub fn cancelled(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+}
+pub struct Job {
+    start: Instant,
+    project_id: String,
+    import: Option<(incoming::Receive, Pos2)>,
+    progress: Progress,
+    result: mpsc::Receiver<Result<Vec<Op>, String>>,
+}
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.progress.stop.store(true, Ordering::Relaxed)
+    }
+}
+impl Doc {
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn start_job(
+        &mut self,
+        name: &str,
+        work: impl FnOnce(Progress) -> Result<Vec<Op>, String> + Send + 'static,
+    ) {
+        self.enqueue(name, None, work)
+    }
+    pub(super) fn import_file(
+        &mut self,
+        path: PathBuf,
+        kind: &'static str,
+        run: incoming::Receive,
+        pos: Pos2,
+    ) {
+        use theo_core::{Item, Kind, Value};
+        let root = self.path.clone();
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let item = Item::new(self.editor.project().next_id(Kind::Asset), None)
+            .with("type", Value::Choice(kind.into()))
+            .with("name", Value::Text(name.clone()));
+        self.enqueue(
+            &format!("「{name}」の取り込み"),
+            Some((run, pos)),
+            move |p| {
+                let task = storage::import_asset(&root, &path, item).map_err(|e| e.to_string())?;
+                while !task.is_finished() {
+                    if p.cancelled() {
+                        task.cancel();
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                task.finish().map(|op| vec![op]).map_err(|e| e.to_string())
+            },
+        )
+    }
+    fn enqueue(
+        &mut self,
+        name: &str,
+        import: Option<(incoming::Receive, Pos2)>,
+        work: impl FnOnce(Progress) -> Result<Vec<Op>, String> + Send + 'static,
+    ) {
+        let progress = Progress {
+            status: Arc::new(Mutex::new((name.into(), None))),
+            stop: Arc::default(),
+        };
+        let (tx, result) = mpsc::channel();
+        let worker = progress.clone();
+        match std::thread::Builder::new().spawn(move || {
+            let _ = tx.send(work(worker));
+        }) {
+            Ok(_) => self.jobs.push(Job {
+                start: Instant::now(),
+                project_id: self.editor.project().project_id.clone(),
+                import,
+                progress,
+                result,
+            }),
+            Err(e) => {
+                self.error = format!(
+                    "「{name}」を開始できません。{e}。作品は変わっていません。もう一度お試しください。"
+                )
+            }
+        }
+    }
+    pub(super) fn poll_jobs(&mut self, ctx: &Context) {
+        if self.jobs.is_empty() {
+            return;
+        }
+        ctx.request_repaint_after(Duration::from_millis(100));
+        if self.previewing() || self.painting || self.state.owner.is_some() {
+            return;
+        }
+        for i in (0..self.jobs.len()).rev() {
+            let result = match self.jobs[i].result.try_recv() {
+                Ok(r) => r,
+                Err(mpsc::TryRecvError::Empty) => continue,
+                Err(_) => Err("処理が中断されました".into()),
+            };
+            let job = self.jobs.remove(i);
+            if job.progress.cancelled() {
+                continue;
+            }
+            let name = job.progress.status.lock().unwrap().0.clone();
+            match result {
+                Ok(_) if job.project_id != self.editor.project().project_id => {
+                    self.error = format!(
+                        "「{name}」の結果は別の作品のため反映できません。今の作品は変わっていません。元の作品でやり直してください。"
+                    )
+                }
+                Ok(mut ops) => {
+                    // 同時に始めた取り込みでも、確定の順に未使用の番号を割り当てる。
+                    let imported = if let (Some((run, pos)), [Op::Imported(item, _)]) =
+                        (job.import, ops.as_mut_slice())
+                    {
+                        item.id = self.editor.project().next_id(theo_core::Kind::Asset);
+                        Some((run, pos, item.id))
+                    } else {
+                        None
+                    };
+                    let revision = self.editor.project().revision;
+                    match self.editor.manual(ops) {
+                        Ok(()) => {
+                            if revision != self.editor.project().revision {
+                                self.changed()
+                            }
+                            if let Some((run, pos, id)) = imported {
+                                run(self, incoming::Input::Asset(id), pos)
+                            }
+                        }
+                        Err(e) => {
+                            self.error = format!(
+                                "「{name}」の結果を反映できません。{e}。編集は残っています。対象を確認してもう一度実行してください。"
+                            )
+                        }
+                    }
+                }
+                Err(e) => {
+                    self.error = format!(
+                        "「{name}」に失敗しました。{e}。作品は変わっていません。もう一度お試しください。"
+                    )
+                }
+            }
+        }
+    }
+    pub(super) fn job_list(&self, ui: &mut Ui) {
+        for job in &self.jobs {
+            let (name, fraction) = job.progress.status.lock().unwrap().clone();
+            ui.horizontal(|ui| {
+                ui.label(format!("{name}　{}秒", job.start.elapsed().as_secs()));
+                if let Some(v) = fraction {
+                    ui.add(ProgressBar::new(v).desired_width(110.).show_percentage());
+                }
+                if job.progress.cancelled() {
+                    ui.label("取りやめています");
+                } else if ui.button("取りやめる").clicked() {
+                    job.progress.stop.store(true, Ordering::Relaxed)
+                }
+            });
+        }
+    }
+}

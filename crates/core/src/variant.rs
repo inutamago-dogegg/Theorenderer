@@ -1,0 +1,324 @@
+use super::*;
+use std::collections::BTreeSet as Set;
+use validate::ensure;
+pub const CONFLICT: &str = "同じ所が変更されています。もう一度見比べてください。";
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Adoption {
+    pub items: Set<u64>,
+    pub revision: u64,
+    pub reason: String,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Variant {
+    pub extra: Extra,
+    pub base: Arc<Project>,
+    pub batch: Batch,
+    pub history: Vec<Adoption>,
+    pub groups: BTreeMap<String, Vec<u64>>,
+}
+impl Batch {
+    pub fn decode(data: &[u8]) -> Checked<Self> {
+        let mut v: serde_json::Value = serde_json::from_slice(data).map_err(|_| INVALID)?;
+        // 旧提案の番号なしの操作を、元の順で採番する。
+        if v["op_version"] == 0 {
+            let ops = v["ops"].as_array_mut().ok_or(INVALID)?;
+            for (n, o) in ops.iter_mut().enumerate() {
+                *o = serde_json::json!([n + 1, o.take()]);
+            }
+            v["op_version"] = 1.into();
+        }
+        if v["op_version"] != 1 {
+            return Err("新しい版で作られています。");
+        }
+        serde_json::from_value(v).map_err(|_| INVALID)
+    }
+}
+fn trial_grant(b: &Batch) -> Grant {
+    Grant {
+        origin: b.origin,
+        scope: b.scope.clone(),
+        fixed: b.fixed.clone(),
+        direct: false,
+    }
+}
+impl Variant {
+    pub fn overlay(&self) -> Checked<Project> {
+        self.base
+            .trial(&self.batch, &trial_grant(&self.batch), true)
+    }
+    fn accepted(&self, k: u64) -> bool {
+        self.history.iter().any(|h| h.items.contains(&k))
+    }
+    pub fn required(&self, selection: &Set<u64>) -> Checked<Set<u64>> {
+        let mut needed = selection.clone();
+        ensure(
+            !selection.is_empty()
+                && selection
+                    .iter()
+                    .all(|n| !self.accepted(*n) && self.batch.ops.iter().any(|(k, _)| k == n)),
+        )?;
+        loop {
+            let count = needed.len();
+            let mut refs = Set::new();
+            let mut addresses = Set::new();
+            for (k, op) in self.batch.ops.iter().rev() {
+                let id = op.target(&self.base)?;
+                let depends = refs.contains(&id)
+                    || match op {
+                        Op::Set(a, _) | Op::Clear(a) => addresses.contains(a),
+                        _ => false,
+                    };
+                if depends && !self.accepted(*k) {
+                    needed.insert(*k);
+                }
+                if !needed.contains(k) {
+                    continue;
+                }
+                match op {
+                    Op::Create(i) | Op::Imported(i, _) => {
+                        for v in i.values.values() {
+                            refs.extend(v.refs())
+                        }
+                        refs.extend(i.stage);
+                    }
+                    Op::Set(a, v) => {
+                        addresses.insert(a.clone());
+                        refs.extend(v.refs());
+                    }
+                    Op::PutKey(key) => {
+                        addresses.insert(key.addr());
+                        refs.extend(key.value.refs());
+                    }
+                    Op::Move(_, parent, _) => refs.extend(parent),
+                    Op::Layer(l, _) => {
+                        refs.insert(l.stage);
+                        refs.extend(l.parent);
+                        refs.extend(l.mask);
+                        refs.extend(l.values.values().flat_map(Value::refs));
+                        if let Content::Vector(lines) = &l.content {
+                            refs.extend(lines.iter().filter_map(|l| l.ink.image));
+                        }
+                    }
+                    _ => {}
+                }
+                for (key, prior) in &self.batch.ops {
+                    if matches!(prior, Op::Create(_) | Op::Imported(..) | Op::Layer(..))
+                        && prior.target(&self.base)? == id
+                        && !self.accepted(*key)
+                    {
+                        needed.insert(*key);
+                    }
+                }
+            }
+            for (n, op) in &self.batch.ops {
+                if !self.accepted(*n)
+                    && matches!(op, Op::Create(_) | Op::Imported(..) | Op::Layer(..))
+                    && refs.contains(&op.target(&self.base)?)
+                {
+                    needed.insert(*n);
+                }
+            }
+            if count == needed.len() {
+                break;
+            }
+        }
+        Ok(needed.difference(selection).copied().collect())
+    }
+    fn conflicts(&self, current: &Project, o: &Op, preview: &Project) -> Checked<bool> {
+        let id = o.target(&self.base)?;
+        let same = |a: &Addr| {
+            current.read_value(a) == self.base.read_value(a)
+                || current.read_value(a) == preview.read_value(a)
+        };
+        let changed = |id: Id| {
+            if id.0 == Kind::Layer {
+                current.layer(id) != self.base.layer(id) && current.layer(id) != preview.layer(id)
+            } else {
+                current.item(id) != self.base.item(id) && current.item(id) != preview.item(id)
+            }
+        };
+        let key = |p: &Project, n: u64| p.motion.keys.iter().find(|k| k.id == n).cloned();
+        let conflict = match o {
+            Op::Set(a, v) => !same(a) || v.refs().into_iter().any(changed),
+            Op::Clear(a) => {
+                !same(a)
+                    || self
+                        .base
+                        .item(id)
+                        .ok()
+                        .and_then(|i| fields::inherit(i, &a.1))
+                        .is_some_and(|base| !same(&base))
+            }
+            Op::Stop(a, _) => !same(a) || current.keys(a) != self.base.keys(a),
+            Op::PutKey(k) => {
+                key(current, k.id) != key(&self.base, k.id)
+                    && key(current, k.id) != key(preview, k.id)
+                    || current
+                        .keys(&k.addr())
+                        .iter()
+                        .any(|other| other.id != k.id && other.time.compare(k.time).is_eq())
+            }
+            Op::DropKey(n) => key(current, *n) != key(&self.base, *n),
+            Op::PatchTiles(id, patch) => {
+                let base = self.base.layer(*id)?;
+                let layer = current.layer(*id)?;
+                patch.iter().any(|(k, t)| {
+                    layer.tiles.get(k) != base.tiles.get(k) && layer.tiles.get(k) != Some(t)
+                })
+            }
+            Op::Create(i) | Op::Imported(i, _) => {
+                current.item(id).is_ok() || i.values.values().flat_map(Value::refs).any(changed)
+            }
+            Op::Layer(l, _) => current.layer(l.uid()).is_ok(),
+            Op::Move(_, parent, _) => changed(id) || parent.is_some_and(changed),
+            Op::Remove(_) => changed(id),
+        };
+        Ok(conflict)
+    }
+}
+impl Editor {
+    pub fn propose(&mut self, meta: Item, mut batch: Batch, g: &Grant) -> Checked<()> {
+        ensure(
+            self.active.is_none()
+                && meta.id.0 == Kind::Variant
+                && meta.stage.is_some()
+                && g.origin == batch.origin,
+        )?;
+        batch.stage = meta.stage;
+        batch.fixed.extend(&g.fixed);
+        batch.fixed.extend(self.project.fixed());
+        if let Some(scope) = &g.scope {
+            batch.scope = Some(match batch.scope.take() {
+                Some(s) => s.intersection(scope).copied().collect(),
+                None => scope.clone(),
+            })
+        }
+        if let Some(scope) = &batch.scope {
+            // 範囲が個別の割当だけなら、共有定義への変更をその割当に限定する。
+            for (_, op) in &mut batch.ops {
+                if let Op::Set(a, _) = op
+                    && matches!(a.0.0, Kind::Material | Kind::Effect)
+                {
+                    let kind = if a.0.0 == Kind::Material {
+                        Kind::Binding
+                    } else {
+                        Kind::EffectUse
+                    };
+                    let users: Vec<_> = self
+                        .project
+                        .items(kind)
+                        .filter(|i| fields::inherit(i, &a.1).as_ref() == Some(a))
+                        .map(|i| i.id)
+                        .collect();
+                    if !scope.contains(&a.0) || users.iter().any(|id| !scope.contains(id)) {
+                        let local: Vec<_> =
+                            users.into_iter().filter(|id| scope.contains(id)).collect();
+                        if local.len() != 1 {
+                            return Err(LOCKED);
+                        }
+                        a.0 = local[0];
+                    }
+                }
+            }
+        }
+        let mut base = self.project.clone();
+        base.variants.clear();
+        Arc::make_mut(&mut base.world)
+            .items
+            .retain(|id, _| id.0 != Kind::Variant);
+        base.workspace = initial();
+        base.manifest_extra.clear();
+        let mut key = base.motion.last_id;
+        for (_, op) in &mut batch.ops {
+            if let Op::PutKey(k) = op
+                && k.id == 0
+            {
+                k.id = if let Some(old) = base
+                    .keys(&k.addr())
+                    .iter()
+                    .find(|old| old.time.compare(k.time).is_eq())
+                {
+                    old.id
+                } else {
+                    key = key.checked_add(1).ok_or(INVALID)?;
+                    key
+                };
+            }
+        }
+        let v = Variant {
+            extra: Extra::new(),
+            base: Arc::new(base),
+            batch,
+            history: vec![],
+            groups: BTreeMap::new(),
+        };
+        let preview = v.overlay()?;
+        let id = meta.id;
+        let mut next = self.project.clone();
+        next.create(meta)?;
+        for (kind, n) in &preview.issued {
+            let top = next.issued.entry(*kind).or_default();
+            *top = (*top).max(*n)
+        }
+        next.next = next.next.max(preview.next);
+        next.motion.last_id = next.motion.last_id.max(preview.motion.last_id);
+        next.variants.insert(id, Arc::new(v));
+        next.validate()?;
+        next.touch(None);
+        self.commit(next);
+        Ok(())
+    }
+    pub fn accept(&mut self, id: Id, selected: Set<u64>, reason: String, g: &Grant) -> Checked<()> {
+        ensure(self.active.is_none() && g.direct)?;
+        let v = self.project.variant(id)?;
+        if !v.required(&selected)?.is_empty() {
+            return Err("この変更に必要な項目も選んでください。");
+        }
+        let preview = v.overlay()?;
+        let mut batch = v.batch.clone();
+        batch.ops.retain(|(n, _)| selected.contains(n));
+        let mut staged = self.project.clone();
+        for (_, o) in &batch.ops {
+            if v.conflicts(&self.project, o, &preview)? {
+                return Err(CONFLICT);
+            }
+            let target = o.target(&self.project)?;
+            match o {
+                Op::Create(_) | Op::Imported(..) => {
+                    let n = staged.issued.entry(target.0).or_default();
+                    *n = (*n).min(target.1 - 1);
+                }
+                Op::Layer(l, _) => staged.next = staged.next.min(l.id),
+                Op::PutKey(k) if k.id > v.base.motion.last_id => {
+                    staged.motion.last_id = staged.motion.last_id.min(k.id - 1)
+                }
+                _ => {}
+            }
+        }
+        batch.base_rev = self.project.revision;
+        batch.origin = g.origin;
+        let mut next = staged.trial(&batch, g, true)?;
+        for (kind, n) in &self.project.issued {
+            let top = next.issued.entry(*kind).or_default();
+            *top = (*top).max(*n)
+        }
+        next.next = next.next.max(self.project.next);
+        next.motion.last_id = next.motion.last_id.max(self.project.motion.last_id);
+        if next.revision == self.project.revision {
+            next.touch(None)
+        }
+        let entry = Arc::make_mut(next.variants.get_mut(&id).ok_or(MISSING)?);
+        entry.history.push(Adoption {
+            items: selected,
+            revision: next.revision,
+            reason,
+        });
+        self.commit(next);
+        Ok(())
+    }
+}
+impl Project {
+    pub fn variant(&self, id: Id) -> Checked<&Variant> {
+        self.variants.get(&id).map(AsRef::as_ref).ok_or(MISSING)
+    }
+}

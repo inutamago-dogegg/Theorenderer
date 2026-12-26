@@ -1,5 +1,7 @@
 # P0 検証記録
 
+[F0](base/VALIDATION.md) ・ [F1](scene/VALIDATION.md) ・ [F2](drawing/VALIDATION.md) ・ [F3](motion/VALIDATION.md) ・ [F4](nodes/VALIDATION.md) ・ [F5](references/VALIDATION.md) ・ [F6](compare/VALIDATION.md)
+
 2026-12-26。要件と試験名の対応は [受け入れ項目](ACCEPTANCE.md)。画面の結果は特記しない限りウィンドウを開かない egui_kittest のもの。
 
 ## 環境と再実行
@@ -10,6 +12,8 @@ Windows x64 10.0.26300、rustc 1.98.1、cargo 1.98.1、egui・eframe 0.38.1、eg
 
 ```powershell
 New-Item -ItemType Directory -Force target/tmp | Out-Null
+$env:THEORENDERER_CONFIG = "$PWD\target\tmp\config"
+$env:THEORENDERER_PROJECTS = "$PWD\target\tmp\projects"
 $env:TEMP = $env:TMP = "$PWD\target\tmp"
 cargo fmt --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -148,6 +152,7 @@ RTX 4080 SUPER での今回の測定。3840×2160、200 px の中央値は先の
 - 1280×800、アプリ倍率100%と150%。run-aJkDHy の edit-work-100.png と edit-work-150.png で、太さ、不透明度の数値、色の面、作品サイズ、背景に欠けや重なりなし。edit-create.png の入力枠、final-list.png の作品名と日時の左端、saved-opened.png の配置も目視した。
 - node tests/replay.mjs で下のレイヤーを隠して選択を変えずに描画し、Ctrl+K で Undo を検索してキーで実行。道具欄だけを閉じて開き直した。再開後の道具欄は65、右欄は346ポイント。最近の6色に同値はなく、黄色は #FFF2BC と #FFF2BB。
 - node tests/dist.mjs の後、配布版で projects/作品1 を時刻0で描画。dist.png と final-cli.png のバイト列が一致した。端末の時間帯変更や任意の複雑な欄配置は未検証。
+
 
 ## 上の帯の再点検
 

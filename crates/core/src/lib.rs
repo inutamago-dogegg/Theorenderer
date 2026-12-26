@@ -1,6 +1,24 @@
+mod stroke;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
+mod edit;
+mod model;
 pub mod storage;
+use storage::AssetFile;
+mod validate;
+mod variant;
+pub use edit::*;
+pub use variant::{Adoption, Variant};
+pub mod eval;
+pub use eval::{Cache, Frame, Source, evaluate};
+pub mod fields;
+mod time;
+pub use model::*;
+pub use time::*;
+fn first_stage() -> Id {
+    FIRST
+}
+
 pub type Pixel = [u8; 4];
 pub const SIDE: u32 = 64;
 type Tile = Arc<Vec<Pixel>>;
@@ -14,77 +32,9 @@ fn offset(x: u32, y: u32) -> (u64, usize) {
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
 pub struct Motion {
     last_id: u64,
-    keys: Vec<Keyframe>,
-}
-#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
-struct Keyframe {
-    id: u64,
-    target: u64,
-    property: String,
-    time: KeyTime,
-    value: f64,
-}
-#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
-struct KeyTime {
-    kind: String,
-    seconds: f64,
-}
-impl Motion {
-    fn sort(&mut self) {
-        self.keys.sort_by(|a, b| {
-            a.target
-                .cmp(&b.target)
-                .then_with(|| a.time.seconds.total_cmp(&b.time.seconds))
-        })
-    }
-    fn set(
-        &mut self,
-        target: u64,
-        key: Option<u64>,
-        seconds: f64,
-        value: f64,
-    ) -> Result<(), &'static str> {
-        if !seconds.is_finite() {
-            return Err("時刻を秒数で指定してください。");
-        }
-        if !(0.0..=255.).contains(&value) {
-            return Err("不透明度は0から255の間で指定してください。");
-        }
-        let existing = self
-            .keys
-            .iter()
-            .find(|k| k.target == target && k.time.seconds == seconds)
-            .map(|k| k.id);
-        if key.is_some() && existing.is_some() && key != existing {
-            return Err("同じ時刻にキーがあります。別の時刻を指定してください。");
-        }
-        if let Some(id) = key.or(existing) {
-            let k = self
-                .keys
-                .iter_mut()
-                .find(|k| k.id == id && k.target == target)
-                .ok_or("キーを選び直してください。")?;
-            k.time.seconds = seconds;
-            k.value = value;
-        } else {
-            self.last_id = self
-                .last_id
-                .checked_add(1)
-                .ok_or("キーを追加できません。作品を確認してください。")?;
-            self.keys.push(Keyframe {
-                id: self.last_id,
-                target,
-                property: "opacity".into(),
-                time: KeyTime {
-                    kind: "seconds".into(),
-                    seconds,
-                },
-                value,
-            });
-        }
-        self.sort();
-        Ok(())
-    }
+    keys: Arc<Vec<Key>>,
+    #[serde(default, flatten)]
+    extra: Extra,
 }
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Layer {
@@ -92,6 +42,26 @@ pub struct Layer {
     pub name: String,
     pub visible: bool,
     pub opacity: u8,
+    #[serde(default = "first_stage")]
+    pub stage: Id,
+    #[serde(default)]
+    pub content: Content,
+    #[serde(default)]
+    pub parent: Option<Id>,
+    #[serde(default)]
+    pub mask: Option<Id>,
+    #[serde(default)]
+    pub clip: bool,
+    #[serde(default)]
+    pub protect_alpha: bool,
+    #[serde(default)]
+    pub fixed: bool,
+    #[serde(default)]
+    pub blend: Blend,
+    #[serde(default)]
+    pub values: BTreeMap<String, Value>,
+    #[serde(default, flatten)]
+    pub extra: Extra,
     #[serde(skip)]
     tiles: Tiles,
 }
@@ -103,6 +73,16 @@ impl Layer {
             visible: true,
             opacity: 255,
             tiles: Tiles::new(),
+            stage: FIRST,
+            content: Content::Raster,
+            parent: None,
+            mask: None,
+            clip: false,
+            protect_alpha: false,
+            fixed: false,
+            blend: Blend::Normal,
+            values: BTreeMap::new(),
+            extra: Extra::new(),
         }
     }
     pub fn pixel(&self, x: u32, y: u32) -> Pixel {
@@ -180,6 +160,26 @@ impl Workspace {
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Project {
     #[serde(default)]
+    pub project_id: String,
+    #[serde(default)]
+    pub revision: u64,
+    #[serde(default)]
+    pub seed: u64,
+    #[serde(default)]
+    pub fps: Option<Time>,
+    #[serde(default)]
+    pub(crate) issued: BTreeMap<Kind, u64>,
+    #[serde(skip)]
+    manifest_extra: Extra,
+    #[serde(skip)]
+    variants: BTreeMap<Id, Arc<Variant>>,
+    #[serde(skip)]
+    stamp: eval::Stamp,
+    #[serde(skip)]
+    world: Arc<World>,
+    #[serde(default, flatten)]
+    pub extra: Extra,
+    #[serde(default)]
     pub white: bool,
     pub name: String,
     width: u32,
@@ -208,6 +208,23 @@ impl Project {
             width,
             height,
             white: false,
+            project_id: format!(
+                "{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos()
+            ),
+            manifest_extra: Extra::new(),
+            variants: BTreeMap::new(),
+            stamp: eval::Stamp::default(),
+            revision: 0,
+            seed: 0,
+            fps: None,
+            issued: BTreeMap::from([(Kind::Stage, 1)]),
+            world: Arc::default(),
+            extra: Extra::new(),
             next: 2,
             layers: vec![Layer::new(1, "レイヤー1".into())],
             motion: Motion::default(),
@@ -222,12 +239,18 @@ impl Project {
             .find(|l| l.id == self.workspace.selected)
         {
             l.opacity = opacity;
+            l.values.remove("opacity");
+            p.stamp = eval::Stamp::default();
         }
         p
     }
     pub fn same_art(&self, other: &Self) -> bool {
         self.layers == other.layers
+            && self.variants == other.variants
             && self.motion == other.motion
+            && self.world == other.world
+            && self.fps == other.fps
+            && self.seed == other.seed
             && self.white == other.white
             && self.size() == other.size()
     }
@@ -237,15 +260,73 @@ impl Project {
     pub fn layers(&self) -> &[Layer] {
         &self.layers
     }
+    pub fn selected_stage(&self) -> Id {
+        self.layers
+            .iter()
+            .find(|l| l.id == self.workspace.selected)
+            .map_or(FIRST, |l| l.stage)
+    }
+    pub fn layer_opacity(&self, f: &Frame, l: &Layer) -> Checked<u8> {
+        let mut at = Some(l.uid());
+        let mut opacity = 255.;
+        while let Some(id) = at {
+            if f.values.get(&id.at("visible")).ok_or(INVALID)?.value != Value::Bool(true) {
+                opacity = 0.;
+                break;
+            }
+            opacity *= f
+                .values
+                .get(&id.at("opacity"))
+                .ok_or(INVALID)?
+                .value
+                .number()?
+                / 255.;
+            at = self.layer(id)?.parent;
+        }
+        Ok(opacity.round() as u8)
+    }
+    // P0の試写、書き出し、一覧で同じ舞台・時刻を使う。
+    pub fn screen_layers(&self, time: f64) -> Checked<Vec<(&Layer, u8)>> {
+        let stage = self.selected_stage();
+        if !time.is_finite() {
+            return Err(INVALID);
+        }
+        if self.world.items.len() == 1
+            && self.layers.iter().all(|l| {
+                l.content == Content::Raster
+                    && l.parent.is_none()
+                    && self.keys(&l.uid().at("visible")).is_empty()
+            })
+        {
+            return Ok(self
+                .layers_in(stage)
+                .filter(|l| l.visible)
+                .map(|l| (l, self.opacity(l, time)))
+                .collect());
+        }
+        let mut cache = Cache::default();
+        let f = evaluate(self, stage, time.into(), &mut cache)?;
+        let mut out = vec![];
+        for l in self
+            .layers_in(stage)
+            .filter(|l| l.content == Content::Raster)
+        {
+            let opacity = self.layer_opacity(f, l)?;
+            if opacity > 0 {
+                out.push((l, opacity))
+            }
+        }
+        Ok(out)
+    }
     // Match blend.hlsl source-over, including its rounding after each layer.
     pub fn sample(&self, x: u32, y: u32) -> Option<[u8; 3]> {
         if x >= self.width || y >= self.height {
             return None;
         }
         let mut dst = if self.white { [255u32; 4] } else { [0; 4] };
-        for l in self.layers.iter().filter(|l| l.visible) {
+        for (l, opacity) in self.screen_layers(self.workspace.time).ok()? {
             let src = l.pixel(x, y);
-            let a = u32::from(src[3]) * u32::from(self.opacity(l, self.workspace.time));
+            let a = u32::from(src[3]) * u32::from(opacity);
             if a == 0 {
                 continue;
             }
@@ -264,31 +345,15 @@ impl Project {
             .round() as u8
     }
     pub fn value(&self, target: u64, property: &str, time: f64) -> Option<f64> {
-        if property != "opacity" || !time.is_finite() {
+        if !time.is_finite() {
             return None;
         }
-        let base = self.layers.iter().find(|l| l.id == target)?.opacity;
-        let mut prev: Option<&Keyframe> = None;
-        for k in self
-            .motion
-            .keys
-            .iter()
-            .filter(|k| k.target == target && k.property == property)
-        {
-            if time <= k.time.seconds {
-                let Some(a) = prev else { return Some(k.value) };
-                if time == k.time.seconds {
-                    return Some(k.value);
-                }
-                return Some(
-                    a.value
-                        + (k.value - a.value)
-                            * ((time - a.time.seconds) / (k.time.seconds - a.time.seconds)),
-                );
-            }
-            prev = Some(k)
+        let a = Id(Kind::Layer, target).at(property);
+        self.layer(a.0).ok()?;
+        if let Some((v, _)) = self.motion.sample(&a, time.into()).ok()? {
+            return v.number().ok();
         }
-        Some(prev.map_or(f64::from(base), |k| k.value))
+        self.read_value(&a).ok()?.number().ok()
     }
 }
 pub enum Edit {
@@ -311,8 +376,8 @@ struct Stroke {
 }
 enum Change {
     Restore(Box<Project>),
-    Paint(usize, Tiles),
-    Layers(Vec<Layer>, Motion, u64),
+    Paint(Id, Tiles, u64),
+    Batch(Box<Project>),
 }
 pub struct Editor {
     project: Project,
@@ -353,198 +418,23 @@ impl Editor {
             .position(|l| l.id == self.project.workspace.selected)
             .ok_or("レイヤー一覧から描く先を選んでください。")
     }
-    pub fn toggle_visibility(&mut self, id: u64) -> Result<(), &'static str> {
-        self.selected()?;
-        let p = &mut self.project;
-        let i = p
-            .layers
-            .iter()
-            .position(|l| l.id == id)
-            .ok_or("レイヤー一覧から描く先を選んでください。")?;
-        self.undo.push(Change::Layers(
-            p.layers.clone(),
-            p.motion.clone(),
-            p.workspace.selected,
-        ));
-        p.layers[i].visible = !p.layers[i].visible;
-        self.redo.clear();
-        Ok(())
-    }
-    pub fn edit(&mut self, edit: Edit) -> Result<(), &'static str> {
-        let i = self.selected()?;
-        let p = &mut self.project;
-        let id = p.layers[i].id;
-        let layer = &p.layers[i];
-        if match &edit {
-            Edit::Visible(v) => *v == layer.visible,
-            Edit::Move(j) => *j == i,
-            Edit::Opacity(v) => *v == layer.opacity,
-            Edit::Rename(name) => *name == layer.name,
-            _ => false,
-        } {
-            return Ok(());
-        }
-        let old = Change::Layers(p.layers.clone(), p.motion.clone(), id);
-        match edit {
-            Edit::Add(name) => {
-                p.layers.insert(i + 1, Layer::new(p.next, name));
-                p.workspace.selected = p.next;
-                p.next += 1;
-            }
-            Edit::Rename(s) => p.layers[i].name = s,
-            Edit::Visible(v) => p.layers[i].visible = v,
-            Edit::Move(j) => {
-                if j >= p.layers.len() {
-                    return Err("レイヤーの移動先を選び直してください。");
-                }
-                let l = p.layers.remove(i);
-                p.layers.insert(j, l);
-            }
-            Edit::Delete => {
-                if p.layers.len() == 1 {
-                    return Err("最後のレイヤーは削除できません。");
-                }
-                p.layers.remove(i);
-                p.motion.keys.retain(|k| k.target != id);
-                p.workspace.selected = p.layers[i.min(p.layers.len() - 1)].id;
-            }
-            Edit::Opacity(v) => p.layers[i].opacity = v,
-            Edit::Key(t, v) => p.motion.set(id, None, t, v)?,
-            Edit::ChangeKey(key, t, v) => p.motion.set(id, Some(key), t, v)?,
-        }
-        self.undo.push(old);
-        self.redo.clear();
-        Ok(())
-    }
-    pub fn begin(&mut self, at: [f32; 2]) -> Result<(), &'static str> {
-        self.begin_pressure(at, None)
-    }
-    pub fn begin_pressure(
-        &mut self,
-        at: [f32; 2],
-        pressure: Option<f32>,
-    ) -> Result<(), &'static str> {
-        let layer = self.selected()?;
-        if !self.project.layers[layer].visible {
-            return Err("非表示のレイヤーです。表示してから描いてください。");
-        }
-        let brush = self.project.workspace.brush.clone();
-        if !brush.diameter.is_finite() || brush.diameter <= 0. || !at.iter().all(|v| v.is_finite())
-        {
-            return Err("ブラシの太さか描画位置を確認してください。");
-        }
-        self.active = Some(Stroke {
-            layer,
-            brush,
-            last: at,
-            pressure: force(pressure),
-            before: Tiles::new(),
-            coverage: BTreeMap::new(),
-        });
-        self.line_pressure(at, pressure)
-    }
-    pub fn line(&mut self, to: [f32; 2]) -> Result<(), &'static str> {
-        self.line_pressure(to, None)
-    }
-    pub fn line_pressure(
-        &mut self,
-        to: [f32; 2],
-        pressure: Option<f32>,
-    ) -> Result<(), &'static str> {
-        let s = self
-            .active
-            .as_mut()
-            .ok_or("線が途切れました。もう一度描き始めてください。")?;
-        if !to.iter().all(|v| v.is_finite()) {
-            return Err("ペンの位置を読み取れません。もう一度描いてください。");
-        }
-        let [a, b] = s.last;
-        s.last = to;
-        let [x, y] = to;
-        let dx = x - a;
-        let dy = y - b;
-        let prev = s.pressure;
-        s.pressure = force(pressure);
-        let r = s.brush.diameter * 0.5 * prev.max(s.pressure) + 0.5;
-        let p = &mut self.project;
-        let tiles = &mut p.layers[s.layer].tiles;
-        // 線分からの距離で塗り、一筆の中では被覆率の最大値だけを使う。
-        for j in (b.min(y) - r) as u32..((b.max(y) + r).ceil() as u32).min(p.height) {
-            // この走査行から筆半径以内の線分だけを調べる。
-            let (left, right) = if dy.abs() < f32::EPSILON {
-                (a.min(x), a.max(x))
-            } else {
-                let near = |v: f32| a + dx * ((j as f32 + 0.5 - b + v) / dy).clamp(0., 1.);
-                let (lo, hi) = (near(-r), near(r));
-                (lo.min(hi), lo.max(hi))
-            };
-            for i in (left - r) as u32..((right + r).ceil() as u32).min(p.width) {
-                let u = i as f32 + 0.5 - a;
-                let v = j as f32 + 0.5 - b;
-                let t =
-                    ((u * dx + v * dy) / (dx * dx + dy * dy).max(f32::MIN_POSITIVE)).clamp(0., 1.);
-                let radius = 0.5 + s.brush.diameter * 0.5 * (prev + (s.pressure - prev) * t);
-                let alpha = ((radius - ((u - t * dx).powi(2) + (v - t * dy).powi(2)).sqrt())
-                    .clamp(0., 1.)
-                    * s.brush.opacity as f32)
-                    .round() as u8;
-                if alpha == 0 {
-                    continue;
-                }
-                let (k, n) = offset(i, j);
-                let cover = s.coverage.entry(k).or_insert_with(|| vec![0; 4096]);
-                if alpha <= cover[n] {
-                    continue;
-                }
-                cover[n] = alpha;
-                let original = s
-                    .before
-                    .get(&k)
-                    .or_else(|| tiles.get(&k))
-                    .map_or([0; 4], |t| t[n]);
-                let pixel = paint(original, &s.brush, alpha);
-                if tiles.get(&k).map_or([0; 4], |t| t[n]) == pixel {
-                    continue;
-                }
-                let tile = tiles
-                    .entry(k)
-                    .or_insert_with(|| Arc::new(vec![[0; 4]; 4096]));
-                s.before.entry(k).or_insert_with(|| tile.clone());
-                Arc::make_mut(tile)[n] = pixel;
-            }
-        }
-        Ok(())
-    }
-    pub fn finish(&mut self, cancel: bool) -> usize {
-        let Some(s) = self.active.take() else {
-            return 0;
-        };
-        let count = s.before.len();
-        if count > 0 {
-            let mut change = Change::Paint(s.layer, s.before);
-            if cancel {
-                self.swap(&mut change)
-            } else {
-                if !s.brush.erase {
-                    let colors = &mut self.project.workspace.colors;
-                    colors.retain(|c| *c != s.brush.color);
-                    colors.insert(0, s.brush.color);
-                    colors.truncate(6);
-                }
-                self.undo.push(change);
-                self.redo.clear()
-            }
-        }
-        count
-    }
     fn swap(&mut self, c: &mut Change) {
         let p = &mut self.project;
+        let high = p.issued.clone();
+        let next = p.next;
+        let last_id = p.motion.last_id;
         match c {
             Change::Restore(old) => std::mem::swap(p, old.as_mut()),
-            Change::Paint(i, tiles) => {
+            Change::Paint(id, tiles, rev) => {
+                std::mem::swap(&mut p.revision, rev);
+                let layer = p
+                    .layers
+                    .iter_mut()
+                    .find(|l| l.uid() == *id)
+                    .expect("描画先");
                 for (k, t) in tiles {
                     {
-                        let tiles = &mut p.layers[*i].tiles;
+                        let tiles = &mut layer.tiles;
                         let prior = tiles
                             .remove(k)
                             .unwrap_or_else(|| Arc::new(vec![[0; 4]; 4096]));
@@ -555,14 +445,29 @@ impl Editor {
                     }
                 }
             }
-            Change::Layers(l, m, id) => {
-                std::mem::swap(&mut p.layers, l);
-                std::mem::swap(&mut p.motion, m);
-                std::mem::swap(&mut p.workspace.selected, id)
+            Change::Batch(old) => {
+                let selected = old.workspace.selected;
+                old.workspace = p.workspace.clone();
+                old.workspace.selected = selected;
+                old.name.clone_from(&p.name);
+                std::mem::swap(p, old.as_mut());
             }
         }
+        for (k, v) in high {
+            let n = p.issued.entry(k).or_default();
+            *n = (*n).max(v)
+        }
+        p.next = p.next.max(next);
+        p.motion.last_id = p.motion.last_id.max(last_id);
+        p.stamp = eval::Stamp::default();
     }
-    pub fn restore(&mut self, saved: Project) {
+    pub fn restore(&mut self, mut saved: Project) {
+        for (&k, &v) in &self.project.issued {
+            let n = saved.issued.entry(k).or_default();
+            *n = (*n).max(v)
+        }
+        saved.next = saved.next.max(self.project.next);
+        saved.motion.last_id = saved.motion.last_id.max(self.project.motion.last_id);
         self.finish(false);
         self.undo.push(Change::Restore(Box::new(std::mem::replace(
             &mut self.project,
@@ -599,26 +504,10 @@ impl Editor {
         }
     }
 }
-fn paint(mut dst: Pixel, b: &Brush, alpha: u8) -> Pixel {
-    let a = u32::from(alpha);
-    let back = u32::from(dst[3]) * (255 - a);
-    if b.erase {
-        dst[3] = ((back + 127) / 255) as u8;
-        if dst[3] == 0 {
-            return [0; 4];
-        }
-        return dst;
-    }
-    let sum = a * 255 + back;
-    for (v, c) in dst.iter_mut().zip(b.color) {
-        *v = ((u32::from(c) * a * 255 + u32::from(*v) * back + sum / 2) / sum) as u8
-    }
-    dst[3] = ((sum + 127) / 255) as u8;
-    dst
-}
 #[cfg(test)]
 mod tests;
 
-fn force(p: Option<f32>) -> f32 {
-    p.filter(|v| v.is_finite()).unwrap_or(1.).clamp(0., 1.)
-}
+#[cfg(test)]
+mod f0;
+#[cfg(test)]
+mod performance;

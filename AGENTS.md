@@ -2,8 +2,13 @@
 
 映像と絵を作るデスクトップアプリ。3D空間、画面内の描画、独立した2D作品を同じ作品形式で扱う。製品版はP0([Theorenderer-P0.md](docs/Theorenderer-P0.md))から作り始めた。
 
+## 軸
+
+本人が、まだ形のない一枚の動く絵を、見て、変えて、比べながら、自分で心から良いと思える所まで進められるようにする。機能、画面、文言はすべて [Theorenderer-Purpose.md](docs/Theorenderer-Purpose.md) から考える。
+
 ## 読む順番
 
+0. [Theorenderer-Full-Plan.md](docs/Theorenderer-Full-Plan.md)　いま進めている計画。機能をそろえる順番と、機能どうしのつなぎ目
 1. [Theorenderer-Implementation.md](docs/Theorenderer-Implementation.md)　仕様が重なるときの優先順、P0〜P5の開発順と完了条件
 2. [Theorenderer-UX.md](docs/Theorenderer-UX.md)　画面と操作。D42〜D49は確定。D65は未決、D70は推奨案。D62〜D64、D66〜D69、D71の規則は第5節。配置の案は [Theorenderer-Layout.md](docs/Theorenderer-Layout.md)
 3. [Theorenderer-Drawing.md](docs/Theorenderer-Drawing.md)、[Theorenderer-Architecture.md](docs/Theorenderer-Architecture.md)、[Theorenderer-AI-and-Project-Format.md](docs/Theorenderer-AI-and-Project-Format.md)
