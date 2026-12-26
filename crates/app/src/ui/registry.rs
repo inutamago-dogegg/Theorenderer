@@ -158,6 +158,7 @@ pub static REG: std::sync::LazyLock<Registry> = std::sync::LazyLock::new(|| {
 #[cfg_attr(not(test), allow(dead_code))]
 pub struct View {
     pub scene: scene::State,
+    pub drawing: drawing::State,
     // 各機能はここに pub scene: scene::State, のように一行追加する。State は機能内で Default を実装する。
     pub screen: Option<&'static str>,
     pub tool: Option<&'static str>,

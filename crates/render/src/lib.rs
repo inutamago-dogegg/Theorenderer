@@ -1,3 +1,4 @@
+mod drawing;
 mod passes;
 pub mod scene;
 #[cfg(test)]

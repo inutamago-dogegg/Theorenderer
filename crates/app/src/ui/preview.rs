@@ -89,11 +89,30 @@ fn reduce<'a>(
     let mut tiles = std::collections::BTreeMap::new();
     for (l, alpha) in layers {
         let opacity = alpha as f32 / 65025.;
+        if let theo_core::Content::Vector(lines) = &l.content {
+            let pixels = theo_core::drawing::raster(lines, w, h);
+            let mut drawn = theo_core::Tiles::new();
+            for (index, pixel) in pixels.into_iter().enumerate().filter(|(_, p)| p[3] != 0) {
+                let x = index as u32 % w;
+                let y = index as u32 / w;
+                let key = ((y / SIDE) as u64) << 32 | (x / SIDE) as u64;
+                let tile = drawn
+                    .entry(key)
+                    .or_insert_with(|| Arc::new(vec![[0; 4]; (SIDE * SIDE) as usize]));
+                Arc::make_mut(tile)[((y % SIDE) * SIDE + x % SIDE) as usize] = pixel;
+            }
+            for (key, tile) in drawn {
+                tiles
+                    .entry(key)
+                    .or_insert_with(Vec::new)
+                    .push((tile, opacity))
+            }
+        }
         for (&key, data) in l.tiles() {
             tiles
                 .entry(key)
                 .or_insert_with(Vec::new)
-                .push((data, opacity));
+                .push((data.clone(), opacity));
         }
     }
     for (key, layers) in tiles {
@@ -143,6 +162,7 @@ fn reduce<'a>(
 pub(super) struct LayerImages {
     pub images: std::collections::HashMap<u64, TextureHandle>,
     seen: std::collections::HashMap<u64, theo_core::Tiles>,
+    vectors: std::collections::HashMap<u64, Vec<u8>>,
     current: Option<(u64, [usize; 2])>,
     worker: Option<Receiver<(u64, ColorImage)>>,
 }
@@ -175,13 +195,25 @@ impl LayerImages {
         self.seen.retain(|id, _| self.images.contains_key(id));
         for layer in p.layers().iter().rev() {
             let tiles = layer.tiles();
-            if self.seen.get(&layer.id).is_some_and(|old| {
-                old.len() == tiles.len()
-                    && old
-                        .iter()
-                        .zip(tiles)
-                        .all(|((i, a), (j, b))| i == j && Arc::ptr_eq(a, b))
-            }) {
+            let unchanged = if let theo_core::Content::Vector(lines) = &layer.content {
+                let stamp = theo_core::drawing::stamp(lines);
+                let same = self.vectors.get(&layer.id) == Some(&stamp);
+                if !same {
+                    self.vectors.insert(layer.id, stamp);
+                }
+                same
+            } else {
+                true
+            };
+            if unchanged
+                && self.seen.get(&layer.id).is_some_and(|old| {
+                    old.len() == tiles.len()
+                        && old
+                            .iter()
+                            .zip(tiles)
+                            .all(|((i, a), (j, b))| i == j && Arc::ptr_eq(a, b))
+                })
+            {
                 continue;
             }
             self.seen.insert(layer.id, tiles.clone());

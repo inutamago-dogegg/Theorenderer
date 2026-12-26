@@ -133,6 +133,8 @@ pub struct Point {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Line {
+    #[serde(default)]
+    pub style: crate::drawing::Style,
     pub id: u64,
     pub points: Vec<Point>,
     pub closed: bool,

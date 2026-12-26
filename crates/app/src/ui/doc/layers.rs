@@ -90,6 +90,7 @@ impl Doc {
             .unwrap_or(0)
     }
     pub(in crate::ui) fn layers(&mut self, ui: &mut Ui) {
+        self.drawing_settings(ui);
         if !self.painting {
             self.thumbs
                 .update(ui.ctx(), self.editor.project(), self.revision);

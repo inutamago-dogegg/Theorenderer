@@ -26,6 +26,7 @@ pub(super) fn fields(m: &mut Fields) {
             text(Layer, "font", "書体"),
             text(Layer, "align", "揃え方"),
             text(Layer, "shape", "形"),
+            text(Layer, "drawing_group", "複製のつながり"),
             num(Layer, "size", "文字サイズ", "px", 12.),
             num(Layer, "radius", "角丸", "px", 0.),
             num(Layer, "stroke", "線幅", "px", 1.),
