@@ -8,6 +8,10 @@ theo-core = { path = "../core" }
 wgpu = { version = "30", default-features = false, features = ["std"] }
 pollster = "0.4"
 png = "0.18"
+glam = "0.30"
+bytemuck = { version = "1", default-features = false }
+gltf = { version = "1.4", features = ["utils", "names"], default-features = false }
+image = { version = "0.25", features = ["png", "jpeg"], default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 wgpu = { version = "30", default-features=false, features=["dx12"] }

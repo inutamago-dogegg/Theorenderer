@@ -138,3 +138,23 @@ fn idle(h: &mut H) {
             .is_some_and(|d| !d.needs_write && !d.waiting())
     })
 }
+
+pub(super) fn triangle_glb() -> Vec<u8> {
+    let mut json = br#"{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],"buffers":[{"byteLength":36}],"bufferViews":[{"buffer":0,"byteLength":36}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}]}"#.to_vec();
+    while !json.len().is_multiple_of(4) {
+        json.push(32)
+    }
+    let n = json.len() as u32;
+    let mut glb: Vec<_> = [0x46546c67, 2, n + 64, n, 0x4e4f534a]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    glb.extend(json);
+    glb.extend([36, 0x004e4942].into_iter().flat_map(u32::to_le_bytes));
+    glb.extend(
+        [0., 0., 0., 1., 0., 0., 0., 1., 0.]
+            .into_iter()
+            .flat_map(f32::to_le_bytes),
+    );
+    glb
+}

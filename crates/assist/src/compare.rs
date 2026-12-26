@@ -57,6 +57,7 @@ fn applies(op: &Op, a: &Addr, base: &Project) -> bool {
         Op::PutKey(k) => k.target == a.0 && a.1 == format!("$key.{}", k.id),
         Op::DropKey(n) => a.1 == format!("$key.{n}"),
         Op::Layer(l, _) => l.uid() == a.0,
+        Op::Lines(id, _) => *id == a.0 && a.1 == "$content",
         Op::Create(i) | Op::Imported(i, _) => i.id == a.0,
         Op::Remove(id) => *id == a.0,
         Op::Move(id, ..) => *id == a.0 && matches!(a.1.as_str(), "parent" | "$order"),

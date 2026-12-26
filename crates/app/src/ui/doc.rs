@@ -159,7 +159,7 @@ impl Doc {
                 .unwrap_or_else(initial);
         let mut doc = Self {
             jobs: vec![],
-            state: Default::default(),
+            state: registry::View::for_project(&p),
             dormant: serde_json::from_value(layout["dormant"].clone()).unwrap_or_default(),
             brush_drag: None,
             brush_cancelled: false,
@@ -508,6 +508,8 @@ impl Doc {
         self.pending.iter().any(|p| p.0 == Mode::Save)
     }
     pub fn tool(&mut self, key: Key) {
+        self.state.drawing.mode = "";
+        self.state.drawing.drag = None;
         self.state.tool = None;
         self.hand = key == Key::H;
         if !self.hand {
@@ -520,6 +522,10 @@ impl Doc {
         }
     }
     pub fn cancel(&mut self) {
+        if self.screen_id() == "scene" {
+            scene::escape(self);
+        }
+        self.state.drawing.drag = None;
         self.cancel_preview();
         self.cancel_mark();
         if let Some((size, alpha)) = self.brush_drag.take() {
@@ -642,6 +648,10 @@ impl Doc {
                 }
             }
             ui.separator();
+            if self.screen_id() == "scene" {
+                scene::toolbar(self, ui);
+                return;
+            }
             self.state.compare.view.menu(ui);
             if self.screen_id() == "compare" {
                 self.state.compare.toolbar(ui);
@@ -769,7 +779,9 @@ impl Doc {
                 }
             }
         }
-        if let Some(id) = self.view_texture(ui) {
+        if (mode.active() || !self.drawing_detail(&painter, image, self.revision))
+            && let Some(id) = self.view_texture(ui)
+        {
             painter.image(id, image, mode.uv(), Color32::WHITE);
         }
         let source = mode.point(image, pos);
@@ -784,7 +796,11 @@ impl Doc {
         {
             return;
         }
-        if inside && ui.input(|i| i.modifiers.alt) && !self.painting {
+        if inside
+            && ui.input(|i| i.modifiers.alt)
+            && !self.painting
+            && self.state.drawing.drag.is_none()
+        {
             ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
             let tip = pos + vec2(5., -5.);
             painter.line_segment([tip, tip + vec2(9., -9.)], Stroke::new(5., Color32::BLACK));
@@ -795,6 +811,21 @@ impl Doc {
                     self.editor.workspace().brush.color = rgb;
                     self.hex.clear();
                 }
+            }
+            return;
+        }
+        if !self.hand
+            && self.draw_input(
+                &painter,
+                image,
+                pos,
+                inside && pressed && !self.panning && image.contains(pos),
+                down,
+                self.pressure,
+            )
+        {
+            if !down {
+                self.pressure = None;
             }
             return;
         }
@@ -815,7 +846,11 @@ impl Doc {
                 );
                 return;
             }
-            match self.editor.begin_pressure(point, self.pressure) {
+            match if self.state.drawing.mode == "grid" {
+                self.editor.begin_grid(point)
+            } else {
+                self.editor.begin_pressure(point, self.pressure)
+            } {
                 Ok(()) => {
                     self.painting = true;
                     self.refresh = true;
@@ -868,6 +903,10 @@ impl Doc {
         }
     }
     fn settings(&mut self, ui: &mut Ui) {
+        if self.screen_id() == "scene" {
+            scene::settings(self, ui);
+            return;
+        }
         self.field_rows(ui);
         let compact = ui.available_height() < 230.;
         if compact {
@@ -1040,13 +1079,17 @@ impl TabViewer for Doc {
     }
 }
 pub(super) fn register(r: &mut Registry) {
-    r.screen("canvas", "制作", Doc::canvas);
+    r.screen("canvas", "描く", Doc::canvas);
     r.pane(Tab::Canvas, "作品", Doc::screen);
     r.pane(Tab::Tools, "道具", Doc::tools);
     r.pane(Tab::Settings, "設定", |d, ui| {
         Frame::new().inner_margin(8).show(ui, |ui| d.settings(ui));
     });
     r.pane(Tab::Layers, "レイヤー", |d, ui| {
+        if d.screen_id() == "scene" {
+            scene::tree(d, ui);
+            return;
+        }
         Frame::new().inner_margin(6).show(ui, |ui| d.layers(ui));
     });
 }
@@ -1061,6 +1104,10 @@ impl Doc {
         draw(self, ui)
     }
     fn tools(&mut self, ui: &mut Ui) {
+        if self.screen_id() == "scene" {
+            scene::tools(self, ui);
+            return;
+        }
         Frame::new().fill(DARK).inner_margin(5).show(ui, |ui| {
             ui.spacing_mut().interact_size.x = 0.;
             ui.spacing_mut().button_padding.x = 0.;
@@ -1070,7 +1117,9 @@ impl Doc {
             for tool in &REG.tools {
                 let key = tool.key;
                 let label = format!("{}（{}）", tool.name, key.name());
-                let active = if let Some(id) = self.state.tool {
+                let active = if !self.state.drawing.mode.is_empty() {
+                    self.state.drawing.mode == tool.id
+                } else if let Some(id) = self.state.tool {
                     id == tool.id
                 } else if self.hand {
                     key == Key::H
