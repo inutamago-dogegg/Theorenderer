@@ -134,6 +134,18 @@ fn stage(
     cancel: &AtomicBool,
     expected: Option<&AssetFile>,
 ) -> Result<AssetFile> {
+    stage_with_link(dir, source, cancel, expected, |from, to| {
+        fs::hard_link(from, to)
+    })
+}
+
+fn stage_with_link(
+    dir: &Path,
+    source: &Path,
+    cancel: &AtomicBool,
+    expected: Option<&AssetFile>,
+    link: impl FnOnce(&Path, &Path) -> Result<()>,
+) -> Result<AssetFile> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     cancelled(cancel)?;
     let mut input = File::open(source)?;
@@ -156,18 +168,42 @@ fn stage(
     output.sync_all()?;
     drop(output);
     cancelled(cancel)?;
-    match fs::hard_link(&pending.0, &data.path) {
-        Ok(()) => {}
-        Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-            data.check()?;
-            require(
-                stream(&mut File::open(&data.path)?, io::sink(), cancel)?
-                    == (data.hash.clone(), bytes),
-            )?;
+    if link(&pending.0, &data.path).is_err() {
+        if !tiles::exists(&data.path)? {
+            fs::rename(&pending.0, &data.path)?;
+            return Ok(data);
         }
-        Err(e) => return Err(e),
+        data.check()?;
+        require(
+            stream(&mut File::open(&data.path)?, io::sink(), cancel)? == (data.hash.clone(), bytes),
+        )?;
     }
     Ok(data)
+}
+
+#[test]
+fn import_without_hard_links() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target")
+        .join(format!("asset-rename-{}", std::process::id()));
+    fs::create_dir_all(root.parent().unwrap())?;
+    fs::create_dir(&root)?;
+    let source = root.join("source");
+    let dir = root.join("assets");
+    fs::write(&source, b"image")?;
+    let import = || {
+        stage_with_link(&dir, &source, &AtomicBool::new(false), None, |_, _| {
+            Err(ErrorKind::Unsupported.into())
+        })
+    };
+    let asset = import()?;
+    assert_eq!(fs::read(&asset.path)?, b"image");
+    assert_eq!(import()?, asset);
+    fs::write(&asset.path, b"other")?;
+    assert!(import().is_err());
+    assert_eq!(fs::read(&asset.path)?, b"other");
+    assert_eq!(fs::read_dir(&dir)?.count(), 1);
+    fs::remove_dir_all(root)
 }
 pub struct AssetImport {
     cancel: Arc<AtomicBool>,
