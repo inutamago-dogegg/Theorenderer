@@ -92,6 +92,7 @@ pub(super) struct Doc {
     dormant: Vec<Tab>,
     brush_drag: Option<(f32, u8)>,
     brush_cancelled: bool,
+    pub jobs: Vec<jobs::Job>,
     pub editor: Editor,
     pub(super) dock: DockState<Tab>,
     pub solo: bool,
@@ -111,7 +112,7 @@ pub(super) struct Doc {
     pub error: String,
     pub(super) writer: Writer,
     pending: VecDeque<(Mode, u64, Receipt, Option<Project>)>,
-    revision: u64,
+    pub(super) revision: u64,
     pub needs_write: bool,
     opened: theo_core::Workspace,
     layout_ready: bool,
@@ -128,6 +129,8 @@ pub(super) struct Doc {
     places: Vec<panes::Place>,
     pub saved_at: String,
     pub restored: bool,
+    #[cfg(test)]
+    pub(super) clock: Option<std::time::Instant>,
     restore_until: Option<std::time::Instant>,
     pub hidden: Option<u64>,
     pub attempted: Pos2,
@@ -155,6 +158,7 @@ impl Doc {
                 .filter(|d| d.find_tab(&Tab::Canvas).is_some())
                 .unwrap_or_else(initial);
         let mut doc = Self {
+            jobs: vec![],
             state: Default::default(),
             dormant: serde_json::from_value(layout["dormant"].clone()).unwrap_or_default(),
             brush_drag: None,
@@ -163,6 +167,8 @@ impl Doc {
             layout_ready: false,
             saved_at: stamp(&path),
             restored: false,
+            #[cfg(test)]
+            clock: None,
             restore_until: None,
             hidden: None,
             attempted: Pos2::ZERO,
@@ -256,6 +262,13 @@ impl Doc {
         self.refresh = true;
         self.needs_write = true;
     }
+    fn now(&self) -> std::time::Instant {
+        #[cfg(test)]
+        if let Some(now) = self.clock {
+            return now;
+        }
+        std::time::Instant::now()
+    }
     pub fn restore(&mut self) {
         if !self.dirty || self.waiting() {
             return;
@@ -276,7 +289,7 @@ impl Doc {
         self.state.groups.clear();
         self.changed();
         self.restored = true;
-        self.restore_until = Some(std::time::Instant::now() + Duration::from_secs(5));
+        self.restore_until = Some(self.now() + Duration::from_secs(5));
     }
     pub fn move_selected(&mut self, up: bool) {
         let i = self.selected_index();
@@ -379,7 +392,7 @@ impl Doc {
     }
     pub fn poll(&mut self, ctx: &Context) {
         if let Some(end) = self.restore_until {
-            let delay = end.saturating_duration_since(std::time::Instant::now());
+            let delay = end.saturating_duration_since(self.now());
             if delay.is_zero() {
                 self.restored = false;
                 self.restore_until = None;
@@ -532,6 +545,7 @@ impl Doc {
         }
 
         if self.solo {
+            self.receive(ui, &Tab::Canvas);
             self.screen(ui);
             let pos = ui.max_rect().right_top() - vec2(96., -6.);
             ui.scope_builder(
@@ -973,12 +987,13 @@ impl TabViewer for Doc {
     }
     fn ui(&mut self, ui: &mut Ui, t: &mut Tab) {
         if let Some(p) = REG.panes.iter().find(|p| p.tab == *t) {
+            self.receive(ui, t);
             (p.draw)(self, ui)
         }
     }
 }
 pub(super) fn register(r: &mut Registry) {
-    r.screen("canvas", Doc::canvas);
+    r.screen("canvas", "制作", Doc::canvas);
     r.pane(Tab::Canvas, "作品", Doc::screen);
     r.pane(Tab::Tools, "道具", Doc::tools);
     r.pane(Tab::Settings, "設定", |d, ui| {

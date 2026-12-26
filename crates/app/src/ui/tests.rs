@@ -1920,6 +1920,7 @@ fn audit_names_and_status() {
     h.get_by_label(&label);
     idle(&mut h);
     assert!(doc(&h).status.is_empty());
+    h.state_mut().doc.as_mut().unwrap().clock = Some(Instant::now());
     click(&mut h, &label);
     idle(&mut h);
     h.get_by_label(shortcut!("", "Zで続きに戻れます"));
@@ -2047,7 +2048,7 @@ fn feature_registration() {
     r.pane(doc::Tab::Extra("test.side".into()), "試験", |d, _| {
         d.state.playing = true
     });
-    r.screen("test", |d, _| {
+    r.screen("test", "試験", |d, _| {
         assert!(d.state.playing);
         assert_eq!(d.editor.project().workspace.time, 2.);
         assert_eq!(d.selection().len(), 2);
@@ -2152,4 +2153,208 @@ fn unavailable_pane_keeps_its_place() {
     assert!(restored.dock.find_tab(&tab).is_none());
     restored.show_pane(tab.clone());
     assert!(restored.dock.find_tab(&tab).is_some());
+}
+
+#[test]
+fn registered_inputs_and_sample() {
+    use incoming::{Input, Kind, Receiver, Target};
+    let mut r = Registry::default();
+    let mut h = harness(&root());
+    r.sample(registry::Sample {
+        name: "海岸",
+        build: |name| Project::new(name.into(), 320, 200).map_err(String::from),
+    });
+    h.state_mut().copy_sample(&r.samples[0]).unwrap();
+    wait(&mut h, |s| s.doc.is_some());
+    let first = doc(&h).editor.project().project_id.clone();
+    h.state_mut().leave(Exit::Home);
+    wait(&mut h, |s| s.doc.is_none());
+    h.state_mut().copy_sample(&r.samples[0]).unwrap();
+    wait(&mut h, |s| s.doc.is_some());
+    let d = h.state_mut().doc.as_mut().unwrap();
+    assert_ne!(first, d.editor.project().project_id);
+    assert_eq!(d.editor.project().name, "海岸 2");
+    for (kind, item) in [
+        (Kind::Glb, Input::File("a.GLB".into())),
+        (Kind::Video, Input::File("a.mov".into())),
+        (Kind::Image, Input::File("a.png".into())),
+        (Kind::Folder, Input::File(root())),
+        (Kind::Text, Input::Text("abc".into())),
+    ] {
+        r.receiver(Receiver {
+            target: Target::Screen("canvas"),
+            kind,
+            run: |d, item, pos| {
+                assert_eq!(pos, pos2(1., 2.));
+                if let Input::Text(s) = item {
+                    assert_eq!(s, "abc")
+                }
+                d.status.push('受');
+            },
+        });
+        assert!(r.route(d, &Target::Screen("canvas"), item, pos2(1., 2.)));
+    }
+    assert!(d.status.ends_with("受受受受受"));
+    let image = Input::Image(Arc::new(ColorImage::filled([1, 1], Color32::WHITE)));
+    if let Input::Image(i) = &image {
+        assert_eq!(i.width(), 1);
+    }
+    assert!(!r.route(d, &Target::Pane(doc::Tab::Layers), image, Pos2::ZERO));
+}
+#[test]
+fn registered_job_history_conflict_and_close() {
+    use theo_core::{Id, Kind, Op, Value};
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let id = Id(Kind::Layer, d.editor.project().workspace.selected);
+    let original = d.editor.project().layers()[0].name.clone();
+    let work = move |p: jobs::Progress| {
+        p.report("名前を変更", Some(0.5));
+        Ok(vec![Op::Set(id.at("name"), Value::Text("変更後".into()))])
+    };
+    d.start_job("変更", work);
+    wait(&mut h, |s| s.doc.as_ref().unwrap().jobs.is_empty());
+    assert_eq!(doc(&h).editor.project().layers()[0].name, "変更後");
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.history(true);
+    assert_eq!(d.editor.project().layers()[0].name, original);
+    d.start_job("変更", work);
+    d.add_layer();
+    wait(&mut h, |s| s.doc.as_ref().unwrap().jobs.is_empty());
+    assert_eq!(doc(&h).editor.project().layers()[0].name, original);
+    assert!(doc(&h).error.contains("作品が変わった"));
+    h.state_mut()
+        .doc
+        .as_mut()
+        .unwrap()
+        .start_job("失敗例", |_| Err("読み取れません".into()));
+    wait(&mut h, |s| s.doc.as_ref().unwrap().jobs.is_empty());
+    assert!(doc(&h).error.contains("読み取れません"));
+    let (tx, rx) = std::sync::mpsc::channel();
+    h.state_mut()
+        .doc
+        .as_mut()
+        .unwrap()
+        .start_job("待機", move |p| {
+            while !p.cancelled() {
+                std::thread::sleep(Duration::from_millis(5))
+            }
+            tx.send(()).unwrap();
+            Ok(vec![])
+        });
+    h.state_mut().leave(Exit::Home);
+    assert_eq!(h.state().dialog, Some(Dialog::Jobs));
+    h.run_steps(4);
+    click(&mut h, "処理を取りやめて閉じる");
+    rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    wait(&mut h, |s| s.doc.is_none());
+}
+
+#[test]
+fn registered_screen_sections_and_components() {
+    use theo_core::{Id, Kind, Op, Value};
+    let mut r = Registry::default();
+    doc::register(&mut r);
+    r.section(Kind::Layer, "見た目", &["opacity"]);
+    r.screen("test", "資料", |_, _| {});
+    let d = Doc::new(
+        root(),
+        Project::new("試験".into(), 320, 200).unwrap(),
+        false,
+    );
+    let mut h = Harness::builder().with_context_setup(style).build_ui_state(
+        move |ui, d: &mut Doc| {
+            d.switch_screen(ui, &r);
+            d.show_fields(ui, &r);
+        },
+        d,
+    );
+    h.get_by_label("見た目");
+    assert!(h.query_by_label("置いた値").is_none());
+    h.get_by_label("資料").click();
+    h.run_steps(3);
+    assert_eq!(h.state().screen_id(), "test");
+    let row = registry::Row {
+        field: theo_core::fields::lookup(&Id(Kind::Object, 1).at("size")).unwrap(),
+        ids: vec![Id(Kind::Object, 1), Id(Kind::Object, 2)],
+        value: Value::Vec3([1., 2., 3.]),
+        mixed: true,
+        different: [true, false, true, false],
+        values: vec![Value::Vec3([1., 2., 3.]), Value::Vec3([4., 2., 5.])],
+        source: "置いた値",
+    };
+    let ops = row.component_ops(0, 7.);
+    assert!(matches!(&ops[0],Op::Set(_,Value::Vec3(v)) if *v==[7.,2.,3.]));
+    assert!(matches!(&ops[1],Op::Set(_,Value::Vec3(v)) if *v==[7.,2.,5.]));
+}
+#[test]
+fn registered_draft_drag() {
+    let mut h = Harness::builder().with_context_setup(style).build_ui_state(
+        |ui, s: &mut (i32, usize, Pos2)| {
+            if registry::draft(
+                ui,
+                &mut s.0,
+                |ui, v| {
+                    let label = ui.label("数値");
+                    let r = ui
+                        .add(DragValue::new(v).speed(1.).range(0..=15))
+                        .labelled_by(label.id);
+                    s.2 = r.rect.center();
+                    r
+                },
+                false,
+            ) {
+                s.1 += 1;
+            }
+        },
+        (1, 0, Pos2::ZERO),
+    );
+    for cancel in [true, false] {
+        let a = h.state().2;
+        h.hover_at(a);
+        h.step();
+        h.drag_at(a);
+        h.step();
+        for x in [10., 20., 30.] {
+            h.hover_at(a + vec2(x, 0.));
+            h.step();
+            assert_eq!(h.state().1, 0);
+        }
+        if cancel {
+            h.key_press(Key::Escape);
+            h.step();
+        }
+        h.drop_at(a + vec2(30., 0.));
+        h.run_steps(3);
+        assert_eq!(h.state().0, if cancel { 1 } else { 15 });
+        assert_eq!(h.state().1, usize::from(!cancel));
+    }
+}
+
+#[test]
+fn registered_text_commit() {
+    let mut h = Harness::builder().with_context_setup(style).build_ui_state(
+        |ui, s: &mut (String, usize)| {
+            let label = ui.label("名称");
+            if registry::draft(
+                ui,
+                &mut s.0,
+                |ui, v| ui.text_edit_singleline(v).labelled_by(label.id),
+                false,
+            ) {
+                s.1 += 1;
+            }
+        },
+        (String::new(), 0),
+    );
+    h.get_by_label("名称").click();
+    h.run_steps(3);
+    for t in ["A", "B"] {
+        h.event(Event::Text(t.into()));
+        h.step();
+        assert_eq!(h.state().1, 0);
+    }
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert_eq!(h.state(), &("AB".to_owned(), 1));
 }

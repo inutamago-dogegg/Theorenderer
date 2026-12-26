@@ -19,6 +19,8 @@ use theo_core::{
     Edit, Editor, Project,
     storage::{self, Mode},
 };
+mod incoming;
+mod jobs;
 mod registry;
 use registry::{REG, Registry};
 mod commands;
@@ -67,6 +69,7 @@ pub fn run() -> eframe::Result {
         ));
     }
     let opts = eframe::NativeOptions {
+        clipboard_shortcuts: incoming::native_shortcuts(),
         viewport: ViewportBuilder::default()
             .with_inner_size([1280., 800.])
             .with_min_inner_size([960., 600.]),
@@ -247,6 +250,7 @@ impl Gpu {
 }
 #[derive(PartialEq, Clone, Copy, Debug)]
 enum Dialog {
+    Jobs,
     New,
     Open,
     Blocked,
@@ -303,8 +307,9 @@ impl eframe::App for Studio {
             self.replay = Some(r);
         }
     }
-    #[cfg(feature = "replay")]
-    fn raw_input_hook(&mut self, _: &Context, input: &mut RawInput) {
+    fn raw_input_hook(&mut self, ctx: &Context, input: &mut RawInput) {
+        incoming::clipboard(ctx, input, self.doc.is_some() && self.dialog.is_none());
+        #[cfg(feature = "replay")]
         if let Some(r) = &mut self.replay {
             r.input(input)
         }
@@ -475,6 +480,10 @@ impl Studio {
         self.leaving = Some(dest);
         self.alternate = None;
         if let Some(d) = &mut self.doc {
+            if !d.jobs.is_empty() {
+                self.dialog = Some(Dialog::Jobs);
+                return;
+            }
             d.flush(None);
             self.after_save = true
         } else {
@@ -742,6 +751,7 @@ impl Studio {
         }
         if let Some(d) = &mut self.doc {
             d.poll(&ctx);
+            d.poll_jobs(&ctx);
             if d.conflict && !self.after_save {
                 self.dialog = Some(Dialog::Blocked);
                 d.conflict = false;
@@ -794,6 +804,7 @@ impl Studio {
         header(ui, |ui| {
             brand(ui);
             ui.label("作品一覧");
+            self.samples(ui, &REG);
         });
         CentralPanel::default()
             .frame(
@@ -995,6 +1006,7 @@ impl Studio {
                     brand(ui);
                 }
                 ui.separator();
+                d.switch_screen(ui, &REG);
                 let w = (ui.available_width() - 500.).clamp(50., 320.);
                 self.title
                     .field(ui, &d.path, &d.editor.project().name, w, false);
@@ -1020,6 +1032,9 @@ impl Studio {
                 .resizable(false)
                 .frame(Frame::new().fill(Color32::from_rgb(228, 225, 218)))
                 .show(ui, |ui| d.toolbar(ui));
+        }
+        if !d.jobs.is_empty() {
+            Panel::bottom("jobs").show(ui, |ui| d.job_list(ui));
         }
         if !d.solo || !d.error.is_empty() && d.hidden.is_none() {
             Panel::bottom("status")
@@ -1152,6 +1167,28 @@ impl Studio {
                         self.dialog = None
                     }
                 }
+                Dialog::Jobs => {
+                    let d = self.doc.as_mut().unwrap();
+                    if d.jobs.is_empty() {
+                        ui.label("処理が終わりました。");
+                    } else {
+                        ui.heading("処理が続いています");
+                        d.job_list(ui);
+                    }
+                    if ui
+                        .button(if d.jobs.is_empty() {
+                            "閉じる"
+                        } else {
+                            "処理を取りやめて閉じる"
+                        })
+                        .clicked()
+                    {
+                        d.jobs.clear();
+                        if let Some(dest) = self.leaving.take() {
+                            self.leave(dest)
+                        }
+                    }
+                }
                 Dialog::Commands => self.commands(ui),
             }
             if !self.error.is_empty() {
@@ -1160,7 +1197,7 @@ impl Studio {
             if self.dialog == Some(kind)
                 && ui
                     .button(match kind {
-                        Dialog::Blocked => "編集に戻る",
+                        Dialog::Jobs | Dialog::Blocked => "編集に戻る",
                         Dialog::Commands => "閉じる",
                         _ => "キャンセル",
                     })
