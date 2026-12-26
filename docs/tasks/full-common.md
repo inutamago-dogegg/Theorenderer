@@ -1,7 +1,8 @@
 # F1〜F6 に共通の決まり
 
-読む順: `docs/Theorenderer-Full-Plan.md`、`docs/Theorenderer-Core.md`(土台の入口)、`docs/Theorenderer-Feature-List.md` の担当の番号、`.claude/skills/theo-workflow/ui-check.md`、依頼文に挙げた設計書。
+読む順: `docs/Theorenderer-Purpose.md`(軸。最初に読む)、`docs/Theorenderer-Full-Plan.md`、`docs/Theorenderer-Core.md`(土台の入口)、`docs/Theorenderer-Feature-List.md` の担当の番号、`.claude/skills/theo-workflow/ui-check.md`、依頼文に挙げた設計書。
 
+- **軸から考える。** 作る前に、担当の機能ごとに「絵を作る人のどの瞬間の、どの問いのために要るか」を一文で書く。書けないものは作らず、理由を報告する。画面の置き方、初めの値、文言も、その一文から決める。番号を埋めることは目標にしない。
 - **目的は、本人が一つの作品を作り切れること。** 機能があることではなく、依頼文の「通す作業」が最初から最後までできることを完了とする。
 - 担当の番号は「先に通す」と「続けて足す」に分けてある。先に通すものを保存と復帰まで終えてcommitし、続けて足すものへ進む。できなかった番号は理由を添えて一覧に残す。黙って減らさない。
 - 値は、土台の値の表に足す。設定欄、キー、ノード、案、AIのどこからでも動く形にし、別の持ち方を作らない。
