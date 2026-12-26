@@ -3283,6 +3283,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "theo-assist"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "theo-core",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "theo-core"
 version = "0.1.0"
 dependencies = [
