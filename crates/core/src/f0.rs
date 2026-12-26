@@ -463,3 +463,148 @@ fn t07_history() {
 
 mod compare;
 mod disk;
+
+// 旧試験のバイト列も製品と同じ経路でファイルにする。
+impl Op {
+    #[allow(non_snake_case)]
+    fn Asset(item: Item, bytes: Arc<Vec<u8>>) -> Self {
+        let root = path();
+        fs::create_dir(&root).unwrap();
+        let source = root.join("input");
+        fs::write(&source, bytes.as_slice()).unwrap();
+        storage::import_asset(&root, &source, item)
+            .unwrap()
+            .finish()
+            .unwrap()
+    }
+}
+impl Project {
+    fn asset(&self, id: Id) -> std::io::Result<Vec<u8>> {
+        use std::io::Read;
+        let mut data = Vec::new();
+        self.asset_file(id)
+            .unwrap()
+            .open_verified()?
+            .read_to_end(&mut data)?;
+        Ok(data)
+    }
+}
+
+#[test]
+fn asset_lifecycle() {
+    use std::io::{Read, Seek, SeekFrom};
+    let root = path();
+    let mut e = basic();
+    save(&root, e.project(), Create, |_| Ok(())).unwrap();
+    let source = root.join("input");
+    let item = global(PIC).with("type", Choice("image".into()));
+    let import = || storage::import_asset(&root, &source, item.clone()).unwrap();
+    assert!(import().finish().is_err());
+    fs::File::create(&source)
+        .unwrap()
+        .set_len(64 << 20)
+        .unwrap();
+    let job = import();
+    job.cancel();
+    assert!(job.finish().is_err());
+    fs::write(&source, b"abcd").unwrap();
+    let op = import().finish().unwrap();
+    e.manual(vec![op]).unwrap();
+    save(&root, e.project(), Save, |_| Ok(())).unwrap();
+    e.undo();
+    assert!(e.project().asset_file(PIC).is_err());
+    for _ in 0..2 {
+        save(&root, e.project(), Save, |_| Ok(())).unwrap();
+    }
+    e.redo();
+    let (mut file, verification) = e.project().asset_file(PIC).unwrap().open_checked().unwrap();
+    file.seek(SeekFrom::Start(2)).unwrap();
+    let mut tail = [0; 2];
+    file.read_exact(&mut tail).unwrap();
+    assert_eq!(&tail, b"cd");
+    verification.join().unwrap().unwrap();
+    drop(file);
+    save(&root, e.project(), Save, |_| Ok(())).unwrap();
+    let dir = root.join("assets");
+    let file = dir.join(digest(b"abcd"));
+    fs::write(&file, b"bad!").unwrap();
+    assert!(
+        open(&root)
+            .unwrap()
+            .asset_file(PIC)
+            .unwrap()
+            .open_verified()
+            .is_err()
+    );
+    assert!(import().finish().is_err());
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+    fs::write(&file, b"x").unwrap();
+    assert_eq!(open(&root).unwrap().asset_issues()[0].0, PIC);
+    fs::remove_file(file).unwrap();
+    let p = open(&root).unwrap();
+    assert_eq!(p.asset_issues()[0].0, PIC);
+    assert!(p.item(A).is_ok());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(windows)]
+fn peak_rss() -> usize {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn K32GetProcessMemoryInfo(handle: isize, counters: *mut usize, size: u32) -> i32;
+    }
+    // PROCESS_MEMORY_COUNTERS の先頭は DWORD 2個、次が PeakWorkingSetSize。
+    let mut counters = [0usize; 10];
+    let size = 8 + size_of::<[usize; 8]>();
+    // 現在のプロセスの疑似ハンドルと、構造体全体を収める領域を渡す。
+    assert_ne!(
+        unsafe { K32GetProcessMemoryInfo(-1, counters.as_mut_ptr(), size as u32) },
+        0
+    );
+    counters[8 / size_of::<usize>()]
+}
+#[test]
+fn asset_open_cost() {
+    use std::time::Instant;
+    let mut medians = Vec::new();
+    for bytes in [1u64 << 20, 3 << 30] {
+        let root = path();
+        let mut e = basic();
+        save(&root, e.project(), Create, |_| Ok(())).unwrap();
+        let dir = root.join("assets");
+        fs::create_dir(&dir).unwrap();
+        let hash = "0".repeat(64);
+        let file = dir.join(&hash);
+        fs::File::create(&file).unwrap().set_len(bytes).unwrap();
+        let data = AssetFile::new(file, hash, bytes);
+        e.manual(vec![Op::Imported(
+            global(PIC).with("type", Choice("image".into())),
+            data,
+        )])
+        .unwrap();
+        save(&root, e.project(), Save, |_| Ok(())).unwrap();
+        #[cfg(windows)]
+        let before = peak_rss();
+        let mut times = vec![];
+        for _ in 0..5 {
+            let start = Instant::now();
+            let (writer, state) = Writer::open(root.clone()).unwrap();
+            assert!(state.project.asset_issues().is_empty());
+            times.push(start.elapsed());
+            assert_eq!(state.project.asset_file(PIC).unwrap().bytes(), bytes);
+            drop(writer);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        times.sort();
+        medians.push(times[2]);
+        println!("{bytes} bytes: {:?}", times[2]);
+        #[cfg(windows)]
+        {
+            let peak = peak_rss();
+            println!("peak RSS {before} -> {peak}");
+            assert!(peak - before < 512 << 20);
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+    assert!(medians[1] < medians[0] * 100 + std::time::Duration::from_secs(2));
+}

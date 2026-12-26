@@ -3,8 +3,10 @@ use publish::{protect, publish};
 mod writer;
 use writer::Lease;
 pub use writer::{CONFLICT, Receipt, Writer};
+mod asset;
 mod guard;
 mod parts;
+pub use asset::{AssetFile, AssetImport, import_asset};
 mod tiles;
 use super::*;
 use std::{

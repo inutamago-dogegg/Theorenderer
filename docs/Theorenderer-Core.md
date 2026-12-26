@@ -130,6 +130,12 @@ Change = Batch(previous) | Paint(layer, tiles, revision) | Restore(previous)
 
 ## 6　形式版2で、保存した時点と続きの両方を守る
 
+### 長い動画や大きなGLBを使う
+
+- 作品を作成後、`storage::import_asset(作品フォルダ, 元ファイル, 素材のItem)` で裏で写しながらSHA-256を求める。`AssetImport::cancel` で中断する。`is_finished` の後、`finish` が成功したときだけ返った `Op::Imported` を `Editor::manual` に一件渡す。形式2の案では従来の `Asset` と `imports` を使う。
+- 開いたら `Project::asset_issues()` で欠落や長さの違う素材のIDとエラーを得る。ほかの素材は使える。`Project::asset_file(id)` の `open_checked()` が返すファイルを必要な位置から読み、並行する照合の結果を受け取ってから確定する。先に全照合する場合は裏で `open_verified()` を呼ぶ。
+- 同じ作品への保存では素材を読み直さない。外部変更は長さと更新時刻で監視する。別の場所へは照合しながら写す。取り消しや案からの再利用に備え、保存後の掃除でも素材は消さない。
+
 | 作品内の場所 | 内容 |
 |---|---|
 | `project.json`、`recovery.json` | 保存版と続きの入口。形式版2、作品ID、発行上限、保存世代、作品版、名前と出力設定、各ファイルの相対位置・長さ・検査値。続きには元の保存世代も記す |
