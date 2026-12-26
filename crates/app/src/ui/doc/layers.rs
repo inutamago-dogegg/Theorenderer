@@ -124,7 +124,11 @@ impl Doc {
             .inner;
         let i = self.selected_index();
         let l = &self.editor.project().layers()[i];
-        let mut alpha = self.opacity.unwrap_or(l.opacity);
+        let mut alpha = self.opacity.unwrap_or_else(|| {
+            self.editor
+                .project()
+                .opacity(l, self.editor.project().workspace.time)
+        });
         ui.spacing_mut().slider_width = (ui.available_width() - 75.).clamp(40., 160.);
         if percent_slider(ui, &mut alpha, Some(heading), "レイヤーの不透明度") && !self.cancelled
         {
@@ -168,14 +172,23 @@ impl Doc {
                 let eye_name = format!(
                     "『{}』を{}",
                     l.name,
-                    if l.visible { "隠す" } else { "表示" }
+                    if motion::visible(p, l.id, l.visible) {
+                        "隠す"
+                    } else {
+                        "表示"
+                    }
                 );
                 let mut area = ui.new_child(
                     UiBuilder::new()
                         .id_salt(("eye", l.id))
                         .max_rect(Rect::from_center_size(at + vec2(18., 0.), vec2(27., 26.))),
                 );
-                let eye = icon(&mut area, Icon::Eye(l.visible), &eye_name, true);
+                let eye = icon(
+                    &mut area,
+                    Icon::Eye(motion::visible(p, l.id, l.visible)),
+                    &eye_name,
+                    true,
+                );
                 #[cfg(feature = "replay")]
                 {
                     replay::mark(&format!("eye{}", l.id), &eye);

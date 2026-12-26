@@ -159,7 +159,11 @@ impl Doc {
                 .unwrap_or_else(initial);
         let mut doc = Self {
             jobs: vec![],
-            state: Default::default(),
+            state: {
+                let mut view = registry::View::default();
+                view.motion = motion::State::load(layout);
+                view
+            },
             dormant: serde_json::from_value(layout["dormant"].clone()).unwrap_or_default(),
             brush_drag: None,
             brush_cancelled: false,
@@ -337,6 +341,7 @@ impl Doc {
     }
     fn layout(&self) -> serde_json::Value {
         let mut layout = serde_json::json!({"dock":self.dock,"hand":self.hand,"places":self.places,"other":self.other});
+        motion::save(self, &mut layout);
         if !self.dormant.is_empty() {
             layout["dormant"] = serde_json::json!(self.dormant);
         }
@@ -487,6 +492,9 @@ impl Doc {
         self.reveal = true;
     }
     pub fn toggle(&mut self, id: u64) {
+        if motion::toggle_visibility(self, id) {
+            return;
+        }
         match self.editor.toggle_visibility(id) {
             Ok(()) => {
                 if self.hidden.is_some() {
@@ -816,13 +824,18 @@ impl Doc {
             let p = self.editor.project();
             if p.layers()
                 .iter()
-                .any(|l| l.id == p.workspace.selected && l.opacity != v)
+                .any(|l| l.id == p.workspace.selected && p.opacity(l, p.workspace.time) != v)
             {
-                self.edit(Edit::Opacity(v));
+                motion::opacity(self, v);
             }
         }
     }
     fn settings(&mut self, ui: &mut Ui) {
+        if self.state.motion.open {
+            motion::target(self, ui);
+            ScrollArea::vertical().show(ui, |ui| self.field_rows(ui));
+            return;
+        }
         self.field_rows(ui);
         let compact = ui.available_height() < 230.;
         if compact {

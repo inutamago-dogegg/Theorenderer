@@ -108,6 +108,24 @@ impl Key {
         self.target.at(&self.property)
     }
 }
+impl Editor {
+    pub fn set_fps(&mut self, fps: Time) -> Checked<()> {
+        if !fps.valid() || fps.seconds() <= 0. {
+            return Err(INVALID);
+        }
+        let mut next = self.project().clone();
+        next.fps = Some(fps);
+        next.revision = next.revision.checked_add(1).ok_or(INVALID)?;
+        self.commit(next);
+        Ok(())
+    }
+}
+impl Project {
+    /// 値ごと、時刻順に並んだキー。時間欄も評価と同じ列を読む。
+    pub fn motion_keys(&self) -> &[Key] {
+        &self.motion.keys
+    }
+}
 impl Motion {
     pub fn track(&self, a: &Addr) -> &[Key] {
         let before = self

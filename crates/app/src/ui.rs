@@ -603,7 +603,7 @@ impl Studio {
             return;
         }
         if let Some(d) = &mut self.doc
-            && d.registered_key(ctx)
+            && (motion::keyboard(d, ctx) || d.registered_key(ctx))
         {
             return;
         }
@@ -990,6 +990,7 @@ impl Studio {
     }
     fn work(&mut self, ui: &mut Ui) {
         let d = self.doc.as_mut().unwrap();
+        motion::tick(d, ui);
         if d.refresh {
             let mut texture = d.texture;
             let p = d.displayed();
@@ -1041,6 +1042,7 @@ impl Studio {
                 .frame(Frame::new().fill(Color32::from_rgb(228, 225, 218)))
                 .show(ui, |ui| d.toolbar(ui));
         }
+        motion::panel(d, ui);
         if !d.jobs.is_empty() {
             Panel::bottom("jobs").show(ui, |ui| d.job_list(ui));
         }
@@ -1054,6 +1056,7 @@ impl Studio {
                         ui.spacing_mut().interact_size.y = 23.;
                         ui.add_space(10.);
                         ui.visuals_mut().override_text_color = Some(WHITE);
+                        motion::toggle(d, ui);
                         ui.label(format!(
                             "表示倍率 {:.0} %",
                             d.editor.project().workspace.zoom * 100.
