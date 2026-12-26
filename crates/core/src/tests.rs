@@ -226,6 +226,8 @@ fn revisions_and_interruption() {
     let root = root();
     let mut p = sample();
     save(&root, &p, Create, |_| Ok(())).unwrap();
+    // 新規作成は別の作品IDになるので、実際に保存した版と比較する。
+    let first_save = p.clone();
     let unknown = root.join("revision-99");
     fs::create_dir(&unknown).unwrap();
     fs::write(unknown.join("user"), "x").unwrap();
@@ -241,13 +243,13 @@ fn revisions_and_interruption() {
             .is_err()
         );
         assert_eq!(open(&root).unwrap(), p);
-        assert_eq!(previous(&root).unwrap(), sample());
+        assert_eq!(previous(&root).unwrap(), first_save);
     }
     for _ in 0..3 {
         save(&root, &p, Recovery, |_| Ok(())).unwrap();
     }
     assert_eq!(recover(&root).unwrap(), p);
-    assert_eq!(previous(&root).unwrap(), sample());
+    assert_eq!(previous(&root).unwrap(), first_save);
     assert_eq!(
         fs::read_dir(&root)
             .unwrap()

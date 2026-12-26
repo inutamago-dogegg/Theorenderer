@@ -1,0 +1,691 @@
+use super::*;
+use doc::Tab;
+use theo_core::{
+    Id as Item, Kind, Op, Source, Time, Value,
+    fields::{Field, fields_for},
+};
+pub type Draw = fn(&mut Doc, &mut Ui);
+pub type Run = fn(&mut Doc);
+type MarkInput = fn(&mut Doc, Rect, Gesture);
+type Action = fn(&mut Doc, &mut Ui, &Row);
+pub struct Pane {
+    pub tab: Tab,
+    pub name: &'static str,
+    pub draw: Draw,
+}
+pub struct Tool {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub key: Key,
+    pub aliases: &'static str,
+    pub activate: Run,
+}
+#[cfg_attr(not(test), allow(dead_code))]
+pub struct Command {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub screen: Option<&'static str>,
+    pub key: Option<KeyboardShortcut>,
+    pub run: Run,
+}
+#[cfg_attr(not(test), allow(dead_code))]
+pub struct Mark {
+    pub id: &'static str,
+    pub order: i32,
+    pub paint: fn(&Doc, &Painter, Rect),
+    pub hit: fn(&Doc, Rect, Pos2) -> bool,
+    pub input: MarkInput,
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Gesture {
+    Start(Pos2),
+    Move(Pos2),
+    End(Pos2),
+    Cancel,
+}
+#[derive(Default)]
+pub struct Registry {
+    pub samples: Vec<Sample>,
+    pub receivers: Vec<incoming::Receiver>,
+    sections: Vec<(Kind, &'static str, &'static [&'static str])>,
+    pub panes: Vec<Pane>,
+    pub screens: Vec<(&'static str, Draw, &'static str)>,
+    pub tools: Vec<Tool>,
+    pub commands: Vec<Command>,
+    pub marks: Vec<Mark>,
+    pub actions: Vec<(&'static str, Action)>,
+}
+#[cfg_attr(not(test), allow(dead_code))]
+impl Registry {
+    pub fn sample(&mut self, s: Sample) {
+        assert!(!self.samples.iter().any(|x| x.name == s.name));
+        self.samples.push(s)
+    }
+    pub fn receiver(&mut self, r: incoming::Receiver) {
+        assert!(
+            !self
+                .receivers
+                .iter()
+                .any(|x| x.target == r.target && x.kind == r.kind)
+        );
+        self.receivers.push(r)
+    }
+    pub fn section(&mut self, kind: Kind, title: &'static str, names: &'static [&'static str]) {
+        assert!(
+            !self
+                .sections
+                .iter()
+                .any(|(k, t, ns)| *k == kind
+                    && (*t == title || names.iter().any(|n| ns.contains(n))))
+        );
+        self.sections.push((kind, title, names))
+    }
+    pub fn pane(&mut self, tab: Tab, name: &'static str, draw: Draw) {
+        assert!(!self.panes.iter().any(|p| p.tab == tab));
+        self.panes.push(Pane { tab, name, draw })
+    }
+    pub fn screen(&mut self, id: &'static str, name: &'static str, draw: Draw) {
+        assert!(!self.screens.iter().any(|p| p.0 == id));
+        self.screens.push((id, draw, name))
+    }
+    pub fn tool(&mut self, t: Tool) {
+        assert!(!self.tools.iter().any(|p| p.id == t.id));
+        self.tools.push(t)
+    }
+    pub fn command(&mut self, c: Command) {
+        assert!(!self.commands.iter().any(|p| p.id == c.id));
+        self.commands.push(c)
+    }
+    pub fn mark(&mut self, m: Mark) {
+        assert!(!self.marks.iter().any(|p| p.id == m.id));
+        self.marks.push(m);
+        self.marks.sort_by_key(|m| m.order)
+    }
+    pub fn row_action(&mut self, id: &'static str, a: Action) {
+        assert!(!self.actions.iter().any(|p| p.0 == id));
+        self.actions.push((id, a))
+    }
+    pub fn validate(&self) {
+        let mut keys: Vec<(Option<&'static str>, KeyboardShortcut)> = vec![];
+        let mut bind = |scope: Option<&'static str>, mut k: KeyboardShortcut| {
+            if !cfg!(target_os = "macos") && k.modifiers.ctrl {
+                k.modifiers.ctrl = false;
+                k.modifiers.command = true
+            }
+            assert!(
+                !keys
+                    .iter()
+                    .any(|(s, x)| *x == k && (s.is_none() || scope.is_none() || *s == scope)),
+                "キーが重複しています {k:?}"
+            );
+            keys.push((scope, k))
+        };
+        for k in [Key::K, Key::S, Key::Z, Key::Y] {
+            bind(None, KeyboardShortcut::new(Modifiers::COMMAND, k))
+        }
+        for k in [
+            Key::Space,
+            Key::Tab,
+            Key::Escape,
+            Key::OpenBracket,
+            Key::CloseBracket,
+        ]
+        .into_iter()
+        .chain(self.tools.iter().map(|t| t.key))
+        {
+            bind(None, KeyboardShortcut::new(Modifiers::NONE, k))
+        }
+        for c in &self.commands {
+            if let Some(k) = c.key {
+                bind(c.screen, k)
+            }
+        }
+    }
+}
+pub static REG: std::sync::LazyLock<Registry> = std::sync::LazyLock::new(|| {
+    let mut r = Registry::default();
+    doc::register(&mut r);
+    scene::register(&mut r);
+    drawing::register(&mut r);
+    motion::register(&mut r);
+    nodes::register(&mut r);
+    references::register(&mut r);
+    compare::register(&mut r);
+    r.validate();
+    r
+});
+#[derive(Default)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub struct View {
+    // 各機能はここに pub scene: scene::State, のように一行追加する。State は機能内で Default を実装する。
+    pub screen: Option<&'static str>,
+    pub tool: Option<&'static str>,
+    pub(super) selection: Vec<Item>,
+    pub groups: Vec<Item>,
+    pub playing: bool,
+    pub owner: Option<(MarkInput, Rect)>,
+    preview: Option<Preview>,
+    cache: theo_core::Cache,
+}
+impl Doc {
+    pub fn screen_id(&self) -> &'static str {
+        self.state.screen.unwrap_or("canvas")
+    }
+    pub fn activate(&mut self, t: &Tool) {
+        self.state.tool = Some(t.id);
+        (t.activate)(self)
+    }
+    pub fn registered_key(&mut self, ctx: &Context) -> bool {
+        for c in &REG.commands {
+            if c.screen.is_none_or(|s| s == self.screen_id())
+                && let Some(k) = c.key
+                && ctx.input_mut(|i| i.consume_shortcut(&k))
+            {
+                (c.run)(self);
+                return true;
+            }
+        }
+        if let Some(t) = REG.tools.iter().find(|t| {
+            ctx.input(|i| !i.modifiers.command && !i.modifiers.ctrl && i.key_pressed(t.key))
+        }) {
+            self.activate(t);
+            return true;
+        }
+        false
+    }
+    pub fn select(&mut self, ids: impl IntoIterator<Item = Item>) {
+        self.cancel_preview();
+        let mut seen = std::collections::BTreeSet::new();
+        self.state.selection = ids.into_iter().filter(|id| seen.insert(*id)).collect();
+        if let Some(Item(Kind::Layer, id)) = self.state.selection.first().copied()
+            && self.editor.project().layers().iter().any(|l| l.id == id)
+        {
+            self.editor.workspace().selected = id;
+            if self.state.selection.len() == 1 {
+                self.state.selection.clear();
+            }
+        }
+    }
+    pub fn selection(&self) -> Vec<Item> {
+        if self.state.selection.is_empty() {
+            vec![Item(Kind::Layer, self.editor.project().workspace.selected)]
+        } else {
+            self.state.selection.clone()
+        }
+    }
+    pub fn cancel_mark(&mut self) {
+        if let Some((input, image)) = self.state.owner.take() {
+            self.cancel_preview();
+            input(self, image, Gesture::Cancel)
+        }
+    }
+    pub fn marks(
+        &mut self,
+        marks: &[Mark],
+        painter: &Painter,
+        image: Rect,
+        pressed: bool,
+        down: bool,
+        pos: Pos2,
+    ) -> bool {
+        for m in marks {
+            (m.paint)(self, painter, image)
+        }
+        if self.state.owner.is_none()
+            && pressed
+            && !self.painting
+            && let Some(i) = marks.iter().rposition(|m| (m.hit)(self, image, pos))
+        {
+            self.state.owner = Some((marks[i].input, image));
+            (marks[i].input)(self, image, Gesture::Start(pos));
+            if down {
+                return true;
+            }
+        }
+        if let Some((input, start)) = self.state.owner {
+            if !down {
+                self.state.owner = None
+            }
+            input(
+                self,
+                start,
+                if down {
+                    Gesture::Move(pos)
+                } else {
+                    Gesture::End(pos)
+                },
+            );
+            return true;
+        }
+        false
+    }
+}
+pub struct Row {
+    pub field: &'static Field,
+    pub ids: Vec<Item>,
+    pub value: Value,
+    pub(super) values: Vec<Value>,
+    pub(super) different: [bool; 4],
+    pub mixed: bool,
+    pub source: &'static str,
+}
+fn source(s: &Source) -> &'static str {
+    match s {
+        Source::Placed => "置いた値",
+        Source::Shared(_) => "共有",
+        Source::Keys(_) => "キー",
+        Source::Wire(..) | Source::Node(_) => "計算",
+        Source::Correction(_) => "手で補正",
+    }
+}
+impl Doc {
+    pub fn rows(&mut self) -> Vec<Row> {
+        let ids = self.selection();
+        let Some(&first) = ids.first() else {
+            return vec![];
+        };
+        let p = self
+            .state
+            .preview
+            .as_ref()
+            .map_or_else(|| self.editor.project(), |v| &v.project);
+        let stage = p
+            .stage_of(first)
+            .ok()
+            .flatten()
+            .unwrap_or(p.layers()[self.selected_index()].stage);
+        let Ok(frame) = theo_core::evaluate(
+            p,
+            stage,
+            Time::Seconds {
+                seconds: p.workspace.time,
+            },
+            &mut self.state.cache,
+        ) else {
+            return vec![];
+        };
+        fields_for(first.0)
+            .filter_map(|field| {
+                let mut values = ids.iter().map(|id| frame.values.get(&id.at(field.name)));
+                let v = values.next()??;
+                let mut mixed = false;
+                let mut all = vec![v.value.clone()];
+                let mut different = [false; 4];
+                let mut stage = source(&v.source);
+                for other in values {
+                    let other = other?;
+                    mixed |= v.value != other.value;
+                    let mut next = other.value.clone();
+                    for (i, (a, b)) in parts(&mut all[0]).iter().zip(parts(&mut next)).enumerate() {
+                        different[i] |= a != b
+                    }
+                    all.push(next);
+                    if stage != source(&other.source) {
+                        stage = "複数の段"
+                    }
+                }
+                Some(Row {
+                    field,
+                    ids: ids.clone(),
+                    value: v.value.clone(),
+                    mixed,
+                    values: all,
+                    different,
+                    source: stage,
+                })
+            })
+            .collect()
+    }
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn set_row(&mut self, row: &Row, value: Value) {
+        self.apply_ops(row.ops(value))
+    }
+    pub(super) fn apply_ops(&mut self, ops: Vec<Op>) {
+        let rev = self.editor.project().revision;
+        match self.editor.manual(ops) {
+            Err(e) => self.error = e.into(),
+            Ok(()) if self.editor.project().revision != rev => self.changed(),
+            _ => {}
+        }
+    }
+    pub fn field_rows(&mut self, ui: &mut Ui) {
+        self.show_fields(ui, &REG)
+    }
+    pub(super) fn show_fields(&mut self, ui: &mut Ui, reg: &Registry) {
+        if self.state.selection.is_empty() && reg.actions.is_empty() && reg.sections.is_empty() {
+            return;
+        }
+        let rows = self.rows();
+        for &(kind, title, names) in &reg.sections {
+            let mut section = rows
+                .iter()
+                .filter(|r| r.field.kind == kind && names.contains(&r.field.name))
+                .peekable();
+            if section.peek().is_some() {
+                CollapsingHeader::new(title)
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        for row in section {
+                            self.show_row(ui, row, reg)
+                        }
+                    });
+            }
+        }
+        for row in &rows {
+            if !reg
+                .sections
+                .iter()
+                .any(|(k, _, names)| *k == row.field.kind && names.contains(&row.field.name))
+            {
+                self.show_row(ui, row, reg)
+            }
+        }
+    }
+    fn show_row(&mut self, ui: &mut Ui, row: &Row, reg: &Registry) {
+        ui.push_id((&row.ids, row.field.name), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let label = ui.label(row.field.label).id;
+                let mut value = row.value.clone();
+                let mut part = None;
+                let mut dragging = false;
+                let changed = match &mut value {
+                    Value::Number(x) => number(ui, x, row, row.mixed, 1., label, &mut dragging),
+                    Value::Int(x) => number(ui, x, row, row.mixed, 1., label, &mut dragging),
+                    Value::Bool(x) => ui
+                        .add(Checkbox::without_text(x).indeterminate(row.mixed))
+                        .labelled_by(label)
+                        .changed(),
+                    Value::Text(s) => draft(
+                        ui,
+                        s,
+                        |ui, s| {
+                            ui.add(TextEdit::singleline(s).hint_text(if row.mixed {
+                                "—"
+                            } else {
+                                ""
+                            }))
+                            .labelled_by(label)
+                        },
+                        row.mixed,
+                    ),
+                    Value::Choice(s) => {
+                        let mut chosen = false;
+                        if let theo_core::fields::Type::Choice(options) = row.field.ty {
+                            ComboBox::from_id_salt("choice")
+                                .selected_text(if row.mixed { "—" } else { s.as_str() })
+                                .show_ui(ui, |ui| {
+                                    for &o in options {
+                                        if ui.selectable_label(!row.mixed && s == o, o).clicked() {
+                                            *s = o.into();
+                                            chosen = true;
+                                        }
+                                    }
+                                })
+                                .response
+                                .labelled_by(label);
+                        }
+                        chosen
+                    }
+                    _ => {
+                        let labels = if matches!(value, Value::Color(_)) {
+                            ["R", "G", "B", "A"]
+                        } else {
+                            ["X", "Y", "Z", ""]
+                        };
+                        for (i, x) in parts(&mut value).iter_mut().enumerate() {
+                            let axis = ui.label(labels[i]).id;
+                            if ui
+                                .push_id(i, |ui| {
+                                    number(ui, x, row, row.different[i], 0.01, axis, &mut dragging)
+                                })
+                                .inner
+                            {
+                                part = Some(i);
+                            }
+                        }
+                        part.is_some()
+                    }
+                };
+                if changed && !ui.input(|i| i.key_pressed(Key::Escape)) {
+                    let ops = if let Some(i) = part {
+                        row.component_ops(i, parts(&mut value)[i])
+                    } else {
+                        row.ops(value)
+                    };
+                    if dragging {
+                        self.preview_ops(ops)
+                    } else {
+                        self.apply_ops(ops)
+                    }
+                }
+                if row.source != "置いた値" {
+                    ui.weak(row.source);
+                }
+                for (_, action) in &reg.actions {
+                    action(self, ui, row)
+                }
+            })
+        });
+    }
+}
+fn parts(v: &mut Value) -> &mut [f64] {
+    match v {
+        Value::Vec2(a) => a,
+        Value::Vec3(a) => a,
+        Value::Color(a) => a,
+        _ => &mut [],
+    }
+}
+impl Row {
+    fn ops(&self, value: Value) -> Vec<Op> {
+        self.ids
+            .iter()
+            .map(|id| Op::Set(id.at(self.field.name), value.clone()))
+            .collect()
+    }
+    pub(super) fn component_ops(&self, i: usize, x: f64) -> Vec<Op> {
+        self.ids
+            .iter()
+            .zip(&self.values)
+            .map(|(id, v)| {
+                let mut v = v.clone();
+                parts(&mut v)[i] = x;
+                Op::Set(id.at(self.field.name), v)
+            })
+            .collect()
+    }
+}
+fn number<T: emath::Numeric + Send + Sync + Default>(
+    ui: &mut Ui,
+    x: &mut T,
+    row: &Row,
+    mixed: bool,
+    speed: f64,
+    label: Id,
+    dragging: &mut bool,
+) -> bool {
+    let mut drag = DragValue::new(x)
+        .speed(speed)
+        .suffix(row.field.unit)
+        .update_while_editing(false);
+    if let Some((a, b)) = row
+        .field
+        .range
+        .or_else(|| matches!(row.field.ty, theo_core::fields::Type::Color).then_some((0., 1.)))
+    {
+        drag = drag.range(a..=b)
+    }
+    if mixed
+        && !ui.data(|d| {
+            d.get_temp::<bool>(ui.unique_id().with("active"))
+                .unwrap_or(false)
+        })
+    {
+        drag = drag.custom_formatter(|_, _| "—".into())
+    }
+    // 先頭と同じ値を明示的に入力した場合も、残りの選択に反映する。
+    let parsed = std::cell::Cell::new(false);
+    let mut response = if mixed {
+        ui.add(drag.custom_parser(|s| {
+            let n = s
+                .trim()
+                .replace('−', "-")
+                .parse::<f64>()
+                .ok()
+                .filter(|n| n.is_finite())?;
+            parsed.set(true);
+            Some(n)
+        }))
+    } else {
+        ui.add(drag)
+    };
+    if parsed.get() {
+        response.mark_changed()
+    }
+    let r = response.labelled_by(label);
+    *dragging |= r.dragged();
+    let active = r.dragged() || r.has_focus();
+    ui.data_mut(|d| {
+        d.insert_temp(ui.unique_id().with("active"), active);
+    });
+    r.changed()
+}
+// 確定まで入力欄だけに保持する。Esc 後はボタンを放すまで同じドラッグを無視する。
+pub(super) fn draft<T: Clone + Send + Sync + 'static + Default>(
+    ui: &mut Ui,
+    x: &mut T,
+    draw: impl FnOnce(&mut Ui, &mut T) -> Response,
+    empty: bool,
+) -> bool {
+    let id = ui.unique_id().with("draft");
+    let (mut v, mut dirty, mut cancelled) = ui
+        .data_mut(|d| d.remove_temp::<(T, bool, bool)>(id))
+        .unwrap_or_else(|| (if empty { T::default() } else { x.clone() }, false, false));
+    if cancelled {
+        v = x.clone()
+    }
+    if ui.input(|i| i.key_pressed(Key::Escape)) {
+        v = x.clone();
+    }
+    let r = draw(ui, &mut v);
+    dirty |= r.changed();
+    cancelled |= ui.input(|i| i.key_pressed(Key::Escape));
+    let active = r.dragged() || r.has_focus();
+    ui.data_mut(|d| {
+        d.insert_temp(ui.unique_id().with("active"), active);
+        if active {
+            d.insert_temp(id, (v.clone(), dirty, cancelled));
+        }
+    });
+    if !active && dirty && !cancelled {
+        *x = v;
+        true
+    } else {
+        false
+    }
+}
+
+pub struct Sample {
+    pub name: &'static str,
+    pub build: fn(&str) -> Result<Project, String>,
+}
+impl Studio {
+    pub(super) fn copy_sample(&mut self, s: &Sample) -> Result<(), String> {
+        fs::create_dir_all(&self.projects).map_err(|e| e.to_string())?;
+        let mut name = s.name.to_owned();
+        let mut n = 1;
+        while self
+            .projects
+            .join(creation::folder_name(&name))
+            .try_exists()
+            .map_err(|e| e.to_string())?
+        {
+            n += 1;
+            name = format!("{} {n}", s.name);
+        }
+        let p = (s.build)(&name)?;
+        let mut d = Doc::new(self.projects.join(creation::folder_name(&name)), p, false);
+        d.fit();
+        d.write(Mode::Create);
+        self.creating = Some(d);
+        Ok(())
+    }
+    pub(super) fn samples(&mut self, ui: &mut Ui, reg: &Registry) {
+        if reg.samples.is_empty() {
+            return;
+        }
+        ui.menu_button("見本",|ui|{for s in &reg.samples{
+            if ui.button(s.name).clicked(){
+                ui.close();
+                if let Err(e)=self.copy_sample(s){self.error=format!("見本を開けません。{e}。元の見本は残っています。もう一度お試しください。");}
+            }}
+        });
+    }
+}
+impl Doc {
+    pub(super) fn switch_screen(&mut self, ui: &mut Ui, reg: &Registry) {
+        if reg.screens.len() < 2 {
+            return;
+        }
+        for &(id, _, name) in &reg.screens {
+            if ui.selectable_label(self.screen_id() == id, name).clicked() && self.screen_id() != id
+            {
+                self.cancel_mark();
+                self.state.screen = Some(id)
+            }
+        }
+    }
+}
+// 仮の値は描画と評価だけが読む。保存・履歴は常に本体の Editor を使う。
+struct Preview {
+    project: Project,
+    ops: Vec<Op>,
+}
+impl Doc {
+    pub fn displayed(&self) -> &Project {
+        self.state
+            .preview
+            .as_ref()
+            .map_or_else(|| self.editor.project(), |p| &p.project)
+    }
+    pub fn preview_ops(&mut self, ops: Vec<Op>) {
+        let mut trial = Editor::new(self.editor.project().clone());
+        match trial.manual(ops.clone()) {
+            Ok(()) => {
+                self.state.preview = Some(Preview {
+                    project: trial.project().clone(),
+                    ops,
+                });
+                self.refresh = true;
+            }
+            Err(e) => {
+                self.cancel_preview();
+                self.error = e.into();
+            }
+        }
+    }
+    pub fn cancel_preview(&mut self) {
+        if self.state.preview.take().is_some() {
+            self.refresh = true;
+        }
+    }
+    pub fn commit_preview(&mut self) {
+        if let Some(p) = self.state.preview.take() {
+            self.refresh = true;
+            self.apply_ops(p.ops);
+        }
+    }
+    pub fn previewing(&self) -> bool {
+        self.state.preview.is_some()
+    }
+    pub(super) fn finish_field_drag(&mut self, ctx: &Context) {
+        if self.previewing() && self.state.owner.is_none() {
+            if ctx.input(|i| i.key_pressed(Key::Escape) || !i.focused) {
+                self.cancel_preview();
+                ctx.stop_dragging();
+            } else if ctx.input(|i| !i.pointer.primary_down()) {
+                self.commit_preview()
+            }
+        }
+    }
+}

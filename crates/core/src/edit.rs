@@ -1,0 +1,530 @@
+use super::*;
+use fields::lookup;
+use std::collections::BTreeSet as Set;
+use validate::ensure;
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub enum Origin {
+    Screen,
+    Cli,
+    Ai,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub enum Op {
+    Create(Item),
+    Remove(Id),
+    Set(Addr, Value),
+    Clear(Addr),
+    Move(Id, Option<Id>, i64),
+    Layer(Box<Layer>, usize),
+    PutKey(Key),
+    DropKey(u64),
+    PatchTiles(Id, Tiles),
+    Stop(Addr, Time),
+    #[serde(rename = "Asset")]
+    Imported(Item, AssetFile),
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Batch {
+    pub op_version: u32,
+    pub project_id: String,
+    pub base_rev: u64,
+    pub stage: Option<Id>,
+    pub origin: Origin,
+    pub fixed: Set<Id>,
+    pub scope: Option<Set<Id>>,
+    pub ops: Vec<(u64, Op)>,
+    #[serde(default, flatten)]
+    pub extra: Extra,
+}
+#[derive(Clone, Debug)]
+pub struct Grant {
+    pub origin: Origin,
+    pub scope: Option<Set<Id>>,
+    pub fixed: Set<Id>,
+    pub direct: bool,
+}
+impl Grant {
+    pub fn manual() -> Self {
+        Self {
+            origin: Origin::Screen,
+            scope: None,
+            fixed: Set::new(),
+            direct: true,
+        }
+    }
+}
+impl Project {
+    pub fn batch(&self, origin: Origin, ops: Vec<Op>) -> Batch {
+        Batch {
+            op_version: 1,
+            project_id: self.project_id.clone(),
+            base_rev: self.revision,
+            stage: None,
+            origin,
+            fixed: self.fixed(),
+            scope: None,
+            ops: ops
+                .into_iter()
+                .enumerate()
+                .map(|(n, o)| (n as u64 + 1, o))
+                .collect(),
+            extra: Extra::new(),
+        }
+    }
+    pub fn next_id(&self, k: Kind) -> Id {
+        Id(
+            k,
+            match k {
+                Kind::Layer => self.next,
+                Kind::Key => self.motion.last_id.saturating_add(1),
+                _ => self.issued.get(&k).copied().unwrap_or(0).saturating_add(1),
+            },
+        )
+    }
+    pub(crate) fn item_mut(&mut self, id: Id) -> Checked<&mut Item> {
+        Ok(Arc::make_mut(
+            Arc::make_mut(&mut self.world)
+                .items
+                .get_mut(&id)
+                .ok_or(MISSING)?,
+        ))
+    }
+    fn change_value(&mut self, a: &Addr, v: Value) -> Checked<()> {
+        let f = lookup(a)?;
+        f.check(&v)?;
+        if a.0.0 != Kind::Layer {
+            let item = self.item_mut(a.0)?;
+            if item.id.0 == Kind::Node && a.1 == "out" {
+                return Err(INVALID);
+            }
+            item.values.insert(a.1.clone(), v);
+            return Ok(());
+        }
+        let l = self
+            .layers
+            .iter_mut()
+            .find(|l| l.uid() == a.0)
+            .ok_or(MISSING)?;
+        match (a.1.as_str(), v) {
+            ("name", Value::Text(x)) => l.name = x,
+            ("opacity", Value::Number(x)) => {
+                l.opacity = x.round() as u8;
+                if x.fract() != 0. {
+                    l.values.insert("opacity".into(), Value::Number(x));
+                } else {
+                    l.values.remove("opacity");
+                }
+            }
+            ("visible", Value::Bool(x)) => l.visible = x,
+            ("fixed", Value::Bool(x)) => l.fixed = x,
+            ("parent", Value::Ref(x)) => l.parent = x,
+            ("mask", Value::Ref(x)) => l.mask = x,
+            ("clip", Value::Bool(x)) => l.clip = x,
+            ("protect_alpha", Value::Bool(x)) => l.protect_alpha = x,
+            ("blend", Value::Choice(x)) => {
+                l.blend = match x.as_str() {
+                    "Normal" => Blend::Normal,
+                    "Add" => Blend::Add,
+                    "Multiply" => Blend::Multiply,
+                    "Screen" => Blend::Screen,
+                    _ => return Err(INVALID),
+                }
+            }
+            (k, x) => {
+                l.values.insert(k.into(), x);
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn create(&mut self, i: Item) -> Checked<()> {
+        let id = i.id;
+        ensure(id.1 != 0 && id.1 < u64::MAX && id.1 >= self.next_id(id.0).1)?;
+        self.issued.insert(id.0, id.1);
+        Arc::make_mut(&mut self.world).items.insert(id, Arc::new(i));
+        Ok(())
+    }
+    fn perform(&mut self, o: &Op) -> Checked<()> {
+        match o {
+            Op::Create(i) => self.create(i.clone())?,
+            Op::Imported(i, data) => {
+                ensure(i.id.0 == Kind::Asset)?;
+                let mut meta = i.clone();
+                ensure(!data.hash.is_empty())?;
+                let hash = data.hash.clone();
+                meta.values
+                    .insert("content".into(), Value::Blob(hash.clone()));
+                meta.values
+                    .insert("bytes".into(), Value::Int(data.bytes as i64));
+                self.create(meta)?;
+                Arc::make_mut(&mut self.world)
+                    .assets
+                    .entry(hash)
+                    .or_insert_with(|| data.clone());
+            }
+            Op::Layer(l, idx) => {
+                ensure(l.id >= self.next && *idx <= self.layers.len() && l.tiles.is_empty())?;
+                self.next = l.id.checked_add(1).ok_or(INVALID)?;
+                self.layers.insert(*idx, l.as_ref().clone());
+                self.workspace.selected = l.id;
+            }
+            Op::Remove(id) if id.0 == Kind::Layer => {
+                if self.layers.len() == 1 {
+                    return Err("最後のレイヤーは削除できません。");
+                }
+                let n = self
+                    .layers
+                    .iter()
+                    .position(|l| l.uid() == *id)
+                    .ok_or(MISSING)?;
+                self.layers.remove(n);
+                if self.workspace.selected == id.1 {
+                    self.workspace.selected = self.layers[n.min(self.layers.len() - 1)].id
+                }
+            }
+            Op::Remove(id) => {
+                let w = Arc::make_mut(&mut self.world);
+                let item = w.items.remove(id).ok_or(MISSING)?;
+                if id.0 == Kind::Variant {
+                    self.variants.remove(id);
+                }
+                if let Some(Value::Blob(hash)) = item.values.get("content")
+                    && !w
+                        .items
+                        .values()
+                        .any(|i| i.values.get("content") == item.values.get("content"))
+                {
+                    w.assets.remove(hash);
+                }
+            }
+            Op::Move(id, parent, order) if id.0 == Kind::Layer => {
+                let from = self
+                    .layers
+                    .iter()
+                    .position(|l| l.uid() == *id)
+                    .ok_or(MISSING)?;
+                let to = usize::try_from(*order).map_err(|_| INVALID)?;
+                ensure(to < self.layers.len())?;
+                let mut l = self.layers.remove(from);
+                l.parent = *parent;
+                self.layers.insert(to, l)
+            }
+            Op::Move(id, parent, order) => {
+                let i = self.item_mut(*id)?;
+                i.order = *order;
+                if id.0 == Kind::Object {
+                    i.values.insert("parent".into(), Value::Ref(*parent));
+                } else {
+                    ensure(parent.is_none())?
+                }
+            }
+            Op::Set(a, v) => {
+                if a.0.0 == Kind::Object
+                    && matches!(a.1.as_str(), "shape" | "model")
+                    && self.read_value(a).ok().as_ref() != Some(v)
+                {
+                    let affected:Vec<_>=self.items(Kind::Binding).chain(self.items(Kind::Paint)).filter(|i|i.link("object")==Some(a.0)&&["slot","part"].iter().any(|n|matches!(i.values.get(*n),Some(Value::Text(x)) if !x.is_empty()))).map(|i|i.id).collect();
+                    for id in affected {
+                        self.change_value(&id.at("detached"), Value::Bool(true))?
+                    }
+                }
+                self.change_value(a, v.clone())?
+            }
+            Op::Clear(a) => {
+                ensure(
+                    matches!(a.0.0, Kind::Binding | Kind::EffectUse)
+                        && fields::inherit(self.item(a.0)?, &a.1).is_some(),
+                )?;
+                self.item_mut(a.0)?.values.remove(&a.1);
+            }
+            Op::PutKey(k) => self.motion.put(k.clone())?,
+            Op::DropKey(id) => {
+                let keys = Arc::make_mut(&mut self.motion.keys);
+                let n = keys.iter().position(|k| k.id == *id).ok_or(MISSING)?;
+                keys.remove(n);
+            }
+            Op::Stop(a, t) => {
+                ensure(t.valid())?;
+                let (v, _) = self.motion.sample(a, *t)?.ok_or(MISSING)?;
+                let v = if a.0.0 == Kind::Correction {
+                    eval::add(&self.read_value(a)?, &v)?
+                } else {
+                    v
+                };
+                Arc::make_mut(&mut self.motion.keys).retain(|k| k.addr() != *a);
+                self.change_value(a, v)?
+            }
+            Op::PatchTiles(id, patch) => {
+                let l = self
+                    .layers
+                    .iter_mut()
+                    .find(|l| l.uid() == *id)
+                    .ok_or(MISSING)?;
+                ensure(l.content == Content::Raster)?;
+                for (&pos, t) in patch {
+                    ensure(
+                        t.len() == 4096
+                            && (pos as u32) < self.width.div_ceil(SIDE)
+                            && (pos >> 32) < self.height.div_ceil(SIDE) as u64,
+                    )?;
+                    if t.iter().any(|x| *x != [0; 4]) {
+                        l.tiles.insert(pos, t.clone());
+                    } else {
+                        l.tiles.remove(&pos);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn trial(&self, b: &Batch, g: &Grant, proposal: bool) -> Checked<Self> {
+        if b.op_version != 1
+            || b.base_rev != self.revision
+            || b.project_id != self.project_id
+            || b.origin != g.origin
+            || (!proposal && !g.direct)
+        {
+            return Err("変更先と許可を確認してください。");
+        }
+        let mut p = self.clone();
+        let mut ops = Set::new();
+        let mut fixed = self.fixed();
+        fixed.extend(&g.fixed);
+        fixed.extend(&b.fixed);
+        let mut touched = Set::new();
+        let mut dirty = vec![];
+        let mut simple = true;
+        for (n, o) in &b.ops {
+            ensure(*n != 0 && ops.insert(*n))?;
+            let id = o.target(&p)?;
+            let unlocking = matches!(o,Op::Set(a,Value::Bool(false)) if a.1=="fixed")
+                && g.origin != Origin::Ai
+                && !proposal
+                && b.ops.len() == 1
+                && !g.fixed.contains(&id);
+            if !unlocking && fixed.contains(&id) {
+                return Err(LOCKED);
+            }
+            if matches!(o,Op::Set(a,_) if a.1=="fixed") && (proposal || g.origin == Origin::Ai) {
+                return Err(LOCKED);
+            }
+            if !unlocking {
+                touched.insert(id);
+            }
+            if matches!(o, Op::PatchTiles(..)) {
+            } else if let Op::Set(a, v) = o
+                && matches!(
+                    v,
+                    Value::Number(_) | Value::Color(_) | Value::Bool(_) | Value::Text(_)
+                )
+                && !matches!(
+                    id.0,
+                    Kind::Binding | Kind::EffectUse | Kind::Asset | Kind::Camera
+                )
+                && !(id.0 == Kind::Correction
+                    && a.1 == "delta"
+                    && p.read_value(a)
+                        .is_ok_and(|old| std::mem::discriminant(v) != std::mem::discriminant(&old)))
+                && a.1 != "fixed"
+            {
+                dirty.push(a.clone());
+            } else {
+                simple = false
+            }
+            p.perform(o)?;
+            if let Some(s) = b.stage
+                && let Some(owner) = p.stage_of(id).or_else(|_| self.stage_of(id))?
+            {
+                ensure(s == owner)?
+            }
+        }
+        if !simple {
+            p.validate()?
+        }
+        if !simple
+            && b.ops
+                .iter()
+                .all(|(_, op)| matches!(op, Op::PutKey(_) | Op::DropKey(_)))
+        {
+            for (_, op) in &b.ops {
+                let a = match op {
+                    Op::PutKey(k) => k.addr(),
+                    Op::DropKey(n) => self
+                        .motion
+                        .keys
+                        .iter()
+                        .find(|k| k.id == *n)
+                        .ok_or(MISSING)?
+                        .addr(),
+                    _ => unreachable!(),
+                };
+                dirty.push(a);
+            }
+            simple = true;
+        }
+        if !fixed.is_empty() || g.scope.is_some() || b.scope.is_some() {
+            let mut affected = touched.clone();
+            for src in [self, &p] {
+                src.expand_owners(&mut affected);
+            }
+            for id in affected {
+                if fixed.contains(&id)
+                    || [&g.scope, &b.scope]
+                        .iter()
+                        .any(|scope| scope.as_ref().is_some_and(|s| !s.contains(&id)))
+                {
+                    return Err(LOCKED);
+                }
+            }
+        }
+        let mut rewire = false;
+        if !simple
+            && !touched.is_empty()
+            && touched.iter().all(|id| {
+                matches!(
+                    id.0,
+                    Kind::Wire | Kind::Correction | Kind::Binding | Kind::EffectUse
+                )
+            })
+        {
+            for id in &touched {
+                for source in [self, &p] {
+                    if let Ok(i) = source.item(*id) {
+                        for field in fields::fields_for(id.0) {
+                            if field.initial.is_some() || i.values.contains_key(field.name) {
+                                dirty.push(id.at(field.name))
+                            }
+                        }
+                        for n in ["target", "to"] {
+                            if let Ok(a) = i.address(n) {
+                                dirty.push(a.clone())
+                            }
+                        }
+                    }
+                }
+            }
+            rewire = true;
+            simple = true;
+        }
+        if !p.same_art(self) {
+            ensure(self.revision < u64::MAX)?;
+            p.touch(simple.then_some(dirty));
+            p.stamp.rewire = rewire;
+            if simple && !Arc::ptr_eq(&p.motion.keys, &self.motion.keys) {
+                p.stamp.old_motion = Some(self.motion.clone())
+            }
+        }
+        Ok(p)
+    }
+    fn expand_owners(&self, ids: &mut Set<Id>) {
+        let mut next = BTreeMap::<Id, Vec<Id>>::new();
+        for i in self.world.items.values() {
+            for (k, v) in &i.values {
+                for r in v.refs() {
+                    if matches!(k.as_str(), "object" | "layer" | "to" | "target") {
+                        next.entry(i.id).or_default().push(r);
+                    } else {
+                        next.entry(r).or_default().push(i.id);
+                    }
+                }
+            }
+        }
+        for l in &self.layers {
+            for r in [l.parent, l.mask]
+                .into_iter()
+                .flatten()
+                .chain(l.values.values().flat_map(Value::refs))
+            {
+                next.entry(r).or_default().push(l.uid())
+            }
+        }
+        let mut todo: Vec<_> = ids.iter().copied().collect();
+        while let Some(id) = todo.pop() {
+            if let Some(ns) = next.get(&id) {
+                for &r in ns {
+                    if ids.insert(r) {
+                        todo.push(r)
+                    }
+                }
+            }
+        }
+    }
+}
+impl Op {
+    pub(crate) fn target(&self, p: &Project) -> Checked<Id> {
+        Ok(match self {
+            Self::Create(i) | Self::Imported(i, _) => i.id,
+            Self::Remove(id) | Self::PatchTiles(id, _) | Self::Move(id, ..) => *id,
+            Self::Layer(l, _) => l.uid(),
+            Self::Set(a, _) | Self::Clear(a) | Self::Stop(a, _) => a.0,
+            Self::PutKey(k) => k.target,
+            Self::DropKey(n) => {
+                p.motion
+                    .keys
+                    .iter()
+                    .find(|k| k.id == *n)
+                    .ok_or(MISSING)?
+                    .target
+            }
+        })
+    }
+}
+impl Editor {
+    pub fn apply(&mut self, b: &Batch, g: &Grant) -> Checked<()> {
+        ensure(self.active.is_none())?;
+        let next = self.project.trial(b, g, false)?;
+        self.commit(next);
+        Ok(())
+    }
+    pub(crate) fn commit(&mut self, next: Project) {
+        if self.project.same_art(&next) {
+            return;
+        }
+        let before = std::mem::replace(&mut self.project, next);
+        self.undo.push(Change::Batch(Box::new(before)));
+        self.redo.clear();
+    }
+    pub fn toggle_visibility(&mut self, id: u64) -> Checked<()> {
+        let a = Id(Kind::Layer, id).at("visible");
+        let visible = self.project.layer(a.0)?.visible;
+        self.manual(vec![Op::Set(a, Value::Bool(!visible))])
+    }
+    pub fn manual(&mut self, ops: Vec<Op>) -> Checked<()> {
+        self.apply(&self.project.batch(Origin::Screen, ops), &Grant::manual())
+    }
+    pub fn edit(&mut self, edit: Edit) -> Checked<()> {
+        let i = self.selected()?;
+        let p = &self.project;
+        let l = &p.layers[i];
+        let id = l.uid();
+        let op = match edit {
+            Edit::Add(name) => Op::Layer(
+                Box::new(Layer::screen(p.next, l.stage, name, Content::Raster)),
+                i + 1,
+            ),
+            Edit::Rename(s) => Op::Set(id.at("name"), Value::Text(s)),
+            Edit::Visible(v) => Op::Set(id.at("visible"), Value::Bool(v)),
+            Edit::Opacity(n) => Op::Set(id.at("opacity"), Value::Number(n as f64)),
+            Edit::Move(n) => Op::Move(id, l.parent, n as i64),
+            Edit::Delete => {
+                let mut ops: Vec<_> = p
+                    .motion
+                    .keys
+                    .iter()
+                    .filter(|k| k.target == id)
+                    .map(|k| Op::DropKey(k.id))
+                    .collect();
+                ops.push(Op::Remove(id));
+                return self.manual(ops);
+            }
+            Edit::Key(t, v) => {
+                Op::PutKey(Key::new(0, id.at("opacity"), t.into(), Value::Number(v)))
+            }
+            Edit::ChangeKey(k, t, v) => {
+                ensure(p.keys(&id.at("opacity")).iter().any(|x| x.id == k))?;
+                Op::PutKey(Key::new(k, id.at("opacity"), t.into(), Value::Number(v)))
+            }
+        };
+        self.manual(vec![op])
+    }
+}

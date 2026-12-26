@@ -1,5 +1,7 @@
 # P0 受け入れ項目
 
+[F0](base/ACCEPTANCE.md) ・ [F1](scene/ACCEPTANCE.md) ・ [F2](drawing/ACCEPTANCE.md) ・ [F3](motion/ACCEPTANCE.md) ・ [F4](nodes/ACCEPTANCE.md) ・ [F5](references/ACCEPTANCE.md) ・ [F6](compare/ACCEPTANCE.md)
+
 [製品要件](../docs/Theorenderer-P0.md)第1〜3節と[普通のキー](../docs/tasks/p0-motion-keys.md)に対応する。段階4の旧依頼にあった保存確認と復旧方法の選択は、更新後の R7・R9・D80 に従い設けない。実測、環境、未検証範囲は [検証記録](VALIDATION.md) を参照。
 
 実装のパスは `crates/` から。画面は `app/src/ui.rs` の Studio、作品は `app/src/ui/doc.rs` の Doc、核は `core/src/lib.rs`、保存は `core/src/storage.rs` と `core/src/storage/tiles.rs`。試験名は各行の自動確認の範囲を示す。実ウィンドウでの操作の合格とは別に扱う。
@@ -77,6 +79,7 @@ near_yellows で青だけが1違う2色を交互に描き、Alt で取った色�
 |D・一覧|ui.rs と ui/title.rs。長い名前、場所の表示、左端、検索0件、壊れた一覧、移動後のカード|audit_card_names、audit_home、management_create_and_missing|
 |F・G・H|core と ui.rs。削除後の命名、書き込み中の復帰項目、復帰後の案内、Tab の表示|audit_names_and_status|
 |入力と幅|ui/creation.rs と ui/doc.rs。入力枠、初期幅、倍率と幅の保持|audit_width_and_focus|
+
 
 ## 上の帯とスライダー
 

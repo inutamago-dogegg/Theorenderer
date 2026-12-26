@@ -6,21 +6,26 @@ use egui_dock::{DockArea, DockState, NodeIndex, TabViewer};
 use layers::{Icon, icon};
 use std::collections::VecDeque;
 use storage::{Mode, Receipt, Writer};
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Hash, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Tab {
     Tools,
     Canvas,
     Settings,
     Layers,
+    Extra(String),
 }
 impl Tab {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Canvas => "作品",
-            Self::Tools => "道具",
-            Self::Settings => "設定",
-            Self::Layers => "レイヤー",
-        }
+    fn name(&self) -> &'static str {
+        REG.panes
+            .iter()
+            .find(|p| p.tab == *self)
+            .map_or("", |p| p.name)
+    }
+    pub(super) fn panes() -> impl Iterator<Item = Tab> {
+        REG.panes
+            .iter()
+            .filter(|p| p.tab != Tab::Canvas)
+            .map(|p| p.tab.clone())
     }
 }
 fn pane_name(dock: &DockState<Tab>, path: egui_dock::NodePath) -> String {
@@ -83,6 +88,11 @@ fn initial() -> DockState<Tab> {
 }
 pub(super) struct Doc {
     pub path: PathBuf,
+    pub state: registry::View,
+    dormant: Vec<Tab>,
+    brush_drag: Option<(f32, u8)>,
+    brush_cancelled: bool,
+    pub jobs: Vec<jobs::Job>,
     pub editor: Editor,
     pub(super) dock: DockState<Tab>,
     pub solo: bool,
@@ -104,6 +114,8 @@ pub(super) struct Doc {
     pending: VecDeque<(Mode, u64, Receipt, Option<Project>)>,
     revision: u64,
     pub needs_write: bool,
+    opened: theo_core::Workspace,
+    layout_ready: bool,
     pub saved: bool,
 
     pressure: Option<f32>,
@@ -117,6 +129,8 @@ pub(super) struct Doc {
     places: Vec<panes::Place>,
     pub saved_at: String,
     pub restored: bool,
+    #[cfg(test)]
+    pub(super) clock: Option<std::time::Instant>,
     restore_until: Option<std::time::Instant>,
     pub hidden: Option<u64>,
     pub attempted: Pos2,
@@ -143,9 +157,18 @@ impl Doc {
                 .ok()
                 .filter(|d| d.find_tab(&Tab::Canvas).is_some())
                 .unwrap_or_else(initial);
-        Self {
+        let mut doc = Self {
+            jobs: vec![],
+            state: Default::default(),
+            dormant: serde_json::from_value(layout["dormant"].clone()).unwrap_or_default(),
+            brush_drag: None,
+            brush_cancelled: false,
+            opened: p.workspace.clone(),
+            layout_ready: false,
             saved_at: stamp(&path),
             restored: false,
+            #[cfg(test)]
+            clock: None,
             restore_until: None,
             hidden: None,
             attempted: Pos2::ZERO,
@@ -191,7 +214,33 @@ impl Doc {
             rename: String::new(),
             opacity: None,
             cancelled: false,
+        };
+        // 使えない欄は表示せず、再登録時に同じ場所へ戻す。
+        let mut dock = std::mem::replace(&mut doc.dock, DockState::new(vec![]));
+        let missing: Vec<_> = dock
+            .iter_all_tabs()
+            .filter(|(_, t)| !REG.panes.iter().any(|p| p.tab == **t))
+            .map(|(_, t)| t.clone())
+            .collect();
+        if !missing.is_empty() {
+            doc.remember_panes(&dock);
         }
+        for tab in missing {
+            if let Some(path) = dock.find_tab(&tab) {
+                dock.remove_tab(path);
+                doc.dormant.push(tab)
+            }
+        }
+        doc.dock = dock;
+        for tab in std::mem::take(&mut doc.dormant) {
+            if REG.panes.iter().any(|p| p.tab == tab) {
+                doc.show_pane(tab)
+            } else {
+                doc.dormant.push(tab)
+            }
+        }
+        doc.opened.layout = doc.layout();
+        doc
     }
     pub fn reset(&mut self) {
         self.dock = initial();
@@ -202,6 +251,7 @@ impl Doc {
         self.fit = true
     }
     pub fn changed(&mut self) {
+        self.cancel_preview();
         self.rename.clear();
         self.restored = false;
         if self.hidden.take().is_some() {
@@ -212,6 +262,13 @@ impl Doc {
         self.revision += 1;
         self.refresh = true;
         self.needs_write = true;
+    }
+    fn now(&self) -> std::time::Instant {
+        #[cfg(test)]
+        if let Some(now) = self.clock {
+            return now;
+        }
+        std::time::Instant::now()
     }
     pub fn restore(&mut self) {
         if !self.dirty || self.waiting() {
@@ -229,9 +286,11 @@ impl Doc {
             saved.workspace.selected = selected
         }
         self.editor.restore(saved);
+        self.state.selection.clear();
+        self.state.groups.clear();
         self.changed();
         self.restored = true;
-        self.restore_until = Some(std::time::Instant::now() + Duration::from_secs(5));
+        self.restore_until = Some(self.now() + Duration::from_secs(5));
     }
     pub fn move_selected(&mut self, up: bool) {
         let i = self.selected_index();
@@ -252,8 +311,13 @@ impl Doc {
         self.changed()
     }
     pub fn edit(&mut self, edit: Edit) {
+        let previous = self.editor.project().workspace.selected;
         match self.editor.edit(edit) {
             Ok(()) => {
+                if previous != self.editor.project().workspace.selected {
+                    self.state.selection.clear();
+                    self.state.groups.clear();
+                }
                 self.rename.clear();
                 self.changed()
             }
@@ -269,14 +333,29 @@ impl Doc {
             }
         }
         self.commit_name();
-        self.editor.workspace().layout = serde_json::json!({"dock":self.dock,"hand":self.hand,"places":self.places,"other":self.other});
+        self.editor.workspace().layout = self.layout();
+    }
+    fn layout(&self) -> serde_json::Value {
+        let mut layout = serde_json::json!({"dock":self.dock,"hand":self.hand,"places":self.places,"other":self.other});
+        if !self.dormant.is_empty() {
+            layout["dormant"] = serde_json::json!(self.dormant);
+        }
+        layout
     }
     pub fn write(&mut self, mode: Mode) {
         self.queue(mode, None)
     }
     pub fn flush(&mut self, copy: Option<PathBuf>) {
         self.finish_input();
-        let mode = if self.continued || self.waiting() || copy.is_some() {
+        if self.revision == 0
+            && !self.failed
+            && !self.waiting()
+            && copy.is_none()
+            && self.opened == self.editor.project().workspace
+        {
+            return;
+        }
+        let mode = if (self.continued && self.revision != 0) || self.waiting() || copy.is_some() {
             Mode::Recovery
         } else {
             Mode::WorkspaceOnly
@@ -314,7 +393,7 @@ impl Doc {
     }
     pub fn poll(&mut self, ctx: &Context) {
         if let Some(end) = self.restore_until {
-            let delay = end.saturating_duration_since(std::time::Instant::now());
+            let delay = end.saturating_duration_since(self.now());
             if delay.is_zero() {
                 self.restored = false;
                 self.restore_until = None;
@@ -429,6 +508,7 @@ impl Doc {
         self.pending.iter().any(|p| p.0 == Mode::Save)
     }
     pub fn tool(&mut self, key: Key) {
+        self.state.tool = None;
         self.hand = key == Key::H;
         if !self.hand {
             let b = &mut self.editor.workspace().brush;
@@ -440,6 +520,14 @@ impl Doc {
         }
     }
     pub fn cancel(&mut self) {
+        self.cancel_preview();
+        self.cancel_mark();
+        if let Some((size, alpha)) = self.brush_drag.take() {
+            let b = &mut self.editor.workspace().brush;
+            b.diameter = size;
+            b.opacity = alpha;
+            self.brush_cancelled = true;
+        }
         self.drag_layer = None;
         self.renaming = false;
         self.cancelled = true;
@@ -450,8 +538,17 @@ impl Doc {
         self.refresh = true;
     }
     pub fn body(&mut self, ui: &mut Ui) {
+        if !ui.input(|i| i.pointer.primary_down()) {
+            self.brush_drag = None;
+            self.brush_cancelled = false;
+        }
+        if self.state.owner.is_some() && !ui.input(|i| i.focused) {
+            self.cancel_mark()
+        }
+
         if self.solo {
-            self.canvas(ui);
+            self.receive(ui, &Tab::Canvas);
+            self.screen(ui);
             let pos = ui.max_rect().right_top() - vec2(96., -6.);
             ui.scope_builder(
                 UiBuilder::new().max_rect(Rect::from_min_size(pos, vec2(92., 24.))),
@@ -505,6 +602,11 @@ impl Doc {
             .show_inside(ui, self);
         name_splitters(ui, &dock);
         self.dock = dock;
+        // 最初の配置で決まる幅や高さを、本人による変更と数えない。
+        if self.revision == 0 && self.last_scale.is_some() && !self.layout_ready {
+            self.opened.layout = self.layout();
+            self.layout_ready = true;
+        }
         if self.reset_requested {
             self.reset_requested = false;
             self.reset();
@@ -584,7 +686,7 @@ impl Doc {
             pan = anchor - (anchor - pan) * (next / ws.zoom);
             ws.zoom = next;
         }
-        if inside && (middle || pressed && (space || self.hand)) {
+        if self.state.owner.is_none() && inside && (middle || pressed && (space || self.hand)) {
             self.panning = true
         }
         if !down && !middle {
@@ -625,6 +727,17 @@ impl Doc {
                 Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
                 Color32::WHITE,
             );
+        }
+        if self.marks(
+            &REG.marks,
+            &painter,
+            image,
+            inside && pressed && !self.panning,
+            down,
+            pos,
+        ) || self.state.tool.is_some()
+        {
+            return;
         }
         if inside && ui.input(|i| i.modifiers.alt) && !self.painting {
             ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
@@ -710,6 +823,7 @@ impl Doc {
         }
     }
     fn settings(&mut self, ui: &mut Ui) {
+        self.field_rows(ui);
         let compact = ui.available_height() < 230.;
         if compact {
             ui.spacing_mut().item_spacing.y = 2.;
@@ -843,7 +957,7 @@ fn percent_slider(ui: &mut Ui, value: &mut u8, heading: Option<Id>, name: &str) 
 impl TabViewer for Doc {
     type Tab = Tab;
     fn id(&mut self, t: &mut Tab) -> Id {
-        Id::unique(("dock", *t as u8))
+        Id::unique(("dock", &*t))
     }
     fn scroll_bars(&self, t: &Tab) -> [bool; 2] {
         [false, *t == Tab::Settings]
@@ -874,115 +988,139 @@ impl TabViewer for Doc {
         false
     }
     fn ui(&mut self, ui: &mut Ui, t: &mut Tab) {
-        match t {
-            Tab::Canvas => self.canvas(ui),
-            Tab::Tools => {
-                Frame::new().fill(DARK).inner_margin(5).show(ui, |ui| {
-                    ui.spacing_mut().interact_size.x = 0.;
-                    ui.spacing_mut().button_padding.x = 0.;
-                    ui.set_min_width(ui.available_width().floor());
-                    ui.spacing_mut().item_spacing.y = 4.;
-                    ui.set_min_height(ui.available_height().floor());
-                    for (key, label) in [
-                        (Key::B, "ブラシ（B）"),
-                        (Key::E, "消しゴム（E）"),
-                        (Key::H, "表示を移動（H）"),
-                    ] {
-                        let active = if self.hand {
-                            key == Key::H
-                        } else if self.editor.project().workspace.brush.erase {
-                            key == Key::E
-                        } else {
-                            key == Key::B
-                        };
-                        let response = ui
-                            .add_sized(
-                                [ui.available_width().min(55.), 44.],
-                                Button::new("")
-                                    .fill(if active {
-                                        RED
-                                    } else {
-                                        Color32::from_rgb(66, 66, 63)
-                                    })
-                                    .stroke(Stroke::new(1., Color32::from_gray(32))),
-                            )
-                            .on_hover_text(label);
-                        let c = response.rect.center() - vec2(2., 2.);
-                        let painter = ui.painter();
-                        let line = |points: &[(f32, f32)]| {
-                            painter.add(Shape::line(
-                                points.iter().map(|&(x, y)| c + vec2(x, y)).collect(),
-                                Stroke::new(1.4, WHITE),
-                            ));
-                        };
-                        match key {
-                            Key::B => {
-                                line(&[
-                                    (-5., 3.),
-                                    (6., -10.),
-                                    (9., -9.),
-                                    (9., -7.),
-                                    (-2., 5.),
-                                    (-5., 3.),
-                                ]);
-                                line(&[(-5., 3.), (-8., 5.), (-10., 10.), (-4., 9.), (-2., 5.)]);
-                            }
-                            Key::E => {
-                                line(&[
-                                    (-10., 4.),
-                                    (2., -9.),
-                                    (10., -2.),
-                                    (0., 9.),
-                                    (-5., 9.),
-                                    (-10., 4.),
-                                ]);
-                                line(&[(-5., -1.), (3., 6.)]);
-                            }
-                            _ => line(&[
-                                (-7., 1.),
-                                (-7., -6.),
-                                (-5., -6.),
-                                (-4., -2.),
-                                (-4., -9.),
-                                (-2., -9.),
-                                (-1., -3.),
-                                (-1., -11.),
-                                (1., -11.),
-                                (2., -3.),
-                                (2., -8.),
-                                (4., -8.),
-                                (5., -2.),
-                                (6., -5.),
-                                (8., -4.),
-                                (7., 5.),
-                                (4., 9.),
-                                (-3., 9.),
-                                (-10., 2.),
-                                (-10., 0.),
-                                (-7., 1.),
-                            ]),
-                        }
+        if let Some(p) = REG.panes.iter().find(|p| p.tab == *t) {
+            self.receive(ui, t);
+            (p.draw)(self, ui)
+        }
+    }
+}
+pub(super) fn register(r: &mut Registry) {
+    r.screen("canvas", "制作", Doc::canvas);
+    r.pane(Tab::Canvas, "作品", Doc::screen);
+    r.pane(Tab::Tools, "道具", Doc::tools);
+    r.pane(Tab::Settings, "設定", |d, ui| {
+        Frame::new().inner_margin(8).show(ui, |ui| d.settings(ui));
+    });
+    r.pane(Tab::Layers, "レイヤー", |d, ui| {
+        Frame::new().inner_margin(6).show(ui, |ui| d.layers(ui));
+    });
+}
+impl Doc {
+    fn screen(&mut self, ui: &mut Ui) {
+        let draw = REG
+            .screens
+            .iter()
+            .find(|s| s.0 == self.screen_id())
+            .unwrap_or(&REG.screens[0])
+            .1;
+        draw(self, ui)
+    }
+    fn tools(&mut self, ui: &mut Ui) {
+        Frame::new().fill(DARK).inner_margin(5).show(ui, |ui| {
+            ui.spacing_mut().interact_size.x = 0.;
+            ui.spacing_mut().button_padding.x = 0.;
+            ui.set_min_width(ui.available_width().floor());
+            ui.spacing_mut().item_spacing.y = 4.;
+            ui.set_min_height(ui.available_height().floor());
+            for tool in &REG.tools {
+                let key = tool.key;
+                let label = format!("{}（{}）", tool.name, key.name());
+                let active = if let Some(id) = self.state.tool {
+                    id == tool.id
+                } else if self.hand {
+                    key == Key::H
+                } else if self.editor.project().workspace.brush.erase {
+                    key == Key::E
+                } else {
+                    key == Key::B
+                };
+                let response = ui
+                    .add_sized(
+                        [ui.available_width().min(55.), 44.],
+                        Button::new("")
+                            .fill(if active {
+                                RED
+                            } else {
+                                Color32::from_rgb(66, 66, 63)
+                            })
+                            .stroke(Stroke::new(1., Color32::from_gray(32))),
+                    )
+                    .on_hover_text(label);
+                let c = response.rect.center() - vec2(2., 2.);
+                let painter = ui.painter();
+                let line = |points: &[(f32, f32)]| {
+                    painter.add(Shape::line(
+                        points.iter().map(|&(x, y)| c + vec2(x, y)).collect(),
+                        Stroke::new(1.4, WHITE),
+                    ));
+                };
+                match key {
+                    Key::B => {
+                        line(&[
+                            (-5., 3.),
+                            (6., -10.),
+                            (9., -9.),
+                            (9., -7.),
+                            (-2., 5.),
+                            (-5., 3.),
+                        ]);
+                        line(&[(-5., 3.), (-8., 5.), (-10., 10.), (-4., 9.), (-2., 5.)]);
+                    }
+                    Key::E => {
+                        line(&[
+                            (-10., 4.),
+                            (2., -9.),
+                            (10., -2.),
+                            (0., 9.),
+                            (-5., 9.),
+                            (-10., 4.),
+                        ]);
+                        line(&[(-5., -1.), (3., 6.)]);
+                    }
+                    Key::H => line(&[
+                        (-7., 1.),
+                        (-7., -6.),
+                        (-5., -6.),
+                        (-4., -2.),
+                        (-4., -9.),
+                        (-2., -9.),
+                        (-1., -3.),
+                        (-1., -11.),
+                        (1., -11.),
+                        (2., -3.),
+                        (2., -8.),
+                        (4., -8.),
+                        (5., -2.),
+                        (6., -5.),
+                        (8., -4.),
+                        (7., 5.),
+                        (4., 9.),
+                        (-3., 9.),
+                        (-10., 2.),
+                        (-10., 0.),
+                        (-7., 1.),
+                    ]),
+                    _ => {
                         painter.text(
-                            response.rect.right_bottom() - vec2(3., 1.),
-                            Align2::RIGHT_BOTTOM,
-                            key.name(),
+                            c,
+                            Align2::CENTER_CENTER,
+                            tool.name,
                             FontId::proportional(11.),
                             WHITE,
                         );
-                        if response.clicked() {
-                            self.tool(key)
-                        }
                     }
-                });
+                }
+                painter.text(
+                    response.rect.right_bottom() - vec2(3., 1.),
+                    Align2::RIGHT_BOTTOM,
+                    key.name(),
+                    FontId::proportional(11.),
+                    WHITE,
+                );
+                if response.clicked() {
+                    self.activate(tool)
+                }
             }
-            Tab::Settings => {
-                Frame::new()
-                    .inner_margin(8)
-                    .show(ui, |ui| self.settings(ui));
-            }
-            Tab::Layers => {
-                Frame::new().inner_margin(6).show(ui, |ui| self.layers(ui));
-            }
-        }
+        });
     }
 }

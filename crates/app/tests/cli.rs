@@ -28,7 +28,10 @@ fn cli(dir: &Path) -> Command {
     #[cfg(windows)]
     c.env_clear()
         .env("SystemRoot", std::env::var_os("SystemRoot").unwrap());
-    c.env("TEMP", dir).env("TMP", dir);
+    c.env("THEORENDERER_CONFIG", dir.join("config"))
+        .env("THEORENDERER_PROJECTS", dir.join("projects"))
+        .env("TEMP", dir)
+        .env("TMP", dir);
     if render::warp_only() {
         c.env("THEORENDERER_WARP", "1");
     }
