@@ -582,6 +582,7 @@ impl Studio {
                 self.leaving = None;
                 self.error.clear()
             } else if let Some(d) = &mut self.doc {
+                d.state.compare.view.reset();
                 if d.previewing() {
                     ctx.stop_dragging();
                 }
@@ -603,6 +604,9 @@ impl Studio {
                 .is_some_and(|id| egui_text_focused(ctx, id))
         {
             return;
+        }
+        if let Some(d) = &mut self.doc {
+            d.state.compare.view.keys(ctx);
         }
         if let Some(d) = &mut self.doc
             && d.registered_key(ctx)
@@ -997,6 +1001,7 @@ impl Studio {
         {
             d.state.scene.prepare(&g.renderer);
         }
+        d.view_refresh(ui);
         if d.refresh {
             let mut texture = d.texture;
             let p = d.displayed();
@@ -1065,10 +1070,7 @@ impl Studio {
                         ui.spacing_mut().interact_size.y = 23.;
                         ui.add_space(10.);
                         ui.visuals_mut().override_text_color = Some(WHITE);
-                        ui.label(format!(
-                            "表示倍率 {:.0} %",
-                            d.editor.project().workspace.zoom * 100.
-                        ));
+                        ui.label(d.view_scale());
                         ui.separator();
                         if d.dirty {
                             let label = d.restore_label();

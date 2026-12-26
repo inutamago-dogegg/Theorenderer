@@ -508,6 +508,8 @@ impl Doc {
         self.pending.iter().any(|p| p.0 == Mode::Save)
     }
     pub fn tool(&mut self, key: Key) {
+        self.state.drawing.mode = "";
+        self.state.drawing.drag = None;
         self.state.tool = None;
         self.hand = key == Key::H;
         if !self.hand {
@@ -523,6 +525,7 @@ impl Doc {
         if self.screen_id() == "scene" {
             scene::escape(self);
         }
+        self.state.drawing.drag = None;
         self.cancel_preview();
         self.cancel_mark();
         if let Some((size, alpha)) = self.brush_drag.take() {
@@ -541,6 +544,10 @@ impl Doc {
         self.refresh = true;
     }
     pub fn body(&mut self, ui: &mut Ui) {
+        if self.screen_id() == "compare" {
+            self.screen(ui);
+            return;
+        }
         if !ui.input(|i| i.pointer.primary_down()) {
             self.brush_drag = None;
             self.brush_cancelled = false;
@@ -549,6 +556,10 @@ impl Doc {
             self.cancel_mark()
         }
 
+        if self.state.compare.view.mode().active() && !self.state.compare.view.panels {
+            self.screen(ui);
+            return;
+        }
         if self.solo {
             self.receive(ui, &Tab::Canvas);
             self.screen(ui);
@@ -641,10 +652,23 @@ impl Doc {
                 scene::toolbar(self, ui);
                 return;
             }
-            if ui.button("全体を表示").clicked() {
+            self.state.compare.view.menu(ui);
+            if self.screen_id() == "compare" {
+                self.state.compare.toolbar(ui);
+                return;
+            }
+            if !self.state.compare.view.mode().small() && ui.button("全体を表示").clicked() {
                 self.fit()
             }
-            self.controls(ui);
+            if self.state.compare.view.mode().active() || self.state.compare.playing {
+                let playing = &mut self.state.compare.playing;
+                if ui.button(if *playing { "停止" } else { "再生" }).clicked() {
+                    *playing = !*playing;
+                }
+            }
+            if !self.state.compare.view.mode().active() || self.state.compare.view.panels {
+                self.controls(ui);
+            }
         });
     }
     fn canvas(&mut self, ui: &mut Ui) {
@@ -676,24 +700,40 @@ impl Doc {
             self.pressure = v
         }
         let inside = response.hovered();
+        if inside && (pressed || middle) {
+            self.state.compare.view.lock_stroke(true);
+        }
         let pos = pointer.unwrap_or(rect.center());
+        self.state.compare.view.pointer(ui, inside);
+        let mode = self.state.compare.view.mode();
         let ws = self.editor.workspace();
+        let (mut magnification, mut pan) = self
+            .state
+            .compare
+            .view
+            .camera
+            .filter(|_| mode.active())
+            .unwrap_or((ws.zoom, Vec2::from(ws.pan)));
         if self.fit {
-            ws.zoom = ((rect.width() - 40.) / size.x)
-                .min((rect.height() - 40.) / size.y)
+            magnification = ((rect.width() - 16.) / size.x)
+                .min((rect.height() - 16.) / size.y)
                 .clamp(0.01, 64.);
-            ws.pan = [0.; 2];
+            pan = Vec2::ZERO;
             self.fit = false
         }
-        ws.zoom = ws.zoom.clamp(0.01, 64.);
-        let mut pan = Vec2::from(ws.pan);
-        if inside && wheel != 0. {
-            let next = (ws.zoom * (wheel * 0.003).exp()).clamp(0.01, 64.);
+        magnification = magnification.clamp(0.01, 64.);
+
+        if !mode.small() && inside && wheel != 0. {
+            let next = (magnification * (wheel * 0.003).exp()).clamp(0.01, 64.);
             let anchor = pos - rect.center();
-            pan = anchor - (anchor - pan) * (next / ws.zoom);
-            ws.zoom = next;
+            pan = anchor - (anchor - pan) * (next / magnification);
+            magnification = next;
         }
-        if self.state.owner.is_none() && inside && (middle || pressed && (space || self.hand)) {
+        if !mode.small()
+            && self.state.owner.is_none()
+            && inside
+            && (middle || pressed && (space || self.hand))
+        {
             self.panning = true
         }
         if !down && !middle {
@@ -702,12 +742,24 @@ impl Doc {
         if self.panning {
             pan += delta
         }
-        let limit = ((rect.size() + size * ws.zoom) * 0.5 - vec2(12., 12.)).max(Vec2::ZERO);
-        ws.pan = pan.clamp(-limit, limit).into();
-        let zoom = ws.zoom / scale;
-        let extent = size * ws.zoom;
-        let origin = rect.center() + Vec2::from(ws.pan) - extent * 0.5;
+        let limit = ((rect.size() + size * magnification) * 0.5 - vec2(12., 12.)).max(Vec2::ZERO);
+        pan = pan.clamp(-limit, limit);
+        if mode.active() {
+            self.state.compare.view.camera = Some((magnification, pan));
+        } else {
+            ws.zoom = magnification;
+            ws.pan = pan.into();
+        }
+
+        let extent = size * magnification;
+        let origin = rect.center() + pan - extent * 0.5;
         let image = Rect::from_min_size((origin * scale).round() / scale, extent);
+        let image = if mode.small() {
+            mode.thumbnail(rect, size)
+        } else {
+            image
+        };
+        let zoom = image.width() / w as f32;
         let radius = ws.brush.diameter * zoom * 0.5;
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0, Color32::from_rgb(107, 104, 96));
@@ -727,32 +779,34 @@ impl Doc {
                 }
             }
         }
-        if let Some(id) = self.texture {
-            painter.image(
-                id,
-                image,
-                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-                Color32::WHITE,
-            );
+        if (mode.active() || !self.drawing_detail(&painter, image, self.revision))
+            && let Some(id) = self.view_texture(ui)
+        {
+            painter.image(id, image, mode.uv(), Color32::WHITE);
         }
+        let source = mode.point(image, pos);
         if self.marks(
             &REG.marks,
             &painter,
             image,
             inside && pressed && !self.panning,
             down,
-            pos,
+            source,
         ) || self.state.tool.is_some()
         {
             return;
         }
-        if inside && ui.input(|i| i.modifiers.alt) && !self.painting {
+        if inside
+            && ui.input(|i| i.modifiers.alt)
+            && !self.painting
+            && self.state.drawing.drag.is_none()
+        {
             ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
             let tip = pos + vec2(5., -5.);
             painter.line_segment([tip, tip + vec2(9., -9.)], Stroke::new(5., Color32::BLACK));
             painter.line_segment([tip, tip + vec2(9., -9.)], Stroke::new(2., Color32::WHITE));
             if pressed && image.contains(pos) {
-                let xy = (pos - image.min) / zoom;
+                let xy = (source - image.min) / zoom;
                 if let Some(rgb) = self.editor.project().sample(xy.x as u32, xy.y as u32) {
                     self.editor.workspace().brush.color = rgb;
                     self.hex.clear();
@@ -760,11 +814,26 @@ impl Doc {
             }
             return;
         }
-        if inside && !self.hand && !self.panning {
+        if !self.hand
+            && self.draw_input(
+                &painter,
+                image,
+                pos,
+                inside && pressed && !self.panning && image.contains(pos),
+                down,
+                self.pressure,
+            )
+        {
+            if !down {
+                self.pressure = None;
+            }
+            return;
+        }
+        if !mode.active() && inside && !self.hand && !self.panning {
             painter.circle_stroke(pos, radius, Stroke::new(3., Color32::BLACK));
             painter.circle_stroke(pos, radius, Stroke::new(1., Color32::WHITE));
         }
-        let point = ((pos - image.min) / zoom).into();
+        let point = ((source - image.min) / zoom).into();
         if inside && pressed && !self.panning && image.contains(pos) {
             self.commit_name();
             let l = &self.editor.project().layers()[self.selected_index()];
@@ -777,7 +846,11 @@ impl Doc {
                 );
                 return;
             }
-            match self.editor.begin_pressure(point, self.pressure) {
+            match if self.state.drawing.mode == "grid" {
+                self.editor.begin_grid(point)
+            } else {
+                self.editor.begin_pressure(point, self.pressure)
+            } {
                 Ok(()) => {
                     self.painting = true;
                     self.refresh = true;
@@ -1044,7 +1117,9 @@ impl Doc {
             for tool in &REG.tools {
                 let key = tool.key;
                 let label = format!("{}（{}）", tool.name, key.name());
-                let active = if let Some(id) = self.state.tool {
+                let active = if !self.state.drawing.mode.is_empty() {
+                    self.state.drawing.mode == tool.id
+                } else if let Some(id) = self.state.tool {
                     id == tool.id
                 } else if self.hand {
                     key == Key::H

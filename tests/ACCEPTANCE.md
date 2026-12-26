@@ -92,3 +92,10 @@ near_yellows で青だけが1違う2色を交互に描き、Alt で取った色�
 - render は Windows で DXIL、Linux と Mac で SPIR-V を使う。tests/shaders.mjs と render/tests/probe.rs が変換物と HLSL の照合、Naga の検証を担当する。Windows のみ実測。
 - app/tests/cli.rs の portable_project は Windows の予約名、区切り、末尾のピリオドを含む表示名と Sky、sky の2層を使う。外側のフォルダは project、内部はアプリの固定名。CI の exchange で互いのフォルダを開いて PNG を再描画する。合成は同じ整数演算で、丸め差を許す理由がないため RGBA 完全一致を提案し、試験もこれを要求する。OS 間の実測は未検証。
 - core/src/storage.rs の排他は File::try_lock、公開は書き込み・sync_all・再読後の rename。Unix では公開前後にディレクトリも同期する。Windows の故障注入・強制終了試験は成功。Unix のロックと耐障害性は未検証。
+
+## F6　送る物を選び、返事の一部を残す
+
+- 45・118　assist の Draft で物、項目、絵を外す。filtered_data と boundaries で除外した名前、値、共有材質の継承、絵、許可の上限を確認する。
+- 6・7・119　runner の Provider と tree を fake_process で通す。続き先、即時保存、切断、形の崩れ、利用枠、子と孫の取りやめを調べる。
+- 44・46・120〜123　reply と compare で手付けキー、光、効果、線、追加、置換、固定、競合を調べる。partial_and_conflict で保存した案を開き、一項目だけ採用して一度で戻す。
+- 65・117　今回の入口は差の一覧と外の会話への文の受け渡しまで。左右の同期と接続中の会話への直接送信は対象外。

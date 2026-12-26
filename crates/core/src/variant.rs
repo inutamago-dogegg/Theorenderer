@@ -159,6 +159,7 @@ impl Variant {
                         .any(|other| other.id != k.id && other.time.compare(k.time).is_eq())
             }
             Op::DropKey(n) => key(current, *n) != key(&self.base, *n),
+            Op::Lines(id, _) => current.layer(*id)?.content != self.base.layer(*id)?.content,
             Op::PatchTiles(id, patch) => {
                 let base = self.base.layer(*id)?;
                 let layer = current.layer(*id)?;
@@ -177,6 +178,71 @@ impl Variant {
     }
 }
 impl Editor {
+    /// 採用した操作の内容を変えず、手で作った案の一項目だけを直す。
+    pub fn revise_variant(&mut self, id: Id, op: Op) -> Checked<()> {
+        ensure(self.active.is_none())?;
+        let mut next = self.project.clone();
+        let v = Arc::make_mut(next.variants.get_mut(&id).ok_or(MISSING)?);
+        ensure(v.batch.origin == Origin::Screen && v.history.is_empty())?;
+        let target = match &op {
+            Op::Set(a, _) => a.0,
+            Op::PutKey(k)
+                if k.id != 0
+                    && v.base
+                        .keys(&k.addr())
+                        .iter()
+                        .any(|old| old.id == k.id && old.time == k.time) =>
+            {
+                k.target
+            }
+            _ => return Err(INVALID),
+        };
+        ensure(!self.project.fixed().contains(&target))?;
+        let unchanged = match &op {
+            Op::Set(a, value) => v.base.read_value(a).as_ref() == Ok(value),
+            Op::PutKey(k) => v.base.keys(&k.addr()).contains(k),
+            _ => false,
+        };
+        if let Some(index) = v.batch.ops.iter().position(|(_, old)| match (old, &op) {
+            (Op::Set(a, _), Op::Set(b, _)) => a == b,
+            (Op::PutKey(a), Op::PutKey(b)) => a.id == b.id,
+            _ => false,
+        }) {
+            if unchanged && v.groups.is_empty() {
+                v.batch.ops.remove(index);
+            } else {
+                v.batch.ops[index].1 = op;
+            }
+        } else if unchanged {
+            return Ok(());
+        } else {
+            let n = v
+                .batch
+                .ops
+                .iter()
+                .map(|x| x.0)
+                .max()
+                .unwrap_or(0)
+                .checked_add(1)
+                .ok_or(INVALID)?;
+            v.batch.ops.push((n, op));
+        }
+        v.overlay()?;
+        next.touch(None);
+        self.commit(next);
+        Ok(())
+    }
+
+    pub fn accept_together(&mut self, choices: &BTreeMap<Id, Set<u64>>) -> Checked<()> {
+        ensure(self.active.is_none() && !choices.is_empty())?;
+        let mut trial = Editor::new(self.project.clone());
+        for (&id, selected) in choices {
+            trial.accept(id, selected.clone(), String::new(), &Grant::manual())?;
+        }
+        self.commit(trial.project);
+        Ok(())
+    }
+
     pub fn propose(&mut self, meta: Item, mut batch: Batch, g: &Grant) -> Checked<()> {
         ensure(
             self.active.is_none()
@@ -320,5 +386,60 @@ impl Editor {
 impl Project {
     pub fn variant(&self, id: Id) -> Checked<&Variant> {
         self.variants.get(&id).map(AsRef::as_ref).ok_or(MISSING)
+    }
+}
+#[cfg(test)]
+mod compare_tests {
+    use super::*;
+    #[test]
+    fn compare_conflict_keeps_both() {
+        let mut e = Editor::new(Project::new("灯台".into(), 64, 64).unwrap());
+        let a = e.project().layers()[0].uid().at("opacity");
+        let mut choices = BTreeMap::new();
+        for n in [30., 40.] {
+            let p = e.project();
+            let id = p.next_id(Kind::Variant);
+            e.propose(
+                Item::new(id, Some(FIRST)),
+                p.batch(Origin::Screen, vec![Op::Set(a.clone(), Value::Number(n))]),
+                &Grant::manual(),
+            )
+            .unwrap();
+            choices.insert(id, Set::from([1]));
+        }
+        let before = e.project().clone();
+        assert_eq!(e.accept_together(&choices), Err(CONFLICT));
+        assert_eq!(e.project(), &before);
+    }
+    #[test]
+    fn compare_merge_keys_and_undo() {
+        let mut editor = Editor::new(Project::new("灯台".into(), 100, 100).unwrap());
+        let a = editor.project().layers()[0].uid().at("opacity");
+        let key = |seconds: f64, n: f64| {
+            Op::PutKey(Key::new(0, a.clone(), seconds.into(), Value::Number(n)))
+        };
+        editor.manual(vec![key(0., 30.), key(1., 210.)]).unwrap();
+        let mut choices = BTreeMap::new();
+        for (i, n) in [60., 180.].into_iter().enumerate() {
+            let p = editor.project();
+            let id = p.next_id(Kind::Variant);
+            let mut k = p.keys(&a)[i].clone();
+            k.value = Value::Number(n);
+            editor
+                .propose(
+                    Item::new(id, Some(FIRST)),
+                    p.batch(Origin::Screen, vec![]),
+                    &Grant::manual(),
+                )
+                .unwrap();
+            editor.revise_variant(id, Op::PutKey(k)).unwrap();
+            choices.insert(id, Set::from([1]));
+        }
+        let before = editor.project().clone();
+        editor.accept_together(&choices).unwrap();
+        assert_eq!(editor.project().keys(&a)[0].value, Value::Number(60.));
+        assert_eq!(editor.project().keys(&a)[1].value, Value::Number(180.));
+        editor.undo();
+        assert!(editor.project().same_art(&before));
     }
 }

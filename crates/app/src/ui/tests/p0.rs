@@ -631,7 +631,7 @@ fn folder_cancel_invalid_and_create() {
 }
 
 // egui の手動補間は拡大用の指定しか見ないため、実画面と同じサンプラーを使う。
-fn screen_state() -> egui_wgpu::RenderState {
+pub(super) fn screen_state() -> egui_wgpu::RenderState {
     let options = egui_wgpu::RendererOptions {
         predictable_texture_filtering: false,
         ..egui_wgpu::RendererOptions::PREDICTABLE
@@ -1210,7 +1210,7 @@ fn thumbnails_only_changed() {
     });
     assert_eq!(ids(&h)[0], before[0]);
 }
-fn sample_at(h: &mut H, at: Pos2) {
+pub(super) fn sample_at(h: &mut H, at: Pos2) {
     h.hover_at(at);
     h.step();
     h.event(Event::ModifiersChanged(Modifiers::ALT));
