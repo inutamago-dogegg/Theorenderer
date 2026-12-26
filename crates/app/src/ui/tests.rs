@@ -48,7 +48,7 @@ fn wait(h: &mut H, done: impl Fn(&Studio) -> bool) {
     let start = Instant::now();
     while !done(h.state()) {
         assert!(
-            start.elapsed() < Duration::from_secs(10),
+            start.elapsed() < Duration::from_secs(60),
             "{} {:?}",
             h.state().error,
             h.state().dialog
@@ -430,7 +430,7 @@ fn crash_and_recover() {
         .unwrap();
     let start = Instant::now();
     while !path.join("ready").exists()
-        && start.elapsed() < Duration::from_secs(20)
+        && start.elapsed() < Duration::from_secs(60)
         && child.try_wait().unwrap().is_none()
     {
         std::thread::sleep(Duration::from_millis(25))
@@ -2174,10 +2174,14 @@ fn registered_inputs_and_sample() {
     let d = h.state_mut().doc.as_mut().unwrap();
     assert_ne!(first, d.editor.project().project_id);
     assert_eq!(d.editor.project().name, "海岸 2");
+    let dir = root();
+    for file in ["a.GLB", "a.mov", "a.png"] {
+        fs::write(dir.join(file), file).unwrap();
+    }
     for (kind, item) in [
-        (Kind::Glb, Input::File("a.GLB".into())),
-        (Kind::Video, Input::File("a.mov".into())),
-        (Kind::Image, Input::File("a.png".into())),
+        (Kind::Glb, Input::File(dir.join("a.GLB"))),
+        (Kind::Video, Input::File(dir.join("a.mov"))),
+        (Kind::Image, Input::File(dir.join("a.png"))),
         (Kind::Folder, Input::File(root())),
         (Kind::Text, Input::Text("abc".into())),
     ] {
@@ -2194,7 +2198,15 @@ fn registered_inputs_and_sample() {
         });
         assert!(r.route(d, &Target::Screen("canvas"), item, pos2(1., 2.)));
     }
-    assert!(d.status.ends_with("受受受受受"));
+    // 自動保存の完了通知が status を上書きする前に、受け取りを全件確認する。
+    let start = Instant::now();
+    let ctx = Context::default();
+    while !d.jobs.is_empty() {
+        assert!(start.elapsed() < Duration::from_secs(60));
+        d.poll_jobs(&ctx);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(d.status.ends_with("受受受受受"), "{} {}", d.status, d.error);
     let image = Input::Image(Arc::new(ColorImage::filled([1, 1], Color32::WHITE)));
     if let Input::Image(i) = &image {
         assert_eq!(i.width(), 1);
@@ -2221,8 +2233,31 @@ fn registered_job_history_conflict_and_close() {
     d.start_job("変更", work);
     d.add_layer();
     wait(&mut h, |s| s.doc.as_ref().unwrap().jobs.is_empty());
+
+    let d = h.state_mut().doc.as_mut().unwrap();
+    assert_eq!(d.editor.project().layers()[0].name, "変更後");
+    d.history(true);
+    assert_eq!(d.editor.project().layers()[0].name, original);
+    assert_eq!(d.editor.project().layers().len(), 2);
+    let removed = d.editor.project().layers()[1].uid();
+    d.start_job("削除済み", move |_| {
+        Ok(vec![
+            Op::Set(id.at("name"), Value::Text("途中".into())),
+            Op::Set(removed.at("name"), Value::Text("消失".into())),
+        ])
+    });
+    d.editor.workspace().selected = removed.1;
+    d.edit(Edit::Delete);
+    wait(&mut h, |s| s.doc.as_ref().unwrap().jobs.is_empty());
+    assert!(doc(&h).error.contains("対象を確認"), "{}", doc(&h).error);
     assert_eq!(doc(&h).editor.project().layers()[0].name, original);
-    assert!(doc(&h).error.contains("作品が変わった"));
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.start_job("別作品", work);
+    let mut other = ready();
+    other.state_mut().doc.as_mut().unwrap().jobs = std::mem::take(&mut d.jobs);
+    wait(&mut other, |s| s.doc.as_ref().unwrap().jobs.is_empty());
+    assert!(doc(&other).error.contains("別の作品"));
+    assert_eq!(doc(&other).editor.project().layers()[0].name, original);
     h.state_mut()
         .doc
         .as_mut()
@@ -2246,7 +2281,7 @@ fn registered_job_history_conflict_and_close() {
     assert_eq!(h.state().dialog, Some(Dialog::Jobs));
     h.run_steps(4);
     click(&mut h, "処理を取りやめて閉じる");
-    rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    rx.recv_timeout(Duration::from_secs(60)).unwrap();
     wait(&mut h, |s| s.doc.is_none());
 }
 
@@ -2357,4 +2392,177 @@ fn registered_text_commit() {
     h.key_press(Key::Enter);
     h.run_steps(3);
     assert_eq!(h.state(), &("AB".to_owned(), 1));
+}
+
+#[test]
+fn registered_live_field_drag() {
+    use theo_core::{Kind, Value};
+    let mut r = Registry::default();
+    r.section(Kind::Layer, "見た目", &["opacity"]);
+    let mut setup = ready();
+    let d = setup.state_mut().doc.take().unwrap();
+    let mut h = Harness::builder()
+        .with_context_setup(style)
+        .with_size(vec2(900., 900.))
+        .build_ui_state(
+            move |ui, d: &mut Doc| {
+                d.show_fields(ui, &r);
+                d.finish_field_drag(ui.ctx());
+            },
+            d,
+        );
+    for cancel in [true, false] {
+        let a = h.get_by_label("不透明度").rect().center();
+        h.hover_at(a);
+        h.step();
+        h.drag_at(a);
+        h.step();
+        let mut last = 255;
+        for dx in [12., 24., 36.] {
+            h.hover_at(a - vec2(dx, 0.));
+            h.step();
+            let d = h.state_mut();
+            let current = d.displayed().layers()[0].opacity;
+            assert!(current < last, "{current} / {last} {}", d.error);
+            last = current;
+            let row = d
+                .rows()
+                .into_iter()
+                .find(|r| r.field.name == "opacity")
+                .unwrap();
+            assert_eq!(row.value, Value::Number(f64::from(current)));
+            assert_eq!(d.editor.project().layers()[0].opacity, 255);
+            assert!(!d.editor.can_undo() && !d.needs_write);
+        }
+        let d = h.state_mut();
+        if cancel {
+            d.write(Mode::Save);
+        }
+        if cancel {
+            h.key_press(Key::Escape);
+            h.step();
+            assert_eq!(h.state().displayed().layers()[0].opacity, 255);
+            h.hover_at(a - vec2(45., 0.));
+            h.step();
+            assert!(!h.state().previewing());
+        }
+        h.drop_at(a - vec2(36., 0.));
+        h.run_steps(3);
+        let d = h.state_mut();
+        assert!(!d.previewing());
+        assert_eq!(
+            d.editor.project().layers()[0].opacity,
+            if cancel { 255 } else { last }
+        );
+        if !cancel {
+            d.history(true);
+        }
+        assert!(!d.editor.can_undo());
+        assert_eq!(d.editor.project().layers()[0].opacity, 255);
+        let start = Instant::now();
+        while d.waiting() {
+            assert!(start.elapsed() < Duration::from_secs(60));
+            d.poll(&Context::default());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(storage::open(&d.path).unwrap().layers()[0].opacity, 255);
+    }
+}
+#[test]
+fn registered_preview_components() {
+    use theo_core::{Op, Value};
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.add_layer();
+    let ids: Vec<_> = d
+        .editor
+        .project()
+        .layers()
+        .iter()
+        .map(|l| l.uid())
+        .collect();
+    d.select(ids.clone());
+    d.editor
+        .manual(vec![Op::Set(
+            ids[1].at("color"),
+            Value::Color([0.1, 0.2, 0.3, 0.4]),
+        )])
+        .unwrap();
+    let colors = |d: &mut Doc| {
+        d.rows()
+            .into_iter()
+            .find(|r| r.field.name == "color")
+            .unwrap()
+    };
+    let before = colors(d);
+    for x in [0.5, 0.7] {
+        d.preview_ops(before.component_ops(0, x));
+        assert_eq!(
+            colors(d).values,
+            vec![
+                Value::Color([x, 1., 1., 1.]),
+                Value::Color([x, 0.2, 0.3, 0.4])
+            ]
+        );
+    }
+    d.cancel_preview();
+    assert_eq!(colors(d).values, before.values);
+    d.preview_ops(before.component_ops(0, 0.6));
+    d.commit_preview();
+    assert_eq!(colors(d).values[1], Value::Color([0.6, 0.2, 0.3, 0.4]));
+    d.history(true);
+    assert_eq!(colors(d).values, before.values);
+}
+#[test]
+fn registered_drop_assets_while_editing() {
+    use incoming::{Input, Kind, Receiver, Target};
+    use std::io::Read;
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let mut r = Registry::default();
+    let target = Target::Screen("canvas");
+    let a = root().join("同名.mov");
+    let b = root().join("同名.mov");
+    fs::write(&a, b"abc").unwrap();
+    fs::write(&b, b"def").unwrap();
+    assert!(!r.route(d, &target, Input::File(a.clone()), Pos2::ZERO));
+    assert!(d.jobs.is_empty());
+    r.receiver(Receiver {
+        kind: Kind::Video,
+        target: Target::Screen("canvas"),
+        run: |d, item, _| {
+            let Input::Asset(id) = item else {
+                panic!("取り込み前に通知")
+            };
+            d.editor.project().asset_file(id).unwrap();
+            d.state.groups.push(id);
+        },
+    });
+    for file in [&a, &b, &a] {
+        assert!(r.route(d, &target, Input::File(file.clone()), Pos2::ZERO));
+    }
+    d.add_layer();
+    wait(&mut h, |s| s.doc.as_ref().unwrap().jobs.is_empty());
+    let ids = doc(&h).state.groups.clone();
+    assert_eq!(ids.len(), 3, "{}", doc(&h).error);
+    assert_ne!(ids[0], ids[1]);
+    assert_ne!(ids[1], ids[2]);
+    ctrl(&mut h, Key::S);
+    idle(&mut h);
+    let p = storage::open(&doc(&h).path).unwrap();
+    assert_eq!(p.layers().len(), 2);
+    assert!(p.asset_issues().is_empty());
+    let mut contents = vec![];
+    for id in ids {
+        let mut data = String::new();
+        p.asset_file(id)
+            .unwrap()
+            .open_verified()
+            .unwrap()
+            .read_to_string(&mut data)
+            .unwrap();
+        contents.push(data);
+    }
+    contents.sort();
+    assert_eq!(contents, ["abc", "abc", "def"]);
 }

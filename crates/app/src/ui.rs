@@ -580,6 +580,9 @@ impl Studio {
                 self.leaving = None;
                 self.error.clear()
             } else if let Some(d) = &mut self.doc {
+                if d.previewing() {
+                    ctx.stop_dragging();
+                }
                 d.cancel()
             }
             return;
@@ -775,7 +778,10 @@ impl Studio {
             ui.disable()
         }
         if self.doc.is_some() {
-            self.work(ui)
+            self.work(ui);
+            if let Some(d) = &mut self.doc {
+                d.finish_field_drag(&ctx)
+            }
         } else {
             self.home(ui)
         }
@@ -985,13 +991,15 @@ impl Studio {
     fn work(&mut self, ui: &mut Ui) {
         let d = self.doc.as_mut().unwrap();
         if d.refresh {
-            let p = d.editor.project();
+            let mut texture = d.texture;
+            let p = d.displayed();
             let preview = d.opacity.map(|v| p.preview_opacity(v));
             if let Some(g) = &self.gpu
-                && let Err(e) = g.image(preview.as_ref().unwrap_or(p), &mut d.texture)
+                && let Err(e) = g.image(preview.as_ref().unwrap_or(p), &mut texture)
             {
                 d.error = format!("作品を表示できません。{}", reason(&e))
             }
+            d.texture = texture;
             d.refresh = false;
         }
         let mut home = false;
