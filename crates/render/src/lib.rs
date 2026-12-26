@@ -1,3 +1,4 @@
+mod drawing;
 mod passes;
 #[cfg(test)]
 mod t16;

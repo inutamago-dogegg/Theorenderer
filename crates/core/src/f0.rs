@@ -159,6 +159,7 @@ fn complete() -> Editor {
         seed: 7,
     };
     let line = Line {
+        style: Default::default(),
         id: 1,
         ink,
         points: vec![Point {

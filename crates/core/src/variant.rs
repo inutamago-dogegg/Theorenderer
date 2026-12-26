@@ -159,6 +159,7 @@ impl Variant {
                         .any(|other| other.id != k.id && other.time.compare(k.time).is_eq())
             }
             Op::DropKey(n) => key(current, *n) != key(&self.base, *n),
+            Op::Lines(id, _) => current.layer(*id)?.content != self.base.layer(*id)?.content,
             Op::PatchTiles(id, patch) => {
                 let base = self.base.layer(*id)?;
                 let layer = current.layer(*id)?;
