@@ -61,7 +61,14 @@ pub(super) fn watch(root: &Path) -> Result<Watched> {
                     continue;
                 }
                 tiles::exists(&file)?;
-                out.insert(file.clone(), fs::read(file).ok().map(|data| digest(&data)));
+                let stamp = if file.parent().is_some_and(|dir| dir == root.join("assets")) {
+                    fs::metadata(&file)
+                        .ok()
+                        .map(|m| format!("{}:{:?}", m.len(), m.modified().ok()))
+                } else {
+                    fs::read(&file).ok().map(|data| digest(&data))
+                };
+                out.insert(file, stamp);
             }
         }
     }

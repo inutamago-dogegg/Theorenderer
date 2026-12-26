@@ -4,6 +4,7 @@ use std::{collections::BTreeMap, sync::Arc};
 mod edit;
 mod model;
 pub mod storage;
+use storage::AssetFile;
 mod validate;
 mod variant;
 pub use edit::*;
