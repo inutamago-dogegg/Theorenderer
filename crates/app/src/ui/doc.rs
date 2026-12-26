@@ -112,7 +112,7 @@ pub(super) struct Doc {
     pub error: String,
     pub(super) writer: Writer,
     pending: VecDeque<(Mode, u64, Receipt, Option<Project>)>,
-    revision: u64,
+    pub(super) revision: u64,
     pub needs_write: bool,
     opened: theo_core::Workspace,
     layout_ready: bool,
@@ -538,6 +538,10 @@ impl Doc {
         self.refresh = true;
     }
     pub fn body(&mut self, ui: &mut Ui) {
+        if self.screen_id() == "compare" {
+            self.screen(ui);
+            return;
+        }
         if !ui.input(|i| i.pointer.primary_down()) {
             self.brush_drag = None;
             self.brush_cancelled = false;
@@ -634,6 +638,10 @@ impl Doc {
                 }
             }
             ui.separator();
+            if self.screen_id() == "compare" {
+                self.state.compare.toolbar(ui);
+                return;
+            }
             if ui.button("全体を表示").clicked() {
                 self.fit()
             }

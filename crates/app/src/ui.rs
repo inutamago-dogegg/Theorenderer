@@ -1056,7 +1056,11 @@ impl Studio {
                         ui.visuals_mut().override_text_color = Some(WHITE);
                         ui.label(format!(
                             "表示倍率 {:.0} %",
-                            d.editor.project().workspace.zoom * 100.
+                            (if d.screen_id() == "compare" {
+                                d.state.compare.zoom()
+                            } else {
+                                d.editor.project().workspace.zoom
+                            }) * 100.
                         ));
                         ui.separator();
                         if d.dirty {

@@ -1,1 +1,257 @@
-// F6 の画面試験。親の ready、click、doc を使える。
+use super::*;
+use theo_core::{Kind, Value};
+fn landscape() -> Project {
+    let mut e = Editor::new(Project::new("夕暮れの岬".into(), 480, 300).unwrap());
+    let mut line = |color, diameter, points: &[[f32; 2]]| {
+        let brush = &mut e.workspace().brush;
+        brush.color = color;
+        brush.diameter = diameter;
+        e.begin(points[0]).unwrap();
+        for &p in &points[1..] {
+            e.line(p).unwrap()
+        }
+        e.finish(false);
+    };
+    for y in (0..310).step_by(6) {
+        let t = y as f32 / 300.;
+        line(
+            [
+                (105. + 147. * t) as u8,
+                (127. + 60. * t) as u8,
+                (175. - 62. * t) as u8,
+            ],
+            12.,
+            &[[0., y as f32], [480., y as f32]],
+        );
+    }
+    line([255, 230, 156], 78., &[[309., 137.]]);
+    line(
+        [86, 87, 121],
+        86.,
+        &[
+            [0., 174.],
+            [106., 202.],
+            [200., 214.],
+            [400., 198.],
+            [480., 160.],
+        ],
+    );
+    line([52, 83, 104], 130., &[[0., 250.], [480., 250.]]);
+    for i in 0..10 {
+        let y = 191. + i as f32 * 10.;
+        let w = (i * 17 % 39) as f32 + 6.;
+        line([240, 175, 114], 3., &[[310. - w, y], [310. + w, y]]);
+    }
+    line([35, 46, 68], 115., &[[0., 196.], [86., 240.], [167., 290.]]);
+    line([35, 46, 68], 12., &[[63., 174.], [63., 83.]]);
+    for i in 0..8 {
+        let y = 85. + i as f32 * 10.;
+        let w = 4. + i as f32 * 5.;
+        line(
+            [35, 46, 68],
+            10.,
+            &[[63. - w, y + 16.], [63., y], [63. + w, y + 16.]],
+        );
+    }
+    let mut p = e.project().clone();
+    p.white = true;
+    p
+}
+#[test]
+fn compare_flow() {
+    let path = root();
+    let dir = path.join("夕暮れの岬");
+    storage::Writer::new(dir.clone())
+        .submit(&landscape(), Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+        egui_kittest::wgpu::create_render_state(setup(), egui_wgpu::RendererOptions::PREDICTABLE),
+    );
+    let mut h = Harness::builder()
+        .renderer(gpu)
+        .with_size(vec2(1280., 800.))
+        .with_theme(Theme::Light)
+        .with_context_setup(style)
+        .build_ui_state(
+            studio_ui,
+            Studio::new(path.join("config"), path.join("projects"), None),
+        );
+    h.state_mut().open(dir.clone());
+    h.run_steps(6);
+    click(&mut h, "案を比べる");
+    click(&mut h, "別の案を作る");
+    click(&mut h, "印を付ける");
+    wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
+    assert!(!doc(&h).failed, "{}", doc(&h).error);
+    click(&mut h, "表示");
+    let id = doc(&h)
+        .editor
+        .project()
+        .items(Kind::Variant)
+        .next()
+        .unwrap()
+        .id;
+
+    assert!(doc(&h).editor.project().layers()[0].visible);
+    assert!(
+        !doc(&h)
+            .editor
+            .project()
+            .variant(id)
+            .unwrap()
+            .overlay()
+            .unwrap()
+            .layers()[0]
+            .visible
+    );
+    click(&mut h, "レイヤー1　表示　オン → オフ");
+    assert!(doc(&h).state.compare.highlighted());
+    click(&mut h, "表示");
+    assert!(!doc(&h).state.compare.highlighted());
+    h.get_by_label("本編と同じです。左の項目を変えてみてください。");
+    assert!(
+        doc(&h)
+            .editor
+            .project()
+            .variant(id)
+            .unwrap()
+            .batch
+            .ops
+            .is_empty()
+    );
+    h.query_all_by_label("案の名前")
+        .find(|n| n.accesskit_node().role() == accesskit::Role::TextInput)
+        .unwrap()
+        .focus();
+    h.run_steps(3);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(3);
+    h.event(Event::Text("淡い夕暮れ".into()));
+    h.run_steps(4);
+    key(&mut h, Key::Enter);
+    assert_eq!(
+        doc(&h).editor.project().read_value(&id.at("name")),
+        Ok(Value::Text("淡い夕暮れ".into()))
+    );
+    h.query_all_by_label("不透明度")
+        .find(|n| n.accesskit_node().role() == accesskit::Role::Slider)
+        .unwrap()
+        .set_value_accesskit(60.);
+    h.run_steps(4);
+    assert_eq!(
+        doc(&h)
+            .editor
+            .project()
+            .variant(id)
+            .unwrap()
+            .overlay()
+            .unwrap()
+            .layers()[0]
+            .opacity,
+        153
+    );
+    let rev = doc(&h).revision;
+    h.run_steps(5);
+    assert_eq!(rev, doc(&h).revision);
+    let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/compare");
+    fs::create_dir_all(&shots).unwrap();
+    wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
+    h.hover_at(pos2(4., 4.));
+    h.run_steps(3);
+    h.render().unwrap().save(shots.join("side.png")).unwrap();
+    let start = doc(&h).state.compare.center() - vec2(200., 0.);
+    h.hover_at(start);
+    h.step();
+    h.event(Event::MouseWheel {
+        unit: MouseWheelUnit::Point,
+        phase: TouchPhase::Move,
+        source: MouseWheelSource::Wheel,
+        delta: vec2(0., 60.),
+        modifiers: Modifiers::NONE,
+    });
+    h.run_steps(20);
+    assert!(doc(&h).state.compare.zoom() > 1.);
+    h.drag_at(start);
+    h.step();
+    h.hover_at(start + vec2(26., 13.));
+    h.step();
+    h.drop_at(start + vec2(26., 13.));
+    h.run_steps(3);
+    assert!(doc(&h).state.compare.moved());
+    click(&mut h, "全体を表示");
+    click(&mut h, "再生");
+    click(&mut h, "停止");
+    assert!(doc(&h).editor.project().workspace.time > 0.);
+    wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
+    click(&mut h, "境目を動かす");
+    h.set_size(vec2(860., 600.));
+    h.run_steps(6);
+    let pos = doc(&h).state.compare.center();
+    h.hover_at(pos);
+    h.step();
+    h.event(Event::MouseWheel {
+        unit: MouseWheelUnit::Point,
+        phase: TouchPhase::Move,
+        source: MouseWheelSource::Wheel,
+        delta: vec2(0., 175.),
+        modifiers: Modifiers::NONE,
+    });
+    h.run_steps(25);
+    h.drag_at(pos);
+    h.step();
+    h.hover_at(pos + vec2(77., 0.));
+    h.step();
+    h.drop_at(pos + vec2(77., 0.));
+    h.run_steps(4);
+    assert!(doc(&h).state.compare.split() > 0.55);
+    h.render().unwrap().save(shots.join("wipe.png")).unwrap();
+    click(&mut h, "表示");
+    click(&mut h, "レイヤー1　不透明度　100% → 60%");
+    click(&mut h, "選んだ所を採る");
+    assert_eq!(doc(&h).editor.project().layers()[0].opacity, 153);
+    assert!(doc(&h).editor.project().layers()[0].visible);
+    ctrl(&mut h, Key::Z);
+    assert_eq!(doc(&h).editor.project().layers()[0].opacity, 255);
+    click(&mut h, "この案を全部採る");
+    assert!(!doc(&h).editor.project().layers()[0].visible);
+    ctrl(&mut h, Key::Z);
+    wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
+    ctrl(&mut h, Key::S);
+    wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
+    let saved = storage::open(&dir).unwrap();
+    assert_eq!(saved.read_value(&id.at("pinned")), Ok(Value::Bool(true)));
+    h.state_mut().finish_leave();
+    h.state_mut().open(dir.clone());
+    h.run_steps(5);
+    click(&mut h, "案を比べる");
+    h.get_by_label("★ 淡い夕暮れ");
+    click(&mut h, "案を捨てる");
+    assert!(doc(&h).editor.project().variant(id).is_err());
+    h.get_by_label("この案はありません。別の案を選ぶか、削除を元に戻してください。");
+    ctrl(&mut h, Key::Z);
+    assert!(doc(&h).editor.project().variant(id).is_ok());
+    click(&mut h, "レイヤー1　不透明度　100% → 60%");
+    click(&mut h, "別の案を作る");
+    h.get_by_label("「淡い夕暮れ」からも1件選択中");
+    click(&mut h, "乗算");
+    click(&mut h, "レイヤー1　合成方法　通常 → 乗算");
+    click(&mut h, "選んだ所を採る");
+    let layer = &doc(&h).editor.project().layers()[0];
+    assert_eq!(layer.opacity, 153);
+    assert_eq!(layer.blend, theo_core::Blend::Multiply);
+    assert!(layer.visible);
+    wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
+    ctrl(&mut h, Key::S);
+    wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
+    let adopted = storage::open(&dir).unwrap();
+    assert_eq!(adopted.layers()[0].opacity, 153);
+    assert_eq!(adopted.layers()[0].blend, theo_core::Blend::Multiply);
+    assert_eq!(adopted.variant(id).unwrap().history.len(), 1);
+    ctrl(&mut h, Key::Z);
+    let layer = &doc(&h).editor.project().layers()[0];
+    assert_eq!(layer.opacity, 255);
+    assert_eq!(layer.blend, theo_core::Blend::Normal);
+    wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
+}
