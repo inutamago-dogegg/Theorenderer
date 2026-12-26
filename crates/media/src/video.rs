@@ -1,0 +1,273 @@
+use super::*;
+use std::{
+    io::BufRead,
+    process::{Child, Command, Stdio},
+    sync::mpsc::{self, Receiver, RecvTimeoutError},
+    time::Duration,
+};
+
+#[derive(Debug)]
+pub struct Info {
+    pub width: u32,
+    pub height: u32,
+    pub rotation: i32,
+    pub duration: f64,
+    pub fps: f64,
+}
+pub struct Video {
+    pub info: Info,
+    path: PathBuf,
+    c: Cancel,
+    stream: Option<Stream>,
+    pending: Option<Frame>,
+    current: Option<f64>,
+}
+struct Process(Child);
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+fn command(name: &str) -> Command {
+    let mut cmd = Command::new(name);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .args([
+            "-protocol_whitelist",
+            "file",
+            "-format_whitelist",
+            "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpeg,mpegts,asf,flv,ogg",
+            "-max_alloc",
+            "134217728",
+            "-threads",
+            "1",
+        ]);
+    cmd
+}
+fn launch(cmd: &mut Command) -> io::Result<Process> {
+    cmd.spawn().map(Process).map_err(|_|io::Error::other("動画を開けません。原本はそのままです。ffmpeg と ffprobe を実行できるか確認してください。"))
+}
+fn receive<T>(rx: &Receiver<T>, c: &Cancel) -> io::Result<Option<T>> {
+    loop {
+        c.check()?;
+        match rx.recv_timeout(Duration::from_millis(20)) {
+            Ok(v) => return Ok(Some(v)),
+            Err(RecvTimeoutError::Disconnected) => return Ok(None),
+            Err(_) => continue,
+        }
+    }
+}
+struct Stream {
+    process: Process,
+    times: Receiver<f64>,
+    images: Receiver<io::Result<Vec<u8>>>,
+}
+impl Video {
+    pub fn open(path: &Path, c: Cancel) -> io::Result<Self> {
+        c.check()?;
+        let path = path.canonicalize()?;
+        if !path.is_file() {
+            return Err(bad());
+        }
+        let mut p=launch(command("ffprobe").args(["-v","error","-select_streams","v:0","-show_entries","stream=width,height,avg_frame_rate,duration:stream_side_data=rotation:format=duration","-of","default=nw=1","-i"]).arg(&path).stderr(Stdio::null()))?;
+        let out = p.0.stdout.take().unwrap();
+        let (tx, rx) = mpsc::channel();
+        thread::Builder::new().spawn(move || {
+            let mut s = String::new();
+            let _ = tx.send(out.take(65536).read_to_string(&mut s).map(|_| s));
+        })?;
+        let s = receive(&rx, &c)?.ok_or_else(bad)??;
+        if !p.0.wait()?.success() {
+            return Err(bad());
+        }
+        let value = |key: &str| {
+            s.lines()
+                .filter_map(|l| l.strip_prefix(key))
+                .find(|v| *v != "N/A")
+                .ok_or_else(bad)
+        };
+        let mut width = value("width=")?.parse().map_err(|_| bad())?;
+        let mut height = value("height=")?.parse().map_err(|_| bad())?;
+        size(width, height)?;
+        let rotation: i32 = value("rotation=")
+            .unwrap_or("0")
+            .parse()
+            .map_err(|_| bad())?;
+        if rotation % 90 != 0 {
+            return Err(bad());
+        }
+        if rotation % 180 != 0 {
+            std::mem::swap(&mut width, &mut height)
+        }
+        let duration: f64 = value("duration=")?.parse().map_err(|_| bad())?;
+        let (a, b) = value("avg_frame_rate=")?.split_once('/').ok_or_else(bad)?;
+        let fps = a.parse::<f64>().map_err(|_| bad())? / b.parse::<f64>().map_err(|_| bad())?;
+        if ![fps, duration].iter().all(|v| v.is_finite() && *v > 0.) {
+            return Err(bad());
+        }
+        Ok(Self {
+            info: Info {
+                width,
+                height,
+                rotation,
+                duration,
+                fps,
+            },
+            path,
+            c,
+            stream: None,
+            pending: None,
+            current: None,
+        })
+    }
+    fn seek(&mut self, t: f64) -> io::Result<()> {
+        self.c.check()?;
+        self.stream = None;
+        self.pending = None;
+        let Info { width, height, .. } = self.info;
+        let mut p = launch(
+            command("ffmpeg")
+                .args([
+                    "-nostdin",
+                    "-nostats",
+                    "-xerror",
+                    "-copyts",
+                    "-start_at_zero",
+                    "-ss",
+                    &format!("{t:.6}"),
+                    "-i",
+                ])
+                .arg(&self.path)
+                .args([
+                    "-map",
+                    "0:v:0",
+                    "-an",
+                    "-sn",
+                    "-vf",
+                    &format!("scale={width}:{height},settb=AVTB,showinfo"),
+                    "-fps_mode",
+                    "passthrough",
+                    "-threads",
+                    "1",
+                    "-pix_fmt",
+                    "rgba",
+                    "-f",
+                    "rawvideo",
+                    "pipe:1",
+                ]),
+        )?;
+        let err = p.0.stderr.take().unwrap();
+        let mut out = p.0.stdout.take().unwrap();
+        let (tx, times) = mpsc::sync_channel(8);
+        thread::Builder::new().spawn(move || {
+            for line in BufReader::new(err).lines().map_while(Result::ok) {
+                if line.contains("Parsed_showinfo")
+                    && let Some((_, rest)) = line.split_once(" pts:")
+                    && let Some(us) = rest
+                        .split_whitespace()
+                        .next()
+                        .and_then(|v| v.parse::<i64>().ok())
+                    && tx.send(us as f64 / 1e6).is_err()
+                {
+                    break;
+                }
+            }
+        })?;
+        let (tx, images) = mpsc::sync_channel(0);
+        thread::Builder::new().spawn(move || {
+            loop {
+                let mut buf = vec![0; (width * height * 4) as usize];
+                if let Err(e) = out.read_exact(&mut buf) {
+                    if e.kind() != io::ErrorKind::UnexpectedEof {
+                        let _ = tx.send(Err(e));
+                    }
+                    break;
+                }
+                if tx.send(Ok(buf)).is_err() {
+                    break;
+                }
+            }
+        })?;
+        self.stream = Some(Stream {
+            process: p,
+            times,
+            images,
+        });
+        Ok(())
+    }
+    fn read(&mut self) -> io::Result<Option<Frame>> {
+        let s = self.stream.as_mut().ok_or_else(bad)?;
+        let Some(bytes) = receive(&s.images, &self.c)? else {
+            if !s.process.0.wait()?.success() {
+                return Err(bad());
+            }
+            return Ok(None);
+        };
+        let seconds = receive(&s.times, &self.c)?.ok_or_else(bad)?;
+        let pixels =
+            RgbaImage::from_raw(self.info.width, self.info.height, bytes?).ok_or_else(bad)?;
+        Ok(Some(Frame {
+            seconds,
+            pixels,
+            profile: Profile::Unknown,
+        }))
+    }
+    /// 表示中のコマを返す。次のコマは先読みした一枚を使う。
+    pub fn at(&mut self, t: f64) -> io::Result<Frame> {
+        self.find(t, false)
+    }
+    fn find(&mut self, t: f64, previous: bool) -> io::Result<Frame> {
+        if !t.is_finite() || t < 0. || t >= self.info.duration {
+            return Err(bad());
+        }
+        let mut span = (2. / self.info.fps).max(0.1);
+        loop {
+            let start = (t - span).max(0.);
+            self.seek(start)?;
+            let mut found = None;
+            while let Some(f) = self.read()? {
+                if f.seconds > t || (previous && f.seconds == t) {
+                    self.pending = Some(f);
+                    break;
+                }
+                found = Some(f);
+            }
+            if let Some(f) = found {
+                self.current = Some(f.seconds);
+                return Ok(f);
+            }
+            if start == 0. {
+                return Err(bad());
+            }
+            span *= 2.;
+        }
+    }
+    pub fn previous(&mut self) -> io::Result<Option<Frame>> {
+        match self.current {
+            Some(t) if t > 0. => self.find(t, true).map(Some),
+            _ => Ok(None),
+        }
+    }
+    pub fn next_frame(&mut self) -> io::Result<Option<Frame>> {
+        self.c.check()?;
+        if self.stream.is_none() {
+            self.seek(0.)?
+        }
+        let next = if self.pending.is_some() {
+            self.pending.take()
+        } else {
+            self.read()?
+        };
+        if let Some(f) = &next {
+            self.current = Some(f.seconds)
+        }
+        Ok(next)
+    }
+}

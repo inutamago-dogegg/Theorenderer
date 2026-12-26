@@ -319,7 +319,7 @@ impl Project {
                 )
                 && !matches!(
                     id.0,
-                    Kind::Binding | Kind::EffectUse | Kind::Asset | Kind::Camera
+                    Kind::Binding | Kind::EffectUse | Kind::Asset | Kind::Camera | Kind::Reference
                 )
                 && !(id.0 == Kind::Correction
                     && a.1 == "delta"
