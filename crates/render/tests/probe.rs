@@ -1,8 +1,10 @@
+#[cfg(windows)]
 use std::{fs, path::Path, process::Command};
 use wgpu::{util::DeviceExt, *};
 
 const SOURCE: &str = include_str!("probe.hlsl");
 
+#[cfg(windows)]
 fn compile(stage: &str, source: &str) -> Result<Vec<u8>, String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../target")
@@ -40,6 +42,21 @@ fn compile(stage: &str, source: &str) -> Result<Vec<u8>, String> {
     Ok(fs::read(out).unwrap())
 }
 
+#[cfg(not(windows))]
+fn shader(d: &Device, stage: &str, source: &str) -> ShaderModule {
+    assert_eq!(source, SOURCE);
+    let bytes: &[u8] = match stage {
+        "vs" => include_bytes!("../shaders/vs.spv"),
+        "ps" => include_bytes!("../shaders/ps.spv"),
+        "cs" => include_bytes!("../shaders/cs.spv"),
+        _ => unreachable!(),
+    };
+    d.create_shader_module(ShaderModuleDescriptor {
+        label: Some(stage),
+        source: util::make_spirv(bytes),
+    })
+}
+#[cfg(windows)]
 fn shader(d: &Device, stage: &str, source: &str) -> ShaderModule {
     let code = compile(stage, source).unwrap();
     // wgpu が検証しないため、固定の試験用 HLSL と対応する配置だけを渡す。
@@ -58,11 +75,14 @@ fn shader(d: &Device, stage: &str, source: &str) -> ShaderModule {
 
 fn device(warp: bool) -> (Device, Queue) {
     let instance = Instance::new(InstanceDescriptor {
-        backends: Backends::DX12,
+        backends: render::BACKENDS,
         ..InstanceDescriptor::new_without_display_handle()
     });
-    let adapters = pollster::block_on(instance.enumerate_adapters(Backends::DX12));
+    let adapters = pollster::block_on(instance.enumerate_adapters(render::BACKENDS));
+    #[cfg(windows)]
     let software = || adapters.iter().find(|a| render::is_warp(a));
+    #[cfg(not(windows))]
+    let software = || adapters.first();
     let adapter = if warp || render::warp_only() {
         software()
     } else {
@@ -77,16 +97,10 @@ fn device(warp: bool) -> (Device, Queue) {
             .or_else(software)
     }
     .expect("指定した装置がありません");
-    let (d, q) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
-        required_features: Features::PASSTHROUGH_SHADERS,
-        // DXIL の直接入力に限り、この試験用デバイスで有効にする。
-        experimental_features: unsafe { ExperimentalFeatures::enabled() },
-        ..Default::default()
-    }))
-    .unwrap();
+    let (d, q) = pollster::block_on(adapter.request_device(&render::device_descriptor())).unwrap();
     let info = d.adapter_info();
     assert_eq!(info.name, adapter.get_info().name);
-    assert_eq!(info.backend, Backend::Dx12);
+    assert_eq!(Backends::from(info.backend), render::BACKENDS);
     println!("使用装置 {} {:?}", info.name, info.device_type);
     (d, q)
 }
@@ -152,6 +166,10 @@ fn draw(d: &Device, q: &Queue, width: u32, height: u32, source: &str) -> Texture
     image
 }
 #[test]
+#[cfg_attr(
+    all(windows, not(has_dxc)),
+    ignore = "SKIP: node tests/dxc.mjs で DXC を取得してください"
+)]
 fn dxil_roundtrip() {
     roundtrip(false);
 }
@@ -290,6 +308,10 @@ fn pixels(d: &Device, q: &Queue, t: &Texture, x: u32) -> Vec<u8> {
 }
 
 #[test]
+#[cfg_attr(
+    all(windows, not(has_dxc)),
+    ignore = "SKIP: node tests/dxc.mjs で DXC を取得してください"
+)]
 fn egui_png() {
     compare(false);
 }
@@ -414,7 +436,12 @@ fn compare(warp: bool) {
     }
 }
 
+#[cfg(windows)]
 #[test]
+#[cfg_attr(
+    all(windows, not(has_dxc)),
+    ignore = "SKIP: node tests/dxc.mjs で DXC を取得してください"
+)]
 fn dxc_recompile() {
     let (d, q) = device(false);
     let render = |source| pixels(&d, &q, &draw(&d, &q, 2, 1, source), 0);
@@ -432,8 +459,38 @@ fn dxc_recompile() {
     assert!(error.contains("input.hlsl:3:") && error.contains("missing"));
 }
 
+#[cfg(windows)]
 #[test]
+#[cfg_attr(
+    all(windows, not(has_dxc)),
+    ignore = "SKIP: node tests/dxc.mjs で DXC を取得してください"
+)]
 fn warp_draw() {
     roundtrip(true);
     compare(true);
+}
+
+#[test]
+fn shader_hashes() {
+    assert!(
+        std::process::Command::new("node")
+            .arg("../../tests/shaders.mjs")
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+#[test]
+fn validate_spirv() {
+    for name in ["blend", "vs", "ps", "cs"] {
+        let bytes = std::fs::read(format!("shaders/{name}.spv")).unwrap();
+        let module = naga::front::spv::parse_u8_slice(&bytes, &Default::default()).unwrap();
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::empty(),
+        )
+        .validate(&module)
+        .unwrap();
+        assert_eq!(module.entry_points[0].name, name);
+    }
 }

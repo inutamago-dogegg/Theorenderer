@@ -5,6 +5,24 @@ pub(super) fn mark(name: &str, r: &Response) {
     r.ctx
         .data_mut(|d| d.insert_temp(Id::unique(("replay", name)), r.rect));
 }
+pub(super) fn click_position(c: &Context, name: &str, doc: Option<&Doc>) -> Option<Pos2> {
+    let target = if name == "diameter" {
+        if doc?.editor.project().workspace.brush.erase {
+            "消しゴムの太さ"
+        } else {
+            "ブラシの太さ"
+        }
+    } else {
+        name
+    };
+    let r = c.data_mut(|d| d.get_temp::<Rect>(Id::unique(("replay", target))))?;
+    Some(match name {
+        "tools-tab" => r.right_center() - vec2(10., 0.),
+        "diameter" => r.right_center() - vec2(18., 0.),
+        "ブラシの太さ" => r.left_center() + vec2(55., 0.),
+        _ => r.center(),
+    })
+}
 #[derive(Debug, Clone, Copy)]
 enum Step {
     Double,
@@ -434,7 +452,7 @@ impl Run {
                 Resize,
                 Zoom,
                 Pan,
-                Click("size"),
+                Click("ブラシの太さ"),
                 Check("brush size", |d| {
                     d.editor.project().workspace.brush.diameter != 12.
                 }),
@@ -472,6 +490,7 @@ impl Run {
                 Check("list open", |d| d.editor.project().name == "夕映えの湖"),
                 Close,
             ]),
+            "window" => steps.extend([Shot("home"), Close]),
             _ => panic!(),
         }
         if phase == "edit" {
@@ -739,19 +758,8 @@ impl Run {
                 }
             }
             Click(name) => {
-                let target = if name == "diameter" { "size" } else { name };
-                let Some(r) = c.data_mut(|d| d.get_temp::<Rect>(Id::unique(("replay", target))))
-                else {
+                let Some(a) = click_position(c, name, doc) else {
                     return;
-                };
-                let a = if name == "tools-tab" {
-                    r.right_center() - vec2(10., 0.)
-                } else if name == "diameter" {
-                    r.right_center() - vec2(18., 0.)
-                } else if name == "size" {
-                    r.left_center() + vec2(55., 0.)
-                } else {
-                    r.center()
                 };
                 self.drag(a, a, PointerButton::Primary);
             }
@@ -770,7 +778,8 @@ impl Run {
             Press(key) => {
                 let modifiers = if matches!(key, Key::K | Key::S | Key::Z | Key::Y | Key::A) {
                     Modifiers {
-                        ctrl: true,
+                        ctrl: !cfg!(target_os = "macos"),
+                        mac_cmd: cfg!(target_os = "macos"),
                         command: true,
                         ..Default::default()
                     }
