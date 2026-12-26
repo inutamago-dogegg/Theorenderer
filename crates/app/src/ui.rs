@@ -996,6 +996,7 @@ impl Studio {
     }
     fn work(&mut self, ui: &mut Ui) {
         let d = self.doc.as_mut().unwrap();
+        compare::consult(d, ui, &self.config);
         if d.screen_id() == "scene"
             && let Some(g) = &self.gpu
         {

@@ -480,6 +480,9 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                 }
             }
             ui.horizontal_wrapped(|ui| {
+                if ui.button("選んだ物の案を頼む").clicked() {
+                    d.state.compare.ask.open = true;
+                }
                 if ui.button("複製").clicked() {
                     copies(d, false)
                 }
@@ -1732,14 +1735,8 @@ mod tests {
             h.get_by_label("見本").click();
             h.run_steps(3);
             h.get_by_label("天窓海岸").click();
-            for _ in 0..500 {
-                h.step();
-                if h.state().doc.is_some() {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            h.run_steps(4);
+            super::super::tests::wait(&mut h, |s| s.doc.is_some());
+            h.step();
             let d = h.state().doc.as_ref().unwrap();
             let ball = d
                 .displayed()

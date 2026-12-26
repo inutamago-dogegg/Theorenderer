@@ -1,11 +1,14 @@
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 use theo_core::{Addr, Grant, Id as Object, Item, Kind, Op, Origin, Value, fields};
+mod ask;
 mod pictures;
+pub(super) use ask::consult;
 mod view;
 type Picks = BTreeMap<Object, BTreeSet<u64>>;
 #[derive(Default)]
 pub(super) struct State {
+    pub(in crate::ui) ask: ask::Ask,
     pub(super) view: view::View,
     drag: Option<(Object, u64, Project, Op)>,
     previews: u64,
@@ -95,6 +98,9 @@ impl State {
             self.active = ids.first().copied()
         }
         ui.horizontal(|ui| {
+            if ui.button("AIに頼む").clicked() {
+                self.ask.open = true;
+            }
             if ui.button("別の案を作る").clicked() {
                 let id = p.next_id(Kind::Variant);
                 let meta = Item::new(id, Some(stage));
@@ -528,6 +534,14 @@ impl State {
                 .as_ref()
                 .or(row.before.as_ref())
                 .and_then(|x| serde_json::from_value::<theo_core::Key>(x.clone()).ok());
+            if row
+                .before
+                .as_ref()
+                .and_then(|x| serde_json::from_value::<theo_core::Key>(x.clone()).ok())
+                .is_some_and(|k| k.manual)
+            {
+                title += "　手で付けたキー";
+            }
             if let Some(k) = &key {
                 title += &format!(
                     "　{} {:.2} 秒",

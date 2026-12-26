@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
-replay = ["theo-core/replay","dep:png"]
+replay = ["theo-core/replay"]
 
 [dependencies]
 glam = "0.30"
@@ -12,7 +12,7 @@ rfd = "=0.15.4"
 theo-assist = { path = "../assist" }
 arboard = { version="=3.7.0",default-features=false,features=["image-data"] }
 read-fonts = "0.46"
-png = {version="0.18",optional=true}
+png = "0.18"
 theo-core = { path = "../core" }
 render = { path = "../render" }
 eframe = { version = "=0.38.1", default-features = false, features = ["wgpu_no_default_features","clipboard","accesskit"] }

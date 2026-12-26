@@ -648,11 +648,15 @@ impl Doc {
                 }
             }
             ui.separator();
+            if self.screen_id() != "compare" && ui.button("AIに頼む").clicked() {
+                self.state.compare.ask.open = true;
+            }
             if self.screen_id() == "scene" {
                 scene::toolbar(self, ui);
                 return;
             }
             self.state.compare.view.menu(ui);
+
             if self.screen_id() == "compare" {
                 self.state.compare.toolbar(ui);
                 return;

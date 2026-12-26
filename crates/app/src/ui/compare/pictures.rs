@@ -116,6 +116,10 @@ pub(super) struct Pictures {
     pub(crate) rect: Option<Rect>,
 }
 impl Pictures {
+    pub(super) fn side_by_side(&mut self) {
+        self.wipe = false;
+    }
+
     pub(super) fn review(&mut self, active: bool) {
         if active {
             self.previous

@@ -234,6 +234,14 @@ impl Doc {
                             replay::mark("row", &hit);
                         }
                     }
+                    if selected {
+                        hit.context_menu(|ui| {
+                            if ui.button("このレイヤーの案を頼む").clicked() {
+                                self.state.compare.ask.open = true;
+                                ui.close();
+                            }
+                        });
+                    }
                     if (hit.double_clicked() || hit.triple_clicked())
                         && hit
                             .interact_pointer_pos()
