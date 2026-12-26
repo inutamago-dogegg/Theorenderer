@@ -260,13 +260,34 @@ impl Project {
     pub fn layers(&self) -> &[Layer] {
         &self.layers
     }
-    // P0の試写、書き出し、一覧で同じ舞台・時刻を使う。
-    pub fn screen_layers(&self, time: f64) -> Checked<Vec<(&Layer, u8)>> {
-        let stage = self
-            .layers
+    pub fn selected_stage(&self) -> Id {
+        self.layers
             .iter()
             .find(|l| l.id == self.workspace.selected)
-            .map_or(FIRST, |l| l.stage);
+            .map_or(FIRST, |l| l.stage)
+    }
+    pub fn layer_opacity(&self, f: &Frame, l: &Layer) -> Checked<u8> {
+        let mut at = Some(l.uid());
+        let mut opacity = 255.;
+        while let Some(id) = at {
+            if f.values.get(&id.at("visible")).ok_or(INVALID)?.value != Value::Bool(true) {
+                opacity = 0.;
+                break;
+            }
+            opacity *= f
+                .values
+                .get(&id.at("opacity"))
+                .ok_or(INVALID)?
+                .value
+                .number()?
+                / 255.;
+            at = self.layer(id)?.parent;
+        }
+        Ok(opacity.round() as u8)
+    }
+    // P0の試写、書き出し、一覧で同じ舞台・時刻を使う。
+    pub fn screen_layers(&self, time: f64) -> Checked<Vec<(&Layer, u8)>> {
+        let stage = self.selected_stage();
         if !time.is_finite() {
             return Err(INVALID);
         }
@@ -290,18 +311,9 @@ impl Project {
             .layers_in(stage)
             .filter(|l| l.content == Content::Raster)
         {
-            let mut at = Some(l.uid());
-            let mut opacity = 255.;
-            while let Some(id) = at {
-                if f.values[&id.at("visible")].value != Value::Bool(true) {
-                    opacity = 0.;
-                    break;
-                }
-                opacity *= f.values[&id.at("opacity")].value.number()? / 255.;
-                at = self.layer(id)?.parent;
-            }
-            if opacity > 0. {
-                out.push((l, opacity.round() as u8))
+            let opacity = self.layer_opacity(f, l)?;
+            if opacity > 0 {
+                out.push((l, opacity))
             }
         }
         Ok(out)
