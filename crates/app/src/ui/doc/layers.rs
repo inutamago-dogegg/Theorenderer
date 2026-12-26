@@ -89,7 +89,8 @@ impl Doc {
             .position(|l| l.id == p.workspace.selected)
             .unwrap_or(0)
     }
-    pub(super) fn layers(&mut self, ui: &mut Ui) {
+    pub(in crate::ui) fn layers(&mut self, ui: &mut Ui) {
+        self.drawing_settings(ui);
         if !self.painting {
             self.thumbs
                 .update(ui.ctx(), self.editor.project(), self.revision);
