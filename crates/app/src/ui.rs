@@ -226,8 +226,10 @@ struct Gpu {
     renderer: render::Renderer,
 }
 impl Gpu {
-    fn image(&self, p: &Project, id: &mut Option<TextureId>) -> std::io::Result<()> {
-        let tex = self.renderer.screen(p, p.workspace.time)?;
+    fn image(&self, p: &Project, draft: bool, id: &mut Option<TextureId>) -> std::io::Result<()> {
+        let tex =
+            self.renderer
+                .screen_quality(p, p.selected_stage(), p.workspace.time.into(), draft)?;
         let view = tex.create_view(&Default::default());
         let mut r = self.state.renderer.write();
         let f = wgpu::SamplerDescriptor {
@@ -990,12 +992,21 @@ impl Studio {
     }
     fn work(&mut self, ui: &mut Ui) {
         let d = self.doc.as_mut().unwrap();
+        if d.screen_id() == "scene"
+            && let Some(g) = &self.gpu
+        {
+            d.state.scene.prepare(&g.renderer);
+        }
         if d.refresh {
             let mut texture = d.texture;
             let p = d.displayed();
             let preview = d.opacity.map(|v| p.preview_opacity(v));
             if let Some(g) = &self.gpu
-                && let Err(e) = g.image(preview.as_ref().unwrap_or(p), &mut texture)
+                && let Err(e) = g.image(
+                    preview.as_ref().unwrap_or(p),
+                    d.screen_id() == "scene" && d.previewing(),
+                    &mut texture,
+                )
             {
                 d.error = format!("作品を表示できません。{}", reason(&e))
             }

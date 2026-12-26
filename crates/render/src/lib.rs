@@ -1,4 +1,5 @@
 mod passes;
+pub mod scene;
 #[cfg(test)]
 mod t16;
 pub use passes::{Draw, Effect, Feature, Gpu, Input, Pass, Step};
@@ -168,7 +169,7 @@ impl Renderer {
         self.frame_at(project, project.selected_stage(), time.into())
     }
     pub fn frame_at(&self, project: &Project, stage: Id, time: Time) -> Result<Vec<u8>> {
-        let result = self.compose(project, stage, time, false)?;
+        let result = self.compose(project, stage, time, false, false)?;
         let size = result.size();
         let read = self.device.create_buffer(&BufferDescriptor {
             label: None,
@@ -194,13 +195,22 @@ impl Renderer {
             .to_vec())
     }
     pub fn submit(&self, project: &Project, time: f64) -> Result<Buffer> {
-        self.compose(project, project.selected_stage(), time.into(), true)
+        self.compose(project, project.selected_stage(), time.into(), true, false)
     }
     pub fn screen(&self, project: &Project, time: f64) -> Result<Texture> {
         self.screen_at(project, project.selected_stage(), time.into())
     }
     pub fn screen_at(&self, project: &Project, stage: Id, time: Time) -> Result<Texture> {
-        let result = self.compose(project, stage, time, true)?;
+        self.screen_quality(project, stage, time, false)
+    }
+    pub fn screen_quality(
+        &self,
+        project: &Project,
+        stage: Id,
+        time: Time,
+        draft: bool,
+    ) -> Result<Texture> {
+        let result = self.compose(project, stage, time, true, draft)?;
         let (width, height) = project.size();
         let tex = self.device.create_texture(&TextureDescriptor {
             label: None,
@@ -233,7 +243,14 @@ impl Renderer {
         self.queue.submit([enc.finish()]);
         Ok(tex)
     }
-    fn compose(&self, project: &Project, stage: Id, time: Time, screen: bool) -> Result<Buffer> {
+    fn compose(
+        &self,
+        project: &Project,
+        stage: Id,
+        time: Time,
+        screen: bool,
+        draft: bool,
+    ) -> Result<Buffer> {
         if !time.valid() {
             return Err(Error::other("時刻を秒数で指定してください。"));
         }
@@ -377,6 +394,7 @@ impl Renderer {
                 continue;
             }
             let input = Input {
+                draft,
                 project,
                 frame,
                 layer,
@@ -511,7 +529,14 @@ impl Renderer {
                 );
                 for (step, (texture, _, _)) in steps.iter().zip(&commands) {
                     if let Some(tex) = texture {
-                        dispatch(&mut enc, &out, tex, step.opacity, 0, Some(tile));
+                        dispatch(
+                            &mut enc,
+                            &out,
+                            tex,
+                            step.opacity,
+                            if step.name == "scene" { 4 } else { 0 },
+                            Some(tile),
+                        );
                     }
                 }
             }
@@ -532,12 +557,20 @@ impl Renderer {
             };
             for (i, (texture, effect, layer)) in commands.into_iter().enumerate().skip(start) {
                 if let Some(tex) = texture {
-                    dispatch(&mut enc, &result, &tex, steps[i].opacity, 0, None);
+                    dispatch(
+                        &mut enc,
+                        &result,
+                        &tex,
+                        steps[i].opacity,
+                        if steps[i].name == "scene" { 4 } else { 0 },
+                        None,
+                    );
                 }
                 if let Some(effect) = effect {
                     let out = allocate();
                     effect(
                         &Input {
+                            draft,
                             project,
                             frame,
                             layer,
