@@ -189,6 +189,50 @@ F0で `crates/app/src/ui/registry.rs` に `pane(id, draw)`、`tool(id, activate)
 例としてF5の `register` は `pane("references.side", side)` と `screen("references", full)` を登録する。
 `core/src/fields.rs` もF0で6件の `fields()` を連結する。既存の型と操作で足りる追加は共通ファイルを触らずに進められる。新しい値型や保存規則だけは核で先に合わせる。
 
+### 舞台と時刻を決めて同じ絵を見る（描画・第3回前半）
+
+3Dの上に文字を置き、時刻を戻して見た絵をそのまま書き出したい。画面用と出力用で層を別々に並べると、効果の順や非表示の扱いがずれる。両方とも `Renderer::compose` で舞台を評価し、下から順に重ねる。作業視点や選択枠は渡さない。従来の `screen` と `frame` は選択層の舞台を使い、CLIの `render::png` も `frame` を通る。画面だけ最後にαを乗算する。
+
+- F1・F2　機能のファイルで次のように書く。例の `paint` は [t16.rs](../crates/render/src/t16.rs) の2画素の描画。製品では `lib.rs` にモジュールを宣言し、[passes.rs](../crates/render/src/passes.rs) の `features()` の列に `crate::drawing::drawing` などを加える。試験では `r.register(drawing)` で単独でも試せる。
+
+```rust
+fn drawing(input: &Input, v: &mut Vec<Step>) -> std::io::Result<()> {
+    if input.layer.is_some_and(|l| l.content == Content::Shape) {
+        v.push(Step {
+            name: "shape",
+            key: input.frame.time.seconds().to_le_bytes().to_vec(),
+            pass: Pass::Draw(paint),
+        });
+    }
+    Ok(())
+}
+```
+
+- `Content::Scene3D`、`Vector(_)`、`Text`、`Image` も同じ。ラスターは既存のタイルの後に加筆を足せる。各描画は作品寸法の透明な `Rgba8Uint` に乗算前のsRGBを書き、合成側が親を含む不透明度を掛ける。層内は登録順、全層の後は `input.layer == None`。同じ位置で名前が空か重複なら失敗する。
+- F1・F4　`Step { name: "mirror", key: vec![], pass: Pass::Effect(mirror_pixels) }` のように足す。`mirror_pixels(input: &Input, g: &mut Gpu, src: &wgpu::Buffer, dst: &wgpu::Buffer) -> std::io::Result<()>` は下までの絵を読み、結果全体を別の領域に書く。1画素4バイト、行幅は `g.stride` 画素。命令は `g.encoder` に積む。試験の `mirror` は左右を入れ替える。
+- F3　`r.screen_at(p, stage, previous)?` で残像用の別時刻を取る。F5は `r.frame_at(p, stage, t)?` で分析する。F6は元と案の各 `Project` に同じ舞台・時刻を渡す。F7は `r.frame_at(p, stage, Time::fraction(n, 24).map_err(std::io::Error::other)?)?` で24fpsの第nコマを取れる。時刻の型は `theo_core::Time`。選択や再生位置は動かさない。
+- `key` には描画に使った値・素材の版など、結果を変える入力をすべて含める。例の図形は時刻だけで変わる。静止画には時刻を入れない。同じ名前で処理を替えるならキーも替える。下の絵の変更は合成側が追う。直前の絵を保持し、効果のないタイル変更は消した所も含めてその範囲だけを合成する。効果は周囲の画素も読めるので、下が変われば全画面を処理する。舞台・寸法・行幅・背景が変われば作り直す。複数の絵を交互に更新する場合は絵ごとに描画器を持つ。
+
+#### 同じ形や画像を次のコマでも使う
+
+Draw と Effect は同じ描画器の中で `let painter = g.store::<Painter>(|gpu| Painter::new(gpu.device));` として型ごとに一つ借りる。準備は初回だけ。機能ごとに専用の型を使い、描画命令に使うハンドルは必要に応じて複製してから `g.encoder` を使う。時刻や舞台を替えても残り、`Renderer::release_images()` でまとめて手放す。
+
+例として画像の素材ID `asset_id` から作品内の写しを読む。`sha256()` を画像の識別に使い、未準備のときだけ裏で照合して読む。`bytes()` はバイト数を返す。
+
+```rust
+use std::io::Read;
+let asset = input.project.asset_file(asset_id).map_err(std::io::Error::other)?;
+let mut file = asset.open_verified()?;
+let mut bytes = Vec::new();
+file.read_to_end(&mut bytes)?;
+```
+
+#### 機能ごとにHLSLを加える
+
+1. 例として `crates/render/src/drawing/ink.hlsl` に関数 `ink` を書く。`crates/render/shaders/drawing/entries.json` に `[{"src":"src/drawing/ink.hlsl","entry":"ink","profile":"cs"}]` を置く。関数名は同じフォルダで一意にする。種類は `vs`、`ps`、`cs`。既定はDXILとSPIR-Vの両方。片方だけなら例として `"formats":["spv"]` を加える。
+2. Windowsの作業場所の先頭で `node tests/shaders.mjs --update`。用意した `target/dxc.zip` と `target/dxc/bin/x64` を照合し、Shader Model 6.0で変換する。SPIR-Vでは空間0のtを1、uを2ずらす。機能のフォルダに変換結果と、原文・結果の `sha256.json` ができる。直下の一覧は従来分だけに使う。
+3. 原文・設定・生成物・一覧を一緒に残す。`node tests/shaders.mjs --require-dxc` で再変換したバイトとSHA-256を照合する。DXCなしの通常実行は保存物の照合だけ。小さい絵で期待画素を決め、`cargo test -p render --locked` を通常と `THEORENDERER_WARP=1` で通す。
+
 ## 8　計画との照合と、先に延ばすもの
 
 - **計画第2節**　六つの決まりに例外は設けない。P0の選択中の層に限った編集と不透明度専用の評価は、IDを明示する列と共通表へつなぐ。素材は[作品形式第3節](Theorenderer-AI-and-Project-Format.md)の参照だけでもよい案から、作品内に写す方に絞る。
@@ -199,7 +243,7 @@ F0で `crates/app/src/ui/registry.rs` に `pane(id, draw)`、`tool(id, activate)
 - **未決のまま**　D24の試作案の保管期限・容量は決めず、自動で捨てない。支点の初期値（D65）、軌跡全体の操作（D70）、節目の移動（D74）は今回の型を決める条件にしない。
 - **後の段階**　F0は普通のキーと値の計算まで。節目と動きの部品（D72仮採用）はF3、履歴を使う計算・焼き込み（D30）と関数実行はF4で実例に合わせる。描画、分析、AI接続の実処理は各担当に残す。登録は静的な関数で足りるので、外部プラグイン、独自言語、別の保存DBは作らない。
 
-## 9　試験一覧（T16は次回）
+## 9　試験一覧（T16の描画は render/src/t16.rs）
 
 右欄のどれかが起きたら失敗。[P0の既存試験](../tests/ACCEPTANCE.md)は判定を変えずに残す。
 
