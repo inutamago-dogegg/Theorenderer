@@ -170,24 +170,89 @@ Change = Batch(previous) | Paint(layer, tiles, revision) | Restore(previous)
 - F3・F4　`let a = id.at("position.y");` の型を `fields::lookup(&a)` で調べる。`editor.set_at(FIRST, a, 1.0.into(), Value::Number(3.), true)` で記録し、`evaluate` で由来も読む。
 - F5・F6　`Op::Asset` で写しを加え、資料と記録をIDで結ぶ。`editor.propose` → `variant.overlay()` → `variant.required(&selection)` → `editor.accept` の順で試す。
 
-## 7　機能ごとの入口（画面の登録は次回）
+<a id="feature-entry"></a>
+## 7　機能ごとの入口
 
-F0で `crates/app/src/ui/registry.rs` に `pane(id, draw)`、`tool(id, activate)`、`screen(id, draw)` を置く。
-`ui.rs` は起動時に各ファイルの `register(&mut Registry)` を一度呼ぶ。F0で下表のモジュール宣言と呼び出しをそろえ、空の関数は何も登録しない。
-`ui/doc.rs` の固定タブ分岐、`doc/panes.rs` の一覧、`commands.rs` の検索と道具の切替は登録済みのIDを使う。P0の制作画面と欄は旧配置を読めるIDで登録する。
-登録IDは種類ごとに一意とし、重複を拒む。設定欄は `fields_for(選択ID)` と `Resolved` から作る。未登録の画面・道具は検索にも出さず、保存済みの配置は残す。
+作品を開いたまま、描く、動かす、資料を見る操作を行き来できるようにする。
+各担当は `crates/app/src/ui/`（以下 `ui/`）の自分のファイルで `pub(super) fn register(r: &mut Registry)` を実装する。以下の例では先頭の `use super::Registry;` を `use super::*;` に替えて、親の型やモジュールを参照する。
+`registry::REG` が初回に全員分を呼ぶ。未登録の入口は表示されない。次は登録例で、関数名は各担当が用意する処理を示す。
 
-| 担当 | `app/src/ui/` と `core/src/fields/` の同名ファイル | 使う入口の例 |
+| 担当 | ファイル名の幹 | やりたいことと登録例 |
 |---|---|---|
-| F1 | `scene.rs` | 物体の移動道具、材質割当、完成カメラの評価 |
-| F2 | `drawing.rs` | 描く道具、加筆先の選択、タイル差分 |
-| F3 | `motion.rs` | 時間軸の欄、キーの更新と時刻指定 |
-| F4 | `nodes.rs` | 作品の下の欄、接続と解除 |
-| F5 | `references.rs` | 資料の欄と画面、記録の追加 |
-| F6 | `compare.rs` | 比較画面、依頼の欄、案の試写と採用 |
+| F1 3D | scene | 天窓海岸を自分の作品に写す。`r.sample(registry::Sample { name: "天窓海岸", build: coast })` |
+| F2 描く | drawing | 曲線を描く道具を選ぶ。`r.tool(registry::Tool { id: "drawing.curve", name: "曲線", key: Key::C, aliases: "曲線", activate: curve })` |
+| F3 動き | motion | 設定欄からキーを打つ。`r.row_action("motion.key", key_button)` |
+| F4 ノード | nodes | 作品の下で式をつなぐ。`r.pane(doc::Tab::Extra("nodes.graph".into()), "計算で動かす", graph)` |
+| F5 資料 | references | 資料を大きく見る。`r.screen("references", "資料", full)` |
+| F6 比較とAI | compare | 元と案を並べる。`r.screen("compare", "案を比べる", compare_view)` |
 
-例としてF5の `register` は `pane("references.side", side)` と `screen("references", full)` を登録する。
-`core/src/fields.rs` もF0で6件の `fields()` を連結する。既存の型と操作で足りる追加は共通ファイルを触らずに進められる。新しい値型や保存規則だけは核で先に合わせる。
+`coast` は `fn(&str) -> Result<Project, String>`、`curve` は `fn(&mut Doc)`。欄と画面は `fn(&mut Doc, &mut Ui)`、行の操作は第3引数に `&registry::Row` を取る。例のキーや表示名は提案。欄の位置は配置側で決める。
+
+| 変更範囲 | ファイル（Nは上表の幹） |
+|---|---|
+| 担当ごと | `ui/N.rs` と `ui/N/`、`crates/core/src/fields/N.rs` とその下 |
+| 担当ごとの試験と記録 | `ui/tests/N.rs`、`ui/replay/N.rs`、`tests/N/ACCEPTANCE.md`、`tests/N/VALIDATION.md` |
+| 変更が重なる場所 | `crates/app/src/ui.rs`、`ui/registry.rs`、`ui/doc.rs`、`ui/doc/panes.rs`、`ui/commands.rs`、`crates/core/src/fields.rs`、保存形式と描画の共通処理 |
+| 共通の試験と索引 | `ui/tests.rs`、`ui/replay.rs`、`tests/replay.mjs`、`tests/ACCEPTANCE.md`、`tests/VALIDATION.md`。担当の試験を増やすときは変更不要 |
+
+土台や他の担当のファイルは登録と小さな修正に留め、大きな変更は先に報告する。
+画面試験は `ui/tests/N.rs` で `use super::*;` を追加すると、`ready()` で作品を開き、`click` で操作し、`doc` で結果を読める。
+`node tests/replay.mjs scene`（または `F1`）で一機能、`p0` で従来の通し、引数なしで全部を動かす。
+各機能は独立した作品一覧から始まる。現在は新規作品を開くところまで。各担当は `steps` の `Close` の前に操作、`Check` と `Shot` を足す。見本から始める場合は `new_work(steps)` を見本を開く操作に替え、開始画像 `Shot("start")` を残す。
+
+### 作品に入力し、結果を受け取る
+
+複数の物を選び、位置の一軸だけをそろえたい。ドラッグ一回で確定し、Escなら元のまま。文字は入力して確定するまで一回の編集として扱う。[Unity](https://docs.unity3d.com/es/2021.1/Manual/EditingValueProperties.html)と[Blender](https://docs.blender.org/manual/en/latest/interface/controls/buttons/fields.html)と同じく、数値は一回のドラッグで動かせる。絵を見ながら決められるよう、設定欄と作品上の矢印は同じ仮の値を使う。ドラッグ中は開始時からの編集列を毎回 `doc.preview_ops(ops)` に渡し、描画・評価は `doc.displayed()` を読む。放したら `commit_preview()`、Esc なら `cancel_preview()`。保存は常に確定済みの作品を読む。節は開いた状態から始める。
+
+- 機能内に `#[derive(Default)] pub(super) struct State` を置き、`registry::View` に `pub scene: scene::State,` のように一行足す。作品ごとに `doc.state.scene` で参照する。保存する内容は作品側に置く。
+- `section(対象の種類, "配置", &["position.x", "position.y"])` で節を作る。順序は節の登録順。未指定の行は末尾。画面は `screen("references", "資料", draw)` で登録する。
+- `receiver` は画面か欄と入力の種類を組にする。GLB、画像、動画のファイルは裏で作品に写し、成功したときだけ `Input::Asset(id)` と元の画面座標を渡す。内容は `Project::asset_file(id)` で読む。フォルダとテキストファイルはパスで、貼り付け画像と文字はそのまま渡す。文字欄への貼り付けを優先する。
+- `sample` は渡された作品名で毎回新しい作品を作る関数を受け取る。同名なら連番にする。見本を選ぶまで作品は作らない。
+- `start_job` に渡す処理は `report` に作業名と分かる場合だけ割合を渡し、`cancelled` を途中で確認する。作品に直接書き込まず編集列を返す。同じ作品の現在の状態で列全体を検証し、一回の編集で反映する。対象が消えた場合などは一部だけ反映せず、理由と次の操作を伝える。閉じる際は編集に戻るか、処理を取りやめて閉じるか選ぶ。
+
+### 舞台と時刻を決めて同じ絵を見る（描画・第3回前半）
+
+3Dの上に文字を置き、時刻を戻して見た絵をそのまま書き出したい。画面用と出力用で層を別々に並べると、効果の順や非表示の扱いがずれる。両方とも `Renderer::compose` で舞台を評価し、下から順に重ねる。作業視点や選択枠は渡さない。従来の `screen` と `frame` は選択層の舞台を使い、CLIの `render::png` も `frame` を通る。画面だけ最後にαを乗算する。
+
+- F1・F2　機能のファイルで次のように書く。例の `paint` は [t16.rs](../crates/render/src/t16.rs) の2画素の描画。製品では `lib.rs` にモジュールを宣言し、[passes.rs](../crates/render/src/passes.rs) の `features()` の列に `crate::drawing::drawing` などを加える。試験では `r.register(drawing)` で単独でも試せる。
+
+```rust
+fn drawing(input: &Input, v: &mut Vec<Step>) -> std::io::Result<()> {
+    if input.layer.is_some_and(|l| l.content == Content::Shape) {
+        v.push(Step {
+            name: "shape",
+            key: input.frame.time.seconds().to_le_bytes().to_vec(),
+            pass: Pass::Draw(paint),
+        });
+    }
+    Ok(())
+}
+```
+
+- `Content::Scene3D`、`Vector(_)`、`Text`、`Image` も同じ。ラスターは既存のタイルの後に加筆を足せる。各描画は作品寸法の透明な `Rgba8Uint` に乗算前のsRGBを書き、合成側が親を含む不透明度を掛ける。層内は登録順、全層の後は `input.layer == None`。同じ位置で名前が空か重複なら失敗する。
+- F1・F4　`Step { name: "mirror", key: vec![], pass: Pass::Effect(mirror_pixels) }` のように足す。`mirror_pixels(input: &Input, g: &mut Gpu, src: &wgpu::Buffer, dst: &wgpu::Buffer) -> std::io::Result<()>` は下までの絵を読み、結果全体を別の領域に書く。1画素4バイト、行幅は `g.stride` 画素。命令は `g.encoder` に積む。試験の `mirror` は左右を入れ替える。
+- F3　`r.screen_at(p, stage, previous)?` で残像用の別時刻を取る。F5は `r.frame_at(p, stage, t)?` で分析する。F6は元と案の各 `Project` に同じ舞台・時刻を渡す。F7は `r.frame_at(p, stage, Time::fraction(n, 24).map_err(std::io::Error::other)?)?` で24fpsの第nコマを取れる。時刻の型は `theo_core::Time`。選択や再生位置は動かさない。
+- `key` には描画に使った値・素材の版など、結果を変える入力をすべて含める。例の図形は時刻だけで変わる。静止画には時刻を入れない。同じ名前で処理を替えるならキーも替える。下の絵の変更は合成側が追う。直前の絵を保持し、効果のないタイル変更は消した所も含めてその範囲だけを合成する。効果は周囲の画素も読めるので、下が変われば全画面を処理する。舞台・寸法・行幅・背景が変われば作り直す。複数の絵を交互に更新する場合は絵ごとに描画器を持つ。
+
+#### 同じ形や画像を次のコマでも使う
+
+Draw と Effect は同じ描画器の中で `let painter = g.store::<Painter>(|gpu| Painter::new(gpu.device));` として型ごとに一つ借りる。準備は初回だけ。機能ごとに専用の型を使い、描画命令に使うハンドルは必要に応じて複製してから `g.encoder` を使う。時刻や舞台を替えても残り、`Renderer::release_images()` でまとめて手放す。
+
+例として画像の素材ID `asset_id` から作品内の写しを読む。`sha256()` を画像の識別に使い、未準備のときだけ裏で照合して読む。`bytes()` はバイト数を返す。
+
+```rust
+use std::io::Read;
+let asset = input.project.asset_file(asset_id).map_err(std::io::Error::other)?;
+let mut file = asset.open_verified()?;
+let mut bytes = Vec::new();
+file.read_to_end(&mut bytes)?;
+```
+
+#### 機能ごとにHLSLを加える
+
+1. 例として `crates/render/src/drawing/ink.hlsl` に関数 `ink` を書く。`crates/render/shaders/drawing/entries.json` に `[{"src":"src/drawing/ink.hlsl","entry":"ink","profile":"cs"}]` を置く。関数名は同じフォルダで一意にする。種類は `vs`、`ps`、`cs`。既定はDXILとSPIR-Vの両方。片方だけなら例として `"formats":["spv"]` を加える。
+2. Windowsの作業場所の先頭で `node tests/shaders.mjs --update`。用意した `target/dxc.zip` と `target/dxc/bin/x64` を照合し、Shader Model 6.0で変換する。SPIR-Vでは空間0のtを1、uを2ずらす。機能のフォルダに変換結果と、原文・結果の `sha256.json` ができる。直下の一覧は従来分だけに使う。
+3. 原文・設定・生成物・一覧を一緒に残す。`node tests/shaders.mjs --require-dxc` で再変換したバイトとSHA-256を照合する。DXCなしの通常実行は保存物の照合だけ。小さい絵で期待画素を決め、`cargo test -p render --locked` を通常と `THEORENDERER_WARP=1` で通す。
 
 ## 8　計画との照合と、先に延ばすもの
 
@@ -199,7 +264,7 @@ F0で `crates/app/src/ui/registry.rs` に `pane(id, draw)`、`tool(id, activate)
 - **未決のまま**　D24の試作案の保管期限・容量は決めず、自動で捨てない。支点の初期値（D65）、軌跡全体の操作（D70）、節目の移動（D74）は今回の型を決める条件にしない。
 - **後の段階**　F0は普通のキーと値の計算まで。節目と動きの部品（D72仮採用）はF3、履歴を使う計算・焼き込み（D30）と関数実行はF4で実例に合わせる。描画、分析、AI接続の実処理は各担当に残す。登録は静的な関数で足りるので、外部プラグイン、独自言語、別の保存DBは作らない。
 
-## 9　試験一覧（T16は次回）
+## 9　試験一覧（T16の描画は render/src/t16.rs）
 
 右欄のどれかが起きたら失敗。[P0の既存試験](../tests/ACCEPTANCE.md)は判定を変えずに残す。
 

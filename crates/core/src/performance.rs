@@ -4,9 +4,14 @@ use std::time::Instant;
 
 #[test]
 fn t17_incremental_cost() {
+    let (objects, rounds) = if cfg!(debug_assertions) {
+        (20usize, 4usize)
+    } else {
+        (1000, 100)
+    };
     let mut e = Editor::new(Project::new("高さ".into(), 64, 64).unwrap());
     let mut ops = Vec::new();
-    for i in 1..=1000 {
+    for i in 1..=objects as u64 {
         let id = Id(Kind::Object, i);
         ops.push(Op::Create(Item::new(id, Some(FIRST))));
         for n in 0..10 {
@@ -18,7 +23,7 @@ fn t17_incremental_cost() {
             )))
         }
     }
-    let object = Id(Kind::Object, 507);
+    let object = Id(Kind::Object, objects as u64 / 2 + 7);
     let addr = object.at("position.y");
     let corr = Id(Kind::Correction, 1);
     ops.push(Op::Create(
@@ -27,17 +32,17 @@ fn t17_incremental_cost() {
             .with("delta", Value::Number(0.)),
     ));
     e.manual(ops).unwrap();
-    assert_eq!(e.project.motion.keys.len(), 10000);
+    assert_eq!(e.project.motion.keys.len(), objects * 10);
     let t = 4.5.into();
     let mut cache = Cache::default();
     evaluate(e.project(), FIRST, t, &mut cache).unwrap();
-    assert_eq!(cache.counts.interpolated.len(), 1000);
+    assert_eq!(cache.counts.interpolated.len(), objects);
     evaluate(e.project(), FIRST, t, &mut cache).unwrap();
     assert_eq!(cache.counts, eval::Counts::default());
     let mut delta = vec![];
     let mut full = vec![];
     let mut ratios = vec![];
-    for i in 0..100 {
+    for i in 0..rounds {
         e.manual(vec![Op::Set(
             corr.at("delta"),
             Value::Number(if i % 2 == 0 { 1. } else { 0. }),
@@ -58,8 +63,8 @@ fn t17_incremental_cost() {
         assert_eq!(count.interpolated, BTreeMap::from([(addr.clone(), 1)]));
         assert_eq!(count.computed.len(), 2);
         assert_eq!(count.computed[&corr.at("delta")], 1);
-        assert_eq!(fresh.counts.interpolated.len(), 1000);
-        assert_eq!(fresh.counts.transforms.len(), 1000);
+        assert_eq!(fresh.counts.interpolated.len(), objects);
+        assert_eq!(fresh.counts.transforms.len(), objects);
         if i == 0 {
             println!(
                 "changed: {count:?}, full: values={} tracks={} objects={}",
@@ -77,8 +82,8 @@ fn t17_incremental_cost() {
         v.sort_by(f64::total_cmp);
         println!(
             "{name}: median={:.8}, p95={:.8}",
-            (v[49] + v[50]) * 0.5,
-            v[94]
+            (v[rounds / 2 - 1] + v[rounds / 2]) * 0.5,
+            v[(rounds * 95).div_ceil(100) - 1]
         );
     }
 }

@@ -164,6 +164,7 @@ pub struct View {
     pub groups: Vec<Item>,
     pub playing: bool,
     pub owner: Option<(MarkInput, Rect)>,
+    preview: Option<Preview>,
     cache: theo_core::Cache,
 }
 impl Doc {
@@ -193,6 +194,7 @@ impl Doc {
         false
     }
     pub fn select(&mut self, ids: impl IntoIterator<Item = Item>) {
+        self.cancel_preview();
         let mut seen = std::collections::BTreeSet::new();
         self.state.selection = ids.into_iter().filter(|id| seen.insert(*id)).collect();
         if let Some(Item(Kind::Layer, id)) = self.state.selection.first().copied()
@@ -213,6 +215,7 @@ impl Doc {
     }
     pub fn cancel_mark(&mut self) {
         if let Some((input, image)) = self.state.owner.take() {
+            self.cancel_preview();
             input(self, image, Gesture::Cancel)
         }
     }
@@ -281,7 +284,11 @@ impl Doc {
         let Some(&first) = ids.first() else {
             return vec![];
         };
-        let p = self.editor.project();
+        let p = self
+            .state
+            .preview
+            .as_ref()
+            .map_or_else(|| self.editor.project(), |v| &v.project);
         let stage = p
             .stage_of(first)
             .ok()
@@ -329,13 +336,9 @@ impl Doc {
             })
             .collect()
     }
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn set_row(&mut self, row: &Row, value: Value) {
-        let ops = row
-            .ids
-            .iter()
-            .map(|id| Op::Set(id.at(row.field.name), value.clone()))
-            .collect();
-        self.apply_ops(ops)
+        self.apply_ops(row.ops(value))
     }
     pub(super) fn apply_ops(&mut self, ops: Vec<Op>) {
         let rev = self.editor.project().revision;
@@ -384,9 +387,10 @@ impl Doc {
                 let label = ui.label(row.field.label).id;
                 let mut value = row.value.clone();
                 let mut part = None;
+                let mut dragging = false;
                 let changed = match &mut value {
-                    Value::Number(x) => number(ui, x, row, row.mixed, 1., label),
-                    Value::Int(x) => number(ui, x, row, row.mixed, 1., label),
+                    Value::Number(x) => number(ui, x, row, row.mixed, 1., label, &mut dragging),
+                    Value::Int(x) => number(ui, x, row, row.mixed, 1., label, &mut dragging),
                     Value::Bool(x) => ui
                         .add(Checkbox::without_text(x).indeterminate(row.mixed))
                         .labelled_by(label)
@@ -431,21 +435,27 @@ impl Doc {
                         for (i, x) in parts(&mut value).iter_mut().enumerate() {
                             let axis = ui.label(labels[i]).id;
                             if ui
-                                .push_id(i, |ui| number(ui, x, row, row.different[i], 0.01, axis))
+                                .push_id(i, |ui| {
+                                    number(ui, x, row, row.different[i], 0.01, axis, &mut dragging)
+                                })
                                 .inner
                             {
                                 part = Some(i);
-                                break;
                             }
                         }
                         part.is_some()
                     }
                 };
-                if changed {
-                    if let Some(i) = part {
-                        self.apply_ops(row.component_ops(i, parts(&mut value)[i]))
+                if changed && !ui.input(|i| i.key_pressed(Key::Escape)) {
+                    let ops = if let Some(i) = part {
+                        row.component_ops(i, parts(&mut value)[i])
                     } else {
-                        self.set_row(row, value)
+                        row.ops(value)
+                    };
+                    if dragging {
+                        self.preview_ops(ops)
+                    } else {
+                        self.apply_ops(ops)
                     }
                 }
                 if row.source != "置いた値" {
@@ -467,6 +477,12 @@ fn parts(v: &mut Value) -> &mut [f64] {
     }
 }
 impl Row {
+    fn ops(&self, value: Value) -> Vec<Op> {
+        self.ids
+            .iter()
+            .map(|id| Op::Set(id.at(self.field.name), value.clone()))
+            .collect()
+    }
     pub(super) fn component_ops(&self, i: usize, x: f64) -> Vec<Op> {
         self.ids
             .iter()
@@ -486,51 +502,53 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     mixed: bool,
     speed: f64,
     label: Id,
+    dragging: &mut bool,
 ) -> bool {
-    draft(
-        ui,
-        x,
-        |ui, x| {
-            let mut drag = DragValue::new(x)
-                .speed(speed)
-                .suffix(row.field.unit)
-                .update_while_editing(false);
-            if let Some((a, b)) = row.field.range.or_else(|| {
-                matches!(row.field.ty, theo_core::fields::Type::Color).then_some((0., 1.))
-            }) {
-                drag = drag.range(a..=b)
-            }
-            if mixed
-                && !ui.data(|d| {
-                    d.get_temp::<bool>(ui.unique_id().with("active"))
-                        .unwrap_or(false)
-                })
-            {
-                drag = drag.custom_formatter(|_, _| "—".into())
-            }
-            // 先頭と同じ値を明示的に入力した場合も、残りの選択に反映する。
-            let parsed = std::cell::Cell::new(false);
-            let mut response = if mixed {
-                ui.add(drag.custom_parser(|s| {
-                    let n = s
-                        .trim()
-                        .replace('−', "-")
-                        .parse::<f64>()
-                        .ok()
-                        .filter(|n| n.is_finite())?;
-                    parsed.set(true);
-                    Some(n)
-                }))
-            } else {
-                ui.add(drag)
-            };
-            if parsed.get() {
-                response.mark_changed()
-            }
-            response.labelled_by(label)
-        },
-        false,
-    )
+    let mut drag = DragValue::new(x)
+        .speed(speed)
+        .suffix(row.field.unit)
+        .update_while_editing(false);
+    if let Some((a, b)) = row
+        .field
+        .range
+        .or_else(|| matches!(row.field.ty, theo_core::fields::Type::Color).then_some((0., 1.)))
+    {
+        drag = drag.range(a..=b)
+    }
+    if mixed
+        && !ui.data(|d| {
+            d.get_temp::<bool>(ui.unique_id().with("active"))
+                .unwrap_or(false)
+        })
+    {
+        drag = drag.custom_formatter(|_, _| "—".into())
+    }
+    // 先頭と同じ値を明示的に入力した場合も、残りの選択に反映する。
+    let parsed = std::cell::Cell::new(false);
+    let mut response = if mixed {
+        ui.add(drag.custom_parser(|s| {
+            let n = s
+                .trim()
+                .replace('−', "-")
+                .parse::<f64>()
+                .ok()
+                .filter(|n| n.is_finite())?;
+            parsed.set(true);
+            Some(n)
+        }))
+    } else {
+        ui.add(drag)
+    };
+    if parsed.get() {
+        response.mark_changed()
+    }
+    let r = response.labelled_by(label);
+    *dragging |= r.dragged();
+    let active = r.dragged() || r.has_focus();
+    ui.data_mut(|d| {
+        d.insert_temp(ui.unique_id().with("active"), active);
+    });
+    r.changed()
 }
 // 確定まで入力欄だけに保持する。Esc 後はボタンを放すまで同じドラッグを無視する。
 pub(super) fn draft<T: Clone + Send + Sync + 'static + Default>(
@@ -614,6 +632,59 @@ impl Doc {
             {
                 self.cancel_mark();
                 self.state.screen = Some(id)
+            }
+        }
+    }
+}
+// 仮の値は描画と評価だけが読む。保存・履歴は常に本体の Editor を使う。
+struct Preview {
+    project: Project,
+    ops: Vec<Op>,
+}
+impl Doc {
+    pub fn displayed(&self) -> &Project {
+        self.state
+            .preview
+            .as_ref()
+            .map_or_else(|| self.editor.project(), |p| &p.project)
+    }
+    pub fn preview_ops(&mut self, ops: Vec<Op>) {
+        let mut trial = Editor::new(self.editor.project().clone());
+        match trial.manual(ops.clone()) {
+            Ok(()) => {
+                self.state.preview = Some(Preview {
+                    project: trial.project().clone(),
+                    ops,
+                });
+                self.refresh = true;
+            }
+            Err(e) => {
+                self.cancel_preview();
+                self.error = e.into();
+            }
+        }
+    }
+    pub fn cancel_preview(&mut self) {
+        if self.state.preview.take().is_some() {
+            self.refresh = true;
+        }
+    }
+    pub fn commit_preview(&mut self) {
+        if let Some(p) = self.state.preview.take() {
+            self.refresh = true;
+            self.apply_ops(p.ops);
+        }
+    }
+    pub fn previewing(&self) -> bool {
+        self.state.preview.is_some()
+    }
+    pub(super) fn finish_field_drag(&mut self, ctx: &Context) {
+        if self.previewing() && self.state.owner.is_none() {
+            if ctx.input(|i| i.key_pressed(Key::Escape) || !i.focused) {
+                self.cancel_preview();
+                ctx.stop_dragging();
+            } else if ctx.input(|i| !i.pointer.primary_down()) {
+                self.commit_preview()
             }
         }
     }
