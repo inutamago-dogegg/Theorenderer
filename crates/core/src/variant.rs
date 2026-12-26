@@ -75,7 +75,7 @@ impl Variant {
                     continue;
                 }
                 match op {
-                    Op::Create(i) | Op::Asset(i, _) => {
+                    Op::Create(i) | Op::Imported(i, _) => {
                         for v in i.values.values() {
                             refs.extend(v.refs())
                         }
@@ -102,7 +102,7 @@ impl Variant {
                     _ => {}
                 }
                 for (key, prior) in &self.batch.ops {
-                    if matches!(prior, Op::Create(_) | Op::Asset(..) | Op::Layer(..))
+                    if matches!(prior, Op::Create(_) | Op::Imported(..) | Op::Layer(..))
                         && prior.target(&self.base)? == id
                         && !self.accepted(*key)
                     {
@@ -112,7 +112,7 @@ impl Variant {
             }
             for (n, op) in &self.batch.ops {
                 if !self.accepted(*n)
-                    && matches!(op, Op::Create(_) | Op::Asset(..) | Op::Layer(..))
+                    && matches!(op, Op::Create(_) | Op::Imported(..) | Op::Layer(..))
                     && refs.contains(&op.target(&self.base)?)
                 {
                     needed.insert(*n);
@@ -166,7 +166,7 @@ impl Variant {
                     layer.tiles.get(k) != base.tiles.get(k) && layer.tiles.get(k) != Some(t)
                 })
             }
-            Op::Create(i) | Op::Asset(i, _) => {
+            Op::Create(i) | Op::Imported(i, _) => {
                 current.item(id).is_ok() || i.values.values().flat_map(Value::refs).any(changed)
             }
             Op::Layer(l, _) => current.layer(l.uid()).is_ok(),
@@ -284,7 +284,7 @@ impl Editor {
             }
             let target = o.target(&self.project)?;
             match o {
-                Op::Create(_) | Op::Asset(..) => {
+                Op::Create(_) | Op::Imported(..) => {
                     let n = staged.issued.entry(target.0).or_default();
                     *n = (*n).min(target.1 - 1);
                 }

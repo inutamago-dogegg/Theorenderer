@@ -187,13 +187,13 @@ impl Item {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct World {
     pub items: BTreeMap<Id, Arc<Item>>,
-    pub blobs: BTreeMap<String, Arc<Vec<u8>>>,
+    pub assets: BTreeMap<String, AssetFile>,
 }
 impl Default for World {
     fn default() -> Self {
         Self {
             items: BTreeMap::from([(FIRST, Arc::new(Item::new(FIRST, None)))]),
-            blobs: BTreeMap::new(),
+            assets: BTreeMap::new(),
         }
     }
 }
@@ -218,9 +218,9 @@ impl Project {
     pub fn layer(&self, id: Id) -> Checked<&Layer> {
         self.layers.iter().find(|l| l.uid() == id).ok_or(MISSING)
     }
-    pub fn asset(&self, id: Id) -> Checked<&[u8]> {
+    pub fn asset_file(&self, id: Id) -> Checked<&AssetFile> {
         match self.item(id)?.values.get("content") {
-            Some(Value::Blob(k)) => self.world.blobs.get(k).map(|b| b.as_slice()).ok_or(MISSING),
+            Some(Value::Blob(k)) => self.world.assets.get(k).ok_or(MISSING),
             _ => Err(MISSING),
         }
     }

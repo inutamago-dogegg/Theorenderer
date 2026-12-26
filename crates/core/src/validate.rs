@@ -76,7 +76,7 @@ impl Project {
                     )?;
                     if let Some(image) = line.ink.image {
                         ensure(image.0 == K::Asset)?;
-                        self.asset(image)?;
+                        self.asset_file(image)?;
                     }
                     for p in &line.points {
                         ensure(
@@ -173,9 +173,9 @@ impl Project {
                     required("asset")?;
                 }
                 K::Asset => {
-                    let data = self.asset(id)?;
+                    let data = self.asset_file(id)?;
                     ensure(
-                        i.values.get("bytes") == Some(&Value::Int(data.len() as i64))
+                        i.values.get("bytes") == Some(&Value::Int(data.bytes as i64))
                             && i.values.contains_key("type"),
                     )?;
                 }

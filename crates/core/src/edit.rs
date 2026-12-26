@@ -21,7 +21,8 @@ pub enum Op {
     DropKey(u64),
     PatchTiles(Id, Tiles),
     Stop(Addr, Time),
-    Asset(Item, Arc<Vec<u8>>),
+    #[serde(rename = "Asset")]
+    Imported(Item, AssetFile),
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Batch {
@@ -146,17 +147,18 @@ impl Project {
     fn perform(&mut self, o: &Op) -> Checked<()> {
         match o {
             Op::Create(i) => self.create(i.clone())?,
-            Op::Asset(i, data) => {
+            Op::Imported(i, data) => {
                 ensure(i.id.0 == Kind::Asset)?;
                 let mut meta = i.clone();
-                let hash = digest(data);
+                ensure(!data.hash.is_empty())?;
+                let hash = data.hash.clone();
                 meta.values
                     .insert("content".into(), Value::Blob(hash.clone()));
                 meta.values
-                    .insert("bytes".into(), Value::Int(data.len() as i64));
+                    .insert("bytes".into(), Value::Int(data.bytes as i64));
                 self.create(meta)?;
                 Arc::make_mut(&mut self.world)
-                    .blobs
+                    .assets
                     .entry(hash)
                     .or_insert_with(|| data.clone());
             }
@@ -192,7 +194,7 @@ impl Project {
                         .values()
                         .any(|i| i.values.get("content") == item.values.get("content"))
                 {
-                    w.blobs.remove(hash);
+                    w.assets.remove(hash);
                 }
             }
             Op::Move(id, parent, order) if id.0 == Kind::Layer => {
@@ -451,7 +453,7 @@ impl Project {
 impl Op {
     pub(crate) fn target(&self, p: &Project) -> Checked<Id> {
         Ok(match self {
-            Self::Create(i) | Self::Asset(i, _) => i.id,
+            Self::Create(i) | Self::Imported(i, _) => i.id,
             Self::Remove(id) | Self::PatchTiles(id, _) | Self::Move(id, ..) => *id,
             Self::Layer(l, _) => l.uid(),
             Self::Set(a, _) | Self::Clear(a) | Self::Stop(a, _) => a.0,

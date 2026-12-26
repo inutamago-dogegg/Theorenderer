@@ -85,9 +85,21 @@ impl Store<'_> {
             .map(|(&pos, t)| Ok((pos, self.put("pictures", t.as_flattened())?)))
             .collect()
     }
+    fn asset(&mut self, data: &AssetFile) -> Result<String> {
+        let part = Part {
+            kind: "assets".into(),
+            hash: data.hash.clone(),
+            len: data.bytes,
+        };
+        if !self.files.contains(&part) {
+            data.copy_to(&part.path(self.root)?)?;
+            self.files.insert(part);
+        }
+        Ok(data.hash.clone())
+    }
     fn assets(&mut self, p: &Project) -> Result<()> {
-        for (hash, data) in &p.world.blobs {
-            require(*hash == self.put("assets", data)?)?
+        for (hash, data) in &p.world.assets {
+            require(*hash == self.asset(data)?)?
         }
         Ok(())
     }
@@ -104,9 +116,8 @@ impl Store<'_> {
         let mut imports = BTreeMap::new();
         for (n, op) in &mut batch.ops {
             match op {
-                Op::Asset(_, data) => {
-                    imports.insert(*n, self.put("assets", data)?);
-                    *data = Arc::default();
+                Op::Imported(_, data) => {
+                    imports.insert(*n, self.asset(data)?);
                 }
                 Op::PatchTiles(_, tiles) => {
                     patches.insert(*n, self.picture(tiles)?);
@@ -120,7 +131,7 @@ impl Store<'_> {
             id,
             base: (*v.base).clone(),
             items: v.base.world.items.values().cloned().collect(),
-            assets: v.base.world.blobs.keys().cloned().collect(),
+            assets: v.base.world.assets.keys().cloned().collect(),
             keys: v.base.motion.clone(),
             batch: serde_json::to_value(batch)?,
             history: v.history.clone(),
@@ -231,6 +242,7 @@ fn from_pictures(refs: &BTreeMap<u64, String>, blobs: &Blobs) -> Result<Tiles> {
 }
 pub(super) fn load(root: &Path, p: &mut Project, parts: &[Part]) -> Result<()> {
     let mut layers = BTreeMap::new();
+    let mut assets = BTreeMap::new();
     let mut blobs = Blobs::new();
     let mut world = World::default();
     let mut seen = HashSet::new();
@@ -238,8 +250,19 @@ pub(super) fn load(root: &Path, p: &mut Project, parts: &[Part]) -> Result<()> {
         .iter()
         .filter(|f| matches!(f.kind.as_str(), "assets" | "pictures" | "shaders"))
     {
-        blobs.insert(f.hash.clone(), Arc::new(f.load(root)?));
+        if f.kind == "assets" {
+            let path = f.path(root)?;
+            require(
+                f.len <= i64::MAX as u64
+                    && assets
+                        .insert(f.hash.clone(), AssetFile::new(path, f.hash.clone(), f.len))
+                        .is_none(),
+            )?;
+        } else {
+            blobs.insert(f.hash.clone(), Arc::new(f.load(root)?));
+        }
     }
+    let asset = |hash: &str| assets.get(hash).cloned().ok_or_else(|| Error::other(BAD));
     let blob = |hash: &str| blobs.get(hash).cloned().ok_or_else(|| Error::other(BAD));
     for f in parts {
         match f.kind.as_str() {
@@ -268,8 +291,8 @@ pub(super) fn load(root: &Path, p: &mut Project, parts: &[Part]) -> Result<()> {
                                 &blobs,
                             )?
                         }
-                        Op::Asset(_, data) => {
-                            *data = blob(v.imports.get(n).ok_or_else(|| Error::other(BAD))?)?
+                        Op::Imported(_, data) => {
+                            *data = asset(v.imports.get(n).ok_or_else(|| Error::other(BAD))?)?
                         }
                         _ => {}
                     }
@@ -280,7 +303,7 @@ pub(super) fn load(root: &Path, p: &mut Project, parts: &[Part]) -> Result<()> {
                     require(base.items.insert(item.id, item).is_none())?;
                 }
                 for hash in v.assets {
-                    base.blobs.insert(hash.clone(), blob(&hash)?);
+                    base.assets.insert(hash.clone(), asset(&hash)?);
                 }
                 v.base.world = Arc::new(base);
                 v.base.motion = v.keys;
@@ -312,7 +335,7 @@ pub(super) fn load(root: &Path, p: &mut Project, parts: &[Part]) -> Result<()> {
                         i.values.insert("source".into(), Value::Text(code));
                     }
                     if let Some(Value::Blob(hash)) = i.values.get("content") {
-                        world.blobs.insert(hash.clone(), blob(hash)?);
+                        world.assets.insert(hash.clone(), asset(hash)?);
                     }
                     world.items.insert(i.id, Arc::new(i));
                 }
@@ -350,6 +373,9 @@ pub(super) fn collect(root: &Path, live: &[Manifest], mut obsolete: BTreeSet<Par
         }
     }
     for part in obsolete {
+        if part.kind == "assets" {
+            continue;
+        }
         let path = part.path(root)?;
         let marker = path.parent().unwrap().join(".theorenderer");
         if tiles::local(&marker).is_ok()
