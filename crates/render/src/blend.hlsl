@@ -21,6 +21,13 @@ void blend(uint3 id : SV_DispatchThreadID) {
     uint4 src = source.Load(int3(id.xy, 0));
     uint a = src.a * opacity;
     if (a == 0) return;
+    // MSAA の解決後は線形光で乗算済み。透明な縁を二度暗くしない。
+    if (mode == 4 && src.a < 255) {
+        float3 c = src.rgb / 255.;
+        float3 linearRGB = lerp(c / 12.92, pow((c + .055) / 1.055, 2.4), step(.04045, c));
+        c = saturate(linearRGB * (255. / src.a));
+        src.rgb = uint3(255. * lerp(c * 12.92, 1.055 * pow(c, 1./2.4) - .055, step(.0031308, c)) + .5);
+    }
     uint dst = outputPixels[i];
     uint3 rgb = uint3(dst, dst >> 8, dst >> 16) & 255;
     uint back = (dst >> 24) * (65025 - a);
