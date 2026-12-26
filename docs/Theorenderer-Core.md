@@ -178,24 +178,45 @@ Change = Batch(previous) | Paint(layer, tiles, revision) | Restore(previous)
 - F3・F4　`let a = id.at("position.y");` の型を `fields::lookup(&a)` で調べる。`editor.set_at(FIRST, a, 1.0.into(), Value::Number(3.), true)` で記録し、`evaluate` で由来も読む。
 - F5・F6　`Op::Asset` で写しを加え、資料と記録をIDで結ぶ。`editor.propose` → `variant.overlay()` → `variant.required(&selection)` → `editor.accept` の順で試す。
 
-## 7　機能ごとの入口（画面の登録は次回）
+<a id="feature-entry"></a>
+## 7　機能ごとの入口
 
-F0で `crates/app/src/ui/registry.rs` に `pane(id, draw)`、`tool(id, activate)`、`screen(id, draw)` を置く。
-`ui.rs` は起動時に各ファイルの `register(&mut Registry)` を一度呼ぶ。F0で下表のモジュール宣言と呼び出しをそろえ、空の関数は何も登録しない。
-`ui/doc.rs` の固定タブ分岐、`doc/panes.rs` の一覧、`commands.rs` の検索と道具の切替は登録済みのIDを使う。P0の制作画面と欄は旧配置を読めるIDで登録する。
-登録IDは種類ごとに一意とし、重複を拒む。設定欄は `fields_for(選択ID)` と `Resolved` から作る。未登録の画面・道具は検索にも出さず、保存済みの配置は残す。
+作品を開いたまま、描く、動かす、資料を見る操作を行き来できるようにする。
+各担当は `crates/app/src/ui/`（以下 `ui/`）の自分のファイルで `pub(super) fn register(r: &mut Registry)` を実装する。以下の例では先頭の `use super::Registry;` を `use super::*;` に替えて、親の型やモジュールを参照する。
+`registry::REG` が初回に全員分を呼ぶ。未登録の入口は表示されない。次は登録例で、関数名は各担当が用意する処理を示す。
 
-| 担当 | `app/src/ui/` と `core/src/fields/` の同名ファイル | 使う入口の例 |
+| 担当 | ファイル名の幹 | やりたいことと登録例 |
 |---|---|---|
-| F1 | `scene.rs` | 物体の移動道具、材質割当、完成カメラの評価 |
-| F2 | `drawing.rs` | 描く道具、加筆先の選択、タイル差分 |
-| F3 | `motion.rs` | 時間軸の欄、キーの更新と時刻指定 |
-| F4 | `nodes.rs` | 作品の下の欄、接続と解除 |
-| F5 | `references.rs` | 資料の欄と画面、記録の追加 |
-| F6 | `compare.rs` | 比較画面、依頼の欄、案の試写と採用 |
+| F1 3D | scene | 天窓海岸を自分の作品に写す。`r.sample(registry::Sample { name: "天窓海岸", build: coast })` |
+| F2 描く | drawing | 曲線を描く道具を選ぶ。`r.tool(registry::Tool { id: "drawing.curve", name: "曲線", key: Key::C, aliases: "曲線", activate: curve })` |
+| F3 動き | motion | 設定欄からキーを打つ。`r.row_action("motion.key", key_button)` |
+| F4 ノード | nodes | 作品の下で式をつなぐ。`r.pane(doc::Tab::Extra("nodes.graph".into()), "計算で動かす", graph)` |
+| F5 資料 | references | 資料を大きく見る。`r.screen("references", "資料", full)` |
+| F6 比較とAI | compare | 元と案を並べる。`r.screen("compare", "案を比べる", compare_view)` |
 
-例としてF5の `register` は `pane("references.side", side)` と `screen("references", full)` を登録する。
-`core/src/fields.rs` もF0で6件の `fields()` を連結する。既存の型と操作で足りる追加は共通ファイルを触らずに進められる。新しい値型や保存規則だけは核で先に合わせる。
+`coast` は `fn(&str) -> Result<Project, String>`、`curve` は `fn(&mut Doc)`。欄と画面は `fn(&mut Doc, &mut Ui)`、行の操作は第3引数に `&registry::Row` を取る。例のキーや表示名は提案。欄の位置は配置側で決める。
+
+| 変更範囲 | ファイル（Nは上表の幹） |
+|---|---|
+| 担当ごと | `ui/N.rs` と `ui/N/`、`crates/core/src/fields/N.rs` とその下 |
+| 担当ごとの試験と記録 | `ui/tests/N.rs`、`ui/replay/N.rs`、`tests/N/ACCEPTANCE.md`、`tests/N/VALIDATION.md` |
+| 変更が重なる場所 | `crates/app/src/ui.rs`、`ui/registry.rs`、`ui/doc.rs`、`ui/doc/panes.rs`、`ui/commands.rs`、`crates/core/src/fields.rs`、保存形式と描画の共通処理 |
+| 共通の試験と索引 | `ui/tests.rs`、`ui/replay.rs`、`tests/replay.mjs`、`tests/ACCEPTANCE.md`、`tests/VALIDATION.md`。担当の試験を増やすときは変更不要 |
+
+土台や他の担当のファイルは登録と小さな修正に留め、大きな変更は先に報告する。
+画面試験は `ui/tests/N.rs` で `use super::*;` を追加すると、`ready()` で作品を開き、`click` で操作し、`doc` で結果を読める。
+`node tests/replay.mjs scene`（または `F1`）で一機能、`p0` で従来の通し、引数なしで全部を動かす。
+各機能は独立した作品一覧から始まる。現在は新規作品を開くところまで。各担当は `steps` の `Close` の前に操作、`Check` と `Shot` を足す。見本から始める場合は `new_work(steps)` を見本を開く操作に替え、開始画像 `Shot("start")` を残す。
+
+### 作品に入力し、結果を受け取る
+
+複数の物を選び、位置の一軸だけをそろえたい。ドラッグ一回で確定し、Escなら元のまま。文字は入力して確定するまで一回の編集として扱う。[Unity](https://docs.unity3d.com/es/2021.1/Manual/EditingValueProperties.html)と[Blender](https://docs.blender.org/manual/en/latest/interface/controls/buttons/fields.html)と同じく、数値は一回のドラッグで動かせる。絵を見ながら決められるよう、設定欄と作品上の矢印は同じ仮の値を使う。ドラッグ中は開始時からの編集列を毎回 `doc.preview_ops(ops)` に渡し、描画・評価は `doc.displayed()` を読む。放したら `commit_preview()`、Esc なら `cancel_preview()`。保存は常に確定済みの作品を読む。節は開いた状態から始める。
+
+- 機能内に `#[derive(Default)] pub(super) struct State` を置き、`registry::View` に `pub scene: scene::State,` のように一行足す。作品ごとに `doc.state.scene` で参照する。保存する内容は作品側に置く。
+- `section(対象の種類, "配置", &["position.x", "position.y"])` で節を作る。順序は節の登録順。未指定の行は末尾。画面は `screen("references", "資料", draw)` で登録する。
+- `receiver` は画面か欄と入力の種類を組にする。GLB、画像、動画のファイルは裏で作品に写し、成功したときだけ `Input::Asset(id)` と元の画面座標を渡す。内容は `Project::asset_file(id)` で読む。フォルダとテキストファイルはパスで、貼り付け画像と文字はそのまま渡す。文字欄への貼り付けを優先する。
+- `sample` は渡された作品名で毎回新しい作品を作る関数を受け取る。同名なら連番にする。見本を選ぶまで作品は作らない。
+- `start_job` に渡す処理は `report` に作業名と分かる場合だけ割合を渡し、`cancelled` を途中で確認する。作品に直接書き込まず編集列を返す。同じ作品の現在の状態で列全体を検証し、一回の編集で反映する。対象が消えた場合などは一部だけ反映せず、理由と次の操作を伝える。閉じる際は編集に戻るか、処理を取りやめて閉じるか選ぶ。
 
 ### 舞台と時刻を決めて同じ絵を見る（描画・第3回前半）
 

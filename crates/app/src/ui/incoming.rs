@@ -11,6 +11,7 @@ pub enum Kind {
 }
 #[cfg_attr(not(test), allow(dead_code))]
 pub enum Input {
+    Asset(theo_core::Id),
     File(PathBuf),
     Image(Arc<ColorImage>),
     Text(String),
@@ -18,6 +19,7 @@ pub enum Input {
 impl Input {
     pub fn kind(&self) -> Option<Kind> {
         Some(match self {
+            Self::Asset(_) => return None,
             Self::Image(_) => Kind::Image,
             Self::Text(_) => Kind::Text,
             Self::File(p) if p.is_dir() => Kind::Folder,
@@ -37,10 +39,11 @@ pub enum Target {
     Screen(&'static str),
     Pane(Tab),
 }
+pub type Receive = fn(&mut Doc, Input, Pos2);
 pub struct Receiver {
     pub target: Target,
     pub kind: Kind,
-    pub run: fn(&mut Doc, Input, Pos2),
+    pub run: Receive,
 }
 impl Registry {
     pub fn route(&self, d: &mut Doc, target: &Target, item: Input, pos: Pos2) -> bool {
@@ -50,7 +53,16 @@ impl Registry {
             .iter()
             .find(|r| &r.target == target && Some(r.kind) == kind)
         {
-            (r.run)(d, item, pos);
+            let asset = match r.kind {
+                Kind::Glb => Some("glb"),
+                Kind::Video => Some("video"),
+                Kind::Image => Some("image"),
+                _ => None,
+            };
+            match (item, asset) {
+                (Input::File(path), Some(ty)) => d.import_file(path, ty, r.run, pos),
+                (input, _) => (r.run)(d, input, pos),
+            }
             true
         } else {
             false
