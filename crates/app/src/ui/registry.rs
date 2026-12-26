@@ -670,10 +670,10 @@ struct Preview {
 }
 impl Doc {
     pub fn displayed(&self) -> &Project {
-        self.state
-            .preview
-            .as_ref()
-            .map_or_else(|| self.editor.project(), |p| &p.project)
+        self.state.preview.as_ref().map_or_else(
+            || super::motion::pose(self).unwrap_or_else(|| self.editor.project()),
+            |p| &p.project,
+        )
     }
     pub fn preview_ops(&mut self, ops: Vec<Op>) {
         let mut trial = Editor::new(self.editor.project().clone());

@@ -3,12 +3,17 @@ use registry::Row;
 use theo_core::{Addr, Curve, Key as Point, Kind, Op, Time, Value, fields::lookup};
 mod path;
 pub(super) use path::layer_point;
+mod beats;
 mod tracks;
 use tracks::*;
 #[derive(Default)]
 pub struct State {
     pub open: bool,
     auto: bool,
+    beats: bool,
+    beat_name: String,
+    pose_name: String,
+    pose: Option<(u64, f64, theo_core::Id, Project)>,
     anchor: Option<(f64, f64)>,
     range: Option<[f64; 2]>,
     selected: Vec<u64>,
@@ -19,6 +24,24 @@ pub struct State {
     drag: Option<Drag>,
     options: bool,
     view: path::View,
+}
+pub(super) fn pose(d: &Doc) -> Option<&Project> {
+    let m = &d.state.motion;
+    let (rev, t, id, p) = m.pose.as_ref()?;
+    let current = d.editor.project();
+    (m.open
+        && m.beats
+        && d.selection().as_slice() == [*id]
+        && *rev == current.revision
+        && *t == current.workspace.time)
+        .then_some(p)
+}
+fn timeline(d: &Doc) -> &Project {
+    if d.previewing() {
+        d.displayed()
+    } else {
+        d.editor.project()
+    }
 }
 pub(super) fn register(r: &mut Registry) {
     r.row_action("motion", diamond);
@@ -121,6 +144,10 @@ pub(super) fn keyboard(d: &mut Doc, c: &Context) -> bool {
     false
 }
 pub(super) fn tick(d: &mut Doc, ui: &Ui) {
+    if d.state.motion.pose.is_some() && pose(d).is_none() {
+        d.state.motion.pose = None;
+        d.refresh = true;
+    }
     if !d.state.playing {
         return;
     }
@@ -277,7 +304,9 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
     if !d.state.motion.open || d.solo {
         return;
     }
-    let height = if d.state.motion.view.open {
+    let height = if d.state.motion.beats {
+        244.
+    } else if d.state.motion.view.open {
         230.
     } else if d.state.motion.graph > 0 {
         220.
@@ -342,12 +371,14 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
                     .clicked()
                 {
                     d.state.motion.view.open = false;
+                    d.state.motion.beats = false;
                 }
                 if ui
                     .toggle_value(&mut d.state.motion.view.open, "道筋")
                     .clicked()
                 {
                     d.state.motion.options = false;
+                    d.state.motion.beats = false;
                 }
                 ui.separator();
                 for (i, name) in ["キー", "値", "速さ"].iter().enumerate() {
@@ -359,7 +390,9 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
                     ui.selectable_value(&mut d.state.motion.graph, i, text);
                 }
             });
-            if d.state.motion.view.open {
+            if d.state.motion.beats {
+                beats::tools(d, ui)
+            } else if d.state.motion.view.open {
                 path::tools(d, ui)
             } else if d.state.motion.options {
                 settings(d, ui)

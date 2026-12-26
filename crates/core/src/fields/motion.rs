@@ -1,6 +1,7 @@
 use super::*;
 pub(super) fn fields(m: &mut Fields) {
     for k in [Layer, Object] {
+        add(m, [text(k, "motion.poses", "姿勢の控え")]);
         for (name, label, v) in [
             ("motion.x", "動きの左右", 0.),
             ("motion.y", "動きの上下", 0.),

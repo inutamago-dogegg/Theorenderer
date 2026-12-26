@@ -11,8 +11,10 @@ pub use edit::*;
 pub use variant::{Adoption, Variant};
 pub mod eval;
 pub use eval::{Cache, Frame, Source, evaluate};
+mod accent;
 pub mod fields;
 mod time;
+pub use accent::Accent;
 pub use model::*;
 pub use time::*;
 fn first_stage() -> Id {

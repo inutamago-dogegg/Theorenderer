@@ -88,6 +88,8 @@ pub struct Key {
     pub curve: Curve,
     #[serde(default)]
     pub manual: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<Box<Accent>>,
     #[serde(default, flatten)]
     pub extra: Extra,
 }
@@ -101,6 +103,7 @@ impl Key {
             value,
             curve: Curve::Linear,
             manual: true,
+            accent: None,
             extra: Extra::new(),
         }
     }
@@ -198,7 +201,7 @@ impl Motion {
         self.sort();
         Ok(())
     }
-    pub(crate) fn sample(&self, a: &Addr, time: Time) -> Checked<Option<(Value, Vec<u64>)>> {
+    pub(crate) fn raw_sample(&self, a: &Addr, time: Time) -> Checked<Option<(Value, Vec<u64>)>> {
         let keys = self.track(a);
         let n = keys.partition_point(|k| k.time.compare(time).is_le());
         let Some(left) = keys.get(n.saturating_sub(1)) else {
@@ -250,8 +253,14 @@ impl Project {
             _ => 1.,
         }
     }
+    pub fn animated_at(&self, a: &Addr, t: Time) -> Checked<Value> {
+        match self.motion.sample(a, t)? {
+            Some((v, _)) => Ok(v),
+            None => self.read_value(a),
+        }
+    }
     pub fn original_at(&self, a: &Addr, t: Time) -> Checked<Value> {
-        Ok(match self.motion.sample(a, t)? {
+        Ok(match self.motion.raw_sample(a, t)? {
             Some((v, _)) => v,
             None => self.read_value(a)?,
         })

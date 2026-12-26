@@ -500,3 +500,194 @@ fn motion_path_storage() {
     .unwrap();
     assert!(!crate::ui::motion::visible(e.project(), id.1, true));
 }
+
+#[test]
+fn motion_beats_screen() {
+    let path = root();
+    let make_state = || {
+        egui_kittest::wgpu::create_render_state(setup(), egui_wgpu::RendererOptions::PREDICTABLE)
+    };
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/motion");
+    fs::create_dir_all(&dir).unwrap();
+    for (w, height) in [(1280., 800.), (960., 600.)] {
+        let state = make_state();
+        let mut app = Studio::new(path.join("config"), path.clone(), Some(state.clone()));
+        let p = Project::new("朝の光".into(), 320, 200).unwrap();
+        let mut d = Doc::new(path.join(format!("朝の光{w}")), p, false);
+        let id = Target(Kind::Object, 1);
+        let a = id.at("position.y");
+        let stage = d.editor.project().selected_stage();
+        d.editor
+            .manual(vec![Op::Create(
+                Item::new(id, Some(stage))
+                    .with("name", Value::Text("球".into()))
+                    .with("shape", Value::Choice("sphere".into())),
+            )])
+            .unwrap();
+        use theo_core::Key as Point;
+        let x = id.at("position.x");
+        d.editor
+            .manual(vec![
+                Op::PutKey(Point::new(0, a.clone(), 0.0.into(), Value::Number(-1.))),
+                Op::PutKey(Point::new(0, a.clone(), 1.0.into(), Value::Number(1.))),
+                Op::PutKey(Point::new(0, x.clone(), 1.0.into(), Value::Number(0.))),
+            ])
+            .unwrap();
+        let project = d.editor.project().clone();
+        let project_path = path.join(format!("saved{w}"));
+        storage::Writer::new(project_path.clone())
+            .submit(&project, Mode::Create)
+            .recv()
+            .unwrap()
+            .unwrap();
+        app.open(project_path);
+        app.doc.as_mut().unwrap().select([id]);
+        let mut h = Harness::builder()
+            .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+                state.clone(),
+            ))
+            .with_theme(Theme::Light)
+            .with_context_setup(style)
+            .with_size(vec2(w, height))
+            .build_ui_state(studio_ui, app);
+        h.run_steps(5);
+        click(&mut h, "時間");
+        let save = |h: &mut H, tag: &str| {
+            h.render()
+                .unwrap()
+                .save(dir.join(format!("{tag}-{w}.png")))
+                .unwrap()
+        };
+
+        let y = h.get_by_label("保持").rect().bottom() + 36.;
+        let at = pos2(181. + (w - 199.) / 6., y + 25.);
+        h.hover_at(at);
+        h.step();
+        h.drag_at(at);
+        h.step();
+        h.drop_at(at);
+        h.run_steps(4);
+        click(&mut h, "節目と姿勢");
+        click(&mut h, "姿勢を残す");
+        click(&mut h, "節目にする");
+        key(&mut h, Key::K);
+        click(&mut h, "姿勢を残す");
+        click(&mut h, "閉");
+        assert_eq!(
+            doc(&h).displayed().read_value(&a).unwrap(),
+            Value::Number(-1.)
+        );
+        assert_eq!(doc(&h).editor.project().keys(&a).len(), 2);
+        assert!(doc(&h).displayed().keys(&a).is_empty(), "{}", doc(&h).error);
+        click(&mut h, "開");
+        assert_eq!(
+            doc(&h).displayed().read_value(&a).unwrap(),
+            Value::Number(1.)
+        );
+        click(&mut h, "試写を終える");
+        for label in ["揺れて収まる", "溜め", "行き過ぎ", "後を追う", "前後の残像"]
+        {
+            click(&mut h, label)
+        }
+        key(&mut h, Key::ArrowRight);
+        let pos = h.get_by_label("揺れて収まるの強さ").rect().center();
+        drag(&mut h, pos, pos + vec2(12., 0.));
+        let pos = h.get_by_label("このコマの手直し").rect().center();
+        drag(&mut h, pos, pos + vec2(10., 0.));
+        save(&mut h, "beats");
+        let k = &doc(&h).editor.project().keys(&a)[1];
+        let ac = k.accent.as_ref().unwrap();
+        assert_eq!(ac.fixes.len(), 1);
+        assert_ne!(ac.amounts[0], Some(1.));
+        click(&mut h, "補正を外す");
+        assert!(
+            doc(&h).editor.project().keys(&a)[1]
+                .accent
+                .as_ref()
+                .unwrap()
+                .muted
+        );
+        click(&mut h, "補正を戻す");
+        let y = h.get_by_label("このコマの手直し").rect().bottom() + 36.;
+        h.hover_at(pos2(at.x, y));
+        h.step();
+        h.drag_at(pos2(at.x, y));
+        h.step();
+        h.drop_at(pos2(at.x, y));
+        h.run_steps(4);
+        click(&mut h, "止まる に合わせる");
+        click(&mut h, "後を追う");
+        let p = doc(&h).editor.project();
+        let Value::Number(v) = p.animated_at(&x, 1.0.into()).unwrap() else {
+            panic!()
+        };
+        assert!((v - 1.8).abs() < 1e-6);
+        click(&mut h, "節目にする");
+        h.hover_at(pos2(at.x, y + 25.));
+        h.step();
+        h.drag_at(pos2(at.x, y + 25.));
+        h.step();
+        h.drop_at(pos2(at.x, y + 25.));
+        h.run_steps(4);
+        click(&mut h, "止まる に合わせる");
+        assert!(doc(&h).error.contains("一周"), "{}", doc(&h).error);
+        let flag = Target(Kind::Object, 2);
+        let flag_x = flag.at("position.x");
+        let flag_y = flag.at("position.y");
+        let editor = &mut h.state_mut().doc.as_mut().unwrap().editor;
+        let mut mark = Point::new(0, flag_x.clone(), 0.5.into(), Value::Number(1.));
+        mark.accent = Some(Box::new(theo_core::Accent {
+            name: "旗が上がる".into(),
+            ..Default::default()
+        }));
+        editor
+            .manual(vec![
+                Op::Create(
+                    Item::new(flag, Some(stage))
+                        .with("name", Value::Text("旗".into()))
+                        .with("shape", Value::Choice("sphere".into())),
+                ),
+                Op::PutKey(mark),
+            ])
+            .unwrap();
+        let mut child = Point::new(0, flag_y.clone(), 0.7.into(), Value::Number(2.));
+        child.accent = Some(Box::new(theo_core::Accent {
+            after: Some(editor.project().keys(&flag_x)[0].id),
+            ..Default::default()
+        }));
+        editor.manual(vec![Op::PutKey(child)]).unwrap();
+        let unrelated = editor.project().keys(&flag_y).to_vec();
+        h.run_steps(4);
+        click(&mut h, "ここへ移す");
+        assert_eq!(doc(&h).editor.project().keys(&flag_y), unrelated);
+        click(&mut h, "閉");
+        assert!(doc(&h).displayed().keys(&a).is_empty());
+        assert_eq!(doc(&h).displayed().keys(&flag_y), unrelated);
+        click(&mut h, "試写を終える");
+        let p = doc(&h).editor.project();
+        assert_eq!(p.keys(&a)[1].time.seconds(), 31. / 30.);
+        assert_eq!(p.keys(&x)[0].time.seconds(), 31. / 30.);
+        assert_eq!(p.keys(&a)[0].time.seconds(), 0.);
+        let moved = p.keys(&a)[1].accent.clone();
+        h.state_mut().doc.as_mut().unwrap().editor.undo();
+        let p = doc(&h).editor.project();
+        assert_eq!(p.keys(&a)[1].time.seconds(), 1.);
+        assert_eq!(p.keys(&x)[0].time.seconds(), 1.);
+        assert_eq!(p.keys(&a)[1].accent, moved);
+        h.state_mut().doc.as_mut().unwrap().editor.redo();
+        let p = doc(&h).editor.project();
+        assert_eq!(p.keys(&x)[0].time.seconds(), 31. / 30.);
+        let dir = root().join("節目");
+        storage::Writer::new(dir.clone())
+            .submit(p, Mode::Create)
+            .recv()
+            .unwrap()
+            .unwrap();
+        let restored = storage::resume(&dir).unwrap().project;
+        assert_eq!(restored.motion_keys(), p.motion_keys());
+        assert_eq!(
+            restored.read_value(&id.at("motion.poses")),
+            p.read_value(&id.at("motion.poses"))
+        );
+    }
+}

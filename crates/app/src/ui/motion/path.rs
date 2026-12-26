@@ -7,7 +7,7 @@ use theo_core::Id as Target;
 pub(super) struct View {
     pub open: bool,
     pub side: bool,
-    ghosts: bool,
+    pub(super) ghosts: bool,
     count: u32,
     step: u32,
     fade: f32,
@@ -30,7 +30,7 @@ impl Default for View {
 type Axes = [&'static str; 2];
 fn axes(d: &Doc, id: Target) -> Axes {
     [
-        if id.0 == Kind::Object && d.state.motion.view.side {
+        if id.0 == Kind::Object && d.state.motion.view.open && d.state.motion.view.side {
             "position.z"
         } else {
             "position.x"
@@ -130,7 +130,7 @@ fn units(p: &Project, id: Target, r: Rect) -> Vec2 {
     }
 }
 fn number(p: &Project, a: &Addr, t: Time) -> f64 {
-    match p.original_at(a, t) {
+    match p.animated_at(a, t) {
         Ok(Value::Number(v)) => v,
         _ => 0.,
     }
@@ -302,11 +302,13 @@ fn wrap(t: f64, offset: i32, f: f64, [a, b]: [f64; 2]) -> f64 {
 
 pub(super) fn paint(d: &Doc, g: &Painter, r: Rect, ghosts: bool) {
     let view = &d.state.motion.view;
-    if !view.open || (ghosts && !view.ghosts) {
+    if !(view.open || ghosts && d.state.motion.open && d.state.motion.beats)
+        || (ghosts && !view.ghosts)
+    {
         return;
     }
     let Some(id) = target_id(d) else { return };
-    let p = d.displayed();
+    let p = timeline(d);
     let xy = axes(d, id);
     let ts = times(p, id, xy);
     if ts.is_empty()

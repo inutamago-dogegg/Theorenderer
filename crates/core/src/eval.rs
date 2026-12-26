@@ -130,9 +130,25 @@ pub fn evaluate<'a>(p: &Project, stage: Id, t: Time, cache: &'a mut Cache) -> Ch
     {
         if let Some(old) = &p.stamp.old_motion {
             key_change = true;
+            changed.extend(
+                p.motion_keys()
+                    .iter()
+                    .filter(|k| {
+                        k.accent
+                            .as_ref()
+                            .is_some_and(|a| a.after.is_some() && a.amounts[3].is_some())
+                    })
+                    .map(Key::addr),
+            );
             for a in d {
                 let t = p.motion_time(a, t);
-                if old.neighbors(a, t) != p.motion.neighbors(a, t) {
+                if old.neighbors(a, t) != p.motion.neighbors(a, t)
+                    || old
+                        .track(a)
+                        .iter()
+                        .chain(p.motion.track(a))
+                        .any(|k| k.accent.is_some())
+                {
                     changed.push(a.clone())
                 }
             }

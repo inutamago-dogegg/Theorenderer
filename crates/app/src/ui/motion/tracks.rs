@@ -24,7 +24,7 @@ pub(super) fn points(p: &Project) -> impl Iterator<Item = &Point> {
             .is_ok_and(|s| s.is_none_or(|s| s == stage))
     })
 }
-fn selected(d: &Doc) -> Vec<Point> {
+pub(super) fn selected(d: &Doc) -> Vec<Point> {
     points(d.editor.project())
         .filter(|k| d.state.motion.selected.contains(&k.id))
         .cloned()
@@ -76,7 +76,7 @@ fn bounds(p: &Project, keys: &[Point]) -> (f64, f64) {
             (lo.min(key_time(p, k)), hi.max(key_time(p, k)))
         })
 }
-fn transform(
+pub(super) fn transform(
     d: &mut Doc,
     mut keys: Vec<Point>,
     delta: f64,
@@ -87,6 +87,28 @@ fn transform(
     clear_collision(d);
     let p = d.editor.project();
     let f = fps(p);
+    if !copy && pivot.is_none() {
+        loop {
+            let n = keys.len();
+            for k in points(p) {
+                if let Some(parent) = k.accent.as_ref().and_then(|a| a.after)
+                    && keys.iter().any(|x| x.id == parent)
+                    && !keys.iter().any(|x| x.id == k.id)
+                {
+                    keys.push(k.clone())
+                }
+            }
+            if n == keys.len() {
+                break;
+            }
+        }
+    }
+    let linked = keys
+        .iter()
+        .any(|k| k.accent.as_ref().is_some_and(|a| a.after.is_some()))
+        && pivot.is_none()
+        && !copy;
+    let moving: Vec<_> = keys.iter().map(|k| k.id).collect();
     let (lo, hi) = bounds(p, &keys);
     let span = if pivot == Some(lo) { hi - lo } else { lo - hi };
     let scale = if pivot.is_some() {
@@ -99,12 +121,16 @@ fn transform(
         let t = key_time(p, k);
         let at = pivot.map_or(t + delta, |a| a + (t - a) * scale);
         let frame = (at * f).round();
-        let time = frame / f * p.motion_factor(k.target, "motion.speed");
+        let time = if linked {
+            t + (delta * f).round() / f
+        } else {
+            frame / f
+        } * p.motion_factor(k.target, "motion.speed");
         if time < 0.
-            || !taken.insert((k.addr(), frame as i64))
-            || p.keys(&k.addr()).iter().any(|x| {
-                x.time.seconds() == time && (copy || !d.state.motion.selected.contains(&x.id))
-            })
+            || !taken.insert((k.addr(), time.to_bits()))
+            || p.keys(&k.addr())
+                .iter()
+                .any(|x| x.time.seconds() == time && (copy || !moving.contains(&x.id)))
         {
             d.cancel_preview();
             d.error = COLLISION.into();
@@ -112,6 +138,10 @@ fn transform(
         }
         k.time = time.into();
         if copy {
+            if let Some(a) = &mut k.accent {
+                a.name.clear();
+                a.after = None;
+            }
             k.id = 0
         }
     }
@@ -128,6 +158,9 @@ fn transform(
 }
 pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
     ui.horizontal(|ui| {
+        if ui.button("節目と姿勢").clicked() {
+            d.state.motion.beats = true;
+        }
         let selection = selected(d);
         let continuous = selection
             .iter()
@@ -278,12 +311,31 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
         {
             select = Some(a.0)
         }
-        for k in d.displayed().keys(a) {
+        for k in timeline(d).keys(a) {
             let c = pos2(x(key_time(p, k)), cy);
             if !body.contains(c) {
                 continue;
             }
             hits.push((k.id, c));
+            if let Some(ac) = &k.accent {
+                if !ac.name.is_empty() {
+                    let right = c.x + 90. < r.right();
+                    tracks.text(
+                        c + vec2(if right { 10. } else { -10. }, 0.),
+                        if right {
+                            Align2::LEFT_CENTER
+                        } else {
+                            Align2::RIGHT_CENTER
+                        },
+                        &ac.name,
+                        font.clone(),
+                        DARK,
+                    );
+                }
+                if ac.after.is_some() {
+                    tracks.circle_stroke(c, 9., Stroke::new(1.5, RED));
+                }
+            }
             let color = if d.state.motion.selected.contains(&k.id) {
                 RED
             } else {
@@ -384,7 +436,7 @@ fn interpolates(value: &Value) -> bool {
 }
 
 fn graph(d: &mut Doc, ui: &mut Ui) {
-    let p = d.displayed();
+    let p = timeline(d);
     let Some(k) = points(p).find(|k| d.state.motion.selected.contains(&k.id)) else {
         ui.weak("キーを選ぶと、前後の変化を調整できます。");
         return;
