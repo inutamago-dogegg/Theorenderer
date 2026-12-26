@@ -1,3 +1,4 @@
+pub mod scene;
 use std::io::{Error, Result};
 use std::{cell::RefCell, collections::HashMap, sync::Arc};
 use theo_core::Project;

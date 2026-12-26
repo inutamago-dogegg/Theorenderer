@@ -47,7 +47,9 @@ pub(super) fn fields(m: &mut Fields) {
                 Object,
                 "shape",
                 "形",
-                Type::Choice(&["group", "sphere", "box", "plane", "cylinder", "glb"]),
+                Type::Choice(&[
+                    "group", "sphere", "box", "plane", "cylinder", "cone", "torus", "glb",
+                ]),
             )
             .default_value(Value::Choice("group".into())),
             field(Object, "size", "寸法", Type::Vec3).animated(),
@@ -78,6 +80,8 @@ pub(super) fn fields(m: &mut Fields) {
             num(Light, "range", "距離", "m", 10.),
             flag(Light, "shadow", "影", true),
             color(Sky, "top", "天頂の色"),
+            color(Sky, "ambient", "環境光"),
+            num(Sky, "fog", "霧の濃さ", "1/m", 0.),
             color(Sky, "horizon", "地平の色"),
             link(Sky, "image", "環境画像", Asset),
             num(Sky, "rotation", "回転", "度", 0.),
