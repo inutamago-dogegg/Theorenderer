@@ -24,10 +24,11 @@ impl Progress {
         self.stop.load(Ordering::Relaxed)
     }
 }
+type ImportAction = Box<dyn FnOnce(&mut Doc, incoming::Input, Pos2) + Send>;
 pub struct Job {
     start: Instant,
     project_id: String,
-    import: Option<(incoming::Receive, Pos2)>,
+    import: Option<(ImportAction, Pos2)>,
     progress: Progress,
     result: mpsc::Receiver<Result<Vec<Op>, String>>,
 }
@@ -49,7 +50,7 @@ impl Doc {
         &mut self,
         path: PathBuf,
         kind: &'static str,
-        run: incoming::Receive,
+        run: impl FnOnce(&mut Doc, incoming::Input, Pos2) + Send + 'static,
         pos: Pos2,
     ) {
         use theo_core::{Item, Kind, Value};
@@ -64,7 +65,7 @@ impl Doc {
             .with("name", Value::Text(name.clone()));
         self.enqueue(
             &format!("「{name}」の取り込み"),
-            Some((run, pos)),
+            Some((Box::new(run), pos)),
             move |p| {
                 let task = storage::import_asset(&root, &path, item).map_err(|e| e.to_string())?;
                 while !task.is_finished() {
@@ -74,14 +75,20 @@ impl Doc {
                     }
                     std::thread::sleep(Duration::from_millis(20));
                 }
-                task.finish().map(|op| vec![op]).map_err(|e| e.to_string())
+                let op = task.finish().map_err(|e| e.to_string())?;
+                if kind == "glb"
+                    && let Op::Imported(_, file) = &op
+                {
+                    scene::validate_glb(file)?;
+                }
+                Ok(vec![op])
             },
         )
     }
     fn enqueue(
         &mut self,
         name: &str,
-        import: Option<(incoming::Receive, Pos2)>,
+        import: Option<(ImportAction, Pos2)>,
         work: impl FnOnce(Progress) -> Result<Vec<Op>, String> + Send + 'static,
     ) {
         let progress = Progress {
@@ -121,7 +128,7 @@ impl Doc {
                 Err(mpsc::TryRecvError::Empty) => continue,
                 Err(_) => Err("処理が中断されました".into()),
             };
-            let job = self.jobs.remove(i);
+            let mut job = self.jobs.remove(i);
             if job.progress.cancelled() {
                 continue;
             }
@@ -135,7 +142,7 @@ impl Doc {
                 Ok(mut ops) => {
                     // 同時に始めた取り込みでも、確定の順に未使用の番号を割り当てる。
                     let imported = if let (Some((run, pos)), [Op::Imported(item, _)]) =
-                        (job.import, ops.as_mut_slice())
+                        (job.import.take(), ops.as_mut_slice())
                     {
                         item.id = self.editor.project().next_id(theo_core::Kind::Asset);
                         Some((run, pos, item.id))

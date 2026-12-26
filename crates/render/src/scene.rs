@@ -368,6 +368,12 @@ impl Scene {
     }
     /// 左上を (0,0)、右下を (1,1) とした画面座標。
     pub fn pick(&self, x: f32, y: f32) -> Option<Id> {
+        self.pick_except(x, y, &[])
+    }
+    pub fn view_projection(&self) -> Mat4 {
+        self.projection * self.view
+    }
+    pub fn pick_except(&self, x: f32, y: f32, skip: &[Id]) -> Option<Id> {
         if !(0.0..=1.).contains(&x) || !(0.0..=1.).contains(&y) {
             return None;
         }
@@ -378,6 +384,9 @@ impl Scene {
         let mut best = 1f32;
         let mut hit = None;
         for (id, p) in &self.parts {
+            if skip.contains(id) {
+                continue;
+            }
             let inv = p.world.inverse();
             let a = inv.transform_point3(start);
             let d = inv.transform_vector3(delta);

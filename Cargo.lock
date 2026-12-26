@@ -3368,6 +3368,7 @@ dependencies = [
  "eframe",
  "egui_dock",
  "egui_kittest",
+ "glam",
  "libc",
  "png",
  "pollster 0.4.0",

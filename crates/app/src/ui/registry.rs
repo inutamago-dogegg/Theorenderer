@@ -157,6 +157,7 @@ pub static REG: std::sync::LazyLock<Registry> = std::sync::LazyLock::new(|| {
 #[derive(Default)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub struct View {
+    pub scene: scene::State,
     // 各機能はここに pub scene: scene::State, のように一行追加する。State は機能内で Default を実装する。
     pub screen: Option<&'static str>,
     pub tool: Option<&'static str>,
@@ -166,6 +167,18 @@ pub struct View {
     pub owner: Option<(MarkInput, Rect)>,
     preview: Option<Preview>,
     cache: theo_core::Cache,
+}
+impl View {
+    pub(super) fn for_project(p: &Project) -> Self {
+        Self {
+            screen: p
+                .layers()
+                .iter()
+                .any(|l| matches!(l.content, theo_core::Content::Scene3D))
+                .then_some("scene"),
+            ..Self::default()
+        }
+    }
 }
 impl Doc {
     pub fn screen_id(&self) -> &'static str {
@@ -381,7 +394,7 @@ impl Doc {
             }
         }
     }
-    fn show_row(&mut self, ui: &mut Ui, row: &Row, reg: &Registry) {
+    pub(super) fn show_row(&mut self, ui: &mut Ui, row: &Row, reg: &Registry) {
         ui.push_id((&row.ids, row.field.name), |ui| {
             ui.horizontal_wrapped(|ui| {
                 let label = ui.label(row.field.label).id;

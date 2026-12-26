@@ -159,7 +159,7 @@ impl Doc {
                 .unwrap_or_else(initial);
         let mut doc = Self {
             jobs: vec![],
-            state: Default::default(),
+            state: registry::View::for_project(&p),
             dormant: serde_json::from_value(layout["dormant"].clone()).unwrap_or_default(),
             brush_drag: None,
             brush_cancelled: false,
@@ -520,6 +520,9 @@ impl Doc {
         }
     }
     pub fn cancel(&mut self) {
+        if self.screen_id() == "scene" {
+            scene::escape(self);
+        }
         self.cancel_preview();
         self.cancel_mark();
         if let Some((size, alpha)) = self.brush_drag.take() {
@@ -634,6 +637,10 @@ impl Doc {
                 }
             }
             ui.separator();
+            if self.screen_id() == "scene" {
+                scene::toolbar(self, ui);
+                return;
+            }
             if ui.button("全体を表示").clicked() {
                 self.fit()
             }
@@ -823,6 +830,10 @@ impl Doc {
         }
     }
     fn settings(&mut self, ui: &mut Ui) {
+        if self.screen_id() == "scene" {
+            scene::settings(self, ui);
+            return;
+        }
         self.field_rows(ui);
         let compact = ui.available_height() < 230.;
         if compact {
@@ -995,13 +1006,17 @@ impl TabViewer for Doc {
     }
 }
 pub(super) fn register(r: &mut Registry) {
-    r.screen("canvas", "制作", Doc::canvas);
+    r.screen("canvas", "描く", Doc::canvas);
     r.pane(Tab::Canvas, "作品", Doc::screen);
     r.pane(Tab::Tools, "道具", Doc::tools);
     r.pane(Tab::Settings, "設定", |d, ui| {
         Frame::new().inner_margin(8).show(ui, |ui| d.settings(ui));
     });
     r.pane(Tab::Layers, "レイヤー", |d, ui| {
+        if d.screen_id() == "scene" {
+            scene::tree(d, ui);
+            return;
+        }
         Frame::new().inner_margin(6).show(ui, |ui| d.layers(ui));
     });
 }
@@ -1016,6 +1031,10 @@ impl Doc {
         draw(self, ui)
     }
     fn tools(&mut self, ui: &mut Ui) {
+        if self.screen_id() == "scene" {
+            scene::tools(self, ui);
+            return;
+        }
         Frame::new().fill(DARK).inner_margin(5).show(ui, |ui| {
             ui.spacing_mut().interact_size.x = 0.;
             ui.spacing_mut().button_padding.x = 0.;

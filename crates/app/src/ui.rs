@@ -990,6 +990,11 @@ impl Studio {
     }
     fn work(&mut self, ui: &mut Ui) {
         let d = self.doc.as_mut().unwrap();
+        if d.screen_id() == "scene"
+            && let Some(g) = &self.gpu
+        {
+            d.state.scene.prepare(&g.renderer);
+        }
         if d.refresh {
             let mut texture = d.texture;
             let p = d.displayed();

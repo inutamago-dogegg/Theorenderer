@@ -134,7 +134,8 @@ fn registered_inputs_and_sample() {
     assert_ne!(first, d.editor.project().project_id);
     assert_eq!(d.editor.project().name, "海岸 2");
     let dir = root();
-    for file in ["a.GLB", "a.mov", "a.png"] {
+    fs::write(dir.join("a.GLB"), triangle_glb()).unwrap();
+    for file in ["a.mov", "a.png"] {
         fs::write(dir.join(file), file).unwrap();
     }
     for (kind, item) in [
