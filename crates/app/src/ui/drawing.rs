@@ -467,8 +467,9 @@ impl Doc {
             return false;
         }
         let zoom = image.width() / project.size().0 as f32;
-        let xy = <[f32; 2]>::from((pos - image.min) / zoom).map(f64::from);
-        let screen = |p: XY| image.min + vec2(p[0] as f32, p[1] as f32) * zoom;
+        let view = self.state.compare.view.mode();
+        let xy = <[f32; 2]>::from((view.point(image, pos) - image.min) / zoom).map(f64::from);
+        let screen = |p: XY| view.point(image, image.min + vec2(p[0] as f32, p[1] as f32) * zoom);
         let selected = state
             .selected
             .and_then(|(id, n)| lines?.iter().find(|l| id == layer.id && l.id == n));
