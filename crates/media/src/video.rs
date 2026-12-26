@@ -1,10 +1,27 @@
 use super::*;
+#[cfg(all(test, any(windows, target_os = "macos")))]
+#[path = "video_tests.rs"]
+mod tests;
 use std::{
     io::BufRead,
     process::{Child, Command, Stdio},
     sync::mpsc::{self, Receiver, RecvTimeoutError},
     time::Duration,
 };
+
+#[cfg(windows)]
+#[path = "mf.rs"]
+mod native;
+#[cfg(target_os = "macos")]
+#[path = "av.rs"]
+mod native;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backend {
+    MediaFoundation,
+    AvFoundation,
+    Ffmpeg,
+}
 
 #[derive(Debug)]
 pub struct Info {
@@ -15,6 +32,9 @@ pub struct Info {
     pub fps: f64,
 }
 pub struct Video {
+    #[cfg(any(windows, target_os = "macos"))]
+    native: Option<native::Reader>,
+    fallback: Option<String>,
     pub info: Info,
     path: PathBuf,
     c: Cancel,
@@ -52,7 +72,10 @@ fn command(name: &str) -> Command {
     cmd
 }
 fn launch(cmd: &mut Command) -> io::Result<Process> {
-    cmd.spawn().map(Process).map_err(|_|io::Error::other("動画を開けません。原本はそのままです。ffmpeg と ffprobe を実行できるか確認してください。"))
+    cmd.spawn().map(Process).map_err(|e|{
+        let hint=if cfg!(target_os="linux") {"パッケージ管理で FFmpeg をインストールしてください（Ubuntu では sudo apt install ffmpeg）。"} else {"ffmpeg と ffprobe をインストールして PATH に追加してください。"};
+        io::Error::other(format!("{} を起動できません。{hint} ({e})",cmd.get_program().to_string_lossy()))
+    })
 }
 fn receive<T>(rx: &Receiver<T>, c: &Cancel) -> io::Result<Option<T>> {
     loop {
@@ -72,10 +95,57 @@ struct Stream {
 impl Video {
     pub fn open(path: &Path, c: Cancel) -> io::Result<Self> {
         c.check()?;
-        let path = path.canonicalize()?;
+        let path = path.canonicalize().map_err(|e| {
+            io::Error::new(
+                e.kind(),
+                format!("動画の場所と読み取り権限を確認してください。({e})"),
+            )
+        })?;
         if !path.is_file() {
             return Err(bad());
         }
+        #[cfg(any(windows, target_os = "macos"))]
+        let reason = match native::Reader::open(&path).and_then(|(mut r, info)| {
+            let first = r.read(&c)?.ok_or_else(bad)?;
+            Ok((r, info, first))
+        }) {
+            Ok((r, info, first)) => {
+                return Ok(Self {
+                    native: Some(r),
+                    info,
+                    path,
+                    c,
+                    stream: None,
+                    pending: Some(first),
+                    current: None,
+                    fallback: None,
+                });
+            }
+            Err(e) => Some(format!("{} で動画を読めませんでした。{e}", native::NAME)),
+        };
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let reason: Option<String> = None;
+        c.check()?;
+        let mut v = Self::ffmpeg(path, c).map_err(|e| {
+            io::Error::new(
+                e.kind(),
+                format!("{}{}", reason.as_deref().unwrap_or_default(), e),
+            )
+        })?;
+        v.fallback = reason;
+        Ok(v)
+    }
+    pub fn backend(&self) -> Backend {
+        #[cfg(any(windows, target_os = "macos"))]
+        if self.native.is_some() {
+            return native::BACKEND;
+        }
+        Backend::Ffmpeg
+    }
+    pub fn fallback_reason(&self) -> Option<&str> {
+        self.fallback.as_deref()
+    }
+    fn ffmpeg(path: PathBuf, c: Cancel) -> io::Result<Self> {
         let mut p=launch(command("ffprobe").args(["-v","error","-select_streams","v:0","-show_entries","stream=width,height,avg_frame_rate,duration:stream_side_data=rotation:format=duration","-of","default=nw=1","-i"]).arg(&path).stderr(Stdio::null()))?;
         let out = p.0.stdout.take().unwrap();
         let (tx, rx) = mpsc::channel();
@@ -100,6 +170,7 @@ impl Video {
             .unwrap_or("0")
             .parse()
             .map_err(|_| bad())?;
+        let rotation = if rotation == -180 { 180 } else { rotation };
         if rotation % 90 != 0 {
             return Err(bad());
         }
@@ -112,7 +183,10 @@ impl Video {
         if ![fps, duration].iter().all(|v| v.is_finite() && *v > 0.) {
             return Err(bad());
         }
-        Ok(Self {
+        let mut video = Self {
+            #[cfg(any(windows, target_os = "macos"))]
+            native: None,
+            fallback: None,
             info: Info {
                 width,
                 height,
@@ -125,12 +199,19 @@ impl Video {
             stream: None,
             pending: None,
             current: None,
-        })
+        };
+        video.seek(0.)?;
+        video.pending = Some(video.read()?.ok_or_else(bad)?);
+        Ok(video)
     }
     fn seek(&mut self, t: f64) -> io::Result<()> {
         self.c.check()?;
         self.stream = None;
         self.pending = None;
+        #[cfg(any(windows, target_os = "macos"))]
+        if let Some(r) = &mut self.native {
+            return r.seek(t);
+        }
         let Info { width, height, .. } = self.info;
         let mut p = launch(
             command("ffmpeg")
@@ -151,7 +232,7 @@ impl Video {
                     "-an",
                     "-sn",
                     "-vf",
-                    &format!("scale={width}:{height},settb=AVTB,showinfo"),
+                    &format!("scale={width}:{height}:flags=neighbor+accurate_rnd,format=rgba,settb=AVTB,showinfo"),
                     "-fps_mode",
                     "passthrough",
                     "-threads",
@@ -203,6 +284,10 @@ impl Video {
         Ok(())
     }
     fn read(&mut self) -> io::Result<Option<Frame>> {
+        #[cfg(any(windows, target_os = "macos"))]
+        if let Some(r) = &mut self.native {
+            return r.read(&self.c);
+        }
         let s = self.stream.as_mut().ok_or_else(bad)?;
         let Some(bytes) = receive(&s.images, &self.c)? else {
             if !s.process.0.wait()?.success() {
@@ -257,9 +342,6 @@ impl Video {
     }
     pub fn next_frame(&mut self) -> io::Result<Option<Frame>> {
         self.c.check()?;
-        if self.stream.is_none() {
-            self.seek(0.)?
-        }
         let next = if self.pending.is_some() {
             self.pending.take()
         } else {

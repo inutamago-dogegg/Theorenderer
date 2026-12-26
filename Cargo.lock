@@ -3338,6 +3338,7 @@ dependencies = [
  "image",
  "moxcms",
  "theo-analysis",
+ "windows",
 ]
 
 [[package]]

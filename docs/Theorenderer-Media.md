@@ -1,4 +1,4 @@
-# 資料の気になる一瞬に戻る（F5 第2回）
+# 資料の気になる一瞬に戻る（F5 第3回）
 
 原本を動かさず、好きな場所を囲んで自分の言葉を残す。別の場所に移した動画も、同じ資料のまま場所を直す。制作画面や音の再生は今回扱わない。
 
@@ -11,7 +11,13 @@
 | コマ送り | 最寄りのキーフレームから読み、表示時刻を照合する処理をOS別に作る | 指定より前から復号し、次の表示時刻までを同じ絵として扱う。前の絵がなければ探す幅を広げる |
 | 書き出し | Windows の Sink Writer などを個別に実装 | 同じ実行ファイルで連続した絵を符号化できる。配布時はエンコーダーも確認する |
 
-今回は FFmpeg を選んだ。可変間隔の動画で前後移動を同じ方法で試せて、F7 にも使えるため。実行ファイルは同梱しない。PATH 上の両方を使い、起動できなければ確認方法を返す。時刻は先頭からの秒で、平均 fps は探す幅にだけ使う。先読みは一定枚数に抑え、移動や終了で自分の子プロセスを閉じる。
+気になった動きをすぐ見返せるよう、Windows は Media Foundation、Mac は AVFoundation で最初の一枚まで読む。開けなければ手元の ffprobe と ffmpeg を試す。Linux は初めからこの二つを使う。FFmpeg は同梱しない。Ubuntu なら `sudo apt install ffmpeg` で両方を入れられる。Mac は Xcode の clang で AVFoundation との接続部分をビルドする。Mac と Linux の実機では未検証。
+
+## 同じ瞬間を見直す・書き出しに使う
+
+- 画面を止めないよう、作業用スレッドの中で `Video::open(path, cancel)` から終了までを行う。`backend()` が実際の読み込み経路、`fallback_reason()` が OS で開けなかった理由を返す。両方失敗したときはエラーを表示する。途中の読み取りエラーを終端扱いしない。
+- `at(t)` は先頭から t 秒で表示中の一枚を返す。範囲は 0 以上、duration 未満。保存するのは返った `Frame.seconds`。平均 fps は探索幅にだけ使う。`previous()` は直前、`next_frame()` は直後へ進む。端を越えたら None。
+- F7 で全編を読むときは開いた直後から `next_frame()` を繰り返す。次の表示時刻まで同じ絵を保ち、最後は duration まで保つ。絵は表示向き、左上原点、RGBA 8 bit。回転をもう一度かけない。動画の色プロファイルは Unknown。読み込み経路だけでは、書き出しに使えるエンコーダーは分からない。
 
 [Microsoft Source Reader](https://learn.microsoft.com/en-us/windows/win32/medfound/source-reader)・[Apple AVFoundation](https://developer.apple.com/av-foundation/)・[FFmpeg の時刻指定](https://ffmpeg.org/ffmpeg.html)・[再配布条件](https://ffmpeg.org/legal.html)
 

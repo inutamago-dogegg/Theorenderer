@@ -11,7 +11,7 @@ use std::{
     },
     thread,
 };
-pub use video::{Info, Video};
+pub use video::{Backend, Info, Video};
 
 #[derive(Clone, Default)]
 pub struct Cancel(Arc<AtomicBool>);
