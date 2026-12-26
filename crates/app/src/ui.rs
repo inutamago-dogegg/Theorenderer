@@ -19,12 +19,20 @@ use theo_core::{
     Edit, Editor, Project,
     storage::{self, Mode},
 };
+mod registry;
+use registry::{REG, Registry};
 mod commands;
+mod compare;
 mod creation;
 mod doc;
+mod drawing;
 mod folder;
 mod fonts;
+mod motion;
+mod nodes;
 mod preview;
+mod references;
+mod scene;
 mod title;
 use doc::Doc;
 use folder::{Picker, Purpose};
@@ -304,6 +312,7 @@ impl eframe::App for Studio {
 }
 impl Studio {
     fn new(config: PathBuf, projects: PathBuf, state: Option<egui_wgpu::RenderState>) -> Self {
+        std::sync::LazyLock::force(&REG);
         let gpu = state.map(|state| Gpu {
             renderer: render::Renderer::init(state.device.clone(), state.queue.clone()),
             state,
@@ -581,6 +590,11 @@ impl Studio {
         {
             return;
         }
+        if let Some(d) = &mut self.doc
+            && d.registered_key(ctx)
+        {
+            return;
+        }
         let pressed = |k| ctx.input(|i| i.key_pressed(k));
         if ctx.input(|i| i.modifiers.command || (!cfg!(target_os = "macos") && i.modifiers.ctrl)) {
             if pressed(Key::K) {
@@ -616,11 +630,6 @@ impl Studio {
                     25.
                 };
                 b.diameter = (x + if grow { step } else { -step }).clamp(1., 500.);
-            }
-            for key in [Key::B, Key::E, Key::H] {
-                if pressed(key) {
-                    d.tool(key)
-                }
             }
             if pressed(Key::Tab) {
                 d.solo = !d.solo
