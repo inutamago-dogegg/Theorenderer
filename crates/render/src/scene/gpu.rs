@@ -3,7 +3,95 @@ use std::io::Error;
 use wgpu::{util::DeviceExt, *};
 const COLOR: TextureFormat = TextureFormat::Rgba8UnormSrgb;
 const DEPTH: TextureFormat = TextureFormat::Depth32Float;
-const MAP: u32 = 2048;
+
+use super::lighting::MAP;
+type Picture = Option<Arc<image::RgbaImage>>;
+#[derive(Default)]
+struct Cache {
+    meshes: Vec<(Arc<Vec<Vertex>>, Buffer)>,
+    images: Vec<(Picture, usize, TextureView)>,
+    instances: Vec<(Vec<f32>, Buffer)>,
+    targets: Option<((u32, u32, u32), [Texture; 3])>,
+}
+fn upload(d: &Device, q: &Queue, pic: &Picture, slot: usize) -> TextureView {
+    let fallback = image::RgbaImage::from_pixel(
+        1,
+        1,
+        image::Rgba(if slot == 1 {
+            [128, 128, 255, 255]
+        } else {
+            [255; 4]
+        }),
+    );
+    let im = pic.as_deref().unwrap_or(&fallback);
+    let (width, height) = im.dimensions();
+    let levels = width.max(height).ilog2() + 1;
+    let srgb = matches!(slot, 0 | 3);
+    let t = d.create_texture(&TextureDescriptor {
+        label: None,
+        size: Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: levels,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: if srgb {
+            COLOR
+        } else {
+            TextureFormat::Rgba8Unorm
+        },
+        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let mut mip = im.clone();
+    for level in 0..levels {
+        let (w, h) = mip.dimensions();
+        q.write_texture(
+            TexelCopyTextureInfo {
+                mip_level: level,
+                ..t.as_image_copy()
+            },
+            mip.as_raw(),
+            TexelCopyBufferLayout {
+                bytes_per_row: Some(w * 4),
+                ..Default::default()
+            },
+            Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        if level + 1 < levels {
+            let mut src = image::DynamicImage::ImageRgba8(mip).into_rgba32f();
+            if srgb {
+                for p in src.pixels_mut() {
+                    for c in &mut p.0[..3] {
+                        *c = c.powf(2.2)
+                    }
+                }
+            }
+            let mut small = image::imageops::resize(
+                &src,
+                (w / 2).max(1),
+                (h / 2).max(1),
+                image::imageops::FilterType::Triangle,
+            );
+            if srgb {
+                for p in small.pixels_mut() {
+                    for c in &mut p.0[..3] {
+                        *c = c.powf(1. / 2.2)
+                    }
+                }
+            }
+            mip = image::DynamicImage::ImageRgba32F(small).into_rgba8();
+        }
+    }
+    t.create_view(&Default::default())
+}
+
 macro_rules! shader {
     ($d:expr,$name:literal) => {{
         #[cfg(windows)]
@@ -28,6 +116,9 @@ macro_rules! shader {
     }};
 }
 pub struct Painter {
+    cache: std::sync::Mutex<Cache>,
+    sampler: Sampler,
+    compare: Sampler,
     d: Device,
     q: Queue,
     base: BindGroupLayout,
@@ -64,7 +155,20 @@ impl Painter {
                     min_binding_size: None,
                 },
             ),
-            entry(1, tex(TextureSampleType::Depth)),
+            entry(
+                1,
+                BindingType::Texture {
+                    sample_type: TextureSampleType::Depth,
+                    view_dimension: TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
+            ),
+            entry(3, tex(TextureSampleType::Float { filterable: true })),
+            entry(4, tex(TextureSampleType::Float { filterable: true })),
+            entry(5, tex(TextureSampleType::Float { filterable: true })),
+            entry(6, tex(TextureSampleType::Float { filterable: true })),
+            entry(7, BindingType::Sampler(SamplerBindingType::Filtering)),
+            entry(8, BindingType::Sampler(SamplerBindingType::Comparison)),
             entry(2, tex(TextureSampleType::Float { filterable: true })),
         ];
         let layout = |entries: &[BindGroupLayoutEntry]| {
@@ -82,9 +186,9 @@ impl Painter {
                 attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2],
             },
             VertexBufferLayout {
-                array_stride: 144,
+                array_stride: 176,
                 step_mode: VertexStepMode::Instance,
-                attributes: &vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4,6=>Float32x4,7=>Float32x4,8=>Float32x4,9=>Float32x4,10=>Float32x4,11=>Float32x4],
+                attributes: &vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4,6=>Float32x4,7=>Float32x4,8=>Float32x4,9=>Float32x4,10=>Float32x4,11=>Float32x4,12=>Float32x4,13=>Float32x4],
             },
         ];
         let buffers = buffers.map(Some);
@@ -148,6 +252,22 @@ impl Painter {
             })
         };
         Self {
+            cache: Default::default(),
+            sampler: d.create_sampler(&SamplerDescriptor {
+                address_mode_u: AddressMode::Repeat,
+                address_mode_v: AddressMode::Repeat,
+                mag_filter: FilterMode::Linear,
+                min_filter: FilterMode::Linear,
+                mipmap_filter: MipmapFilterMode::Linear,
+                anisotropy_clamp: 8,
+                ..Default::default()
+            }),
+            compare: d.create_sampler(&SamplerDescriptor {
+                compare: Some(CompareFunction::LessEqual),
+                mag_filter: FilterMode::Linear,
+                min_filter: FilterMode::Linear,
+                ..Default::default()
+            }),
             d: d.clone(),
             q: renderer.queue.clone(),
             shadow: pipeline(&shader!(d, "shadow"), "shadow", None, false),
@@ -199,41 +319,43 @@ impl Painter {
         let sampled = TextureUsages::TEXTURE_BINDING;
         let output = self.texture(w, h, COLOR, 1, rt | sampled | TextureUsages::COPY_SRC);
         let resolve = output.create_view(&Default::default());
-        let ms = view(self.texture(w, h, COLOR, 4, rt));
-        let depth = view(self.texture(w, h, DEPTH, 4, rt));
-        let map = view(self.texture(MAP, MAP, DEPTH, 1, rt | sampled));
-        let light = *s.light.get_or_init(|| {
-            let up = if s.sun.y.abs() > 0.99 {
-                Vec3::Z
-            } else {
-                Vec3::Y
-            };
-            let align = Mat4::look_to_rh(Vec3::ZERO, -s.sun, up);
-            let (lo, hi) = s
-                .parts
-                .iter()
-                .flat_map(|(_, p)| p.points())
-                .map(|v| align.transform_point3(v))
-                .fold((Vec3::splat(-0.1), Vec3::splat(0.1)), |(a, b), v| {
-                    (a.min(v), b.max(v))
-                });
-            Mat4::orthographic_rh(lo.x, hi.x, lo.y, hi.y, -hi.z - 0.1, -lo.z + 0.1) * align
+
+        let (data, maps) = s.lighting()?;
+        let layers = maps.len().max(1) as u32;
+        let mut cache = self.cache.lock().unwrap();
+        let size = (w, h, layers);
+        if cache.targets.as_ref().is_none_or(|t| t.0 != size) {
+            let shadow = d.create_texture(&TextureDescriptor {
+                label: None,
+                size: Extent3d {
+                    width: MAP,
+                    height: MAP,
+                    depth_or_array_layers: layers,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: DEPTH,
+                usage: rt | sampled,
+                view_formats: &[],
+            });
+            cache.targets = Some((
+                size,
+                [
+                    self.texture(w, h, COLOR, 4, rt),
+                    self.texture(w, h, DEPTH, 4, rt),
+                    shadow,
+                ],
+            ));
+        }
+        let [ms, depth, shadow_tex] = cache.targets.as_ref().unwrap().1.clone();
+        let ms = view(ms);
+        let depth = view(depth);
+        let map = shadow_tex.create_view(&TextureViewDescriptor {
+            dimension: Some(TextureViewDimension::D2Array),
+            ..Default::default()
         });
-        let vp = s.projection * s.view;
-        let mut data = vec![];
-        for m in [vp, light, vp.inverse()] {
-            data.extend(m.to_cols_array())
-        }
-        for v in [
-            s.view.inverse().w_axis,
-            s.sun.extend(s.shadow as u8 as f32),
-            s.power.extend(0.),
-            s.ambient.extend(s.fog),
-            s.horizon.extend(1.),
-            s.top.extend(1.),
-        ] {
-            data.extend(v.to_array())
-        }
+
         let buffer = |contents: &[u8], usage| {
             d.create_buffer_init(&util::BufferInitDescriptor {
                 label: None,
@@ -251,71 +373,160 @@ impl Painter {
             layout: &self.base,
             entries: std::slice::from_ref(&first),
         });
-        let mut order: Vec<_> = s.parts.iter().map(|(_, p)| p).collect();
-        let key = |p: &Part| (Arc::as_ptr(&p.mesh), p.image.as_ref().map(Arc::as_ptr));
+        // カメラと各光の可視性を別々に保持。画面外の物体も影を落とせる。
+        let mut order: Vec<_> = s
+            .parts
+            .iter()
+            .filter_map(|(_, p)| {
+                let mut mask = 0u128;
+                for (i, m) in maps.iter().enumerate() {
+                    if (i == 0 || !p.transparent()) && p.visible(*m) {
+                        mask |= 1 << i;
+                    }
+                }
+                (mask != 0).then_some((p, mask))
+            })
+            .collect();
+        let key = |(p, mask): &(&Part, u128)| {
+            (
+                Arc::as_ptr(&p.mesh),
+                p.image.as_ref().map(Arc::as_ptr),
+                p.maps.each_ref().map(|x| x.as_ref().map(Arc::as_ptr)),
+                *mask,
+            )
+        };
         let z = |p: &Part| s.view.transform_point3(p.world.w_axis.truncate()).z;
         order.sort_by(|a, b| {
-            a.transparent().cmp(&b.transparent()).then_with(|| {
-                if a.transparent() {
-                    z(a).total_cmp(&z(b))
+            a.0.transparent().cmp(&b.0.transparent()).then_with(|| {
+                if a.0.transparent() {
+                    z(a.0).total_cmp(&z(b.0))
                 } else {
                     key(a).cmp(&key(b))
                 }
             })
         });
         let mut batches = vec![];
-        for group in order.chunk_by(|a, b| key(a) == key(b) && a.transparent() == b.transparent()) {
-            let p = group[0];
+        for group in
+            order.chunk_by(|a, b| key(a) == key(b) && a.0.transparent() == b.0.transparent())
+        {
+            let (p, mask) = group[0];
             let mut instances = Vec::new();
-            for part in group {
+            for (part, _) in group {
                 instances.extend(part.world.to_cols_array());
                 instances.extend(&part.world.inverse().transpose().to_cols_array()[..12]);
                 instances.extend(part.color.to_array());
                 instances.extend(part.surface.to_array());
+                instances.extend(part.uv.to_array());
+                instances.extend(part.glow.extend(part.flat as u8 as f32).to_array());
             }
-            let (tw, th, bytes) = p.image.as_ref().map_or((1, 1, &[255u8; 4][..]), |im| {
-                (im.width(), im.height(), im.as_raw().as_slice())
-            });
-            if tw.max(th) > max {
-                return Err(Error::other("材質の画像が大きすぎます"));
+
+            let mut views = vec![];
+            for (i, pic) in std::iter::once(&p.image).chain(&p.maps).enumerate() {
+                if pic
+                    .as_ref()
+                    .is_some_and(|im| im.width().max(im.height()) > max)
+                {
+                    return Err(Error::other("材質の画像が大きすぎます"));
+                }
+                let slot = match i {
+                    3 => 0,
+                    4 => 2,
+                    _ => i,
+                };
+                let v = if let Some((_, _, v)) =
+                    cache.images.iter().find(|(a, k, _)| *k == slot && a == pic)
+                {
+                    v.clone()
+                } else {
+                    let v = upload(d, q, pic, slot);
+                    cache.images.push((pic.clone(), slot, v.clone()));
+                    v
+                };
+                views.push(v);
             }
-            let texture = self.texture(tw, th, COLOR, 1, sampled | TextureUsages::COPY_DST);
-            q.write_texture(
-                texture.as_image_copy(),
-                bytes,
-                TexelCopyBufferLayout {
-                    bytes_per_row: Some(tw * 4),
-                    ..Default::default()
+            let mut entries = vec![
+                first.clone(),
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::TextureView(&map),
                 },
-                texture.size(),
-            );
-            let group_bind = d.create_bind_group(&BindGroupDescriptor {
+                BindGroupEntry {
+                    binding: 7,
+                    resource: BindingResource::Sampler(&self.sampler),
+                },
+                BindGroupEntry {
+                    binding: 8,
+                    resource: BindingResource::Sampler(&self.compare),
+                },
+            ];
+            for (i, v) in views.iter().enumerate() {
+                entries.push(BindGroupEntry {
+                    binding: 2 + i as u32,
+                    resource: BindingResource::TextureView(v),
+                });
+            }
+            let bind = d.create_bind_group(&BindGroupDescriptor {
                 label: None,
                 layout: &self.full,
-                entries: &[
-                    first.clone(),
-                    BindGroupEntry {
-                        binding: 1,
-                        resource: BindingResource::TextureView(&map),
-                    },
-                    BindGroupEntry {
-                        binding: 2,
-                        resource: BindingResource::TextureView(&view(texture)),
-                    },
-                ],
+                entries: &entries,
             });
-            batches.push((
-                buffer(
+            let verts = if let Some((_, v)) = cache
+                .meshes
+                .iter()
+                .find(|(a, _)| Arc::ptr_eq(a, &p.mesh) || a == &p.mesh)
+            {
+                v.clone()
+            } else {
+                let v = buffer(
                     bytemuck::cast_slice(p.mesh.as_slice()),
                     BufferUsages::VERTEX,
-                ),
-                buffer(bytemuck::cast_slice(&instances), BufferUsages::VERTEX),
-                group_bind,
+                );
+                cache.meshes.push((p.mesh.clone(), v.clone()));
+                v
+            };
+            let idx = batches.len();
+            if idx == cache.instances.len() || cache.instances[idx].0.len() != instances.len() {
+                cache.instances.truncate(idx);
+                let b = buffer(
+                    bytemuck::cast_slice(&instances),
+                    BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                );
+                cache.instances.push((instances, b));
+            } else {
+                let (old, b) = &mut cache.instances[idx];
+                for (j, (a, c)) in old
+                    .as_chunks_mut::<44>()
+                    .0
+                    .iter_mut()
+                    .zip(instances.as_chunks::<44>().0)
+                    .enumerate()
+                {
+                    if a != c {
+                        q.write_buffer(b, j as u64 * 176, bytemuck::cast_slice(c));
+                        a.copy_from_slice(c);
+                    }
+                }
+            }
+            batches.push((
+                verts,
+                cache.instances[idx].1.clone(),
+                bind,
                 p.mesh.len() as u32,
                 group.len() as u32,
                 p.transparent(),
+                mask,
             ));
         }
+        cache.instances.truncate(batches.len());
+        cache
+            .meshes
+            .retain(|(_, b)| batches.iter().any(|batch| batch.0 == *b));
+        cache.images.retain(|(pic, _, _)| {
+            pic.is_none()
+                || s.parts
+                    .iter()
+                    .any(|(_, p)| &p.image == pic || p.maps.contains(pic))
+        });
         let mut enc = d.create_command_encoder(&Default::default());
         let colors = [Some(RenderPassColorAttachment {
             view: &ms,
@@ -326,11 +537,37 @@ impl Painter {
                 store: StoreOp::Discard,
             },
         })];
-        for shadow in [true, false] {
+        for layer in 0..=maps.len() {
+            let shadow = layer < maps.len();
+            let target = if shadow {
+                shadow_tex.create_view(&TextureViewDescriptor {
+                    dimension: Some(TextureViewDimension::D2),
+                    base_array_layer: layer as u32,
+                    array_layer_count: Some(1),
+                    ..Default::default()
+                })
+            } else {
+                depth.clone()
+            };
+            let shadow_base = if shadow {
+                let mut block = vec![0f32; data.len()];
+                block[..16].copy_from_slice(&maps[layer].to_cols_array());
+                let b = buffer(bytemuck::cast_slice(&block), BufferUsages::UNIFORM);
+                Some(d.create_bind_group(&BindGroupDescriptor {
+                    label: None,
+                    layout: &self.base,
+                    entries: &[BindGroupEntry {
+                        binding: 0,
+                        resource: b.as_entire_binding(),
+                    }],
+                }))
+            } else {
+                None
+            };
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
                 color_attachments: if shadow { &[] } else { &colors },
                 depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
-                    view: if shadow { &map } else { &depth },
+                    view: &target,
                     depth_ops: Some(Operations {
                         load: LoadOp::Clear(1.),
                         store: StoreOp::Store,
@@ -339,7 +576,7 @@ impl Painter {
                 }),
                 ..Default::default()
             });
-            pass.set_bind_group(0, &base, &[]);
+            pass.set_bind_group(0, shadow_base.as_ref().unwrap_or(&base), &[]);
             if shadow {
                 if !s.shadow {
                     continue;
@@ -349,8 +586,8 @@ impl Painter {
                 pass.set_pipeline(&self.sky);
                 pass.draw(0..3, 0..1)
             }
-            for (verts, instances, bind, count, n, alpha) in &batches {
-                if shadow && *alpha {
+            for (verts, instances, bind, count, n, alpha, visible) in &batches {
+                if (shadow && *alpha) || *visible & (1u128 << if shadow { layer } else { 0 }) == 0 {
                     continue;
                 }
                 if !shadow {

@@ -239,7 +239,17 @@ impl Model {
                     } else {
                         0.
                     };
+                    let lookup =
+                        |t: gltf::Texture<'_>| images.get(t.source().index()).cloned().flatten();
                     Some(Part {
+                        maps: [
+                            mat.normal_texture().and_then(|t| lookup(t.texture())),
+                            pbr.metallic_roughness_texture()
+                                .and_then(|t| lookup(t.texture())),
+                            mat.emissive_texture().and_then(|t| lookup(t.texture())),
+                            mat.occlusion_texture().and_then(|t| lookup(t.texture())),
+                        ],
+                        glow: Vec3::from(mat.emissive_factor()),
                         world: transform,
                         mesh: Arc::new(vertices),
                         color,
@@ -251,6 +261,7 @@ impl Model {
                         ),
                         image,
                         blend: mat.alpha_mode() == AlphaMode::Blend,
+                        ..Default::default()
                     })
                 }));
                 match loaded {

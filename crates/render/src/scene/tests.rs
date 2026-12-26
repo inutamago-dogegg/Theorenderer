@@ -1,7 +1,7 @@
 use super::*;
 use theo_core::{Cache, Editor, Item, Op, Project, Value::*, evaluate};
 const STAGE: Id = Id(Kind::Stage, 1);
-fn coast() -> Scene {
+fn coast_editor() -> Editor {
     let mut e = Editor::new(Project::new("天窓海岸".into(), 1920, 1080).unwrap());
     let item = |kind, i| Item::new(Id(kind, i), Some(STAGE));
     let mut ops = vec![
@@ -165,6 +165,10 @@ fn coast() -> Scene {
         )
     }
     e.manual(ops).unwrap();
+    e
+}
+fn coast() -> Scene {
+    let e = coast_editor();
     let mut cache = Cache::default();
     let f = evaluate(e.project(), STAGE, 0.0.into(), &mut cache).unwrap();
     Scene::from_frame(f, 1920, 1080, &HashMap::new()).unwrap()
@@ -180,6 +184,33 @@ fn hierarchy_and_ray() {
         let v = shape::primitive(name);
         assert!(!v.is_empty() && v.len().is_multiple_of(3))
     }
+}
+#[test]
+fn render_settings_and_lights() {
+    let e = coast_editor();
+    let mut cache = Cache::default();
+    let f = evaluate(e.project(), STAGE, 0.0.into(), &mut cache).unwrap();
+    let b = Id(Kind::Binding, 1);
+    let overrides = HashMap::from([
+        (b.at("shading"), Choice("flat".into())),
+        (b.at("repeat.x"), Number(3.)),
+        (STAGE.at("toneMap"), Choice("smooth".into())),
+        (Id(Kind::Light, 1).at("softness"), Number(2.)),
+    ]);
+    let mut s = Scene::from_frame_with(f, 256, 144, &HashMap::new(), &overrides).unwrap();
+    let p = &s.parts.iter().find(|(id, _)| id.1 == 2).unwrap().1;
+    assert!(s.tone && p.flat && p.uv.x == 3. && s.lights[0].soft == 2.);
+    for kind in [0, 1, 2] {
+        s.lights.push(Lamp {
+            kind,
+            pos: glam::Vec3::new(1., 4., 4.),
+            dir: glam::Vec3::Z,
+            ..s.lights[0].clone()
+        });
+    }
+    let (_, maps) = s.lighting().unwrap();
+    assert_eq!(maps.len(), 12);
+    assert!(maps.iter().all(|m| m.is_finite()));
 }
 #[test]
 fn lighting_and_order() {
@@ -210,38 +241,164 @@ fn lighting_and_order() {
     assert_ne!(first, render(&scene));
 }
 #[test]
-#[ignore = "1920×1080 の確認画像と計測"]
+#[ignore = "1920×1080 の確認画像"]
 fn coast_png() {
     let r = crate::Renderer::new().unwrap();
     let painter = Painter::new(&r);
     let s = coast();
-    let render = || painter.rgba(&s, 1920, 1080).unwrap();
-    let bytes = render();
-    let mut draw = vec![];
-    let mut times = vec![];
-    for _ in 0..7 {
-        let t = std::time::Instant::now();
-        let _texture = painter.draw(&s, 1920, 1080).unwrap();
-        r.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-        draw.push(t.elapsed());
-        let t = std::time::Instant::now();
-        let _ = render();
-        times.push(t.elapsed())
+
+    let save = |s: &Scene, name: &str| {
+        let bytes = painter.rgba(s, 1920, 1080).unwrap();
+        image::save_buffer(
+            format!("../../docs/images/3d/{name}.png"),
+            &bytes,
+            1920,
+            1080,
+            image::ColorType::Rgba8,
+        )
+        .unwrap();
+    };
+    save(&s, "coast-second");
+    let mut s = s;
+    s.lights[0].soft = 3.;
+    save(&s, "coast-soft");
+    s.lights[0].soft = 1.;
+    let tile = Arc::new(image::RgbaImage::from_fn(128, 128, |x, y| {
+        image::Rgba(if (x / 8 + y / 8) % 2 == 0 {
+            [255, 255, 255, 255]
+        } else {
+            [65, 120, 165, 255]
+        })
+    }));
+    for (id, p) in &mut s.parts {
+        if (27..77).contains(&id.1) {
+            p.image = Some(tile.clone());
+            p.uv = Vec4::new(2., 2., 0.1, 0.25);
+        }
     }
-    draw.sort();
-    println!("描画 中央値 {:?} 最長 {:?}", draw[3], draw[6]);
-    times.sort();
-    println!("{} 中央値 {:?} 最長 {:?}", r.name(), times[3], times[6]);
-    let dir = std::path::Path::new("../../docs/images/3d");
-    std::fs::create_dir_all(dir).unwrap();
-    image::save_buffer(
-        dir.join("coast.png"),
-        &bytes,
+    save(&s, "coast-texture");
+    for (id, p) in &mut s.parts {
+        if (27..77).contains(&id.1) {
+            p.image = None;
+        }
+    }
+    let ball = s.parts.iter_mut().find(|(id, _)| id.1 == 2).unwrap();
+    let original = ball.1.surface;
+    ball.1.surface.x = 0.18;
+    ball.1.surface.y = 0.95;
+    save(&s, "coast-metal");
+    s.parts
+        .iter_mut()
+        .find(|(id, _)| id.1 == 2)
+        .unwrap()
+        .1
+        .surface = original;
+    for (_, p) in &mut s.parts {
+        if p.mesh.len() == 48 * 24 * 6 && p.world.w_axis.y != 3.95 {
+            p.flat = true;
+        }
+    }
+    save(&s, "coast-flat");
+    s.tone = true;
+    save(&s, "coast-tone");
+    s.lights.push(Lamp {
+        kind: 1,
+        pos: glam::Vec3::new(2., 3., 3.),
+        power: glam::Vec3::new(15., 5., 1.),
+        shadow: false,
+        ..s.lights[0].clone()
+    });
+    save(&s, "coast-light");
+    s.lights[1].shadow = true;
+    s.lights.push(Lamp {
+        kind: 2,
+        pos: glam::Vec3::new(-2., 5., 5.),
+        dir: glam::Vec3::new(-0.2, 0.65, 0.7).normalize(),
+        power: glam::Vec3::new(12., 60., 120.),
+        range: 18.,
+        ..s.lights[0].clone()
+    });
+    save(&s, "coast-spot");
+    for (id, p) in &mut s.parts {
+        if (27..77).contains(&id.1) {
+            p.image = Some(tile.clone());
+            p.maps = [
+                Some(Arc::new(image::RgbaImage::from_fn(128, 128, |x, y| {
+                    image::Rgba([
+                        if x % 8 < 4 { 90 } else { 166 },
+                        if y % 8 < 4 { 90 } else { 166 },
+                        242,
+                        255,
+                    ])
+                }))),
+                Some(tile.clone()),
+                Some(tile.clone()),
+                Some(tile.clone()),
+            ];
+            p.glow = glam::Vec3::new(0.1, 0.05, 0.);
+            p.surface.y = 0.7;
+        }
+    }
+    save(&s, "coast-maps");
+}
+#[test]
+#[ignore = "舞台の評価からGPU完了まで"]
+fn coast_speed() {
+    let r = crate::Renderer::new().unwrap();
+    let painter = Painter::new(&r);
+    let mut e = coast_editor();
+    let mut cache = Cache::default();
+    let mut times = vec![];
+    let mut scene = Scene::from_frame(
+        evaluate(e.project(), STAGE, 0.0.into(), &mut cache).unwrap(),
         1920,
         1080,
-        image::ColorType::Rgba8,
+        &HashMap::new(),
     )
     .unwrap();
+    let mut eval_times = vec![];
+    let mut submit_times = vec![];
+    for i in 0..310 {
+        e.manual(vec![Op::Set(
+            Id(Kind::Object, 1).at("position.x"),
+            Number(0.7 + i as f64 * 0.001),
+        )])
+        .unwrap();
+        let t = std::time::Instant::now();
+        let f = evaluate(e.project(), STAGE, 0.0.into(), &mut cache).unwrap();
+        scene.update_transforms(f).unwrap();
+        let evaluated = t.elapsed();
+        let _out = painter.draw(&scene, 1920, 1080).unwrap();
+        let submitted = t.elapsed();
+        r.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        if i >= 10 {
+            times.push(t.elapsed());
+            eval_times.push(evaluated);
+            submit_times.push(submitted);
+        }
+    }
+    let f = evaluate(e.project(), STAGE, 0.0.into(), &mut cache).unwrap();
+    let rebuilt = Scene::from_frame(f, 1920, 1080, &HashMap::new()).unwrap();
+    assert!(
+        scene
+            .parts
+            .iter()
+            .zip(&rebuilt.parts)
+            .all(|(a, b)| a.0 == b.0 && a.1.world == b.1.world)
+    );
+    eval_times.sort();
+    submit_times.sort();
+    println!(
+        "評価 {:?} 提出まで {:?}",
+        eval_times[149], submit_times[149]
+    );
+    times.sort();
+    println!(
+        "{} p50 {:?} p99 {:?}",
+        r.name(),
+        (times[149] + times[150]) / 2,
+        times[296]
+    );
 }
 #[test]
 fn glb_and_damage() {
@@ -335,7 +492,7 @@ fn skinned_image_and_partial_import() {
  "skins":[{"joints":[1]}],
  "animations":[{"samplers":[{"input":3,"output":4}],"channels":[{"sampler":0,"target":{"node":1,"path":"translation"}}]}],
  "meshes":[{"name":"旗","primitives":[{"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2},"material":0},{"mode":1,"attributes":{"POSITION":0}}]}],
- "materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0},"roughnessFactor":0.4}}],
+ "materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0},"roughnessFactor":0.4,"metallicRoughnessTexture":{"index":0}},"emissiveTexture":{"index":0},"normalTexture":{"index":0},"occlusionTexture":{"index":0},"emissiveFactor":[0.25,0.5,1]}],
  "textures":[{"source":0}],"images":[{"bufferView":5,"mimeType":"image/png"}],
  "buffers":[{"byteLength":TOTAL}],
  "bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":12},{"buffer":0,"byteOffset":48,"byteLength":48},{"buffer":0,"byteOffset":96,"byteLength":8},{"buffer":0,"byteOffset":104,"byteLength":24},{"buffer":0,"byteOffset":128,"byteLength":SIZE}],
@@ -370,6 +527,8 @@ fn skinned_image_and_partial_import() {
         [12, 34, 56, 255]
     );
     assert_eq!(part.surface.x, 0.4);
+    assert!(part.maps.iter().all(Option::is_some));
+    assert_eq!(part.glow, glam::Vec3::new(0.25, 0.5, 1.));
     assert!(model.warnings.iter().any(|w| w.contains("旗")));
     assert!(
         model
