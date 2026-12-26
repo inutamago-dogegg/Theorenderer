@@ -45,8 +45,11 @@ pub enum Gesture {
 }
 #[derive(Default)]
 pub struct Registry {
+    pub samples: Vec<Sample>,
+    pub receivers: Vec<incoming::Receiver>,
+    sections: Vec<(Kind, &'static str, &'static [&'static str])>,
     pub panes: Vec<Pane>,
-    pub screens: Vec<(&'static str, Draw)>,
+    pub screens: Vec<(&'static str, Draw, &'static str)>,
     pub tools: Vec<Tool>,
     pub commands: Vec<Command>,
     pub marks: Vec<Mark>,
@@ -54,13 +57,36 @@ pub struct Registry {
 }
 #[cfg_attr(not(test), allow(dead_code))]
 impl Registry {
+    pub fn sample(&mut self, s: Sample) {
+        assert!(!self.samples.iter().any(|x| x.name == s.name));
+        self.samples.push(s)
+    }
+    pub fn receiver(&mut self, r: incoming::Receiver) {
+        assert!(
+            !self
+                .receivers
+                .iter()
+                .any(|x| x.target == r.target && x.kind == r.kind)
+        );
+        self.receivers.push(r)
+    }
+    pub fn section(&mut self, kind: Kind, title: &'static str, names: &'static [&'static str]) {
+        assert!(
+            !self
+                .sections
+                .iter()
+                .any(|(k, t, ns)| *k == kind
+                    && (*t == title || names.iter().any(|n| ns.contains(n))))
+        );
+        self.sections.push((kind, title, names))
+    }
     pub fn pane(&mut self, tab: Tab, name: &'static str, draw: Draw) {
         assert!(!self.panes.iter().any(|p| p.tab == tab));
         self.panes.push(Pane { tab, name, draw })
     }
-    pub fn screen(&mut self, id: &'static str, draw: Draw) {
+    pub fn screen(&mut self, id: &'static str, name: &'static str, draw: Draw) {
         assert!(!self.screens.iter().any(|p| p.0 == id));
-        self.screens.push((id, draw))
+        self.screens.push((id, draw, name))
     }
     pub fn tool(&mut self, t: Tool) {
         assert!(!self.tools.iter().any(|p| p.id == t.id));
@@ -131,6 +157,7 @@ pub static REG: std::sync::LazyLock<Registry> = std::sync::LazyLock::new(|| {
 #[derive(Default)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub struct View {
+    // 各機能はここに pub scene: scene::State, のように一行追加する。State は機能内で Default を実装する。
     pub screen: Option<&'static str>,
     pub tool: Option<&'static str>,
     pub(super) selection: Vec<Item>,
@@ -234,6 +261,8 @@ pub struct Row {
     pub field: &'static Field,
     pub ids: Vec<Item>,
     pub value: Value,
+    pub(super) values: Vec<Value>,
+    pub(super) different: [bool; 4],
     pub mixed: bool,
     pub source: &'static str,
 }
@@ -273,10 +302,17 @@ impl Doc {
                 let mut values = ids.iter().map(|id| frame.values.get(&id.at(field.name)));
                 let v = values.next()??;
                 let mut mixed = false;
+                let mut all = vec![v.value.clone()];
+                let mut different = [false; 4];
                 let mut stage = source(&v.source);
                 for other in values {
                     let other = other?;
                     mixed |= v.value != other.value;
+                    let mut next = other.value.clone();
+                    for (i, (a, b)) in parts(&mut all[0]).iter().zip(parts(&mut next)).enumerate() {
+                        different[i] |= a != b
+                    }
+                    all.push(next);
                     if stage != source(&other.source) {
                         stage = "複数の段"
                     }
@@ -286,6 +322,8 @@ impl Doc {
                     ids: ids.clone(),
                     value: v.value.clone(),
                     mixed,
+                    values: all,
+                    different,
                     source: stage,
                 })
             })
@@ -297,6 +335,9 @@ impl Doc {
             .iter()
             .map(|id| Op::Set(id.at(row.field.name), value.clone()))
             .collect();
+        self.apply_ops(ops)
+    }
+    pub(super) fn apply_ops(&mut self, ops: Vec<Op>) {
         let rev = self.editor.project().revision;
         match self.editor.manual(ops) {
             Err(e) => self.error = e.into(),
@@ -305,63 +346,275 @@ impl Doc {
         }
     }
     pub fn field_rows(&mut self, ui: &mut Ui) {
-        if self.state.selection.is_empty() && REG.actions.is_empty() {
+        self.show_fields(ui, &REG)
+    }
+    pub(super) fn show_fields(&mut self, ui: &mut Ui, reg: &Registry) {
+        if self.state.selection.is_empty() && reg.actions.is_empty() && reg.sections.is_empty() {
             return;
         }
-        for row in self.rows() {
-            ui.push_id(row.field.name, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(row.field.label);
-                    if row.mixed {
-                        ui.label("値が異なります");
-                    }
-                    let mut value = row.value.clone();
-                    let changed = match &mut value {
-                        Value::Number(x) => {
-                            let mut drag = DragValue::new(x).suffix(row.field.unit);
-                            if let Some((a, b)) = row.field.range {
-                                drag = drag.range(a..=b)
-                            }
-                            ui.add(drag).changed()
+        let rows = self.rows();
+        for &(kind, title, names) in &reg.sections {
+            let mut section = rows
+                .iter()
+                .filter(|r| r.field.kind == kind && names.contains(&r.field.name))
+                .peekable();
+            if section.peek().is_some() {
+                CollapsingHeader::new(title)
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        for row in section {
+                            self.show_row(ui, row, reg)
                         }
-                        Value::Int(x) => ui.add(DragValue::new(x).suffix(row.field.unit)).changed(),
-                        Value::Bool(x) => ui
-                            .add(Checkbox::without_text(x).indeterminate(row.mixed))
-                            .changed(),
-                        Value::Text(s) => ui.text_edit_singleline(s).changed(),
-                        Value::Choice(s) => {
-                            if let theo_core::fields::Type::Choice(options) = row.field.ty {
-                                ComboBox::from_id_salt("choice")
-                                    .selected_text(s.as_str())
-                                    .show_ui(ui, |ui| {
-                                        for &o in options {
-                                            ui.selectable_value(s, o.to_string(), o);
-                                        }
-                                    });
-                            }
-                            value != row.value
-                        }
-                        Value::Vec2(x) => components(ui, x),
-                        Value::Vec3(x) => components(ui, x),
-                        Value::Color(x) => components(ui, x),
-                        _ => false,
-                    };
-                    if changed {
-                        self.set_row(&row, value)
-                    }
-                    ui.weak(row.source);
-                    for (_, action) in &REG.actions {
-                        action(self, ui, &row)
-                    }
-                })
-            });
+                    });
+            }
+        }
+        for row in &rows {
+            if !reg
+                .sections
+                .iter()
+                .any(|(k, _, names)| *k == row.field.kind && names.contains(&row.field.name))
+            {
+                self.show_row(ui, row, reg)
+            }
         }
     }
-}
-fn components(ui: &mut Ui, x: &mut [f64]) -> bool {
-    let mut changed = false;
-    for n in x {
-        changed |= ui.add(DragValue::new(n).speed(0.01)).changed()
+    fn show_row(&mut self, ui: &mut Ui, row: &Row, reg: &Registry) {
+        ui.push_id((&row.ids, row.field.name), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let label = ui.label(row.field.label).id;
+                let mut value = row.value.clone();
+                let mut part = None;
+                let changed = match &mut value {
+                    Value::Number(x) => number(ui, x, row, row.mixed, 1., label),
+                    Value::Int(x) => number(ui, x, row, row.mixed, 1., label),
+                    Value::Bool(x) => ui
+                        .add(Checkbox::without_text(x).indeterminate(row.mixed))
+                        .labelled_by(label)
+                        .changed(),
+                    Value::Text(s) => draft(
+                        ui,
+                        s,
+                        |ui, s| {
+                            ui.add(TextEdit::singleline(s).hint_text(if row.mixed {
+                                "—"
+                            } else {
+                                ""
+                            }))
+                            .labelled_by(label)
+                        },
+                        row.mixed,
+                    ),
+                    Value::Choice(s) => {
+                        let mut chosen = false;
+                        if let theo_core::fields::Type::Choice(options) = row.field.ty {
+                            ComboBox::from_id_salt("choice")
+                                .selected_text(if row.mixed { "—" } else { s.as_str() })
+                                .show_ui(ui, |ui| {
+                                    for &o in options {
+                                        if ui.selectable_label(!row.mixed && s == o, o).clicked() {
+                                            *s = o.into();
+                                            chosen = true;
+                                        }
+                                    }
+                                })
+                                .response
+                                .labelled_by(label);
+                        }
+                        chosen
+                    }
+                    _ => {
+                        let labels = if matches!(value, Value::Color(_)) {
+                            ["R", "G", "B", "A"]
+                        } else {
+                            ["X", "Y", "Z", ""]
+                        };
+                        for (i, x) in parts(&mut value).iter_mut().enumerate() {
+                            let axis = ui.label(labels[i]).id;
+                            if ui
+                                .push_id(i, |ui| number(ui, x, row, row.different[i], 0.01, axis))
+                                .inner
+                            {
+                                part = Some(i);
+                                break;
+                            }
+                        }
+                        part.is_some()
+                    }
+                };
+                if changed {
+                    if let Some(i) = part {
+                        self.apply_ops(row.component_ops(i, parts(&mut value)[i]))
+                    } else {
+                        self.set_row(row, value)
+                    }
+                }
+                if row.source != "置いた値" {
+                    ui.weak(row.source);
+                }
+                for (_, action) in &reg.actions {
+                    action(self, ui, row)
+                }
+            })
+        });
     }
-    changed
+}
+fn parts(v: &mut Value) -> &mut [f64] {
+    match v {
+        Value::Vec2(a) => a,
+        Value::Vec3(a) => a,
+        Value::Color(a) => a,
+        _ => &mut [],
+    }
+}
+impl Row {
+    pub(super) fn component_ops(&self, i: usize, x: f64) -> Vec<Op> {
+        self.ids
+            .iter()
+            .zip(&self.values)
+            .map(|(id, v)| {
+                let mut v = v.clone();
+                parts(&mut v)[i] = x;
+                Op::Set(id.at(self.field.name), v)
+            })
+            .collect()
+    }
+}
+fn number<T: emath::Numeric + Send + Sync + Default>(
+    ui: &mut Ui,
+    x: &mut T,
+    row: &Row,
+    mixed: bool,
+    speed: f64,
+    label: Id,
+) -> bool {
+    draft(
+        ui,
+        x,
+        |ui, x| {
+            let mut drag = DragValue::new(x)
+                .speed(speed)
+                .suffix(row.field.unit)
+                .update_while_editing(false);
+            if let Some((a, b)) = row.field.range.or_else(|| {
+                matches!(row.field.ty, theo_core::fields::Type::Color).then_some((0., 1.))
+            }) {
+                drag = drag.range(a..=b)
+            }
+            if mixed
+                && !ui.data(|d| {
+                    d.get_temp::<bool>(ui.unique_id().with("active"))
+                        .unwrap_or(false)
+                })
+            {
+                drag = drag.custom_formatter(|_, _| "—".into())
+            }
+            // 先頭と同じ値を明示的に入力した場合も、残りの選択に反映する。
+            let parsed = std::cell::Cell::new(false);
+            let mut response = if mixed {
+                ui.add(drag.custom_parser(|s| {
+                    let n = s
+                        .trim()
+                        .replace('−', "-")
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|n| n.is_finite())?;
+                    parsed.set(true);
+                    Some(n)
+                }))
+            } else {
+                ui.add(drag)
+            };
+            if parsed.get() {
+                response.mark_changed()
+            }
+            response.labelled_by(label)
+        },
+        false,
+    )
+}
+// 確定まで入力欄だけに保持する。Esc 後はボタンを放すまで同じドラッグを無視する。
+pub(super) fn draft<T: Clone + Send + Sync + 'static + Default>(
+    ui: &mut Ui,
+    x: &mut T,
+    draw: impl FnOnce(&mut Ui, &mut T) -> Response,
+    empty: bool,
+) -> bool {
+    let id = ui.unique_id().with("draft");
+    let (mut v, mut dirty, mut cancelled) = ui
+        .data_mut(|d| d.remove_temp::<(T, bool, bool)>(id))
+        .unwrap_or_else(|| (if empty { T::default() } else { x.clone() }, false, false));
+    if cancelled {
+        v = x.clone()
+    }
+    if ui.input(|i| i.key_pressed(Key::Escape)) {
+        v = x.clone();
+    }
+    let r = draw(ui, &mut v);
+    dirty |= r.changed();
+    cancelled |= ui.input(|i| i.key_pressed(Key::Escape));
+    let active = r.dragged() || r.has_focus();
+    ui.data_mut(|d| {
+        d.insert_temp(ui.unique_id().with("active"), active);
+        if active {
+            d.insert_temp(id, (v.clone(), dirty, cancelled));
+        }
+    });
+    if !active && dirty && !cancelled {
+        *x = v;
+        true
+    } else {
+        false
+    }
+}
+
+pub struct Sample {
+    pub name: &'static str,
+    pub build: fn(&str) -> Result<Project, String>,
+}
+impl Studio {
+    pub(super) fn copy_sample(&mut self, s: &Sample) -> Result<(), String> {
+        fs::create_dir_all(&self.projects).map_err(|e| e.to_string())?;
+        let mut name = s.name.to_owned();
+        let mut n = 1;
+        while self
+            .projects
+            .join(creation::folder_name(&name))
+            .try_exists()
+            .map_err(|e| e.to_string())?
+        {
+            n += 1;
+            name = format!("{} {n}", s.name);
+        }
+        let p = (s.build)(&name)?;
+        let mut d = Doc::new(self.projects.join(creation::folder_name(&name)), p, false);
+        d.fit();
+        d.write(Mode::Create);
+        self.creating = Some(d);
+        Ok(())
+    }
+    pub(super) fn samples(&mut self, ui: &mut Ui, reg: &Registry) {
+        if reg.samples.is_empty() {
+            return;
+        }
+        ui.menu_button("見本",|ui|{for s in &reg.samples{
+            if ui.button(s.name).clicked(){
+                ui.close();
+                if let Err(e)=self.copy_sample(s){self.error=format!("見本を開けません。{e}。元の見本は残っています。もう一度お試しください。");}
+            }}
+        });
+    }
+}
+impl Doc {
+    pub(super) fn switch_screen(&mut self, ui: &mut Ui, reg: &Registry) {
+        if reg.screens.len() < 2 {
+            return;
+        }
+        for &(id, _, name) in &reg.screens {
+            if ui.selectable_label(self.screen_id() == id, name).clicked() && self.screen_id() != id
+            {
+                self.cancel_mark();
+                self.state.screen = Some(id)
+            }
+        }
+    }
 }
