@@ -2,14 +2,16 @@ use super::*;
 use std::sync::mpsc::{Receiver, Sender, channel};
 struct Job {
     p: Project,
-    right: Project,
+    right: Option<Project>,
+    mode: view::ModeView,
     time: f64,
     ctx: Context,
 }
-type Pair = [ColorImage; 2];
+type Images = Vec<ColorImage>;
+type FrameKey = ((Object, u64, f64), view::ModeView);
 struct Worker {
     send: Sender<Job>,
-    recv: Receiver<Option<Pair>>,
+    recv: Receiver<Option<Images>>,
 }
 impl Worker {
     fn new() -> Self {
@@ -26,12 +28,15 @@ impl Worker {
                         .ok()?
                         .frame_at(p, stage, job.time.into())
                         .ok()?;
-                    Some(ColorImage::from_rgba_unmultiplied(
+                    Some(job.mode.process(ColorImage::from_rgba_unmultiplied(
                         [w as usize, h as usize],
                         &bytes,
-                    ))
+                    )))
                 };
-                let result = frame(&job.p).zip(frame(&job.right)).map(|(a, b)| [a, b]);
+                let result = std::iter::once(&job.p)
+                    .chain(job.right.iter())
+                    .map(frame)
+                    .collect::<Option<Vec<_>>>();
                 if out.send(result).is_err() {
                     break;
                 }
@@ -42,27 +47,97 @@ impl Worker {
     }
 }
 #[derive(Default)]
-pub(super) struct Pictures {
+pub(super) struct Frames {
     worker: Option<Worker>,
-    pending: Option<(Object, u64, f64)>,
-    shown: Option<(Object, u64, f64)>,
-    textures: Option<[TextureHandle; 2]>,
+    pending: Option<FrameKey>,
+    shown: Option<FrameKey>,
+    textures: Option<Vec<TextureHandle>>,
+}
+impl Frames {
+    pub(super) fn first(&self, mode: view::ModeView) -> Option<TextureId> {
+        self.textures
+            .as_ref()
+            .filter(|_| self.shown.is_some_and(|(_, m)| m == mode))
+            .map(|t| t[0].id())
+    }
+    pub(super) fn failed(&self) -> bool {
+        self.pending.is_none() && self.textures.is_none()
+    }
+    pub(super) fn update(
+        &mut self,
+        ui: &Ui,
+        p: &Project,
+        right: Option<&Project>,
+        wanted: (Object, u64, f64),
+        mode: view::ModeView,
+    ) {
+        let worker = self.worker.get_or_insert_with(Worker::new);
+        let time = wanted.2;
+        let wanted = (wanted, mode);
+        if let Ok(pair) = worker.recv.try_recv() {
+            self.shown = self.pending.take();
+            self.textures = pair.map(|images| {
+                images
+                    .into_iter()
+                    .map(|im| ui.ctx().load_texture("比較", im, TextureOptions::LINEAR))
+                    .collect()
+            });
+        }
+        if self.pending.is_none() && self.shown != Some(wanted) {
+            if worker
+                .send
+                .send(Job {
+                    p: p.clone(),
+                    right: right.cloned(),
+                    mode,
+                    time,
+                    ctx: ui.ctx().clone(),
+                })
+                .is_ok()
+            {
+                self.pending = Some(wanted)
+            } else {
+                self.shown = Some(wanted);
+                self.textures = None
+            }
+        }
+    }
+}
+#[derive(Default)]
+pub(super) struct Pictures {
+    frames: Frames,
     pub(super) zoom: f32,
     pub(super) pan: Vec2,
     wipe: bool,
     pub(super) split: f32,
     drag: Option<(Vec2, f32)>,
+    previous: Option<(f32, Vec2, f32, bool)>,
     #[cfg(test)]
     pub(crate) rect: Option<Rect>,
 }
 impl Pictures {
-    pub(super) fn controls(&mut self, ui: &mut Ui) {
+    pub(super) fn review(&mut self, active: bool) {
+        if active {
+            self.previous
+                .get_or_insert((self.zoom, self.pan, self.split, self.wipe));
+        } else if let Some((zoom, pan, split, wipe)) = self.previous.take() {
+            self.wipe = wipe;
+            self.zoom = zoom;
+            self.pan = pan;
+            self.split = split;
+            self.drag = None;
+        }
+    }
+    pub(super) fn controls(&mut self, ui: &mut Ui, small: bool) {
         if self.zoom == 0. {
             self.zoom = 1.;
             self.split = 0.5
         }
         ui.selectable_value(&mut self.wipe, false, "左右に並べる");
         ui.selectable_value(&mut self.wipe, true, "境目を動かす");
+        if small {
+            return;
+        }
         if ui.button("全体を表示").clicked() {
             self.zoom = 1.;
             self.pan = Vec2::ZERO;
@@ -81,42 +156,27 @@ impl Pictures {
         right: &Project,
         wanted: (Object, u64, f64),
         focus: Option<&Addr>,
+        view: &mut view::View,
     ) {
         if self.zoom == 0. {
             self.zoom = 1.;
             self.split = 0.5;
         }
-        let worker = self.worker.get_or_insert_with(Worker::new);
-        let (id, revision, time) = wanted;
-        if let Ok(pair) = worker.recv.try_recv() {
-            self.shown = self.pending.take();
-            self.textures = pair.map(|images| {
-                images.map(|im| ui.ctx().load_texture("比較", im, TextureOptions::LINEAR))
-            });
-        }
-        if self.pending.is_none() && self.shown != Some(wanted) {
-            if worker
-                .send
-                .send(Job {
-                    p: p.clone(),
-                    right: right.clone(),
-                    time,
-                    ctx: ui.ctx().clone(),
-                })
-                .is_ok()
-            {
-                self.pending = Some(wanted)
-            } else {
-                self.shown = Some(wanted);
-                self.textures = None
-            }
-        }
+        let mode = view.mode();
+        self.review(view.reviewing());
+        let (id, revision, _) = wanted;
+        self.frames
+            .update(ui, p, Some(right), wanted, mode.filter());
         let (area, response) = ui.allocate_exact_size(
             vec2(
                 ui.available_width(),
-                (ui.available_height() * 0.66)
-                    .min(ui.available_height() - 144.)
-                    .max(96.),
+                if mode.active() && !view.panels {
+                    ui.available_height()
+                } else {
+                    (ui.available_height() * 0.66)
+                        .min(ui.available_height() - 144.)
+                        .max(96.)
+                },
             ),
             Sense::drag(),
         );
@@ -128,13 +188,21 @@ impl Pictures {
         painter.rect_filled(area, 3., DARK);
         let half = area.width() / 2.;
         let width = if self.wipe { area.width() } else { half };
-        if response.hovered() {
+        view.pointer(ui, response.hovered());
+        if response.hovered() && !mode.small() {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
             if scroll != 0. {
                 self.zoom = (self.zoom * (scroll * 0.004).exp()).clamp(0.1, 40.);
             }
         }
-        if response.drag_started() {
+        let (w, h) = p.size();
+        let size = vec2(w as f32, h as f32);
+        let divider = if mode.small() && self.wipe {
+            mode.thumbnail(area.shrink2(vec2(10., 24.)), size)
+        } else {
+            area
+        };
+        if response.drag_started_by(PointerButton::Primary) && (!mode.small() || self.wipe) {
             self.drag = Some((self.pan, self.split))
         }
         if let Some((pan, split)) = self.drag {
@@ -148,25 +216,25 @@ impl Pictures {
                     && !ui.input(|i| i.key_down(Key::Space))
                 {
                     if let Some(pos) = response.interact_pointer_pos() {
-                        self.split = ((pos.x - area.left()) / area.width()).clamp(0.01, 0.99);
+                        self.split = ((pos.x - divider.left()) / divider.width()).clamp(0.01, 0.99);
                     }
-                } else {
+                } else if !mode.small() {
                     self.pan += response.drag_delta()
                 }
             } else {
                 self.drag = None
             }
         }
-        let boundary = area.left() + area.width() * if self.wipe { self.split } else { 0.5 };
-        let Some(textures) = self
-            .textures
-            .as_ref()
-            .filter(|_| self.shown.is_some_and(|(i, r, _)| i == id && r == revision))
-        else {
+        let boundary = divider.left() + divider.width() * if self.wipe { self.split } else { 0.5 };
+        let Some(textures) = self.frames.textures.as_ref().filter(|_| {
+            self.frames
+                .shown
+                .is_some_and(|((i, r, _), m)| i == id && r == revision && m == mode.filter())
+        }) else {
             painter.text(
                 area.center(),
                 Align2::CENTER_CENTER,
-                if self.pending.is_some() {
+                if self.frames.pending.is_some() {
                     "絵を描いています…"
                 } else {
                     "絵を表示できません。本編と案は残っています。"
@@ -176,7 +244,6 @@ impl Pictures {
             );
             return;
         };
-        let size = textures[0].resolution_vec2();
         let scale = ((width - 20.) / size.x)
             .min((area.height() - 48.) / size.y)
             .max(0.001)
@@ -194,16 +261,19 @@ impl Pictures {
             } else {
                 clip.center()
             };
-            let image = Rect::from_center_size(center + vec2(0., 12.) + self.pan, size * scale);
+            let image = if mode.small() {
+                mode.thumbnail(
+                    Rect::from_center_size(center, vec2(width - 20., area.height() - 48.)),
+                    size,
+                )
+            } else {
+                Rect::from_center_size(center + vec2(0., 12.) + self.pan, size * scale)
+            };
             let paint = painter.with_clip_rect(clip.intersect(ui.clip_rect()));
             paint.rect_filled(image, 0., Color32::from_gray(158));
-            paint.image(
-                texture.id(),
-                image,
-                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-                Color32::WHITE,
-            );
-            if let Some(a) = focus
+            paint.image(texture.id(), image, mode.uv(), Color32::WHITE);
+            if !mode.active()
+                && let Some(a) = focus
                 && let Ok(layer) = right.layer(a.0).or_else(|_| p.layer(a.0))
             {
                 let mut bounds = Rect::NOTHING;
@@ -242,7 +312,7 @@ impl Pictures {
         }
         painter.vline(
             boundary,
-            area.y_range(),
+            divider.y_range(),
             Stroke::new(2., if self.wipe { RED } else { PANEL }),
         );
         if self.wipe {
@@ -259,7 +329,7 @@ impl super::State {
         self.pictures.pan != Vec2::ZERO
     }
     pub(crate) fn ready(&self) -> bool {
-        self.pictures.textures.is_some() && self.pictures.pending.is_none()
+        self.pictures.frames.textures.is_some() && self.pictures.frames.pending.is_none()
     }
     pub(crate) fn center(&self) -> Pos2 {
         self.pictures.rect.unwrap().center()

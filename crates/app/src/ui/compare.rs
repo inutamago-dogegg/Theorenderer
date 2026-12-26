@@ -2,9 +2,11 @@ use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 use theo_core::{Addr, Grant, Id as Object, Item, Kind, Op, Origin, Value, fields};
 mod pictures;
+mod view;
 type Picks = BTreeMap<Object, BTreeSet<u64>>;
 #[derive(Default)]
 pub(super) struct State {
+    pub(super) view: view::View,
     drag: Option<(Object, u64, Project, Op)>,
     previews: u64,
     rows: Option<(Object, u64, Vec<theo_assist::Difference>)>,
@@ -12,7 +14,7 @@ pub(super) struct State {
     active: Option<Object>,
     picks: Picks,
     pictures: pictures::Pictures,
-    playing: bool,
+    pub(super) playing: bool,
     focus: Option<Addr>,
 }
 pub(super) fn register(r: &mut Registry) {
@@ -54,7 +56,8 @@ impl State {
     }
     pub(super) fn toolbar(&mut self, ui: &mut Ui) {
         if self.active.is_some() {
-            self.pictures.controls(ui);
+            self.pictures.review(self.view.reviewing());
+            self.pictures.controls(ui, self.view.mode().small());
         }
     }
     fn draw(&mut self, d: &mut Doc, ui: &mut Ui) {
@@ -225,7 +228,11 @@ impl State {
             &right,
             (id, revision, d.editor.project().workspace.time),
             self.focus.as_ref(),
+            &mut self.view,
         );
+        if self.view.mode().active() && !self.view.panels {
+            return;
+        }
         ui.add_space(6.);
         ui.columns(2, |cols| {
             ScrollArea::vertical()

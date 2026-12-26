@@ -229,8 +229,10 @@ impl Doc {
         down: bool,
         pos: Pos2,
     ) -> bool {
-        for m in marks {
-            (m.paint)(self, painter, image)
+        if !self.state.compare.view.mode().active() {
+            for m in marks {
+                (m.paint)(self, painter, image)
+            }
         }
         if self.state.owner.is_none()
             && pressed

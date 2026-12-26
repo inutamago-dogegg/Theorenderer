@@ -255,3 +255,164 @@ fn compare_flow() {
     assert_eq!(layer.blend, theo_core::Blend::Normal);
     wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
 }
+
+#[test]
+fn view_flow() {
+    let path = root();
+    let dir = path.join("夕暮れの岬");
+    let p = landscape();
+    storage::Writer::new(dir.clone())
+        .submit(&p, Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let state =
+        egui_kittest::wgpu::create_render_state(setup(), egui_wgpu::RendererOptions::PREDICTABLE);
+    let mut h = Harness::builder()
+        .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+            state.clone(),
+        ))
+        .with_pixels_per_point(1.5)
+        .with_size(vec2(1280., 720.) / 1.5)
+        .with_theme(Theme::Light)
+        .with_context_setup(style)
+        .build_ui_state(
+            studio_ui,
+            Studio::new(path.join("config"), path.join("projects"), Some(state)),
+        );
+    h.state_mut().open(dir.clone());
+    let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/compare");
+    for (name, width) in [("narrow", 1280.), ("normal", 1920.)] {
+        h.set_size(vec2(width, width * 9. / 16.) / 1.5);
+        h.run_steps(6);
+        click(&mut h, "全体を表示");
+        let d = doc(&h);
+        let z = d.editor.project().workspace.zoom;
+        println!("{name} {:?} 絵 {} x {}", d.rect, z * 480., z * 300.);
+        assert!(z * 300. > width * 0.33);
+        h.render()
+            .unwrap()
+            .save(shots.join(format!("view-{name}.png")))
+            .unwrap();
+    }
+    for pressed in [true, false] {
+        h.event(Event::Key {
+            key: Key::N,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        });
+        h.run_steps(24);
+        assert_eq!(doc(&h).state.compare.view.mode().small(), pressed);
+    }
+    let center = doc(&h).rect.center();
+    h.hover_at(center);
+    h.step();
+    for pressed in [true, false] {
+        h.event(Event::PointerButton {
+            pos: center,
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.run_steps(4);
+        assert_eq!(doc(&h).state.compare.view.mode().small(), pressed);
+    }
+    let before = doc(&h).editor.project().workspace.clone();
+    let rev = doc(&h).revision;
+    let export = render::png(doc(&h).editor.project(), 0.).unwrap();
+    click(&mut h, "眺める");
+    h.render()
+        .unwrap()
+        .save(shots.join("view-menu.png"))
+        .unwrap();
+    click(&mut h, "左右逆 M");
+    h.hover_at(pos2(3., 3.));
+    h.step();
+    assert!(doc(&h).state.compare.view.mode().active());
+    key(&mut h, Key::G);
+    key(&mut h, Key::J);
+    key(&mut h, Key::N);
+    wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.filtered());
+    h.render()
+        .unwrap()
+        .save(shots.join("view-small.png"))
+        .unwrap();
+    assert_eq!(doc(&h).revision, rev);
+    assert_eq!(export, render::png(doc(&h).editor.project(), 0.).unwrap());
+    ctrl(&mut h, Key::S);
+    wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
+    key(&mut h, Key::Escape);
+    assert!(!doc(&h).state.compare.view.mode().active());
+    assert_eq!(doc(&h).editor.project().workspace.pan, before.pan);
+    assert_eq!(doc(&h).editor.project().workspace.zoom, before.zoom);
+    h.state_mut().finish_leave();
+    h.state_mut().open(dir.clone());
+    h.run_steps(6);
+    assert!(!doc(&h).state.compare.view.mode().active());
+    assert_eq!(doc(&h).editor.project().sample(63, 100), p.sample(63, 100));
+    key(&mut h, Key::M);
+    assert!(doc(&h).state.compare.view.mode().active());
+    let d = doc(&h);
+    let x = d.rect.center() + vec2(120., 0.) * d.editor.project().workspace.zoom / 1.5;
+    let old = d.editor.project().sample(120, 150);
+    h.hover_at(x);
+    h.step();
+    h.drag_at(x);
+    h.step();
+    key(&mut h, Key::M);
+    assert!(doc(&h).state.compare.view.mode().active());
+    h.hover_at(x + vec2(10., 0.));
+    h.step();
+    h.drop_at(x + vec2(15., 0.));
+    h.run_steps(4);
+    assert!(!doc(&h).state.compare.view.mode().active());
+    key(&mut h, Key::M);
+    assert_ne!(doc(&h).editor.project().sample(120, 150), old);
+    assert_eq!(
+        doc(&h).editor.project().sample(360, 150),
+        p.sample(360, 150)
+    );
+    ctrl(&mut h, Key::Z);
+    assert_eq!(doc(&h).editor.project().sample(120, 150), old);
+    click(&mut h, "再生");
+    click(&mut h, "停止");
+    assert!(doc(&h).editor.project().workspace.time > 0.);
+    click(&mut h, "案を比べる");
+    click(&mut h, "別の案を作る");
+    key(&mut h, Key::G);
+    key(&mut h, Key::J);
+    wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
+    h.render()
+        .unwrap()
+        .save(shots.join("view-pair.png"))
+        .unwrap();
+    let center = doc(&h).state.compare.center();
+    h.hover_at(center);
+    h.step();
+    h.drag_at(center);
+    h.step();
+    h.hover_at(center + vec2(28., 14.));
+    h.step();
+    h.drop_at(center + vec2(28., 14.));
+    h.run_steps(3);
+    assert!(doc(&h).state.compare.moved());
+    key(&mut h, Key::N);
+    click(&mut h, "境目を動かす");
+    let center = doc(&h).state.compare.center();
+    h.hover_at(center);
+    h.step();
+    h.drag_at(center);
+    h.step();
+    h.hover_at(center + vec2(46., 0.));
+    h.step();
+    h.drop_at(center + vec2(46., 0.));
+    h.run_steps(3);
+    assert!((doc(&h).state.compare.split() - 0.75).abs() < 0.02);
+    click(&mut h, "編集欄");
+    h.get_by_label("表示");
+    key(&mut h, Key::Escape);
+    assert!(!doc(&h).state.compare.moved());
+    h.get_by_label("表示");
+}
