@@ -99,6 +99,7 @@ fn landscape(steps: &mut Vec<Step>) {
         &[(-945, 35), (-640, 136), (-185, 232), (600, 210), (945, 68)],
     );
     steps.extend([
+        Click("layer-add-menu"),
         Click("add"),
         Check("water", |d| d.editor.project().layers().len() == 3),
     ]);
@@ -125,6 +126,7 @@ fn landscape(steps: &mut Vec<Step>) {
         steps.push(Line((x, y), (x + length, y)));
     }
     steps.extend([
+        Click("layer-add-menu"),
         Click("add"),
         Check("light", |d| d.editor.project().layers().len() == 4),
     ]);
@@ -233,6 +235,7 @@ pub(super) fn steps(phase: &str, mut steps: Vec<Step>) -> Vec<Step> {
             Check("brush tool", |d| !d.editor.project().workspace.brush.erase),
             Stroke(-200),
             Check("base", |d| ink(d, -200)),
+            Click("layer-add-menu"),
             Click("add"),
             Check("add", |d| {
                 d.editor.project().layers().len() == 2

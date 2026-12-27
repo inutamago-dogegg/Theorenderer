@@ -2,9 +2,6 @@ use super::*;
 
 #[derive(Clone, Copy)]
 pub(in crate::ui) enum Icon {
-    Add,
-    Copy(bool),
-    Remove,
     Eye(bool),
     Lock(bool),
     Undo,
@@ -38,39 +35,6 @@ pub(in crate::ui) fn icon(ui: &mut Ui, kind: Icon, label: &str, enabled: bool) -
         ));
     };
     match kind {
-        Icon::Copy(true) => {
-            for x in [-5., 5.] {
-                painter.rect_stroke(
-                    Rect::from_center_size(c + vec2(x, 0.), vec2(11., 10.)),
-                    5,
-                    pen,
-                    StrokeKind::Inside,
-                );
-            }
-            line(&[(-5., 0.), (5., 0.)]);
-        }
-        Icon::Copy(false) => {
-            line(&[(-3., 4.), (-8., 4.), (-8., -9.), (3., -9.), (3., -4.)]);
-            painter.rect_stroke(
-                Rect::from_min_max(c + vec2(-4., -5.), c + vec2(9., 9.)),
-                2,
-                pen,
-                StrokeKind::Inside,
-            );
-        }
-        Icon::Add => {
-            painter.rect_stroke(r.shrink(5.), 2, pen, StrokeKind::Inside);
-            line(&[(-4., 0.), (4., 0.)]);
-            line(&[(0., -4.), (0., 4.)]);
-        }
-        Icon::Remove => {
-            line(&[(-6., -4.), (-5., 7.), (5., 7.), (6., -4.)]);
-            line(&[(-8., -5.), (8., -5.)]);
-            line(&[(-3., -7.), (3., -7.)]);
-            for x in [-2., 2.] {
-                line(&[(x, -2.), (x, 4.)]);
-            }
-        }
         Icon::Lock(locked) => {
             painter.rect_stroke(
                 Rect::from_center_size(c + vec2(0., 3.), vec2(13., 10.)),
@@ -140,32 +104,17 @@ impl Doc {
             ui.spacing_mut().button_padding.y = 1.;
         }
         ui.spacing_mut().item_spacing.y = if compact { 1. } else { 3. };
-        let heading = ui
-            .horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 2.;
-                let label = ui.label("レイヤーの不透明度");
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let add = icon(ui, Icon::Add, "レイヤーを追加", true);
-                    #[cfg(feature = "replay")]
-                    replay::mark("add", &add);
-                    if add.clicked() {
-                        if self.screen_id() == "scene" {
-                            self.add_drawing_layer(false);
-                        } else {
-                            self.add_layer();
-                        }
-                    }
-                    let p = self.editor.project();
-                    if p.layers().len() > 1 {
-                        let label = format!("『{}』を削除", p.layers()[self.selected_index()].name);
-                        if icon(ui, Icon::Remove, &label, true).clicked() {
-                            self.edit(Edit::Delete);
-                        }
-                    }
-                });
-                label.id
-            })
-            .inner;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.;
+            let add = ui.menu_button("＋ 追加", |ui| self.layer_add_menu(ui));
+            #[cfg(feature = "replay")]
+            replay::mark("layer-add-menu", &add.response);
+            add.response.on_hover_text("レイヤーを追加");
+            ui.menu_button("…", |ui| self.layer_actions(ui))
+                .response
+                .on_hover_text("選んだレイヤーの操作");
+            self.reattach_button(ui);
+        });
         let i = self.selected_index();
         let l = &self.editor.project().layers()[i];
         let opacity = l.uid().at("opacity");
@@ -184,9 +133,15 @@ impl Doc {
         {
             alpha = value.round() as u8;
         }
-        ui.spacing_mut().slider_width = (ui.available_width() - 75.).clamp(40., 160.);
-        if percent_slider(ui, &mut alpha, Some(heading), "レイヤーの不透明度") && !self.cancelled
-        {
+        ui.label("レイヤーの不透明度");
+        let changed = ui
+            .horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 3.;
+                ui.spacing_mut().slider_width = (ui.available_width() - 55.).clamp(32., 160.);
+                percent_slider(ui, &mut alpha, None, "レイヤーの不透明度")
+            })
+            .inner;
+        if changed && !self.cancelled {
             if driven {
                 let op =
                     theo_core::Op::Set(opacity.clone(), theo_core::Value::Number(alpha.into()));
@@ -202,7 +157,10 @@ impl Doc {
         }
         nodes::button(self, ui, opacity);
         ui.spacing_mut().item_spacing.y = 0.;
-        ScrollArea::vertical().id_salt("rows").show(ui, |ui| {
+        ui.spacing_mut().scroll.dormant_handle_opacity = 0.85;
+        ui.spacing_mut().scroll.floating_width = 4.;
+        let rows = ScrollArea::vertical().id_salt("rows").animated(false);
+        rows.show(ui, |ui| {
             let p = self.editor.project();
             let n = p.layers().len();
             let row_h = if compact { 31. } else { 37. };
@@ -213,6 +171,7 @@ impl Doc {
             let mut edit = None;
             let mut commit = false;
             let mut rename = None;
+            let mut context = None;
             for (i, l) in p.layers().iter().enumerate().rev() {
                 let (rect, _) =
                     ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
@@ -349,12 +308,7 @@ impl Doc {
                         }
                     }
                     if selected {
-                        hit.context_menu(|ui| {
-                            if ui.button("このレイヤーの案を頼む").clicked() {
-                                self.state.compare.ask.open = true;
-                                ui.close();
-                            }
-                        });
+                        context = Some(hit.clone());
                     }
                     if (hit.double_clicked() || hit.triple_clicked())
                         && hit
@@ -433,6 +387,9 @@ impl Doc {
             {
                 ui.separator();
                 scene::tree(self, ui);
+            }
+            if let Some(hit) = context {
+                hit.context_menu(|ui| self.layer_actions(ui));
             }
             if let Some((id, fixed)) = lock {
                 self.apply_ops(vec![theo_core::Op::Set(

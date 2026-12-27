@@ -128,3 +128,7 @@
 8. [Aseprite｜Linked Cels](h)
 9. [Aseprite｜Onion Skinning](h)
 10. [Blender｜Texture Paint](h)
+
+## 描いたものをまとめて薄くする
+
+レイヤーを選び、「レイヤーの不透明度」の下のつまみを左へ動かす。道具の「不透明度」は次に描く線に効く。

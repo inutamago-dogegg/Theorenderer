@@ -86,31 +86,17 @@ impl Doc {
         true
     }
 
-    pub(super) fn cel_settings(&mut self, ui: &mut Ui) {
+    pub(super) fn cel_add(&mut self, ui: &mut Ui) {
         let p = self.editor.project();
         let i = self.selected_index();
-        let layer = &p.layers()[i];
-        let uid = layer.uid();
         let (w, h) = p.size();
-        let dots = layer.dot_size((w, h));
-        let linear = matches!(layer.values.get("filter"),Some(Value::Text(s)) if s=="linear");
         let fps = p.fps.map_or(30., |t| t.seconds());
         let frame = (p.workspace.time * fps + 1e-8).floor().max(0.) as u64;
         let mut number = frame.saturating_add(1);
-        let end = match layer.values.get("end") {
-            Some(Value::Time(t)) => Some(t.seconds()),
-            _ => None,
-        };
-        let start = match layer.values.get("start") {
-            Some(Value::Time(t)) => Some(t.seconds()),
-            _ => None,
-        };
         let mut jump = None;
         ui.spacing_mut().button_padding.x = 3.;
         ui.spacing_mut().item_spacing.x = 4.;
-        ui.horizontal_wrapped(|ui| {
-            // 再生中にコマ数が3桁になっても、下のレイヤーを押し下げない。
-            ui.spacing_mut().item_spacing.x = 2.;
+        ui.vertical(|ui| {
             ui.menu_button("ドット絵", |ui| {
                 let mut previous = (w, h);
                 for factor in [2, 4, 5, 6, 8, 12, 16] {
@@ -139,9 +125,7 @@ impl Doc {
                     }
                 }
             });
-            if dots.is_some() && ui.button("文字を重ねる").clicked() {
-                self.open_caption(false);
-            }
+            ui.separator();
             if ui
                 .add(
                     DragValue::new(&mut number)
@@ -152,29 +136,65 @@ impl Doc {
             {
                 jump = Some((number - 1) as f64 / fps);
             }
-            if ui.button("このコマだけ描く").clicked() {
-                let p = self.editor.project();
-                let mut l = Layer::screen(
-                    p.next_id(Kind::Layer).1,
-                    p.selected_stage(),
-                    format!("{}コマ目の絵", number),
-                    Content::Raster,
-                );
-                l.values
-                    .insert("start".into(), Value::Time((frame as f64 / fps).into()));
-                l.values.insert(
-                    "end".into(),
-                    Value::Time(((frame as f64 + 1.) / fps).into()),
-                );
-                let id = l.id;
-                self.apply_ops(vec![Op::Layer(Box::new(l), i + 1)]);
-                if self.editor.project().workspace.selected == id {
-                    self.tool(Key::B);
-                    self.reveal = true;
-                    jump = Some(frame as f64 / fps);
+            ui.horizontal(|ui| {
+                if ui.button("文字を重ねる").clicked() {
+                    self.open_caption(false);
+                    ui.close();
                 }
-            }
+                if ui.button("このコマだけ描く").clicked() {
+                    let p = self.editor.project();
+                    let mut l = Layer::screen(
+                        p.next_id(Kind::Layer).1,
+                        p.selected_stage(),
+                        format!("{}コマ目の絵", number),
+                        Content::Raster,
+                    );
+                    l.values
+                        .insert("start".into(), Value::Time((frame as f64 / fps).into()));
+                    l.values.insert(
+                        "end".into(),
+                        Value::Time(((frame as f64 + 1.) / fps).into()),
+                    );
+                    let id = l.id;
+                    self.apply_ops(vec![Op::Layer(Box::new(l), i + 1)]);
+                    if self.editor.project().workspace.selected == id {
+                        self.tool(Key::B);
+                        self.reveal = true;
+                        jump = Some(frame as f64 / fps);
+                        ui.close();
+                    }
+                }
+            });
         });
+        if let Some(t) = jump {
+            self.state.playing = false;
+            crate::ui::motion::seek(self, t);
+            if self.error == Layer::OUTSIDE_CEL {
+                self.error.clear();
+            }
+            self.refresh = true;
+            ui.ctx().request_repaint();
+        }
+    }
+    pub(super) fn cel_settings(&mut self, ui: &mut Ui) {
+        let p = self.editor.project();
+        let i = self.selected_index();
+        let layer = &p.layers()[i];
+        let uid = layer.uid();
+        let (w, h) = p.size();
+        let dots = layer.dot_size((w, h));
+        let linear = matches!(layer.values.get("filter"),Some(Value::Text(s)) if s=="linear");
+        let fps = p.fps.map_or(30., |t| t.seconds());
+        let frame = (p.workspace.time * fps + 1e-8).floor().max(0.) as u64;
+        let end = match layer.values.get("end") {
+            Some(Value::Time(t)) => Some(t.seconds()),
+            _ => None,
+        };
+        let start = match layer.values.get("start") {
+            Some(Value::Time(t)) => Some(t.seconds()),
+            _ => None,
+        };
+        let mut jump = None;
         if let Some((x, y)) = dots {
             ui.horizontal_wrapped(|ui| {
                 ui.label(format!("{x} × {y} px"));

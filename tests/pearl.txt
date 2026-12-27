@@ -92,6 +92,7 @@ stage pearl-23-reopened
 key Home
 stage pearl-24-return
 key B
+click ＋ 追加
 click レイヤーを追加
 color 50283F
 key O
@@ -132,6 +133,7 @@ stage pearl-31-reopened
 key Home
 stage pearl-32-return
 key B
+click ＋ 追加
 click レイヤーを追加
 color 387884
 ink 490 529 511 503 521 466 516 430
@@ -160,6 +162,7 @@ stage pearl-39-reopened
 key Home
 stage pearl-40-return
 key B
+click ＋ 追加
 click レイヤーを追加
 color 0B2537
 ink 527 893 605 915 710 933 826 945 961 949 1085 944 1201 932 1316 909 1383 890

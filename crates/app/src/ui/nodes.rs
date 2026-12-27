@@ -740,6 +740,29 @@ pub(super) fn height(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
             let adjusted = corrections
                 .iter()
                 .any(|id| p.read_value(&id.at("enabled")) == Ok(Value::Bool(true)));
+            if let Some((_, node)) = wire
+                && p.read_value(&node.at("op")) == Ok(Value::Choice("wave".into()))
+            {
+                for (key, label) in [
+                    ("input", "振れ幅"),
+                    ("period", "周期（秒）"),
+                    ("phase", "ずれ（度）"),
+                ] {
+                    if let Ok(Value::Number(mut v)) = p.read_value(&node.at(key)) {
+                        ui.horizontal(|ui| {
+                            ui.label(label);
+                            let mut control = DragValue::new(&mut v).speed(0.05);
+                            if key == "period" {
+                                control = control.range(0.01..=86400.);
+                            }
+                            let response = ui.add(control);
+                            if response.changed() && !ui.input(|i| i.key_pressed(Key::Escape)) {
+                                edits.push(Op::Set(node.at(key), Value::Number(v)));
+                            }
+                        });
+                    }
+                }
+            }
             for id in corrections {
                 let mut on = p.read_value(&id.at("enabled")) == Ok(Value::Bool(true));
                 if ui
@@ -750,7 +773,7 @@ pub(super) fn height(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
                     edits.push(Op::Set(id.at("enabled"), Value::Bool(on)));
                 }
             }
-            if let Some((id, node)) = wire {
+            if let Some((id, _)) = wire {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(if adjusted && !p.keys(&target).is_empty() {
                         "外すとキー＋手直し"
@@ -765,27 +788,6 @@ pub(super) fn height(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
                         edits.push(Op::Remove(id));
                     }
                 });
-                if p.read_value(&node.at("op")) == Ok(Value::Choice("wave".into())) {
-                    for (key, label) in [
-                        ("input", "振れ幅"),
-                        ("period", "周期（秒）"),
-                        ("phase", "ずれ（度）"),
-                    ] {
-                        if let Ok(Value::Number(mut v)) = p.read_value(&node.at(key)) {
-                            ui.horizontal(|ui| {
-                                ui.label(label);
-                                let mut control = DragValue::new(&mut v).speed(0.05);
-                                if key == "period" {
-                                    control = control.range(0.01..=86400.);
-                                }
-                                let response = ui.add(control);
-                                if response.changed() && !ui.input(|i| i.key_pressed(Key::Escape)) {
-                                    edits.push(Op::Set(node.at(key), Value::Number(v)));
-                                }
-                            });
-                        }
-                    }
-                }
             }
             for (i, n) in p
                 .items(Kind::Node)

@@ -74,10 +74,16 @@ fn narrow_layer_actions_fit_one_row() {
     let mut h = ready();
     h.set_size(vec2(1280., 800.) / 1.5);
     h.run_steps(5);
-    let add = h.get_by_label("＋ 線や形を描く").rect();
+    for name in ["重ね方・組　通常", "画像を配置"] {
+        assert!(h.get_by_label(name).rect().is_positive());
+    }
+    let add = h.get_by_label("＋ 追加").rect();
+    let more = h.get_by_label("…").rect();
+    assert!(add.y_range().contains(more.center().y));
+    assert!(add.right() <= more.left());
+    click(&mut h, "…");
     for name in ["複製", "一緒に直す複製"] {
-        let button = h.get_by_label(name).rect();
-        assert!(add.y_range().contains(button.center().y));
+        assert!(h.get_by_label(name).rect().is_positive());
     }
     click(&mut h, "一緒に直す複製");
     assert_eq!(doc(&h).editor.project().layers().len(), 2);
@@ -85,6 +91,7 @@ fn narrow_layer_actions_fit_one_row() {
 #[test]
 fn drawing_linked_grid_undo() {
     let mut h = ready();
+    click(&mut h, "…");
     click(&mut h, "一緒に直す複製");
     key(&mut h, Key::P);
     stroke(&mut h);
@@ -121,6 +128,7 @@ fn drawing_workflow() {
     assert_eq!(count(&h), 2);
     ctrl(&mut h, Key::Z);
     assert_eq!(count(&h), 3);
+    click(&mut h, "…");
     click(&mut h, "一緒に直す複製");
     key(&mut h, Key::C);
     stroke(&mut h);
@@ -129,6 +137,7 @@ fn drawing_workflow() {
         doc(&h).editor.project().layers()[1].content,
         doc(&h).editor.project().layers()[2].content
     );
+    click(&mut h, "…");
     click(&mut h, "切り離す");
     key(&mut h, Key::B);
     stroke(&mut h);
@@ -380,6 +389,7 @@ fn drawing_dot_caption_flash_images() {
                 .unwrap();
         };
         click(&mut h, "全体を表示");
+        click(&mut h, "＋ 追加");
         click(&mut h, "ドット絵");
         capture(&mut h, "resolution");
         click(&mut h, "80 × 45 px");
@@ -410,6 +420,7 @@ fn drawing_dot_caption_flash_images() {
             .workspace()
             .brush
             .color = [255, 218, 145];
+        click(&mut h, "＋ 追加");
         click(&mut h, "文字を重ねる");
         h.event(Event::Text("夜の港".into()));
         h.run_steps(3);
@@ -447,6 +458,7 @@ fn drawing_dot_caption_flash_images() {
             .workspace()
             .selected = caption.id;
         h.run_steps(2);
+        click(&mut h, "＋ 追加");
         click(&mut h, "このコマだけ描く");
         let lamp = vec2(147., -48.);
         for ray in [
@@ -522,6 +534,7 @@ fn drawing_canal_images() {
         click(&mut h, "潮見の水路");
         wait(&mut h, |s| s.doc.is_some());
         h.run_steps(5);
+        click(&mut h, "＋ 追加");
         click(&mut h, "錆を描く");
         let scale = doc(&h).rect.width() / 1280.;
         let at = |x: f32, y: f32| vec2(x - 640., y - 360.) * scale;
@@ -540,6 +553,7 @@ fn drawing_canal_images() {
         assert!(!rust.tiles().is_empty());
         let gate = geo::base(p, rust).uid();
         let rust = rust.uid();
+        click(&mut h, "＋ 追加");
         click(&mut h, "番号を描く");
         h.state_mut()
             .doc
@@ -669,6 +683,7 @@ fn drawing_turn_replace_and_pin() {
     h.state_mut().open(folder.clone());
     h.run_steps(6);
     assert_eq!(doc(&h).screen_id(), "scene");
+    click(&mut h, "＋ 追加");
     click(&mut h, "立体に描く");
     assert_eq!(doc(&h).screen_id(), "canvas");
     drag(&mut h, Vec2::ZERO, Vec2::ZERO);
@@ -679,6 +694,7 @@ fn drawing_turn_replace_and_pin() {
     let paint = paint.id;
     assert!(!p.layer(ink).unwrap().tiles().is_empty());
     capture(&mut h, "surface");
+    click(&mut h, "…");
     click(&mut h, "複製");
     let d = h.state_mut().doc.as_mut().unwrap();
     let p = d.editor.project();
@@ -722,6 +738,7 @@ fn drawing_turn_replace_and_pin() {
     click(&mut h, "付け直す");
     capture(&mut h, "reattach");
     drag(&mut h, Vec2::ZERO, Vec2::ZERO);
+    click(&mut h, "＋ 追加");
     click(&mut h, "目印を置く");
     drag(&mut h, Vec2::ZERO, Vec2::ZERO);
     assert_eq!(count(&h), 1);
@@ -1362,7 +1379,8 @@ fn drawing_feather_and_bend_images() {
             .save(dir.join(format!("mask-{name}.png")))
             .unwrap();
         scroll_click(&mut h, "マスクを切る");
-        scroll_click(&mut h, "複製");
+        click(&mut h, "…");
+        click(&mut h, "複製");
         scroll_click(&mut h, "重ね方・組　通常");
         h.run_steps(8);
         assert!(h.query_by_label("乗算").is_some());
@@ -1377,7 +1395,8 @@ fn drawing_feather_and_bend_images() {
 fn drawing_clip_blend_group_reopen() {
     let mut h = ready();
     stroke(&mut h);
-    scroll_click(&mut h, "複製");
+    click(&mut h, "…");
+    click(&mut h, "複製");
     assert_eq!(doc(&h).editor.project().layers().len(), 2);
     scroll_click(&mut h, "重ね方・組　通常");
     click(&mut h, "下の層で切り抜く");

@@ -41,6 +41,7 @@ ink 1160 449 1219 616
 click 塗り
 key B
 stage cat-01-dark
+click ＋ 追加
 click レイヤーを追加
 color FFF5B6
 ink 648 512 669 506 695 506 719 513 736 526
@@ -96,6 +97,7 @@ stage cat-23-reopened
 key Home
 stage cat-24-return
 key B
+click ＋ 追加
 click レイヤーを追加
 color 151829
 ink 463 401 439 188 506 227 607 301
@@ -130,6 +132,7 @@ stage cat-31-reopened
 key Home
 stage cat-32-return
 key B
+click ＋ 追加
 click レイヤーを追加
 color 719462
 ink 540 548 556 519 590 495 632 481 679 477
@@ -155,6 +158,7 @@ stage cat-39-reopened
 key Home
 stage cat-40-return
 key B
+click ＋ 追加
 click レイヤーを追加
 color 463858
 ink 735 903 791 927 856 940 922 944 991 938 1052 922 1097 902

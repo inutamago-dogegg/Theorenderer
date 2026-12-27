@@ -811,6 +811,8 @@ fn join_picture() {
     h.state_mut().open(folder.clone());
     h.run_steps(6);
     assert_eq!(doc(&h).screen_id(), "scene");
+    click(&mut h, "＋ 追加");
+    shot(&mut h, "02-layer-add");
     click(&mut h, "立体に描く");
     drawing::drag(&mut h, vec2(-12., 0.), vec2(12., 0.));
     let d = h.state_mut().doc.as_mut().unwrap();
@@ -889,7 +891,53 @@ fn join_picture() {
     let ops = timeline::transform(d, vec![Op::Set(a.clone(), Value::Number(0.35))]).unwrap();
     d.apply_ops(ops);
     click(&mut h, "全体を表示");
+    // 初回にだけ従来の画面を退避し、再実行しても比較元を上書きしない。
+    let before = out.join("04-wave-before.png");
+    if !before.exists() {
+        fs::copy(out.join("04-wave.png"), &before).unwrap();
+    }
     shot(&mut h, "04-wave");
+    let boundary = |h: &H| h.get_by_label("設定の高さを変える").rect().center().y;
+    assert_eq!(
+        height(h.state_mut().doc.as_mut().unwrap()).1,
+        "計算＋手直し"
+    );
+    for label in ["振れ幅", "周期（秒）", "ずれ（度）"] {
+        assert!(
+            h.get_by_label(label).rect().bottom() < boundary(&h),
+            "{label}"
+        );
+    }
+    let old = image::open(before).unwrap().to_rgba8();
+    let new = image::open(out.join("04-wave.png")).unwrap().to_rgba8();
+    assert_eq!(new.dimensions(), (1280, 800));
+    let mut pair = image::RgbaImage::new(old.width() + new.width(), old.height().max(new.height()));
+    image::imageops::replace(&mut pair, &old, 0, 0);
+    image::imageops::replace(&mut pair, &new, i64::from(old.width()), 0);
+    pair.save(out.join("04-wave-pair.png")).unwrap();
+    h.set_size(vec2(960., 600.));
+    h.run_steps(5);
+    click(&mut h, "全体を表示");
+    shot(&mut h, "04-wave-narrow");
+    let row = h.get_by_label("浮標を隠す").rect();
+    assert!(row.top() >= h.get_by_label("付け直す").rect().bottom());
+    assert!(row.bottom() <= h.get_by_label("時間").rect().top());
+    assert!(h.get_by_label("ずれ（度）").rect().bottom() < boundary(&h));
+    click(&mut h, "…");
+    shot(&mut h, "04-layer-actions-narrow");
+    let action = "このレイヤーの案を頼む";
+    assert!(h.query_by_label(action).is_some());
+    key(&mut h, Key::Escape);
+    h.run_steps(5);
+    assert!(h.query_by_label(action).is_none());
+    assert!(h.get_by_label("振れ幅").rect().bottom() < boundary(&h));
+    assert!(h.get_by_label("＋ 追加").rect().top() > boundary(&h));
+    assert_eq!(
+        image::image_dimensions(out.join("04-wave-narrow.png")).unwrap(),
+        (960, 600)
+    );
+    h.set_size(vec2(1280., 800.));
+    h.run_steps(5);
     key(&mut h, Key::Num2);
     references::pasted(&mut h);
     references::opposite_pair(&mut h);

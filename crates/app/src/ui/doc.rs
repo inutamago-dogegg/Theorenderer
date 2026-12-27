@@ -125,6 +125,7 @@ pub(super) struct Doc {
     pub(super) thumbs: preview::LayerImages,
     hex: String,
     hue: f32,
+    auto_height: f32,
     last_scale: Option<f32>,
     other: (f32, u8),
     places: Vec<panes::Place>,
@@ -180,6 +181,7 @@ impl Doc {
             hidden: None,
             attempted: Pos2::ZERO,
             hue: 0.,
+            auto_height: layout["autoHeight"].as_f64().unwrap_or(0.49) as f32,
             last_scale: None,
             places: serde_json::from_value(layout["places"].clone()).unwrap_or_default(),
             other: serde_json::from_value(layout["other"].clone()).unwrap_or((12., 255)),
@@ -251,6 +253,7 @@ impl Doc {
     }
     pub fn reset(&mut self) {
         self.dock = initial();
+        self.auto_height = 0.49;
         self.places.clear();
         self.solo = false;
     }
@@ -349,6 +352,7 @@ impl Doc {
     }
     fn layout(&self) -> serde_json::Value {
         let mut layout = serde_json::json!({"dock":self.dock,"hand":self.hand,"places":self.places,"other":self.other});
+        layout["autoHeight"] = self.auto_height.into();
         motion::save(self, &mut layout);
         if !self.dormant.is_empty() {
             layout["dormant"] = serde_json::json!(self.dormant);
@@ -637,6 +641,25 @@ impl Doc {
             };
             let width = (fraction * scale / old).clamp(0.01, 0.99);
             split.fraction = if n.is_left() { width } else { 1. - width };
+        }
+        // 自動で置いた位置から境目が動いていれば、保存後も本人の配置を守る。
+        let tree = dock.main_surface_mut();
+        if let Some((top, a)) = tree.find_tab(&Tab::Settings)
+            && let Some((bottom, b)) = tree.find_tab(&Tab::Layers)
+            && let Some(parent) = top.parent()
+            && parent.left() == top
+            && parent.right() == bottom
+            && matches!(&tree[top], egui_dock::Node::Leaf(l) if l.active == a)
+            && matches!(&tree[bottom], egui_dock::Node::Leaf(l) if l.active == b)
+            && let egui_dock::Node::Vertical(split) = &mut tree[parent]
+            && (split.fraction - self.auto_height).abs() < f32::EPSILON
+        {
+            self.auto_height = if self.screen_id() == "scene" && !scene::selected(self).is_empty() {
+                0.61
+            } else {
+                0.49
+            };
+            split.fraction = self.auto_height;
         }
         self.remember_panes(&dock);
         style.separator.extra = 68.;
@@ -1157,7 +1180,7 @@ impl TabViewer for Doc {
         Id::unique(("dock", &*t))
     }
     fn scroll_bars(&self, t: &Tab) -> [bool; 2] {
-        [false, *t == Tab::Settings]
+        [false, *t == Tab::Settings && self.screen_id() != "scene"]
     }
     fn title(&mut self, tab: &mut Tab) -> WidgetText {
         tab.name().into()
