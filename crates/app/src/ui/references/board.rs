@@ -34,23 +34,50 @@ pub(super) fn swatch(d: &mut Doc, ui: &mut Ui, c: [f64; 4]) {
 }
 pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
     media::update(d, s, i, ui);
+    let mut record = false;
     ui.horizontal_wrapped(|ui| {
-        ui.strong(text(i, "name"));
+        ui.menu_button(
+            if s.free {
+                "自由に囲む"
+            } else {
+                "四角で囲む"
+            },
+            |ui| {
+                for (free, label) in [(false, "四角で囲む"), (true, "自由に囲む")] {
+                    if ui.selectable_value(&mut s.free, free, label).clicked() {
+                        ui.close();
+                    }
+                }
+            },
+        )
+        .response
+        .on_hover_text("ドラッグで囲む　クリックで色を拾う　ホイールで拡大　右ドラッグで移動");
         ui.separator();
-        ui.selectable_value(&mut s.free, false, "四角で囲む");
-        ui.selectable_value(&mut s.free, true, "自由に囲む");
-        if ui.button("全体を表示").clicked() {
-            s.zoom = 1.;
-            s.pan = Vec2::ZERO
+        ui.toggle_value(&mut s.writing, "言葉を添える");
+        record = if s.writing || s.draft != Draft::default() || s.study.showing_results() {
+            primary(ui, "ここを残す")
+        } else {
+            ui.button("ここを残す")
         }
-        for (j, label) in ["資料だけ", "左右に並べる", "作品に重ねる"]
-            .iter()
-            .enumerate()
-        {
-            ui.selectable_value(&mut s.compare, j, *label);
+        .clicked();
+        ui.separator();
+        study::actions(s, ui);
+        ui.menu_button("資料の情報", |ui| {
+            ui.set_width(300.);
+            ui.strong(text(i, "name"));
+            source(d, i, ui);
+            media::original(d, s, i, ui);
+        });
+        if (s.zoom != 1. || s.pan != Vec2::ZERO) && ui.button("全体を表示").clicked() {
+            s.zoom = 1.;
+            s.pan = Vec2::ZERO;
         }
     });
     study::controls(d, s, i, ui);
+    // コマや範囲の変更で古くなった測定値を除いてから記録する。
+    if record {
+        save(d, s, i);
+    }
     let Some(f) = &s.frame else {
         if s.request.is_some() {
             ui.spinner();
@@ -60,19 +87,22 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
         media::original(d, s, i, ui);
         return;
     };
+    let reserve = 10.
+        + if s.writing { 148. } else { 0. }
+        + if f.duration > 0. { 96. } else { 0. }
+        + if s.study.showing_results() || s.compare == 1 {
+            if f.duration > 0. { 164. } else { 140. }
+        } else {
+            0.
+        };
     let (area, res) = ui.allocate_exact_size(
         vec2(
             ui.available_width(),
-            (ui.available_height()
-                - if s.study.showing_results() {
-                    252.
-                } else {
-                    212.
-                })
-            .max(176.),
+            (ui.available_height() - reserve).max(136.),
         ),
         Sense::click_and_drag(),
     );
+    let res = res.on_hover_cursor(CursorIcon::Crosshair);
     let painter = ui.painter_at(area);
     painter.rect_filled(area, 3., DARK);
     let mut left = area.shrink(8.);
@@ -137,6 +167,7 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
                 ((pt[1] * h as f64) as u32).min(h - 1),
             );
             s.draft.color = Some(col.0.map(|x| x as f64 / 255.));
+            s.writing = true;
         }
         if res.drag_started_by(PointerButton::Primary)
             && let Some(a) = ui.input(|i| i.pointer.press_origin())
@@ -154,8 +185,8 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
             s.draft.points.push(xy(r, pos));
         }
     }
-    if !ui.input(|i| i.pointer.primary_down()) {
-        s.drag = None;
+    if !ui.input(|i| i.pointer.primary_down()) && s.drag.take().is_some() {
+        s.writing = true;
     }
     let mut points: Vec<_> = s
         .draft
@@ -241,11 +272,11 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
             s.at = xy(line, pos)[0] * f.duration;
         }
     }
-    study::results(d, s, ui);
-    ui.horizontal_wrapped(|ui| {
-        if !s.study.mirrored() {
-            ui.label("資料をクリックして色を拾う　ホイールで拡大　右ドラッグで移動");
-        }
-        media::original(d, s, i, ui);
-    });
+    ScrollArea::vertical()
+        .id_salt("results")
+        .max_height(154.)
+        .show(ui, |ui| study::results(d, s, ui));
+    if !text(i, "path").is_empty() && !Path::new(text(i, "path")).is_file() {
+        ui.label("原本が見つかりません。写しと記録は残っています。");
+    }
 }

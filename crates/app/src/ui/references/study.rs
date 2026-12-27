@@ -28,6 +28,7 @@ impl Drop for Study {
 pub(super) struct Study {
     tracing: Option<thread::JoinHandle<Vec<KeyId>>>,
     mode: usize,
+    next_mode: Option<usize>,
     tab: usize,
     part: bool,
     stamp: Option<(f64, u64)>,
@@ -197,6 +198,82 @@ impl Study {
         }
     }
 }
+pub(super) fn actions(s: &mut State, ui: &mut Ui) {
+    let Some(f) = &s.frame else { return };
+    if s.draft.points.len() < 2 {
+        if s.study.part {
+            s.study.clear();
+            s.study.part = false;
+        }
+    } else {
+        ui.menu_button(
+            if s.study.part {
+                "囲んだ所"
+            } else {
+                "全体"
+            },
+            |ui| {
+                for (value, label) in [(false, "全体"), (true, "囲んだ所")] {
+                    if ui
+                        .selectable_value(&mut s.study.part, value, label)
+                        .changed()
+                    {
+                        s.study.clear();
+                        ui.close();
+                    }
+                }
+            },
+        );
+    }
+    if !s.study.showing_results() {
+        if ui
+            .button(if s.compare == 1 {
+                "資料を測る"
+            } else {
+                "測る"
+            })
+            .on_hover_text("配色や光、構図を調べて、今の作品で試す")
+            .clicked()
+        {
+            s.study.next_mode = Some(5);
+            s.study.tab = 0;
+        }
+    } else if ui.button("測定を閉じる").clicked() {
+        s.study.clear();
+    }
+    if f.duration > 0. && ui.button("動きを測る").clicked() {
+        s.study.next_mode = Some(5);
+        s.study.tab = 4;
+    }
+    ui.menu_button("見方を変える", |ui| {
+        for (j, label) in ["資料だけ", "左右に並べる", "作品に重ねる"]
+            .iter()
+            .enumerate()
+        {
+            if ui.selectable_value(&mut s.compare, j, *label).clicked() {
+                ui.close();
+            }
+        }
+        ui.separator();
+        for (mode, label) in [
+            (0, "元の絵"),
+            (1, "白黒"),
+            (2, "大きな形"),
+            (3, "色だけ"),
+            (4, "動きだけ"),
+            (6, "三段階"),
+            (7, "左右反転"),
+        ] {
+            if mode == 4 && f.duration == 0. {
+                continue;
+            }
+            if ui.selectable_label(s.study.mode == mode, label).clicked() {
+                s.study.next_mode = Some(mode);
+                ui.close();
+            }
+        }
+    });
+}
 pub(super) fn controls(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
     let Some(f) = &s.frame else { return };
     let study = &mut s.study;
@@ -221,56 +298,8 @@ pub(super) fn controls(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
         study.trace_ids.clear();
         study.tracing = None;
     }
-    let mut start = None;
+    let mut start = study.next_mode.take();
     let mut pair = false;
-    ui.horizontal_wrapped(|ui| {
-        for (k, name) in [
-            "元の絵",
-            "白黒",
-            "大きな形",
-            "色だけ",
-            "動きだけ",
-            "三段階",
-            "左右反転",
-        ]
-        .iter()
-        .enumerate()
-        {
-            let mode = [0, 1, 2, 3, 4, 6, 7][k];
-            if mode == 4 && f.duration == 0. {
-                continue;
-            }
-            if ui.selectable_label(study.mode == mode, *name).clicked() {
-                start = Some(mode);
-            }
-        }
-        ui.separator();
-        if s.draft.points.len() >= 2 {
-            let old = study.part;
-            ui.selectable_value(&mut study.part, false, "全体");
-            ui.selectable_value(&mut study.part, true, "囲んだ所");
-            if old != study.part {
-                study.clear()
-            }
-        } else {
-            study.part = false
-        }
-        if ui
-            .button(if s.compare == 1 {
-                "資料を測る"
-            } else {
-                "測る"
-            })
-            .clicked()
-        {
-            start = Some(5);
-            study.tab = 0
-        }
-        if f.duration > 0. && ui.button("動きを測る").clicked() {
-            start = Some(5);
-            study.tab = 4
-        }
-    });
     if s.compare == 1 {
         ui.horizontal_wrapped(|ui| {
             ui.label("作品の時刻");

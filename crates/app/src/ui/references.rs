@@ -74,6 +74,7 @@ pub(super) struct State {
     draft: Draft,
     link: Option<KeyId>,
     free: bool,
+    writing: bool,
     zoom: f32,
     pan: Vec2,
     compare: usize,
@@ -144,6 +145,7 @@ impl State {
         self.zoom = 1.;
         self.pan = Vec2::ZERO;
         (self.draft, self.free, self.at) = self.drafts.remove(&id).unwrap_or_default();
+        self.writing = self.draft != Draft::default();
         self.frame = None;
         self.drag = None;
     }
@@ -154,6 +156,7 @@ impl State {
         self.select(id);
         self.keep_draft(p, id);
         self.draft = Draft::from_note(n);
+        self.writing = true;
         self.at = self.draft.start.unwrap_or_default();
         self.free = text(n, "shape") == "freehand";
     }
@@ -178,6 +181,7 @@ impl State {
             self.select(id);
             self.keep_draft(p, id);
             (self.draft, self.free, self.at) = saved;
+            self.writing = true;
         }
     }
 }
@@ -227,7 +231,7 @@ fn side(d: &mut Doc, ui: &mut Ui) {
                 s.play = false;
                 media::update(d, &mut s, i, ui);
             }
-            library(d, &mut s, ui, false);
+            library(d, &mut s, ui, false, true);
         });
     });
     d.state.references = s;
@@ -236,10 +240,6 @@ fn full(d: &mut Doc, ui: &mut Ui) {
     let mut s = std::mem::take(&mut d.state.references);
 
     Frame::new().inner_margin(8).show(ui, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            media::add(d, &mut s, ui);
-        });
-        ui.separator();
         let width = ui.available_width();
         if width <= 650. && !s.message.is_empty() {
             ui.label(&s.message);
@@ -250,22 +250,23 @@ fn full(d: &mut Doc, ui: &mut Ui) {
         if width > 650. {
             ui.horizontal_top(|ui| {
                 ui.allocate_ui_with_layout(
-                    vec2(192., ui.available_height()),
+                    vec2(244., ui.available_height()),
                     Layout::top_down(Align::Min),
                     |ui| {
                         ScrollArea::vertical()
                             .id_salt("shelf")
-                            .show(ui, |ui| library(d, &mut s, ui, true));
+                            .show(ui, |ui| library(d, &mut s, ui, true, true));
                     },
                 );
                 ui.separator();
                 ui.vertical(|ui| detail(d, &mut s, ui));
             });
         } else {
+            media::add(d, &mut s, ui);
             ui.collapsing("資料と記録を探す", |ui| {
                 ScrollArea::vertical()
-                    .max_height(if s.search.comparing() { 260. } else { 160. })
-                    .show(ui, |ui| library(d, &mut s, ui, true));
+                    .max_height(if s.search.comparing() { 260. } else { 216. })
+                    .show(ui, |ui| library(d, &mut s, ui, true, false));
             });
             detail(d, &mut s, ui);
         }
@@ -284,7 +285,6 @@ fn detail(d: &mut Doc, s: &mut State, ui: &mut Ui) {
         .or(items.first())
     else {
         ui.label("画像や動画をここにドロップするか、貼り付けてください。");
-        ui.label(&s.message);
         return;
     };
     if Some(i.id) != s.current {
@@ -297,22 +297,27 @@ fn detail(d: &mut Doc, s: &mut State, ui: &mut Ui) {
             s.resume(d.editor.project(), i.id);
         }
         board::show(d, s, i, ui);
-        ui.separator();
+        if !s.writing {
+            return;
+        }
         ui.horizontal_wrapped(|ui| {
             for (j, c) in CATEGORIES.iter().enumerate() {
                 ui.selectable_value(&mut s.draft.category, j, *c);
             }
         });
-        ui.add(
-            TextEdit::multiline(&mut s.draft.memo)
-                .desired_rows(1)
-                .desired_width(f32::INFINITY)
-                .hint_text("惹かれたところ（任意）"),
-        );
+        ScrollArea::vertical()
+            .id_salt(("memo", i.id))
+            .max_height(74.)
+            .show(ui, |ui| {
+                ui.add(
+                    TextEdit::multiline(&mut s.draft.memo)
+                        .id_salt(("words", i.id))
+                        .desired_rows(2)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("何に惹かれた？　言葉はあとからでも"),
+                );
+            });
         ui.horizontal_wrapped(|ui| {
-            if primary(ui, "ここを残す").clicked() {
-                save(d, s, i)
-            }
             if ui
                 .add_enabled(!s.draft.points.is_empty(), Button::new("囲みを外す"))
                 .clicked()
@@ -324,30 +329,32 @@ fn detail(d: &mut Doc, s: &mut State, ui: &mut Ui) {
                 board::swatch(d, ui, color)
             }
         });
-        ui.collapsing("出所と今回の使い方", |ui| {
-            for (k, label) in [
-                ("name", "作品名"),
-                ("source", "出所"),
-                ("author", "作者"),
-                ("version", "版"),
-                ("preference", "好み"),
-                ("fit", "今回使うか"),
-                ("readability", "見やすさ"),
-            ] {
-                edit(d, ui, i, k, label);
-                if k == "preference" {
-                    ui.horizontal_wrapped(|ui| {
-                        for value in ["好き", "苦手"] {
-                            if ui.selectable_label(text(i, k) == value, value).clicked()
-                                && text(i, k) != value
-                            {
-                                d.apply_ops(vec![Op::Set(i.id.at(k), V::Text(value.into()))]);
-                            }
+    });
+}
+fn source(d: &mut Doc, i: &Item, ui: &mut Ui) {
+    ui.collapsing("出所と今回の使い方", |ui| {
+        for (k, label) in [
+            ("name", "作品名"),
+            ("source", "出所"),
+            ("author", "作者"),
+            ("version", "版"),
+            ("preference", "好み"),
+            ("fit", "今回使うか"),
+            ("readability", "見やすさ"),
+        ] {
+            edit(d, ui, i, k, label);
+            if k == "preference" {
+                ui.horizontal_wrapped(|ui| {
+                    for value in ["好き", "苦手"] {
+                        if ui.selectable_label(text(i, k) == value, value).clicked()
+                            && text(i, k) != value
+                        {
+                            d.apply_ops(vec![Op::Set(i.id.at(k), V::Text(value.into()))]);
                         }
-                    });
-                }
+                    }
+                });
             }
-        });
+        }
     });
 }
 fn edit(d: &mut Doc, ui: &mut Ui, i: &Item, k: &str, label: &str) {
@@ -400,15 +407,20 @@ fn save(d: &mut Doc, s: &mut State, i: &Item) {
     d.apply_ops(ops);
     if d.editor.project().item(id).is_ok() {
         s.draft = Default::default();
+        s.writing = false;
         s.link = None;
         s.message = "記録しました".into()
     }
 }
-fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool) {
-    if !expanded {
+fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
+    if expanded {
+        ui.spacing_mut().item_spacing.y = 8.;
+        ui.spacing_mut().button_padding = vec2(7., 5.);
+    }
+    if add {
         media::add(d, s, ui)
     }
-    if !s.message.is_empty() {
+    if add && !s.message.is_empty() {
         ui.label(&s.message);
     }
     if s.busy() {
@@ -475,7 +487,8 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool) {
             d.visit("references")
         }
         if selected && !s.search.comparing() {
-            if let Some(pic) = &s.frame
+            if !expanded
+                && let Some(pic) = &s.frame
                 && ui
                     .add(
                         Image::new(&pic.texture)
@@ -486,36 +499,78 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool) {
             {
                 d.visit("references")
             }
-            ui.horizontal_wrapped(|ui| {
-                for (label, to) in [("上へ", idx.checked_sub(1)), ("下へ", Some(idx + 1))] {
-                    if let Some(j) = to.filter(|j| *j < items.len())
-                        && ui.small_button(label).clicked()
-                    {
-                        d.apply_ops(vec![
-                            Op::Set(i.id.at("order"), V::Int(order(&items[j]))),
-                            Op::Set(items[j].id.at("order"), V::Int(order(i))),
-                        ]);
+            if items.len() > 1 {
+                ui.horizontal_wrapped(|ui| {
+                    for (label, to) in [("上へ", idx.checked_sub(1)), ("下へ", Some(idx + 1))] {
+                        if let Some(j) = to.filter(|j| *j < items.len())
+                            && ui.small_button(label).clicked()
+                        {
+                            d.apply_ops(vec![
+                                Op::Set(i.id.at("order"), V::Int(order(&items[j]))),
+                                Op::Set(items[j].id.at("order"), V::Int(order(i))),
+                            ]);
+                        }
                     }
-                }
-            });
+                });
+            }
         }
         for (n, reason) in group {
             ui.push_id(n.id, |ui| {
-                let mut label = text(n, "category").to_owned();
-                if let Some(V::Time(t)) = n.values.get("start") {
-                    label.push_str(&format!("　{:.3} 秒", t.seconds()));
-                }
-                if !text(n, "memo").is_empty() {
-                    label.push('　');
-                    label.push_str(text(n, "memo"));
-                }
                 let open = ui
                     .horizontal_wrapped(|ui| {
+                        if expanded
+                            && selected
+                            && text(i, "type") == "image"
+                            && let Some(pic) = &s.frame
+                            && let Some(V::Points(points)) = n.values.get("region")
+                            && !points.is_empty()
+                            && points.iter().flatten().all(|v| (0.0..=1.0).contains(v))
+                        {
+                            let mut crop = Rect::NOTHING;
+                            for &[x, y] in points {
+                                crop.extend_with(pos2(x as f32, y as f32));
+                            }
+                            let uv = crop
+                                .expand(0.055)
+                                .intersect(Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)));
+                            let size = uv.size() * pic.texture.resolution_vec2();
+                            let scale = (ui.available_width().min(128.) / size.x).min(78. / size.y);
+                            if ui
+                                .add(
+                                    Image::new(&pic.texture)
+                                        .uv(uv)
+                                        .maintain_aspect_ratio(false)
+                                        .fit_to_exact_size(size * scale)
+                                        .sense(Sense::click()),
+                                )
+                                .clicked()
+                            {
+                                s.recall(d.editor.project(), n);
+                            }
+                            if ui.available_width() < 200. {
+                                ui.end_row();
+                            }
+                        }
+                        let mut label = text(n, "category").to_owned();
+                        if let Some(V::Time(t)) = n.values.get("start") {
+                            label.push_str(&format!("　{:.3} 秒", t.seconds()));
+                        }
+                        if !text(n, "memo").is_empty() {
+                            label.push('　');
+                            label.push_str(text(n, "memo"));
+                        }
                         if let Some(V::Color(c)) = n.values.get("color") {
                             let [r, g, b, _] = c.map(|x| (x * 255.).round() as u8);
                             ui.colored_label(Color32::from_rgb(r, g, b), "■");
                         }
-                        ui.add(Button::new(label).wrap())
+                        ui.add(
+                            Button::new(RichText::new(label).size(if expanded {
+                                15.
+                            } else {
+                                13.
+                            }))
+                            .wrap(),
+                        )
                     })
                     .inner;
                 #[cfg(feature = "replay")]
