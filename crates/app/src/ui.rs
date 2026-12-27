@@ -576,6 +576,10 @@ impl Studio {
             d.commit_name();
         }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            // メニューを閉じる Escape で、背後の立体の選択まで解除しない。
+            if Popup::is_any_open(ctx) {
+                return;
+            }
             if self.dialog.is_some() {
                 self.dialog = None;
                 self.missing = None;

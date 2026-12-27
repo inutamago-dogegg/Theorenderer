@@ -286,20 +286,46 @@ impl Doc {
         self.tool(Key::B);
     }
     pub(super) fn drawing_settings(&mut self, ui: &mut Ui) {
-        // 不透明度と層の一行を残し、収まらない操作だけをスクロールする。
-        let height = (ui.available_height() - 90.).max(ui.spacing().interact_size.y);
+        let height = (ui.available_height() - 100.).max(24.);
         ScrollArea::vertical()
-            .id_salt("drawing_actions")
+            .id_salt(("layer-details", self.editor.project().workspace.selected))
             .max_height(height)
-            .auto_shrink([false, true])
+            .min_scrolled_height(0.)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.;
-                self.drawing_actions(ui);
+                self.part_settings(ui);
+                self.cel_settings(ui);
             });
     }
-    fn drawing_actions(&mut self, ui: &mut Ui) {
-        self.part_settings(ui);
-        self.cel_settings(ui);
+    pub(super) fn layer_add_menu(&mut self, ui: &mut Ui) {
+        ui.set_width(188.);
+        let add = ui.button("レイヤーを追加");
+        #[cfg(feature = "replay")]
+        replay::mark("add", &add);
+        if add.clicked() {
+            if self.screen_id() == "scene" {
+                self.add_drawing_layer(false);
+            } else {
+                self.add_layer();
+            }
+            ui.close();
+        }
+        let is_vec = vector(&self.editor.project().layers()[self.selected_index()]).is_some();
+        if ui
+            .button(if is_vec {
+                "＋ 筆で描く"
+            } else {
+                "＋ 線や形を描く"
+            })
+            .clicked()
+        {
+            self.add_drawing_layer(!is_vec);
+            ui.close();
+        }
+        self.part_add(ui);
+        self.cel_add(ui);
+    }
+    pub(super) fn layer_actions(&mut self, ui: &mut Ui) {
         let i = self.selected_index();
         let layer = &self.editor.project().layers()[i];
         let id = layer.id;
@@ -308,50 +334,37 @@ impl Doc {
         let raster = layer.content == Content::Raster;
         let caption = raster && layer.values.contains_key("text");
 
-        let compact = ui.available_width() < 250.;
-        ui.horizontal_wrapped(|ui| {
-            if compact {
-                ui.spacing_mut().item_spacing.x = 2.;
-                ui.spacing_mut().button_padding.x = 3.;
+        let delete =
+            (self.editor.project().layers().len() > 1).then(|| format!("『{}』を削除", layer.name));
+        if raster || is_vec {
+            if ui.button("複製").clicked() {
+                self.duplicate_drawing(false);
+                ui.close();
             }
-            let copy = |ui: &mut Ui, linked: bool| {
-                let label = if linked {
-                    "一緒に直す複製"
-                } else {
-                    "複製"
-                };
-                if compact {
-                    doc::layers::icon(ui, doc::layers::Icon::Copy(linked), label, true)
-                } else {
-                    ui.button(label)
+            if linked {
+                if ui.button("切り離す").clicked() {
+                    self.apply_ops(vec![Op::Set(
+                        theo_core::Id(Kind::Layer, id).at("drawing_group"),
+                        Value::Text(String::new()),
+                    )]);
+                    ui.close();
                 }
-            };
-            if ui
-                .button(if is_vec {
-                    "＋ 筆で描く"
-                } else {
-                    "＋ 線や形を描く"
-                })
-                .clicked()
-            {
-                self.add_drawing_layer(!is_vec)
+            } else if !caption && ui.button("一緒に直す複製").clicked() {
+                self.duplicate_drawing(true);
+                ui.close();
             }
-            if (raster || is_vec) && copy(ui, false).clicked() {
-                self.duplicate_drawing(false)
+        }
+        if ui.button("このレイヤーの案を頼む").clicked() {
+            self.state.compare.ask.open = true;
+            ui.close();
+        }
+        if let Some(label) = delete {
+            ui.separator();
+            if ui.button(label).clicked() {
+                self.edit(Edit::Delete);
+                ui.close();
             }
-            if is_vec || raster {
-                if linked {
-                    if ui.button("切り離す").clicked() {
-                        self.apply_ops(vec![Op::Set(
-                            theo_core::Id(Kind::Layer, id).at("drawing_group"),
-                            Value::Text(String::new()),
-                        )])
-                    }
-                } else if !caption && copy(ui, true).clicked() {
-                    self.duplicate_drawing(true)
-                }
-            }
-        });
+        }
     }
     pub(super) fn editing_line(&self) -> bool {
         let layer = &self.editor.project().layers()[self.selected_index()];

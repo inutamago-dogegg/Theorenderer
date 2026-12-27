@@ -366,6 +366,7 @@ fn add_above_scene_and_return_to_object() {
         key(&mut h, Key::W);
         assert_eq!(doc(&h).selection(), object);
         assert_eq!(doc(&h).selected_index(), 0);
+        click(&mut h, "＋ 追加");
         click(&mut h, button);
         assert_eq!(doc(&h).screen_id(), "canvas");
         assert_eq!(doc(&h).selected_index(), 2);
