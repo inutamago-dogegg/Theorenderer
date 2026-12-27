@@ -18,6 +18,16 @@ pub(super) fn fields(m: &mut Fields) {
             flag(Layer, "clip", "下の層で切る", false),
             flag(Layer, "protect_alpha", "透明部分を保護", false),
             link(Layer, "follow", "追従先", Object),
+            link(Layer, "part_layer", "描く部品", Layer),
+            text(Layer, "mechanism", "動く部品"),
+            num(Layer, "opening", "開度", "%", 0.)
+                .range(0., 100.)
+                .animated(),
+            flag(Layer, "spill", "はみ出し可", false),
+            field(Paint, "view", "描いた向き", Type::Points),
+            field(Paint, "origin", "描き始め", Type::Vec2),
+            field(Paint, "placed", "付け直した位置", Type::Vec2),
+            field(Paint, "pin", "目印の位置", Type::Vec3),
             field(Layer, "resolution", "解像度", Type::Vec2),
             field(Layer, "grid", "変形", Type::Grid),
             field(Layer, "palette", "配色", Type::Palette),

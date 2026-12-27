@@ -43,21 +43,29 @@ async function run(root,env,feature){
   const child=spawn(exe,[],{cwd:root,env:{...env,THEORENDERER_REPLAY:root,REPLAY_PHASE:phase,
   ...(phase==='pending'?{THEORENDERER_REPLAY_PENDING:path.join(root,'publishing')}:{})},stdio:['ignore','inherit','inherit']});
   const exit=new Promise((resolve,reject)=>{child.once('error',reject);child.once('exit',resolve)});
-  let step='',deadline=Date.now()+15000,killed=false;
+  // 初期化は60秒。ドラッグ中は入力を送り終えるまで操作記録が変わらない。
+  // Run::tick の60秒の判定とエラー記録を待ち、応答がない場合だけ外から止める。
+  let step='',deadline=performance.now()+60000,killed=false;
   while(child.exitCode===null&&child.signalCode===null){
    if(fs.existsSync(file('step'))){
     const next=fs.readFileSync(file('step'),'utf8');
-    if(next&&step!==next){step=next;deadline=Date.now()+stepTimeoutMs;console.log(phase,step)}
+    if(next&&step!==next){step=next;deadline=performance.now()+stepTimeoutMs;console.log(phase,step)}
    }
    if(kill&&fs.existsSync(file('kill'))){killed=child.kill();break}
-   if(Date.now()>deadline){child.kill();await exit;throw Error(phase+' timeout '+step)}
+   if(performance.now()>deadline){child.kill();await exit;throw Error(phase+' timeout '+(step||'最初の操作記録を待機中'))}
    await sleep(20);
   }
   const code=await exit;
   if(kill?!killed:code!==0||!fs.existsSync(file('close')))throw Error(phase+' '+step+' exit '+code);
   console.log(phase,fs.readFileSync(file('gpu'),'utf8'),Date.now()-start,'ms');
  }
- for(const shot of p0?['edit-brush','edit-erase','edit-settings','edit-create','edit-work-100','edit-work-150','final-list','saved-opened']:[feature+'-start']){
+ const required=p0?['edit-brush','edit-erase','edit-settings','edit-create','edit-work-100','edit-work-150','final-list','saved-opened']:[feature+'-start'];
+ if(feature==='scene'||feature==='drawing'){
+  for(const name of ['before-pair','pair','discarded','picture','gallery','reopened']) required.push(feature+'-'+name);
+  required.push(...(feature==='scene'?['scene-20-sphere','scene-21-orbit','scene-27-turn','scene-32-return','scene-33-night','scene-35-stars']:
+   ['drawing-23-sunset','drawing-24-reeds','drawing-28-leaves','drawing-31-bank','drawing-34-birds','drawing-36-ripples']));
+ }
+ for(const shot of required){
   if(!fs.existsSync(path.join(root,shot+'.png'))) throw Error('missing '+shot);
  }
 }

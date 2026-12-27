@@ -186,8 +186,7 @@ impl Ask {
             if compare.clicked() {
                 d.state.compare.active = Some(id);
                 d.state.compare.pictures.side_by_side();
-                d.cancel_mark();
-                d.state.screen = Some("compare");
+                d.visit("compare");
                 self.open = false;
             }
         }
@@ -330,11 +329,27 @@ impl Ask {
             ui.label("変えたい物を選んでください。");
             return;
         }
-        let scope = if self.whole {
+        let mut scope = if self.whole {
             BTreeSet::new()
         } else {
             selection
         };
+        if !self.whole && scope.iter().any(|id| id.0 == Kind::Object) {
+            let bindings: Vec<_> = p
+                .items(Kind::Binding)
+                .filter(|i| {
+                    i.link("object")
+                        .is_some_and(|object| scope.contains(&object))
+                })
+                .map(|i| i.id)
+                .collect();
+            if !bindings.is_empty() {
+                ui.checkbox(&mut self.include_material, "選んだ物の材質も送る");
+                if self.include_material {
+                    scope.extend(bindings);
+                }
+            }
+        }
         let stage = p.selected_stage();
         if self.draft.as_ref().is_none_or(|c| {
             c.revision != d.revision

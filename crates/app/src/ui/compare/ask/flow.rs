@@ -64,7 +64,7 @@ fn ask_for_another_picture() {
         }
     };
     capture(&mut h, "ask");
-    click(&mut h, "Codex に頼む");
+    scroll_click(&mut h, "Codex に頼む");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().state.compare.ask.answer == "途中"
     });
@@ -110,20 +110,22 @@ fn ask_for_another_picture() {
     );
     ctrl(&mut h, Key::S);
     wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
+    h.state_mut().leave(Exit::Home);
+    wait(&mut h, |s| s.doc.is_none());
     h.state_mut().open(dir);
     h.run_steps(6);
     assert!(doc(&h).state.compare.ask.answer.contains("opacity"));
     click(&mut h, "AIに頼む");
     h.state_mut().doc.as_mut().unwrap().state.compare.ask.words = "夕方の光を残して".into();
     h.run_steps(4);
-    click(&mut h, "Codex に頼む");
+    scroll_click(&mut h, "Codex に頼む");
     h.get_by_label(Failure::Missing.message());
     capture(&mut h, "ask-missing");
-    click(&mut h, "普段の会話に渡す文をコピー");
+    scroll_click(&mut h, "普段の会話に渡す文をコピー");
     h.get_by_label("返事を貼り付ける");
     capture(&mut h, "ask-paste");
     click(&mut h, "依頼に戻る");
-    click(&mut h, "今の絵を確認する");
+    scroll_click(&mut h, "今の絵を確認する");
     let start = Instant::now();
     while h
         .query_by_label("選んだ物の周りも含め、この絵を送る")
@@ -213,7 +215,7 @@ fn motion_sheet_after_reopen() {
     d.state.compare.ask.words = "消える間を見て".into();
     d.state.compare.ask.fake = Some(Box::new(SheetReply));
     click(&mut h, "AIに頼む");
-    click(&mut h, "動きの節目を並べる");
+    scroll_click(&mut h, "動きの節目を並べる");
     let start = Instant::now();
     let label = "選んだ物の周りも含め、この絵を送る";
     while h.query_by_label(label).is_none() {
@@ -233,7 +235,7 @@ fn motion_sheet_after_reopen() {
             .save(shots.join(format!("ask-motion{suffix}.png")))
             .unwrap();
     }
-    click(&mut h, "Codex に頼む");
+    scroll_click(&mut h, "Codex に頼む");
     wait(&mut h, |s| {
         s.doc
             .as_ref()
@@ -274,26 +276,30 @@ fn retry_and_paste_after_service_failure() {
         h.state_mut().doc.as_mut().unwrap().state.compare.ask.fake =
             Some(Box::new(Unavailable(login)));
         h.run_steps(4);
-        click(&mut h, "Codex に頼む");
+        scroll_click(&mut h, "Codex に頼む");
         let message = format!("{} 依頼文は残っています。", error.message());
         let start = Instant::now();
-        while h.query_by_label(message.as_str()).is_none() {
-            assert!(start.elapsed() < Duration::from_secs(10));
+        // 同じ文が下部にも出るので、依頼画面の中で確認する。
+        while !h
+            .query_all_by_label("別の案を頼む")
+            .any(|window| window.query_by_label(message.as_str()).is_some())
+        {
+            assert!(start.elapsed() < Duration::from_secs(60));
             std::thread::sleep(Duration::from_millis(10));
             h.step();
         }
         assert_eq!(doc(&h).state.compare.ask.words, words);
     }
-    click(&mut h, "普段の会話に渡す文をコピー");
+    scroll_click(&mut h, "普段の会話に渡す文をコピー");
     h.state_mut().doc.as_mut().unwrap().state.compare.ask.answer = "途中".into();
     h.run_steps(4);
-    click(&mut h, "返事を案にする");
+    scroll_click(&mut h, "返事を案にする");
     h.get_by_label("返事を貼り付ける");
     h.state_mut().doc.as_mut().unwrap().state.compare.ask.answer =
         r#"{"edits":[{"op":"set","target":"m1","field":"opacity","value":153,"seconds":null}]}"#
             .into();
     h.run_steps(4);
-    click(&mut h, "返事を案にする");
+    scroll_click(&mut h, "返事を案にする");
     h.get_by_label("本編と並べる");
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 255);
 }

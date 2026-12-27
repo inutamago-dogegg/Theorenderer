@@ -48,9 +48,14 @@ impl View {
             self.last = self.fixed
         }
     }
-    pub(in crate::ui) fn keys(&mut self, ctx: &Context) {
+    pub(in crate::ui) fn keys(&mut self, ctx: &Context, motion_open: bool) {
         ctx.input(|i| {
             for (index, (key, bit, _)) in MODES.into_iter().enumerate() {
+                // 時間欄では J で前のキーへ移る。離したときもぼかしを切り替えない。
+                if motion_open && key == Key::J {
+                    self.held[index] = None;
+                    continue;
+                }
                 let pressed = i.events.iter().any(|event| match event {
                     Event::Key {
                         key: k,
@@ -272,11 +277,6 @@ impl Doc {
             s.view.camera = None;
         }
 
-        if s.playing && self.screen_id() == "canvas" {
-            self.editor.workspace().time += ui.input(|i| i.stable_dt) as f64;
-            self.refresh = true;
-            ui.ctx().request_repaint();
-        }
         if self.refresh {
             self.state.compare.view.revision += 1;
         }

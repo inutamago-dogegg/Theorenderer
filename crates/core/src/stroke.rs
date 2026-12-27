@@ -24,6 +24,15 @@ impl Editor {
         grid: Option<f32>,
     ) -> Result<(), &'static str> {
         let layer = self.selected()?;
+        let selected = &self.project.layers[layer];
+        if !selected.shown_at(self.project.workspace.time) {
+            return Err(Layer::OUTSIDE_CEL);
+        }
+        let grid = if selected.dot_size(self.project.size()).is_some() {
+            Some(1.)
+        } else {
+            grid
+        };
         let mut ancestor = self.project.layers[layer].parent;
         while let Some(id) = ancestor {
             let folder = self.project.layer(id)?;
@@ -71,9 +80,18 @@ impl Editor {
             return Err("ペンの位置を読み取れません。もう一度描いてください。");
         }
         let snap = |v: f32| s.grid.map_or(v, |g| ((v / g).floor() + 0.5) * g);
-        let [a, b] = s.last.map(snap);
+        let p = &mut self.project;
+        let (w, h) = p.layers[s.layer].dot_size(p.size()).unwrap_or(p.size());
+        let local = |[x, y]: [f32; 2]| {
+            [
+                x * (w as f32 / p.width as f32),
+                y * (h as f32 / p.height as f32),
+            ]
+            .map(snap)
+        };
+        let [a, b] = local(s.last);
         s.last = to;
-        let [x, y] = to.map(snap);
+        let [x, y] = local(to);
         let dx = x - a;
         let dy = y - b;
         let prev = s.pressure;
@@ -81,11 +99,10 @@ impl Editor {
         let r = s
             .grid
             .unwrap_or(s.brush.diameter * 0.5 * prev.max(s.pressure) + 0.5);
-        let p = &mut self.project;
         let protect = p.layers[s.layer].protect_alpha;
         let tiles = &mut p.layers[s.layer].tiles;
         // 線分からの距離で塗り、一筆の中では被覆率の最大値だけを使う。
-        for j in (b.min(y) - r) as u32..((b.max(y) + r).ceil() as u32).min(p.height) {
+        for j in (b.min(y) - r) as u32..((b.max(y) + r).ceil() as u32).min(h) {
             // この走査行から筆半径以内の線分だけを調べる。
             let (left, right) = if dy.abs() < f32::EPSILON {
                 (a.min(x), a.max(x))
@@ -94,7 +111,7 @@ impl Editor {
                 let (lo, hi) = (near(-r), near(r));
                 (lo.min(hi), lo.max(hi))
             };
-            for i in (left - r) as u32..((right + r).ceil() as u32).min(p.width) {
+            for i in (left - r) as u32..((right + r).ceil() as u32).min(w) {
                 let u = i as f32 + 0.5 - a;
                 let v = j as f32 + 0.5 - b;
                 let t =

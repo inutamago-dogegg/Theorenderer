@@ -28,7 +28,6 @@ pub(super) struct State {
     active: Option<Object>,
     picks: Picks,
     pictures: pictures::Pictures,
-    pub(super) playing: bool,
     focus: Option<Addr>,
 }
 pub(super) fn register(r: &mut Registry) {
@@ -45,7 +44,7 @@ fn name(p: &Project, id: Object) -> String {
                 Kind::Camera => "カメラ",
                 Kind::Sky => "空",
                 Kind::Object => "物体",
-                Kind::Material => "材質",
+                Kind::Material | Kind::Binding => "材質",
                 _ => "項目",
             },
             id.1
@@ -61,6 +60,14 @@ fn show(d: &mut Doc, ui: &mut Ui) {
     d.state.compare = s;
 }
 impl State {
+    pub(super) fn dragging(&self) -> bool {
+        self.drag.is_some() || self.pictures.drag.is_some()
+    }
+    pub(super) fn open_variant(&mut self, id: Object) {
+        self.active = Some(id);
+        self.focus = None;
+        self.pictures.side_by_side();
+    }
     pub(super) fn zoom(&self) -> f32 {
         if self.pictures.zoom == 0. {
             1.
@@ -112,7 +119,10 @@ impl State {
             if ui.button("AIに頼む").clicked() {
                 self.ask.open = true;
             }
-            if ui.button("別の案を作る").clicked() {
+            let create = ui.button("別の案を作る");
+            #[cfg(feature = "replay")]
+            replay::mark("別の案を作る", &create);
+            if create.clicked() {
                 let id = p.next_id(Kind::Variant);
                 let meta = Item::new(id, Some(stage));
                 match d
@@ -149,14 +159,31 @@ impl State {
                 })
             });
         });
+        let show_original = |ui: &mut Ui| {
+            if let Some(texture) = d.texture.filter(|_| !d.refresh) {
+                let (w, h) = p.size();
+                let size = vec2(w as f32, h as f32);
+                let (area, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+                let scale = (area.width() / size.x).min(area.height() / size.y);
+                ui.painter().rect_filled(area, 3., DARK);
+                ui.painter().image(
+                    texture,
+                    Rect::from_center_size(area.center(), size * scale),
+                    Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                    Color32::WHITE,
+                );
+            }
+        };
         let Some(id) = self.active else {
             ui.label("まだ案がありません。「別の案を作る」で今の絵を残して試せます。");
+            show_original(ui);
             return;
         };
         let Some(v) = p.variant(id).ok().filter(|_| ids.contains(&id)) else {
             if d.editor.project().variant(id).is_err() || p.variant(id).is_ok() {
                 ui.label("この案はありません。別の案を選ぶか、削除を元に戻してください。");
             }
+            show_original(ui);
             return;
         };
         if self
@@ -199,30 +226,34 @@ impl State {
             if ui.checkbox(&mut pin, "印を付ける").changed() {
                 d.apply_ops(vec![Op::Set(id.at("pinned"), Value::Bool(pin))]);
             }
-            if ui.button("案を捨てる").clicked() {
+            let discard = ui.button("案を捨てる");
+            #[cfg(feature = "replay")]
+            replay::mark("案を捨てる", &discard);
+            if discard.clicked() {
                 d.apply_ops(vec![Op::Remove(id)]);
             }
             ui.separator();
-            ui.label("時刻");
-            ui.separator();
-            if ui
-                .button(if self.playing { "停止" } else { "再生" })
-                .clicked()
-            {
-                self.playing = !self.playing
+            if !d.state.motion.open {
+                if ui
+                    .button(if d.state.playing { "停止" } else { "再生" })
+                    .clicked()
+                {
+                    motion::play(d);
+                }
+                let mut time = d.editor.project().workspace.time;
+                if ui
+                    .add(
+                        DragValue::new(&mut time)
+                            .range(0.0..=86400.)
+                            .speed(0.01)
+                            .fixed_decimals(2)
+                            .suffix(" 秒"),
+                    )
+                    .changed()
+                {
+                    motion::seek(d, time);
+                }
             }
-            let time = &mut d.editor.workspace().time;
-            if self.playing {
-                *time += ui.input(|i| i.stable_dt) as f64;
-                ui.ctx().request_repaint();
-            }
-            ui.add(
-                DragValue::new(time)
-                    .range(0.0..=86400.)
-                    .speed(0.01)
-                    .fixed_decimals(2)
-                    .suffix(" 秒"),
-            );
         });
         if self
             .rows
@@ -248,7 +279,12 @@ impl State {
         }
         self.pictures.show(
             ui,
-            &p,
+            (
+                &p,
+                d.texture.filter(|_| {
+                    !d.refresh && p.workspace.time == d.editor.project().workspace.time
+                }),
+            ),
             &right,
             (id, revision, d.editor.project().workspace.time),
             self.focus.as_ref(),
@@ -383,14 +419,15 @@ fn control(ui: &mut Ui, f: &fields::Field, v: &mut Value, title: &str) -> bool {
         Value::Bool(x) => ui.checkbox(x, title).changed(),
         Value::Number(x) if f.name == "opacity" && f.kind == Kind::Layer => {
             let mut percent = (*x * 100. / 255.).round();
-            let changed = ui
-                .add(
-                    Slider::new(&mut percent, 0.0..=100.)
-                        .integer()
-                        .suffix("%")
-                        .text(title),
-                )
-                .changed();
+            let slider = ui.add(
+                Slider::new(&mut percent, 0.0..=100.)
+                    .integer()
+                    .suffix("%")
+                    .text(title),
+            );
+            #[cfg(feature = "replay")]
+            replay::mark("案の濃さ", &slider);
+            let changed = slider.changed();
             if changed {
                 *x = (percent * 255. / 100.).round()
             }
@@ -448,6 +485,23 @@ fn axes(ui: &mut Ui, title: &str, x: &mut [f64]) -> bool {
     }
     changed
 }
+#[test]
+fn describe_sky_color_like_the_reference_palette() {
+    let sky = Object(Kind::Sky, 1).at("top");
+    let color = serde_json::json!([
+        0.10449956357479095,
+        0.1781381368637085,
+        0.28932276368141174,
+        1.0
+    ]);
+    assert_eq!(describe(Some(&color), &sky), "#5B7592");
+    let translucent = serde_json::json!([1.0, 0.0, 0.0, 0.5]);
+    assert_eq!(
+        describe(Some(&translucent), &sky),
+        "#FF0000（不透明度 50.0%）"
+    );
+}
+
 fn describe(x: Option<&serde_json::Value>, a: &Addr) -> String {
     let Some(x) = x else { return "なし".into() };
     if a.1.starts_with("$tile.") {
@@ -475,6 +529,21 @@ fn describe(x: Option<&serde_json::Value>, a: &Addr) -> String {
         }
         .into(),
         serde_json::Value::Number(n) => n.to_string().trim_end_matches(".0").into(),
+        serde_json::Value::Array(xs)
+            if xs.len() == 4
+                && xs.iter().all(serde_json::Value::is_number)
+                && fields::lookup(a).is_ok_and(|f| matches!(f.ty, fields::Type::Color)) =>
+        {
+            let [r, g, b] = [0, 1, 2].map(|i| {
+                eframe::egui::ecolor::gamma_u8_from_linear_f32(xs[i].as_f64().unwrap() as f32)
+            });
+            let alpha = xs[3].as_f64().unwrap();
+            let mut color = format!("#{r:02X}{g:02X}{b:02X}");
+            if alpha != 1. {
+                color += &format!("（不透明度 {:.1}%）", alpha * 100.);
+            }
+            color
+        }
         serde_json::Value::Array(xs) => xs
             .iter()
             .map(|x| describe(Some(x), a))
@@ -604,8 +673,8 @@ impl State {
                         };
                         d.select([a.0]);
                         if let Some(k) = key {
-                            self.playing = false;
-                            d.editor.workspace().time = k.time.seconds()
+                            d.state.playing = false;
+                            motion::seek(d, k.time.seconds())
                         }
                         let set = self.picks.entry(id).or_default();
                         if checked {
