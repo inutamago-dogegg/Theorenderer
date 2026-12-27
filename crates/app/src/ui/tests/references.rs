@@ -38,7 +38,7 @@ fn art() -> ColorImage {
     }
     img
 }
-fn pasted(h: &mut H) {
+pub(super) fn pasted(h: &mut H) {
     h.hover_at(pos2(310., 220.));
     h.step();
     h.event(Event::PasteImage(Arc::new(art())));
@@ -55,6 +55,20 @@ fn pasted(h: &mut H) {
     });
     wait(h, |app| app.doc.as_ref().unwrap().state.references.loaded());
 }
+#[test]
+fn escape_closes_references_before_cancelling_drawing() {
+    let mut h = ready();
+    key(&mut h, Key::Num2);
+    let d = h.state_mut().doc.as_mut().unwrap();
+    assert_eq!(d.screen_id(), "references");
+    d.state.drawing.mode = "pin";
+    d.cancel();
+    assert_eq!(d.screen_id(), "canvas");
+    assert_eq!(d.state.drawing.mode, "pin");
+    d.cancel();
+    assert_eq!(d.state.drawing.mode, "");
+}
+
 #[test]
 fn references_roundtrip() {
     let mut h = ready();
@@ -125,7 +139,7 @@ fn references_roundtrip() {
     assert_eq!(doc(&h).selection(), before);
     assert_eq!(doc(&h).editor.project().workspace.time, time);
 }
-fn opposite_pair(h: &mut H) {
+pub(super) fn opposite_pair(h: &mut H) {
     use theo_core::{Item, Op};
     let d = h.state_mut().doc.as_mut().unwrap();
     let p = d.editor.project();
@@ -511,14 +525,14 @@ fn references_try_one_color() {
     let frame = |p: &Project| r.frame_at(p, stage, 0.0.into()).unwrap();
     assert_ne!(frame(&reopened), frame(&v.overlay().unwrap()));
 }
-fn add_path(h: &mut H, path: &std::path::Path) {
+pub(super) fn add_path(h: &mut H, path: &std::path::Path) {
     h.hover_at(pos2(440., 300.));
     h.step();
     h.event(Event::Paste(path.to_string_lossy().into_owned()));
     h.run_steps(3);
     wait(h, |app| app.doc.as_ref().unwrap().state.references.loaded());
 }
-fn at(h: &mut H, t: f64) {
+pub(super) fn at(h: &mut H, t: f64) {
     wait(h, |app| {
         app.doc
             .as_ref()

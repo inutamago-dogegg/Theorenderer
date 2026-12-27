@@ -19,8 +19,18 @@ B(3) Texture2D<float4> normals : register(t2);
 B(4) Texture2D<float4> material : register(t3);
 B(5) Texture2D<float4> emission : register(t4);
 B(6) Texture2D<float4> occlusion : register(t5);
+#ifdef __spirv__
 B(7) SamplerState linearWrap : register(s0);
 B(8) SamplerComparisonState compareDepth : register(s1);
+#else
+// wgpu-hal 30 の DX12 は t0〜t5 の後に、この組のサンプラー番号を渡す。
+// 画面や別視点が先に作られると、番号は 0, 1 とは限らない。
+StructuredBuffer<uint> samplerIndices : register(t6);
+SamplerState filters[2048] : register(s0);
+SamplerComparisonState comparisons[2048] : register(s2048);
+#define linearWrap filters[samplerIndices[0]]
+#define compareDepth comparisons[samplerIndices[1]]
+#endif
 struct Input {
  float3 p:LOC0; float3 n:LOC1; float2 uv:LOC2;
  float4 x:LOC3; float4 y:LOC4; float4 z:LOC5; float4 w:LOC6;

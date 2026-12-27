@@ -35,16 +35,7 @@ pub(super) fn publish(
                     fs::create_dir(root)?
                 }
                 tiles::local(root)?;
-                let lock_path = root.join(".write.lock");
-                tiles::exists(&lock_path)?;
-                let file = File::options()
-                    .create(true)
-                    .truncate(false)
-                    .read(true)
-                    .write(true)
-                    .open(root.join(".write.lock"))?;
-                file.try_lock()?;
-                lock = Some(file);
+                lock = Some(WriteLock::acquire(root)?);
                 if let Some(l) = &lease {
                     l.verify(root)?;
                 }

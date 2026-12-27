@@ -15,6 +15,7 @@ fn main() {
                 "-arch",
                 arch,
                 "-fobjc-arc",
+                "-fblocks",
                 "-c",
                 "src/av.m",
                 "-o",

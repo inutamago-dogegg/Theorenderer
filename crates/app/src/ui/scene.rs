@@ -1,5 +1,7 @@
 use super::*;
+mod effects;
 mod look;
+mod motion;
 use glam::{EulerRot, Mat4, Quat, Vec3};
 use render::scene::{Scene, coast};
 use std::{collections::HashMap, io::Read};
@@ -11,11 +13,13 @@ pub(super) fn register(r: &mut Registry) {
         build: |n| coast::coast(n.into()).map_err(|e| e.to_string()),
     });
     r.screen("scene", "3D", draw);
-    r.receiver(incoming::Receiver {
-        target: incoming::Target::Screen("scene"),
-        kind: incoming::Kind::Glb,
-        run: imported,
-    });
+    for screen in ["canvas", "scene"] {
+        r.receiver(incoming::Receiver {
+            target: incoming::Target::Screen(screen),
+            kind: incoming::Kind::Glb,
+            run: imported,
+        });
+    }
 }
 const SHAPES: [(&str, &str); 6] = [
     ("球", "sphere"),
@@ -68,6 +72,7 @@ fn resolve(d: &Doc, id: Obj) -> Obj {
         .unwrap_or(id)
 }
 fn choose(d: &mut Doc, id: Obj, shift: bool, double: bool) {
+    d.state.screen = Some("scene");
     let mut pick = resolve(d, id);
     if double
         && d.displayed()
@@ -117,6 +122,14 @@ fn insert(d: &mut Doc, mut item: Item, replace: Option<Obj>) {
     if let Some(old) = replace {
         if old.0 != Kind::Object || p.item(old).is_err() {
             return;
+        }
+        for key in ["motionClip", "motionStart", "motionHold"] {
+            if p.item(old).unwrap().values.contains_key(key) {
+                ops.push(Op::Set(
+                    old.at(key),
+                    Value::Number(if key == "motionHold" { -1. } else { 0. }),
+                ));
+            }
         }
         for k in ["shape", "part", "model"] {
             if let Some(v) = item.values.get(k) {
@@ -169,10 +182,20 @@ fn insert(d: &mut Doc, mut item: Item, replace: Option<Obj>) {
             item.values.insert(k.into(), Value::Number(x as f64));
         }
     }
-    ops.push(Op::Create(item));
+    if matches!(item.values.get("part"),Some(Value::Text(part)) if part=="空へ続く階段") {
+        item.values.remove("part");
+        item = item
+            .with("shape", Value::Choice("group".into()))
+            .with("name", Value::Text("階段と手すり".into()));
+        ops.push(Op::Create(item));
+        ops.extend(coast::Preset::stair_parts(id, s).map(Op::Create));
+    } else {
+        ops.push(Op::Create(item));
+    }
     if id.0 == Kind::Camera {
         ops.push(Op::Set(s.at("camera"), Value::Ref(Some(id))))
     }
+    d.state.screen = Some("scene");
     apply(d, ops, vec![id]);
 }
 pub(super) fn validate_glb(file: &storage::AssetFile) -> Result<(), String> {
@@ -181,9 +204,20 @@ pub(super) fn validate_glb(file: &storage::AssetFile) -> Result<(), String> {
         .open_verified()
         .and_then(|mut f| f.read_to_end(&mut bytes))
         .is_err()
-        || render::scene::Model::read(&bytes, 0, 0.).is_empty()
     {
-        return Err("立体を読み込めません。別のGLBを選んでください".into());
+        return Err(
+            "立体を読み込めません。作品はそのままです。元のGLBを選び直してください。".into(),
+        );
+    }
+    let model = render::scene::Model::read(&bytes, 0, 0.);
+    if model.is_empty() {
+        if model.warnings.is_empty() {
+            return Err("GLBに表示できる面がありません。作品はそのままです。立体を選び、三角形の面を含めて書き出し直してください。".into());
+        }
+        return Err(format!(
+            "GLBの立体を読めません（{}）。作品はそのままです。圧縮を切り、三角形の面と画像を含めて書き出し直してください。",
+            model.warnings.join("、")
+        ));
     }
     Ok(())
 }
@@ -346,6 +380,13 @@ fn copies(d: &mut Doc, delete: bool) {
         {
             ops.push(Op::Remove(b.id))
         }
+        for e in p
+            .items(Kind::EffectUse)
+            .filter(|e| list.iter().any(|i| Some(i.id) == e.link("object")))
+        {
+            ops.extend(keys(e.id).map(|k| Op::DropKey(k.id)));
+            ops.push(Op::Remove(e.id));
+        }
         for i in list.into_iter().rev() {
             ops.push(Op::Remove(i.id))
         }
@@ -397,13 +438,24 @@ fn copies(d: &mut Doc, delete: bool) {
             ops.push(Op::Create(c.with("object", Value::Ref(Some(id)))))
         }
     }
+    for (n, (e, id)) in p
+        .items(Kind::EffectUse)
+        .filter_map(|e| Some((e, *map.get(&e.link("object")?)?)))
+        .enumerate()
+    {
+        let mut copy = e.clone();
+        copy.id = Obj(Kind::EffectUse, p.next_id(Kind::EffectUse).1 + n as u64);
+        ops.push(Op::Create(copy.with("object", Value::Ref(Some(id)))));
+    }
     apply(d, ops, next)
 }
 
 #[derive(Default)]
 pub struct State {
     panel: usize,
-    layers: bool,
+    pub(super) previous: Vec<Obj>,
+    scope: usize,
+    pub(super) audition: Option<usize>,
     image: Option<(Vec<Obj>, &'static str)>,
     painter: Option<render::scene::Painter>,
     thumbs: HashMap<usize, TextureHandle>,
@@ -411,7 +463,7 @@ pub struct State {
     search: String,
     replacing: Option<Obj>,
     file: Option<std::sync::mpsc::Receiver<Option<PathBuf>>>,
-    mode: usize,
+    pub(super) mode: usize,
     individual: bool,
     side: bool,
     orbit: Option<Mat4>,
@@ -420,6 +472,45 @@ pub struct State {
     drag: Option<Drag>,
     picture: Option<Picture>,
 }
+impl State {
+    #[cfg(test)]
+    pub(super) fn coast_ball(&self, rect: Rect) -> Pos2 {
+        project(
+            self.picture.as_ref().unwrap().scene.view_projection(),
+            rect,
+            Vec3::new(1.3, 4.25, -1.45),
+        )
+    }
+    pub(super) fn save_view(&self, layout: &mut serde_json::Value) {
+        layout["sceneView"] = serde_json::json!({
+            "side":self.side,
+            "orbit":self.orbit.map(|m|m.to_cols_array()),
+            "focus":self.focus.map(|v|v.to_array()),
+            "previous":self.previous,
+        });
+    }
+    pub(super) fn load_view(&mut self, layout: &serde_json::Value) {
+        let view = &layout["sceneView"];
+        self.side = view["side"].as_bool().unwrap_or(false);
+        self.previous = serde_json::from_value(view["previous"].clone()).unwrap_or_default();
+        self.orbit = serde_json::from_value::<[f32; 16]>(view["orbit"].clone())
+            .ok()
+            .map(|a| Mat4::from_cols_array(&a))
+            .filter(|m| m.is_finite() && m.inverse().is_finite());
+        self.focus = serde_json::from_value::<[f32; 3]>(view["focus"].clone())
+            .ok()
+            .map(Vec3::from_array)
+            .filter(|v| v.is_finite());
+    }
+    pub(super) fn has_motion(&self) -> bool {
+        self.picture.as_ref().is_some_and(|p| {
+            p.scene
+                .motions
+                .values()
+                .any(|m| m.clips.iter().any(|c| c.1 > 0.))
+        })
+    }
+}
 pub(super) fn escape(d: &mut Doc) {
     d.state.scene.last = None;
     if d.state.scene.drag.take().is_none() && !d.previewing() {
@@ -427,26 +518,42 @@ pub(super) fn escape(d: &mut Doc) {
         d.select(group)
     }
 }
-pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
-    for (i, n) in ["移動 W", "回転 E", "倍率 R"].iter().enumerate() {
-        ui.selectable_value(&mut d.state.scene.mode, i, *n);
+pub(super) fn activate(d: &mut Doc, mode: usize) {
+    d.cancel_mark();
+    d.state.drawing.drag = None;
+    d.state.scene.mode = mode;
+    if d.displayed()
+        .layers_in(d.displayed().selected_stage())
+        .any(|l| l.content == Content::Scene3D)
+    {
+        if d.screen_id() != "scene" {
+            let stage = d.displayed().selected_stage();
+            let mut previous = std::mem::take(&mut d.state.scene.previous);
+            previous.retain(|id| {
+                d.displayed()
+                    .item(*id)
+                    .is_ok_and(|item| item.stage == Some(stage))
+            });
+            d.select(previous);
+        }
+        d.state.screen = Some("scene");
+    } else {
+        d.error = "「追加」から動かす物を置いてください。".into();
     }
 }
-pub(super) fn toolbar(d: &mut Doc, ui: &mut Ui) {
-    if d.state.scene.side {
-        ui.label("Alt＋ドラッグで周回　中ドラッグで平行移動　Fで選択へ");
-    } else {
-        ui.label("Alt＋ホイールで手前・奥へ　Shiftで選び足す");
-    }
-    if d.state.scene.drag.is_some() {
-        ui.label("Ctrlで刻む　Escで戻す");
-    }
+pub(super) fn add_menu(d: &mut Doc, ui: &mut Ui) {
+    let _button = ui.menu_button("追加", |ui| menu(d, ui, None));
+    #[cfg(feature = "replay")]
+    super::replay::mark("追加", &_button.response);
 }
 pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 1.;
         ui.spacing_mut().button_padding.x = 3.;
-        for (i, title) in ["配置", "材質", "光と空", "撮影"].iter().enumerate() {
+        for (i, title) in ["配置", "材質", "光と空", "撮影", "効果"]
+            .iter()
+            .enumerate()
+        {
             ui.selectable_value(&mut d.state.scene.panel, i, *title);
         }
     });
@@ -455,6 +562,13 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
         .id_salt(d.state.scene.panel)
         .show(ui, |ui| {
             let ids = selected(d);
+            if d.state.scene.panel == 4 {
+                effects::panel(d, ui, ids);
+                return;
+            }
+            if d.state.scene.audition.take().is_some() {
+                d.cancel_preview();
+            }
             if d.state.scene.panel != 0 {
                 look::panel(d, ui, ids);
                 return;
@@ -467,8 +581,13 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                 ui.checkbox(&mut d.state.scene.individual, "それぞれの軸で変える");
             }
             if let [id] = ids.as_slice() {
-                let item = d.displayed().item(*id).unwrap();
-                ui.strong(name(item));
+                ui.horizontal_wrapped(|ui| {
+                    let item = d.displayed().item(*id).unwrap();
+                    ui.strong(name(item));
+                    if id.0 == Kind::Object {
+                        ui.menu_button("形を差し替える", |ui| menu(d, ui, Some(*id)));
+                    }
+                });
                 if id.0 == Kind::Camera && ui.button("このカメラで撮る").clicked() {
                     d.apply_ops(vec![Op::Set(
                         d.displayed().selected_stage().at("camera"),
@@ -476,10 +595,13 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                     )])
                 }
                 if id.0 == Kind::Object {
-                    ui.menu_button("形を差し替える", |ui| menu(d, ui, Some(*id)));
+                    ui.scope(|ui| motion::panel(d, ui, *id));
                 }
             }
             ui.horizontal_wrapped(|ui| {
+                if ui.button("選んだ物の案を頼む").clicked() {
+                    d.state.compare.ask.open = true;
+                }
                 if ui.button("複製").clicked() {
                     copies(d, false)
                 }
@@ -504,6 +626,9 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                     "shape"
                         | "part"
                         | "model"
+                        | "motionClip"
+                        | "motionStart"
+                        | "motionHold"
                         | "parent"
                         | "fixed"
                         | "visible"
@@ -521,14 +646,6 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
         });
 }
 pub(super) fn tree(d: &mut Doc, ui: &mut Ui) {
-    ui.horizontal(|ui| {
-        ui.selectable_value(&mut d.state.scene.layers, false, "物体");
-        ui.selectable_value(&mut d.state.scene.layers, true, "重なり");
-    });
-    if d.state.scene.layers {
-        d.layers(ui);
-        return;
-    }
     let ids = roots(d);
     let can_group = !ids.is_empty() && ids.iter().all(|x| x.0 == Kind::Object);
     let can_split = can_group
@@ -536,7 +653,7 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui) {
             .items(Kind::Object)
             .any(|i| i.link("parent").is_some_and(|a| ids.contains(&a)));
     ui.horizontal_wrapped(|ui| {
-        ui.strong("物の一覧");
+        ui.strong("3Dの物");
         if ui
             .add_enabled(can_group, Button::new("組にする"))
             .on_hover_text("Ctrl+G")
@@ -572,7 +689,7 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui) {
         .collect();
     items.sort_by(|a, b| a.0.cmp(&b.0));
     let sel = selected(d);
-    ScrollArea::vertical().show(ui, |ui| {
+    ui.scope(|ui| {
         for (path, id, title, visible, fixed) in items {
             ui.push_id(id, |ui| {
                 ui.horizontal(|ui| {
@@ -581,7 +698,19 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui) {
                             ("visible", visible, "隠す", "表示"),
                             ("fixed", fixed, "解除", "固定"),
                         ] {
-                            if ui.small_button(if flag { on } else { off }).clicked() {
+                            let kind = if key == "visible" {
+                                doc::layers::Icon::Eye(flag)
+                            } else {
+                                doc::layers::Icon::Lock(flag)
+                            };
+                            if doc::layers::icon(
+                                ui,
+                                kind,
+                                &format!("{}を{}", title, if flag { on } else { off }),
+                                true,
+                            )
+                            .clicked()
+                            {
                                 d.apply_ops(vec![Op::Set(id.at(key), Value::Bool(!flag))])
                             }
                         }
@@ -611,7 +740,10 @@ fn menu(d: &mut Doc, ui: &mut Ui, old: Option<Obj>) {
     let cam = p.next_id(Kind::Camera);
     ui.horizontal_wrapped(|ui| {
         for (label, shape) in SHAPES {
-            if ui.button(label).clicked() {
+            let button = ui.button(label);
+            #[cfg(feature = "replay")]
+            super::replay::mark(label, &button);
+            if button.clicked() {
                 insert(
                     d,
                     Item::new(id, Some(s))
@@ -709,7 +841,9 @@ struct Picture {
     stamp: (u64, f64, Mat4, u32, bool),
     scene: Scene,
     side: Scene,
-    tex: TextureHandle,
+    tex: Option<TextureHandle>,
+    outlines: HashMap<Obj, Vec<Pos2>>,
+    region: Option<(Rect, Rect)>,
     cam: Mat4,
     work: Mat4,
 }
@@ -754,12 +888,13 @@ impl State {
             && pic.scene.update_transforms(f).is_ok()
             && pic.side.update_transforms(f).is_ok()
         {
-            if self.side || self.orbit.is_some() {
+            pic.outlines.clear();
+            if let Some(tex) = &mut pic.tex {
                 let pixels = g
-                    .rgba(&pic.side, w, pic.tex.resolution()[1] as u32)
+                    .rgba(&pic.side, w, tex.resolution()[1] as u32)
                     .map_err(|e| e.to_string())?;
-                pic.tex.set(
-                    ColorImage::from_rgba_unmultiplied(pic.tex.resolution(), &pixels),
+                tex.set(
+                    ColorImage::from_rgba_unmultiplied(tex.resolution(), &pixels),
                     Default::default(),
                 );
             }
@@ -814,14 +949,24 @@ impl State {
             })
             .chain(missing.clone())
             .collect();
-        let side = Scene::from_frame_with(f, w, h, &files, &settings).map_err(|e| e.to_string())?;
-        let pixels = g.rgba(&side, w, h).map_err(|e| e.to_string())?;
-        let tex = ui.ctx().load_texture(
-            "シーン",
-            ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &pixels),
-            Default::default(),
-        );
+        let side = if w > 1 {
+            Scene::from_frame_with(f, w, h, &files, &settings).map_err(|e| e.to_string())?
+        } else {
+            scene.clone()
+        };
+        let tex = if w > 1 {
+            let pixels = g.rgba(&side, w, h).map_err(|e| e.to_string())?;
+            Some(ui.ctx().load_texture(
+                "シーン",
+                ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &pixels),
+                Default::default(),
+            ))
+        } else {
+            None
+        };
         self.picture = Some(Picture {
+            outlines: Default::default(),
+            region: None,
             stamp,
             scene,
             side,
@@ -895,7 +1040,14 @@ fn movement(drag: &Drag, delta: Vec2, mut v: Vec3, snap: bool, individual: bool)
             _ => Mat4::from_translation(v) * m,
         };
         if drag.mode == 0 {
-            ops.extend(vector(id, POS, (inv * next).w_axis.truncate()))
+            // 横へ動かしただけで、高さの途中にキーや手直しを足さない。
+            let before = (inv * m).w_axis.truncate();
+            let after = (inv * next).w_axis.truncate();
+            for (i, field) in POS.into_iter().enumerate() {
+                if before[i] != after[i] {
+                    ops.push(Op::Set(id.at(field), Value::Number(f64::from(after[i]))));
+                }
+            }
         } else {
             ops.extend(local_ops(id, inv * next))
         }
@@ -996,6 +1148,7 @@ fn handles(ui: &Ui, r: Rect, m: Mat4, c: Vec3, mode: usize, q: Pos2) -> usize {
     p.circle_filled(o, 5., Color32::WHITE);
     if o.distance(q) < 7. { 7 } else { mask }
 }
+
 fn draw(d: &mut Doc, ui: &mut Ui) {
     if let Some(rx) = &d.state.scene.file {
         if let Ok(path) = rx.try_recv() {
@@ -1038,32 +1191,72 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
             copies(d, true)
         }
     }
-    ui.horizontal_wrapped(|ui| {
-        ui.menu_button("追加", |ui| menu(d, ui, None));
-        let old_side = d.state.scene.side;
-        ui.selectable_value(&mut d.state.scene.side, false, "完成画面");
-        ui.selectable_value(&mut d.state.scene.side, true, "シーン");
-        if old_side != d.state.scene.side {
-            d.state.scene.last = None;
-        }
-        if d.state.scene.side && ui.button("視点を戻す").clicked() {
-            d.state.scene.orbit = None;
-            d.state.scene.last = None;
-            d.state.scene.focus = None
-        }
-        if !d.state.groups.is_empty() && ui.button("組の外へ").clicked() {
-            escape(d)
-        }
-    });
+    draw_image(d, ui, keys);
+}
+pub(super) fn toolbar(d: &mut Doc, ui: &mut Ui) {
+    let old_side = d.state.scene.side;
+    ui.selectable_value(&mut d.state.scene.side, false, "完成画面");
+    ui.selectable_value(&mut d.state.scene.side, true, "シーン");
+    if d.state.scene.has_motion()
+        && !d.state.motion.open
+        && ui
+            .button(if d.state.playing {
+                "作品を止める"
+            } else {
+                "作品を再生"
+            })
+            .clicked()
+    {
+        super::motion::play(d);
+    }
+    if old_side != d.state.scene.side {
+        d.state.scene.last = None;
+    }
+    if d.state.scene.side && ui.button("視点を戻す").clicked() {
+        d.state.scene.orbit = None;
+        d.state.scene.last = None;
+        d.state.scene.focus = None
+    }
+    if !d.state.groups.is_empty() && ui.button("組の外へ").clicked() {
+        escape(d)
+    }
+    if ui.available_width() < 265. {
+        return;
+    }
+    if d.state.scene.drag.is_some() {
+        ui.label("Ctrlで刻む　Escで戻す");
+    } else if d.state.scene.side {
+        ui.label("Alt＋ドラッグで周回　中ドラッグで平行移動　Fで選択へ");
+    } else {
+        ui.label("Alt＋ホイールで手前・奥へ　Shiftで選び足す");
+    }
+}
+fn draw_image(d: &mut Doc, ui: &mut Ui, keys: bool) {
     let (area, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
     ui.painter().rect_filled(area, 0., DARK);
     let p = d.displayed().clone();
     let (w, h) = p.size();
     let size = vec2(w as f32, h as f32);
-    let r = Rect::from_center_size(
-        area.center(),
-        size * (area.width() / size.x).min(area.height() / size.y),
-    );
+    let scale = ui.pixels_per_point();
+    let fit = ((area.width() - 16.) / size.x)
+        .min((area.height() - 16.) / size.y)
+        .max(0.01);
+    if d.fit {
+        let ws = d.editor.workspace();
+        ws.zoom = fit * scale;
+        ws.pan = [0.; 2];
+        d.fit = false;
+    }
+    let ws = &d.editor.project().workspace;
+    let r = if d.state.scene.side {
+        Rect::from_center_size(area.center(), size * fit)
+    } else {
+        let extent = size * ws.zoom / scale;
+        Rect::from_min_size(
+            ((area.center() + Vec2::from(ws.pan) - extent * 0.5) * scale).round() / scale,
+            extent,
+        )
+    };
     if r.width() < 2. || r.height() < 2. {
         return;
     }
@@ -1077,20 +1270,25 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
         return;
     };
     let side = d.state.scene.side;
+    let thumb = size * (area.width() * 0.24 / size.x).min(area.height() * 0.25 / size.y);
+    let small = Rect::from_min_size(area.max - thumb - Vec2::splat(9.), thumb);
+    let show_small = side || d.state.scene.panel != 4;
     if let Err(e) = d.state.scene.refresh(
         &p,
         f,
         ui,
         if side {
             r.width().clamp(100., 1600.) as u32
+        } else if show_small {
+            thumb.x.clamp(2., 1600.) as u32
         } else {
-            256
+            1
         },
     ) {
         d.error = e;
         return;
     }
-    let Some(pic) = d.state.scene.picture.take() else {
+    let Some(mut pic) = d.state.scene.picture.take() else {
         ui.painter().text(
             area.center(),
             Align2::CENTER_CENTER,
@@ -1100,11 +1298,14 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
         );
         return;
     };
-    let thumb = size * (area.width() * 0.24 / size.x).min(area.height() * 0.25 / size.y);
-    let small = Rect::from_min_size(area.max - thumb - Vec2::splat(9.), thumb);
-    for (rect, work) in [(r, side), (small, !side)] {
+    for (rect, work) in [(r, side)]
+        .into_iter()
+        .chain(show_small.then_some((small, !side)))
+    {
         if work && (side || d.state.scene.orbit.is_some() || d.state.scene.drag.is_none()) {
-            paint_image(ui, &pic.tex, rect)
+            if let Some(tex) = &pic.tex {
+                paint_image(ui, tex, rect);
+            }
         } else if let Some(t) = d.texture {
             ui.painter().image(
                 t,
@@ -1115,28 +1316,76 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
         }
     }
     let resp = ui.interact(r, ui.scope_id().with("picture"), Sense::click_and_drag());
-    ui.painter()
-        .rect_stroke(small, 2., (1., WHITE), StrokeKind::Outside);
-    ui.painter().text(
-        small.left_top(),
-        Align2::LEFT_BOTTOM,
-        if side { "完成画面" } else { "シーン" },
-        FontId::proportional(13.),
-        WHITE,
-    );
-    if ui
-        .interact(small, ui.scope_id().with("swap"), Sense::click())
-        .clicked()
+    if show_small {
+        ui.painter()
+            .rect_stroke(small, 2., (1., WHITE), StrokeKind::Outside);
+        let caption = ui.painter().layout_no_wrap(
+            if side { "完成画面" } else { "シーン" }.into(),
+            FontId::proportional(13.),
+            WHITE,
+        );
+        let pos = small.left_top() + vec2(4., -caption.size().y - 3.);
+        ui.painter().rect_filled(
+            Rect::from_min_size(pos, caption.size()).expand2(vec2(4., 2.)),
+            2.,
+            DARK,
+        );
+        ui.painter().galley(pos, caption, WHITE);
+    }
+    if show_small
+        && ui
+            .interact(small, ui.scope_id().with("swap"), Sense::click())
+            .clicked()
     {
         d.state.scene.side = !side;
         d.state.scene.last = None
     } else {
-        interact(d, ui, &pic, f, resp, keys)
+        interact(d, ui, &mut pic, f, resp, keys)
     }
     d.state.scene.picture = Some(pic);
 }
 
-fn interact(d: &mut Doc, ui: &Ui, pic: &Picture, f: &theo_core::Frame, resp: Response, keys: bool) {
+// 三角形が覆う区間を走査線ごとに集める。穴のある形も外周と同じように縁取る。
+fn outline(clip: Rect, scene: &Scene, id: Obj, r: Rect) -> Vec<Pos2> {
+    let mut edge = Vec::new();
+    if !clip.is_positive() {
+        return edge;
+    }
+    let w = clip.width().ceil() as usize + 2;
+    let h = clip.height().ceil() as usize + 2;
+    let mut mask = vec![false; w * h];
+    for tri in scene.projected_triangles(id) {
+        let mut v = tri.map(|p| r.center() - clip.min + vec2(p.x, -p.y) * r.size() * 0.5);
+        v.sort_by(|a, b| a.y.total_cmp(&b.y));
+        let [a, b, c] = v;
+        for y in (a.y.ceil() as usize)..(c.y.ceil() as usize).min(h - 2) {
+            let x = |a: Vec2, b: Vec2| {
+                (a.x + (b.x - a.x) * (y as f32 - a.y) / (b.y - a.y)).ceil() as usize
+            };
+            let l = x(a, c);
+            let u = if (y as f32) < b.y { x(a, b) } else { x(b, c) };
+            let row = (y + 1) * w + 1;
+            mask[row + l.min(u).min(w - 2)..row + l.max(u).min(w - 2)].fill(true);
+        }
+    }
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            let i = y * w + x;
+            if mask[i] && !(mask[i - 1] && mask[i + 1] && mask[i - w] && mask[i + w]) {
+                edge.push(clip.min + vec2(x as f32 - 0.5, y as f32 - 0.5));
+            }
+        }
+    }
+    edge
+}
+fn interact(
+    d: &mut Doc,
+    ui: &Ui,
+    pic: &mut Picture,
+    f: &theo_core::Frame,
+    resp: Response,
+    keys: bool,
+) {
     let r = resp.rect;
     d.rect = r;
     let side = d.state.scene.side;
@@ -1217,13 +1466,33 @@ fn interact(d: &mut Doc, ui: &Ui, pic: &Picture, f: &theo_core::Frame, resp: Res
         }
         d.apply_ops(ops)
     }
-    for id in &ids {
-        let o = project(m, r, world(f, *id).w_axis.truncate());
-        if r.contains(o) {
-            ui.painter().circle_stroke(o, 8., (1.5, Color32::WHITE));
+    let show_handles = side || d.state.scene.panel != 4 || resp.hovered() || resp.dragged();
+    if show_handles {
+        let clip = ui.clip_rect().intersect(r);
+        if pic.region != Some((clip, r)) {
+            pic.region = Some((clip, r));
+            pic.outlines.clear();
+        }
+        pic.outlines.retain(|id, _| ids.contains(id));
+        let paint = ui.painter_at(clip);
+        for id in &ids {
+            let edge = pic
+                .outlines
+                .entry(*id)
+                .or_insert_with(|| outline(clip, scene, *id, r));
+            for &point in edge.iter() {
+                paint.circle_filled(point, 1.2, RED);
+            }
+            let o = project(m, r, world(f, *id).w_axis.truncate());
+            if r.contains(o) {
+                ui.painter().circle_stroke(o, 8., (1.5, Color32::WHITE));
+            }
         }
     }
-    let mask = if !ids.is_empty() && m.project_point3(c).is_finite() && r.contains(project(m, r, c))
+    let mask = if show_handles
+        && !ids.is_empty()
+        && m.project_point3(c).is_finite()
+        && r.contains(project(m, r, c))
     {
         handles(ui, r, m, c, d.state.scene.mode, start)
     } else {
@@ -1309,7 +1578,11 @@ fn interact(d: &mut Doc, ui: &Ui, pic: &Picture, f: &theo_core::Frame, resp: Res
         } else if resp.dragged() || resp.drag_stopped() {
             let v = constrained(m, r, drag.pivot, drag.start, q, drag.mask);
             let ops = movement(drag, q - drag.start, v, mods.ctrl, d.state.scene.individual);
-            d.preview_ops(ops)
+            if ops.is_empty() {
+                d.cancel_preview()
+            } else if let Some(ops) = super::motion::transform(d, ops) {
+                d.preview_ops(ops)
+            }
         }
         if resp.drag_stopped() {
             d.state.scene.drag = None;
@@ -1321,13 +1594,108 @@ fn interact(d: &mut Doc, ui: &Ui, pic: &Picture, f: &theo_core::Frame, resp: Res
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui_kittest::{Harness, kittest::Queryable};
+    use egui_kittest::{
+        Harness,
+        kittest::{NodeT, Queryable},
+    };
     fn doc(p: Project) -> Doc {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        // 並列の試験では作品 ID に使う時刻が重なることがある。
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../target/scene-tests")
-            .join(&p.project_id);
+            .join(format!("{}-{n}", p.project_id));
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         Doc::new(path, p, false)
+    }
+
+    #[test]
+    fn effects_save_order_and_zero() {
+        let mut paper = Project::new("色を比べる".into(), 64, 40).unwrap();
+        paper.white = true;
+        let mut d = doc(paper);
+        let s = d.displayed().selected_stage();
+        let r = render::Renderer::new().unwrap();
+        let original = r.frame(d.displayed(), 0.).unwrap();
+        d.apply_ops(effects::add(d.displayed(), &[s], 19));
+        let id = render::effects::stack(d.displayed(), s)[0].id;
+        assert_ne!(r.frame(d.displayed(), 0.).unwrap(), original);
+        look::set(&mut d, &[id], "strength", Value::Number(0.));
+        assert_eq!(r.frame(d.displayed(), 0.).unwrap(), original);
+        look::set(&mut d, &[id], "strength", Value::Number(1.));
+        d.apply_ops(effects::add(d.displayed(), &[s], 15));
+        let a = r.frame(d.displayed(), 0.).unwrap();
+        d.apply_ops(effects::reorder(d.displayed(), &[s], 15, -1));
+        let b = r.frame(d.displayed(), 0.).unwrap();
+        assert_ne!(a, b);
+        d.write(Mode::Create);
+        let ctx = Context::default();
+        while d.waiting() {
+            d.poll(&ctx);
+            std::thread::sleep(Duration::from_millis(10))
+        }
+        assert!(d.error.is_empty(), "{}", d.error);
+        let p = storage::open(&d.path).unwrap();
+        let stack = render::effects::stack(&p, s);
+        assert_eq!(stack.len(), 2);
+        assert_eq!(stack[1].id, id);
+        assert_eq!(b, r.frame(&p, 0.).unwrap());
+    }
+    #[test]
+    fn history_applies_following_effect_only_once() {
+        let mut paper = Project::new("残像の色".into(), 65, 40).unwrap();
+        paper.white = true;
+        let mut d = doc(paper);
+        let stage = d.displayed().selected_stage();
+        let r = render::Renderer::new().unwrap();
+        for k in [8, 19] {
+            d.apply_ops(effects::add(d.displayed(), &[stage], k));
+        }
+        assert_eq!(render::effects::stack(d.displayed(), stage).len(), 2);
+        let black = r.frame(d.displayed(), 0.).unwrap();
+        assert_eq!(&black[..4], &[0, 0, 0, 255]);
+        assert_eq!(r.frame(d.displayed(), 1.).unwrap(), black);
+    }
+
+    #[test]
+    fn trace_effect_scopes() {
+        let mut d = doc(Project::new("球の縁".into(), 128, 72).unwrap());
+        let stage = d.displayed().selected_stage();
+        let ball = d.displayed().next_id(Kind::Object);
+        insert(
+            &mut d,
+            Item::new(ball, Some(stage)).with("shape", Value::Choice("sphere".into())),
+            None,
+        );
+        d.apply_ops(look::assign(d.displayed(), &[ball], None));
+        let layer = d
+            .displayed()
+            .layers_in(stage)
+            .find(|l| l.content == Content::Scene3D)
+            .unwrap()
+            .uid();
+        for (owner, k) in [(ball, 13), (layer, 4), (stage, 21)] {
+            d.apply_ops(effects::add(d.displayed(), &[owner], k));
+        }
+        let p = d.displayed();
+        let mut cache = Default::default();
+        let f = theo_core::evaluate(p, stage, 0.0.into(), &mut cache).unwrap();
+        let scene = Scene::from_frame(f, 128, 72, &HashMap::new()).unwrap();
+        let at = scene.view_projection().project_point3(Vec3::ZERO);
+        let trace = scene.trace(p, f, 0.5 + at.x * 0.5, 0.5 - at.y * 0.5);
+        let outside = scene.trace(p, f, -0.1, 0.5);
+        assert!(outside.effects.is_empty() && outside.lights.is_empty());
+        assert_eq!(trace.object, Some(ball));
+        assert_eq!(trace.materials.len(), 1);
+        assert_eq!(
+            trace.effects,
+            [ball, layer, stage].map(|o| render::effects::stack(p, o)[0].id)
+        );
+        let r = render::Renderer::new().unwrap();
+        let before = r.frame(p, 0.).unwrap();
+        look::set(&mut d, &trace.effects, "enabled", Value::Bool(false));
+        assert!(before != r.frame(d.displayed(), 0.).unwrap());
     }
 
     #[test]
@@ -1479,6 +1847,111 @@ mod tests {
         assert_eq!(selected(&d), [outer]);
     }
     #[test]
+    fn stairs_and_surface_in_both_projects() {
+        for p in [
+            Project::new("階段".into(), 640, 360).unwrap(),
+            coast::coast("海岸".into()).unwrap(),
+        ] {
+            let mut d = doc(p);
+            let stage = d.displayed().selected_stage();
+            if d.displayed().items(Kind::Object).next().is_none() {
+                let id = d.displayed().next_id(Kind::Object);
+                insert(&mut d, coast::catalog()[4].object(id, stage), None);
+            }
+            let find = |label: &str| {
+                d.displayed()
+                    .items(Kind::Object)
+                    .find(|i| name(i) == label)
+                    .unwrap()
+                    .id
+            };
+            let stairs = find("空へ続く階段");
+            let rail = find("階段の手すり");
+            let group_id = parent(d.displayed(), stairs).unwrap();
+            assert_eq!(parent(d.displayed(), rail), Some(group_id));
+            let before = d.displayed().item(stairs).unwrap().clone();
+            choose(&mut d, rail, false, false);
+            assert_eq!(selected(&d), [group_id]);
+            choose(&mut d, rail, false, true);
+            assert_eq!(selected(&d), [rail]);
+            look::set(&mut d, &[rail], "position.y", Value::Number(0.25));
+            escape(&mut d);
+            assert_eq!(selected(&d), [group_id]);
+            assert_eq!(d.displayed().item(stairs).unwrap(), &before);
+            let mut ids = vec![];
+            for (label, shape) in SHAPES {
+                let id = d.displayed().next_id(Kind::Object);
+                insert(
+                    &mut d,
+                    Item::new(id, Some(stage))
+                        .with("name", Value::Text(label.into()))
+                        .with("shape", Value::Choice(shape.into())),
+                    None,
+                );
+                ids.push(id);
+            }
+            let sphere = ids[0];
+            let key = theo_core::Key::new(1, sphere.at(ROT[1]), 0.0.into(), Value::Number(30.));
+            d.apply_ops(vec![
+                Op::PutKey(key.clone()),
+                Op::Set(sphere.at(SCALE[0]), Value::Number(1.5)),
+            ]);
+            let tree = coast::catalog()
+                .iter()
+                .find(|p| p.name == "黄葉の木・左")
+                .unwrap();
+            let next = d.displayed().next_id(Kind::Object);
+            insert(&mut d, tree.object(next, stage), Some(sphere));
+            assert_eq!(d.displayed().keys(&sphere.at(ROT[1])), &[key]);
+            assert_eq!(
+                d.displayed().item(sphere).unwrap().values[SCALE[0]],
+                Value::Number(1.5)
+            );
+            let pair = &ids[..2];
+            d.apply_ops(look::assign(d.displayed(), pair, None));
+            let bindings: Vec<_> = d
+                .displayed()
+                .items(Kind::Binding)
+                .filter(|b| b.link("object").is_some_and(|o| pair.contains(&o)))
+                .map(|b| b.id)
+                .collect();
+            assert_eq!(bindings.len(), 2);
+            let mat = d
+                .displayed()
+                .item(bindings[0])
+                .unwrap()
+                .link("material")
+                .unwrap();
+            look::set(
+                &mut d,
+                &bindings[..1],
+                "color",
+                Value::Color([1., 0., 0., 1.]),
+            );
+            look::set(&mut d, &[mat], "roughness", Value::Number(0.6));
+            let rows = d.rows_for(bindings);
+            assert!(rows.iter().any(|r| r.field.name == "color" && r.mixed));
+            assert!(
+                rows.iter().any(|r| r.field.name == "roughness"
+                    && !r.mixed
+                    && r.value == Value::Number(0.6))
+            );
+            for k in [19, 15] {
+                d.apply_ops(effects::add(d.displayed(), pair, k));
+            }
+            d.apply_ops(effects::reorder(d.displayed(), pair, 15, -1));
+            for &id in pair {
+                let list = render::effects::stack(d.displayed(), id);
+                assert_eq!(list.len(), 2);
+                assert_eq!(render::effects::kind(d.displayed(), list[0]), Some(15));
+                let remove = list[0].id;
+                d.apply_ops(vec![Op::Remove(remove)]);
+                assert_eq!(render::effects::stack(d.displayed(), id).len(), 1);
+            }
+            assert!(d.error.is_empty(), "{}", d.error);
+        }
+    }
+    #[test]
     fn arrange() {
         let mut d = doc(Project::new("試す".into(), 640, 360).unwrap());
         let s = d.displayed().selected_stage();
@@ -1529,6 +2002,9 @@ mod tests {
             pivot: Vec3::ZERO,
             mode: 0,
         };
+        let horizontal = movement(&drag, Vec2::ZERO, Vec3::X, false, false);
+        assert!(matches!(horizontal.as_slice(), [Op::Set(addr, _)] if *addr == a.at(POS[0])));
+        assert!(movement(&drag, Vec2::ZERO, Vec3::ZERO, false, false).is_empty());
         d.preview_ops(movement(&drag, Vec2::ZERO, Vec3::splat(0.32), true, false));
         assert_eq!(
             d.displayed().item(a).unwrap().values[POS[2]],
@@ -1576,6 +2052,7 @@ mod tests {
         };
         d.write(Mode::Create);
         wait(&mut d);
+        assert!(d.error.is_empty(), "{}", d.error);
         let path = d.path.with_extension("png");
         let keys = [
             "image",
@@ -1623,6 +2100,7 @@ mod tests {
         assert!(before != after);
         d.write(Mode::Save);
         wait(&mut d);
+        assert!(d.error.is_empty(), "{}", d.error);
         let p = storage::open(&d.path).unwrap();
         assert!(
             keys.iter()
@@ -1648,6 +2126,71 @@ mod tests {
         assert!(again == reopened, "再描画で画像の繰り返しが変わった");
         assert!(fresh == reopened, "保存した絵と再描画が違う");
         assert!(after == reopened, "編集直後と再読込が違う");
+    }
+    fn moving_glb(with_extension: bool) -> Vec<u8> {
+        let mut data: Vec<u8> = [0., 0., 0., 1., 0., 0., 0., 1., 0.]
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect();
+        data.extend([0; 12]);
+        for _ in 0..3 {
+            data.extend([1., 0., 0., 0.].into_iter().flat_map(f32::to_le_bytes));
+        }
+        data.extend(
+            [0., 4., 0., 0., 0., 1., 0., 0., 0., 0., 0., 0., 1., 0.]
+                .into_iter()
+                .flat_map(f32::to_le_bytes),
+        );
+        let mut json = serde_json::json!({
+        "asset":{"version":"2.0"},"scenes":[{"nodes":[0,1]}],"nodes":[{"mesh":0,"skin":0},{}],
+        "skins":[{"joints":[1]}],"meshes":[{"primitives":[{"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2}}]}],
+        "buffers":[{"byteLength":data.len()}],"bufferViews":[],"accessors":[],"animations":[]
+        });
+        for (i, (offset, len, kind, count)) in [
+            (0, 36, "VEC3", 3),
+            (36, 12, "VEC4", 3),
+            (48, 48, "VEC4", 3),
+            (96, 8, "SCALAR", 2),
+            (104, 24, "VEC3", 2),
+            (128, 24, "VEC3", 2),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            json["bufferViews"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({"buffer":0,"byteOffset":offset,"byteLength":len}));
+            json["accessors"].as_array_mut().unwrap().push(serde_json::json!({"bufferView":i,"componentType":if i==1{5121}else{5126},"count":count,"type":kind}));
+        }
+        if with_extension {
+            json["extensionsUsed"] = serde_json::json!(["KHR_materials_unlit"]);
+            json["materials"] = serde_json::json!([{"extensions":{"KHR_materials_unlit":{}}}]);
+            json["meshes"][0]["primitives"][0]["material"] = serde_json::json!(0);
+        }
+        for (i, title) in ["横へ", "上へ"].into_iter().enumerate() {
+            json["animations"].as_array_mut().unwrap().push(serde_json::json!({"name":title,"samplers":[{"input":3,"output":4+i}],"channels":[{"sampler":0,"target":{"node":1,"path":"translation"}}]}));
+        }
+        let mut json = serde_json::to_vec(&json).unwrap();
+        json.resize(json.len().next_multiple_of(4), 32);
+        let mut out: Vec<_> = [
+            0x46546c67,
+            2,
+            (28 + json.len() + data.len()) as u32,
+            json.len() as u32,
+            0x4e4f534a,
+        ]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+        out.extend(json);
+        out.extend(
+            [data.len() as u32, 0x004e4942]
+                .into_iter()
+                .flat_map(u32::to_le_bytes),
+        );
+        out.extend(data);
+        out
     }
     #[test]
     fn glb_drop_and_reopen() {
@@ -1676,11 +2219,21 @@ mod tests {
             ));
             wait(d);
         };
-        fs::write(&path, super::super::tests::triangle_glb()).unwrap();
+        fs::write(&path, moving_glb(false)).unwrap();
         drop_file(&mut d);
         assert_eq!(selected(&d).len(), 1, "{}", d.error);
         let id = selected(&d)[0];
         let asset = d.displayed().item(id).unwrap().link("model").unwrap();
+        d.apply_ops(vec![
+            Op::Set(id.at("motionClip"), Value::Number(1.)),
+            Op::Set(id.at("motionHold"), Value::Number(0.5)),
+        ]);
+        d.history(true);
+        assert_eq!(
+            d.displayed().read_value(&id.at("motionHold")).unwrap(),
+            Value::Number(-1.)
+        );
+        d.history(false);
         let revision = d.displayed().revision;
         fs::write(&path, b"broken").unwrap();
         drop_file(&mut d);
@@ -1691,6 +2244,14 @@ mod tests {
         wait(&mut d);
         let reopened = storage::open(&d.path).unwrap();
         assert_eq!(reopened.item(id).unwrap().link("model"), Some(asset));
+        assert_eq!(
+            reopened.item(id).unwrap().values["motionHold"],
+            Value::Number(0.5)
+        );
+        assert_eq!(
+            reopened.item(id).unwrap().values["motionClip"],
+            Value::Number(1.)
+        );
         validate_glb(reopened.asset_file(asset).unwrap()).unwrap();
     }
     #[test]
@@ -1732,14 +2293,8 @@ mod tests {
             h.get_by_label("見本").click();
             h.run_steps(3);
             h.get_by_label("天窓海岸").click();
-            for _ in 0..500 {
-                h.step();
-                if h.state().doc.is_some() {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            h.run_steps(4);
+            super::super::tests::wait(&mut h, |s| s.doc.is_some());
+            h.step();
             let d = h.state().doc.as_ref().unwrap();
             let ball = d
                 .displayed()
@@ -1758,17 +2313,7 @@ mod tests {
                     .unwrap()
             };
             let before = output(h.state());
-            let at = project(
-                d.state
-                    .scene
-                    .picture
-                    .as_ref()
-                    .unwrap()
-                    .scene
-                    .view_projection(),
-                d.rect,
-                Vec3::new(1.3, 4.25, -1.45),
-            );
+            let at = d.state.scene.coast_ball(d.rect);
             h.hover_at(at);
             h.run_steps(2);
             h.drag_at(at);
@@ -1843,6 +2388,9 @@ mod tests {
             );
             h.get_by_label("完成画面").click();
             h.run_steps(4);
+            let scene = &h.state().doc.as_ref().unwrap().state.scene;
+            assert!(!scene.side);
+            assert!(scene.picture.as_ref().unwrap().tex.is_some());
             if std::env::var_os("SCENE_SHOTS").is_some() {
                 let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/scene");
                 fs::create_dir_all(&dir).unwrap();
@@ -1880,6 +2428,80 @@ mod tests {
                     .items(Kind::Binding)
                     .any(|b| b.link("object") == Some(ball) && !b.values.contains_key("color"))
             );
+            h.get_by_label("効果").click();
+            h.run_steps(4);
+            let scene = &h.state().doc.as_ref().unwrap().state.scene;
+            assert!(scene.picture.as_ref().unwrap().tex.is_none());
+            let clean = output(h.state());
+            let effect_order = |app: &Studio| {
+                let p = app.doc.as_ref().unwrap().editor.project();
+                render::effects::stack(p, p.selected_stage())
+                    .into_iter()
+                    .map(|i| render::effects::NAMES[render::effects::kind(p, i).unwrap()])
+                    .collect::<Vec<_>>()
+            };
+            let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/scene");
+            fs::create_dir_all(&dir).unwrap();
+            if width != 1920. {
+                h.get_by_label("輪郭光").scroll_to_me();
+                h.run_steps(20);
+                h.get_by_label("輪郭光").hover();
+                h.run_steps(4);
+                assert!(h.state().doc.as_ref().unwrap().previewing());
+                assert!(effect_order(h.state()).is_empty());
+                h.render()
+                    .unwrap()
+                    .save(dir.join(format!("effects-preview-{width}.png")))
+                    .unwrap();
+                h.hover_at(Pos2::ZERO);
+                h.run_steps(3);
+                assert!(clean == output(h.state()));
+            }
+            for label in ["輪郭光", "モノクロ"] {
+                h.get_by_label(label).scroll_to_me();
+                h.run_steps(20);
+                h.get_by_label(label).click();
+                h.run_steps(4);
+                // 追加でポインターの下に移った別の効果を試したままにしない。
+                h.hover_at(Pos2::ZERO);
+                h.run_steps(2);
+            }
+            assert_eq!(effect_order(h.state()), ["輪郭光", "モノクロ"]);
+            h.get_by_label("輪郭光").scroll_to_me();
+            h.run_steps(20);
+            let layered = output(h.state());
+            assert!(layered != clean);
+            h.query_all_by_label("↑")
+                .find(|node| !node.accesskit_node().is_disabled())
+                .expect("モノクロを先にかけられる")
+                .click();
+            h.run_steps(4);
+            assert_eq!(effect_order(h.state()), ["モノクロ", "輪郭光"]);
+            assert!(layered != output(h.state()));
+            if width != 1920. {
+                h.render()
+                    .unwrap()
+                    .save(dir.join(format!("effects-{width}.png")))
+                    .unwrap();
+            }
+            h.get_by_label("モノクロ").click();
+            h.run_steps(4);
+            let paused = output(h.state());
+            assert!(paused != clean && paused != layered);
+            if width != 1920. {
+                h.render()
+                    .unwrap()
+                    .save(dir.join(format!("effects-paused-{width}.png")))
+                    .unwrap();
+            }
+            h.query_all_by_label("外す").next().unwrap().click();
+            h.run_steps(4);
+            h.get_by_label("外す").click();
+            h.run_steps(4);
+            h.hover_at(Pos2::ZERO);
+            h.run_steps(2);
+            assert!(effect_order(h.state()).is_empty());
+            assert!(clean == output(h.state()));
             h.get_by_label("撮影").click();
             h.run_steps(3);
             h.get_by_label("平行投影").click();
@@ -1892,8 +2514,7 @@ mod tests {
             );
             h.get_by_label("透視").click();
             h.run_steps(3);
-            h.get_by_label("重なり").click();
-            h.run_steps(3);
+
             h.get_by_label("レイヤーを追加").click();
             h.run_steps(4);
             let p = h.state().doc.as_ref().unwrap().displayed();
@@ -1910,6 +2531,108 @@ mod tests {
                 "{}",
                 d.error
             );
+            if width == 1920. {
+                continue;
+            }
+            for sample in [true, false] {
+                if !sample {
+                    let mut fresh = doc(Project::new("姿勢".into(), 640, 360).unwrap());
+                    fresh.state.screen = Some("scene");
+                    fresh.write(Mode::Create);
+                    h.state_mut().doc = Some(fresh);
+                }
+                for _ in 0..500 {
+                    h.step();
+                    if !h.state().doc.as_ref().unwrap().waiting() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                let path = root.join("動き.glb");
+                fs::write(&path, moving_glb(!sample)).unwrap();
+                let d = h.state_mut().doc.as_mut().unwrap();
+                d.state.scene.panel = 0;
+                assert!(REG.route(
+                    d,
+                    &incoming::Target::Screen("scene"),
+                    incoming::Input::File(path),
+                    Pos2::ZERO
+                ));
+                for _ in 0..500 {
+                    h.step();
+                    if h.state().doc.as_ref().unwrap().jobs.is_empty() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                h.run_steps(6);
+                if !sample {
+                    h.get_by_label("読み込めなかった部分").click();
+                    h.run_steps(20);
+                    h.get_by_label("光の影響を受けない材質");
+                    h.render()
+                        .unwrap()
+                        .save(dir.join(format!("import-warning-{width}.png")))
+                        .unwrap();
+                    h.get_by_label("読み込めなかった部分").click();
+                    h.run_steps(20);
+                }
+                h.get_by_label("上へ").click();
+                h.run_steps(3);
+                h.get_by_label("この姿勢で止める").click();
+                h.run_steps(4);
+                let d = h.state().doc.as_ref().unwrap();
+                let id = selected(d)[0];
+                let item = d.displayed().item(id).unwrap();
+                assert_eq!(item.values["motionClip"], Value::Number(1.));
+                let held = item.values["motionHold"].number().unwrap();
+                assert!(held > 0. && held < 4., "{held}");
+                assert!(d.displayed().workspace.time > held);
+                let bounds = |d: &Doc| {
+                    d.state
+                        .scene
+                        .picture
+                        .as_ref()
+                        .unwrap()
+                        .scene
+                        .bounds(id)
+                        .unwrap()
+                };
+                let pose = bounds(d);
+                h.get_by_label("作品を止める").click();
+                h.run_steps(3);
+                assert_eq!(bounds(h.state().doc.as_ref().unwrap()), pose);
+                let stopped = h.state().doc.as_ref().unwrap().displayed().workspace.time;
+                let kind = if sample { "coast" } else { "new" };
+                h.render()
+                    .unwrap()
+                    .save(dir.join(format!("pose-{kind}-{width}.png")))
+                    .unwrap();
+                h.get_by_label("ここから動かす").click();
+                h.run_steps(3);
+                let p = h.state().doc.as_ref().unwrap().displayed();
+                assert!(p.workspace.time > stopped);
+                assert!(bounds(h.state().doc.as_ref().unwrap()).0.y > pose.0.y);
+                let start = p.item(id).unwrap().values["motionStart"].number().unwrap();
+                assert!((stopped - start - held).abs() < 1e-6);
+                h.render()
+                    .unwrap()
+                    .save(dir.join(format!("resume-{kind}-{width}.png")))
+                    .unwrap();
+                h.get_by_label("作品を止める").click();
+                h.run_steps(2);
+                assert_eq!(
+                    h.state()
+                        .doc
+                        .as_ref()
+                        .unwrap()
+                        .displayed()
+                        .item(id)
+                        .unwrap()
+                        .values["motionHold"],
+                    Value::Number(-1.)
+                );
+            }
         }
     }
 }

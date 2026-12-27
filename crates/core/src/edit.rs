@@ -246,7 +246,10 @@ impl Project {
             }
             Op::Stop(a, t) => {
                 ensure(t.valid())?;
-                let (v, _) = self.motion.sample(a, *t)?.ok_or(MISSING)?;
+                let (v, _) = self
+                    .motion
+                    .sample(a, self.motion_time(a, *t))?
+                    .ok_or(MISSING)?;
                 let v = if a.0.0 == Kind::Correction {
                     eval::add(&self.read_value(a)?, &v)?
                 } else {
@@ -527,6 +530,11 @@ impl Editor {
                     .filter(|k| k.target == id)
                     .map(|k| Op::DropKey(k.id))
                     .collect();
+                ops.extend(
+                    p.items(Kind::Paint)
+                        .filter(|i| i.link("layer") == Some(id) && i.values.contains_key("view"))
+                        .map(|i| Op::Remove(i.id)),
+                );
                 ops.push(Op::Remove(id));
                 return self.manual(ops);
             }

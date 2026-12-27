@@ -54,6 +54,16 @@ fn targets(p: &Project) -> Vec<KeyId> {
 }
 fn options(p: &Project, out: &Output, tab: usize) -> Vec<(String, Op)> {
     let mut options = vec![];
+    let mut cache = theo_core::Cache::default();
+    let frame =
+        theo_core::evaluate(p, p.selected_stage(), p.workspace.time.into(), &mut cache).ok();
+    let current = |a: &theo_core::Addr| {
+        frame
+            .as_ref()
+            .and_then(|f| f.values.get(a))
+            .map(|v| v.value.clone())
+            .or_else(|| p.read_value(a).ok())
+    };
     let other = out.right.as_ref().and_then(|s| s.data.as_ref());
     for id in targets(p) {
         let label = name(p, id);
@@ -100,7 +110,7 @@ fn options(p: &Project, out: &Output, tab: usize) -> Vec<(String, Op)> {
         let Some(v) = &out.left.data else { continue };
         let mut set = |field: &str, value: V, description: String| {
             let a = id.at(field);
-            if p.keys(&a).is_empty() && p.read_value(&a).is_ok_and(|old| old != value) {
+            if current(&a).is_some_and(|old| old != value) {
                 options.push((format!("{label}　{description}"), Op::Set(a, value)));
             }
         };
@@ -120,7 +130,7 @@ fn options(p: &Project, out: &Output, tab: usize) -> Vec<(String, Op)> {
                 } else {
                     vec![("color", "色")]
                 } {
-                    let Ok(V::Color(old)) = p.read_value(&id.at(field)) else {
+                    let Some(V::Color(old)) = current(&id.at(field)) else {
                         continue;
                     };
                     set(
@@ -137,7 +147,7 @@ fn options(p: &Project, out: &Output, tab: usize) -> Vec<(String, Op)> {
                 } else {
                     "intensity"
                 };
-                if let Ok(V::Number(n)) = p.read_value(&id.at(field)) {
+                if let Some(V::Number(n)) = current(&id.at(field)) {
                     let ratio = ((v.mean + 0.01) / (work.mean + 0.01)).clamp(0.25, 4.) as f64;
                     let next = n * ratio;
                     if (next - n).abs() > 0.001 {
@@ -161,7 +171,7 @@ fn options(p: &Project, out: &Output, tab: usize) -> Vec<(String, Op)> {
                     [("position.x", x - u, "左右"), ("position.y", w - y, "高さ")]
                 {
                     if delta.abs() > 0.001
-                        && let Ok(V::Number(n)) = p.read_value(&id.at(field))
+                        && let Some(V::Number(n)) = current(&id.at(field))
                     {
                         let change = sign * delta as f64;
                         set(
@@ -203,11 +213,15 @@ pub(super) fn choices(d: &mut Doc, ui: &mut Ui, out: &Output, tab: usize, msg: &
                 if ui.button(&label).clicked() {
                     let id = p.next_id(K::Variant);
                     let meta = Item::new(id, Some(p.selected_stage())).with("name", V::Text(label));
-                    match d.editor.propose(meta, p.batch(Origin::Screen, vec![op]), &Grant::manual()) {
+                    let Some(ops) = crate::ui::motion::edit_values(d, vec![op], false) else {
+                        *msg = "この値は試せません。本編は残っています。別の項目を選んでください。".into();
+                        return;
+                    };
+                    match d.editor.propose(meta, p.batch(Origin::Screen, ops), &Grant::manual()) {
                         Ok(()) => {
                             d.changed();
                             d.state.compare.open_variant(id);
-                            d.state.screen = Some("compare");
+                            d.visit("compare");
                         }
                         Err(_) => {
                             *msg = "案を作れません。本編は残っています。固定した所やキーを確認してください。".into();
@@ -326,7 +340,7 @@ impl Study {
             for &id in &self.trace_ids {
                 if ui.button(name(&p, id)).clicked() {
                     d.select([id]);
-                    d.state.screen = Some("canvas")
+                    d.state.screen = Some(if id.0 == K::Object { "scene" } else { "canvas" })
                 }
                 for f in fields::fields_for(id.0) {
                     for k in p.keys(&id.at(f.name)) {
@@ -335,9 +349,10 @@ impl Study {
                             .clicked()
                         {
                             d.select([id]);
-                            d.editor.workspace().time = k.time.seconds();
-                            d.refresh = true;
-                            d.state.screen = Some("canvas")
+                            d.state.playing = false;
+                            crate::ui::motion::seek(d, k.time.seconds());
+                            d.state.screen =
+                                Some(if id.0 == K::Object { "scene" } else { "canvas" })
                         }
                     }
                 }

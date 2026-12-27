@@ -85,7 +85,26 @@ impl Plan {
         for v in g.adjustments.values_mut() {
             v.sort_by_key(|id| (p.world.items[id].order, *id))
         }
+        for id in p
+            .items(Kind::Object)
+            .map(|i| i.id)
+            .chain(p.layers().iter().map(|l| l.uid()))
+        {
+            for axis in ["x", "y", "z"] {
+                if axis == "z" && id.0 == Kind::Layer {
+                    continue;
+                }
+                g.edge(
+                    id.at(&format!("motion.{axis}")),
+                    id.at(&format!("position.{axis}")),
+                );
+                g.edge(id.at("motion.size"), id.at(&format!("scale.{axis}")));
+            }
+        }
         for k in p.motion.keys.iter() {
+            if matches!(k.target.0, Kind::Object | Kind::Layer) {
+                g.edge(k.target.at("motion.speed"), k.addr());
+            }
             g.timed.insert(k.addr());
         }
         Ok(g)

@@ -1,4 +1,5 @@
 #import <AVFoundation/AVFoundation.h>
+#import <dispatch/dispatch.h>
 
 @interface TheoMovie : NSObject
 @property(strong) AVAsset *asset;
@@ -76,4 +77,61 @@ void theo_close(void *ptr) {
         TheoMovie *m = (__bridge_transfer TheoMovie *)ptr;
         [m.reader cancelReading];
     }
+}
+
+@interface TheoOutput : NSObject
+@property(strong) AVAssetWriter *writer;
+@property(strong) AVAssetWriterInput *input;
+@property(strong) AVAssetWriterInputPixelBufferAdaptor *pixels;
+@end
+@implementation TheoOutput
+@end
+
+void *theo_output(const char *path, int w, int h) {
+ @autoreleasepool {
+  TheoOutput *o = [TheoOutput new];
+  NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
+  o.writer = [AVAssetWriter assetWriterWithURL:url fileType:AVFileTypeMPEG4 error:nil];
+  o.input = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:
+    @{AVVideoCodecKey: AVVideoCodecTypeH264, AVVideoWidthKey:@(w), AVVideoHeightKey:@(h)}];
+  o.pixels = [AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:o.input sourcePixelBufferAttributes:
+    @{(id)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_32BGRA),
+      (id)kCVPixelBufferWidthKey:@(w),(id)kCVPixelBufferHeightKey:@(h)}];
+  if (![o.writer canAddInput:o.input]) return NULL;
+  [o.writer addInput:o.input];
+  if (![o.writer startWriting]) return NULL;
+  [o.writer startSessionAtSourceTime:kCMTimeZero];
+  return (__bridge_retained void *)o;
+ }
+}
+int theo_append(void *ptr, const uint8_t *src, int64_t index, int fps) {
+ @autoreleasepool {
+  TheoOutput *o = (__bridge TheoOutput *)ptr;
+  for(int n=0; !o.input.readyForMoreMediaData; n++){
+   if(n>=3000 || o.writer.status!=AVAssetWriterStatusWriting) return 0;
+   [NSThread sleepForTimeInterval:0.01];
+  }
+  CVPixelBufferRef b = NULL;
+  if(!o.pixels.pixelBufferPool || CVPixelBufferPoolCreatePixelBuffer(NULL,o.pixels.pixelBufferPool,&b)!=kCVReturnSuccess) return 0;
+  if(CVPixelBufferLockBaseAddress(b,0)!=kCVReturnSuccess){CVPixelBufferRelease(b); return 0;}
+  size_t row=4*CVPixelBufferGetWidth(b);
+  for(size_t y=0;y<CVPixelBufferGetHeight(b);y++)
+   memcpy((uint8_t*)CVPixelBufferGetBaseAddress(b)+y*CVPixelBufferGetBytesPerRow(b),src+y*row,row);
+  CVPixelBufferUnlockBaseAddress(b,0);
+  BOOL ok=[o.pixels appendPixelBuffer:b withPresentationTime:CMTimeMake(index,fps)];
+  CVPixelBufferRelease(b);
+  return ok;
+ }
+}
+int theo_finish(void *ptr,int64_t count,int fps) {
+ @autoreleasepool {
+  TheoOutput *o = (__bridge_transfer TheoOutput *)ptr;
+  if(!count){[o.writer cancelWriting];return 0;}
+  [o.writer endSessionAtSourceTime:CMTimeMake(count,fps)];
+  [o.input markAsFinished];
+  dispatch_semaphore_t done=dispatch_semaphore_create(0);
+  [o.writer finishWritingWithCompletionHandler:^{dispatch_semaphore_signal(done);}];
+  dispatch_semaphore_wait(done,DISPATCH_TIME_FOREVER);
+  return o.writer.status==AVAssetWriterStatusCompleted;
+ }
 }

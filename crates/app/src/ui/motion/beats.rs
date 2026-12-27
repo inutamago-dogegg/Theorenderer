@@ -1,0 +1,277 @@
+use super::*;
+pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
+    let keys = selected(d);
+    ui.horizontal_wrapped(|ui| {
+        if ui.button("キーの編集に戻る").clicked() {
+            d.state.motion.beats = false;
+        }
+        ui.checkbox(&mut d.state.motion.view.ghosts, "前後の残像");
+        poses(d, ui);
+    });
+    let [key] = keys.as_slice() else {
+        ui.label("下のキーを一つ選ぶと、節目を付けたり、揺れを足したりできます。");
+        return;
+    };
+    let shown = timeline(d)
+        .keys(&key.addr())
+        .iter()
+        .find(|x| x.id == key.id)
+        .unwrap_or(key)
+        .clone();
+    let shown_time = key_time(timeline(d), &shown);
+    let mut k = shown.clone();
+    let ac = k.accent.get_or_insert_with(Default::default);
+    let p = d.editor.project();
+    let f = fps(p);
+    let t = key_time(p, key);
+    let mut shift = None;
+    let mut preview = false;
+    ui.horizontal_wrapped(|ui| {
+        if ac.name.is_empty() {
+            if d.state.motion.beat_name.is_empty()
+                && !ui.memory(|m| m.has_focus(ui.scope_id().with("beat")))
+            {
+                d.state.motion.beat_name = "止まる".into()
+            }
+            ui.add(
+                TextEdit::singleline(&mut d.state.motion.beat_name)
+                    .id(ui.scope_id().with("beat"))
+                    .desired_width(85.),
+            );
+            if ui
+                .add_enabled(
+                    !d.state.motion.beat_name.trim().is_empty(),
+                    Button::new("節目にする"),
+                )
+                .clicked()
+            {
+                ac.name = d.state.motion.beat_name.trim().into();
+            }
+        } else {
+            ui.strong(&ac.name);
+            let mut frame = (shown_time * f).round();
+            let r = ui.add(
+                DragValue::new(&mut frame)
+                    .range(0.0..=duration(p) * f)
+                    .suffix(" コマ"),
+            );
+            if r.changed() {
+                shift = Some(frame / f - t);
+                preview = r.dragged();
+            }
+            if ui.button("ここへ移す").clicked() {
+                shift = Some(p.workspace.time - t);
+            }
+        }
+        if ac.after.is_some() && ui.button("結び付きを外す").clicked() {
+            ac.after = None
+        }
+        for other in points(p).filter(|x| x.id != key.id) {
+            if let Some(b) = &other.accent
+                && !b.name.is_empty()
+                && ui
+                    .selectable_label(ac.after == Some(other.id), format!("{} に合わせる", b.name))
+                    .clicked()
+            {
+                ac.after = Some(other.id)
+            }
+        }
+    });
+    if matches!(k.value, Value::Number(_)) {
+        ui.horizontal_wrapped(|ui| {
+            for (i, label) in ["揺れて収まる", "溜め", "行き過ぎ", "後を追う"]
+                .iter()
+                .enumerate()
+            {
+                let amount = &mut ac.amounts[i];
+                if ui
+                    .selectable_label(
+                        amount.is_some(),
+                        RichText::new(*label).color(if amount.is_some() { WHITE } else { DARK }),
+                    )
+                    .clicked()
+                {
+                    *amount = if amount.is_some() { None } else { Some(1.) };
+                    ac.muted = false;
+                }
+                if let Some(v) = amount {
+                    let r = ui.add(DragValue::new(v).speed(0.02).prefix("強さ "));
+                    ui.ctx()
+                        .accesskit_node_builder(r.id, |n| n.set_label(format!("{label}の強さ")));
+                    preview |= r.dragged();
+                }
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            let dt = (p.workspace.time - t) * p.motion_factor(k.target, "motion.speed");
+            let mut v = ac
+                .fixes
+                .iter()
+                .find(|(at, _)| (*at - dt).abs() < 1e-7)
+                .map_or(0., |x| x.1);
+            ui.label("このコマだけ");
+            let r = ui.add(DragValue::new(&mut v).speed(0.02));
+            ui.ctx()
+                .accesskit_node_builder(r.id, |n| n.set_label("このコマの手直し"));
+            if r.changed() {
+                ac.fixes.retain(|(at, _)| (*at - dt).abs() >= 1e-7);
+                if v != 0. {
+                    ac.fixes.push((dt, v))
+                }
+                ac.muted = false;
+                preview |= r.dragged();
+            }
+            if (!ac.fixes.is_empty() || ac.amounts.iter().any(Option::is_some))
+                && ui
+                    .button(if ac.muted {
+                        "補正を戻す"
+                    } else {
+                        "補正を外す"
+                    })
+                    .clicked()
+            {
+                ac.muted = !ac.muted;
+            }
+        });
+    }
+    if let Some(delta) = shift {
+        if d.error.starts_with("結べません。") {
+            d.error.clear();
+        }
+        tracks::transform(d, keys, delta, None, false, preview)
+    } else if k != shown
+        && (key.accent.is_some() || k.accent.as_deref() != Some(&theo_core::Accent::default()))
+    {
+        if preview {
+            d.preview_ops(vec![Op::PutKey(k)])
+        } else {
+            d.apply_ops(vec![Op::PutKey(k)])
+        }
+    }
+}
+type Poses = std::collections::BTreeMap<String, Vec<(String, Value)>>;
+fn poses(d: &mut Doc, ui: &mut Ui) {
+    let [id] = d.selection()[..] else { return };
+    if !matches!(id.0, Kind::Object | Kind::Layer) {
+        return;
+    }
+    let p = d.editor.project();
+    let addr = id.at("motion.poses");
+    let mut poses: Poses = match p.read_value(&addr) {
+        Ok(Value::Text(s)) if !s.is_empty() => match serde_json::from_str(&s) {
+            Ok(saved) => saved,
+            Err(_) => {
+                ui.label("姿勢を読み取れません。記録は残っています。前の版を確認してください。");
+                return;
+            }
+        },
+        _ => Poses::new(),
+    };
+    ui.separator();
+    let name = &mut d.state.motion.pose_name;
+    ui.add(
+        TextEdit::singleline(name)
+            .desired_width(72.)
+            .hint_text("開、閉"),
+    );
+    if ui.button("姿勢を残す").clicked() {
+        let label = if name.trim().is_empty() {
+            if poses.is_empty() { "閉" } else { "開" }
+        } else {
+            name.trim()
+        };
+        if poses.contains_key(label) {
+            d.error = "同じ名前の姿勢が残っています。別の名前を付けてください。".into();
+            return;
+        }
+        let mut values = vec![];
+        for s in [
+            "position.x",
+            "position.y",
+            "position.z",
+            "rotation",
+            "size",
+            "rotation.x",
+            "rotation.y",
+            "rotation.z",
+            "scale.x",
+            "scale.y",
+            "scale.z",
+            "visible",
+            "opacity",
+        ] {
+            let a = id.at(s);
+            if let Ok(v) = p.animated_at(
+                &a,
+                (p.workspace.time * p.motion_factor(id, "motion.speed")).into(),
+            ) {
+                values.push((s.to_owned(), v))
+            }
+        }
+        poses.insert(label.into(), values);
+        name.clear();
+        d.apply_ops(vec![Op::Set(
+            addr,
+            Value::Text(serde_json::to_string(&poses).unwrap()),
+        )]);
+        return;
+    }
+
+    if pose(d).is_some() && ui.button("試写を終える").clicked() {
+        d.state.motion.pose = None;
+        d.refresh = true;
+    }
+    for (label, values) in poses {
+        let active = d
+            .state
+            .motion
+            .pose
+            .as_ref()
+            .is_some_and(|p| p.name == label);
+        let text = RichText::new(&label).color(if active { WHITE } else { DARK });
+        if ui.add(Button::new(text).selected(active)).clicked() {
+            // 試写で列を固定するときも、作品側の結び付きは残す。
+            let mut ops = vec![];
+            for k in p.motion_keys() {
+                if k.accent
+                    .as_ref()
+                    .and_then(|a| a.after)
+                    .is_some_and(|parent| {
+                        p.motion_keys().iter().any(|source| {
+                            source.id == parent
+                                && source.target == id
+                                && values.iter().any(|(s, _)| *s == source.property)
+                        })
+                    })
+                {
+                    let mut tmp = k.clone();
+                    tmp.accent.as_mut().unwrap().after = None;
+                    ops.push(Op::PutKey(tmp));
+                }
+            }
+            for (s, v) in values {
+                let a = id.at(&s);
+                if !p.keys(&a).is_empty() {
+                    ops.push(Op::Stop(a.clone(), p.workspace.time.into()));
+                }
+                ops.push(Op::Set(a, v));
+            }
+            let mut trial = Editor::new(p.clone());
+            match trial.manual(ops) {
+                Ok(()) => {
+                    d.state.playing = false;
+                    d.state.motion.pose = Some(PosePreview {
+                        revision: p.revision,
+                        time: p.workspace.time,
+                        target: id,
+                        name: label,
+                        project: trial.project().clone(),
+                    });
+                    d.refresh = true;
+                }
+                Err(e) => d.error = e.into(),
+            }
+            return;
+        }
+    }
+}
