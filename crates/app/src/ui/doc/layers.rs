@@ -122,10 +122,10 @@ impl Doc {
                 .project()
                 .opacity(l, self.editor.project().workspace.time)
         });
+        ui.label("レイヤーの不透明度");
         let changed = ui
             .horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.;
-                ui.label("不透明度");
                 ui.spacing_mut().slider_width = (ui.available_width() - 55.).clamp(32., 160.);
                 percent_slider(ui, &mut alpha, None, "レイヤーの不透明度")
             })

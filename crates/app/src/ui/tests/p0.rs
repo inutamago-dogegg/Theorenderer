@@ -816,7 +816,8 @@ fn review_external() {
 fn review_opacity() {
     let mut h = ready();
     let r = h
-        .query_all_by_label("レイヤーの不透明度")
+        .query_all_by_role(accesskit::Role::Slider)
+        .filter(|n| n.accesskit_node().label().as_deref() == Some("レイヤーの不透明度"))
         .find(|n| n.rect().width() >= 99.)
         .unwrap()
         .rect();
@@ -998,7 +999,8 @@ fn review_paths_and_copy() {
 fn review_cancel_noop_tools() {
     let mut h = ready();
     let r = h
-        .query_all_by_label("レイヤーの不透明度")
+        .query_all_by_role(accesskit::Role::Slider)
+        .filter(|n| n.accesskit_node().label().as_deref() == Some("レイヤーの不透明度"))
         .find(|n| n.rect().width() >= 99.)
         .unwrap()
         .rect();
@@ -1031,7 +1033,8 @@ fn review_cancel_noop_tools() {
 fn review_keyboard_numeric() {
     let mut h = ready();
     let slider = h
-        .query_all_by_label("レイヤーの不透明度")
+        .query_all_by_role(accesskit::Role::Slider)
+        .filter(|n| n.accesskit_node().label().as_deref() == Some("レイヤーの不透明度"))
         .find(|n| n.rect().width() >= 99.)
         .unwrap();
     slider.focus();
@@ -1042,7 +1045,8 @@ fn review_keyboard_numeric() {
     ctrl(&mut h, Key::Z);
     assert_eq!(alpha(&h), 255);
     let r = h
-        .query_all_by_label("レイヤーの不透明度")
+        .query_all_by_role(accesskit::Role::Slider)
+        .filter(|n| n.accesskit_node().label().as_deref() == Some("レイヤーの不透明度"))
         .find(|n| n.rect().width() >= 99.)
         .unwrap()
         .rect();
