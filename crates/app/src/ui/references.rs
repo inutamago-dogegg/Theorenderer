@@ -6,6 +6,7 @@ mod board;
 mod find;
 mod media;
 mod study;
+mod thumbnails;
 #[cfg(test)]
 pub(super) use media::matching_path;
 
@@ -70,6 +71,7 @@ impl State {
 }
 #[derive(Default)]
 pub(super) struct State {
+    thumbs: thumbnails::Thumbnails,
     shelf: Option<std::io::Result<storage::clips::Listing>>,
     listing: Option<thread::JoinHandle<std::io::Result<storage::clips::Listing>>>,
     checked: f64,
@@ -487,6 +489,8 @@ fn save(d: &mut Doc, s: &mut State, i: &Item) {
     }
 }
 fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
+    s.thumbs.poll(ui);
+    refresh_shelf(s, ui);
     if expanded {
         ui.spacing_mut().item_spacing.y = 8.;
         ui.spacing_mut().button_padding = vec2(7., 5.);
@@ -535,6 +539,22 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
             groups.entry(id).or_insert_with(Vec::new).push((n, reason));
         }
     }
+    let mut by_reference = std::collections::BTreeMap::new();
+    for note in &notes {
+        if let Some(id) = note.link("reference") {
+            by_reference.entry(id).or_insert_with(Vec::new).push(note);
+        }
+    }
+    let visible_clips: std::collections::BTreeSet<_> = s
+        .shelf
+        .as_ref()
+        .and_then(|result| result.as_ref().ok())
+        .into_iter()
+        .flat_map(|list| &list.items)
+        .filter(|item| !item.removed)
+        .map(|item| item.id.clone())
+        .collect();
+    let mut shown = std::collections::BTreeSet::new();
     let mut found = false;
     for (idx, i) in items.iter().enumerate() {
         let group = groups.remove(&i.id).unwrap_or_default();
@@ -549,24 +569,44 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
         } else {
             text(i, "name")
         };
-        if ui
-            .selectable_label(
-                selected,
-                if title.is_empty() {
-                    "名前のない資料"
-                } else {
-                    title
-                },
-            )
-            .clicked()
-        {
+        let title = if title.trim().is_empty() {
+            "名前のない資料"
+        } else {
+            title
+        };
+        let caption = storage::clips::caption(
+            text(i, "type"),
+            by_reference.remove(&i.id).unwrap_or_default().into_iter(),
+        );
+        let project = d.editor.project();
+        let source = i
+            .link("asset")
+            .and_then(|k| project.asset_file(k).ok())
+            .filter(|f| !f.path().as_os_str().is_empty())
+            .map(|f| (f.sha256(), thumbnails::Source::File(f.path())));
+        let hit = s.thumbs.row(ui, title, &caption, selected, source);
+        if hit.clicked() {
             s.select(i.id);
             d.visit("references")
+        }
+        if let Some(id) = storage::clips::clip_id(d.editor.project(), i)
+            && visible_clips.contains(&id)
+        {
+            shown.insert(id.clone());
+            hit.context_menu(|ui| {
+                if ui.button("棚から隠す").clicked() {
+                    s.pending.push_back(media::visibility(id, false));
+                    ui.close();
+                }
+            });
         }
         if storage::clips::missing(i) {
             continue;
         }
         if selected && !s.search.comparing() {
+            if text(i, "type") == "image" && text(i, "path").is_empty() {
+                edit(d, ui, i, "name", "名前");
+            }
             if !expanded
                 && let Some(pic) = &s.frame
                 && ui
@@ -748,7 +788,7 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
             });
         }
     }
-    found |= shared(d, s, ui);
+    found |= shared(d, s, ui, &shown);
     if !found && !items.is_empty() {
         ui.label(if notes.is_empty() {
             "記録はまだありません。絵の上で場所を選び「ここを残す」を押してください。"
@@ -804,6 +844,26 @@ impl State {
     pub(super) fn loaded(&self) -> bool {
         self.frame.is_some()
     }
+    pub(super) fn thumbnail_ready(&self, id: KeyId, project: &Project) -> bool {
+        let asset = project.item(id).unwrap().link("asset").unwrap();
+        self.thumbs
+            .ready
+            .get(project.asset_file(asset).unwrap().sha256())
+            .is_some_and(Option::is_some)
+    }
+    pub(super) fn thumbnail_id(&self, id: KeyId, project: &Project) -> TextureId {
+        let asset = project.item(id).unwrap().link("asset").unwrap();
+        self.thumbs.ready[project.asset_file(asset).unwrap().sha256()]
+            .as_ref()
+            .unwrap()
+            .id()
+    }
+    pub(super) fn thumbnails_idle(&self) -> bool {
+        self.thumbs.loading.is_none()
+    }
+    pub(super) fn showing(&self, id: KeyId) -> bool {
+        self.current == Some(id) && self.loaded()
+    }
     pub(super) fn pose_import(&mut self) {
         media::Progress::start(&mut self.imports).step(3720, 10000);
     }
@@ -829,8 +889,7 @@ pub(super) fn check_opposite(p: &Project, notes: &[Item]) {
     assert_eq!(results[0].0.id, notes[1].id);
     assert!(results[0].1.contains("色が近い"));
 }
-fn shared(d: &mut Doc, s: &mut State, ui: &mut Ui) -> bool {
-    let mut found = false;
+fn refresh_shelf(s: &mut State, ui: &Ui) {
     let now = ui.input(|i| i.time);
     if s.listing.as_ref().is_some_and(|job| job.is_finished()) {
         let job = s.listing.take().unwrap();
@@ -839,6 +898,8 @@ fn shared(d: &mut Doc, s: &mut State, ui: &mut Ui) -> bool {
                 .unwrap_or_else(|_| Err(std::io::Error::other("資料棚を開けません"))),
         );
         s.checked = now;
+        // 棚や素材が戻ったら、前に開けなかった縮小図だけを読み直す。
+        s.thumbs.ready.retain(|_, texture| texture.is_some());
     }
     if s.listing.is_none() && (s.shelf.is_none() || now - s.checked > 5.) {
         s.listing = Some(thread::spawn(storage::clips::list));
@@ -847,6 +908,15 @@ fn shared(d: &mut Doc, s: &mut State, ui: &mut Ui) -> bool {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(100));
     }
+}
+
+fn shared(
+    d: &mut Doc,
+    s: &mut State,
+    ui: &mut Ui,
+    shown: &std::collections::BTreeSet<String>,
+) -> bool {
+    let mut found = false;
     if s.shelf.is_none() {
         ui.label("資料を探しています…");
         return true;
@@ -860,6 +930,10 @@ fn shared(d: &mut Doc, s: &mut State, ui: &mut Ui) -> bool {
     }
 
     for item in &list.items {
+        if !item.removed && shown.contains(&item.id) {
+            continue;
+        }
+
         let tool = item.tool.as_deref().unwrap_or("出所不明");
         let title = item
             .title
@@ -878,7 +952,17 @@ fn shared(d: &mut Doc, s: &mut State, ui: &mut Ui) -> bool {
                 } else {
                     row
                 };
-                ui.selectable_label(false, label)
+                if item.removed || item.structure_clip {
+                    ui.selectable_label(false, label)
+                } else {
+                    s.thumbs.row(
+                        ui,
+                        title,
+                        tool,
+                        false,
+                        Some((&item.id, thumbnails::Source::Shelf(&item.id))),
+                    )
+                }
             })
             .inner;
         if response.clicked() {

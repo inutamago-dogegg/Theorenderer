@@ -62,7 +62,7 @@ impl Sample {
         self.rgb.into_iter().chain(self.palette)
     }
 
-    fn hue([r, g, b]: [f64; 3]) -> &'static str {
+    pub(super) fn hue([r, g, b]: [f64; 3]) -> &'static str {
         let max = r.max(g).max(b);
         let delta = max - r.min(g).min(b);
         if delta < 0.08 {

@@ -159,6 +159,10 @@ fn references_roundtrip() {
     click(&mut h, "ここを残す");
     let n = doc(&h).editor.project().items(Kind::Note).next().unwrap();
     assert!(matches!(n.values.get("region"),Some(Value::Points(v)) if v.len()==2));
+    assert_eq!(
+        storage::clips::caption("image", std::iter::once(n)),
+        "囲みあり　画像・光"
+    );
     let id = n.id;
     click(&mut h, "ここからつなぐ");
     click(&mut h, "四角で囲む");
@@ -330,7 +334,7 @@ fn picture_harness() -> H {
             unreadable: vec![],
         }));
     pasted(&mut h);
-    h.state_mut().doc.as_mut().unwrap().saved_at = "2026/01/01 12:00".into();
+    assert_eq!(doc(&h).saved_at, "2026/01/01  12:00");
     h.run_steps(4);
     h
 }
@@ -609,7 +613,12 @@ fn references_png() {
     wait(&mut h, |a| {
         a.doc.as_ref().unwrap().state.references.filtered()
     });
-    h.get_by_label("連番");
+    click(&mut h, "画像や動画を追加");
+    h.get_by_label("画像や動画を選ぶ");
+    h.get_by_label("フォルダから選ぶ");
+    h.get_by_label("連番画像を選ぶ");
+    click(&mut h, "画像や動画を追加");
+    assert_eq!(doc(&h).screen_id(), "references");
     capture(&mut h, "motion-only");
     click(&mut h, "動きを測る");
     wait(&mut h, |a| {
@@ -1193,5 +1202,132 @@ fn references_follow_interest_png() {
         );
         wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
         shot(&mut h, "5-trial");
+    }
+}
+
+#[test]
+fn references_gallery_png() {
+    let mut h = picture_harness();
+    let mut sky_colors = vec![art()[(0, 0)].to_array()];
+    for j in 1..30usize {
+        let mut img = ColorImage::filled([240, 135], Color32::BLACK);
+        let x0 = 30 + (j % 6) * 35;
+        let y0 = 23 + (j / 6) * 11;
+        for y in 0..135usize {
+            for x in 0..240usize {
+                let t = y as f32 / 135.;
+                let phase = j as f32 * 0.87;
+                let hill = (x as f32 * 0.029 + phase).sin() * 19. + 85.;
+                let sky = |offset: f32| (120. + 65. * (phase + offset).cos() + 65. * t) as u8;
+                img[(x, y)] = if y > 104 {
+                    if x.abs_diff(x0) < (y % 7) * 3 && y % 4 == 0 {
+                        Color32::from_rgb(245, 184, 109)
+                    } else {
+                        Color32::from_rgb(38, 83, 115)
+                    }
+                } else if y as f32 > hill {
+                    Color32::from_rgb(47, 48, 76)
+                } else if x.abs_diff(x0).pow(2) + y.abs_diff(y0).pow(2) < 16 * 16 {
+                    Color32::from_rgb(255, 239, 185)
+                } else {
+                    Color32::from_rgb(sky(0.), sky(2.), sky(4.))
+                };
+            }
+        }
+        sky_colors.push(img[(0, 0)].to_array());
+        h.hover_at(pos2(490., 300.));
+        h.step();
+        h.event(Event::PasteImage(Arc::new(img)));
+        h.run_steps(3);
+        wait(&mut h, |app| {
+            app.doc
+                .as_ref()
+                .unwrap()
+                .editor
+                .project()
+                .items(Kind::Reference)
+                .count()
+                == j + 1
+        });
+    }
+    let rows: Vec<_> = doc(&h)
+        .editor
+        .project()
+        .items(Kind::Reference)
+        .map(|r| {
+            let Value::Text(title) = &r.values["name"] else {
+                panic!()
+            };
+            assert!(title.contains("・横長 "));
+            (r.id, title.clone())
+        })
+        .collect();
+    assert_eq!(
+        rows.iter()
+            .map(|(_, n)| n)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        30
+    );
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
+    fs::create_dir_all(&out).unwrap();
+    for (label, width, index) in [("wide", 1280., 21usize), ("narrow", 620., 13)] {
+        h.set_size(vec2(width, 800.));
+        h.run_steps(6);
+        if width < 650. {
+            click(&mut h, "資料と記録を探す");
+            h.run_steps(20);
+        }
+        let (id, title) = &rows[index];
+        h.get_by_label(title).scroll_to_me();
+        h.run_steps(25);
+        wait(&mut h, |app| {
+            app.doc
+                .as_ref()
+                .unwrap()
+                .state
+                .references
+                .thumbnail_ready(*id, app.doc.as_ref().unwrap().editor.project())
+        });
+        let cached = doc(&h)
+            .state
+            .references
+            .thumbnail_id(*id, doc(&h).editor.project());
+        let rect = h.get_by_label(title).rect();
+        let at = pos2(rect.left() + 40., rect.center().y);
+        h.hover_at(at);
+        h.step();
+        h.drag_at(at);
+        h.step();
+        h.drop_at(at);
+        h.run_steps(6);
+        wait(&mut h, |app| {
+            app.doc.as_ref().unwrap().state.references.showing(*id)
+        });
+        let d = doc(&h);
+        let pixels = d
+            .state
+            .references
+            .preview_pixels(d.editor.project())
+            .unwrap();
+        assert_eq!(pixels.get_pixel(0, 0).0, sky_colors[index]);
+        h.hover_at(pos2(2., 2.));
+        h.run_steps(10);
+        wait(&mut h, |app| {
+            app.doc.as_ref().unwrap().state.references.thumbnails_idle()
+        });
+        assert_eq!(
+            cached,
+            doc(&h)
+                .state
+                .references
+                .thumbnail_id(*id, doc(&h).editor.project())
+        );
+        drain(&h);
+        let image = h.render().unwrap();
+        assert_eq!(image.dimensions(), (width as u32, 800));
+        image
+            .save(out.join(format!("gallery-{label}.png")))
+            .unwrap();
     }
 }

@@ -139,6 +139,65 @@ pub fn list() -> Result<shelf::Listing> {
     listing.items.retain(|i| !hidden.contains(&i.id));
     Ok(listing)
 }
+pub fn caption<'a>(kind: &str, notes: impl Iterator<Item = &'a Item>) -> String {
+    let mut caption = match kind {
+        "sequence" => "連番",
+        "video" => "動画",
+        "gif" => "GIF",
+        _ => "画像",
+    }
+    .to_owned();
+    let mut region = false;
+    for note in notes {
+        if let Some(Value::Text(category)) = note.values.get("category")
+            && !category.is_empty()
+            && !caption.split('・').any(|v| v == category)
+        {
+            caption.push('・');
+            caption.push_str(category);
+        }
+        region |= matches!(note.values.get("region"),Some(Value::Points(v)) if v.len()>=2);
+    }
+    if region {
+        caption.insert_str(0, "囲みあり　");
+    }
+    caption
+}
+
+pub fn preview_source(id: &str) -> Result<(PathBuf, String)> {
+    let shelf = open_shelf()?;
+    let info = shelf.info(id).map_err(problem)?;
+    let ext = info["ext"].as_str().ok_or_else(|| Error::other(BAD))?;
+    require(matches!(
+        ext,
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "mp4" | "mov" | "webm"
+    ))?;
+    shelf.frame(id, 0).map_err(problem)?;
+    let kind = match ext {
+        _ if info["frames"].is_array() => "sequence",
+        "mp4" | "mov" | "webm" => "video",
+        "gif" => "gif",
+        _ => "image",
+    };
+    let notes = info["theorenderer"]["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|pair| serde_json::from_value::<Item>(pair[0].clone()).ok())
+        .filter(|i| i.id.0 == Kind::Note)
+        .collect::<Vec<_>>();
+    Ok((
+        location()?.join(id).join(format!("original.{ext}")),
+        caption(kind, notes.iter()),
+    ))
+}
+
+pub fn clip_id(p: &Project, r: &Item) -> Option<String> {
+    let file = p.asset_file(r.link("asset")?).ok()?;
+    let guard = p.world.clips.0.lock().ok()?;
+    Some(guard.get(&(r.id, file.hash.clone()))?.clip.clone())
+}
+
 pub fn visibility(id: &str, show: bool) -> Result<()> {
     let shelf = open_shelf()?;
     if show { shelf.show(id) } else { shelf.hide(id) }.map_err(problem)
@@ -1442,6 +1501,17 @@ mod tests {
         let rows = list()?.items;
         assert!(rows.iter().any(|i| i.id == new));
         assert!(!rows.iter().any(|i| i.id == old));
+        assert_eq!(
+            rows.iter().filter(|i| i.id == old || i.id == new).count(),
+            1
+        );
+        let latest = open_shelf()?.info(&new).map_err(problem)?;
+        assert!(
+            latest["theorenderer"]["items"]
+                .to_string()
+                .contains("別の版")
+        );
+        assert!(preview_source(&new)?.0.is_file());
         assert!(open_shelf()?.info(&old).is_ok());
         Ok(())
     }

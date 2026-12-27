@@ -4,6 +4,7 @@ use theo_media::{Cancel, Sequence, Video};
 pub(super) type Job = thread::JoinHandle<io::Result<Loaded>>;
 pub(super) enum Loaded {
     Paths(Vec<PathBuf>),
+    Pasted(Vec<Op>, String),
     Assets(Vec<Op>, String, Progress),
     Single(Box<Op>, String, String, String),
     Shared(KeyId, Vec<Op>, Box<storage::clips::Binding>, Progress),
@@ -152,7 +153,29 @@ pub(super) fn receive(d: &mut Doc, input: Input, _: Pos2) {
                     .iter()
                     .flat_map(|p| p.to_srgba_unmultiplied())
                     .collect();
-                snapshot(&root, &data, img.width() as u32, img.height() as u32)
+                let mut rgb = [0u64; 3];
+                let mut weight = 0u64;
+                for px in data
+                    .chunks_exact(4)
+                    .step_by((img.pixels().len() / 4096).max(1))
+                {
+                    weight += u64::from(px[3]);
+                    for j in 0..3 {
+                        rgb[j] += u64::from(px[j]) * u64::from(px[3]);
+                    }
+                }
+                let color = find::Sample::hue(rgb.map(|n| n as f64 / weight.max(1) as f64 / 255.));
+                let shape = match img.width().cmp(&img.height()) {
+                    std::cmp::Ordering::Greater => "横長",
+                    std::cmp::Ordering::Less => "縦長",
+                    _ => "正方形",
+                };
+                match snapshot(&root, &data, img.width() as u32, img.height() as u32)? {
+                    Loaded::Assets(ops, _, _) => {
+                        Ok(Loaded::Pasted(ops, format!("{color}・{shape}")))
+                    }
+                    other => Ok(other),
+                }
             }));
         }
     }
@@ -243,49 +266,52 @@ fn assets(progress: &Progress, paths: Vec<PathBuf>, source: String) -> io::Resul
 }
 pub(super) fn add(_d: &Doc, s: &mut State, ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
-        for (j, label) in ["追加", "フォルダ", "連番"].iter().enumerate() {
-            if j == 2
-                && let Some(job) = s.imports.iter().find(|v| v.0.2.load(Relaxed) > 1)
-            {
-                let (n, total) = (job.0.1.load(Relaxed), job.0.2.load(Relaxed));
-                if ui.button(format!("{n} / {total} 枚　中止")).clicked() {
-                    job.cancel();
-                    s.message = "取り込みをやめました。作品と棚はそのままです".into();
-                }
-                continue;
-            }
-            let button = ui.button(*label);
-            let button = if j == 1 {
-                button.on_hover_text("作品フォルダなら、保存した時刻の絵を一枚追加します")
-            } else {
-                button
-            };
-            if button.clicked() {
-                let progress = Progress::start(&mut s.imports);
-                s.pending.push_back(thread::spawn(move || {
-                    let dialog = rfd::FileDialog::new();
-                    match j {
-                        0 => Ok(dialog.pick_files().map_or(Loaded::None, Loaded::Paths)),
-                        1 => Ok(dialog
-                            .pick_folder()
-                            .map_or(Loaded::None, |p| Loaded::Paths(vec![p]))),
-                        _ => {
-                            let Some(path) = dialog.set_title("連番の一枚を選ぶ").pick_file()
-                            else {
-                                return Ok(Loaded::None);
-                            };
-                            let seq = Sequence::open(&path, 24., &Cancel::default())?;
-                            let path = seq.files[0].1.clone();
-                            assets(
-                                &progress,
-                                seq.files.into_iter().map(|(_, p)| p).collect(),
-                                path.to_string_lossy().into_owned(),
-                            )
-                        }
-                    }
-                }));
+        if let Some(job) = s.imports.iter().find(|v| v.0.2.load(Relaxed) > 1) {
+            let (n, total) = (job.0.1.load(Relaxed), job.0.2.load(Relaxed));
+            if ui.button(format!("{n} / {total} 枚　中止")).clicked() {
+                job.cancel();
+                s.message = "取り込みをやめました。作品と棚はそのままです".into();
             }
         }
+        ui.menu_button("画像や動画を追加", |ui| {
+            for (j, label) in ["画像や動画を選ぶ", "フォルダから選ぶ", "連番画像を選ぶ"]
+                .iter()
+                .enumerate()
+            {
+                let button = ui.button(*label);
+                let button = if j == 1 {
+                    button.on_hover_text("作品フォルダなら、保存した時刻の絵を一枚追加します")
+                } else {
+                    button
+                };
+                if button.clicked() {
+                    ui.close();
+                    let progress = Progress::start(&mut s.imports);
+                    s.pending.push_back(thread::spawn(move || {
+                        let dialog = rfd::FileDialog::new();
+                        match j {
+                            0 => Ok(dialog.pick_files().map_or(Loaded::None, Loaded::Paths)),
+                            1 => Ok(dialog
+                                .pick_folder()
+                                .map_or(Loaded::None, |p| Loaded::Paths(vec![p]))),
+                            _ => {
+                                let Some(path) = dialog.set_title("連番の一枚を選ぶ").pick_file()
+                                else {
+                                    return Ok(Loaded::None);
+                                };
+                                let seq = Sequence::open(&path, 24., &Cancel::default())?;
+                                let path = seq.files[0].1.clone();
+                                assets(
+                                    &progress,
+                                    seq.files.into_iter().map(|(_, p)| p).collect(),
+                                    path.to_string_lossy().into_owned(),
+                                )
+                            }
+                        }
+                    }));
+                }
+            }
+        });
     });
 }
 pub(super) fn poll(d: &mut Doc, ui: &Ui) {
@@ -333,6 +359,14 @@ pub(super) fn poll(d: &mut Doc, ui: &Ui) {
         Some(Loaded::Paths(paths)) if !paths.is_empty() => {
             d.state.references.queue.extend(paths);
         }
+        Some(Loaded::Pasted(mut ops, name)) => {
+            let id = d.editor.project().next_id(K::Asset);
+            if let [Op::Imported(i, _)] = ops.as_mut_slice() {
+                i.id = id;
+                let number = d.editor.project().next_id(K::Reference).1;
+                register(d, vec![id], String::new(), ops, format!("{name} {number}"), "image");
+            }
+        }
         Some(Loaded::Assets(mut ops, path, _)) if !ops.is_empty() => {
             let mut ids = vec![];
             let mut id = d.editor.project().next_id(K::Asset);
@@ -343,19 +377,8 @@ pub(super) fn poll(d: &mut Doc, ui: &Ui) {
                     id.1 += 1
                 }
             }
-            let (name, kind) = if path.is_empty() {
-                ("貼り付けた画像".to_owned(), "image")
-            } else {
-                (
-                    Path::new(&path)
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned(),
-                    "sequence",
-                )
-            };
-            register(d, ids, path, ops, name, kind);
+            let name = Path::new(&path).file_name().unwrap_or_default().to_string_lossy().into_owned();
+            register(d, ids, path, ops, name, "sequence");
         }
         Some(Loaded::Work(mut ops, name)) => {
             let id = d.editor.project().next_id(K::Asset);

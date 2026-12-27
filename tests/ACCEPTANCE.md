@@ -119,3 +119,7 @@ near_yellows で青だけが1違う2色を交互に描き、Alt で取った色�
 ## 資料を同じ記録で直す
 
 開いた記録の感想、囲み、同じ方法の測定を直し、同じ資料番号を保つ。連番は一件として別の作品で開ける。実装は `storage/clips.rs` と `ui/references`。保存待ちの入力は `references_revise_same_note`、一時棚の競合と連番は `storage::clips::tests` で確認する。未実行。
+
+## 資料を絵で探す
+
+資料一覧（`ui/references.rs`）の `references_gallery_png` で自作画像30枚を貼り付け、1280×800 と 620×800 で別々の縮小図を押す。表示された資料の番号と画像の読み込みを確認する。`list_only_shows_last_legacy_version` で感想を変えた二つの番号から新しい一件だけが残ることを確認する。未実行。

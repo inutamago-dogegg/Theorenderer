@@ -1,0 +1,136 @@
+use super::*;
+
+type Preview = (ColorImage, Option<String>);
+
+#[derive(Default)]
+pub(super) struct Thumbnails {
+    pub(super) ready: std::collections::BTreeMap<String, Option<TextureHandle>>,
+    captions: std::collections::BTreeMap<String, String>,
+    pub(super) loading: Option<(String, thread::JoinHandle<Option<Preview>>)>,
+}
+
+pub(super) enum Source<'a> {
+    File(&'a Path),
+    Shelf(&'a str),
+}
+
+impl Thumbnails {
+    pub(super) fn poll(&mut self, ui: &Ui) {
+        if self
+            .loading
+            .as_ref()
+            .is_some_and(|(_, job)| job.is_finished())
+        {
+            let (key, job) = self.loading.take().unwrap();
+            let texture = job.join().ok().flatten().map(|(image, caption)| {
+                if let Some(caption) = caption {
+                    self.captions.insert(key.clone(), caption);
+                }
+                ui.ctx()
+                    .load_texture("資料の縮小図", image, TextureOptions::LINEAR)
+            });
+            self.ready.insert(key, texture);
+        }
+        if self.loading.is_some() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(16));
+        }
+    }
+
+    fn request(&mut self, key: &str, source: Source<'_>, ui: &Ui) {
+        if self.loading.is_some() || self.ready.contains_key(key) {
+            return;
+        }
+        let path = match source {
+            Source::File(path) => Ok(path.to_owned()),
+            Source::Shelf(id) => Err(id.to_owned()),
+        };
+        let job = thread::spawn(move || {
+            let (file, caption) = match path {
+                Ok(path) => (path, None),
+                Err(id) => {
+                    let (file, caption) = storage::clips::preview_source(&id).ok()?;
+                    (file, Some(caption))
+                }
+            };
+            let frame = theo_media::frame_at(&file, 0., &theo_media::Cancel::default()).ok()?;
+            let small = image::DynamicImage::ImageRgba8(frame.pixels)
+                .thumbnail(176, 112)
+                .into_rgba8();
+            Some((
+                ColorImage::from_rgba_unmultiplied(
+                    [small.width() as usize, small.height() as usize],
+                    &small,
+                ),
+                caption,
+            ))
+        });
+        self.loading = Some((key.into(), job));
+        ui.ctx().request_repaint();
+    }
+
+    pub(super) fn row(
+        &mut self,
+        ui: &mut Ui,
+        title: &str,
+        caption: &str,
+        selected: bool,
+        source: Option<(&str, Source<'_>)>,
+    ) -> Response {
+        let (rect, hit) = ui.allocate_exact_size(vec2(ui.available_width(), 66.), Sense::click());
+        hit.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, title));
+        let details = source
+            .as_ref()
+            .and_then(|(key, _)| self.captions.get(*key))
+            .map(|kind| format!("{kind}・{caption}"));
+        let caption = details.as_deref().unwrap_or(caption);
+        if ui.is_rect_visible(rect) {
+            let style = ui.style().interact_selectable(&hit, selected);
+            let ink = style.text_color();
+            let painter = ui.painter();
+            painter.rect_filled(rect, 4., style.weak_bg_fill);
+            let area = Rect::from_min_size(rect.min + vec2(5., 5.), vec2(88., 56.));
+            painter.rect_filled(area, 3., Color32::from_gray(46));
+            if let Some((key, source)) = source {
+                self.request(key, source, ui);
+                if let Some(Some(texture)) = self.ready.get(key) {
+                    let size = texture.resolution_vec2();
+                    let scale = (area.width() / size.x).min(area.height() / size.y);
+                    painter.image(
+                        texture.id(),
+                        Rect::from_center_size(area.center(), size * scale),
+                        Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                        Color32::WHITE,
+                    );
+                } else {
+                    painter.text(
+                        area.center(),
+                        Align2::CENTER_CENTER,
+                        if self.ready.contains_key(key) {
+                            "表示不可"
+                        } else {
+                            "…"
+                        },
+                        FontId::proportional(12.),
+                        Color32::WHITE,
+                    );
+                }
+            }
+            let x = area.right() + 8.;
+            let painter = painter.with_clip_rect(Rect::from_min_max(
+                pos2(x, rect.top()),
+                rect.max - vec2(4., 0.),
+            ));
+            for (line, y, size) in [(title, 21., 14.), (caption, 44., 12.)] {
+                painter.text(
+                    pos2(x, rect.top() + y),
+                    Align2::LEFT_CENTER,
+                    line,
+                    FontId::proportional(size),
+                    ink,
+                );
+            }
+        }
+        hit.on_hover_text(format!("{title}\n{caption}"))
+    }
+}
