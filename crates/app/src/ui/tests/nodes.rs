@@ -569,7 +569,8 @@ fn join_layer_list() {
     assert_eq!(doc(&h).selection(), [target]);
     assert_eq!(doc(&h).editor.project().workspace.selected, 11);
     click(&mut h, "物の名前");
-    ctrl(&mut h, Key::A);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(4);
     h.event(Event::Text("仮の名前".into()));
     h.step();
     key(&mut h, Key::Escape);
@@ -583,7 +584,8 @@ fn join_layer_list() {
         Value::Text("浮き2".into())
     );
     click(&mut h, "物の名前");
-    ctrl(&mut h, Key::A);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(4);
     h.event(Event::Text("目印".into()));
     key(&mut h, Key::Enter);
     assert_eq!(
