@@ -83,6 +83,7 @@ fn motion_screen() {
         let save = |h: &mut H, tag: &str| {
             h.state_mut().doc.as_mut().unwrap().saved_at = "2026/01/01 09:00".into();
             h.step();
+            drain(h);
             h.render()
                 .unwrap()
                 .save(dir.join(format!("{tag}-{w}.png")))
@@ -91,11 +92,17 @@ fn motion_screen() {
         save(&mut h, "settings");
         click(&mut h, "値");
         save(&mut h, "curve-empty");
-        scroll_click(&mut h, "高さをここから記録");
+        let record = "高さをここから記録";
+        h.get_by_label(record).scroll_to_me();
+        h.run_steps(15);
+        h.get_by_label(record).hover();
+        h.run_steps(2);
+        let button = h.get_by_label(record).rect();
+        click(&mut h, record);
         assert_eq!(
             doc(&h).editor.project().keys(&a).len(),
             1,
-            "{w}×{height} 高さの記録開始時: {}",
+            "{w}×{height} 高さの記録開始時 {button:?}: {}",
             doc(&h).error
         );
         key(&mut h, Key::End);

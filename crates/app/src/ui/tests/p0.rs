@@ -1736,7 +1736,14 @@ fn audit_band() {
             let opacity: Vec<_> = h.query_all_by_label("不透明度").map(|n| n.rect()).collect();
             let in_band = opacity.iter().filter(|r| r.bottom() < 90.).count();
             assert_eq!(in_band, usize::from(key_code != Key::H));
-            assert_eq!(opacity.len() - in_band, 1);
+            assert_eq!(opacity.len(), in_band);
+            let layer_labels = h
+                .query_all_by_label("レイヤーの不透明度")
+                .filter(|n| n.accesskit_node().role() == accesskit::Role::Label)
+                .map(|n| n.rect())
+                .collect::<Vec<_>>();
+            assert_eq!(layer_labels.len(), 1);
+            assert!(layer_labels[0].top() >= 90.);
             assert!(h.query_by_label("制作").is_none());
             assert_eq!(h.query_by_label("色を選ぶ").is_some(), key_code == Key::B);
             for tool in ["ブラシ", "消しゴム"] {

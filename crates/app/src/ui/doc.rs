@@ -1062,7 +1062,10 @@ impl Doc {
         }
         if self.state.motion.open {
             motion::target(self, ui);
-            ScrollArea::vertical().show(ui, |ui| self.field_rows(ui));
+            // 時間を開いて設定欄が低いときも、見えている高さの中央に項目を送る。
+            ScrollArea::vertical()
+                .min_scrolled_height(0.)
+                .show(ui, |ui| self.field_rows(ui));
             return;
         }
         if self.region_settings(ui) || self.drawing_properties(ui) {

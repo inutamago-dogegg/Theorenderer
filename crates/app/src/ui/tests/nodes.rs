@@ -1465,16 +1465,20 @@ fn join_layer_list() {
     );
     assert!(h.get_by_label("岸辺").rect().bottom() <= h.get_by_label("浮き1").rect().top());
     assert!(h.get_by_label("浮き10").rect().bottom() <= h.get_by_label("水面8").rect().top());
+    // 物の選択で一覧がスクロールしているので、先頭の層を表示してから測る。
+    h.get_by_label("水面10").scroll_to_me();
+    h.run_steps(4);
     let from = h.get_by_label("水面10").rect().center();
     let to = h.get_by_label("水面9").rect().center_bottom() - vec2(0., 3.);
     p0::drag(&mut h, from, to);
     assert_eq!(doc(&h).editor.project().layers()[10].name, "水面9");
+    assert_eq!(doc(&h).editor.project().layers()[9].name, "水面10");
     drain(&h);
     h.render()
         .unwrap()
         .save(out.join("layers-reordered.png"))
         .unwrap();
-    click(&mut h, "目印");
+    scroll_click(&mut h, "目印");
     assert_eq!(doc(&h).selection(), [target]);
     assert_eq!(doc(&h).editor.project().workspace.selected, 11);
     click(&mut h, "高さを波で動かす");
