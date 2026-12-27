@@ -60,6 +60,7 @@ fn compose(input: &Input, l: &Layer) -> Result<Vec<Pixel>> {
     Ok(out)
 }
 pub(super) fn drawing(input: &Input, steps: &mut Vec<Step>) -> Result<()> {
+    crate::lettering::register(input, steps);
     if let Some(l) = input.layer
         && attached(input.project, l)
     {
@@ -129,6 +130,18 @@ fn paint(input: &Input, g: &mut Gpu, texture: &Texture) -> Result<()> {
     Ok(())
 }
 
+pub fn brush_tip(path: &std::path::Path) -> Option<Vec<u8>> {
+    let image = image::open(path)
+        .ok()?
+        .resize_exact(32, 32, image::imageops::FilterType::Triangle)
+        .to_luma_alpha8();
+    let transparent = image.pixels().any(|p| p[1] < 255);
+    let tip: Vec<_> = image
+        .pixels()
+        .map(|p| if transparent { p[1] } else { 255 - p[0] })
+        .collect();
+    tip.iter().any(|&v| v > 0).then_some(tip)
+}
 #[cfg(test)]
 mod tests {
     use super::*;

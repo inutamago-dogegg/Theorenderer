@@ -2962,6 +2962,7 @@ dependencies = [
  "read-fonts",
  "serde_json",
  "sha2",
+ "skrifa",
  "theo-core",
  "wgpu",
 ]

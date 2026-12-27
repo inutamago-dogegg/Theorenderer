@@ -1,5 +1,5 @@
 use super::*;
-use theo_core::Content;
+use theo_core::{Content, Value};
 pub(super) fn drag(h: &mut H, a: Vec2, b: Vec2) {
     let c = doc(h).rect.center();
     h.hover_at(c + a);
@@ -146,11 +146,24 @@ fn drawing_workflow() {
     h.run_steps(6);
     assert_eq!(doc(&h).editor.project().layers()[2].content, copy);
 }
+fn drawing_screen(ui: &mut Ui, studio: &mut Studio) {
+    if let Some(doc) = &mut studio.doc {
+        doc.saved_at = "2026/01/01 09:00".into();
+    }
+    studio_ui(ui, studio);
+}
+
+fn drawing_output() -> PathBuf {
+    env::var_os("THEO_DRAW_IMAGES")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/drawing")
+        })
+}
+
 #[test]
 fn drawing_images() {
-    let dir = env::var_os("THEO_DRAW_IMAGES")
-        .map(PathBuf::from)
-        .unwrap_or_else(root);
+    let dir = drawing_output();
     fs::create_dir_all(&dir).unwrap();
     for (name, size) in [("normal", vec2(1280., 800.)), ("narrow", vec2(900., 650.))] {
         let path = root();
@@ -182,7 +195,7 @@ fn drawing_images() {
             .with_theme(Theme::Light)
             .with_context_setup(style)
             .with_size(size)
-            .build_ui_state(studio_ui, app);
+            .build_ui_state(drawing_screen, app);
         h.run_steps(6);
         for (tool, a, b) in [
             (Key::R, [-130., -90.], [130., 95.]),
@@ -193,11 +206,81 @@ fn drawing_images() {
             drag(&mut h, a.into(), b.into());
         }
         assert_eq!(count(&h), 3);
+        key(&mut h, Key::Q);
+        drag(&mut h, vec2(-100., -65.), vec2(115., 65.));
+        idle(&mut h);
+        h.render()
+            .unwrap()
+            .save(dir.join(format!("region-{name}.png")))
+            .unwrap();
+        click(&mut h, "選択解除");
         key(&mut h, Key::V);
         idle(&mut h);
         h.render()
             .unwrap()
             .save(dir.join(format!("{name}.png")))
+            .unwrap();
+        key(&mut h, Key::B);
+        click(&mut h, "筆を選ぶ");
+        h.render()
+            .unwrap()
+            .save(dir.join(format!("brush-{name}.png")))
+            .unwrap();
+        click(&mut h, "筆を調整");
+        h.run_steps(12);
+        let pressure = doc(&h)
+            .editor
+            .project()
+            .workspace
+            .brush
+            .media
+            .ignore_pressure;
+        click(&mut h, "筆圧を使わない");
+        assert_ne!(
+            doc(&h)
+                .editor
+                .project()
+                .workspace
+                .brush
+                .media
+                .ignore_pressure,
+            pressure
+        );
+        click(&mut h, "筆圧を使わない");
+        assert_eq!(
+            doc(&h)
+                .editor
+                .project()
+                .workspace
+                .brush
+                .media
+                .ignore_pressure,
+            pressure
+        );
+        h.render()
+            .unwrap()
+            .save(dir.join(format!("brush-detail-{name}.png")))
+            .unwrap();
+        click(&mut h, "筆を調整");
+        h.run_steps(12);
+        click(&mut h, "水彩");
+        click(&mut h, "筆を選ぶ");
+        h.get_by_label("筆の名前").click();
+        h.step();
+        h.event(Event::Text("夕暮れの水彩".into()));
+        h.run_steps(3);
+        click(&mut h, "別の名前で残す");
+        h.render()
+            .unwrap()
+            .save(dir.join(format!("brush-saved-{name}.png")))
+            .unwrap();
+        click(&mut h, "色相環");
+        h.run_steps(12);
+        assert!(h.query_by_label("筆の名前").is_none());
+        assert!(h.query_by_label("作品の色に追加").is_some());
+        h.render()
+            .unwrap()
+            .save(dir.join(format!("color-{name}.png")))
             .unwrap();
     }
 }
@@ -288,7 +371,7 @@ fn drawing_dot_caption_flash_images() {
             .with_theme(Theme::Light)
             .with_context_setup(style)
             .with_size(size)
-            .build_ui_state(studio_ui, app);
+            .build_ui_state(drawing_screen, app);
         h.run_steps(6);
         let capture = |h: &mut H, step: &str| {
             h.render()
@@ -433,7 +516,7 @@ fn drawing_canal_images() {
             .with_theme(Theme::Light)
             .with_context_setup(style)
             .with_size(size)
-            .build_ui_state(studio_ui, app);
+            .build_ui_state(drawing_screen, app);
         h.run_steps(5);
         click(&mut h, "見本");
         click(&mut h, "潮見の水路");
@@ -745,4 +828,586 @@ fn drawing_glb_without_uv() {
     )
     .unwrap();
     assert_eq!(dst[32160], src[32160]);
+}
+
+#[test]
+fn drawing_title_cancel_undo_and_leave() {
+    let mut h = ready();
+    let point = doc(&h).rect.center();
+    let type_title = |h: &mut H| {
+        key(h, Key::T);
+        h.hover_at(point);
+        h.step();
+        h.drag_at(point);
+        h.step();
+        h.drop_at(point);
+        h.run_steps(3);
+        assert!(h.ctx.memory(|m| m.focused().is_some()));
+        h.event(Event::Text("夕凪".into()));
+        h.run_steps(2);
+    };
+    stroke(&mut h);
+    type_title(&mut h);
+    key(&mut h, Key::Escape);
+    assert_eq!(doc(&h).editor.project().layers().len(), 1);
+    ctrl(&mut h, Key::Z);
+    assert_eq!(doc(&h).editor.project().layers()[0].pixel(160, 100)[3], 0);
+    type_title(&mut h);
+    ctrl(&mut h, Key::Enter);
+    assert_eq!(doc(&h).editor.project().layers().len(), 2);
+    assert_eq!(
+        doc(&h).editor.project().layers()[1].values["text"],
+        Value::Text("夕凪".into())
+    );
+    ctrl(&mut h, Key::Z);
+    assert_eq!(doc(&h).editor.project().layers().len(), 1);
+    type_title(&mut h);
+    let folder = doc(&h).path.clone();
+    ctrl(&mut h, Key::S);
+    assert_eq!(doc(&h).editor.project().layers().len(), 2);
+    h.state_mut().doc.as_mut().unwrap().flush(None);
+    idle(&mut h);
+    drop(h);
+    let mut h = harness(folder.parent().unwrap());
+    h.state_mut().open(folder);
+    h.run_steps(6);
+    assert_eq!(
+        doc(&h).editor.project().layers()[1].values["text"],
+        Value::Text("夕凪".into())
+    );
+}
+
+#[test]
+fn drawing_pick_color_and_keep_palette() {
+    let mut h = ready();
+    stroke(&mut h);
+    let original = doc(&h).editor.project().layers()[0].pixel(160, 100);
+    assert_eq!(original, [0, 0, 0, 255]);
+    key(&mut h, Key::I);
+    let point = doc(&h).rect.center() + vec2(0., 50.);
+    h.hover_at(point);
+    h.step();
+    h.drag_at(point);
+    h.step();
+    h.drop_at(point);
+    h.run_steps(3);
+    assert_eq!(doc(&h).editor.project().workspace.brush.color, [255; 3]);
+    // 直前の一筆の保存に頼らず、追加した色が残ることを確かめる。
+    idle(&mut h);
+    click(&mut h, "色相環");
+    click(&mut h, "作品の色に追加");
+    assert_eq!(doc(&h).editor.project().workspace.palette, [[255; 3]]);
+    idle(&mut h);
+    let path = doc(&h).path.clone();
+    drop(h);
+    let mut h = harness(path.parent().unwrap());
+    h.state_mut().open(path);
+    h.run_steps(6);
+    let p = doc(&h).editor.project();
+    assert_eq!(p.workspace.palette, [[255; 3]]);
+    assert_eq!(p.layers()[0].pixel(160, 100), original);
+}
+
+#[test]
+fn drawing_brush_reopen() {
+    let mut h = ready();
+    click(&mut h, "筆を選ぶ");
+    click(&mut h, "水彩");
+    stroke(&mut h);
+    let brush = doc(&h).editor.project().workspace.brush.clone();
+    assert!(brush.media.rim > 0.);
+    let center = |h: &H| doc(h).editor.project().layers()[0].pixel(170, 100);
+    let first = center(&h);
+    assert!(first[3] > 0);
+    click(&mut h, "筆を選ぶ");
+    h.get_by_label("筆の名前").click();
+    h.step();
+    h.event(Event::Text("水辺の影".into()));
+    h.run_steps(3);
+    click(&mut h, "別の名前で残す");
+    click(&mut h, "鉛筆");
+    assert_ne!(doc(&h).editor.project().workspace.brush, brush);
+    idle(&mut h);
+    let path = doc(&h).path.clone();
+    drop(h);
+    let mut h = harness(path.parent().unwrap());
+    h.state_mut().open(path);
+    h.run_steps(6);
+    click(&mut h, "筆を選ぶ");
+    click(&mut h, "水辺の影");
+    assert_eq!(doc(&h).editor.project().workspace.brush, brush);
+    assert_eq!(center(&h), first);
+    stroke(&mut h);
+    assert_ne!(center(&h), first);
+    ctrl(&mut h, Key::Z);
+    assert_eq!(center(&h), first);
+    assert_eq!(doc(&h).editor.project().workspace.brush, brush);
+}
+
+#[test]
+fn drawing_brush_edges() {
+    let dir = drawing_output();
+    fs::create_dir_all(&dir).unwrap();
+    let mut e = Editor::new(Project::new("線の縁".into(), 320, 180).unwrap());
+    for i in 0..3 {
+        let b = &mut e.workspace().brush;
+        b.color = [31, 70, 101];
+        b.opacity = 175;
+        b.diameter = 24.;
+        b.media.smooth = 0.85;
+        b.media.start = 16.;
+        b.media.end = 24.;
+        b.media.rim = if i == 1 { 0.55 } else { 0. };
+        b.media.bleed = if i == 1 { 0.12 } else { 0. };
+        let y = 30. + i as f32 * 60.;
+        e.begin([16., y]).unwrap();
+        for (x, offset) in [
+            (60., -12.),
+            (134., 12.),
+            (186., -12.),
+            (245., 8.),
+            (304., 0.),
+        ] {
+            e.line_pressure([x, y + offset], (i == 2).then_some(x / 304.))
+                .unwrap();
+        }
+        e.finish(false);
+    }
+    let layer = &e.project().layers()[0];
+    let mut pixels = Vec::with_capacity(1280 * 720 * 4);
+    for y in 0..720 {
+        for x in 0..1280 {
+            pixels.extend_from_slice(&layer.pixel(x / 4, y / 4));
+        }
+    }
+    let save = |name: &str, data: &[u8]| {
+        let file = fs::File::create(dir.join(name)).unwrap();
+        let mut encoder = png::Encoder::new(file, 1280, 720);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(data)
+            .unwrap();
+    };
+    save("brush-edges.png", &pixels);
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        let alpha = u16::from(pixel[3]);
+        for channel in &mut pixel[..3] {
+            *channel = 255 - (((255 - u16::from(*channel)) * alpha + 127) / 255) as u8;
+        }
+        pixel[3] = 255;
+    }
+    save("brush-edges-white.png", &pixels);
+}
+
+#[test]
+fn drawing_photo_and_title() {
+    let dir = env::var_os("THEO_DRAW_IMAGES")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/drawing")
+        });
+    fs::create_dir_all(&dir).unwrap();
+    for (name, size) in [("normal", vec2(1280., 800.)), ("narrow", vec2(900., 650.))] {
+        let path = root();
+        let state = p0::screen_state();
+        let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state.clone());
+        let mut app = Studio::new(path.join("config"), path.clone(), Some(state));
+        let mut project = Project::new("海辺の朝".into(), 480, 320).unwrap();
+        project.workspace.brush.color = [255, 241, 209];
+        let folder = path.join("海辺の朝");
+        storage::Writer::new(folder.clone())
+            .submit(&project, Mode::Create)
+            .recv()
+            .unwrap()
+            .unwrap();
+        app.open(folder.clone());
+        let mut h = Harness::builder()
+            .renderer(gpu)
+            .with_theme(Theme::Light)
+            .with_context_setup(style)
+            .with_size(size)
+            .build_ui_state(drawing_screen, app);
+        wait(&mut h, |s| {
+            s.doc.as_ref().is_some_and(|d| d.rect.is_positive())
+        });
+        let mut rgba = vec![];
+        for y in 0..320_i32 {
+            for x in 0..480_i32 {
+                let color = if (x - 360).pow(2) + (y - 130).pow(2) < 35 * 35 {
+                    [255, 199, 119, 255]
+                } else if y > 200 {
+                    let depth = y - 201;
+                    let band = depth / 4;
+                    let offset = (band * 17 % 23) - 11;
+                    let glint = (x - 360 - offset).abs() < 11 + (band * 13 % 29);
+                    if glint && depth % 4 == 0 {
+                        [255, 198 - depth as u8 / 3, 112, 255]
+                    } else if (x + band * 37) % 83 < 21 && depth % 4 == 2 {
+                        [69, 137, 144, 255]
+                    } else {
+                        [23, 102 - depth as u8 / 2, 125 - depth as u8 / 3, 255]
+                    }
+                } else if y > 178 + x / 5 || y > 166 + (480 - x) / 3 {
+                    [42, 61, 83, 255]
+                } else {
+                    [
+                        33 + (y / 2) as u8,
+                        60 + (y / 3) as u8,
+                        86 + (y / 4) as u8,
+                        255,
+                    ]
+                };
+                rgba.extend(color);
+            }
+        }
+        let center = doc(&h).rect.center();
+        h.hover_at(center);
+        h.step();
+        h.event(Event::PasteImage(Arc::new(
+            ColorImage::from_rgba_unmultiplied([480, 320], &rgba),
+        )));
+        wait(&mut h, |s| {
+            s.doc.as_ref().unwrap().editor.project().layers().len() == 2
+        });
+        idle(&mut h);
+        h.render()
+            .unwrap()
+            .save(dir.join(format!("photo-{name}.png")))
+            .unwrap();
+        let photo = doc(&h).editor.project().layers()[1].clone();
+        assert_eq!(photo.content, Content::Image);
+        let asset = photo.values["image"].id().unwrap();
+        key(&mut h, Key::I);
+        drag(&mut h, Vec2::ZERO, Vec2::ZERO);
+        assert_eq!(
+            doc(&h).editor.project().workspace.brush.color,
+            [113, 113, 126]
+        );
+        h.state_mut()
+            .doc
+            .as_mut()
+            .unwrap()
+            .editor
+            .workspace()
+            .brush
+            .color = [255, 241, 209];
+        key(&mut h, Key::T);
+        let point = center - vec2(55., 42.);
+        h.hover_at(point);
+        h.step();
+        h.drag_at(point);
+        h.step();
+        h.drop_at(point);
+        h.run_steps(3);
+        assert!(h.ctx.memory(|m| m.focused().is_some()));
+        assert!(h.query_all_by_label("筆を選ぶ").next().is_none());
+        assert!(h.query_all_by_label("明るさ").next().is_none());
+        h.event(Event::Ime(ImeEvent::Preedit {
+            text: "うみべ".into(),
+            active_range_chars: Some(0..3),
+        }));
+        h.run_steps(2);
+        h.render()
+            .unwrap()
+            .save(dir.join(format!("typing-{name}.png")))
+            .unwrap();
+        h.event(Event::Ime(ImeEvent::Commit("海辺".into())));
+        // 変換確定のEnterを無視する期間を過ぎてから、別の操作で入力を終える。
+        h.run_steps(12);
+        ctrl(&mut h, Key::Enter);
+        assert_eq!(doc(&h).editor.project().layers().len(), 3);
+        let title = doc(&h).editor.project().layers()[2].clone();
+        assert_eq!(title.values["text"], Value::Text("海辺".into()));
+        scroll_click(&mut h, "文字を打ち替える");
+        // egui の全選択は Windows の Ctrl+A でも command フラグを見る。
+        h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        h.run_steps(4);
+        h.event(Event::Text("潮風".into()));
+        h.run_steps(2);
+        ctrl(&mut h, Key::Enter);
+        assert_eq!(
+            doc(&h).editor.project().layers()[2].values["text"],
+            Value::Text("潮風".into())
+        );
+        click(&mut h, "全体を表示");
+        scroll_click(&mut h, "太字");
+        scroll_click(&mut h, "縦書き");
+        h.hover_at(pos2(12., 10.));
+        h.run_steps(3);
+        h.render()
+            .unwrap()
+            .save(dir.join(format!("vertical-{name}.png")))
+            .unwrap();
+        assert_eq!(
+            doc(&h).editor.project().layers()[2].values["vertical"],
+            Value::Bool(true)
+        );
+        ctrl(&mut h, Key::Z);
+        assert_ne!(
+            doc(&h).editor.project().layers()[2].values.get("vertical"),
+            Some(&Value::Bool(true))
+        );
+        idle(&mut h);
+        h.render()
+            .unwrap()
+            .save(dir.join(format!("title-{name}.png")))
+            .unwrap();
+        scroll_click(&mut h, "右");
+        let point =
+            render::lettering::origin(&doc(&h).editor.project().layers()[2].values, (480, 320));
+        scroll_click(&mut h, "作品を縦長にする");
+        let p = doc(&h).editor.project();
+        assert_eq!(p.size(), (320, 480));
+        assert_eq!(
+            render::lettering::origin(&p.layers()[2].values, p.size()),
+            [point[0] - 160., point[1]]
+        );
+        h.render()
+            .unwrap()
+            .save(dir.join(format!("portrait-{name}.png")))
+            .unwrap();
+        ctrl(&mut h, Key::Z);
+        assert_eq!(doc(&h).editor.project().size(), (480, 320));
+        save_for_reopen(&mut h);
+        drop(h);
+        let mut h = harness(&path);
+        h.state_mut().open(folder);
+        wait(&mut h, |s| s.doc.is_some());
+        let p = doc(&h).editor.project();
+        let after = &p.layers()[2];
+        assert_eq!(after.id, title.id);
+        assert_eq!(after.values["text"], Value::Text("潮風".into()));
+        assert_eq!(after.values["bold"], Value::Bool(true));
+        for key in ["position.x", "position.y", "font"] {
+            assert_eq!(after.values[key], title.values[key]);
+        }
+        assert_eq!(
+            render::lettering::dimensions(p.asset_file(asset).unwrap()),
+            Some((480, 320))
+        );
+    }
+}
+
+#[test]
+fn drawing_region_workflow() {
+    let mut h = ready();
+    key(&mut h, Key::Q);
+    drag(&mut h, vec2(-65., -30.), vec2(-10., 30.));
+    click(&mut h, "足す");
+    drag(&mut h, vec2(10., -30.), vec2(65., 30.));
+    click(&mut h, "引く");
+    drag(&mut h, vec2(28., -30.), vec2(40., 30.));
+    click(&mut h, "中に描く");
+    drag(&mut h, vec2(-75., 0.), vec2(75., 0.));
+    let original = doc(&h).editor.project().layers()[0].clone();
+    assert!(!original.tiles().is_empty());
+    assert_eq!(original.pixel(160, 100), [0; 4]);
+    key(&mut h, Key::Q);
+    click(&mut h, "移す");
+    drag(&mut h, Vec2::ZERO, vec2(0., 38.));
+    assert!(doc(&h).previewing());
+    assert_eq!(doc(&h).editor.project().layers()[0], original);
+    key(&mut h, Key::Escape);
+    assert!(!doc(&h).previewing());
+    click(&mut h, "移す");
+    drag(&mut h, Vec2::ZERO, vec2(0., 38.));
+    key(&mut h, Key::Enter);
+    assert_ne!(doc(&h).editor.project().layers()[0], original);
+    let p = doc(&h).editor.project();
+    let (w, height) = p.size();
+    let (x, y) = (0..height)
+        .flat_map(|y| (0..w).map(move |x| (x, y)))
+        .find(|&(x, y)| p.layers()[0].pixel(x, y)[3] != 0 && original.pixel(x, y)[3] == 0)
+        .expect("移動した線がある");
+    let painted = p.layers()[0].pixel(x, y);
+    click(&mut h, "中を隠す");
+    let m = doc(&h).editor.project().layers()[0].mask.unwrap();
+    let p = doc(&h).editor.project();
+    assert_eq!(p.layer(m).unwrap().pixel(x, y)[3], 0);
+    assert_eq!(p.layers()[0].pixel(x, y), painted);
+    assert_eq!(p.sample(x, y), Some([255; 3]));
+    click(&mut h, "マスクを切る");
+    assert_ne!(doc(&h).editor.project().sample(x, y), Some([255; 3]));
+    assert_eq!(
+        doc(&h).editor.project().layers()[0].values.get("mask_off"),
+        Some(&theo_core::Value::Bool(true))
+    );
+    click(&mut h, "マスクを使う");
+    click(&mut h, "隠した所を戻す");
+    let p = doc(&h).editor.project();
+    assert_eq!(p.layer(m).unwrap().pixel(160, 100)[3], 255);
+    assert_eq!(p.layer(m).unwrap().pixel(x, y)[3], 255);
+    assert_eq!(p.layers()[0].pixel(x, y), painted);
+    let dir = root().join("灯り");
+    storage::Writer::new(dir.clone())
+        .submit(p, Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    assert_eq!(storage::open(&dir).unwrap().layers(), p.layers());
+}
+
+// 75・76　囲みの縁と、同じ絵を続けて曲げた時の細部を同じ倍率で比べる。
+#[test]
+fn drawing_feather_and_bend_images() {
+    let dir = drawing_output();
+    fs::create_dir_all(&dir).unwrap();
+    for (name, size) in [("normal", vec2(1280., 800.)), ("narrow", vec2(900., 650.))] {
+        let path = root();
+        let state = p0::screen_state();
+        let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state.clone());
+        let mut app = Studio::new(path.join("config"), path.clone(), Some(state));
+        let mut project = Project::new("水面の反射".into(), 320, 200).unwrap();
+        project.white = true;
+        project.workspace.brush.color = [25, 83, 113];
+        project.workspace.brush.diameter = 6.;
+        let folder = path.join("水面の反射");
+        storage::Writer::new(folder.clone())
+            .submit(&project, Mode::Create)
+            .recv()
+            .unwrap()
+            .unwrap();
+        app.open(folder);
+        let mut h = Harness::builder()
+            .renderer(gpu)
+            .with_theme(Theme::Light)
+            .with_context_setup(style)
+            .with_size(size)
+            .build_ui_state(drawing_screen, app);
+        h.run_steps(6);
+        key(&mut h, Key::Q);
+        drag(&mut h, vec2(-90., -50.), vec2(90., 50.));
+        scroll_click(&mut h, "ぼかす");
+        scroll_click(&mut h, "中に描く");
+        assert!(doc(&h).editor.selection.is_some());
+        assert_eq!(doc(&h).state.drawing.mode, "");
+        for y in [-25., 0., 25.] {
+            drag(&mut h, vec2(-120., y), vec2(120., y));
+        }
+        let original = doc(&h).editor.project().layers()[0].clone();
+        assert!((0..320).any(|x| matches!(original.pixel(x, 100)[3], 1..=254)));
+        key(&mut h, Key::Q);
+        idle(&mut h);
+        click(&mut h, "全体を表示");
+        let zoom = doc(&h).editor.project().workspace.zoom;
+        assert!(zoom > 1.);
+        h.hover_at(pos2(12., 10.));
+        h.run_steps(3);
+        let before = h.render().unwrap();
+        before
+            .save(dir.join(format!("bend-before-{name}.png")))
+            .unwrap();
+        for dy in [12., 15.] {
+            scroll_click(&mut h, "曲げる");
+            drag(&mut h, Vec2::ZERO, vec2(0., dy * zoom));
+            if dy == 12. {
+                h.render()
+                    .unwrap()
+                    .save(dir.join(format!("bending-{name}.png")))
+                    .unwrap();
+            }
+            assert!(doc(&h).previewing());
+            key(&mut h, Key::Enter);
+            assert!(!doc(&h).previewing());
+        }
+        let bent = &doc(&h).editor.project().layers()[0];
+        assert_ne!(bent.tiles(), original.tiles());
+        assert_eq!(bent.pixel(0, 100), original.pixel(0, 100));
+        idle(&mut h);
+        assert_eq!(doc(&h).editor.project().workspace.zoom, zoom);
+        h.hover_at(pos2(12., 10.));
+        h.run_steps(3);
+        let after = h.render().unwrap();
+        after
+            .save(dir.join(format!("bend-after-{name}.png")))
+            .unwrap();
+        assert_eq!(before.dimensions(), after.dimensions());
+        let (w, height) = before.dimensions();
+        let row = w as usize * 4;
+        let mut pair = Vec::with_capacity(row * height as usize * 2);
+        for (left, right) in before
+            .as_raw()
+            .chunks_exact(row)
+            .zip(after.as_raw().chunks_exact(row))
+        {
+            pair.extend_from_slice(left);
+            pair.extend_from_slice(right);
+        }
+        let file = fs::File::create(dir.join(format!("bend-pair-{name}.png"))).unwrap();
+        let mut encoder = png::Encoder::new(file, w * 2, height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&pair)
+            .unwrap();
+        scroll_click(&mut h, "中を隠す");
+        assert!(doc(&h).editor.project().layers()[0].mask.is_some());
+        scroll_click(&mut h, "マスクを切る");
+        h.hover_at(pos2(12., 10.));
+        h.run_steps(4);
+        h.render()
+            .unwrap()
+            .save(dir.join(format!("mask-off-{name}.png")))
+            .unwrap();
+        scroll_click(&mut h, "マスクを使う");
+        h.hover_at(pos2(12., 10.));
+        h.run_steps(4);
+        h.render()
+            .unwrap()
+            .save(dir.join(format!("mask-{name}.png")))
+            .unwrap();
+        scroll_click(&mut h, "マスクを切る");
+        scroll_click(&mut h, "複製");
+        scroll_click(&mut h, "重ね方・組　通常");
+        h.run_steps(8);
+        assert!(h.query_by_label("乗算").is_some());
+        h.render()
+            .unwrap()
+            .save(dir.join(format!("blend-{name}.png")))
+            .unwrap();
+    }
+}
+
+#[test]
+fn drawing_clip_blend_group_reopen() {
+    let mut h = ready();
+    stroke(&mut h);
+    scroll_click(&mut h, "複製");
+    assert_eq!(doc(&h).editor.project().layers().len(), 2);
+    scroll_click(&mut h, "重ね方・組　通常");
+    click(&mut h, "下の層で切り抜く");
+    assert!(doc(&h).editor.project().layers()[1].clip);
+    scroll_click(&mut h, "重ね方・組　通常");
+    click(&mut h, "乗算");
+    assert_eq!(
+        doc(&h).editor.project().layers()[1].blend,
+        theo_core::Blend::Multiply
+    );
+    scroll_click(&mut h, "重ね方・組　乗算");
+    click(&mut h, "下の層と組にする");
+    let p = doc(&h).editor.project();
+    let folder = p
+        .layers()
+        .iter()
+        .find(|l| l.content == Content::Folder)
+        .unwrap()
+        .uid();
+    assert_eq!(
+        p.layers()
+            .iter()
+            .filter(|l| l.parent == Some(folder))
+            .count(),
+        2
+    );
+    save_for_reopen(&mut h);
+    let d = doc(&h);
+    assert_eq!(
+        storage::open(&d.path).unwrap().layers(),
+        d.editor.project().layers()
+    );
 }

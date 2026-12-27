@@ -4,7 +4,9 @@ pub mod effects;
 mod export_test;
 pub mod fonts;
 pub mod hand;
+pub mod lettering;
 mod nodes;
+pub use drawing::brush_tip;
 mod passes;
 mod placement;
 pub mod scene;
@@ -404,8 +406,16 @@ impl Renderer {
         let mut changed = std::collections::BTreeSet::new();
         let mut reuse = images.steps.len();
         let mut filtered = false;
+        let merged = theo_core::region::composite(project, stage, frame).map_err(Error::other)?;
         for layer in project.layers_in(stage).map(Some).chain([None]) {
+            let replacement = layer.and_then(|l| merged.get(&l.id));
+            let layer = match replacement {
+                Some(Some(flat)) => Some(flat),
+                Some(None) => continue,
+                None => layer,
+            };
             let opacity = match layer {
+                Some(_) if replacement.is_some() => 255,
                 Some(l) => project.layer_opacity(frame, l).map_err(Error::other)?,
                 None => 255,
             };

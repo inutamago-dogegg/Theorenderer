@@ -129,6 +129,7 @@ impl Project {
                     "Add" => Blend::Add,
                     "Multiply" => Blend::Multiply,
                     "Screen" => Blend::Screen,
+                    "Overlay" => Blend::Overlay,
                     _ => return Err(INVALID),
                 }
             }

@@ -2307,8 +2307,11 @@ mod tests {
             h.get_by_label("見本").click();
             h.run_steps(3);
             h.get_by_label("天窓海岸").click();
-            super::super::tests::wait(&mut h, |s| s.doc.is_some());
-            h.step();
+            super::super::tests::wait(&mut h, |s| {
+                s.doc
+                    .as_ref()
+                    .is_some_and(|d| d.state.scene.picture.is_some() && d.rect.is_positive())
+            });
             let d = h.state().doc.as_ref().unwrap();
             let ball = d
                 .displayed()
@@ -2516,10 +2519,19 @@ mod tests {
                     .save(dir.join(format!("effects-paused-{width}.png")))
                     .unwrap();
             }
-            h.query_all_by_label("外す").next().unwrap().click();
-            h.run_steps(4);
-            h.get_by_label("外す").click();
-            h.run_steps(4);
+            for remaining in [1, 0] {
+                h.query_all_by_label("外す")
+                    .next()
+                    .expect("適用中の効果を外せる")
+                    .scroll_to_me();
+                h.run_steps(20);
+                h.query_all_by_label("外す")
+                    .next()
+                    .expect("効果の解除ボタン")
+                    .click();
+                h.run_steps(4);
+                assert_eq!(effect_order(h.state()).len(), remaining);
+            }
             h.hover_at(Pos2::ZERO);
             h.run_steps(2);
             assert!(effect_order(h.state()).is_empty());

@@ -377,7 +377,8 @@ impl Studio {
             focus: false,
         }
     }
-    fn enter(&mut self, doc: Doc) {
+    fn enter(&mut self, mut doc: Doc) {
+        doc.load_brushes(&self.config);
         self.dialog = None;
         self.error.clear();
         self.search.clear();
@@ -802,6 +803,7 @@ impl Studio {
         if self.doc.is_some() {
             self.work(ui);
             if let Some(d) = &mut self.doc {
+                d.finish_sample(self.gpu.as_ref());
                 d.finish_field_drag(&ctx)
             }
         } else {
