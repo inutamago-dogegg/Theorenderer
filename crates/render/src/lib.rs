@@ -682,7 +682,7 @@ impl Renderer {
             nodes::copy_frame(&mut enc, &result, &tex, stride);
             let faded = allocate();
             enc.clear_buffer(&faded, 0, None);
-            dispatch(&mut enc, &faded, &tex, alpha, 0, None);
+            dispatch(&mut enc, &faded, &tex, alpha, 0, None, &[]);
             faded
         } else {
             result
