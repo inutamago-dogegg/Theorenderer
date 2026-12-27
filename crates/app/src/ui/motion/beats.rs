@@ -222,7 +222,14 @@ fn poses(d: &mut Doc, ui: &mut Ui) {
         d.refresh = true;
     }
     for (label, values) in poses {
-        if ui.button(label).clicked() {
+        let active = d
+            .state
+            .motion
+            .pose
+            .as_ref()
+            .is_some_and(|p| p.name == label);
+        let text = RichText::new(&label).color(if active { WHITE } else { DARK });
+        if ui.add(Button::new(text).selected(active)).clicked() {
             // 試写で列を固定するときも、作品側の結び付きは残す。
             let mut ops = vec![];
             for k in p.motion_keys() {
@@ -252,8 +259,14 @@ fn poses(d: &mut Doc, ui: &mut Ui) {
             let mut trial = Editor::new(p.clone());
             match trial.manual(ops) {
                 Ok(()) => {
-                    d.state.motion.pose =
-                        Some((p.revision, p.workspace.time, id, trial.project().clone()));
+                    d.state.playing = false;
+                    d.state.motion.pose = Some(PosePreview {
+                        revision: p.revision,
+                        time: p.workspace.time,
+                        target: id,
+                        name: label,
+                        project: trial.project().clone(),
+                    });
                     d.refresh = true;
                 }
                 Err(e) => d.error = e.into(),

@@ -41,14 +41,16 @@ async function run(root,env,feature){
   const child=spawn(exe,[],{cwd:root,env:{...env,THEORENDERER_REPLAY:root,REPLAY_PHASE:phase,
   ...(phase==='pending'?{THEORENDERER_REPLAY_PENDING:path.join(root,'publishing')}:{})},stdio:['ignore','inherit','inherit']});
   const exit=new Promise((resolve,reject)=>{child.once('error',reject);child.once('exit',resolve)});
-  let step='',deadline=Date.now()+15000,killed=false;
+  // ドラッグの入力中は操作名が変わらない。アプリ側の60秒の判定と診断出力を待つ。
+  const stallMs=75_000;
+  let step='',deadline=performance.now()+stallMs,killed=false;
   while(child.exitCode===null&&child.signalCode===null){
    if(fs.existsSync(file('step'))){
     const next=fs.readFileSync(file('step'),'utf8');
-    if(next&&step!==next){step=next;deadline=Date.now()+12000;console.log(phase,step)}
+    if(next&&step!==next){step=next;deadline=performance.now()+stallMs;console.log(phase,step)}
    }
    if(kill&&fs.existsSync(file('kill'))){killed=child.kill();break}
-   if(Date.now()>deadline){child.kill();await exit;throw Error(phase+' timeout '+step)}
+   if(performance.now()>deadline){child.kill();await exit;throw Error(phase+' timeout '+step)}
    await sleep(20);
   }
   const code=await exit;

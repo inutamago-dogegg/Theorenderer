@@ -13,10 +13,11 @@ pub struct State {
     beats: bool,
     beat_name: String,
     pose_name: String,
-    pose: Option<(u64, f64, theo_core::Id, Project)>,
+    pose: Option<PosePreview>,
     anchor: Option<(f64, f64)>,
     range: Option<[f64; 2]>,
     selected: Vec<u64>,
+    reveal: Option<Addr>,
     copy: Vec<Point>,
     zoom: f32,
     offset: f32,
@@ -25,16 +26,24 @@ pub struct State {
     options: bool,
     view: path::View,
 }
+struct PosePreview {
+    revision: u64,
+    time: f64,
+    target: theo_core::Id,
+    name: String,
+    project: Project,
+}
+
 pub(super) fn pose(d: &Doc) -> Option<&Project> {
     let m = &d.state.motion;
-    let (rev, t, id, p) = m.pose.as_ref()?;
+    let preview = m.pose.as_ref()?;
     let current = d.editor.project();
     (m.open
         && m.beats
-        && d.selection().as_slice() == [*id]
-        && *rev == current.revision
-        && *t == current.workspace.time)
-        .then_some(p)
+        && d.selection().as_slice() == [preview.target]
+        && preview.revision == current.revision
+        && preview.time == current.workspace.time)
+        .then_some(&preview.project)
 }
 fn timeline(d: &Doc) -> &Project {
     if d.previewing() {
@@ -97,6 +106,9 @@ fn jump(d: &mut Doc, key: Key) {
     seek(d, next)
 }
 fn play(d: &mut Doc) {
+    if d.state.motion.pose.take().is_some() {
+        d.refresh = true;
+    }
     d.state.playing = !d.state.playing;
     d.state.motion.anchor = None;
 }
@@ -275,12 +287,15 @@ fn diamond(d: &mut Doc, ui: &mut Ui, row: &Row) {
         )
     });
     if b.clicked() {
+        let revision = p.revision;
+        let mut started = Vec::new();
         let ops = addresses()
             .zip(&row.values)
             .filter_map(|(a, v)| {
                 if on {
                     Some(Op::Stop(a, p.workspace.time.into()))
                 } else if p.keys(&a).is_empty() {
+                    started.push(a.clone());
                     Some(put(p, a, v.clone()))
                 } else {
                     None
@@ -288,7 +303,21 @@ fn diamond(d: &mut Doc, ui: &mut Ui, row: &Row) {
             })
             .collect();
         d.apply_ops(ops);
+        let p = d.editor.project();
+        if p.revision == revision {
+            return;
+        }
         d.state.motion.open = true;
+        if !on {
+            let m = &mut d.state.motion;
+            m.selected = started
+                .iter()
+                .flat_map(|a| p.keys(a))
+                .map(|k| k.id)
+                .collect();
+            m.reveal = started.into_iter().next();
+            m.graph = 0;
+        }
     }
 }
 pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
@@ -365,20 +394,16 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
                 }
                 ui.label(format!("{} コマ", (t * f).round() as i64));
                 ui.separator();
-                ui.toggle_value(&mut d.state.motion.auto, "自動記録");
-                if ui
-                    .toggle_value(&mut d.state.motion.options, "長さと繰り返し")
-                    .clicked()
-                {
+                motion_toggle(ui, &mut d.state.motion.auto, "自動記録");
+                if motion_toggle(ui, &mut d.state.motion.options, "長さと繰り返し") {
                     d.state.motion.view.open = false;
                     d.state.motion.beats = false;
+                    d.state.motion.graph = 0;
                 }
-                if ui
-                    .toggle_value(&mut d.state.motion.view.open, "道筋")
-                    .clicked()
-                {
+                if motion_toggle(ui, &mut d.state.motion.view.open, "道筋") {
                     d.state.motion.options = false;
                     d.state.motion.beats = false;
+                    d.state.motion.graph = 0;
                 }
                 ui.separator();
                 for (i, name) in ["キー", "値", "速さ"].iter().enumerate() {
@@ -387,7 +412,14 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
                     } else {
                         DARK
                     });
-                    ui.selectable_value(&mut d.state.motion.graph, i, text);
+                    if ui
+                        .selectable_value(&mut d.state.motion.graph, i, text)
+                        .clicked()
+                    {
+                        d.state.motion.options = false;
+                        d.state.motion.beats = false;
+                        d.state.motion.view.open = false;
+                    }
                 }
             });
             if d.state.motion.beats {
@@ -402,6 +434,11 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
             draw(d, ui)
         });
 }
+fn motion_toggle(ui: &mut Ui, active: &mut bool, label: &str) -> bool {
+    let text = RichText::new(label).color(if *active { WHITE } else { DARK });
+    ui.toggle_value(active, text).clicked()
+}
+
 fn settings(d: &mut Doc, ui: &mut Ui) {
     ui.horizontal(|ui| {
         let p = d.editor.project();
@@ -475,6 +512,16 @@ fn settings(d: &mut Doc, ui: &mut Ui) {
                     .suffix(" 秒"),
             );
         });
+        let (lo, hi) = bounds(d.editor.project(), &selected(d));
+        if ui
+            .add_enabled(lo < hi && hi < len, Button::new("選んだキーを繰り返す"))
+            .on_hover_text("最初のキーから最後のキーのコマまで")
+            .clicked()
+        {
+            enabled = true;
+            range = [lo, (hi + 1. / f).min(len)];
+            seek(d, lo);
+        }
         let next = enabled.then_some(range);
         if next != d.state.motion.range {
             d.state.motion.range = next;

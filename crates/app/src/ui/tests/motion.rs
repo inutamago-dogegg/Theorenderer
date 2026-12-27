@@ -61,11 +61,16 @@ fn motion_screen() {
                 .unwrap()
         };
         save(&mut h, "settings");
+        click(&mut h, "値");
+        save(&mut h, "curve-empty");
         click(&mut h, "高さをここから記録");
         assert_eq!(doc(&h).editor.project().keys(&a).len(), 1);
         key(&mut h, Key::End);
         let at = h.get_by_label("高さ").rect().center();
         save(&mut h, "record");
+        click(&mut h, "値");
+        save(&mut h, "curve-one-key");
+        click(&mut h, "キー");
         drag(&mut h, at, at + vec2(20., 0.));
         assert_eq!(
             doc(&h).editor.project().keys(&a).len(),
@@ -82,6 +87,7 @@ fn motion_screen() {
         );
         key(&mut h, Key::J);
         assert_eq!(doc(&h).editor.project().workspace.time, 0.);
+        assert!(!doc(&h).state.compare.view.mode().active());
         key(&mut h, Key::Space);
         assert!(doc(&h).editor.project().workspace.time > 0.);
         key(&mut h, Key::Space);
@@ -117,6 +123,28 @@ fn motion_screen() {
         let keys = doc(&h).editor.project().keys(&a);
         assert_eq!(keys[0].time.seconds(), 1.);
         assert_eq!(keys[1].time.seconds(), 119. / 30.);
+        click(&mut h, "長さと繰り返し");
+        click(&mut h, "選んだキーを繰り返す");
+        assert_eq!(doc(&h).editor.project().workspace.time, 1.);
+        let mut layout = serde_json::json!({});
+        crate::ui::motion::save(doc(&h), &mut layout);
+        let range: [f64; 2] = serde_json::from_value(layout["repeat"].clone()).unwrap();
+        assert_eq!(range[0], 1.);
+        assert!((range[1] - 4.).abs() < 1e-9);
+        save(&mut h, "selected-range");
+        wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
+        ctrl(&mut h, Key::S);
+        wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
+        assert!(doc(&h).error.is_empty(), "{}", doc(&h).error);
+        let dir = doc(&h).path.clone();
+        let saved = storage::resume(&dir).unwrap().project;
+        assert_eq!(saved.keys(&a), doc(&h).editor.project().keys(&a));
+        let reopened = Doc::new(dir, saved, false);
+        let mut restored = serde_json::json!({});
+        crate::ui::motion::save(&reopened, &mut restored);
+        assert_eq!(restored["repeat"], layout["repeat"]);
+        click(&mut h, "区間を繰り返す");
+        click(&mut h, "長さと繰り返し");
         click(&mut h, "コピー");
         key(&mut h, Key::Home);
         click(&mut h, "貼り付け");
@@ -151,6 +179,24 @@ fn motion_screen() {
         assert_eq!(doc(&h).editor.project().workspace.time, 119. / 30.);
         ctrl(&mut h, Key::Z);
         assert_eq!(doc(&h).editor.project().read_value(&duration), old_len);
+
+        click(&mut h, "キー");
+        key(&mut h, Key::Home);
+        let other = Target(Kind::Object, 2);
+        let d = h.state_mut().doc.as_mut().unwrap();
+        d.apply_ops(vec![Op::Create(Item::new(other, Some(stage)))]);
+        d.select([id, other]);
+        h.run_steps(4);
+        let original = doc(&h).editor.project().keys(&a).to_vec();
+        assert_eq!(original[0].time.seconds(), 0.);
+        click(&mut h, "高さをここから記録");
+        let other_height = other.at("position.y");
+        assert_eq!(doc(&h).editor.project().keys(&other_height).len(), 1);
+        click(&mut h, "削除");
+        assert!(doc(&h).editor.project().keys(&other_height).is_empty());
+        assert_eq!(doc(&h).editor.project().keys(&a), original);
+        ctrl(&mut h, Key::Z);
+        assert_eq!(doc(&h).editor.project().keys(&other_height).len(), 1);
     }
 }
 
@@ -273,6 +319,8 @@ fn motion_recording() {
     assert_eq!(doc(&h).editor.project().keys(&a).len(), 1);
     key(&mut h, Key::ArrowRight);
     assert_eq!(doc(&h).editor.project().workspace.time, 0.);
+    click(&mut h, "値");
+    click(&mut h, "時間軸でキーを選ぶ");
     click(&mut h, "不透明度を今の値で固定して全キーを削除");
     assert!(doc(&h).editor.project().keys(&a).is_empty());
     ctrl(&mut h, Key::Z);
@@ -573,6 +621,7 @@ fn motion_beats_screen() {
         key(&mut h, Key::K);
         click(&mut h, "姿勢を残す");
         click(&mut h, "閉");
+        save(&mut h, "pose-closed");
         assert_eq!(
             doc(&h).displayed().read_value(&a).unwrap(),
             Value::Number(-1.)
@@ -580,11 +629,23 @@ fn motion_beats_screen() {
         assert_eq!(doc(&h).editor.project().keys(&a).len(), 2);
         assert!(doc(&h).displayed().keys(&a).is_empty(), "{}", doc(&h).error);
         click(&mut h, "開");
+        save(&mut h, "pose-open");
         assert_eq!(
             doc(&h).displayed().read_value(&a).unwrap(),
             Value::Number(1.)
         );
+        key(&mut h, Key::Space);
+        assert!(doc(&h).state.playing);
+        assert_eq!(doc(&h).displayed().keys(&a).len(), 2);
+        click(&mut h, "閉");
+        assert!(!doc(&h).state.playing);
+        assert_eq!(
+            doc(&h).displayed().read_value(&a).unwrap(),
+            Value::Number(-1.)
+        );
         click(&mut h, "試写を終える");
+        key(&mut h, Key::Home);
+        key(&mut h, Key::K);
         for label in ["揺れて収まる", "溜め", "行き過ぎ", "後を追う", "前後の残像"]
         {
             click(&mut h, label)

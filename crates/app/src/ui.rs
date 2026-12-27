@@ -606,7 +606,7 @@ impl Studio {
             return;
         }
         if let Some(d) = &mut self.doc {
-            d.state.compare.view.keys(ctx);
+            d.state.compare.view.keys(ctx, d.state.motion.open);
         }
         if let Some(d) = &mut self.doc
             && (motion::keyboard(d, ctx) || d.registered_key(ctx))

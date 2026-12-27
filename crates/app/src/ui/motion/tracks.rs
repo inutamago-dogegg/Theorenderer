@@ -70,7 +70,7 @@ pub(super) fn curve(d: &mut Doc, c: Curve) {
         d.apply_ops(ops)
     }
 }
-fn bounds(p: &Project, keys: &[Point]) -> (f64, f64) {
+pub(super) fn bounds(p: &Project, keys: &[Point]) -> (f64, f64) {
     keys.iter()
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), k| {
             (lo.min(key_time(p, k)), hi.max(key_time(p, k)))
@@ -160,6 +160,7 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
     ui.horizontal(|ui| {
         if ui.button("節目と姿勢").clicked() {
             d.state.motion.beats = true;
+            d.state.motion.graph = 0;
         }
         let selection = selected(d);
         let continuous = selection
@@ -249,11 +250,23 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
     }
     m.offset = m.offset.clamp(0., w * (m.zoom.max(1.) - 1.));
     let px = w * m.zoom.max(1.) / total as f32;
+    let reveal = m.reveal.take();
+    if reveal.is_some() {
+        let now = p.workspace.time as f32 * px;
+        if now < m.offset || now > m.offset + w {
+            m.offset = (now - w / 2.).clamp(0., w * (m.zoom.max(1.) - 1.));
+        }
+    }
     let origin = left - m.offset;
     let x = |t: f64| origin + t as f32 * px;
     let painter = ui.painter_at(r);
     let body = Rect::from_min_max(pos2(left - 8., r.top()), r.max);
     let g = ui.painter_at(body);
+    if let Some([start, end]) = m.range.filter(|[_, end]| *end <= duration(p)) {
+        let band = Rect::from_min_max(pos2(x(start), r.top()), pos2(x(end), r.bottom()));
+        g.rect_filled(band, 0, DARK.linear_multiply(0.07));
+        g.hline(band.x_range(), r.top() + 1., Stroke::new(2., DARK));
+    }
     let font = FontId::proportional(12.);
     let y = r.top() + 21.;
     let step = (total / (w / 70.) as f64 / m.zoom.max(1.) as f64 * f)
@@ -278,6 +291,10 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
     let mut hits = vec![];
     let scroll_id = res.id.with("rows");
     let mut scroll = ui.data(|s| s.get_temp::<f32>(scroll_id).unwrap_or(0.));
+    if let Some(i) = reveal.and_then(|a| rows.iter().position(|row| *row == a)) {
+        let top = i as f32 * 25.;
+        scroll = scroll.min(top).max(top + 25. - (r.bottom() - y));
+    }
     if res.hovered() {
         scroll -= ui.input(|i| i.smooth_scroll_delta.y)
     }
@@ -354,9 +371,12 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
         }
     }
     let cursor = x(p.workspace.time);
-    g.vline(cursor, r.y_range(), Stroke::new(1.5, RED));
-    g.circle_filled(pos2(cursor, r.top() + 5.), 4., RED);
+    g.vline(cursor, y..=r.bottom(), Stroke::new(1.5, RED));
     let (lo, hi) = bounds(p, &selected(d));
+    // 秒数にかからない位置に置き、伸縮の取っ手と重なるときは取っ手を優先する。
+    if lo >= hi || [lo, hi].iter().all(|&t| (x(t) - cursor).abs() >= 8.) {
+        g.circle_filled(pos2(cursor, y - 3.), 3., RED);
+    }
     if lo < hi {
         for t in [lo, hi] {
             g.rect_filled(
@@ -438,7 +458,9 @@ fn interpolates(value: &Value) -> bool {
 fn graph(d: &mut Doc, ui: &mut Ui) {
     let p = timeline(d);
     let Some(k) = points(p).find(|k| d.state.motion.selected.contains(&k.id)) else {
-        ui.weak("キーを選ぶと、前後の変化を調整できます。");
+        if ui.button("時間軸でキーを選ぶ").clicked() {
+            d.state.motion.graph = 0;
+        }
         return;
     };
     let keys = p.keys(&k.addr());
