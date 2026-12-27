@@ -5,7 +5,19 @@ pub(super) const LAYOUTS: [(&str, &str); 3] =
     [("曲線", "curve"), ("格子", "grid"), ("円", "circle")];
 
 fn set(d: &mut Doc, id: Obj, k: &str, v: Value) {
-    d.apply_ops(vec![Op::Set(id.at(k), v)])
+    change(d, vec![Op::Set(id.at(k), v)], false)
+}
+pub(super) fn change(d: &mut Doc, ops: Vec<Op>, dragging: bool) {
+    let Some(ops) = motion::transform(d, ops) else {
+        return;
+    };
+    if ops.is_empty() {
+        d.cancel_preview()
+    } else if dragging {
+        d.preview_ops(ops)
+    } else {
+        d.apply_ops(ops)
+    }
 }
 fn field(d: &mut Doc, ui: &mut Ui, f: &Stage, id: Obj, k: &str, label: &str) {
     let a = id.at(k);
@@ -36,11 +48,7 @@ fn field(d: &mut Doc, ui: &mut Ui, f: &Stage, id: Obj, k: &str, label: &str) {
     let r = ui.add(drag);
     if r.changed() && !ui.input(|i| i.key_pressed(Key::Escape)) {
         let op = Op::Set(a, Value::Number(if integer { x.round() } else { x }));
-        if r.dragged() {
-            d.preview_ops(vec![op])
-        } else {
-            d.apply_ops(vec![op])
-        }
+        change(d, vec![op], r.dragged())
     }
 }
 fn choice<'a>(f: &'a Stage, id: Obj, k: &str) -> &'a str {
@@ -69,10 +77,14 @@ pub(super) fn edit(
         }
         field(d, ui, f, node, "copies", "数");
         if count < 10000 && ui.button("先頭に追加").clicked() {
-            d.apply_ops(vec![
-                Op::Set(node.at("first"), Value::Int(start - 1)),
-                Op::Set(node.at("copies"), Value::Number((count + 1) as f64)),
-            ])
+            change(
+                d,
+                vec![
+                    Op::Set(node.at("first"), Value::Int(start - 1)),
+                    Op::Set(node.at("copies"), Value::Number((count + 1) as f64)),
+                ],
+                false,
+            )
         }
         if count > 1 && ui.button("末尾を減らす").clicked() {
             set(d, node, "copies", Value::Number((count - 1) as f64))

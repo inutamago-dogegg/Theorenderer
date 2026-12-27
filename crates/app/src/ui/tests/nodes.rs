@@ -1042,4 +1042,161 @@ fn join_picture() {
     );
     assert_eq!(overlay.items(Kind::Wire).count(), 1);
     assert_eq!(overlay.items(Kind::Correction).count(), 1);
+
+    scroll_click(&mut h, "並べる");
+    scroll_click(&mut h, "図形を追加");
+    scroll_click(&mut h, "格子");
+    let layer = doc(&h).selection()[0];
+    let y = layer.at("position.y");
+    let base = doc(&h).displayed().read_value(&y).unwrap();
+    scroll_click(&mut h, "列の高さを動かす");
+    h.run_steps(6);
+    let a = doc(&h).state.nodes.socket.unwrap();
+    assert!(a.y > doc(&h).rect.bottom());
+    let b = a - vec2(105., 0.);
+    h.hover_at(a);
+    h.step();
+    h.drag_at(a);
+    h.step();
+    h.hover_at(b);
+    h.step();
+    h.drop_at(b);
+    h.run_steps(5);
+    h.event(Event::Text("HLSL".into()));
+    h.step();
+    h.key_press(Key::Enter);
+    h.run_steps(6);
+    let node = doc(&h)
+        .displayed()
+        .items(Kind::Wire)
+        .find(|w| w.address("to") == Ok(&y))
+        .unwrap()
+        .address("from")
+        .unwrap()
+        .0;
+    let before = output(&h);
+    let code = "float f(float x) { return x + 32; }";
+    h.get_by_role(eframe::egui::accesskit::Role::MultilineTextInput)
+        .click();
+    h.run_steps(3);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(2);
+    h.event(Event::Paste(code.into()));
+    h.run_steps(4);
+    scroll_click(&mut h, "絵に反映");
+    wait(&mut h, |s| {
+        s.doc
+            .as_ref()
+            .unwrap()
+            .editor
+            .project()
+            .read_value(&node.at("source"))
+            == Ok(Value::Text(code.into()))
+    });
+    let after = output(&h);
+    assert!(before != after);
+    let p = doc(&h).displayed();
+    assert_eq!(p.read_value(&y).unwrap(), base);
+    let mut cache = theo_core::Cache::default();
+    let f = theo_core::evaluate(p, FIRST, p.workspace.time.into(), &mut cache).unwrap();
+    assert_eq!(
+        f.values[&y].value,
+        Value::Number(base.number().unwrap() + 32.)
+    );
+    let generator = theo_core::placement::generator(f, layer).unwrap();
+    assert!(theo_core::placement::poses(f, generator).len() > 1);
+    let png = render::png(p, p.workspace.time).unwrap();
+    assert!(image::load_from_memory(&png).unwrap().to_rgba8().as_raw() == &after);
+    let pairs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/nodes");
+    fs::create_dir_all(&pairs).unwrap();
+    fs::write(pairs.join("export.png"), png).unwrap();
+    for (w, height) in [(1280, 800), (900, 650)] {
+        h.set_size(vec2(w as f32, height as f32));
+        h.run_steps(8);
+        let right = h.render().unwrap();
+        assert_eq!(right.dimensions(), (w, height));
+        right.save(pairs.join(format!("after-{w}.png"))).unwrap();
+        ctrl(&mut h, Key::Z);
+        h.run_steps(8);
+        assert!(before == output(&h));
+        let left = h.render().unwrap();
+        left.save(pairs.join(format!("before-{w}.png"))).unwrap();
+        let mut pair = image::RgbaImage::new(w * 2, height);
+        image::imageops::replace(&mut pair, &left, 0, 0);
+        image::imageops::replace(&mut pair, &right, i64::from(w), 0);
+        pair.save(pairs.join(format!("pair-{w}.png"))).unwrap();
+        h.state_mut().doc.as_mut().unwrap().history(false);
+        h.run_steps(6);
+        assert!(after == output(&h));
+    }
+    ctrl(&mut h, Key::S);
+    idle(&mut h);
+    let saved = storage::open(&doc(&h).path).unwrap();
+    assert!(
+        h.state()
+            .gpu
+            .as_ref()
+            .unwrap()
+            .renderer
+            .frame(&saved, saved.workspace.time)
+            .unwrap()
+            == after
+    );
+}
+
+#[test]
+fn nodes_layer_opacity_preview_and_return() {
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let p = d.editor.project();
+    let a = p.layers()[0].uid().at("opacity");
+    let node = p.next_id(Kind::Node);
+    let wire = p.next_id(Kind::Wire);
+    d.apply_ops(vec![
+        Op::PutKey(theo_core::Key::new(
+            0,
+            a.clone(),
+            0.0.into(),
+            Value::Number(200.),
+        )),
+        Op::Create(
+            Item::new(node, Some(FIRST))
+                .with("op", Value::Choice("constant".into()))
+                .with("input", Value::Number(100.)),
+        ),
+        Op::Create(
+            Item::new(wire, Some(FIRST))
+                .with("from", Value::Address(node.at("out")))
+                .with("to", Value::Address(a.clone())),
+        ),
+    ]);
+    let read = |d: &mut Doc| {
+        d.rows_for(vec![a.0])
+            .into_iter()
+            .find(|row| row.field.name == "opacity")
+            .unwrap()
+            .value
+    };
+    assert_eq!(read(d), Value::Number(100.));
+    let edit = Op::Set(a.clone(), Value::Number(120.));
+    assert!(waves::correct(d, std::slice::from_ref(&edit), true));
+    assert_eq!(read(d), Value::Number(120.));
+    d.cancel();
+    assert_eq!(read(d), Value::Number(100.));
+    assert!(waves::correct(d, &[edit], false));
+    assert_eq!(read(d), Value::Number(120.));
+    d.history(true);
+    assert_eq!(read(d), Value::Number(100.));
+    h.run_steps(6);
+    h.query_all_by_label("計算を見る").next().unwrap().click();
+    h.run_steps(6);
+    click(&mut h, "線を外す");
+    let d = h.state_mut().doc.as_mut().unwrap();
+    assert_eq!(read(d), Value::Number(200.));
+    assert_eq!(d.editor.project().layers()[0].opacity, 255);
+    ctrl(&mut h, Key::Z);
+    assert_eq!(
+        read(h.state_mut().doc.as_mut().unwrap()),
+        Value::Number(100.)
+    );
 }

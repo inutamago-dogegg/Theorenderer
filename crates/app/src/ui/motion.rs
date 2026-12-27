@@ -751,6 +751,13 @@ pub(super) fn transform(d: &mut Doc, ops: Vec<Op>) -> Option<Vec<Op>> {
     let auto = d.state.motion.auto;
     edit_values(d, ops, auto)
 }
+pub(super) fn driven(p: &Project, a: &Addr) -> bool {
+    p.items(Kind::Wire).any(|i| i.address("to").ok() == Some(a))
+        || p.items(Kind::Correction).any(|i| {
+            i.address("target").ok() == Some(a)
+                && p.read_value(&i.id.at("enabled")) == Ok(Value::Bool(true))
+        })
+}
 pub(super) fn edit_values(d: &mut Doc, ops: Vec<Op>, auto: bool) -> Option<Vec<Op>> {
     let p = d.editor.project();
     let mut result = Vec::new();
@@ -760,14 +767,7 @@ pub(super) fn edit_values(d: &mut Doc, ops: Vec<Op>, auto: bool) -> Option<Vec<O
             result.push(op);
             continue;
         };
-        let driven = p
-            .items(Kind::Wire)
-            .any(|i| i.address("to").ok() == Some(&a))
-            || p.items(Kind::Correction).any(|i| {
-                i.address("target").ok() == Some(&a)
-                    && p.read_value(&i.id.at("enabled")) == Ok(Value::Bool(true))
-            });
-        if driven {
+        if driven(p, &a) {
             let e = trial.get_or_insert_with(|| Editor::new(p.clone()));
             let edits = e.edits_at(p.selected_stage(), a, p.workspace.time.into(), value, auto);
             match edits.and_then(|ops| {

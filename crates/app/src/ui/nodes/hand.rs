@@ -11,6 +11,7 @@ struct Example {
     source: Option<String>,
     task: Option<Trial>,
     picture: Option<TextureHandle>,
+    trial_frame: Option<(u64, Obj, theo_core::Time, f32)>,
     error: String,
     changed: bool,
 }
@@ -48,6 +49,12 @@ impl Draft {
     }
 }
 impl Example {
+    fn matches_trial(&self, stamp: u64, stage: Obj, time: theo_core::Time, input: f32) -> bool {
+        self.trial_frame.is_some_and(|(saved, scene, at, x)| {
+            saved == stamp && scene == stage && at.compare(time).is_eq() && x == input
+        })
+    }
+
     fn text(&mut self, initial: &str) -> &mut String {
         self.source.get_or_insert_with(|| initial.into())
     }
@@ -116,6 +123,7 @@ impl Example {
             }) {
                 Ok(t) => {
                     self.changed = false;
+                    self.trial_frame = Some((f.render_stamp(), stage, time, input));
                     self.task = Some(t);
                     ui.ctx().request_repaint();
                 }
@@ -130,7 +138,11 @@ impl Example {
             ui.label(&self.error);
         }
         if let Some(t) = &self.picture {
-            if self.changed || !self.error.is_empty() {
+            if self.changed
+                || self.task.is_some()
+                || !self.error.is_empty()
+                || !self.matches_trial(f.render_stamp(), f.stage, f.time, input)
+            {
                 ui.label("前の試し描き");
             }
             let size = t.resolution_vec2();
@@ -141,6 +153,21 @@ impl Example {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn trial_depends_on_scene_time_and_input() {
+        let scene = theo_core::FIRST;
+        let other = Obj(scene.0, scene.1 + 1);
+        let example = Example {
+            trial_frame: Some((7, scene, 0.5.into(), 1.)),
+            ..Default::default()
+        };
+        assert!(example.matches_trial(7, scene, 0.5.into(), 1.));
+        assert!(!example.matches_trial(8, scene, 0.5.into(), 1.));
+        assert!(!example.matches_trial(7, other, 0.5.into(), 1.));
+        assert!(!example.matches_trial(7, scene, 0.6.into(), 1.));
+        assert!(!example.matches_trial(7, scene, 0.5.into(), 2.));
+    }
+
     #[test]
     fn switching_examples_keeps_edits_and_blank_text() {
         let mut draft = Draft::default();

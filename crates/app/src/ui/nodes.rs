@@ -461,18 +461,10 @@ impl State {
 pub(super) fn correct(d: &mut Doc, ops: &[Op], dragging: bool) -> bool {
     let [Op::Set(a, v)] = ops else { return false };
     let p = d.editor.project();
-    if !edges(p).any(|(_, _, b)| b == a) {
+    if !motion::driven(p, a) {
         return false;
     }
-    if let Some(ops) = motion::transform(d, vec![Op::Set(a.clone(), v.clone())]) {
-        if ops.is_empty() {
-            d.cancel_preview()
-        } else if dragging {
-            d.preview_ops(ops)
-        } else {
-            d.apply_ops(ops)
-        }
-    }
+    controls::change(d, vec![Op::Set(a.clone(), v.clone())], dragging);
     true
 }
 fn pattern(id: Obj, stage: Obj, layout: &str, spacing: f64) -> Item {

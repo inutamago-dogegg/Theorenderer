@@ -169,16 +169,32 @@ impl Doc {
         let i = self.selected_index();
         let l = &self.editor.project().layers()[i];
         let opacity = l.uid().at("opacity");
+        let driven = motion::driven(self.editor.project(), &opacity);
         let mut alpha = self.opacity.unwrap_or_else(|| {
             self.editor
                 .project()
                 .opacity(l, self.editor.project().workspace.time)
         });
+        if driven
+            && let Some(value) = self
+                .rows_for(vec![opacity.0])
+                .into_iter()
+                .find(|row| row.field.name == "opacity")
+                .and_then(|row| row.value.number().ok())
+        {
+            alpha = value.round() as u8;
+        }
         ui.spacing_mut().slider_width = (ui.available_width() - 75.).clamp(40., 160.);
         if percent_slider(ui, &mut alpha, Some(heading), "レイヤーの不透明度") && !self.cancelled
         {
-            self.opacity = Some(alpha);
-            self.refresh = true;
+            if driven {
+                let op =
+                    theo_core::Op::Set(opacity.clone(), theo_core::Value::Number(alpha.into()));
+                nodes::correct(self, &[op], ui.input(|i| i.pointer.primary_down()));
+            } else {
+                self.opacity = Some(alpha);
+                self.refresh = true;
+            }
         }
         if !ui.input(|i| i.pointer.primary_down()) {
             self.cancelled = false;
