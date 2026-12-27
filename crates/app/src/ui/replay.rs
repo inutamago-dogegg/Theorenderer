@@ -27,7 +27,7 @@ pub(super) fn click_position(c: &Context, name: &str, doc: Option<&Doc>) -> Opti
 #[derive(Debug, Clone, Copy)]
 enum Step {
     PasteReference,
-    Double,
+    Double(&'static str),
     Reorder,
     Fade,
     Named(&'static str),
@@ -319,17 +319,16 @@ impl Run {
                     return;
                 }
             }
-            Double => {
+            Double(name) => {
                 if self.start.elapsed() < Duration::from_millis(350) {
                     return;
                 }
-                let Some(r) = c.data_mut(|d| d.get_temp::<Rect>(Id::unique(("replay", "row"))))
-                else {
+                let Some(pos) = click_position(c, name, doc) else {
                     return;
                 };
                 self.double_time = Some(c.input(|i| i.time));
                 for _ in 0..2 {
-                    self.drag(r.center(), r.center(), PointerButton::Primary);
+                    self.drag(pos, pos, PointerButton::Primary);
                 }
             }
             Reorder | Fade => {

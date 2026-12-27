@@ -963,6 +963,7 @@ impl Studio {
                                                     );
                                                     preview::Load::show(
                                                         &mut self.load,
+                                                        self.gpu.as_ref(),
                                                         r,
                                                         ui,
                                                         rect,

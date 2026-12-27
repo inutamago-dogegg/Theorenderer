@@ -627,14 +627,15 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     label: Id,
     dragging: &mut bool,
 ) -> bool {
+    let opacity = row.field.kind == Kind::Layer && row.field.name == "opacity";
+    let original = x.to_f64();
     let mut drag = DragValue::new(x)
         .speed(speed)
-        .suffix(if row.field.name == "opacity" {
-            ""
-        } else {
-            row.field.unit
-        })
+        .suffix(if opacity { "%" } else { row.field.unit })
         .update_while_editing(false);
+    if opacity {
+        drag = drag.custom_formatter(|v, _| format!("{:.0}", v * 100. / 255.));
+    }
     if let Some((a, b)) = row
         .field
         .range
@@ -652,16 +653,24 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     }
     // 先頭と同じ値を明示的に入力した場合も、残りの選択に反映する。
     let parsed = std::cell::Cell::new(false);
-    let mut response = if mixed {
+    let mut response = if mixed || opacity {
         ui.add(drag.custom_parser(|s| {
             let n = s
+                .trim()
+                .trim_end_matches('%')
                 .trim()
                 .replace('−', "-")
                 .parse::<f64>()
                 .ok()
                 .filter(|n| n.is_finite())?;
-            parsed.set(true);
-            Some(n)
+            parsed.set(mixed);
+            Some(if !opacity {
+                n
+            } else if !mixed && n == (original * 100. / 255.).round() {
+                original
+            } else {
+                n * 255. / 100.
+            })
         }))
     } else {
         ui.add(drag)

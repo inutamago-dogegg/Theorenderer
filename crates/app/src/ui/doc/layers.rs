@@ -280,6 +280,8 @@ impl Doc {
                         painter.line_segment([c, corner], edge);
                     }
                 } else if let Some(image) = self.thumbs.images.get(&l.id) {
+                    // 透明な所に中間色を敷き、白い光も黒い線も見分けられるようにする。
+                    painter.rect_filled(thumb, 1, Color32::from_gray(112));
                     painter.image(
                         image.id(),
                         thumb,

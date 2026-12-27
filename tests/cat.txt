@@ -1,0 +1,182 @@
+new 消灯のあと
+color 382C52
+key R
+ink 40 40 1880 1040
+click 塗り
+key B
+color 151829
+key O
+ink 355 264 1545 1018
+click 塗り
+key B
+color EE8476
+ink 465 446 425 165 510 209 622 284 673 330
+ink 1186 315 1298 239 1427 148 1424 288 1408 418
+ink 866 707 905 714 938 706 905 738 866 707
+ink 905 738 903 770 870 792 826 786
+ink 903 770 933 788 976 779
+color A08AAB
+ink 710 719 568 685 411 670 228 680
+ink 711 748 554 745 397 774 192 839
+ink 1095 710 1232 659 1400 627 1641 621
+ink 1104 743 1265 724 1448 738 1698 799
+color AECB70
+key O
+ink 536 475 811 643
+click 塗り
+key B
+color AECB70
+key O
+ink 1011 453 1286 621
+click 塗り
+key B
+color 151829
+key O
+ink 685 471 744 638
+click 塗り
+key B
+color 151829
+key O
+ink 1160 449 1219 616
+click 塗り
+key B
+stage cat-01-dark
+click レイヤーを追加
+color FFF5B6
+ink 648 512 669 506 695 506 719 513 736 526
+ink 669 487 679 511 687 536 690 558
+ink 1123 490 1144 484 1170 484 1194 491 1211 504
+ink 1144 465 1154 489 1162 514 1165 536
+click 時間
+animate 不透明度
+stage cat-02-start
+play
+stage cat-03-moving
+key End
+stage cat-04-end
+ctrl S
+open
+stage cat-07-reopened
+key Home
+stage cat-08-return
+click 時間
+revise 不透明度
+stage cat-09-start
+play
+stage cat-10-moving
+key End
+stage cat-11-key
+click 時間を閉じる
+click 全体を表示
+stage cat-12-end
+ctrl S
+open cat
+stage cat-15-reopened
+key Home
+stage cat-16-return
+key B
+color FFF5B6
+ink 557 579 579 601 612 615 646 621 668 620
+ink 1032 557 1054 579 1087 593 1121 599 1143 598
+ink 752 552 759 559 752 566 745 559 752 552
+ink 1227 530 1234 537 1227 544 1220 537 1227 530
+stage cat-17-reflection
+click 時間
+click 全体を表示
+stage cat-18-start
+middle
+stage cat-19-moving
+key End
+click 時間を閉じる
+click 全体を表示
+stage cat-20-end
+ctrl S
+open cat-21
+stage cat-23-reopened
+key Home
+stage cat-24-return
+key B
+click レイヤーを追加
+color 151829
+ink 463 401 439 188 506 227 607 301
+ink 478 388 455 214 564 293
+ink 500 368 476 251 540 303
+ink 1222 303 1417 166 1400 393
+ink 1252 305 1402 196 1386 380
+ink 1288 305 1381 230 1369 361
+color 995470
+ink 482 342 465 226 514 264 554 304
+ink 500 329 487 265 529 304
+ink 1306 287 1382 229 1370 344
+ink 1336 298 1364 268 1353 330
+color EE8476
+ink 488 357 503 322
+ink 506 350 523 329
+ink 1349 323 1363 349
+ink 1326 315 1340 334
+stage cat-25-ears
+click 時間
+click 全体を表示
+stage cat-26-start
+middle
+stage cat-27-moving
+key End
+click 時間を閉じる
+click 全体を表示
+stage cat-28-end
+ctrl S
+open cat-29
+stage cat-31-reopened
+key Home
+stage cat-32-return
+key B
+click レイヤーを追加
+color 719462
+ink 540 548 556 519 590 495 632 481 679 477
+ink 1015 526 1031 497 1065 473 1107 459 1154 455
+ink 746 490 780 510 802 538
+ink 1221 468 1255 488 1277 516
+color D8E58D
+ink 601 625 627 634 657 638
+ink 1076 603 1102 612 1132 616
+stage cat-33-iris
+click 時間
+click 全体を表示
+stage cat-34-start
+middle
+stage cat-35-moving
+key End
+click 時間を閉じる
+click 全体を表示
+stage cat-36-end
+ctrl S
+open cat-37
+stage cat-39-reopened
+key Home
+stage cat-40-return
+key B
+click レイヤーを追加
+color 463858
+ink 735 903 791 927 856 940 922 944 991 938 1052 922 1097 902
+color 806582
+ink 842 951 889 956 947 955
+color 382C52
+ink 848 297 868 319 879 356
+ink 933 282 939 306 938 341
+ink 1023 287 1010 309 997 350
+stage cat-41-shadow
+click 時間
+click 全体を表示
+stage cat-42-start
+middle
+stage cat-43-moving
+key End
+stage cat-44-timeline
+click 時間を閉じる
+click 全体を表示
+stage cat-45-end
+ctrl S
+open cat-46
+stage cat-48-reopened
+key Home
+stage cat-49-return

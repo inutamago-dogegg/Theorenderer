@@ -109,6 +109,8 @@ impl Doc {
         ui.spacing_mut().button_padding.x = 3.;
         ui.spacing_mut().item_spacing.x = 4.;
         ui.horizontal_wrapped(|ui| {
+            // 再生中にコマ数が3桁になっても、下のレイヤーを押し下げない。
+            ui.spacing_mut().item_spacing.x = 2.;
             ui.menu_button("ドット絵", |ui| {
                 let mut previous = (w, h);
                 for factor in [2, 4, 5, 6, 8, 12, 16] {
@@ -144,7 +146,7 @@ impl Doc {
                 .add(
                     DragValue::new(&mut number)
                         .range(1..=u32::MAX as u64)
-                        .suffix("コマ目"),
+                        .suffix("コマ"),
                 )
                 .changed()
             {

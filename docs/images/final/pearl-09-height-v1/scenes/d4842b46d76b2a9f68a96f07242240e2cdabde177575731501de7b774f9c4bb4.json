@@ -1,0 +1,1 @@
+[{"id":"Stage:1","stage":null,"order":0,"values":{"camera":{"Ref":"Camera:1"}}},{"id":"Object:1","stage":"Stage:1","order":0,"values":{"name":{"Text":"球"},"position.x":{"Number":0.0},"position.y":{"Number":0.0},"position.z":{"Number":0.0},"shape":{"Choice":"sphere"}}},{"id":"Camera:1","stage":"Stage:1","order":0,"values":{"name":{"Text":"カメラ"},"position.z":{"Number":6.0}}}]

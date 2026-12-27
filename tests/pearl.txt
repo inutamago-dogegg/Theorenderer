@@ -1,0 +1,186 @@
+new 潮のゆりかご
+click 追加
+click 球
+key B
+color 113344
+key R
+ink 40 40 1880 1040
+click 塗り
+key O
+ink 675 132 1245 755
+click くり抜く
+key B
+color C95655
+key O
+ink 470 606 1450 925
+click 塗り
+key B
+color FFBA91
+key O
+ink 462 570 1458 767
+click 塗り
+key B
+color 76334A
+key O
+ink 511 589 1409 734
+click 塗り
+key B
+color FFC398
+ink 526 733 588 790 702 853 831 898 959 923
+ink 684 757 724 812 803 865 959 923
+ink 849 771 868 827 905 879 959 923
+ink 1068 771 1050 829 1013 882 959 923
+ink 1237 755 1192 815 1112 872 959 923
+ink 1395 731 1334 791 1210 859 1082 901 959 923
+color 70BBAF
+ink 189 762 265 732 326 684 378 603 405 530
+ink 378 603 321 592 267 550 234 492
+ink 326 684 269 670 208 622
+ink 1705 838 1620 775 1578 710 1554 629 1561 529
+ink 1578 710 1646 672 1688 610 1706 555
+ink 1554 629 1507 588 1479 524
+stage pearl-01-shell
+key W
+click 時間
+animate 高さ
+stage pearl-02-start
+play
+stage pearl-03-moving
+key End
+stage pearl-04-end
+ctrl S
+open
+stage pearl-07-reopened
+key Home
+stage pearl-08-return
+click 時間
+revise 高さ
+key End
+stage pearl-09-height
+click 光と空
+click 朝
+stage pearl-09-light
+key B
+key Home
+stage pearl-10-start
+play
+stage pearl-11-moving
+key End
+click 時間を閉じる
+click 全体を表示
+stage pearl-12-end
+ctrl S
+open pearl
+stage pearl-15-reopened
+key Home
+stage pearl-16-return
+click 球
+click 時間
+lower 高さ
+stage pearl-17-height
+key B
+stage pearl-18-start
+middle
+stage pearl-19-moving
+key End
+click 時間を閉じる
+click 全体を表示
+stage pearl-20-end
+ctrl S
+open pearl-21
+stage pearl-23-reopened
+key Home
+stage pearl-24-return
+key B
+click レイヤーを追加
+color 50283F
+key O
+ink 744 633 1176 702
+click 塗り
+key B
+color D58379
+ink 638 658 702 684 781 699 884 707
+ink 1036 707 1139 699 1218 684 1282 658
+color FFD9AC
+ink 877 662 924 670 987 670 1043 662
+ink 935 686 981 686
+color 387884
+ink 189 762 130 807 93 872 72 959
+ink 1705 838 1780 870 1826 915 1850 982
+ink 268 731 313 733 368 761 396 801 335 779 291 747 268 731
+ink 1620 775 1570 783 1511 825 1495 852 1558 827 1620 775
+color 70BBAF
+ink 234 492 195 463 167 400 168 357 206 396 230 455 234 492
+ink 405 530 408 470 435 415 465 395 456 445 405 530
+ink 208 622 151 606 102 564 160 572 208 622
+ink 1561 529 1549 465 1568 409 1587 385 1591 444 1561 529
+ink 1706 555 1718 495 1769 443 1763 497 1706 555
+ink 1479 524 1436 505 1396 457 1448 474 1479 524
+stage pearl-25-tide
+click 時間
+click 全体を表示
+stage pearl-26-start
+middle
+stage pearl-27-moving
+key End
+click 時間を閉じる
+click 全体を表示
+stage pearl-28-end
+ctrl S
+open pearl-29
+stage pearl-31-reopened
+key Home
+stage pearl-32-return
+key B
+click レイヤーを追加
+color 387884
+ink 490 529 511 503 521 466 516 430
+ink 1323 512 1306 485 1300 453
+color 70BBAF
+ink 517 407 499 398 495 378 508 361 528 362 540 380 536 399 517 407
+ink 470 329 460 321 462 308 475 304 484 315 480 327 470 329
+ink 1300 424 1287 416 1286 401 1299 390 1314 397 1316 414 1300 424
+ink 1352 342 1331 334 1321 313 1329 292 1351 282 1372 291 1380 312 1373 332 1352 342
+color FFD9AC
+ink 506 382 511 374 520 373
+ink 1334 310 1340 300 1351 296
+stage pearl-33-bubbles
+click 時間
+click 全体を表示
+stage pearl-34-start
+middle
+stage pearl-35-moving
+key End
+click 時間を閉じる
+click 全体を表示
+stage pearl-36-end
+ctrl S
+open pearl-37
+stage pearl-39-reopened
+key Home
+stage pearl-40-return
+key B
+click レイヤーを追加
+color 0B2537
+ink 527 893 605 915 710 933 826 945 961 949 1085 944 1201 932 1316 909 1383 890
+ink 729 959 815 968 925 972 1013 971 1102 965
+color 387884
+ink 461 934 512 928 575 933 632 944
+ink 1192 961 1256 950 1320 947
+ink 856 1002 932 1005 991 1004
+stage pearl-41-shadow
+click 時間
+click 全体を表示
+stage pearl-42-start
+middle
+stage pearl-43-moving
+key End
+stage pearl-44-timeline
+click 時間を閉じる
+click 全体を表示
+stage pearl-45-end
+ctrl S
+open pearl-46
+stage pearl-48-reopened
+key Home
+stage pearl-49-return
