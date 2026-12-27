@@ -649,7 +649,8 @@ impl Doc {
             && (split.fraction - self.auto_height).abs() < f32::EPSILON
         {
             self.auto_height = if self.screen_id() == "scene" && !scene::selected(self).is_empty() {
-                0.61
+                // タブと操作2行の下に、端の半端な行を除いても5行残す。
+                (1. - 270. / split.rect.height().max(1.)).clamp(0.25, 0.61)
             } else {
                 0.49
             };

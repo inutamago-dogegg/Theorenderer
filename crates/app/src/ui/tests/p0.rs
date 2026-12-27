@@ -521,7 +521,7 @@ fn shots() {
     }
 }
 
-fn drag(h: &mut H, from: Pos2, to: Pos2) {
+pub(super) fn drag(h: &mut H, from: Pos2, to: Pos2) {
     h.hover_at(from);
     h.run_steps(2);
     h.drag_at(from);

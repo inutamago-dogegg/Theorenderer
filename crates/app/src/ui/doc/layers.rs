@@ -98,7 +98,8 @@ impl Doc {
             self.thumbs
                 .update(ui.ctx(), self.editor.project(), self.revision);
         }
-        let compact = ui.available_height() < 230.;
+        let objects = scene::selected(self);
+        let compact = !objects.is_empty() || ui.available_height() < 290.;
         if compact {
             ui.spacing_mut().interact_size.y = 22.;
             ui.spacing_mut().button_padding.y = 1.;
@@ -122,10 +123,16 @@ impl Doc {
                 .project()
                 .opacity(l, self.editor.project().workspace.time)
         });
-        ui.label("レイヤーの不透明度");
+
         let changed = ui
             .horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.;
+                ui.label(if objects.is_empty() {
+                    "不透明度"
+                } else {
+                    "層の不透明度"
+                })
+                .on_hover_text(&l.name);
                 ui.spacing_mut().slider_width = (ui.available_width() - 55.).clamp(32., 160.);
                 percent_slider(ui, &mut alpha, None, "レイヤーの不透明度")
             })
@@ -143,9 +150,8 @@ impl Doc {
         ui.spacing_mut().scroll.floating_width = 4.;
         let rows = ScrollArea::vertical().id_salt("rows").animated(false);
         rows.show(ui, |ui| {
-            let p = self.editor.project();
-            let n = p.layers().len();
-            let row_h = if compact { 31. } else { 37. };
+            let n = self.editor.project().layers().len();
+            let row_h = if compact { 28. } else { 37. };
             let top = ui.cursor().top();
             let mut lock = None;
             let mut select = None;
@@ -154,16 +160,23 @@ impl Doc {
             let mut commit = false;
             let mut rename = None;
             let mut context = None;
-            for (i, l) in p.layers().iter().enumerate().rev() {
+            let mut boundaries = vec![top];
+            let mut shown = false;
+            for i in (0..n).rev() {
+                let p = self.editor.project();
+                let l = &p.layers()[i];
+                let scene_layer = !shown
+                    && l.stage == p.selected_stage()
+                    && l.content == theo_core::Content::Scene3D;
                 let (rect, _) =
                     ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
                 let selected = p.workspace.selected == l.id;
-                if selected && self.reveal {
+                if selected && self.reveal && objects.is_empty() {
                     ui.scroll_to_rect(rect, None);
                     self.reveal = false;
                 }
                 let painter = ui.painter_at(rect);
-                if selected {
+                if selected && objects.is_empty() {
                     painter.rect_filled(rect, 0, Color32::from_rgb(255, 229, 202));
                     painter.rect_filled(Rect::from_min_size(rect.min, vec2(3., row_h)), 0, RED);
                 }
@@ -275,7 +288,10 @@ impl Doc {
                     }
                 } else {
                     let hit = ui.interact(
-                        Rect::from_min_max(rect.min + vec2(59., 0.), rect.max),
+                        Rect::from_min_max(
+                            rect.min + vec2(if scene_layer { 98. } else { 59. }, 0.),
+                            rect.max,
+                        ),
                         ui.scope_id().with(("row", l.id)),
                         Sense::click_and_drag(),
                     );
@@ -314,6 +330,46 @@ impl Doc {
                     }
                     hit.on_hover_text(&l.name);
                 }
+                if scene_layer {
+                    shown = true;
+                    let key = ui.scope_id().with(("fold", l.id));
+                    let mut folded = ui.data(|m| m.get_temp::<bool>(key).unwrap_or(false));
+                    if !objects.is_empty() && scene::needs_reveal(self) {
+                        folded = false;
+                    }
+                    let arrow = ui.interact(thumb, key, Sense::click());
+                    let label = if folded {
+                        "物を開く"
+                    } else {
+                        "物を閉じる"
+                    };
+                    arrow.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+                    if arrow.on_hover_text(label).clicked() {
+                        folded = !folded;
+                        if folded && !objects.is_empty() {
+                            select = Some(l.id);
+                        }
+                    }
+                    ui.data_mut(|m| m.insert_temp(key, folded));
+                    let c = thumb.center() - vec2(13., 0.);
+                    let points = if folded {
+                        [vec2(-2., -4.), vec2(2., 0.), vec2(-2., 4.)]
+                    } else {
+                        [vec2(-4., -2.), vec2(0., 2.), vec2(4., -2.)]
+                    };
+                    painter.add(Shape::line(
+                        points.map(|v| c + v).to_vec(),
+                        Stroke::new(1.5, DARK),
+                    ));
+                    if !folded {
+                        if !objects.is_empty() {
+                            self.reveal = false;
+                        }
+                        let layer_id = l.id;
+                        scene::tree(self, ui, row_h, layer_id);
+                    }
+                }
+                boundaries.push(ui.cursor().top());
             }
             if let Some(src) = self.drag_layer
                 && src < n
@@ -324,22 +380,22 @@ impl Doc {
                     self.drag_layer = None;
                     return;
                 }
-                let slot = ((pos.y - top) / row_h).round().clamp(0., n as f32) as usize;
+                let slot = boundaries
+                    .windows(2)
+                    .take_while(|pair| pos.y >= (pair[0] + pair[1]) * 0.5)
+                    .count();
                 let dest = n - slot;
                 let dest = dest - usize::from(src < dest);
                 ui.painter().hline(
                     clip.x_range(),
-                    (top + row_h * slot as f32).clamp(clip.top() + 1., clip.bottom() - 1.),
+                    boundaries[slot].clamp(clip.top() + 1., clip.bottom() - 1.),
                     Stroke::new(2., RED),
                 );
                 ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
                 if ui.input(|i| i.pointer.primary_released()) {
                     self.drag_layer = None;
-                    if clip.expand(4.).contains(pos)
-                        && pos.y <= top + row_h * n as f32 + 4.
-                        && src != dest
-                    {
-                        select = Some(p.layers()[src].id);
+                    if clip.expand(4.).contains(pos) && pos.y <= boundaries[n] + 4. && src != dest {
+                        select = Some(self.editor.project().layers()[src].id);
                         edit = Some(Edit::Move(dest));
                     }
                 } else if !ui.input(|i| i.pointer.primary_down()) {
@@ -361,13 +417,7 @@ impl Doc {
                     }
                 }
             }
-            if p.layers()
-                .iter()
-                .any(|l| l.stage == p.selected_stage() && l.content == theo_core::Content::Scene3D)
-            {
-                ui.separator();
-                scene::tree(self, ui);
-            }
+
             if let Some(hit) = context {
                 hit.context_menu(|ui| self.layer_actions(ui));
             }
@@ -389,6 +439,7 @@ impl Doc {
                 }
                 self.select([theo_core::Id(theo_core::Kind::Layer, id)]);
                 self.state.groups.clear();
+                self.reveal = true;
                 if matches!(self.screen_id(), "canvas" | "scene") {
                     self.state.screen = matches!(
                         self.displayed().layers()[self.selected_index()].content,

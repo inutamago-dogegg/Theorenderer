@@ -490,3 +490,159 @@ fn join_picture() {
     assert_eq!(overlay.items(Kind::Wire).count(), 1);
     assert_eq!(overlay.items(Kind::Correction).count(), 1);
 }
+
+#[test]
+fn join_layer_list() {
+    let path = root();
+    let folder = path.join("水辺");
+    let mut e = Editor::new(Project::new("水辺".into(), 320, 200).unwrap());
+    for i in 1u8..=10 {
+        let title = format!("水面{i}");
+        e.edit(if i == 1 {
+            Edit::Rename(title)
+        } else {
+            Edit::Add(title)
+        })
+        .unwrap();
+        e.workspace().brush.color = [48, 100 + i * 8, 185];
+        e.workspace().brush.diameter = 4.;
+        let y = 130. + f32::from(i) * 6.;
+        e.begin([10. + f32::from(i) * 5., y]).unwrap();
+        e.line([300. - f32::from(i) * 7., y - 3.]).unwrap();
+        e.finish(false);
+    }
+    let camera = Target(Kind::Camera, 1);
+    let mut ops = vec![
+        Op::Create(Item::new(camera, Some(FIRST)).with("position.z", Value::Number(6.))),
+        Op::Set(FIRST.at("camera"), Value::Ref(Some(camera))),
+        Op::Layer(
+            Box::new(theo_core::Layer::screen(
+                11,
+                FIRST,
+                "岸辺".into(),
+                theo_core::Content::Scene3D,
+            )),
+            8,
+        ),
+    ];
+    for i in 1..=10 {
+        ops.push(Op::Create(
+            Item::new(Target(Kind::Object, i), Some(FIRST))
+                .with("name", Value::Text(format!("浮き{i}")))
+                .with("shape", Value::Choice("sphere".into()))
+                .with("size", Value::Vec3([0.48; 3]))
+                .with("position.x", Value::Number((i as f64 - 5.5) * 0.65))
+                .with("position.y", Value::Number((i as f64 * 0.7).sin() * 0.35)),
+        ));
+    }
+    e.manual(ops).unwrap();
+    assert_eq!(
+        e.project()
+            .layers()
+            .iter()
+            .filter(|l| !l.tiles().is_empty())
+            .count(),
+        10
+    );
+    storage::Writer::new(folder.clone())
+        .submit(e.project(), Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let state = p0::screen_state();
+    let mut h = Harness::builder()
+        .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+            state.clone(),
+        ))
+        .with_step_dt(1. / 30.)
+        .with_size(vec2(1280., 800.))
+        .with_theme(Theme::Light)
+        .with_context_setup(style)
+        .build_ui_state(
+            studio_ui,
+            Studio::new(path.join("config"), path.join("projects"), Some(state)),
+        );
+    h.state_mut().open(folder);
+    h.run_steps(8);
+    let target = Target(Kind::Object, 2);
+    click(&mut h, "浮き2");
+    assert_eq!(doc(&h).selection(), [target]);
+    assert_eq!(doc(&h).editor.project().workspace.selected, 11);
+    click(&mut h, "物の名前");
+    ctrl(&mut h, Key::A);
+    h.event(Event::Text("仮の名前".into()));
+    h.step();
+    key(&mut h, Key::Escape);
+    assert_eq!(
+        doc(&h)
+            .editor
+            .project()
+            .read_value(&target.at("name"))
+            .unwrap(),
+        Value::Text("浮き2".into())
+    );
+    click(&mut h, "物の名前");
+    ctrl(&mut h, Key::A);
+    h.event(Event::Text("目印".into()));
+    key(&mut h, Key::Enter);
+    assert_eq!(
+        doc(&h)
+            .editor
+            .project()
+            .read_value(&target.at("name"))
+            .unwrap(),
+        Value::Text("目印".into())
+    );
+    assert!(h.get_by_label("岸辺").rect().bottom() <= h.get_by_label("浮き1").rect().top());
+    assert!(h.get_by_label("浮き10").rect().bottom() <= h.get_by_label("水面8").rect().top());
+    let from = h.get_by_label("水面10").rect().center();
+    let to = h.get_by_label("水面9").rect().center_bottom() - vec2(0., 3.);
+    p0::drag(&mut h, from, to);
+    assert_eq!(doc(&h).editor.project().layers()[10].name, "水面9");
+    click(&mut h, "目印");
+    assert_eq!(doc(&h).selection(), [target]);
+    assert_eq!(doc(&h).editor.project().workspace.selected, 11);
+    click(&mut h, "高さを波で動かす");
+    h.run_steps(10);
+    scroll_click(&mut h, "新しい波をつなぐ");
+    assert_eq!(height(h.state_mut().doc.as_mut().unwrap()).1, "計算");
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/join");
+    fs::create_dir_all(&out).unwrap();
+    for (width, height) in [(1280, 800), (960, 600)] {
+        h.set_size(vec2(width as f32, height as f32));
+        h.hover_at(pos2(400., 300.));
+        h.run_steps(12);
+        let top = h
+            .query_all_by_role(accesskit::Role::Slider)
+            .find(|n| n.accesskit_node().label().as_deref() == Some("レイヤーの不透明度"))
+            .unwrap()
+            .rect()
+            .bottom();
+        let bottom = h.get_by_label("時間").rect().top();
+        let row = h.get_by_label("目印").rect();
+        assert!(row.top() >= top && row.bottom() <= bottom);
+        let mut names = vec!["水面9".to_owned(), "水面10".to_owned(), "岸辺".to_owned()];
+        names.extend((1..=10).map(|i| {
+            if i == 2 {
+                "目印".to_owned()
+            } else {
+                format!("浮き{i}")
+            }
+        }));
+        let visible = names
+            .iter()
+            .filter(|n| {
+                let r = h.get_by_label(n.as_str()).rect();
+                r.top() >= top && r.bottom() <= bottom
+            })
+            .count();
+        assert!(visible >= 5, "{width}: {visible}");
+        let image = h.render().unwrap();
+        assert_eq!(image.dimensions(), (width, height));
+        image.save(out.join(format!("layers-{width}.png"))).unwrap();
+    }
+    scroll_click(&mut h, "波で動かすのをやめる");
+    assert!(doc(&h).editor.project().items(Kind::Wire).next().is_none());
+    ctrl(&mut h, Key::Z);
+    assert_eq!(height(h.state_mut().doc.as_mut().unwrap()).1, "計算");
+}
