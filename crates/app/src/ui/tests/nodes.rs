@@ -142,6 +142,9 @@ fn nodes_500() {
         .find(|p| p.tab == crate::ui::nodes::tab())
         .unwrap();
     let mut h = Harness::builder()
+        .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+            p0::screen_state(),
+        ))
         .with_size(vec2(1280., 400.))
         .with_context_setup(style)
         .build_ui_state(move |ui, d: &mut Doc| (pane.draw)(d, ui), d);
@@ -166,6 +169,16 @@ fn nodes_500() {
     assert_eq!(h.state().editor.project().items(Kind::Node).count(), 500);
     if !cfg!(debug_assertions) {
         assert!(elapsed <= 1.0)
+    }
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/nodes");
+    fs::create_dir_all(&out).unwrap();
+    for width in [1280, 510] {
+        h.set_size(vec2(width as f32, 400.));
+        h.run_steps(5);
+        h.render()
+            .unwrap()
+            .save(out.join(format!("many-{width}.png")))
+            .unwrap();
     }
 }
 
@@ -367,6 +380,9 @@ fn nodes_shape_and_material() {
         .find(|p| p.tab == crate::ui::nodes::tab())
         .unwrap();
     let mut h = Harness::builder()
+        .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+            p0::screen_state(),
+        ))
         .with_size(vec2(960., 400.))
         .with_context_setup(style)
         .build_ui_state(move |ui, d: &mut Doc| (pane.draw)(d, ui), d);
@@ -406,6 +422,19 @@ fn nodes_shape_and_material() {
         h.run_steps(5);
         let _ = h.get_by_label("線を外す");
         let _ = h.get_by_label("複製");
+        let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/nodes");
+        fs::create_dir_all(&out).unwrap();
+        let kind = if label == "形" { "shape" } else { "material" };
+        for width in [1280, 510] {
+            h.set_size(vec2(width as f32, 400.));
+            h.run_steps(5);
+            h.get_by_label("全体を見る").click();
+            h.run_steps(5);
+            h.render()
+                .unwrap()
+                .save(out.join(format!("{kind}-{width}.png")))
+                .unwrap();
+        }
     }
 }
 
@@ -523,6 +552,18 @@ mod arrangement {
             for (button, layout) in [("図形を追加", "格子"), ("文字を追加", "円")] {
                 press(&mut h, button);
                 press(&mut h, layout);
+                // 文字は右上、格子は足元に置き、立体の動きと見分ける。
+                let layer = doc(&h).selection()[0];
+                let (x, y) = if layout == "円" {
+                    (526., 114.)
+                } else {
+                    (110., 308.)
+                };
+                h.state_mut().doc.as_mut().unwrap().apply_ops(vec![
+                    Op::Set(layer.at("position.x"), Value::Number(x)),
+                    Op::Set(layer.at("position.y"), Value::Number(y)),
+                ]);
+                h.run_steps(4);
                 let f = frame(doc(&h).displayed());
                 let n = placement::generator(&f, doc(&h).selection()[0]).unwrap();
                 assert_eq!(
@@ -1156,6 +1197,17 @@ fn join_picture() {
     h.run_steps(2);
     h.event(Event::Paste(code.into()));
     h.run_steps(4);
+    let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/nodes");
+    fs::create_dir_all(&shots).unwrap();
+    for (width, height) in [(900, 650), (1280, 800)] {
+        h.set_size(vec2(width as f32, height as f32));
+        h.state_mut().doc.as_mut().unwrap().fit();
+        h.run_steps(8);
+        h.render()
+            .unwrap()
+            .save(shots.join(format!("formula-{width}.png")))
+            .unwrap();
+    }
     scroll_click(&mut h, "絵に反映");
     wait(&mut h, |s| {
         s.doc
@@ -1186,6 +1238,9 @@ fn join_picture() {
     for (w, height) in [(1280, 800), (900, 650)] {
         h.set_size(vec2(w as f32, height as f32));
         h.run_steps(8);
+        click(&mut h, "全体を表示");
+        assert!(h.query_all_by_label("線を外す").next().is_some());
+        h.run_steps(6);
         let right = h.render().unwrap();
         assert_eq!(right.dimensions(), (w, height));
         right.save(pairs.join(format!("after-{w}.png"))).unwrap();

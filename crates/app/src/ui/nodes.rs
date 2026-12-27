@@ -61,7 +61,7 @@ pub(super) fn open_pending(d: &mut Doc) {
         d.state.nodes.search = None;
     }
     if std::mem::take(&mut d.state.nodes.pending) {
-        if d.screen_id() == "scene" && d.dock.find_tab(&tab()).is_none() {
+        if d.dock.find_tab(&tab()).is_none() {
             d.fit();
         }
         d.show_pane(tab());
@@ -349,6 +349,10 @@ impl<'a> Changes<'a> {
     }
 }
 fn draw(d: &mut Doc, ui: &mut Ui) {
+    // 再生と配線の操作が折り返しても、下に値を読む場所を残す。
+    ui.spacing_mut().item_spacing = vec2(5., 3.);
+    ui.spacing_mut().interact_size.y = 22.;
+    ui.spacing_mut().button_padding.y = 2.;
     let mut s = std::mem::take(&mut d.state.nodes);
     s.drawn = true;
     let mut playing = d.state.playing;
@@ -585,7 +589,7 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
     let mut focus = None;
     let panel = Panel::bottom("placement")
         .default_size(height * 0.36)
-        .size_range(90.0..=(height * 0.7).max(90.))
+        .size_range((height * 0.36).min(210.)..=(height * 0.7).max(90.))
         .resizable(true);
     panel.show(ui, |ui| {
         ScrollArea::vertical().show(ui, |ui| {
