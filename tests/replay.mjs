@@ -34,6 +34,8 @@ for(const feature of selected?[selected]:features){
 fs.writeFileSync(path.join(root,'elapsed-ms'),String(Date.now()-start));
 
 async function run(root,env,feature){
+ // 入力キューの処理中は step が変わらない。Run::tick の60秒判定と終了処理を待つ。
+ const stepTimeoutMs=60_000+5_000;
  const p0=feature==='p0';
  for(const phase of p0?['edit','saved','pending','final']:[feature]){
   const file=s=>path.join(root,phase+'-'+s);
@@ -45,7 +47,7 @@ async function run(root,env,feature){
   while(child.exitCode===null&&child.signalCode===null){
    if(fs.existsSync(file('step'))){
     const next=fs.readFileSync(file('step'),'utf8');
-    if(next&&step!==next){step=next;deadline=Date.now()+12000;console.log(phase,step)}
+    if(next&&step!==next){step=next;deadline=Date.now()+stepTimeoutMs;console.log(phase,step)}
    }
    if(kill&&fs.existsSync(file('kill'))){killed=child.kill();break}
    if(Date.now()>deadline){child.kill();await exit;throw Error(phase+' timeout '+step)}

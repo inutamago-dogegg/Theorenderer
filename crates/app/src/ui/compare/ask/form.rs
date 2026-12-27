@@ -1,12 +1,16 @@
 use super::*;
 
-type Shot = (Vec<u8>, ColorImage);
+mod sheet;
+const PREVIEW_FAILED: &str = "絵を作れませんでした。依頼文は残っています。文だけでも頼めます。";
+type Shot = (Vec<u8>, ColorImage, String);
 #[derive(Default)]
 pub(super) struct Preview {
     key: Option<(u64, Object, f64, BTreeSet<Object>)>,
-    loading: Option<Receiver<Option<Shot>>>,
-    ready: Option<(Vec<u8>, TextureHandle)>,
+    loading: Option<Receiver<Result<Shot, &'static str>>>,
+    ready: Option<(Vec<u8>, TextureHandle, String)>,
     attach: bool,
+    error: Option<&'static str>,
+    motion: bool,
 }
 fn render_shot(p: &Project) -> Option<Shot> {
     let bytes = render::png(p, p.workspace.time).ok()?;
@@ -16,9 +20,19 @@ fn render_shot(p: &Project) -> Option<Shot> {
     let mut buf = vec![0; reader.output_buffer_size()?];
     let info = reader.next_frame(&mut buf).ok()?;
     let im = ColorImage::from_rgba_unmultiplied([info.width as usize, info.height as usize], &buf);
-    Some((bytes, im))
+    Some((bytes, im, String::new()))
 }
 impl Preview {
+    pub(super) fn request_words(&self, words: &str) -> String {
+        if self.attach
+            && let Some((_, _, caption)) = &self.ready
+            && !caption.is_empty()
+        {
+            return format!("{words}\n{caption}");
+        }
+        words.to_owned()
+    }
+
     fn show(
         &mut self,
         ui: &mut Ui,
@@ -26,9 +40,14 @@ impl Preview {
         rev: u64,
         allowed: bool,
         scope: &BTreeSet<Object>,
+        included: &BTreeSet<Object>,
     ) {
-        let key = (rev, p.selected_stage(), p.workspace.time, scope.clone());
-        if self.key.as_ref() != Some(&key) || !allowed {
+        let stage = p.selected_stage();
+        if !allowed
+            || self.key.as_ref().is_some_and(|(r, s, t, ids)| {
+                *r != rev || *s != stage || (!self.motion && *t != p.workspace.time) || ids != scope
+            })
+        {
             *self = Self::default();
         }
         if !allowed {
@@ -38,39 +57,69 @@ impl Preview {
         if let Some(rx) = &self.loading {
             match rx.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => {
-                    ui.spinner();
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(if self.motion {
+                            "コマを並べています"
+                        } else {
+                            "絵を用意しています"
+                        });
+                    });
                     ui.ctx().request_repaint_after(Duration::from_millis(100));
                     return;
                 }
                 result => {
                     self.loading = None;
-                    self.ready = result.ok().flatten().map(|(png, im)| {
+                    let result = result.unwrap_or(Err(PREVIEW_FAILED));
+                    self.error = result.as_ref().err().copied();
+                    self.ready = result.ok().map(|(png, im, caption)| {
                         (
                             png,
                             ui.ctx().load_texture("送る絵", im, TextureOptions::LINEAR),
+                            caption,
                         )
                     });
                 }
             }
         }
-        if let Some((_, texture)) = &self.ready {
+        if let Some((_, texture, caption)) = &self.ready {
             ui.add(
                 Image::new(texture)
                     .max_width(ui.available_width())
                     .max_height(200.),
             );
-            ui.checkbox(&mut self.attach, "選んだ物の周りも含め、この絵を送る");
-        } else {
-            if self.key.is_some() {
-                ui.label("絵を作れませんでした。文だけでも頼めます。");
+            if !caption.is_empty() {
+                ui.label(caption);
             }
-            if ui.button("今の絵を確認する").clicked() {
+            ui.checkbox(&mut self.attach, "選んだ物の周りも含め、この絵を送る");
+            if ui.button("絵を外す").clicked() {
+                *self = Self::default();
+            }
+        } else {
+            if let Some(error) = self.error {
+                ui.label(error);
+            }
+            let single = ui.button("今の絵を確認する").clicked();
+            let motion = ui.button("動きの節目を並べる").clicked();
+            if single || motion {
+                self.motion = motion;
+                let objects = motion.then(|| included.clone());
+                self.error = None;
                 let (tx, rx) = mpsc::channel();
-                self.key = Some(key);
+                self.key = Some((rev, stage, p.workspace.time, scope.clone()));
                 self.loading = Some(rx);
                 let p = p.clone();
                 std::thread::spawn(move || {
-                    let _ = tx.send(render_shot(&p));
+                    let _ = tx.send(if let Some(objects) = objects {
+                        let times = sheet::times(&p, &objects);
+                        if times.len() < 2 {
+                            Err("並べるには別々の時刻にキーが必要です。今の絵だけでも頼めます。")
+                        } else {
+                            sheet::render_sheet(&p, &times).ok_or(PREVIEW_FAILED)
+                        }
+                    } else {
+                        render_shot(&p).ok_or(PREVIEW_FAILED)
+                    });
                 });
             }
         }
@@ -83,8 +132,20 @@ fn executable() -> Option<PathBuf> {
         .map(|p| p.join(if cfg!(windows) { "codex.exe" } else { "codex" }))
         .find(|p| p.is_file())
 }
+pub(super) struct CachedDraft {
+    revision: u64,
+    stage: Object,
+    scope: BTreeSet<Object>,
+    automatic: bool,
+    fixed: BTreeSet<Object>,
+    draft: ai::Draft,
+}
 impl Ask {
     fn provider(&mut self) -> Option<Box<dyn Provider + Send>> {
+        #[cfg(all(feature = "replay", not(test)))]
+        if std::env::var_os("THEORENDERER_REPLAY").is_some() {
+            return Some(Box::new(crate::ui::replay::compare::Reply));
+        }
         #[cfg(test)]
         {
             self.fake.take()
@@ -118,13 +179,17 @@ impl Ask {
         }
         if let Some(id) = self.report.variant
             && d.editor.project().variant(id).is_ok()
-            && ui.button("本編と並べる").clicked()
         {
-            d.state.compare.active = Some(id);
-            d.state.compare.pictures.side_by_side();
-            d.cancel_mark();
-            d.state.screen = Some("compare");
-            self.open = false;
+            let compare = ui.button("本編と並べる");
+            #[cfg(feature = "replay")]
+            crate::ui::replay::mark("本編と並べる", &compare);
+            if compare.clicked() {
+                d.state.compare.active = Some(id);
+                d.state.compare.pictures.side_by_side();
+                d.cancel_mark();
+                d.state.screen = Some("compare");
+                self.open = false;
+            }
         }
         for (n, why) in &self.report.rejected {
             ui.label(format!("{}番目は使えません。{why}", n + 1));
@@ -194,13 +259,27 @@ impl Ask {
         }
         if !self.history.is_empty() {
             ui.collapsing("保存した返事", |ui| {
-                for (i, path) in self.history.clone().iter().enumerate().rev() {
-                    if ui
-                        .button(format!("{}回目　{}", i + 1, stamp(path)))
-                        .clicked()
-                    {
-                        self.restore(path);
-                    }
+                let mut selected = None;
+                let height = ui.spacing().interact_size.y.max(
+                    ui.text_style_height(&TextStyle::Button) + 2. * ui.spacing().button_padding.y,
+                );
+                ScrollArea::vertical()
+                    .id_salt("answers")
+                    .max_height(height * 6.)
+                    .show_rows(ui, height, self.history.len(), |ui, range| {
+                        for n in range {
+                            let i = self.history.len() - 1 - n;
+                            let path = &self.history[i];
+                            if ui
+                                .button(format!("{}回目　{}", i + 1, stamp(path)))
+                                .clicked()
+                            {
+                                selected = Some(path.clone());
+                            }
+                        }
+                    });
+                if let Some(path) = selected {
+                    self.restore(&path);
                 }
                 ui.label(&self.answer);
             });
@@ -226,13 +305,16 @@ impl Ask {
         } else {
             "どう変えてみたい？"
         });
-        ui.add(
+        let input = ui.add(
             TextEdit::multiline(&mut self.words)
                 .hint_text(format!("例　{target}を夕方の光に合わせて"))
                 .desired_rows(2)
                 .desired_width(f32::INFINITY),
-        )
-        .labelled_by(label.id);
+        );
+
+        #[cfg(feature = "replay")]
+        crate::ui::replay::mark("依頼文", &input);
+        input.labelled_by(label.id);
         ui.horizontal_wrapped(|ui| {
             ui.radio_value(&mut self.whole, false, "選んだ所");
             ui.radio_value(&mut self.whole, true, "舞台全体");
@@ -244,6 +326,7 @@ impl Ask {
         if !self.whole
             && (selection.is_empty() || (d.screen_id() == "scene" && d.state.selection.is_empty()))
         {
+            self.picture = Default::default();
             ui.label("変えたい物を選んでください。");
             return;
         }
@@ -252,19 +335,37 @@ impl Ask {
         } else {
             selection
         };
-        let fixed = p.fixed();
-        let grant = Grant {
-            origin: Origin::Ai,
-            scope: None,
-            fixed: fixed.clone(),
-            direct: self.automatic,
-        };
-        let Ok(mut draft) =
-            ai::Draft::new(p, p.selected_stage(), &scope, grant, self.words.clone())
-        else {
-            ui.label("この舞台で変えたい物を選び直してください。");
-            return;
-        };
+        let stage = p.selected_stage();
+        if self.draft.as_ref().is_none_or(|c| {
+            c.revision != d.revision
+                || c.stage != stage
+                || c.scope != scope
+                || c.automatic != self.automatic
+        }) {
+            let fixed = p.fixed();
+            let grant = Grant {
+                origin: Origin::Ai,
+                scope: None,
+                fixed: fixed.clone(),
+                direct: self.automatic,
+            };
+            let Ok(draft) = ai::Draft::new(p, stage, &scope, grant, String::new()) else {
+                self.picture = Default::default();
+                ui.label("この舞台で変えたい物を選び直してください。");
+                return;
+            };
+            self.draft = Some(CachedDraft {
+                revision: d.revision,
+                stage,
+                scope: scope.clone(),
+                automatic: self.automatic,
+                fixed,
+                draft,
+            });
+        }
+        let cached = self.draft.as_ref().unwrap();
+        let fixed = &cached.fixed;
+        let draft = &cached.draft;
         if !fixed.is_empty() {
             ui.label(format!(
                 "固定中　{}",
@@ -330,25 +431,11 @@ impl Ask {
             d.revision,
             self.omitted.is_empty() && self.hidden.is_empty(),
             &scope,
+            &draft.included,
         );
-        draft.included.retain(|id| !self.omitted.contains(id));
-        if draft.included.is_empty() {
+        if draft.included.is_subset(&self.omitted) {
             ui.label("送る物を一つ以上選んでください。");
             return;
-        }
-        draft.excluded_fields = self
-            .hidden
-            .iter()
-            .filter(|a| draft.included.contains(&a.0))
-            .cloned()
-            .collect();
-        if self.picture.attach
-            && let Some((png, _)) = &self.picture.ready
-        {
-            draft.pictures.push(ai::Picture {
-                png: png.clone(),
-                depicts: draft.included.clone(),
-            });
         }
         ui.horizontal_wrapped(|ui| {
             ui.radio_value(&mut self.mode, 0, "今回だけ");
@@ -365,17 +452,52 @@ impl Ask {
             ui.add_enabled(false, Button::new("普段の会話に渡す文をコピー"));
             return;
         }
-        let request = match draft.prepare() {
+        let request = || {
+            let mut draft = self.draft.take().unwrap().draft;
+            draft.words = self.picture.request_words(&self.words);
+            draft.included.retain(|id| !self.omitted.contains(id));
+            draft.excluded_fields = self
+                .hidden
+                .iter()
+                .filter(|a| draft.included.contains(&a.0))
+                .cloned()
+                .collect();
+
+            if self.picture.attach
+                && let Some((png, _, _)) = &self.picture.ready
+            {
+                draft.pictures.push(ai::Picture {
+                    png: png.clone(),
+                    depicts: draft.included.clone(),
+                });
+            }
+            draft.prepare()
+        };
+        let mut prepared = None;
+        let mut prepare = Some(request);
+        ui.collapsing("送る文を読む", |ui| {
+            let result = prepare.take().unwrap()();
+            if let Ok(r) = &result {
+                ui.label(r.prompt());
+            }
+            prepared = Some(result);
+        });
+        let send = primary(ui, "Codex に頼む").clicked();
+        let copy = ui.button("普段の会話に渡す文をコピー").clicked();
+        if !send && !copy && prepared.is_none() {
+            return;
+        }
+        let request = match prepared.unwrap_or_else(|| prepare.take().unwrap()()) {
             Ok(r) => r,
             Err(e) => {
+                if send || copy {
+                    self.message = e.into();
+                }
                 ui.label(e);
                 return;
             }
         };
-        ui.collapsing("送る文を読む", |ui| {
-            ui.label(request.prompt());
-        });
-        if primary(ui, "Codex に頼む").clicked() {
+        if send {
             if let Some(provider) = self.provider() {
                 if self.begin(request, p.selected_stage()) {
                     self.send(provider);
@@ -383,7 +505,7 @@ impl Ask {
             } else {
                 self.message = ai::Failure::Missing.message().into();
             }
-        } else if ui.button("普段の会話に渡す文をコピー").clicked() {
+        } else if copy {
             let prompt = request.prompt().to_owned();
             if !self.begin(request, p.selected_stage()) {
                 return;

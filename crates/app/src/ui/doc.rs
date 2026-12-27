@@ -343,6 +343,12 @@ impl Doc {
         layout
     }
     pub fn write(&mut self, mode: Mode) {
+        if mode == Mode::Recovery && self.renaming {
+            // 直前の描画を自動保存するとき、入力途中のレイヤー名は確定しない。
+            self.editor.workspace().layout = self.layout();
+        } else {
+            self.finish_input();
+        }
         self.queue(mode, None)
     }
     pub fn flush(&mut self, copy: Option<PathBuf>) {
@@ -363,7 +369,6 @@ impl Doc {
         self.queue(mode, copy);
     }
     fn queue(&mut self, mode: Mode, copy: Option<PathBuf>) {
-        self.finish_input();
         let p = self.editor.project();
         let undo = if mode == Mode::Recovery {
             self.editor.before_restore()
@@ -648,8 +653,13 @@ impl Doc {
                 }
             }
             ui.separator();
-            if self.screen_id() != "compare" && ui.button("AIに頼む").clicked() {
-                self.state.compare.ask.open = true;
+            if self.screen_id() != "compare" {
+                let ask = ui.button("AIに頼む");
+                #[cfg(feature = "replay")]
+                replay::mark("AIに頼む", &ask);
+                if ask.clicked() {
+                    self.state.compare.ask.open = true;
+                }
             }
             if self.screen_id() == "scene" {
                 scene::toolbar(self, ui);

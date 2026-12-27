@@ -137,8 +137,10 @@ impl Pictures {
             self.zoom = 1.;
             self.split = 0.5
         }
-        ui.selectable_value(&mut self.wipe, false, "左右に並べる");
-        ui.selectable_value(&mut self.wipe, true, "境目を動かす");
+        for (wipe, label) in [(false, "左右に並べる"), (true, "境目を動かす")] {
+            let text = choice_text(self.wipe == wipe, label);
+            ui.selectable_value(&mut self.wipe, wipe, text);
+        }
         if small {
             return;
         }
@@ -150,6 +152,7 @@ impl Pictures {
             DragValue::new(&mut self.zoom)
                 .range(0.1..=40.)
                 .speed(0.01)
+                .fixed_decimals(2)
                 .suffix(" 倍"),
         );
     }
@@ -324,6 +327,12 @@ impl Pictures {
         }
     }
 }
+#[cfg(any(test, feature = "replay"))]
+impl super::State {
+    pub(crate) fn ready(&self) -> bool {
+        self.pictures.frames.textures.is_some() && self.pictures.frames.pending.is_none()
+    }
+}
 #[cfg(test)]
 impl super::State {
     pub(crate) fn highlighted(&self) -> bool {
@@ -331,9 +340,6 @@ impl super::State {
     }
     pub(crate) fn moved(&self) -> bool {
         self.pictures.pan != Vec2::ZERO
-    }
-    pub(crate) fn ready(&self) -> bool {
-        self.pictures.frames.textures.is_some() && self.pictures.frames.pending.is_none()
     }
     pub(crate) fn center(&self) -> Pos2 {
         self.pictures.rect.unwrap().center()

@@ -80,6 +80,7 @@ pub(in crate::ui) struct Ask {
     history: Vec<PathBuf>,
     saved: Option<(Sent, PathBuf)>,
     picture: form::Preview,
+    draft: Option<form::CachedDraft>,
     #[cfg(test)]
     pub(in crate::ui) fake: Option<Box<dyn Provider + Send>>,
 }
@@ -167,7 +168,7 @@ impl Ask {
         let ids: BTreeSet<_> = r.marks().values().copied().collect();
         let sent = Sent {
             stage,
-            words: self.words.clone(),
+            words: self.picture.request_words(&self.words),
             hidden: self
                 .hidden
                 .iter()
