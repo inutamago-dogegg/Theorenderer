@@ -64,6 +64,7 @@ pub(in crate::ui) struct Ask {
     pub(in crate::ui) open: bool,
     pub(in crate::ui) words: String,
     whole: bool,
+    include_material: bool,
     automatic: bool,
     omitted: BTreeSet<Object>,
     hidden: BTreeSet<Addr>,

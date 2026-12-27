@@ -148,7 +148,6 @@ pub static REG: std::sync::LazyLock<Registry> = std::sync::LazyLock::new(|| {
     scene::register(&mut r);
     drawing::register(&mut r);
     motion::register(&mut r);
-    nodes::register(&mut r);
     references::register(&mut r);
     compare::register(&mut r);
     r.validate();
@@ -176,6 +175,11 @@ pub struct View {
 impl View {
     pub(super) fn for_project(p: &Project) -> Self {
         Self {
+            selection: serde_json::from_value::<Vec<Item>>(p.workspace.layout["selection"].clone())
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|id| p.item(*id).is_ok() || p.layer(*id).is_ok())
+                .collect(),
             screen: p.workspace.layout["scene"]
                 .as_bool()
                 .unwrap_or_else(|| {
@@ -190,6 +194,24 @@ impl View {
     }
 }
 impl Doc {
+    pub(super) fn visit(&mut self, id: &'static str) {
+        self.cancel_mark();
+        self.cancel_preview();
+        if id == "references" && self.state.playing {
+            motion::play(self);
+        }
+        if matches!(self.screen_id(), "scene" | "canvas") {
+            self.state.return_scene = self.screen_id() == "scene";
+        }
+        if self.screen_id() == "references" && id != "references" {
+            self.state.references.leave();
+        }
+        self.state.screen = Some(if id == "canvas" && self.state.return_scene {
+            "scene"
+        } else {
+            id
+        });
+    }
     pub fn screen_id(&self) -> &'static str {
         self.state.screen.unwrap_or("canvas")
     }
@@ -243,7 +265,7 @@ impl Doc {
         {
             return false;
         }
-        if self.screen_id() == "compare" {
+        if matches!(self.screen_id(), "compare" | "references") {
             return false;
         }
         if let Some(t) = REG.tools.iter().find(|t| {
@@ -338,7 +360,7 @@ fn source(s: &Source) -> &'static str {
         Source::Shared(_) => "共有",
         Source::Keys(_) => "キー",
         Source::Wire(..) | Source::Node(_) => "計算",
-        Source::Correction(_) => "手で補正",
+        Source::Correction(_) => "手直し",
     }
 }
 impl Doc {
@@ -376,7 +398,22 @@ impl Doc {
                 let mut mixed = false;
                 let mut all = vec![v.value.clone()];
                 let mut different = [false; 4];
-                let mut stage = source(&v.source);
+                let label = |value: &theo_core::Resolved| {
+                    if value
+                        .steps
+                        .iter()
+                        .any(|s| s.active && matches!(s.source, Source::Correction(_)))
+                    {
+                        match value.source {
+                            Source::Wire(..) => "計算＋手直し",
+                            Source::Keys(_) => "キー＋手直し",
+                            _ => "手直し",
+                        }
+                    } else {
+                        source(&value.source)
+                    }
+                };
+                let mut stage = label(v);
                 for other in values {
                     let other = other?;
                     mixed |= v.value != other.value;
@@ -385,8 +422,8 @@ impl Doc {
                         different[i] |= a != b
                     }
                     all.push(next);
-                    if stage != source(&other.source) {
-                        stage = "複数の段"
+                    if stage != label(other) {
+                        stage = "決まり方が異なります"
                     }
                 }
                 Some(Row {
@@ -533,7 +570,9 @@ impl Doc {
                     } else {
                         row.ops(value)
                     };
-                    let ops = motion::record(self, row, ops);
+                    let Some(ops) = motion::record(self, row, ops) else {
+                        return;
+                    };
                     if dragging {
                         self.preview_ops(ops)
                     } else {
@@ -542,12 +581,13 @@ impl Doc {
                 }
                 if row.source != "置いた値" && !(self.state.motion.open && row.source == "キー")
                 {
-                    ui.weak(row.source);
+                    ui.label(row.source);
                 }
                 for (_, action) in &reg.actions {
                     action(self, ui, row)
                 }
-            })
+            });
+            nodes::height(self, ui, row);
         });
     }
 }
@@ -734,15 +774,7 @@ impl Doc {
             if self.screen_id() == id {
                 let _ = ui.selectable_label(true, name);
             } else if dark_button(ui, name).clicked() {
-                self.cancel_mark();
-                if id == "compare" {
-                    self.state.return_scene = self.screen_id() == "scene";
-                }
-                self.state.screen = Some(if id == "canvas" && self.state.return_scene {
-                    "scene"
-                } else {
-                    id
-                })
+                self.visit(id);
             }
         }
     }

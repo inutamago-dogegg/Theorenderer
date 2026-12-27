@@ -110,7 +110,7 @@ pub(super) struct Pictures {
     pub(super) pan: Vec2,
     wipe: bool,
     pub(super) split: f32,
-    drag: Option<(Vec2, f32)>,
+    pub(super) drag: Option<(Vec2, f32)>,
     previous: Option<(f32, Vec2, f32, bool)>,
     #[cfg(test)]
     pub(crate) rect: Option<Rect>,
@@ -367,12 +367,5 @@ impl super::State {
     }
     pub(crate) fn split(&self) -> f32 {
         self.pictures.split
-    }
-}
-
-#[cfg(any(test, feature = "replay"))]
-impl super::State {
-    pub(crate) fn ready(&self) -> bool {
-        self.pictures.frames.textures.is_some() && self.pictures.frames.pending.is_none()
     }
 }

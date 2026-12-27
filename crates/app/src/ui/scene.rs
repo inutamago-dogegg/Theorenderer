@@ -456,7 +456,6 @@ pub struct State {
     pub(super) previous: Vec<Obj>,
     scope: usize,
     pub(super) audition: Option<usize>,
-    layers: bool,
     image: Option<(Vec<Obj>, &'static str)>,
     painter: Option<render::scene::Painter>,
     thumbs: HashMap<usize, TextureHandle>,
@@ -471,8 +470,46 @@ pub struct State {
     focus: Option<Vec3>,
     last: Option<(Pos2, Vec<Obj>)>,
     drag: Option<Drag>,
-    playing: bool,
     picture: Option<Picture>,
+}
+impl State {
+    #[cfg(test)]
+    pub(super) fn coast_ball(&self, rect: Rect) -> Pos2 {
+        project(
+            self.picture.as_ref().unwrap().scene.view_projection(),
+            rect,
+            Vec3::new(1.3, 4.25, -1.45),
+        )
+    }
+    pub(super) fn save_view(&self, layout: &mut serde_json::Value) {
+        layout["sceneView"] = serde_json::json!({
+            "side":self.side,
+            "orbit":self.orbit.map(|m|m.to_cols_array()),
+            "focus":self.focus.map(|v|v.to_array()),
+            "previous":self.previous,
+        });
+    }
+    pub(super) fn load_view(&mut self, layout: &serde_json::Value) {
+        let view = &layout["sceneView"];
+        self.side = view["side"].as_bool().unwrap_or(false);
+        self.previous = serde_json::from_value(view["previous"].clone()).unwrap_or_default();
+        self.orbit = serde_json::from_value::<[f32; 16]>(view["orbit"].clone())
+            .ok()
+            .map(|a| Mat4::from_cols_array(&a))
+            .filter(|m| m.is_finite() && m.inverse().is_finite());
+        self.focus = serde_json::from_value::<[f32; 3]>(view["focus"].clone())
+            .ok()
+            .map(Vec3::from_array)
+            .filter(|v| v.is_finite());
+    }
+    pub(super) fn has_motion(&self) -> bool {
+        self.picture.as_ref().is_some_and(|p| {
+            p.scene
+                .motions
+                .values()
+                .any(|m| m.clips.iter().any(|c| c.1 > 0.))
+        })
+    }
 }
 pub(super) fn escape(d: &mut Doc) {
     d.state.scene.last = None;
@@ -544,8 +581,13 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                 ui.checkbox(&mut d.state.scene.individual, "それぞれの軸で変える");
             }
             if let [id] = ids.as_slice() {
-                let item = d.displayed().item(*id).unwrap();
-                ui.strong(name(item));
+                ui.horizontal_wrapped(|ui| {
+                    let item = d.displayed().item(*id).unwrap();
+                    ui.strong(name(item));
+                    if id.0 == Kind::Object {
+                        ui.menu_button("形を差し替える", |ui| menu(d, ui, Some(*id)));
+                    }
+                });
                 if id.0 == Kind::Camera && ui.button("このカメラで撮る").clicked() {
                     d.apply_ops(vec![Op::Set(
                         d.displayed().selected_stage().at("camera"),
@@ -554,7 +596,6 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                 }
                 if id.0 == Kind::Object {
                     ui.scope(|ui| motion::panel(d, ui, *id));
-                    ui.menu_button("形を差し替える", |ui| menu(d, ui, Some(*id)));
                 }
             }
             ui.horizontal_wrapped(|ui| {
@@ -999,7 +1040,14 @@ fn movement(drag: &Drag, delta: Vec2, mut v: Vec3, snap: bool, individual: bool)
             _ => Mat4::from_translation(v) * m,
         };
         if drag.mode == 0 {
-            ops.extend(vector(id, POS, (inv * next).w_axis.truncate()))
+            // 横へ動かしただけで、高さの途中にキーや手直しを足さない。
+            let before = (inv * m).w_axis.truncate();
+            let after = (inv * next).w_axis.truncate();
+            for (i, field) in POS.into_iter().enumerate() {
+                if before[i] != after[i] {
+                    ops.push(Op::Set(id.at(field), Value::Number(f64::from(after[i]))));
+                }
+            }
         } else {
             ops.extend(local_ops(id, inv * next))
         }
@@ -1100,13 +1148,6 @@ fn handles(ui: &Ui, r: Rect, m: Mat4, c: Vec3, mode: usize, q: Pos2) -> usize {
     p.circle_filled(o, 5., Color32::WHITE);
     if o.distance(q) < 7. { 7 } else { mask }
 }
-pub(super) fn advance(d: &mut Doc, ui: &Ui) {
-    if d.state.scene.playing && !d.previewing() {
-        d.editor.workspace().time += f64::from(ui.input(|i| i.stable_dt));
-        d.refresh = true;
-        ui.ctx().request_repaint();
-    }
-}
 
 fn draw(d: &mut Doc, ui: &mut Ui) {
     if let Some(rx) = &d.state.scene.file {
@@ -1156,26 +1197,17 @@ pub(super) fn toolbar(d: &mut Doc, ui: &mut Ui) {
     let old_side = d.state.scene.side;
     ui.selectable_value(&mut d.state.scene.side, false, "完成画面");
     ui.selectable_value(&mut d.state.scene.side, true, "シーン");
-    let has_motion = d.state.scene.picture.as_ref().is_some_and(|p| {
-        p.scene
-            .motions
-            .values()
-            .any(|m| m.clips.iter().any(|c| c.1 > 0.))
-    });
-    if has_motion {
-        let playing = &mut d.state.scene.playing;
-        if ui
-            .button(if *playing {
+    if d.state.scene.has_motion()
+        && !d.state.motion.open
+        && ui
+            .button(if d.state.playing {
                 "作品を止める"
             } else {
                 "作品を再生"
             })
             .clicked()
-        {
-            *playing = !*playing;
-        }
-    } else {
-        d.state.scene.playing = false;
+    {
+        super::motion::play(d);
     }
     if old_side != d.state.scene.side {
         d.state.scene.last = None;
@@ -1287,13 +1319,18 @@ fn draw_image(d: &mut Doc, ui: &mut Ui, keys: bool) {
     if show_small {
         ui.painter()
             .rect_stroke(small, 2., (1., WHITE), StrokeKind::Outside);
-        ui.painter().text(
-            small.left_top(),
-            Align2::LEFT_BOTTOM,
-            if side { "完成画面" } else { "シーン" },
+        let caption = ui.painter().layout_no_wrap(
+            if side { "完成画面" } else { "シーン" }.into(),
             FontId::proportional(13.),
             WHITE,
         );
+        let pos = small.left_top() + vec2(4., -caption.size().y - 3.);
+        ui.painter().rect_filled(
+            Rect::from_min_size(pos, caption.size()).expand2(vec2(4., 2.)),
+            2.,
+            DARK,
+        );
+        ui.painter().galley(pos, caption, WHITE);
     }
     if show_small
         && ui
@@ -1541,7 +1578,11 @@ fn interact(
         } else if resp.dragged() || resp.drag_stopped() {
             let v = constrained(m, r, drag.pivot, drag.start, q, drag.mask);
             let ops = movement(drag, q - drag.start, v, mods.ctrl, d.state.scene.individual);
-            d.preview_ops(ops)
+            if ops.is_empty() {
+                d.cancel_preview()
+            } else if let Some(ops) = super::motion::transform(d, ops) {
+                d.preview_ops(ops)
+            }
         }
         if resp.drag_stopped() {
             d.state.scene.drag = None;
@@ -1961,6 +2002,9 @@ mod tests {
             pivot: Vec3::ZERO,
             mode: 0,
         };
+        let horizontal = movement(&drag, Vec2::ZERO, Vec3::X, false, false);
+        assert!(matches!(horizontal.as_slice(), [Op::Set(addr, _)] if *addr == a.at(POS[0])));
+        assert!(movement(&drag, Vec2::ZERO, Vec3::ZERO, false, false).is_empty());
         d.preview_ops(movement(&drag, Vec2::ZERO, Vec3::splat(0.32), true, false));
         assert_eq!(
             d.displayed().item(a).unwrap().values[POS[2]],
@@ -2269,17 +2313,7 @@ mod tests {
                     .unwrap()
             };
             let before = output(h.state());
-            let at = project(
-                d.state
-                    .scene
-                    .picture
-                    .as_ref()
-                    .unwrap()
-                    .scene
-                    .view_projection(),
-                d.rect,
-                Vec3::new(1.3, 4.25, -1.45),
-            );
+            let at = d.state.scene.coast_ball(d.rect);
             h.hover_at(at);
             h.run_steps(2);
             h.drag_at(at);
@@ -2518,7 +2552,6 @@ mod tests {
                 fs::write(&path, moving_glb(!sample)).unwrap();
                 let d = h.state_mut().doc.as_mut().unwrap();
                 d.state.scene.panel = 0;
-                d.state.scene.layers = false;
                 assert!(REG.route(
                     d,
                     &incoming::Target::Screen("scene"),

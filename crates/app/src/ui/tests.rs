@@ -44,6 +44,11 @@ fn click(h: &mut H, name: &str) {
     h.get_by_label(name).click();
     h.run_steps(4);
 }
+fn scroll_click(h: &mut H, name: &str) {
+    h.get_by_label(name).scroll_to_me();
+    h.run_steps(15);
+    click(h, name);
+}
 pub(super) fn wait(h: &mut H, done: impl Fn(&Studio) -> bool) {
     let start = Instant::now();
     while !done(h.state()) {

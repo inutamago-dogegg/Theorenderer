@@ -547,7 +547,7 @@ fn draw(input: &crate::Input, g: &mut crate::Gpu, target: &wgpu::Texture) -> Res
         }
     }
     let (w, h) = input.project.size();
-    let scene = Scene::from_frame(input.frame, w, h, &files.bytes)?;
+    let mut scene = Scene::from_frame(input.frame, w, h, &files.bytes)?;
     let painter = g.store(|gpu| Painter::prepare(gpu.device, gpu.queue));
     let output = painter.draw(&scene, w, h)?;
     let mut masks = Vec::new();

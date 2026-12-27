@@ -138,7 +138,7 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
         if d.error.starts_with("結べません。") {
             d.error.clear();
         }
-        transform(d, keys, delta, None, false, preview)
+        tracks::transform(d, keys, delta, None, false, preview)
     } else if k != shown
         && (key.accent.is_some() || k.accent.as_deref() != Some(&theo_core::Accent::default()))
     {

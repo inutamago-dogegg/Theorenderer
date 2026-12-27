@@ -556,13 +556,28 @@ impl Editor {
         value: Value,
         record: bool,
     ) -> Checked<()> {
+        let ops = self.edits_at(stage, a, time, value, record)?;
+        if ops.is_empty() {
+            return Ok(());
+        }
+        self.manual(ops)
+    }
+    /// ドラッグ中の表示と確定で同じ編集を使う。
+    pub fn edits_at(
+        &self,
+        stage: Id,
+        a: Addr,
+        time: Time,
+        value: Value,
+        record: bool,
+    ) -> Checked<Vec<Op>> {
         let f = lookup(&a)?;
         f.check(&value)?;
         let mut cache = Cache::default();
         let frame = evaluate(self.project(), stage, time, &mut cache)?;
         let r = frame.values.get(&a).ok_or(MISSING)?;
         if value == r.value {
-            return Ok(());
+            return Ok(vec![]);
         }
         if !matches!(r.source, Source::Wire(..))
             && !r
@@ -570,7 +585,7 @@ impl Editor {
                 .iter()
                 .any(|s| s.active && matches!(s.source, Source::Correction(_)))
         {
-            return self.manual(vec![if record || !self.project.keys(&a).is_empty() {
+            return Ok(vec![if record || !self.project.keys(&a).is_empty() {
                 Op::PutKey(Key::new(0, a, time, value))
             } else {
                 Op::Set(a, value)
@@ -613,6 +628,6 @@ impl Editor {
             };
             ops.push(Op::Set(delta, add(&prior, &diff)?));
         }
-        self.manual(ops)
+        Ok(ops)
     }
 }

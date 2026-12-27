@@ -220,8 +220,8 @@ impl Doc {
             });
         }
         if let Some(t) = jump {
-            self.state.compare.playing = false;
-            self.editor.workspace().time = t;
+            self.state.playing = false;
+            crate::ui::motion::seek(self, t);
             if self.error == Layer::OUTSIDE_CEL {
                 self.error.clear();
             }

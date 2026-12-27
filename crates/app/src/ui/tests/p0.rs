@@ -1185,7 +1185,8 @@ fn layer_edge_scroll() {
 fn recovery_keeps_layer_name_editable_until_enter() {
     let mut h = ready();
     rename_first(&mut h);
-    ctrl(&mut h, Key::A);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(4);
     h.event(Event::Text("山".into()));
     h.step();
     h.state_mut().doc.as_mut().unwrap().write(Mode::Recovery);
@@ -1206,7 +1207,8 @@ fn recovery_during_layer_rename_keeps_input_open() {
     stroke(&mut h);
     idle(&mut h);
     rename_first(&mut h);
-    ctrl(&mut h, Key::A);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(4);
     h.state_mut().doc.as_mut().unwrap().needs_write = true;
     idle(&mut h);
     assert!(doc(&h).renaming);

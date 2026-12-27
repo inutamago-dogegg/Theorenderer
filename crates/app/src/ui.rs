@@ -583,7 +583,22 @@ impl Studio {
                 self.leaving = None;
                 self.error.clear()
             } else if let Some(d) = &mut self.doc {
-                d.state.compare.view.reset();
+                if d.screen_id() == "compare"
+                    && !d.state.compare.view.mode().active()
+                    && !d.state.compare.dragging()
+                    && !d.previewing()
+                    && !ctx.input(|i| i.pointer.primary_down())
+                {
+                    d.visit("canvas");
+                    return;
+                }
+                if d.screen_id() != "references" {
+                    let reviewing = d.state.compare.view.mode().active();
+                    d.state.compare.view.reset();
+                    if reviewing && d.screen_id() == "scene" && !d.previewing() {
+                        return;
+                    }
+                }
                 if d.previewing() {
                     ctx.stop_dragging();
                 }
@@ -1010,7 +1025,6 @@ impl Studio {
             && let Some(g) = &self.gpu
         {
             d.state.scene.prepare(&g.renderer);
-            scene::advance(d, ui);
         }
         d.view_refresh(ui);
         if d.refresh {
@@ -1105,7 +1119,9 @@ impl Studio {
                     .show(ui, |ui| d.toolbar(ui));
             }
         }
-        motion::panel(d, ui);
+        if d.screen_id() != "references" {
+            motion::panel(d, ui);
+        }
         if !d.jobs.is_empty() {
             Panel::bottom("jobs").show(ui, |ui| d.job_list(ui));
         }
@@ -1119,7 +1135,9 @@ impl Studio {
                         ui.spacing_mut().interact_size.y = 23.;
                         ui.add_space(10.);
                         ui.visuals_mut().override_text_color = Some(WHITE);
-                        motion::toggle(d, ui);
+                        if d.screen_id() != "references" {
+                            motion::toggle(d, ui);
+                        }
                         ui.label(d.view_scale());
                         ui.separator();
                         if d.dirty {

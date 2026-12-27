@@ -50,13 +50,16 @@ pub(super) fn escape(d: &mut Doc) {
     }
 }
 fn toggle(d: &mut Doc) {
-    d.cancel_mark();
-    if d.screen_id() == "references" {
-        d.state.screen = Some("canvas");
-        d.state.references.play = false;
-        d.state.references.study.cancel();
+    d.visit(if d.screen_id() == "references" {
+        "canvas"
     } else {
-        d.state.screen = Some("references");
+        "references"
+    });
+}
+impl State {
+    pub(super) fn leave(&mut self) {
+        self.play = false;
+        self.study.cancel();
     }
 }
 #[derive(Default)]
@@ -210,7 +213,7 @@ fn side(d: &mut Doc, ui: &mut Ui) {
     Frame::new().inner_margin(6).show(ui, |ui| {
         ScrollArea::vertical().show(ui, |ui| {
             if ui.button("大きく見る").clicked() {
-                d.state.screen = Some("references")
+                d.visit("references")
             }
             let items = refs(d);
             if let Some(i) = items
@@ -232,14 +235,8 @@ fn side(d: &mut Doc, ui: &mut Ui) {
 fn full(d: &mut Doc, ui: &mut Ui) {
     let mut s = std::mem::take(&mut d.state.references);
 
-    ui.visuals_mut().selection.bg_fill = Color32::from_rgb(244, 185, 155);
     Frame::new().inner_margin(8).show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
-            if ui.button("制作に戻る").clicked() {
-                d.state.screen = Some("canvas");
-                s.play = false;
-                s.study.cancel();
-            }
             media::add(d, &mut s, ui);
         });
         ui.separator();
@@ -273,6 +270,10 @@ fn full(d: &mut Doc, ui: &mut Ui) {
             detail(d, &mut s, ui);
         }
     });
+    // 表示中は実際の再生と計測の状態を s に移している。
+    if d.screen_id() != "references" {
+        s.leave();
+    }
     d.state.references = s;
 }
 fn detail(d: &mut Doc, s: &mut State, ui: &mut Ui) {
@@ -425,8 +426,9 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool) {
         && let Ok(n) = p.item(id)
     {
         s.recall(p, n);
-        d.state.screen = Some("references");
+        d.visit("references");
     }
+    let p = d.editor.project();
     let mut groups = std::collections::BTreeMap::new();
     let mut measurements = std::collections::BTreeMap::new();
     for m in p.items(K::Measurement) {
@@ -470,7 +472,7 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool) {
             .clicked()
         {
             s.select(i.id);
-            d.state.screen = Some("references")
+            d.visit("references")
         }
         if selected && !s.search.comparing() {
             if let Some(pic) = &s.frame
@@ -482,7 +484,7 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool) {
                     )
                     .clicked()
             {
-                d.state.screen = Some("references")
+                d.visit("references")
             }
             ui.horizontal_wrapped(|ui| {
                 for (label, to) in [("上へ", idx.checked_sub(1)), ("下へ", Some(idx + 1))] {
@@ -520,7 +522,7 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool) {
                 replay::mark("記録を開く", &open);
                 if open.clicked() {
                     s.recall(d.editor.project(), n);
-                    d.state.screen = Some("references")
+                    d.visit("references")
                 }
                 if !reason.is_empty() {
                     ui.label(reason.as_str());
@@ -605,7 +607,7 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool) {
                             .clicked()
                     {
                         s.recall(d.editor.project(), a);
-                        d.state.screen = Some("references")
+                        d.visit("references")
                     }
                 }
             });

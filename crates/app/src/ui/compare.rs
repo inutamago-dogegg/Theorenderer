@@ -28,7 +28,6 @@ pub(super) struct State {
     active: Option<Object>,
     picks: Picks,
     pictures: pictures::Pictures,
-    pub(super) playing: bool,
     focus: Option<Addr>,
 }
 pub(super) fn register(r: &mut Registry) {
@@ -45,7 +44,7 @@ fn name(p: &Project, id: Object) -> String {
                 Kind::Camera => "カメラ",
                 Kind::Sky => "空",
                 Kind::Object => "物体",
-                Kind::Material => "材質",
+                Kind::Material | Kind::Binding => "材質",
                 _ => "項目",
             },
             id.1
@@ -61,10 +60,13 @@ fn show(d: &mut Doc, ui: &mut Ui) {
     d.state.compare = s;
 }
 impl State {
+    pub(super) fn dragging(&self) -> bool {
+        self.drag.is_some() || self.pictures.drag.is_some()
+    }
     pub(super) fn open_variant(&mut self, id: Object) {
         self.active = Some(id);
         self.focus = None;
-        self.playing = false;
+        self.pictures.side_by_side();
     }
     pub(super) fn zoom(&self) -> f32 {
         if self.pictures.zoom == 0. {
@@ -231,26 +233,27 @@ impl State {
                 d.apply_ops(vec![Op::Remove(id)]);
             }
             ui.separator();
-            ui.label("時刻");
-            ui.separator();
-            if ui
-                .button(if self.playing { "停止" } else { "再生" })
-                .clicked()
-            {
-                self.playing = !self.playing
+            if !d.state.motion.open {
+                if ui
+                    .button(if d.state.playing { "停止" } else { "再生" })
+                    .clicked()
+                {
+                    motion::play(d);
+                }
+                let mut time = d.editor.project().workspace.time;
+                if ui
+                    .add(
+                        DragValue::new(&mut time)
+                            .range(0.0..=86400.)
+                            .speed(0.01)
+                            .fixed_decimals(2)
+                            .suffix(" 秒"),
+                    )
+                    .changed()
+                {
+                    motion::seek(d, time);
+                }
             }
-            let time = &mut d.editor.workspace().time;
-            if self.playing {
-                *time += ui.input(|i| i.stable_dt) as f64;
-                ui.ctx().request_repaint();
-            }
-            ui.add(
-                DragValue::new(time)
-                    .range(0.0..=86400.)
-                    .speed(0.01)
-                    .fixed_decimals(2)
-                    .suffix(" 秒"),
-            );
         });
         if self
             .rows
@@ -482,6 +485,23 @@ fn axes(ui: &mut Ui, title: &str, x: &mut [f64]) -> bool {
     }
     changed
 }
+#[test]
+fn describe_sky_color_like_the_reference_palette() {
+    let sky = Object(Kind::Sky, 1).at("top");
+    let color = serde_json::json!([
+        0.10449956357479095,
+        0.1781381368637085,
+        0.28932276368141174,
+        1.0
+    ]);
+    assert_eq!(describe(Some(&color), &sky), "#5B7592");
+    let translucent = serde_json::json!([1.0, 0.0, 0.0, 0.5]);
+    assert_eq!(
+        describe(Some(&translucent), &sky),
+        "#FF0000（不透明度 50.0%）"
+    );
+}
+
 fn describe(x: Option<&serde_json::Value>, a: &Addr) -> String {
     let Some(x) = x else { return "なし".into() };
     if a.1.starts_with("$tile.") {
@@ -509,6 +529,21 @@ fn describe(x: Option<&serde_json::Value>, a: &Addr) -> String {
         }
         .into(),
         serde_json::Value::Number(n) => n.to_string().trim_end_matches(".0").into(),
+        serde_json::Value::Array(xs)
+            if xs.len() == 4
+                && xs.iter().all(serde_json::Value::is_number)
+                && fields::lookup(a).is_ok_and(|f| matches!(f.ty, fields::Type::Color)) =>
+        {
+            let [r, g, b] = [0, 1, 2].map(|i| {
+                eframe::egui::ecolor::gamma_u8_from_linear_f32(xs[i].as_f64().unwrap() as f32)
+            });
+            let alpha = xs[3].as_f64().unwrap();
+            let mut color = format!("#{r:02X}{g:02X}{b:02X}");
+            if alpha != 1. {
+                color += &format!("（不透明度 {:.1}%）", alpha * 100.);
+            }
+            color
+        }
         serde_json::Value::Array(xs) => xs
             .iter()
             .map(|x| describe(Some(x), a))
@@ -638,8 +673,8 @@ impl State {
                         };
                         d.select([a.0]);
                         if let Some(k) = key {
-                            self.playing = false;
-                            d.editor.workspace().time = k.time.seconds()
+                            d.state.playing = false;
+                            motion::seek(d, k.time.seconds())
                         }
                         let set = self.picks.entry(id).or_default();
                         if checked {

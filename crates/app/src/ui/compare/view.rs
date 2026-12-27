@@ -277,11 +277,6 @@ impl Doc {
             s.view.camera = None;
         }
 
-        if s.playing && self.screen_id() == "canvas" {
-            self.editor.workspace().time += ui.input(|i| i.stable_dt) as f64;
-            self.refresh = true;
-            ui.ctx().request_repaint();
-        }
         if self.refresh {
             self.state.compare.view.revision += 1;
         }

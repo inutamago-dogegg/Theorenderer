@@ -79,14 +79,18 @@ fn current_picture_and_transparent_sequence() {
         .recv()
         .unwrap()
         .unwrap();
-    h.state_mut().open(coast);
-    h.run_steps(6);
+    h.state_mut().open(coast.clone());
+    wait(&mut h, |s| {
+        s.doc
+            .as_ref()
+            .is_some_and(|d| d.path == coast && !d.waiting() && d.jobs.is_empty())
+    });
     click(&mut h, "書き出す");
-    click(&mut h, "使っていない素材を片付ける");
+    scroll_click(&mut h, "使っていない素材を片付ける");
     h.run_steps(15);
-    click(&mut h, "使っていない素材を見る");
+    scroll_click(&mut h, "使っていない素材を見る");
     capture(&mut h, "素材の片付け.png");
-    click(&mut h, "動画（MP4）");
+    scroll_click(&mut h, "動画（MP4）");
     h.set_size(vec2(820., 600.));
     capture(&mut h, "動画-820.png");
 }

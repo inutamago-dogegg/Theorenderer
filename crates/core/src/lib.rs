@@ -11,7 +11,7 @@ mod variant;
 pub use edit::*;
 pub use variant::{Adoption, Variant};
 pub mod eval;
-pub use eval::{Cache, Frame, Source, evaluate};
+pub use eval::{Cache, Frame, Resolved, Source, evaluate};
 mod accent;
 pub mod fields;
 mod time;

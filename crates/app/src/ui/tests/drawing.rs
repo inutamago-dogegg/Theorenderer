@@ -1,6 +1,6 @@
 use super::*;
 use theo_core::Content;
-fn drag(h: &mut H, a: Vec2, b: Vec2) {
+pub(super) fn drag(h: &mut H, a: Vec2, b: Vec2) {
     let c = doc(h).rect.center();
     h.hover_at(c + a);
     h.step();

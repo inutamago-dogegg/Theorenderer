@@ -164,6 +164,7 @@ impl Doc {
             state: {
                 let mut view = registry::View::for_project(&p);
                 view.motion = motion::State::load(layout);
+                view.scene.load_view(layout);
                 view
             },
             dormant: serde_json::from_value(layout["dormant"].clone()).unwrap_or_default(),
@@ -314,6 +315,11 @@ impl Doc {
         } else {
             return;
         }
+        let p = self.editor.project();
+        self.state
+            .selection
+            .retain(|id| p.item(*id).is_ok() || p.layer(*id).is_ok());
+        self.state.groups.retain(|id| p.item(*id).is_ok());
         self.changed()
     }
     pub fn edit(&mut self, edit: Edit) {
@@ -347,8 +353,10 @@ impl Doc {
         if !self.dormant.is_empty() {
             layout["dormant"] = serde_json::json!(self.dormant);
         }
+        self.state.scene.save_view(&mut layout);
+        layout["selection"] = serde_json::json!(self.state.selection);
         layout["scene"] = (self.screen_id() == "scene"
-            || (self.screen_id() == "compare" && self.state.return_scene))
+            || (matches!(self.screen_id(), "compare" | "references") && self.state.return_scene))
             .into();
         layout
     }
@@ -709,11 +717,17 @@ impl Doc {
                 scene::toolbar(self, ui);
                 return;
             }
-            if self.state.compare.view.mode().active() || self.state.compare.playing {
-                let playing = &mut self.state.compare.playing;
-                if ui.button(if *playing { "停止" } else { "再生" }).clicked() {
-                    *playing = !*playing;
-                }
+            if self.state.compare.view.mode().active()
+                && !self.state.motion.open
+                && ui
+                    .button(if self.state.playing {
+                        "停止"
+                    } else {
+                        "再生"
+                    })
+                    .clicked()
+            {
+                motion::play(self);
             }
             if !self.state.compare.view.mode().active() || self.state.compare.view.panels {
                 self.controls(ui);
