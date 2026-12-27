@@ -2,7 +2,13 @@ use super::*;
 
 fn initial_tabs(d: &Doc) -> bool {
     use doc::Tab::{Canvas, Layers, Settings, Tools};
-    let tabs = [Canvas, Tools, Settings, Layers];
+    let tabs = [
+        Canvas,
+        Tools,
+        Settings,
+        Layers,
+        crate::ui::references::tab(),
+    ];
     d.dock.iter_all_tabs().count() == tabs.len()
         && tabs.iter().all(|t| d.dock.find_tab(t).is_some())
 }

@@ -1,5 +1,7 @@
 # P0 受け入れ項目
 
+実ウィンドウの `edit` では、道具を閉じる前と開き直した後に、キャンバス、道具、設定、レイヤー、資料の5枚が過不足なくそろうことを確認する。
+
 [F0](base/ACCEPTANCE.md) ・ [F1](scene/ACCEPTANCE.md) ・ [F2](drawing/ACCEPTANCE.md) ・ [F3](motion/ACCEPTANCE.md) ・ [F4](nodes/ACCEPTANCE.md) ・ [F5](references/ACCEPTANCE.md) ・ [F6](compare/ACCEPTANCE.md)
 
 [製品要件](../docs/Theorenderer-P0.md)第1〜3節と[普通のキー](../docs/tasks/p0-motion-keys.md)に対応する。段階4の旧依頼にあった保存確認と復旧方法の選択は、更新後の R7・R9・D80 に従い設けない。実測、環境、未検証範囲は [検証記録](VALIDATION.md) を参照。

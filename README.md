@@ -58,7 +58,7 @@ cargo test --workspace --locked
 
 共通部品の全機能は `cargo test --locked -p theocore --all-features` で試験します。作品の編集を扱う `theo-core` は別のパッケージです。
 
-実ウィンドウの試験（`node tests/replay.mjs`）では、描いた上に空のレイヤーを追加し、そのまま新しいレイヤーに描けることを確かめます。
+実ウィンドウの試験（`node tests/replay.mjs`）では、描いた上に空のレイヤーを追加し、そのまま新しいレイヤーに描けることを確かめます。道具を閉じて開き直した後も、資料を含む初期のタブがすべてそろうことを確認します。
 
 ノードの画面試験では、通常幅と狭い幅で、高さに波をつなぐ操作と街灯の列を選び直す操作を確かめます。[ノードの検証記録](tests/nodes/VALIDATION.md)
 
