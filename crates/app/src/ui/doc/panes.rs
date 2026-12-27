@@ -101,7 +101,7 @@ impl Doc {
             } else {
                 let canvas = tree.find_tab(&Tab::Canvas).unwrap().0;
                 if t == nodes::tab() {
-                    tree.split_below(canvas, 0.65, vec![t.clone()]);
+                    tree.split_below(canvas, 0.56, vec![t.clone()]);
                 } else if t == Tab::Tools {
                     tree.split_left(canvas, 0.056, vec![t.clone()]);
                 } else if let Some((side, _)) = tree.find_tab(&if t == Tab::Settings {

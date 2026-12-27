@@ -172,6 +172,21 @@ fn search(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame, origin: P
                 base = *v
             }
         }
+        // すでに置いた計算は動かさず、空いている左側に新しい式を置く。
+        let size = vec2(W, 57. + sp.3.len() as f32 * 24.);
+        let mut occupied: Vec<_> = ch.p.items(K::Node)
+            .filter(|i| i.stage == Some(ch.stage) && purpose::of_node(i) == s.purpose)
+            .filter(|i| !matches!(i.values.get("op"), Some(V::Choice(k)) if k == "array" || k == "adjust"))
+            .map(|i| Rect::from_min_size(pos(i), vec2(W, 57. + spec(i).3.len() as f32 * 24.)))
+            .collect();
+        occupied.sort_by(|a, b| b.min.x.total_cmp(&a.min.x));
+        for r in occupied {
+            if r.expand(12.)
+                .intersects(Rect::from_min_size(at.to_pos2(), size))
+            {
+                at.x = r.min.x - W - 36.;
+            }
+        }
         let id = ch.add(sp.0, at.to_pos2(), base);
         if matches!(sp.0, "color" | "gradient")
             && let Some(start) = &q.start
@@ -279,7 +294,11 @@ fn move_to(ch: &mut Changes<'_>, id: KeyId, p: Pos2) {
     }
 }
 pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) {
-    s.rect = Some(ui.available_rect_before_wrap());
+    let area = ui.available_rect_before_wrap();
+    if s.rect.is_some_and(|old| old.size() != area.size()) && s.drag.is_none() {
+        s.fit = true;
+    }
+    s.rect = Some(area);
     let project = ch.p;
     let nodes: Vec<_> = project
         .items(K::Node)
@@ -319,7 +338,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
     let toolbar_wire = s
         .target
         .as_ref()
-        .filter(|_| s.zoom <= 0.4)
+        .filter(|_| s.zoom < 0.95)
         .and_then(|a| wires.get(a))
         .map(|(w, _)| *w);
     ui.horizontal_wrapped(|ui| {
@@ -489,7 +508,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
         }
         if bounds.is_positive() {
             s.zoom = ((rect.width() - 40.) / bounds.width())
-                .min((rect.height() - 34.) / bounds.height())
+                .min((rect.height() - 14.) / bounds.height())
                 .clamp(0.02, 1.);
             s.pan = -bounds.center().to_vec2() * s.zoom;
             if nodes.is_empty() {
@@ -752,7 +771,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
         );
         label(&p, at + vec2(12., 41.) * z, value(&f.values[a].value), z);
         if let Some((w, _)) = wires.get(a) {
-            if z > 0.4
+            if z >= 0.95
                 && toolbar_wire != Some(*w)
                 && ui
                     .place(
