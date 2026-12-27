@@ -1155,12 +1155,10 @@ impl Studio {
             let warning = Color32::from_rgb(255, 155, 123);
             if shelf_error {
                 // 復元ボタンの幅にかかわらず、再保存の手順まで読めるようにする。
-                let message = ui.painter().layout(
-                    d.error.clone(),
-                    TextStyle::Body.resolve(ui.style()),
-                    warning,
-                    (ui.available_width() - 20.).max(1.),
-                );
+                let font = TextStyle::Body.resolve(ui.style());
+                // 字幅の狭い書体でも、長い通知を全角約36文字で折り返す。
+                let width = (ui.available_width() - 20.).max(1.).min(font.size * 36.);
+                let message = ui.painter().layout(d.error.clone(), font, warning, width);
                 Panel::bottom("reference-save-error")
                     .exact_size(message.size().y + 8.)
                     .resizable(false)
