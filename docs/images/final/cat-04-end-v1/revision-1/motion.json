@@ -1,1 +1,0 @@
-{"kind":"tracks","version":1,"keys":{"last_id":2,"keys":[{"id":1,"target":"Layer:3","property":"opacity","time":{"kind":"seconds","seconds":0.0},"value":{"Number":255.0},"curve":"Linear","manual":true},{"id":2,"target":"Layer:3","property":"opacity","time":{"kind":"seconds","seconds":5.966666666666667},"value":{"Number":190.0},"curve":"Linear","manual":true}]}}

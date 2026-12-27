@@ -32,7 +32,7 @@ P0では切り替え先がないため上の帯の「制作」を外し、ノー
 
 | 案 | 置き方 | 良い点 | 代償 |
 |---|---|---|---|
-| **A 下に置く(確定)** | 作品の下に帯状に置く。高さは作業する場所の約35% | 作品を隠さずに、左から右へ続くノードのつながりを広く見渡せる | 三案の中で作品が最も小さい |
+| **A 下に置く(確定)** | 作品の下に帯状に置く。高さは作業する場所の約35% | 左から右へ流れるノードを長く見渡せる。作品を大きく見せたまま使える | 三案の中で作品が最も小さい |
 | B 右下に置く | 右の列を広げ、設定の下にノードを置く | 作品を大きく保てる | ノードの横幅が狭い |
 | C 作品に重ねる | 作品の下側に、半透明のノードを重ねる | 作品の大きさが変わらない | 作品の下側が隠れる |
 
@@ -40,7 +40,7 @@ P0では切り替え先がないため上の帯の「制作」を外し、ノー
 
 ### ノードの触り方
 
-線は端子どうしのドラッグでつなぎ、つないだ結果はすぐ作品に出る。空いた所で線を離すと、つながるノードの検索が出る。画面は左ドラッグで動かせ、広さに端を作らない。細部は [tasks/layout-mock-nodes.md](tasks/layout-mock-nodes.md)。操作は [Unreal Engine](https://dev.epicgames.com/documentation/en-us/unreal-engine/graph-editor-for-the-blueprints-visual-scripting-editor-in-unreal-engine) などのノード画面に合わせた。Theopuzzleのモックへの本人の感想(見た目でつなげること、中ボタンなしで動かせること、広さに限りがないこと)を先に取り入れている。
+線は端子どうしのドラッグでつなぎ、つないだ結果はすぐ作品に出る。空いた所で線を離すと、つながるノードの検索が出る。画面は左ドラッグで動かせ、広さに端を作らない。細部は [tasks/layout-mock-nodes.md](tasks/layout-mock-nodes.md)。操作は [Unreal Engine](https://dev.epicgames.com/documentation/en-us/unreal-engine/graph-editor-for-the-blueprints-visual-scripting-editor-in-unreal-engine) などのノード画面に合わせた。見た目のままつなげること、中ボタンなしで動かせること、広さに限りがないことを要求とした。
 
 ### シーンと完成画面
 
