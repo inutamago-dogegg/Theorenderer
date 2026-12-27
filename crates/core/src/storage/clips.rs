@@ -31,6 +31,10 @@ fn test_root() -> Option<PathBuf> {
             .unwrap_or_default()
             .as_nanos()
     });
+    let name = format!("test-clips-{}-{run}", std::process::id());
+    if let Some(base) = std::env::var_os("THEORENDERER_TEST_CLIPS") {
+        return Some(PathBuf::from(base).join(name));
+    }
     let exe = std::env::current_exe().expect("実行場所");
     let dir = exe.parent()?;
     let profile = match test_profile(dir) {
@@ -38,7 +42,7 @@ fn test_root() -> Option<PathBuf> {
         None if cfg!(test) => dir.parent()?,
         None => return None,
     };
-    Some(profile.join(format!("test-clips-{}-{run}", std::process::id())))
+    Some(profile.join(name))
 }
 pub fn staging() -> Result<PathBuf> {
     let dir = data()?.join("reference-cache");
@@ -959,6 +963,17 @@ mod tests {
         assert!(!asset.exists());
         inspect(&work, &bytes)?;
         Ok(())
+    }
+
+    #[test]
+    fn clip_cache_and_shelf_share_an_isolated_root() {
+        let root = test_root().unwrap();
+        assert!(root.is_absolute());
+        assert_eq!(data().unwrap(), root);
+        assert_eq!(location().unwrap(), root.join("clips"));
+        if let Some(base) = std::env::var_os("THEORENDERER_TEST_CLIPS") {
+            assert_eq!(root.parent(), Some(Path::new(&base)));
+        }
     }
 
     #[test]
