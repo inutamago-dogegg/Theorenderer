@@ -1,5 +1,7 @@
 //! 時刻は先頭からの秒。絵は表示向き、左上原点、α乗算前。
 mod encode;
+#[cfg(windows)]
+mod mf_runtime;
 mod video;
 pub use encode::movie;
 use image::{AnimationDecoder, DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
