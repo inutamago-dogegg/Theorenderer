@@ -390,7 +390,7 @@ pub(super) fn results(d: &mut Doc, s: &mut State, ui: &mut Ui) {
             }
             match study.tab {
                 1 => ui.label("黄色は明るい所、水色は暗い所"),
-                2 => ui.label("白線は三分割と対角線、黄枠は周りとの差が大きい所"),
+                2 => ui.label("白線は構図、黄枠は目立つ所"),
                 3 => ui.label("黄色の点は輪郭の幅を測った所"),
                 _ => ui.label("色を押すと絵の中の場所が分かります"),
             };

@@ -101,6 +101,7 @@ impl Preview {
             ui.weak("外した内容が写る可能性があるので、文だけ送ります。");
             return;
         }
+        let was_loading = self.loading.is_some();
         if let Some(rx) = &self.loading {
             match rx.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => {
@@ -130,7 +131,7 @@ impl Preview {
             }
         }
         if let Some((_, texture, caption)) = &self.ready {
-            ui.add(
+            let preview = ui.add(
                 Image::new(texture)
                     .max_width(ui.available_width())
                     .max_height(200.),
@@ -146,7 +147,11 @@ impl Preview {
                     "選んだ物の周りも含め、この絵を送る"
                 },
             );
-            if ui.button("絵を外す").clicked() {
+            let remove = ui.button("絵を外す");
+            if was_loading {
+                ui.scroll_to_rect(preview.rect.union(remove.rect), None);
+            }
+            if remove.clicked() {
                 *self = Self::default();
             }
         } else {

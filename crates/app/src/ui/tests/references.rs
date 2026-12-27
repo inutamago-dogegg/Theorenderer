@@ -97,9 +97,10 @@ fn reference_attachment_requires_confirmation_and_can_be_removed() {
             .confirmed_picture()
             == Some(false)
     });
-    scroll_click(&mut h, "この資料の一コマを送る");
+    h.run_steps(15);
+    click(&mut h, "この資料の一コマを送る");
     assert_eq!(doc(&h).state.compare.ask.confirmed_picture(), Some(true));
-    scroll_click(&mut h, "絵を外す");
+    click(&mut h, "絵を外す");
     assert_eq!(doc(&h).state.compare.ask.confirmed_picture(), None);
 }
 
@@ -270,7 +271,44 @@ fn picture_harness() -> H {
     h.run_steps(4);
     key(&mut h, Key::Num2);
     pasted(&mut h);
+    h.state_mut().doc.as_mut().unwrap().saved_at = "2026/01/01 12:00".into();
+    h.run_steps(4);
     h
+}
+
+#[test]
+fn references_attachment_png() {
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
+    fs::create_dir_all(&out).unwrap();
+    let mut h = picture_harness();
+    h.set_size(vec2(860., 600.));
+    h.run_steps(5);
+    key(&mut h, Key::Num2);
+    click(&mut h, "AIに頼む");
+    key(&mut h, Key::Num2);
+    h.run_steps(5);
+    scroll_click(&mut h, "今の資料を確認する");
+    wait(&mut h, |app| {
+        app.doc
+            .as_ref()
+            .unwrap()
+            .state
+            .compare
+            .ask
+            .confirmed_picture()
+            == Some(false)
+    });
+    h.run_steps(15);
+    click(&mut h, "この資料の一コマを送る");
+    assert_eq!(doc(&h).state.compare.ask.confirmed_picture(), Some(true));
+    h.hover_at(pos2(2., 2.));
+    h.run_steps(8);
+    h.render()
+        .unwrap()
+        .save(out.join("attachment.png"))
+        .unwrap();
+    click(&mut h, "絵を外す");
+    assert_eq!(doc(&h).state.compare.ask.confirmed_picture(), None);
 }
 #[test]
 fn references_search_png() {
