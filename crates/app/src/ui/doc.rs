@@ -812,7 +812,20 @@ impl Doc {
             .camera
             .filter(|_| mode.active())
             .unwrap_or((ws.zoom, Vec2::from(ws.pan)));
-        if self.fit {
+        // 依頼欄を閉じたら、元の拡大率と位置に戻る。
+        let asking = self.state.compare.ask.open && !mode.active();
+        let mut fit_ask = false;
+        if asking {
+            if let Some((area, zoom, offset)) = self.state.compare.ask.camera
+                && area == rect.size()
+            {
+                magnification = zoom;
+                pan = offset;
+            } else {
+                fit_ask = true;
+            }
+        }
+        if self.fit || fit_ask {
             magnification = ((rect.width() - 16.) / size.x)
                 .min((rect.height() - 16.) / size.y)
                 .clamp(0.01, 64.);
@@ -844,6 +857,8 @@ impl Doc {
         pan = pan.clamp(-limit, limit);
         if mode.active() {
             self.state.compare.view.camera = Some((magnification, pan));
+        } else if asking {
+            self.state.compare.ask.camera = Some((rect.size(), magnification, pan));
         } else {
             ws.zoom = magnification;
             ws.pan = pan.into();

@@ -1,6 +1,6 @@
 use super::*;
 use theo_assist::{Answer, Failure, Progress, Provider, Request};
-struct Fake(std::sync::mpsc::Receiver<()>);
+struct Fake(std::sync::mpsc::Receiver<()>, bool);
 impl Provider for Fake {
     fn run(
         &self,
@@ -16,13 +16,30 @@ impl Provider for Fake {
             received: Some("途中".into()),
         });
         self.0.recv_timeout(Duration::from_secs(30)).unwrap();
-        let answer=Answer{thread:None,text:r#"{"edits":[{"op":"set","target":"m1","field":"opacity","value":153,"seconds":null},{"op":"set","target":"m1","field":"visible","value":false,"seconds":null}]}"#.into()};
+        let text = if self.1 {
+            r#"{"edits":[{"op":"set","target":"m1","field":"opacity","value":153,"seconds":null},{"op":"set","target":"m1","field":"visible","value":false,"seconds":null}]}"#
+        } else {
+            r#"{"edits":[{"op":"set","target":"m1","field":"opacity","value":153,"seconds":null}]}"#
+        };
+        let answer = Answer {
+            thread: None,
+            text: text.into(),
+        };
         fs::write(path, serde_json::to_vec(&answer).unwrap())?;
         Ok(answer)
     }
 }
 #[test]
 fn ask_for_another_picture() {
+    ask_landscape(false);
+}
+
+#[test]
+fn take_only_opacity_from_two_changes() {
+    ask_landscape(true);
+}
+
+fn ask_landscape(hide_layer: bool) {
     let path = root();
     let dir = path.join("夕暮れの岬");
     let p = super::compare::landscape();
@@ -31,9 +48,9 @@ fn ask_for_another_picture() {
         .recv()
         .unwrap()
         .unwrap();
-    let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
-        egui_kittest::wgpu::create_render_state(setup(), egui_wgpu::RendererOptions::PREDICTABLE),
-    );
+    let state =
+        egui_kittest::wgpu::create_render_state(setup(), egui_wgpu::RendererOptions::PREDICTABLE);
+    let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state.clone());
     let mut h = Harness::builder()
         .renderer(gpu)
         .with_size(vec2(1280., 800.))
@@ -41,13 +58,13 @@ fn ask_for_another_picture() {
         .with_context_setup(style)
         .build_ui_state(
             studio_ui,
-            Studio::new(path.join("config"), path.join("projects"), None),
+            Studio::new(path.join("config"), path.join("projects"), Some(state)),
         );
     h.state_mut().open(dir.clone());
     h.run_steps(6);
     let (tx, rx) = std::sync::mpsc::channel();
     let a = &mut h.state_mut().doc.as_mut().unwrap().state.compare.ask;
-    a.fake = Some(Box::new(Fake(rx)));
+    a.fake = Some(Box::new(Fake(rx, hide_layer)));
     a.words = "夕方の光に合わせて、少し淡くして".into();
     click(&mut h, "AIに頼む");
     let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/compare");
@@ -57,10 +74,23 @@ fn ask_for_another_picture() {
             h.set_size(vec2(width, height));
             h.run_steps(8);
             assert!(doc(h).state.compare.ask.open);
-            h.render()
-                .unwrap()
-                .save(shots.join(format!("{name}{suffix}.png")))
-                .unwrap();
+            let name = format!("{name}{}", if hide_layer { "-two-edits" } else { "" });
+            let file = shots.join(format!("{name}{suffix}.png"));
+            let image = h.render().unwrap();
+            if !hide_layer || !matches!(name.as_str(), "ask-two-edits" | "ask-wait-two-edits") {
+                image.save(file).unwrap();
+            }
+            let rect = doc(h).rect.shrink(12.);
+            let mut sea = 0;
+            let mut sun = 0;
+            for y in rect.top() as u32..rect.bottom() as u32 {
+                for x in rect.left() as u32..rect.right() as u32 {
+                    let [r, g, b, _] = image.get_pixel(x, y).0;
+                    sea += usize::from(b > 85 && r < 75 && g > 65);
+                    sun += usize::from(r > 235 && g > 210 && b < 180);
+                }
+            }
+            assert!(sea > 100 && sun > 100, "{name}{suffix} 海 {sea} 夕日 {sun}");
         }
     };
     capture(&mut h, "ask");
@@ -82,8 +112,30 @@ fn ask_for_another_picture() {
             == 1
     });
     h.run_steps(5);
+    wait(&mut h, |s| {
+        s.doc
+            .as_ref()
+            .unwrap()
+            .state
+            .compare
+            .ask
+            .history_thumbnail_ready()
+    });
+    assert!(h.query_by_label("Codex に頼む").is_none());
+    h.get_by_label("本編と並べる");
     capture(&mut h, "ask-reply");
+    click(&mut h, "保存した返事");
+    h.run_steps(12);
+    capture(&mut h, "ask-history");
+    click(&mut h, "保存した返事");
+    if !hide_layer {
+        click(&mut h, "次の案を頼む");
+        h.run_steps(4);
+        h.get_by_label("Codex に頼む");
+        capture(&mut h, "ask-next");
+    }
     click(&mut h, "本編と並べる");
+    let extra = if hide_layer { "-two-edits" } else { "" };
     click(&mut h, "レイヤー1　不透明度　100% → 60%");
     wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
     for (width, height, suffix) in [(860., 600., "-narrow"), (1280., 800., "")] {
@@ -91,13 +143,23 @@ fn ask_for_another_picture() {
         h.run_steps(8);
         h.render()
             .unwrap()
-            .save(shots.join(format!("ask-selected{suffix}.png")))
+            .save(shots.join(format!("ask-selected{extra}{suffix}.png")))
             .unwrap();
     }
     click(&mut h, "選んだ所を採る");
     let layer = doc(&h).editor.project().layer(p.layers()[0].uid()).unwrap();
     assert_eq!(layer.opacity, 153);
     assert!(layer.visible);
+    if !hide_layer {
+        for (width, height, suffix) in [(860., 600., "-narrow"), (1280., 800., "")] {
+            h.set_size(vec2(width, height));
+            h.run_steps(8);
+            h.render()
+                .unwrap()
+                .save(shots.join(format!("ask-applied{suffix}.png")))
+                .unwrap();
+        }
+    }
     ctrl(&mut h, Key::Z);
     assert_eq!(
         doc(&h)
@@ -108,6 +170,9 @@ fn ask_for_another_picture() {
             .opacity,
         255
     );
+    if hide_layer {
+        return;
+    }
     ctrl(&mut h, Key::S);
     wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
     h.state_mut().leave(Exit::Home);
@@ -125,6 +190,8 @@ fn ask_for_another_picture() {
     h.get_by_label("返事を貼り付ける");
     capture(&mut h, "ask-paste");
     click(&mut h, "依頼に戻る");
+    scroll_click(&mut h, "送るものを選ぶ");
+    capture(&mut h, "ask-options");
     scroll_click(&mut h, "今の絵を確認する");
     let start = Instant::now();
     while h
@@ -135,7 +202,11 @@ fn ask_for_another_picture() {
         std::thread::sleep(Duration::from_millis(10));
         h.step();
     }
+    scroll_click(&mut h, "送るものを閉じる");
     capture(&mut h, "ask-picture");
+    scroll_click(&mut h, "絵を外す");
+    h.run_steps(3);
+    assert!(h.query_by_label("絵を外す").is_none());
 }
 
 struct SheetReply;
@@ -196,9 +267,9 @@ fn motion_sheet_after_reopen() {
         .recv()
         .unwrap()
         .unwrap();
-    let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
-        egui_kittest::wgpu::create_render_state(setup(), egui_wgpu::RendererOptions::PREDICTABLE),
-    );
+    let state =
+        egui_kittest::wgpu::create_render_state(setup(), egui_wgpu::RendererOptions::PREDICTABLE);
+    let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state.clone());
     let mut h = Harness::builder()
         .renderer(gpu)
         .with_size(vec2(1280., 800.))
@@ -206,7 +277,7 @@ fn motion_sheet_after_reopen() {
         .with_context_setup(style)
         .build_ui_state(
             studio_ui,
-            Studio::new(path.join("config"), path.join("projects"), None),
+            Studio::new(path.join("config"), path.join("projects"), Some(state)),
         );
     h.state_mut().open(dir);
     h.run_steps(6);
@@ -215,6 +286,7 @@ fn motion_sheet_after_reopen() {
     d.state.compare.ask.words = "消える間を見て".into();
     d.state.compare.ask.fake = Some(Box::new(SheetReply));
     click(&mut h, "AIに頼む");
+    scroll_click(&mut h, "送るものを選ぶ");
     scroll_click(&mut h, "動きの節目を並べる");
     let start = Instant::now();
     let label = "選んだ物の周りも含め、この絵を送る";
@@ -224,7 +296,8 @@ fn motion_sheet_after_reopen() {
         h.step();
     }
     assert_eq!(doc(&h).editor.project().workspace.time, 0.4);
-    click(&mut h, label);
+    scroll_click(&mut h, label);
+    scroll_click(&mut h, "送るものを閉じる");
     let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/compare");
     fs::create_dir_all(&shots).unwrap();
     for (w, height, suffix) in [(860., 600., "-narrow"), (1280., 800., "")] {
@@ -310,10 +383,11 @@ fn automatic_reply_can_be_undone() {
     let (tx, rx) = std::sync::mpsc::channel();
     let ask = &mut h.state_mut().doc.as_mut().unwrap().state.compare.ask;
     ask.words = "夕方の光に合わせて".into();
-    ask.fake = Some(Box::new(Fake(rx)));
+    ask.fake = Some(Box::new(Fake(rx, true)));
     click(&mut h, "AIに頼む");
+    scroll_click(&mut h, "送るものを選ぶ");
     click(&mut h, "自動で本編に採る");
-    click(&mut h, "Codex に頼む");
+    scroll_click(&mut h, "Codex に頼む");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().state.compare.ask.answer == "途中"
     });
