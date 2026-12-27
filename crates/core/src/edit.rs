@@ -527,6 +527,11 @@ impl Editor {
                     .filter(|k| k.target == id)
                     .map(|k| Op::DropKey(k.id))
                     .collect();
+                ops.extend(
+                    p.items(Kind::Paint)
+                        .filter(|i| i.link("layer") == Some(id) && i.values.contains_key("view"))
+                        .map(|i| Op::Remove(i.id)),
+                );
                 ops.push(Op::Remove(id));
                 return self.manual(ops);
             }

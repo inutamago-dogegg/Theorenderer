@@ -11,6 +11,7 @@ mod glb;
 mod gpu;
 mod lighting;
 mod shape;
+pub mod surface;
 #[cfg(test)]
 mod tests;
 pub use glb::Model;
@@ -386,6 +387,9 @@ impl Scene {
         self.projection * self.view
     }
     pub fn pick_except(&self, x: f32, y: f32, skip: &[Id]) -> Option<Id> {
+        self.pick_point(x, y, skip).map(|(id, _)| id)
+    }
+    fn pick_point(&self, x: f32, y: f32, skip: &[Id]) -> Option<(Id, Vec3)> {
         if !(0.0..=1.).contains(&x) || !(0.0..=1.).contains(&y) {
             return None;
         }
@@ -436,7 +440,7 @@ impl Scene {
                 let t = c.dot(q.cross(b)) / det;
                 if u >= 0. && v >= 0. && u + v <= 1. && t >= 0. && t < best {
                     best = t;
-                    hit = Some(*id)
+                    hit = Some((*id, p.local.transform_point3(a + b * u + c * v)))
                 }
             }
         }

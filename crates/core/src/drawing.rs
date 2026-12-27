@@ -1,5 +1,74 @@
 use super::*;
 pub type XY = [f64; 2];
+pub fn moving(l: &Layer) -> bool {
+    l.values.contains_key("mechanism") || l.values.get("part_layer").and_then(Value::id).is_some()
+}
+pub fn base<'a>(p: &'a Project, l: &'a Layer) -> &'a Layer {
+    l.values
+        .get("part_layer")
+        .and_then(Value::id)
+        .and_then(|id| p.layer(id).ok())
+        .unwrap_or(l)
+}
+#[derive(Clone, Copy)]
+pub struct Pose {
+    horizontal: f64,
+    shift: f64,
+    sin: f64,
+    cos: f64,
+}
+impl Pose {
+    pub fn screen(self, [x, y]: XY) -> XY {
+        let (x, y) = (x - 706., y - 266.);
+        [
+            706. + self.horizontal + x * self.cos - y * self.sin,
+            266. + y * self.cos + x * self.sin - self.shift,
+        ]
+    }
+    pub fn local(self, [x, y]: XY) -> XY {
+        let (x, y) = (x - 706. - self.horizontal, y + self.shift - 266.);
+        [
+            706. + x * self.cos + y * self.sin,
+            266. + y * self.cos - x * self.sin,
+        ]
+    }
+}
+pub fn pose(p: &Project, l: &Layer, f: Option<&Frame>) -> Pose {
+    if let Some(i) = p
+        .items(Kind::Paint)
+        .find(|i| i.link("layer") == Some(l.uid()))
+        && let (Some(Value::Vec2(a)), Some(Value::Vec2(b))) =
+            (i.values.get("origin"), i.values.get("placed"))
+    {
+        return Pose {
+            horizontal: b[0] - a[0],
+            shift: a[1] - b[1],
+            cos: 1.,
+            sin: 0.,
+        };
+    }
+    let l = base(p, l);
+    let role = match l.values.get("mechanism") {
+        Some(Value::Text(s)) => s.as_str(),
+        _ => "",
+    };
+    let open = f
+        .and_then(|f| f.values.get(&l.uid().at("opening")).map(|v| &v.value))
+        .or_else(|| l.values.get("opening"))
+        .and_then(|v| v.number().ok())
+        .unwrap_or(0.);
+    let (sin, cos) = if role == "wheel" {
+        (open * 0.046).sin_cos()
+    } else {
+        (0., 1.)
+    };
+    Pose {
+        horizontal: 0.,
+        shift: if role == "gate" { open * 1.8 } else { 0. },
+        sin,
+        cos,
+    }
+}
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Style {

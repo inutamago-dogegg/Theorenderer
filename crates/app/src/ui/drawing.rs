@@ -1,5 +1,11 @@
 use super::*;
+mod canal;
+mod parts;
 pub(super) fn register(r: &mut Registry) {
+    r.sample(registry::Sample {
+        name: "潮見の水路",
+        build: canal::build,
+    });
     for (id, name, key, aliases, activate) in [
         (
             "brush",
@@ -93,7 +99,9 @@ impl Doc {
         let p = self.editor.project();
         let zoom = image.width() * scale / p.size().0 as f32;
         let clip = image.intersect(painter.clip_rect());
-        if zoom <= 1.001
+        if p.layers().iter().any(geo::moving)
+            || p.items(Kind::Paint).next().is_some()
+            || zoom <= 1.001
             || self.painting
             || !clip.is_positive()
             || !p.layers().iter().any(|l| vector(l).is_some())
@@ -162,6 +170,7 @@ impl Doc {
         let source = &p.layers()[i];
         let mut copy = source.clone();
         copy.id = p.next_id(Kind::Layer).1;
+        let copy_id = copy.uid();
         copy.name.push_str(" コピー");
         let mut ops = vec![];
         if linked {
@@ -180,6 +189,17 @@ impl Doc {
             ops.push(Op::PatchTiles(uid, source.tiles().clone()));
         } else {
             ops.push(Op::Layer(Box::new(copy), i + 1));
+        }
+        if let Some(item) = p
+            .items(Kind::Paint)
+            .find(|i| i.link("layer") == Some(source.uid()) && i.values.contains_key("view"))
+        {
+            let mut paint = item.clone();
+            paint.id = p.next_id(Kind::Paint);
+            paint
+                .values
+                .insert("layer".into(), Value::Ref(Some(copy_id)));
+            ops.push(Op::Create(paint));
         }
         self.apply_ops(ops)
     }
@@ -234,6 +254,7 @@ impl Doc {
         }
     }
     pub(super) fn drawing_settings(&mut self, ui: &mut Ui) {
+        self.part_settings(ui);
         let i = self.selected_index();
         let layer = &self.editor.project().layers()[i];
         let id = layer.id;
@@ -451,6 +472,74 @@ impl Doc {
         down: bool,
         pressure: Option<f32>,
     ) -> bool {
+        if matches!(self.state.drawing.mode, "surface" | "pin" | "reattach") {
+            if pressed {
+                let zoom = image.width() / self.editor.project().size().0 as f32;
+                let source = self.state.compare.view.mode().point(image, pos);
+                let xy = <[f32; 2]>::from((source - image.min) / zoom).map(f64::from);
+                let painting = self.state.drawing.mode == "surface";
+                match self.attach_point(xy) {
+                    Ok(()) if painting => return false,
+                    Ok(()) => {}
+                    Err(e) => self.error = e,
+                }
+            }
+            return true;
+        }
+        if pressed {
+            let p = self.editor.project();
+            if self.state.drawing.mode == "選択" {
+                let zoom = image.width() / p.size().0 as f32;
+                let source = self.state.compare.view.mode().point(image, pos);
+                let xy = <[f32; 2]>::from((source - image.min) / zoom).map(f64::from);
+                let part = p.layers().iter().rev().find(|l| {
+                    l.stage == p.selected_stage()
+                        && l.visible
+                        && l.values.contains_key("mechanism")
+                        && vector(l).is_some_and(|lines| {
+                            geo::pixel(lines, geo::pose(p, l, None).local(xy))[3] > 0
+                        })
+                });
+                if let Some(l) = part
+                    && geo::base(p, &p.layers()[self.selected_index()]).id != l.id
+                {
+                    let selected = l.id;
+                    self.editor.workspace().selected = selected;
+                    self.reveal = true;
+                    return true;
+                }
+            }
+            let id = theo_core::Id(Kind::Layer, p.workspace.selected);
+            let paint = p
+                .items(Kind::Paint)
+                .find(|i| i.link("layer") == Some(id) && i.values.contains_key("view"))
+                .cloned();
+            if let Some(item) = paint {
+                if item.values.get("detached") == Some(&Value::Bool(true)) {
+                    self.error = "絵は残っています。「付け直す」で立体を選んでください。".into();
+                    return true;
+                }
+                if !render::scene::surface::same_view(p, &item) {
+                    if item.values.contains_key("pin")
+                        || p.workspace.brush.erase
+                        || !self.state.drawing.mode.is_empty()
+                        || p.layers()[self.selected_index()].fixed
+                        || !p.layers()[self.selected_index()].visible
+                    {
+                        self.error =
+                            "描いた向きに戻すか、「付け直す」で場所を選んでください。".into();
+                        return true;
+                    }
+                    let zoom = image.width() / p.size().0 as f32;
+                    let source = self.state.compare.view.mode().point(image, pos);
+                    let xy = <[f32; 2]>::from((source - image.min) / zoom).map(f64::from);
+                    if let Err(e) = self.attach_point(xy) {
+                        self.error = e;
+                        return true;
+                    }
+                }
+            }
+        }
         let project = self.editor.project();
         let layer = &project.layers()[self.selected_index()];
         let brush = &project.workspace.brush;
@@ -469,7 +558,12 @@ impl Doc {
         let zoom = image.width() / project.size().0 as f32;
         let view = self.state.compare.view.mode();
         let xy = <[f32; 2]>::from((view.point(image, pos) - image.min) / zoom).map(f64::from);
-        let screen = |p: XY| view.point(image, image.min + vec2(p[0] as f32, p[1] as f32) * zoom);
+        let pose = geo::pose(project, layer, None);
+        let xy = pose.local(xy);
+        let screen = |p: XY| {
+            let p = pose.screen(p);
+            view.point(image, image.min + vec2(p[0] as f32, p[1] as f32) * zoom)
+        };
         let selected = state
             .selected
             .and_then(|(id, n)| lines?.iter().find(|l| id == layer.id && l.id == n));
