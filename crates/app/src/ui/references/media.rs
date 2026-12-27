@@ -156,7 +156,9 @@ pub(super) fn receive(d: &mut Doc, input: Input, _: Pos2) {
                 let mut rgb = [0u64; 3];
                 let mut weight = 0u64;
                 for px in data
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .step_by((img.pixels().len() / 4096).max(1))
                 {
                     weight += u64::from(px[3]);
