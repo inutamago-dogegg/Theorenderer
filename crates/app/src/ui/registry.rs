@@ -148,6 +148,7 @@ pub static REG: std::sync::LazyLock<Registry> = std::sync::LazyLock::new(|| {
     scene::register(&mut r);
     drawing::register(&mut r);
     motion::register(&mut r);
+    nodes::register(&mut r);
     references::register(&mut r);
     compare::register(&mut r);
     r.validate();

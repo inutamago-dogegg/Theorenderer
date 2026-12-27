@@ -1,4 +1,15 @@
 use super::*;
+
+#[test]
+fn nodes_registered_in_studio() {
+    let reg = &crate::ui::registry::REG;
+    assert!(reg.screens.iter().any(|s| s.0 == "nodes"));
+    let tab = crate::ui::nodes::tab();
+    assert!(reg.panes.iter().any(|p| p.tab == tab));
+    assert!(reg.actions.iter().any(|a| a.0 == "nodes.drive"));
+    assert!(reg.samples.iter().any(|s| s.name == "水門"));
+}
+
 #[test]
 fn nodes_height() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/nodes");

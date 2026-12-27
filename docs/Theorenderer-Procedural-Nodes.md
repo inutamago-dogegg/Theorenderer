@@ -164,3 +164,7 @@ Blenderは項目ごとに参照版が異なる。以下は設計上の前例で�
 11. [Houdini｜Digital Assets](https://www.sidefx.com/docs/houdini/assets/intro.html)
 12. [After Effects｜Repeater](https://helpx.adobe.com/bg/after-effects/desktop/drawing-painting-and-paths/shapes-and-shape-attributes/shape-attributes-paint-operations-path.html)
 13. [Unity Shader Graph｜Custom Function](https://docs.unity3d.com/ja/Packages/com.unity.shadergraph%4010.0/manual/Custom-Function-Node.html?q=custom+f)
+
+## 見本から試す
+
+見本「水門」を開き、「並べる」で配置を確認する。高さや色がどう決まるかは、値の横の「計算で動かす」からたどる。
