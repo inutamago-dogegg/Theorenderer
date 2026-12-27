@@ -814,14 +814,19 @@ fn join_picture() {
     click(&mut h, "＋ 追加");
     shot(&mut h, "02-layer-add");
     click(&mut h, "立体に描く");
-    drawing::drag(&mut h, vec2(-12., 0.), vec2(12., 0.));
+    assert_eq!(doc(&h).screen_id(), "canvas");
+    assert_eq!(doc(&h).state.drawing.mode, "surface");
+    // メニューから絵にポインターを戻し、描画欄の配置が落ち着いてから球の中心を押す。
+    h.hover_at(doc(&h).rect.center());
+    h.run_steps(6);
+    drawing::drag(&mut h, Vec2::ZERO, vec2(24., 0.));
     let d = h.state_mut().doc.as_mut().unwrap();
     let ink = d
         .editor
         .project()
         .items(Kind::Paint)
         .find(|i| i.link("object") == Some(ball))
-        .unwrap()
+        .unwrap_or_else(|| panic!("球に加筆できませんでした。{}", d.error))
         .link("layer")
         .unwrap();
     assert!(!d.editor.project().layer(ink).unwrap().tiles().is_empty());
