@@ -11,11 +11,13 @@ pub(super) fn register(r: &mut Registry) {
         build: |n| coast::coast(n.into()).map_err(|e| e.to_string()),
     });
     r.screen("scene", "3D", draw);
-    r.receiver(incoming::Receiver {
-        target: incoming::Target::Screen("scene"),
-        kind: incoming::Kind::Glb,
-        run: imported,
-    });
+    for screen in ["canvas", "scene"] {
+        r.receiver(incoming::Receiver {
+            target: incoming::Target::Screen(screen),
+            kind: incoming::Kind::Glb,
+            run: imported,
+        });
+    }
 }
 const SHAPES: [(&str, &str); 6] = [
     ("球", "sphere"),
@@ -68,6 +70,7 @@ fn resolve(d: &Doc, id: Obj) -> Obj {
         .unwrap_or(id)
 }
 fn choose(d: &mut Doc, id: Obj, shift: bool, double: bool) {
+    d.state.screen = Some("scene");
     let mut pick = resolve(d, id);
     if double
         && d.displayed()
@@ -173,6 +176,7 @@ fn insert(d: &mut Doc, mut item: Item, replace: Option<Obj>) {
     if id.0 == Kind::Camera {
         ops.push(Op::Set(s.at("camera"), Value::Ref(Some(id))))
     }
+    d.state.screen = Some("scene");
     apply(d, ops, vec![id]);
 }
 pub(super) fn validate_glb(file: &storage::AssetFile) -> Result<(), String> {
@@ -403,7 +407,8 @@ fn copies(d: &mut Doc, delete: bool) {
 #[derive(Default)]
 pub struct State {
     panel: usize,
-    layers: bool,
+    pub(super) previous: Vec<Obj>,
+
     image: Option<(Vec<Obj>, &'static str)>,
     painter: Option<render::scene::Painter>,
     thumbs: HashMap<usize, TextureHandle>,
@@ -411,7 +416,7 @@ pub struct State {
     search: String,
     replacing: Option<Obj>,
     file: Option<std::sync::mpsc::Receiver<Option<PathBuf>>>,
-    mode: usize,
+    pub(super) mode: usize,
     individual: bool,
     side: bool,
     orbit: Option<Mat4>,
@@ -427,20 +432,33 @@ pub(super) fn escape(d: &mut Doc) {
         d.select(group)
     }
 }
-pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
-    for (i, n) in ["移動 W", "回転 E", "倍率 R"].iter().enumerate() {
-        ui.selectable_value(&mut d.state.scene.mode, i, *n);
+pub(super) fn activate(d: &mut Doc, mode: usize) {
+    d.cancel_mark();
+    d.state.drawing.drag = None;
+    d.state.scene.mode = mode;
+    if d.displayed()
+        .layers_in(d.displayed().selected_stage())
+        .any(|l| l.content == Content::Scene3D)
+    {
+        if d.screen_id() != "scene" {
+            let stage = d.displayed().selected_stage();
+            let mut previous = std::mem::take(&mut d.state.scene.previous);
+            previous.retain(|id| {
+                d.displayed()
+                    .item(*id)
+                    .is_ok_and(|item| item.stage == Some(stage))
+            });
+            d.select(previous);
+        }
+        d.state.screen = Some("scene");
+    } else {
+        d.error = "「追加」から動かす物を置いてください。".into();
     }
 }
-pub(super) fn toolbar(d: &mut Doc, ui: &mut Ui) {
-    if d.state.scene.side {
-        ui.label("Alt＋ドラッグで周回　中ドラッグで平行移動　Fで選択へ");
-    } else {
-        ui.label("Alt＋ホイールで手前・奥へ　Shiftで選び足す");
-    }
-    if d.state.scene.drag.is_some() {
-        ui.label("Ctrlで刻む　Escで戻す");
-    }
+pub(super) fn add_menu(d: &mut Doc, ui: &mut Ui) {
+    let _button = ui.menu_button("追加", |ui| menu(d, ui, None));
+    #[cfg(feature = "replay")]
+    super::replay::mark("追加", &_button.response);
 }
 pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
@@ -521,14 +539,6 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
         });
 }
 pub(super) fn tree(d: &mut Doc, ui: &mut Ui) {
-    ui.horizontal(|ui| {
-        ui.selectable_value(&mut d.state.scene.layers, false, "物体");
-        ui.selectable_value(&mut d.state.scene.layers, true, "重なり");
-    });
-    if d.state.scene.layers {
-        d.layers(ui);
-        return;
-    }
     let ids = roots(d);
     let can_group = !ids.is_empty() && ids.iter().all(|x| x.0 == Kind::Object);
     let can_split = can_group
@@ -536,7 +546,7 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui) {
             .items(Kind::Object)
             .any(|i| i.link("parent").is_some_and(|a| ids.contains(&a)));
     ui.horizontal_wrapped(|ui| {
-        ui.strong("物の一覧");
+        ui.strong("3Dの物");
         if ui
             .add_enabled(can_group, Button::new("組にする"))
             .on_hover_text("Ctrl+G")
@@ -572,7 +582,7 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui) {
         .collect();
     items.sort_by(|a, b| a.0.cmp(&b.0));
     let sel = selected(d);
-    ScrollArea::vertical().show(ui, |ui| {
+    ui.scope(|ui| {
         for (path, id, title, visible, fixed) in items {
             ui.push_id(id, |ui| {
                 ui.horizontal(|ui| {
@@ -581,7 +591,19 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui) {
                             ("visible", visible, "隠す", "表示"),
                             ("fixed", fixed, "解除", "固定"),
                         ] {
-                            if ui.small_button(if flag { on } else { off }).clicked() {
+                            let kind = if key == "visible" {
+                                doc::layers::Icon::Eye(flag)
+                            } else {
+                                doc::layers::Icon::Lock(flag)
+                            };
+                            if doc::layers::icon(
+                                ui,
+                                kind,
+                                &format!("{}を{}", title, if flag { on } else { off }),
+                                true,
+                            )
+                            .clicked()
+                            {
                                 d.apply_ops(vec![Op::Set(id.at(key), Value::Bool(!flag))])
                             }
                         }
@@ -611,7 +633,10 @@ fn menu(d: &mut Doc, ui: &mut Ui, old: Option<Obj>) {
     let cam = p.next_id(Kind::Camera);
     ui.horizontal_wrapped(|ui| {
         for (label, shape) in SHAPES {
-            if ui.button(label).clicked() {
+            let button = ui.button(label);
+            #[cfg(feature = "replay")]
+            super::replay::mark(label, &button);
+            if button.clicked() {
                 insert(
                     d,
                     Item::new(id, Some(s))
@@ -709,7 +734,9 @@ struct Picture {
     stamp: (u64, f64, Mat4, u32, bool),
     scene: Scene,
     side: Scene,
-    tex: TextureHandle,
+    tex: Option<TextureHandle>,
+    outlines: HashMap<Obj, Vec<Pos2>>,
+    region: Option<(Rect, Rect)>,
     cam: Mat4,
     work: Mat4,
 }
@@ -754,12 +781,13 @@ impl State {
             && pic.scene.update_transforms(f).is_ok()
             && pic.side.update_transforms(f).is_ok()
         {
-            if self.side || self.orbit.is_some() {
+            pic.outlines.clear();
+            if let Some(tex) = &mut pic.tex {
                 let pixels = g
-                    .rgba(&pic.side, w, pic.tex.resolution()[1] as u32)
+                    .rgba(&pic.side, w, tex.resolution()[1] as u32)
                     .map_err(|e| e.to_string())?;
-                pic.tex.set(
-                    ColorImage::from_rgba_unmultiplied(pic.tex.resolution(), &pixels),
+                tex.set(
+                    ColorImage::from_rgba_unmultiplied(tex.resolution(), &pixels),
                     Default::default(),
                 );
             }
@@ -814,14 +842,24 @@ impl State {
             })
             .chain(missing.clone())
             .collect();
-        let side = Scene::from_frame_with(f, w, h, &files, &settings).map_err(|e| e.to_string())?;
-        let pixels = g.rgba(&side, w, h).map_err(|e| e.to_string())?;
-        let tex = ui.ctx().load_texture(
-            "シーン",
-            ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &pixels),
-            Default::default(),
-        );
+        let side = if self.side {
+            Scene::from_frame_with(f, w, h, &files, &settings).map_err(|e| e.to_string())?
+        } else {
+            scene.clone()
+        };
+        let tex = if self.side {
+            let pixels = g.rgba(&side, w, h).map_err(|e| e.to_string())?;
+            Some(ui.ctx().load_texture(
+                "シーン",
+                ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &pixels),
+                Default::default(),
+            ))
+        } else {
+            None
+        };
         self.picture = Some(Picture {
+            outlines: Default::default(),
+            region: None,
             stamp,
             scene,
             side,
@@ -1038,32 +1076,60 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
             copies(d, true)
         }
     }
-    ui.horizontal_wrapped(|ui| {
-        ui.menu_button("追加", |ui| menu(d, ui, None));
-        let old_side = d.state.scene.side;
-        ui.selectable_value(&mut d.state.scene.side, false, "完成画面");
-        ui.selectable_value(&mut d.state.scene.side, true, "シーン");
-        if old_side != d.state.scene.side {
-            d.state.scene.last = None;
-        }
-        if d.state.scene.side && ui.button("視点を戻す").clicked() {
-            d.state.scene.orbit = None;
-            d.state.scene.last = None;
-            d.state.scene.focus = None
-        }
-        if !d.state.groups.is_empty() && ui.button("組の外へ").clicked() {
-            escape(d)
-        }
-    });
+    draw_image(d, ui, keys);
+}
+pub(super) fn toolbar(d: &mut Doc, ui: &mut Ui) {
+    let old_side = d.state.scene.side;
+    ui.selectable_value(&mut d.state.scene.side, false, "完成画面");
+    ui.selectable_value(&mut d.state.scene.side, true, "シーン");
+    if old_side != d.state.scene.side {
+        d.state.scene.last = None;
+    }
+    if d.state.scene.side && ui.button("視点を戻す").clicked() {
+        d.state.scene.orbit = None;
+        d.state.scene.last = None;
+        d.state.scene.focus = None
+    }
+    if !d.state.groups.is_empty() && ui.button("組の外へ").clicked() {
+        escape(d)
+    }
+    if ui.available_width() < 265. {
+        return;
+    }
+    if d.state.scene.drag.is_some() {
+        ui.label("Ctrlで刻む　Escで戻す");
+    } else if d.state.scene.side {
+        ui.label("Alt＋ドラッグで周回　中ドラッグで平行移動　Fで選択へ");
+    } else {
+        ui.label("Alt＋ホイールで手前・奥へ　Shiftで選び足す");
+    }
+}
+fn draw_image(d: &mut Doc, ui: &mut Ui, keys: bool) {
     let (area, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
     ui.painter().rect_filled(area, 0., DARK);
     let p = d.displayed().clone();
     let (w, h) = p.size();
     let size = vec2(w as f32, h as f32);
-    let r = Rect::from_center_size(
-        area.center(),
-        size * (area.width() / size.x).min(area.height() / size.y),
-    );
+    let scale = ui.pixels_per_point();
+    let fit = ((area.width() - 16.) / size.x)
+        .min((area.height() - 16.) / size.y)
+        .max(0.01);
+    if d.fit {
+        let ws = d.editor.workspace();
+        ws.zoom = fit * scale;
+        ws.pan = [0.; 2];
+        d.fit = false;
+    }
+    let ws = &d.editor.project().workspace;
+    let r = if d.state.scene.side {
+        Rect::from_center_size(area.center(), size * fit)
+    } else {
+        let extent = size * ws.zoom / scale;
+        Rect::from_min_size(
+            ((area.center() + Vec2::from(ws.pan) - extent * 0.5) * scale).round() / scale,
+            extent,
+        )
+    };
     if r.width() < 2. || r.height() < 2. {
         return;
     }
@@ -1084,13 +1150,13 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
         if side {
             r.width().clamp(100., 1600.) as u32
         } else {
-            256
+            1
         },
     ) {
         d.error = e;
         return;
     }
-    let Some(pic) = d.state.scene.picture.take() else {
+    let Some(mut pic) = d.state.scene.picture.take() else {
         ui.painter().text(
             area.center(),
             Align2::CENTER_CENTER,
@@ -1102,41 +1168,83 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
     };
     let thumb = size * (area.width() * 0.24 / size.x).min(area.height() * 0.25 / size.y);
     let small = Rect::from_min_size(area.max - thumb - Vec2::splat(9.), thumb);
-    for (rect, work) in [(r, side), (small, !side)] {
-        if work && (side || d.state.scene.orbit.is_some() || d.state.scene.drag.is_none()) {
-            paint_image(ui, &pic.tex, rect)
-        } else if let Some(t) = d.texture {
-            ui.painter().image(
-                t,
-                rect,
-                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-                Color32::WHITE,
-            );
-        }
+    if let Some(tex) = &pic.tex {
+        paint_image(ui, tex, r);
+    }
+    if let Some(t) = d.texture {
+        ui.painter().image(
+            t,
+            if side { small } else { r },
+            Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+            Color32::WHITE,
+        );
     }
     let resp = ui.interact(r, ui.scope_id().with("picture"), Sense::click_and_drag());
-    ui.painter()
-        .rect_stroke(small, 2., (1., WHITE), StrokeKind::Outside);
-    ui.painter().text(
-        small.left_top(),
-        Align2::LEFT_BOTTOM,
-        if side { "完成画面" } else { "シーン" },
-        FontId::proportional(13.),
-        WHITE,
-    );
-    if ui
-        .interact(small, ui.scope_id().with("swap"), Sense::click())
-        .clicked()
+    if side {
+        ui.painter()
+            .rect_stroke(small, 2., (1., WHITE), StrokeKind::Outside);
+        ui.painter().text(
+            small.left_top(),
+            Align2::LEFT_BOTTOM,
+            "完成画面",
+            FontId::proportional(13.),
+            WHITE,
+        );
+    }
+    if side
+        && ui
+            .interact(small, ui.scope_id().with("swap"), Sense::click())
+            .clicked()
     {
         d.state.scene.side = !side;
         d.state.scene.last = None
     } else {
-        interact(d, ui, &pic, f, resp, keys)
+        interact(d, ui, &mut pic, f, resp, keys)
     }
     d.state.scene.picture = Some(pic);
 }
 
-fn interact(d: &mut Doc, ui: &Ui, pic: &Picture, f: &theo_core::Frame, resp: Response, keys: bool) {
+// 三角形が覆う区間を走査線ごとに集める。穴のある形も外周と同じように縁取る。
+fn outline(clip: Rect, scene: &Scene, id: Obj, r: Rect) -> Vec<Pos2> {
+    let mut edge = Vec::new();
+    if !clip.is_positive() {
+        return edge;
+    }
+    let w = clip.width().ceil() as usize + 2;
+    let h = clip.height().ceil() as usize + 2;
+    let mut mask = vec![false; w * h];
+    for tri in scene.projected_triangles(id) {
+        let mut v = tri.map(|p| r.center() - clip.min + vec2(p.x, -p.y) * r.size() * 0.5);
+        v.sort_by(|a, b| a.y.total_cmp(&b.y));
+        let [a, b, c] = v;
+        for y in (a.y.ceil() as usize)..(c.y.ceil() as usize).min(h - 2) {
+            let x = |a: Vec2, b: Vec2| {
+                (a.x + (b.x - a.x) * (y as f32 - a.y) / (b.y - a.y)).ceil() as usize
+            };
+            let l = x(a, c);
+            let u = if (y as f32) < b.y { x(a, b) } else { x(b, c) };
+            let row = (y + 1) * w + 1;
+            mask[row + l.min(u).min(w - 2)..row + l.max(u).min(w - 2)].fill(true);
+        }
+    }
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            let i = y * w + x;
+            if mask[i] && !(mask[i - 1] && mask[i + 1] && mask[i - w] && mask[i + w]) {
+                edge.push(clip.min + vec2(x as f32 - 0.5, y as f32 - 0.5));
+            }
+        }
+    }
+    edge
+}
+fn interact(
+    d: &mut Doc,
+    ui: &Ui,
+    pic: &mut Picture,
+    f: &theo_core::Frame,
+    resp: Response,
+    keys: bool,
+) {
     let r = resp.rect;
     d.rect = r;
     let side = d.state.scene.side;
@@ -1217,7 +1325,21 @@ fn interact(d: &mut Doc, ui: &Ui, pic: &Picture, f: &theo_core::Frame, resp: Res
         }
         d.apply_ops(ops)
     }
+    let clip = ui.clip_rect().intersect(r);
+    if pic.region != Some((clip, r)) {
+        pic.region = Some((clip, r));
+        pic.outlines.clear();
+    }
+    pic.outlines.retain(|id, _| ids.contains(id));
+    let paint = ui.painter_at(clip);
     for id in &ids {
+        let edge = pic
+            .outlines
+            .entry(*id)
+            .or_insert_with(|| outline(clip, scene, *id, r));
+        for &point in edge.iter() {
+            paint.circle_filled(point, 1.2, RED);
+        }
         let o = project(m, r, world(f, *id).w_axis.truncate());
         if r.contains(o) {
             ui.painter().circle_stroke(o, 8., (1.5, Color32::WHITE));
@@ -1886,8 +2008,7 @@ mod tests {
             );
             h.get_by_label("透視").click();
             h.run_steps(3);
-            h.get_by_label("重なり").click();
-            h.run_steps(3);
+
             h.get_by_label("レイヤーを追加").click();
             h.run_steps(4);
             let p = h.state().doc.as_ref().unwrap().displayed();

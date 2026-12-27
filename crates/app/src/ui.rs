@@ -123,7 +123,7 @@ fn style(ctx: &Context) {
     v.panel_fill = PANEL;
     v.window_fill = PAPER;
     v.extreme_bg_color = PAPER;
-    v.override_text_color = Some(Color32::from_rgb(39, 39, 37));
+    v.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(39, 39, 37);
     v.selection.bg_fill = RED;
     v.selection.stroke = Stroke::new(1., Color32::WHITE);
     v.widgets.inactive.weak_bg_fill = PAPER;
@@ -923,6 +923,13 @@ impl Studio {
                                                         vec2(width, width * 9. / 16.),
                                                         Sense::click(),
                                                     );
+                                                    image.widget_info(|| {
+                                                        WidgetInfo::labeled(
+                                                            Role::Button,
+                                                            true,
+                                                            format!("『{}』を開く", r.name),
+                                                        )
+                                                    });
                                                     let image = image.on_hover_text(format!(
                                                         "{}\n{}",
                                                         r.name,

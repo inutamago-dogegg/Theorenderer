@@ -157,6 +157,7 @@ pub static REG: std::sync::LazyLock<Registry> = std::sync::LazyLock::new(|| {
 #[derive(Default)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub struct View {
+    pub return_scene: bool,
     pub scene: scene::State,
     pub drawing: drawing::State,
     pub compare: compare::State,
@@ -173,10 +174,14 @@ pub struct View {
 impl View {
     pub(super) fn for_project(p: &Project) -> Self {
         Self {
-            screen: p
-                .layers()
-                .iter()
-                .any(|l| matches!(l.content, theo_core::Content::Scene3D))
+            screen: p.workspace.layout["scene"]
+                .as_bool()
+                .unwrap_or_else(|| {
+                    p.layers().iter().any(|l| {
+                        l.id == p.workspace.selected
+                            && matches!(l.content, theo_core::Content::Scene3D)
+                    })
+                })
                 .then_some("scene"),
             ..Self::default()
         }
@@ -187,6 +192,31 @@ impl Doc {
         self.state.screen.unwrap_or("canvas")
     }
     pub fn activate(&mut self, t: &Tool) {
+        if self.screen_id() == "scene" {
+            self.cancel_preview();
+            self.state.screen = None;
+            self.state.scene.previous = std::mem::take(&mut self.state.selection);
+            if let Some(i) = self.displayed().layers().iter().position(|l| {
+                l.content == theo_core::Content::Scene3D
+                    && l.stage == self.displayed().selected_stage()
+            }) {
+                let p = self.displayed();
+                if self.selected_index() <= i {
+                    let layer = p.layers()[i..]
+                        .iter()
+                        .find(|l| {
+                            matches!(
+                                l.content,
+                                theo_core::Content::Raster | theo_core::Content::Vector(_)
+                            ) && l.stage == p.selected_stage()
+                                && l.visible
+                                && !l.fixed
+                        })
+                        .map(|l| l.id);
+                    self.editor.workspace().selected = layer.unwrap_or(p.layers()[i].id);
+                }
+            }
+        }
         self.state.tool = Some(t.id);
         (t.activate)(self)
     }
@@ -199,6 +229,20 @@ impl Doc {
                 (c.run)(self);
                 return true;
             }
+        }
+        if matches!(self.screen_id(), "canvas" | "scene")
+            && ctx.input(|i| i.modifiers.is_none() && i.key_pressed(Key::W))
+        {
+            scene::activate(self, 0);
+            return true;
+        }
+        if self.screen_id() == "scene"
+            && ctx.input(|i| i.key_pressed(Key::E) || i.key_pressed(Key::R))
+        {
+            return false;
+        }
+        if self.screen_id() == "compare" {
+            return false;
         }
         if let Some(t) = REG.tools.iter().find(|t| {
             ctx.input(|i| !i.modifiers.command && !i.modifiers.ctrl && i.key_pressed(t.key))
@@ -640,11 +684,19 @@ impl Studio {
         if reg.samples.is_empty() {
             return;
         }
-        ui.menu_button("見本",|ui|{for s in &reg.samples{
-            if ui.button(s.name).clicked(){
-                ui.close();
-                if let Err(e)=self.copy_sample(s){self.error=format!("見本を開けません。{e}。元の見本は残っています。もう一度お試しください。");}
-            }}
+        let button = dark_button(ui, "見本");
+        Popup::menu(&button).show(|ui| {
+            ui.visuals_mut().override_text_color = None;
+            for s in &reg.samples {
+                if ui.button(s.name).clicked() {
+                    ui.close();
+                    if let Err(e) = self.copy_sample(s) {
+                        self.error = format!(
+                            "見本を開けません。{e}。元の見本は残っています。もう一度お試しください。"
+                        );
+                    }
+                }
+            }
         });
     }
 }
@@ -654,13 +706,26 @@ impl Doc {
             return;
         }
         for &(id, _, name) in &reg.screens {
-            if id == "canvas" && self.screen_id() == id {
+            if id == "scene" || (id == "canvas" && matches!(self.screen_id(), "canvas" | "scene")) {
                 continue;
             }
-            if ui.selectable_label(self.screen_id() == id, name).clicked() && self.screen_id() != id
-            {
+            let name = if id == "canvas" {
+                "作品に戻る"
+            } else {
+                name
+            };
+            if self.screen_id() == id {
+                let _ = ui.selectable_label(true, name);
+            } else if dark_button(ui, name).clicked() {
                 self.cancel_mark();
-                self.state.screen = Some(id)
+                if id == "compare" {
+                    self.state.return_scene = self.screen_id() == "scene";
+                }
+                self.state.screen = Some(if id == "canvas" && self.state.return_scene {
+                    "scene"
+                } else {
+                    id
+                })
             }
         }
     }

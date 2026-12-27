@@ -218,16 +218,28 @@ struct Session {
     workspace: Workspace,
     crc: u32,
 }
+struct WriteLock(File);
+impl WriteLock {
+    fn acquire(root: &Path) -> Result<Self> {
+        let path = root.join(".write.lock");
+        tiles::exists(&path)?;
+        let file = File::options()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(path)?;
+        file.try_lock()?;
+        Ok(Self(file))
+    }
+}
+impl Drop for WriteLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
 fn session(root: &Path, p: &Project, lease: &mut Lease) -> Result<()> {
-    let file = root.join(".write.lock");
-    tiles::exists(&file)?;
-    let lock = File::options()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(root.join(".write.lock"))?;
-    lock.try_lock()?;
+    let _lock = WriteLock::acquire(root)?;
     lease.verify(root)?;
     let mut current = manifest(&fs::read(root.join("project.json"))?)?;
     if let Ok(data) = fs::read(root.join("recovery.json"))

@@ -105,6 +105,43 @@ pub fn point(xy: XY, width: f64) -> Point {
         density: 1.,
     }
 }
+/// 手描きの点を一つ足したとき、直前の点だけで前後の接線をそろえる。
+pub fn smooth_last_join(points: &mut [Point]) {
+    let [.., a, b, c] = points else { return };
+    let u = sub(b.xy, a.xy);
+    let v = sub(c.xy, b.xy);
+    let (left, right) = (len(u), len(v));
+    // 折り返し、角、直線はそのまま。短い側を越えて膨らませない。
+    if dot(u, v) <= 0. || dot(u, v) >= 0.9999 * left * right {
+        return;
+    }
+    let tangent = add(mul(u, 1. / left), mul(v, 1. / right));
+    let arm = mul(tangent, left.min(right) / (3. * len(tangent)));
+    b.handles = [mul(arm, -1.), arm];
+}
+
+#[test]
+fn freehand_keeps_corners_and_pressure() {
+    let mut path = [
+        point([0., 0.], 2.),
+        point([30., 0.], 5.),
+        point([33., 4.], 1.),
+    ];
+    smooth_last_join(&mut path);
+    let middle = &path[1];
+    assert_eq!(middle.xy, [30., 0.]);
+    assert_eq!(middle.width, 5.);
+    let [a, b] = middle.handles;
+    assert_eq!(a, mul(b, -1.));
+    assert!(b[0] > 0. && b[1] > 0. && len(b) < 1.67);
+    for end in [[30., 0.], [27., 4.], [60., 0.]] {
+        path[1] = point([30., 0.], 5.);
+        path[2].xy = end;
+        smooth_last_join(&mut path);
+        assert_eq!(path[1].handles, [[0.; 2]; 2]);
+    }
+}
+
 pub fn outline(kind: &str, a: XY, b: XY, width: f64, radius: f64) -> Vec<Point> {
     let [x, y] = [a[0].min(b[0]), a[1].min(b[1])];
     let [w, h] = [(a[0] - b[0]).abs(), (a[1] - b[1]).abs()];

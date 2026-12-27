@@ -152,7 +152,7 @@ impl Pictures {
     pub(super) fn show(
         &mut self,
         ui: &mut Ui,
-        p: &Project,
+        (p, original): (&Project, Option<TextureId>),
         right: &Project,
         wanted: (Object, u64, f64),
         focus: Option<&Addr>,
@@ -226,11 +226,14 @@ impl Pictures {
             }
         }
         let boundary = divider.left() + divider.width() * if self.wipe { self.split } else { 0.5 };
-        let Some(textures) = self.frames.textures.as_ref().filter(|_| {
+        let textures = self.frames.textures.as_ref().filter(|_| {
             self.frames
                 .shown
                 .is_some_and(|((i, r, _), m)| i == id && r == revision && m == mode.filter())
-        }) else {
+        });
+        // 初めて案を作る時も、直前まで見ていた本編を消さない。
+        let preview = original.filter(|_| !mode.active() && self.frames.pending.is_some());
+        if textures.is_none() && preview.is_none() {
             painter.text(
                 area.center(),
                 Align2::CENTER_CENTER,
@@ -249,7 +252,15 @@ impl Pictures {
             .max(0.001)
             * self.zoom;
         let labels = ["本編".to_string(), name(p, id)];
-        for (i, texture) in textures.iter().enumerate() {
+        let pair = if let Some(textures) = textures {
+            [Some(textures[0].id()), Some(textures[1].id())]
+        } else {
+            [
+                preview,
+                preview.filter(|_| p.variant(id).is_ok_and(|v| v.batch.ops.is_empty())),
+            ]
+        };
+        for (i, texture) in pair.into_iter().enumerate() {
             let mut clip = area;
             if i == 0 {
                 clip.max.x = boundary
@@ -270,8 +281,18 @@ impl Pictures {
                 Rect::from_center_size(center + vec2(0., 12.) + self.pan, size * scale)
             };
             let paint = painter.with_clip_rect(clip.intersect(ui.clip_rect()));
+            let Some(texture) = texture else {
+                paint.text(
+                    clip.center(),
+                    Align2::CENTER_CENTER,
+                    "案を描いています…",
+                    FontId::proportional(15.),
+                    WHITE,
+                );
+                continue;
+            };
             paint.rect_filled(image, 0., Color32::from_gray(158));
-            paint.image(texture.id(), image, mode.uv(), Color32::WHITE);
+            paint.image(texture, image, mode.uv(), Color32::WHITE);
             if !mode.active()
                 && let Some(a) = focus
                 && let Ok(layer) = right.layer(a.0).or_else(|_| p.layer(a.0))
@@ -328,13 +349,17 @@ impl super::State {
     pub(crate) fn moved(&self) -> bool {
         self.pictures.pan != Vec2::ZERO
     }
-    pub(crate) fn ready(&self) -> bool {
-        self.pictures.frames.textures.is_some() && self.pictures.frames.pending.is_none()
-    }
     pub(crate) fn center(&self) -> Pos2 {
         self.pictures.rect.unwrap().center()
     }
     pub(crate) fn split(&self) -> f32 {
         self.pictures.split
+    }
+}
+
+#[cfg(any(test, feature = "replay"))]
+impl super::State {
+    pub(crate) fn ready(&self) -> bool {
+        self.pictures.frames.textures.is_some() && self.pictures.frames.pending.is_none()
     }
 }

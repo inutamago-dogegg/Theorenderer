@@ -125,7 +125,6 @@ macro_rules! shader {
 }
 pub struct Painter {
     cache: std::sync::Mutex<Cache>,
-    // DXIL の s0, s1 を再作成時にも同じ順に割り当てるため、生成の逆順で解放する。
     compare: Sampler,
     sampler: Sampler,
     d: Device,
