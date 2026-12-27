@@ -617,6 +617,7 @@ fn references_png() {
     h.get_by_label("画像や動画を選ぶ");
     h.get_by_label("フォルダから選ぶ");
     h.get_by_label("連番画像を選ぶ");
+    capture(&mut h, "add-menu");
     click(&mut h, "画像や動画を追加");
     assert_eq!(doc(&h).screen_id(), "references");
     capture(&mut h, "motion-only");
@@ -1217,27 +1218,49 @@ fn references_gallery_png() {
     let mut h = picture_harness();
     let mut sky_colors = vec![art()[(0, 0)].to_array()];
     for j in 1..30usize {
-        let mut img = ColorImage::filled([240, 135], Color32::BLACK);
-        let x0 = 30 + (j % 6) * 35;
-        let y0 = 23 + (j / 6) * 11;
-        for y in 0..135usize {
-            for x in 0..240usize {
-                let t = y as f32 / 135.;
-                let phase = j as f32 * 0.87;
-                let hill = (x as f32 * 0.029 + phase).sin() * 19. + 85.;
-                let sky = |offset: f32| (120. + 65. * (phase + offset).cos() + 65. * t) as u8;
-                img[(x, y)] = if y > 104 {
-                    if x.abs_diff(x0) < (y % 7) * 3 && y % 4 == 0 {
-                        Color32::from_rgb(245, 184, 109)
+        let mut img = ColorImage::filled([960, 540], Color32::BLACK);
+        let phase = j as f32 * 0.87;
+        let sun = vec2(120. + (j % 6) as f32 * 140., 88. + (j / 6) as f32 * 42.);
+        let sky = |offset: f32| 96. + 62. * (phase + offset).cos();
+        let zenith = [sky(0.), sky(2.), sky(4.)];
+        let horizon = [255., 200., 148.];
+        let blend = |a: [f32; 3], b: [f32; 3], t: f32| {
+            let channel = |k: usize| (a[k] + (b[k] - a[k]) * t.clamp(0., 1.)) as u8;
+            Color32::from_rgb(channel(0), channel(1), channel(2))
+        };
+        for x in 0..960 {
+            let u = x as f32;
+            let far = 268. + 55. * (u * 0.009 + phase).sin() + 12. * (u * 0.021).sin();
+            let near = 335. + 49. * (u * 0.007 - phase).sin();
+            for y in 0..540 {
+                let v = y as f32;
+                let dx = u - sun.x;
+                img[(x, y)] = if y >= 384 {
+                    let depth = (v - 384.) / 156.;
+                    let wave = (v * 1.73 + u * 0.016).sin();
+                    let glint = dx + 14. * (v * 0.51).sin();
+                    if wave > 0.46
+                        && glint.abs() < (26. + depth * 62.) * (0.7 + 0.3 * (v * 0.8).cos())
+                    {
+                        blend([255., 227., 169.], [220., 136., 90.], depth)
                     } else {
-                        Color32::from_rgb(38, 83, 115)
+                        blend([88., 138., 155.], [23., 49., 77.], depth + wave * 0.045)
                     }
-                } else if y as f32 > hill {
-                    Color32::from_rgb(47, 48, 76)
-                } else if x.abs_diff(x0).pow(2) + y.abs_diff(y0).pow(2) < 16 * 16 {
-                    Color32::from_rgb(255, 239, 185)
+                } else if v > near {
+                    Color32::from_rgb(43, 52, 82)
+                } else if v > far {
+                    blend([92., 80., 120.], horizon, (v - far) / 420.)
                 } else {
-                    Color32::from_rgb(sky(0.), sky(2.), sky(4.))
+                    let distance = dx.hypot(v - sun.y);
+                    if distance < 54. {
+                        Color32::from_rgb(255, 242, 194)
+                    } else {
+                        blend(
+                            zenith,
+                            horizon,
+                            v / 365. + 0.32 * (1. - distance / 165.).max(0.).powi(2),
+                        )
+                    }
                 };
             }
         }

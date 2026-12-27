@@ -107,7 +107,7 @@ impl Thumbnails {
                         area.center(),
                         Align2::CENTER_CENTER,
                         if self.ready.contains_key(key) {
-                            "表示不可"
+                            "縮小図なし"
                         } else {
                             "…"
                         },
@@ -121,14 +121,18 @@ impl Thumbnails {
                 pos2(x, rect.top()),
                 rect.max - vec2(4., 0.),
             ));
-            for (line, y, size) in [(title, 21., 14.), (caption, 44., 12.)] {
-                painter.text(
-                    pos2(x, rect.top() + y),
-                    Align2::LEFT_CENTER,
-                    line,
+            for (line, y, size) in [(title, 21., 14.), (caption, 44., 13.)] {
+                let mut job = eframe::egui::text::LayoutJob::simple_singleline(
+                    line.to_owned(),
                     FontId::proportional(size),
                     ink,
                 );
+                job.wrap = eframe::egui::text::TextWrapping::truncate_at_width(
+                    (rect.right() - x - 5.).max(1.),
+                );
+                let galley = painter.layout_job(job);
+                let top = rect.top() + y - galley.size().y * 0.5;
+                painter.galley(pos2(x, top), galley, ink);
             }
         }
         hit.on_hover_text(format!("{title}\n{caption}"))

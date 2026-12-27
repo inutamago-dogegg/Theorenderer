@@ -562,7 +562,6 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
             continue;
         }
         found = true;
-        ui.separator();
         let selected = s.current == Some(i.id);
         let title = if storage::clips::missing(i) {
             "この資料はこのパソコンにありません"
@@ -604,7 +603,9 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
             continue;
         }
         if selected && !s.search.comparing() {
-            if text(i, "type") == "image" && text(i, "path").is_empty() {
+            let rename = text(i, "type") == "image" && text(i, "path").is_empty();
+            let inline = rename && expanded && items.len() > 1 && ui.available_width() >= 310.;
+            if rename && !inline {
                 edit(d, ui, i, "name", "名前");
             }
             if !expanded
@@ -621,6 +622,11 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
             }
             if items.len() > 1 {
                 ui.horizontal_wrapped(|ui| {
+                    if inline {
+                        ui.allocate_ui(vec2(ui.available_width() - 100., 0.), |ui| {
+                            edit(d, ui, i, "name", "名前");
+                        });
+                    }
                     for (label, to) in [("上へ", idx.checked_sub(1)), ("下へ", Some(idx + 1))] {
                         if let Some(j) = to.filter(|j| *j < items.len())
                             && ui.small_button(label).clicked()
