@@ -158,6 +158,7 @@ pub static REG: std::sync::LazyLock<Registry> = std::sync::LazyLock::new(|| {
 #[cfg_attr(not(test), allow(dead_code))]
 pub struct View {
     pub return_scene: bool,
+    pub references: references::State,
     pub scene: scene::State,
     pub drawing: drawing::State,
     pub compare: compare::State,

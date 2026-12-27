@@ -7,8 +7,11 @@ edition = "2024"
 replay = ["theo-core/replay"]
 
 [dependencies]
-glam = "0.30"
+theo-analysis = { path = "../analysis" }
+theo-media = { path = "../media" }
 rfd = "=0.15.4"
+image = { version = "0.25", default-features = false, features = ["png"] }
+glam = "0.30"
 theo-assist = { path = "../assist" }
 arboard = { version="=3.7.0",default-features=false,features=["image-data"] }
 read-fonts = "0.46"

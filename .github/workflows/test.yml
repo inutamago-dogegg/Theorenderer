@@ -15,6 +15,7 @@ on:
       - '.cargo/config*'
       - 'crates/**/Cargo.toml'
       - 'crates/**/*.rs'
+      - 'crates/media/fixtures/**'
       - 'crates/**/*.hlsl'
       - 'crates/**/*.hlsli'
       - 'crates/render/shaders/**'
@@ -50,11 +51,11 @@ jobs:
             ~/.cargo/registry/cache
             target/debug
           key: ${{ runner.os }}-${{ runner.arch }}-rust-${{ hashFiles('Cargo.lock', '**/Cargo.toml', 'crates/render/shaders/*') }}
-      - name: Linux の描画装置と書体
+      - name: Linux の描画装置と書体、動画
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libwayland-dev libxkbcommon-dev fonts-noto-cjk
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libwayland-dev libxkbcommon-dev fonts-noto-cjk ffmpeg
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
           test -f "$icd"
           echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
@@ -130,11 +131,11 @@ jobs:
             ~/.cargo/registry/cache
             target/debug
           key: ${{ runner.os }}-${{ runner.arch }}-rust-${{ hashFiles('Cargo.lock', '**/Cargo.toml', 'crates/render/shaders/*') }}
-      - name: Linux の描画装置と書体
+      - name: Linux の描画装置と書体、動画
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libwayland-dev libxkbcommon-dev fonts-noto-cjk
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libwayland-dev libxkbcommon-dev fonts-noto-cjk ffmpeg
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
           test -f "$icd"
           echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"

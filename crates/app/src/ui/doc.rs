@@ -83,7 +83,7 @@ fn initial() -> DockState<Tab> {
     let tree = dock.main_surface_mut();
     let [work, side] = tree.split_right(NodeIndex::root(), 0.79, vec![Tab::Settings]);
     tree.split_left(work, 0.05, vec![Tab::Tools]);
-    tree.split_below(side, 0.49, vec![Tab::Layers]);
+    tree.split_below(side, 0.49, vec![Tab::Layers, references::tab()]);
     dock
 }
 pub(super) struct Doc {
@@ -538,8 +538,12 @@ impl Doc {
         }
     }
     pub fn cancel(&mut self) {
+        if self.screen_id() == "references" {
+            references::escape(self);
+            return;
+        }
         if matches!(self.state.drawing.mode, "surface" | "pin" | "reattach") {
-            self.state.drawing.mode = ""
+            self.state.drawing.mode = "";
         }
         if self.screen_id() == "scene" {
             scene::escape(self);
@@ -563,6 +567,7 @@ impl Doc {
         self.refresh = true;
     }
     pub fn body(&mut self, ui: &mut Ui) {
+        references::poll(self, ui);
         if self.screen_id() == "compare" {
             self.screen(ui);
             return;
@@ -575,6 +580,11 @@ impl Doc {
             self.cancel_mark()
         }
 
+        if self.screen_id() == "references" {
+            self.receive(ui, &Tab::Canvas);
+            self.screen(ui);
+            return;
+        }
         if self.state.compare.view.mode().active() && !self.state.compare.view.panels {
             self.screen(ui);
             return;

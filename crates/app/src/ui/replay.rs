@@ -26,6 +26,7 @@ pub(super) fn click_position(c: &Context, name: &str, doc: Option<&Doc>) -> Opti
 }
 #[derive(Debug, Clone, Copy)]
 enum Step {
+    PasteReference,
     Double,
     Reorder,
     Fade,
@@ -281,6 +282,15 @@ impl Run {
             .unwrap();
         }
         match step {
+            PasteReference => {
+                self.queue.push_back(vec![
+                    Event::PointerMoved(pos2(350., 240.)),
+                    Event::PasteImage(std::sync::Arc::new(ColorImage::filled(
+                        [320, 180],
+                        Color32::from_rgb(80, 120, 180),
+                    ))),
+                ]);
+            }
             Home => {
                 if doc.is_some() || s.dialog.is_some() {
                     return;
