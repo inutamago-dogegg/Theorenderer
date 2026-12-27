@@ -602,6 +602,7 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                         |ui, text| {
                             ui.add(
                                 TextEdit::singleline(text)
+                                    .id(Id::unique("scene-object-name"))
                                     .desired_width(width)
                                     .font(TextStyle::Button),
                             )

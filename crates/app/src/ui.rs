@@ -606,6 +606,12 @@ impl Studio {
                 if d.previewing() {
                     ctx.stop_dragging();
                 }
+                // egui は Esc の処理前に入力欄のフォーカスを外す。
+                if d.screen_id() == "scene"
+                    && ctx.memory(|m| m.had_focus_last_frame(Id::unique("scene-object-name")))
+                {
+                    return;
+                }
                 d.cancel()
             }
             return;

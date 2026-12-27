@@ -573,6 +573,7 @@ fn join_layer_list() {
     h.event(Event::Text("仮の名前".into()));
     h.step();
     key(&mut h, Key::Escape);
+    assert_eq!(doc(&h).selection(), [target]);
     assert_eq!(
         doc(&h)
             .editor

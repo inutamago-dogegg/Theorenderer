@@ -380,9 +380,10 @@ impl Doc {
                     self.drag_layer = None;
                     return;
                 }
-                let slot = boundaries
-                    .windows(2)
-                    .take_while(|pair| pos.y >= (pair[0] + pair[1]) * 0.5)
+                // 子の物が並んでも、親行の下半分で層全体の下に置ける。
+                let slot = boundaries[..n]
+                    .iter()
+                    .take_while(|&&top| pos.y >= top + row_h * 0.5)
                     .count();
                 let dest = n - slot;
                 let dest = dest - usize::from(src < dest);
