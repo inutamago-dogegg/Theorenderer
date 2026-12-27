@@ -429,8 +429,8 @@ fn contents(
         if id == r.id {
             i.extra.remove(PENDING_RATING);
             for k in ["preference", "readability", "fit"] {
-                if let Some(v) = i.values.remove(k) {
-                    ratings.insert(k, v);
+                if let Some((key, value)) = i.values.remove_entry(k) {
+                    ratings.insert(key, value);
                 }
             }
         }
@@ -1314,6 +1314,26 @@ pub fn take_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn contents_separates_all_ratings() -> Result<()> {
+        let mut p = Project::new("テスト".into(), 8, 8).unwrap();
+        let id = Id(Kind::Reference, 1);
+        let r = Item::new(id, None)
+            .with("preference", Value::Text("欄A".into()))
+            .with("readability", Value::Text("欄B".into()))
+            .with("fit", Value::Text("欄C".into()));
+        Arc::make_mut(&mut p.world)
+            .items
+            .insert(id, Arc::new(r.clone()));
+        let (records, ratings) = contents(&p, &r, &BTreeSet::from([id]))?;
+        assert_eq!(ratings, r.values);
+        let body = records.to_string();
+        for marker in ["欄A", "欄B", "欄C"] {
+            assert!(!body.contains(marker));
+        }
+        Ok(())
+    }
+
     fn sample(label: &str) -> Result<(Scratch, Project)> {
         let dir = scratch()?;
         let input = dir.0.join("sample.png");
