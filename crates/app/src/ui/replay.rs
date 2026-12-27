@@ -432,7 +432,8 @@ impl Run {
                 };
                 // 画面を切り替えた直後は、パネルの配置が次の描画で変わる。
                 // 今の中心に移動し、ボタン自身が反応してから押す。
-                if self.phase == "nodes" {
+                // 追加メニューも初回のサイズ計測後に表示位置が変わる。
+                if self.phase == "nodes" || matches!(name, "layer-add-menu" | "add") {
                     let hovered =
                         c.data_mut(|d| d.remove_temp::<bool>(Id::unique(("replay-hover", name))));
                     if hovered != Some(true) || c.pointer_hover_pos() != Some(a) {

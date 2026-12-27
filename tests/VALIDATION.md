@@ -1,5 +1,7 @@
 # P0 検証記録
 
+共通部品の確認には `cargo test --locked -p theocore --all-features` を使う。`crates/theocore` の試験が写しの照合を含めて成功することを確認する。ワークスペース追加後の実行結果は未検証。
+
 [F0](base/VALIDATION.md) ・ [F1](scene/VALIDATION.md) ・ [F2](drawing/VALIDATION.md) ・ [F3](motion/VALIDATION.md) ・ [F4](nodes/VALIDATION.md) ・ [F5](references/VALIDATION.md) ・ [F6](compare/VALIDATION.md)
 
 2026-12-26。要件と試験名の対応は [受け入れ項目](ACCEPTANCE.md)。画面の結果は特記しない限りウィンドウを開かない egui_kittest のもの。
@@ -192,7 +194,6 @@ Windows、GeForce RTX 4080 SUPER。夜の標本と渡り鳥を白紙から作り
 
 - 2回目は Windows の既存画像 run-XVKvct を目視。次回は edit-work-150 の倍率の下端、scene-27-turn と drawing-28-leaves から picture までの線、gallery と reopened の絵を照合する。変更後の試験と撮影は未実施。
 
-
 ### 資料を手元に残して作品を渡す
 
 未検証。設定と作品の場所に加え、THEORENDERER_SHELF に専用の一時フォルダを指定する。core の storage::clips の試験で、一画素の自作画像とメモを保存し、作品の全ファイルを読む。棚がない場合も絵と色が残り、旧作品の移行を中断しても元の内容を開けること。書き出しは private_references_stay_out_of_exports、依頼は only_confirmed_picture_reaches_work_folder で生成物を読む。
@@ -200,3 +201,11 @@ Windows、GeForce RTX 4080 SUPER。夜の標本と渡り鳥を白紙から作り
 ## 資料を同じ記録で直す
 
 一時棚を使い、`cargo test -p theo-core --locked storage::clips::tests` とアプリの `references_revise_same_note` を実行する。二つの編集状態、書き込み待ち、GIF・MOVの保管、2,048枚の途中中止、欠落、時間と順序、8 MiB超過を対象とする。中止・競合・上限超過では保存済みの資料が変わらず、待機中の追加入力は残ること。未実行。
+
+## レイヤー追加の再試験（未実施）
+
+`node tests/replay.mjs` の edit で、倍率150%の「＋ 追加」と「レイヤーを追加」にポインターを移し、各ボタンが反応してから押す。追加前に描いた位置が新しい層では透明で、2枚目が選ばれていることを確かめる。
+
+## 資料を貼り付けた直後の記録（未実施）
+
+replay の references で画像を貼り付け、範囲や言葉を加えずに「ここを残す」を2回押す。記録が貼り付け直後は0件、押すたびに1件、2件になることを確かめる。
