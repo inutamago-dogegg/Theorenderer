@@ -50,7 +50,11 @@ fn motion_screen() {
     fs::create_dir_all(&dir).unwrap();
     for (w, height) in [(1280., 800.), (960., 600.)] {
         let state = make_state();
-        let mut app = Studio::new(path.join("config"), path.clone(), Some(state.clone()));
+        let mut app = Studio::new(
+            path.join(format!("config{w}")),
+            path.clone(),
+            Some(state.clone()),
+        );
         let p = Project::new("朝の光".into(), 320, 200).unwrap();
         let mut d = Doc::new(path.join(format!("朝の光{w}")), p, false);
         let id = Target(Kind::Object, 1);
@@ -87,14 +91,19 @@ fn motion_screen() {
         save(&mut h, "settings");
         click(&mut h, "値");
         save(&mut h, "curve-empty");
-        click(&mut h, "高さをここから記録");
-        assert_eq!(doc(&h).editor.project().keys(&a).len(), 1);
+        scroll_click(&mut h, "高さをここから記録");
+        assert_eq!(
+            doc(&h).editor.project().keys(&a).len(),
+            1,
+            "{w}×{height} 高さの記録開始時: {}",
+            doc(&h).error
+        );
         key(&mut h, Key::End);
-        let at = h.get_by_label("高さ").rect().center();
         save(&mut h, "record");
         click(&mut h, "値");
         save(&mut h, "curve-one-key");
         click(&mut h, "キー");
+        let at = h.get_by_label("高さ").rect().center();
         drag(&mut h, at, at + vec2(20., 0.));
         assert_eq!(
             doc(&h).editor.project().keys(&a).len(),
@@ -213,7 +222,7 @@ fn motion_screen() {
         h.run_steps(4);
         let original = doc(&h).editor.project().keys(&a).to_vec();
         assert_eq!(original[0].time.seconds(), 0.);
-        click(&mut h, "高さをここから記録");
+        scroll_click(&mut h, "高さをここから記録");
         let other_height = other.at("position.y");
         assert_eq!(doc(&h).editor.project().keys(&other_height).len(), 1);
         delete_selected_keys(&mut h);
