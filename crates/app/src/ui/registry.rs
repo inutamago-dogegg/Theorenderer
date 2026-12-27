@@ -157,9 +157,12 @@ pub static REG: std::sync::LazyLock<Registry> = std::sync::LazyLock::new(|| {
 #[derive(Default)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub struct View {
+    pub return_scene: bool,
+    pub references: references::State,
     pub scene: scene::State,
     pub drawing: drawing::State,
     pub compare: compare::State,
+    pub nodes: nodes::State,
     // 各機能はここに pub scene: scene::State, のように一行追加する。State は機能内で Default を実装する。
     pub screen: Option<&'static str>,
     pub tool: Option<&'static str>,
@@ -174,20 +177,73 @@ pub struct View {
 impl View {
     pub(super) fn for_project(p: &Project) -> Self {
         Self {
-            screen: p
-                .layers()
-                .iter()
-                .any(|l| matches!(l.content, theo_core::Content::Scene3D))
+            selection: serde_json::from_value::<Vec<Item>>(p.workspace.layout["selection"].clone())
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|id| p.item(*id).is_ok() || p.layer(*id).is_ok())
+                .collect(),
+            screen: p.workspace.layout["scene"]
+                .as_bool()
+                .unwrap_or_else(|| {
+                    p.layers().iter().any(|l| {
+                        l.id == p.workspace.selected
+                            && matches!(l.content, theo_core::Content::Scene3D)
+                    })
+                })
                 .then_some("scene"),
             ..Self::default()
         }
     }
 }
 impl Doc {
+    pub(super) fn visit(&mut self, id: &'static str) {
+        self.cancel_mark();
+        self.cancel_region();
+        self.cancel_preview();
+        if id == "references" && self.state.playing {
+            motion::play(self);
+        }
+        if matches!(self.screen_id(), "scene" | "canvas") {
+            self.state.return_scene = self.screen_id() == "scene";
+        }
+        if self.screen_id() == "references" && id != "references" {
+            self.state.references.leave();
+        }
+        self.state.screen = Some(if id == "canvas" && self.state.return_scene {
+            "scene"
+        } else {
+            id
+        });
+    }
     pub fn screen_id(&self) -> &'static str {
         self.state.screen.unwrap_or("canvas")
     }
     pub fn activate(&mut self, t: &Tool) {
+        if self.screen_id() == "scene" {
+            self.cancel_preview();
+            self.state.screen = None;
+            self.state.scene.previous = std::mem::take(&mut self.state.selection);
+            if let Some(i) = self.displayed().layers().iter().position(|l| {
+                l.content == theo_core::Content::Scene3D
+                    && l.stage == self.displayed().selected_stage()
+            }) {
+                let p = self.displayed();
+                if self.selected_index() <= i {
+                    let layer = p.layers()[i..]
+                        .iter()
+                        .find(|l| {
+                            matches!(
+                                l.content,
+                                theo_core::Content::Raster | theo_core::Content::Vector(_)
+                            ) && l.stage == p.selected_stage()
+                                && l.visible
+                                && !l.fixed
+                        })
+                        .map(|l| l.id);
+                    self.editor.workspace().selected = layer.unwrap_or(p.layers()[i].id);
+                }
+            }
+        }
         self.state.tool = Some(t.id);
         (t.activate)(self)
     }
@@ -200,6 +256,20 @@ impl Doc {
                 (c.run)(self);
                 return true;
             }
+        }
+        if matches!(self.screen_id(), "canvas" | "scene")
+            && ctx.input(|i| i.modifiers.is_none() && i.key_pressed(Key::W))
+        {
+            scene::activate(self, 0);
+            return true;
+        }
+        if self.screen_id() == "scene"
+            && ctx.input(|i| i.key_pressed(Key::E) || i.key_pressed(Key::R))
+        {
+            return false;
+        }
+        if matches!(self.screen_id(), "compare" | "references") {
+            return false;
         }
         if let Some(t) = REG.tools.iter().find(|t| {
             ctx.input(|i| !i.modifiers.command && !i.modifiers.ctrl && i.key_pressed(t.key))
@@ -293,7 +363,7 @@ fn source(s: &Source) -> &'static str {
         Source::Shared(_) => "共有",
         Source::Keys(_) => "キー",
         Source::Wire(..) | Source::Node(_) => "計算",
-        Source::Correction(_) => "手で補正",
+        Source::Correction(_) => "手直し",
     }
 }
 impl Doc {
@@ -331,7 +401,22 @@ impl Doc {
                 let mut mixed = false;
                 let mut all = vec![v.value.clone()];
                 let mut different = [false; 4];
-                let mut stage = source(&v.source);
+                let label = |value: &theo_core::Resolved| {
+                    if value
+                        .steps
+                        .iter()
+                        .any(|s| s.active && matches!(s.source, Source::Correction(_)))
+                    {
+                        match value.source {
+                            Source::Wire(..) => "計算＋手直し",
+                            Source::Keys(_) => "キー＋手直し",
+                            _ => "手直し",
+                        }
+                    } else {
+                        source(&value.source)
+                    }
+                };
+                let mut stage = label(v);
                 for other in values {
                     let other = other?;
                     mixed |= v.value != other.value;
@@ -340,8 +425,8 @@ impl Doc {
                         different[i] |= a != b
                     }
                     all.push(next);
-                    if stage != source(&other.source) {
-                        stage = "複数の段"
+                    if stage != label(other) {
+                        stage = "決まり方が異なります"
                     }
                 }
                 Some(Row {
@@ -374,7 +459,10 @@ impl Doc {
     pub(super) fn show_fields(&mut self, ui: &mut Ui, reg: &Registry) {
         if self.state.selection.is_empty()
             && !self.state.motion.open
-            && reg.actions.iter().all(|a| a.0 == "motion")
+            && reg
+                .actions
+                .iter()
+                .all(|a| matches!(a.0, "motion" | "nodes.drive"))
             && reg.sections.is_empty()
         {
             return;
@@ -488,7 +576,12 @@ impl Doc {
                     } else {
                         row.ops(value)
                     };
-                    let ops = motion::record(self, row, ops);
+                    if nodes::correct(self, &ops, dragging) {
+                        return;
+                    }
+                    let Some(ops) = motion::record(self, row, ops) else {
+                        return;
+                    };
                     if dragging {
                         self.preview_ops(ops)
                     } else {
@@ -497,12 +590,13 @@ impl Doc {
                 }
                 if row.source != "置いた値" && !(self.state.motion.open && row.source == "キー")
                 {
-                    ui.weak(row.source);
+                    ui.label(row.source);
                 }
                 for (_, action) in &reg.actions {
                     action(self, ui, row)
                 }
-            })
+            });
+            nodes::height(self, ui, row);
         });
     }
 }
@@ -542,14 +636,15 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     label: Id,
     dragging: &mut bool,
 ) -> bool {
+    let opacity = row.field.kind == Kind::Layer && row.field.name == "opacity";
+    let original = x.to_f64();
     let mut drag = DragValue::new(x)
         .speed(speed)
-        .suffix(if row.field.name == "opacity" {
-            ""
-        } else {
-            row.field.unit
-        })
+        .suffix(if opacity { "%" } else { row.field.unit })
         .update_while_editing(false);
+    if opacity {
+        drag = drag.custom_formatter(|v, _| format!("{:.0}", v * 100. / 255.));
+    }
     if let Some((a, b)) = row
         .field
         .range
@@ -567,16 +662,24 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     }
     // 先頭と同じ値を明示的に入力した場合も、残りの選択に反映する。
     let parsed = std::cell::Cell::new(false);
-    let mut response = if mixed {
+    let mut response = if mixed || opacity {
         ui.add(drag.custom_parser(|s| {
             let n = s
+                .trim()
+                .trim_end_matches('%')
                 .trim()
                 .replace('−', "-")
                 .parse::<f64>()
                 .ok()
                 .filter(|n| n.is_finite())?;
-            parsed.set(true);
-            Some(n)
+            parsed.set(mixed);
+            Some(if !opacity {
+                n
+            } else if !mixed && n == (original * 100. / 255.).round() {
+                original
+            } else {
+                n * 255. / 100.
+            })
         }))
     } else {
         ui.add(drag)
@@ -656,11 +759,19 @@ impl Studio {
         if reg.samples.is_empty() {
             return;
         }
-        ui.menu_button("見本",|ui|{for s in &reg.samples{
-            if ui.button(s.name).clicked(){
-                ui.close();
-                if let Err(e)=self.copy_sample(s){self.error=format!("見本を開けません。{e}。元の見本は残っています。もう一度お試しください。");}
-            }}
+        let button = dark_button(ui, "見本");
+        Popup::menu(&button).show(|ui| {
+            ui.visuals_mut().override_text_color = None;
+            for s in &reg.samples {
+                if ui.button(s.name).clicked() {
+                    ui.close();
+                    if let Err(e) = self.copy_sample(s) {
+                        self.error = format!(
+                            "見本を開けません。{e}。元の見本は残っています。もう一度お試しください。"
+                        );
+                    }
+                }
+            }
         });
     }
 }
@@ -670,13 +781,24 @@ impl Doc {
             return;
         }
         for &(id, _, name) in &reg.screens {
-            if id == "canvas" && self.screen_id() == id {
+            if id == "scene" || (id == "canvas" && matches!(self.screen_id(), "canvas" | "scene")) {
                 continue;
             }
-            if ui.selectable_label(self.screen_id() == id, name).clicked() && self.screen_id() != id
-            {
-                self.cancel_mark();
-                self.state.screen = Some(id)
+            let name = if id == "canvas" {
+                "作品に戻る"
+            } else {
+                name
+            };
+            let active = self.screen_id() == id;
+            let screen = if active {
+                ui.selectable_label(true, name)
+            } else {
+                dark_button(ui, name)
+            };
+            #[cfg(feature = "replay")]
+            replay::mark(id, &screen);
+            if !active && screen.clicked() {
+                self.visit(id);
             }
         }
     }
@@ -724,7 +846,16 @@ impl Doc {
         self.state.preview.is_some()
     }
     pub(super) fn finish_field_drag(&mut self, ctx: &Context) {
-        if self.previewing() && self.state.owner.is_none() {
+        if self.state.scene.audition.is_some() {
+            if ctx.input(|i| !i.focused || i.key_pressed(Key::Escape))
+                || self.screen_id() != "scene"
+            {
+                self.state.scene.audition = None;
+                self.cancel_preview();
+            }
+            return;
+        }
+        if self.previewing() && self.state.owner.is_none() && !self.warping() {
             if ctx.input(|i| i.key_pressed(Key::Escape) || !i.focused) {
                 self.cancel_preview();
                 ctx.stop_dragging();

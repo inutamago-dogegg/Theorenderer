@@ -2,8 +2,11 @@
 use super::*;
 use std::{collections::VecDeque, time::Instant};
 pub(super) fn mark(name: &str, r: &Response) {
-    r.ctx
-        .data_mut(|d| d.insert_temp(Id::unique(("replay", name)), r.rect));
+    let hovered = r.hovered();
+    r.ctx.data_mut(|d| {
+        d.insert_temp(Id::unique(("replay", name)), r.rect);
+        d.insert_temp(Id::unique(("replay-hover", name)), hovered);
+    });
 }
 pub(super) fn click_position(c: &Context, name: &str, doc: Option<&Doc>) -> Option<Pos2> {
     let target = if name == "diameter" {
@@ -18,6 +21,7 @@ pub(super) fn click_position(c: &Context, name: &str, doc: Option<&Doc>) -> Opti
     let r = c.data_mut(|d| d.get_temp::<Rect>(Id::unique(("replay", target))))?;
     Some(match name {
         "tools-tab" => r.right_center() - vec2(10., 0.),
+        "案の濃さ" => r.left_center() + vec2(57., 0.),
         "diameter" => r.right_center() - vec2(18., 0.),
         "ブラシの太さ" => r.left_center() + vec2(55., 0.),
         _ => r.center(),
@@ -25,13 +29,16 @@ pub(super) fn click_position(c: &Context, name: &str, doc: Option<&Doc>) -> Opti
 }
 #[derive(Debug, Clone, Copy)]
 enum Step {
-    Double,
+    Double(&'static str),
+    PasteReference,
     Reorder,
     Fade,
     Named(&'static str),
+    ProjectName(&'static str),
     Color(&'static str),
     Diameter(&'static str),
     Line((i32, i32), (i32, i32)),
+    Ink(&'static str),
     Pick,
     Click(&'static str),
     Text(&'static str),
@@ -42,6 +49,7 @@ enum Step {
     Scale(u32),
     Zoom,
     Pan,
+    AskSize(u32, u32),
     Resize,
     Close,
     Compare(&'static str),
@@ -69,6 +77,7 @@ pub(super) struct Run {
     phase: String,
     steps: VecDeque<Step>,
     queue: VecDeque<Vec<Event>>,
+    double_time: Option<f64>,
     start: Instant,
     last: Option<(Project, serde_json::Value)>,
     shot: bool,
@@ -78,7 +87,7 @@ pub(super) struct Run {
     done: bool,
 }
 // Every mark in the landscape goes through the same controls and pointer events.
-mod compare;
+pub(super) mod compare;
 mod drawing;
 mod motion;
 mod nodes;
@@ -121,6 +130,7 @@ impl Run {
             phase,
             steps: steps.into(),
             queue: Default::default(),
+            double_time: None,
             start: Instant::now(),
             last: None,
             shot: false,
@@ -132,6 +142,11 @@ impl Run {
     }
     pub(super) fn input(&mut self, i: &mut RawInput) {
         i.events = self.queue.pop_front().unwrap_or_default();
+        if let Some(previous) = self.double_time {
+            let time = click_time(previous, i.time);
+            i.time = Some(time);
+            self.double_time = (!self.queue.is_empty()).then_some(time);
+        }
         let mods = i
             .events
             .iter()
@@ -271,6 +286,15 @@ impl Run {
             .unwrap();
         }
         match step {
+            PasteReference => {
+                self.queue.push_back(vec![
+                    Event::PointerMoved(pos2(350., 240.)),
+                    Event::PasteImage(std::sync::Arc::new(ColorImage::filled(
+                        [320, 180],
+                        Color32::from_rgb(80, 120, 180),
+                    ))),
+                ]);
+            }
             Home => {
                 if doc.is_some() || s.dialog.is_some() {
                     return;
@@ -299,16 +323,16 @@ impl Run {
                     return;
                 }
             }
-            Double => {
+            Double(name) => {
                 if self.start.elapsed() < Duration::from_millis(350) {
                     return;
                 }
-                let Some(r) = c.data_mut(|d| d.get_temp::<Rect>(Id::unique(("replay", "row"))))
-                else {
+                let Some(pos) = click_position(c, name, doc) else {
                     return;
                 };
+                self.double_time = Some(c.input(|i| i.time));
                 for _ in 0..2 {
-                    self.drag(r.center(), r.center(), PointerButton::Primary);
+                    self.drag(pos, pos, PointerButton::Primary);
                 }
             }
             Reorder | Fade => {
@@ -326,6 +350,12 @@ impl Run {
                     (l + vec2(132., 0.), l + vec2(52., 0.))
                 };
                 self.drag(a, b, PointerButton::Primary);
+            }
+            ProjectName(name) => {
+                let Some(d) = doc else { return };
+                if !ready(d) || d.editor.project().name != name {
+                    return;
+                }
             }
             Named(name) => {
                 let Some(d) = doc else { return };
@@ -345,6 +375,32 @@ impl Run {
                 {
                     return;
                 }
+            }
+            Ink(path) => {
+                let d = doc.unwrap();
+                let w = &d.editor.project().workspace;
+                let values: Vec<f32> = path
+                    .split_whitespace()
+                    .map(|n| n.parse().unwrap())
+                    .collect();
+                let points: Vec<_> = values
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|v| {
+                        d.rect.center()
+                            + Vec2::from(w.pan)
+                            + vec2(v[0] - 960., v[1] - 540.) * w.zoom / c.pixels_per_point()
+                    })
+                    .collect();
+                self.drag(points[0], *points.last().unwrap(), PointerButton::Primary);
+                let release = self.queue.split_off(2);
+                self.queue.extend(
+                    points[1..points.len() - 1]
+                        .iter()
+                        .map(|&p| vec![Event::PointerMoved(p)]),
+                );
+                self.queue.extend(release);
             }
             Line(a, b) => {
                 let d = doc.unwrap();
@@ -374,6 +430,16 @@ impl Run {
                 let Some(a) = click_position(c, name, doc) else {
                     return;
                 };
+                // 画面を切り替えた直後は、パネルの配置が次の描画で変わる。
+                // 今の中心に移動し、ボタン自身が反応してから押す。
+                if self.phase == "nodes" {
+                    let hovered =
+                        c.data_mut(|d| d.remove_temp::<bool>(Id::unique(("replay-hover", name))));
+                    if hovered != Some(true) || c.pointer_hover_pos() != Some(a) {
+                        self.queue.push_back(vec![Event::PointerMoved(a)]);
+                        return;
+                    }
+                }
                 self.drag(a, a, PointerButton::Primary);
             }
             Text(t) => {
@@ -426,6 +492,13 @@ impl Run {
                     center + vec2(110., 0.),
                     PointerButton::Primary,
                 );
+            }
+            AskSize(w, h) => {
+                let size = vec2(w as f32, h as f32);
+                if (c.content_rect().size() - size).length() > 0.5 {
+                    c.send_viewport_cmd(ViewportCommand::InnerSize(size));
+                    return;
+                }
             }
             Resize => {
                 let d = doc.unwrap();
@@ -481,9 +554,46 @@ impl Run {
                 {
                     return;
                 }
+                if name == "gallery" && !s.recent.iter().any(|r| r.preview.is_some()) {
+                    return;
+                }
                 let file = self.path(&format!("{name}.png"));
                 if !self.shot {
+                    let canvas = doc
+                        .filter(|_| name.starts_with("ask") && !name.contains("pair"))
+                        .map(|d| d.rect);
+                    let scale = c.pixels_per_point();
+                    let preview = matches!(name, "ask-reply" | "ask-reply-narrow")
+                        .then(|| click_position(c, "返事の絵", doc).expect("返事の絵"));
                     c.request_screenshot(move |image| {
+                        if let Some(rect) = canvas {
+                            let center = rect.center() * scale;
+                            let mut ink = false;
+                            let mut paper = false;
+                            let radius = (30. * scale).ceil() as usize;
+                            for y in (center.y as usize).saturating_sub(radius)
+                                ..(center.y as usize + radius).min(image.height())
+                            {
+                                let pixel = image.pixels()[y * image.width() + center.x as usize];
+                                ink |= pixel.r().max(pixel.g()).max(pixel.b()) < 180;
+                                paper |= pixel.r().min(pixel.g()).min(pixel.b()) > 240;
+                            }
+                            assert!(ink && paper, "{name} 線と白地が見えません");
+                        }
+                        if let Some(center) = preview {
+                            let center = center * scale;
+                            let radius = (12. * scale).ceil() as usize;
+                            let mut line = false;
+                            let mut white = false;
+                            for y in (center.y as usize).saturating_sub(radius)
+                                ..(center.y as usize + radius).min(image.height())
+                            {
+                                let p = image.pixels()[y * image.width() + center.x as usize];
+                                line |= p.b() > p.r() && p.r() < 220;
+                                white |= p.r().min(p.g()).min(p.b()) > 240;
+                            }
+                            assert!(line && white, "{name} 案の縮小図に線と白地が見えません");
+                        }
                         let mut encoder = png::Encoder::new(
                             fs::File::create(&file).unwrap(),
                             image.width() as u32,
@@ -546,4 +656,19 @@ impl Run {
         self.steps.pop_front();
         self.start = Instant::now();
     }
+}
+
+// 描画待ちが長くても、2回のボタン解放の間の3フレームを計150ms以内に収める。
+fn click_time(previous: f64, now: Option<f64>) -> f64 {
+    now.unwrap_or(previous + 0.05).min(previous + 0.05)
+}
+
+#[test]
+fn slow_frames_keep_double_click_interval() {
+    let first_release = 1.0;
+    let second_release = [1.4, 1.8, 2.2]
+        .into_iter()
+        .fold(first_release, |prev, now| click_time(prev, Some(now)));
+    assert!(second_release > first_release && second_release - first_release < 0.3);
+    assert_eq!(click_time(1.0, Some(1.01)), 1.01);
 }

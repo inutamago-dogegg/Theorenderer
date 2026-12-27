@@ -1,0 +1,1 @@
+{"keys":{"keys":[{"curve":"Linear","id":1,"manual":true,"property":"position.y","target":"Object:1","time":{"kind":"seconds","seconds":0.0},"value":{"Number":0.0}},{"curve":"Linear","id":2,"manual":true,"property":"position.y","target":"Object:1","time":{"kind":"seconds","seconds":5.966666666666667},"value":{"Number":1.5}}],"last_id":2},"kind":"tracks","version":1}

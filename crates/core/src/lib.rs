@@ -1,7 +1,10 @@
 pub mod drawing;
+pub mod placement;
+pub mod region;
 mod stroke;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
+pub use stroke::Media;
 mod edit;
 mod model;
 pub mod storage;
@@ -11,7 +14,8 @@ mod variant;
 pub use edit::*;
 pub use variant::{Adoption, Variant};
 pub mod eval;
-pub use eval::{Cache, Frame, Source, evaluate};
+pub mod formula;
+pub use eval::{Cache, Frame, Resolved, Source, evaluate};
 mod accent;
 pub mod fields;
 mod time;
@@ -118,6 +122,8 @@ impl Layer {
 }
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Brush {
+    #[serde(default)]
+    pub media: Media,
     pub color: [u8; 3],
     pub diameter: f32,
     pub opacity: u8,
@@ -126,6 +132,7 @@ pub struct Brush {
 impl Default for Brush {
     fn default() -> Self {
         Self {
+            media: Media::default(),
             color: [0; 3],
             diameter: 12.,
             opacity: 255,
@@ -144,6 +151,8 @@ pub struct Workspace {
     pub brush: Brush,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub colors: Vec<[u8; 3]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub palette: Vec<[u8; 3]>,
     pub zoom: f32,
     pub pan: [f32; 2],
     pub layout: serde_json::Value,
@@ -155,6 +164,7 @@ impl Workspace {
             version: 1,
             selected,
             brush: Brush::default(),
+            palette: vec![],
             colors: Vec::new(),
             zoom: 1.,
             pan: [0.; 2],
@@ -276,6 +286,9 @@ impl Project {
         let mut at = Some(l.uid());
         let mut opacity = 255.;
         while let Some(id) = at {
+            if !self.layer(id)?.shown_at(f.time.seconds()) {
+                return Ok(0);
+            }
             if f.values.get(&id.at("visible")).ok_or(INVALID)?.value != Value::Bool(true) {
                 opacity = 0.;
                 break;
@@ -287,6 +300,7 @@ impl Project {
                 .value
                 .number()?
                 / 255.;
+            opacity *= self.fade_alpha(f, Some(id));
             at = self.layer(id)?.parent;
         }
         Ok(opacity.round() as u8)
@@ -306,7 +320,7 @@ impl Project {
         {
             return Ok(self
                 .layers_in(stage)
-                .filter(|l| l.visible)
+                .filter(|l| l.visible && l.shown_at(time))
                 .map(|l| (l, self.opacity(l, time)))
                 .collect());
         }
@@ -330,10 +344,26 @@ impl Project {
             return None;
         }
         let mut dst = if self.white { [255u32; 4] } else { [0; 4] };
+        let stage = self.selected_stage();
+        let mut cache = Cache::default();
+        let merged = if self
+            .layers_in(stage)
+            .any(|l| l.clip || l.mask.is_some() || l.blend != Blend::Normal)
+        {
+            let frame = evaluate(self, stage, self.workspace.time.into(), &mut cache).ok()?;
+            region::composite(self, stage, frame).ok()?
+        } else {
+            BTreeMap::new()
+        };
         for (l, opacity) in self.screen_layers(self.workspace.time).ok()? {
+            let (l, opacity) = match merged.get(&l.id) {
+                Some(None) => continue,
+                Some(Some(flat)) => (flat, 255),
+                None => (l, opacity),
+            };
             let src = match &l.content {
                 Content::Vector(lines) => drawing::pixel(lines, [x as f64 + 0.5, y as f64 + 0.5]),
-                _ => l.pixel(x, y),
+                _ => l.screen_pixel(self.size(), x, y),
             };
             let a = u32::from(src[3]) * u32::from(opacity);
             if a == 0 {
@@ -376,6 +406,11 @@ pub enum Edit {
     ChangeKey(u64, f64, f64),
 }
 struct Stroke {
+    path: Vec<([f32; 2], f32)>,
+    raw: Option<([f32; 2], f32)>,
+    distance: f32,
+    next: f32,
+    seed: u32,
     grid: Option<f32>,
     layer: usize,
     brush: Brush,
@@ -390,6 +425,7 @@ enum Change {
     Batch(Box<Project>),
 }
 pub struct Editor {
+    pub selection: Option<region::Region>,
     project: Project,
     active: Option<Stroke>,
     undo: Vec<Change>,
@@ -400,6 +436,7 @@ impl Editor {
         Self {
             project,
             active: None,
+            selection: None,
             undo: vec![],
             redo: vec![],
         }

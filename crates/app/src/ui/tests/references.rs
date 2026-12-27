@@ -1,1 +1,1047 @@
-// F5 の画面試験。親の ready、click、doc を使える。
+use super::*;
+use theo_core::{Kind, Value};
+fn view(h: &mut H, label: &str) {
+    click(h, "見方を変える");
+    click(h, label);
+}
+fn art() -> ColorImage {
+    let mut img = ColorImage::filled([640, 360], Color32::BLACK);
+    for y in 0..360 {
+        for x in 0..640 {
+            let a = x as f32;
+            let b = y as f32;
+            let t = b / 220.;
+            let mut c = Color32::from_rgb(
+                (83. + 163. * t) as u8,
+                (102. + 78. * t) as u8,
+                (150. - 35. * t) as u8,
+            );
+            if (a - 427.).hypot(b - 142.) < 39. {
+                c = Color32::from_rgb(255, 232, 165)
+            }
+            if b > 177. + (a * 0.015).sin() * 32. {
+                c = Color32::from_rgb(108, 92, 119)
+            }
+            if b > 193. + (a * 0.022).sin() * 19. {
+                c = Color32::from_rgb(63, 70, 97)
+            }
+            if y > 218 {
+                let ripple = (b * 1.79).sin();
+                let center = 427. + ripple * 9. + (b * 0.31).cos() * 6.;
+                let depth = (b - 218.) / 142.;
+                c = if (a - center).abs() < 14. + ripple * 11. + depth * 38. && y % 6 < 3 {
+                    Color32::from_rgb(250, 180, 116)
+                } else {
+                    let wave = (a * 0.07 + b * 2.1).sin() + (a * 0.11 - b * 0.8).cos();
+                    let tint = wave * 3. - depth * 34.;
+                    Color32::from_rgb((90. + tint) as u8, (133. + tint) as u8, (155. + tint) as u8)
+                }
+            }
+            if b > 290. + (a * 0.012).sin() * 37. + a * 0.12 {
+                c = Color32::from_rgb(32, 49, 69)
+            }
+            img[(x, y)] = c;
+        }
+    }
+    img
+}
+pub(super) fn pasted(h: &mut H) {
+    h.hover_at(pos2(310., 220.));
+    h.step();
+    h.event(Event::PasteImage(Arc::new(art())));
+    h.run_steps(3);
+    wait(h, |app| {
+        app.doc
+            .as_ref()
+            .unwrap()
+            .editor
+            .project()
+            .items(Kind::Reference)
+            .count()
+            == 1
+    });
+    wait(h, |app| app.doc.as_ref().unwrap().state.references.loaded());
+}
+#[test]
+fn escape_closes_references_before_cancelling_drawing() {
+    let mut h = ready();
+    key(&mut h, Key::Num2);
+    let d = h.state_mut().doc.as_mut().unwrap();
+    assert_eq!(d.screen_id(), "references");
+    d.state.drawing.mode = "pin";
+    d.cancel();
+    assert_eq!(d.screen_id(), "canvas");
+    assert_eq!(d.state.drawing.mode, "pin");
+    d.cancel();
+    assert_eq!(d.state.drawing.mode, "");
+}
+
+#[test]
+fn reference_attachment_requires_confirmation_and_can_be_removed() {
+    let mut h = ready();
+    key(&mut h, Key::Num2);
+    pasted(&mut h);
+    key(&mut h, Key::Num2);
+    click(&mut h, "AIに頼む");
+    key(&mut h, Key::Num2);
+    assert_eq!(doc(&h).screen_id(), "references");
+    h.run_steps(5);
+    scroll_click(&mut h, "今の資料を確認する");
+    wait(&mut h, |app| {
+        app.doc
+            .as_ref()
+            .unwrap()
+            .state
+            .compare
+            .ask
+            .confirmed_picture()
+            == Some(false)
+    });
+    h.run_steps(15);
+    click(&mut h, "この資料の一コマを送る");
+    assert_eq!(doc(&h).state.compare.ask.confirmed_picture(), Some(true));
+    click(&mut h, "絵を外す");
+    assert_eq!(doc(&h).state.compare.ask.confirmed_picture(), None);
+}
+
+#[test]
+fn references_roundtrip() {
+    let mut h = ready();
+    let before = doc(&h).selection();
+    let time = doc(&h).editor.project().workspace.time;
+    key(&mut h, Key::Num2);
+    assert_eq!(doc(&h).screen_id(), "references");
+    pasted(&mut h);
+    let a = pos2(620., 230.);
+    let b = pos2(840., 360.);
+    h.hover_at(a);
+    h.step();
+    h.drag_at(a);
+    h.step();
+    h.hover_at(b);
+    h.step();
+    h.drop_at(b);
+    h.run_steps(3);
+    click(&mut h, "光");
+    click(&mut h, "ここを残す");
+    let n = doc(&h).editor.project().items(Kind::Note).next().unwrap();
+    assert!(matches!(n.values.get("region"),Some(Value::Points(v)) if v.len()==2));
+    let id = n.id;
+    click(&mut h, "ここからつなぐ");
+    click(&mut h, "四角で囲む");
+    click(&mut h, "自由に囲む");
+    h.hover_at(a);
+    h.step();
+    h.drag_at(a);
+    h.step();
+    for pos in [b, b + vec2(20., 40.), a + vec2(0., 50.)] {
+        h.hover_at(pos);
+        h.step();
+    }
+    h.drop_at(a);
+    h.run_steps(3);
+    click(&mut h, "形");
+    click(&mut h, "ここを残す");
+    let p = doc(&h).editor.project();
+    assert_eq!(p.items(Kind::Note).count(), 2);
+    assert!(matches!(p.item(id).unwrap().values.get("related"),Some(Value::List(v)) if v.len()==1));
+    assert!(
+        p.items(Kind::Note)
+            .any(|n| matches!(n.values.get("region"),Some(Value::Points(v)) if v.len()>=3))
+    );
+    let dir = root().join("保存");
+    storage::Writer::new(dir.clone())
+        .submit(p, Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let reopened = storage::open(&dir).unwrap();
+    assert_eq!(reopened.item(id).unwrap(), p.item(id).unwrap());
+    assert_eq!(reopened.items(Kind::Note).count(), 2);
+    view(&mut h, "左右に並べる");
+    view(&mut h, "作品に重ねる");
+    view(&mut h, "資料だけ");
+    let pos = pos2(740., 220.);
+    h.hover_at(pos);
+    h.step();
+    h.drag_at(pos);
+    h.step();
+    h.drop_at(pos);
+    h.run_steps(3);
+    click(&mut h, "描画色に");
+    assert_ne!(doc(&h).editor.project().workspace.brush.color, [0, 0, 0]);
+    key(&mut h, Key::Escape);
+    assert_eq!(doc(&h).screen_id(), "canvas");
+    assert_eq!(doc(&h).selection(), before);
+    assert_eq!(doc(&h).editor.project().workspace.time, time);
+}
+pub(super) fn opposite_pair(h: &mut H) {
+    use theo_core::{Item, Op};
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let p = d.editor.project();
+    let mut other = p.items(Kind::Reference).next().unwrap().clone();
+    let original = other.id;
+    other.id = p.next_id(Kind::Reference);
+    let second = other.id;
+    d.apply_ops(vec![
+        Op::Set(original.at("preference"), Value::Text("好き".into())),
+        Op::Create(
+            other
+                .with("name", Value::Text("雨の港".into()))
+                .with("preference", Value::Text("苦手".into()))
+                .with("order", Value::Int(2)),
+        ),
+    ]);
+    for (id, memo, red) in [(original, "夕映え", 0.98), (second, "灯台", 0.96)] {
+        let note = Item::new(d.editor.project().next_id(Kind::Note), None)
+            .with("reference", Value::Ref(Some(id)))
+            .with("version", Value::Text(String::new()))
+            .with("category", Value::Text("光".into()))
+            .with("memo", Value::Text(memo.into()))
+            .with("region", Value::Points(vec![[0.65, 0.39]]))
+            .with("shape", Value::Choice("rectangle".into()))
+            .with("color", Value::Color([red, 0.5, 0.2, 1.]));
+        d.apply_ops(vec![Op::Create(note)]);
+    }
+    h.run_steps(5);
+    click(h, "色・明るさ・好みで絞る");
+    h.run_steps(12);
+    click(h, "好き");
+    click(h, "色・明るさ・好みで絞る");
+    h.run_steps(15);
+    assert!(h.query_by_label("光　灯台").is_none());
+    click(h, "反対の例");
+    assert!(h.query_by_label("光　灯台").is_some());
+    assert!(
+        h.query_by_label("色が近い・明るさが近い・好き ↔ 苦手")
+            .is_some()
+    );
+}
+
+#[test]
+fn references_opposite_after_reopen() {
+    let mut h = ready();
+    key(&mut h, Key::Num2);
+    pasted(&mut h);
+    opposite_pair(&mut h);
+    click(&mut h, "光　灯台");
+    wait(&mut h, |a| {
+        a.doc.as_ref().unwrap().state.references.loaded()
+    });
+    view(&mut h, "左右に並べる");
+    click(&mut h, "元の記録を見る");
+    wait(&mut h, |a| {
+        a.doc.as_ref().unwrap().state.references.loaded()
+    });
+    view(&mut h, "作品に重ねる");
+    click(&mut h, "すべての資料に戻る");
+    assert!(h.query_by_label("光　夕映え").is_some());
+    let path = root().join("好み");
+    storage::Writer::new(path.clone())
+        .submit(doc(&h).editor.project(), Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let p = storage::open(&path).unwrap();
+    let notes: Vec<_> = p.items(Kind::Note).cloned().collect();
+    assert_eq!(notes.len(), 2);
+    super::super::references::check_opposite(&p, &notes);
+}
+fn picture_harness() -> H {
+    let path = root();
+    let dir = path.join("夕暮れ");
+    let p = super::compare::landscape();
+    storage::Writer::new(dir.clone())
+        .submit(&p, Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let state =
+        egui_kittest::wgpu::create_render_state(setup(), egui_wgpu::RendererOptions::PREDICTABLE);
+    let mut app = Studio::new(path.join("config"), path.clone(), Some(state.clone()));
+    app.open(dir);
+    let mut h = Harness::builder()
+        .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+            state,
+        ))
+        .with_theme(Theme::Light)
+        .with_context_setup(style)
+        .with_size(vec2(1280., 800.))
+        .build_ui_state(studio_ui, app);
+    h.run_steps(4);
+    key(&mut h, Key::Num2);
+    pasted(&mut h);
+    h.state_mut().doc.as_mut().unwrap().saved_at = "2026/01/01 12:00".into();
+    h.run_steps(4);
+    h
+}
+
+#[test]
+fn references_attachment_png() {
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
+    fs::create_dir_all(&out).unwrap();
+    let mut h = picture_harness();
+    h.set_size(vec2(860., 600.));
+    h.run_steps(5);
+    key(&mut h, Key::Num2);
+    click(&mut h, "AIに頼む");
+    key(&mut h, Key::Num2);
+    h.run_steps(5);
+    scroll_click(&mut h, "今の資料を確認する");
+    wait(&mut h, |app| {
+        app.doc
+            .as_ref()
+            .unwrap()
+            .state
+            .compare
+            .ask
+            .confirmed_picture()
+            == Some(false)
+    });
+    h.run_steps(15);
+    click(&mut h, "この資料の一コマを送る");
+    assert_eq!(doc(&h).state.compare.ask.confirmed_picture(), Some(true));
+    h.hover_at(pos2(2., 2.));
+    h.run_steps(8);
+    h.render()
+        .unwrap()
+        .save(out.join("attachment.png"))
+        .unwrap();
+    click(&mut h, "絵を外す");
+    assert_eq!(doc(&h).state.compare.ask.confirmed_picture(), None);
+}
+#[test]
+fn references_search_png() {
+    let mut h = picture_harness();
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
+    fs::create_dir_all(&out).unwrap();
+    let capture = |h: &mut H, name: &str| {
+        h.hover_at(pos2(2., 2.));
+        h.run_steps(6);
+        h.render()
+            .unwrap()
+            .save(out.join(format!("{name}.png")))
+            .unwrap();
+    };
+    h.set_size(vec2(1280., 800.));
+    h.run_steps(6);
+    opposite_pair(&mut h);
+    click(&mut h, "光　灯台");
+    wait(&mut h, |a| {
+        a.doc.as_ref().unwrap().state.references.loaded()
+    });
+    click(&mut h, "測る");
+    wait(&mut h, |app| {
+        app.doc.as_ref().unwrap().state.references.measured()
+    });
+    compare_layout(&mut h, "wide");
+    click(&mut h, "測定を閉じる");
+    view(&mut h, "左右に並べる");
+    capture(&mut h, "search-wide");
+    h.set_size(vec2(620., 800.));
+    h.run_steps(6);
+    click(&mut h, "資料と記録を探す");
+    h.run_steps(15);
+    capture(&mut h, "search-narrow");
+    click(&mut h, "色・明るさ・好みで絞る");
+    h.run_steps(15);
+    capture(&mut h, "filters-narrow");
+    click(&mut h, "色・明るさ・好みで絞る");
+    h.run_steps(15);
+    view(&mut h, "作品に重ねる");
+    capture(&mut h, "overlay-narrow");
+    h.set_size(vec2(1280., 800.));
+    capture(&mut h, "overlay-wide");
+    click(&mut h, "色・明るさ・好みで絞る");
+    h.run_steps(15);
+    capture(&mut h, "filters-wide");
+}
+#[test]
+fn references_png() {
+    let mut h = picture_harness();
+    click(&mut h, "言葉を添える");
+    click(&mut h, "光");
+    click(&mut h, "ここを残す");
+    let a = pos2(800., 260.);
+    let b = pos2(928., 397.);
+    h.hover_at(a);
+    h.step();
+    h.drag_at(a);
+    h.step();
+    h.hover_at(b);
+    h.step();
+    h.drop_at(b);
+    h.run_steps(3);
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
+    fs::create_dir_all(&out).unwrap();
+    for (name, width) in [("wide", 1280.), ("narrow", 620.)] {
+        assert!(h.state().dialog.is_none());
+        assert_eq!(doc(&h).editor.project().items(Kind::Note).count(), 1);
+        h.set_size(vec2(width, 800.));
+        if name == "narrow" {
+            compare_layout(&mut h, name);
+        }
+        h.run_steps(6);
+        h.render()
+            .unwrap()
+            .save(out.join(format!("{name}.png")))
+            .unwrap();
+    }
+    view(&mut h, "左右に並べる");
+    click(&mut h, "両方を測る");
+    wait(&mut h, |a| {
+        a.doc.as_ref().unwrap().state.references.paired()
+    });
+    let capture = |h: &mut H, name: &str| {
+        h.hover_at(pos2(2., 2.));
+        h.run_steps(6);
+        h.render()
+            .unwrap()
+            .save(out.join(format!("{name}.png")))
+            .unwrap();
+    };
+    for (label, name) in [
+        ("構図を見る", "study"),
+        ("配色を見る", "palette"),
+        ("光を見る", "light"),
+        ("質感を見る", "texture"),
+    ] {
+        click(&mut h, label);
+        for (size, width) in [("wide", 1280.), ("narrow", 620.)] {
+            h.set_size(vec2(width, 800.));
+            capture(&mut h, &format!("{name}-{size}"));
+        }
+    }
+    h.set_size(vec2(1280., 800.));
+    h.run_steps(6);
+    click(&mut h, "構図を見る");
+    let point = pos2(1000., 330.);
+    h.hover_at(point);
+    h.step();
+    h.drag_at(point);
+    h.step();
+    h.drop_at(point);
+    wait(&mut h, |a| {
+        a.doc.as_ref().unwrap().state.references.traced()
+    });
+    capture(&mut h, "trace");
+    h.set_size(vec2(620., 800.));
+    capture(&mut h, "trace-narrow");
+    h.set_size(vec2(1280., 800.));
+    h.run_steps(6);
+    click(&mut h, "今の作品で試す");
+    capture(&mut h, "trial");
+    key(&mut h, Key::Escape);
+    if doc(&h).screen_id() != "references" {
+        key(&mut h, Key::Num2);
+    }
+    view(&mut h, "資料だけ");
+    for (label, name) in [
+        ("白黒", "gray"),
+        ("大きな形", "blur"),
+        ("色だけ", "color"),
+        ("三段階", "tones"),
+        ("左右反転", "mirror"),
+    ] {
+        view(&mut h, label);
+        wait(&mut h, |a| {
+            a.doc.as_ref().unwrap().state.references.filtered()
+        });
+        capture(&mut h, name);
+    }
+    click(&mut h, "測る");
+    wait(&mut h, |a| {
+        a.doc.as_ref().unwrap().state.references.measured()
+    });
+    h.run_steps(10);
+    click(&mut h, "数字を見る");
+    h.run_steps(18);
+    capture(&mut h, "numbers");
+    h.set_size(vec2(620., 800.));
+    capture(&mut h, "numbers-narrow");
+    h.set_size(vec2(1280., 800.));
+    h.run_steps(6);
+
+    let frames = root();
+    let sky = art();
+    for j in 0..8 {
+        let frame = image::RgbaImage::from_fn(640, 360, |x, y| {
+            let offset = if (219..290).contains(&y) && (300..550).contains(&x) {
+                [0, 1, 3, 8, 15, 19, 21, 22][j]
+            } else {
+                0
+            };
+            image::Rgba(sky[((x + offset) as usize, y as usize)].to_array())
+        });
+        frame.save(frames.join(format!("波{j}.png"))).unwrap();
+    }
+    add_path(&mut h, &frames);
+    wait(&mut h, |a| {
+        let d = a.doc.as_ref().unwrap();
+        d.editor.project().items(Kind::Reference).count() == 2 && d.state.references.loaded()
+    });
+    view(&mut h, "動きだけ");
+    wait(&mut h, |a| {
+        a.doc.as_ref().unwrap().state.references.filtered()
+    });
+    capture(&mut h, "motion-only");
+    click(&mut h, "動きを測る");
+    wait(&mut h, |a| {
+        a.doc.as_ref().unwrap().state.references.has_changes()
+    });
+    capture(&mut h, "motion-wide");
+    h.set_size(vec2(620., 800.));
+    capture(&mut h, "motion-narrow");
+}
+#[test]
+fn references_measure_and_save() {
+    let mut h = ready();
+    key(&mut h, Key::Num2);
+    pasted(&mut h);
+    view(&mut h, "白黒");
+    view(&mut h, "元の絵");
+    click(&mut h, "測る");
+    wait(&mut h, |a| {
+        a.doc.as_ref().unwrap().state.references.measured()
+    });
+    click(&mut h, "光を見る");
+    click(&mut h, "ここを残す");
+    let p = doc(&h).editor.project();
+    let result = p.items(Kind::Measurement).next().unwrap();
+    assert_eq!(result.values["method"], Value::Text("平均の明るさ".into()));
+    assert!(matches!(result.values["result"],Value::Number(x) if x>0. && x<100.));
+    let dir = root().join("光の記録");
+    storage::Writer::new(dir.clone())
+        .submit(p, Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let reopened = storage::open(&dir).unwrap();
+    assert_eq!(reopened.item(result.id).unwrap(), result);
+    assert!(reopened.item(result.link("note").unwrap()).is_ok());
+    let note = result.link("note").unwrap();
+    let measurement = result.id;
+    assert!(
+        h.query_all_by_label_contains("平均の明るさ")
+            .next()
+            .is_none()
+    );
+    click(&mut h, "測った値を見る");
+    h.run_steps(12);
+    assert!(
+        h.query_all_by_label_contains("平均の明るさ")
+            .next()
+            .is_some()
+    );
+    click(&mut h, "…");
+    click(&mut h, "記録を削除");
+    let d = h.state_mut().doc.as_mut().unwrap();
+    assert!(d.editor.project().item(note).is_err());
+    assert!(d.editor.project().item(measurement).is_err());
+    d.history(true);
+    assert_eq!(
+        d.editor.project().item(measurement).unwrap(),
+        reopened.item(measurement).unwrap()
+    );
+    assert!(d.editor.project().item(note).is_ok());
+}
+fn add_sky(h: &mut H, opacity: u8) -> theo_core::Id {
+    use theo_core::{Item, Op};
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let p = d.editor.project();
+    let sky = p.next_id(Kind::Sky);
+    let stage = p.selected_stage();
+    let camera = p.next_id(Kind::Camera);
+    let mut layer = theo_core::Layer::screen(
+        p.next_id(Kind::Layer).1,
+        stage,
+        "3D".into(),
+        theo_core::Content::Scene3D,
+    );
+    layer.opacity = opacity;
+    d.apply_ops(vec![
+        Op::Layer(Box::new(layer), p.layers().len()),
+        Op::Create(Item::new(camera, Some(stage)).with("position.z", Value::Number(6.))),
+        Op::Set(stage.at("camera"), Value::Ref(Some(camera))),
+        Op::Create(
+            Item::new(sky, Some(stage))
+                .with("name", Value::Text("夕方".into()))
+                .with("top", Value::Color([1., 1., 1., 1.])),
+        ),
+        Op::Set(stage.at("sky"), Value::Ref(Some(sky))),
+    ]);
+    sky
+}
+#[test]
+fn references_try_one_color() {
+    let mut h = ready();
+    let sky = add_sky(&mut h, 255);
+    let before = doc(&h).editor.project().read_value(&sky.at("top")).unwrap();
+    key(&mut h, Key::Num2);
+    pasted(&mut h);
+    opposite_pair(&mut h);
+    click(&mut h, "光　灯台");
+    wait(&mut h, |a| {
+        a.doc.as_ref().unwrap().state.references.loaded()
+    });
+    click(&mut h, "測る");
+    wait(&mut h, |a| {
+        a.doc.as_ref().unwrap().state.references.measured()
+    });
+    let color = doc(&h).state.references.study_color();
+    click(&mut h, "今の作品で試す");
+    click(&mut h, &format!("空 夕方　天頂を {color} に"));
+    assert_eq!(doc(&h).screen_id(), "compare");
+    let p = doc(&h).editor.project();
+    let id = p.items(Kind::Variant).next().unwrap().id;
+    assert_eq!(p.read_value(&sky.at("top")).unwrap(), before);
+    let dir = root().join("別の空");
+    storage::Writer::new(dir.clone())
+        .submit(p, Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let reopened = storage::open(&dir).unwrap();
+    let v = reopened.variant(id).unwrap();
+    assert_eq!(v.batch.ops.len(), 1);
+    assert_ne!(
+        v.overlay().unwrap().read_value(&sky.at("top")).unwrap(),
+        before
+    );
+    assert_eq!(reopened.read_value(&sky.at("top")).unwrap(), before);
+    let r = render::Renderer::new().unwrap();
+    let stage = reopened.selected_stage();
+    let frame = |p: &Project| r.frame_at(p, stage, 0.0.into()).unwrap();
+    assert_ne!(frame(&reopened), frame(&v.overlay().unwrap()));
+}
+pub(super) fn add_path(h: &mut H, path: &std::path::Path) {
+    h.hover_at(pos2(440., 300.));
+    h.step();
+    h.event(Event::Paste(path.to_string_lossy().into_owned()));
+    h.run_steps(3);
+    wait(h, |app| app.doc.as_ref().unwrap().state.references.loaded());
+}
+pub(super) fn at(h: &mut H, t: f64) {
+    wait(h, |app| {
+        app.doc
+            .as_ref()
+            .unwrap()
+            .state
+            .references
+            .seconds()
+            .is_some_and(|a| (a - t).abs() < 1e-6)
+    });
+}
+#[test]
+fn references_saved_work() {
+    let dir = root().join("別の作品");
+    let p = super::compare::landscape();
+    storage::Writer::new(dir.clone())
+        .submit(&p, Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let before = fs::read(dir.join("project.json")).unwrap();
+    let mut h = ready();
+    key(&mut h, Key::Num2);
+    add_path(&mut h, &dir);
+    let item = doc(&h)
+        .editor
+        .project()
+        .items(Kind::Reference)
+        .next()
+        .unwrap();
+    assert_eq!(item.values["type"], Value::Choice("image".into()));
+    assert_eq!(
+        item.values["name"],
+        Value::Text(format!("{}　0.000 秒", p.name))
+    );
+    click(&mut h, "測る");
+    wait(&mut h, |app| {
+        app.doc.as_ref().unwrap().state.references.measured()
+    });
+    assert_eq!(fs::read(dir.join("project.json")).unwrap(), before);
+}
+#[test]
+fn references_sequence() {
+    let mut h = ready();
+    key(&mut h, Key::Num2);
+    let dir = root();
+    for j in 1..=3 {
+        image::RgbaImage::from_pixel(12, 8, image::Rgba([j * 40, 0, 0, 255]))
+            .save(dir.join(format!("海{j}.png")))
+            .unwrap();
+    }
+    add_path(&mut h, &dir);
+    let project = doc(&h).editor.project();
+    let item = project.items(Kind::Reference).next().unwrap();
+    let Value::List(ids) = &item.values["frames"] else {
+        panic!()
+    };
+    let copies: Vec<_> = ids
+        .iter()
+        .map(|id| project.asset_file(*id).unwrap().clone())
+        .collect();
+    let check =
+        || crate::ui::references::matching_path(dir.join("海2.png"), true, &copies).unwrap();
+    assert_eq!(check(), Some(dir.join("海1.png")));
+    fs::copy(dir.join("海3.png"), dir.join("海2.png")).unwrap();
+    assert_eq!(check(), None);
+    click(&mut h, "ここから");
+    click(&mut h, "次のコマ");
+    at(&mut h, 1. / 24.);
+    click(&mut h, "ここまで");
+    click(&mut h, "言葉を添える");
+    click(&mut h, "動き");
+    click(&mut h, "動きを測る");
+    wait(&mut h, |app| {
+        app.doc.as_ref().unwrap().state.references.has_changes()
+    });
+    // 動きの測定結果が増えると、記録ボタンが表示範囲の下に出る。
+    h.get_by_label("ここを残す").scroll_to_me();
+    h.run_steps(15);
+    click(&mut h, "ここを残す");
+    let m = doc(&h)
+        .editor
+        .project()
+        .items(Kind::Measurement)
+        .next()
+        .unwrap();
+    assert_eq!(m.values["result"], Value::Number(100.));
+    assert_eq!(m.values["end"], Value::Time((1. / 24.).into()));
+    let n = doc(&h).editor.project().items(Kind::Note).next().unwrap();
+    assert_eq!(n.values.get("start"), Some(&Value::Time(0.0.into())));
+    assert_eq!(n.values.get("end"), Some(&Value::Time((1. / 24.).into())));
+    click(&mut h, "次のコマ");
+    at(&mut h, 2. / 24.);
+    click(&mut h, "動き　0.000 秒");
+    at(&mut h, 0.);
+}
+#[test]
+#[cfg(target_os = "linux")]
+fn references_missing_ffmpeg() {
+    if std::env::var_os("THEO_TEST_NO_FFMPEG").is_none() {
+        assert!(
+            Command::new(std::env::current_exe().unwrap())
+                .arg("references_missing_ffmpeg")
+                .env("THEO_TEST_NO_FFMPEG", "1")
+                .env("PATH", root())
+                .status()
+                .unwrap()
+                .success()
+        );
+        return;
+    }
+    let path = root().join("動き.mp4");
+    fs::write(&path, include_bytes!("../../../../media/fixtures/gap.mp4")).unwrap();
+    let mut h = ready();
+    key(&mut h, Key::Num2);
+    h.hover_at(pos2(440., 300.));
+    h.step();
+    h.event(Event::Paste(path.to_string_lossy().into_owned()));
+    let start = Instant::now();
+    while h
+        .query_all_by_label_contains("sudo apt install ffmpeg")
+        .next()
+        .is_none()
+    {
+        assert!(start.elapsed() < Duration::from_secs(60));
+        std::thread::sleep(Duration::from_millis(10));
+        h.step();
+    }
+    assert_eq!(doc(&h).editor.project().items(Kind::Reference).count(), 1);
+}
+#[test]
+fn references_movie() {
+    let path = root().join("動き.mp4");
+    fs::write(&path, include_bytes!("../../../../media/fixtures/gap.mp4")).unwrap();
+    let mut h = ready();
+    key(&mut h, Key::Num2);
+    add_path(&mut h, &path);
+    click(&mut h, "次のコマ");
+    at(&mut h, 0.1);
+    click(&mut h, "この瞬間");
+    click(&mut h, "次のコマ");
+    at(&mut h, 0.2);
+    click(&mut h, "ここを残す");
+    click(&mut h, "次のコマ");
+    at(&mut h, 0.3);
+    view(&mut h, "動きだけ");
+    wait(&mut h, |a| {
+        a.doc.as_ref().unwrap().state.references.filtered()
+    });
+    at(&mut h, 0.3);
+    view(&mut h, "元の絵");
+    click(&mut h, "前のコマ");
+    at(&mut h, 0.2);
+    click(&mut h, "前のコマ");
+    at(&mut h, 0.1);
+    click(&mut h, "前のコマ");
+    at(&mut h, 0.);
+    click(&mut h, "配色　0.100 秒");
+    at(&mut h, 0.1);
+    click(&mut h, "再生");
+    wait(&mut h, |app| {
+        app.doc
+            .as_ref()
+            .unwrap()
+            .state
+            .references
+            .seconds()
+            .is_some_and(|a| a > 0.1)
+    });
+    click(&mut h, "一時停止");
+    let project = doc(&h).editor.project();
+    let file = project
+        .asset_file(
+            project
+                .items(Kind::Reference)
+                .next()
+                .unwrap()
+                .link("asset")
+                .unwrap(),
+        )
+        .unwrap();
+    fs::rename(&path, path.with_extension("moved")).unwrap();
+    assert!(
+        file.matches_original(&path.with_extension("moved"))
+            .unwrap()
+    );
+    let other = path.with_extension("other");
+    fs::write(&other, vec![0; file.bytes() as usize]).unwrap();
+    assert!(!file.matches_original(&other).unwrap());
+    h.run_steps(3);
+    assert!(
+        h.query_by_label("原本が見つかりません。写しと記録は残っています。")
+            .is_some()
+    );
+}
+#[test]
+fn references_folder() {
+    let mut h = ready();
+    let folder = root();
+    for name in ["朝.png", "夕.png"] {
+        image::RgbaImage::from_pixel(40, 24, image::Rgba([120, 130, 140, 255]))
+            .save(folder.join(name))
+            .unwrap();
+    }
+    key(&mut h, Key::Num2);
+    let d = h.state_mut().doc.as_mut().unwrap();
+    assert!(REG.route(
+        d,
+        &incoming::Target::Screen("references"),
+        incoming::Input::File(folder),
+        Pos2::ZERO
+    ));
+    wait(&mut h, |app| {
+        app.doc
+            .as_ref()
+            .unwrap()
+            .editor
+            .project()
+            .items(Kind::Reference)
+            .count()
+            == 2
+    });
+    // 選択した画像がボタンの上に表示され、クリック位置が決まるまで待つ。
+    wait(&mut h, |app| {
+        app.doc.as_ref().unwrap().state.references.loaded()
+    });
+    click(&mut h, "上へ");
+    let p = doc(&h).editor.project();
+    let name = {
+        let mut items = p.items(Kind::Reference);
+        let first = items.next().unwrap();
+        let second = items.next().unwrap();
+        assert_eq!(first.values.get("order"), Some(&Value::Int(2)));
+        assert_eq!(second.values.get("order"), Some(&Value::Int(1)));
+        assert_ne!(first.values.get("source"), second.values.get("source"));
+        assert_eq!(
+            p.asset_file(first.link("asset").unwrap()).unwrap().sha256(),
+            p.asset_file(second.link("asset").unwrap())
+                .unwrap()
+                .sha256()
+        );
+        let Value::Text(name) = &first.values["name"] else {
+            unreachable!()
+        };
+        name.clone()
+    };
+    click(&mut h, "ここを残す");
+    click(&mut h, "ここからつなぐ");
+    click(&mut h, &name);
+    wait(&mut h, |app| {
+        app.doc.as_ref().unwrap().state.references.loaded()
+    });
+    click(&mut h, "ここを残す");
+    let notes: Vec<_> = doc(&h).editor.project().items(Kind::Note).collect();
+    assert_eq!(notes.len(), 2);
+    assert_ne!(notes[0].link("reference"), notes[1].link("reference"));
+    assert_eq!(
+        notes[0].values.get("related"),
+        Some(&Value::List(vec![notes[1].id]))
+    );
+    ctrl(&mut h, Key::Z);
+    assert_eq!(doc(&h).editor.project().items(Kind::Note).count(), 1);
+}
+
+#[test]
+fn references_close_during_paste() {
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    assert!(REG.route(
+        d,
+        &incoming::Target::Screen("references"),
+        incoming::Input::Image(Arc::new(art())),
+        Pos2::ZERO
+    ));
+    h.state_mut().leave(Exit::Home);
+    assert_eq!(h.state().dialog, Some(Dialog::Jobs));
+    wait(&mut h, |app| {
+        app.doc
+            .as_ref()
+            .unwrap()
+            .editor
+            .project()
+            .items(Kind::Reference)
+            .count()
+            == 1
+    });
+    let dir = doc(&h).path.clone();
+    click(&mut h, "閉じる");
+    wait(&mut h, |app| app.doc.is_none());
+    h.state_mut().open(dir.clone());
+    h.run_steps(4);
+    assert_eq!(doc(&h).editor.project().items(Kind::Reference).count(), 1);
+    key(&mut h, Key::Num2);
+    wait(&mut h, |app| {
+        app.doc.as_ref().unwrap().state.references.loaded()
+    });
+    ctrl(&mut h, Key::S);
+    wait(&mut h, |app| !app.doc.as_ref().unwrap().waiting());
+    assert_eq!(
+        storage::open(&dir).unwrap().items(Kind::Reference).count(),
+        1
+    );
+}
+
+fn compare_layout(h: &mut H, size: &str) {
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
+    h.hover_at(pos2(2., 2.));
+    h.run_steps(8);
+    let old = image::open(out.join(format!("before-{size}.png")))
+        .unwrap()
+        .into_rgba8();
+    let new = h.render().unwrap();
+    assert_eq!(old.dimensions(), new.dimensions());
+    let (w, height) = new.dimensions();
+    let mut pair = image::RgbaImage::new(w * 2 + 8, height);
+    image::imageops::replace(&mut pair, &old, 0, 0);
+    image::imageops::replace(&mut pair, &new, i64::from(w + 8), 0);
+    pair.save(out.join(format!("compare-{size}.png"))).unwrap();
+}
+
+#[test]
+fn references_follow_interest_png() {
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
+    for (size, width) in [("wide", 1280.), ("narrow", 620.)] {
+        let mut h = picture_harness();
+        // 岬と水面を残したまま空の色を重ねる。
+        let sky = add_sky(&mut h, 110);
+        h.state_mut()
+            .doc
+            .as_mut()
+            .unwrap()
+            .apply_ops(vec![theo_core::Op::Set(
+                sky.at("top"),
+                Value::Color([0.12, 0.24, 0.55, 1.]),
+            )]);
+        let before = doc(&h).editor.project().read_value(&sky.at("top")).unwrap();
+        h.set_size(vec2(width, 800.));
+        let shot = |h: &mut H, step: &str| {
+            h.hover_at(pos2(2., 2.));
+            h.run_steps(8);
+            let frame = h.render().unwrap();
+            assert_eq!(frame.dimensions(), (width as u32, 800));
+            frame
+                .save(out.join(format!("interest-{size}-{step}.png")))
+                .unwrap();
+        };
+        shot(&mut h, "1-view");
+        click(&mut h, "資料の情報");
+        shot(&mut h, "1-info");
+        h.drag_at(pos2(2., 2.));
+        h.step();
+        h.drop_at(pos2(2., 2.));
+        h.run_steps(5);
+        let (a, b) = if width > 650. {
+            (pos2(845., 275.), pos2(1010., 435.))
+        } else {
+            (pos2(357., 352.), pos2(456., 450.))
+        };
+        h.hover_at(a);
+        h.step();
+        h.drag_at(a);
+        h.step();
+        h.hover_at(b);
+        h.step();
+        h.drop_at(b);
+        h.run_steps(5);
+        click(&mut h, "光");
+        h.get_by_role(accesskit::Role::MultilineTextInput).click();
+        let memo = "山の向こうに残る丸い光が、水面では細く途切れている";
+        h.step();
+        h.event(Event::Text(memo.into()));
+        shot(&mut h, "2-words");
+        click(&mut h, "言葉を添える");
+        assert!(
+            h.query_by_role(accesskit::Role::MultilineTextInput)
+                .is_none()
+        );
+        click(&mut h, "言葉を添える");
+        click(&mut h, "ここを残す");
+        let note = doc(&h).editor.project().items(Kind::Note).next().unwrap();
+        assert_eq!(note.values["memo"], Value::Text(memo.into()));
+        assert!(matches!(&note.values["region"],Value::Points(v) if v.len()==2));
+        if width < 650. {
+            click(&mut h, "資料と記録を探す");
+            h.run_steps(18);
+        }
+        shot(&mut h, "3-saved");
+        scroll_click(&mut h, &format!("光　{memo}"));
+        wait(&mut h, |app| {
+            app.doc.as_ref().unwrap().state.references.loaded()
+        });
+        if width < 650. {
+            click(&mut h, "資料と記録を探す");
+            h.run_steps(18);
+        }
+        click(&mut h, "全体");
+        click(&mut h, "囲んだ所");
+        click(&mut h, "測る");
+        wait(&mut h, |app| {
+            app.doc.as_ref().unwrap().state.references.measured()
+        });
+        shot(&mut h, "4-palette");
+        let color = doc(&h).state.references.study_color();
+        click(&mut h, "今の作品で試す");
+        shot(&mut h, "4-target");
+        click(&mut h, &format!("空 夕方　天頂を {color} に"));
+        assert_eq!(doc(&h).screen_id(), "compare");
+        let p = doc(&h).editor.project();
+        assert_eq!(p.read_value(&sky.at("top")).unwrap(), before);
+        let variant = p
+            .variant(p.items(Kind::Variant).next().unwrap().id)
+            .unwrap();
+        assert_ne!(
+            variant
+                .overlay()
+                .unwrap()
+                .read_value(&sky.at("top"))
+                .unwrap(),
+            before
+        );
+        wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
+        shot(&mut h, "5-trial");
+    }
+}

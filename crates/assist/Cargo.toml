@@ -3,6 +3,9 @@ name = "theo-assist"
 version = "0.1.0"
 edition = "2024"
 
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+
 [dependencies]
 theo-core = { path = "../core" }
 serde = { version = "1", features = ["derive"] }

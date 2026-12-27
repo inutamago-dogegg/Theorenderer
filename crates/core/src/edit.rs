@@ -129,6 +129,7 @@ impl Project {
                     "Add" => Blend::Add,
                     "Multiply" => Blend::Multiply,
                     "Screen" => Blend::Screen,
+                    "Overlay" => Blend::Overlay,
                     _ => return Err(INVALID),
                 }
             }
@@ -332,13 +333,14 @@ impl Project {
                 )
                 && !matches!(
                     id.0,
-                    Kind::Binding | Kind::EffectUse | Kind::Asset | Kind::Camera
+                    Kind::Binding | Kind::EffectUse | Kind::Asset | Kind::Camera | Kind::Reference
                 )
                 && !(id.0 == Kind::Correction
                     && a.1 == "delta"
                     && p.read_value(a)
                         .is_ok_and(|old| std::mem::discriminant(v) != std::mem::discriminant(&old)))
                 && a.1 != "fixed"
+                && !(id.0 == Kind::Node && a.1 == "source")
             {
                 dirty.push(a.clone());
             } else {
@@ -530,6 +532,11 @@ impl Editor {
                     .filter(|k| k.target == id)
                     .map(|k| Op::DropKey(k.id))
                     .collect();
+                ops.extend(
+                    p.items(Kind::Paint)
+                        .filter(|i| i.link("layer") == Some(id) && i.values.contains_key("view"))
+                        .map(|i| Op::Remove(i.id)),
+                );
                 ops.push(Op::Remove(id));
                 return self.manual(ops);
             }

@@ -22,9 +22,15 @@ fn entries(root: &Path) -> Result<Entries> {
     Ok(data)
 }
 pub(super) struct Lease {
-    _file: File,
+    file: File,
     expected: Entries,
     pub(super) watched: guard::Watched,
+}
+impl Drop for Lease {
+    fn drop(&mut self) {
+        // fork 直後の子に記述子が残っていても、作品を閉じた時点で解放する。
+        let _ = self.file.unlock();
+    }
 }
 impl Lease {
     fn acquire(root: &Path) -> Result<Self> {
@@ -43,11 +49,14 @@ impl Lease {
             fs::TryLockError::WouldBlock => Error::from(ErrorKind::WouldBlock),
             fs::TryLockError::Error(e) => e,
         })?;
-        Ok(Self {
-            _file: file,
-            expected: entries(root)?,
-            watched: guard::watch(root)?,
-        })
+        let mut lease = Self {
+            file,
+            expected: Entries::default(),
+            watched: guard::Watched::default(),
+        };
+        lease.expected = entries(root)?;
+        lease.watched = guard::watch(root)?;
+        Ok(lease)
     }
     pub(super) fn verify(&self, root: &Path) -> Result<()> {
         tiles::local(root)?;
@@ -187,4 +196,49 @@ impl Writer {
         });
         rx
     }
+}
+
+#[test]
+fn reopen_with_cloned_descriptors() -> Result<()> {
+    let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
+    fs::create_dir_all(&target)?;
+    let root = target.canonicalize()?.join(format!(
+        "lease-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let project = Project::new("開き直す".into(), 67, 37).unwrap();
+    let lease = Lease::create(&root, &project)?;
+    let edit_copy = lease.file.try_clone()?;
+    let write = WriteLock::acquire(&root)?;
+    let write_copy = write.0.try_clone()?;
+    assert_eq!(
+        Lease::acquire(&root).err().unwrap().kind(),
+        ErrorKind::WouldBlock
+    );
+    assert_eq!(
+        WriteLock::acquire(&root).err().unwrap().kind(),
+        ErrorKind::WouldBlock
+    );
+    drop(write);
+    let saving = WriteLock::acquire(&root)?;
+    drop(saving);
+    drop(lease);
+    let (reopened, _) = Writer::open(root.clone())?;
+    let saving = WriteLock::acquire(&root)?;
+    drop((edit_copy, write_copy));
+    assert_eq!(
+        Writer::open(root.clone()).err().unwrap().kind(),
+        ErrorKind::WouldBlock
+    );
+    assert_eq!(
+        WriteLock::acquire(&root).err().unwrap().kind(),
+        ErrorKind::WouldBlock
+    );
+    drop((saving, reopened));
+    drop(Writer::open(root.clone())?);
+    fs::remove_dir_all(root)
 }

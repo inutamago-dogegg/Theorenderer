@@ -1,6 +1,6 @@
 use super::*;
 mod controls;
-mod layers;
+pub(super) mod layers;
 mod panes;
 use egui_dock::{DockArea, DockState, NodeIndex, TabViewer};
 use layers::{Icon, icon};
@@ -81,9 +81,9 @@ fn name_splitters(ui: &Ui, dock: &DockState<Tab>) {
 fn initial() -> DockState<Tab> {
     let mut dock = DockState::new(vec![Tab::Canvas]);
     let tree = dock.main_surface_mut();
-    let [work, side] = tree.split_right(NodeIndex::root(), 0.765, vec![Tab::Settings]);
-    tree.split_left(work, 0.055, vec![Tab::Tools]);
-    tree.split_below(side, 0.49, vec![Tab::Layers]);
+    let [work, side] = tree.split_right(NodeIndex::root(), 0.79, vec![Tab::Settings]);
+    tree.split_left(work, 0.05, vec![Tab::Tools]);
+    tree.split_below(side, 0.49, vec![Tab::Layers, references::tab()]);
     dock
 }
 pub(super) struct Doc {
@@ -92,6 +92,7 @@ pub(super) struct Doc {
     dormant: Vec<Tab>,
     brush_drag: Option<(f32, u8)>,
     brush_cancelled: bool,
+    pub(super) export: export::PanelState,
     pub jobs: Vec<jobs::Job>,
     pub editor: Editor,
     pub(super) dock: DockState<Tab>,
@@ -120,10 +121,11 @@ pub(super) struct Doc {
 
     pressure: Option<f32>,
     panning: bool,
-    fit: bool,
+    pub(super) fit: bool,
     pub(super) thumbs: preview::LayerImages,
     hex: String,
     hue: f32,
+    auto_height: f32,
     last_scale: Option<f32>,
     other: (f32, u8),
     places: Vec<panes::Place>,
@@ -136,7 +138,7 @@ pub(super) struct Doc {
     pub attempted: Pos2,
     reset_requested: bool,
     drag_layer: Option<usize>,
-    reveal: bool,
+    pub(super) reveal: bool,
     pub(super) renaming: bool,
     focus_name: bool,
     pub(super) composing: bool,
@@ -158,10 +160,12 @@ impl Doc {
                 .filter(|d| d.find_tab(&Tab::Canvas).is_some())
                 .unwrap_or_else(initial);
         let mut doc = Self {
+            export: Default::default(),
             jobs: vec![],
             state: {
                 let mut view = registry::View::for_project(&p);
                 view.motion = motion::State::load(layout);
+                view.scene.load_view(layout);
                 view
             },
             dormant: serde_json::from_value(layout["dormant"].clone()).unwrap_or_default(),
@@ -177,6 +181,7 @@ impl Doc {
             hidden: None,
             attempted: Pos2::ZERO,
             hue: 0.,
+            auto_height: layout["autoHeight"].as_f64().unwrap_or(0.49) as f32,
             last_scale: None,
             places: serde_json::from_value(layout["places"].clone()).unwrap_or_default(),
             other: serde_json::from_value(layout["other"].clone()).unwrap_or((12., 255)),
@@ -248,6 +253,7 @@ impl Doc {
     }
     pub fn reset(&mut self) {
         self.dock = initial();
+        self.auto_height = 0.49;
         self.places.clear();
         self.solo = false;
     }
@@ -312,6 +318,11 @@ impl Doc {
         } else {
             return;
         }
+        let p = self.editor.project();
+        self.state
+            .selection
+            .retain(|id| p.item(*id).is_ok() || p.layer(*id).is_ok());
+        self.state.groups.retain(|id| p.item(*id).is_ok());
         self.changed()
     }
     pub fn edit(&mut self, edit: Edit) {
@@ -341,16 +352,32 @@ impl Doc {
     }
     fn layout(&self) -> serde_json::Value {
         let mut layout = serde_json::json!({"dock":self.dock,"hand":self.hand,"places":self.places,"other":self.other});
+        layout["autoHeight"] = self.auto_height.into();
         motion::save(self, &mut layout);
         if !self.dormant.is_empty() {
             layout["dormant"] = serde_json::json!(self.dormant);
         }
+        self.state.scene.save_view(&mut layout);
+        layout["selection"] = serde_json::json!(self.state.selection);
+        layout["scene"] = (self.screen_id() == "scene"
+            || (matches!(self.screen_id(), "compare" | "references") && self.state.return_scene))
+            .into();
         layout
     }
     pub fn write(&mut self, mode: Mode) {
+        if mode == Mode::Save {
+            self.finish_letters();
+        }
+        if mode == Mode::Recovery && self.renaming {
+            // 直前の描画を自動保存するとき、入力途中のレイヤー名は確定しない。
+            self.editor.workspace().layout = self.layout();
+        } else {
+            self.finish_input();
+        }
         self.queue(mode, None)
     }
     pub fn flush(&mut self, copy: Option<PathBuf>) {
+        self.finish_letters();
         self.finish_input();
         if self.revision == 0
             && !self.failed
@@ -368,7 +395,6 @@ impl Doc {
         self.queue(mode, copy);
     }
     fn queue(&mut self, mode: Mode, copy: Option<PathBuf>) {
-        self.finish_input();
         let p = self.editor.project();
         let undo = if mode == Mode::Recovery {
             self.editor.before_restore()
@@ -516,6 +542,7 @@ impl Doc {
         self.pending.iter().any(|p| p.0 == Mode::Save)
     }
     pub fn tool(&mut self, key: Key) {
+        self.cancel_region();
         self.state.drawing.mode = "";
         self.state.drawing.drag = None;
         self.state.tool = None;
@@ -530,9 +557,17 @@ impl Doc {
         }
     }
     pub fn cancel(&mut self) {
+        if self.screen_id() == "references" {
+            references::escape(self);
+            return;
+        }
+        if matches!(self.state.drawing.mode, "surface" | "pin" | "reattach") {
+            self.state.drawing.mode = "";
+        }
         if self.screen_id() == "scene" {
             scene::escape(self);
         }
+        self.cancel_region();
         self.state.drawing.drag = None;
         self.cancel_preview();
         self.cancel_mark();
@@ -552,6 +587,7 @@ impl Doc {
         self.refresh = true;
     }
     pub fn body(&mut self, ui: &mut Ui) {
+        references::poll(self, ui);
         if self.screen_id() == "compare" {
             self.screen(ui);
             return;
@@ -564,6 +600,11 @@ impl Doc {
             self.cancel_mark()
         }
 
+        if self.screen_id() == "references" {
+            self.receive(ui, &Tab::Canvas);
+            self.screen(ui);
+            return;
+        }
         if self.state.compare.view.mode().active() && !self.state.compare.view.panels {
             self.screen(ui);
             return;
@@ -601,6 +642,25 @@ impl Doc {
             let width = (fraction * scale / old).clamp(0.01, 0.99);
             split.fraction = if n.is_left() { width } else { 1. - width };
         }
+        // 自動で置いた位置から境目が動いていれば、保存後も本人の配置を守る。
+        let tree = dock.main_surface_mut();
+        if let Some((top, a)) = tree.find_tab(&Tab::Settings)
+            && let Some((bottom, b)) = tree.find_tab(&Tab::Layers)
+            && let Some(parent) = top.parent()
+            && parent.left() == top
+            && parent.right() == bottom
+            && matches!(&tree[top], egui_dock::Node::Leaf(l) if l.active == a)
+            && matches!(&tree[bottom], egui_dock::Node::Leaf(l) if l.active == b)
+            && let egui_dock::Node::Vertical(split) = &mut tree[parent]
+            && (split.fraction - self.auto_height).abs() < f32::EPSILON
+        {
+            self.auto_height = if self.screen_id() == "scene" && !scene::selected(self).is_empty() {
+                0.61
+            } else {
+                0.49
+            };
+            split.fraction = self.auto_height;
+        }
         self.remember_panes(&dock);
         style.separator.extra = 68.;
         style.separator.extra_interact_width = 8.;
@@ -616,6 +676,7 @@ impl Doc {
         style.tab_bar.hline_color = Color32::from_rgb(147, 144, 136);
         style.tab.hline_below_active_tab_name = true;
         style.main_surface_border_rounding = CornerRadius::ZERO;
+        let initial_fit = self.fit && !self.layout_ready;
         DockArea::new(&mut dock)
             .style(style)
             .tab_context_menus(false)
@@ -624,10 +685,16 @@ impl Doc {
             .show_inside(ui, self);
         name_splitters(ui, &dock);
         self.dock = dock;
+        nodes::open_pending(self);
         // 最初の配置で決まる幅や高さを、本人による変更と数えない。
         if self.revision == 0 && self.last_scale.is_some() && !self.layout_ready {
             self.opened.layout = self.layout();
             self.layout_ready = true;
+            // 道具欄の最小幅が初回の描画で決まる。開いた作品の保存済み倍率は変えない。
+            if initial_fit {
+                self.fit = true;
+                ui.ctx().request_repaint();
+            }
         }
         if self.reset_requested {
             self.reset_requested = false;
@@ -636,6 +703,11 @@ impl Doc {
     }
     pub fn toolbar(&mut self, ui: &mut Ui) {
         ui.horizontal_centered(|ui| {
+            if self.screen_id() == "canvas" && ui.available_width() < 1000. {
+                // 道具を替えても左側のボタンは動かさず、右端の数値欄まで残す。
+                ui.spacing_mut().button_padding.x = 3.;
+                ui.spacing_mut().item_spacing.x = 3.;
+            }
             ui.add_space(10.);
             for (undo, kind, label, enabled) in [
                 (
@@ -656,11 +728,19 @@ impl Doc {
                 }
             }
             ui.separator();
-            if self.screen_id() == "scene" {
-                scene::toolbar(self, ui);
-                return;
+            if self.screen_id() != "compare" {
+                let ask = ui.button("AIに頼む");
+                #[cfg(feature = "replay")]
+                replay::mark("AIに頼む", &ask);
+                if ask.clicked() {
+                    self.state.compare.ask.open = true;
+                }
+            }
+            if matches!(self.screen_id(), "canvas" | "scene") {
+                scene::add_menu(self, ui);
             }
             self.state.compare.view.menu(ui);
+
             if self.screen_id() == "compare" {
                 self.state.compare.toolbar(ui);
                 return;
@@ -668,11 +748,21 @@ impl Doc {
             if !self.state.compare.view.mode().small() && ui.button("全体を表示").clicked() {
                 self.fit()
             }
-            if self.state.compare.view.mode().active() || self.state.compare.playing {
-                let playing = &mut self.state.compare.playing;
-                if ui.button(if *playing { "停止" } else { "再生" }).clicked() {
-                    *playing = !*playing;
-                }
+            if self.screen_id() == "scene" {
+                scene::toolbar(self, ui);
+                return;
+            }
+            if self.state.compare.view.mode().active()
+                && !self.state.motion.open
+                && ui
+                    .button(if self.state.playing {
+                        "停止"
+                    } else {
+                        "再生"
+                    })
+                    .clicked()
+            {
+                motion::play(self);
             }
             if !self.state.compare.view.mode().active() || self.state.compare.view.panels {
                 self.controls(ui);
@@ -722,7 +812,20 @@ impl Doc {
             .camera
             .filter(|_| mode.active())
             .unwrap_or((ws.zoom, Vec2::from(ws.pan)));
-        if self.fit {
+        // 依頼欄を閉じたら、元の拡大率と位置に戻る。
+        let asking = self.state.compare.ask.open && !mode.active();
+        let mut fit_ask = false;
+        if asking {
+            if let Some((area, zoom, offset)) = self.state.compare.ask.camera
+                && area == rect.size()
+            {
+                magnification = zoom;
+                pan = offset;
+            } else {
+                fit_ask = true;
+            }
+        }
+        if self.fit || fit_ask {
             magnification = ((rect.width() - 16.) / size.x)
                 .min((rect.height() - 16.) / size.y)
                 .clamp(0.01, 64.);
@@ -754,6 +857,8 @@ impl Doc {
         pan = pan.clamp(-limit, limit);
         if mode.active() {
             self.state.compare.view.camera = Some((magnification, pan));
+        } else if asking {
+            self.state.compare.ask.camera = Some((rect.size(), magnification, pan));
         } else {
             ws.zoom = magnification;
             ws.pan = pan.into();
@@ -793,6 +898,17 @@ impl Doc {
             painter.image(id, image, mode.uv(), Color32::WHITE);
         }
         let source = mode.point(image, pos);
+        if !self.hand
+            && self.letter_input(
+                ui,
+                image,
+                source,
+                inside && pressed && !self.panning && image.contains(pos),
+                down,
+            )
+        {
+            return;
+        }
         if self.marks(
             &REG.marks,
             &painter,
@@ -805,7 +921,7 @@ impl Doc {
             return;
         }
         if inside
-            && ui.input(|i| i.modifiers.alt)
+            && (ui.input(|i| i.modifiers.alt) || self.state.drawing.mode == "sample_color")
             && !self.painting
             && self.state.drawing.drag.is_none()
         {
@@ -815,11 +931,12 @@ impl Doc {
             painter.line_segment([tip, tip + vec2(9., -9.)], Stroke::new(2., Color32::WHITE));
             if pressed && image.contains(pos) {
                 let xy = (source - image.min) / zoom;
-                if let Some(rgb) = self.editor.project().sample(xy.x as u32, xy.y as u32) {
-                    self.editor.workspace().brush.color = rgb;
-                    self.hex.clear();
-                }
+                self.sample_art(xy.x as u32, xy.y as u32);
+                self.hex.clear();
             }
+            return;
+        }
+        if self.screen_id() == "scene" && mode.active() {
             return;
         }
         if !self.hand
@@ -837,7 +954,12 @@ impl Doc {
             }
             return;
         }
-        if !mode.active() && inside && !self.hand && !self.panning {
+        if !mode.active()
+            && inside
+            && !self.hand
+            && !self.panning
+            && !self.dot_cursor(&painter, image, pos)
+        {
             painter.circle_stroke(pos, radius, Stroke::new(3., Color32::BLACK));
             painter.circle_stroke(pos, radius, Stroke::new(1., Color32::WHITE));
         }
@@ -845,7 +967,7 @@ impl Doc {
             let p = self.editor.project();
             motion::layer_point(
                 p,
-                p.layers()[self.selected_index()].uid(),
+                &p.layers()[self.selected_index()],
                 (source - image.min) / zoom,
             )
         };
@@ -875,7 +997,12 @@ impl Doc {
                 Err(e) => self.error = e.into(),
             }
         } else if self.painting && pointer.is_some() && delta != Vec2::ZERO {
-            if let Err(e) = self.editor.line_pressure(point(), self.pressure) {
+            if let Err(e) = self.editor.pen_sample(
+                point(),
+                self.pressure,
+                0.,
+                delta.length() / zoom / (ui.input(|i| i.stable_dt).max(0.001) * 1000.),
+            ) {
                 self.error = e.into()
             }
             self.refresh = true;
@@ -926,6 +1053,9 @@ impl Doc {
         if self.state.motion.open {
             motion::target(self, ui);
             ScrollArea::vertical().show(ui, |ui| self.field_rows(ui));
+            return;
+        }
+        if self.region_settings(ui) || self.drawing_properties(ui) {
             return;
         }
         self.field_rows(ui);
@@ -1065,7 +1195,7 @@ impl TabViewer for Doc {
         Id::unique(("dock", &*t))
     }
     fn scroll_bars(&self, t: &Tab) -> [bool; 2] {
-        [false, *t == Tab::Settings]
+        [false, *t == Tab::Settings && self.screen_id() != "scene"]
     }
     fn title(&mut self, tab: &mut Tab) -> WidgetText {
         tab.name().into()
@@ -1107,15 +1237,18 @@ pub(super) fn register(r: &mut Registry) {
         Frame::new().inner_margin(8).show(ui, |ui| d.settings(ui));
     });
     r.pane(Tab::Layers, "レイヤー", |d, ui| {
-        if d.screen_id() == "scene" {
-            scene::tree(d, ui);
-            return;
-        }
-        Frame::new().inner_margin(6).show(ui, |ui| d.layers(ui));
+        Frame::new().inner_margin(5).show(ui, |ui| {
+            d.drawing_settings(ui);
+            d.layers(ui);
+        });
     });
 }
 impl Doc {
     fn screen(&mut self, ui: &mut Ui) {
+        if self.screen_id() == "scene" && self.state.compare.view.mode().active() {
+            self.canvas(ui);
+            return;
+        }
         let draw = REG
             .screens
             .iter()
@@ -1125,117 +1258,252 @@ impl Doc {
         draw(self, ui)
     }
     fn tools(&mut self, ui: &mut Ui) {
-        if self.screen_id() == "scene" {
-            scene::tools(self, ui);
-            return;
-        }
         Frame::new().fill(DARK).inner_margin(5).show(ui, |ui| {
             ui.spacing_mut().interact_size.x = 0.;
             ui.spacing_mut().button_padding.x = 0.;
             ui.set_min_width(ui.available_width().floor());
             ui.spacing_mut().item_spacing.y = 4.;
             ui.set_min_height(ui.available_height().floor());
-            for tool in &REG.tools {
-                let key = tool.key;
-                let label = format!("{}（{}）", tool.name, key.name());
-                let active = if !self.state.drawing.mode.is_empty() {
-                    self.state.drawing.mode == tool.id
-                } else if let Some(id) = self.state.tool {
-                    id == tool.id
-                } else if self.hand {
-                    key == Key::H
-                } else if self.editor.project().workspace.brush.erase {
-                    key == Key::E
-                } else {
-                    key == Key::B
-                };
-                let response = ui
-                    .add_sized(
-                        [ui.available_width().min(55.), 44.],
-                        Button::new("")
-                            .fill(if active {
-                                RED
-                            } else {
-                                Color32::from_rgb(66, 66, 63)
-                            })
-                            .stroke(Stroke::new(1., Color32::from_gray(32))),
-                    )
-                    .on_hover_text(label);
-                let c = response.rect.center() - vec2(2., 2.);
-                let painter = ui.painter();
-                let line = |points: &[(f32, f32)]| {
-                    painter.add(Shape::line(
-                        points.iter().map(|&(x, y)| c + vec2(x, y)).collect(),
-                        Stroke::new(1.4, WHITE),
-                    ));
-                };
-                match key {
-                    Key::B => {
-                        line(&[
-                            (-5., 3.),
-                            (6., -10.),
-                            (9., -9.),
-                            (9., -7.),
-                            (-2., 5.),
-                            (-5., 3.),
-                        ]);
-                        line(&[(-5., 3.), (-8., 5.), (-10., 10.), (-4., 9.), (-2., 5.)]);
+            let count = (REG.tools.len() + 3) as f32;
+            let gap = ui.spacing().item_spacing.y;
+            let row = ((ui.available_height() + gap) / count - gap)
+                .floor()
+                .clamp(24., 42.);
+            ui.spacing_mut().interact_size.y = row;
+            ui.spacing_mut().button_padding.y = 0.;
+            ScrollArea::vertical().show(ui, |ui| {
+                let tools = REG
+                    .tools
+                    .iter()
+                    .map(|t| (t.key, t.name, Some(t), 0))
+                    .chain([
+                        (Key::W, "移動", None, 0),
+                        (Key::E, "回転", None, 1),
+                        (Key::R, "倍率", None, 2),
+                    ]);
+                for (key, name, tool, mode) in tools {
+                    let scene = self.screen_id() == "scene";
+                    let label = if matches!(key, Key::E | Key::R) && scene != tool.is_none() {
+                        format!(
+                            "{}（{}で{}）",
+                            name,
+                            if scene { "描画中" } else { "3D操作中" },
+                            key.name()
+                        )
+                    } else {
+                        format!("{}（{}）", name, key.name())
+                    };
+                    let active = if scene {
+                        tool.is_none() && self.state.scene.mode == mode
+                    } else if let Some(tool) = tool {
+                        if !self.state.drawing.mode.is_empty() {
+                            self.state.drawing.mode == tool.id
+                        } else if let Some(id) = self.state.tool {
+                            id == tool.id
+                        } else if self.hand {
+                            key == Key::H
+                        } else if self.editor.project().workspace.brush.erase {
+                            key == Key::E
+                        } else {
+                            key == Key::B
+                        }
+                    } else {
+                        false
+                    };
+                    let response = ui
+                        .add_sized(
+                            [ui.available_width().min(55.), row],
+                            Button::new("")
+                                .fill(if active {
+                                    RED
+                                } else {
+                                    Color32::from_rgb(66, 66, 63)
+                                })
+                                .stroke(Stroke::new(1., Color32::from_gray(32))),
+                        )
+                        .on_hover_text(&label);
+                    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+                    let c = response.rect.center();
+                    let painter = ui.painter();
+                    let scale = ((response.rect.height() - 6.) / 22.).clamp(0., 1.);
+                    let line = |points: &[(f32, f32)]| {
+                        painter.add(Shape::line(
+                            points
+                                .iter()
+                                .map(|&(x, y)| c + vec2(x, y) * scale)
+                                .collect(),
+                            Stroke::new(1.4, WHITE),
+                        ));
+                    };
+                    if tool.is_none() {
+                        match mode {
+                            0 => {
+                                line(&[(-10., 0.), (10., 0.)]);
+                                line(&[(0., -10.), (0., 10.)]);
+                                for k in [-1., 1.] {
+                                    line(&[(-3., 7. * k), (0., 10. * k), (3., 7. * k)]);
+                                    line(&[(7. * k, -3.), (10. * k, 0.), (7. * k, 3.)]);
+                                }
+                            }
+                            1 => {
+                                line(&[
+                                    (-8., 2.),
+                                    (-7., -4.),
+                                    (-3., -8.),
+                                    (3., -8.),
+                                    (8., -4.),
+                                    (8., 3.),
+                                    (4., 8.),
+                                    (-2., 8.),
+                                    (-6., 6.),
+                                ]);
+                                line(&[(-11., -3.), (-8., 2.), (-3., -1.)]);
+                            }
+                            _ => {
+                                line(&[(-9., 0.), (-9., 9.), (0., 9.), (0., 0.), (-9., 0.)]);
+                                line(&[(-3., 3.), (9., -9.)]);
+                                line(&[(1., -9.), (9., -9.), (9., -1.)]);
+                            }
+                        }
+                    } else {
+                        match key {
+                            Key::T => {
+                                line(&[(-8., -6.), (-8., -9.), (8., -9.), (8., -6.)]);
+                                line(&[(0., -9.), (0., 9.)]);
+                                line(&[(-4., 9.), (4., 9.)]);
+                            }
+                            Key::I => {
+                                line(&[
+                                    (-9., 9.),
+                                    (-7., 4.),
+                                    (5., -8.),
+                                    (8., -5.),
+                                    (-4., 7.),
+                                    (-9., 9.),
+                                ]);
+                                line(&[(0., -7.), (7., 0.)]);
+                            }
+                            Key::Q => {
+                                for x in [-1., 1.] {
+                                    for y in [-1., 1.] {
+                                        line(&[
+                                            (4. * x, 8. * y),
+                                            (10. * x, 8. * y),
+                                            (10. * x, 3. * y),
+                                        ]);
+                                        line(&[(x, 8. * y), (2. * x, 8. * y)]);
+                                    }
+                                }
+                            }
+                            Key::P => {
+                                for x in [-5., 4.] {
+                                    for y in [-5., 4.] {
+                                        painter.rect_filled(
+                                            Rect::from_center_size(
+                                                c + vec2(x, y) * scale,
+                                                Vec2::splat(6. * scale),
+                                            ),
+                                            0,
+                                            WHITE,
+                                        );
+                                    }
+                                }
+                            }
+                            Key::R => {
+                                line(&[(-10., -7.), (10., -7.), (10., 7.), (-10., 7.), (-10., -7.)])
+                            }
+                            Key::O => {
+                                painter.circle_stroke(c, 9. * scale, (1.4, WHITE));
+                            }
+                            Key::U => line(&[
+                                (0., -10.),
+                                (10., -2.),
+                                (6., 9.),
+                                (-6., 9.),
+                                (-10., -2.),
+                                (0., -10.),
+                            ]),
+                            Key::L => line(&[(-9., 9.), (9., -9.)]),
+                            Key::C => {
+                                line(&[
+                                    (-10., 8.),
+                                    (-6., 7.),
+                                    (-3., 4.),
+                                    (2., -5.),
+                                    (6., -8.),
+                                    (10., -8.),
+                                ]);
+                                for p in [vec2(-10., 8.), vec2(10., -8.)] {
+                                    painter.circle_filled(c + p * scale, 2., WHITE);
+                                }
+                            }
+                            Key::V => line(&[
+                                (-7., -10.),
+                                (8., 1.),
+                                (2., 2.),
+                                (6., 9.),
+                                (2., 11.),
+                                (-2., 4.),
+                                (-7., 9.),
+                                (-7., -10.),
+                            ]),
+                            Key::B => {
+                                line(&[
+                                    (-5., 3.),
+                                    (6., -10.),
+                                    (9., -9.),
+                                    (9., -7.),
+                                    (-2., 5.),
+                                    (-5., 3.),
+                                ]);
+                                line(&[(-5., 3.), (-8., 5.), (-10., 10.), (-4., 9.), (-2., 5.)]);
+                            }
+                            Key::E => {
+                                line(&[
+                                    (-10., 4.),
+                                    (2., -9.),
+                                    (10., -2.),
+                                    (0., 9.),
+                                    (-5., 9.),
+                                    (-10., 4.),
+                                ]);
+                                line(&[(-5., -1.), (3., 6.)]);
+                            }
+                            Key::H => line(&[
+                                (-7., 1.),
+                                (-7., -6.),
+                                (-5., -6.),
+                                (-4., -2.),
+                                (-4., -9.),
+                                (-2., -9.),
+                                (-1., -3.),
+                                (-1., -11.),
+                                (1., -11.),
+                                (2., -3.),
+                                (2., -8.),
+                                (4., -8.),
+                                (5., -2.),
+                                (6., -5.),
+                                (8., -4.),
+                                (7., 5.),
+                                (4., 9.),
+                                (-3., 9.),
+                                (-10., 2.),
+                                (-10., 0.),
+                                (-7., 1.),
+                            ]),
+                            _ => {}
+                        }
                     }
-                    Key::E => {
-                        line(&[
-                            (-10., 4.),
-                            (2., -9.),
-                            (10., -2.),
-                            (0., 9.),
-                            (-5., 9.),
-                            (-10., 4.),
-                        ]);
-                        line(&[(-5., -1.), (3., 6.)]);
-                    }
-                    Key::H => line(&[
-                        (-7., 1.),
-                        (-7., -6.),
-                        (-5., -6.),
-                        (-4., -2.),
-                        (-4., -9.),
-                        (-2., -9.),
-                        (-1., -3.),
-                        (-1., -11.),
-                        (1., -11.),
-                        (2., -3.),
-                        (2., -8.),
-                        (4., -8.),
-                        (5., -2.),
-                        (6., -5.),
-                        (8., -4.),
-                        (7., 5.),
-                        (4., 9.),
-                        (-3., 9.),
-                        (-10., 2.),
-                        (-10., 0.),
-                        (-7., 1.),
-                    ]),
-                    _ => {
-                        painter.text(
-                            c,
-                            Align2::CENTER_CENTER,
-                            tool.name,
-                            FontId::proportional(11.),
-                            WHITE,
-                        );
+                    if response.clicked() {
+                        if let Some(tool) = tool {
+                            self.activate(tool)
+                        } else {
+                            scene::activate(self, mode)
+                        }
                     }
                 }
-                painter.text(
-                    response.rect.right_bottom() - vec2(3., 1.),
-                    Align2::RIGHT_BOTTOM,
-                    key.name(),
-                    FontId::proportional(11.),
-                    WHITE,
-                );
-                if response.clicked() {
-                    self.activate(tool)
-                }
-            }
+            });
         });
     }
 }

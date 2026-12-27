@@ -198,3 +198,29 @@ fn preparations_belong_to_the_renderer() {
     assert_eq!(a.frame(&p, 0.).unwrap(), [7, 8, 9, 255]);
     assert_eq!(BUILDS.load(Relaxed), 3);
 }
+
+#[test]
+fn f42_fade_after_composition() {
+    let mut p = Project::new("白い紙".into(), 3, 2).unwrap();
+    p.white = true;
+    let mut e = Editor::new(p);
+    let effect = Id(Kind::Effect, 1);
+    let usage = Id(Kind::EffectUse, 1);
+    e.manual(vec![
+        Op::Create(
+            Item::new(effect, None)
+                .with("type", Value::Text("fade".into()))
+                .with("strength", Value::Number(0.5)),
+        ),
+        Op::Create(Item::new(usage, Some(FIRST)).with("effect", Value::Ref(Some(effect)))),
+    ])
+    .unwrap();
+    let r = Renderer::new().unwrap();
+    assert_eq!(
+        r.frame(e.project(), 0.).unwrap(),
+        [255, 255, 255, 128].repeat(6)
+    );
+    e.manual(vec![Op::Set(usage.at("enabled"), Value::Bool(false))])
+        .unwrap();
+    assert_eq!(r.frame(e.project(), 0.).unwrap(), [255; 24]);
+}

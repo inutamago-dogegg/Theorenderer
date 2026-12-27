@@ -1,5 +1,21 @@
+mod brushes;
+mod lettering;
+mod region;
 use super::*;
+pub(super) use brushes::wheel;
+mod canal;
+mod cels;
+mod parts;
 pub(super) fn register(r: &mut Registry) {
+    r.sample(registry::Sample {
+        name: "潮見の水路",
+        build: canal::build,
+    });
+    r.receiver(incoming::Receiver {
+        target: incoming::Target::Screen("canvas"),
+        kind: incoming::Kind::Image,
+        run: lettering::place,
+    });
     for (id, name, key, aliases, activate) in [
         (
             "brush",
@@ -7,6 +23,16 @@ pub(super) fn register(r: &mut Registry) {
             Key::B,
             "筆 brush",
             (|d: &mut Doc| d.tool(Key::B)) as registry::Run,
+        ),
+        (
+            "sample_color",
+            "スポイト",
+            Key::I,
+            "色を拾う",
+            |d| {
+                d.tool(Key::B);
+                d.state.drawing.mode = "sample_color";
+            },
         ),
         ("eraser", "消しゴム", Key::E, "eraser", |d| {
             d.tool(Key::E)
@@ -20,7 +46,7 @@ pub(super) fn register(r: &mut Registry) {
         ("楕円", "楕円", Key::O, "楕円", |d| {
             d.draw_tool("楕円")
         }),
-        ("多角形", "多角形", Key::G, "多角形", |d| {
+        ("多角形", "多角形", Key::U, "多角形", |d| {
             d.draw_tool("多角形")
         }),
         ("直線", "直線", Key::L, "直線", |d| {
@@ -29,8 +55,14 @@ pub(super) fn register(r: &mut Registry) {
         ("曲線", "曲線", Key::C, "曲線", |d| {
             d.draw_tool("曲線")
         }),
+        ("文字", "文字", Key::T, "題 字幕", |d| {
+            d.draw_tool("文字")
+        }),
         ("選択", "選択", Key::V, "選択", |d| {
             d.draw_tool("選択")
+        }),
+        ("囲む", "囲む", Key::Q, "範囲選択 投げ縄", |d| {
+            d.draw_tool("囲む")
         }),
         ("hand", "表示を移動", Key::H, "手のひら pan", |d| {
             d.tool(Key::H)
@@ -52,10 +84,16 @@ use theo_core::{
 };
 #[derive(Default)]
 pub(super) struct State {
+    caption: Option<cels::Caption>,
+    area: region::Area,
+    sample_at: Option<(u32, u32)>,
+    lettering: lettering::State,
+    shelf: brushes::Shelf,
+    show_brushes: bool,
     detail: Option<Detail>,
     pub mode: &'static str,
     pub drag: Option<Drag>,
-    selected: Option<(u64, u64)>,
+    pub(super) selected: Option<(u64, u64)>,
     erase: Erase,
 }
 pub(super) struct Drag {
@@ -88,12 +126,54 @@ struct Detail {
     texture: TextureHandle,
 }
 impl Doc {
+    pub(super) fn sample_art(&mut self, x: u32, y: u32) {
+        let p = self.editor.project();
+        if p.layers()
+            .iter()
+            .any(|l| l.visible && matches!(l.content, Content::Image | Content::Text))
+        {
+            self.state.drawing.sample_at = Some((x, y));
+        } else if let Some(rgb) = p.sample(x, y) {
+            self.use_sample(rgb);
+        }
+    }
+
+    pub(super) fn finish_sample(&mut self, gpu: Option<&Gpu>) {
+        if let Some((x, y)) = self.state.drawing.sample_at.take()
+            && let Some(g) = gpu
+        {
+            let p = self.editor.project();
+            let (w, h) = p.size();
+            if x < w && y < h {
+                match g.renderer.frame(p, p.workspace.time) {
+                            Ok(frame) => {
+                                let i = 4 * (y as usize * w as usize + x as usize);
+                                if frame[i + 3] != 0 {
+                                    self.use_sample([frame[i], frame[i + 1], frame[i + 2]]);
+                                }
+                            }
+                            Err(_) => self.error = "色を拾えませんでした。今の色は残っています。絵が表示されてからもう一度押してください。".into(),
+                        }
+            }
+        }
+    }
+
+    fn use_sample(&mut self, rgb: [u8; 3]) {
+        self.editor.workspace().brush.color = rgb;
+        if self.state.drawing.mode == "sample_color" {
+            self.state.drawing.mode = "";
+        }
+    }
+
     pub(super) fn drawing_detail(&mut self, painter: &Painter, image: Rect, revision: u64) -> bool {
         let scale = painter.ctx().pixels_per_point();
         let p = self.editor.project();
         let zoom = image.width() * scale / p.size().0 as f32;
         let clip = image.intersect(painter.clip_rect());
-        if zoom <= 1.001
+        if p.layers().iter().any(geo::moving)
+            || p.items(Kind::Paint).next().is_some()
+            || self.previewing()
+            || zoom <= 1.001
             || self.painting
             || !clip.is_positive()
             || !p.layers().iter().any(|l| vector(l).is_some())
@@ -151,7 +231,7 @@ impl Doc {
         let l = Layer::screen(
             p.next_id(Kind::Layer).1,
             p.layers()[i].stage,
-            "ベクター".into(),
+            "線と形".into(),
             Content::Vector(lines),
         );
         self.apply_ops(vec![Op::Layer(Box::new(l), i + 1)]);
@@ -162,6 +242,7 @@ impl Doc {
         let source = &p.layers()[i];
         let mut copy = source.clone();
         copy.id = p.next_id(Kind::Layer).1;
+        let copy_id = copy.uid();
         copy.name.push_str(" コピー");
         let mut ops = vec![];
         if linked {
@@ -180,6 +261,17 @@ impl Doc {
             ops.push(Op::PatchTiles(uid, source.tiles().clone()));
         } else {
             ops.push(Op::Layer(Box::new(copy), i + 1));
+        }
+        if let Some(item) = p
+            .items(Kind::Paint)
+            .find(|i| i.link("layer") == Some(source.uid()) && i.values.contains_key("view"))
+        {
+            let mut paint = item.clone();
+            paint.id = p.next_id(Kind::Paint);
+            paint
+                .values
+                .insert("layer".into(), Value::Ref(Some(copy_id)));
+            ops.push(Op::Create(paint));
         }
         self.apply_ops(ops)
     }
@@ -233,50 +325,155 @@ impl Doc {
             self.apply_ops(ops)
         }
     }
+    pub(super) fn add_drawing_layer(&mut self, vector: bool) {
+        let p = self.editor.project();
+        let old = p.workspace.selected;
+        let count = p.layers().len();
+        let scene = self.screen_id() == "scene";
+        let objects = scene.then(|| self.state.selection.clone());
+        // 物を選んでも、直前に描いた層が3Dの下に残っていることがある。
+        if scene
+            && let Some(layer) = p.layers()[self.selected_index()..]
+                .iter()
+                .find(|l| l.stage == p.selected_stage() && l.content == Content::Scene3D)
+        {
+            self.editor.workspace().selected = layer.id;
+        }
+        if vector {
+            self.new_vector(vec![]);
+        } else {
+            self.add_layer();
+        }
+        if self.editor.project().layers().len() == count {
+            self.editor.workspace().selected = old;
+            return;
+        }
+        if let Some(objects) = objects {
+            self.state.scene.previous = objects;
+        }
+        self.state.screen = None;
+        self.state.selection.clear();
+        self.tool(Key::B);
+    }
     pub(super) fn drawing_settings(&mut self, ui: &mut Ui) {
+        // 下の追加、見出し、スライダー、計算の4行と一覧の先頭行を残す。
+        let line = ui
+            .text_style_height(&TextStyle::Body)
+            .max(ui.text_style_height(&TextStyle::Button))
+            .ceil();
+        let controls = 4. * (line + 2.).max(22.) + 4.;
+        let height =
+            (ui.available_height() - ui.spacing().item_spacing.y - controls - 31.).max(24.);
+        ScrollArea::vertical()
+            .id_salt(("layer-details", self.editor.project().workspace.selected))
+            .max_height(height)
+            .min_scrolled_height(0.)
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.;
+                ui.horizontal_wrapped(|ui| {
+                    self.layer_mix(ui);
+                    self.place_photo_button(ui);
+                });
+                self.part_settings(ui);
+                self.cel_settings(ui);
+            });
+    }
+    pub(super) fn layer_add_menu(&mut self, ui: &mut Ui) {
+        ui.set_width(188.);
+        let add = ui.button("レイヤーを追加");
+        #[cfg(feature = "replay")]
+        replay::mark("add", &add);
+        if add.clicked() {
+            if self.screen_id() == "scene" {
+                self.add_drawing_layer(false);
+            } else {
+                self.add_layer();
+            }
+            ui.close();
+        }
+        let is_vec = vector(&self.editor.project().layers()[self.selected_index()]).is_some();
+        if ui
+            .button(if is_vec {
+                "＋ 筆で描く"
+            } else {
+                "＋ 線や形を描く"
+            })
+            .clicked()
+        {
+            self.add_drawing_layer(!is_vec);
+            ui.close();
+        }
+        self.part_add(ui);
+        self.cel_add(ui);
+    }
+    pub(super) fn layer_actions(&mut self, ui: &mut Ui) {
         let i = self.selected_index();
         let layer = &self.editor.project().layers()[i];
         let id = layer.id;
         let linked = group(layer).is_some();
         let is_vec = vector(layer).is_some();
         let raster = layer.content == Content::Raster;
-        let erase = self.editor.project().workspace.brush.erase;
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .button(if is_vec {
-                    "＋ ラスター"
-                } else {
-                    "＋ ベクター"
-                })
-                .clicked()
-            {
-                if is_vec {
-                    self.add_layer()
-                } else {
-                    self.new_vector(vec![])
+        let caption = raster && layer.values.contains_key("text");
+
+        let delete =
+            (self.editor.project().layers().len() > 1).then(|| format!("『{}』を削除", layer.name));
+        if raster || is_vec {
+            if ui.button("複製").clicked() {
+                self.duplicate_drawing(false);
+                ui.close();
+            }
+            if linked {
+                if ui.button("切り離す").clicked() {
+                    self.apply_ops(vec![Op::Set(
+                        theo_core::Id(Kind::Layer, id).at("drawing_group"),
+                        Value::Text(String::new()),
+                    )]);
+                    ui.close();
                 }
-                self.tool(Key::B)
+            } else if !caption && ui.button("一緒に直す複製").clicked() {
+                self.duplicate_drawing(true);
+                ui.close();
             }
-            if (raster || is_vec) && ui.button("複製").clicked() {
-                self.duplicate_drawing(false)
-            }
-            if is_vec || raster {
-                if linked {
-                    if ui.button("切り離す").clicked() {
-                        self.apply_ops(vec![Op::Set(
-                            theo_core::Id(Kind::Layer, id).at("drawing_group"),
-                            Value::Text(String::new()),
-                        )])
-                    }
-                } else if ui.button("連動複製").clicked() {
-                    self.duplicate_drawing(true)
-                }
-            }
-        });
-        if !is_vec {
-            return;
         }
-        if erase {
+        if ui.button("このレイヤーの案を頼む").clicked() {
+            self.state.compare.ask.open = true;
+            ui.close();
+        }
+        if let Some(label) = delete {
+            ui.separator();
+            if ui.button(label).clicked() {
+                self.edit(Edit::Delete);
+                ui.close();
+            }
+        }
+    }
+    pub(super) fn editing_line(&self) -> bool {
+        let layer = &self.editor.project().layers()[self.selected_index()];
+        !self.state.drawing.mode.is_empty()
+            && self.state.drawing.selected.is_some_and(|(l, n)| {
+                l == layer.id
+                    && vector(layer).is_some_and(|lines| lines.iter().any(|item| item.id == n))
+            })
+    }
+    pub(super) fn drawing_properties(&mut self, ui: &mut Ui) -> bool {
+        if self.entering_title() {
+            ui.label(if cfg!(target_os = "macos") {
+                "⌘+Enter で決定\nEsc で取り消し"
+            } else {
+                "Ctrl+Enter で決定\nEsc で取り消し"
+            });
+            return true;
+        }
+        let layer = &self.displayed().layers()[self.selected_index()];
+        if matches!(layer.content, Content::Image | Content::Text) {
+            self.letter_settings(ui);
+            return true;
+        }
+        let id = layer.id;
+        let Some(_) = vector(layer) else {
+            return false;
+        };
+        if self.displayed().workspace.brush.erase {
             ui.horizontal_wrapped(|ui| {
                 for (m, label) in [
                     (Erase::Whole, "一本"),
@@ -286,14 +483,15 @@ impl Doc {
                     ui.selectable_value(&mut self.state.drawing.erase, m, label);
                 }
             });
-            return;
+            return true;
         }
-        let max_height = ((ui.available_height() - 122.) / 33.).floor().max(2.) * 33. - 3.;
-        ScrollArea::vertical()
-            .id_salt("shape_settings")
-            .max_height(max_height)
-            .auto_shrink([false, true])
-            .show(ui, |ui| self.shape_settings(ui, id));
+        if self.editing_line() {
+            ScrollArea::vertical()
+                .id_salt("shape_settings")
+                .show(ui, |ui| self.shape_settings(ui, id));
+            return true;
+        }
+        false
     }
     fn shape_settings(&mut self, ui: &mut Ui, id: u64) {
         let Some((layer_id, line_id)) = self.state.drawing.selected else {
@@ -337,7 +535,10 @@ impl Doc {
                 order += 1
             }
             if l.closed {
-                if ui.checkbox(&mut l.style.cut, "くり抜く").changed() {
+                let cut = ui.checkbox(&mut l.style.cut, "くり抜く");
+                #[cfg(feature = "replay")]
+                replay::mark("くり抜く", &cut);
+                if cut.changed() {
                     l.style.unite = false
                 }
                 if n > 0
@@ -396,10 +597,13 @@ impl Doc {
                         pt.width = width
                     }
                 }
-                ui.checkbox(&mut l.style.square, "角形の筆先");
+                ui.checkbox(&mut l.style.square, "四角い筆で描く");
                 if l.closed {
                     let mut fill = l.fill.is_some();
-                    if ui.checkbox(&mut fill, "塗り").changed() {
+                    let filled = ui.checkbox(&mut fill, "塗り");
+                    #[cfg(feature = "replay")]
+                    replay::mark("塗り", &filled);
+                    if filled.changed() {
                         l.fill = fill.then(|| {
                             palette
                                 .get(&l.style.fill_name)
@@ -451,25 +655,124 @@ impl Doc {
         down: bool,
         pressure: Option<f32>,
     ) -> bool {
+        if matches!(self.state.drawing.mode, "surface" | "pin" | "reattach") {
+            if pressed {
+                let zoom = image.width() / self.editor.project().size().0 as f32;
+                let source = self.state.compare.view.mode().point(image, pos);
+                let xy = <[f32; 2]>::from((source - image.min) / zoom).map(f64::from);
+                let painting = self.state.drawing.mode == "surface";
+                match self.attach_point(xy) {
+                    Ok(()) if painting => return false,
+                    Ok(()) => {}
+                    Err(e) => self.error = e,
+                }
+            }
+            return true;
+        }
+        if pressed {
+            let p = self.editor.project();
+            if self.state.drawing.mode == "選択" {
+                let zoom = image.width() / p.size().0 as f32;
+                let source = self.state.compare.view.mode().point(image, pos);
+                let xy = <[f32; 2]>::from((source - image.min) / zoom).map(f64::from);
+                let part = p.layers().iter().rev().find(|l| {
+                    l.stage == p.selected_stage()
+                        && l.visible
+                        && l.values.contains_key("mechanism")
+                        && vector(l).is_some_and(|lines| {
+                            geo::pixel(lines, geo::pose(p, l, None).local(xy))[3] > 0
+                        })
+                });
+                if let Some(l) = part
+                    && geo::base(p, &p.layers()[self.selected_index()]).id != l.id
+                {
+                    let selected = l.id;
+                    self.editor.workspace().selected = selected;
+                    self.reveal = true;
+                    return true;
+                }
+            }
+            let id = theo_core::Id(Kind::Layer, p.workspace.selected);
+            let paint = p
+                .items(Kind::Paint)
+                .find(|i| i.link("layer") == Some(id) && i.values.contains_key("view"))
+                .cloned();
+            if let Some(item) = paint {
+                if item.values.get("detached") == Some(&Value::Bool(true)) {
+                    self.error = "絵は残っています。「付け直す」で立体を選んでください。".into();
+                    return true;
+                }
+                if !render::scene::surface::same_view(p, &item) {
+                    if item.values.contains_key("pin")
+                        || p.workspace.brush.erase
+                        || !self.state.drawing.mode.is_empty()
+                        || p.layers()[self.selected_index()].fixed
+                        || !p.layers()[self.selected_index()].visible
+                    {
+                        self.error =
+                            "描いた向きに戻すか、「付け直す」で場所を選んでください。".into();
+                        return true;
+                    }
+                    let zoom = image.width() / p.size().0 as f32;
+                    let source = self.state.compare.view.mode().point(image, pos);
+                    let xy = <[f32; 2]>::from((source - image.min) / zoom).map(f64::from);
+                    if let Err(e) = self.attach_point(xy) {
+                        self.error = e;
+                        return true;
+                    }
+                }
+            }
+        }
+        if self.region_input(painter, image, pos, pressed, down) {
+            return true;
+        }
         let project = self.editor.project();
         let layer = &project.layers()[self.selected_index()];
+        if pressed
+            && matches!(layer.content, Content::Image | Content::Text)
+            && matches!(self.state.drawing.mode, "" | "grid")
+        {
+            if project.workspace.brush.erase {
+                self.error = "写真や文字は消しゴムで消せません。元の絵は残っています。描いたレイヤーを選んでください。".into();
+                return true;
+            }
+            self.add_layer();
+            return false;
+        }
+        if pressed
+            && layer.values.contains_key("text")
+            && layer.content == Content::Raster
+            && matches!(self.state.drawing.mode, "" | "grid")
+        {
+            if project.workspace.brush.erase {
+                self.error = "文字は「文字を直す」で編集できます。文字は残っています。".into();
+                return true;
+            }
+            self.add_layer();
+            return false;
+        }
         let brush = &project.workspace.brush;
         let lines = vector(layer);
         let state = &mut self.state.drawing;
         let mode = state.mode;
         if mode == "grid" {
-            if lines.is_some() && pressed {
+            if (lines.is_some() || layer.content == Content::Scene3D) && pressed {
                 self.add_layer()
             }
             return false;
         }
-        if mode.is_empty() && lines.is_none() {
+        if mode.is_empty() && lines.is_none() && layer.content != Content::Scene3D {
             return false;
         }
         let zoom = image.width() / project.size().0 as f32;
         let view = self.state.compare.view.mode();
         let xy = <[f32; 2]>::from((view.point(image, pos) - image.min) / zoom).map(f64::from);
-        let screen = |p: XY| view.point(image, image.min + vec2(p[0] as f32, p[1] as f32) * zoom);
+        let pose = geo::pose(project, layer, None);
+        let xy = pose.local(xy);
+        let screen = |p: XY| {
+            let p = pose.screen(p);
+            view.point(image, image.min + vec2(p[0] as f32, p[1] as f32) * zoom)
+        };
         let selected = state
             .selected
             .and_then(|(id, n)| lines?.iter().find(|l| id == layer.id && l.id == n));
@@ -498,6 +801,10 @@ impl Doc {
             }
         }
         if pressed {
+            if layer.content == Content::Scene3D && brush.erase {
+                self.error = "消したい線のレイヤーを選んでください。".into();
+                return true;
+            }
             if layer.fixed || !layer.visible {
                 self.error = "表示中の固定していないレイヤーを選んでください。".into();
                 return true;
@@ -571,7 +878,8 @@ impl Doc {
                         l.points.push(geo::point(
                             xy,
                             brush.diameter as f64 * pressure.unwrap_or(1.) as f64,
-                        ))
+                        ));
+                        geo::smooth_last_join(&mut l.points);
                     }
                 } else {
                     l.points = geo::outline(mode, d.start, xy, brush.diameter as f64, 0.);

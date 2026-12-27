@@ -159,6 +159,17 @@ fn uuid(s: &str) -> bool {
         })
 }
 static BUSY: AtomicBool = AtomicBool::new(false);
+pub(crate) fn write_request(work: &Path, r: &Request, cmd: &mut Command) -> io::Result<()> {
+    fs::write(work.join("schema.json"), schema().to_string())?;
+    fs::write(work.join("request.txt"), r.prompt())?;
+    for (n, png) in r.images().iter().enumerate() {
+        let name = format!("frame-{n}.png");
+        fs::write(work.join(&name), png)?;
+        cmd.arg("--image").arg(name);
+    }
+    Ok(())
+}
+
 struct Guard(PathBuf);
 impl Drop for Guard {
     fn drop(&mut self) {
@@ -226,13 +237,7 @@ impl Provider for Codex {
         let work = archive.with_extension("work");
         fs::create_dir(&work)?;
         guard.0 = work.clone();
-        fs::write(work.join("schema.json"), schema().to_string())?;
-        fs::write(work.join("request.txt"), r.prompt())?;
-        for (n, png) in r.images().iter().enumerate() {
-            let name = format!("frame-{n}.png");
-            fs::write(work.join(&name), png)?;
-            cmd.arg("--image").arg(name);
-        }
+        write_request(&work, r, &mut cmd)?;
         cmd.arg("-")
             .current_dir(&work)
             .stdin(Stdio::piped())

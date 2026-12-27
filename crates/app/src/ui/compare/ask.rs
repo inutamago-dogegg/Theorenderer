@@ -1,0 +1,412 @@
+use super::*;
+use std::{
+    path::Path,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver},
+    },
+    time::Instant,
+};
+use theo_assist::{self as ai, Provider};
+mod form;
+#[cfg(test)]
+mod tests;
+
+enum Event {
+    Progress(ai::Progress),
+    Done(Result<ai::Answer, ai::Failure>),
+}
+struct Job {
+    events: Receiver<Event>,
+    cancel: Arc<AtomicBool>,
+    start: Instant,
+    activity: &'static str,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Sent {
+    stage: Object,
+    words: String,
+    ids: BTreeSet<Object>,
+    hidden: BTreeSet<Addr>,
+    prompt: String,
+}
+impl Sent {
+    fn request(&self, p: &Project) -> Option<ai::Request> {
+        if self.ids.is_empty() || p.selected_stage() != self.stage {
+            return None;
+        }
+        let mut draft = ai::Draft::new(
+            p,
+            self.stage,
+            &self.ids,
+            Grant {
+                origin: Origin::Ai,
+                scope: None,
+                fixed: p.fixed(),
+                direct: false,
+            },
+            self.words.clone(),
+        )
+        .ok()?;
+        draft.excluded_fields = self.hidden.clone();
+        let r = draft.prepare().ok()?;
+        (r.prompt() == self.prompt).then_some(r)
+    }
+}
+struct Pending {
+    request: Arc<ai::Request>,
+    automatic: bool,
+    archive: PathBuf,
+}
+#[derive(Default)]
+pub(in crate::ui) struct Ask {
+    pub(in crate::ui) open: bool,
+    pub(in crate::ui) words: String,
+    pub(in crate::ui) camera: Option<(Vec2, f32, Vec2)>,
+    target: String,
+    latest: Option<PathBuf>,
+    thumbnails: BTreeMap<PathBuf, TextureHandle>,
+    pending_image: Option<Receiver<()>>,
+    options: bool,
+    follow_up: bool,
+    whole: bool,
+    include_material: bool,
+    automatic: bool,
+    omitted: BTreeSet<Object>,
+    hidden: BTreeSet<Addr>,
+    mode: u8,
+    thread: Option<String>,
+    job: Option<Job>,
+    pending: Option<Pending>,
+    pub(in crate::ui) answer: String,
+    message: String,
+    report: ai::Report,
+    choices: BTreeMap<usize, ai::Choice>,
+    reviewed: u64,
+    folder: PathBuf,
+    history: Vec<PathBuf>,
+    saved: Option<(Sent, PathBuf)>,
+    picture: form::Preview,
+    draft: Option<form::CachedDraft>,
+    #[cfg(test)]
+    pub(in crate::ui) fake: Option<Box<dyn Provider + Send>>,
+}
+fn archive_dir(config: &Path, p: &Project) -> PathBuf {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    p.project_id.hash(&mut h);
+    config.join("answers").join(format!("{:016x}", h.finish()))
+}
+pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
+    let mut a = std::mem::take(&mut d.state.compare.ask);
+    if a.folder.as_os_str().is_empty() {
+        a.folder = archive_dir(config, d.editor.project());
+        a.history = fs::read_dir(&a.folder)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "reply"))
+            .collect();
+        a.history.sort();
+        if let Some(path) = a
+            .history
+            .iter()
+            .rev()
+            .find(|p| p.metadata().is_ok_and(|m| m.len() > 0))
+            .cloned()
+        {
+            a.restore(&path);
+        }
+    }
+    a.poll(d, ui.ctx());
+    if !a.open && a.job.is_some() {
+        Panel::bottom("answer_progress").show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                a.progress(ui);
+                if ui.button("届いた分を見る").clicked() {
+                    a.open = true;
+                }
+            });
+        });
+    }
+    if a.open {
+        let mut open = true;
+        let width = (ui.available_width() * 0.29).clamp(268., 360.);
+        let area = Panel::right("ask_space")
+            .exact_size(width)
+            .resizable(false)
+            .frame(Frame::NONE)
+            .show(ui, |ui| ui.max_rect())
+            .inner;
+        Window::new("別の案を頼む")
+            .open(&mut open)
+            .fixed_rect(area)
+            .constrain_to(area)
+            .collapsible(false)
+            .vscroll(true)
+            .show(ui.ctx(), |ui| a.form(d, ui));
+        a.open &= open;
+        if !a.open {
+            a.picture = Default::default();
+        }
+    }
+    if !a.open {
+        a.camera = None;
+    }
+    d.state.compare.ask = a;
+}
+impl Ask {
+    #[cfg(test)]
+    pub(in crate::ui) fn confirmed_picture(&self) -> Option<bool> {
+        self.picture.confirmed()
+    }
+
+    #[cfg(any(test, feature = "replay"))]
+    pub(in crate::ui) fn history_thumbnail_ready(&self) -> bool {
+        self.latest
+            .as_ref()
+            .is_some_and(|path| self.thumbnails.contains_key(path))
+    }
+
+    fn restore(&mut self, path: &Path) {
+        match ai::reopen(path) {
+            Ok(answer) => {
+                self.latest = Some(path.to_owned());
+                self.target.clear();
+                self.thread = answer.thread;
+                self.choices.clear();
+                self.mode = 0;
+                self.answer = answer.text;
+                self.message = "保存した返事です。".into();
+                self.saved = fs::read(path.with_extension("sent"))
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                    .map(|sent| (sent, path.to_owned()));
+                self.report = Default::default();
+                self.pending = None;
+            }
+            Err(e) => self.message = e.message().into(),
+        }
+    }
+    fn begin(&mut self, r: ai::Request, stage: Object) -> bool {
+        let archive = self.folder.join(format!(
+            "{}.reply",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let ids: BTreeSet<_> = r.marks().values().copied().collect();
+        let sent = Sent {
+            stage,
+            words: self.picture.request_words(&self.words),
+            hidden: self
+                .hidden
+                .iter()
+                .filter(|a| ids.contains(&a.0))
+                .cloned()
+                .collect(),
+            ids,
+            prompt: r.prompt().into(),
+        };
+        if fs::create_dir_all(&self.folder)
+            .and_then(|_| {
+                Self::write_new(&archive.with_extension("sent"), &serde_json::to_vec(&sent)?)
+            })
+            .is_err()
+        {
+            self.message = ai::Failure::Storage.message().into();
+            return false;
+        }
+        self.follow_up = false;
+        self.options = false;
+        self.latest = None;
+        self.message.clear();
+        self.report = Default::default();
+        self.choices.clear();
+        self.answer.clear();
+        self.saved = None;
+        self.picture = Default::default();
+        self.pending = Some(Pending {
+            request: Arc::new(r),
+            automatic: self.automatic,
+            archive,
+        });
+        true
+    }
+    fn send(&mut self, provider: Box<dyn Provider + Send>) {
+        let pending = self.pending.as_ref().unwrap();
+        let path = pending.archive.clone();
+        let request = pending.request.clone();
+        let (send, events) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.job = Some(Job {
+            events,
+            cancel: cancel.clone(),
+            start: Instant::now(),
+            activity: "Codex に頼んでいます",
+        });
+        std::thread::spawn(move || {
+            let result = fs::create_dir_all(path.parent().unwrap())
+                .map_err(ai::Failure::from)
+                .and_then(|_| {
+                    provider.run(&request, &path, &cancel, &mut |p| {
+                        let _ = send.send(Event::Progress(p));
+                    })
+                });
+            let _ = send.send(Event::Done(result));
+        });
+    }
+    fn progress(&mut self, ui: &mut Ui) {
+        if let Some(j) = &self.job {
+            ui.spinner();
+            ui.label(format!(
+                "{}　{}秒　{}文字",
+                j.activity,
+                j.start.elapsed().as_secs(),
+                self.answer.chars().count()
+            ));
+            if ui.button("依頼をやめる").clicked() {
+                j.cancel.store(true, Ordering::Release);
+            }
+        }
+    }
+    fn poll(&mut self, d: &mut Doc, ctx: &Context) {
+        let Some(j) = &mut self.job else { return };
+        if d.painting || d.previewing() || d.state.owner.is_some() || d.state.compare.drag.is_some()
+        {
+            ctx.request_repaint_after(Duration::from_millis(120));
+            return;
+        }
+        ctx.request_repaint_after(Duration::from_millis(120));
+        loop {
+            match j.events.try_recv() {
+                Ok(Event::Progress(p)) => {
+                    j.activity = p.activity;
+                    if let Some(t) = p.received {
+                        self.answer = t;
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => return,
+                done => {
+                    let cancelled = j.cancel.load(Ordering::Acquire);
+                    self.job = None;
+                    let path = self.pending.as_ref().unwrap().archive.clone();
+                    if path.metadata().is_ok_and(|m| m.len() > 0) {
+                        self.history.push(path);
+                    }
+                    match done {
+                        Ok(Event::Done(Ok(a))) if !cancelled => {
+                            if self.mode != 0 && a.thread.is_some() {
+                                self.thread = a.thread;
+                                self.mode = 2;
+                            }
+                            self.answer = a.text;
+                            self.review(d);
+                        }
+                        _ => {
+                            let e = match done {
+                                Ok(Event::Done(Err(e))) => e,
+                                _ => ai::Failure::Cancelled,
+                            };
+                            self.message = format!("{} 依頼文は残っています。", e.message());
+                            if self.answer.is_empty() {
+                                self.pending = None;
+                            } else {
+                                self.pending.as_mut().unwrap().automatic = false;
+                            }
+                        }
+                    }
+                    d.status = self.message.clone();
+                    return;
+                }
+            }
+        }
+    }
+    fn review(&mut self, d: &mut Doc) {
+        let Some(p) = &self.pending else { return };
+        if self.reviewed != d.revision {
+            self.choices.clear();
+        }
+        self.reviewed = d.revision;
+        self.report = Default::default();
+        let result = ai::parse(&self.answer)
+            .and_then(|reply| p.request.propose(&mut d.editor, &reply, &self.choices));
+        match result {
+            Err(e) => {
+                self.message =
+                    format!("{e} 本編はそのままです。返事を直してもう一度試してください。");
+                return;
+            }
+            Ok(r) => self.report = r,
+        }
+        if !self.report.conflicts.is_empty() {
+            self.message = "待つ間に変えた所があります。どちらを残しますか？".into();
+            return;
+        }
+        if let Some(id) = self.report.variant {
+            let path = p.archive.clone();
+            self.follow_up = false;
+            self.latest = Some(path.clone());
+            if let Ok(variant) = d.editor.project().variant(id)
+                && let Ok(project) = variant.overlay()
+            {
+                self.pending_image = Some(form::save_thumbnail(project, path));
+            }
+            d.changed();
+            d.state.compare.active = Some(id);
+            d.state.compare.picks.clear();
+            d.state.compare.focus = None;
+            self.message = "案が届きました。本編はそのままです。".into();
+            if p.automatic {
+                let selected = self.report.usable.iter().map(|i| *i as u64 + 1).collect();
+                match d.editor.accept_together(&BTreeMap::from([(id, selected)])) {
+                    Ok(()) => {
+                        d.changed();
+                        self.message = "使える変更を本編に採りました。元に戻せます。".into();
+                    }
+                    Err(e) => self.message = format!("{e} 案に残しました。"),
+                }
+            }
+        } else {
+            self.message = "本編はそのままです。変更できる所はありません。".into();
+        }
+        self.pending = None;
+    }
+    fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        use std::io::Write;
+        let mut file = fs::File::create_new(path)?;
+        file.write_all(bytes)?;
+        file.sync_data()
+    }
+    fn save_paste(&mut self) -> bool {
+        let pending = self.pending.as_mut().unwrap();
+        pending.automatic = false;
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let path = if pending.archive.try_exists().unwrap_or(true) {
+            self.folder.join(format!("{stamp}.reply"))
+        } else {
+            pending.archive.clone()
+        };
+        let data = serde_json::json!({"thread":null,"text":self.answer});
+        let save = || -> std::io::Result<()> {
+            if path != pending.archive {
+                let sent = fs::read(pending.archive.with_extension("sent"))?;
+                Self::write_new(&path.with_extension("sent"), &sent)?;
+            }
+            Self::write_new(&path, data.to_string().as_bytes())
+        };
+        if save().is_err() {
+            self.message = ai::Failure::Storage.message().into();
+            return false;
+        }
+        pending.archive = path.clone();
+        self.history.push(path);
+        true
+    }
+}

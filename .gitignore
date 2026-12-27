@@ -2,3 +2,8 @@
 target/
 dist/
 dist-next/
+
+# AIの返答と、それを並べた画面は、手元だけに置く
+experiments/*/results*/
+experiments/*/viewer.html
+experiments/*/viewer-key.json

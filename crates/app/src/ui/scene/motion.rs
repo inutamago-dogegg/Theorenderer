@@ -1,0 +1,173 @@
+use super::*;
+
+pub(super) fn panel(d: &mut Doc, ui: &mut Ui, id: Obj) {
+    let Some(info) = d
+        .state
+        .scene
+        .picture
+        .as_ref()
+        .and_then(|p| p.scene.motions.get(&id))
+        .cloned()
+    else {
+        return;
+    };
+    if !info.warnings.is_empty() {
+        ui.collapsing("読み込めなかった部分", |ui| {
+            for w in &info.warnings {
+                if w == "KHR_materials_unlit" {
+                    ui.label("光の影響を受けない材質").on_hover_text(w);
+                } else {
+                    ui.add(Label::new(w).wrap());
+                }
+            }
+            ui.label("読めた部分は残っています。");
+            if info.warnings.iter().all(|w| w == "KHR_materials_unlit") {
+                ui.label(
+                    "元の色に近づけるには「効果」で「物」を選び、「陰影なし」を試してください。",
+                );
+            } else {
+                ui.label("圧縮を切り、画像を含めて書き出し直し、形を差し替えてください。");
+            }
+        });
+    }
+    if info.clips.is_empty() {
+        return;
+    }
+    let p = d.displayed();
+    let Ok(item) = p.item(id) else { return };
+    let read = |k: &str, fallback: f64| {
+        item.values
+            .get(k)
+            .and_then(|v| v.number().ok())
+            .unwrap_or(fallback)
+    };
+    let clip = read("motionClip", 0.).round() as usize;
+    let hold = read("motionHold", -1.);
+    let now = p.workspace.time;
+    let start = read("motionStart", 0.);
+    let ops = controls(ui, &info.clips, id, clip, hold, now, start);
+    if let Some((_, end)) = info.clips.get(clip)
+        && *end > 0.
+    {
+        let mut pose = if hold >= 0. { hold } else { now - start }.clamp(0., f64::from(*end));
+        ui.spacing_mut().slider_width = ui.available_width();
+        let slider = ui.add(Slider::new(&mut pose, 0.0..=f64::from(*end)).show_value(false));
+        if slider.changed() {
+            let change = vec![Op::Set(id.at("motionHold"), Value::Number(pose))];
+            if slider.dragged() {
+                d.preview_ops(change)
+            } else {
+                d.apply_ops(change)
+            }
+        }
+    }
+    if !ops.is_empty() {
+        let play = ops
+            .iter()
+            .any(|op| matches!(op, Op::Set(a, Value::Number(v)) if a.1 == "motionHold" && *v < 0.));
+        d.apply_ops(ops);
+        if play && !d.state.playing {
+            crate::ui::motion::play(d);
+        }
+    }
+}
+
+fn controls(
+    ui: &mut Ui,
+    clips: &[(String, f32)],
+    id: Obj,
+    clip: usize,
+    hold: f64,
+    now: f64,
+    start: f64,
+) -> Vec<Op> {
+    let set = |k: &str, v| Op::Set(id.at(k), Value::Number(v));
+    let mut ops = vec![];
+    let current = clips.get(clip);
+    let end = current.map_or(0., |c| f64::from(c.1));
+    let elapsed = if hold >= 0. { hold } else { now - start }.clamp(0., end);
+    ui.spacing_mut().item_spacing.y = 3.;
+    let mut choose = |ui: &mut Ui| {
+        for (i, (title, _)) in clips.iter().enumerate() {
+            ui.push_id(i, |ui| {
+                if ui
+                    .add(Button::selectable(i == clip, title.as_str()).wrap())
+                    .clicked()
+                    && i != clip
+                {
+                    ops = vec![
+                        set("motionClip", i as f64),
+                        set("motionStart", now),
+                        set("motionHold", -1.),
+                    ];
+                }
+            });
+        }
+    };
+    if clips.len() <= 3 {
+        ui.horizontal_wrapped(|ui| {
+            ui.label("動き");
+            choose(ui);
+        });
+    } else {
+        ComboBox::from_id_salt(("motion", id))
+            .width(ui.available_width())
+            .wrap()
+            .selected_text(current.map_or("動きを選ぶ", |c| c.0.as_str()))
+            .show_ui(ui, choose);
+    }
+    if current.is_none() || end <= 0. {
+        return ops;
+    }
+    ui.horizontal_wrapped(|ui| {
+        if elapsed < end && hold < 0. {
+            if ui.button("この姿勢で止める").clicked() {
+                ops = vec![set("motionHold", elapsed)]
+            }
+        } else if elapsed < end && ui.button("ここから動かす").clicked() {
+            ops = vec![set("motionStart", now - elapsed), set("motionHold", -1.)];
+        }
+        if ui.button("最初から動かす").clicked() {
+            ops = vec![set("motionStart", now), set("motionHold", -1.)];
+        }
+    });
+    ui.label(format!("姿勢　{elapsed:.2} / {end:.2} 秒"));
+    ops
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::{Harness, kittest::Queryable};
+    #[test]
+    fn pause_then_resume() {
+        let id = Obj(Kind::Object, 1);
+        for width in [180., 320.] {
+            let mut h = Harness::builder()
+                .with_size(vec2(width, 250.))
+                .with_context_setup(crate::ui::style)
+                .build_ui_state(
+                    |ui, s: &mut (f64, f64, f64)| {
+                        for op in controls(ui, &[("歩く".into(), 3.)], id, 0, s.0, s.1, s.2) {
+                            if let Op::Set(a, Value::Number(v)) = op {
+                                match a.1.as_str() {
+                                    "motionHold" => s.0 = v,
+                                    "motionStart" => s.2 = v,
+                                    _ => unreachable!(),
+                                }
+                            }
+                        }
+                    },
+                    (-1., 0.75, 0.),
+                );
+            h.run_steps(3);
+            h.get_by_label("この姿勢で止める").click();
+            h.run_steps(3);
+            assert_eq!(h.state().0, 0.75);
+            h.state_mut().1 = 2.;
+            h.get_by_label("ここから動かす").click();
+            h.run_steps(3);
+            assert_eq!(*h.state(), (-1., 2., 1.25));
+        }
+    }
+}

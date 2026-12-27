@@ -63,10 +63,12 @@ fn stroke_layers_and_keys() {
     stroke(&mut h);
     assert!(doc(&h).error.contains("非表示"));
     click(&mut h, "『レイヤー1』を表示");
+    click(&mut h, "＋ 追加");
     click(&mut h, "レイヤーを追加");
     assert_eq!(doc(&h).editor.project().layers().len(), 2);
     command(&mut h, "『レイヤー2』を一つ下へ");
     assert_eq!(doc(&h).editor.project().layers()[0].id, 2);
+    click(&mut h, "…");
     click(&mut h, "『レイヤー2』を削除");
     assert_eq!(doc(&h).editor.project().layers().len(), 1);
     ctrl(&mut h, Key::Z);
@@ -156,6 +158,7 @@ fn save_failure_and_reopen() {
     h.state_mut().picker.answers.push_back(Some(parent));
     click(&mut h, "別の場所にコピーを保存");
     wait(&mut h, |s| s.doc.is_none());
+    lock.unlock().unwrap();
     drop(lock);
     assert_eq!(
         storage::open(&path).unwrap().layers()[0].pixel(160, 100)[3],
@@ -339,7 +342,7 @@ fn shots() {
             [89, 118, 127],
             155.,
             vec![
-                [0., 235.],
+                [0., 260.],
                 [165., 191.],
                 [380., 309.],
                 [700., 211.],
@@ -347,18 +350,7 @@ fn shots() {
             ],
         ),
         ("湖", [44, 75, 89], 260., vec![[0., 426.], [800., 426.]]),
-        (
-            "光",
-            [245, 184, 119],
-            9.,
-            vec![
-                [465., 339.],
-                [571., 339.],
-                [490., 363.],
-                [547., 363.],
-                [508., 388.],
-            ],
-        ),
+        ("光", [245, 184, 119], 9., vec![[502., 312.], [548., 312.]]),
     ] {
         if name == "空" {
             e.edit(Edit::Rename(name.into())).unwrap()
@@ -372,6 +364,26 @@ fn shots() {
             e.line(*point).unwrap()
         }
         e.finish(false);
+        if name == "山" {
+            e.begin([0., 338.]).unwrap();
+            e.line([800., 338.]).unwrap();
+            e.finish(false);
+        }
+        if name == "光" {
+            for (x, y, width, diameter) in [
+                (527., 326., 75., 6.),
+                (516., 343., 53., 5.),
+                (530., 361., 104., 7.),
+                (519., 385., 68., 5.),
+                (541., 409., 42., 4.),
+                (513., 443., 92., 3.),
+            ] {
+                e.workspace().brush.diameter = diameter;
+                e.begin([x - width / 2., y]).unwrap();
+                e.line([x + width / 2., y]).unwrap();
+                e.finish(false);
+            }
+        }
     }
     storage::Writer::new(project.clone())
         .submit(e.project(), Mode::Create)
@@ -390,7 +402,10 @@ fn shots() {
             .with_pixels_per_point(scale)
             .with_size(vec2(1280., 800.))
             .build_ui_state(studio_ui, app);
-        for name in ["empty", "home", "new", "work", "commands", "blocked"] {
+        let mut other = None;
+        for name in [
+            "empty", "home", "new", "locked", "work", "commands", "blocked",
+        ] {
             match name {
                 "home" => {
                     h.state_mut().open(project.clone());
@@ -400,9 +415,18 @@ fn shots() {
                     h.state_mut().new_dialog();
                     h.state_mut().name = "朝の湖と山の向こうから昇る太陽の絵・第二稿".into();
                 }
+                "locked" => {
+                    key(&mut h, Key::Escape);
+                    other = Some(storage::Writer::open(project.clone()).unwrap().0);
+                    h.state_mut().open(project.clone());
+                    assert!(h.state().doc.is_none());
+                    assert!(h.state().error.contains("別のウィンドウ"));
+                }
                 "work" => {
                     key(&mut h, Key::Escape);
-                    h.state_mut().open(project.clone())
+                    drop(other.take().unwrap());
+                    h.state_mut().open(project.clone());
+                    assert!(h.state().doc.is_some());
                 }
                 "commands" => ctrl(&mut h, Key::K),
                 "blocked" => {
@@ -419,6 +443,7 @@ fn shots() {
                         .edit(Edit::Rename("光の反射と水面に映り込む太陽の光".into()));
                     h.state_mut().leave(Exit::Home);
                     wait(&mut h, |s| s.dialog == Some(Dialog::Blocked));
+                    lock.unlock().unwrap();
                     drop(lock);
                 }
                 _ => {}
@@ -442,6 +467,22 @@ fn shots() {
                 println!("scale={scale} heading={heading} empty={empty}");
             }
             let image = h.render().unwrap();
+            if matches!(name, "empty" | "home") {
+                let r = h.get_by_label("見本").rect().shrink(3.);
+                let bg = image
+                    .get_pixel((r.left() * scale) as u32, (r.center().y * scale) as u32)
+                    .0;
+                let mut best = 1.0_f32;
+                for y in (r.top() * scale) as u32..(r.bottom() * scale) as u32 {
+                    for x in (r.left() * scale) as u32..(r.right() * scale) as u32 {
+                        let ink = image.get_pixel(x, y).0;
+                        if ink[0] > bg[0] {
+                            best = best.max(contrast(bg, ink));
+                        }
+                    }
+                }
+                assert!(best >= 4.5, "見本 {scale}: {bg:?} {best}");
+            }
             if name == "work" {
                 for label in ["ブラシの太さ", "ブラシの不透明度", "レイヤーの不透明度"]
                 {
@@ -460,6 +501,9 @@ fn shots() {
                     };
                     let bg = pixel(20., -8.);
                     let fill = pixel(20., 0.);
+                    if label == "ブラシの太さ" {
+                        assert!(r.width() > 120., "レールの測定位置が範囲外: {r:?}");
+                    }
                     let rail = pixel(120., 0.);
                     println!("{label} {scale}: {r:?} {bg:?} {fill:?} {rail:?}");
                     assert!(contrast(bg, fill) >= 3.);
@@ -569,6 +613,7 @@ fn text_field_and_window_close() {
 fn search_and_workspace_roundtrip() {
     let mut h = ready();
     let path = doc(&h).path.clone();
+    click(&mut h, "＋ 追加");
     click(&mut h, "レイヤーを追加");
     key(&mut h, Key::E);
     {
@@ -731,6 +776,7 @@ fn review_exclusive() {
     stroke(&mut a);
     idle(&mut a);
     if b.state().doc.is_some() {
+        click(&mut b, "＋ 追加");
         click(&mut b, "レイヤーを追加");
         idle(&mut b);
     }
@@ -773,7 +819,8 @@ fn review_external() {
 fn review_opacity() {
     let mut h = ready();
     let r = h
-        .query_all_by_label("レイヤーの不透明度")
+        .query_all_by_role(accesskit::Role::Slider)
+        .filter(|n| n.accesskit_node().label().as_deref() == Some("レイヤーの不透明度"))
         .find(|n| n.rect().width() >= 99.)
         .unwrap()
         .rect();
@@ -955,7 +1002,8 @@ fn review_paths_and_copy() {
 fn review_cancel_noop_tools() {
     let mut h = ready();
     let r = h
-        .query_all_by_label("レイヤーの不透明度")
+        .query_all_by_role(accesskit::Role::Slider)
+        .filter(|n| n.accesskit_node().label().as_deref() == Some("レイヤーの不透明度"))
         .find(|n| n.rect().width() >= 99.)
         .unwrap()
         .rect();
@@ -988,7 +1036,8 @@ fn review_cancel_noop_tools() {
 fn review_keyboard_numeric() {
     let mut h = ready();
     let slider = h
-        .query_all_by_label("レイヤーの不透明度")
+        .query_all_by_role(accesskit::Role::Slider)
+        .filter(|n| n.accesskit_node().label().as_deref() == Some("レイヤーの不透明度"))
         .find(|n| n.rect().width() >= 99.)
         .unwrap();
     slider.focus();
@@ -999,7 +1048,8 @@ fn review_keyboard_numeric() {
     ctrl(&mut h, Key::Z);
     assert_eq!(alpha(&h), 255);
     let r = h
-        .query_all_by_label("レイヤーの不透明度")
+        .query_all_by_role(accesskit::Role::Slider)
+        .filter(|n| n.accesskit_node().label().as_deref() == Some("レイヤーの不透明度"))
         .find(|n| n.rect().width() >= 99.)
         .unwrap()
         .rect();
@@ -1040,6 +1090,7 @@ fn review_name_order_visibility() {
     assert!(!doc(&h).editor.project().layers()[0].visible);
     ctrl(&mut h, Key::Z);
     assert!(doc(&h).editor.project().layers()[0].visible);
+    click(&mut h, "＋ 追加");
     click(&mut h, "レイヤーを追加");
     command(&mut h, "『レイヤー2』を一つ下へ");
     assert_eq!(doc(&h).editor.project().layers()[0].id, 2);
@@ -1061,6 +1112,7 @@ fn review_changed_recovery() {
         storage::resume(&doc(&h).path).unwrap().project.name,
         "別の続き"
     );
+    click(&mut h, "＋ 追加");
     click(&mut h, "レイヤーを追加");
     idle(&mut h);
     assert_eq!(h.state().dialog, Some(Dialog::Blocked));
@@ -1091,7 +1143,11 @@ fn review_unchanged_history() {
 #[test]
 fn layer_drag_and_history() {
     let mut h = ready();
+    click(&mut h, "…");
+    h.get_by_label("複製");
     assert!(h.query_by_label("『レイヤー1』を削除").is_none());
+    key(&mut h, Key::Escape);
+    click(&mut h, "＋ 追加");
     click(&mut h, "レイヤーを追加");
     let a = h.get_by_label("レイヤー2").rect().center();
     let b = h.get_by_label("レイヤー1").rect().center_bottom() - vec2(0., 4.);
@@ -1124,6 +1180,7 @@ fn layer_drag_and_history() {
 fn layer_edge_scroll() {
     let mut h = ready();
     for _ in 0..10 {
+        click(&mut h, "＋ 追加");
         click(&mut h, "レイヤーを追加");
     }
     h.run_steps(12);
@@ -1142,6 +1199,45 @@ fn layer_edge_scroll() {
     ctrl(&mut h, Key::Z);
     assert_eq!(doc(&h).editor.project().layers()[10].id, 11);
 }
+#[test]
+fn recovery_keeps_layer_name_editable_until_enter() {
+    let mut h = ready();
+    rename_first(&mut h);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(4);
+    h.event(Event::Text("山".into()));
+    h.step();
+    h.state_mut().doc.as_mut().unwrap().write(Mode::Recovery);
+    assert!(doc(&h).renaming);
+    assert_eq!(doc(&h).editor.project().layers()[0].name, "レイヤー1");
+    h.event(Event::Text("影".into()));
+    h.step();
+    key(&mut h, Key::Enter);
+    assert!(!doc(&h).renaming);
+    assert_eq!(doc(&h).editor.project().layers()[0].name, "山影");
+    ctrl(&mut h, Key::Z);
+    assert_eq!(doc(&h).editor.project().layers()[0].name, "レイヤー1");
+}
+
+#[test]
+fn recovery_during_layer_rename_keeps_input_open() {
+    let mut h = ready();
+    stroke(&mut h);
+    idle(&mut h);
+    rename_first(&mut h);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(4);
+    h.state_mut().doc.as_mut().unwrap().needs_write = true;
+    idle(&mut h);
+    assert!(doc(&h).renaming);
+    assert_eq!(doc(&h).editor.project().layers()[0].name, "レイヤー1");
+    h.event(Event::Text("山".into()));
+    h.step();
+    key(&mut h, Key::Enter);
+    assert!(!doc(&h).renaming);
+    assert_eq!(doc(&h).editor.project().layers()[0].name, "山");
+}
+
 #[test]
 fn rename_composition_shortcuts() {
     let mut h = ready();
@@ -1182,6 +1278,7 @@ fn rename_composition_shortcuts() {
 #[test]
 fn thumbnails_only_changed() {
     let mut h = ready();
+    click(&mut h, "＋ 追加");
     click(&mut h, "レイヤーを追加");
     wait(&mut h, |s| s.doc.as_ref().unwrap().thumbs.images.len() == 2);
     let ids = |h: &H| [1, 2].map(|id| doc(h).thumbs.images[&id].id());
@@ -1242,6 +1339,7 @@ fn pick_and_recent_colors() {
     };
     tint(&mut h, [255, 0, 0]);
     stroke(&mut h);
+    click(&mut h, "＋ 追加");
     click(&mut h, "レイヤーを追加");
     tint(&mut h, [0, 0, 255]);
     stroke(&mut h);
@@ -1590,6 +1688,7 @@ fn near_yellows() {
 #[test]
 fn audit_eye_and_hidden() {
     let mut h = ready();
+    click(&mut h, "＋ 追加");
     click(&mut h, "レイヤーを追加");
     click(&mut h, "『レイヤー1』を隠す");
     assert_eq!(doc(&h).selected_index(), 1);
@@ -1770,10 +1869,14 @@ fn audit_home() {
 #[test]
 fn audit_names_and_status() {
     let mut h = ready();
+    click(&mut h, "＋ 追加");
     click(&mut h, "レイヤーを追加");
+    click(&mut h, "＋ 追加");
     click(&mut h, "レイヤーを追加");
     click(&mut h, "レイヤー2");
+    click(&mut h, "…");
     click(&mut h, "『レイヤー2』を削除");
+    click(&mut h, "＋ 追加");
     click(&mut h, "レイヤーを追加");
     let p = doc(&h).editor.project();
     assert_eq!(
@@ -1912,4 +2015,31 @@ fn escape_restores_brush_sliders_until_release() {
         h.run_steps(3);
         assert_eq!(before, read(&h));
     }
+}
+
+#[test]
+fn layer_context_and_manual_settings_height() {
+    let mut h = ready();
+    let boundary = |h: &H| h.get_by_label("設定の高さを変える").rect().center();
+    let initial = boundary(&h);
+    h.get_by_label("レイヤー1").click_secondary();
+    h.run_steps(4);
+    click(&mut h, "複製");
+    assert_eq!(doc(&h).displayed().layers().len(), 2);
+    ctrl(&mut h, Key::Z);
+    assert_eq!(doc(&h).displayed().layers().len(), 1);
+    click(&mut h, "追加");
+    click(&mut h, "球");
+    let expanded = boundary(&h);
+    assert!(expanded.y > initial.y);
+    drag(&mut h, expanded, expanded - vec2(0., 42.));
+    let manual = boundary(&h);
+    assert!(manual.y < expanded.y - 20.);
+    click(&mut h, "＋ 追加");
+    click(&mut h, "＋ 線や形を描く");
+    assert_eq!(doc(&h).screen_id(), "canvas");
+    assert!((boundary(&h).y - manual.y).abs() < 2.);
+    key(&mut h, Key::W);
+    assert_eq!(doc(&h).screen_id(), "scene");
+    assert!((boundary(&h).y - manual.y).abs() < 2.);
 }

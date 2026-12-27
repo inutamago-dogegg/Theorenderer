@@ -149,13 +149,17 @@ fn position(p: &Project, id: Target, t: Time, xy: Axes) -> Vec2 {
         (number(p, &id.at(xy[1]), t) + p.motion_factor(id, "motion.y")) as f32,
     )
 }
-pub(in crate::ui) fn layer_point(p: &Project, id: Target, point: Vec2) -> [f32; 2] {
+pub(in crate::ui) fn layer_point(p: &Project, layer: &theo_core::Layer, point: Vec2) -> [f32; 2] {
+    let id = layer.uid();
     let t = (p.workspace.time * p.motion_factor(id, "motion.speed")).into();
     let center = vec2(p.size().0 as f32, p.size().1 as f32) * 0.5;
     let offset = position(p, id, t, ["position.x", "position.y"]);
     let scale = ["scale.x", "scale.y"]
         .map(|k| (number(p, &id.at(k), t) * p.motion_factor(id, "motion.size")) as f32);
-    (center + (point - center - offset) / Vec2::from(scale)).into()
+    let local = center + (point - center - offset) / Vec2::from(scale);
+    theo_core::drawing::pose(p, layer, None)
+        .local([local.x.into(), local.y.into()])
+        .map(|x| x as f32)
 }
 #[derive(Clone, Copy)]
 struct Grip {

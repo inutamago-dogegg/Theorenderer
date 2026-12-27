@@ -1,3 +1,4 @@
+pub mod dynamics;
 mod plan;
 use super::*;
 use fields::{fields_for, inherit, lookup};
@@ -107,6 +108,7 @@ pub struct Cache {
     plan: Plan,
     frame: Option<Frame>,
     pub counts: Counts,
+    history: dynamics::History,
 }
 impl Cache {
     pub fn into_frame(self) -> Option<Frame> {
@@ -147,6 +149,7 @@ pub fn evaluate<'a>(p: &Project, stage: Id, t: Time, cache: &'a mut Cache) -> Ch
             for a in d {
                 let t = p.motion_time(a, t);
                 if old.neighbors(a, t) != p.motion.neighbors(a, t)
+                    || cache.history.affects_motion(&cache.plan, a)
                     || old
                         .track(a)
                         .iter()
@@ -267,7 +270,11 @@ pub fn evaluate<'a>(p: &Project, stage: Id, t: Time, cache: &'a mut Cache) -> Ch
     } else {
         cache.frame.as_ref().unwrap()
     };
+    if cache.history.stamp != p.stamp.serial {
+        cache.history.update(p, plan);
+    }
     let mut work = Work {
+        history: &mut cache.history,
         p,
         plan,
         time: t,
@@ -322,6 +329,7 @@ struct Work<'a> {
     values: Map<Addr, Resolved>,
     visiting: Set<Addr>,
     counts: &'a mut Counts,
+    history: &'a mut dynamics::History,
 }
 impl Work<'_> {
     fn get(&mut self, a: &Addr) -> Checked<Value> {
@@ -435,30 +443,125 @@ impl Work<'_> {
     }
     fn node(&mut self, id: Id) -> Checked<Value> {
         let i = self.p.item(id)?;
+        let clock = if matches!(op(i), "wave" | "noise" | "cycle")
+            && self.plan.wires.contains_key(&id.at("clock"))
+        {
+            self.get(&id.at("clock"))?.number()?
+        } else {
+            self.time.seconds()
+        };
+        if matches!(op(i), "spring" | "flow") {
+            return dynamics::sample(self, id).map(Value::Number);
+        }
         let mut n = |s: &str| self.get(&id.at(s))?.number();
         let x = match op(i) {
+            "hlsl" => {
+                let Some(Value::Text(src)) = i.values.get("source") else {
+                    return Err(INVALID);
+                };
+                crate::formula::run(src, n("input")?).map_err(|_| INVALID)?
+            }
             "time" => self.time.seconds(),
-            "constant" => n("input")?,
+
+            "array" => n("copies")?,
+            "adjust" => n("shiftX")?,
+            "constant" | "coordinate" => n("input")?,
+            "subtract" => n("input")? - n("other")?,
+            "divide" => {
+                let d = n("other")?;
+                if d == 0. { 0. } else { n("input")? / d }
+            }
+            "range" | "curve" => {
+                let lo = n("low")?;
+                let width = n("high")? - lo;
+                let t = if width == 0. {
+                    0.
+                } else {
+                    (n("input")? - lo) / width
+                };
+                if op(i) == "curve" {
+                    let t = t.clamp(0., 1.);
+                    t * t * (3. - 2. * t)
+                } else {
+                    let a = n("min")?;
+                    a + (n("max")? - a) * t
+                }
+            }
+            "if" => {
+                if n("ratio")? > 0. {
+                    n("input")?
+                } else {
+                    n("other")?
+                }
+            }
+            "mix" => {
+                let t = n("ratio")?.clamp(0., 1.);
+                n("input")? * (1. - t) + n("other")? * t
+            }
+            "gray" => {
+                let v = n("input")?.clamp(0., 1.);
+                return Ok(Value::Color([v, v, v, 1.]));
+            }
+            "brightness" => {
+                let Value::Color([r, g, b, _]) = self.get(&id.at("color"))? else {
+                    return Err(INVALID);
+                };
+                0.2126 * r + 0.7152 * g + 0.0722 * b
+            }
+            "gradient" => {
+                let t = n("ratio")?.clamp(0., 1.);
+                let (Value::Color(a), Value::Color(b)) =
+                    (self.get(&id.at("color"))?, self.get(&id.at("end"))?)
+                else {
+                    return Err(INVALID);
+                };
+                return Ok(Value::Color(std::array::from_fn(|k| {
+                    a[k] * (1. - t) + b[k] * t
+                })));
+            }
             "color" => return self.get(&id.at("color")),
             "add" => n("input")? + n("other")?,
             "multiply" => n("input")? * n("other")?,
-            "wave" => {
+            "wave" | "cycle" => {
                 let amp = n("input")?;
                 let period = n("period")?;
                 let phase = n("phase")?;
                 ensure(period > 0.)?;
-                amp * (self.time.seconds() * std::f64::consts::TAU / period + phase.to_radians())
-                    .sin()
+                let angle = clock * std::f64::consts::TAU / period + phase.to_radians();
+                n("offset")?
+                    + amp
+                        * if op(i) == "cycle" {
+                            (1. - angle.cos()) * 0.5
+                        } else {
+                            angle.sin()
+                        }
             }
             "noise" => {
                 let v = n("input")?;
-                let mut seed = self.p.seed ^ id.1 ^ self.time.seconds().to_bits();
+                let offset = n("offset")?;
+                let t = clock * n("speed")?;
+                ensure(t.is_finite())?;
+                let mut seed = self.p.seed ^ id.1;
                 if let Some(Value::Int(s)) = i.values.get("seed") {
                     seed ^= *s as u64
                 }
-                seed = (seed ^ (seed >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-                seed = (seed ^ (seed >> 27)).wrapping_mul(0x94d049bb133111eb);
-                v * ((seed ^ (seed >> 31)) as f64 / u64::MAX as f64 * 2. - 1.)
+                let sample = |at: f64| {
+                    let seed = seed ^ at.to_bits();
+                    let seed = (seed ^ (seed >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+                    let seed = (seed ^ (seed >> 27)).wrapping_mul(0x94d049bb133111eb);
+                    (seed ^ (seed >> 31)) as f64 / u64::MAX as f64 * 2. - 1.
+                };
+                // 以前の作品は時刻ごとの雑音を保つ。
+                let noise = if i.values.contains_key("speed")
+                    || self.plan.wires.contains_key(&id.at("speed"))
+                {
+                    let u = t - t.floor();
+                    let w = u * u * (3. - 2. * u);
+                    sample(t.floor()) * (1. - w) + sample(t.floor() + 1.) * w
+                } else {
+                    sample(t)
+                };
+                offset + v * noise
             }
             "base" => return Ok(self.lower(i.address("target")?)?.value),
             _ => return Err(INVALID),
@@ -556,13 +659,28 @@ impl Editor {
         value: Value,
         record: bool,
     ) -> Checked<()> {
+        let ops = self.edits_at(stage, a, time, value, record)?;
+        if ops.is_empty() {
+            return Ok(());
+        }
+        self.manual(ops)
+    }
+    /// ドラッグ中の表示と確定で同じ編集を使う。
+    pub fn edits_at(
+        &self,
+        stage: Id,
+        a: Addr,
+        time: Time,
+        value: Value,
+        record: bool,
+    ) -> Checked<Vec<Op>> {
         let f = lookup(&a)?;
         f.check(&value)?;
         let mut cache = Cache::default();
         let frame = evaluate(self.project(), stage, time, &mut cache)?;
         let r = frame.values.get(&a).ok_or(MISSING)?;
         if value == r.value {
-            return Ok(());
+            return Ok(vec![]);
         }
         if !matches!(r.source, Source::Wire(..))
             && !r
@@ -570,7 +688,7 @@ impl Editor {
                 .iter()
                 .any(|s| s.active && matches!(s.source, Source::Correction(_)))
         {
-            return self.manual(vec![if record || !self.project.keys(&a).is_empty() {
+            return Ok(vec![if record || !self.project.keys(&a).is_empty() {
                 Op::PutKey(Key::new(0, a, time, value))
             } else {
                 Op::Set(a, value)
@@ -613,6 +731,6 @@ impl Editor {
             };
             ops.push(Op::Set(delta, add(&prior, &diff)?));
         }
-        self.manual(ops)
+        Ok(ops)
     }
 }

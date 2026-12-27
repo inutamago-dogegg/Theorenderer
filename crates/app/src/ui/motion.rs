@@ -77,7 +77,7 @@ fn duration(p: &Project) -> f64 {
         _ => 6.,
     }
 }
-fn seek(d: &mut Doc, time: f64) {
+pub(super) fn seek(d: &mut Doc, time: f64) {
     d.editor.workspace().time = time.max(0.);
     d.state.motion.anchor = None;
     d.refresh = true;
@@ -105,7 +105,7 @@ fn jump(d: &mut Doc, key: Key) {
     d.state.playing = false;
     seek(d, next)
 }
-fn play(d: &mut Doc) {
+pub(super) fn play(d: &mut Doc) {
     if d.state.motion.pose.take().is_some() {
         d.refresh = true;
     }
@@ -113,6 +113,9 @@ fn play(d: &mut Doc) {
     d.state.motion.anchor = None;
 }
 pub(super) fn keyboard(d: &mut Doc, c: &Context) -> bool {
+    if d.screen_id() == "references" {
+        return false;
+    }
     if d.state.motion.open && c.input(|i| i.modifiers.command) {
         if c.input(|i| i.key_pressed(Key::C)) && tracks::copy_selected(d) {
             return true;
@@ -138,7 +141,7 @@ pub(super) fn keyboard(d: &mut Doc, c: &Context) -> bool {
         Key::ArrowLeft,
         Key::ArrowRight,
     ] {
-        if pressed(k) {
+        if pressed(k) && (k != Key::J || d.state.motion.open) {
             jump(d, k);
             return true;
         }
@@ -148,7 +151,7 @@ pub(super) fn keyboard(d: &mut Doc, c: &Context) -> bool {
             curve(d, EASE);
             return true;
         }
-        if pressed(Key::Delete) {
+        if c.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Delete)) {
             delete(d);
             return true;
         }
@@ -159,6 +162,10 @@ pub(super) fn tick(d: &mut Doc, ui: &Ui) {
     if d.state.motion.pose.is_some() && pose(d).is_none() {
         d.state.motion.pose = None;
         d.refresh = true;
+    }
+    if d.screen_id() == "references" || d.previewing() {
+        d.state.motion.anchor = None;
+        return;
     }
     if !d.state.playing {
         return;
@@ -211,7 +218,13 @@ pub(super) fn toggle(d: &mut Doc, ui: &mut Ui) {
     if m.auto {
         ui.colored_label(Color32::LIGHT_RED, "● 自動記録中");
     }
-    if !m.open && d.state.playing && ui.button(RichText::new("停止").color(DARK)).clicked() {
+    if !m.open
+        && d.state.playing
+        && !(d.state.screen == Some("scene") && d.state.scene.has_motion())
+        && d.state.screen != Some("compare")
+        && !d.state.compare.view.mode().active()
+        && ui.button(RichText::new("停止").color(DARK)).clicked()
+    {
         play(d)
     }
 }
@@ -249,20 +262,25 @@ pub(super) fn opacity(d: &mut Doc, v: u8) {
         d.edit(Edit::Opacity(v))
     }
 }
-pub(super) fn record(d: &Doc, row: &Row, ops: Vec<Op>) -> Vec<Op> {
+pub(super) fn record(d: &mut Doc, row: &Row, ops: Vec<Op>) -> Option<Vec<Op>> {
+    if row.field.correction && row.source != "置いた値" && row.source != "キー" {
+        return transform(d, ops);
+    }
     let p = d.editor.project();
-    ops.into_iter()
-        .zip(&row.values)
-        .filter_map(|(op, old)| {
-            if let Op::Set(a, v) = &op
-                && row.field.key
-                && (d.state.motion.auto || !p.keys(a).is_empty())
-            {
-                return (v != old).then(|| put(p, a.clone(), v.clone()));
-            }
-            Some(op)
-        })
-        .collect()
+    Some(
+        ops.into_iter()
+            .zip(&row.values)
+            .filter_map(|(op, old)| {
+                if let Op::Set(a, v) = &op
+                    && row.field.key
+                    && (d.state.motion.auto || !p.keys(a).is_empty())
+                {
+                    return (v != old).then(|| put(p, a.clone(), v.clone()));
+                }
+                Some(op)
+            })
+            .collect(),
+    )
 }
 fn diamond(d: &mut Doc, ui: &mut Ui, row: &Row) {
     if !row.field.key {
@@ -596,14 +614,17 @@ pub(super) fn target(d: &mut Doc, ui: &mut Ui) {
     }
 }
 
-// 3Dの描画担当が未登録の間も、時間を動かすと球の位置を追える。
+// 道筋の座標で描く球は、通常の再生では作品に重ねない。
 fn guide(d: &Doc, painter: &Painter, image: Rect) {
     if !d.state.motion.open {
         return;
     }
     let g = painter.with_clip_rect(painter.clip_rect().intersect(image));
     path::paint(d, &g, image, true);
-    spheres(d, painter, image);
+    if d.state.motion.view.open && matches!(d.selection().as_slice(), [id] if id.0 == Kind::Object)
+    {
+        spheres(d, painter, image);
+    }
     path::paint(d, &g, image, false);
 }
 fn spheres(d: &Doc, painter: &Painter, image: Rect) {
@@ -633,9 +654,7 @@ fn spheres(d: &Doc, painter: &Painter, image: Rect) {
             continue;
         };
         let unit = image.height() / 8.;
-        let side = d.state.motion.view.open
-            && d.state.motion.view.side
-            && matches!(d.selection().as_slice(),[id] if id.0==Kind::Object);
+        let side = d.state.motion.view.side;
         let center = image.center()
             + vec2(
                 matrix[if side { 2 } else { 0 }][3] as f32,
@@ -726,4 +745,50 @@ pub(super) fn toggle_visibility(d: &mut Doc, id: u64) -> bool {
     let v = !visible(p, id, l.visible);
     d.apply_ops(vec![put(p, a, Value::Bool(v))]);
     true
+}
+
+// 物体をつかんだときも設定欄と同じ順で、現在見えている値を直す。
+pub(super) fn transform(d: &mut Doc, ops: Vec<Op>) -> Option<Vec<Op>> {
+    let auto = d.state.motion.auto;
+    edit_values(d, ops, auto)
+}
+pub(super) fn driven(p: &Project, a: &Addr) -> bool {
+    p.items(Kind::Wire).any(|i| i.address("to").ok() == Some(a))
+        || p.items(Kind::Correction).any(|i| {
+            i.address("target").ok() == Some(a)
+                && p.read_value(&i.id.at("enabled")) == Ok(Value::Bool(true))
+        })
+}
+pub(super) fn edit_values(d: &mut Doc, ops: Vec<Op>, auto: bool) -> Option<Vec<Op>> {
+    let p = d.editor.project();
+    let mut result = Vec::new();
+    let mut trial = None;
+    for op in ops {
+        let Op::Set(a, value) = op else {
+            result.push(op);
+            continue;
+        };
+        if driven(p, &a) {
+            let e = trial.get_or_insert_with(|| Editor::new(p.clone()));
+            let edits = e.edits_at(p.selected_stage(), a, p.workspace.time.into(), value, auto);
+            match edits.and_then(|ops| {
+                if !ops.is_empty() {
+                    e.manual(ops.clone())?;
+                }
+                Ok(ops)
+            }) {
+                Ok(ops) => result.extend(ops),
+                Err(err) => {
+                    d.error = err.into();
+                    d.cancel_preview();
+                    return None;
+                }
+            }
+        } else if (auto || !p.keys(&a).is_empty()) && lookup(&a).is_ok_and(|f| f.key) {
+            result.push(put(p, a, value));
+        } else {
+            result.push(Op::Set(a, value));
+        }
+    }
+    Some(result)
 }

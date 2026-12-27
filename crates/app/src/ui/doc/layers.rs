@@ -1,14 +1,13 @@
 use super::*;
 
 #[derive(Clone, Copy)]
-pub(super) enum Icon {
-    Add,
-    Remove,
+pub(in crate::ui) enum Icon {
     Eye(bool),
+    Lock(bool),
     Undo,
     Redo,
 }
-pub(super) fn icon(ui: &mut Ui, kind: Icon, label: &str, enabled: bool) -> Response {
+pub(in crate::ui) fn icon(ui: &mut Ui, kind: Icon, label: &str, enabled: bool) -> Response {
     let (r, res) = ui.allocate_exact_size(
         vec2(27., 26.),
         if enabled {
@@ -36,18 +35,23 @@ pub(super) fn icon(ui: &mut Ui, kind: Icon, label: &str, enabled: bool) -> Respo
         ));
     };
     match kind {
-        Icon::Add => {
-            painter.rect_stroke(r.shrink(5.), 2, pen, StrokeKind::Inside);
-            line(&[(-4., 0.), (4., 0.)]);
-            line(&[(0., -4.), (0., 4.)]);
-        }
-        Icon::Remove => {
-            line(&[(-6., -4.), (-5., 7.), (5., 7.), (6., -4.)]);
-            line(&[(-8., -5.), (8., -5.)]);
-            line(&[(-3., -7.), (3., -7.)]);
-            for x in [-2., 2.] {
-                line(&[(x, -2.), (x, 4.)]);
-            }
+        Icon::Lock(locked) => {
+            painter.rect_stroke(
+                Rect::from_center_size(c + vec2(0., 3.), vec2(13., 10.)),
+                2,
+                pen,
+                StrokeKind::Inside,
+            );
+            let x = if locked { 4. } else { 9. };
+            line(&[
+                (-4., -2.),
+                (-4., -6.),
+                (-2., -9.),
+                (x - 2., -9.),
+                (x, -6.),
+                (x, if locked { -2. } else { -5. }),
+            ]);
+            line(&[(0., 2.), (0., 5.)]);
         }
         Icon::Eye(visible) => {
             line(&[
@@ -90,7 +94,6 @@ impl Doc {
             .unwrap_or(0)
     }
     pub(in crate::ui) fn layers(&mut self, ui: &mut Ui) {
-        self.drawing_settings(ui);
         if !self.painting {
             self.thumbs
                 .update(ui.ctx(), self.editor.project(), self.revision);
@@ -101,56 +104,74 @@ impl Doc {
             ui.spacing_mut().button_padding.y = 1.;
         }
         ui.spacing_mut().item_spacing.y = if compact { 1. } else { 3. };
-        let heading = ui
-            .horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 2.;
-                let label = ui.label("レイヤーの不透明度");
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let add = icon(ui, Icon::Add, "レイヤーを追加", true);
-                    #[cfg(feature = "replay")]
-                    replay::mark("add", &add);
-                    if add.clicked() {
-                        self.add_layer();
-                    }
-                    let p = self.editor.project();
-                    if p.layers().len() > 1 {
-                        let label = format!("『{}』を削除", p.layers()[self.selected_index()].name);
-                        if icon(ui, Icon::Remove, &label, true).clicked() {
-                            self.edit(Edit::Delete);
-                        }
-                    }
-                });
-                label.id
-            })
-            .inner;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.;
+            let add = ui.menu_button("＋ 追加", |ui| self.layer_add_menu(ui));
+            #[cfg(feature = "replay")]
+            replay::mark("layer-add-menu", &add.response);
+            add.response.on_hover_text("レイヤーを追加");
+            ui.menu_button("…", |ui| self.layer_actions(ui))
+                .response
+                .on_hover_text("選んだレイヤーの操作");
+            self.reattach_button(ui);
+        });
         let i = self.selected_index();
         let l = &self.editor.project().layers()[i];
+        let opacity = l.uid().at("opacity");
+        let driven = motion::driven(self.editor.project(), &opacity);
         let mut alpha = self.opacity.unwrap_or_else(|| {
             self.editor
                 .project()
                 .opacity(l, self.editor.project().workspace.time)
         });
-        ui.spacing_mut().slider_width = (ui.available_width() - 75.).clamp(40., 160.);
-        if percent_slider(ui, &mut alpha, Some(heading), "レイヤーの不透明度") && !self.cancelled
+        if driven
+            && let Some(value) = self
+                .rows_for(vec![opacity.0])
+                .into_iter()
+                .find(|row| row.field.name == "opacity")
+                .and_then(|row| row.value.number().ok())
         {
-            self.opacity = Some(alpha);
-            self.refresh = true;
+            alpha = value.round() as u8;
+        }
+        ui.label("レイヤーの不透明度");
+        let changed = ui
+            .horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 3.;
+                ui.spacing_mut().slider_width = (ui.available_width() - 55.).clamp(32., 160.);
+                percent_slider(ui, &mut alpha, None, "レイヤーの不透明度")
+            })
+            .inner;
+        if changed && !self.cancelled {
+            if driven {
+                let op =
+                    theo_core::Op::Set(opacity.clone(), theo_core::Value::Number(alpha.into()));
+                nodes::correct(self, &[op], ui.input(|i| i.pointer.primary_down()));
+            } else {
+                self.opacity = Some(alpha);
+                self.refresh = true;
+            }
         }
         if !ui.input(|i| i.pointer.primary_down()) {
             self.cancelled = false;
             self.commit_opacity();
         }
+        nodes::button(self, ui, opacity);
         ui.spacing_mut().item_spacing.y = 0.;
-        ScrollArea::vertical().id_salt("rows").show(ui, |ui| {
+        ui.spacing_mut().scroll.dormant_handle_opacity = 0.85;
+        ui.spacing_mut().scroll.floating_width = 4.;
+        let rows = ScrollArea::vertical().id_salt("rows").animated(false);
+        rows.show(ui, |ui| {
             let p = self.editor.project();
             let n = p.layers().len();
             let row_h = if compact { 31. } else { 37. };
             let top = ui.cursor().top();
+            let mut lock = None;
             let mut select = None;
             let mut toggle = None;
             let mut edit = None;
             let mut commit = false;
             let mut rename = None;
+            let mut context = None;
             for (i, l) in p.layers().iter().enumerate().rev() {
                 let (rect, _) =
                     ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
@@ -200,15 +221,54 @@ impl Doc {
                 if eye.clicked() {
                     toggle = Some(l.id);
                 }
-                let thumb = Rect::from_center_size(at + vec2(59., 0.), vec2(48., 28.));
+                let mut lock_ui = ui.new_child(
+                    UiBuilder::new()
+                        .id_salt(("lock", l.id))
+                        .max_rect(Rect::from_center_size(at + vec2(45., 0.), vec2(27., 26.))),
+                );
+                if icon(
+                    &mut lock_ui,
+                    Icon::Lock(l.fixed),
+                    &format!(
+                        "『{}』の固定{}",
+                        l.name,
+                        if l.fixed { "を解除" } else { "" }
+                    ),
+                    true,
+                )
+                .clicked()
+                {
+                    lock = Some((l.uid(), !l.fixed));
+                }
+                let thumb = Rect::from_center_size(at + vec2(78., 0.), vec2(36., 24.));
                 painter.rect_filled(thumb, 1, Color32::WHITE);
-                if let Some(image) = self.thumbs.images.get(&l.id) {
+                if matches!(l.content, theo_core::Content::Scene3D) {
+                    let c = thumb.center();
+                    let top = c - vec2(0., 9.);
+                    let left = c - vec2(8., 4.);
+                    let right = c + vec2(8., -4.);
+                    let side = vec2(0., 10.);
+                    let edge = Stroke::new(1.3, DARK);
+                    painter.add(Shape::closed_line(
+                        vec![top, right, right + side, c + side, left + side, left],
+                        edge,
+                    ));
+                    for corner in [left, right, c + side] {
+                        painter.line_segment([c, corner], edge);
+                    }
+                } else if let Some(image) = self.thumbs.images.get(&l.id) {
+                    // 透明な所に中間色を敷き、白い光も黒い線も見分けられるようにする。
+                    painter.rect_filled(thumb, 1, Color32::from_gray(112));
                     painter.image(
                         image.id(),
                         thumb,
                         Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
                         Color32::WHITE,
                     );
+                } else {
+                    for x in [-6., 0., 6.] {
+                        painter.circle_filled(thumb.center() + vec2(x, 0.), 1.5, DARK);
+                    }
                 }
                 painter.rect_stroke(
                     thumb,
@@ -217,7 +277,7 @@ impl Doc {
                     StrokeKind::Inside,
                 );
                 let name_rect =
-                    Rect::from_min_max(rect.min + vec2(89., 4.), rect.max - vec2(4., 4.));
+                    Rect::from_min_max(rect.min + vec2(100., 4.), rect.max - vec2(4., 4.));
                 if selected && self.renaming {
                     let response = ui.place(
                         name_rect,
@@ -235,7 +295,7 @@ impl Doc {
                     }
                 } else {
                     let hit = ui.interact(
-                        Rect::from_min_max(rect.min + vec2(33., 0.), rect.max),
+                        Rect::from_min_max(rect.min + vec2(59., 0.), rect.max),
                         ui.scope_id().with(("row", l.id)),
                         Sense::click_and_drag(),
                     );
@@ -246,6 +306,9 @@ impl Doc {
                         if selected {
                             replay::mark("row", &hit);
                         }
+                    }
+                    if selected {
+                        context = Some(hit.clone());
                     }
                     if (hit.double_clicked() || hit.triple_clicked())
                         && hit
@@ -292,7 +355,10 @@ impl Doc {
                 ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
                 if ui.input(|i| i.pointer.primary_released()) {
                     self.drag_layer = None;
-                    if clip.expand(4.).contains(pos) && src != dest {
+                    if clip.expand(4.).contains(pos)
+                        && pos.y <= top + row_h * n as f32 + 4.
+                        && src != dest
+                    {
                         select = Some(p.layers()[src].id);
                         edit = Some(Edit::Move(dest));
                     }
@@ -315,6 +381,22 @@ impl Doc {
                     }
                 }
             }
+            if p.layers()
+                .iter()
+                .any(|l| l.stage == p.selected_stage() && l.content == theo_core::Content::Scene3D)
+            {
+                ui.separator();
+                scene::tree(self, ui);
+            }
+            if let Some(hit) = context {
+                hit.context_menu(|ui| self.layer_actions(ui));
+            }
+            if let Some((id, fixed)) = lock {
+                self.apply_ops(vec![theo_core::Op::Set(
+                    id.at("fixed"),
+                    theo_core::Value::Bool(fixed),
+                )]);
+            }
             if commit {
                 self.commit_name();
             }
@@ -327,6 +409,13 @@ impl Doc {
                 }
                 self.select([theo_core::Id(theo_core::Kind::Layer, id)]);
                 self.state.groups.clear();
+                if matches!(self.screen_id(), "canvas" | "scene") {
+                    self.state.screen = matches!(
+                        self.displayed().layers()[self.selected_index()].content,
+                        theo_core::Content::Scene3D
+                    )
+                    .then_some("scene");
+                }
             }
             if let Some(name) = rename {
                 self.rename = name;

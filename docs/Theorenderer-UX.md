@@ -82,7 +82,7 @@ UI配色を作品や描画用の色見本へ強制しない。キャンバス外
 
 ## 4　画面と操作の決定
 
-2026-12-25に本人の答えを反映した。具体的な配置と未決の細部は [Theorenderer-Layout.md](Theorenderer-Layout.md)。
+2026-12-25に決まったことを反映した。具体的な配置と未決の細部は [Theorenderer-Layout.md](Theorenderer-Layout.md)。
 
 | ID | 論点 | 状態 | 内容 | 前の扱い |
 |---|---|---|---|---|

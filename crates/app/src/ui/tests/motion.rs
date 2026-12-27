@@ -1,6 +1,6 @@
 use super::*;
 use theo_core::{Curve, Id as Target, Item, Kind, Op, Value};
-fn drag(h: &mut H, a: Pos2, b: Pos2) {
+pub(super) fn drag(h: &mut H, a: Pos2, b: Pos2) {
     h.hover_at(a);
     h.step();
     h.drag_at(a);
@@ -523,7 +523,7 @@ fn motion_path_storage() {
     let mut e = Editor::new(p);
     e.workspace().time = 0.5;
     assert_eq!(
-        crate::ui::motion::layer_point(e.project(), id, vec2(48., 35.)),
+        crate::ui::motion::layer_point(e.project(), e.project().layer(id).unwrap(), vec2(48., 35.)),
         [34., 34.]
     );
     e.manual(vec![Op::Stop(a.clone(), 0.5.into())]).unwrap();

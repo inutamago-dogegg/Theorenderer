@@ -650,6 +650,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "color_quant"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3d7b894f5411737b7867f4827955924d7c254fc9f4d91a6aad6b097804b1018b"
+
+[[package]]
 name = "concurrent-queue"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1364,6 +1370,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "gif"
+version = "0.14.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee8cfcc411d9adbbaba82fb72661cc1bcca13e8bba98b364e62b2dba8f960159"
+dependencies = [
+ "color_quant",
+ "weezl",
+]
+
+[[package]]
 name = "gl_generator"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1717,12 +1733,25 @@ checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
 dependencies = [
  "bytemuck",
  "byteorder-lite",
+ "color_quant",
+ "gif",
+ "image-webp",
  "moxcms",
  "num-traits",
  "png",
  "tiff",
  "zune-core",
  "zune-jpeg",
+]
+
+[[package]]
+name = "image-webp"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7c8d2831f3eb9706eeac62164959a288f12c047a3c53b353c6c00d5d60eb5c7f"
+dependencies = [
+ "byteorder-lite",
+ "quick-error",
 ]
 
 [[package]]
@@ -2927,8 +2956,13 @@ dependencies = [
  "glam",
  "gltf",
  "image",
+ "meshopt",
  "png",
  "pollster 0.4.0",
+ "read-fonts",
+ "serde_json",
+ "sha2",
+ "skrifa",
  "theo-core",
  "wgpu",
 ]
@@ -3349,9 +3383,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "theo-analysis"
+version = "0.1.0"
+dependencies = [
+ "image",
+]
+
+[[package]]
 name = "theo-assist"
 version = "0.1.0"
 dependencies = [
+ "image",
  "libc",
  "serde",
  "serde_json",
@@ -3371,6 +3413,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "theo-media"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "moxcms",
+ "theo-analysis",
+ "windows",
+]
+
+[[package]]
 name = "theorenderer"
 version = "0.1.0"
 dependencies = [
@@ -3380,6 +3432,7 @@ dependencies = [
  "egui_dock",
  "egui_kittest",
  "glam",
+ "image",
  "libc",
  "png",
  "pollster 0.4.0",
@@ -3388,8 +3441,10 @@ dependencies = [
  "rfd",
  "serde",
  "serde_json",
+ "theo-analysis",
  "theo-assist",
  "theo-core",
+ "theo-media",
  "windows",
 ]
 
@@ -4747,4 +4802,25 @@ dependencies = [
  "serde",
  "syn 3.0.10",
  "winnow",
+]
+
+[[package]]
+name = "float-cmp"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b09cf3155332e944990140d967ff5eceb70df778b34f77d8075db46e4704e6d8"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
+name = "meshopt"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4b87fa02c060ffe367138c480622816cd627418bec30fec71b20725fb9ba10a5"
+dependencies = [
+ "bitflags 2.13.2",
+ "cc",
+ "float-cmp",
+ "thiserror 2.0.24",
 ]

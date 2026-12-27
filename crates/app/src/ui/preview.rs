@@ -22,7 +22,13 @@ impl Load {
         }
         *slot = None;
     }
-    pub(super) fn show(slot: &mut Option<Self>, card: &mut Recent, ui: &Ui, r: Rect) {
+    pub(super) fn show(
+        slot: &mut Option<Self>,
+        gpu: Option<&Gpu>,
+        card: &mut Recent,
+        ui: &Ui,
+        r: Rect,
+    ) {
         let near = ui.clip_rect().expand2(vec2(0., r.height() * 0.5));
         if !near.intersects(r) {
             card.preview = None;
@@ -53,15 +59,39 @@ impl Load {
                 path: path.clone(),
                 rx,
             });
+            let handles = gpu.map(|g| (g.state.device.clone(), g.state.queue.clone()));
             std::thread::spawn(move || {
-                let image = storage::resume(&path)
-                    .ok()
-                    .map(|p| thumbnail(&p.project, size));
+                let image = storage::resume(&path).ok().map(|p| {
+                    let p = &p.project;
+                    if p.layers_in(p.selected_stage())
+                        .any(|l| l.content == theo_core::Content::Scene3D)
+                        && let Some((device, queue)) = handles
+                        && let Some(card) =
+                            scene_card(&render::Renderer::init(device, queue), p, size)
+                    {
+                        return card;
+                    }
+                    thumbnail(p, size)
+                });
                 let _ = tx.send(image);
                 ctx.request_repaint();
             });
         }
     }
+}
+
+// 平面の層だけでは、くり抜いた所から見える球や空が一覧で消える。
+fn scene_card(renderer: &render::Renderer, p: &Project, size: [usize; 2]) -> Option<ColorImage> {
+    let (w, h) = p.size();
+    let rgba = renderer.frame(p, p.workspace.time).ok()?;
+    let frame = image::RgbaImage::from_raw(w, h, rgba)?;
+    let card = image::imageops::resize(
+        &frame,
+        size[0] as u32,
+        size[1] as u32,
+        image::imageops::FilterType::Triangle,
+    );
+    Some(ColorImage::from_rgba_unmultiplied(size, card.as_raw()))
 }
 
 // Integrate premultiplied sRGB over each card pixel. Empty tiles need no work.
@@ -89,8 +119,11 @@ fn reduce<'a>(
     let mut tiles = std::collections::BTreeMap::new();
     for (l, alpha) in layers {
         let opacity = alpha as f32 / 65025.;
-        if let theo_core::Content::Vector(lines) = &l.content {
-            let pixels = theo_core::drawing::raster(lines, w, h);
+        let expanded = match &l.content {
+            theo_core::Content::Vector(lines) => Some(theo_core::drawing::raster(lines, w, h)),
+            _ => l.expanded_dots((w, h)),
+        };
+        if let Some(pixels) = expanded {
             let mut drawn = theo_core::Tiles::new();
             for (index, pixel) in pixels.into_iter().enumerate().filter(|(_, p)| p[3] != 0) {
                 let x = index as u32 % w;
@@ -107,6 +140,7 @@ fn reduce<'a>(
                     .or_insert_with(Vec::new)
                     .push((tile, opacity))
             }
+            continue;
         }
         for (&key, data) in l.tiles() {
             tiles
@@ -195,8 +229,19 @@ impl LayerImages {
         self.seen.retain(|id, _| self.images.contains_key(id));
         for layer in p.layers().iter().rev() {
             let tiles = layer.tiles();
-            let unchanged = if let theo_core::Content::Vector(lines) = &layer.content {
-                let stamp = theo_core::drawing::stamp(lines);
+            let unchanged = if matches!(&layer.content, theo_core::Content::Vector(_))
+                || layer.dot_size(p.size()).is_some()
+            {
+                let stamp = if let theo_core::Content::Vector(lines) = &layer.content {
+                    theo_core::drawing::stamp(lines)
+                } else {
+                    format!(
+                        "{:?}{:?}",
+                        layer.dot_size(p.size()),
+                        layer.values.get("filter")
+                    )
+                    .into_bytes()
+                };
                 let same = self.vectors.get(&layer.id) == Some(&stamp);
                 if !same {
                     self.vectors.insert(layer.id, stamp);
