@@ -142,6 +142,9 @@ fn nodes_500() {
         .find(|p| p.tab == crate::ui::nodes::tab())
         .unwrap();
     let mut h = Harness::builder()
+        .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+            p0::screen_state(),
+        ))
         .with_size(vec2(1280., 400.))
         .with_context_setup(style)
         .build_ui_state(move |ui, d: &mut Doc| (pane.draw)(d, ui), d);
@@ -166,6 +169,16 @@ fn nodes_500() {
     assert_eq!(h.state().editor.project().items(Kind::Node).count(), 500);
     if !cfg!(debug_assertions) {
         assert!(elapsed <= 1.0)
+    }
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/nodes");
+    fs::create_dir_all(&out).unwrap();
+    for width in [1280, 510] {
+        h.set_size(vec2(width as f32, 400.));
+        h.run_steps(5);
+        h.render()
+            .unwrap()
+            .save(out.join(format!("many-{width}.png")))
+            .unwrap();
     }
 }
 
@@ -367,6 +380,9 @@ fn nodes_shape_and_material() {
         .find(|p| p.tab == crate::ui::nodes::tab())
         .unwrap();
     let mut h = Harness::builder()
+        .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+            p0::screen_state(),
+        ))
         .with_size(vec2(960., 400.))
         .with_context_setup(style)
         .build_ui_state(move |ui, d: &mut Doc| (pane.draw)(d, ui), d);
@@ -406,6 +422,19 @@ fn nodes_shape_and_material() {
         h.run_steps(5);
         let _ = h.get_by_label("線を外す");
         let _ = h.get_by_label("複製");
+        let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/nodes");
+        fs::create_dir_all(&out).unwrap();
+        let kind = if label == "形" { "shape" } else { "material" };
+        for width in [1280, 510] {
+            h.set_size(vec2(width as f32, 400.));
+            h.run_steps(5);
+            h.get_by_label("全体を見る").click();
+            h.run_steps(5);
+            h.render()
+                .unwrap()
+                .save(out.join(format!("{kind}-{width}.png")))
+                .unwrap();
+        }
     }
 }
 
@@ -501,6 +530,7 @@ mod arrangement {
             assert_eq!(copies(&h)[1..], edited);
             let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/nodes");
             fs::create_dir_all(&out).unwrap();
+            drain(&h);
             h.render()
                 .unwrap()
                 .save(out.join(format!("street-{width}.png")))
@@ -522,6 +552,18 @@ mod arrangement {
             for (button, layout) in [("図形を追加", "格子"), ("文字を追加", "円")] {
                 press(&mut h, button);
                 press(&mut h, layout);
+                // 文字は右上、格子は足元に置き、立体の動きと見分ける。
+                let layer = doc(&h).selection()[0];
+                let (x, y) = if layout == "円" {
+                    (526., 114.)
+                } else {
+                    (110., 308.)
+                };
+                h.state_mut().doc.as_mut().unwrap().apply_ops(vec![
+                    Op::Set(layer.at("position.x"), Value::Number(x)),
+                    Op::Set(layer.at("position.y"), Value::Number(y)),
+                ]);
+                h.run_steps(4);
                 let f = frame(doc(&h).displayed());
                 let n = placement::generator(&f, doc(&h).selection()[0]).unwrap();
                 assert_eq!(
@@ -548,6 +590,7 @@ mod arrangement {
             assert_eq!(placement::poses(&frame(&reopened), node), copies(&h));
             assert_eq!(reopened.layers().len(), doc(&h).displayed().layers().len());
             assert!(doc(&h).error.is_empty(), "{}", doc(&h).error);
+            drain(&h);
             h.render()
                 .unwrap()
                 .save(out.join(format!("mixed-{width}.png")))
@@ -585,6 +628,7 @@ mod arrangement {
             assert_eq!(doc(&h).editor.project().workspace.time, 3.);
             click(&mut h, "中ほどへ");
             assert_eq!(doc(&h).editor.project().workspace.time, 1.5);
+            drain(&h);
             h.render()
                 .unwrap()
                 .save(out.join(format!("motion-{width}.png")))
@@ -734,6 +778,7 @@ fn join_picture() {
         );
     let shot = |h: &mut H, name: &str| {
         h.run_steps(6);
+        drain(h);
         h.render()
             .unwrap()
             .save(out.join(format!("{name}.png")))
@@ -1152,6 +1197,18 @@ fn join_picture() {
     h.run_steps(2);
     h.event(Event::Paste(code.into()));
     h.run_steps(4);
+    let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/nodes");
+    fs::create_dir_all(&shots).unwrap();
+    for (width, height) in [(900, 650), (1280, 800)] {
+        h.set_size(vec2(width as f32, height as f32));
+        h.state_mut().doc.as_mut().unwrap().fit();
+        h.run_steps(8);
+        drain(&h);
+        h.render()
+            .unwrap()
+            .save(shots.join(format!("formula-{width}.png")))
+            .unwrap();
+    }
     scroll_click(&mut h, "絵に反映");
     wait(&mut h, |s| {
         s.doc
@@ -1182,12 +1239,17 @@ fn join_picture() {
     for (w, height) in [(1280, 800), (900, 650)] {
         h.set_size(vec2(w as f32, height as f32));
         h.run_steps(8);
+        click(&mut h, "全体を表示");
+        assert!(h.query_all_by_label("線を外す").next().is_some());
+        h.run_steps(6);
+        drain(&h);
         let right = h.render().unwrap();
         assert_eq!(right.dimensions(), (w, height));
         right.save(pairs.join(format!("after-{w}.png"))).unwrap();
         ctrl(&mut h, Key::Z);
         h.run_steps(8);
         assert!(before == output(&h));
+        drain(&h);
         let left = h.render().unwrap();
         left.save(pairs.join(format!("before-{w}.png"))).unwrap();
         let mut pair = image::RgbaImage::new(w * 2, height);
@@ -1267,5 +1329,285 @@ fn nodes_layer_opacity_preview_and_return() {
     assert_eq!(
         read(h.state_mut().doc.as_mut().unwrap()),
         Value::Number(100.)
+    );
+}
+
+#[test]
+fn join_layer_list() {
+    fn object_row(h: &H) -> egui_kittest::Node<'_> {
+        // スクロール前は行が上下に隠れていても、一覧の列で識別できる。
+        let rows = doc(h).layer_rows_rect;
+        let mut matches = h.query_all_by_label("目印").filter(|n| {
+            n.accesskit_node().role() == accesskit::Role::Button
+                && rows.x_range().contains(n.rect().center().x)
+        });
+        let row = matches.next().expect("一覧に目印がない");
+        assert!(matches.next().is_none(), "一覧に目印が複数ある");
+        row
+    }
+
+    let path = root();
+    let folder = path.join("水辺");
+    let mut e = Editor::new(Project::new("水辺".into(), 320, 200).unwrap());
+    for i in 1u8..=10 {
+        let title = format!("水面{i}");
+        e.edit(if i == 1 {
+            Edit::Rename(title)
+        } else {
+            Edit::Add(title)
+        })
+        .unwrap();
+        e.workspace().brush.color = [48, 100 + i * 8, 185];
+        e.workspace().brush.diameter = 4.;
+        let y = 130. + f32::from(i) * 6.;
+        e.begin([10. + f32::from(i) * 5., y]).unwrap();
+        e.line([300. - f32::from(i) * 7., y - 3.]).unwrap();
+        e.finish(false);
+    }
+    let camera = Target(Kind::Camera, 1);
+    let sky = Target(Kind::Sky, 1);
+    let mut ops = vec![
+        Op::Create(Item::new(sky, Some(FIRST)).with("top", Value::Color([0.06, 0.27, 0.48, 1.]))),
+        Op::Set(FIRST.at("sky"), Value::Ref(Some(sky))),
+        Op::Create(
+            Item::new(Target(Kind::Material, 1), None)
+                .with("color", Value::Color([0.03, 0.45, 0.53, 1.])),
+        ),
+        Op::Create(
+            Item::new(Target(Kind::Material, 2), None)
+                .with("color", Value::Color([1., 0.24, 0.04, 1.])),
+        ),
+        Op::Create(Item::new(camera, Some(FIRST)).with("position.z", Value::Number(6.))),
+        Op::Set(FIRST.at("camera"), Value::Ref(Some(camera))),
+        Op::Layer(
+            Box::new(theo_core::Layer::screen(
+                11,
+                FIRST,
+                "岸辺".into(),
+                theo_core::Content::Scene3D,
+            )),
+            8,
+        ),
+    ];
+    for i in 1..=10 {
+        ops.push(Op::Create(
+            Item::new(Target(Kind::Object, i), Some(FIRST))
+                .with("name", Value::Text(format!("浮き{i}")))
+                .with("shape", Value::Choice("sphere".into()))
+                .with("size", Value::Vec3([0.48; 3]))
+                .with("position.x", Value::Number((i as f64 - 5.5) * 0.65))
+                .with("position.y", Value::Number((i as f64 * 0.7).sin() * 0.35)),
+        ));
+        let material = Target(Kind::Material, if i == 2 { 2 } else { 1 });
+        ops.push(Op::Create(
+            Item::new(Target(Kind::Binding, i), Some(FIRST))
+                .with("object", Value::Ref(Some(Target(Kind::Object, i))))
+                .with("material", Value::Ref(Some(material))),
+        ));
+    }
+    e.manual(ops).unwrap();
+    assert_eq!(
+        e.project()
+            .layers()
+            .iter()
+            .filter(|l| !l.tiles().is_empty())
+            .count(),
+        10
+    );
+    storage::Writer::new(folder.clone())
+        .submit(e.project(), Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let state = p0::screen_state();
+    let mut h = Harness::builder()
+        .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+            state.clone(),
+        ))
+        .with_step_dt(1. / 30.)
+        .with_size(vec2(1280., 800.))
+        .with_theme(Theme::Light)
+        .with_context_setup(style)
+        .build_ui_state(
+            studio_ui,
+            Studio::new(path.join("config"), path.join("projects"), Some(state)),
+        );
+    h.state_mut().open(folder);
+    h.run_steps(8);
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/join");
+    fs::create_dir_all(&out).unwrap();
+    click(&mut h, "全体を表示");
+    let target = Target(Kind::Object, 2);
+    click(&mut h, "浮き2");
+    assert_eq!(doc(&h).selection(), [target]);
+    assert_eq!(doc(&h).editor.project().workspace.selected, 11);
+    click(&mut h, "物の名前");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(4);
+    h.event(Event::Text("仮の名前".into()));
+    h.step();
+    key(&mut h, Key::Escape);
+    assert_eq!(doc(&h).selection(), [target]);
+    assert_eq!(
+        doc(&h)
+            .editor
+            .project()
+            .read_value(&target.at("name"))
+            .unwrap(),
+        Value::Text("浮き2".into())
+    );
+    click(&mut h, "物の名前");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(4);
+    h.event(Event::Text("目印".into()));
+    h.step();
+    drain(&h);
+    h.render()
+        .unwrap()
+        .save(out.join("layers-rename.png"))
+        .unwrap();
+    key(&mut h, Key::Enter);
+    assert_eq!(
+        doc(&h)
+            .editor
+            .project()
+            .read_value(&target.at("name"))
+            .unwrap(),
+        Value::Text("目印".into())
+    );
+    assert!(h.get_by_label("岸辺").rect().bottom() <= h.get_by_label("浮き1").rect().top());
+    assert!(h.get_by_label("浮き10").rect().bottom() <= h.get_by_label("水面8").rect().top());
+    // 物の選択で一覧がスクロールしているので、先頭の層を表示してから測る。
+    h.get_by_label("水面10").scroll_to_me();
+    h.run_steps(4);
+    let from = h.get_by_label("水面10").rect().center();
+    let to = h.get_by_label("水面9").rect().center_bottom() - vec2(0., 3.);
+    p0::drag(&mut h, from, to);
+    assert_eq!(doc(&h).editor.project().layers()[10].name, "水面9");
+    assert_eq!(doc(&h).editor.project().layers()[9].name, "水面10");
+    drain(&h);
+    h.render()
+        .unwrap()
+        .save(out.join("layers-reordered.png"))
+        .unwrap();
+    object_row(&h).scroll_to_me();
+    h.run_steps(15);
+    object_row(&h).click();
+    h.run_steps(4);
+    assert_eq!(doc(&h).selection(), [target]);
+    assert_eq!(doc(&h).editor.project().workspace.selected, 11);
+    click(&mut h, "高さを波で動かす");
+    h.run_steps(10);
+    scroll_click(&mut h, "新しい波をつなぐ");
+    assert_eq!(height(h.state_mut().doc.as_mut().unwrap()).1, "計算");
+    for (width, height) in [(1280, 800), (960, 600)] {
+        h.set_size(vec2(width as f32, height as f32));
+        h.run_steps(4);
+        click(&mut h, "全体を表示");
+        h.hover_at(pos2(400., 300.));
+        h.run_steps(12);
+        let opacity_bottom = h
+            .query_all_by_role(accesskit::Role::Slider)
+            .find(|n| n.accesskit_node().label().as_deref() == Some("レイヤーの不透明度"))
+            .unwrap()
+            .rect()
+            .bottom();
+        // 不透明度と一覧の間には「計算で動かす」がある。行の表示範囲を直接測る。
+        let rows = doc(&h).layer_rows_rect;
+        let top = rows.top();
+        let bottom = rows.bottom();
+        assert!(top >= opacity_bottom && bottom <= h.get_by_label("時間").rect().top());
+        let row = object_row(&h).rect();
+        assert!(row.top() >= top && row.bottom() <= bottom);
+        let row_rect = |name: &str| {
+            if name == "目印" {
+                row
+            } else {
+                h.get_by_label(name).rect()
+            }
+        };
+        let mut names = vec!["水面9".to_owned(), "水面10".to_owned(), "岸辺".to_owned()];
+        names.extend((1..=10).map(|i| {
+            if i == 2 {
+                "目印".to_owned()
+            } else {
+                format!("浮き{i}")
+            }
+        }));
+        let visible = names
+            .iter()
+            .filter(|n| {
+                let r = row_rect(n);
+                r.top() >= top && r.bottom() <= bottom
+            })
+            .count();
+        assert!(
+            rows.height() >= 5. * row.height(),
+            "{width}: 一覧 {rows:?} 選択行 {row:?}"
+        );
+        assert!(
+            visible >= 5,
+            "{width}: {visible}行 一覧 {rows:?} 選択行 {row:?}"
+        );
+        for name in &names {
+            let r = row_rect(name);
+            assert!(
+                r.bottom() <= top + 3. || r.top() >= top,
+                "{width}: {name} {r:?} 一覧 {rows:?}"
+            );
+        }
+        drain(&h);
+        let image = h.render().unwrap();
+        assert_eq!(image.dimensions(), (width, height));
+        image.save(out.join(format!("layers-{width}.png"))).unwrap();
+    }
+    scroll_click(&mut h, "波で動かすのをやめる");
+    assert!(doc(&h).editor.project().items(Kind::Wire).next().is_none());
+    ctrl(&mut h, Key::Z);
+    assert_eq!(height(h.state_mut().doc.as_mut().unwrap()).1, "計算");
+    h.set_size(vec2(1280., 800.));
+    h.run_steps(5);
+    h.get_by_label("振れ幅").scroll_to_me();
+    h.run_steps(15);
+    let input = doc(&h)
+        .editor
+        .project()
+        .items(Kind::Node)
+        .next()
+        .unwrap()
+        .id
+        .at("input");
+    let old = doc(&h).editor.project().read_value(&input).unwrap();
+    let start = h.get_by_label("振れ幅").rect().right_center() + vec2(22., 0.);
+    p0::drag(&mut h, start, start + vec2(32., 0.));
+    let before = doc(&h).editor.project().clone();
+    assert_ne!(before.read_value(&input).unwrap(), old);
+    super::references::open_wave_reference(&mut h);
+    key(&mut h, Key::Escape);
+    assert_eq!(doc(&h).screen_id(), "scene");
+    assert_eq!(doc(&h).selection(), [target]);
+    assert_eq!(doc(&h).editor.project().workspace.selected, 11);
+    let compared = doc(&h).editor.project().clone();
+    assert!(compared.layers() == before.layers());
+    assert_eq!(compared.read_value(&input), before.read_value(&input));
+    assert_eq!(compared.items(Kind::Reference).count(), 1);
+    ctrl(&mut h, Key::Z);
+    assert!(doc(&h).editor.project().same_art(&before));
+    ctrl(&mut h, Key::Y);
+    assert!(doc(&h).editor.project().same_art(&compared));
+    ctrl(&mut h, Key::S);
+    idle(&mut h);
+    let d = doc(&h);
+    assert!(d.error.is_empty(), "{}", d.error);
+    let saved = storage::open(&d.path).unwrap();
+    assert!(saved.same_art(d.editor.project()));
+    assert_eq!(saved.read_value(&input), before.read_value(&input));
+    assert_eq!(saved.workspace.selected, 11);
+    assert_eq!(saved.layers()[10].name, "水面9");
+    assert_eq!(saved.items(Kind::Reference).count(), 1);
+    assert!(
+        saved
+            .items(Kind::Wire)
+            .any(|w| w.address("to") == Ok(&target.at("position.y")))
     );
 }

@@ -76,6 +76,97 @@ pub(super) fn bounds(p: &Project, keys: &[Point]) -> (f64, f64) {
             (lo.min(key_time(p, k)), hi.max(key_time(p, k)))
         })
 }
+fn named(k: &Point) -> bool {
+    k.accent.as_ref().is_some_and(|a| !a.name.is_empty())
+}
+
+// 元の列で、動くキーと残るキーの境目だけを調べる。端数のある間隔も保つ。
+fn beat_delta(p: &Project, keys: &[Point], delta: f64) -> f64 {
+    let f = fps(p);
+    let moving: std::collections::BTreeSet<_> = keys.iter().map(|k| k.id).collect();
+    let mut frames = (delta * f).round();
+    let mut previous: Option<(Addr, f64, bool)> = None;
+    for k in points(p) {
+        let t = key_time(p, k);
+        let moves = moving.contains(&k.id);
+        if moves {
+            frames = frames.max(-(t * f + 1e-9).floor());
+        }
+        if let Some((addr, time, moved)) = previous
+            && addr == k.addr()
+            && moves != moved
+        {
+            let gap = (((t - time) * f - 1e-9_f64).ceil() - 1.).max(0.);
+            frames = if moves {
+                frames.max(-gap)
+            } else {
+                frames.min(gap)
+            };
+        }
+        previous = Some((k.addr(), t, moves));
+    }
+    // 名前のある時点は、同じ対象の別の列にあっても順序を保つ。
+    let anchor = &keys[0];
+    let start = key_time(p, anchor);
+    for k in points(p).filter(|k| k.target == anchor.target && named(k) && !moving.contains(&k.id))
+    {
+        let distance = (key_time(p, k) - start) * f;
+        let limit = ((distance.abs() - 1e-9).ceil() - 1.).max(0.);
+        if distance < 0. {
+            frames = frames.max(-limit);
+        } else if distance > 0. {
+            frames = frames.min(limit);
+        }
+    }
+    frames / f
+}
+
+fn tail(p: &Project, k: &Point) -> f64 {
+    let speed = p.motion_factor(k.target, "motion.speed");
+    let mut end = key_time(p, k);
+    if let Some(a) = k.accent.as_ref().filter(|a| !a.muted) {
+        let [shake, _, over, _] = a.amounts;
+        let mut offset = if shake.unwrap_or_default() != 0. {
+            1.
+        } else if over.unwrap_or_default() != 0. {
+            0.4
+        } else {
+            0.
+        };
+        for &(dt, _) in &a.fixes {
+            offset = f64::max(offset, dt);
+        }
+        end += offset / speed;
+    }
+    end
+}
+
+fn motion_end(p: &Project, moved: &[Point]) -> f64 {
+    let mut end = moved.iter().map(|k| tail(p, k)).fold(0., f64::max);
+    // 先の節目に結んだ追従も、移した列の末尾まで続く。
+    let by_id: std::collections::BTreeMap<_, _> = moved.iter().map(|k| (k.id, k)).collect();
+    for k in points(p) {
+        let Some(a) = k
+            .accent
+            .as_ref()
+            .filter(|a| !a.muted && a.amounts[3].unwrap_or_default() != 0.)
+        else {
+            continue;
+        };
+        let source = a
+            .after
+            .and_then(|id| points(p).find(|v| v.id == id))
+            .unwrap_or(k);
+        if let Some(last) = p.keys(&source.addr()).last()
+            && let Some(new_last) = by_id.get(&last.id)
+        {
+            end = end
+                .max((new_last.time.seconds() + 0.1) / p.motion_factor(k.target, "motion.speed"));
+        }
+    }
+    end
+}
+
 pub(super) fn transform(
     d: &mut Doc,
     mut keys: Vec<Point>,
@@ -83,10 +174,21 @@ pub(super) fn transform(
     pivot: Option<f64>,
     copy: bool,
     preview: bool,
+    shift: bool,
 ) {
     clear_collision(d);
     let p = d.editor.project();
     let f = fps(p);
+    let beat = !copy && pivot.is_none() && keys.len() == 1 && named(&keys[0]);
+    if beat && !shift {
+        let target = keys[0].target;
+        let start = key_time(p, &keys[0]);
+        keys.extend(
+            points(p)
+                .filter(|k| k.target == target && key_time(p, k) > start)
+                .cloned(),
+        );
+    }
     if !copy && pivot.is_none() {
         loop {
             let n = keys.len();
@@ -102,6 +204,15 @@ pub(super) fn transform(
                 break;
             }
         }
+    }
+    let delta = if beat {
+        beat_delta(p, &keys, delta)
+    } else {
+        delta
+    };
+    if beat && delta == 0. {
+        d.cancel_preview();
+        return;
     }
     let linked = keys
         .iter()
@@ -121,7 +232,7 @@ pub(super) fn transform(
         let t = key_time(p, k);
         let at = pivot.map_or(t + delta, |a| a + (t - a) * scale);
         let frame = (at * f).round();
-        let time = if linked {
+        let time = if beat || linked {
             t + (delta * f).round() / f
         } else {
             frame / f
@@ -149,7 +260,18 @@ pub(super) fn transform(
     if delta > 0. {
         keys.reverse()
     }
-    let ops = keys.into_iter().map(Op::PutKey).collect();
+    let mut ops = vec![];
+    if beat && delta > 0. {
+        let end = motion_end(p, &keys);
+        let len = ((end * f + 1e-9).floor() + 1.) / f;
+        if len > duration(p) + 1e-9 {
+            ops.push(Op::Set(
+                p.selected_stage().at("duration"),
+                Value::Time(len.into()),
+            ));
+        }
+    }
+    ops.extend(keys.into_iter().map(Op::PutKey));
     if preview {
         d.preview_ops(ops)
     } else {
@@ -239,7 +361,8 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
         graph(d, ui);
         return;
     }
-    let total = duration(p).max(points(p).map(|k| key_time(p, k)).fold(0., f64::max));
+    let original = duration(p).max(points(p).map(|k| key_time(p, k)).fold(0., f64::max));
+    let total = original.max(duration(timeline(d)));
     let f = fps(p);
     let m = &mut d.state.motion;
     let (r, res) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
@@ -250,6 +373,7 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
     }
     m.offset = m.offset.clamp(0., w * (m.zoom.max(1.) - 1.));
     let px = w * m.zoom.max(1.) / total as f32;
+    let drag_px = w * m.zoom.max(1.) / original as f32;
     let reveal = m.reveal.take();
     if reveal.is_some() {
         let now = p.workspace.time as f32 * px;
@@ -304,6 +428,11 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
     clip.min.y = y;
     let labels = painter.with_clip_rect(clip);
     let tracks = g.with_clip_rect(clip.intersect(body));
+    let cursor = x(p.workspace.time);
+    g.vline(cursor, y..=r.bottom(), Stroke::new(1.5, RED));
+    let moving_beat = matches!(d.state.motion.drag, Some(Drag::Move(_, None, false)))
+        && d.state.motion.selected.len() == 1
+        && selected(d).first().is_some_and(named);
     let mut select = None;
     for (i, a) in rows.iter().enumerate() {
         let cy = y + i as f32 * 25. + 12. - scroll;
@@ -328,7 +457,15 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
         {
             select = Some(a.0)
         }
-        for k in timeline(d).keys(a) {
+        let keys = timeline(d).keys(a);
+        let grabbed = if moving_beat {
+            keys.iter()
+                .position(|k| d.state.motion.selected.contains(&k.id))
+        } else {
+            None
+        };
+        let mut label_end = body.left();
+        for (index, k) in keys.iter().enumerate() {
             let c = pos2(x(key_time(p, k)), cy);
             if !body.contains(c) {
                 continue;
@@ -336,18 +473,44 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
             hits.push((k.id, c));
             if let Some(ac) = &k.accent {
                 if !ac.name.is_empty() {
-                    let right = c.x + 90. < r.right();
-                    tracks.text(
-                        c + vec2(if right { 10. } else { -10. }, 0.),
-                        if right {
-                            Align2::LEFT_CENTER
-                        } else {
-                            Align2::RIGHT_CENTER
-                        },
-                        &ac.name,
-                        font.clone(),
-                        DARK,
-                    );
+                    let text = tracks.layout_no_wrap(ac.name.clone(), font.clone(), DARK);
+                    let width = text.size().x;
+                    let prev = index
+                        .checked_sub(1)
+                        .map_or(body.left(), |i| x(key_time(p, &keys[i])) + 10.);
+                    let next = keys
+                        .get(index + 1)
+                        .map_or(body.right(), |k| x(key_time(p, k)) - 10.);
+                    let before = c.x - 10. - width;
+                    let after = c.x + 10.;
+                    let fits_left = before >= prev.max(label_end);
+                    let fits_right = after + width <= next.min(body.right());
+                    // 引いている印の左に名前を置き、矢印と現在位置の線を避ける。
+                    let prefer_left = grabbed.is_some_and(|i| index <= i)
+                        || (after..=after + width).contains(&cursor);
+                    let left_edge = if fits_left && (prefer_left || !fits_right) {
+                        Some(before)
+                    } else if fits_right {
+                        Some(after)
+                    } else {
+                        None
+                    };
+                    if let Some(start) = left_edge {
+                        let rect =
+                            Rect::from_min_size(pos2(start, cy - text.size().y * 0.5), text.size());
+                        tracks.rect_filled(rect.expand(1.), 2, PAPER);
+                        tracks.galley(rect.min, text, DARK);
+                        label_end = rect.right() + 4.;
+                    } else if grabbed == Some(index)
+                        || res.hover_pos().is_some_and(|q| q.distance(c) < 9.)
+                    {
+                        painter
+                            .with_clip_rect(Rect::from_min_max(r.min, pos2(left - 8., y)))
+                            .galley(r.min + vec2(5., 2.), text, DARK);
+                        if width > left - r.left() - 13. {
+                            res.clone().on_hover_text_at_pointer(ac.name.as_str());
+                        }
+                    }
                 }
                 if ac.after.is_some() {
                     tracks.circle_stroke(c, 9., Stroke::new(1.5, RED));
@@ -370,8 +533,6 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
             ));
         }
     }
-    let cursor = x(p.workspace.time);
-    g.vline(cursor, y..=r.bottom(), Stroke::new(1.5, RED));
     let (lo, hi) = bounds(p, &selected(d));
     // 秒数にかからない位置に置き、伸縮の取っ手と重なるときは取っ手を優先する。
     if lo >= hi || [lo, hi].iter().all(|&t| (x(t) - cursor).abs() >= 8.) {
@@ -391,7 +552,7 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
         return;
     }
     let m = &mut d.state.motion;
-    if res.drag_stopped() {
+    if res.drag_stopped() || ui.input(|i| !i.focused || i.key_pressed(Key::Escape)) {
         m.drag = None
     }
     let Some(q) = res.interact_pointer_pos() else {
@@ -408,7 +569,9 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
         } else if start.y < y {
             Drag::Scrub
         } else if let Some(&(id, _)) = hits.iter().find(|(_, c)| c.distance(start) < 9.) {
-            if !m.selected.contains(&id) {
+            if !res.clicked() && !mods.alt && points(p).any(|k| k.id == id && named(k)) {
+                m.selected = vec![id];
+            } else if !m.selected.contains(&id) {
                 if !mods.shift {
                     m.selected.clear()
                 }
@@ -440,8 +603,16 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
                 }
             }
             Some(Drag::Move(start, pivot, copy)) if !res.clicked() => {
-                let args = (((q.x - start.x) / px) as f64, *pivot, *copy);
-                transform(d, selected(d), args.0, args.1, args.2, true)
+                let args = (((q.x - start.x) / drag_px) as f64, *pivot, *copy);
+                transform(
+                    d,
+                    selected(d),
+                    args.0,
+                    args.1,
+                    args.2,
+                    true,
+                    ui.input(|i| i.modifiers.shift),
+                )
             }
             _ => {}
         }
@@ -581,5 +752,5 @@ pub(super) fn copy_selected(d: &mut Doc) -> bool {
 pub(super) fn paste(d: &mut Doc) {
     let keys = d.state.motion.copy.clone();
     let delta = d.editor.project().workspace.time - bounds(d.editor.project(), &keys).0;
-    transform(d, keys, delta, None, true, false)
+    transform(d, keys, delta, None, true, false, false)
 }

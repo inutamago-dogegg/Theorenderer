@@ -2,6 +2,8 @@
 
 実ウィンドウの `edit` では、道具を閉じる前と開き直した後に、キャンバス、道具、設定、レイヤー、資料の5枚が過不足なくそろうことを確認する。
 
+自動保存の後に保存を繰り返しても、開き直したときに整理済みの版を資料の移行失敗として扱わない。`storage/clips.rs` の `migration_uses_only_retained_revisions` で確認する（未実行）。
+
 [F0](base/ACCEPTANCE.md) ・ [F1](scene/ACCEPTANCE.md) ・ [F2](drawing/ACCEPTANCE.md) ・ [F3](motion/ACCEPTANCE.md) ・ [F4](nodes/ACCEPTANCE.md) ・ [F5](references/ACCEPTANCE.md) ・ [F6](compare/ACCEPTANCE.md)
 
 [製品要件](../docs/Theorenderer-P0.md)第1〜3節と[普通のキー](../docs/tasks/p0-motion-keys.md)に対応する。段階4の旧依頼にあった保存確認と復旧方法の選択は、更新後の R7・R9・D80 に従い設けない。実測、環境、未検証範囲は [検証記録](VALIDATION.md) を参照。
@@ -108,3 +110,12 @@ near_yellows で青だけが1違う2色を交互に描き、Alt で取った色�
 作品一覧で見本を読んで選べることを shots と walkthrough で、二枚の途中の構図を tests/night.txt、tests/birds.txt の stage で記録する。今回の追加分は未検証。
 
 - 白紙から二枚を作る（2回目、未実行）。drawing.rs の freehand_keeps_corners_and_pressure で折り返しと幅を保つ。replay の gallery と reopened、walkthrough の開いた直後と縮小図の表示後で層を見分けられるか確認する。
+
+
+### 資料を手元に残して作品を渡す
+
+未検証。設定と作品の場所に加え、THEORENDERER_SHELF に専用の一時フォルダを指定する。core の storage::clips の試験で、一画素の自作画像とメモを保存し、作品の全ファイルを読む。棚がない場合も絵と色が残り、旧作品の移行を中断しても元の内容を開けること。書き出しは private_references_stay_out_of_exports、依頼は only_confirmed_picture_reaches_work_folder で生成物を読む。
+
+## 資料を同じ記録で直す
+
+開いた記録の感想、囲み、同じ方法の測定を直し、同じ資料番号を保つ。連番は一件として別の作品で開ける。実装は `storage/clips.rs` と `ui/references`。保存待ちの入力は `references_revise_same_note`、一時棚の競合と連番は `storage::clips::tests` で確認する。未実行。

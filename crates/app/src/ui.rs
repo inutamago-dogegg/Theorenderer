@@ -95,9 +95,22 @@ pub fn run() -> eframe::Result {
         Box::new(|cc| {
             style(&cc.egui_ctx);
 
+            if env::var_os("THEORENDERER_REPLAY").is_some() {
+                for key in [
+                    "THEORENDERER_CONFIG",
+                    "THEORENDERER_PROJECTS",
+                    "THEORENDERER_SHELF",
+                ] {
+                    assert!(
+                        env::var_os(key).is_some_and(|dir| PathBuf::from(dir).is_absolute()),
+                        "試験の保存先が未指定です"
+                    );
+                }
+            }
             let settings = env::var_os("THEORENDERER_CONFIG")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| folder::native::settings().join("Theorenderer"));
+            theo_core::storage::clips::configure(settings.clone());
             let projects = env::var_os("THEORENDERER_PROJECTS")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| {
@@ -268,6 +281,8 @@ enum Exit {
 #[cfg(feature = "replay")]
 mod replay;
 struct Studio {
+    #[cfg(any(test, feature = "replay"))]
+    capture_location: bool,
     #[cfg(feature = "replay")]
     replay: Option<replay::Run>,
     config: PathBuf,
@@ -303,6 +318,10 @@ struct Studio {
 }
 impl eframe::App for Studio {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        #[cfg(feature = "replay")]
+        if self.replay.is_some() {
+            self.capture_location = true;
+        }
         self.show(ui);
         #[cfg(feature = "replay")]
         if let Some(mut r) = self.replay.take() {
@@ -355,6 +374,8 @@ impl Studio {
             after_save: false,
             #[cfg(feature = "replay")]
             replay: replay::Run::new(),
+            #[cfg(any(test, feature = "replay"))]
+            capture_location: false,
             quit: false,
             ime: false,
             ime_commit: None,
@@ -606,6 +627,12 @@ impl Studio {
                 }
                 if d.previewing() {
                     ctx.stop_dragging();
+                }
+                // egui は Esc の処理前に入力欄のフォーカスを外す。
+                if d.screen_id() == "scene"
+                    && ctx.memory(|m| m.had_focus_last_frame(Id::unique("scene-object-name")))
+                {
+                    return;
                 }
                 d.cancel()
             }
@@ -1057,6 +1084,10 @@ impl Studio {
         let mut open = false;
         if !d.solo {
             header(ui, |ui| {
+                if ui.available_width() < 700. && d.screen_id() == "references" {
+                    ui.spacing_mut().button_padding.x = 3.;
+                    ui.spacing_mut().item_spacing.x = 4.;
+                }
                 if dark_button(ui, "‹ 作品一覧").clicked() {
                     home = true
                 }
@@ -1132,6 +1163,28 @@ impl Studio {
             Panel::bottom("jobs").show(ui, |ui| d.job_list(ui));
         }
         if !d.solo || !d.error.is_empty() && d.hidden.is_none() {
+            let show_error =
+                !d.error.is_empty() && d.hidden.is_none() && self.dialog != Some(Dialog::Blocked);
+            let shelf_error = show_error && d.screen_id() == "references";
+            let warning = Color32::from_rgb(255, 155, 123);
+            if shelf_error {
+                // 復元ボタンの幅にかかわらず、再保存の手順まで読めるようにする。
+                let font = TextStyle::Body.resolve(ui.style());
+                // 字幅の狭い書体でも、長い通知を全角約36文字で折り返す。
+                let width = (ui.available_width() - 20.).max(1.).min(font.size * 36.);
+                let message = ui.painter().layout(d.error.clone(), font, warning, width);
+                Panel::bottom("reference-save-error")
+                    .exact_size(message.size().y + 8.)
+                    .resizable(false)
+                    .frame(
+                        Frame::new()
+                            .fill(DARK)
+                            .inner_margin(Margin::symmetric(10, 4)),
+                    )
+                    .show(ui, |ui| {
+                        ui.label(message);
+                    });
+            }
             Panel::bottom("status")
                 .exact_size(30.)
                 .resizable(false)
@@ -1159,17 +1212,12 @@ impl Studio {
                                 d.restore()
                             }
                         }
-                        if !d.error.is_empty()
-                            && d.hidden.is_none()
-                            && self.dialog != Some(Dialog::Blocked)
-                        {
-                            ui.add(
-                                Label::new(
-                                    RichText::new(&d.error).color(Color32::from_rgb(255, 155, 123)),
-                                )
-                                .truncate(),
-                            )
-                            .on_hover_text(&d.error);
+                        if shelf_error {
+                            return;
+                        }
+                        if show_error {
+                            ui.add(Label::new(RichText::new(&d.error).color(warning)).truncate())
+                                .on_hover_text(&d.error);
                         } else if d.restored {
                             ui.label(shortcut!("", "Zで続きに戻れます"));
                         } else if d.saving() {
@@ -1391,7 +1439,11 @@ fn fitted(ui: &Ui, name: &str, width: f32, size: f32) -> String {
 }
 fn reason(e: &std::io::Error) -> String {
     use std::io::ErrorKind::*;
-    if e.to_string() == storage::CONFLICT {
+    let message = e.to_string();
+    if message.starts_with("ほかの画面で資料") || message.starts_with("資料の情報") {
+        return message;
+    }
+    if message == storage::CONFLICT {
         return storage::CONFLICT.into();
     }
     match e.kind() {

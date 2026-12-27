@@ -33,7 +33,7 @@ impl Drop for Lease {
     }
 }
 impl Lease {
-    fn acquire(root: &Path) -> Result<Self> {
+    pub(super) fn acquire(root: &Path) -> Result<Self> {
         tiles::local(root)?;
         let mut options = File::options();
         options.read(true).write(true).create(true).truncate(false);
@@ -122,9 +122,25 @@ impl Writer {
         // 作品フォルダの別名は同じロックへまとめ、作品内のリンクは拒む。
         let root = root.canonicalize()?;
         tiles::local(&root.join("project.json"))?;
-        let lease = Lease::acquire(&root)?;
-        let state = resume(&root)?;
+        let mut lease = Lease::acquire(&root)?;
+        let mut state = resume(&root)?;
         lease.verify(&root)?;
+        if state.notice.is_none() {
+            match clips::migrate(&root, &lease, |_| Ok(())) {
+                Ok(false) => {}
+                result => {
+                    lease.expected = entries(&root)?;
+                    lease.watched = guard::watch(&root)?;
+                    state = resume(&root)?;
+                    if result.is_err() {
+                        state.notice=Some("資料を棚へ移し終えていません。作品を渡す前に、空きと資料を確認して開き直してください。".into());
+                    }
+                }
+            }
+        }
+        if state.notice.is_none() && state.project.items(Kind::Reference).any(clips::missing) {
+            state.notice = Some("この資料はこのパソコンにありません".into());
+        }
         Ok((Self::start(root, Some(lease)), state))
     }
     pub fn new(root: PathBuf) -> Self {

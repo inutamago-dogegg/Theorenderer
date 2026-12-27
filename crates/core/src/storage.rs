@@ -4,6 +4,7 @@ mod writer;
 use writer::Lease;
 pub use writer::{CONFLICT, Receipt, Writer};
 mod asset;
+pub mod clips;
 mod guard;
 mod parts;
 mod tidy;

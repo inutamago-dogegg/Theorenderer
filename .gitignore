@@ -7,3 +7,6 @@ dist-next/
 experiments/*/results*/
 experiments/*/viewer.html
 experiments/*/viewer-key.json
+
+# 試し描きの途中の写し。手元だけに残す
+/docs/images/final/

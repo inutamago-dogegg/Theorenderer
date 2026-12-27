@@ -132,6 +132,17 @@ fn choices(ui: &mut Ui, name: &str, current: &mut &'static str, values: &[&'stat
 }
 
 impl Search {
+    pub(super) fn shelf_match(&self, row: &str, removed: bool) -> bool {
+        self.anchor.is_none()
+            && self.hue.is_empty()
+            && self.light.is_empty()
+            && self.preference.is_empty()
+            && removed == self.words.split_whitespace().any(|w| w == "非表示")
+            && self
+                .words
+                .split_whitespace()
+                .all(|w| w == "非表示" || row.to_lowercase().contains(&w.to_lowercase()))
+    }
     pub(super) fn comparing(&self) -> bool {
         self.anchor.is_some()
     }
@@ -146,8 +157,11 @@ impl Search {
     pub(super) fn controls(&mut self, ui: &mut Ui, p: &Project) -> Option<KeyId> {
         ui.add(
             TextEdit::singleline(&mut self.words)
-                .hint_text("作品名・作者・出所・分類・言葉")
+                .hint_text("名前・言葉・ツール・非表示")
                 .desired_width(f32::INFINITY),
+        )
+        .on_hover_text(
+            "作品名、作者、出所、分類、言葉、ツール名で検索。隠した資料は「非表示」で探せます。",
         );
         if let Some((id, opposite)) = self.anchor {
             if let Ok(n) = p.item(id) {

@@ -11,6 +11,9 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
         Check("資料", |d| d.screen_id() == "references"),
         PasteReference,
         Check("貼り付け", |d| d.state.references.picture_ready()),
+        Check("貼り付け直後は記録なし", |d| {
+            d.editor.project().items(theo_core::Kind::Note).count() == 0
+        }),
         Click("ここを残す"),
         Check("最初の記録", |d| {
             d.editor.project().items(theo_core::Kind::Note).count() == 1

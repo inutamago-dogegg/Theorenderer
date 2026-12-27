@@ -164,7 +164,10 @@ pub(super) fn publish(
                             write(&path("workspace.json"), &bytes)?;
                         }
                         Step::Manifest => {
-                            let (project, files) = parts::save(root, p)?;
+                            p.validate().map_err(Error::other)?;
+                            let projected =
+                                clips::project(p, prefix.is_empty(), mode == Mode::Save)?;
+                            let (project, files) = parts::save_parts(root, &projected)?;
                             let m = Manifest {
                                 version: 2,
                                 files,
