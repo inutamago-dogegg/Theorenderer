@@ -376,6 +376,8 @@ fn references_save_notices_png() {
     let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/references");
     fs::create_dir_all(&out).unwrap();
     h.set_size(vec2(620., 800.));
+    // 幅を変えた後の配置でボタンの位置を取得する。
+    h.run_steps(5);
     click(&mut h, "言葉を添える");
     h.get_by_role(accesskit::Role::MultilineTextInput).click();
     h.step();
