@@ -1491,13 +1491,17 @@ fn join_layer_list() {
         click(&mut h, "全体を表示");
         h.hover_at(pos2(400., 300.));
         h.run_steps(12);
-        let top = h
+        let opacity_bottom = h
             .query_all_by_role(accesskit::Role::Slider)
             .find(|n| n.accesskit_node().label().as_deref() == Some("レイヤーの不透明度"))
             .unwrap()
             .rect()
             .bottom();
-        let bottom = h.get_by_label("時間").rect().top();
+        // 不透明度と一覧の間には「計算で動かす」がある。行の表示範囲を直接測る。
+        let rows = doc(&h).layer_rows_rect;
+        let top = rows.top();
+        let bottom = rows.bottom();
+        assert!(top >= opacity_bottom && bottom <= h.get_by_label("時間").rect().top());
         let row = h.get_by_label("目印").rect();
         assert!(row.top() >= top && row.bottom() <= bottom);
         let mut names = vec!["水面9".to_owned(), "水面10".to_owned(), "岸辺".to_owned()];
@@ -1518,7 +1522,10 @@ fn join_layer_list() {
         assert!(visible >= 5, "{width}: {visible}");
         for name in &names {
             let r = h.get_by_label(name.as_str()).rect();
-            assert!(r.bottom() <= top + 3. || r.top() >= top, "{width}: {name}");
+            assert!(
+                r.bottom() <= top + 3. || r.top() >= top,
+                "{width}: {name} {r:?} 一覧 {rows:?}"
+            );
         }
         drain(&h);
         let image = h.render().unwrap();

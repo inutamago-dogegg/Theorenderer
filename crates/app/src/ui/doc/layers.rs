@@ -171,7 +171,7 @@ impl Doc {
         if !objects.is_empty() && ui.available_height() >= row_h {
             rows = rows.max_height((ui.available_height() / row_h).floor() * row_h);
         }
-        rows.show(ui, |ui| {
+        let _rows = rows.show(ui, |ui| {
             let n = self.editor.project().layers().len();
             let top = ui.cursor().top();
             let mut lock = None;
@@ -482,5 +482,9 @@ impl Doc {
                 self.edit(action);
             }
         });
+        #[cfg(test)]
+        {
+            self.layer_rows_rect = _rows.inner_rect;
+        }
     }
 }

@@ -287,6 +287,10 @@ fn diamond(d: &mut Doc, ui: &mut Ui, row: &Row) {
         return;
     }
     let p = d.editor.project();
+    #[cfg(test)]
+    if row.field.name == "position.y" {
+        d.height_record_clip = ui.clip_rect();
+    }
     let addresses = || row.ids.iter().map(|id| id.at(row.field.name));
     let on = addresses().all(|a| !p.keys(&a).is_empty());
     let label = if on {

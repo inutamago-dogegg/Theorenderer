@@ -98,6 +98,11 @@ fn motion_screen() {
         h.get_by_label(record).hover();
         h.run_steps(2);
         let button = h.get_by_label(record).rect();
+        let clip = doc(&h).height_record_clip;
+        assert!(
+            clip.contains(button.center()),
+            "{w}×{height} 高さの記録ボタン {button:?} 設定欄 {clip:?}"
+        );
         click(&mut h, record);
         assert_eq!(
             doc(&h).editor.project().keys(&a).len(),

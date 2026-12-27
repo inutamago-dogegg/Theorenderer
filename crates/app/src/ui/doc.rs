@@ -109,6 +109,10 @@ pub(super) struct Doc {
     pub rect: Rect,
     #[cfg(test)]
     pub tools_rect: Rect,
+    #[cfg(test)]
+    pub layer_rows_rect: Rect,
+    #[cfg(test)]
+    pub height_record_clip: Rect,
     pub texture: Option<TextureId>,
     pub error: String,
     pub(super) writer: Writer,
@@ -202,6 +206,10 @@ impl Doc {
             rect: Rect::NOTHING,
             #[cfg(test)]
             tools_rect: Rect::NOTHING,
+            #[cfg(test)]
+            layer_rows_rect: Rect::NOTHING,
+            #[cfg(test)]
+            height_record_clip: Rect::NOTHING,
             texture: None,
             error: String::new(),
             pending: VecDeque::new(),
@@ -665,7 +673,10 @@ impl Doc {
         {
             self.auto_height = if self.screen_id() == "scene" && !scene::selected(self).is_empty() {
                 // タブと操作2行の下に、端の半端な行を除いても5行残す。
-                (1. - 270. / split.rect.height().max(1.)).clamp(0.25, 0.61)
+                // 時間を開いたときは、設定タブと分類の下に操作できる一行を残す。
+                let height = split.rect.height().max(1.);
+                let settings = if self.state.motion.open { 124. } else { 0. };
+                ((height - 270.).max(settings) / height).clamp(0.25, 0.61)
             } else {
                 0.49
             };
