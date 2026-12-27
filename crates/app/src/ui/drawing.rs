@@ -356,7 +356,14 @@ impl Doc {
         self.tool(Key::B);
     }
     pub(super) fn drawing_settings(&mut self, ui: &mut Ui) {
-        let height = (ui.available_height() - 100.).max(24.);
+        // 下の追加、見出し、スライダー、計算の4行と一覧の先頭行を残す。
+        let line = ui
+            .text_style_height(&TextStyle::Body)
+            .max(ui.text_style_height(&TextStyle::Button))
+            .ceil();
+        let controls = 4. * (line + 2.).max(22.) + 4.;
+        let height =
+            (ui.available_height() - ui.spacing().item_spacing.y - controls - 31.).max(24.);
         ScrollArea::vertical()
             .id_salt(("layer-details", self.editor.project().workspace.selected))
             .max_height(height)

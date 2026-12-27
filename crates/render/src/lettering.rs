@@ -44,6 +44,12 @@ pub(crate) fn register(input: &Input, steps: &mut Vec<Step>) {
     if let Some(l) = input.layer
         && matches!(l.content, Content::Image | Content::Text)
     {
+        // 並べる文字は先頭も含めて placement が描く。
+        if l.content == Content::Text
+            && theo_core::placement::generator(input.frame, l.uid()).is_some()
+        {
+            return;
+        }
         let v = resolved(input);
         let hash = asset(input, &v).map_or("", AssetFile::sha256);
         if l.content == Content::Image && hash.is_empty() {

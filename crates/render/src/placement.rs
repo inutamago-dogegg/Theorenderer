@@ -208,6 +208,13 @@ mod tests {
             ])
             .unwrap();
             let pixels = renderer.frame(e.project(), 0.).unwrap();
+            // 色だけを変えたので、縁の透明度も左右で一致する。
+            for row in pixels.as_chunks::<{ 128 * 4 }>().0 {
+                let (left, right) = row.split_at(64 * 4);
+                for (a, b) in left.chunks_exact(4).zip(right.chunks_exact(4)) {
+                    assert_eq!(a[3], b[3]);
+                }
+            }
             for side in 0..2 {
                 let mut visible = 0;
                 for row in pixels.as_chunks::<{ 128 * 4 }>().0 {
