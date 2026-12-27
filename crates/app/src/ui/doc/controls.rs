@@ -6,7 +6,7 @@ fn swatch(rgb: [u8; 3]) -> Color32 {
 
 impl Doc {
     pub(super) fn controls(&mut self, ui: &mut Ui) {
-        ui.spacing_mut().item_spacing.x = 5.;
+        ui.spacing_mut().item_spacing.x = ui.spacing().item_spacing.x.min(5.);
         ui.menu_button("表示", |ui| {
             for t in Tab::panes() {
                 let label = t.show_label();
@@ -64,7 +64,8 @@ impl Doc {
             && matches!(self.state.drawing.mode, "" | "grid");
         let b = &mut self.editor.workspace().brush;
         let before = (b.diameter, b.opacity);
-        ui.spacing_mut().slider_width = ((ui.available_width() - 492.) * 0.5).clamp(38., 155.);
+        // 筆と色のボタンは配置済み。見出しと数値欄を除いた残りを二等分する。
+        ui.spacing_mut().slider_width = ((ui.available_width() - 345.) * 0.5).clamp(38., 155.);
         let name = if b.erase {
             "消しゴムの太さ"
         } else {

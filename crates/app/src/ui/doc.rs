@@ -679,6 +679,11 @@ impl Doc {
     }
     pub fn toolbar(&mut self, ui: &mut Ui) {
         ui.horizontal_centered(|ui| {
+            if self.screen_id() == "canvas" && ui.available_width() < 1000. {
+                // 道具を替えても左側のボタンは動かさず、右端の数値欄まで残す。
+                ui.spacing_mut().button_padding.x = 3.;
+                ui.spacing_mut().item_spacing.x = 3.;
+            }
             ui.add_space(10.);
             for (undo, kind, label, enabled) in [
                 (

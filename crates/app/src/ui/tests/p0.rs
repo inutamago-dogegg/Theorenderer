@@ -499,6 +499,9 @@ fn shots() {
                     };
                     let bg = pixel(20., -8.);
                     let fill = pixel(20., 0.);
+                    if label == "ブラシの太さ" {
+                        assert!(r.width() > 120., "レールの測定位置が範囲外: {r:?}");
+                    }
                     let rail = pixel(120., 0.);
                     println!("{label} {scale}: {r:?} {bg:?} {fill:?} {rail:?}");
                     assert!(contrast(bg, fill) >= 3.);
