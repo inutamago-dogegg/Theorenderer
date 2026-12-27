@@ -1,4 +1,5 @@
 use super::*;
+use eframe::egui;
 
 mod sheet;
 const PREVIEW_FAILED: &str = "絵を作れませんでした。依頼文は残っています。文だけでも頼めます。";
