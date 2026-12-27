@@ -69,6 +69,7 @@ pub(super) fn features() -> Vec<Feature> {
     vec![
         scene::feature,
         crate::drawing::drawing,
+        crate::placement::feature,
         crate::effects::feature,
     ]
 }

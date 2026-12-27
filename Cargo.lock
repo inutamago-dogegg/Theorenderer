@@ -2959,8 +2959,10 @@ dependencies = [
  "meshopt",
  "png",
  "pollster 0.4.0",
+ "read-fonts",
  "serde_json",
  "sha2",
+ "skrifa",
  "theo-core",
  "wgpu",
 ]
@@ -3391,6 +3393,7 @@ dependencies = [
 name = "theo-assist"
 version = "0.1.0"
 dependencies = [
+ "image",
  "libc",
  "serde",
  "serde_json",

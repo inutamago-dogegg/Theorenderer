@@ -3,40 +3,72 @@ use super::*;
 #[test]
 #[ignore = "画面と作品を記録する"]
 fn walkthrough() {
+    run_picture(None);
+}
+
+#[test]
+fn final_picture_pearl() {
+    run_picture(Some((
+        "pearl",
+        include_str!("../../../../../tests/pearl.txt"),
+    )));
+}
+
+#[test]
+fn final_picture_cat() {
+    run_picture(Some(("cat", include_str!("../../../../../tests/cat.txt"))));
+}
+
+fn run_picture(work: Option<(&str, &str)>) {
     let path = root();
     let state = p0::screen_state();
     let mut h = Harness::builder()
+        .with_step_dt(1. / 30.)
         .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
             state.clone(),
         ))
-        .with_size(if std::env::var("WALK").as_deref() == Ok("narrow") {
-            vec2(820., 720.)
-        } else {
-            vec2(1280., 800.)
-        })
+        .with_size(
+            if work.is_none() && std::env::var("WALK").as_deref() == Ok("narrow") {
+                vec2(820., 720.)
+            } else {
+                vec2(1280., 800.)
+            },
+        )
         .with_theme(Theme::Light)
         .with_context_setup(style)
         .build_ui_state(
             studio_ui,
             Studio::new(path.join("config"), path.join("projects"), Some(state)),
         );
-    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/core");
-    let script = match std::env::var("WALK").as_deref() {
-        Ok("night") => format!(
-            "{}{}",
-            include_str!("../../../../../tests/night.txt"),
-            "click 案を比べる\nclick 別の案を作る\nopacity 58\nshot 07\nclick 案を捨てる\nclick 作品に戻る\nctrl S\nopen\nshot 08"
-        ),
-        Ok("birds") => format!(
-            "{}{}",
-            include_str!("../../../../../tests/birds.txt"),
-            "click 案を比べる\nclick 別の案を作る\nopacity 58\nshot 11\nclick 案を捨てる\nclick 作品に戻る\nctrl S\nopen\nshot 12"
-        ),
-        Ok("narrow") => "sample 天窓海岸\nshot 15".to_string(),
-        _ => "sample 天窓海岸\nshot 14".to_string(),
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/images")
+        .join(if work.is_some() { "final" } else { "core" });
+    fs::create_dir_all(&out).unwrap();
+    let mut start_frame = None;
+    let mut moving_frame = None;
+    let mut timeline_frame = None;
+    let mut dark: Option<Project> = None;
+    let script = if let Some((_, input)) = work {
+        input.to_owned()
+    } else {
+        match std::env::var("WALK").as_deref() {
+            Ok("night") => format!(
+                "{}{}",
+                include_str!("../../../../../tests/night.txt"),
+                "click 案を比べる\nclick 別の案を作る\nopacity 58\nshot 07\nclick 案を捨てる\nclick 作品に戻る\nctrl S\nopen\nshot 08"
+            ),
+            Ok("birds") => format!(
+                "{}{}",
+                include_str!("../../../../../tests/birds.txt"),
+                "click 案を比べる\nclick 別の案を作る\nopacity 58\nshot 11\nclick 案を捨てる\nclick 作品に戻る\nctrl S\nopen\nshot 12"
+            ),
+            Ok("narrow") => "sample 天窓海岸\nshot 15".to_string(),
+            _ => "sample 天窓海岸\nshot 14".to_string(),
+        }
     };
     for line in script.lines().filter(|l| !l.is_empty()) {
         println!("{line}");
+        let started = Instant::now();
         let (op, value) = line.split_once(' ').unwrap_or((line, ""));
         match op {
             "sample" => {
@@ -59,6 +91,12 @@ fn walkthrough() {
                 click(&mut h, "新しい作品");
                 h.event(Event::Text(value.into()));
                 h.run_steps(4);
+                if let Some((name, _)) = work {
+                    h.render()
+                        .unwrap()
+                        .save(out.join(format!("{name}-00-create-ui.png")))
+                        .unwrap();
+                }
                 click(&mut h, &format!("「{value}」を作成"));
                 wait(&mut h, |s| s.doc.is_some());
                 println!("PATH {}", doc(&h).path.display());
@@ -66,6 +104,92 @@ fn walkthrough() {
             "click" => click(&mut h, value),
             "key" => key(&mut h, Key::from_name(value).unwrap()),
             "ctrl" => ctrl(&mut h, Key::from_name(value).unwrap()),
+            "animate" | "revise" | "lower" => {
+                let revising = op != "animate";
+                let object = value == "高さ";
+                let d = doc(&h);
+                let p = d.editor.project();
+                assert_eq!(
+                    p.items(theo_core::Kind::Object).count(),
+                    usize::from(object)
+                );
+                let target = if object {
+                    d.selection()[0].at("position.y")
+                } else {
+                    let base = dark.as_ref().unwrap().layers();
+                    assert!(p.layers().starts_with(base), "光を描く前の猫が変わった");
+                    assert_eq!(p.layers().len(), base.len() + 1);
+                    assert_eq!(d.selected_index(), base.len(), "目の光だけを動かす");
+                    p.layers()[d.selected_index()].uid().at("opacity")
+                };
+                if revising {
+                    assert_eq!(p.keys(&target).len(), 2);
+                } else {
+                    click(&mut h, &format!("{value}をここから記録"));
+                    assert_eq!(doc(&h).editor.project().keys(&target).len(), 1);
+                }
+                key(&mut h, Key::End);
+                let at = if object {
+                    h.get_by_label("高さ").rect().center()
+                } else {
+                    h.get_by_label("不透明度を今の値で固定して全キーを削除")
+                        .rect()
+                        .left_center()
+                        - vec2(24., 0.)
+                };
+                let dx = match (object, revising) {
+                    (true, false) => 20.,
+                    (false, false) => -64.,
+                    (true, true) if op == "lower" => -8.,
+                    (true, true) => -10.,
+                    (false, true) => -260.,
+                };
+                let before = doc(&h).editor.project().clone();
+                super::motion::drag(&mut h, at, at + vec2(dx, 0.));
+                let after = doc(&h).editor.project().clone();
+                let keys = after.keys(&target);
+                assert_eq!(keys.len(), 2);
+                assert_eq!(keys[0].time.seconds(), 0.);
+                assert_eq!(keys[1].time.seconds(), before.workspace.time);
+                let from = keys[0].value.number().unwrap();
+                let to = keys[1].value.number().unwrap();
+                assert!(if object { to > from } else { to < from });
+                if revising {
+                    assert_eq!(keys[0], before.keys(&target)[0]);
+                    if object {
+                        assert!(to < before.keys(&target)[1].value.number().unwrap());
+                    } else {
+                        assert_eq!(to, 0.);
+                    }
+                }
+                ctrl(&mut h, Key::Z);
+                let undone = doc(&h).editor.project();
+                assert_eq!(undone.keys(&target), before.keys(&target));
+                assert!(
+                    undone.layers() == before.layers(),
+                    "終点を戻すと絵が変わった"
+                );
+                ctrl(&mut h, Key::Y);
+                assert!(
+                    after.same_art(doc(&h).editor.project()),
+                    "動きをやり直せない"
+                );
+                key(&mut h, Key::Home);
+                click(&mut h, "全体を表示");
+            }
+            "play" | "middle" => {
+                let before = doc(&h).displayed().workspace.time;
+                key(&mut h, Key::Space);
+                assert!(doc(&h).state.playing);
+                h.run_steps(if op == "middle" { 92 } else { 24 });
+                key(&mut h, Key::Space);
+                assert!(!doc(&h).state.playing);
+                let stopped = doc(&h).displayed().workspace.time;
+                assert!(stopped > before);
+                if op == "middle" {
+                    assert!((2.5..3.5).contains(&stopped), "{stopped}");
+                }
+            }
             "opacity" => {
                 h.query_all_by_label("不透明度")
                     .find(|n| n.accesskit_node().role() == accesskit::Role::Slider)
@@ -86,6 +210,7 @@ fn walkthrough() {
                 println!("{:?}", doc(&h).displayed().workspace.brush.color);
             }
             "move" | "ink" => {
+                let before = work.map(|_| doc(&h).editor.project().clone());
                 let v: Vec<f32> = value
                     .split_whitespace()
                     .map(|s| s.parse().unwrap())
@@ -116,6 +241,12 @@ fn walkthrough() {
                 }
                 h.drop_at(*points.last().unwrap());
                 h.run_steps(4);
+                if let Some(before) = before {
+                    assert!(
+                        !before.same_art(doc(&h).editor.project()),
+                        "描けなかった入力 {line}"
+                    );
+                }
             }
             "shot" | "stage" => {
                 idle(&mut h);
@@ -133,10 +264,24 @@ fn walkthrough() {
                 }
                 h.hover_at(pos2(1., 1.));
                 h.run_steps(4);
-                h.render()
-                    .unwrap()
-                    .save(out.join(format!("{value}-ui.png")))
-                    .unwrap();
+                let screen = h.render().unwrap();
+                screen.save(out.join(format!("{value}-ui.png"))).unwrap();
+                if matches!(value, "pearl-34-start" | "pearl-35-moving" | "pearl-36-end") {
+                    click(&mut h, "＋ 追加");
+                    let text = h.get_by_label("文字を重ねる").rect();
+                    let cel = h.get_by_label("このコマだけ描く").rect();
+                    assert!(text.y_range().contains(cel.center().y), "{text:?} {cel:?}");
+                    assert!(text.right() <= cel.left());
+                    click(&mut h, "＋ 追加");
+                }
+                if matches!(
+                    value,
+                    "pearl-19-moving" | "pearl-27-moving" | "pearl-35-moving"
+                ) {
+                    // 真珠の下半分に青い位置ガイドが重なっていない。
+                    let center = screen.get_pixel(539, 326).0;
+                    assert!(center[0] > 180, "{center:?}");
+                }
                 let d = doc(&h);
                 if op == "stage" {
                     assert!(d.error.is_empty(), "{}", d.error);
@@ -149,6 +294,41 @@ fn walkthrough() {
                     );
                 }
                 let p = d.displayed();
+                if value == "pearl-20-end" {
+                    let ball = p.items(theo_core::Kind::Object).next().unwrap().id;
+                    let height = p.keys(&ball.at("position.y"))[1].value.number().unwrap();
+                    assert!((0.5..1.4).contains(&height), "{height}");
+                }
+                if value == "cat-01-dark" {
+                    dark = Some(p.clone());
+                }
+                // 画面で作った下絵と動きを、前回の写しを上書きせずに残す。
+                if work.is_some()
+                    && (value.contains("-01-")
+                        || value == "pearl-09-height"
+                        || value.contains("-17-")
+                        || value.contains("-25-")
+                        || value.contains("-33-")
+                        || value.contains("-41-")
+                        || value.ends_with("-end"))
+                {
+                    for n in 1.. {
+                        let dir = out.join(format!("{value}-v{n}"));
+                        if dir.exists() {
+                            if storage::open(&dir).is_ok_and(|old| old.same_art(p)) {
+                                break;
+                            }
+                            continue;
+                        }
+                        storage::Writer::new(dir.clone())
+                            .submit(p, Mode::Create)
+                            .recv()
+                            .unwrap()
+                            .unwrap();
+                        assert!(storage::open(&dir).unwrap().same_art(p));
+                        break;
+                    }
+                }
                 println!(
                     "{:?} {:?} {} {} {:?}",
                     d.rect,
@@ -159,6 +339,18 @@ fn walkthrough() {
                 );
                 let gpu = h.state().gpu.as_ref().unwrap();
                 let rgba = gpu.renderer.frame(p, p.workspace.time).unwrap();
+                if value.ends_with("-timeline") {
+                    timeline_frame = Some(rgba.clone());
+                } else if value.ends_with("-45-end") {
+                    assert!(
+                        timeline_frame.take().as_ref() == Some(&rgba),
+                        "時間欄を閉じると末尾の絵が変わった"
+                    );
+                }
+                if matches!(value, "cat-12-end" | "cat-20-end") {
+                    let base = gpu.renderer.frame(dark.as_ref().unwrap(), 0.).unwrap();
+                    assert!(rgba == base, "消灯後に目の光が残ったか、下絵が変わった");
+                }
                 let (w, ht) = p.size();
                 let mut enc = png::Encoder::new(
                     fs::File::create(out.join(format!("{value}.png"))).unwrap(),
@@ -168,6 +360,27 @@ fn walkthrough() {
                 enc.set_color(png::ColorType::Rgba);
                 enc.write_header().unwrap().write_image_data(&rgba).unwrap();
                 if op == "stage" {
+                    if value.ends_with("-return") {
+                        assert!(
+                            start_frame.as_ref() == Some(&rgba),
+                            "再開後に最初の絵が変わった"
+                        );
+                    } else if value.ends_with("-start") {
+                        start_frame = Some(rgba);
+                    } else if value.ends_with("-moving") || value.ends_with("-end") {
+                        assert!(
+                            start_frame.as_ref().is_some_and(|first| *first != rgba),
+                            "{value} で絵が動いていない"
+                        );
+                        if value.ends_with("-moving") {
+                            moving_frame = Some(rgba);
+                        } else {
+                            assert!(
+                                moving_frame.take().is_some_and(|mid| mid != rgba),
+                                "再生途中と末尾が同じ絵になった"
+                            );
+                        }
+                    }
                     continue;
                 }
                 let device = &gpu.state.device;
@@ -235,6 +448,7 @@ fn walkthrough() {
                         .is_none()
                 );
                 let before = doc(&h).displayed();
+                let saved_art = work.map(|_| before.clone());
                 let time = before.workspace.time;
                 let saved = h
                     .state()
@@ -250,22 +464,47 @@ fn walkthrough() {
                 wait(&mut h, |s| {
                     s.doc.is_none() && s.recent.iter().any(|r| r.preview.is_some())
                 });
-                let list = if std::env::var("WALK").as_deref() == Ok("night") {
-                    "22-list"
+                let list = if ["-21", "-29", "-37", "-46"]
+                    .iter()
+                    .any(|suffix| value.ends_with(*suffix))
+                {
+                    format!("{value}-list")
+                } else if !value.is_empty() {
+                    format!("{value}-13-list")
+                } else if let Some((name, _)) = work {
+                    format!("{name}-05-list")
+                } else if std::env::var("WALK").as_deref() == Ok("night") {
+                    "22-list".into()
                 } else {
-                    "25-list"
+                    "25-list".into()
                 };
-                h.render()
-                    .unwrap()
-                    .save(out.join(format!("{list}-ui.png")))
-                    .unwrap();
+                let gallery = h.render().unwrap();
+                gallery.save(out.join(format!("{list}-ui.png"))).unwrap();
+                if value == "pearl-21" {
+                    // 一覧の空が白い穴に戻っていないか、窓の左寄りを見る。
+                    let sky = gallery.get_pixel(245, 285).0;
+                    assert!(sky[0] < 245 && sky[2] > 120, "{sky:?}");
+                }
+
                 click(&mut h, &label);
                 wait(&mut h, |s| s.doc.is_some());
                 assert_eq!(dir, doc(&h).path);
-                let first = if list == "22-list" {
-                    "29-night"
+                let first = if let Some(name) = value.strip_suffix("-46") {
+                    format!("{name}-47")
+                } else if let Some(name) = value.strip_suffix("-37") {
+                    format!("{name}-38")
+                } else if let Some(name) = value.strip_suffix("-29") {
+                    format!("{name}-30")
+                } else if let Some(name) = value.strip_suffix("-21") {
+                    format!("{name}-22")
+                } else if !value.is_empty() {
+                    format!("{value}-14")
+                } else if let Some((name, _)) = work {
+                    format!("{name}-06")
+                } else if list == "22-list" {
+                    "29-night".into()
                 } else {
-                    "30-birds"
+                    "30-birds".into()
                 };
                 h.render()
                     .unwrap()
@@ -277,6 +516,9 @@ fn walkthrough() {
                         .is_some_and(|d| d.thumbs.images.len() == d.editor.project().layers().len())
                 });
                 let reopened = doc(&h).displayed();
+                if let Some(art) = saved_art {
+                    assert!(art.same_art(reopened), "開き直すと層や動きが変わった");
+                }
                 assert_eq!(reopened.workspace.time, time);
                 let actual = h
                     .state()
@@ -289,6 +531,9 @@ fn walkthrough() {
                 assert!(saved == actual, "開き直すと絵が変わった");
             }
             _ => panic!("{line}"),
+        }
+        if work.is_some() && !matches!(op, "stage" | "shot") {
+            println!("{line} 試験の処理時間 {:?}", started.elapsed());
         }
     }
 }
@@ -366,6 +611,7 @@ fn add_above_scene_and_return_to_object() {
         key(&mut h, Key::W);
         assert_eq!(doc(&h).selection(), object);
         assert_eq!(doc(&h).selected_index(), 0);
+        click(&mut h, "＋ 追加");
         click(&mut h, button);
         assert_eq!(doc(&h).screen_id(), "canvas");
         assert_eq!(doc(&h).selected_index(), 2);

@@ -50,6 +50,125 @@ fn reply(edits: Vec<Json>) -> Reply {
     .unwrap()
 }
 #[test]
+fn only_confirmed_picture_reaches_work_folder() {
+    let mut e = editor();
+    let project = root("private-project");
+    let mut ops = vec![];
+    let mut pictures = vec![];
+    for (n, name) in [(1, "選んだ絵"), (2, "外した絵")] {
+        let id = Id(Kind::Reference, n);
+        let asset = Id(Kind::Asset, n);
+        let note = Id(Kind::Note, n);
+        let path = project.join(format!("{name}.png"));
+        let pixel: [u8; 4] = if n == 1 {
+            [255, 0, 0, 255]
+        } else {
+            [0, 255, 0, 255]
+        };
+        image::RgbaImage::from_pixel(8, 8, image::Rgba(pixel))
+            .save(&path)
+            .unwrap();
+        pictures.push(fs::read(&path).unwrap());
+        ops.push(
+            storage::import_asset(
+                &project,
+                &path,
+                Item::new(asset, None).with("type", Value::Choice("image".into())),
+            )
+            .unwrap()
+            .finish()
+            .unwrap(),
+        );
+        ops.push(Op::Create(
+            Item::new(id, None)
+                .with("name", Value::Text(name.into()))
+                .with("asset", Value::Ref(Some(asset)))
+                .with("type", Value::Choice("image".into()))
+                .with("path", Value::Text(format!("手元/{name}.png")))
+                .with("author", Value::Text("  青印  ".into()))
+                .with("preference", Value::Text("個別の評価".into())),
+        ));
+        ops.push(Op::Create(
+            Item::new(note, None)
+                .with("reference", Value::Ref(Some(id)))
+                .with("memo", Value::Text(format!("観察した箇所{name}"))),
+        ));
+        ops.push(Op::Create(
+            Item::new(Id(Kind::Measurement, n), None)
+                .with("reference", Value::Ref(Some(id)))
+                .with("note", Value::Ref(Some(note)))
+                .with("summary", Value::Text(format!("測定の要約{name}"))),
+        ));
+    }
+    ops.push(Op::Set(
+        L.at("name"),
+        Value::Text("観察した箇所外した絵".into()),
+    ));
+    e.manual(ops).unwrap();
+    let mut d = draft(&e, &[]);
+    let hidden = pictures.pop().unwrap();
+    let chosen = pictures.pop().unwrap();
+    d.pictures.push(Picture {
+        png: chosen.clone(),
+        depicts: Set::from([L]),
+    });
+    d.pictures.push(Picture {
+        png: hidden.clone(),
+        depicts: Set::from([Id(Kind::Reference, 2)]),
+    });
+    let r = d.prepare().unwrap();
+    let work = root("pictures");
+    runner::write_request(&work, &r, &mut Command::new("unused")).unwrap();
+    assert_eq!(fs::read_dir(&work).unwrap().count(), 3);
+    let sent = fs::read(work.join("frame-0.png")).unwrap();
+    assert_eq!(sent, chosen);
+    assert!(
+        image::load_from_memory(&sent)
+            .unwrap()
+            .into_rgba8()
+            .pixels()
+            .all(|pixel| pixel.0 == [255, 0, 0, 255])
+    );
+    assert_eq!(
+        fs::read_to_string(work.join("request.txt")).unwrap(),
+        r.prompt()
+    );
+    let copy = r.without_images();
+    assert!(copy.images().is_empty());
+    assert_eq!(
+        copy.prompt(),
+        fs::read_to_string(work.join("request.txt")).unwrap()
+    );
+    assert!(!contains_local_path("https://example.invalid/art"));
+    for file in fs::read_dir(&work).unwrap() {
+        let bytes = fs::read(file.unwrap().path()).unwrap();
+        assert!(!bytes.windows(hidden.len()).any(|w| w == hidden));
+        for secret in [
+            "選んだ絵",
+            "外した絵",
+            "手元/",
+            "青印",
+            "個別の評価",
+            "観察した箇所",
+            "測定の要約",
+        ] {
+            assert!(!String::from_utf8_lossy(&bytes).contains(secret));
+        }
+    }
+    for words in [
+        "場所は /home/example/art.png",
+        "D:/art/sky.png",
+        "ここを見て FILE:///art.png",
+        "青印の絵を見て",
+        "観察した箇所外した絵",
+    ] {
+        let mut d = draft(&e, &[]);
+        d.words = words.into();
+        assert!(d.prepare().is_err());
+    }
+}
+
+#[test]
 fn filtered_data() {
     let mut e = editor();
     let id = Id(Kind::Object, 1);

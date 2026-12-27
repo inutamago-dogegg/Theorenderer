@@ -125,6 +125,7 @@ pub(super) struct Doc {
     pub(super) thumbs: preview::LayerImages,
     hex: String,
     hue: f32,
+    auto_height: f32,
     last_scale: Option<f32>,
     other: (f32, u8),
     places: Vec<panes::Place>,
@@ -180,6 +181,7 @@ impl Doc {
             hidden: None,
             attempted: Pos2::ZERO,
             hue: 0.,
+            auto_height: layout["autoHeight"].as_f64().unwrap_or(0.49) as f32,
             last_scale: None,
             places: serde_json::from_value(layout["places"].clone()).unwrap_or_default(),
             other: serde_json::from_value(layout["other"].clone()).unwrap_or((12., 255)),
@@ -251,6 +253,7 @@ impl Doc {
     }
     pub fn reset(&mut self) {
         self.dock = initial();
+        self.auto_height = 0.49;
         self.places.clear();
         self.solo = false;
     }
@@ -349,6 +352,7 @@ impl Doc {
     }
     fn layout(&self) -> serde_json::Value {
         let mut layout = serde_json::json!({"dock":self.dock,"hand":self.hand,"places":self.places,"other":self.other});
+        layout["autoHeight"] = self.auto_height.into();
         motion::save(self, &mut layout);
         if !self.dormant.is_empty() {
             layout["dormant"] = serde_json::json!(self.dormant);
@@ -361,6 +365,9 @@ impl Doc {
         layout
     }
     pub fn write(&mut self, mode: Mode) {
+        if mode == Mode::Save {
+            self.finish_letters();
+        }
         if mode == Mode::Recovery && self.renaming {
             // 直前の描画を自動保存するとき、入力途中のレイヤー名は確定しない。
             self.editor.workspace().layout = self.layout();
@@ -370,6 +377,7 @@ impl Doc {
         self.queue(mode, None)
     }
     pub fn flush(&mut self, copy: Option<PathBuf>) {
+        self.finish_letters();
         self.finish_input();
         if self.revision == 0
             && !self.failed
@@ -534,6 +542,7 @@ impl Doc {
         self.pending.iter().any(|p| p.0 == Mode::Save)
     }
     pub fn tool(&mut self, key: Key) {
+        self.cancel_region();
         self.state.drawing.mode = "";
         self.state.drawing.drag = None;
         self.state.tool = None;
@@ -558,6 +567,7 @@ impl Doc {
         if self.screen_id() == "scene" {
             scene::escape(self);
         }
+        self.cancel_region();
         self.state.drawing.drag = None;
         self.cancel_preview();
         self.cancel_mark();
@@ -632,6 +642,25 @@ impl Doc {
             let width = (fraction * scale / old).clamp(0.01, 0.99);
             split.fraction = if n.is_left() { width } else { 1. - width };
         }
+        // 自動で置いた位置から境目が動いていれば、保存後も本人の配置を守る。
+        let tree = dock.main_surface_mut();
+        if let Some((top, a)) = tree.find_tab(&Tab::Settings)
+            && let Some((bottom, b)) = tree.find_tab(&Tab::Layers)
+            && let Some(parent) = top.parent()
+            && parent.left() == top
+            && parent.right() == bottom
+            && matches!(&tree[top], egui_dock::Node::Leaf(l) if l.active == a)
+            && matches!(&tree[bottom], egui_dock::Node::Leaf(l) if l.active == b)
+            && let egui_dock::Node::Vertical(split) = &mut tree[parent]
+            && (split.fraction - self.auto_height).abs() < f32::EPSILON
+        {
+            self.auto_height = if self.screen_id() == "scene" && !scene::selected(self).is_empty() {
+                0.61
+            } else {
+                0.49
+            };
+            split.fraction = self.auto_height;
+        }
         self.remember_panes(&dock);
         style.separator.extra = 68.;
         style.separator.extra_interact_width = 8.;
@@ -656,6 +685,7 @@ impl Doc {
             .show_inside(ui, self);
         name_splitters(ui, &dock);
         self.dock = dock;
+        nodes::open_pending(self);
         // 最初の配置で決まる幅や高さを、本人による変更と数えない。
         if self.revision == 0 && self.last_scale.is_some() && !self.layout_ready {
             self.opened.layout = self.layout();
@@ -673,6 +703,11 @@ impl Doc {
     }
     pub fn toolbar(&mut self, ui: &mut Ui) {
         ui.horizontal_centered(|ui| {
+            if self.screen_id() == "canvas" && ui.available_width() < 1000. {
+                // 道具を替えても左側のボタンは動かさず、右端の数値欄まで残す。
+                ui.spacing_mut().button_padding.x = 3.;
+                ui.spacing_mut().item_spacing.x = 3.;
+            }
             ui.add_space(10.);
             for (undo, kind, label, enabled) in [
                 (
@@ -777,7 +812,20 @@ impl Doc {
             .camera
             .filter(|_| mode.active())
             .unwrap_or((ws.zoom, Vec2::from(ws.pan)));
-        if self.fit {
+        // 依頼欄を閉じたら、元の拡大率と位置に戻る。
+        let asking = self.state.compare.ask.open && !mode.active();
+        let mut fit_ask = false;
+        if asking {
+            if let Some((area, zoom, offset)) = self.state.compare.ask.camera
+                && area == rect.size()
+            {
+                magnification = zoom;
+                pan = offset;
+            } else {
+                fit_ask = true;
+            }
+        }
+        if self.fit || fit_ask {
             magnification = ((rect.width() - 16.) / size.x)
                 .min((rect.height() - 16.) / size.y)
                 .clamp(0.01, 64.);
@@ -809,6 +857,8 @@ impl Doc {
         pan = pan.clamp(-limit, limit);
         if mode.active() {
             self.state.compare.view.camera = Some((magnification, pan));
+        } else if asking {
+            self.state.compare.ask.camera = Some((rect.size(), magnification, pan));
         } else {
             ws.zoom = magnification;
             ws.pan = pan.into();
@@ -848,6 +898,17 @@ impl Doc {
             painter.image(id, image, mode.uv(), Color32::WHITE);
         }
         let source = mode.point(image, pos);
+        if !self.hand
+            && self.letter_input(
+                ui,
+                image,
+                source,
+                inside && pressed && !self.panning && image.contains(pos),
+                down,
+            )
+        {
+            return;
+        }
         if self.marks(
             &REG.marks,
             &painter,
@@ -860,7 +921,7 @@ impl Doc {
             return;
         }
         if inside
-            && ui.input(|i| i.modifiers.alt)
+            && (ui.input(|i| i.modifiers.alt) || self.state.drawing.mode == "sample_color")
             && !self.painting
             && self.state.drawing.drag.is_none()
         {
@@ -870,10 +931,8 @@ impl Doc {
             painter.line_segment([tip, tip + vec2(9., -9.)], Stroke::new(2., Color32::WHITE));
             if pressed && image.contains(pos) {
                 let xy = (source - image.min) / zoom;
-                if let Some(rgb) = self.editor.project().sample(xy.x as u32, xy.y as u32) {
-                    self.editor.workspace().brush.color = rgb;
-                    self.hex.clear();
-                }
+                self.sample_art(xy.x as u32, xy.y as u32);
+                self.hex.clear();
             }
             return;
         }
@@ -938,7 +997,12 @@ impl Doc {
                 Err(e) => self.error = e.into(),
             }
         } else if self.painting && pointer.is_some() && delta != Vec2::ZERO {
-            if let Err(e) = self.editor.line_pressure(point(), self.pressure) {
+            if let Err(e) = self.editor.pen_sample(
+                point(),
+                self.pressure,
+                0.,
+                delta.length() / zoom / (ui.input(|i| i.stable_dt).max(0.001) * 1000.),
+            ) {
                 self.error = e.into()
             }
             self.refresh = true;
@@ -991,7 +1055,7 @@ impl Doc {
             ScrollArea::vertical().show(ui, |ui| self.field_rows(ui));
             return;
         }
-        if self.drawing_properties(ui) {
+        if self.region_settings(ui) || self.drawing_properties(ui) {
             return;
         }
         self.field_rows(ui);
@@ -1131,7 +1195,7 @@ impl TabViewer for Doc {
         Id::unique(("dock", &*t))
     }
     fn scroll_bars(&self, t: &Tab) -> [bool; 2] {
-        [false, *t == Tab::Settings]
+        [false, *t == Tab::Settings && self.screen_id() != "scene"]
     }
     fn title(&mut self, tab: &mut Tab) -> WidgetText {
         tab.name().into()
@@ -1303,6 +1367,34 @@ impl Doc {
                         }
                     } else {
                         match key {
+                            Key::T => {
+                                line(&[(-8., -6.), (-8., -9.), (8., -9.), (8., -6.)]);
+                                line(&[(0., -9.), (0., 9.)]);
+                                line(&[(-4., 9.), (4., 9.)]);
+                            }
+                            Key::I => {
+                                line(&[
+                                    (-9., 9.),
+                                    (-7., 4.),
+                                    (5., -8.),
+                                    (8., -5.),
+                                    (-4., 7.),
+                                    (-9., 9.),
+                                ]);
+                                line(&[(0., -7.), (7., 0.)]);
+                            }
+                            Key::Q => {
+                                for x in [-1., 1.] {
+                                    for y in [-1., 1.] {
+                                        line(&[
+                                            (4. * x, 8. * y),
+                                            (10. * x, 8. * y),
+                                            (10. * x, 3. * y),
+                                        ]);
+                                        line(&[(x, 8. * y), (2. * x, 8. * y)]);
+                                    }
+                                }
+                            }
                             Key::P => {
                                 for x in [-5., 4.] {
                                     for y in [-5., 4.] {

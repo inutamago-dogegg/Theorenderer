@@ -129,6 +129,7 @@ impl Project {
                     "Add" => Blend::Add,
                     "Multiply" => Blend::Multiply,
                     "Screen" => Blend::Screen,
+                    "Overlay" => Blend::Overlay,
                     _ => return Err(INVALID),
                 }
             }
@@ -339,6 +340,7 @@ impl Project {
                     && p.read_value(a)
                         .is_ok_and(|old| std::mem::discriminant(v) != std::mem::discriminant(&old)))
                 && a.1 != "fixed"
+                && !(id.0 == Kind::Node && a.1 == "source")
             {
                 dirty.push(a.clone());
             } else {

@@ -8,6 +8,45 @@ impl Doc {
         self.state.screen = Some("canvas");
         self.draw_tool(mode);
     }
+    pub(super) fn part_add(&mut self, ui: &mut Ui) {
+        let p = self.displayed();
+        let layer = &p.layers()[self.selected_index()];
+        let base = geo::base(p, layer);
+        let scene = p
+            .layers_in(layer.stage)
+            .any(|l| l.content == Content::Scene3D);
+        if base.values.contains_key("mechanism") {
+            let target = base.uid();
+            for (name, vector) in [("錆を描く", false), ("番号を描く", true)] {
+                if ui.button(name).clicked() {
+                    self.add_detail(target, vector);
+                    ui.close();
+                }
+            }
+        }
+        if scene {
+            for (mode, label) in [("surface", "立体に描く"), ("pin", "目印を置く")] {
+                if ui
+                    .selectable_label(self.state.drawing.mode == mode, label)
+                    .clicked()
+                {
+                    self.start_part_drawing(mode);
+                    ui.close();
+                }
+            }
+        }
+    }
+    pub(in crate::ui) fn reattach_button(&mut self, ui: &mut Ui) {
+        let p = self.displayed();
+        let l = &p.layers()[self.selected_index()];
+        let attached = p
+            .items(Kind::Paint)
+            .any(|i| i.link("layer") == Some(l.uid()) && i.values.contains_key("view"));
+        let scene = p.layers_in(l.stage).any(|l| l.content == Content::Scene3D);
+        if attached && scene && ui.button("付け直す").clicked() {
+            self.start_part_drawing("reattach");
+        }
+    }
     pub(super) fn part_settings(&mut self, ui: &mut Ui) {
         let p = self.displayed();
         let l = &p.layers()[self.selected_index()];
@@ -27,10 +66,10 @@ impl Doc {
             .and_then(|x| x.number().ok())
             .unwrap_or(0.);
         let mut spill = l.values.get("spill") == Some(&Value::Bool(true));
-        let paint = p
+        let detached = p
             .items(Kind::Paint)
             .find(|i| i.link("layer") == Some(id) && i.values.contains_key("view"))
-            .cloned();
+            .is_some_and(|i| i.values.get("detached") == Some(&Value::Bool(true)));
         let scene = p.layers_in(stage).any(|l| l.content == Content::Scene3D);
         if !parts.is_empty() {
             ui.horizontal_wrapped(|ui| {
@@ -60,13 +99,6 @@ impl Doc {
                         self.apply_ops(ops)
                     }
                 }
-                ui.horizontal_wrapped(|ui| {
-                    for (name, vector) in [("錆を描く", false), ("番号を描く", true)] {
-                        if ui.button(name).clicked() {
-                            self.add_detail(target, vector)
-                        }
-                    }
-                });
                 if let Some(name) = detail {
                     ui.horizontal_wrapped(|ui| {
                         ui.strong(name);
@@ -77,16 +109,9 @@ impl Doc {
                 }
             }
         }
-        if scene {
+        if scene && (detached || matches!(self.state.drawing.mode, "surface" | "pin" | "reattach"))
+        {
             ui.horizontal_wrapped(|ui| {
-                for (mode, label) in [("surface", "立体に描く"), ("pin", "目印を置く")] {
-                    if ui
-                        .selectable_label(self.state.drawing.mode == mode, label)
-                        .clicked()
-                    {
-                        self.start_part_drawing(mode);
-                    }
-                }
                 match self.state.drawing.mode {
                     "surface" => {
                         ui.label("描きたい面をなぞる");
@@ -96,13 +121,8 @@ impl Doc {
                     }
                     _ => {}
                 }
-                if let Some(item) = paint {
-                    if item.values.get("detached") == Some(&Value::Bool(true)) {
-                        ui.label("形が変わりました。描いた絵は残っています。");
-                    }
-                    if ui.button("付け直す").clicked() {
-                        self.start_part_drawing("reattach")
-                    }
+                if detached {
+                    ui.label("形が変わりました。描いた絵は残っています。");
                 }
                 if self.state.drawing.mode == "reattach" {
                     ui.label("新しい形の上で描き始めの点をクリック");

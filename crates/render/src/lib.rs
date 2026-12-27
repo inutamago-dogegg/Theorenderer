@@ -2,7 +2,13 @@ mod drawing;
 pub mod effects;
 #[cfg(test)]
 mod export_test;
+pub mod fonts;
+pub mod hand;
+pub mod lettering;
+mod nodes;
+pub use drawing::brush_tip;
 mod passes;
+mod placement;
 pub mod scene;
 #[cfg(test)]
 mod t16;
@@ -174,6 +180,9 @@ impl Renderer {
     }
     pub fn frame_at(&self, project: &Project, stage: Id, time: Time) -> Result<Vec<u8>> {
         let result = self.compose(project, stage, time, false, false)?;
+        self.read_pixels(&result)
+    }
+    fn read_pixels(&self, result: &Buffer) -> Result<Vec<u8>> {
         let size = result.size();
         let read = self.device.create_buffer(&BufferDescriptor {
             label: None,
@@ -182,7 +191,7 @@ impl Renderer {
             mapped_at_creation: false,
         });
         let mut enc = self.device.create_command_encoder(&Default::default());
-        enc.copy_buffer_to_buffer(&result, 0, &read, 0, size);
+        enc.copy_buffer_to_buffer(result, 0, &read, 0, size);
         self.queue.submit([enc.finish()]);
         let d = &self.device;
         let (send, recv) = std::sync::mpsc::channel();
@@ -397,8 +406,16 @@ impl Renderer {
         let mut changed = std::collections::BTreeSet::new();
         let mut reuse = images.steps.len();
         let mut filtered = false;
+        let merged = theo_core::region::composite(project, stage, frame).map_err(Error::other)?;
         for layer in project.layers_in(stage).map(Some).chain([None]) {
+            let replacement = layer.and_then(|l| merged.get(&l.id));
+            let layer = match replacement {
+                Some(Some(flat)) => Some(flat),
+                Some(None) => continue,
+                None => layer,
+            };
             let opacity = match layer {
+                Some(_) if replacement.is_some() => 255,
                 Some(l) => project.layer_opacity(frame, l).map_err(Error::other)?,
                 None => 255,
             };
@@ -668,6 +685,18 @@ impl Renderer {
         images.sources = sources;
         images.output = Some(result.clone());
         self.images.replace(images);
+        // 合成した一枚にだけ掛ける。再利用する元の絵には書き込まない。
+        let alpha = (project.fade_alpha(frame, None) * 255.).round() as u8;
+        let result = if alpha < 255 {
+            let tex = create().texture;
+            nodes::copy_frame(&mut enc, &result, &tex, stride);
+            let faded = allocate();
+            enc.clear_buffer(&faded, 0, None);
+            dispatch(&mut enc, &faded, &tex, alpha, 0, None, &[]);
+            faded
+        } else {
+            result
+        };
         let result = if screen {
             let out = allocate();
             enc.copy_buffer_to_buffer(&result, 0, &out, 0, size);
