@@ -332,6 +332,14 @@ mod tests {
             secrets.extend([name.to_owned(), memo, source, "手元の評価".into()]);
         }
         secrets.extend(editor.project().asset_hashes());
+        let work = root.join("work");
+        storage::Writer::new(work.clone())
+            .submit(editor.project(), storage::Mode::Create)
+            .recv()
+            .unwrap()?;
+        let reopened = storage::open(&work)?;
+        assert_eq!(&reopened, editor.project());
+        let editor = Editor::new(reopened);
         let renderer = render::Renderer::new()?;
         for kind in [Kind::Still, Kind::Sequence, Kind::Movie] {
             let opt = Options {

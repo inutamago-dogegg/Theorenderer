@@ -120,6 +120,9 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           CROSS_OUTPUT: ${{ github.workspace }}/target/cross
+          THEORENDERER_TEST_CLIPS: ${{ github.workspace }}/target/tmp
+          THEORENDERER_CONFIG: ${{ github.workspace }}/target/tmp/config
+          THEORENDERER_PROJECTS: ${{ github.workspace }}/target/tmp/projects
           # WARP は一つの描画で全コアを使う。並べると描き終わるのを待つ時間を超える。
           RUST_TEST_THREADS: ${{ runner.os == 'Windows' && '1' || '4' }}
         shell: bash

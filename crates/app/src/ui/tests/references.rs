@@ -46,9 +46,12 @@ fn art() -> ColorImage {
     img
 }
 pub(super) fn pasted(h: &mut H) {
+    paste_art(h, art());
+}
+fn paste_art(h: &mut H, image: ColorImage) {
     h.hover_at(pos2(310., 220.));
     h.step();
-    h.event(Event::PasteImage(Arc::new(art())));
+    h.event(Event::PasteImage(Arc::new(image)));
     h.run_steps(3);
     wait(h, |app| {
         app.doc
@@ -105,13 +108,43 @@ fn reference_attachment_requires_confirmation_and_can_be_removed() {
 }
 
 #[test]
+fn references_revise_same_note() {
+    let mut h = ready();
+    key(&mut h, Key::Num2);
+    pasted(&mut h);
+    click(&mut h, "ここを残す");
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let p = d.editor.project();
+    let note = p.items(Kind::Note).next().unwrap().clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    d.state.references.revise(p, &note);
+    d.wait_for_reference_save(rx);
+    h.run_steps(3);
+    click(&mut h, "ここを残す");
+    assert!(doc(&h).saving());
+    tx.send(Ok(())).unwrap();
+    h.run_steps(3);
+    assert!(doc(&h).dirty);
+    let p = doc(&h).editor.project();
+    assert_eq!(p.items(Kind::Note).count(), 1);
+    let saved = p.item(note.id).unwrap();
+    assert_eq!(saved.values["memo"], Value::Text("二度目".into()));
+    assert_eq!(
+        saved.values["region"],
+        Value::Points(vec![[0.2, 0.1], [0.8, 0.9]])
+    );
+}
+#[test]
 fn references_roundtrip() {
     let mut h = ready();
     let before = doc(&h).selection();
     let time = doc(&h).editor.project().workspace.time;
     key(&mut h, Key::Num2);
     assert_eq!(doc(&h).screen_id(), "references");
-    pasted(&mut h);
+    // 同じ絵と同じ初期記録は棚で一件になる。並行する編集試験と分ける。
+    let mut image = art();
+    image[(0, 0)] = Color32::WHITE;
+    paste_art(&mut h, image);
     let a = pos2(620., 230.);
     let b = pos2(840., 360.);
     h.hover_at(a);
@@ -142,6 +175,10 @@ fn references_roundtrip() {
     h.run_steps(3);
     click(&mut h, "形");
     click(&mut h, "ここを残す");
+    // 別の保存先に写す前に、元の作品の書き込みを終える。
+    h.state_mut().doc.as_mut().unwrap().write(Mode::Save);
+    wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
+    assert!(doc(&h).error.is_empty(), "{}", doc(&h).error);
     let p = doc(&h).editor.project();
     assert_eq!(p.items(Kind::Note).count(), 2);
     assert!(matches!(p.item(id).unwrap().values.get("related"),Some(Value::List(v)) if v.len()==1));
@@ -247,6 +284,17 @@ fn references_opposite_after_reopen() {
     assert_eq!(notes.len(), 2);
     super::super::references::check_opposite(&p, &notes);
 }
+fn drain(h: &H) {
+    h.state()
+        .gpu
+        .as_ref()
+        .unwrap()
+        .state
+        .device
+        .poll(egui_wgpu::wgpu::PollType::wait_indefinitely())
+        .unwrap();
+}
+
 fn picture_harness() -> H {
     let path = root();
     let dir = path.join("夕暮れ");
@@ -270,6 +318,17 @@ fn picture_harness() -> H {
         .build_ui_state(studio_ui, app);
     h.run_steps(4);
     key(&mut h, Key::Num2);
+    // 並行する試験の資料を撮影しない。
+    h.state_mut()
+        .doc
+        .as_mut()
+        .unwrap()
+        .state
+        .references
+        .pose_shelf(Ok(storage::clips::Listing {
+            items: vec![],
+            unreadable: vec![],
+        }));
     pasted(&mut h);
     h.state_mut().doc.as_mut().unwrap().saved_at = "2026/01/01 12:00".into();
     h.run_steps(4);
@@ -303,6 +362,7 @@ fn references_attachment_png() {
     assert_eq!(doc(&h).state.compare.ask.confirmed_picture(), Some(true));
     h.hover_at(pos2(2., 2.));
     h.run_steps(8);
+    drain(&h);
     h.render()
         .unwrap()
         .save(out.join("attachment.png"))
@@ -311,6 +371,57 @@ fn references_attachment_png() {
     assert_eq!(doc(&h).state.compare.ask.confirmed_picture(), None);
 }
 #[test]
+fn references_save_notices_png() {
+    let mut h = picture_harness();
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/references");
+    fs::create_dir_all(&out).unwrap();
+    h.set_size(vec2(620., 800.));
+    // 幅を変えた後の配置でボタンの位置を取得する。
+    h.run_steps(5);
+    click(&mut h, "言葉を添える");
+    h.get_by_role(accesskit::Role::MultilineTextInput).click();
+    h.step();
+    h.event(Event::Text("水面に映る光".into()));
+    h.run_steps(6);
+    wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
+    for (name, message) in [
+        (
+            "changed",
+            "続きを自動保存できません。ほかの画面で資料が変わりました。入力は残っています。内容を確認して、もう一度保存してください",
+        ),
+        (
+            "busy",
+            "続きを自動保存できません。ほかの画面で資料を保存中です。入力は残っています。少し待ってから保存してください",
+        ),
+        (
+            "limit",
+            "続きを自動保存できません。資料の情報が8 MiBを超えました。入力は残っています。囲みや測定結果の量を確認してください",
+        ),
+        ("import", ""),
+    ] {
+        let d = h.state_mut().doc.as_mut().unwrap();
+        d.error = message.into();
+        if name == "import" {
+            d.state.references.pose_import();
+        }
+        h.hover_at(pos2(2., 2.));
+        h.run_steps(6);
+        if message.is_empty() {
+            h.get_by_label("3720 / 10000 枚　中止");
+        } else {
+            let rect = h.get_by_label(message).rect();
+            assert!(rect.left() >= 0. && rect.right() <= 620. && rect.bottom() <= 800.);
+            assert!(rect.height() > 23.);
+        }
+        drain(&h);
+        h.render()
+            .unwrap()
+            .save(out.join(format!("{name}.png")))
+            .unwrap();
+    }
+}
+
+#[test]
 fn references_search_png() {
     let mut h = picture_harness();
     let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
@@ -318,6 +429,7 @@ fn references_search_png() {
     let capture = |h: &mut H, name: &str| {
         h.hover_at(pos2(2., 2.));
         h.run_steps(6);
+        drain(h);
         h.render()
             .unwrap()
             .save(out.join(format!("{name}.png")))
@@ -355,6 +467,17 @@ fn references_search_png() {
     click(&mut h, "色・明るさ・好みで絞る");
     h.run_steps(15);
     capture(&mut h, "filters-wide");
+    click(&mut h, "色・明るさ・好みで絞る");
+    h.state_mut()
+        .doc
+        .as_mut()
+        .unwrap()
+        .state
+        .references
+        .pose_shelf(Err(std::io::ErrorKind::PermissionDenied.into()));
+    h.run_steps(15);
+    h.get_by_label("資料棚を開けません。「Theo Clips」を読み取れるか確認してください。");
+    capture(&mut h, "shelf-unavailable");
 }
 #[test]
 fn references_png() {
@@ -382,6 +505,7 @@ fn references_png() {
             compare_layout(&mut h, name);
         }
         h.run_steps(6);
+        drain(&h);
         h.render()
             .unwrap()
             .save(out.join(format!("{name}.png")))
@@ -395,6 +519,7 @@ fn references_png() {
     let capture = |h: &mut H, name: &str| {
         h.hover_at(pos2(2., 2.));
         h.run_steps(6);
+        drain(h);
         h.render()
             .unwrap()
             .save(out.join(format!("{name}.png")))
@@ -484,6 +609,7 @@ fn references_png() {
     wait(&mut h, |a| {
         a.doc.as_ref().unwrap().state.references.filtered()
     });
+    h.get_by_label("連番");
     capture(&mut h, "motion-only");
     click(&mut h, "動きを測る");
     wait(&mut h, |a| {
@@ -492,6 +618,21 @@ fn references_png() {
     capture(&mut h, "motion-wide");
     h.set_size(vec2(620., 800.));
     capture(&mut h, "motion-narrow");
+    let notice = "2、4枚目が見つかりません。残りの画像を表示します";
+    h.state_mut()
+        .doc
+        .as_mut()
+        .unwrap()
+        .state
+        .references
+        .posed_notice = Some(notice.into());
+    h.run_steps(6);
+    h.get_by_label(notice);
+    drain(&h);
+    h.render()
+        .unwrap()
+        .save(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/missing-frames.png"))
+        .unwrap();
 }
 #[test]
 fn references_measure_and_save() {
@@ -578,7 +719,10 @@ fn references_try_one_color() {
     let sky = add_sky(&mut h, 255);
     let before = doc(&h).editor.project().read_value(&sky.at("top")).unwrap();
     key(&mut h, Key::Num2);
-    pasted(&mut h);
+    // 同じ絵で始まる並行試験と棚の資料を共有しない。
+    let mut image = art();
+    image[(0, 0)] = Color32::from_rgb(84, 102, 150);
+    paste_art(&mut h, image);
     opposite_pair(&mut h);
     click(&mut h, "光　灯台");
     wait(&mut h, |a| {
@@ -592,6 +736,10 @@ fn references_try_one_color() {
     click(&mut h, "今の作品で試す");
     click(&mut h, &format!("空 夕方　天頂を {color} に"));
     assert_eq!(doc(&h).screen_id(), "compare");
+    // 別の保存先に写す前に、元の作品の書き込みを終える。
+    h.state_mut().doc.as_mut().unwrap().write(Mode::Save);
+    wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
+    assert!(doc(&h).error.is_empty(), "{}", doc(&h).error);
     let p = doc(&h).editor.project();
     let id = p.items(Kind::Variant).next().unwrap().id;
     assert_eq!(p.read_value(&sky.at("top")).unwrap(), before);
@@ -932,6 +1080,7 @@ fn compare_layout(h: &mut H, size: &str) {
     let old = image::open(out.join(format!("before-{size}.png")))
         .unwrap()
         .into_rgba8();
+    drain(h);
     let new = h.render().unwrap();
     assert_eq!(old.dimensions(), new.dimensions());
     let (w, height) = new.dimensions();
@@ -961,6 +1110,7 @@ fn references_follow_interest_png() {
         let shot = |h: &mut H, step: &str| {
             h.hover_at(pos2(2., 2.));
             h.run_steps(8);
+            drain(h);
             let frame = h.render().unwrap();
             assert_eq!(frame.dimensions(), (width as u32, 800));
             frame

@@ -93,7 +93,7 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
     let reserve = 10.
         + if s.writing { 148. } else { 0. }
         + if f.duration > 0. { 96. } else { 0. }
-        + if s.study.showing_results() || s.compare == 1 {
+        + if s.study.showing_results() {
             if f.duration > 0. { 164. } else { 140. }
         } else {
             0.

@@ -8,6 +8,10 @@
 
 ## 環境と再実行
 
+Linux での再確認（未実行）。`migration_uses_only_retained_revisions` は自動保存後に二度保存し、古い版の削除と再開時の警告の有無を調べる。`final_picture_cat` と `final_picture_pearl` は再開後も描き進められること、`references_roundtrip` は並行実行中も二つの記録が別の保存先で開けることを確認する。
+
+GitHub の全試験では `THEORENDERER_TEST_CLIPS` に `target/tmp` の絶対パスを指定する。子プロセスにも引き継ぎ、プロセスごとに資料棚と取り込み用の一時ファイルを同じ専用フォルダに置く。
+
 Windows x64 10.0.26300、rustc 1.98.1、cargo 1.98.1、egui・eframe 0.38.1、egui_dock 0.23.0、wgpu 30.0.2、Direct3D 12。実機の NVIDIA GeForce RTX 4080 SUPER とソフトウェア描画の Microsoft Basic Render Driver を区別した。依存の版と検査値は Cargo.lock を使う。
 
 リポジトリ直下で PowerShell から実行する。CARGO_HOME は既存の .cargo-home を維持。作品・設定は試験ごとに target/tmp 以下へ分ける。Windows で HLSL を再変換する場合は最初に `node tests/dxc.mjs` を実行する。同スクリプトは Microsoft の v1.10.2611 の ZIP を SHA-256 照合後に展開する。手元の target/dxc.zip の実測は `c3a3a2ae487b80907671eb2b141749a875fe316f50de228d1bf20eb96374f113`。通常ビルドには DXC 不要。crates/render/shaders 内の DXIL または SPIR-V を埋め込む。
@@ -201,3 +205,11 @@ replay の references で画像を貼り付け、範囲や言葉を加えずに�
 ## 文字と保存先の撮影（再撮影前）
 
 並べた文字の書体と揃え方、AIの返事を待つ間の色番号と作品寸法は、追加操作なしで読めるかを確認する。新規作成は保存先に「作品」と表示し、実際には試験用フォルダに作る。変更後の試験と画像確認は未実施。
+
+## 資料を手元に残して作品を渡す
+
+未検証。設定と作品の場所に加え、THEORENDERER_SHELF に専用の一時フォルダを指定する。core の storage::clips の試験で、一画素の自作画像とメモを保存し、作品の全ファイルを読む。棚がない場合も絵と色が残り、旧作品の移行を中断しても元の内容を開けること。書き出しは private_references_stay_out_of_exports、依頼は only_confirmed_picture_reaches_work_folder で生成物を読む。
+
+## 資料を同じ記録で直す
+
+一時棚を使い、`cargo test -p theo-core --locked storage::clips::tests` とアプリの `references_revise_same_note` を実行する。二つの編集状態、書き込み待ち、GIF・MOVの保管、2,048枚の途中中止、欠落、時間と順序、8 MiB超過を対象とする。中止・競合・上限超過では保存済みの資料が変わらず、待機中の追加入力は残ること。未実行。

@@ -16,11 +16,11 @@
   - 筆、線、図形、文字で描き、レイヤーを重ねて3Dや写真と組み合わせる。囲んだ所だけを描き直す
   - 位置や色にキーを打って動かし、動く道筋や間を直す
   - 値の横から波や計算をつなぐ。同じ物をいくつも並べ、一つずつ直す
-  - 画像や動画を資料にして、色、光、構図、動きを調べ、気に入った所を別の案で試す
+  - 画像や動画を取り込み、共通の資料棚から別の作品の資料も選んで今の絵と左右に並べる。色、光、構図、動きを調べ、気に入った所を別案で試す
   - 別の案を並べて比べ、気に入った所だけ採る
   - 絵を見ながらAIに別の案を頼む(Codex CLIが要ります)
   - 画像、連番、動画を書き出す
-- **作っている途中**　レイヤー欄の整理、資料をほかの作品やツールからも使える棚。順番は [機能をそろえる計画](docs/Theorenderer-Full-Plan.md) にあります
+- **作っている途中**　レイヤー欄の整理、ほかのツールとの資料棚の共有。順番は [機能をそろえる計画](docs/Theorenderer-Full-Plan.md) にあります
 - 配布版(0.1.0)はWindowsだけです。MacとLinuxは、次の版から配る予定です
 
 ## 使い方
@@ -45,7 +45,7 @@
 
 ### 資料を手元に残して絵を渡す
 
-資料とメモは作品フォルダに残ります。人に絵を渡すときは書き出したファイルを使ってください。書き出し設定に作品名や素材の一覧は入りません。
+資料はドキュメントの「Theo Clips」に残ります。資料欄でツール名を検索し、画像や動画を選ぶと別の作品でも使えます。GIF、MOV、連番も選べます。連番は一件にまとまり、取り込み中は枚数の横の「中止」でやめられます。記録を開いて感想や囲みを直し、「ここを残す」で同じ記録を更新できます。保存できなかったときは、資料画面の下に理由と次の操作が表示されます。右クリックで棚から隠し、「非表示」で検索して戻せます。絵として置いた画像は作品に含まれます。古い作品で移行の案内が出たら、移し終えるまでフォルダを渡さず、絵だけを書き出してください。書き出し設定に作品名や素材の一覧は入りません。
 
 AIに資料を一コマだけ見せるには、作品画面で「AIに頼む」を開き、「資料」に移ります。見せたいところで止め、「今の資料を確認する」で絵を見て「この資料の一コマを送る」を選びます。「絵を外す」で取り下げられます。文をコピーしても絵は付きません。
 
@@ -59,6 +59,8 @@ cargo fmt --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
+
+GitHub の全試験では、普段使う資料棚に試験の絵が混ざらないよう、`target/tmp` 内にプロセスごとの資料棚を作ります。
 
 作品をコマンドで書き出すときは `theorenderer render <作品フォルダ> --time <秒> --out <png>` を使います。試験の環境と、描画のプログラム(HLSL)を直すときの手順は [試験の結果](tests/VALIDATION.md) にあります。
 
@@ -74,7 +76,7 @@ cargo test --workspace --locked
 ## 文書
 
 - [目的](docs/Theorenderer-Purpose.md)、[機能をそろえる計画](docs/Theorenderer-Full-Plan.md)、[変更の記録](CHANGELOG.md)
-- [白紙から小さな絵を仕上げる記録](docs/Theorenderer-Walkthrough.md)、[資料の画像と動画](docs/Theorenderer-Media.md)
+- [白紙から小さな絵を仕上げる記録](docs/Theorenderer-Walkthrough.md)、[資料の画像と動画](docs/Theorenderer-Media.md)、[棚の連番画像の保存形式](docs/tasks/theocore-5-shelf-format.md)
 - [画面と操作](docs/Theorenderer-UX.md)、[内部の設計](docs/Theorenderer-Architecture.md)、[動きのデータ](docs/Theorenderer-Motion.md)
 - [要件と試験の対応](tests/ACCEPTANCE.md)、[試験の結果](tests/VALIDATION.md)
 - `mocks/` は操作の見本で、製品とは別です([見本の使い方](docs/Theorenderer-Guide.md))
