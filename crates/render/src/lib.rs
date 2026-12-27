@@ -1,4 +1,6 @@
 mod drawing;
+#[cfg(test)]
+mod export_test;
 mod passes;
 pub mod scene;
 #[cfg(test)]

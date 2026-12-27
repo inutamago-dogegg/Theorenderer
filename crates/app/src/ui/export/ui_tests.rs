@@ -1,0 +1,92 @@
+use super::*;
+#[test]
+fn current_picture_and_transparent_sequence() {
+    let path = root();
+    let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/export/screens");
+    fs::create_dir_all(&shots).unwrap();
+    let capture = |h: &mut H, name: &str| {
+        h.hover_at(pos2(4., 4.));
+        h.run_steps(4);
+        h.render().unwrap().save(shots.join(name)).unwrap();
+    };
+    let dir = path.join("手描き");
+    let mut p = Project::new("手描き".into(), 320, 200).unwrap();
+    p.white = true;
+    storage::Writer::new(dir.clone())
+        .submit(&p, Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+        egui_kittest::wgpu::create_render_state(setup(), egui_wgpu::RendererOptions::PREDICTABLE),
+    );
+    let mut h = Harness::builder()
+        .renderer(gpu)
+        .with_size(vec2(1280., 800.))
+        .with_theme(Theme::Light)
+        .with_context_setup(style)
+        .build_ui_state(
+            studio_ui,
+            Studio::new(path.join("config"), path.join("projects"), None),
+        );
+    h.state_mut().open(dir.clone());
+    h.run_steps(6);
+
+    stroke(&mut h);
+    let picture = doc(&h).editor.project().clone();
+    click(&mut h, "書き出す");
+    capture(&mut h, "書き出し画面.png");
+    click(&mut h, "一枚を書き出す");
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().export.label() == "書き出し完了"
+    });
+    let png = dir.join("書き出し/作品-001/000000.png");
+    let rgba = image::open(png).unwrap().into_rgba8().into_raw();
+    let expected = render::Renderer::new()
+        .unwrap()
+        .frame_at(
+            &picture,
+            picture.selected_stage(),
+            picture.workspace.time.into(),
+        )
+        .unwrap();
+    assert!(rgba == expected);
+    capture(&mut h, "完了.png");
+    click(&mut h, "動画（MP4）");
+    capture(&mut h, "動画.png");
+    click(&mut h, "透過連番に切り替える");
+    h.get_by_label("終わりの時刻を含めず 180 枚");
+    capture(&mut h, "透過連番.png");
+    h.state_mut()
+        .doc
+        .as_mut()
+        .unwrap()
+        .export
+        .pose_for_capture(false);
+    capture(&mut h, "進行中.png");
+    h.state_mut()
+        .doc
+        .as_mut()
+        .unwrap()
+        .export
+        .pose_for_capture(true);
+    capture(&mut h, "中断.png");
+    h.get_by_label("続きから書き出す");
+
+    let coast = path.join("夕暮れの岬");
+    storage::Writer::new(coast.clone())
+        .submit(&compare::landscape(), Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    h.state_mut().open(coast);
+    h.run_steps(6);
+    click(&mut h, "書き出す");
+    click(&mut h, "使っていない素材を片付ける");
+    h.run_steps(15);
+    click(&mut h, "使っていない素材を見る");
+    capture(&mut h, "素材の片付け.png");
+    click(&mut h, "動画（MP4）");
+    h.set_size(vec2(820., 600.));
+    capture(&mut h, "動画-820.png");
+}

@@ -92,6 +92,7 @@ pub(super) struct Doc {
     dormant: Vec<Tab>,
     brush_drag: Option<(f32, u8)>,
     brush_cancelled: bool,
+    pub(super) export: export::PanelState,
     pub jobs: Vec<jobs::Job>,
     pub editor: Editor,
     pub(super) dock: DockState<Tab>,
@@ -158,6 +159,7 @@ impl Doc {
                 .filter(|d| d.find_tab(&Tab::Canvas).is_some())
                 .unwrap_or_else(initial);
         let mut doc = Self {
+            export: Default::default(),
             jobs: vec![],
             state: registry::View::for_project(&p),
             dormant: serde_json::from_value(layout["dormant"].clone()).unwrap_or_default(),

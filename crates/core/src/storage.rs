@@ -6,6 +6,7 @@ pub use writer::{CONFLICT, Receipt, Writer};
 mod asset;
 mod guard;
 mod parts;
+mod tidy;
 pub use asset::{AssetFile, AssetImport, import_asset};
 mod tiles;
 use super::*;

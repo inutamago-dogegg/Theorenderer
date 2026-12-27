@@ -125,6 +125,8 @@ fn ctrl(h: &mut H, key: Key) {
 mod base;
 mod compare;
 mod drawing;
+#[path = "export/ui_tests.rs"]
+mod export_flow;
 mod motion;
 mod nodes;
 mod p0;
