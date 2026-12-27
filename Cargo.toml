@@ -1,3 +1,4 @@
 [workspace]
 members = ["crates/render", "crates/core", "crates/app", "crates/analysis", "crates/media", "crates/assist"]
+exclude = ["crates/theocore"]
 resolver = "3"

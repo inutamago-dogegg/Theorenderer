@@ -172,6 +172,7 @@ impl Project {
                 K::Reference => {
                     ensure(
                         i.link("asset").is_some()
+                            || crate::storage::clips::missing(i)
                             || matches!(i.values.get("path"),Some(Value::Text(p)) if !p.trim().is_empty())
                             || matches!(i.values.get("frames"),Some(Value::List(ids)) if !ids.is_empty()),
                     )?;

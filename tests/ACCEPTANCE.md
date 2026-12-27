@@ -106,3 +106,8 @@ near_yellows で青だけが1違う2色を交互に描き、Alt で取った色�
 作品一覧で見本を読んで選べることを shots と walkthrough で、二枚の途中の構図を tests/night.txt、tests/birds.txt の stage で記録する。今回の追加分は未検証。
 
 - 白紙から二枚を作る（2回目、未実行）。drawing.rs の freehand_keeps_corners_and_pressure で折り返しと幅を保つ。replay の gallery と reopened、walkthrough の開いた直後と縮小図の表示後で層を見分けられるか確認する。
+
+
+### 資料を手元に残して作品を渡す
+
+未検証。設定と作品の場所に加え、THEORENDERER_SHELF に専用の一時フォルダを指定する。core の storage::clips の試験で、一画素の自作画像とメモを保存し、作品の全ファイルを読む。棚がない場合も絵と色が残り、旧作品の移行を中断しても元の内容を開けること。書き出しは private_references_stay_out_of_exports、依頼は only_confirmed_picture_reaches_work_folder で生成物を読む。

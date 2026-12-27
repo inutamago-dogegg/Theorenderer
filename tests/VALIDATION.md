@@ -187,3 +187,8 @@ Windows、GeForce RTX 4080 SUPER。夜の標本と渡り鳥を白紙から作り
 今回追加した shots の確認では、空の一覧と作品のある一覧の「見本」で、100%と150%の明るい文字と地の比が4.5対1以上かを測る。walkthrough の20〜26の画面と replay の途中画像は未生成。
 
 - 2回目は Windows の既存画像 run-XVKvct を目視。次回は edit-work-150 の倍率の下端、scene-27-turn と drawing-28-leaves から picture までの線、gallery と reopened の絵を照合する。変更後の試験と撮影は未実施。
+
+
+### 資料を手元に残して作品を渡す
+
+未検証。設定と作品の場所に加え、THEORENDERER_SHELF に専用の一時フォルダを指定する。core の storage::clips の試験で、一画素の自作画像とメモを保存し、作品の全ファイルを読む。棚がない場合も絵と色が残り、旧作品の移行を中断しても元の内容を開けること。書き出しは private_references_stay_out_of_exports、依頼は only_confirmed_picture_reaches_work_folder で生成物を読む。

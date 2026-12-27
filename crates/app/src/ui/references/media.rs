@@ -5,6 +5,8 @@ pub(super) type Job = thread::JoinHandle<io::Result<Loaded>>;
 pub(super) enum Loaded {
     Paths(Vec<PathBuf>),
     Assets(Vec<Op>, String),
+    Single(Box<Op>, String, String, String),
+    Shared(KeyId, Vec<Op>),
     Relink(KeyId, String),
     Mismatch,
     Work(Vec<Op>, String),
@@ -12,10 +14,39 @@ pub(super) enum Loaded {
     None,
 }
 fn import(d: &mut Doc, path: PathBuf) {
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("gif"))
+    {
+        d.state.references.message =
+            "GIFは資料棚に置けません。元のファイルは残っています。動画かPNGを選んでください。"
+                .into();
+        return;
+    }
     let input = Input::File(path.clone());
     match input.kind() {
-        Some(incoming::Kind::Image) => d.import_file(path, "image", receive, Pos2::ZERO),
-        Some(incoming::Kind::Video) => d.import_file(path, "video", receive, Pos2::ZERO),
+        Some(incoming::Kind::Image | incoming::Kind::Video) => {
+            let ty = if matches!(input.kind(), Some(incoming::Kind::Video)) {
+                "video"
+            } else {
+                "image"
+            };
+            d.state.references.pending.push_back(thread::spawn(move || {
+                let name = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                let source = path.to_string_lossy().into_owned();
+                let item = Item::new(KeyId(K::Asset, 1), None)
+                    .with("type", V::Choice(ty.into()))
+                    .with("name", V::Text(name.clone()))
+                    .with("source", V::Text(source.clone()));
+                let op =
+                    storage::import_asset(&storage::clips::staging()?, &path, item)?.finish()?;
+                Ok(Loaded::Single(Box::new(op), source, name, ty.into()))
+            }));
+        }
         Some(incoming::Kind::Folder) => receive(d, input, Pos2::ZERO),
         _ => {
             d.state.references.message =
@@ -71,6 +102,7 @@ pub(super) fn receive(d: &mut Doc, input: Input, _: Pos2) {
                 import(d, PathBuf::from(l.trim().trim_matches('"')))
             }
         }
+        Input::File(path) if !path.is_dir() => import(d, path),
         Input::File(path) => {
             let root = d.path.clone();
             d.state.references.pending.push_back(thread::spawn(move || {
@@ -131,7 +163,8 @@ fn work_snapshot(root: &Path, path: &Path) -> Option<Loaded> {
     Some(Loaded::Work(ops, format!("{}　{time:.3} 秒", p.name)))
 }
 fn snapshot(root: &Path, data: &[u8], width: u32, height: u32) -> io::Result<Loaded> {
-    let path = root.join(format!(
+    let cache = storage::clips::staging()?;
+    let path = cache.join(format!(
         ".paste-{}-{}.png",
         std::process::id(),
         SystemTime::now()
@@ -150,11 +183,11 @@ fn snapshot(root: &Path, data: &[u8], width: u32, height: u32) -> io::Result<Loa
     let _ = fs::remove_file(path);
     result
 }
-fn assets(root: &Path, paths: Vec<PathBuf>, source: String) -> io::Result<Loaded> {
+fn assets(_root: &Path, paths: Vec<PathBuf>, source: String) -> io::Result<Loaded> {
     let mut ops = vec![];
     for p in paths {
         let item = Item::new(KeyId(K::Asset, 1), None).with("type", V::Choice("image".into()));
-        ops.push(storage::import_asset(root, &p, item)?.finish()?);
+        ops.push(storage::import_asset(&storage::clips::staging()?, &p, item)?.finish()?);
     }
     Ok(Loaded::Assets(ops, source))
 }
@@ -197,6 +230,7 @@ pub(super) fn add(d: &Doc, s: &mut State, ui: &mut Ui) {
 }
 pub(super) fn poll(d: &mut Doc, ui: &Ui) {
     if d.jobs.is_empty()
+        && d.state.references.pending.is_empty()
         && let Some(p) = d.state.references.queue.pop_front()
     {
         import(d, p);
@@ -211,6 +245,18 @@ pub(super) fn poll(d: &mut Doc, ui: &Ui) {
 
     match s_job(&mut d.state.references) {
         Some(Loaded::None) => (),
+        Some(Loaded::Single(op,path,name,kind))=>{
+            let mut op=*op;
+            let id=d.editor.project().next_id(K::Asset);
+            if let Op::Imported(i,_)=&mut op{i.id=id;}
+            register(d,vec![id],path,vec![op],name,&kind);
+        }
+        Some(Loaded::Shared(id,ops))=>{
+            if id==d.editor.project().next_id(K::Reference){
+                d.apply_ops(ops);
+                if d.editor.project().item(id).is_ok(){d.state.references.select(id);d.visit("references");}
+            }else{d.state.references.message="もう一度資料を選んでください".into();}
+        }
         Some(Loaded::Paths(paths)) if !paths.is_empty() => {
             d.state.references.queue.extend(paths);
         }
@@ -455,6 +501,11 @@ fn decode(paths: Vec<PathBuf>, kind: String, t: f64, step: i8, fps: f64) -> Resu
     }
 }
 pub(super) fn update(d: &Doc, s: &mut State, i: &Item, ui: &Ui) {
+    if storage::clips::missing(i) {
+        s.play = false;
+        s.message = "この資料はこのパソコンにありません".into();
+        return;
+    }
     let now = ui.input(|i| i.time);
     if let Some(result) = s.request.as_ref().and_then(|r| match r.result.try_recv() {
         Ok(v) => Some(v),

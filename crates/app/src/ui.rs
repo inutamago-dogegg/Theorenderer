@@ -95,9 +95,22 @@ pub fn run() -> eframe::Result {
         Box::new(|cc| {
             style(&cc.egui_ctx);
 
+            if env::var_os("THEORENDERER_REPLAY").is_some() {
+                for key in [
+                    "THEORENDERER_CONFIG",
+                    "THEORENDERER_PROJECTS",
+                    "THEORENDERER_SHELF",
+                ] {
+                    assert!(
+                        env::var_os(key).is_some_and(|dir| PathBuf::from(dir).is_absolute()),
+                        "試験の保存先が未指定です"
+                    );
+                }
+            }
             let settings = env::var_os("THEORENDERER_CONFIG")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| folder::native::settings().join("Theorenderer"));
+            theo_core::storage::clips::configure(settings.clone());
             let projects = env::var_os("THEORENDERER_PROJECTS")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| {

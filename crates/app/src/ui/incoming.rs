@@ -53,6 +53,11 @@ impl Registry {
             .iter()
             .find(|r| &r.target == target && Some(r.kind) == kind)
         {
+            if *target == Target::Pane(references::tab()) || *target == Target::Screen("references")
+            {
+                (r.run)(d, item, pos);
+                return true;
+            }
             let asset = match r.kind {
                 Kind::Glb => Some("glb"),
                 Kind::Video => Some("video"),

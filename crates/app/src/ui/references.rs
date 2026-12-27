@@ -70,6 +70,9 @@ impl State {
 }
 #[derive(Default)]
 pub(super) struct State {
+    shelf: Option<std::io::Result<storage::clips::Listing>>,
+    listing: Option<thread::JoinHandle<std::io::Result<storage::clips::Listing>>>,
+    checked: f64,
     study: study::Study,
     current: Option<KeyId>,
     queue: VecDeque<PathBuf>,
@@ -296,6 +299,10 @@ fn detail(d: &mut Doc, s: &mut State, ui: &mut Ui) {
     if Some(i.id) != s.current {
         s.select(i.id)
     }
+    if storage::clips::missing(i) {
+        ui.label("この資料はこのパソコンにありません");
+        return;
+    }
     ScrollArea::vertical().id_salt("detail").show(ui, |ui| {
         if s.unfinished.get(&i.id).is_some_and(|v| !v.is_empty())
             && ui.button("書きかけに戻る").clicked()
@@ -435,7 +442,6 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
     let items = refs(d);
     if items.is_empty() {
         ui.label("ここに画像や動画をドロップ");
-        return;
     }
     let notes: Vec<_> = d.editor.project().items(K::Note).cloned().collect();
     let p = d.editor.project();
@@ -477,7 +483,11 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
         found = true;
         ui.separator();
         let selected = s.current == Some(i.id);
-        let title = text(i, "name");
+        let title = if storage::clips::missing(i) {
+            "この資料はこのパソコンにありません"
+        } else {
+            text(i, "name")
+        };
         if ui
             .selectable_label(
                 selected,
@@ -491,6 +501,9 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
         {
             s.select(i.id);
             d.visit("references")
+        }
+        if storage::clips::missing(i) {
+            continue;
         }
         if selected && !s.search.comparing() {
             if !expanded
@@ -674,7 +687,8 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
             });
         }
     }
-    if !found {
+    found |= shared(d, s, ui);
+    if !found && !items.is_empty() {
         ui.label(if notes.is_empty() {
             "記録はまだありません。絵の上で場所を選び「ここを残す」を押してください。"
         } else {
@@ -740,4 +754,87 @@ pub(super) fn check_opposite(p: &Project, notes: &[Item]) {
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].0.id, notes[1].id);
     assert!(results[0].1.contains("色が近い"));
+}
+fn shared(d: &mut Doc, s: &mut State, ui: &mut Ui) -> bool {
+    let mut found = false;
+    let now = ui.input(|i| i.time);
+    if s.listing.as_ref().is_some_and(|job| job.is_finished()) {
+        let job = s.listing.take().unwrap();
+        s.shelf = Some(
+            job.join()
+                .unwrap_or_else(|_| Err(std::io::Error::other("資料棚を開けません"))),
+        );
+        s.checked = now;
+    }
+    if s.listing.is_none() && (s.shelf.is_none() || now - s.checked > 5.) {
+        s.listing = Some(thread::spawn(storage::clips::list));
+    }
+    if s.listing.is_some() {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(100));
+    }
+    if s.shelf.is_none() {
+        ui.label("資料を探しています…");
+        return true;
+    }
+    let Some(Ok(list)) = &s.shelf else {
+        ui.label("資料棚を開けません。保存先を確認してください。");
+        return false;
+    };
+    if !list.unreadable.is_empty() {
+        ui.label(format!("読めない資料が{}件あります", list.unreadable.len()));
+    }
+    let mut refresh = false;
+    for item in &list.items {
+        let tool = item.tool.as_deref().unwrap_or("出所不明");
+        let title = item
+            .title
+            .as_deref()
+            .filter(|v| !v.is_empty())
+            .unwrap_or("名前のない資料");
+        let row = format!("{title}　{tool}");
+        if !s.search.shelf_match(&row, item.removed) {
+            continue;
+        }
+        found = true;
+        let response = ui
+            .push_id(&item.id, |ui| ui.selectable_label(false, &row))
+            .inner;
+        if response.clicked() {
+            if item.removed {
+                refresh = true;
+                if storage::clips::visibility(&item.id, true).is_err() {
+                    s.message = "資料を戻せませんでした".into();
+                }
+            } else {
+                let clip = item.id.clone();
+                let p = d.editor.project().clone();
+                s.pending.push_back(thread::spawn(move || {
+                    storage::clips::take(&p, &clip).map(|(id, ops)| media::Loaded::Shared(id, ops))
+                }));
+            }
+        }
+        response.context_menu(|ui| {
+            if ui
+                .button(if item.removed {
+                    "棚に戻す"
+                } else {
+                    "棚から隠す"
+                })
+                .clicked()
+            {
+                if storage::clips::visibility(&item.id, item.removed).is_err() {
+                    s.message = "資料棚を変更できませんでした".into();
+                }
+                refresh = true;
+                ui.close();
+            }
+        });
+    }
+    if refresh {
+        s.shelf = None;
+        s.listing = None;
+        ui.ctx().request_repaint();
+    }
+    found
 }

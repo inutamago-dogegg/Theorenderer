@@ -3,9 +3,9 @@ use crate::variant::Adoption;
 use std::collections::{BTreeSet, HashSet};
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Part {
-    kind: String,
-    hash: String,
-    len: u64,
+    pub(super) kind: String,
+    pub(super) hash: String,
+    pub(super) len: u64,
 }
 impl Part {
     pub(super) fn path(&self, root: &Path) -> Result<PathBuf> {
@@ -41,7 +41,7 @@ impl Part {
         tiles::exists(&path)?;
         Ok(path)
     }
-    fn load(&self, root: &Path) -> Result<Vec<u8>> {
+    pub(super) fn load(&self, root: &Path) -> Result<Vec<u8>> {
         let b = fs::read(self.path(root)?)?;
         require(b.len() as u64 == self.len && digest(&b) == self.hash)?;
         Ok(b)
@@ -104,7 +104,8 @@ impl Store<'_> {
         Ok(())
     }
     fn variant(&mut self, id: Id, v: &Variant) -> Result<()> {
-        self.assets(&v.base)?;
+        let base = clips::split(&v.base)?;
+        self.assets(&base)?;
         let mut pictures = BTreeMap::new();
         for l in &v.base.layers {
             if !l.tiles.is_empty() {
@@ -129,9 +130,9 @@ impl Store<'_> {
         let record = SavedVariant {
             extra: v.extra.clone(),
             id,
-            base: (*v.base).clone(),
-            items: v.base.world.items.values().cloned().collect(),
-            assets: v.base.world.assets.keys().cloned().collect(),
+            items: base.world.items.values().cloned().collect(),
+            assets: base.world.assets.keys().cloned().collect(),
+            base,
             keys: v.base.motion.clone(),
             batch: serde_json::to_value(batch)?,
             history: v.history.clone(),
@@ -183,6 +184,10 @@ pub(super) fn index_motion(p: &Project) -> Motion {
 }
 pub(super) fn save(root: &Path, p: &Project) -> Result<(Project, Vec<Part>)> {
     p.validate().map_err(Error::other)?;
+    let projected = clips::split(p)?;
+    save_parts(root, &projected)
+}
+pub(super) fn save_parts(root: &Path, p: &Project) -> Result<(Project, Vec<Part>)> {
     let mut s = Store {
         root,
         files: BTreeSet::new(),
@@ -305,6 +310,7 @@ pub(super) fn load(root: &Path, p: &mut Project, parts: &[Part]) -> Result<()> {
                 for hash in v.assets {
                     base.assets.insert(hash.clone(), asset(&hash)?);
                 }
+                clips::restore(&mut base)?;
                 v.base.world = Arc::new(base);
                 v.base.motion = v.keys;
                 for l in &mut v.base.layers {
@@ -334,7 +340,9 @@ pub(super) fn load(root: &Path, p: &mut Project, parts: &[Part]) -> Result<()> {
                             .map_err(Error::other)?;
                         i.values.insert("source".into(), Value::Text(code));
                     }
-                    if let Some(Value::Blob(hash)) = i.values.get("content") {
+                    if let Some(Value::Blob(hash)) = i.values.get("content")
+                        && assets.contains_key(hash)
+                    {
                         world.assets.insert(hash.clone(), asset(hash)?);
                     }
                     world.items.insert(i.id, Arc::new(i));
@@ -346,6 +354,7 @@ pub(super) fn load(root: &Path, p: &mut Project, parts: &[Part]) -> Result<()> {
         require(p.layers.is_empty() && layers.keys().copied().eq(0..layers.len()))?;
         p.layers = layers.into_values().collect();
     }
+    clips::restore(&mut world)?;
     p.world = Arc::new(world);
     for id in p.variants.keys() {
         require(id.0 == Kind::Variant && p.item(*id).is_ok())?
