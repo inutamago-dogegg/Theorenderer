@@ -512,7 +512,18 @@ fn join_layer_list() {
         e.finish(false);
     }
     let camera = Target(Kind::Camera, 1);
+    let sky = Target(Kind::Sky, 1);
     let mut ops = vec![
+        Op::Create(Item::new(sky, Some(FIRST)).with("top", Value::Color([0.06, 0.27, 0.48, 1.]))),
+        Op::Set(FIRST.at("sky"), Value::Ref(Some(sky))),
+        Op::Create(
+            Item::new(Target(Kind::Material, 1), None)
+                .with("color", Value::Color([0.03, 0.45, 0.53, 1.])),
+        ),
+        Op::Create(
+            Item::new(Target(Kind::Material, 2), None)
+                .with("color", Value::Color([1., 0.24, 0.04, 1.])),
+        ),
         Op::Create(Item::new(camera, Some(FIRST)).with("position.z", Value::Number(6.))),
         Op::Set(FIRST.at("camera"), Value::Ref(Some(camera))),
         Op::Layer(
@@ -533,6 +544,12 @@ fn join_layer_list() {
                 .with("size", Value::Vec3([0.48; 3]))
                 .with("position.x", Value::Number((i as f64 - 5.5) * 0.65))
                 .with("position.y", Value::Number((i as f64 * 0.7).sin() * 0.35)),
+        ));
+        let material = Target(Kind::Material, if i == 2 { 2 } else { 1 });
+        ops.push(Op::Create(
+            Item::new(Target(Kind::Binding, i), Some(FIRST))
+                .with("object", Value::Ref(Some(Target(Kind::Object, i))))
+                .with("material", Value::Ref(Some(material))),
         ));
     }
     e.manual(ops).unwrap();
@@ -564,6 +581,9 @@ fn join_layer_list() {
         );
     h.state_mut().open(folder);
     h.run_steps(8);
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/join");
+    fs::create_dir_all(&out).unwrap();
+    click(&mut h, "全体を表示");
     let target = Target(Kind::Object, 2);
     click(&mut h, "浮き2");
     assert_eq!(doc(&h).selection(), [target]);
@@ -587,6 +607,11 @@ fn join_layer_list() {
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);
     h.run_steps(4);
     h.event(Event::Text("目印".into()));
+    h.step();
+    h.render()
+        .unwrap()
+        .save(out.join("layers-rename.png"))
+        .unwrap();
     key(&mut h, Key::Enter);
     assert_eq!(
         doc(&h)
@@ -602,6 +627,10 @@ fn join_layer_list() {
     let to = h.get_by_label("水面9").rect().center_bottom() - vec2(0., 3.);
     p0::drag(&mut h, from, to);
     assert_eq!(doc(&h).editor.project().layers()[10].name, "水面9");
+    h.render()
+        .unwrap()
+        .save(out.join("layers-reordered.png"))
+        .unwrap();
     click(&mut h, "目印");
     assert_eq!(doc(&h).selection(), [target]);
     assert_eq!(doc(&h).editor.project().workspace.selected, 11);
@@ -609,10 +638,10 @@ fn join_layer_list() {
     h.run_steps(10);
     scroll_click(&mut h, "新しい波をつなぐ");
     assert_eq!(height(h.state_mut().doc.as_mut().unwrap()).1, "計算");
-    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/join");
-    fs::create_dir_all(&out).unwrap();
     for (width, height) in [(1280, 800), (960, 600)] {
         h.set_size(vec2(width as f32, height as f32));
+        h.run_steps(4);
+        click(&mut h, "全体を表示");
         h.hover_at(pos2(400., 300.));
         h.run_steps(12);
         let top = h
@@ -640,6 +669,10 @@ fn join_layer_list() {
             })
             .count();
         assert!(visible >= 5, "{width}: {visible}");
+        for name in &names {
+            let r = h.get_by_label(name.as_str()).rect();
+            assert!(r.bottom() <= top + 3. || r.top() >= top, "{width}: {name}");
+        }
         let image = h.render().unwrap();
         assert_eq!(image.dimensions(), (width, height));
         image.save(out.join(format!("layers-{width}.png"))).unwrap();

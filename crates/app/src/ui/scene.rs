@@ -813,7 +813,14 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
         );
         r.widget_info(|| WidgetInfo::labeled(Role::Button, true, &title));
         if current == Some(id) && (reveal || d.state.scene.scroll) {
-            ui.scroll_to_rect(rect, None);
+            // 選んだ物の上に残せる行を数え、先頭の行を不透明度の下に揃える。
+            let above = ((rect.top() - ui.clip_rect().top()) / row_h)
+                .round()
+                .clamp(0., (height / row_h).floor().max(1.) - 1.);
+            ui.scroll_to_rect(
+                rect.translate(vec2(0., -above * row_h)),
+                Some(egui::Align::Min),
+            );
             d.state.scene.scroll = false;
         }
         if r.clicked() {

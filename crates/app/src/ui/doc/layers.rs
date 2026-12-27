@@ -148,10 +148,13 @@ impl Doc {
         ui.spacing_mut().item_spacing.y = 0.;
         ui.spacing_mut().scroll.dormant_handle_opacity = 0.85;
         ui.spacing_mut().scroll.floating_width = 4.;
-        let rows = ScrollArea::vertical().id_salt("rows").animated(false);
+        let row_h = if compact { 28. } else { 37. };
+        let mut rows = ScrollArea::vertical().id_salt("rows").animated(false);
+        if !objects.is_empty() && ui.available_height() >= row_h {
+            rows = rows.max_height((ui.available_height() / row_h).floor() * row_h);
+        }
         rows.show(ui, |ui| {
             let n = self.editor.project().layers().len();
-            let row_h = if compact { 28. } else { 37. };
             let top = ui.cursor().top();
             let mut lock = None;
             let mut select = None;
