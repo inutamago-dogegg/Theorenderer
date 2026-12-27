@@ -116,6 +116,10 @@ pub(super) struct Pictures {
     pub(crate) rect: Option<Rect>,
 }
 impl Pictures {
+    pub(super) fn side_by_side(&mut self) {
+        self.wipe = false;
+    }
+
     pub(super) fn review(&mut self, active: bool) {
         if active {
             self.previous
@@ -133,8 +137,10 @@ impl Pictures {
             self.zoom = 1.;
             self.split = 0.5
         }
-        ui.selectable_value(&mut self.wipe, false, "左右に並べる");
-        ui.selectable_value(&mut self.wipe, true, "境目を動かす");
+        for (wipe, label) in [(false, "左右に並べる"), (true, "境目を動かす")] {
+            let text = choice_text(self.wipe == wipe, label);
+            ui.selectable_value(&mut self.wipe, wipe, text);
+        }
         if small {
             return;
         }
@@ -146,6 +152,7 @@ impl Pictures {
             DragValue::new(&mut self.zoom)
                 .range(0.1..=40.)
                 .speed(0.01)
+                .fixed_decimals(2)
                 .suffix(" 倍"),
         );
     }
@@ -339,6 +346,12 @@ impl Pictures {
         if self.wipe {
             painter.circle_filled(pos2(boundary, area.center().y), 6., RED);
         }
+    }
+}
+#[cfg(any(test, feature = "replay"))]
+impl super::State {
+    pub(crate) fn ready(&self) -> bool {
+        self.pictures.frames.textures.is_some() && self.pictures.frames.pending.is_none()
     }
 }
 #[cfg(test)]

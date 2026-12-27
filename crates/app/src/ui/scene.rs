@@ -558,6 +558,9 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                 }
             }
             ui.horizontal_wrapped(|ui| {
+                if ui.button("選んだ物の案を頼む").clicked() {
+                    d.state.compare.ask.open = true;
+                }
                 if ui.button("複製").clicked() {
                     copies(d, false)
                 }

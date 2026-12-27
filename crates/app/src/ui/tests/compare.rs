@@ -1,6 +1,6 @@
 use super::*;
 use theo_core::{Kind, Value};
-fn landscape() -> Project {
+pub(super) fn landscape() -> Project {
     let mut e = Editor::new(Project::new("夕暮れの岬".into(), 480, 300).unwrap());
     let mut line = |color, diameter, points: &[[f32; 2]]| {
         let brush = &mut e.workspace().brush;

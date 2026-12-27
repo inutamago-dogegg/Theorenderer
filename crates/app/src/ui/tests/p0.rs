@@ -1199,6 +1199,25 @@ fn recovery_keeps_layer_name_editable_until_enter() {
     ctrl(&mut h, Key::Z);
     assert_eq!(doc(&h).editor.project().layers()[0].name, "レイヤー1");
 }
+
+#[test]
+fn recovery_during_layer_rename_keeps_input_open() {
+    let mut h = ready();
+    stroke(&mut h);
+    idle(&mut h);
+    rename_first(&mut h);
+    ctrl(&mut h, Key::A);
+    h.state_mut().doc.as_mut().unwrap().needs_write = true;
+    idle(&mut h);
+    assert!(doc(&h).renaming);
+    assert_eq!(doc(&h).editor.project().layers()[0].name, "レイヤー1");
+    h.event(Event::Text("山".into()));
+    h.step();
+    key(&mut h, Key::Enter);
+    assert!(!doc(&h).renaming);
+    assert_eq!(doc(&h).editor.project().layers()[0].name, "山");
+}
+
 #[test]
 fn rename_composition_shortcuts() {
     let mut h = ready();

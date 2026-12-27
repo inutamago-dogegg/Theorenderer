@@ -82,7 +82,7 @@ pub(super) struct Run {
     done: bool,
 }
 // Every mark in the landscape goes through the same controls and pointer events.
-mod compare;
+pub(super) mod compare;
 mod drawing;
 mod motion;
 mod nodes;

@@ -1,0 +1,571 @@
+use super::*;
+
+mod sheet;
+const PREVIEW_FAILED: &str = "絵を作れませんでした。依頼文は残っています。文だけでも頼めます。";
+type Shot = (Vec<u8>, ColorImage, String);
+#[derive(Default)]
+pub(super) struct Preview {
+    key: Option<(u64, Object, f64, BTreeSet<Object>)>,
+    loading: Option<Receiver<Result<Shot, &'static str>>>,
+    ready: Option<(Vec<u8>, TextureHandle, String)>,
+    attach: bool,
+    error: Option<&'static str>,
+    motion: bool,
+}
+fn render_shot(p: &Project) -> Option<Shot> {
+    let bytes = render::png(p, p.workspace.time).ok()?;
+    let mut reader = png::Decoder::new(std::io::Cursor::new(&bytes))
+        .read_info()
+        .ok()?;
+    let mut buf = vec![0; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut buf).ok()?;
+    let im = ColorImage::from_rgba_unmultiplied([info.width as usize, info.height as usize], &buf);
+    Some((bytes, im, String::new()))
+}
+impl Preview {
+    pub(super) fn request_words(&self, words: &str) -> String {
+        if self.attach
+            && let Some((_, _, caption)) = &self.ready
+            && !caption.is_empty()
+        {
+            return format!("{words}\n{caption}");
+        }
+        words.to_owned()
+    }
+
+    fn show(
+        &mut self,
+        ui: &mut Ui,
+        p: &Project,
+        rev: u64,
+        allowed: bool,
+        scope: &BTreeSet<Object>,
+        included: &BTreeSet<Object>,
+    ) {
+        let stage = p.selected_stage();
+        if !allowed
+            || self.key.as_ref().is_some_and(|(r, s, t, ids)| {
+                *r != rev || *s != stage || (!self.motion && *t != p.workspace.time) || ids != scope
+            })
+        {
+            *self = Self::default();
+        }
+        if !allowed {
+            ui.weak("外した内容が写る可能性があるので、文だけ送ります。");
+            return;
+        }
+        if let Some(rx) = &self.loading {
+            match rx.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(if self.motion {
+                            "コマを並べています"
+                        } else {
+                            "絵を用意しています"
+                        });
+                    });
+                    ui.ctx().request_repaint_after(Duration::from_millis(100));
+                    return;
+                }
+                result => {
+                    self.loading = None;
+                    let result = result.unwrap_or(Err(PREVIEW_FAILED));
+                    self.error = result.as_ref().err().copied();
+                    self.ready = result.ok().map(|(png, im, caption)| {
+                        (
+                            png,
+                            ui.ctx().load_texture("送る絵", im, TextureOptions::LINEAR),
+                            caption,
+                        )
+                    });
+                }
+            }
+        }
+        if let Some((_, texture, caption)) = &self.ready {
+            ui.add(
+                Image::new(texture)
+                    .max_width(ui.available_width())
+                    .max_height(200.),
+            );
+            if !caption.is_empty() {
+                ui.label(caption);
+            }
+            ui.checkbox(&mut self.attach, "選んだ物の周りも含め、この絵を送る");
+            if ui.button("絵を外す").clicked() {
+                *self = Self::default();
+            }
+        } else {
+            if let Some(error) = self.error {
+                ui.label(error);
+            }
+            let single = ui.button("今の絵を確認する").clicked();
+            let motion = ui.button("動きの節目を並べる").clicked();
+            if single || motion {
+                self.motion = motion;
+                let objects = motion.then(|| included.clone());
+                self.error = None;
+                let (tx, rx) = mpsc::channel();
+                self.key = Some((rev, stage, p.workspace.time, scope.clone()));
+                self.loading = Some(rx);
+                let p = p.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(if let Some(objects) = objects {
+                        let times = sheet::times(&p, &objects);
+                        if times.len() < 2 {
+                            Err("並べるには別々の時刻にキーが必要です。今の絵だけでも頼めます。")
+                        } else {
+                            sheet::render_sheet(&p, &times).ok_or(PREVIEW_FAILED)
+                        }
+                    } else {
+                        render_shot(&p).ok_or(PREVIEW_FAILED)
+                    });
+                });
+            }
+        }
+    }
+}
+#[cfg(not(test))]
+fn executable() -> Option<PathBuf> {
+    env::split_paths(&env::var_os("PATH")?)
+        .filter(|p| p.is_absolute())
+        .map(|p| p.join(if cfg!(windows) { "codex.exe" } else { "codex" }))
+        .find(|p| p.is_file())
+}
+pub(super) struct CachedDraft {
+    revision: u64,
+    stage: Object,
+    scope: BTreeSet<Object>,
+    automatic: bool,
+    fixed: BTreeSet<Object>,
+    draft: ai::Draft,
+}
+impl Ask {
+    fn provider(&mut self) -> Option<Box<dyn Provider + Send>> {
+        #[cfg(all(feature = "replay", not(test)))]
+        if std::env::var_os("THEORENDERER_REPLAY").is_some() {
+            return Some(Box::new(crate::ui::replay::compare::Reply));
+        }
+        #[cfg(test)]
+        {
+            self.fake.take()
+        }
+        #[cfg(not(test))]
+        Some(Box::new(ai::Codex {
+            executable: executable()?,
+            conversation: match self.mode {
+                1 => ai::Conversation::New,
+                2 => ai::Conversation::Resume(self.thread.clone()?),
+                _ => ai::Conversation::Once,
+            },
+            model: None,
+            effort: None,
+        }))
+    }
+    pub(super) fn form(&mut self, d: &mut Doc, ui: &mut Ui) {
+        ui.set_width(ui.available_width().max(220.));
+        if self.job.is_some() {
+            ui.horizontal_wrapped(|ui| self.progress(ui));
+            ui.strong("頼んだこと");
+            ui.label(&self.words);
+            if !self.answer.is_empty() {
+                ui.strong("届いた返事");
+                ui.label(&self.answer);
+            }
+            return;
+        }
+        if !self.message.is_empty() {
+            ui.label(&self.message);
+        }
+        if let Some(id) = self.report.variant
+            && d.editor.project().variant(id).is_ok()
+        {
+            let compare = ui.button("本編と並べる");
+            #[cfg(feature = "replay")]
+            crate::ui::replay::mark("本編と並べる", &compare);
+            if compare.clicked() {
+                d.state.compare.active = Some(id);
+                d.state.compare.pictures.side_by_side();
+                d.cancel_mark();
+                d.state.screen = Some("compare");
+                self.open = false;
+            }
+        }
+        for (n, why) in &self.report.rejected {
+            ui.label(format!("{}番目は使えません。{why}", n + 1));
+        }
+        for code in &self.report.review {
+            ui.group(|ui| {
+                ui.label(format!(
+                    "{} のコード（未使用）",
+                    name(d.editor.project(), code.target)
+                ));
+                ui.monospace(&code.code);
+                if ui.button("コードをコピー").clicked() {
+                    ui.ctx().copy_text(code.code.clone());
+                }
+            });
+        }
+        if !self.report.conflicts.is_empty() {
+            self.conflicts(d, ui);
+            if self.pending.is_some() && ui.button("本編を変えずに依頼に戻る").clicked()
+            {
+                self.pending = None;
+                self.report = Default::default();
+                self.message.clear();
+            }
+            return;
+        }
+        if self.pending.is_some() {
+            ui.label("返事を貼り付ける");
+            ui.add(
+                TextEdit::multiline(&mut self.answer)
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(4),
+            );
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(
+                        !self.answer.trim().is_empty(),
+                        Button::new("返事を案にする"),
+                    )
+                    .clicked()
+                    && self.save_paste()
+                {
+                    self.review(d);
+                }
+                if ui.button("依頼に戻る").clicked() {
+                    self.pending = None;
+                    self.message.clear();
+                }
+            });
+            return;
+        }
+        if let Some((sent, path)) = &self.saved
+            && ui.button("保存した返事を案にする").clicked()
+        {
+            if let Some(request) = sent.request(d.editor.project()) {
+                self.pending = Some(Pending {
+                    request: Arc::new(request),
+                    automatic: false,
+                    archive: path.clone(),
+                });
+                self.saved = None;
+                self.review(d);
+            } else {
+                self.message="頼んだときと舞台か内容が違います。返事は残っています。今の絵でもう一度頼んでください。".into();
+            }
+            return;
+        }
+        if !self.history.is_empty() {
+            ui.collapsing("保存した返事", |ui| {
+                let mut selected = None;
+                let height = ui.spacing().interact_size.y.max(
+                    ui.text_style_height(&TextStyle::Button) + 2. * ui.spacing().button_padding.y,
+                );
+                ScrollArea::vertical()
+                    .id_salt("answers")
+                    .max_height(height * 6.)
+                    .show_rows(ui, height, self.history.len(), |ui, range| {
+                        for n in range {
+                            let i = self.history.len() - 1 - n;
+                            let path = &self.history[i];
+                            if ui
+                                .button(format!("{}回目　{}", i + 1, stamp(path)))
+                                .clicked()
+                            {
+                                selected = Some(path.clone());
+                            }
+                        }
+                    });
+                if let Some(path) = selected {
+                    self.restore(&path);
+                }
+                ui.label(&self.answer);
+            });
+        }
+        ui.separator();
+        let p = d.editor.project();
+        let selection: BTreeSet<_> = d.selection().into_iter().collect();
+        let names = selection
+            .iter()
+            .map(|&id| name(p, id))
+            .collect::<Vec<_>>()
+            .join("と");
+        let target = if self.whole {
+            "舞台全体"
+        } else if names.is_empty() {
+            "選んだ物"
+        } else {
+            &names
+        };
+        ui.strong(target);
+        let label = ui.label(if self.thread.is_some() && self.mode == 2 {
+            "もう少しどうしたい？"
+        } else {
+            "どう変えてみたい？"
+        });
+        let input = ui.add(
+            TextEdit::multiline(&mut self.words)
+                .hint_text(format!("例　{target}を夕方の光に合わせて"))
+                .desired_rows(2)
+                .desired_width(f32::INFINITY),
+        );
+
+        #[cfg(feature = "replay")]
+        crate::ui::replay::mark("依頼文", &input);
+        input.labelled_by(label.id);
+        ui.horizontal_wrapped(|ui| {
+            ui.radio_value(&mut self.whole, false, "選んだ所");
+            ui.radio_value(&mut self.whole, true, "舞台全体");
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.radio_value(&mut self.automatic, false, "確かめてから採る");
+            ui.radio_value(&mut self.automatic, true, "自動で本編に採る");
+        });
+        if !self.whole
+            && (selection.is_empty() || (d.screen_id() == "scene" && d.state.selection.is_empty()))
+        {
+            self.picture = Default::default();
+            ui.label("変えたい物を選んでください。");
+            return;
+        }
+        let scope = if self.whole {
+            BTreeSet::new()
+        } else {
+            selection
+        };
+        let stage = p.selected_stage();
+        if self.draft.as_ref().is_none_or(|c| {
+            c.revision != d.revision
+                || c.stage != stage
+                || c.scope != scope
+                || c.automatic != self.automatic
+        }) {
+            let fixed = p.fixed();
+            let grant = Grant {
+                origin: Origin::Ai,
+                scope: None,
+                fixed: fixed.clone(),
+                direct: self.automatic,
+            };
+            let Ok(draft) = ai::Draft::new(p, stage, &scope, grant, String::new()) else {
+                self.picture = Default::default();
+                ui.label("この舞台で変えたい物を選び直してください。");
+                return;
+            };
+            self.draft = Some(CachedDraft {
+                revision: d.revision,
+                stage,
+                scope: scope.clone(),
+                automatic: self.automatic,
+                fixed,
+                draft,
+            });
+        }
+        let cached = self.draft.as_ref().unwrap();
+        let fixed = &cached.fixed;
+        let draft = &cached.draft;
+        if !fixed.is_empty() {
+            ui.label(format!(
+                "固定中　{}",
+                fixed
+                    .iter()
+                    .map(|&id| name(p, id))
+                    .collect::<Vec<_>>()
+                    .join("、")
+            ));
+        }
+        ui.collapsing("送るものを選ぶ", |ui| {
+            for &id in &draft.included {
+                ui.push_id(id, |ui| {
+                    let mut include = !self.omitted.contains(&id);
+                    if ui.checkbox(&mut include, name(p, id)).changed() {
+                        if include {
+                            self.omitted.remove(&id);
+                        } else {
+                            self.omitted.insert(id);
+                        }
+                    }
+                    if include {
+                        ui.collapsing("送る内容を選ぶ", |ui| {
+                            for f in fields::fields_for(id.0) {
+                                let a = id.at(f.name);
+                                if f.name == "source" {
+                                    continue;
+                                }
+                                let Ok(v) = p.read_value(&a) else { continue };
+                                let mut on = !self.hidden.contains(&a);
+                                if ui
+                                    .checkbox(
+                                        &mut on,
+                                        format!(
+                                            "{}　{}",
+                                            f.label,
+                                            describe(serde_json::to_value(v).ok().as_ref(), &a)
+                                        ),
+                                    )
+                                    .changed()
+                                {
+                                    if on {
+                                        self.hidden.remove(&a);
+                                    } else {
+                                        self.hidden.insert(a);
+                                    }
+                                }
+                            }
+                        });
+                    }
+                });
+            }
+        });
+        if (!self.omitted.is_empty() || !self.hidden.is_empty())
+            && ui.button("外した項目をすべて戻す").clicked()
+        {
+            self.omitted.clear();
+            self.hidden.clear();
+        }
+        self.picture.show(
+            ui,
+            p,
+            d.revision,
+            self.omitted.is_empty() && self.hidden.is_empty(),
+            &scope,
+            &draft.included,
+        );
+        if draft.included.is_subset(&self.omitted) {
+            ui.label("送る物を一つ以上選んでください。");
+            return;
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.radio_value(&mut self.mode, 0, "今回だけ");
+            ui.radio_value(&mut self.mode, 1, "新しい会話");
+            if self.thread.is_some() {
+                ui.radio_value(&mut self.mode, 2, "前の続き");
+            }
+        });
+        if self.mode == 2 {
+            ui.weak("前の会話で送った内容も使います。");
+        }
+        if self.words.trim().is_empty() {
+            ui.add_enabled(false, Button::new("Codex に頼む"));
+            ui.add_enabled(false, Button::new("普段の会話に渡す文をコピー"));
+            return;
+        }
+        let request = || {
+            let mut draft = self.draft.take().unwrap().draft;
+            draft.words = self.picture.request_words(&self.words);
+            draft.included.retain(|id| !self.omitted.contains(id));
+            draft.excluded_fields = self
+                .hidden
+                .iter()
+                .filter(|a| draft.included.contains(&a.0))
+                .cloned()
+                .collect();
+
+            if self.picture.attach
+                && let Some((png, _, _)) = &self.picture.ready
+            {
+                draft.pictures.push(ai::Picture {
+                    png: png.clone(),
+                    depicts: draft.included.clone(),
+                });
+            }
+            draft.prepare()
+        };
+        let mut prepared = None;
+        let mut prepare = Some(request);
+        ui.collapsing("送る文を読む", |ui| {
+            let result = prepare.take().unwrap()();
+            if let Ok(r) = &result {
+                ui.label(r.prompt());
+            }
+            prepared = Some(result);
+        });
+        let send = primary(ui, "Codex に頼む").clicked();
+        let copy = ui.button("普段の会話に渡す文をコピー").clicked();
+        if !send && !copy && prepared.is_none() {
+            return;
+        }
+        let request = match prepared.unwrap_or_else(|| prepare.take().unwrap()()) {
+            Ok(r) => r,
+            Err(e) => {
+                if send || copy {
+                    self.message = e.into();
+                }
+                ui.label(e);
+                return;
+            }
+        };
+        if send {
+            if let Some(provider) = self.provider() {
+                if self.begin(request, p.selected_stage()) {
+                    self.send(provider);
+                }
+            } else {
+                self.message = ai::Failure::Missing.message().into();
+            }
+        } else if copy {
+            let prompt = request.prompt().to_owned();
+            if !self.begin(request, p.selected_stage()) {
+                return;
+            }
+            ui.ctx().copy_text(prompt);
+            self.pending.as_mut().unwrap().automatic = false;
+            self.message = "文をコピーしました。絵は含みません。".into();
+        }
+    }
+    fn conflicts(&mut self, d: &mut Doc, ui: &mut Ui) {
+        if self.reviewed != d.revision {
+            self.review(d);
+            return;
+        }
+        for c in &self.report.conflicts {
+            let a = &c.address;
+            let value = |v: &Value| describe(serde_json::to_value(v).ok().as_ref(), a);
+            ui.group(|ui| {
+                ui.strong(format!(
+                    "{}　{}",
+                    name(d.editor.project(), a.0),
+                    fields::lookup(a).map_or("変更", |f| f.label)
+                ));
+                if let Some(t) = c.time {
+                    ui.label(format!("{:.2} 秒", t.seconds()));
+                }
+                let choice = self.choices.get(&c.index);
+                let mine = matches!(choice, Some(ai::Choice::Mine));
+                let theirs = matches!(choice, Some(ai::Choice::Theirs));
+                if ui
+                    .selectable_label(
+                        mine,
+                        format!(
+                            "手直し　{}",
+                            c.current.as_ref().map_or("なし".into(), value)
+                        ),
+                    )
+                    .clicked()
+                {
+                    self.choices.insert(c.index, ai::Choice::Mine);
+                }
+                if ui
+                    .selectable_label(theirs, format!("案　{}", value(&c.proposed)))
+                    .clicked()
+                {
+                    self.choices.insert(c.index, ai::Choice::Theirs);
+                }
+            });
+        }
+        if ui
+            .add_enabled(
+                self.report
+                    .conflicts
+                    .iter()
+                    .all(|c| self.choices.contains_key(&c.index)),
+                Button::new("選んだ内容で進む"),
+            )
+            .clicked()
+        {
+            self.review(d);
+        }
+    }
+}

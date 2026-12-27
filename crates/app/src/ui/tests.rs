@@ -124,6 +124,8 @@ fn ctrl(h: &mut H, key: Key) {
 
 mod base;
 mod compare;
+#[path = "compare/ask/flow.rs"]
+mod compare_ask_flow;
 mod drawing;
 mod motion;
 mod nodes;
