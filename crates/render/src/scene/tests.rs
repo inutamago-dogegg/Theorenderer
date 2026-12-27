@@ -497,6 +497,14 @@ fn skinned_image_and_partial_import() {
     glb.extend(0x004e4942u32.to_le_bytes());
     glb.extend(data);
     let model = Model::read(&glb, 0, 0.5);
+    assert_eq!(model.clips, [("動き 1".to_string(), 1.)]);
+    let a = Model::cached(&glb, 0, 0.5);
+    let b = Model::cached(&glb, 0, 0.5);
+    assert!(Arc::ptr_eq(&a.parts[0].mesh, &b.parts[0].mesh));
+    assert_ne!(
+        Model::cached(&glb, 0, 0.).parts[0].mesh[0][0],
+        a.parts[0].mesh[0][0]
+    );
     assert_eq!(model.len(), 1, "{:?}", model.warnings);
     let part = &model.parts[0];
     assert_eq!(part.mesh[0][0], 2.);

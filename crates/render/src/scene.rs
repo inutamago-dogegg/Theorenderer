@@ -13,7 +13,7 @@ mod lighting;
 mod shape;
 #[cfg(test)]
 mod tests;
-pub use glb::Model;
+pub use glb::{Model, ModelInfo};
 pub fn valid_image(bytes: &[u8]) -> bool {
     glb::decode(bytes).is_some()
 }
@@ -90,6 +90,7 @@ pub struct Scene {
     horizon: Vec3,
     clear_sky: bool,
     pub warnings: Vec<String>,
+    pub motions: HashMap<Id, ModelInfo>,
 }
 fn matrix(rows: [[f64; 4]; 4]) -> Mat4 {
     Mat4::from_cols_array_2d(&rows.map(|r| r.map(|v| v as f32))).transpose()
@@ -172,6 +173,7 @@ impl Scene {
             top: color(sky, "top").truncate(),
             horizon: color(sky, "horizon").truncate(),
             warnings: vec![],
+            motions: HashMap::new(),
         };
         let mut bindings = HashMap::new();
         for a in f.values.keys() {
@@ -265,15 +267,31 @@ impl Scene {
                             id.1
                         )));
                     };
-                    let model = models.entry(asset).or_insert_with(|| {
-                        let model = Model::read(
-                            assets.get(&asset).map_or(&[][..], Vec::as_slice),
-                            0,
-                            f.time.seconds() as f32,
-                        );
-                        s.warnings.extend(model.warnings.clone());
-                        model
-                    });
+                    let clip = num(id, "motionClip", 0.).round() as usize;
+                    let hold = num(id, "motionHold", -1.);
+                    let time = if hold >= 0. {
+                        hold
+                    } else {
+                        (f.time.seconds() as f32 - num(id, "motionStart", 0.)).max(0.)
+                    };
+                    let model = models
+                        .entry((asset, clip, time.to_bits()))
+                        .or_insert_with(|| {
+                            let model = Model::cached(
+                                assets.get(&asset).map_or(&[][..], Vec::as_slice),
+                                clip,
+                                time,
+                            );
+                            s.warnings.extend(model.warnings.clone());
+                            model
+                        });
+                    s.motions.insert(
+                        id,
+                        ModelInfo {
+                            clips: model.clips.clone(),
+                            warnings: model.warnings.clone(),
+                        },
+                    );
                     if model.parts.is_empty() {
                         return Err(Error::other(format!(
                             "モデル {} を読み込めません。作品は変更していません。GLBを確認してください。",

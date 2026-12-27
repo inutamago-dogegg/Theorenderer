@@ -4,6 +4,9 @@ version = "0.0.0"
 edition = "2024"
 
 [dependencies]
+meshopt = "0.4.1"
+serde_json = "1"
+sha2 = "0.10"
 theo-core = { path = "../core" }
 wgpu = { version = "30", default-features = false, features = ["std","wgsl"] }
 pollster = "0.4"

@@ -127,6 +127,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
     let mut action = vec![];
     let mut hover = None;
     let mut drag = None;
+    ui.spacing_mut().item_spacing.y = 3.;
     for k in keys {
         let uses = owners
             .iter()
@@ -188,7 +189,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
             if mixed {
                 ui.label("強さはそれぞれ違います");
             }
-            ui.spacing_mut().slider_width = (ui.available_width() - 94.).clamp(40., 140.);
+            ui.spacing_mut().slider_width = (ui.available_width() - 108.).clamp(40., 140.);
             let r = ui.add(
                 Slider::new(&mut v, 0.0..=100.)
                     .suffix("%")
@@ -215,7 +216,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
             d.state.scene.last = None;
         }
     } else {
-        ui.label("指して試す。クリックで重ねる");
+        ui.label("カーソルで試し、押して重ねる");
     }
     for (title, group) in GROUPS {
         let choices = group
