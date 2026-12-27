@@ -1,4 +1,5 @@
 use super::*;
+use eframe::egui;
 
 mod sheet;
 const PREVIEW_FAILED: &str = "絵を作れませんでした。依頼文は残っています。文だけでも頼めます。";
@@ -11,7 +12,26 @@ pub(super) struct Preview {
     attach: bool,
     error: Option<&'static str>,
     motion: bool,
+    reference: Option<std::sync::Arc<image::RgbaImage>>,
+    options: bool,
 }
+fn reference_shot(pixels: &image::RgbaImage) -> Option<Shot> {
+    use image::ImageEncoder;
+    let mut pixels = pixels.clone();
+    for pixel in pixels.pixels_mut() {
+        if pixel[3] == 0 {
+            pixel.0 = [0; 4];
+        }
+    }
+    let (w, h) = pixels.dimensions();
+    let mut png = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut png)
+        .write_image(&pixels, w, h, image::ExtendedColorType::Rgba8)
+        .ok()?;
+    let im = ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &pixels);
+    Some((png, im, String::new()))
+}
+
 fn render_shot(p: &Project) -> Option<Shot> {
     let bytes = render::png(p, p.workspace.time).ok()?;
     let mut reader = png::Decoder::new(std::io::Cursor::new(&bytes))
@@ -22,7 +42,97 @@ fn render_shot(p: &Project) -> Option<Shot> {
     let im = ColorImage::from_rgba_unmultiplied([info.width as usize, info.height as usize], &buf);
     Some((bytes, im, String::new()))
 }
+#[cfg(test)]
+#[test]
+fn confirmed_frame_is_reencoded_without_original_metadata() {
+    let mut pixels = image::RgbaImage::from_pixel(8, 8, image::Rgba([15, 127, 33, 255]));
+    pixels.put_pixel(0, 0, image::Rgba([255, 16, 76, 0]));
+    let (png, preview, caption) = reference_shot(&pixels).unwrap();
+    pixels.put_pixel(0, 0, image::Rgba([0; 4]));
+    assert_eq!(preview.resolution(), [8, 8]);
+    assert!(caption.is_empty());
+    assert_eq!(image::load_from_memory(&png).unwrap().into_rgba8(), pixels);
+    let mut rest = &png[8..];
+    while !rest.is_empty() {
+        let length = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize;
+        assert!(matches!(&rest[4..8], b"IHDR" | b"IDAT" | b"IEND"));
+        rest = &rest[12 + length..];
+    }
+}
+
+// 返事を開き直しても、頼んだ時の案を同じ絵で見分けられるようにする。
+pub(super) fn save_thumbnail(project: Project, path: PathBuf) -> Receiver<()> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        if let Some((_, image, _)) = render_shot(&project) {
+            let (w, h) = (image.width(), image.height());
+            let scale = (240.0 / w as f32).min(150.0 / h as f32);
+            let cols = (w as f32 * scale).round().max(1.) as usize;
+            let rows = (h as f32 * scale).round().max(1.) as usize;
+            let mut bytes = vec![cols as u8, rows as u8];
+            for y in 0..rows {
+                for x in 0..cols {
+                    let pixel = image.pixels()[(y * h / rows) * w + x * w / cols];
+                    bytes.extend(pixel.to_array());
+                }
+            }
+            let _ = Ask::write_new(&path.with_extension("thumb"), &bytes);
+        }
+        let _ = tx.send(());
+    });
+    rx
+}
+
+fn read_thumbnail(mut file: impl std::io::Read) -> Option<ColorImage> {
+    let mut header = [0; 2];
+    file.read_exact(&mut header).ok()?;
+    let [w, h] = header.map(usize::from);
+    if !(1..=240).contains(&w) || !(1..=150).contains(&h) {
+        return None;
+    }
+    let mut rgba = vec![0; w * h * 4];
+    file.read_exact(&mut rgba).ok()?;
+    if file.read(&mut [0]).ok()? != 0 {
+        return None;
+    }
+    Some(ColorImage::from_rgba_premultiplied([w, h], &rgba))
+}
+
+fn thumbnail<'a>(
+    ui: &Ui,
+    textures: &'a mut BTreeMap<PathBuf, TextureHandle>,
+    path: &Path,
+) -> Option<&'a TextureHandle> {
+    if !textures.contains_key(path) {
+        let image = read_thumbnail(fs::File::open(path.with_extension("thumb")).ok()?)?;
+        textures.insert(
+            path.to_owned(),
+            ui.ctx()
+                .load_texture("返事の絵", image, TextureOptions::LINEAR),
+        );
+    }
+    textures.get(path)
+}
+
+#[test]
+fn thumbnail_requires_exact_pixel_data() {
+    let data = [1, 1, 35, 46, 68, 255, 0];
+    assert_eq!(
+        read_thumbnail(&data[..6]).unwrap().pixels()[0].to_array(),
+        [35, 46, 68, 255]
+    );
+    assert!(read_thumbnail(&data[..5]).is_none());
+    assert!(read_thumbnail(&data[..]).is_none());
+    assert!(read_thumbnail(&[0, 1][..]).is_none());
+    assert!(read_thumbnail(&[241, 1][..]).is_none());
+}
+
 impl Preview {
+    #[cfg(test)]
+    pub(in crate::ui) fn confirmed(&self) -> Option<bool> {
+        self.ready.as_ref().map(|_| self.attach)
+    }
+
     pub(super) fn request_words(&self, words: &str) -> String {
         if self.attach
             && let Some((_, _, caption)) = &self.ready
@@ -38,12 +148,18 @@ impl Preview {
         ui: &mut Ui,
         p: &Project,
         rev: u64,
+        references: Option<&crate::ui::references::State>,
         allowed: bool,
-        scope: &BTreeSet<Object>,
-        included: &BTreeSet<Object>,
+        targets: (&BTreeSet<Object>, &BTreeSet<Object>),
     ) {
         let stage = p.selected_stage();
+        let (scope, included) = targets;
+        let pixels = references.and_then(|s| s.preview_pixels(p));
         if !allowed
+            || self
+                .reference
+                .as_ref()
+                .is_some_and(|old| pixels.is_none_or(|now| !std::sync::Arc::ptr_eq(old, now)))
             || self.key.as_ref().is_some_and(|(r, s, t, ids)| {
                 *r != rev || *s != stage || (!self.motion && *t != p.workspace.time) || ids != scope
             })
@@ -54,6 +170,7 @@ impl Preview {
             ui.weak("外した内容が写る可能性があるので、文だけ送ります。");
             return;
         }
+        let mut just_loaded = false;
         if let Some(rx) = &self.loading {
             match rx.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => {
@@ -70,6 +187,7 @@ impl Preview {
                 }
                 result => {
                     self.loading = None;
+                    just_loaded = true;
                     let result = result.unwrap_or(Err(PREVIEW_FAILED));
                     self.error = result.as_ref().err().copied();
                     self.ready = result.ok().map(|(png, im, caption)| {
@@ -83,23 +201,42 @@ impl Preview {
             }
         }
         if let Some((_, texture, caption)) = &self.ready {
-            ui.add(
+            let preview = ui.add(
                 Image::new(texture)
                     .max_width(ui.available_width())
-                    .max_height(200.),
+                    .max_height(92.),
             );
             if !caption.is_empty() {
                 ui.label(caption);
             }
-            ui.checkbox(&mut self.attach, "選んだ物の周りも含め、この絵を送る");
-            if ui.button("絵を外す").clicked() {
+            ui.checkbox(
+                &mut self.attach,
+                if self.reference.is_some() {
+                    "この資料の一コマを送る"
+                } else {
+                    "選んだ物の周りも含め、この絵を送る"
+                },
+            );
+            let remove = ui.button("絵を外す");
+            if just_loaded && remove.rect.bottom() > ui.clip_rect().bottom() {
+                ui.scroll_to_rect(preview.rect.union(remove.rect), Some(egui::Align::Center));
+            }
+            if remove.clicked() {
                 *self = Self::default();
             }
         } else {
             if let Some(error) = self.error {
                 ui.label(error);
             }
-            let single = ui.button("今の絵を確認する").clicked();
+            if !self.options && references.is_none() {
+                return;
+            }
+            let single = if references.is_some() {
+                ui.add_enabled(pixels.is_some(), Button::new("今の資料を確認する"))
+                    .clicked()
+            } else {
+                ui.button("今の絵を確認する").clicked()
+            };
             let motion = ui.button("動きの節目を並べる").clicked();
             if single || motion {
                 self.motion = motion;
@@ -108,9 +245,13 @@ impl Preview {
                 let (tx, rx) = mpsc::channel();
                 self.key = Some((rev, stage, p.workspace.time, scope.clone()));
                 self.loading = Some(rx);
+                self.reference = if single { pixels.cloned() } else { None };
+                let reference = self.reference.clone();
                 let p = p.clone();
                 std::thread::spawn(move || {
-                    let _ = tx.send(if let Some(objects) = objects {
+                    let _ = tx.send(if let Some(pixels) = reference {
+                        reference_shot(&pixels).ok_or(PREVIEW_FAILED)
+                    } else if let Some(objects) = objects {
                         let times = sheet::times(&p, &objects);
                         if times.len() < 2 {
                             Err("並べるには別々の時刻にキーが必要です。今の絵だけでも頼めます。")
@@ -164,6 +305,28 @@ impl Ask {
     }
     pub(super) fn form(&mut self, d: &mut Doc, ui: &mut Ui) {
         ui.set_width(ui.available_width().max(220.));
+        if let Some(rx) = &self.pending_image {
+            if matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+                ui.ctx().request_repaint_after(Duration::from_millis(100));
+            } else {
+                self.pending_image = None;
+            }
+        }
+        if !self.target.is_empty() && (self.job.is_some() || self.latest.is_some()) {
+            ui.strong(format!("頼んだ所　{}", self.target));
+        }
+        if let Some(path) = &self.latest
+            && let Some(texture) = thumbnail(ui, &mut self.thumbnails, path)
+        {
+            let preview = ui.add(
+                Image::new(texture)
+                    .max_width(ui.available_width())
+                    .max_height(140.),
+            );
+            #[cfg(feature = "replay")]
+            crate::ui::replay::mark("返事の絵", &preview);
+            let _ = preview;
+        }
         if self.job.is_some() {
             ui.horizontal_wrapped(|ui| self.progress(ui));
             ui.strong("頼んだこと");
@@ -180,7 +343,7 @@ impl Ask {
         if let Some(id) = self.report.variant
             && d.editor.project().variant(id).is_ok()
         {
-            let compare = ui.button("本編と並べる");
+            let compare = primary(ui, "本編と並べる");
             #[cfg(feature = "replay")]
             crate::ui::replay::mark("本編と並べる", &compare);
             if compare.clicked() {
@@ -259,31 +422,57 @@ impl Ask {
         if !self.history.is_empty() {
             ui.collapsing("保存した返事", |ui| {
                 let mut selected = None;
-                let height = ui.spacing().interact_size.y.max(
-                    ui.text_style_height(&TextStyle::Button) + 2. * ui.spacing().button_padding.y,
-                );
+                let height = 68.;
                 ScrollArea::vertical()
                     .id_salt("answers")
-                    .max_height(height * 6.)
+                    .max_height(height * 3.)
                     .show_rows(ui, height, self.history.len(), |ui, range| {
                         for n in range {
                             let i = self.history.len() - 1 - n;
                             let path = &self.history[i];
-                            if ui
-                                .button(format!("{}回目　{}", i + 1, stamp(path)))
-                                .clicked()
-                            {
-                                selected = Some(path.clone());
-                            }
+                            ui.horizontal(|ui| {
+                                ui.set_height(height);
+                                if let Some(texture) = thumbnail(ui, &mut self.thumbnails, path)
+                                    && ui
+                                        .add(Button::image(
+                                            Image::new(texture).max_width(96.).max_height(58.),
+                                        ))
+                                        .clicked()
+                                {
+                                    selected = Some(path.clone());
+                                }
+                                if ui
+                                    .add(
+                                        Button::new(format!("{}回目\n{}", i + 1, stamp(path)))
+                                            .wrap(),
+                                    )
+                                    .clicked()
+                                {
+                                    selected = Some(path.clone());
+                                }
+                            });
                         }
                     });
                 if let Some(path) = selected {
                     self.restore(&path);
                 }
-                ui.label(&self.answer);
+                ui.collapsing("返事の全文", |ui| {
+                    ui.label(&self.answer);
+                });
             });
         }
-        ui.separator();
+        if let Some(id) = self.report.variant
+            && d.editor.project().variant(id).is_ok()
+            && !self.follow_up
+        {
+            if !ui.button("次の案を頼む").clicked() {
+                return;
+            }
+            self.follow_up = true;
+        }
+        if !self.history.is_empty() || !self.message.is_empty() {
+            ui.separator();
+        }
         let p = d.editor.project();
         let selection: BTreeSet<_> = d.selection().into_iter().collect();
         let names = selection
@@ -314,14 +503,28 @@ impl Ask {
         #[cfg(feature = "replay")]
         crate::ui::replay::mark("依頼文", &input);
         input.labelled_by(label.id);
-        ui.horizontal_wrapped(|ui| {
-            ui.radio_value(&mut self.whole, false, "選んだ所");
-            ui.radio_value(&mut self.whole, true, "舞台全体");
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.radio_value(&mut self.automatic, false, "確かめてから採る");
-            ui.radio_value(&mut self.automatic, true, "自動で本編に採る");
-        });
+        if ui
+            .button(if self.options {
+                "送るものを閉じる"
+            } else {
+                "送るものを選ぶ"
+            })
+            .clicked()
+        {
+            self.options = !self.options;
+        }
+        if self.options {
+            ui.horizontal_wrapped(|ui| {
+                ui.radio_value(&mut self.whole, false, "選んだ所");
+                ui.radio_value(&mut self.whole, true, "舞台全体");
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.radio_value(&mut self.automatic, false, "確かめてから採る");
+                ui.radio_value(&mut self.automatic, true, "自動で本編に採る");
+            });
+        } else if self.automatic {
+            ui.strong("返事を自動で本編に採ります");
+        }
         if !self.whole
             && (selection.is_empty() || (d.screen_id() == "scene" && d.state.selection.is_empty()))
         {
@@ -344,7 +547,9 @@ impl Ask {
                 .map(|i| i.id)
                 .collect();
             if !bindings.is_empty() {
-                ui.checkbox(&mut self.include_material, "選んだ物の材質も送る");
+                if self.options {
+                    ui.checkbox(&mut self.include_material, "選んだ物の材質も送る");
+                }
                 if self.include_material {
                     scope.extend(bindings);
                 }
@@ -391,7 +596,7 @@ impl Ask {
                     .join("、")
             ));
         }
-        ui.collapsing("送るものを選ぶ", |ui| {
+        if self.options {
             for &id in &draft.included {
                 ui.push_id(id, |ui| {
                     let mut include = !self.omitted.contains(&id);
@@ -433,38 +638,43 @@ impl Ask {
                     }
                 });
             }
-        });
+        }
         if (!self.omitted.is_empty() || !self.hidden.is_empty())
             && ui.button("外した項目をすべて戻す").clicked()
         {
             self.omitted.clear();
             self.hidden.clear();
         }
+        self.picture.options = self.options;
         self.picture.show(
             ui,
             p,
             d.revision,
+            (d.screen_id() == "references").then_some(&d.state.references),
             self.omitted.is_empty() && self.hidden.is_empty(),
-            &scope,
-            &draft.included,
+            (&scope, &draft.included),
         );
         if draft.included.is_subset(&self.omitted) {
             ui.label("送る物を一つ以上選んでください。");
             return;
         }
-        ui.horizontal_wrapped(|ui| {
-            ui.radio_value(&mut self.mode, 0, "今回だけ");
-            ui.radio_value(&mut self.mode, 1, "新しい会話");
-            if self.thread.is_some() {
-                ui.radio_value(&mut self.mode, 2, "前の続き");
-            }
-        });
+        if self.options {
+            ui.horizontal_wrapped(|ui| {
+                ui.radio_value(&mut self.mode, 0, "今回だけ");
+                ui.radio_value(&mut self.mode, 1, "新しい会話");
+                if self.thread.is_some() {
+                    ui.radio_value(&mut self.mode, 2, "前の続き");
+                }
+            });
+        }
         if self.mode == 2 {
             ui.weak("前の会話で送った内容も使います。");
         }
         if self.words.trim().is_empty() {
             ui.add_enabled(false, Button::new("Codex に頼む"));
-            ui.add_enabled(false, Button::new("普段の会話に渡す文をコピー"));
+            if self.options {
+                ui.add_enabled(false, Button::new("普段の会話に渡す文をコピー"));
+            }
             return;
         }
         let request = || {
@@ -490,15 +700,18 @@ impl Ask {
         };
         let mut prepared = None;
         let mut prepare = Some(request);
-        ui.collapsing("送る文を読む", |ui| {
-            let result = prepare.take().unwrap()();
-            if let Ok(r) = &result {
-                ui.label(r.prompt());
-            }
-            prepared = Some(result);
-        });
+        if self.options {
+            ui.collapsing("送る文を読む", |ui| {
+                let result = prepare.take().unwrap()();
+                if let Ok(r) = &result {
+                    ui.label(r.prompt());
+                }
+                prepared = Some(result);
+            });
+        }
         let send = primary(ui, "Codex に頼む").clicked();
-        let copy = ui.button("普段の会話に渡す文をコピー").clicked();
+        let copy = (self.options || !self.message.is_empty())
+            && ui.button("普段の会話に渡す文をコピー").clicked();
         if !send && !copy && prepared.is_none() {
             return;
         }
@@ -512,19 +725,23 @@ impl Ask {
                 return;
             }
         };
+        let target = target.to_owned();
         if send {
             if let Some(provider) = self.provider() {
                 if self.begin(request, p.selected_stage()) {
+                    self.target = target;
                     self.send(provider);
                 }
             } else {
                 self.message = ai::Failure::Missing.message().into();
             }
         } else if copy {
+            let request = request.without_images();
             let prompt = request.prompt().to_owned();
             if !self.begin(request, p.selected_stage()) {
                 return;
             }
+            self.target = target;
             ui.ctx().copy_text(prompt);
             self.pending.as_mut().unwrap().automatic = false;
             self.message = "文をコピーしました。絵は含みません。".into();

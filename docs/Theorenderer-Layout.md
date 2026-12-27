@@ -40,7 +40,7 @@ P0では切り替え先がないため上の帯の「制作」を外し、ノー
 
 ### ノードの触り方
 
-線は端子どうしのドラッグでつなぎ、つないだ結果はすぐ作品に出る。空いた所で線を離すと、つながるノードの検索が出る。画面は左ドラッグで動かせ、広さに端を作らない。細部は [tasks/layout-mock-nodes.md](tasks/layout-mock-nodes.md)。操作は [Unreal Engine](https://dev.epicgames.com/documentation/en-us/unreal-engine/graph-editor-for-the-blueprints-visual-scripting-editor-in-unreal-engine) などのノード画面に合わせた。Theopuzzleのモックへの本人の感想(見た目でつなげること、中ボタンなしで動かせること、広さに限りがないこと)を先に取り入れている。
+線は端子どうしのドラッグでつなぎ、つないだ結果はすぐ作品に出る。空いた所で線を離すと、つながるノードの検索が出る。画面は左ドラッグで動かせ、広さに端を作らない。細部は [tasks/layout-mock-nodes.md](tasks/layout-mock-nodes.md)。操作は [Unreal Engine](https://dev.epicgames.com/documentation/en-us/unreal-engine/graph-editor-for-the-blueprints-visual-scripting-editor-in-unreal-engine) などのノード画面に合わせた。見た目のままつなげること、中ボタンなしで動かせること、広さに限りがないことを要求とした。
 
 ### シーンと完成画面
 

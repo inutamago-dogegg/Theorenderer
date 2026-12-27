@@ -1,4 +1,8 @@
+mod brushes;
+mod lettering;
+mod region;
 use super::*;
+pub(super) use brushes::wheel;
 mod canal;
 mod cels;
 mod parts;
@@ -7,6 +11,11 @@ pub(super) fn register(r: &mut Registry) {
         name: "潮見の水路",
         build: canal::build,
     });
+    r.receiver(incoming::Receiver {
+        target: incoming::Target::Screen("canvas"),
+        kind: incoming::Kind::Image,
+        run: lettering::place,
+    });
     for (id, name, key, aliases, activate) in [
         (
             "brush",
@@ -14,6 +23,16 @@ pub(super) fn register(r: &mut Registry) {
             Key::B,
             "筆 brush",
             (|d: &mut Doc| d.tool(Key::B)) as registry::Run,
+        ),
+        (
+            "sample_color",
+            "スポイト",
+            Key::I,
+            "色を拾う",
+            |d| {
+                d.tool(Key::B);
+                d.state.drawing.mode = "sample_color";
+            },
         ),
         ("eraser", "消しゴム", Key::E, "eraser", |d| {
             d.tool(Key::E)
@@ -36,8 +55,14 @@ pub(super) fn register(r: &mut Registry) {
         ("曲線", "曲線", Key::C, "曲線", |d| {
             d.draw_tool("曲線")
         }),
+        ("文字", "文字", Key::T, "題 字幕", |d| {
+            d.draw_tool("文字")
+        }),
         ("選択", "選択", Key::V, "選択", |d| {
             d.draw_tool("選択")
+        }),
+        ("囲む", "囲む", Key::Q, "範囲選択 投げ縄", |d| {
+            d.draw_tool("囲む")
         }),
         ("hand", "表示を移動", Key::H, "手のひら pan", |d| {
             d.tool(Key::H)
@@ -60,6 +85,11 @@ use theo_core::{
 #[derive(Default)]
 pub(super) struct State {
     caption: Option<cels::Caption>,
+    area: region::Area,
+    sample_at: Option<(u32, u32)>,
+    lettering: lettering::State,
+    shelf: brushes::Shelf,
+    show_brushes: bool,
     detail: Option<Detail>,
     pub mode: &'static str,
     pub drag: Option<Drag>,
@@ -96,6 +126,45 @@ struct Detail {
     texture: TextureHandle,
 }
 impl Doc {
+    pub(super) fn sample_art(&mut self, x: u32, y: u32) {
+        let p = self.editor.project();
+        if p.layers()
+            .iter()
+            .any(|l| l.visible && matches!(l.content, Content::Image | Content::Text))
+        {
+            self.state.drawing.sample_at = Some((x, y));
+        } else if let Some(rgb) = p.sample(x, y) {
+            self.use_sample(rgb);
+        }
+    }
+
+    pub(super) fn finish_sample(&mut self, gpu: Option<&Gpu>) {
+        if let Some((x, y)) = self.state.drawing.sample_at.take()
+            && let Some(g) = gpu
+        {
+            let p = self.editor.project();
+            let (w, h) = p.size();
+            if x < w && y < h {
+                match g.renderer.frame(p, p.workspace.time) {
+                            Ok(frame) => {
+                                let i = 4 * (y as usize * w as usize + x as usize);
+                                if frame[i + 3] != 0 {
+                                    self.use_sample([frame[i], frame[i + 1], frame[i + 2]]);
+                                }
+                            }
+                            Err(_) => self.error = "色を拾えませんでした。今の色は残っています。絵が表示されてからもう一度押してください。".into(),
+                        }
+            }
+        }
+    }
+
+    fn use_sample(&mut self, rgb: [u8; 3]) {
+        self.editor.workspace().brush.color = rgb;
+        if self.state.drawing.mode == "sample_color" {
+            self.state.drawing.mode = "";
+        }
+    }
+
     pub(super) fn drawing_detail(&mut self, painter: &Painter, image: Rect, revision: u64) -> bool {
         let scale = painter.ctx().pixels_per_point();
         let p = self.editor.project();
@@ -103,6 +172,7 @@ impl Doc {
         let clip = image.intersect(painter.clip_rect());
         if p.layers().iter().any(geo::moving)
             || p.items(Kind::Paint).next().is_some()
+            || self.previewing()
             || zoom <= 1.001
             || self.painting
             || !clip.is_positive()
@@ -286,20 +356,57 @@ impl Doc {
         self.tool(Key::B);
     }
     pub(super) fn drawing_settings(&mut self, ui: &mut Ui) {
-        // 不透明度と層の一行を残し、収まらない操作だけをスクロールする。
-        let height = (ui.available_height() - 90.).max(ui.spacing().interact_size.y);
+        // 下の追加、見出し、スライダー、計算の4行と一覧の先頭行を残す。
+        let line = ui
+            .text_style_height(&TextStyle::Body)
+            .max(ui.text_style_height(&TextStyle::Button))
+            .ceil();
+        let controls = 4. * (line + 2.).max(22.) + 4.;
+        let height =
+            (ui.available_height() - ui.spacing().item_spacing.y - controls - 31.).max(24.);
         ScrollArea::vertical()
-            .id_salt("drawing_actions")
+            .id_salt(("layer-details", self.editor.project().workspace.selected))
             .max_height(height)
-            .auto_shrink([false, true])
+            .min_scrolled_height(0.)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.;
-                self.drawing_actions(ui);
+                ui.horizontal_wrapped(|ui| {
+                    self.layer_mix(ui);
+                    self.place_photo_button(ui);
+                });
+                self.part_settings(ui);
+                self.cel_settings(ui);
             });
     }
-    fn drawing_actions(&mut self, ui: &mut Ui) {
-        self.part_settings(ui);
-        self.cel_settings(ui);
+    pub(super) fn layer_add_menu(&mut self, ui: &mut Ui) {
+        ui.set_width(188.);
+        let add = ui.button("レイヤーを追加");
+        #[cfg(feature = "replay")]
+        replay::mark("add", &add);
+        if add.clicked() {
+            if self.screen_id() == "scene" {
+                self.add_drawing_layer(false);
+            } else {
+                self.add_layer();
+            }
+            ui.close();
+        }
+        let is_vec = vector(&self.editor.project().layers()[self.selected_index()]).is_some();
+        if ui
+            .button(if is_vec {
+                "＋ 筆で描く"
+            } else {
+                "＋ 線や形を描く"
+            })
+            .clicked()
+        {
+            self.add_drawing_layer(!is_vec);
+            ui.close();
+        }
+        self.part_add(ui);
+        self.cel_add(ui);
+    }
+    pub(super) fn layer_actions(&mut self, ui: &mut Ui) {
         let i = self.selected_index();
         let layer = &self.editor.project().layers()[i];
         let id = layer.id;
@@ -308,50 +415,37 @@ impl Doc {
         let raster = layer.content == Content::Raster;
         let caption = raster && layer.values.contains_key("text");
 
-        let compact = ui.available_width() < 250.;
-        ui.horizontal_wrapped(|ui| {
-            if compact {
-                ui.spacing_mut().item_spacing.x = 2.;
-                ui.spacing_mut().button_padding.x = 3.;
+        let delete =
+            (self.editor.project().layers().len() > 1).then(|| format!("『{}』を削除", layer.name));
+        if raster || is_vec {
+            if ui.button("複製").clicked() {
+                self.duplicate_drawing(false);
+                ui.close();
             }
-            let copy = |ui: &mut Ui, linked: bool| {
-                let label = if linked {
-                    "一緒に直す複製"
-                } else {
-                    "複製"
-                };
-                if compact {
-                    doc::layers::icon(ui, doc::layers::Icon::Copy(linked), label, true)
-                } else {
-                    ui.button(label)
+            if linked {
+                if ui.button("切り離す").clicked() {
+                    self.apply_ops(vec![Op::Set(
+                        theo_core::Id(Kind::Layer, id).at("drawing_group"),
+                        Value::Text(String::new()),
+                    )]);
+                    ui.close();
                 }
-            };
-            if ui
-                .button(if is_vec {
-                    "＋ 筆で描く"
-                } else {
-                    "＋ 線や形を描く"
-                })
-                .clicked()
-            {
-                self.add_drawing_layer(!is_vec)
+            } else if !caption && ui.button("一緒に直す複製").clicked() {
+                self.duplicate_drawing(true);
+                ui.close();
             }
-            if (raster || is_vec) && copy(ui, false).clicked() {
-                self.duplicate_drawing(false)
+        }
+        if ui.button("このレイヤーの案を頼む").clicked() {
+            self.state.compare.ask.open = true;
+            ui.close();
+        }
+        if let Some(label) = delete {
+            ui.separator();
+            if ui.button(label).clicked() {
+                self.edit(Edit::Delete);
+                ui.close();
             }
-            if is_vec || raster {
-                if linked {
-                    if ui.button("切り離す").clicked() {
-                        self.apply_ops(vec![Op::Set(
-                            theo_core::Id(Kind::Layer, id).at("drawing_group"),
-                            Value::Text(String::new()),
-                        )])
-                    }
-                } else if !caption && copy(ui, true).clicked() {
-                    self.duplicate_drawing(true)
-                }
-            }
-        });
+        }
     }
     pub(super) fn editing_line(&self) -> bool {
         let layer = &self.editor.project().layers()[self.selected_index()];
@@ -362,7 +456,19 @@ impl Doc {
             })
     }
     pub(super) fn drawing_properties(&mut self, ui: &mut Ui) -> bool {
+        if self.entering_title() {
+            ui.label(if cfg!(target_os = "macos") {
+                "⌘+Enter で決定\nEsc で取り消し"
+            } else {
+                "Ctrl+Enter で決定\nEsc で取り消し"
+            });
+            return true;
+        }
         let layer = &self.displayed().layers()[self.selected_index()];
+        if matches!(layer.content, Content::Image | Content::Text) {
+            self.letter_settings(ui);
+            return true;
+        }
         let id = layer.id;
         let Some(_) = vector(layer) else {
             return false;
@@ -617,8 +723,22 @@ impl Doc {
                 }
             }
         }
+        if self.region_input(painter, image, pos, pressed, down) {
+            return true;
+        }
         let project = self.editor.project();
         let layer = &project.layers()[self.selected_index()];
+        if pressed
+            && matches!(layer.content, Content::Image | Content::Text)
+            && matches!(self.state.drawing.mode, "" | "grid")
+        {
+            if project.workspace.brush.erase {
+                self.error = "写真や文字は消しゴムで消せません。元の絵は残っています。描いたレイヤーを選んでください。".into();
+                return true;
+            }
+            self.add_layer();
+            return false;
+        }
         if pressed
             && layer.values.contains_key("text")
             && layer.content == Content::Raster

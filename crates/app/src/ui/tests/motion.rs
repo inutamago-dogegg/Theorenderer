@@ -1,6 +1,6 @@
 use super::*;
 use theo_core::{Curve, Id as Target, Item, Kind, Op, Value};
-fn drag(h: &mut H, a: Pos2, b: Pos2) {
+pub(super) fn drag(h: &mut H, a: Pos2, b: Pos2) {
     h.hover_at(a);
     h.step();
     h.drag_at(a);

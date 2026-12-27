@@ -1,5 +1,12 @@
 use super::*;
 
+fn initial_tabs(d: &Doc) -> bool {
+    use doc::Tab::{Canvas, Layers, Settings, Tools};
+    let tabs = [Canvas, Tools, Settings, Layers];
+    d.dock.iter_all_tabs().count() == tabs.len()
+        && tabs.iter().all(|t| d.dock.find_tab(t).is_some())
+}
+
 fn landscape(steps: &mut Vec<Step>) {
     fn brush(s: &mut Vec<Step>, rgb: &'static str, size: &'static str) {
         s.extend([
@@ -17,7 +24,7 @@ fn landscape(steps: &mut Vec<Step>) {
     }
     fn name(s: &mut Vec<Step>, text: &'static str) {
         s.extend([
-            Double,
+            Double("row"),
             Focus,
             Press(Key::A),
             Text(text),
@@ -92,6 +99,7 @@ fn landscape(steps: &mut Vec<Step>) {
         &[(-945, 35), (-640, 136), (-185, 232), (600, 210), (945, 68)],
     );
     steps.extend([
+        Click("layer-add-menu"),
         Click("add"),
         Check("water", |d| d.editor.project().layers().len() == 3),
     ]);
@@ -118,6 +126,7 @@ fn landscape(steps: &mut Vec<Step>) {
         steps.push(Line((x, y), (x + length, y)));
     }
     steps.extend([
+        Click("layer-add-menu"),
         Click("add"),
         Check("light", |d| d.editor.project().layers().len() == 4),
     ]);
@@ -197,8 +206,7 @@ pub(super) fn steps(phase: &str, mut steps: Vec<Step>) -> Vec<Step> {
             Stroke(-300),
             Check("brush", |d| ink(d, -300)),
             Shot("brush"),
-            Click("project-title"),
-            Click("project-title"),
+            Double("project-title"),
             Text("夕映えの湖"),
             Press(Key::Enter),
             Check("夕映えの湖", |d| {
@@ -227,6 +235,7 @@ pub(super) fn steps(phase: &str, mut steps: Vec<Step>) -> Vec<Step> {
             Check("brush tool", |d| !d.editor.project().workspace.brush.erase),
             Stroke(-200),
             Check("base", |d| ink(d, -200)),
+            Click("layer-add-menu"),
             Click("add"),
             Check("add", |d| {
                 d.editor.project().layers().len() == 2
@@ -249,6 +258,7 @@ pub(super) fn steps(phase: &str, mut steps: Vec<Step>) -> Vec<Step> {
             Check("alias undo", |d| !ink(d, -145) && ink(d, -100)),
             Click("eye1"),
             Check("underlay shown", |d| d.editor.project().layers()[0].visible),
+            Check("before closing tools", initial_tabs),
             Click("tools-tab"),
             Check("closed tools", |d| {
                 d.dock.find_tab(&doc::Tab::Tools).is_none()
@@ -256,9 +266,7 @@ pub(super) fn steps(phase: &str, mut steps: Vec<Step>) -> Vec<Step> {
             Press(Key::K),
             Text("道具を表示"),
             Press(Key::Enter),
-            Check("tools restored", |d| {
-                doc::Tab::panes().all(|t| d.dock.find_tab(&t).is_some())
-            }),
+            Check("tools restored", initial_tabs),
             Click("visible"),
             Check("hide", |d| !d.editor.project().layers()[1].visible),
             Shot("hide"),
@@ -269,7 +277,7 @@ pub(super) fn steps(phase: &str, mut steps: Vec<Step>) -> Vec<Step> {
                 d.editor.project().layers()[0].id == d.editor.project().workspace.selected
             }),
             Shot("down"),
-            Double,
+            Double("row"),
             Focus,
             Press(Key::A),
             Text("空"),

@@ -694,3 +694,202 @@ fn scene_material_roundtrip() {
         Ref(Some(PIC))
     );
 }
+
+#[test]
+fn f4_wave_and_gate_roundtrip() {
+    let mut e = basic();
+    let gate = Id(K::Node, 2);
+    let gear = Id(K::Node, 3);
+    let height = A.at("position.y");
+    let angle = A.at("rotation.z");
+    e.manual(vec![
+        Op::Create(
+            scene(NODE)
+                .with("op", Choice("wave".into()))
+                .with("input", Number(2.))
+                .with("period", Number(4.))
+                .with("offset", Number(3.)),
+        ),
+        wire(WIRE, NODE.at("out"), y()),
+        Op::Create(
+            scene(gate)
+                .with("op", Choice("cycle".into()))
+                .with("period", Number(4.))
+                .with("input", Number(1.)),
+        ),
+        Op::Create(
+            scene(gear)
+                .with("op", Choice("multiply".into()))
+                .with("other", Number(180.)),
+        ),
+        wire(Id(K::Wire, 2), gate.at("out"), height.clone()),
+        wire(Id(K::Wire, 3), gate.at("out"), gear.at("input")),
+        wire(Id(K::Wire, 4), gear.at("out"), angle.clone()),
+    ])
+    .unwrap();
+    let f = frame(e.project());
+    assert_eq!(f.values[&y()].value, Number(5.));
+    assert!((f.values[&height].value.number().unwrap() - 0.5).abs() < 1e-9);
+    assert!((f.values[&angle].value.number().unwrap() - 90.).abs() < 1e-9);
+    e.set_at(FIRST, height.clone(), 1.0.into(), Number(2.), false)
+        .unwrap();
+    let root = path();
+    save(&root, e.project(), Create, |_| Ok(())).unwrap();
+    let loaded = open(&root).unwrap();
+    assert_eq!(frame(&loaded), frame(e.project()));
+    assert_eq!(frame(&loaded).values[&height].value, Number(2.));
+    e.manual(vec![Op::Remove(WIRE)]).unwrap();
+    assert_eq!(frame(e.project()).values[&y()].value, Number(3.));
+    assert_eq!(e.project().read_value(&y()).unwrap(), Number(1.));
+}
+#[test]
+fn f4_middle_and_colors() {
+    let mut e = basic();
+    let mut ops = vec![];
+    for (j, op) in [
+        "range",
+        "curve",
+        "gradient",
+        "divide",
+        "noise",
+        "mix",
+        "if",
+        "subtract",
+        "gray",
+        "brightness",
+    ]
+    .iter()
+    .enumerate()
+    {
+        ops.push(Op::Create(
+            scene(Id(K::Node, j as u64 + 1))
+                .with("op", Choice((*op).into()))
+                .with("color", Color([1., 0., 0., 1.]))
+                .with("end", Color([0., 0., 1., 1.])),
+        ))
+    }
+    e.manual(ops).unwrap();
+    let out = |i| Id(K::Node, i).at("out");
+    let f = frame(e.project());
+    assert_eq!(f.values[&out(1)].value, Number(50.));
+    assert_eq!(f.values[&out(2)].value, Number(0.5));
+    assert_eq!(f.values[&out(3)].value, Color([0.5, 0., 0.5, 1.]));
+    assert_eq!(f.values[&out(4)].value, Number(0.));
+    assert_eq!(f, frame(e.project()));
+    for t in [0., 1.] {
+        e.manual(vec![set(Id(K::Node, 3), "ratio", Number(t))])
+            .unwrap();
+        assert_eq!(
+            frame(e.project()).values[&out(3)].value,
+            Color([1. - t, 0., t, 1.])
+        );
+    }
+}
+
+#[test]
+fn f42_position_drives_color_after_reopening() {
+    let mut e = basic();
+    let gray = Id(K::Node, 2);
+    e.manual(vec![
+        Op::Create(
+            scene(NODE)
+                .with("op", Choice("coordinate".into()))
+                .with("purpose", Choice("material".into())),
+        ),
+        Op::Create(
+            scene(gray)
+                .with("op", Choice("gray".into()))
+                .with("purpose", Choice("material".into())),
+        ),
+        wire(WIRE, A.at("position.x"), NODE.at("input")),
+        wire(Id(K::Wire, 2), NODE.at("out"), gray.at("input")),
+        wire(Id(K::Wire, 3), gray.at("out"), MAT.at("color")),
+    ])
+    .unwrap();
+    let root = path();
+    save(&root, e.project(), Create, |_| Ok(())).unwrap();
+    let mut loaded = Editor::new(open(&root).unwrap());
+    let mut cache = Cache::default();
+    for x in [0., 0.25, 0.75] {
+        if x != 0. {
+            loaded
+                .manual(vec![set(A, "position.x", Number(x))])
+                .unwrap();
+        }
+        let f = evaluate(loaded.project(), FIRST, 0.0.into(), &mut cache).unwrap();
+        assert_eq!(f.values[&SLOT.at("color")].value, Color([x, x, x, 1.]));
+    }
+}
+
+#[test]
+fn f42_time_color_and_fade_roundtrip() {
+    let mut e = basic();
+    let fun = Id(K::Node, 2);
+    let gradient = Id(K::Node, 3);
+    let effect = Id(K::Effect, 1);
+    let usage = Id(K::EffectUse, 1);
+    let layer = Id(K::Layer, 2);
+    e.manual(vec![
+        Op::Layer(
+            Box::new(Layer::screen(2, FIRST, "題字".into(), Content::Text)),
+            1,
+        ),
+        Op::Create(global(effect).with("type", Text("fade".into()))),
+        Op::Create(
+            scene(usage)
+                .with("effect", Ref(Some(effect)))
+                .with("layer", Ref(Some(layer))),
+        ),
+        Op::Create(scene(NODE).with("op", Choice("time".into()))),
+        Op::Create(scene(fun).with("op", Choice("hlsl".into())).with(
+            "source",
+            Text("float f(float x){ return saturate(x*0.25); }".into()),
+        )),
+        Op::Create(
+            scene(gradient)
+                .with("purpose", Choice("material".into()))
+                .with("op", Choice("gradient".into()))
+                .with("color", Color([1., 0., 0., 1.]))
+                .with("end", Color([0., 0., 1., 1.])),
+        ),
+        wire(WIRE, NODE.at("out"), fun.at("input")),
+        wire(Id(K::Wire, 2), fun.at("out"), gradient.at("ratio")),
+        wire(Id(K::Wire, 3), gradient.at("out"), MAT.at("color")),
+        wire(Id(K::Wire, 4), fun.at("out"), usage.at("strength")),
+    ])
+    .unwrap();
+    let p = e.project();
+    let f = frame(p);
+    assert_eq!(
+        f.values[&SLOT.at("color")].value,
+        Color([0.75, 0., 0.25, 1.])
+    );
+    assert_eq!(p.layer_opacity(&f, p.layer(layer).unwrap()).unwrap(), 191);
+    assert_eq!(p.fade_alpha(&f, None), 1.);
+    let root = path();
+    save(&root, p, Create, |_| Ok(())).unwrap();
+    assert_eq!(frame(&open(&root).unwrap()), f);
+    let original_source = p.read_value(&fun.at("source")).unwrap();
+    assert!(
+        e.manual(vec![set(
+            fun,
+            "source",
+            Text("float f(float x){return x+;}".into())
+        )])
+        .is_err()
+    );
+    assert_eq!(
+        e.project().read_value(&fun.at("source")).unwrap(),
+        original_source
+    );
+    assert_eq!(frame(e.project()), f);
+    e.manual(vec![set(usage, "layer", Ref(None))]).unwrap();
+    assert_eq!(e.project().fade_alpha(&frame(e.project()), None), 0.75);
+    assert!(
+        e.manual(vec![
+            set(usage, "layer", Ref(Some(layer))),
+            set(usage, "mask", Ref(Some(layer)))
+        ])
+        .is_err()
+    );
+}

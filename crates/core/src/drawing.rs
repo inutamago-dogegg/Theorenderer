@@ -736,6 +736,8 @@ pub fn magnify(project: &Project, origin: XY, scale: f64, w: u32, h: u32) -> Opt
                 l.content,
                 Content::Folder | Content::Raster | Content::Vector(_)
             ) || l.blend != Blend::Normal
+                || l.mask.is_some()
+                || l.clip
         })
     {
         return None;
@@ -768,6 +770,40 @@ pub fn magnify(project: &Project, origin: XY, scale: f64, w: u32, h: u32) -> Opt
         }
     }
     Some(out)
+}
+
+impl crate::Editor {
+    /// 絵の画素を回転させずに、作品の縦横だけを入れ替える。
+    pub fn swap_canvas_axes(&mut self) -> Result<(), &'static str> {
+        let mut next = self.project().clone();
+        if next.width == next.height {
+            return Ok(());
+        }
+        std::mem::swap(&mut next.width, &mut next.height);
+        if next.layers.iter().any(|layer| {
+            layer.tiles().keys().any(|&k| {
+                k as u32 >= next.width.div_ceil(crate::SIDE)
+                    || (k >> 32) >= u64::from(next.height.div_ceil(crate::SIDE))
+            })
+        }) {
+            return Err(
+                "手描きの部分が画面からはみ出すため、縦横を替えられません。絵はそのままです。端の線を内側に移してください。",
+            );
+        }
+        next.validate()?;
+        next.touch(None);
+        self.commit(next);
+        Ok(())
+    }
+}
+
+#[test]
+fn drawing_swap_canvas_undo() {
+    let mut e = crate::Editor::new(crate::Project::new("縦の題".into(), 480, 320).unwrap());
+    e.swap_canvas_axes().unwrap();
+    assert_eq!(e.project().size(), (320, 480));
+    e.undo();
+    assert_eq!(e.project().size(), (480, 320));
 }
 
 #[cfg(test)]

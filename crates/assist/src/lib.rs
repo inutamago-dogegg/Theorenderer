@@ -29,6 +29,30 @@ const KINDS: &[Kind] = &[
     Kind::Cell,
     Kind::Correction,
 ];
+fn contains_local_path(s: &str) -> bool {
+    s.as_bytes().windows(3).enumerate().any(|(i, w)| {
+        w[0].is_ascii_alphabetic()
+            && w[1] == b':'
+            && matches!(w[2], b'/' | b'\\')
+            && (i == 0 || !s.as_bytes()[i - 1].is_ascii_alphabetic())
+    }) || [
+        r"\\",
+        "~/",
+        "/home/",
+        "/Users/",
+        "/tmp/",
+        "/var/",
+        "/Volumes/",
+    ]
+    .iter()
+    .any(|prefix| s.contains(*prefix))
+        || s.as_bytes()
+            .windows(6)
+            .any(|w| w.eq_ignore_ascii_case(b"file:/"))
+        || s.split_whitespace()
+            .any(|word| word.starts_with('/') && word[1..].contains('/'))
+}
+
 fn objects(p: &Project, stage: Id) -> Set<Id> {
     KINDS
         .iter()
@@ -130,7 +154,33 @@ impl Draft {
                 _ => None,
             })
             .collect();
-        let mentions_hidden = |s: &str| hidden_names.iter().any(|name| s.contains(name));
+        let private_text: Vec<_> = [Kind::Reference, Kind::Note, Kind::Measurement, Kind::Asset]
+            .into_iter()
+            .flat_map(|kind| self.base.items(kind))
+            .flat_map(|item| item.values.iter())
+            .filter_map(|(key, value)| match value {
+                // 分類や単位は共通の語で、依頼文にも普通に現れる。
+                Value::Text(s)
+                    if !matches!(key.as_str(), "category" | "unit" | "method" | "settings")
+                        && !s.trim().is_empty() =>
+                {
+                    Some(s.trim())
+                }
+                _ => None,
+            })
+            .collect();
+        let mentions_private = |s: &str| private_text.iter().any(|&text| s.contains(text));
+        let mentions_hidden = |s: &str| {
+            hidden_names.iter().any(|name| s.contains(name))
+                || contains_local_path(s)
+                || mentions_private(s)
+        };
+        if contains_local_path(&self.words) {
+            return Err("依頼文からファイルの場所を消してください。");
+        }
+        if mentions_private(&self.words) {
+            return Err("依頼文に資料と同じ言葉があります。送る文を言い換えてください。");
+        }
         if mentions_hidden(&self.words) {
             return Err("依頼文に外した名前か文章が残っています。該当する部分を消してください。");
         }
@@ -155,7 +205,7 @@ impl Draft {
                 {
                     continue;
                 }
-                if !supported(&f.ty) || f.name == "source" {
+                if !supported(&f.ty) || matches!(f.name, "source" | "path") {
                     continue;
                 }
                 let a = id.at(f.name);
@@ -258,6 +308,11 @@ impl Draft {
     }
 }
 impl Request {
+    pub fn without_images(mut self) -> Self {
+        self.images.clear();
+        self
+    }
+
     pub fn prompt(&self) -> &str {
         &self.prompt
     }
