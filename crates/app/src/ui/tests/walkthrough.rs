@@ -22,6 +22,13 @@ fn final_picture_cat() {
 fn run_picture(work: Option<(&str, &str)>) {
     let path = root();
     let state = p0::screen_state();
+    let device = state.device.clone();
+    // ソフトウェア描画では、溜まったコマを描き終えるまで render の待ち時間を超える。
+    let drain = || {
+        device
+            .poll(egui_wgpu::wgpu::PollType::wait_indefinitely())
+            .unwrap();
+    };
     let mut h = Harness::builder()
         .with_step_dt(1. / 30.)
         .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
@@ -80,6 +87,7 @@ fn run_picture(work: Option<(&str, &str)>) {
                     } else {
                         "26-menu"
                     };
+                drain();
                 h.render()
                     .unwrap()
                     .save(out.join(format!("{menu}-ui.png")))
@@ -92,6 +100,7 @@ fn run_picture(work: Option<(&str, &str)>) {
                 h.event(Event::Text(value.into()));
                 h.run_steps(4);
                 if let Some((name, _)) = work {
+                    drain();
                     h.render()
                         .unwrap()
                         .save(out.join(format!("{name}-00-create-ui.png")))
@@ -264,6 +273,7 @@ fn run_picture(work: Option<(&str, &str)>) {
                 }
                 h.hover_at(pos2(1., 1.));
                 h.run_steps(4);
+                drain();
                 let screen = h.render().unwrap();
                 screen.save(out.join(format!("{value}-ui.png"))).unwrap();
                 if matches!(value, "pearl-34-start" | "pearl-35-moving" | "pearl-36-end") {
@@ -478,6 +488,7 @@ fn run_picture(work: Option<(&str, &str)>) {
                 } else {
                     "25-list".into()
                 };
+                drain();
                 let gallery = h.render().unwrap();
                 gallery.save(out.join(format!("{list}-ui.png"))).unwrap();
                 if value == "pearl-21" {
@@ -506,6 +517,7 @@ fn run_picture(work: Option<(&str, &str)>) {
                 } else {
                     "30-birds".into()
                 };
+                drain();
                 h.render()
                     .unwrap()
                     .save(out.join(format!("{first}-opening-ui.png")))
