@@ -1,4 +1,5 @@
 pub mod drawing;
+pub mod placement;
 mod stroke;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
@@ -11,6 +12,7 @@ mod variant;
 pub use edit::*;
 pub use variant::{Adoption, Variant};
 pub mod eval;
+pub mod formula;
 pub use eval::{Cache, Frame, Resolved, Source, evaluate};
 mod accent;
 pub mod fields;
@@ -290,6 +292,7 @@ impl Project {
                 .value
                 .number()?
                 / 255.;
+            opacity *= self.fade_alpha(f, Some(id));
             at = self.layer(id)?.parent;
         }
         Ok(opacity.round() as u8)

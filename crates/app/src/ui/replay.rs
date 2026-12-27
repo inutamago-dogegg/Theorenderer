@@ -2,8 +2,11 @@
 use super::*;
 use std::{collections::VecDeque, time::Instant};
 pub(super) fn mark(name: &str, r: &Response) {
-    r.ctx
-        .data_mut(|d| d.insert_temp(Id::unique(("replay", name)), r.rect));
+    let hovered = r.hovered();
+    r.ctx.data_mut(|d| {
+        d.insert_temp(Id::unique(("replay", name)), r.rect);
+        d.insert_temp(Id::unique(("replay-hover", name)), hovered);
+    });
 }
 pub(super) fn click_position(c: &Context, name: &str, doc: Option<&Doc>) -> Option<Pos2> {
     let target = if name == "diameter" {
@@ -26,8 +29,8 @@ pub(super) fn click_position(c: &Context, name: &str, doc: Option<&Doc>) -> Opti
 }
 #[derive(Debug, Clone, Copy)]
 enum Step {
-    PasteReference,
     Double(&'static str),
+    PasteReference,
     Reorder,
     Fade,
     Named(&'static str),
@@ -426,6 +429,16 @@ impl Run {
                 let Some(a) = click_position(c, name, doc) else {
                     return;
                 };
+                // 画面を切り替えた直後は、パネルの配置が次の描画で変わる。
+                // 今の中心に移動し、ボタン自身が反応してから押す。
+                if self.phase == "nodes" {
+                    let hovered =
+                        c.data_mut(|d| d.remove_temp::<bool>(Id::unique(("replay-hover", name))));
+                    if hovered != Some(true) || c.pointer_hover_pos() != Some(a) {
+                        self.queue.push_back(vec![Event::PointerMoved(a)]);
+                        return;
+                    }
+                }
                 self.drag(a, a, PointerButton::Primary);
             }
             Text(t) => {

@@ -38,14 +38,88 @@ pub(super) fn fields(m: &mut Fields) {
                 "op",
                 "計算方法",
                 Type::Choice(&[
-                    "constant", "time", "add", "multiply", "wave", "noise", "color", "base",
+                    "array",
+                    "adjust",
+                    "spring",
+                    "flow",
+                    "hlsl",
+                    "constant",
+                    "time",
+                    "add",
+                    "multiply",
+                    "wave",
+                    "noise",
+                    "color",
+                    "base",
+                    "subtract",
+                    "divide",
+                    "range",
+                    "curve",
+                    "if",
+                    "mix",
+                    "gradient",
+                    "cycle",
+                    "coordinate",
+                    "gray",
+                    "brightness",
                 ]),
             ),
             field(Node, "target", "元の値", Type::Address),
+            field(
+                Node,
+                "purpose",
+                "用途",
+                Type::Choice(&["motion", "geometry", "material", "composite"]),
+            ),
             text(Node, "source", "関数"),
+            link(Object, "pattern", "並べ方", Node),
+            link(Layer, "pattern", "並べ方", Node),
+            field(
+                Node,
+                "layout",
+                "並べ方",
+                Type::Choice(&["curve", "grid", "circle"]),
+            ),
+            field(Node, "element", "直す一本", Type::Element),
+            field(Node, "first", "先頭", Type::Int).default_value(Value::Int(0)),
+            num(Node, "copies", "数", "個", 6.).range(1., 10000.),
+            num(Node, "spacing", "間隔", "", 1.).range(0.001, 100000.),
+            num(Node, "columns", "列数", "列", 3.).range(1., 10000.),
+            num(Node, "bend", "曲がり", "度", 10.).range(-180., 180.),
+            num(Node, "turn", "向き", "度", 0.),
+            num(Node, "spread", "ばらつき", "", 0.).range(0., 10000.),
+            flag(Node, "followPath", "道に沿う", false).animated(),
+            flag(Node, "tinted", "色を変える", false).animated(),
+            num(Node, "shiftX", "左右", "", 0.),
+            num(Node, "shiftY", "奥行き", "", 0.),
+            num(Node, "lift", "高さ", "", 0.),
+            field(
+                Node,
+                "form",
+                "形の作り方",
+                Type::Choice(&["tube", "extrude", "lathe", "branch", "lamp", "original"]),
+            ),
+            num(Node, "sides", "断面の辺", "辺", 12.).range(3., 64.),
+            num(Node, "branches", "枝の数", "本", 3.).range(1., 32.),
+            num(Node, "thickness", "半径", "m", 0.12).range(0.001, 100.),
+            num(Node, "length", "長さ", "m", 1.5).range(0.001, 100.),
             field(Node, "seed", "乱数の種", Type::Int).default_value(Value::Int(0)),
             num(Node, "input", "入力", "", 0.),
             num(Node, "other", "右", "", 0.),
+            num(Node, "x", "横位置", "", 0.),
+            num(Node, "y", "縦位置", "", 0.),
+            field(Node, "bake", "固定した動き", Type::Points),
+            field(Node, "previousBake", "前の動き", Type::Points),
+            text(Node, "note", "注釈"),
+            num(Node, "clock", "時間", "秒", 0.),
+            num(Node, "offset", "中心", "", 0.),
+            num(Node, "speed", "速さ", "", 1.),
+            num(Node, "low", "入力の下限", "", -1.),
+            num(Node, "high", "入力の上限", "", 1.),
+            num(Node, "min", "出力の下限", "", 0.),
+            num(Node, "max", "出力の上限", "", 100.),
+            num(Node, "ratio", "割合", "", 0.5),
+            color(Node, "end", "終わりの色"),
             num(Node, "period", "周期", "秒", 1.),
             num(Node, "phase", "位相", "度", 0.),
             color(Node, "color", "色"),
@@ -54,4 +128,26 @@ pub(super) fn fields(m: &mut Fields) {
             field(Wire, "to", "入力先", Type::Address),
         ],
     )
+}
+
+impl Project {
+    pub fn fade_alpha(&self, f: &crate::Frame, layer: Option<crate::Id>) -> f64 {
+        self.items(Kind::EffectUse)
+            .filter(|i| {
+                i.stage == Some(f.stage)
+                    && i.link("layer") == layer
+                    && i.link("object").is_none()
+                    && i.link("effect")
+                        .and_then(|id| self.item(id).ok())
+                        .is_some_and(
+                            |e| matches!(e.values.get("type"),Some(Value::Text(t)) if t=="fade"),
+                        )
+                    && f.values
+                        .get(&i.id.at("enabled"))
+                        .is_some_and(|v| v.value == Value::Bool(true))
+            })
+            .filter_map(|i| f.values.get(&i.id.at("strength"))?.value.number().ok())
+            .map(|n| 1. - n.clamp(0., 1.))
+            .product()
+    }
 }

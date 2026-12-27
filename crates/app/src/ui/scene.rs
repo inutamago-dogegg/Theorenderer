@@ -114,11 +114,16 @@ fn camera(id: Obj, s: Obj) -> Item {
         .with("name", Value::Text("カメラ".into()))
         .with("position.z", Value::Number(6.))
 }
-fn insert(d: &mut Doc, mut item: Item, replace: Option<Obj>) {
+fn insert(d: &mut Doc, item: Item, replace: Option<Obj>) {
+    insert_with(d, item, replace, vec![])
+}
+pub(super) fn insert_generated(d: &mut Doc, item: Item, ops: Vec<Op>) {
+    insert_with(d, item, None, ops)
+}
+fn insert_with(d: &mut Doc, mut item: Item, replace: Option<Obj>, mut ops: Vec<Op>) {
     let p = d.editor.project();
     let s = p.selected_stage();
     let id = item.id;
-    let mut ops = vec![];
     if let Some(old) = replace {
         if old.0 != Kind::Object || p.item(old).is_err() {
             return;
@@ -179,7 +184,9 @@ fn insert(d: &mut Doc, mut item: Item, replace: Option<Obj>) {
             }
         });
         for (k, x) in POS.into_iter().zip(at.to_array()) {
-            item.values.insert(k.into(), Value::Number(x as f64));
+            item.values
+                .entry(k.into())
+                .or_insert(Value::Number(x as f64));
         }
     }
     if matches!(item.values.get("part"),Some(Value::Text(part)) if part=="空へ続く階段") {
@@ -1175,7 +1182,7 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
     let keys = !ui
         .memory(|m| m.focused())
         .is_some_and(|id| egui_text_focused(ui.ctx(), id));
-    if keys {
+    if keys && !d.state.nodes.under_pointer(ui) {
         for (i, k) in [Key::W, Key::E, Key::R].into_iter().enumerate() {
             if ui.input(|v| v.key_pressed(k) && v.modifiers.is_none()) {
                 d.state.scene.mode = i
@@ -2430,6 +2437,8 @@ mod tests {
                         .unwrap();
                 }
             }
+            h.get_by_label("共有の色に戻す").scroll_to_me();
+            h.run_steps(20);
             h.get_by_label("共有の色に戻す").click();
             h.run_steps(3);
             let d = h.state().doc.as_ref().unwrap();

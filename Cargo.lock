@@ -2959,6 +2959,7 @@ dependencies = [
  "meshopt",
  "png",
  "pollster 0.4.0",
+ "read-fonts",
  "serde_json",
  "sha2",
  "theo-core",

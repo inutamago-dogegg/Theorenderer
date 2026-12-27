@@ -1,0 +1,912 @@
+use super::*;
+use theo_core::Frame;
+const W: f32 = 184.;
+const BLUE: Color32 = Color32::from_rgb(99, 196, 255);
+const RED: Color32 = Color32::from_rgb(255, 152, 117);
+fn tint(color: bool) -> Color32 {
+    if color { RED } else { BLUE }
+}
+fn label(p: &Painter, at: Pos2, text: impl ToString, z: f32) {
+    p.text(
+        at,
+        Align2::LEFT_CENTER,
+        text,
+        FontId::proportional(13. * z),
+        Color32::WHITE,
+    );
+}
+fn value(v: &V) -> String {
+    match v {
+        V::Number(x) => format!("{x:.3}"),
+        V::Color(c) => format!(
+            "#{:02X}{:02X}{:02X}",
+            (c[0] * 255.) as u8,
+            (c[1] * 255.) as u8,
+            (c[2] * 255.) as u8
+        ),
+        V::Int(i) => i.to_string(),
+        _ => String::new(),
+    }
+}
+fn curve(a: Pos2, b: Pos2, c: Color32) -> epaint::CubicBezierShape {
+    let d = vec2((b.x - a.x).abs().max(50.) * 0.45, 0.);
+    epaint::CubicBezierShape::from_points_stroke(
+        [a, a + d, b - d, b],
+        false,
+        Color32::TRANSPARENT,
+        Stroke::new(2., c),
+    )
+}
+fn line(p: &Painter, a: Pos2, b: Pos2, c: Color32) {
+    p.add(curve(a, b, c));
+}
+fn sample(p: &Painter, r: Rect, s: &Spec) {
+    let mut points = vec![];
+    for i in 0..24 {
+        let x = i as f32 / 23.;
+        let y = match s.0 {
+            "wave" => (x * 7.).sin() * 0.43 + 0.5,
+            "cycle" => 0.5 - 0.45 * (x * std::f32::consts::TAU).cos(),
+            "noise" => (x * 75.).sin() * 0.4 + 0.5,
+            "curve" => x * x * (3. - 2. * x),
+            "if" => {
+                if x > 0.5 {
+                    0.85
+                } else {
+                    0.15
+                }
+            }
+            "subtract" | "divide" => 1. - x,
+            "constant" | "color" => 0.5,
+            "multiply" => x * x,
+            _ => x,
+        };
+        let a = r.left_bottom() + vec2(x * r.width(), -y * r.height());
+        if colored(s) {
+            let t = if s.0 == "color" { 0. } else { x };
+            let c = if s.0 == "gray" {
+                Color32::from_gray((255. * t) as u8)
+            } else {
+                Color32::from_rgb(
+                    (255. - 124. * t) as u8,
+                    (118. + 87. * t) as u8,
+                    (87. + 138. * t) as u8,
+                )
+            };
+            p.line_segment(
+                [pos2(a.x, r.top()), pos2(a.x, r.bottom())],
+                Stroke::new(r.width() / 22., c),
+            );
+        } else {
+            points.push(a)
+        }
+    }
+    if !points.is_empty() {
+        p.add(Shape::line(points, Stroke::new(1.6, BLUE)));
+    }
+}
+fn search(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame, origin: Pos2) {
+    let Some(q) = &mut s.search else { return };
+    let mut picked = None;
+    let area = Area::new(Id::unique("nodes.find"))
+        .order(Order::Foreground)
+        .fixed_pos(q.at)
+        .movable(false)
+        .show(ui.ctx(), |ui| {
+            eframe::egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_width(270.);
+                let r = ui.add(TextEdit::singleline(&mut q.text).hint_text("計算を探す"));
+                if q.focus {
+                    r.request_focus();
+                    q.focus = false
+                }
+                if r.changed() {
+                    q.index = 0
+                }
+                let query = q.text.to_lowercase();
+                let list: Vec<_> = SPECS
+                    .iter()
+                    .filter(|sp| {
+                        (sp.1.to_lowercase().contains(&query) || sp.2.contains(&q.text))
+                            && sp.0 != "base"
+                            && (sp.0 != "coordinate"
+                                || ch.p.items(K::Object).any(|i| i.stage == Some(ch.stage))
+                                || s.target.as_ref().is_some_and(|a| {
+                                    matches!(a.0.0, K::Object | K::Camera | K::Light)
+                                }))
+                            && q.start.as_ref().is_none_or(|a| {
+                                if a.out {
+                                    input(sp, a.color).is_some() && sp.0 != "coordinate"
+                                } else {
+                                    colored(sp) == a.color
+                                }
+                            })
+                    })
+                    .collect();
+                if list.is_empty() {
+                    ui.label("該当する計算がありません。別の言葉で探してください。");
+                    return;
+                }
+                let key = |k| ui.input(|i| i.key_pressed(k));
+                if key(Key::ArrowDown) {
+                    q.index += 1
+                }
+                if key(Key::ArrowUp) {
+                    q.index += list.len() - 1
+                }
+                q.index %= list.len();
+                if key(Key::Enter) {
+                    picked = Some(list[q.index])
+                }
+                ScrollArea::vertical().max_height(215.).show(ui, |ui| {
+                    for (index, &sp) in list.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            let (r, _) = ui.allocate_exact_size(vec2(34., 17.), Sense::hover());
+                            sample(ui.painter(), r, sp);
+                            let r = ui
+                                .selectable_label(index == q.index, format!("{}　{}", sp.1, sp.2));
+                            if r.clicked() {
+                                picked = Some(sp)
+                            }
+                            if index == q.index
+                                && (ui.input(|i| {
+                                    i.key_pressed(Key::ArrowUp) || i.key_pressed(Key::ArrowDown)
+                                }) || r.changed())
+                            {
+                                r.scroll_to_me(None)
+                            }
+                        });
+                    }
+                });
+            });
+        });
+    if let Some(sp) = picked {
+        let mut at = (q.at - origin) / s.zoom;
+        let mut base = if sp.0 == "constant" { 1. } else { 0. };
+        if let Some(start) = &q.start
+            && !start.out
+        {
+            at.x -= W;
+            at.y -= 42.;
+            if let Some(V::Number(v)) = f.values.get(&start.addr).map(|r| &r.value) {
+                base = *v
+            }
+        }
+        let id = ch.add(sp.0, at.to_pos2(), base);
+        if matches!(sp.0, "color" | "gradient")
+            && let Some(start) = &q.start
+            && !start.out
+            && let Some(V::Color(c)) = f.values.get(&start.addr).map(|v| &v.value)
+        {
+            ch.ops.push(Op::Set(id.at("color"), V::Color(*c)));
+            if sp.0 == "gradient" {
+                ch.ops.push(Op::Set(id.at("ratio"), V::Number(0.)));
+            }
+        }
+        if let Some(a) = &q.start
+            && !a.out
+            && matches!(sp.0, "wave" | "noise")
+            && let Ok(field) = lookup(&a.addr)
+        {
+            if field.unit == "度" {
+                ch.ops.push(Op::Set(id.at("input"), V::Number(15.)))
+            }
+            if let Some((lo, hi)) = field.range {
+                let amp = ((hi - lo) * 0.1).min(1.);
+                ch.ops.push(Op::Set(id.at("input"), V::Number(amp)));
+                ch.ops.push(Op::Set(
+                    id.at("offset"),
+                    V::Number(base.clamp(lo + amp, hi - amp)),
+                ));
+            }
+        }
+        if sp.0 == "coordinate" {
+            if let Some(a) = &s.target
+                && matches!(a.0.0, K::Object | K::Light | K::Camera)
+            {
+                let axis = if a.1 == "position.y" {
+                    "position.x"
+                } else {
+                    "position.y"
+                };
+                ch.link(a.0.at(axis), id.at("input"));
+            } else {
+                ch.ops.push(Op::Set(id.at("input"), V::Number(base)));
+            }
+        }
+        if let Some(a) = &q.start {
+            if a.out {
+                ch.link(a.addr.clone(), id.at(input(sp, a.color).unwrap()))
+            } else {
+                ch.link(id.at("out"), a.addr.clone())
+            }
+        }
+        if sp.0 == "hlsl" {
+            s.editing = Some(id);
+        }
+        s.selected = Set::from([id]);
+        s.search = None;
+        s.fit = true;
+    } else if area.response.clicked_elsewhere() {
+        s.search = None
+    }
+}
+fn copy(s: &State, p: &Project) -> Vec<Item> {
+    copy_selected(&s.selected, p)
+}
+#[test]
+fn copy_chain_and_reconnect_on_delete() {
+    let mut editor = Editor::new(Project::new("配線".into(), 320, 200).unwrap());
+    let stage = editor.project().selected_stage();
+    let mut ch = Changes::new(editor.project(), stage);
+    let a = ch.add("constant", Pos2::ZERO, 2.);
+    let b = ch.add("multiply", pos2(220., 0.), 0.);
+    let c = ch.add("add", pos2(440., 0.), 0.);
+    ch.link(a.at("out"), b.at("input"));
+    ch.link(b.at("out"), c.at("input"));
+    let ops = ch.ops;
+    editor.manual(ops).unwrap();
+    let clip = copy_selected(&Set::from([a, b]), editor.project());
+    let mut ch = Changes::new(editor.project(), stage);
+    let copies = ch.paste(&clip, vec2(0., 160.));
+    ch.delete(&Set::from([b]));
+    let ops = ch.ops;
+    editor.manual(ops).unwrap();
+    assert_eq!(copies.len(), 2);
+    assert_eq!(edges(editor.project()).count(), 2);
+    assert!(
+        edges(editor.project()).any(|(_, x, y)| copies.contains(&x.0) && copies.contains(&y.0))
+    );
+    assert!(edges(editor.project()).any(|(_, x, y)| *x == a.at("out") && *y == c.at("input")));
+    editor.undo();
+    assert_eq!(editor.project().items(K::Node).count(), 3);
+    assert!(edges(editor.project()).any(|(_, x, y)| *x == b.at("out") && *y == c.at("input")));
+}
+fn copy_selected(selected: &Set<KeyId>, p: &Project) -> Vec<Item> {
+    p.items(K::Node)
+        .filter(|n| selected.contains(&n.id))
+        .chain(p.items(K::Wire).filter(|w| {
+            ["from", "to"]
+                .iter()
+                .all(|k| w.address(k).is_ok_and(|a| selected.contains(&a.0)))
+        }))
+        .cloned()
+        .collect()
+}
+fn move_to(ch: &mut Changes<'_>, id: KeyId, p: Pos2) {
+    for (k, x) in [("x", p.x), ("y", p.y)] {
+        ch.ops.push(Op::Set(id.at(k), V::Number(x.into())))
+    }
+}
+pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) {
+    s.rect = Some(ui.available_rect_before_wrap());
+    let project = ch.p;
+    let nodes: Vec<_> = project
+        .items(K::Node)
+        .filter(|i| {
+            !matches!(i.values.get("op"),Some(V::Choice(k)) if k=="array"||k=="adjust")
+                && i.stage == Some(ch.stage)
+                && purpose::of_node(i) == s.purpose
+        })
+        .collect();
+    let wires: Map<_, _> = edges(project)
+        .filter(|(id, a, b)| {
+            project.item(*id).is_ok_and(|i| i.stage == Some(ch.stage))
+                && [a, b].into_iter().all(|addr| {
+                    addr.0.0 != K::Node
+                        || project
+                            .item(addr.0)
+                            .is_ok_and(|i| purpose::of_node(i) == s.purpose)
+                })
+        })
+        .map(|(w, a, b)| (b.clone(), (w, a.clone())))
+        .collect();
+    s.selected_wire = s
+        .selected_wire
+        .filter(|id| wires.values().any(|(w, _)| w == id));
+    let mut targets: Set<_> = wires
+        .keys()
+        .filter(|a| a.0.0 != K::Node && f.values.contains_key(*a))
+        .cloned()
+        .collect();
+    if let Some(a) = &s.target
+        && f.values.contains_key(a)
+    {
+        targets.insert(a.clone());
+    }
+    let mut add = false;
+    // 縮小して枠内にボタンが収まらないときも、開いた値の線を外せるようにする。
+    let toolbar_wire = s
+        .target
+        .as_ref()
+        .filter(|_| s.zoom <= 0.4)
+        .and_then(|a| wires.get(a))
+        .map(|(w, _)| *w);
+    ui.horizontal_wrapped(|ui| {
+        add = ui.button("＋ 計算を追加").clicked();
+        if let Some(w) = toolbar_wire
+            && ui.button("線を外す").clicked()
+        {
+            ch.ops.push(Op::Remove(w))
+        }
+        if let Some(target) = s.target.clone()
+            && target.1 == "position.y"
+            && !wires.contains_key(&target)
+            && let Some(V::Number(base)) = f.values.get(&target).map(|r| &r.value)
+        {
+            for (kind, label) in [("spring", "ばねで揺らす"), ("flow", "流れに乗せる")]
+            {
+                if action(ui, label) {
+                    let id = ch.add(kind, Pos2::ZERO, *base);
+                    if target.0.0 == K::Layer {
+                        ch.ops.push(Op::Set(
+                            id.at("input"),
+                            V::Number(if kind == "spring" { base + 40. } else { 40. }),
+                        ));
+                    }
+                    ch.link(id.at("out"), target.clone());
+                    s.selected = Set::from([id]);
+                    s.fit = true;
+                }
+            }
+        }
+        if ui.button("全体を見る").on_hover_text("F").clicked() {
+            s.fit = true
+        }
+        if s.selected.len() > 1 && ui.button("整列").clicked() {
+            for (j, id) in s.selected.iter().enumerate() {
+                move_to(ch, *id, pos2(j as f32 * (W + 36.), 0.))
+            }
+        }
+        if s.selected.len() == 1
+            && let Some(&id) = s.selected.first()
+            && project.item(id).is_ok_and(|i| spec(i).0 == "coordinate")
+        {
+            let input = id.at("input");
+            let from = wires.get(&input).map(|(_, a)| a);
+            let name = |i: &Item| match i.values.get("name") {
+                Some(V::Text(t)) if !t.is_empty() => t.clone(),
+                _ => format!("物体 {}", i.id.1),
+            };
+            let title = from
+                .and_then(|a| {
+                    Some(format!(
+                        "{}　{}",
+                        name(project.item(a.0).ok()?),
+                        lookup(a).ok()?.label
+                    ))
+                })
+                .unwrap_or_else(|| "位置を読む物体を選ぶ".into());
+            let stage = ch.stage;
+            ui.menu_button(title, |ui| {
+                ScrollArea::vertical().max_height(210.).show(ui, |ui| {
+                    for i in project.items(K::Object).filter(|i| i.stage == Some(stage)) {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(name(i));
+                            for (axis, label) in [
+                                ("position.x", "左右"),
+                                ("position.y", "高さ"),
+                                ("position.z", "奥行き"),
+                            ] {
+                                let a = i.id.at(axis);
+                                if ui.selectable_label(from == Some(&a), label).clicked() {
+                                    ch.link(a, input.clone());
+                                    ui.close();
+                                }
+                            }
+                        });
+                    }
+                });
+            });
+        }
+        if s.selected.len() == 1
+            && let Some(&id) = s.selected.first()
+            && project.item(id).is_ok_and(|i| spec(i).0 == "hlsl")
+            && ui.button("関数を書く").clicked()
+        {
+            s.editing = Some(id);
+        }
+        if !s.selected.is_empty() {
+            if ui.button("枠でまとめる").clicked() {
+                let group = format!("まとめ {}", s.selected.first().unwrap().1);
+                for id in &s.selected {
+                    ch.ops.push(Op::Set(id.at("note"), V::Text(group.clone())))
+                }
+            }
+            if ui.button("複製").clicked() {
+                s.selected = ch.paste(&copy(s, project), vec2(28., 42.))
+            }
+            if ui.button("削除").clicked() {
+                ch.delete(&s.selected)
+            }
+        }
+        if !s.message.is_empty() {
+            ui.colored_label(ui.visuals().error_fg_color, &s.message);
+        } else if nodes.is_empty() && targets.is_empty() {
+            ui.weak("設定で動かしたい値の「計算で動かす」を押します");
+        } else if nodes.is_empty() {
+            ui.weak("丸から線を引いて、空いた所で離します");
+        }
+    });
+    let rect = ui.available_rect_before_wrap();
+    if rect.width() < 20. || rect.height() < 20. {
+        return;
+    }
+    let bg = ui.allocate_rect(rect, Sense::click_and_drag());
+    ui.set_clip_rect(rect.intersect(ui.clip_rect()));
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 5., Color32::from_rgb(24, 31, 43));
+    let pointer = ui
+        .input(|i| i.pointer.interact_pos())
+        .unwrap_or(rect.center());
+    let over = rect.contains(pointer) && s.search.is_none() && ui.rect_contains_pointer(rect);
+    let mods = ui.input(|i| i.modifiers);
+    let key = |k| ui.input(|i| i.key_pressed(k));
+    let keys = over && !ui.ctx().egui_wants_keyboard_input();
+    if keys {
+        if key(Key::F) || key(Key::Home) {
+            s.fit = true
+        }
+        if key(Key::Delete) {
+            if let Some(id) = s.selected_wire.take() {
+                ch.ops.push(Op::Remove(id));
+            } else {
+                ch.delete(&s.selected)
+            }
+        }
+        if ui.input(|i| i.events.contains(&Event::Copy)) || mods.command && key(Key::C) {
+            s.clip = copy(s, project)
+        }
+        if mods.command && key(Key::D) {
+            s.selected = ch.paste(&copy(s, project), vec2(26., 48.))
+        }
+        if (ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Paste(_))))
+            || mods.command && key(Key::V))
+            && !s.clip.is_empty()
+        {
+            let delta = (pointer - rect.center() - s.pan) / s.zoom - pos(&s.clip[0]).to_vec2();
+            s.selected = ch.paste(&s.clip, delta)
+        }
+    }
+    if add || keys && (bg.double_clicked() || mods.shift && key(Key::A)) {
+        s.search = Some(Search {
+            at: if add { rect.center() } else { pointer },
+            start: None,
+            text: String::new(),
+            index: 0,
+            focus: true,
+        })
+    }
+    let size = |i: &Item| vec2(W, 57. + spec(i).3.len() as f32 * 24.);
+    let end = |j: usize| pos2(295., j as f32 * 96.);
+    if s.fit {
+        let mut bounds = Rect::NOTHING;
+        for i in &nodes {
+            bounds = bounds.union(Rect::from_min_size(pos(i), size(i)))
+        }
+        for j in 0..targets.len() {
+            bounds = bounds.union(Rect::from_min_size(end(j), vec2(W, 76.)))
+        }
+        if bounds.is_positive() {
+            s.zoom = ((rect.width() - 40.) / bounds.width())
+                .min((rect.height() - 34.) / bounds.height())
+                .clamp(0.02, 1.);
+            s.pan = -bounds.center().to_vec2() * s.zoom;
+            if nodes.is_empty() {
+                s.pan.x += rect.width() * 0.22
+            }
+        }
+        s.fit = false;
+    }
+    if over {
+        let (scroll, zoom) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta()));
+        if zoom != 1. {
+            let old = s.zoom;
+            s.zoom = (old * zoom).clamp(0.01, 3.);
+            let v = pointer - rect.center();
+            s.pan = v - (v - s.pan) * (s.zoom / old)
+        } else {
+            s.pan += scroll
+        }
+    }
+    let z = s.zoom;
+    let origin = rect.center() + s.pan;
+    let screen = |v: Pos2| origin + v.to_vec2() * z;
+    let mut ports = Map::new();
+    let mut boxes = Map::new();
+    let mut groups: Map<String, (Rect, Vec<KeyId>)> = Map::new();
+    for i in &nodes {
+        let mut at = pos(i);
+        if let Some(Drag::Move(_, delta)) = s.drag
+            && s.selected.contains(&i.id)
+        {
+            at += delta
+        }
+        let r = Rect::from_min_size(screen(at), size(i) * z);
+        boxes.insert(i.id, r);
+        if let Some(V::Text(t)) = i.values.get("note")
+            && !t.is_empty()
+        {
+            let group = groups.entry(t.clone()).or_insert((Rect::NOTHING, vec![]));
+            group.0 = group.0.union(r);
+            group.1.push(i.id);
+        }
+        ports.insert(
+            i.id.at("out"),
+            (r.right_top() + vec2(0., 16.) * z, true, colored(spec(i))),
+        );
+        for (j, &k) in spec(i).3.iter().enumerate() {
+            if k != "seed" {
+                ports.insert(
+                    i.id.at(k),
+                    (
+                        r.min + vec2(0., 44. + 24. * j as f32) * z,
+                        false,
+                        matches!(k, "color" | "end"),
+                    ),
+                );
+            }
+        }
+    }
+    for (j, a) in targets.iter().enumerate() {
+        let point = screen(end(j)) + vec2(0., 41.) * z;
+        ports.insert(
+            a.clone(),
+            (point, false, matches!(f.values[a].value, V::Color(_))),
+        );
+        #[cfg(test)]
+        if s.target.as_ref() == Some(a) {
+            s.socket = Some(point)
+        }
+    }
+    for (mut name, (r, ids)) in groups {
+        let mut r = r.expand(10. * z);
+        r.min.y -= 26. * z;
+        p.rect_filled(r, 6., Color32::from_rgb(42, 61, 79));
+        if z > 0.6
+            && ui
+                .place(
+                    Rect::from_min_size(r.min, vec2(160., 22.)),
+                    TextEdit::singleline(&mut name),
+                )
+                .changed()
+        {
+            for id in ids {
+                ch.ops.push(Op::Set(id.at("note"), V::Text(name.clone())))
+            }
+        }
+    }
+    let mut insert = None;
+    let mut wire_hit = None;
+    for (b, (wire, a)) in &wires {
+        if let (Some(&(u, _, c)), Some(&(v, _, _))) = (ports.get(a), ports.get(b))
+            && rect.intersects(Rect::from_two_pos(u, v).expand(30.))
+        {
+            let path = curve(
+                u,
+                v,
+                if s.selected_wire == Some(*wire) {
+                    Color32::WHITE
+                } else {
+                    tint(c)
+                },
+            );
+            if over && bg.clicked() && path.logical_bounding_rect().expand(6.).contains(pointer) {
+                let mut prev = u;
+                for j in 1..=32 {
+                    let next = path.sample(j as f32 / 32.);
+                    let d = next - prev;
+                    let t = ((pointer - prev).dot(d) / d.length_sq().max(0.001)).clamp(0., 1.);
+                    if (prev + d * t).distance(pointer) <= 6. {
+                        wire_hit = Some(*wire);
+                        break;
+                    }
+                    prev = next;
+                }
+            }
+            if let Some(Drag::Move(_, delta)) = s.drag
+                && delta.length() > 1.
+                && !mods.alt
+                && s.selected.len() == 1
+                && let Some(&id) = s.selected.first()
+                && id != a.0
+                && id != b.0
+                && let Some(r) = boxes.get(&id)
+                && r.intersects(path.logical_bounding_rect())
+                && let Ok(i) = project.item(id)
+                && colored(spec(i)) == c
+                && let Some(k) = input(spec(i), c)
+                && !wires.contains_key(&id.at(k))
+                && (1..20).any(|j| r.contains(path.sample(j as f32 / 20.)))
+            {
+                insert = Some((a.clone(), id.at(k), b.clone()));
+                line(&p, u, v, Color32::WHITE);
+            } else {
+                p.add(path);
+            }
+        }
+    }
+    let mut hit = None;
+    for i in &nodes {
+        let id = i.id;
+        let r = boxes[&id];
+        if !rect.intersects(r) {
+            continue;
+        }
+        let sp = spec(i);
+        if r.contains(pointer) {
+            hit = Some(id)
+        }
+        let selected = s.selected.contains(&id);
+        p.rect_filled(r, 6., Color32::from_rgb(49, 61, 79));
+        if selected {
+            p.rect_stroke(r, 6., Stroke::new(1.5, BLUE), StrokeKind::Outside);
+        }
+        if z < 0.25 {
+            continue;
+        }
+        label(&p, r.min + vec2(10., 16.) * z, sp.1, z);
+        if let Some(v) = f.values.get(&id.at("out")) {
+            label(&p, r.min + vec2(111., 16.) * z, value(&v.value), z)
+        }
+        let swatch = Rect::from_min_size(r.left_bottom() + vec2(10., -19.) * z, vec2(40., 13.) * z);
+        if let Some(V::Color(c)) = f.values.get(&id.at("out")).map(|v| &v.value) {
+            p.rect_filled(
+                swatch,
+                2.,
+                Color32::from_rgb(
+                    (c[0] * 255.) as u8,
+                    (c[1] * 255.) as u8,
+                    (c[2] * 255.) as u8,
+                ),
+            );
+        } else if sp.0 == "hlsl" {
+            label(&p, swatch.left_center(), "f(x)", z);
+        } else {
+            sample(&p, swatch, sp);
+        }
+        label(&p, r.left_bottom() + vec2(56., -13.) * z, sp.2, z * 0.82);
+        for (j, &k) in sp.3.iter().enumerate() {
+            let a = id.at(k);
+            let point = r.min + vec2(12., 44. + 24. * j as f32) * z;
+            let Some(v) = f.values.get(&a) else { continue };
+            let name = match (sp.0, k) {
+                ("coordinate", "input") => wires
+                    .get(&a)
+                    .and_then(|(_, from)| lookup(from).ok())
+                    .map_or("座標", |field| field.label),
+                ("spring", "input") => "目標",
+                ("flow", "input") => "速さ",
+                ("spring" | "flow", "offset") => "初めの位置",
+                ("wave", "input") => "振れ幅",
+                ("noise", "input") => "量",
+                ("cycle", "input") => "開き幅",
+                ("if", "ratio") => "条件",
+                (_, "input") => "値",
+                _ => lookup(&a).unwrap().label,
+            };
+            label(&p, point, name, z);
+            let at = point + vec2(88., 0.) * z;
+            if k == "clock" && !wires.contains_key(&a) {
+                label(&p, at, format!("{:.2} 秒", f.time.seconds()), z);
+                continue;
+            }
+            if wires.contains_key(&a) || z < 0.54 {
+                label(&p, at, value(&v.value), z);
+                continue;
+            }
+            let slot = Rect::from_center_size(at + vec2(35., 0.) * z, vec2(70., 21.) * z);
+            if slot.contains(pointer) {
+                hit = None
+            }
+            ui.push_id(&a, |ui| {
+                let mut val = v.value.clone();
+                let changed = match &mut val {
+                    V::Number(n) => {
+                        let mut drag = DragValue::new(n).speed(if mods.shift { 0.01 } else { 0.1 });
+                        if k == "period" {
+                            drag = drag.range(0.001..=1e6).suffix(" 秒")
+                        }
+                        ui.place(slot, drag).changed()
+                    }
+                    V::Int(n) => ui.place(slot, DragValue::new(n)).changed(),
+                    V::Color(c) => {
+                        let mut rgba = c.map(|n| n as f32);
+                        let changed = ui
+                            .scope_builder(UiBuilder::new().max_rect(slot), |ui| {
+                                ui.color_edit_button_rgba_unmultiplied(&mut rgba).changed()
+                            })
+                            .inner;
+                        *c = rgba.map(f64::from);
+                        changed
+                    }
+                    _ => false,
+                };
+                if changed {
+                    ch.ops.push(Op::Set(a.clone(), val))
+                }
+            });
+        }
+    }
+
+    for (j, a) in targets.iter().enumerate() {
+        let at = screen(end(j));
+        let r = Rect::from_min_size(at, vec2(W, 76.) * z);
+        if !rect.intersects(r) {
+            continue;
+        }
+        p.rect_filled(r, 6., Color32::from_rgb(42, 78, 79));
+        let name = match project.read_value(&a.0.at("name")) {
+            Ok(V::Text(t)) => t,
+            _ => String::new(),
+        };
+        let name: String = name.chars().take(7).collect();
+        if s.target.as_ref() == Some(a) {
+            p.rect_stroke(r, 6., Stroke::new(1.5, BLUE), StrokeKind::Outside);
+        }
+        label(
+            &p,
+            at + vec2(12., 16.) * z,
+            format!("{}　{}", name, lookup(a).unwrap().label),
+            z,
+        );
+        label(&p, at + vec2(12., 41.) * z, value(&f.values[a].value), z);
+        if let Some((w, _)) = wires.get(a) {
+            if z > 0.4
+                && toolbar_wire != Some(*w)
+                && ui
+                    .place(
+                        Rect::from_min_size(at + vec2(98., 32.) * z, vec2(76., 24.) * z),
+                        Button::new("線を外す"),
+                    )
+                    .clicked()
+            {
+                ch.ops.push(Op::Remove(*w))
+            }
+        } else {
+            label(&p, at + vec2(12., 62.) * z, "丸から線を引く", z * 0.85)
+        }
+    }
+    let mut near = None;
+    for (a, &(at, out, color)) in &ports {
+        if !rect.expand(10.).contains(at) {
+            continue;
+        }
+        let hover = at.distance(pointer) < (11. * z).clamp(4., 11.);
+        p.circle_filled(at, if hover { 7. } else { 5. * z.min(1.) }, tint(color));
+        if !out {
+            p.circle_filled(at, 2.6 * z.min(1.), Color32::BLACK);
+        }
+        if hover {
+            near = Some(Port {
+                addr: a.clone(),
+                out,
+                color,
+            })
+        }
+    }
+    let (pressed, down, pan, space) = ui.input(|i| {
+        (
+            i.pointer.primary_pressed(),
+            i.pointer.any_down(),
+            i.pointer.button_pressed(PointerButton::Secondary)
+                || i.pointer.button_pressed(PointerButton::Middle),
+            i.key_down(Key::Space),
+        )
+    });
+    if over && (pressed || pan) {
+        if pressed && !space {
+            s.selected_wire = None;
+        }
+        s.before_drag = Some((s.selected.clone(), s.pan));
+        if pan || space {
+            s.drag = Some(Drag::Pan)
+        } else if let Some(a) = near.clone() {
+            if mods.alt {
+                if let Some((w, _)) = wires.get(&a.addr) {
+                    ch.ops.push(Op::Remove(*w))
+                }
+            } else {
+                s.drag = Some(Drag::Link(a))
+            }
+        } else if let Some(id) = hit {
+            if !mods.shift && !s.selected.contains(&id) {
+                s.selected.clear()
+            }
+            s.selected.insert(id);
+            s.drag = Some(Drag::Move(pointer, Vec2::ZERO))
+        } else if bg.is_pointer_button_down_on() {
+            if !mods.shift {
+                s.selected.clear()
+            }
+            s.drag = Some(Drag::Box(pointer))
+        }
+    }
+    if let Some(drag) = &mut s.drag {
+        match drag {
+            Drag::Pan => s.pan += ui.input(|i| i.pointer.delta()),
+            Drag::Box(start) => {
+                let r = Rect::from_two_pos(*start, pointer);
+                p.rect_stroke(r, 2., Stroke::new(1., BLUE), StrokeKind::Inside);
+                if !down && let Some(wire) = wire_hit {
+                    s.selected.clear();
+                    s.selected_wire = Some(wire);
+                } else if !down {
+                    s.selected.extend(
+                        boxes
+                            .iter()
+                            .filter(|(_, b)| r.intersects(**b))
+                            .map(|(id, _)| *id),
+                    )
+                }
+            }
+            Drag::Move(start, delta) => {
+                *delta = (pointer - *start) / z;
+                if !down && delta.length() > 1. {
+                    if mods.alt {
+                        s.selected = ch.paste(&copy_selected(&s.selected, project), *delta)
+                    } else {
+                        if let Some((from, to, dest)) = insert {
+                            ch.link(to.0.at("out"), dest);
+                            ch.link(from, to);
+                        }
+                        for id in &s.selected {
+                            move_to(ch, *id, pos(project.item(*id).unwrap()) + *delta)
+                        }
+                    }
+                }
+            }
+            Drag::Link(a) => {
+                if let Some(&(at, _, _)) = ports.get(&a.addr) {
+                    line(&p, at, pointer, tint(a.color));
+                    if !down && rect.contains(pointer) && pointer.distance(at) > 8. {
+                        if let Some(b) = near {
+                            if b.out == a.out {
+                                s.message =
+                                    "右の出力と左の入力をつないでください。元の線は残っています。"
+                                        .into()
+                            } else {
+                                let (src, dst) = if a.out { (&*a, &b) } else { (&b, &*a) };
+                                if src.color == dst.color {
+                                    ch.link(src.addr.clone(), dst.addr.clone())
+                                } else {
+                                    let mid = ((at.lerp(pointer, 0.5) - origin) / z
+                                        - vec2(92., 42.))
+                                    .to_pos2();
+                                    let id = ch.add(
+                                        if src.color { "brightness" } else { "gray" },
+                                        mid,
+                                        0.,
+                                    );
+                                    ch.link(
+                                        src.addr.clone(),
+                                        id.at(if src.color { "color" } else { "input" }),
+                                    );
+                                    ch.link(id.at("out"), dst.addr.clone());
+                                }
+                            }
+                        } else if let Some((id, _)) = wires.get(&a.addr) {
+                            ch.ops.push(Op::Remove(*id))
+                        } else {
+                            s.search = Some(Search {
+                                at: pointer,
+                                start: Some(a.clone()),
+                                text: String::new(),
+                                index: 0,
+                                focus: true,
+                            })
+                        }
+                    }
+                }
+            }
+        }
+        if !down {
+            s.drag = None;
+            s.before_drag = None;
+            ui.ctx().request_repaint()
+        }
+    } else {
+        s.before_drag = None;
+    }
+    search(ui, s, ch, f, origin);
+}

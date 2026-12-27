@@ -49,8 +49,9 @@ pub(super) fn fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj], keys: &[&str]) {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(row.field.label);
                     let mut rgb = [c[0] as f32, c[1] as f32, c[2] as f32];
+                    crate::ui::nodes::drive(d, ui, row);
                     if ui.color_edit_button_rgb(&mut rgb).changed() {
-                        let ops = ids
+                        let ops: Vec<Op> = ids
                             .iter()
                             .zip(&row.values)
                             .filter_map(|(id, v)| {
@@ -61,6 +62,13 @@ pub(super) fn fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj], keys: &[&str]) {
                                 ))
                             })
                             .collect();
+                        if crate::ui::nodes::correct(
+                            d,
+                            &ops,
+                            ui.input(|i| i.pointer.primary_down()),
+                        ) {
+                            return;
+                        }
                         if ui.input(|i| i.pointer.primary_down()) {
                             d.preview_ops(ops)
                         } else {
@@ -80,7 +88,7 @@ pub(super) fn fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj], keys: &[&str]) {
                             ui.weak("混在");
                         }
                         if r.changed() {
-                            let ops = ids
+                            let ops: Vec<Op> = ids
                                 .iter()
                                 .zip(&row.values)
                                 .filter_map(|(id, v)| {
@@ -89,6 +97,9 @@ pub(super) fn fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj], keys: &[&str]) {
                                     Some(Op::Set(id.at(key), Color(col)))
                                 })
                                 .collect();
+                            if crate::ui::nodes::correct(d, &ops, r.dragged()) {
+                                return;
+                            }
                             if r.dragged() {
                                 d.preview_ops(ops)
                             } else {

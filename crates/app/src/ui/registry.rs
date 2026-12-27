@@ -148,6 +148,7 @@ pub static REG: std::sync::LazyLock<Registry> = std::sync::LazyLock::new(|| {
     scene::register(&mut r);
     drawing::register(&mut r);
     motion::register(&mut r);
+    nodes::register(&mut r);
     references::register(&mut r);
     compare::register(&mut r);
     r.validate();
@@ -161,6 +162,7 @@ pub struct View {
     pub scene: scene::State,
     pub drawing: drawing::State,
     pub compare: compare::State,
+    pub nodes: nodes::State,
     // 各機能はここに pub scene: scene::State, のように一行追加する。State は機能内で Default を実装する。
     pub screen: Option<&'static str>,
     pub tool: Option<&'static str>,
@@ -456,7 +458,10 @@ impl Doc {
     pub(super) fn show_fields(&mut self, ui: &mut Ui, reg: &Registry) {
         if self.state.selection.is_empty()
             && !self.state.motion.open
-            && reg.actions.iter().all(|a| a.0 == "motion")
+            && reg
+                .actions
+                .iter()
+                .all(|a| matches!(a.0, "motion" | "nodes.drive"))
             && reg.sections.is_empty()
         {
             return;
@@ -570,6 +575,9 @@ impl Doc {
                     } else {
                         row.ops(value)
                     };
+                    if nodes::correct(self, &ops, dragging) {
+                        return;
+                    }
                     let Some(ops) = motion::record(self, row, ops) else {
                         return;
                     };
@@ -780,9 +788,15 @@ impl Doc {
             } else {
                 name
             };
-            if self.screen_id() == id {
-                let _ = ui.selectable_label(true, name);
-            } else if dark_button(ui, name).clicked() {
+            let active = self.screen_id() == id;
+            let screen = if active {
+                ui.selectable_label(true, name)
+            } else {
+                dark_button(ui, name)
+            };
+            #[cfg(feature = "replay")]
+            replay::mark(id, &screen);
+            if !active && screen.clicked() {
                 self.visit(id);
             }
         }
