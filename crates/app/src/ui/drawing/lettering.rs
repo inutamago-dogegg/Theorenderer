@@ -138,21 +138,36 @@ fn fill(ui: &mut Ui, v: &mut Values, k: &str, label: &str) {
         }
     });
 }
+fn face_label(name: &str) -> &str {
+    match name {
+        "YuGothM.ttc" => "游ゴシック Medium",
+        "YuGothR.ttc" => "游ゴシック Regular",
+        "YuGothB.ttc" => "游ゴシック Bold",
+        "YuGothL.ttc" => "游ゴシック Light",
+        "meiryo.ttc" => "メイリオ",
+        "msgothic.ttc" => "ＭＳ ゴシック",
+        _ => name,
+    }
+}
+
 fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
     let mut font = string(v, "font");
     if !font.is_empty() && !art::fonts().any(|n| n == font) {
         ui.label(format!(
             "「{font}」が見つかりません。原文を残し、{}で表示しています。",
-            art::fallback()
+            face_label(art::fallback())
         ));
     }
     ui.label("書体");
     ComboBox::from_id_salt("face")
         .width(ui.available_width())
-        .selected_text(&font)
+        .selected_text(face_label(&font))
         .show_ui(ui, |ui| {
             for name in art::fonts() {
-                if ui.selectable_label(name == font, name).clicked() {
+                if ui
+                    .selectable_label(name == font, face_label(name))
+                    .clicked()
+                {
                     font = name.into();
                     v.insert("font".into(), Value::Text(font.clone()));
                 }
@@ -167,9 +182,16 @@ fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
     fill(ui, v, "color", "塗り");
     let mut align = string(v, "align");
     ui.horizontal_wrapped(|ui| {
-        for label in ["先頭", "中央", "末尾"] {
+        ui.spacing_mut().item_spacing.x = 3.;
+        ui.spacing_mut().button_padding.x = 4.;
+        let labels = if v.get("vertical") == Some(&Value::Bool(true)) {
+            ["上揃え", "中央", "下揃え"]
+        } else {
+            ["左揃え", "中央", "右揃え"]
+        };
+        for (label, caption) in ["先頭", "中央", "末尾"].into_iter().zip(labels) {
             if ui
-                .selectable_value(&mut align, label.into(), label)
+                .selectable_value(&mut align, label.into(), caption)
                 .changed()
             {
                 v.insert("align".into(), Value::Text(align.clone()));

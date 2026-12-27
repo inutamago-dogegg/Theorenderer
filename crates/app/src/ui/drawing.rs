@@ -438,9 +438,9 @@ impl Doc {
     pub(super) fn drawing_properties(&mut self, ui: &mut Ui) -> bool {
         if self.entering_title() {
             ui.label(if cfg!(target_os = "macos") {
-                "⌘+Enter で決定　Esc で取り消し"
+                "⌘+Enter で決定\nEsc で取り消し"
             } else {
-                "Ctrl+Enter で決定　Esc で取り消し"
+                "Ctrl+Enter で決定\nEsc で取り消し"
             });
             return true;
         }

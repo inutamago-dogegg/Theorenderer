@@ -362,13 +362,14 @@ impl Doc {
             Window::new("筆")
                 .open(&mut open)
                 .constrain_to(bounds)
-                .default_pos(bounds.right_top() - vec2(296., 0.))
-                .default_width(276.)
+                .default_pos(bounds.right_top() - vec2(266., 0.))
+                .default_width(258.)
                 .default_height(height.min(462.))
                 .resizable(false)
                 .collapsible(false)
                 .show(ui.ctx(), |ui| {
                     shelf.current(ui, b);
+                    ui.spacing_mut().slider_width = 78.;
                     ScrollArea::vertical()
                         .max_height(ui.available_height())
                         .show(ui, |ui| {

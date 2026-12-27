@@ -146,6 +146,13 @@ fn drawing_workflow() {
     h.run_steps(6);
     assert_eq!(doc(&h).editor.project().layers()[2].content, copy);
 }
+fn drawing_screen(ui: &mut Ui, studio: &mut Studio) {
+    if let Some(doc) = &mut studio.doc {
+        doc.saved_at = "2026/01/01 09:00".into();
+    }
+    studio_ui(ui, studio);
+}
+
 fn drawing_output() -> PathBuf {
     env::var_os("THEO_DRAW_IMAGES")
         .map(PathBuf::from)
@@ -188,7 +195,7 @@ fn drawing_images() {
             .with_theme(Theme::Light)
             .with_context_setup(style)
             .with_size(size)
-            .build_ui_state(studio_ui, app);
+            .build_ui_state(drawing_screen, app);
         h.run_steps(6);
         for (tool, a, b) in [
             (Key::R, [-130., -90.], [130., 95.]),
@@ -270,6 +277,7 @@ fn drawing_images() {
         click(&mut h, "色相環");
         h.run_steps(12);
         assert!(h.query_by_label("筆の名前").is_none());
+        assert!(h.query_by_label("作品の色に追加").is_some());
         h.render()
             .unwrap()
             .save(dir.join(format!("color-{name}.png")))
@@ -363,7 +371,7 @@ fn drawing_dot_caption_flash_images() {
             .with_theme(Theme::Light)
             .with_context_setup(style)
             .with_size(size)
-            .build_ui_state(studio_ui, app);
+            .build_ui_state(drawing_screen, app);
         h.run_steps(6);
         let capture = |h: &mut H, step: &str| {
             h.render()
@@ -508,7 +516,7 @@ fn drawing_canal_images() {
             .with_theme(Theme::Light)
             .with_context_setup(style)
             .with_size(size)
-            .build_ui_state(studio_ui, app);
+            .build_ui_state(drawing_screen, app);
         h.run_steps(5);
         click(&mut h, "見本");
         click(&mut h, "潮見の水路");
@@ -1021,7 +1029,7 @@ fn drawing_photo_and_title() {
             .with_theme(Theme::Light)
             .with_context_setup(style)
             .with_size(size)
-            .build_ui_state(studio_ui, app);
+            .build_ui_state(drawing_screen, app);
         wait(&mut h, |s| {
             s.doc.as_ref().is_some_and(|d| d.rect.is_positive())
         });
@@ -1031,7 +1039,19 @@ fn drawing_photo_and_title() {
                 let color = if (x - 360).pow(2) + (y - 130).pow(2) < 35 * 35 {
                     [255, 199, 119, 255]
                 } else if y > 200 {
-                    [23, 73 + (y % 13) as u8, 88, 255]
+                    let depth = y - 201;
+                    let band = depth / 4;
+                    let offset = (band * 17 % 23) - 11;
+                    let glint = (x - 360 - offset).abs() < 11 + (band * 13 % 29);
+                    if glint && depth % 4 == 0 {
+                        [255, 198 - depth as u8 / 3, 112, 255]
+                    } else if (x + band * 37) % 83 < 21 && depth % 4 == 2 {
+                        [69, 137, 144, 255]
+                    } else {
+                        [23, 102 - depth as u8 / 2, 125 - depth as u8 / 3, 255]
+                    }
+                } else if y > 178 + x / 5 || y > 166 + (480 - x) / 3 {
+                    [42, 61, 83, 255]
                 } else {
                     [
                         33 + (y / 2) as u8,
@@ -1112,8 +1132,11 @@ fn drawing_photo_and_title() {
             doc(&h).editor.project().layers()[2].values["text"],
             Value::Text("潮風".into())
         );
+        click(&mut h, "全体を表示");
         scroll_click(&mut h, "太字");
         scroll_click(&mut h, "縦書き");
+        h.hover_at(pos2(12., 10.));
+        h.run_steps(3);
         h.render()
             .unwrap()
             .save(dir.join(format!("vertical-{name}.png")))
@@ -1253,7 +1276,7 @@ fn drawing_feather_and_bend_images() {
             .with_theme(Theme::Light)
             .with_context_setup(style)
             .with_size(size)
-            .build_ui_state(studio_ui, app);
+            .build_ui_state(drawing_screen, app);
         h.run_steps(6);
         key(&mut h, Key::Q);
         drag(&mut h, vec2(-90., -50.), vec2(90., 50.));
@@ -1268,13 +1291,24 @@ fn drawing_feather_and_bend_images() {
         assert!((0..320).any(|x| matches!(original.pixel(x, 100)[3], 1..=254)));
         key(&mut h, Key::Q);
         idle(&mut h);
+        click(&mut h, "全体を表示");
+        let zoom = doc(&h).editor.project().workspace.zoom;
+        assert!(zoom > 1.);
+        h.hover_at(pos2(12., 10.));
+        h.run_steps(3);
         let before = h.render().unwrap();
         before
             .save(dir.join(format!("bend-before-{name}.png")))
             .unwrap();
         for dy in [12., 15.] {
             scroll_click(&mut h, "曲げる");
-            drag(&mut h, Vec2::ZERO, vec2(0., dy));
+            drag(&mut h, Vec2::ZERO, vec2(0., dy * zoom));
+            if dy == 12. {
+                h.render()
+                    .unwrap()
+                    .save(dir.join(format!("bending-{name}.png")))
+                    .unwrap();
+            }
             assert!(doc(&h).previewing());
             key(&mut h, Key::Enter);
             assert!(!doc(&h).previewing());
@@ -1283,6 +1317,9 @@ fn drawing_feather_and_bend_images() {
         assert_ne!(bent.tiles(), original.tiles());
         assert_eq!(bent.pixel(0, 100), original.pixel(0, 100));
         idle(&mut h);
+        assert_eq!(doc(&h).editor.project().workspace.zoom, zoom);
+        h.hover_at(pos2(12., 10.));
+        h.run_steps(3);
         let after = h.render().unwrap();
         after
             .save(dir.join(format!("bend-after-{name}.png")))
@@ -1307,6 +1344,31 @@ fn drawing_feather_and_bend_images() {
             .write_header()
             .unwrap()
             .write_image_data(&pair)
+            .unwrap();
+        scroll_click(&mut h, "中を隠す");
+        assert!(doc(&h).editor.project().layers()[0].mask.is_some());
+        scroll_click(&mut h, "マスクを切る");
+        h.hover_at(pos2(12., 10.));
+        h.run_steps(4);
+        h.render()
+            .unwrap()
+            .save(dir.join(format!("mask-off-{name}.png")))
+            .unwrap();
+        scroll_click(&mut h, "マスクを使う");
+        h.hover_at(pos2(12., 10.));
+        h.run_steps(4);
+        h.render()
+            .unwrap()
+            .save(dir.join(format!("mask-{name}.png")))
+            .unwrap();
+        scroll_click(&mut h, "マスクを切る");
+        scroll_click(&mut h, "複製");
+        scroll_click(&mut h, "重ね方・組　通常");
+        h.run_steps(8);
+        assert!(h.query_by_label("乗算").is_some());
+        h.render()
+            .unwrap()
+            .save(dir.join(format!("blend-{name}.png")))
             .unwrap();
     }
 }

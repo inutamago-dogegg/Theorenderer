@@ -16,7 +16,7 @@ impl Doc {
                 }
             }
         });
-        if self.editing_line() {
+        if self.editing_line() && self.state.drawing.mode != "囲む" {
             if ui.button("次の線の色と太さ").clicked() {
                 self.state.drawing.selected = None;
                 self.show_pane(Tab::Settings);
@@ -34,15 +34,20 @@ impl Doc {
         ui.separator();
         if !self.editor.project().workspace.brush.erase {
             self.brush_menu(ui);
-            ui.menu_button("色相環", |ui| {
-                self.close_brush_menu();
-                let ws = self.editor.workspace();
-                let count = ws.palette.len();
-                drawing::wheel(ui, ws, &mut self.hue);
-                if ws.palette.len() != count {
-                    self.flush(None);
-                }
-            });
+            let color = ui.button("色相環");
+            let edge = ui.ctx().content_rect().right();
+            Popup::menu(&color)
+                .at_position(pos2(edge - 234., color.rect.bottom() + 8.))
+                .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| {
+                    self.close_brush_menu();
+                    let ws = self.editor.workspace();
+                    let count = ws.palette.len();
+                    drawing::wheel(ui, ws, &mut self.hue);
+                    if ws.palette.len() != count {
+                        self.flush(None);
+                    }
+                });
         }
         let brush = &self.editor.project().workspace.brush;
         if !brush.erase {

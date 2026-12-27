@@ -395,22 +395,6 @@ impl Doc {
                 });
                 if self.editor.selection.is_some() {
                     ui.separator();
-                    ui.horizontal_wrapped(|ui| {
-                        for action in ["ぼかす", "広げる", "縮める", "反転"] {
-                            if ui.button(action).clicked() {
-                                let mut r = self.editor.selection.take().unwrap();
-                                if action == "反転" {
-                                    r.invert()
-                                } else {
-                                    r.edge(action)
-                                }
-                                self.set_area(Some(r));
-                            }
-                        }
-                        if ui.button("選択解除").clicked() {
-                            self.set_area(None)
-                        }
-                    });
                     if self.state.drawing.area.outline.is_empty() {
                         ui.label("範囲が空です。囲み直すか、選択解除してください。");
                     } else {
@@ -444,6 +428,23 @@ impl Doc {
                             }
                         });
                     }
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("選択解除").clicked() {
+                            self.set_area(None);
+                            return;
+                        }
+                        for action in ["ぼかす", "広げる", "縮める", "反転"] {
+                            if ui.button(action).clicked() {
+                                let mut r = self.editor.selection.take().unwrap();
+                                if action == "反転" {
+                                    r.invert()
+                                } else {
+                                    r.edge(action)
+                                }
+                                self.set_area(Some(r));
+                            }
+                        }
+                    });
                 }
                 if can_mask
                     && masked
