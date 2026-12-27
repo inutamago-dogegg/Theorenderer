@@ -719,7 +719,10 @@ fn references_try_one_color() {
     let sky = add_sky(&mut h, 255);
     let before = doc(&h).editor.project().read_value(&sky.at("top")).unwrap();
     key(&mut h, Key::Num2);
-    pasted(&mut h);
+    // 同じ絵で始まる並行試験と棚の資料を共有しない。
+    let mut image = art();
+    image[(0, 0)] = Color32::from_rgb(84, 102, 150);
+    paste_art(&mut h, image);
     opposite_pair(&mut h);
     click(&mut h, "光　灯台");
     wait(&mut h, |a| {
@@ -733,6 +736,10 @@ fn references_try_one_color() {
     click(&mut h, "今の作品で試す");
     click(&mut h, &format!("空 夕方　天頂を {color} に"));
     assert_eq!(doc(&h).screen_id(), "compare");
+    // 別の保存先に写す前に、元の作品の書き込みを終える。
+    h.state_mut().doc.as_mut().unwrap().write(Mode::Save);
+    wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
+    assert!(doc(&h).error.is_empty(), "{}", doc(&h).error);
     let p = doc(&h).editor.project();
     let id = p.items(Kind::Variant).next().unwrap().id;
     assert_eq!(p.read_value(&sky.at("top")).unwrap(), before);
