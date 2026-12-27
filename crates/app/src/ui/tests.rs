@@ -180,3 +180,155 @@ pub(super) fn triangle_glb() -> Vec<u8> {
 }
 
 mod walkthrough;
+
+#[test]
+fn keys_follow_the_front_screen() {
+    let mut h = ready();
+    key(&mut h, Key::E);
+    assert!(doc(&h).editor.project().workspace.brush.erase);
+    key(&mut h, Key::B);
+    ctrl(&mut h, Key::K);
+    key(&mut h, Key::E);
+    ctrl(&mut h, Key::N);
+    assert_eq!(h.state().dialog, Some(Dialog::Commands));
+    assert!(!doc(&h).editor.project().workspace.brush.erase);
+    key(&mut h, Key::Escape);
+    click(&mut h, "追加");
+    click(&mut h, "球");
+    let ball = doc(&h).selection()[0];
+    key(&mut h, Key::E);
+    assert_eq!(doc(&h).state.scene.mode, 1);
+    h.event(Event::Ime(ImeEvent::Preedit {
+        text: "あ".into(),
+        active_range_chars: None,
+    }));
+    key(&mut h, Key::Delete);
+    assert!(doc(&h).editor.project().item(ball).is_ok());
+    h.event(Event::Ime(ImeEvent::Commit("あ".into())));
+    h.run_steps(2);
+    let button = h.get_by_label("全体を表示").rect().center();
+    h.hover_at(button);
+    h.step();
+    key(&mut h, Key::Backspace);
+    assert!(doc(&h).editor.project().item(ball).is_ok());
+    key(&mut h, Key::Delete);
+    assert!(doc(&h).editor.project().item(ball).is_err());
+    ctrl(&mut h, Key::Z);
+    assert!(doc(&h).editor.project().item(ball).is_ok());
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    h.run_steps(3);
+    assert!(doc(&h).editor.project().item(ball).is_err());
+}
+#[test]
+fn backspace_removes_only_the_duplicate_and_undo_restores_it() {
+    let mut h = ready();
+    click(&mut h, "追加");
+    click(&mut h, "球");
+    let ball = doc(&h).selection()[0];
+    let canvas = doc(&h).rect.center();
+    h.hover_at(canvas);
+    h.step();
+    ctrl(&mut h, Key::D);
+    let copy = doc(&h).selection()[0];
+    assert_ne!(copy, ball);
+    key(&mut h, Key::Backspace);
+    assert!(doc(&h).editor.project().item(copy).is_err());
+    assert!(doc(&h).editor.project().item(ball).is_ok());
+    ctrl(&mut h, Key::Z);
+    assert!(doc(&h).editor.project().item(copy).is_ok());
+}
+
+#[test]
+fn composition_keeps_command_choice_and_dialog() {
+    let mut h = ready();
+    ctrl(&mut h, Key::K);
+    h.event(Event::Ime(ImeEvent::Preedit {
+        text: "か".into(),
+        active_range_chars: None,
+    }));
+    key(&mut h, Key::ArrowDown);
+    assert_eq!(h.state().choice, 0);
+    key(&mut h, Key::Enter);
+    assert_eq!(h.state().dialog, Some(Dialog::Commands));
+    h.event(Event::Ime(ImeEvent::Commit("か".into())));
+    h.run_steps(2);
+    assert!(h.state().command.contains('か'));
+}
+
+#[test]
+fn keys_fit_new_and_compare() {
+    let mut h = ready();
+    h.state_mut().doc.as_mut().unwrap().editor.workspace().pan = [30., 20.];
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Num1);
+    h.run_steps(3);
+    assert_eq!(doc(&h).editor.project().workspace.pan, [0.; 2]);
+    click(&mut h, "案を比べる");
+    key(&mut h, Key::N);
+    assert!(doc(&h).state.compare.view.mode().small());
+    ctrl(&mut h, Key::N);
+    wait(&mut h, |s| s.dialog == Some(Dialog::New));
+}
+
+#[test]
+fn text_field_keeps_editing_keys() {
+    let mut h = ready();
+    stroke(&mut h);
+    rename_first(&mut h);
+    let before = doc(&h).revision;
+    for k in [Key::E, Key::Space, Key::Backspace, Key::Delete] {
+        key(&mut h, k);
+    }
+    ctrl(&mut h, Key::Z);
+    assert!(doc(&h).renaming);
+    assert_eq!(doc(&h).revision, before);
+    assert!(!doc(&h).state.playing);
+    assert!(!doc(&h).editor.project().workspace.brush.erase);
+}
+
+#[test]
+fn changed_tool_binding_in_search_and_canvas() {
+    let mut h = ready();
+    let place = h.state().config.join("Theo");
+    fs::create_dir_all(&place).unwrap();
+    fs::write(
+        place.join("keys.json"),
+        r#"{"version":1,"tools":{"theorenderer":{"eraser":["F8"]}}}"#,
+    )
+    .unwrap();
+    h.state_mut().bindings.refresh_focus(false);
+    h.run_steps(2);
+    ctrl(&mut h, Key::K);
+    h.event(Event::Text("消しゴム".into()));
+    h.run_steps(3);
+    h.get_by_label("消しゴム    F8");
+    key(&mut h, Key::Escape);
+    key(&mut h, Key::E);
+    assert!(!doc(&h).editor.project().workspace.brush.erase);
+    key(&mut h, Key::F8);
+    assert!(doc(&h).editor.project().workspace.brush.erase);
+}
+
+#[test]
+fn tool_keys_and_timeline_change_the_document_view() {
+    let mut h = ready();
+    for tool in &REG.tools {
+        let label = bindings::label(&h.ctx, tool.id);
+        key(&mut h, Key::from_name(&label).unwrap());
+        let d = doc(&h);
+        match tool.id {
+            "eraser" => assert!(d.editor.project().workspace.brush.erase),
+            "hand" => assert!(d.hand),
+            "brush" => assert!(!d.hand && !d.editor.project().workspace.brush.erase),
+            "sample_color" => assert_eq!(d.state.drawing.mode, "sample_color"),
+            id => assert_eq!(d.state.drawing.mode, id),
+        }
+    }
+    key(&mut h, Key::ArrowRight);
+    assert!(doc(&h).editor.project().workspace.time > 0.);
+    key(&mut h, Key::Home);
+    assert_eq!(doc(&h).editor.project().workspace.time, 0.);
+    key(&mut h, Key::Space);
+    assert!(doc(&h).state.playing);
+    key(&mut h, Key::Space);
+    assert!(!doc(&h).state.playing);
+}

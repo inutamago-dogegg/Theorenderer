@@ -119,3 +119,7 @@ near_yellows で青だけが1違う2色を交互に描き、Alt で取った色�
 ## 資料を同じ記録で直す
 
 開いた記録の感想、囲み、同じ方法の測定を直し、同じ資料番号を保つ。連番は一件として別の作品で開ける。実装は `storage/clips.rs` と `ui/references`。保存待ちの入力は `references_revise_same_note`、一時棚の競合と連番は `storage::clips::tests` で確認する。未実行。
+
+## 操作検索とキー
+
+操作を探して同じキーで実行できること。実装は `ui/bindings.rs` と `ui/commands.rs`。表の全割り当ては `printed_bindings_resolve_in_each_scope`、画面の切り替えと割り当て変更は `ui/tests.rs` で調べる。実行は未確認。

@@ -76,7 +76,15 @@ impl Registry {
 }
 impl Doc {
     pub(super) fn receive(&mut self, ui: &mut Ui, t: &Tab) {
-        if REG.receivers.is_empty() || !ui.is_enabled() {
+        if REG.receivers.is_empty()
+            || !ui.is_enabled()
+            || self.composing
+            || Popup::is_any_open(ui.ctx())
+            || self.export.open
+            || self.state.compare.ask.open
+            || self.state.drawing.window_open()
+            || self.state.nodes.searching()
+        {
             return;
         }
         let target = if *t == Tab::Canvas {
@@ -139,12 +147,28 @@ impl Doc {
 pub fn native_shortcuts() -> bool {
     !REG.receivers.iter().any(|r| r.kind != Kind::Text)
 }
-pub fn clipboard(ctx: &Context, input: &mut RawInput, work: bool) {
+pub fn clipboard(
+    ctx: &Context,
+    input: &mut RawInput,
+    work: bool,
+    bindings: &bindings::Bindings,
+    doc: Option<&Doc>,
+) {
     if native_shortcuts() {
         return;
     }
+    let text = ctx
+        .memory(|m| m.focused())
+        .is_some_and(|id| egui_text_focused(ctx, id));
+    let scopes = doc.map(|d| d.scopes(ctx)).unwrap_or_default();
     let files = &mut input.dropped_files;
     input.events.retain_mut(|e| {
+        let editing = if text {
+            bindings::Bindings::editing_clipboard(e)
+        } else {
+            None
+        };
+        let bound = bindings.find(e, &scopes, text, false);
         let Event::Key {
             key,
             pressed: true,
@@ -155,24 +179,32 @@ pub fn clipboard(ctx: &Context, input: &mut RawInput, work: bool) {
             return true;
         };
         let win = cfg!(windows);
-        if *key == Key::Copy
-            || m.command_only() && *key == Key::C
-            || win && m.ctrl && *key == Key::Insert
+        // 文字欄はOSの編集キーを使い、作品内のコピーと貼り付けは操作表に任せる。
+        if work
+            && !text
+            && (bound == Some("copy")
+                || bound == Some("paste")
+                    && (scopes.contains(&"graph") || scopes.contains(&"clipboard")))
         {
+            return true;
+        }
+        if *key == Key::Copy || editing == Some("copy") || win && m.ctrl && *key == Key::Insert {
             *e = Event::Copy
         } else if *key == Key::Cut
-            || m.command_only() && *key == Key::X
+            || editing == Some("cut")
             || win && m.shift && *key == Key::Delete
         {
             *e = Event::Cut
         } else if *key == Key::Paste
-            || m.command_only() && *key == Key::V
+            || editing == Some("paste")
+            || work && !text && bound == Some("paste")
             || win && m.shift && *key == Key::Insert
         {
+            if !work && !text {
+                return false;
+            }
             if work
-                && !ctx
-                    .memory(|m| m.focused())
-                    .is_some_and(|id| egui_text_focused(ctx, id))
+                && !text
                 && let Ok(paths) = arboard::Clipboard::new().and_then(|mut c| c.get().file_list())
                 && !paths.is_empty()
             {

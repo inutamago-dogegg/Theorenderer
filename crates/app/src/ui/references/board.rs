@@ -71,7 +71,12 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
             source(d, i, ui);
             media::original(d, s, i, ui);
         });
-        if (s.zoom != 1. || s.pan != Vec2::ZERO) && ui.button("全体を表示").clicked() {
+        if (s.zoom != 1. || s.pan != Vec2::ZERO)
+            && ui
+                .button("全体を表示")
+                .on_hover_text(bindings::label(ui.ctx(), "fit"))
+                .clicked()
+        {
             s.zoom = 1.;
             s.pan = Vec2::ZERO;
         }
