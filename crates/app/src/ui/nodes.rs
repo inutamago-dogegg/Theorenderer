@@ -61,6 +61,9 @@ pub(super) fn open_pending(d: &mut Doc) {
         d.state.nodes.search = None;
     }
     if std::mem::take(&mut d.state.nodes.pending) {
+        if d.screen_id() == "scene" && d.dock.find_tab(&tab()).is_none() {
+            d.fit();
+        }
         d.show_pane(tab());
         d.state.nodes.fit = true;
     }
@@ -486,6 +489,7 @@ fn create(d: &mut Doc, name: &str) {
             .with("position.y", Value::Number(-0.9));
         let rule = pattern(node, stage, "curve", 0.72).with("form", Value::Choice("lamp".into()));
         scene::insert_generated(d, item, vec![Op::Create(rule)]);
+        d.state.screen = Some("nodes");
         return;
     }
     let (w, h) = p.size();

@@ -455,6 +455,7 @@ mod arrangement {
             wait(&mut h, |s| s.doc.is_some());
             press(&mut h, "並べる");
             press(&mut h, "街灯を追加");
+            assert_eq!(doc(&h).screen_id(), "nodes");
             let id = doc(&h).selection()[0];
             assert_eq!(id.0, Kind::Object);
             let node = placement::generator(&frame(doc(&h).displayed()), id).unwrap();

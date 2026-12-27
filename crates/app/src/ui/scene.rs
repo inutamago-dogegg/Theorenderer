@@ -2437,6 +2437,8 @@ mod tests {
                         .unwrap();
                 }
             }
+            h.get_by_label("共有の色に戻す").scroll_to_me();
+            h.run_steps(20);
             h.get_by_label("共有の色に戻す").click();
             h.run_steps(3);
             let d = h.state().doc.as_ref().unwrap();
