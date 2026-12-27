@@ -1064,6 +1064,10 @@ impl Studio {
         let mut open = false;
         if !d.solo {
             header(ui, |ui| {
+                if ui.available_width() < 700. && d.screen_id() == "references" {
+                    ui.spacing_mut().button_padding.x = 3.;
+                    ui.spacing_mut().item_spacing.x = 4.;
+                }
                 if dark_button(ui, "‹ 作品一覧").clicked() {
                     home = true
                 }

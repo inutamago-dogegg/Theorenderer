@@ -301,6 +301,7 @@ fn detail(d: &mut Doc, s: &mut State, ui: &mut Ui) {
     }
     if storage::clips::missing(i) {
         ui.label("この資料はこのパソコンにありません");
+        ui.label("作品の絵はそのままです。資料を保存したパソコンで開いてください。");
         return;
     }
     ScrollArea::vertical().id_salt("detail").show(ui, |ui| {
@@ -738,6 +739,11 @@ impl State {
     pub(super) fn loaded(&self) -> bool {
         self.frame.is_some()
     }
+    pub(super) fn pose_shelf(&mut self, shelf: std::io::Result<storage::clips::Listing>) {
+        self.listing = None;
+        self.shelf = Some(shelf);
+        self.checked = f64::INFINITY;
+    }
 }
 
 #[cfg(test)]
@@ -778,8 +784,8 @@ fn shared(d: &mut Doc, s: &mut State, ui: &mut Ui) -> bool {
         return true;
     }
     let Some(Ok(list)) = &s.shelf else {
-        ui.label("資料棚を開けません。保存先を確認してください。");
-        return false;
+        ui.label("資料棚を開けません。「Theo Clips」を読み取れるか確認してください。");
+        return true;
     };
     if !list.unreadable.is_empty() {
         ui.label(format!("読めない資料が{}件あります", list.unreadable.len()));
@@ -798,7 +804,14 @@ fn shared(d: &mut Doc, s: &mut State, ui: &mut Ui) -> bool {
         }
         found = true;
         let response = ui
-            .push_id(&item.id, |ui| ui.selectable_label(false, &row))
+            .push_id(&item.id, |ui| {
+                let label = if item.removed {
+                    format!("棚に戻す　{row}")
+                } else {
+                    row
+                };
+                ui.selectable_label(false, label)
+            })
             .inner;
         if response.clicked() {
             if item.removed {

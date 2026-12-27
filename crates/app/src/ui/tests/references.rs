@@ -270,6 +270,17 @@ fn picture_harness() -> H {
         .build_ui_state(studio_ui, app);
     h.run_steps(4);
     key(&mut h, Key::Num2);
+    // 並行する試験の資料を撮影しない。
+    h.state_mut()
+        .doc
+        .as_mut()
+        .unwrap()
+        .state
+        .references
+        .pose_shelf(Ok(storage::clips::Listing {
+            items: vec![],
+            unreadable: vec![],
+        }));
     pasted(&mut h);
     h.state_mut().doc.as_mut().unwrap().saved_at = "2026/01/01 12:00".into();
     h.run_steps(4);
@@ -355,6 +366,17 @@ fn references_search_png() {
     click(&mut h, "色・明るさ・好みで絞る");
     h.run_steps(15);
     capture(&mut h, "filters-wide");
+    click(&mut h, "色・明るさ・好みで絞る");
+    h.state_mut()
+        .doc
+        .as_mut()
+        .unwrap()
+        .state
+        .references
+        .pose_shelf(Err(std::io::ErrorKind::PermissionDenied.into()));
+    h.run_steps(15);
+    h.get_by_label("資料棚を開けません。「Theo Clips」を読み取れるか確認してください。");
+    capture(&mut h, "shelf-unavailable");
 }
 #[test]
 fn references_png() {
