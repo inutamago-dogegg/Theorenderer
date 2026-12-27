@@ -160,6 +160,7 @@ pub struct View {
     pub scene: scene::State,
     pub drawing: drawing::State,
     pub compare: compare::State,
+    pub nodes: nodes::State,
     // 各機能はここに pub scene: scene::State, のように一行追加する。State は機能内で Default を実装する。
     pub screen: Option<&'static str>,
     pub tool: Option<&'static str>,
@@ -371,7 +372,10 @@ impl Doc {
         self.show_fields(ui, &REG)
     }
     pub(super) fn show_fields(&mut self, ui: &mut Ui, reg: &Registry) {
-        if self.state.selection.is_empty() && reg.actions.is_empty() && reg.sections.is_empty() {
+        if self.state.selection.is_empty()
+            && reg.actions.iter().all(|(id, _)| *id == "nodes.drive")
+            && reg.sections.is_empty()
+        {
             return;
         }
         let rows = self.rows();
@@ -478,6 +482,9 @@ impl Doc {
                     } else {
                         row.ops(value)
                     };
+                    if nodes::correct(self, &ops, dragging) {
+                        return;
+                    }
                     if dragging {
                         self.preview_ops(ops)
                     } else {
@@ -657,8 +664,10 @@ impl Doc {
             if id == "canvas" && self.screen_id() == id {
                 continue;
             }
-            if ui.selectable_label(self.screen_id() == id, name).clicked() && self.screen_id() != id
-            {
+            let screen = ui.selectable_label(self.screen_id() == id, name);
+            #[cfg(feature = "replay")]
+            replay::mark(id, &screen);
+            if screen.clicked() && self.screen_id() != id {
                 self.cancel_mark();
                 self.state.screen = Some(id)
             }

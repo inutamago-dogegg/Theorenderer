@@ -125,6 +125,7 @@ impl Doc {
             .inner;
         let i = self.selected_index();
         let l = &self.editor.project().layers()[i];
+        let opacity = l.uid().at("opacity");
         let mut alpha = self.opacity.unwrap_or(l.opacity);
         ui.spacing_mut().slider_width = (ui.available_width() - 75.).clamp(40., 160.);
         if percent_slider(ui, &mut alpha, Some(heading), "レイヤーの不透明度") && !self.cancelled
@@ -136,6 +137,7 @@ impl Doc {
             self.cancelled = false;
             self.commit_opacity();
         }
+        nodes::button(self, ui, opacity);
         ui.spacing_mut().item_spacing.y = 0.;
         ScrollArea::vertical().id_salt("rows").show(ui, |ui| {
             let p = self.editor.project();

@@ -2,8 +2,11 @@
 use super::*;
 use std::{collections::VecDeque, time::Instant};
 pub(super) fn mark(name: &str, r: &Response) {
-    r.ctx
-        .data_mut(|d| d.insert_temp(Id::unique(("replay", name)), r.rect));
+    let hovered = r.hovered();
+    r.ctx.data_mut(|d| {
+        d.insert_temp(Id::unique(("replay", name)), r.rect);
+        d.insert_temp(Id::unique(("replay-hover", name)), hovered);
+    });
 }
 pub(super) fn click_position(c: &Context, name: &str, doc: Option<&Doc>) -> Option<Pos2> {
     let target = if name == "diameter" {
@@ -25,7 +28,7 @@ pub(super) fn click_position(c: &Context, name: &str, doc: Option<&Doc>) -> Opti
 }
 #[derive(Debug, Clone, Copy)]
 enum Step {
-    Double,
+    Double(&'static str),
     Reorder,
     Fade,
     Named(&'static str),
@@ -69,6 +72,7 @@ pub(super) struct Run {
     phase: String,
     steps: VecDeque<Step>,
     queue: VecDeque<Vec<Event>>,
+    double_time: Option<f64>,
     start: Instant,
     last: Option<(Project, serde_json::Value)>,
     shot: bool,
@@ -121,6 +125,7 @@ impl Run {
             phase,
             steps: steps.into(),
             queue: Default::default(),
+            double_time: None,
             start: Instant::now(),
             last: None,
             shot: false,
@@ -132,6 +137,12 @@ impl Run {
     }
     pub(super) fn input(&mut self, i: &mut RawInput) {
         i.events = self.queue.pop_front().unwrap_or_default();
+        // 描画が遅くてもダブルクリックの間隔を保ち、実時刻より先には進めない。
+        if let Some(previous) = self.double_time {
+            let time = i.time.unwrap_or(previous + 0.03).min(previous + 0.03);
+            i.time = Some(time);
+            self.double_time = (!self.queue.is_empty()).then_some(time);
+        }
         let mods = i
             .events
             .iter()
@@ -299,16 +310,16 @@ impl Run {
                     return;
                 }
             }
-            Double => {
+            Double(name) => {
                 if self.start.elapsed() < Duration::from_millis(350) {
                     return;
                 }
-                let Some(r) = c.data_mut(|d| d.get_temp::<Rect>(Id::unique(("replay", "row"))))
-                else {
+                let Some(pos) = click_position(c, name, doc) else {
                     return;
                 };
+                self.double_time = Some(c.input(|i| i.time));
                 for _ in 0..2 {
-                    self.drag(r.center(), r.center(), PointerButton::Primary);
+                    self.drag(pos, pos, PointerButton::Primary);
                 }
             }
             Reorder | Fade => {
@@ -374,6 +385,16 @@ impl Run {
                 let Some(a) = click_position(c, name, doc) else {
                     return;
                 };
+                // 画面を切り替えた直後は、パネルの配置が次の描画で変わる。
+                // 今の中心に移動し、ボタン自身が反応してから押す。
+                if self.phase == "nodes" {
+                    let hovered =
+                        c.data_mut(|d| d.remove_temp::<bool>(Id::unique(("replay-hover", name))));
+                    if hovered != Some(true) || c.pointer_hover_pos() != Some(a) {
+                        self.queue.push_back(vec![Event::PointerMoved(a)]);
+                        return;
+                    }
+                }
                 self.drag(a, a, PointerButton::Primary);
             }
             Text(t) => {

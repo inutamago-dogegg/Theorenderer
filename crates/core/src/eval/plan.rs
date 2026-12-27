@@ -17,8 +17,9 @@ impl Plan {
                     let from = i.address("from")?;
                     let to = i.address("to")?;
                     let (src, dst) = (lookup(from)?, lookup(to)?);
-                    let color =
-                        from.0.0 == Kind::Node && from.1 == "out" && op(p.item(from.0)?) == "color";
+                    let color = from.0.0 == Kind::Node
+                        && from.1 == "out"
+                        && matches!(op(p.item(from.0)?), "color" | "gradient" | "gray");
                     ensure(
                         src.wire
                             && dst.wire
@@ -36,18 +37,30 @@ impl Plan {
                 Kind::Node => {
                     let out = id.at("out");
                     let inputs: &[&str] = match op(i) {
+                        "hlsl" => &["input", "source"],
                         "time" => &[],
                         "color" => &["color"],
-                        "wave" => &["period", "phase", "input"],
-                        "noise" => &["input", "seed"],
-                        "constant" => &["input"],
+                        "spring" | "flow" => &["input", "offset", "bake"],
+                        "array" => &["copies"],
+                        "adjust" => &["shiftX"],
+                        "wave" | "cycle" => &["period", "phase", "input", "clock", "offset"],
+                        "noise" => &["input", "seed", "clock", "speed", "offset"],
+                        "constant" | "coordinate" | "gray" => &["input"],
+                        "brightness" => &["color"],
+                        "range" => &["input", "low", "high", "min", "max"],
+                        "curve" => &["input", "low", "high"],
+                        "if" | "mix" => &["input", "other", "ratio"],
+                        "gradient" => &["color", "end", "ratio"],
                         "base" => &[],
                         _ => &["input", "other"],
                     };
                     for n in inputs {
                         g.edge(id.at(n), out.clone());
                     }
-                    if matches!(op(i), "time" | "wave" | "noise") {
+                    if matches!(
+                        op(i),
+                        "spring" | "flow" | "time" | "wave" | "noise" | "cycle"
+                    ) {
                         g.timed.insert(out.clone());
                     }
                     if op(i) == "base" {

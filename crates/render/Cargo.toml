@@ -4,6 +4,8 @@ version = "0.0.0"
 edition = "2024"
 
 [dependencies]
+read-fonts = "0.46"
+egui = { version = "=0.38.1", default-features = false }
 theo-core = { path = "../core" }
 wgpu = { version = "30", default-features = false, features = ["std"] }
 pollster = "0.4"
@@ -23,4 +25,3 @@ wgpu = { version = "30", default-features=false, features=["metal","spirv"] }
 [dev-dependencies]
 wgpu = {version="30",default-features=false,features=["spirv"]}
 egui-wgpu = { version = "=0.38.1", default-features = false }
-egui = { version = "=0.38.1", default-features = false }
