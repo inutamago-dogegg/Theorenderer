@@ -98,9 +98,53 @@ fn movie() {
     let p = d.join("動画.bin");
     fs::write(&p, include_bytes!("../fixtures/gap.mp4")).unwrap();
     let c = Cancel::default();
-    let mut v = Video::open(&p, c.clone()).unwrap();
+    let v = Video::open(&p, c.clone()).unwrap();
     #[cfg(windows)]
     assert_eq!(v.backend(), Backend::MediaFoundation);
+    check_movie(&d, &p, c, v);
+}
+
+#[test]
+fn generated_movie() {
+    let d = dir("generated-video");
+    let p = d.join("動画.bin");
+    let mut cmd = std::process::Command::new("ffmpeg");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    assert!(
+        cmd.args([
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=64x48:rate=10:duration=2",
+            "-vf",
+            "select=not(eq(n\\,4))",
+            "-fps_mode",
+            "vfr",
+            "-c:v",
+            "mpeg4",
+            "-threads",
+            "1",
+            "-f",
+            "mp4"
+        ])
+        .arg(&p)
+        .status()
+        .unwrap()
+        .success()
+    );
+    let c = Cancel::default();
+    let v = Video::open(&p, c.clone()).unwrap();
+    check_movie(&d, &p, c, v);
+}
+
+fn check_movie(d: &Path, p: &Path, c: Cancel, mut v: Video) {
     assert_eq!(v.info.width, 64);
     assert_eq!(v.info.duration, 2.);
     assert_eq!(v.at(0.45).unwrap().seconds, 0.3);
@@ -112,7 +156,7 @@ fn movie() {
     assert!(v.next_frame().unwrap().is_none());
     c.cancel();
     assert!(v.at(0.).is_err());
-    let bytes = fs::read(&p).unwrap();
+    let bytes = fs::read(p).unwrap();
     let broken = d.join("cut.mp4");
     fs::write(&broken, &bytes[..bytes.len() / 2]).unwrap();
     assert!(Video::open(&broken, Cancel::default()).is_err());

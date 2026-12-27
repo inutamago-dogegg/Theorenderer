@@ -19,6 +19,7 @@ use theo_core::{
     Edit, Editor, Project,
     storage::{self, Mode},
 };
+mod export;
 mod incoming;
 mod jobs;
 mod registry;
@@ -1030,6 +1031,9 @@ impl Studio {
         }
         let mut home = false;
         let mut new = false;
+        if export::show(d, ui.ctx()) {
+            self.picker.start(Purpose::Copy, self.projects.clone());
+        }
         let mut open = false;
         if !d.solo {
             header(ui, |ui| {
@@ -1041,8 +1045,8 @@ impl Studio {
                 }
                 ui.separator();
                 d.switch_screen(ui, &REG);
-                let compact = ui.available_width() < 490.;
-                let w = (ui.available_width() - if compact { 230. } else { 500. }).clamp(50., 320.);
+                let compact = ui.available_width() < 640.;
+                let w = (ui.available_width() - if compact { 320. } else { 590. }).clamp(50., 320.);
                 self.title
                     .field(ui, &d.path, &d.editor.project().name, w, false);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1057,6 +1061,9 @@ impl Studio {
                     .clicked()
                     {
                         d.write(Mode::Save)
+                    }
+                    if dark_button(ui, d.export.label()).clicked() {
+                        d.export.open = true;
                     }
                     if dark_button(
                         ui,

@@ -35,5 +35,4 @@ eframe = {version="=0.38.1",default-features=false,features=["x11","wayland"]}
 
 [dev-dependencies]
 egui_kittest = { version = "=0.38.1", features = ["wgpu"] }
-png = "0.18"
 pollster = "0.4"
