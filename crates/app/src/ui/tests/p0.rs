@@ -442,6 +442,22 @@ fn shots() {
                 println!("scale={scale} heading={heading} empty={empty}");
             }
             let image = h.render().unwrap();
+            if matches!(name, "empty" | "home") {
+                let r = h.get_by_label("見本").rect().shrink(3.);
+                let bg = image
+                    .get_pixel((r.left() * scale) as u32, (r.center().y * scale) as u32)
+                    .0;
+                let mut best = 1.0_f32;
+                for y in (r.top() * scale) as u32..(r.bottom() * scale) as u32 {
+                    for x in (r.left() * scale) as u32..(r.right() * scale) as u32 {
+                        let ink = image.get_pixel(x, y).0;
+                        if ink[0] > bg[0] {
+                            best = best.max(contrast(bg, ink));
+                        }
+                    }
+                }
+                assert!(best >= 4.5, "見本 {scale}: {bg:?} {best}");
+            }
             if name == "work" {
                 for label in ["ブラシの太さ", "ブラシの不透明度", "レイヤーの不透明度"]
                 {

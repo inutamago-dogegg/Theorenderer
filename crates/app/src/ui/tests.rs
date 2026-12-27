@@ -158,3 +158,5 @@ pub(super) fn triangle_glb() -> Vec<u8> {
     );
     glb
 }
+
+mod walkthrough;

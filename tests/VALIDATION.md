@@ -179,3 +179,10 @@ RTX 4080 SUPER での今回の測定。3840×2160、200 px の中央値は先の
 VS Code 拡張の codex-cli 0.180.0-alpha.5.1 で版、exec と resume のヘルプを確認。実際の依頼、画面、Mac、Linux は未検証。
 
 F6 再点検。Windows で theo-assist の10件が成功。名前だけを外した時の別の欄と絵、伏せた項目への配線、文字の追加時の不透明度と合成方法、終了値0で完了通知がない時の読み直しを追加確認した。添付の試験はダミーのバイト列で、実画像の表示は未検証。対象クレートの fmt と clippy も成功。
+
+## 白紙から二枚を仕上げる
+
+Windows、GeForce RTX 4080 SUPER。夜の標本と渡り鳥を白紙から作り、保存した絵を開き直した。画面に使う原寸のRGBAとCLIのPNGを復号した結果は、どちらも差が0バイト。 [操作と途中の絵](../docs/Theorenderer-Walkthrough.md)
+今回追加した shots の確認では、空の一覧と作品のある一覧の「見本」で、100%と150%の明るい文字と地の比が4.5対1以上かを測る。walkthrough の20〜26の画面と replay の途中画像は未生成。
+
+- 2回目は Windows の既存画像 run-XVKvct を目視。次回は edit-work-150 の倍率の下端、scene-27-turn と drawing-28-leaves から picture までの線、gallery と reopened の絵を照合する。変更後の試験と撮影は未実施。

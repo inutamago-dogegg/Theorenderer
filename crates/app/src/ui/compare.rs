@@ -95,7 +95,10 @@ impl State {
             self.active = ids.first().copied()
         }
         ui.horizontal(|ui| {
-            if ui.button("別の案を作る").clicked() {
+            let create = ui.button("別の案を作る");
+            #[cfg(feature = "replay")]
+            replay::mark("別の案を作る", &create);
+            if create.clicked() {
                 let id = p.next_id(Kind::Variant);
                 let meta = Item::new(id, Some(stage));
                 match d
@@ -131,14 +134,31 @@ impl State {
                 })
             });
         });
+        let show_original = |ui: &mut Ui| {
+            if let Some(texture) = d.texture.filter(|_| !d.refresh) {
+                let (w, h) = p.size();
+                let size = vec2(w as f32, h as f32);
+                let (area, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+                let scale = (area.width() / size.x).min(area.height() / size.y);
+                ui.painter().rect_filled(area, 3., DARK);
+                ui.painter().image(
+                    texture,
+                    Rect::from_center_size(area.center(), size * scale),
+                    Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                    Color32::WHITE,
+                );
+            }
+        };
         let Some(id) = self.active else {
             ui.label("まだ案がありません。「別の案を作る」で今の絵を残して試せます。");
+            show_original(ui);
             return;
         };
         let Some(v) = p.variant(id).ok().filter(|_| ids.contains(&id)) else {
             if d.editor.project().variant(id).is_err() || p.variant(id).is_ok() {
                 ui.label("この案はありません。別の案を選ぶか、削除を元に戻してください。");
             }
+            show_original(ui);
             return;
         };
         if self
@@ -181,7 +201,10 @@ impl State {
             if ui.checkbox(&mut pin, "印を付ける").changed() {
                 d.apply_ops(vec![Op::Set(id.at("pinned"), Value::Bool(pin))]);
             }
-            if ui.button("案を捨てる").clicked() {
+            let discard = ui.button("案を捨てる");
+            #[cfg(feature = "replay")]
+            replay::mark("案を捨てる", &discard);
+            if discard.clicked() {
                 d.apply_ops(vec![Op::Remove(id)]);
             }
             ui.separator();
@@ -224,7 +247,12 @@ impl State {
         }
         self.pictures.show(
             ui,
-            &p,
+            (
+                &p,
+                d.texture.filter(|_| {
+                    !d.refresh && p.workspace.time == d.editor.project().workspace.time
+                }),
+            ),
             &right,
             (id, revision, d.editor.project().workspace.time),
             self.focus.as_ref(),
@@ -363,14 +391,15 @@ fn control(ui: &mut Ui, f: &fields::Field, v: &mut Value, title: &str) -> bool {
         Value::Bool(x) => ui.checkbox(x, title).changed(),
         Value::Number(x) if f.name == "opacity" && f.kind == Kind::Layer => {
             let mut percent = (*x * 100. / 255.).round();
-            let changed = ui
-                .add(
-                    Slider::new(&mut percent, 0.0..=100.)
-                        .integer()
-                        .suffix("%")
-                        .text(title),
-                )
-                .changed();
+            let slider = ui.add(
+                Slider::new(&mut percent, 0.0..=100.)
+                    .integer()
+                    .suffix("%")
+                    .text(title),
+            );
+            #[cfg(feature = "replay")]
+            replay::mark("案の濃さ", &slider);
+            let changed = slider.changed();
             if changed {
                 *x = (percent * 255. / 100.).round()
             }

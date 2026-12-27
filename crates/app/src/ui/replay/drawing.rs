@@ -1,6 +1,5 @@
 use super::*;
 
 pub(super) fn steps(steps: &mut Vec<Step>) {
-    new_work(steps);
-    steps.extend([Shot("start"), Close]);
+    scene::picture(steps, include_str!("../../../../../tests/birds.txt"));
 }

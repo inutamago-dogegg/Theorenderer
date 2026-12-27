@@ -70,9 +70,22 @@ fn drawing_sample_and_release_with_alt() {
     assert_eq!(doc(&h).editor.project().workspace.brush.color, color);
 }
 #[test]
+fn narrow_layer_actions_fit_one_row() {
+    let mut h = ready();
+    h.set_size(vec2(1280., 800.) / 1.5);
+    h.run_steps(5);
+    let add = h.get_by_label("＋ 線や形を描く").rect();
+    for name in ["複製", "一緒に直す複製"] {
+        let button = h.get_by_label(name).rect();
+        assert!(add.y_range().contains(button.center().y));
+    }
+    click(&mut h, "一緒に直す複製");
+    assert_eq!(doc(&h).editor.project().layers().len(), 2);
+}
+#[test]
 fn drawing_linked_grid_undo() {
     let mut h = ready();
-    click(&mut h, "連動複製");
+    click(&mut h, "一緒に直す複製");
     key(&mut h, Key::P);
     stroke(&mut h);
     let layers = doc(&h).editor.project().layers();
@@ -108,7 +121,7 @@ fn drawing_workflow() {
     assert_eq!(count(&h), 2);
     ctrl(&mut h, Key::Z);
     assert_eq!(count(&h), 3);
-    click(&mut h, "連動複製");
+    click(&mut h, "一緒に直す複製");
     key(&mut h, Key::C);
     stroke(&mut h);
     assert_eq!(count(&h), 4);

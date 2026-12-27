@@ -73,6 +73,7 @@ impl Part {
         self.blend || self.color.w < 1.
     }
 }
+#[derive(Clone)]
 pub struct Scene {
     window: Option<(Id, Vec4, Vec4)>,
     lights: Vec<Lamp>,
@@ -378,6 +379,26 @@ impl Scene {
             .map(|x| (x, x))
             .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))
     }
+    /// 選んだ物の三角形を画面へ投影する。編集用の輪郭は作品には描き込まない。
+    pub fn projected_triangles(&self, id: Id) -> impl Iterator<Item = [glam::Vec2; 3]> + '_ {
+        let m = self.view_projection();
+        self.parts
+            .iter()
+            .filter(move |(o, _)| {
+                std::iter::successors(Some(*o), |x| self.parents.get(x).copied()).any(|x| x == id)
+            })
+            .flat_map(move |(_, part)| {
+                let clip = m * part.world;
+                part.mesh.as_chunks::<3>().0.iter().filter_map(move |tri| {
+                    let v = tri
+                        .each_ref()
+                        .map(|p| clip * Vec3::from_slice(p).extend(1.));
+                    v.iter()
+                        .all(|p| p.w > 0. && p.z >= 0.)
+                        .then(|| v.map(|p| p.truncate().truncate() / p.w))
+                })
+            })
+    }
     /// 左上を (0,0)、右下を (1,1) とした画面座標。
     pub fn pick(&self, x: f32, y: f32) -> Option<Id> {
         self.pick_except(x, y, &[])
@@ -466,7 +487,7 @@ pub(super) fn feature(input: &crate::Input, steps: &mut Vec<crate::Step>) -> Res
             return Ok(());
         }
         let mut key = f.render_stamp().to_le_bytes().to_vec();
-        key.push(input.draft as u8);
+
         key.extend(f.time.seconds().to_le_bytes());
         steps.push(crate::Step {
             name: "scene",
@@ -504,8 +525,7 @@ fn draw(input: &crate::Input, g: &mut crate::Gpu, target: &wgpu::Texture) -> Res
         }
     }
     let (w, h) = input.project.size();
-    let mut scene = Scene::from_frame(input.frame, w, h, &files.bytes)?;
-    scene.shadow = !input.draft;
+    let scene = Scene::from_frame(input.frame, w, h, &files.bytes)?;
     let painter = g.store(|gpu| Painter::prepare(gpu.device, gpu.queue));
     let output = painter.draw(&scene, w, h)?;
     let row = (4 * w).next_multiple_of(256);

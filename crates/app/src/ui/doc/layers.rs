@@ -1,14 +1,16 @@
 use super::*;
 
 #[derive(Clone, Copy)]
-pub(super) enum Icon {
+pub(in crate::ui) enum Icon {
     Add,
+    Copy(bool),
     Remove,
     Eye(bool),
+    Lock(bool),
     Undo,
     Redo,
 }
-pub(super) fn icon(ui: &mut Ui, kind: Icon, label: &str, enabled: bool) -> Response {
+pub(in crate::ui) fn icon(ui: &mut Ui, kind: Icon, label: &str, enabled: bool) -> Response {
     let (r, res) = ui.allocate_exact_size(
         vec2(27., 26.),
         if enabled {
@@ -36,6 +38,26 @@ pub(super) fn icon(ui: &mut Ui, kind: Icon, label: &str, enabled: bool) -> Respo
         ));
     };
     match kind {
+        Icon::Copy(true) => {
+            for x in [-5., 5.] {
+                painter.rect_stroke(
+                    Rect::from_center_size(c + vec2(x, 0.), vec2(11., 10.)),
+                    5,
+                    pen,
+                    StrokeKind::Inside,
+                );
+            }
+            line(&[(-5., 0.), (5., 0.)]);
+        }
+        Icon::Copy(false) => {
+            line(&[(-3., 4.), (-8., 4.), (-8., -9.), (3., -9.), (3., -4.)]);
+            painter.rect_stroke(
+                Rect::from_min_max(c + vec2(-4., -5.), c + vec2(9., 9.)),
+                2,
+                pen,
+                StrokeKind::Inside,
+            );
+        }
         Icon::Add => {
             painter.rect_stroke(r.shrink(5.), 2, pen, StrokeKind::Inside);
             line(&[(-4., 0.), (4., 0.)]);
@@ -48,6 +70,24 @@ pub(super) fn icon(ui: &mut Ui, kind: Icon, label: &str, enabled: bool) -> Respo
             for x in [-2., 2.] {
                 line(&[(x, -2.), (x, 4.)]);
             }
+        }
+        Icon::Lock(locked) => {
+            painter.rect_stroke(
+                Rect::from_center_size(c + vec2(0., 3.), vec2(13., 10.)),
+                2,
+                pen,
+                StrokeKind::Inside,
+            );
+            let x = if locked { 4. } else { 9. };
+            line(&[
+                (-4., -2.),
+                (-4., -6.),
+                (-2., -9.),
+                (x - 2., -9.),
+                (x, -6.),
+                (x, if locked { -2. } else { -5. }),
+            ]);
+            line(&[(0., 2.), (0., 5.)]);
         }
         Icon::Eye(visible) => {
             line(&[
@@ -90,7 +130,6 @@ impl Doc {
             .unwrap_or(0)
     }
     pub(in crate::ui) fn layers(&mut self, ui: &mut Ui) {
-        self.drawing_settings(ui);
         if !self.painting {
             self.thumbs
                 .update(ui.ctx(), self.editor.project(), self.revision);
@@ -110,7 +149,11 @@ impl Doc {
                     #[cfg(feature = "replay")]
                     replay::mark("add", &add);
                     if add.clicked() {
-                        self.add_layer();
+                        if self.screen_id() == "scene" {
+                            self.add_drawing_layer(false);
+                        } else {
+                            self.add_layer();
+                        }
                     }
                     let p = self.editor.project();
                     if p.layers().len() > 1 {
@@ -142,6 +185,7 @@ impl Doc {
             let n = p.layers().len();
             let row_h = if compact { 31. } else { 37. };
             let top = ui.cursor().top();
+            let mut lock = None;
             let mut select = None;
             let mut toggle = None;
             let mut edit = None;
@@ -187,15 +231,52 @@ impl Doc {
                 if eye.clicked() {
                     toggle = Some(l.id);
                 }
-                let thumb = Rect::from_center_size(at + vec2(59., 0.), vec2(48., 28.));
+                let mut lock_ui = ui.new_child(
+                    UiBuilder::new()
+                        .id_salt(("lock", l.id))
+                        .max_rect(Rect::from_center_size(at + vec2(45., 0.), vec2(27., 26.))),
+                );
+                if icon(
+                    &mut lock_ui,
+                    Icon::Lock(l.fixed),
+                    &format!(
+                        "『{}』の固定{}",
+                        l.name,
+                        if l.fixed { "を解除" } else { "" }
+                    ),
+                    true,
+                )
+                .clicked()
+                {
+                    lock = Some((l.uid(), !l.fixed));
+                }
+                let thumb = Rect::from_center_size(at + vec2(78., 0.), vec2(36., 24.));
                 painter.rect_filled(thumb, 1, Color32::WHITE);
-                if let Some(image) = self.thumbs.images.get(&l.id) {
+                if matches!(l.content, theo_core::Content::Scene3D) {
+                    let c = thumb.center();
+                    let top = c - vec2(0., 9.);
+                    let left = c - vec2(8., 4.);
+                    let right = c + vec2(8., -4.);
+                    let side = vec2(0., 10.);
+                    let edge = Stroke::new(1.3, DARK);
+                    painter.add(Shape::closed_line(
+                        vec![top, right, right + side, c + side, left + side, left],
+                        edge,
+                    ));
+                    for corner in [left, right, c + side] {
+                        painter.line_segment([c, corner], edge);
+                    }
+                } else if let Some(image) = self.thumbs.images.get(&l.id) {
                     painter.image(
                         image.id(),
                         thumb,
                         Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
                         Color32::WHITE,
                     );
+                } else {
+                    for x in [-6., 0., 6.] {
+                        painter.circle_filled(thumb.center() + vec2(x, 0.), 1.5, DARK);
+                    }
                 }
                 painter.rect_stroke(
                     thumb,
@@ -204,7 +285,7 @@ impl Doc {
                     StrokeKind::Inside,
                 );
                 let name_rect =
-                    Rect::from_min_max(rect.min + vec2(89., 4.), rect.max - vec2(4., 4.));
+                    Rect::from_min_max(rect.min + vec2(100., 4.), rect.max - vec2(4., 4.));
                 if selected && self.renaming {
                     let response = ui.place(
                         name_rect,
@@ -222,7 +303,7 @@ impl Doc {
                     }
                 } else {
                     let hit = ui.interact(
-                        Rect::from_min_max(rect.min + vec2(33., 0.), rect.max),
+                        Rect::from_min_max(rect.min + vec2(59., 0.), rect.max),
                         ui.scope_id().with(("row", l.id)),
                         Sense::click_and_drag(),
                     );
@@ -279,7 +360,10 @@ impl Doc {
                 ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
                 if ui.input(|i| i.pointer.primary_released()) {
                     self.drag_layer = None;
-                    if clip.expand(4.).contains(pos) && src != dest {
+                    if clip.expand(4.).contains(pos)
+                        && pos.y <= top + row_h * n as f32 + 4.
+                        && src != dest
+                    {
                         select = Some(p.layers()[src].id);
                         edit = Some(Edit::Move(dest));
                     }
@@ -302,6 +386,19 @@ impl Doc {
                     }
                 }
             }
+            if p.layers()
+                .iter()
+                .any(|l| l.stage == p.selected_stage() && l.content == theo_core::Content::Scene3D)
+            {
+                ui.separator();
+                scene::tree(self, ui);
+            }
+            if let Some((id, fixed)) = lock {
+                self.apply_ops(vec![theo_core::Op::Set(
+                    id.at("fixed"),
+                    theo_core::Value::Bool(fixed),
+                )]);
+            }
             if commit {
                 self.commit_name();
             }
@@ -314,6 +411,13 @@ impl Doc {
                 }
                 self.select([theo_core::Id(theo_core::Kind::Layer, id)]);
                 self.state.groups.clear();
+                if matches!(self.screen_id(), "canvas" | "scene") {
+                    self.state.screen = matches!(
+                        self.displayed().layers()[self.selected_index()].content,
+                        theo_core::Content::Scene3D
+                    )
+                    .then_some("scene");
+                }
             }
             if let Some(name) = rename {
                 self.rename = name;

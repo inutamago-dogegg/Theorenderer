@@ -16,6 +16,13 @@ impl Doc {
                 }
             }
         });
+        if self.editing_line() {
+            if ui.button("次の線の色と太さ").clicked() {
+                self.state.drawing.selected = None;
+                self.show_pane(Tab::Settings);
+            }
+            return;
+        }
         if self.hand {
             return;
         }

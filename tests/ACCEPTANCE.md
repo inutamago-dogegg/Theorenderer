@@ -99,3 +99,10 @@ near_yellows で青だけが1違う2色を交互に描き、Alt で取った色�
 - 6・7・119　runner の Provider と tree を fake_process で通す。続き先、即時保存、切断、形の崩れ、利用枠、子と孫の取りやめを調べる。
 - 44・46・120〜123　reply と compare で手付けキー、光、効果、線、追加、置換、固定、競合を調べる。partial_and_conflict で保存した案を開き、一項目だけ採用して一度で戻す。
 - 65・117　今回の入口は差の一覧と外の会話への文の受け渡しまで。左右の同期と接続中の会話への直接送信は対象外。
+
+## 白紙から二枚を仕上げる
+
+球を動かしてから筆で加筆する。比較と編集を往復しても元の物に戻れること、Escで描きかけを残さず、層を並べ替えて取り消せることを mixed_selection_cancel_and_order で確認する。 [操作と途中の絵](../docs/Theorenderer-Walkthrough.md)
+作品一覧で見本を読んで選べることを shots と walkthrough で、二枚の途中の構図を tests/night.txt、tests/birds.txt の stage で記録する。今回の追加分は未検証。
+
+- 白紙から二枚を作る（2回目、未実行）。drawing.rs の freehand_keeps_corners_and_pressure で折り返しと幅を保つ。replay の gallery と reopened、walkthrough の開いた直後と縮小図の表示後で層を見分けられるか確認する。
