@@ -34,29 +34,10 @@ pub fn movie(
 
 #[cfg(windows)]
 fn encode(path: &Path, w: u32, h: u32, fps: u32, count: u32, read: Frames<'_>) -> io::Result<()> {
-    use windows::{
-        Win32::{Media::MediaFoundation::*, System::Com::*},
-        core::HSTRING,
-    };
-    struct Runtime;
-    impl Drop for Runtime {
-        fn drop(&mut self) {
-            unsafe {
-                let _ = MFShutdown();
-                CoUninitialize();
-            }
-        }
-    }
+    use windows::{Win32::Media::MediaFoundation::*, core::HSTRING};
     let win = |e: windows::core::Error| io::Error::other(e.to_string());
+    let _runtime = crate::mf_runtime::Runtime::new()?;
     unsafe {
-        CoInitializeEx(None, COINIT_MULTITHREADED)
-            .ok()
-            .map_err(win)?;
-        if let Err(e) = MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET) {
-            CoUninitialize();
-            return Err(win(e));
-        }
-        let _runtime = Runtime;
         let path = path.to_string_lossy();
         let path = path
             .strip_prefix(r"\\?\")

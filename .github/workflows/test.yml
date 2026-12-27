@@ -7,6 +7,24 @@ on:
         type: choice
         default: windows-linux
         options: [windows-linux, windows, linux, macos, all]
+  push:
+    branches: ['claude/theorenderer-**']
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain*'
+      - '.cargo/config*'
+      - 'crates/**/Cargo.toml'
+      - 'crates/**/*.rs'
+      - 'crates/media/fixtures/**'
+      - 'crates/**/*.hlsl'
+      - 'crates/**/*.hlsli'
+      - 'crates/render/shaders/**'
+      - 'tests/**/*.rs'
+      - 'tests/**/*.mjs'
+      - 'tests/**/*.hlsl'
+      - 'tests/**/*.swift'
+      - '.github/workflows/test.yml'
   pull_request:
     paths:
       - 'Cargo.toml'
@@ -37,9 +55,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows","linux"]' || inputs.os == 'all' && '["windows","linux","macos"]' || inputs.os == 'windows-linux' && '["windows","linux"]' || format('["{0}"]', inputs.os)) }}
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows","linux"]' || github.event_name == 'push' && '["linux"]' || inputs.os == 'all' && '["windows","linux","macos"]' || inputs.os == 'windows-linux' && '["windows","linux"]' || format('["{0}"]', inputs.os)) }}
     runs-on: ${{ matrix.os == 'linux' && 'ubuntu-latest' || format('{0}-latest', matrix.os) }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -79,6 +97,14 @@ jobs:
           Invoke-WebRequest 'https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/OTF/Japanese/NotoSansCJKjp-Regular.otf' -OutFile $font
           if ((Get-FileHash $font).Hash -ne '68a3fc98800b2a27b371f2fb79991daf3633bd89309d4ffaa6946fd587f375b5') { throw 'Noto SHA-256' }
           "THEORENDERER_JAPANESE_FONT=$font" >> $env:GITHUB_ENV
+      - name: Windows の試験用の動画を作る FFmpeg
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP ffmpeg.zip
+          Invoke-WebRequest 'https://github.com/GyanD/codexffmpeg/releases/download/7.1/ffmpeg-7.1-essentials_build.zip' -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne 'fa7d4d7e795db0e2503f49f105f46ed5852386f0cfdd819899be3b65ebde24fc') { throw 'FFmpeg SHA-256' }
+          Expand-Archive $zip $env:RUNNER_TEMP
+          (Join-Path $env:RUNNER_TEMP ffmpeg-7.1-essentials_build/bin) >> $env:GITHUB_PATH
       - name: Microsoft DXC と HLSL 再変換の照合
         if: ${{ !cancelled() && runner.os == 'Windows' }}
         run: |
@@ -87,12 +113,19 @@ jobs:
           node tests/shaders.mjs --require-dxc
       - name: Clippy
         if: ${{ !cancelled() }}
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        shell: bash
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | tee target/clippy.log
       - name: 全試験と固定作品の出力
         if: ${{ !cancelled() }}
         env:
           CROSS_OUTPUT: ${{ github.workspace }}/target/cross
-        run: cargo test --workspace --locked
+          # WARP は一つの描画で全コアを使う。並べると描き終わるのを待つ時間を超える。
+          RUST_TEST_THREADS: ${{ runner.os == 'Windows' && '1' || '4' }}
+        shell: bash
+        run: cargo test --workspace --locked --no-fail-fast 2>&1 | tee target/test.log
+      - name: 落ちた試験の要点
+        if: failure()
+        run: node tests/failures.mjs target/clippy.log target/test.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() && matrix.os != 'macos' }}
         with:
