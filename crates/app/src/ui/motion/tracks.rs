@@ -428,6 +428,11 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
     clip.min.y = y;
     let labels = painter.with_clip_rect(clip);
     let tracks = g.with_clip_rect(clip.intersect(body));
+    let cursor = x(p.workspace.time);
+    g.vline(cursor, y..=r.bottom(), Stroke::new(1.5, RED));
+    let moving_beat = matches!(d.state.motion.drag, Some(Drag::Move(_, None, false)))
+        && d.state.motion.selected.len() == 1
+        && selected(d).first().is_some_and(named);
     let mut select = None;
     for (i, a) in rows.iter().enumerate() {
         let cy = y + i as f32 * 25. + 12. - scroll;
@@ -452,7 +457,15 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
         {
             select = Some(a.0)
         }
-        for k in timeline(d).keys(a) {
+        let keys = timeline(d).keys(a);
+        let grabbed = if moving_beat {
+            keys.iter()
+                .position(|k| d.state.motion.selected.contains(&k.id))
+        } else {
+            None
+        };
+        let mut label_end = body.left();
+        for (index, k) in keys.iter().enumerate() {
             let c = pos2(x(key_time(p, k)), cy);
             if !body.contains(c) {
                 continue;
@@ -460,18 +473,44 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
             hits.push((k.id, c));
             if let Some(ac) = &k.accent {
                 if !ac.name.is_empty() {
-                    let right = c.x + 90. < r.right();
-                    tracks.text(
-                        c + vec2(if right { 10. } else { -10. }, 0.),
-                        if right {
-                            Align2::LEFT_CENTER
-                        } else {
-                            Align2::RIGHT_CENTER
-                        },
-                        &ac.name,
-                        font.clone(),
-                        DARK,
-                    );
+                    let text = tracks.layout_no_wrap(ac.name.clone(), font.clone(), DARK);
+                    let width = text.size().x;
+                    let prev = index
+                        .checked_sub(1)
+                        .map_or(body.left(), |i| x(key_time(p, &keys[i])) + 10.);
+                    let next = keys
+                        .get(index + 1)
+                        .map_or(body.right(), |k| x(key_time(p, k)) - 10.);
+                    let before = c.x - 10. - width;
+                    let after = c.x + 10.;
+                    let fits_left = before >= prev.max(label_end);
+                    let fits_right = after + width <= next.min(body.right());
+                    // 引いている印の左に名前を置き、矢印と現在位置の線を避ける。
+                    let prefer_left = grabbed.is_some_and(|i| index <= i)
+                        || (after..=after + width).contains(&cursor);
+                    let left_edge = if fits_left && (prefer_left || !fits_right) {
+                        Some(before)
+                    } else if fits_right {
+                        Some(after)
+                    } else {
+                        None
+                    };
+                    if let Some(start) = left_edge {
+                        let rect =
+                            Rect::from_min_size(pos2(start, cy - text.size().y * 0.5), text.size());
+                        tracks.rect_filled(rect.expand(1.), 2, PAPER);
+                        tracks.galley(rect.min, text, DARK);
+                        label_end = rect.right() + 4.;
+                    } else if grabbed == Some(index)
+                        || res.hover_pos().is_some_and(|q| q.distance(c) < 9.)
+                    {
+                        painter
+                            .with_clip_rect(Rect::from_min_max(r.min, pos2(left - 8., y)))
+                            .galley(r.min + vec2(5., 2.), text, DARK);
+                        if width > left - r.left() - 13. {
+                            res.clone().on_hover_text_at_pointer(ac.name.as_str());
+                        }
+                    }
                 }
                 if ac.after.is_some() {
                     tracks.circle_stroke(c, 9., Stroke::new(1.5, RED));
@@ -494,8 +533,6 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
             ));
         }
     }
-    let cursor = x(p.workspace.time);
-    g.vline(cursor, y..=r.bottom(), Stroke::new(1.5, RED));
     let (lo, hi) = bounds(p, &selected(d));
     // 秒数にかからない位置に置き、伸縮の取っ手と重なるときは取っ手を優先する。
     if lo >= hi || [lo, hi].iter().all(|&t| (x(t) - cursor).abs() >= 8.) {

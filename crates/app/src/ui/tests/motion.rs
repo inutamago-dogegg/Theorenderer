@@ -12,6 +12,27 @@ pub(super) fn drag(h: &mut H, a: Pos2, b: Pos2) {
     h.drop_at(b);
     h.run_steps(3)
 }
+fn ball_scene(d: &mut Doc, id: Target, stage: Target) {
+    use theo_core::{Content, Layer};
+    let cam = Target(Kind::Camera, 1);
+    d.editor
+        .manual(vec![
+            Op::Create(Item::new(cam, Some(stage)).with("position.z", Value::Number(8.))),
+            Op::Set(stage.at("camera"), Value::Ref(Some(cam))),
+            Op::Create(
+                Item::new(id, Some(stage))
+                    .with("name", Value::Text("球".into()))
+                    .with("shape", Value::Choice("sphere".into()))
+                    .with("size", Value::Vec3([1.5; 3])),
+            ),
+            Op::Layer(
+                Box::new(Layer::screen(2, stage, "3D".into(), Content::Scene3D)),
+                1,
+            ),
+        ])
+        .unwrap();
+}
+
 #[test]
 fn motion_screen() {
     let path = root();
@@ -28,13 +49,7 @@ fn motion_screen() {
         let id = Target(Kind::Object, 1);
         let a = id.at("position.y");
         let stage = d.editor.project().selected_stage();
-        d.editor
-            .manual(vec![Op::Create(
-                Item::new(id, Some(stage))
-                    .with("name", Value::Text("球".into()))
-                    .with("shape", Value::Choice("sphere".into())),
-            )])
-            .unwrap();
+        ball_scene(&mut d, id, stage);
         let project = d.editor.project().clone();
         let project_path = path.join(format!("saved{w}"));
         storage::Writer::new(project_path.clone())
@@ -55,6 +70,8 @@ fn motion_screen() {
         h.run_steps(5);
         click(&mut h, "時間");
         let save = |h: &mut H, tag: &str| {
+            h.state_mut().doc.as_mut().unwrap().saved_at = "2026/01/01 09:00".into();
+            h.step();
             h.render()
                 .unwrap()
                 .save(dir.join(format!("{tag}-{w}.png")))
@@ -401,6 +418,8 @@ fn motion_path_screen() {
         h.run_steps(5);
         click(&mut h, "時間");
         let save = |h: &mut H, tag: &str| {
+            h.state_mut().doc.as_mut().unwrap().saved_at = "2026/01/01 09:00".into();
+            h.step();
             h.render()
                 .unwrap()
                 .save(dir.join(format!("{tag}-{w}.png")))
@@ -565,13 +584,7 @@ fn motion_beats_screen() {
         let id = Target(Kind::Object, 1);
         let a = id.at("position.y");
         let stage = d.editor.project().selected_stage();
-        d.editor
-            .manual(vec![Op::Create(
-                Item::new(id, Some(stage))
-                    .with("name", Value::Text("球".into()))
-                    .with("shape", Value::Choice("sphere".into())),
-            )])
-            .unwrap();
+        ball_scene(&mut d, id, stage);
         use theo_core::Key as Point;
         let x = id.at("position.x");
         d.editor
@@ -601,6 +614,8 @@ fn motion_beats_screen() {
         h.run_steps(5);
         click(&mut h, "時間");
         let save = |h: &mut H, tag: &str| {
+            h.state_mut().doc.as_mut().unwrap().saved_at = "2026/01/01 09:00".into();
+            h.step();
             h.render()
                 .unwrap()
                 .save(dir.join(format!("{tag}-{w}.png")))
@@ -769,13 +784,7 @@ fn motion_beat_drag_screen() {
         let id = Target(Kind::Object, 1);
         let a = id.at("position.y");
         let stage = d.editor.project().selected_stage();
-        d.editor
-            .manual(vec![Op::Create(
-                Item::new(id, Some(stage))
-                    .with("name", Value::Text("球".into()))
-                    .with("shape", Value::Choice("sphere".into())),
-            )])
-            .unwrap();
+        ball_scene(&mut d, id, stage);
         use theo_core::Key as Point;
         let other = d.editor.project().layers()[0].uid();
         let opacity = other.at("opacity");
@@ -812,6 +821,7 @@ fn motion_beat_drag_screen() {
             ..Default::default()
         }));
         d.editor.manual(vec![Op::PutKey(child)]).unwrap();
+        d.editor.workspace().zoom = if w > 1000. { 2. } else { 1.35 };
         d.editor.workspace().time = 1.8;
         let project = d.editor.project().clone();
         let project_path = path.join(format!("saved{w}"));
@@ -833,10 +843,11 @@ fn motion_beat_drag_screen() {
         h.run_steps(5);
         click(&mut h, "時間");
         let save = |h: &mut H, tag: &str| {
-            h.render()
-                .unwrap()
-                .save(dir.join(format!("{tag}-{w}.png")))
-                .unwrap()
+            h.state_mut().doc.as_mut().unwrap().saved_at = "2026/01/01 09:00".into();
+            h.step();
+            let image = h.render().unwrap();
+            image.save(dir.join(format!("{tag}-{w}.png"))).unwrap();
+            image
         };
 
         let y = h.get_by_label("保持").rect().bottom() + 36.;
@@ -867,7 +878,6 @@ fn motion_beat_drag_screen() {
         let before = doc(&h).editor.project().clone();
         let original = times(&before);
         assert_eq!(original, [15, 30, 45, 60, 177]);
-        h.state_mut().doc.as_mut().unwrap().saved_at = "2026/01/01 09:00".into();
         begin(&mut h, 1., 1.2);
         assert_eq!(times(doc(&h).displayed()), [15, 36, 51, 66, 183]);
         let height_at_cursor = |p: &Project| p.animated_at(&a, 1.8.into()).unwrap();
@@ -875,8 +885,20 @@ fn motion_beat_drag_screen() {
             height_at_cursor(doc(&h).displayed()),
             height_at_cursor(&before)
         );
-        save(&mut h, "beat-drag");
+        let together = save(&mut h, "beat-drag");
         shift(&mut h, true);
+        let single = save(&mut h, "beat-drag-shift");
+        // 時間の帯や設定欄の差だけでは、球が動いたことにならない。
+        assert!(
+            together.enumerate_pixels().any(|(x, y, pixel)| {
+                x > 100
+                    && x < together.width() * 3 / 4
+                    && y > 120
+                    && y < together.height() - 210
+                    && pixel != single.get_pixel(x, y)
+            }),
+            "Shiftを押しても作品の絵が変わっていません"
+        );
         assert_eq!(times(doc(&h).displayed()), [15, 36, 45, 60, 177]);
         assert_eq!(
             height_at_cursor(doc(&h).displayed()),
