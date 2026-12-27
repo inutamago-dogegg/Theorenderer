@@ -361,7 +361,10 @@ mod tests {
                     let frame =
                         theo_media::frame_at(&job.dir.join("作品.mp4"), time, &Default::default())?;
                     assert_eq!(frame.pixels.dimensions(), opt.size);
-                    for (pixel, original) in frame.pixels.pixels().zip(expected.chunks_exact(4)) {
+                    let (pixels, remainder) = expected.as_chunks::<4>();
+                    assert!(remainder.is_empty());
+                    assert_eq!(frame.pixels.pixels().len(), pixels.len());
+                    for (pixel, original) in frame.pixels.pixels().zip(pixels) {
                         for channel in 0..3 {
                             assert!(pixel[channel].abs_diff(original[channel]) < 16);
                         }
