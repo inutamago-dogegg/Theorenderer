@@ -1,5 +1,7 @@
 # P0 検証記録
 
+共通部品の確認には `cargo test --locked -p theocore --all-features` を使う。`crates/theocore` の試験が写しの照合を含めて成功することを確認する。ワークスペース追加後の実行結果は未検証。
+
 [F0](base/VALIDATION.md) ・ [F1](scene/VALIDATION.md) ・ [F2](drawing/VALIDATION.md) ・ [F3](motion/VALIDATION.md) ・ [F4](nodes/VALIDATION.md) ・ [F5](references/VALIDATION.md) ・ [F6](compare/VALIDATION.md)
 
 2026-12-26。要件と試験名の対応は [受け入れ項目](ACCEPTANCE.md)。画面の結果は特記しない限りウィンドウを開かない egui_kittest のもの。

@@ -56,6 +56,8 @@ cargo test --workspace --locked
 
 作品をコマンドで書き出すときは `theorenderer render <作品フォルダ> --time <秒> --out <png>` を使います。試験の環境と、描画のプログラム(HLSL)を直すときの手順は [試験の結果](tests/VALIDATION.md) にあります。
 
+共通部品の全機能は `cargo test --locked -p theocore --all-features` で試験します。作品の編集を扱う `theo-core` は別のパッケージです。
+
 ノードの画面試験では、通常幅と狭い幅で、高さに波をつなぐ操作と街灯の列を選び直す操作を確かめます。[ノードの検証記録](tests/nodes/VALIDATION.md)
 
 配布版は、`crates/app/Cargo.toml` の `version` を上げてmainに入れると、GitHubが作ってReleasesに出します。番号は、直しだけなら末尾、機能を足したときや操作が変わったときは真ん中を上げます。
