@@ -274,6 +274,9 @@ impl Project {
         let mut at = Some(l.uid());
         let mut opacity = 255.;
         while let Some(id) = at {
+            if !self.layer(id)?.shown_at(f.time.seconds()) {
+                return Ok(0);
+            }
             if f.values.get(&id.at("visible")).ok_or(INVALID)?.value != Value::Bool(true) {
                 opacity = 0.;
                 break;
@@ -304,7 +307,7 @@ impl Project {
         {
             return Ok(self
                 .layers_in(stage)
-                .filter(|l| l.visible)
+                .filter(|l| l.visible && l.shown_at(time))
                 .map(|l| (l, self.opacity(l, time)))
                 .collect());
         }
@@ -331,7 +334,7 @@ impl Project {
         for (l, opacity) in self.screen_layers(self.workspace.time).ok()? {
             let src = match &l.content {
                 Content::Vector(lines) => drawing::pixel(lines, [x as f64 + 0.5, y as f64 + 0.5]),
-                _ => l.pixel(x, y),
+                _ => l.screen_pixel(self.size(), x, y),
             };
             let a = u32::from(src[3]) * u32::from(opacity);
             if a == 0 {

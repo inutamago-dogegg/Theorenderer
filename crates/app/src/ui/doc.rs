@@ -136,7 +136,7 @@ pub(super) struct Doc {
     pub attempted: Pos2,
     reset_requested: bool,
     drag_layer: Option<usize>,
-    reveal: bool,
+    pub(super) reveal: bool,
     pub(super) renaming: bool,
     focus_name: bool,
     pub(super) composing: bool,
@@ -366,7 +366,12 @@ impl Doc {
         self.queue(mode, copy);
     }
     fn queue(&mut self, mode: Mode, copy: Option<PathBuf>) {
-        self.finish_input();
+        if mode == Mode::Recovery && self.renaming {
+            // 前の描画の自動保存が遅れても、入力中の名前は確定しない。
+            self.editor.workspace().layout = self.layout();
+        } else {
+            self.finish_input();
+        }
         let p = self.editor.project();
         let undo = if mode == Mode::Recovery {
             self.editor.before_restore()
@@ -525,6 +530,9 @@ impl Doc {
         }
     }
     pub fn cancel(&mut self) {
+        if matches!(self.state.drawing.mode, "surface" | "pin" | "reattach") {
+            self.state.drawing.mode = ""
+        }
         if self.screen_id() == "scene" {
             scene::escape(self);
         }
@@ -844,11 +852,19 @@ impl Doc {
             }
             return;
         }
-        if !mode.active() && inside && !self.hand && !self.panning {
+        if !mode.active()
+            && inside
+            && !self.hand
+            && !self.panning
+            && !self.dot_cursor(&painter, image, pos)
+        {
             painter.circle_stroke(pos, radius, Stroke::new(3., Color32::BLACK));
             painter.circle_stroke(pos, radius, Stroke::new(1., Color32::WHITE));
         }
-        let point = ((source - image.min) / zoom).into();
+        let p = self.editor.project();
+        let point = theo_core::drawing::pose(p, &p.layers()[self.selected_index()], None)
+            .local(<[f32; 2]>::from((source - image.min) / zoom).map(f64::from))
+            .map(|x| x as f32);
         if inside && pressed && !self.panning && image.contains(pos) {
             self.commit_name();
             let l = &self.editor.project().layers()[self.selected_index()];

@@ -404,6 +404,7 @@ impl Renderer {
             };
             if let Some(l) = layer
                 && l.content == Content::Raster
+                && !drawing::attached(project, l)
             {
                 let mut dirty = !cache.contains_key(&l.id);
                 let c = cache.entry(l.id).or_insert_with(create);

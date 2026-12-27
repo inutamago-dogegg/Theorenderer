@@ -1,0 +1,403 @@
+use super::*;
+use theo_core::{SIDE, Tiles};
+
+fn frame_end(start: f64, length: u32, fps: f64) -> f64 {
+    ((start * fps).round() + f64::from(length)) / fps
+}
+
+#[test]
+fn extended_cel_ends_on_the_next_frame_boundary() {
+    assert_eq!(frame_end(1. / 30., 2, 30.), 3. / 30.);
+    assert_eq!(frame_end(2. / 30., 3, 30.), 5. / 30.);
+}
+
+pub(super) struct Caption {
+    target: u64,
+    edit: bool,
+    text: String,
+    size: f32,
+    color: [u8; 3],
+    center: [u32; 2],
+    focus: bool,
+}
+
+impl Caption {
+    // 作品の一画素に書体の一画素を対応させ、画面の倍率を持ち込まない。
+    fn pixels(&self, ctx: &Context, (w, h): (u32, u32)) -> Tiles {
+        let scale = ctx.pixels_per_point();
+        let (layout, atlas) = ctx.fonts_mut(|f| {
+            let galley = f.layout_no_wrap(
+                self.text.clone(),
+                FontId::proportional(self.size / scale),
+                Color32::WHITE,
+            );
+            (galley, f.image())
+        });
+        let mut tiles = Tiles::new();
+        let origin =
+            pos2(self.center[0] as f32, self.center[1] as f32) - layout.size() * scale * 0.5;
+        let [r, g, b] = self.color;
+        for row in &layout.rows {
+            for glyph in &row.glyphs {
+                let uv = &glyph.uv_rect;
+                let at = origin + (row.pos.to_vec2() + glyph.pos.to_vec2() + uv.offset) * scale;
+                for j in uv.min[1]..uv.max[1] {
+                    let y = (at.y.round() as i32 + i32::from(j - uv.min[1])) as u32;
+                    if y >= h {
+                        continue;
+                    }
+                    for i in uv.min[0]..uv.max[0] {
+                        let x = (at.x.round() as i32 + i32::from(i - uv.min[0])) as u32;
+                        if x >= w {
+                            continue;
+                        }
+                        let alpha = atlas[(i as usize, j as usize)].a();
+                        if alpha == 0 {
+                            continue;
+                        }
+                        let key = (u64::from(y / SIDE) << 32) | u64::from(x / SIDE);
+                        let tile = tiles
+                            .entry(key)
+                            .or_insert_with(|| Arc::new(vec![[0; 4]; (SIDE * SIDE) as usize]));
+                        let c = &mut Arc::make_mut(tile)[((y % SIDE) * SIDE + x % SIDE) as usize];
+                        *c = [r, g, b, alpha.max(c[3])];
+                    }
+                }
+            }
+        }
+        tiles
+    }
+}
+
+impl Doc {
+    pub(in crate::ui) fn dot_cursor(&self, painter: &Painter, image: Rect, pos: Pos2) -> bool {
+        let p = self.editor.project();
+        let Some((w, h)) = p.layers()[self.selected_index()].dot_size(p.size()) else {
+            return false;
+        };
+        if !matches!(self.state.drawing.mode, "" | "grid") {
+            return false;
+        }
+        let cell = vec2(image.width() / w as f32, image.height() / h as f32);
+        let corner = image.min + ((pos - image.min) / cell).floor() * cell;
+        let rect = Rect::from_min_size(corner, cell);
+        painter.rect_stroke(rect, 0, (3., Color32::BLACK), StrokeKind::Middle);
+        painter.rect_stroke(rect, 0, (1., Color32::WHITE), StrokeKind::Middle);
+        true
+    }
+
+    pub(super) fn cel_settings(&mut self, ui: &mut Ui) {
+        let p = self.editor.project();
+        let i = self.selected_index();
+        let layer = &p.layers()[i];
+        let uid = layer.uid();
+        let (w, h) = p.size();
+        let dots = layer.dot_size((w, h));
+        let linear = matches!(layer.values.get("filter"),Some(Value::Text(s)) if s=="linear");
+        let fps = p.fps.map_or(30., |t| t.seconds());
+        let frame = (p.workspace.time * fps + 1e-8).floor().max(0.) as u64;
+        let mut number = frame.saturating_add(1);
+        let end = match layer.values.get("end") {
+            Some(Value::Time(t)) => Some(t.seconds()),
+            _ => None,
+        };
+        let start = match layer.values.get("start") {
+            Some(Value::Time(t)) => Some(t.seconds()),
+            _ => None,
+        };
+        let mut jump = None;
+        ui.spacing_mut().button_padding.x = 3.;
+        ui.spacing_mut().item_spacing.x = 4.;
+        ui.horizontal_wrapped(|ui| {
+            ui.menu_button("ドット絵", |ui| {
+                let mut previous = (w, h);
+                for factor in [2, 4, 5, 6, 8, 12, 16] {
+                    let (x, y) = (w.div_ceil(factor), h.div_ceil(factor));
+                    if previous == (x, y) {
+                        continue;
+                    }
+                    previous = (x, y);
+                    if ui.button(format!("{x} × {y} px")).clicked() {
+                        let p = self.editor.project();
+                        let mut l = Layer::screen(
+                            p.next_id(Kind::Layer).1,
+                            p.selected_stage(),
+                            format!("ドット絵 {x}×{y}"),
+                            Content::Raster,
+                        );
+                        l.values
+                            .insert("resolution".into(), Value::Vec2([x as f64, y as f64]));
+                        let id = l.id;
+                        self.apply_ops(vec![Op::Layer(Box::new(l), i + 1)]);
+                        if self.editor.project().workspace.selected == id {
+                            self.draw_tool("grid");
+                            self.reveal = true;
+                        }
+                        ui.close();
+                    }
+                }
+            });
+            if ui.button("文字を重ねる").clicked() {
+                self.open_caption(false);
+            }
+            if ui
+                .add(
+                    DragValue::new(&mut number)
+                        .range(1..=u32::MAX as u64)
+                        .suffix("コマ目"),
+                )
+                .changed()
+            {
+                jump = Some((number - 1) as f64 / fps);
+            }
+            if ui.button("このコマだけ描く").clicked() {
+                let p = self.editor.project();
+                let mut l = Layer::screen(
+                    p.next_id(Kind::Layer).1,
+                    p.selected_stage(),
+                    format!("{}コマ目の絵", number),
+                    Content::Raster,
+                );
+                l.values
+                    .insert("start".into(), Value::Time((frame as f64 / fps).into()));
+                l.values.insert(
+                    "end".into(),
+                    Value::Time(((frame as f64 + 1.) / fps).into()),
+                );
+                let id = l.id;
+                self.apply_ops(vec![Op::Layer(Box::new(l), i + 1)]);
+                if self.editor.project().workspace.selected == id {
+                    self.tool(Key::B);
+                    self.reveal = true;
+                    jump = Some(frame as f64 / fps);
+                }
+            }
+        });
+        if let Some((x, y)) = dots {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!("{x} × {y} px"));
+            });
+            ui.horizontal_wrapped(|ui| {
+                for (smooth, label) in [(false, "くっきり"), (true, "なめらか")] {
+                    if ui.selectable_label(linear == smooth, label).clicked() && linear != smooth {
+                        self.apply_ops(vec![Op::Set(
+                            uid.at("filter"),
+                            Value::Text(if smooth { "linear" } else { "nearest" }.into()),
+                        )]);
+                    }
+                }
+            });
+        }
+        if let Some(t) = start {
+            ui.horizontal_wrapped(|ui| {
+                if ui.add_enabled(frame > 0, Button::new("前のコマ")).clicked() {
+                    jump = Some(frame.saturating_sub(1) as f64 / fps)
+                }
+                if ui.button("次のコマ").clicked() {
+                    jump = Some((frame as f64 + 1.) / fps)
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("描いたコマへ").clicked() {
+                    jump = Some(t)
+                }
+                if let Some(end) = end {
+                    let mut length = ((end - t) * fps).round().max(1.) as u32;
+                    if ui
+                        .add(
+                            DragValue::new(&mut length)
+                                .range(1..=u32::MAX)
+                                .suffix("コマ表示"),
+                        )
+                        .changed()
+                    {
+                        self.apply_ops(vec![Op::Set(
+                            uid.at("end"),
+                            Value::Time(frame_end(t, length, fps).into()),
+                        )]);
+                    }
+                }
+            });
+        }
+        if let Some(t) = jump {
+            self.state.compare.playing = false;
+            self.editor.workspace().time = t;
+            if self.error == Layer::OUTSIDE_CEL {
+                self.error.clear();
+            }
+            self.refresh = true;
+            ui.ctx().request_repaint();
+        }
+        let l = &self.editor.project().layers()[self.selected_index()];
+        if l.values.contains_key("text")
+            && l.content == Content::Raster
+            && ui.button("文字を直す").clicked()
+        {
+            self.open_caption(true);
+        }
+        self.caption_window(ui.ctx());
+    }
+
+    fn open_caption(&mut self, edit: bool) {
+        if let Some(c) = &mut self.state.drawing.caption {
+            c.focus = true;
+            return;
+        }
+        let p = self.editor.project();
+        let l = &p.layers()[self.selected_index()];
+        let (w, h) = p.size();
+        let number = |name: &str, default: f64| {
+            if edit {
+                l.values
+                    .get(name)
+                    .and_then(|v| v.number().ok())
+                    .unwrap_or(default)
+            } else {
+                default
+            }
+        };
+        self.state.drawing.caption = Some(Caption {
+            target: l.id,
+            edit,
+            focus: true,
+            text: match l.values.get("text") {
+                Some(Value::Text(s)) if edit => s.clone(),
+                _ => String::new(),
+            },
+            size: number("size", (h as f64 / 8.).clamp(12., 128.)) as f32,
+            center: [
+                number("position.x", w as f64 / 2.) as u32,
+                number("position.y", h as f64 / 2.) as u32,
+            ],
+            color: match l.values.get("color") {
+                Some(Value::Color([r, g, b, _])) if edit => {
+                    [*r, *g, *b].map(|v| (v * 255.).round() as u8)
+                }
+                _ => p.workspace.brush.color,
+            },
+        });
+    }
+
+    fn caption_window(&mut self, ctx: &Context) {
+        let Some(mut c) = self.state.drawing.caption.take() else {
+            return;
+        };
+        let p = self.editor.project();
+        let stage = p.selected_stage();
+        let target = p
+            .layers()
+            .iter()
+            .position(|l| l.id == c.target && l.stage == stage);
+        let i = target.unwrap_or_else(|| self.selected_index());
+        let l = &p.layers()[i];
+        let edit = c.edit
+            && target.is_some()
+            && l.content == Content::Raster
+            && l.values.contains_key("text");
+        let (w, h) = p.size();
+        let mut open = true;
+        let mut apply = false;
+        Window::new("文字")
+            .default_width(210.)
+            .default_pos(ctx.content_rect().right_top() + vec2(-260., 112.))
+            .open(&mut open)
+            .resizable(false)
+            .show(ctx, |ui| {
+                if c.edit && !edit {
+                    ui.label("元の文字が見つかりません。新しい層に置けます。");
+                } else if edit && l.id != p.workspace.selected {
+                    ui.label(format!("「{}」の文字を編集中", l.name));
+                }
+                let field = ui.add(
+                    TextEdit::singleline(&mut c.text)
+                        .desired_width(210.)
+                        .hint_text("ここに入力"),
+                );
+                if c.focus {
+                    field.request_focus();
+                    c.focus = false;
+                }
+                ui.horizontal(|ui| {
+                    ui.color_edit_button_srgb(&mut c.color);
+                    ui.label("文字の大きさ");
+                    ui.add(DragValue::new(&mut c.size).range(1.0..=512.).suffix(" px"));
+                });
+                ui.horizontal(|ui| {
+                    ui.add(
+                        DragValue::new(&mut c.center[0])
+                            .range(0..=w)
+                            .prefix("左右 "),
+                    );
+                    ui.add(
+                        DragValue::new(&mut c.center[1])
+                            .range(0..=h)
+                            .prefix("上下 "),
+                    );
+                });
+                apply = ui
+                    .add_enabled(
+                        !c.text.trim().is_empty(),
+                        Button::new(if edit {
+                            "変更する"
+                        } else {
+                            "文字を置く"
+                        }),
+                    )
+                    .clicked();
+            });
+        if !open || ctx.input(|i| i.key_pressed(Key::Escape)) {
+            return;
+        }
+        if !apply {
+            self.state.drawing.caption = Some(c);
+            return;
+        }
+        let mut tiles = c.pixels(ctx, (w, h));
+        if tiles.is_empty() {
+            self.error =
+                "文字が作品に入りません。位置か大きさを変えてください。元の絵は残っています。"
+                    .into();
+            self.state.drawing.caption = Some(c);
+            return;
+        }
+        let mut ops = Vec::new();
+        let id = if edit {
+            for k in l.tiles().keys() {
+                tiles
+                    .entry(*k)
+                    .or_insert_with(|| Arc::new(vec![[0; 4]; 4096]));
+            }
+            l.uid()
+        } else {
+            let layer = Layer::screen(
+                p.next_id(Kind::Layer).1,
+                l.stage,
+                "文字".into(),
+                Content::Raster,
+            );
+            let id = layer.uid();
+            ops.push(Op::Layer(Box::new(layer), i + 1));
+            id
+        };
+        let [r, g, b] = c.color.map(|v| v as f64 / 255.);
+        for (key, value) in [
+            ("text", Value::Text(c.text.clone())),
+            ("size", Value::Number(c.size as f64)),
+            ("position.x", Value::Number(c.center[0] as f64)),
+            ("position.y", Value::Number(c.center[1] as f64)),
+            ("color", Value::Color([r, g, b, 1.])),
+        ] {
+            ops.push(Op::Set(id.at(key), value));
+        }
+        ops.push(Op::PatchTiles(id, tiles));
+        let rev = p.revision;
+        self.apply_ops(ops);
+        if self.editor.project().revision == rev {
+            self.state.drawing.caption = Some(c);
+        } else {
+            self.error.clear();
+            self.reveal = true;
+            self.tool(Key::B);
+        }
+    }
+}

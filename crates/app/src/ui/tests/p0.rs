@@ -1182,6 +1182,24 @@ fn layer_edge_scroll() {
     assert_eq!(doc(&h).editor.project().layers()[10].id, 11);
 }
 #[test]
+fn recovery_keeps_layer_name_editable_until_enter() {
+    let mut h = ready();
+    rename_first(&mut h);
+    ctrl(&mut h, Key::A);
+    h.event(Event::Text("山".into()));
+    h.step();
+    h.state_mut().doc.as_mut().unwrap().write(Mode::Recovery);
+    assert!(doc(&h).renaming);
+    assert_eq!(doc(&h).editor.project().layers()[0].name, "レイヤー1");
+    h.event(Event::Text("影".into()));
+    h.step();
+    key(&mut h, Key::Enter);
+    assert!(!doc(&h).renaming);
+    assert_eq!(doc(&h).editor.project().layers()[0].name, "山影");
+    ctrl(&mut h, Key::Z);
+    assert_eq!(doc(&h).editor.project().layers()[0].name, "レイヤー1");
+}
+#[test]
 fn rename_composition_shortcuts() {
     let mut h = ready();
     rename_first(&mut h);
