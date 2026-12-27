@@ -4,14 +4,22 @@
 
 *An early-stage desktop app for making moving images that combine 3D, drawing and motion. The interface and documents are in Japanese.*
 
-![絵を描く画面](docs/images/p0/work-100.png)
+![3Dの海辺の作品を直している画面](docs/images/scene/coast-1280.png)
 
 ## 今の状態
 
 開発の途中です(1.0.0より前)。版が上がると、操作や保存の形が変わることがあります。版ごとの変化は [変更の記録](CHANGELOG.md) にあります。
 
-- **できること**　作品を作る、レイヤーに描く、保存する、続きから開く、画面と同じ絵をPNGで書き出す
-- **作っている途中**　3D、動き、ノード、参考資料、案の比較、AIへの依頼、動画の書き出し。順番は [機能をそろえる計画](docs/Theorenderer-Full-Plan.md) にあります
+- **配布版(0.1.0)でできること**　作品を作る、レイヤーに描く、保存する、続きから開く、画面と同じ絵をPNGで書き出す
+- **ソースコードから起動すると試せること**(次の版に入ります)
+  - 3Dの物を置き、光、空気、材質、効果を変える
+  - 線と図形を描き、3Dと重ねる
+  - 位置や色にキーを打って動かし、動く道筋や間を直す
+  - 画像と動画を資料に取り込み、色、光、構図、動きを調べる
+  - 別の案を並べて比べ、気に入った所だけ採る
+  - 選んだ所の別の案をAIに頼む(Codex CLIが要ります)
+  - 画像、連番、動画を書き出す
+- **作っている途中**　ノード、筆の種類、画面の整理。順番は [機能をそろえる計画](docs/Theorenderer-Full-Plan.md) にあります
 - 配布版(0.1.0)はWindowsだけです。MacとLinuxは、次の版から配る予定です
 
 ## 使い方
@@ -24,7 +32,7 @@
 
 ## 開発
 
-Rust(2024 edition)と、WindowsではVisual StudioのC++ビルドツールが要ります。描画はWindowsでDirect3D 12、LinuxでVulkan、MacでMetalを使います。
+Rust(2024 edition)と、WindowsではVisual StudioのC++ビルドツールが要ります。描画はWindowsでDirect3D 12、LinuxでVulkan、MacでMetalを使います。動画は、WindowsとMacではOSの機能で開き、Linuxと、OSが開けない形式ではFFmpegを使います。試験にもFFmpegが要ります。
 
 ```powershell
 cargo run --release --locked -p theorenderer   # 起動する
@@ -40,6 +48,7 @@ cargo test --workspace --locked
 ## 文書
 
 - [目的](docs/Theorenderer-Purpose.md)、[機能をそろえる計画](docs/Theorenderer-Full-Plan.md)、[変更の記録](CHANGELOG.md)
+- [白紙から小さな絵を仕上げる記録](docs/Theorenderer-Walkthrough.md)、[資料の画像と動画](docs/Theorenderer-Media.md)
 - [画面と操作](docs/Theorenderer-UX.md)、[内部の設計](docs/Theorenderer-Architecture.md)、[動きのデータ](docs/Theorenderer-Motion.md)
 - [要件と試験の対応](tests/ACCEPTANCE.md)、[試験の結果](tests/VALIDATION.md)
 - `mocks/` は操作の見本で、製品とは別です([見本の使い方](docs/Theorenderer-Guide.md))
