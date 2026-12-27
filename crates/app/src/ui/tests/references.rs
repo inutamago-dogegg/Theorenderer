@@ -77,6 +77,33 @@ fn escape_closes_references_before_cancelling_drawing() {
 }
 
 #[test]
+fn reference_attachment_requires_confirmation_and_can_be_removed() {
+    let mut h = ready();
+    key(&mut h, Key::Num2);
+    pasted(&mut h);
+    key(&mut h, Key::Num2);
+    click(&mut h, "AIに頼む");
+    key(&mut h, Key::Num2);
+    assert_eq!(doc(&h).screen_id(), "references");
+    h.run_steps(5);
+    scroll_click(&mut h, "今の資料を確認する");
+    wait(&mut h, |app| {
+        app.doc
+            .as_ref()
+            .unwrap()
+            .state
+            .compare
+            .ask
+            .confirmed_picture()
+            == Some(false)
+    });
+    scroll_click(&mut h, "この資料の一コマを送る");
+    assert_eq!(doc(&h).state.compare.ask.confirmed_picture(), Some(true));
+    scroll_click(&mut h, "絵を外す");
+    assert_eq!(doc(&h).state.compare.ask.confirmed_picture(), None);
+}
+
+#[test]
 fn references_roundtrip() {
     let mut h = ready();
     let before = doc(&h).selection();

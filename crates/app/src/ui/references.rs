@@ -57,6 +57,12 @@ fn toggle(d: &mut Doc) {
     });
 }
 impl State {
+    pub(super) fn preview_pixels(&self, p: &Project) -> Option<&std::sync::Arc<image::RgbaImage>> {
+        p.item(self.current?).ok()?;
+        let frame = self.frame.as_ref()?;
+        (self.request.is_none() && frame.time == self.at && !self.play).then_some(&frame.pixels)
+    }
+
     pub(super) fn leave(&mut self) {
         self.play = false;
         self.study.cancel();

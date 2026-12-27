@@ -1948,7 +1948,7 @@ function sceneState({p,idx,t,tool}){
 function state(){
   return copy({layout,comparison,profileIndex,bindings,graphs,lastOpened,work,orbit,zoomK,dx,dy,
     expanded,sel,internal,scene:sceneState({p,idx,t,tool}),other:sceneState(other),
-    ri:Math.max(0,samples.indexOf(refs[ri])),references:samples.map(({src,...data})=>data)})
+    ri:Math.max(0,samples.indexOf(refs[ri]))})
 }
 function persist(){
   if(!opened) return false
@@ -1966,7 +1966,7 @@ function validState(s){
     s.orbit.a,s.orbit.b,s.orbit.d].every(number) || !vector(s.orbit.c,3) ||
     ![l.board,l.side,s.work,s.expanded,s.internal].every(v=>typeof v==='boolean') ||
     ![0,1,2].includes(s.profileIndex) || ![0,1].includes(s.ri) || ![0,1,2,3,4].includes(s.sel) ||
-    !Array.isArray(s.bindings) || s.bindings.length!==3 || !Array.isArray(s.references) || s.references.length!==2 ||
+    !Array.isArray(s.bindings) || s.bindings.length!==3 ||
     !!s.scene.p.objects===!!s.other.p.objects || (!s.scene.p.objects && (s.work||l.screen==='比較'))) return false
   if(l.left<150 || l.right<250 || l.wide<300 || s.zoomK<.25 || s.zoomK>25 ||
     c.zoom<.25 || c.zoom>25 || s.orbit.d<=0 || typeof s.lastOpened!=='string') return false
@@ -1977,14 +1977,6 @@ function validState(s){
     if(!(l.heights[id]>=.2 && l.heights[id]<=.7)) return false
     const g=s.graphs[id]
     if(g && (![g.x,g.y,g.zoom].every(number)||g.zoom<.01||g.zoom>3)) return false
-  }
-  for(const r of s.references){
-    if(!r || typeof r.name!=='string' || 'src' in r || !Array.isArray(r.likes??[])) return false
-    for(const l of r.likes??[]){
-      if(typeof l.tag!=='string' || typeof l.note!=='string' ||
-        (l.color && !/^#[0-9a-f]{6}$/i.test(l.color)) ||
-        (l.point && !/^\d+%, \d+%$/.test(l.point))) return false
-    }
   }
   for(const {p:q,idx,t,tool} of [s.scene,s.other]){
     if(![idx,t,tool].every(Number.isInteger) || idx< -1 || idx>=q.layers.length || t<0 || t>179 ||
@@ -2016,7 +2008,7 @@ function loadState(){
     ;({layout,comparison,profileIndex,bindings,graphs,lastOpened,work,orbit,zoomK,dx,dy,expanded,sel,internal,ri}=s)
     ;({p,idx,t,tool}=s.scene)
     other={...s.other,hist:[],redo:[]}
-    samples.forEach((r,i)=>Object.assign(r,s.references[i],{src:r.src}))
+    // 資料とメモはこの画面を開いている間だけ使う。
   } catch { /* 保存できない環境では、このページ内で続ける */ }
 }
 let saveTimer

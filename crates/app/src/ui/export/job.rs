@@ -63,8 +63,8 @@ impl Job {
         let dir = directory(base)?;
         let mut settings = fs::File::create_new(dir.join("設定.json"))?;
         settings.write_all(&serde_json::to_vec_pretty(&serde_json::json!({
- "作品":p.name,"版":p.revision,"舞台":p.selected_stage(),"設定":opt,"枚数":count,"素材":p.asset_hashes()
- }))?)?;
+            "設定": opt, "枚数": count
+        }))?)?;
         settings.sync_all()?;
         let mut job = Self {
             dir: dir.clone(),
@@ -285,6 +285,93 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         dir
     }
+    #[test]
+    fn private_references_stay_out_of_exports() -> io::Result<()> {
+        use theo_core::{Item, Kind as K, Op, Value as V, storage};
+        let root = folder();
+        let mut editor = Editor::new(Project::new("手元の作品".into(), 128, 64).unwrap());
+        let mut clean = editor.project().clone();
+        clean.white = true;
+        let mut secrets = vec!["手元の作品".to_owned()];
+        for (name, color) in [
+            ("選んだ赤", [255, 0, 0, 255]),
+            ("外した緑", [0, 255, 0, 255]),
+        ] {
+            let path = root.join(format!("{name}.png"));
+            save_png(&path, (128, 64), &color.repeat(128 * 64))?;
+            let p = editor.project();
+            let asset = p.next_id(K::Asset);
+            let reference = p.next_id(K::Reference);
+            let note = p.next_id(K::Note);
+            let memo = format!("囲みの言葉{name}");
+            let source = format!("手元だけ/{name}.png");
+            let import = storage::import_asset(
+                &root,
+                &path,
+                Item::new(asset, None).with("type", V::Choice("image".into())),
+            )?
+            .finish()?;
+            editor
+                .manual(vec![
+                    import,
+                    Op::Create(
+                        Item::new(reference, None)
+                            .with("name", V::Text(name.into()))
+                            .with("asset", V::Ref(Some(asset)))
+                            .with("type", V::Choice("image".into()))
+                            .with("source", V::Text(source.clone()))
+                            .with("preference", V::Text("手元の評価".into())),
+                    ),
+                    Op::Create(
+                        Item::new(note, None)
+                            .with("reference", V::Ref(Some(reference)))
+                            .with("memo", V::Text(memo.clone())),
+                    ),
+                ])
+                .unwrap();
+            secrets.extend([name.to_owned(), memo, source, "手元の評価".into()]);
+        }
+        secrets.extend(editor.project().asset_hashes());
+        let renderer = render::Renderer::new()?;
+        for kind in [Kind::Still, Kind::Sequence, Kind::Movie] {
+            let opt = Options {
+                kind,
+                fps: 24,
+                end: 0.125,
+                white: clean.white,
+                ..options()
+            };
+            let mut job = Job::start(editor.project().clone(), opt, &root)?;
+            job.handle.take().unwrap().join().unwrap()?;
+            let settings: serde_json::Value =
+                serde_json::from_slice(&fs::read(job.dir.join("設定.json"))?)?;
+            assert_eq!(settings, serde_json::json!({"設定":opt, "枚数":job.total}));
+            for entry in fs::read_dir(&job.dir)? {
+                let bytes = fs::read(entry?.path())?;
+                for secret in &secrets {
+                    assert!(!bytes.windows(secret.len()).any(|w| w == secret.as_bytes()));
+                }
+            }
+            for i in 0..job.total {
+                let time = f64::from(i) / f64::from(opt.fps);
+                let expected = renderer.frame_at(&clean, clean.selected_stage(), time.into())?;
+                let actual = read_frame(&job.dir.join(format!("{i:06}.png")), opt.size)?;
+                assert_eq!(actual, expected);
+                if kind == Kind::Movie {
+                    let frame =
+                        theo_media::frame_at(&job.dir.join("作品.mp4"), time, &Default::default())?;
+                    assert_eq!(frame.pixels.dimensions(), opt.size);
+                    for (pixel, original) in frame.pixels.pixels().zip(expected.chunks_exact(4)) {
+                        for channel in 0..3 {
+                            assert!(pixel[channel].abs_diff(original[channel]) < 16);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn end_excluded_and_existing_files_survive() -> io::Result<()> {
         let mut opt = options();

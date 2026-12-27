@@ -11,7 +11,25 @@ pub(super) struct Preview {
     attach: bool,
     error: Option<&'static str>,
     motion: bool,
+    reference: Option<std::sync::Arc<image::RgbaImage>>,
 }
+fn reference_shot(pixels: &image::RgbaImage) -> Option<Shot> {
+    use image::ImageEncoder;
+    let mut pixels = pixels.clone();
+    for pixel in pixels.pixels_mut() {
+        if pixel[3] == 0 {
+            pixel.0 = [0; 4];
+        }
+    }
+    let (w, h) = pixels.dimensions();
+    let mut png = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut png)
+        .write_image(&pixels, w, h, image::ExtendedColorType::Rgba8)
+        .ok()?;
+    let im = ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &pixels);
+    Some((png, im, String::new()))
+}
+
 fn render_shot(p: &Project) -> Option<Shot> {
     let bytes = render::png(p, p.workspace.time).ok()?;
     let mut reader = png::Decoder::new(std::io::Cursor::new(&bytes))
@@ -22,7 +40,30 @@ fn render_shot(p: &Project) -> Option<Shot> {
     let im = ColorImage::from_rgba_unmultiplied([info.width as usize, info.height as usize], &buf);
     Some((bytes, im, String::new()))
 }
+#[cfg(test)]
+#[test]
+fn confirmed_frame_is_reencoded_without_original_metadata() {
+    let mut pixels = image::RgbaImage::from_pixel(8, 8, image::Rgba([15, 127, 33, 255]));
+    pixels.put_pixel(0, 0, image::Rgba([255, 16, 76, 0]));
+    let (png, preview, caption) = reference_shot(&pixels).unwrap();
+    pixels.put_pixel(0, 0, image::Rgba([0; 4]));
+    assert_eq!(preview.resolution(), [8, 8]);
+    assert!(caption.is_empty());
+    assert_eq!(image::load_from_memory(&png).unwrap().into_rgba8(), pixels);
+    let mut rest = &png[8..];
+    while !rest.is_empty() {
+        let length = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize;
+        assert!(matches!(&rest[4..8], b"IHDR" | b"IDAT" | b"IEND"));
+        rest = &rest[12 + length..];
+    }
+}
+
 impl Preview {
+    #[cfg(test)]
+    pub(in crate::ui) fn confirmed(&self) -> Option<bool> {
+        self.ready.as_ref().map(|_| self.attach)
+    }
+
     pub(super) fn request_words(&self, words: &str) -> String {
         if self.attach
             && let Some((_, _, caption)) = &self.ready
@@ -38,12 +79,18 @@ impl Preview {
         ui: &mut Ui,
         p: &Project,
         rev: u64,
+        references: Option<&crate::ui::references::State>,
         allowed: bool,
-        scope: &BTreeSet<Object>,
-        included: &BTreeSet<Object>,
+        targets: (&BTreeSet<Object>, &BTreeSet<Object>),
     ) {
         let stage = p.selected_stage();
+        let (scope, included) = targets;
+        let pixels = references.and_then(|s| s.preview_pixels(p));
         if !allowed
+            || self
+                .reference
+                .as_ref()
+                .is_some_and(|old| pixels.is_none_or(|now| !std::sync::Arc::ptr_eq(old, now)))
             || self.key.as_ref().is_some_and(|(r, s, t, ids)| {
                 *r != rev || *s != stage || (!self.motion && *t != p.workspace.time) || ids != scope
             })
@@ -91,7 +138,14 @@ impl Preview {
             if !caption.is_empty() {
                 ui.label(caption);
             }
-            ui.checkbox(&mut self.attach, "選んだ物の周りも含め、この絵を送る");
+            ui.checkbox(
+                &mut self.attach,
+                if self.reference.is_some() {
+                    "この資料の一コマを送る"
+                } else {
+                    "選んだ物の周りも含め、この絵を送る"
+                },
+            );
             if ui.button("絵を外す").clicked() {
                 *self = Self::default();
             }
@@ -99,7 +153,12 @@ impl Preview {
             if let Some(error) = self.error {
                 ui.label(error);
             }
-            let single = ui.button("今の絵を確認する").clicked();
+            let single = if references.is_some() {
+                ui.add_enabled(pixels.is_some(), Button::new("今の資料を確認する"))
+                    .clicked()
+            } else {
+                ui.button("今の絵を確認する").clicked()
+            };
             let motion = ui.button("動きの節目を並べる").clicked();
             if single || motion {
                 self.motion = motion;
@@ -108,9 +167,13 @@ impl Preview {
                 let (tx, rx) = mpsc::channel();
                 self.key = Some((rev, stage, p.workspace.time, scope.clone()));
                 self.loading = Some(rx);
+                self.reference = if single { pixels.cloned() } else { None };
+                let reference = self.reference.clone();
                 let p = p.clone();
                 std::thread::spawn(move || {
-                    let _ = tx.send(if let Some(objects) = objects {
+                    let _ = tx.send(if let Some(pixels) = reference {
+                        reference_shot(&pixels).ok_or(PREVIEW_FAILED)
+                    } else if let Some(objects) = objects {
                         let times = sheet::times(&p, &objects);
                         if times.len() < 2 {
                             Err("並べるには別々の時刻にキーが必要です。今の絵だけでも頼めます。")
@@ -444,9 +507,9 @@ impl Ask {
             ui,
             p,
             d.revision,
+            (d.screen_id() == "references").then_some(&d.state.references),
             self.omitted.is_empty() && self.hidden.is_empty(),
-            &scope,
-            &draft.included,
+            (&scope, &draft.included),
         );
         if draft.included.is_subset(&self.omitted) {
             ui.label("送る物を一つ以上選んでください。");
@@ -521,6 +584,7 @@ impl Ask {
                 self.message = ai::Failure::Missing.message().into();
             }
         } else if copy {
+            let request = request.without_images();
             let prompt = request.prompt().to_owned();
             if !self.begin(request, p.selected_stage()) {
                 return;
