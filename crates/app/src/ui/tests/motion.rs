@@ -752,3 +752,224 @@ fn motion_beats_screen() {
         );
     }
 }
+
+#[test]
+fn motion_beat_drag_screen() {
+    let path = root();
+    let make_state = || {
+        egui_kittest::wgpu::create_render_state(setup(), egui_wgpu::RendererOptions::PREDICTABLE)
+    };
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/motion");
+    fs::create_dir_all(&dir).unwrap();
+    for (w, height) in [(1280., 800.), (960., 600.)] {
+        let state = make_state();
+        let mut app = Studio::new(path.join("config"), path.clone(), Some(state.clone()));
+        let p = Project::new("朝の光".into(), 320, 200).unwrap();
+        let mut d = Doc::new(path.join(format!("朝の光{w}")), p, false);
+        let id = Target(Kind::Object, 1);
+        let a = id.at("position.y");
+        let stage = d.editor.project().selected_stage();
+        d.editor
+            .manual(vec![Op::Create(
+                Item::new(id, Some(stage))
+                    .with("name", Value::Text("球".into()))
+                    .with("shape", Value::Choice("sphere".into())),
+            )])
+            .unwrap();
+        use theo_core::Key as Point;
+        let other = d.editor.project().layers()[0].uid();
+        let opacity = other.at("opacity");
+        let follow = other.at("position.x");
+        let length = stage.at("duration");
+        let mut ops = vec![Op::PutKey(Point::new(
+            0,
+            opacity.clone(),
+            2.0.into(),
+            Value::Number(180.),
+        ))];
+        for (t, v, name) in [
+            (0.5, -1., "落ちる"),
+            (1., -2., "止まる"),
+            (1.5, -2., "跳ねる"),
+            (2., 2., ""),
+            (5.9, 0., ""),
+        ] {
+            let mut k = Point::new(0, a.clone(), t.into(), Value::Number(v));
+            if !name.is_empty() {
+                k.accent = Some(Box::new(theo_core::Accent {
+                    name: name.into(),
+                    ..Default::default()
+                }));
+            }
+            ops.push(Op::PutKey(k));
+        }
+        d.editor.manual(ops).unwrap();
+        let mut child = Point::new(0, follow.clone(), 1.1.into(), Value::Number(0.));
+        child.accent = Some(Box::new(theo_core::Accent {
+            after: Some(d.editor.project().keys(&a)[1].id),
+            amounts: [Some(0.3), None, None, Some(1.)],
+            fixes: vec![(0.7, 2.)],
+            ..Default::default()
+        }));
+        d.editor.manual(vec![Op::PutKey(child)]).unwrap();
+        d.editor.workspace().time = 1.8;
+        let project = d.editor.project().clone();
+        let project_path = path.join(format!("saved{w}"));
+        storage::Writer::new(project_path.clone())
+            .submit(&project, Mode::Create)
+            .recv()
+            .unwrap()
+            .unwrap();
+        app.open(project_path);
+        app.doc.as_mut().unwrap().select([id]);
+        let mut h = Harness::builder()
+            .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+                state.clone(),
+            ))
+            .with_theme(Theme::Light)
+            .with_context_setup(style)
+            .with_size(vec2(w, height))
+            .build_ui_state(studio_ui, app);
+        h.run_steps(5);
+        click(&mut h, "時間");
+        let save = |h: &mut H, tag: &str| {
+            h.render()
+                .unwrap()
+                .save(dir.join(format!("{tag}-{w}.png")))
+                .unwrap()
+        };
+
+        let y = h.get_by_label("保持").rect().bottom() + 36.;
+        let px = (w - 199.) / 6.;
+        let at = |t: f32| pos2(181. + px * t, y);
+        let begin = |h: &mut H, from: f32, to: f32| {
+            h.hover_at(at(from));
+            h.step();
+            h.drag_at(at(from));
+            h.step();
+            h.hover_at(at(to));
+            h.run_steps(3);
+        };
+        let shift = |h: &mut H, on: bool| {
+            h.event(Event::ModifiersChanged(if on {
+                Modifiers::SHIFT
+            } else {
+                Modifiers::NONE
+            }));
+            h.run_steps(3);
+        };
+        let times = |p: &Project| {
+            p.keys(&a)
+                .iter()
+                .map(|k| (k.time.seconds() * 30.).round() as i32)
+                .collect::<Vec<_>>()
+        };
+        let before = doc(&h).editor.project().clone();
+        let original = times(&before);
+        assert_eq!(original, [15, 30, 45, 60, 177]);
+        h.state_mut().doc.as_mut().unwrap().saved_at = "2026/01/01 09:00".into();
+        begin(&mut h, 1., 1.2);
+        assert_eq!(times(doc(&h).displayed()), [15, 36, 51, 66, 183]);
+        let height_at_cursor = |p: &Project| p.animated_at(&a, 1.8.into()).unwrap();
+        assert_ne!(
+            height_at_cursor(doc(&h).displayed()),
+            height_at_cursor(&before)
+        );
+        save(&mut h, "beat-drag");
+        shift(&mut h, true);
+        assert_eq!(times(doc(&h).displayed()), [15, 36, 45, 60, 177]);
+        assert_eq!(
+            height_at_cursor(doc(&h).displayed()),
+            height_at_cursor(&before)
+        );
+        assert!((doc(&h).displayed().keys(&follow)[0].time.seconds() - 1.3).abs() < 1e-8);
+        assert_eq!(
+            doc(&h).displayed().read_value(&length),
+            before.read_value(&length)
+        );
+        shift(&mut h, false);
+        assert_eq!(times(doc(&h).displayed()), [15, 36, 51, 66, 183]);
+        key(&mut h, Key::Escape);
+        h.drop_at(at(1.2));
+        h.run_steps(3);
+        assert_eq!(doc(&h).displayed().motion_keys(), before.motion_keys());
+        assert_eq!(
+            doc(&h).editor.project().read_value(&length),
+            before.read_value(&length)
+        );
+        begin(&mut h, 1., 1.2);
+        h.drop_at(at(1.2));
+        h.run_steps(3);
+        let p = doc(&h).editor.project();
+        assert_eq!(times(p), [15, 36, 51, 66, 183]);
+        assert_eq!(p.keys(&opacity), before.keys(&opacity));
+        assert!((p.keys(&follow)[0].time.seconds() - 1.3).abs() < 1e-8);
+        assert_eq!(p.keys(&follow)[0].accent, before.keys(&follow)[0].accent);
+        for addr in [&a, &follow] {
+            for t in [1.7, 1.8, 1.9] {
+                let Value::Number(old) = before.animated_at(addr, t.into()).unwrap() else {
+                    panic!()
+                };
+                let Value::Number(new) = p.animated_at(addr, (t + 0.2).into()).unwrap() else {
+                    panic!()
+                };
+                assert!((old - new).abs() < 1e-6);
+            }
+        }
+        let Value::Time(len) = p.read_value(&length).unwrap() else {
+            panic!()
+        };
+        assert!(len.seconds() > 6.2);
+        let saved = path.join(format!("節目{w}"));
+        storage::Writer::new(saved.clone())
+            .submit(p, Mode::Create)
+            .recv()
+            .unwrap()
+            .unwrap();
+        let restored = storage::resume(&saved).unwrap().project;
+        assert_eq!(restored.motion_keys(), p.motion_keys());
+        assert_eq!(restored.read_value(&length), p.read_value(&length));
+        ctrl(&mut h, Key::Z);
+        assert_eq!(doc(&h).editor.project().motion_keys(), before.motion_keys());
+        assert_eq!(
+            doc(&h).editor.project().read_value(&length),
+            before.read_value(&length)
+        );
+        begin(&mut h, 1., 0.1);
+        assert_eq!(times(doc(&h).displayed()), [15, 16, 31, 46, 163]);
+        shift(&mut h, true);
+        h.hover_at(at(2.));
+        h.run_steps(3);
+        assert_eq!(times(doc(&h).displayed()), [15, 44, 45, 60, 177]);
+        h.hover_at(at(1.2));
+        h.run_steps(3);
+        h.drop_at(at(1.2));
+        h.run_steps(3);
+        shift(&mut h, false);
+        assert_eq!(times(doc(&h).editor.project()), [15, 36, 45, 60, 177]);
+        drag(&mut h, at(2.), at(2.2));
+        assert_eq!(times(doc(&h).editor.project()), [15, 36, 45, 66, 177]);
+
+        // 追従を「落ちる」に結び直す。追従の印は残り、末尾の遅れまで収まる。
+        let editor = &mut h.state_mut().doc.as_mut().unwrap().editor;
+        let mut stationary = editor.project().keys(&follow)[0].clone();
+        stationary.accent.as_mut().unwrap().after = Some(editor.project().keys(&a)[0].id);
+        editor.manual(vec![Op::PutKey(stationary.clone())]).unwrap();
+        h.run_steps(3);
+        begin(&mut h, 1.2, 1.4);
+        let preview = doc(&h).displayed();
+        assert_eq!(preview.keys(&follow)[0], stationary);
+        let Value::Time(end) = preview.read_value(&length).unwrap() else {
+            panic!()
+        };
+        assert!((end.seconds() - 187. / 30.).abs() < 1e-8);
+        h.hover_at(at(1.2));
+        h.run_steps(3);
+        key(&mut h, Key::Escape);
+        h.hover_at(at(1.4));
+        h.run_steps(3);
+        h.drop_at(at(1.4));
+        h.run_steps(3);
+        assert_eq!(times(doc(&h).editor.project()), [15, 36, 45, 66, 177]);
+    }
+}
