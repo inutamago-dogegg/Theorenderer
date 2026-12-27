@@ -412,6 +412,7 @@ fn shots() {
                     h.state_mut().finish_leave();
                 }
                 "new" => {
+                    h.state_mut().capture_location = true;
                     h.state_mut().new_dialog();
                     h.state_mut().name = "朝の湖と山の向こうから昇る太陽の絵・第二稿".into();
                 }
@@ -460,6 +461,10 @@ fn shots() {
                 });
             }
             h.check_accessibility();
+            if name == "new" {
+                h.get_by_label("作品");
+                assert_eq!(h.state().location, path);
+            }
             if name == "empty" {
                 let heading = h.get_by_label("最近開いた作品").rect().left();
                 let empty = h.get_by_label("最近開いた作品はありません").rect().left();

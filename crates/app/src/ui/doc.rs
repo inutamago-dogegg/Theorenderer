@@ -1070,8 +1070,13 @@ impl Doc {
             let b = &mut ws.brush;
             controls::plane(ui, &mut b.color, &mut self.hue);
             ui.horizontal(|ui| {
+                if ui.available_width() < 140. {
+                    ui.spacing_mut().item_spacing.x = 3.;
+                }
                 let label = ui.label("色");
-                let (rect, _) = ui.allocate_exact_size(vec2(32., 21.), Sense::hover());
+                // 横幅が狭くても色番号の末尾まで読めるようにする。
+                let swatch = (ui.available_width() - 84.).clamp(12., 32.);
+                let (rect, _) = ui.allocate_exact_size(vec2(swatch, 21.), Sense::hover());
                 ui.painter().rect_filled(
                     rect,
                     2,
@@ -1146,7 +1151,11 @@ impl Doc {
             ));
             return;
         }
-        ui.label(format!("作品サイズ   {w} × {h} px"));
+        if ui.available_width() < 155. {
+            ui.label(format!("{w} × {h} px"));
+        } else {
+            ui.label(format!("作品サイズ   {w} × {h} px"));
+        }
         ui.label(if p.white {
             "背景   白"
         } else {

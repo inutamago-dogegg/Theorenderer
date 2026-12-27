@@ -501,6 +501,7 @@ mod arrangement {
             assert_eq!(copies(&h)[1..], edited);
             let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/nodes");
             fs::create_dir_all(&out).unwrap();
+            drain(&h);
             h.render()
                 .unwrap()
                 .save(out.join(format!("street-{width}.png")))
@@ -548,6 +549,7 @@ mod arrangement {
             assert_eq!(placement::poses(&frame(&reopened), node), copies(&h));
             assert_eq!(reopened.layers().len(), doc(&h).displayed().layers().len());
             assert!(doc(&h).error.is_empty(), "{}", doc(&h).error);
+            drain(&h);
             h.render()
                 .unwrap()
                 .save(out.join(format!("mixed-{width}.png")))
@@ -585,6 +587,7 @@ mod arrangement {
             assert_eq!(doc(&h).editor.project().workspace.time, 3.);
             click(&mut h, "中ほどへ");
             assert_eq!(doc(&h).editor.project().workspace.time, 1.5);
+            drain(&h);
             h.render()
                 .unwrap()
                 .save(out.join(format!("motion-{width}.png")))
@@ -734,6 +737,7 @@ fn join_picture() {
         );
     let shot = |h: &mut H, name: &str| {
         h.run_steps(6);
+        drain(h);
         h.render()
             .unwrap()
             .save(out.join(format!("{name}.png")))

@@ -80,6 +80,7 @@ fn run_picture(work: Option<(&str, &str)>) {
                     } else {
                         "26-menu"
                     };
+                drain(&h);
                 h.render()
                     .unwrap()
                     .save(out.join(format!("{menu}-ui.png")))
@@ -88,10 +89,14 @@ fn run_picture(work: Option<(&str, &str)>) {
                 wait(&mut h, |s| s.doc.is_some());
             }
             "new" => {
+                h.state_mut().capture_location = true;
                 click(&mut h, "新しい作品");
                 h.event(Event::Text(value.into()));
+                h.hover_at(pos2(1., 1.));
                 h.run_steps(4);
                 if let Some((name, _)) = work {
+                    h.get_by_label("作品");
+                    drain(&h);
                     h.render()
                         .unwrap()
                         .save(out.join(format!("{name}-00-create-ui.png")))
@@ -264,6 +269,7 @@ fn run_picture(work: Option<(&str, &str)>) {
                 }
                 h.hover_at(pos2(1., 1.));
                 h.run_steps(4);
+                drain(&h);
                 let screen = h.render().unwrap();
                 screen.save(out.join(format!("{value}-ui.png"))).unwrap();
                 if matches!(value, "pearl-34-start" | "pearl-35-moving" | "pearl-36-end") {
@@ -478,6 +484,7 @@ fn run_picture(work: Option<(&str, &str)>) {
                 } else {
                     "25-list".into()
                 };
+                drain(&h);
                 let gallery = h.render().unwrap();
                 gallery.save(out.join(format!("{list}-ui.png"))).unwrap();
                 if value == "pearl-21" {
@@ -506,6 +513,7 @@ fn run_picture(work: Option<(&str, &str)>) {
                 } else {
                     "30-birds".into()
                 };
+                drain(&h);
                 h.render()
                     .unwrap()
                     .save(out.join(format!("{first}-opening-ui.png")))

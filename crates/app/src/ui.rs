@@ -268,6 +268,8 @@ enum Exit {
 #[cfg(feature = "replay")]
 mod replay;
 struct Studio {
+    #[cfg(any(test, feature = "replay"))]
+    capture_location: bool,
     #[cfg(feature = "replay")]
     replay: Option<replay::Run>,
     config: PathBuf,
@@ -303,6 +305,10 @@ struct Studio {
 }
 impl eframe::App for Studio {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        #[cfg(feature = "replay")]
+        if self.replay.is_some() {
+            self.capture_location = true;
+        }
         self.show(ui);
         #[cfg(feature = "replay")]
         if let Some(mut r) = self.replay.take() {
@@ -355,6 +361,8 @@ impl Studio {
             after_save: false,
             #[cfg(feature = "replay")]
             replay: replay::Run::new(),
+            #[cfg(any(test, feature = "replay"))]
+            capture_location: false,
             quit: false,
             ime: false,
             ime_commit: None,
