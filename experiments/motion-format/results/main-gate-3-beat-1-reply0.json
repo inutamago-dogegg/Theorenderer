@@ -1,7 +1,0 @@
-{
-  "date": "2026-12-25T12:59:15.163Z",
-  "model": "gpt-6.3-astra",
-  "ms": 68439,
-  "chars": 1015,
-  "raw": "{\"format\":\"theo.motion/0\",\"id\":\"clip_gate_open\",\"name\":\"水門が開く\",\"fps\":30,\"beats\":{\"start\":{\"name\":\"動き出し\",\"at\":30},\"stop\":{\"name\":\"止まる\",\"at\":[\"start\",72]}},\"blocks\":[{\"id\":\"blk_lift\",\"name\":\"扉が重く持ち上がる\",\"intent\":\"最初は重くて動かず、ゆっくりと勢いがつき、慣性を残しながら重々しく止まる\",\"tracks\":[{\"id\":\"trk_open\",\"target\":\"gate_01.progress\",\"keys\":[{\"id\":\"k1\",\"at\":[\"start\",0],\"value\":0,\"to_next\":{\"ease\":[0.68,0,0.84,0.36]}},{\"id\":\"k2\",\"at\":[\"start\",\"stop\",0.6],\"value\":0.38,\"to_next\":{\"ease\":[0.32,0.62,0.58,1]}},{\"id\":\"k3\",\"at\":[\"stop\",0],\"value\":1,\"to_next\":{\"shape\":\"settle\",\"amount\":0.025,\"swings\":1.5,\"frames\":30}}]}]},{\"id\":\"blk_gear\",\"name\":\"歯車が少し遅れてついてくる\",\"tracks\":[{\"id\":\"trk_gear\",\"target\":\"gear_42.rotation\",\"follow\":{\"source\":\"gate_01.progress\",\"scale\":180,\"delay\":5}}]}],\"corrections\":[{\"id\":\"fix_1\",\"target\":\"gate_01.progress\",\"by\":\"hand\",\"keys\":[{\"id\":\"c1\",\"at\":[\"stop\",0],\"value\":0},{\"id\":\"c2\",\"at\":[\"stop\",6],\"value\":0.008},{\"id\":\"c3\",\"at\":[\"stop\",20],\"value\":0}]}],\"units\":{\"gate_01.progress\":\"扉の開度（比率）\",\"gear_42.rotation\":\"歯車（度）\"}}\n"
-}
