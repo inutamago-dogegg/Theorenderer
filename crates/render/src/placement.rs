@@ -211,7 +211,7 @@ mod tests {
             // 色だけを変えたので、縁の透明度も左右で一致する。
             for row in pixels.as_chunks::<{ 128 * 4 }>().0 {
                 let (left, right) = row.split_at(64 * 4);
-                for (a, b) in left.chunks_exact(4).zip(right.chunks_exact(4)) {
+                for (a, b) in left.as_chunks::<4>().0.iter().zip(right.as_chunks::<4>().0) {
                     assert_eq!(a[3], b[3]);
                 }
             }
