@@ -284,6 +284,17 @@ fn references_opposite_after_reopen() {
     assert_eq!(notes.len(), 2);
     super::super::references::check_opposite(&p, &notes);
 }
+fn drain(h: &H) {
+    h.state()
+        .gpu
+        .as_ref()
+        .unwrap()
+        .state
+        .device
+        .poll(egui_wgpu::wgpu::PollType::wait_indefinitely())
+        .unwrap();
+}
+
 fn picture_harness() -> H {
     let path = root();
     let dir = path.join("夕暮れ");
@@ -351,6 +362,7 @@ fn references_attachment_png() {
     assert_eq!(doc(&h).state.compare.ask.confirmed_picture(), Some(true));
     h.hover_at(pos2(2., 2.));
     h.run_steps(8);
+    drain(&h);
     h.render()
         .unwrap()
         .save(out.join("attachment.png"))
@@ -359,6 +371,55 @@ fn references_attachment_png() {
     assert_eq!(doc(&h).state.compare.ask.confirmed_picture(), None);
 }
 #[test]
+fn references_save_notices_png() {
+    let mut h = picture_harness();
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/references");
+    fs::create_dir_all(&out).unwrap();
+    h.set_size(vec2(620., 800.));
+    click(&mut h, "言葉を添える");
+    h.get_by_role(accesskit::Role::MultilineTextInput).click();
+    h.step();
+    h.event(Event::Text("水面に映る光".into()));
+    h.run_steps(6);
+    wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
+    for (name, message) in [
+        (
+            "changed",
+            "続きを自動保存できません。ほかの画面で資料が変わりました。入力は残っています。内容を確認して、もう一度保存してください",
+        ),
+        (
+            "busy",
+            "続きを自動保存できません。ほかの画面で資料を保存中です。入力は残っています。少し待ってから保存してください",
+        ),
+        (
+            "limit",
+            "続きを自動保存できません。資料の情報が8 MiBを超えました。入力は残っています。囲みや測定結果の量を確認してください",
+        ),
+        ("import", ""),
+    ] {
+        let d = h.state_mut().doc.as_mut().unwrap();
+        d.error = message.into();
+        if name == "import" {
+            d.state.references.pose_import();
+        }
+        h.hover_at(pos2(2., 2.));
+        h.run_steps(6);
+        if message.is_empty() {
+            h.get_by_label("3720 / 10000 枚　中止");
+        } else {
+            let rect = h.get_by_label(message).rect();
+            assert!(rect.left() >= 0. && rect.right() <= 620. && rect.bottom() <= 800.);
+            assert!(rect.height() > 23.);
+        }
+        drain(&h);
+        h.render()
+            .unwrap()
+            .save(out.join(format!("{name}.png")))
+            .unwrap();
+    }
+}
+
+#[test]
 fn references_search_png() {
     let mut h = picture_harness();
     let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
@@ -366,6 +427,7 @@ fn references_search_png() {
     let capture = |h: &mut H, name: &str| {
         h.hover_at(pos2(2., 2.));
         h.run_steps(6);
+        drain(h);
         h.render()
             .unwrap()
             .save(out.join(format!("{name}.png")))
@@ -441,6 +503,7 @@ fn references_png() {
             compare_layout(&mut h, name);
         }
         h.run_steps(6);
+        drain(&h);
         h.render()
             .unwrap()
             .save(out.join(format!("{name}.png")))
@@ -454,6 +517,7 @@ fn references_png() {
     let capture = |h: &mut H, name: &str| {
         h.hover_at(pos2(2., 2.));
         h.run_steps(6);
+        drain(h);
         h.render()
             .unwrap()
             .save(out.join(format!("{name}.png")))
@@ -543,6 +607,7 @@ fn references_png() {
     wait(&mut h, |a| {
         a.doc.as_ref().unwrap().state.references.filtered()
     });
+    h.get_by_label("連番");
     capture(&mut h, "motion-only");
     click(&mut h, "動きを測る");
     wait(&mut h, |a| {
@@ -551,6 +616,21 @@ fn references_png() {
     capture(&mut h, "motion-wide");
     h.set_size(vec2(620., 800.));
     capture(&mut h, "motion-narrow");
+    let notice = "2、4枚目が見つかりません。残りの画像を表示します";
+    h.state_mut()
+        .doc
+        .as_mut()
+        .unwrap()
+        .state
+        .references
+        .posed_notice = Some(notice.into());
+    h.run_steps(6);
+    h.get_by_label(notice);
+    drain(&h);
+    h.render()
+        .unwrap()
+        .save(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/missing-frames.png"))
+        .unwrap();
 }
 #[test]
 fn references_measure_and_save() {
@@ -991,6 +1071,7 @@ fn compare_layout(h: &mut H, size: &str) {
     let old = image::open(out.join(format!("before-{size}.png")))
         .unwrap()
         .into_rgba8();
+    drain(h);
     let new = h.render().unwrap();
     assert_eq!(old.dimensions(), new.dimensions());
     let (w, height) = new.dimensions();
@@ -1020,6 +1101,7 @@ fn references_follow_interest_png() {
         let shot = |h: &mut H, step: &str| {
             h.hover_at(pos2(2., 2.));
             h.run_steps(8);
+            drain(h);
             let frame = h.render().unwrap();
             assert_eq!(frame.dimensions(), (width as u32, 800));
             frame

@@ -94,6 +94,8 @@ pub(super) struct State {
     step: i8,
     pending: VecDeque<media::Job>,
     imports: Vec<media::Progress>,
+    #[cfg(test)]
+    pub(super) posed_notice: Option<String>,
     message: String,
     drag: Option<Draft>,
     last: f64,
@@ -314,8 +316,16 @@ fn detail(d: &mut Doc, s: &mut State, ui: &mut Ui) {
         {
             s.resume(d.editor.project(), i.id);
         }
-        if let Some(message) = storage::clips::frame_notice(d.editor.project(), i) {
-            ui.label(message);
+        let notice = storage::clips::frame_notice(d.editor.project(), i);
+        #[cfg(test)]
+        let notice = notice.or_else(|| s.posed_notice.clone());
+        if let Some(message) = notice {
+            ScrollArea::vertical()
+                .id_salt("missing-frames")
+                .max_height(64.)
+                .show(ui, |ui| {
+                    ui.add(Label::new(message).wrap());
+                });
         }
         board::show(d, s, i, ui);
         if !s.writing {
@@ -793,6 +803,9 @@ impl State {
     }
     pub(super) fn loaded(&self) -> bool {
         self.frame.is_some()
+    }
+    pub(super) fn pose_import(&mut self) {
+        media::Progress::start(&mut self.imports).step(3720, 10000);
     }
     pub(super) fn pose_shelf(&mut self, shelf: std::io::Result<storage::clips::Listing>) {
         self.listing = None;

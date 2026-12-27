@@ -296,8 +296,6 @@ pub(super) fn poll(d: &mut Doc, ui: &Ui) {
         import(d, p);
     }
     let s = &mut d.state.references;
-    s.imports
-        .retain(|job| std::sync::Arc::strong_count(&job.0) > 1);
     if !s.pending.is_empty() || !s.queue.is_empty() {
         ui.ctx().request_repaint_after(Duration::from_millis(50))
     }
@@ -393,7 +391,17 @@ pub(super) fn poll(d: &mut Doc, ui: &Ui) {
     }
 }
 fn s_job(s: &mut State) -> Option<Loaded> {
-    match s.pending.pop_front()?.join().ok()? {
+    let result = s.pending.pop_front()?.join();
+    // 最後の受け取り後は poll が止まる。結果が持つ分もここで一覧から外す。
+    s.imports.retain(|job| {
+        if let Ok(Ok(Loaded::Assets(_, _, done) | Loaded::Shared(_, _, _, done))) = &result
+            && std::sync::Arc::ptr_eq(&job.0, &done.0)
+        {
+            return false;
+        }
+        std::sync::Arc::strong_count(&job.0) > 1
+    });
+    match result.ok()? {
         Ok(Loaded::Assets(_, _, job) | Loaded::Shared(_, _, _, job)) if job.0.0.load(Relaxed) => {
             Some(Loaded::None)
         }
@@ -419,6 +427,7 @@ fn cancel_after_worker_finishes_discards_result() {
     }));
     state.imports[0].cancel();
     assert!(matches!(s_job(&mut state), Some(Loaded::None)));
+    assert!(state.imports.is_empty());
 }
 fn sequence(progress: Progress, path: PathBuf) -> Job {
     thread::spawn(move || {
