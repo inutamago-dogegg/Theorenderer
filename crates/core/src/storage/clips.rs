@@ -11,6 +11,18 @@ pub fn configure(dir: PathBuf) {
     let _ = CONFIG.set(dir);
 }
 
+// 他の crate の試験から呼ばれるときは、この crate に cfg(test) が付かない。
+fn test_profile(dir: &Path) -> Option<&Path> {
+    if dir.ends_with("deps") {
+        return dir.parent();
+    }
+    let build = dir.parent()?.parent()?;
+    if dir.ends_with("out") && build.ends_with("build") {
+        return build.parent();
+    }
+    None
+}
+
 fn test_root() -> Option<PathBuf> {
     static START: OnceLock<u128> = OnceLock::new();
     let run = START.get_or_init(|| {
@@ -20,14 +32,13 @@ fn test_root() -> Option<PathBuf> {
             .as_nanos()
     });
     let exe = std::env::current_exe().expect("実行場所");
-    if cfg!(test) || exe.parent()?.ends_with("deps") {
-        return Some(
-            exe.parent()?
-                .parent()?
-                .join(format!("test-clips-{}-{run}", std::process::id())),
-        );
-    }
-    None
+    let dir = exe.parent()?;
+    let profile = match test_profile(dir) {
+        Some(profile) => profile,
+        None if cfg!(test) => dir.parent()?,
+        None => return None,
+    };
+    Some(profile.join(format!("test-clips-{}-{run}", std::process::id())))
 }
 pub fn staging() -> Result<PathBuf> {
     let dir = data()?.join("reference-cache");
@@ -948,5 +959,15 @@ mod tests {
         assert!(!asset.exists());
         inspect(&work, &bytes)?;
         Ok(())
+    }
+
+    #[test]
+    fn clip_test_profile_covers_both_cargo_layouts() {
+        let profile = Path::new("target/debug");
+        for subdir in ["deps", "build/theo_assist-123/out"] {
+            assert_eq!(test_profile(&profile.join(subdir)), Some(profile));
+        }
+        assert_eq!(test_profile(profile), None);
+        assert_eq!(test_profile(Path::new("dist/app/out")), None);
     }
 }
