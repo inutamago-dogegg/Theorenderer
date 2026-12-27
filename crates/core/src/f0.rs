@@ -159,6 +159,7 @@ fn complete() -> Editor {
         seed: 7,
     };
     let line = Line {
+        style: Default::default(),
         id: 1,
         ink,
         points: vec![Point {
@@ -607,4 +608,89 @@ fn asset_open_cost() {
         fs::remove_dir_all(root).unwrap();
     }
     assert!(medians[1] < medians[0] * 100 + std::time::Duration::from_secs(2));
+}
+
+#[test]
+fn reference_roundtrip() {
+    let mut e = complete();
+    let video = Id(K::Reference, 2);
+    let note = Id(K::Note, 3);
+    let measurement = Id(K::Measurement, 1);
+    let old = Text("元/動画.mp4".into());
+    e.manual(vec![
+        Op::Create(
+            global(video)
+                .with("path", old.clone())
+                .with("type", Choice("video".into()))
+                .with("order", Int(3))
+                .with("preference", Text("好き".into()))
+                .with("fit", Text("見送る".into())),
+        ),
+        Op::Create(
+            global(note)
+                .with("reference", Ref(Some(video)))
+                .with("shape", Choice("rectangle".into()))
+                .with("region", Points(vec![[2., 3.], [8., 9.]]))
+                .with("start", Time(0.3.into()))
+                .with("end", Time(0.5.into()))
+                .with("category", Text("光".into()))
+                .with("memo", Text("窓".into()))
+                .with("hypothesis", Text("朝日".into()))
+                .with("related", List(vec![Id(K::Note, 2), Id(K::Note, 1)])),
+        ),
+        Op::Create(
+            global(measurement)
+                .with("reference", Ref(Some(video)))
+                .with("note", Ref(Some(note)))
+                .with("summary", Text("白が半分".into()))
+                .with("start", Time(0.3.into())),
+        ),
+    ])
+    .unwrap();
+    e.manual(vec![set(video, "path", Text("別/動画.mp4".into()))])
+        .unwrap();
+    e.undo();
+    assert_eq!(e.project().read_value(&video.at("path")), Ok(old));
+    assert!(
+        e.manual(vec![set(video, "path", Text(String::new()))])
+            .is_err()
+    );
+    let root = path();
+    save(&root, e.project(), Create, |_| Ok(())).unwrap();
+    assert_eq!(&open(&root).unwrap(), e.project());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn scene_material_roundtrip() {
+    let mut e = complete();
+    let light = Id(K::Light, 1);
+    let mut ops = vec![
+        set(MAT, "shading", Choice("flat".into())),
+        set(SLOT, "repeat.x", Number(2.)),
+        set(MAT, "offset.y", Number(-0.4)),
+        set(FIRST, "toneMap", Choice("smooth".into())),
+    ];
+    if e.project().item(light).is_err() {
+        ops.push(Op::Create(Item::new(light, Some(FIRST))));
+    }
+    ops.push(set(light, "softness", Number(0.37)));
+    ops.push(set(light, "angle", Number(36.)));
+    for key in [
+        "normalImage",
+        "metallicRoughnessImage",
+        "emissiveImage",
+        "occlusionImage",
+    ] {
+        ops.push(set(MAT, key, Ref(Some(PIC))));
+    }
+    e.manual(ops).unwrap();
+    let root = path();
+    save(&root, e.project(), Create, |_| Ok(())).unwrap();
+    let p = open(&root).unwrap();
+    assert_eq!(frame(e.project()), frame(&p));
+    assert_eq!(
+        frame(&p).values[&OTHER.at("normalImage")].value,
+        Ref(Some(PIC))
+    );
 }

@@ -4,6 +4,7 @@ pub(super) type Resources = HashMap<TypeId, Box<dyn Any + Send>>;
 use theo_core::{Frame, Layer};
 
 pub struct Input<'a> {
+    pub draft: bool,
     pub project: &'a Project,
     pub frame: &'a Frame,
     pub layer: Option<&'a Layer>,
@@ -65,5 +66,9 @@ impl Renderer {
 }
 
 pub(super) fn features() -> Vec<Feature> {
-    vec![]
+    vec![
+        scene::feature,
+        crate::drawing::drawing,
+        crate::effects::feature,
+    ]
 }

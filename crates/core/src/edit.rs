@@ -20,6 +20,7 @@ pub enum Op {
     PutKey(Key),
     DropKey(u64),
     PatchTiles(Id, Tiles),
+    Lines(Id, Vec<Line>),
     Stop(Addr, Time),
     #[serde(rename = "Asset")]
     Imported(Item, AssetFile),
@@ -245,7 +246,10 @@ impl Project {
             }
             Op::Stop(a, t) => {
                 ensure(t.valid())?;
-                let (v, _) = self.motion.sample(a, *t)?.ok_or(MISSING)?;
+                let (v, _) = self
+                    .motion
+                    .sample(a, self.motion_time(a, *t))?
+                    .ok_or(MISSING)?;
                 let v = if a.0.0 == Kind::Correction {
                     eval::add(&self.read_value(a)?, &v)?
                 } else {
@@ -253,6 +257,15 @@ impl Project {
                 };
                 Arc::make_mut(&mut self.motion.keys).retain(|k| k.addr() != *a);
                 self.change_value(a, v)?
+            }
+            Op::Lines(id, lines) => {
+                let layer = self
+                    .layers
+                    .iter_mut()
+                    .find(|l| l.uid() == *id)
+                    .ok_or(MISSING)?;
+                ensure(matches!(layer.content, Content::Vector(_)))?;
+                layer.content = Content::Vector(lines.clone());
             }
             Op::PatchTiles(id, patch) => {
                 let l = self
@@ -319,7 +332,7 @@ impl Project {
                 )
                 && !matches!(
                     id.0,
-                    Kind::Binding | Kind::EffectUse | Kind::Asset | Kind::Camera
+                    Kind::Binding | Kind::EffectUse | Kind::Asset | Kind::Camera | Kind::Reference
                 )
                 && !(id.0 == Kind::Correction
                     && a.1 == "delta"
@@ -454,7 +467,10 @@ impl Op {
     pub(crate) fn target(&self, p: &Project) -> Checked<Id> {
         Ok(match self {
             Self::Create(i) | Self::Imported(i, _) => i.id,
-            Self::Remove(id) | Self::PatchTiles(id, _) | Self::Move(id, ..) => *id,
+            Self::Remove(id)
+            | Self::Lines(id, _)
+            | Self::PatchTiles(id, _)
+            | Self::Move(id, ..) => *id,
             Self::Layer(l, _) => l.uid(),
             Self::Set(a, _) | Self::Clear(a) | Self::Stop(a, _) => a.0,
             Self::PutKey(k) => k.target,
@@ -514,6 +530,11 @@ impl Editor {
                     .filter(|k| k.target == id)
                     .map(|k| Op::DropKey(k.id))
                     .collect();
+                ops.extend(
+                    p.items(Kind::Paint)
+                        .filter(|i| i.link("layer") == Some(id) && i.values.contains_key("view"))
+                        .map(|i| Op::Remove(i.id)),
+                );
                 ops.push(Op::Remove(id));
                 return self.manual(ops);
             }

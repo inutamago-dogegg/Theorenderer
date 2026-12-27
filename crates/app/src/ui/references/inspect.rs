@@ -1,0 +1,361 @@
+use super::*;
+const GOLD: Color32 = Color32::from_rgb(255, 211, 83);
+pub(super) fn srgb(x: f32) -> u8 {
+    (255.
+        * if x <= 0.0031308 {
+            12.92 * x
+        } else {
+            1.055 * x.powf(1. / 2.4) - 0.055
+        })
+    .round() as u8
+}
+fn histogram(ui: &mut Ui, label: &str, bins: &[f32], step: f32, unit: &str) {
+    ui.label(label);
+    let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), 36.), Sense::hover());
+    let dx = r.width() / bins.len() as f32;
+    for (j, &v) in bins.iter().enumerate() {
+        let x = r.left() + j as f32 * dx;
+        ui.painter().rect_filled(
+            Rect::from_min_max(
+                pos2(x, r.bottom() - v * r.height()),
+                pos2(x + dx - 1., r.bottom()),
+            ),
+            0.,
+            RED,
+        );
+    }
+    if let Some(pt) = response.hover_pos() {
+        let j = (((pt.x - r.left()) / dx) as usize).min(bins.len() - 1);
+        response.on_hover_text(format!(
+            "{:.3}{} から　{:.1}%",
+            j as f32 * step,
+            unit,
+            bins[j] * 100.
+        ));
+    }
+}
+impl Side {
+    pub(super) fn paint(&self, p: &Painter, r: Rect, tab: usize) {
+        let at = |[x, y]: a::Point| r.min + r.size() * vec2(x / self.size[0], y / self.size[1]);
+        if let Some(m) = &self.motion {
+            for s in &m.curve {
+                p.line_segment(s.path.map(at), (2., GOLD));
+            }
+        }
+        if !self.changes.is_empty()
+            && let Some(mask) = &self.mask
+        {
+            p.image(
+                mask.id(),
+                r,
+                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                Color32::WHITE,
+            );
+        }
+        let Some(v) = &self.data else { return };
+        let spots = |list: &a::Measure<Vec<a::Spot>>, c| {
+            if let Ok(list) = list {
+                for spot in list.iter().take(5) {
+                    let [a, b] = spot.bounds.map(at);
+                    let bounds = Rect::from_two_pos(a, b);
+                    p.rect_stroke(
+                        bounds,
+                        1.,
+                        (2.5, Color32::from_black_alpha(140)),
+                        StrokeKind::Inside,
+                    );
+                    p.rect_stroke(bounds, 1., (1.5, c), StrokeKind::Inside);
+                    p.circle_filled(at(spot.center), 3., c);
+                }
+            }
+        };
+        match tab {
+            0 => {
+                if let Some(mask) = &self.mask {
+                    p.image(
+                        mask.id(),
+                        r,
+                        Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                        Color32::WHITE,
+                    );
+                }
+            }
+            1 => {
+                spots(&v.bright, GOLD);
+                spots(&v.dark, Color32::LIGHT_BLUE)
+            }
+            2 => {
+                for j in [0, 1, 2, 3, 10, 11] {
+                    p.line_segment(
+                        v.guides[j].ends.map(at),
+                        (1., Color32::from_white_alpha(155)),
+                    );
+                }
+                spots(&v.spots, GOLD)
+            }
+            3 => {
+                for &(pt, _) in v
+                    .texture
+                    .contours
+                    .iter()
+                    .step_by(v.texture.contours.len().div_ceil(600).max(1))
+                {
+                    p.circle_filled(at(pt), 1.6, GOLD);
+                }
+            }
+            _ => {}
+        }
+    }
+    pub(super) fn details(
+        &mut self,
+        ui: &mut Ui,
+        tab: usize,
+        label: &str,
+        scale: f64,
+    ) -> Option<f64> {
+        ui.strong(label);
+        if let Some(e) = self.error {
+            ui.label(e);
+        }
+        if !self.changes.is_empty() {
+            ui.label(format!(
+                "黄色は変化した所。棒は変化した面積の割合（上端 {scale:.2}%）"
+            ));
+            let (r, res) = ui.allocate_exact_size(vec2(ui.available_width(), 48.), Sense::click());
+            let first = self.changes.first()?.0[0];
+            let last = self.changes.last()?.0[1];
+            let x = |t: f64| r.left() + r.width() * ((t - first) / (last - first)) as f32;
+            let mut jump = None;
+            for &([a, b], area) in &self.changes {
+                let top = r.bottom() - r.height() * (area / scale) as f32;
+                let gap = ((x(b) - x(a)) * 0.1).min(1.5);
+                ui.painter().rect_filled(
+                    Rect::from_min_max(pos2(x(a) + gap, top), pos2(x(b) - gap, r.bottom())),
+                    0.,
+                    RED,
+                );
+                if res.clicked()
+                    && res
+                        .interact_pointer_pos()
+                        .is_some_and(|pt| pt.x >= x(a) && pt.x <= x(b))
+                {
+                    jump = Some(b);
+                }
+            }
+            ui.label("棒を押すとそのコマへ。カメラの動きも含みます。物の速さを測るには、背景を少し残して物を囲みます。");
+            ui.push_id(label, |ui| {
+                ui.collapsing("数字を見る", |ui| {
+                    ui.label("長辺384 px以内、最大48枚。色か不透明度が8/255以上変わった所");
+                    for &([a, b], area) in &self.changes {
+                        if ui
+                            .small_button(format!("{a:.3} ～ {b:.3} 秒　{area:.2}%"))
+                            .clicked()
+                        {
+                            jump = Some(b);
+                        }
+                    }
+                })
+            });
+            return jump;
+        }
+        if let Some(m) = &self.motion {
+            return ui.push_id(label, |ui| curve(ui, m)).inner;
+        }
+        let v = self.data.as_ref()?;
+        match tab {
+            0 => {
+                ui.horizontal_wrapped(|ui| {
+                    for (j, c) in v.palette.iter().enumerate() {
+                        let [r, g, b] = c.rgb.map(srgb);
+                        let button = Button::new("    ").fill(Color32::from_rgb(r, g, b)).stroke(
+                            if self.color == j {
+                                Stroke::new(2., RED)
+                            } else {
+                                Stroke::new(1., Color32::GRAY)
+                            },
+                        );
+                        if ui.add(button).on_hover_text("この色の場所を見る").clicked() {
+                            self.color = j;
+                            self.mask = None
+                        }
+                    }
+                });
+                if self.mask.is_none()
+                    && let Some(c) = v.palette.get(self.color)
+                {
+                    let img = color_mask([v.preview.width, v.preview.height], &c.mask);
+                    self.mask = Some(ui.ctx().load_texture(
+                        "色の場所",
+                        img,
+                        TextureOptions::NEAREST,
+                    ));
+                    ui.ctx().request_repaint();
+                }
+            }
+            1 if v.bright.is_err() => {
+                ui.label("明暗の差が小さいため、範囲を広げてください。");
+            }
+            2 if v.spots.is_err() => {
+                ui.label("目立つ所を分けられません。範囲を広げてください。");
+            }
+            3 if v.texture.contours.is_empty() => {
+                ui.label("輪郭が見つかりません。境目を含めて囲んでください。");
+            }
+            _ => {}
+        }
+        ui.push_id((label, tab), |ui| {
+            ui.collapsing("数字を見る", |ui| match tab {
+                0 => {
+                    for (j, c) in v.palette.iter().enumerate() {
+                        let [r, g, b] = c.rgb.map(srgb);
+                        ui.label(format!(
+                            "{}　#{r:02X}{g:02X}{b:02X}　{:.1}%",
+                            j + 1,
+                            c.fraction * 100.
+                        ));
+                    }
+                    if let Ok(h) = v.hue {
+                        histogram(ui, "色相ごとの面積（有彩色）", &h, 30., "°");
+                    } else {
+                        ui.label("色みがないため色相は測れません。");
+                    }
+                    histogram(ui, "鮮やかさごとの面積", &v.chroma, 0.04, "");
+                    if let Ok(edges) = &v.boundaries {
+                        for e in edges.iter().take(5) {
+                            ui.label(format!(
+                                "{} と {} の色差（Oklab） {:.3}",
+                                e.pair[0] + 1,
+                                e.pair[1] + 1,
+                                e.delta
+                            ));
+                        }
+                    }
+                }
+                1 => {
+                    histogram(ui, "暗い → 明るい（面積）", &v.light, 1. / 16., "");
+                    ui.label(format!("平均の明るさ {:.1}%", v.mean * 100.));
+                    if let Ok(diff) = v.contrast {
+                        ui.label(format!("囲みの外との差 {:+.1} ポイント", diff * 100.));
+                    } else {
+                        ui.label("背景との差は一部を囲むと測れます。");
+                    }
+                }
+                2 => {
+                    if let Ok(space) = v.space {
+                        ui.label(format!("余白 {:.1}%", space * 100.));
+                    }
+                    if let Ok([x, y, z]) = v.features.composition {
+                        ui.label(format!(
+                            "左から {:.1}%　上から {:.1}%　面積 {:.1}%",
+                            x * 100.,
+                            y * 100.,
+                            z * 100.
+                        ));
+                    }
+                }
+                _ => {
+                    for (name, b) in ["細かい", "中くらい", "粗い"]
+                        .into_iter()
+                        .zip(v.texture.bands)
+                    {
+                        if let Ok(n) = b {
+                            ui.label(format!("{name}模様の色差（Oklab） {n:.3}"));
+                        }
+                    }
+                    if let Ok(w) = v.texture.widths {
+                        ui.label(format!("輪郭の幅（中央値） {:.2} px", w[1]));
+                    }
+                    if let Ok(n) = v.texture.grain {
+                        ui.label(format!("粒の強さ（明るさの差） {:.2}%", n * 100.));
+                    } else {
+                        ui.label("平らな所を含めると粒を測れます。");
+                    }
+                }
+            })
+        });
+        None
+    }
+}
+fn color_mask(size: [usize; 2], mask: &[bool]) -> ColorImage {
+    let mut img = ColorImage::filled(size, Color32::TRANSPARENT);
+    for (px, &inside) in img.pixels_mut().iter_mut().zip(mask) {
+        if !inside {
+            *px = Color32::from_black_alpha(150);
+        }
+    }
+    img
+}
+
+#[test]
+fn color_mask_only_darkens_unselected_pixels() {
+    let img = color_mask([2, 1], &[true, false]);
+    assert_eq!(
+        img.pixels(),
+        &[Color32::TRANSPARENT, Color32::from_black_alpha(150)]
+    );
+}
+
+fn curve(ui: &mut Ui, m: &a::Motion) -> Option<f64> {
+    let mut jump = None;
+    if !m.issues.is_empty() {
+        ui.label(
+            "カメラと対象の動きを分けられない区間があります。背景を残して対象を囲んでください。",
+        );
+    }
+    if m.curve.is_empty() {
+        ui.label("追えるコマがありません。場面が切り替わらない区間を選んでください。");
+        return None;
+    }
+    let first = m.curve.first()?.times[0];
+    let last = m.curve.last()?.times[1];
+    let max = m.curve.iter().map(|s| s.px_per_second).fold(0., f64::max);
+    ui.label("速さの線を押してその瞬間へ");
+    let (r, res) = ui.allocate_exact_size(vec2(ui.available_width(), 54.), Sense::click());
+    let x = |t: f64| r.left() + r.width() * ((t - first) / (last - first)) as f32;
+    for s in &m.curve {
+        let y = r.bottom() - r.height() * (s.px_per_second / max.max(0.001)) as f32;
+        ui.painter()
+            .line_segment(s.times.map(|t| pos2(x(t), y)), (3., RED));
+    }
+    if res.clicked()
+        && let Some(pt) = res.interact_pointer_pos()
+    {
+        jump = Some(first + (last - first) * ((pt.x - r.left()) / r.width()) as f64)
+    }
+    ui.horizontal_wrapped(|ui| {
+        for (label, t) in [
+            ("動き始め", m.start),
+            ("最も速い時", m.peak),
+            ("止まる時", m.stop),
+        ] {
+            if let Ok(t) = t
+                && ui.button(label).clicked()
+            {
+                jump = Some(t)
+            }
+        }
+    });
+    if m.start.is_err() {
+        ui.label("動きを検出できません。別の区間を選んでください。");
+    }
+    ui.collapsing("数字を見る", |ui| {
+        ui.label(format!("{first:.3} ～ {last:.3} 秒　最高 {max:.1} px/秒"));
+        if let Ok(t) = m.period {
+            ui.label(format!("繰り返し {t:.3} 秒"));
+        } else {
+            ui.label("周期は不明です。繰り返しを含めてください。");
+        }
+        for s in &m.curve {
+            if ui
+                .small_button(format!(
+                    "{:.3} 秒　{:.1} px/秒",
+                    s.times[0], s.px_per_second
+                ))
+                .clicked()
+            {
+                jump = Some(s.times[0])
+            }
+        }
+    });
+    jump
+}

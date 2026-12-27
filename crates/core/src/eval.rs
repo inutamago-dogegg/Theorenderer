@@ -87,6 +87,10 @@ pub struct Frame {
     pub assets: Vec<Id>,
 }
 impl Frame {
+    /// 編集を取り消して別の変更をした場合も区別する、プロセス内だけの識別子。
+    pub fn render_stamp(&self) -> u64 {
+        self.stamp.serial
+    }
     pub fn current(&self, p: &Project, s: Id, t: Time) -> bool {
         self.stamp.serial == p.stamp.serial
             && self.project == p.project_id
@@ -130,8 +134,25 @@ pub fn evaluate<'a>(p: &Project, stage: Id, t: Time, cache: &'a mut Cache) -> Ch
     {
         if let Some(old) = &p.stamp.old_motion {
             key_change = true;
+            changed.extend(
+                p.motion_keys()
+                    .iter()
+                    .filter(|k| {
+                        k.accent
+                            .as_ref()
+                            .is_some_and(|a| a.after.is_some() && a.amounts[3].is_some())
+                    })
+                    .map(Key::addr),
+            );
             for a in d {
-                if old.neighbors(a, t) != p.motion.neighbors(a, t) {
+                let t = p.motion_time(a, t);
+                if old.neighbors(a, t) != p.motion.neighbors(a, t)
+                    || old
+                        .track(a)
+                        .iter()
+                        .chain(p.motion.track(a))
+                        .any(|k| k.accent.is_some())
+                {
                     changed.push(a.clone())
                 }
             }
@@ -341,7 +362,7 @@ impl Work<'_> {
             value: value.clone(),
             active: true,
         }];
-        if let Some((v, ids)) = self.p.motion.sample(a, self.time)? {
+        if let Some((v, ids)) = self.p.motion.sample(a, self.p.motion_time(a, self.time))? {
             *self.counts.interpolated.entry(a.clone()).or_default() += 1;
             let delta = a.0.0 == Kind::Correction && a.1 == "delta";
             value = if delta { add(&value, &v)? } else { v };
@@ -383,6 +404,17 @@ impl Work<'_> {
                 value: r.value.clone(),
                 active: true,
             });
+        }
+        if matches!(a.0.0, Kind::Layer | Kind::Object)
+            && let Value::Number(v) = &mut r.value
+        {
+            match a.1.as_str() {
+                "position.x" => *v += self.p.motion_factor(a.0, "motion.x"),
+                "position.y" => *v += self.p.motion_factor(a.0, "motion.y"),
+                "position.z" => *v += self.p.motion_factor(a.0, "motion.z"),
+                "scale.x" | "scale.y" | "scale.z" => *v *= self.p.motion_factor(a.0, "motion.size"),
+                _ => {}
+            }
         }
         if let Some(ids) = self.plan.adjustments.get(a) {
             for id in ids {
@@ -524,13 +556,28 @@ impl Editor {
         value: Value,
         record: bool,
     ) -> Checked<()> {
+        let ops = self.edits_at(stage, a, time, value, record)?;
+        if ops.is_empty() {
+            return Ok(());
+        }
+        self.manual(ops)
+    }
+    /// ドラッグ中の表示と確定で同じ編集を使う。
+    pub fn edits_at(
+        &self,
+        stage: Id,
+        a: Addr,
+        time: Time,
+        value: Value,
+        record: bool,
+    ) -> Checked<Vec<Op>> {
         let f = lookup(&a)?;
         f.check(&value)?;
         let mut cache = Cache::default();
         let frame = evaluate(self.project(), stage, time, &mut cache)?;
         let r = frame.values.get(&a).ok_or(MISSING)?;
         if value == r.value {
-            return Ok(());
+            return Ok(vec![]);
         }
         if !matches!(r.source, Source::Wire(..))
             && !r
@@ -538,7 +585,7 @@ impl Editor {
                 .iter()
                 .any(|s| s.active && matches!(s.source, Source::Correction(_)))
         {
-            return self.manual(vec![if record || !self.project.keys(&a).is_empty() {
+            return Ok(vec![if record || !self.project.keys(&a).is_empty() {
                 Op::PutKey(Key::new(0, a, time, value))
             } else {
                 Op::Set(a, value)
@@ -581,6 +628,6 @@ impl Editor {
             };
             ops.push(Op::Set(delta, add(&prior, &diff)?));
         }
-        self.manual(ops)
+        Ok(ops)
     }
 }

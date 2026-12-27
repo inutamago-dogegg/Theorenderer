@@ -1,5 +1,12 @@
 use super::*;
 impl Editor {
+    pub fn begin_grid(&mut self, at: [f32; 2]) -> Result<(), &'static str> {
+        self.start_stroke(
+            at,
+            None,
+            Some(self.project.workspace.brush.diameter.round().max(1.)),
+        )
+    }
     pub fn begin(&mut self, at: [f32; 2]) -> Result<(), &'static str> {
         self.begin_pressure(at, None)
     }
@@ -8,7 +15,24 @@ impl Editor {
         at: [f32; 2],
         pressure: Option<f32>,
     ) -> Result<(), &'static str> {
+        self.start_stroke(at, pressure, None)
+    }
+    fn start_stroke(
+        &mut self,
+        at: [f32; 2],
+        pressure: Option<f32>,
+        grid: Option<f32>,
+    ) -> Result<(), &'static str> {
         let layer = self.selected()?;
+        let selected = &self.project.layers[layer];
+        if !selected.shown_at(self.project.workspace.time) {
+            return Err(Layer::OUTSIDE_CEL);
+        }
+        let grid = if selected.dot_size(self.project.size()).is_some() {
+            Some(1.)
+        } else {
+            grid
+        };
         let mut ancestor = self.project.layers[layer].parent;
         while let Some(id) = ancestor {
             let folder = self.project.layer(id)?;
@@ -30,6 +54,7 @@ impl Editor {
             return Err("ブラシの太さか描画位置を確認してください。");
         }
         self.active = Some(Stroke {
+            grid,
             layer,
             brush,
             last: at,
@@ -54,19 +79,30 @@ impl Editor {
         if !to.iter().all(|v| v.is_finite()) {
             return Err("ペンの位置を読み取れません。もう一度描いてください。");
         }
-        let [a, b] = s.last;
+        let snap = |v: f32| s.grid.map_or(v, |g| ((v / g).floor() + 0.5) * g);
+        let p = &mut self.project;
+        let (w, h) = p.layers[s.layer].dot_size(p.size()).unwrap_or(p.size());
+        let local = |[x, y]: [f32; 2]| {
+            [
+                x * (w as f32 / p.width as f32),
+                y * (h as f32 / p.height as f32),
+            ]
+            .map(snap)
+        };
+        let [a, b] = local(s.last);
         s.last = to;
-        let [x, y] = to;
+        let [x, y] = local(to);
         let dx = x - a;
         let dy = y - b;
         let prev = s.pressure;
         s.pressure = force(pressure);
-        let r = s.brush.diameter * 0.5 * prev.max(s.pressure) + 0.5;
-        let p = &mut self.project;
+        let r = s
+            .grid
+            .unwrap_or(s.brush.diameter * 0.5 * prev.max(s.pressure) + 0.5);
         let protect = p.layers[s.layer].protect_alpha;
         let tiles = &mut p.layers[s.layer].tiles;
         // 線分からの距離で塗り、一筆の中では被覆率の最大値だけを使う。
-        for j in (b.min(y) - r) as u32..((b.max(y) + r).ceil() as u32).min(p.height) {
+        for j in (b.min(y) - r) as u32..((b.max(y) + r).ceil() as u32).min(h) {
             // この走査行から筆半径以内の線分だけを調べる。
             let (left, right) = if dy.abs() < f32::EPSILON {
                 (a.min(x), a.max(x))
@@ -75,16 +111,34 @@ impl Editor {
                 let (lo, hi) = (near(-r), near(r));
                 (lo.min(hi), lo.max(hi))
             };
-            for i in (left - r) as u32..((right + r).ceil() as u32).min(p.width) {
+            for i in (left - r) as u32..((right + r).ceil() as u32).min(w) {
                 let u = i as f32 + 0.5 - a;
                 let v = j as f32 + 0.5 - b;
                 let t =
                     ((u * dx + v * dy) / (dx * dx + dy * dy).max(f32::MIN_POSITIVE)).clamp(0., 1.);
                 let radius = 0.5 + s.brush.diameter * 0.5 * (prev + (s.pressure - prev) * t);
-                let alpha = ((radius - ((u - t * dx).powi(2) + (v - t * dy).powi(2)).sqrt())
-                    .clamp(0., 1.)
-                    * s.brush.opacity as f32)
-                    .round() as u8;
+                let alpha = if let Some(g) = s.grid {
+                    let cu = snap(i as f32) - a;
+                    let cv = snap(j as f32) - b;
+                    let step = if dx.abs() >= dy.abs() && dx != 0. {
+                        cu / dx
+                    } else if dy != 0. {
+                        cv / dy
+                    } else {
+                        0.
+                    };
+                    if !(0.0..=1.).contains(&step)
+                        || (dx * step / g).round() * g != cu
+                        || (dy * step / g).round() * g != cv
+                    {
+                        continue;
+                    }
+                    s.brush.opacity
+                } else {
+                    ((radius - ((u - t * dx).powi(2) + (v - t * dy).powi(2)).sqrt()).clamp(0., 1.)
+                        * s.brush.opacity as f32)
+                        .round() as u8
+                };
                 if alpha == 0 {
                     continue;
                 }
@@ -145,6 +199,21 @@ impl Editor {
                         )
                     })
                     .collect();
+                if let Some(group) = self.project.layers[s.layer].values.get("drawing_group")
+                    && matches!(group,Value::Text(s) if !s.is_empty())
+                {
+                    let ops = self
+                        .project
+                        .layers
+                        .iter()
+                        .filter(|l| {
+                            l.content == Content::Raster
+                                && l.values.get("drawing_group") == Some(group)
+                        })
+                        .map(|l| Op::PatchTiles(l.uid(), after.clone()))
+                        .collect();
+                    return if self.manual(ops).is_ok() { count } else { 0 };
+                }
                 let batch = self
                     .project
                     .batch(Origin::Screen, vec![Op::PatchTiles(id, after)]);

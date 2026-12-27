@@ -1,0 +1,585 @@
+use super::*;
+pub(super) const EASE: Curve = Curve::Bezier([[0.33, 0.], [0.67, 1.]]);
+pub(super) enum Drag {
+    Box(Pos2, Vec<u64>),
+    Move(Pos2, Option<f64>, bool),
+    Scrub,
+}
+impl State {
+    pub fn load(layout: &serde_json::Value) -> Self {
+        let range = serde_json::from_value::<[f64; 2]>(layout["repeat"].clone())
+            .ok()
+            .filter(|[a, b]| *a >= 0. && b > a);
+        Self {
+            view: serde_json::from_value(layout["motionView"].clone()).unwrap_or_default(),
+            range,
+            ..Self::default()
+        }
+    }
+}
+pub(super) fn points(p: &Project) -> impl Iterator<Item = &Point> {
+    let stage = p.selected_stage();
+    p.motion_keys().iter().filter(move |k| {
+        p.stage_of(k.target)
+            .is_ok_and(|s| s.is_none_or(|s| s == stage))
+    })
+}
+pub(super) fn selected(d: &Doc) -> Vec<Point> {
+    points(d.editor.project())
+        .filter(|k| d.state.motion.selected.contains(&k.id))
+        .cloned()
+        .collect()
+}
+const COLLISION: &str = "キーを置けません。元の位置に残しました。空いているコマへ移してください。";
+fn clear_collision(d: &mut Doc) {
+    if d.error == COLLISION {
+        d.error.clear();
+    }
+}
+pub(super) fn delete(d: &mut Doc) {
+    clear_collision(d);
+    let ops = selected(d).iter().map(|k| Op::DropKey(k.id)).collect();
+    d.apply_ops(ops);
+    d.state.motion.selected.clear()
+}
+pub(super) fn curve(d: &mut Doc, c: Curve) {
+    let p = d.editor.project();
+    let mut ops = vec![];
+    for k in points(p).filter(|k| interpolates(&k.value)) {
+        let keys = p.keys(&k.addr());
+        let i = keys.partition_point(|x| x.time.compare(k.time).is_le());
+        let Some(next) = keys.get(i) else { continue };
+        let left = d.state.motion.selected.contains(&k.id);
+        let right = d.state.motion.selected.contains(&next.id);
+        if !left && !right {
+            continue;
+        }
+        let mut k = k.clone();
+        k.curve = if let Curve::Bezier([a, b]) = c {
+            let [u, v] = match k.curve {
+                Curve::Bezier(x) => x,
+                _ => [[0.33, 0.33], [0.67, 0.67]],
+            };
+            Curve::Bezier([if left { a } else { u }, if right { b } else { v }])
+        } else {
+            c
+        };
+        ops.push(Op::PutKey(k))
+    }
+    if !ops.is_empty() {
+        d.apply_ops(ops)
+    }
+}
+pub(super) fn bounds(p: &Project, keys: &[Point]) -> (f64, f64) {
+    keys.iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), k| {
+            (lo.min(key_time(p, k)), hi.max(key_time(p, k)))
+        })
+}
+pub(super) fn transform(
+    d: &mut Doc,
+    mut keys: Vec<Point>,
+    delta: f64,
+    pivot: Option<f64>,
+    copy: bool,
+    preview: bool,
+) {
+    clear_collision(d);
+    let p = d.editor.project();
+    let f = fps(p);
+    if !copy && pivot.is_none() {
+        loop {
+            let n = keys.len();
+            for k in points(p) {
+                if let Some(parent) = k.accent.as_ref().and_then(|a| a.after)
+                    && keys.iter().any(|x| x.id == parent)
+                    && !keys.iter().any(|x| x.id == k.id)
+                {
+                    keys.push(k.clone())
+                }
+            }
+            if n == keys.len() {
+                break;
+            }
+        }
+    }
+    let linked = keys
+        .iter()
+        .any(|k| k.accent.as_ref().is_some_and(|a| a.after.is_some()))
+        && pivot.is_none()
+        && !copy;
+    let moving: Vec<_> = keys.iter().map(|k| k.id).collect();
+    let (lo, hi) = bounds(p, &keys);
+    let span = if pivot == Some(lo) { hi - lo } else { lo - hi };
+    let scale = if pivot.is_some() {
+        (1. + delta / span).max(0.)
+    } else {
+        1.
+    };
+    let mut taken = std::collections::BTreeSet::new();
+    for k in &mut keys {
+        let t = key_time(p, k);
+        let at = pivot.map_or(t + delta, |a| a + (t - a) * scale);
+        let frame = (at * f).round();
+        let time = if linked {
+            t + (delta * f).round() / f
+        } else {
+            frame / f
+        } * p.motion_factor(k.target, "motion.speed");
+        if time < 0.
+            || !taken.insert((k.addr(), time.to_bits()))
+            || p.keys(&k.addr())
+                .iter()
+                .any(|x| x.time.seconds() == time && (copy || !moving.contains(&x.id)))
+        {
+            d.cancel_preview();
+            d.error = COLLISION.into();
+            return;
+        }
+        k.time = time.into();
+        if copy {
+            if let Some(a) = &mut k.accent {
+                a.name.clear();
+                a.after = None;
+            }
+            k.id = 0
+        }
+    }
+    keys.sort_by(|a, b| a.time.compare(b.time));
+    if delta > 0. {
+        keys.reverse()
+    }
+    let ops = keys.into_iter().map(Op::PutKey).collect();
+    if preview {
+        d.preview_ops(ops)
+    } else {
+        d.apply_ops(ops)
+    }
+}
+pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
+    ui.horizontal(|ui| {
+        if ui.button("節目と姿勢").clicked() {
+            d.state.motion.beats = true;
+            d.state.motion.graph = 0;
+        }
+        let selection = selected(d);
+        let continuous = selection
+            .iter()
+            .any(|k| interpolates(&k.value) && d.editor.project().keys(&k.addr()).len() > 1);
+        ui.add_enabled_ui(continuous, |ui| {
+            for (label, c) in [
+                ("保持", Curve::Hold),
+                ("直線", Curve::Linear),
+                ("緩急  F9", EASE),
+                ("ゆっくり出る", Curve::Bezier([[0.42, 0.], [1., 1.]])),
+                ("ゆっくり止まる", Curve::Bezier([[0., 0.], [0.58, 1.]])),
+            ] {
+                if ui.button(label).clicked() {
+                    curve(d, c)
+                }
+            }
+        });
+        ui.separator();
+        ui.add_enabled_ui(!selection.is_empty(), |ui| {
+            if ui.button("コピー").clicked() {
+                copy_selected(d);
+            }
+            if ui.button("削除").clicked() {
+                delete(d)
+            }
+        });
+        if ui
+            .add_enabled(!d.state.motion.copy.is_empty(), Button::new("貼り付け"))
+            .clicked()
+        {
+            paste(d)
+        }
+        ui.separator();
+        let m = &mut d.state.motion;
+        m.zoom = m.zoom.max(1.);
+        ui.label("時間軸");
+        ui.add(
+            Slider::new(&mut m.zoom, 1.0..=64.)
+                .logarithmic(true)
+                .show_value(false),
+        );
+        if ui.button("全体").clicked() {
+            m.zoom = 1.;
+            m.offset = 0.;
+        }
+    });
+}
+fn name(p: &Project, a: &Addr) -> String {
+    let title = match p.read_value(&a.0.at("name")) {
+        Ok(Value::Text(s)) if !s.is_empty() => s,
+        _ => format!(
+            "{} {}",
+            match a.0.0 {
+                Kind::Object => "物体",
+                Kind::Light => "光",
+                Kind::Camera => "カメラ",
+                Kind::Layer => "レイヤー",
+                Kind::Material => "材質",
+                _ => "項目",
+            },
+            a.0.1
+        ),
+    };
+    format!("{}　{}", title, lookup(a).map_or("値", |f| f.label))
+}
+pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
+    let p = d.editor.project();
+    let mut rows: Vec<_> = points(p).map(Point::addr).collect();
+    rows.dedup();
+    if rows.is_empty() {
+        ui.weak("設定で動かしたい値の横の◇を押します。");
+        return;
+    }
+    if d.state.motion.graph > 0 {
+        graph(d, ui);
+        return;
+    }
+    let total = duration(p).max(points(p).map(|k| key_time(p, k)).fold(0., f64::max));
+    let f = fps(p);
+    let m = &mut d.state.motion;
+    let (r, res) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+    let left = r.left() + 175.;
+    let w = (r.right() - left - 12.).max(1.);
+    if res.dragged_by(PointerButton::Secondary) {
+        m.offset -= res.drag_delta().x;
+    }
+    m.offset = m.offset.clamp(0., w * (m.zoom.max(1.) - 1.));
+    let px = w * m.zoom.max(1.) / total as f32;
+    let reveal = m.reveal.take();
+    if reveal.is_some() {
+        let now = p.workspace.time as f32 * px;
+        if now < m.offset || now > m.offset + w {
+            m.offset = (now - w / 2.).clamp(0., w * (m.zoom.max(1.) - 1.));
+        }
+    }
+    let origin = left - m.offset;
+    let x = |t: f64| origin + t as f32 * px;
+    let painter = ui.painter_at(r);
+    let body = Rect::from_min_max(pos2(left - 8., r.top()), r.max);
+    let g = ui.painter_at(body);
+    if let Some([start, end]) = m.range.filter(|[_, end]| *end <= duration(p)) {
+        let band = Rect::from_min_max(pos2(x(start), r.top()), pos2(x(end), r.bottom()));
+        g.rect_filled(band, 0, DARK.linear_multiply(0.07));
+        g.hline(band.x_range(), r.top() + 1., Stroke::new(2., DARK));
+    }
+    let font = FontId::proportional(12.);
+    let y = r.top() + 21.;
+    let step = (total / (w / 70.) as f64 / m.zoom.max(1.) as f64 * f)
+        .ceil()
+        .max(1.)
+        / f;
+    for i in 0..=(w / 60.) as usize + 2 {
+        let t = ((m.offset / px) as f64 / step).ceil() * step + i as f64 * step;
+        if t > total || x(t) > r.right() - 38. {
+            break;
+        }
+        let xx = x(t);
+        g.vline(xx, r.y_range(), Stroke::new(1., PANEL));
+        g.text(
+            pos2(xx + 3., r.top()),
+            Align2::LEFT_TOP,
+            format!("{t:.2}"),
+            font.clone(),
+            DARK,
+        );
+    }
+    let mut hits = vec![];
+    let scroll_id = res.id.with("rows");
+    let mut scroll = ui.data(|s| s.get_temp::<f32>(scroll_id).unwrap_or(0.));
+    if let Some(i) = reveal.and_then(|a| rows.iter().position(|row| *row == a)) {
+        let top = i as f32 * 25.;
+        scroll = scroll.min(top).max(top + 25. - (r.bottom() - y));
+    }
+    if res.hovered() {
+        scroll -= ui.input(|i| i.smooth_scroll_delta.y)
+    }
+    scroll = scroll.clamp(0., (rows.len() as f32 * 25. - r.height() + 21.).max(0.));
+    ui.data_mut(|s| s.insert_temp(scroll_id, scroll));
+    let mut clip = r;
+    clip.min.y = y;
+    let labels = painter.with_clip_rect(clip);
+    let tracks = g.with_clip_rect(clip.intersect(body));
+    let mut select = None;
+    for (i, a) in rows.iter().enumerate() {
+        let cy = y + i as f32 * 25. + 12. - scroll;
+        if cy < y - 12. || cy > r.bottom() + 12. {
+            continue;
+        }
+        labels.hline(r.x_range(), cy - 12., Stroke::new(1., PANEL));
+        let label = name(p, a);
+        labels
+            .with_clip_rect(clip.intersect(Rect::from_min_max(r.min, pos2(left - 10., r.bottom()))))
+            .text(
+                pos2(r.left() + 5., cy),
+                Align2::LEFT_CENTER,
+                &label,
+                font.clone(),
+                DARK,
+            );
+        if res.clicked()
+            && res
+                .interact_pointer_pos()
+                .is_some_and(|q| q.x < left - 8. && (q.y - cy).abs() < 12.)
+        {
+            select = Some(a.0)
+        }
+        for k in timeline(d).keys(a) {
+            let c = pos2(x(key_time(p, k)), cy);
+            if !body.contains(c) {
+                continue;
+            }
+            hits.push((k.id, c));
+            if let Some(ac) = &k.accent {
+                if !ac.name.is_empty() {
+                    let right = c.x + 90. < r.right();
+                    tracks.text(
+                        c + vec2(if right { 10. } else { -10. }, 0.),
+                        if right {
+                            Align2::LEFT_CENTER
+                        } else {
+                            Align2::RIGHT_CENTER
+                        },
+                        &ac.name,
+                        font.clone(),
+                        DARK,
+                    );
+                }
+                if ac.after.is_some() {
+                    tracks.circle_stroke(c, 9., Stroke::new(1.5, RED));
+                }
+            }
+            let color = if d.state.motion.selected.contains(&k.id) {
+                RED
+            } else {
+                DARK
+            };
+            tracks.add(Shape::convex_polygon(
+                vec![
+                    c - vec2(6., 0.),
+                    c - vec2(0., 7.),
+                    c + vec2(6., 0.),
+                    c + vec2(0., 7.),
+                ],
+                color,
+                Stroke::NONE,
+            ));
+        }
+    }
+    let cursor = x(p.workspace.time);
+    g.vline(cursor, y..=r.bottom(), Stroke::new(1.5, RED));
+    let (lo, hi) = bounds(p, &selected(d));
+    // 秒数にかからない位置に置き、伸縮の取っ手と重なるときは取っ手を優先する。
+    if lo >= hi || [lo, hi].iter().all(|&t| (x(t) - cursor).abs() >= 8.) {
+        g.circle_filled(pos2(cursor, y - 3.), 3., RED);
+    }
+    if lo < hi {
+        for t in [lo, hi] {
+            g.rect_filled(
+                Rect::from_center_size(pos2(x(t), y - 3.), vec2(8., 7.)),
+                1,
+                RED,
+            );
+        }
+    }
+    if let Some(id) = select {
+        d.select([id]);
+        return;
+    }
+    let m = &mut d.state.motion;
+    if res.drag_stopped() {
+        m.drag = None
+    }
+    let Some(q) = res.interact_pointer_pos() else {
+        return;
+    };
+    if res.clicked() || res.drag_started_by(PointerButton::Primary) {
+        let start = ui.input(|i| i.pointer.press_origin()).unwrap_or(q);
+        let mods = ui.input(|i| i.modifiers);
+        let edge = [(lo, hi), (hi, lo)].into_iter().find(|(t, _)| {
+            lo < hi && (x(*t) - start.x).abs() < 7. && (start.y - y + 3.).abs() < 6.
+        });
+        m.drag = Some(if let Some((_, pivot)) = edge {
+            Drag::Move(start, Some(pivot), false)
+        } else if start.y < y {
+            Drag::Scrub
+        } else if let Some(&(id, _)) = hits.iter().find(|(_, c)| c.distance(start) < 9.) {
+            if !m.selected.contains(&id) {
+                if !mods.shift {
+                    m.selected.clear()
+                }
+                m.selected.push(id)
+            } else if mods.shift && res.clicked() {
+                m.selected.retain(|x| *x != id)
+            } else if res.clicked() {
+                m.selected = vec![id]
+            }
+            Drag::Move(start, None, mods.alt)
+        } else {
+            if !mods.shift {
+                m.selected.clear()
+            }
+            Drag::Box(start, m.selected.clone())
+        });
+    }
+    if res.dragged_by(PointerButton::Primary) || res.clicked() {
+        match &m.drag {
+            Some(Drag::Scrub) => seek(d, (((q.x - origin) / px) as f64 * f).round() / f),
+            Some(Drag::Box(start, old)) => {
+                let area = Rect::from_two_pos(*start, q);
+                g.rect_filled(area, 0, RED.gamma_multiply(0.14));
+                m.selected = old.clone();
+                for (id, c) in hits {
+                    if area.contains(c) && !m.selected.contains(&id) {
+                        m.selected.push(id)
+                    }
+                }
+            }
+            Some(Drag::Move(start, pivot, copy)) if !res.clicked() => {
+                let args = (((q.x - start.x) / px) as f64, *pivot, *copy);
+                transform(d, selected(d), args.0, args.1, args.2, true)
+            }
+            _ => {}
+        }
+    }
+}
+
+fn interpolates(value: &Value) -> bool {
+    matches!(
+        value,
+        Value::Number(_) | Value::Vec2(_) | Value::Vec3(_) | Value::Color(_)
+    )
+}
+
+fn graph(d: &mut Doc, ui: &mut Ui) {
+    let p = timeline(d);
+    let Some(k) = points(p).find(|k| d.state.motion.selected.contains(&k.id)) else {
+        if ui.button("時間軸でキーを選ぶ").clicked() {
+            d.state.motion.graph = 0;
+        }
+        return;
+    };
+    let keys = p.keys(&k.addr());
+    if keys.len() < 2 {
+        ui.weak("別の時刻で値を変えると、間の変化を調整できます。");
+        return;
+    }
+    let index = keys
+        .iter()
+        .position(|v| v.id == k.id)
+        .unwrap()
+        .min(keys.len() - 2);
+    let mut start = keys[index].clone();
+    let end = &keys[index + 1];
+    let speed = d.state.motion.graph == 2;
+    let mut h = match start.curve {
+        Curve::Bezier(h) => h,
+        _ => [[0.33, 0.33], [0.67, 0.67]],
+    };
+    let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+    let mut plot = rect.shrink2(vec2(22., 14.));
+    plot.min.y += 9.;
+    let g = ui.painter_at(rect);
+    g.rect_filled(rect, 3, WHITE);
+    for n in 0..=4 {
+        g.hline(
+            plot.x_range(),
+            plot.top() + plot.height() * n as f32 / 4.,
+            Stroke::new(1., PANEL),
+        );
+    }
+    let at = |x: f64, y: f64| {
+        pos2(
+            plot.left() + plot.width() * x as f32,
+            plot.bottom() - plot.height() * y as f32,
+        )
+    };
+    let coord = |t: f64, i: usize| {
+        let u = 1. - t;
+        let a = h[0][i];
+        let b = h[1][i];
+        (
+            3. * u * u * t * a + 3. * u * t * t * b + t * t * t,
+            3. * (u * u * a + 2. * u * t * (b - a) + t * t * (1. - b)),
+        )
+    };
+    let discrete = !interpolates(&start.value);
+    let line = if discrete || start.curve == Curve::Hold {
+        vec![at(0., 0.), at(1., 0.), at(1., 1.)]
+    } else {
+        (0..=160)
+            .map(|i| {
+                let t = i as f64 / 160.;
+                let (x, dx) = coord(t, 0);
+                let (y, dy) = coord(t, 1);
+                at(x, if speed { dy / (3. * dx.max(0.001)) } else { y })
+            })
+            .collect()
+    };
+    g.add(Shape::line(line, Stroke::new(2.5, DARK)));
+    g.text(
+        rect.left_top() + vec2(6., 2.),
+        Align2::LEFT_TOP,
+        format!(
+            "{}　{:.2} → {:.2} 秒　{}",
+            name(p, &k.addr()),
+            key_time(p, &start),
+            key_time(p, end),
+            if discrete {
+                "切り替え"
+            } else if speed {
+                "平均の速さを1とした倍率（上端は3倍）"
+            } else {
+                "始めから終わりまでの変化"
+            }
+        ),
+        FontId::proportional(12.),
+        DARK,
+    );
+    if discrete || speed || start.curve == Curve::Hold {
+        return;
+    }
+    for i in 0..2 {
+        let c = at(h[i][0], h[i][1]);
+        g.line_segment([at(i as f64, i as f64), c], Stroke::new(1., RED));
+        g.circle_filled(c, 5., RED);
+        let r = ui.interact(
+            Rect::from_center_size(c, vec2(20., 20.)),
+            ui.scope_id().with(("handle", i)),
+            Sense::drag(),
+        );
+        if r.dragged()
+            && let Some(q) = r.interact_pointer_pos()
+        {
+            let x = ((q.x - plot.left()) / plot.width()).clamp(0., 1.) as f64;
+            h[i] = [
+                if i == 0 {
+                    x.min(h[1][0])
+                } else {
+                    x.max(h[0][0])
+                },
+                ((plot.bottom() - q.y) / plot.height()).clamp(0., 1.) as f64,
+            ];
+            start.curve = Curve::Bezier(h);
+            d.preview_ops(vec![Op::PutKey(start)]);
+            return;
+        }
+    }
+}
+pub(super) fn copy_selected(d: &mut Doc) -> bool {
+    let keys = selected(d);
+    if keys.is_empty() {
+        return false;
+    }
+    d.state.motion.copy = keys;
+    true
+}
+pub(super) fn paste(d: &mut Doc) {
+    let keys = d.state.motion.copy.clone();
+    let delta = d.editor.project().workspace.time - bounds(d.editor.project(), &keys).0;
+    transform(d, keys, delta, None, true, false)
+}

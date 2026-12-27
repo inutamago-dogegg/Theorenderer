@@ -48,7 +48,7 @@
 
 |対象|実装と判定|試験|
 |---|---|---|
-|R7・R9 の同時編集|core/src/storage.rs の Writer::open と Lease が読み込み前から最後の書き込みまで OS の排他ロックを保持する。app/src/ui.rs の open は移動先を確保してから元の作品を離れる。使用中の通知を出し、現在の絵を維持する|review_exclusive、review_paths_and_copy、crash_and_recover|
+|R7・R9 の同時編集|core/src/storage.rs の Writer::open と Lease が読み込み前から最後の書き込みまで OS の排他ロックを保持する。app/src/ui.rs の open は移動先を確保してから元の作品を離れる。使用中の通知を出し、現在の絵を維持する|review_exclusive、review_paths_and_copy、crash_and_recover、reopen_with_cloned_descriptors（未実行）|
 |R7 の競合と R10 の読み取り|保存、続き、画面設定の入口を前回と照合。変更時は上書きせずコピーを選べる。CLI は編集ロックを取らずに描画できる|review_external、review_changed_recovery、cli_matches_screen|
 |R1 の作品一覧|app/src/ui.rs の home で行を絞り、app/src/ui/preview.rs で非同期に面積平均を取る。スクロール前後の GPU テクスチャ寸法、枚数と解放、半透明の斜線を検査|review_cards、review_card_edges、shots、再生の edit-list|
 |R4 の取り消し|app/src/ui/doc.rs の settings・commit_opacity でプレビューと履歴の確定を分ける。core/src/lib.rs の Editor::edit で同値の編集を除外。数値入力、矢印キー、名前、並べ替え、表示、道具の設定を確認|review_opacity、review_cancel_noop_tools、review_keyboard_numeric、review_name_order_visibility、review_unchanged_history|
@@ -92,3 +92,17 @@ near_yellows で青だけが1違う2色を交互に描き、Alt で取った色�
 - render は Windows で DXIL、Linux と Mac で SPIR-V を使う。tests/shaders.mjs と render/tests/probe.rs が変換物と HLSL の照合、Naga の検証を担当する。Windows のみ実測。
 - app/tests/cli.rs の portable_project は Windows の予約名、区切り、末尾のピリオドを含む表示名と Sky、sky の2層を使う。外側のフォルダは project、内部はアプリの固定名。CI の exchange で互いのフォルダを開いて PNG を再描画する。合成は同じ整数演算で、丸め差を許す理由がないため RGBA 完全一致を提案し、試験もこれを要求する。OS 間の実測は未検証。
 - core/src/storage.rs の排他は File::try_lock、公開は書き込み・sync_all・再読後の rename。Unix では公開前後にディレクトリも同期する。Windows の故障注入・強制終了試験は成功。Unix のロックと耐障害性は未検証。
+
+## F6　送る物を選び、返事の一部を残す
+
+- 45・118　assist の Draft で物、項目、絵を外す。filtered_data と boundaries で除外した名前、値、共有材質の継承、絵、許可の上限を確認する。
+- 6・7・119　runner の Provider と tree を fake_process で通す。続き先、即時保存、切断、形の崩れ、利用枠、子と孫の取りやめを調べる。
+- 44・46・120〜123　reply と compare で手付けキー、光、効果、線、追加、置換、固定、競合を調べる。partial_and_conflict で保存した案を開き、一項目だけ採用して一度で戻す。
+- 65・117　今回の入口は差の一覧と外の会話への文の受け渡しまで。左右の同期と接続中の会話への直接送信は対象外。
+
+## 白紙から二枚を仕上げる
+
+球を動かしてから筆で加筆する。比較と編集を往復しても元の物に戻れること、Escで描きかけを残さず、層を並べ替えて取り消せることを mixed_selection_cancel_and_order で確認する。 [操作と途中の絵](../docs/Theorenderer-Walkthrough.md)
+作品一覧で見本を読んで選べることを shots と walkthrough で、二枚の途中の構図を tests/night.txt、tests/birds.txt の stage で記録する。今回の追加分は未検証。
+
+- 白紙から二枚を作る（2回目、未実行）。drawing.rs の freehand_keeps_corners_and_pressure で折り返しと幅を保つ。replay の gallery と reopened、walkthrough の開いた直後と縮小図の表示後で層を見分けられるか確認する。

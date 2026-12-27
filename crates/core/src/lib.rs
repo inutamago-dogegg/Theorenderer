@@ -1,3 +1,4 @@
+pub mod drawing;
 mod stroke;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
@@ -10,9 +11,11 @@ mod variant;
 pub use edit::*;
 pub use variant::{Adoption, Variant};
 pub mod eval;
-pub use eval::{Cache, Frame, Source, evaluate};
+pub use eval::{Cache, Frame, Resolved, Source, evaluate};
+mod accent;
 pub mod fields;
 mod time;
+pub use accent::Accent;
 pub use model::*;
 pub use time::*;
 fn first_stage() -> Id {
@@ -88,6 +91,9 @@ impl Layer {
     pub fn pixel(&self, x: u32, y: u32) -> Pixel {
         let (k, i) = offset(x, y);
         self.tiles.get(&k).map_or([0; 4], |t| t[i])
+    }
+    pub fn clear_pixels(&mut self) {
+        self.tiles.clear()
     }
     pub fn tiles(&self) -> &Tiles {
         &self.tiles
@@ -270,6 +276,9 @@ impl Project {
         let mut at = Some(l.uid());
         let mut opacity = 255.;
         while let Some(id) = at {
+            if !self.layer(id)?.shown_at(f.time.seconds()) {
+                return Ok(0);
+            }
             if f.values.get(&id.at("visible")).ok_or(INVALID)?.value != Value::Bool(true) {
                 opacity = 0.;
                 break;
@@ -300,7 +309,7 @@ impl Project {
         {
             return Ok(self
                 .layers_in(stage)
-                .filter(|l| l.visible)
+                .filter(|l| l.visible && l.shown_at(time))
                 .map(|l| (l, self.opacity(l, time)))
                 .collect());
         }
@@ -309,7 +318,7 @@ impl Project {
         let mut out = vec![];
         for l in self
             .layers_in(stage)
-            .filter(|l| l.content == Content::Raster)
+            .filter(|l| matches!(l.content, Content::Raster | Content::Vector(_)))
         {
             let opacity = self.layer_opacity(f, l)?;
             if opacity > 0 {
@@ -325,7 +334,10 @@ impl Project {
         }
         let mut dst = if self.white { [255u32; 4] } else { [0; 4] };
         for (l, opacity) in self.screen_layers(self.workspace.time).ok()? {
-            let src = l.pixel(x, y);
+            let src = match &l.content {
+                Content::Vector(lines) => drawing::pixel(lines, [x as f64 + 0.5, y as f64 + 0.5]),
+                _ => l.screen_pixel(self.size(), x, y),
+            };
             let a = u32::from(src[3]) * u32::from(opacity);
             if a == 0 {
                 continue;
@@ -367,6 +379,7 @@ pub enum Edit {
     ChangeKey(u64, f64, f64),
 }
 struct Stroke {
+    grid: Option<f32>,
     layer: usize,
     brush: Brush,
     last: [f32; 2],

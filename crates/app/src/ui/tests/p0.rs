@@ -156,6 +156,7 @@ fn save_failure_and_reopen() {
     h.state_mut().picker.answers.push_back(Some(parent));
     click(&mut h, "別の場所にコピーを保存");
     wait(&mut h, |s| s.doc.is_none());
+    lock.unlock().unwrap();
     drop(lock);
     assert_eq!(
         storage::open(&path).unwrap().layers()[0].pixel(160, 100)[3],
@@ -339,7 +340,7 @@ fn shots() {
             [89, 118, 127],
             155.,
             vec![
-                [0., 235.],
+                [0., 260.],
                 [165., 191.],
                 [380., 309.],
                 [700., 211.],
@@ -347,18 +348,7 @@ fn shots() {
             ],
         ),
         ("湖", [44, 75, 89], 260., vec![[0., 426.], [800., 426.]]),
-        (
-            "光",
-            [245, 184, 119],
-            9.,
-            vec![
-                [465., 339.],
-                [571., 339.],
-                [490., 363.],
-                [547., 363.],
-                [508., 388.],
-            ],
-        ),
+        ("光", [245, 184, 119], 9., vec![[502., 312.], [548., 312.]]),
     ] {
         if name == "空" {
             e.edit(Edit::Rename(name.into())).unwrap()
@@ -372,6 +362,26 @@ fn shots() {
             e.line(*point).unwrap()
         }
         e.finish(false);
+        if name == "山" {
+            e.begin([0., 338.]).unwrap();
+            e.line([800., 338.]).unwrap();
+            e.finish(false);
+        }
+        if name == "光" {
+            for (x, y, width, diameter) in [
+                (527., 326., 75., 6.),
+                (516., 343., 53., 5.),
+                (530., 361., 104., 7.),
+                (519., 385., 68., 5.),
+                (541., 409., 42., 4.),
+                (513., 443., 92., 3.),
+            ] {
+                e.workspace().brush.diameter = diameter;
+                e.begin([x - width / 2., y]).unwrap();
+                e.line([x + width / 2., y]).unwrap();
+                e.finish(false);
+            }
+        }
     }
     storage::Writer::new(project.clone())
         .submit(e.project(), Mode::Create)
@@ -390,7 +400,10 @@ fn shots() {
             .with_pixels_per_point(scale)
             .with_size(vec2(1280., 800.))
             .build_ui_state(studio_ui, app);
-        for name in ["empty", "home", "new", "work", "commands", "blocked"] {
+        let mut other = None;
+        for name in [
+            "empty", "home", "new", "locked", "work", "commands", "blocked",
+        ] {
             match name {
                 "home" => {
                     h.state_mut().open(project.clone());
@@ -400,9 +413,18 @@ fn shots() {
                     h.state_mut().new_dialog();
                     h.state_mut().name = "朝の湖と山の向こうから昇る太陽の絵・第二稿".into();
                 }
+                "locked" => {
+                    key(&mut h, Key::Escape);
+                    other = Some(storage::Writer::open(project.clone()).unwrap().0);
+                    h.state_mut().open(project.clone());
+                    assert!(h.state().doc.is_none());
+                    assert!(h.state().error.contains("別のウィンドウ"));
+                }
                 "work" => {
                     key(&mut h, Key::Escape);
-                    h.state_mut().open(project.clone())
+                    drop(other.take().unwrap());
+                    h.state_mut().open(project.clone());
+                    assert!(h.state().doc.is_some());
                 }
                 "commands" => ctrl(&mut h, Key::K),
                 "blocked" => {
@@ -419,6 +441,7 @@ fn shots() {
                         .edit(Edit::Rename("光の反射と水面に映り込む太陽の光".into()));
                     h.state_mut().leave(Exit::Home);
                     wait(&mut h, |s| s.dialog == Some(Dialog::Blocked));
+                    lock.unlock().unwrap();
                     drop(lock);
                 }
                 _ => {}
@@ -442,6 +465,22 @@ fn shots() {
                 println!("scale={scale} heading={heading} empty={empty}");
             }
             let image = h.render().unwrap();
+            if matches!(name, "empty" | "home") {
+                let r = h.get_by_label("見本").rect().shrink(3.);
+                let bg = image
+                    .get_pixel((r.left() * scale) as u32, (r.center().y * scale) as u32)
+                    .0;
+                let mut best = 1.0_f32;
+                for y in (r.top() * scale) as u32..(r.bottom() * scale) as u32 {
+                    for x in (r.left() * scale) as u32..(r.right() * scale) as u32 {
+                        let ink = image.get_pixel(x, y).0;
+                        if ink[0] > bg[0] {
+                            best = best.max(contrast(bg, ink));
+                        }
+                    }
+                }
+                assert!(best >= 4.5, "見本 {scale}: {bg:?} {best}");
+            }
             if name == "work" {
                 for label in ["ブラシの太さ", "ブラシの不透明度", "レイヤーの不透明度"]
                 {
@@ -631,7 +670,7 @@ fn folder_cancel_invalid_and_create() {
 }
 
 // egui の手動補間は拡大用の指定しか見ないため、実画面と同じサンプラーを使う。
-fn screen_state() -> egui_wgpu::RenderState {
+pub(super) fn screen_state() -> egui_wgpu::RenderState {
     let options = egui_wgpu::RendererOptions {
         predictable_texture_filtering: false,
         ..egui_wgpu::RendererOptions::PREDICTABLE
@@ -1143,6 +1182,45 @@ fn layer_edge_scroll() {
     assert_eq!(doc(&h).editor.project().layers()[10].id, 11);
 }
 #[test]
+fn recovery_keeps_layer_name_editable_until_enter() {
+    let mut h = ready();
+    rename_first(&mut h);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(4);
+    h.event(Event::Text("山".into()));
+    h.step();
+    h.state_mut().doc.as_mut().unwrap().write(Mode::Recovery);
+    assert!(doc(&h).renaming);
+    assert_eq!(doc(&h).editor.project().layers()[0].name, "レイヤー1");
+    h.event(Event::Text("影".into()));
+    h.step();
+    key(&mut h, Key::Enter);
+    assert!(!doc(&h).renaming);
+    assert_eq!(doc(&h).editor.project().layers()[0].name, "山影");
+    ctrl(&mut h, Key::Z);
+    assert_eq!(doc(&h).editor.project().layers()[0].name, "レイヤー1");
+}
+
+#[test]
+fn recovery_during_layer_rename_keeps_input_open() {
+    let mut h = ready();
+    stroke(&mut h);
+    idle(&mut h);
+    rename_first(&mut h);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(4);
+    h.state_mut().doc.as_mut().unwrap().needs_write = true;
+    idle(&mut h);
+    assert!(doc(&h).renaming);
+    assert_eq!(doc(&h).editor.project().layers()[0].name, "レイヤー1");
+    h.event(Event::Text("山".into()));
+    h.step();
+    key(&mut h, Key::Enter);
+    assert!(!doc(&h).renaming);
+    assert_eq!(doc(&h).editor.project().layers()[0].name, "山");
+}
+
+#[test]
 fn rename_composition_shortcuts() {
     let mut h = ready();
     rename_first(&mut h);
@@ -1210,7 +1288,7 @@ fn thumbnails_only_changed() {
     });
     assert_eq!(ids(&h)[0], before[0]);
 }
-fn sample_at(h: &mut H, at: Pos2) {
+pub(super) fn sample_at(h: &mut H, at: Pos2) {
     h.hover_at(at);
     h.step();
     h.event(Event::ModifiersChanged(Modifiers::ALT));
