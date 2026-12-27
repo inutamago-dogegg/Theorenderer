@@ -672,11 +672,17 @@ impl Doc {
             && (split.fraction - self.auto_height).abs() < f32::EPSILON
         {
             self.auto_height = if self.screen_id() == "scene" && !scene::selected(self).is_empty() {
-                // タブと操作2行の下に、端の半端な行を除いても5行残す。
+                // タブ、余白、境目に加え、描画設定、追加、不透明度、計算の高さを取る。
+                // 一覧の高さは行単位で切り捨てるため、文字が高い環境でも5行分を先に残す。
+                let line = ui
+                    .text_style_height(&TextStyle::Body)
+                    .max(ui.text_style_height(&TextStyle::Button))
+                    .ceil();
+                let layers = 5. * 28. + 4. * (line + 2.).max(22.) + 56.;
                 // 時間を開いたときは、設定タブと分類の下に操作できる一行を残す。
                 let height = split.rect.height().max(1.);
                 let settings = if self.state.motion.open { 124. } else { 0. };
-                ((height - 270.).max(settings) / height).clamp(0.25, 0.61)
+                ((height - layers).max(settings) / height).clamp(0.25, 0.61)
             } else {
                 0.49
             };

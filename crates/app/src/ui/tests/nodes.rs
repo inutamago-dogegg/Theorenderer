@@ -1519,7 +1519,14 @@ fn join_layer_list() {
                 r.top() >= top && r.bottom() <= bottom
             })
             .count();
-        assert!(visible >= 5, "{width}: {visible}");
+        assert!(
+            rows.height() >= 5. * row.height(),
+            "{width}: 一覧 {rows:?} 選択行 {row:?}"
+        );
+        assert!(
+            visible >= 5,
+            "{width}: {visible}行 一覧 {rows:?} 選択行 {row:?}"
+        );
         for name in &names {
             let r = h.get_by_label(name.as_str()).rect();
             assert!(
