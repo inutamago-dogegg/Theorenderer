@@ -1203,6 +1203,7 @@ fn join_picture() {
         h.set_size(vec2(width as f32, height as f32));
         h.state_mut().doc.as_mut().unwrap().fit();
         h.run_steps(8);
+        drain(&h);
         h.render()
             .unwrap()
             .save(shots.join(format!("formula-{width}.png")))
@@ -1241,12 +1242,14 @@ fn join_picture() {
         click(&mut h, "全体を表示");
         assert!(h.query_all_by_label("線を外す").next().is_some());
         h.run_steps(6);
+        drain(&h);
         let right = h.render().unwrap();
         assert_eq!(right.dimensions(), (w, height));
         right.save(pairs.join(format!("after-{w}.png"))).unwrap();
         ctrl(&mut h, Key::Z);
         h.run_steps(8);
         assert!(before == output(&h));
+        drain(&h);
         let left = h.render().unwrap();
         left.save(pairs.join(format!("before-{w}.png"))).unwrap();
         let mut pair = image::RgbaImage::new(w * 2, height);
@@ -1446,6 +1449,7 @@ fn join_layer_list() {
     h.run_steps(4);
     h.event(Event::Text("目印".into()));
     h.step();
+    drain(&h);
     h.render()
         .unwrap()
         .save(out.join("layers-rename.png"))
@@ -1465,6 +1469,7 @@ fn join_layer_list() {
     let to = h.get_by_label("水面9").rect().center_bottom() - vec2(0., 3.);
     p0::drag(&mut h, from, to);
     assert_eq!(doc(&h).editor.project().layers()[10].name, "水面9");
+    drain(&h);
     h.render()
         .unwrap()
         .save(out.join("layers-reordered.png"))
@@ -1511,6 +1516,7 @@ fn join_layer_list() {
             let r = h.get_by_label(name.as_str()).rect();
             assert!(r.bottom() <= top + 3. || r.top() >= top, "{width}: {name}");
         }
+        drain(&h);
         let image = h.render().unwrap();
         assert_eq!(image.dimensions(), (width, height));
         image.save(out.join(format!("layers-{width}.png"))).unwrap();
@@ -1519,4 +1525,49 @@ fn join_layer_list() {
     assert!(doc(&h).editor.project().items(Kind::Wire).next().is_none());
     ctrl(&mut h, Key::Z);
     assert_eq!(height(h.state_mut().doc.as_mut().unwrap()).1, "計算");
+    h.set_size(vec2(1280., 800.));
+    h.run_steps(5);
+    h.get_by_label("振れ幅").scroll_to_me();
+    h.run_steps(15);
+    let input = doc(&h)
+        .editor
+        .project()
+        .items(Kind::Node)
+        .next()
+        .unwrap()
+        .id
+        .at("input");
+    let old = doc(&h).editor.project().read_value(&input).unwrap();
+    let start = h.get_by_label("振れ幅").rect().right_center() + vec2(22., 0.);
+    p0::drag(&mut h, start, start + vec2(32., 0.));
+    let before = doc(&h).editor.project().clone();
+    assert_ne!(before.read_value(&input).unwrap(), old);
+    super::references::open_wave_reference(&mut h);
+    key(&mut h, Key::Escape);
+    assert_eq!(doc(&h).screen_id(), "scene");
+    assert_eq!(doc(&h).selection(), [target]);
+    assert_eq!(doc(&h).editor.project().workspace.selected, 11);
+    let compared = doc(&h).editor.project().clone();
+    assert!(compared.layers() == before.layers());
+    assert_eq!(compared.read_value(&input), before.read_value(&input));
+    assert_eq!(compared.items(Kind::Reference).count(), 1);
+    ctrl(&mut h, Key::Z);
+    assert!(doc(&h).editor.project().same_art(&before));
+    ctrl(&mut h, Key::Y);
+    assert!(doc(&h).editor.project().same_art(&compared));
+    ctrl(&mut h, Key::S);
+    idle(&mut h);
+    let d = doc(&h);
+    assert!(d.error.is_empty(), "{}", d.error);
+    let saved = storage::open(&d.path).unwrap();
+    assert!(saved.same_art(d.editor.project()));
+    assert_eq!(saved.read_value(&input), before.read_value(&input));
+    assert_eq!(saved.workspace.selected, 11);
+    assert_eq!(saved.layers()[10].name, "水面9");
+    assert_eq!(saved.items(Kind::Reference).count(), 1);
+    assert!(
+        saved
+            .items(Kind::Wire)
+            .any(|w| w.address("to") == Ok(&target.at("position.y")))
+    );
 }

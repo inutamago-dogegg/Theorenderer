@@ -861,6 +861,7 @@ fn motion_beat_drag_screen() {
         let save = |h: &mut H, tag: &str| {
             h.state_mut().doc.as_mut().unwrap().saved_at = "2026/01/01 09:00".into();
             h.step();
+            drain(h);
             let image = h.render().unwrap();
             image.save(dir.join(format!("{tag}-{w}.png"))).unwrap();
             image
@@ -973,6 +974,21 @@ fn motion_beat_drag_screen() {
             doc(&h).editor.project().read_value(&length),
             before.read_value(&length)
         );
+        begin(&mut h, 1., 0.8);
+        assert_eq!(times(doc(&h).displayed()), [15, 24, 39, 54, 171]);
+        shift(&mut h, true);
+        assert_eq!(times(doc(&h).displayed()), [15, 24, 45, 60, 177]);
+        assert!((doc(&h).displayed().keys(&follow)[0].time.seconds() - 0.9).abs() < 1e-8);
+        shift(&mut h, false);
+        h.drop_at(at(0.8));
+        h.run_steps(3);
+        let earlier = doc(&h).editor.project();
+        assert_eq!(times(earlier), [15, 24, 39, 54, 171]);
+        assert!((earlier.keys(&follow)[0].time.seconds() - 0.9).abs() < 1e-8);
+        assert_eq!(earlier.keys(&opacity), before.keys(&opacity));
+        assert_eq!(earlier.read_value(&length), before.read_value(&length));
+        ctrl(&mut h, Key::Z);
+        assert_eq!(doc(&h).editor.project().motion_keys(), before.motion_keys());
         begin(&mut h, 1., 0.1);
         assert_eq!(times(doc(&h).displayed()), [15, 16, 31, 46, 163]);
         shift(&mut h, true);

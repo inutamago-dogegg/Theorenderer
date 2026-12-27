@@ -48,6 +48,42 @@ fn art() -> ColorImage {
 pub(super) fn pasted(h: &mut H) {
     paste_art(h, art());
 }
+pub(super) fn open_wave_reference(h: &mut H) {
+    // 別作品から一時棚に保存し、画面が棚を読み直すまで待つ。
+    let mut source = ready();
+    key(&mut source, Key::Num2);
+    let mut image = art();
+    image[(0, 0)] = Color32::from_rgb(17, 81, 137);
+    paste_art(&mut source, image);
+    let d = source.state_mut().doc.as_mut().unwrap();
+    let id = d.editor.project().items(Kind::Reference).next().unwrap().id;
+    d.apply_ops(vec![theo_core::Op::Set(
+        id.at("name"),
+        Value::Text("波の色".into()),
+    )]);
+    ctrl(&mut source, Key::S);
+    idle(&mut source);
+    assert!(doc(&source).error.is_empty(), "{}", doc(&source).error);
+    key(h, Key::Num2);
+    assert_eq!(doc(h).screen_id(), "references");
+    let row = "波の色　Theorenderer";
+    let start = Instant::now();
+    while h.query_by_label(row).is_none() {
+        assert!(start.elapsed() < Duration::from_secs(60), "{row}");
+        std::thread::sleep(Duration::from_millis(10));
+        h.step();
+    }
+    scroll_click(h, row);
+    wait(h, |app| app.doc.as_ref().unwrap().state.references.loaded());
+    view(h, "左右に並べる");
+    let d = doc(h);
+    let pixels = d
+        .state
+        .references
+        .preview_pixels(d.editor.project())
+        .unwrap();
+    assert_eq!(&pixels.get_pixel(0, 0).0[..3], &[17, 81, 137]);
+}
 fn paste_art(h: &mut H, image: ColorImage) {
     h.hover_at(pos2(310., 220.));
     h.step();
