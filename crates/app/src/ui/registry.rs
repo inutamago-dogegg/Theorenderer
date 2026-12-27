@@ -590,7 +590,18 @@ impl Doc {
                 }
                 if row.source != "置いた値" && !(self.state.motion.open && row.source == "キー")
                 {
-                    ui.label(row.source);
+                    let source = if row.field.kind == Kind::Object && row.field.name == "position.y"
+                    {
+                        match row.source {
+                            "計算＋手直し" => "動きに手直しあり",
+                            "計算" => "動きに合わせる",
+                            "キー＋手直し" => "キーの動きを手直し",
+                            other => other,
+                        }
+                    } else {
+                        row.source
+                    };
+                    ui.label(source);
                 }
                 for (_, action) in &reg.actions {
                     action(self, ui, row)

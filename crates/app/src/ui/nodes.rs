@@ -756,6 +756,26 @@ pub(super) fn height(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
                                 control = control.range(0.01..=86400.);
                             }
                             let response = ui.add(control);
+                            if key == "phase" {
+                                let key = response.id.with("height");
+                                let height = ui.clip_rect().height().round();
+                                let previous = ui.data_mut(|m| {
+                                    let old = m.get_temp::<(f32, bool)>(key);
+                                    m.insert_temp(
+                                        key,
+                                        (height, ui.clip_rect().contains(response.rect.center())),
+                                    );
+                                    old
+                                });
+                                if previous.is_some_and(|(old, visible)| visible && height < old)
+                                    && response.rect.bottom() > ui.clip_rect().bottom()
+                                {
+                                    response.scroll_to_me_animation(
+                                        None,
+                                        style::ScrollAnimation::none(),
+                                    );
+                                }
+                            }
                             if response.changed() && !ui.input(|i| i.key_pressed(Key::Escape)) {
                                 edits.push(Op::Set(node.at(key), Value::Number(v)));
                             }
@@ -773,18 +793,26 @@ pub(super) fn height(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
                     edits.push(Op::Set(id.at("enabled"), Value::Bool(on)));
                 }
             }
-            if let Some((id, _)) = wire {
+            if let Some((id, node)) = wire {
+                let wave = p.read_value(&node.at("op")) == Ok(Value::Choice("wave".into()));
                 ui.horizontal_wrapped(|ui| {
                     ui.label(if adjusted && !p.keys(&target).is_empty() {
-                        "外すとキー＋手直し"
+                        "キーの動きと手直しは残ります"
                     } else if adjusted {
-                        "外すと元の高さ＋手直し"
+                        "元の高さに手直しを残します"
                     } else if p.keys(&target).is_empty() {
-                        "外すと元の高さ"
+                        "元の高さに戻ります"
                     } else {
-                        "外すとキーの動き"
+                        "キーの動きに戻ります"
                     });
-                    if ui.button("線を外す").clicked() {
+                    if ui
+                        .button(if wave {
+                            "波で動かすのをやめる"
+                        } else {
+                            "高さの連動をやめる"
+                        })
+                        .clicked()
+                    {
                         edits.push(Op::Remove(id));
                     }
                 });
@@ -799,7 +827,7 @@ pub(super) fn height(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
             {
                 let active = wire.is_some_and(|(_, id)| id == n.id);
                 if ui
-                    .selectable_label(active, format!("波 {} → 高さ", i + 1))
+                    .selectable_label(active, format!("波 {} で上下させる", i + 1))
                     .clicked()
                     && !active
                 {

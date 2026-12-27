@@ -556,6 +556,9 @@ pub(super) fn add_menu(d: &mut Doc, ui: &mut Ui) {
     super::replay::mark("追加", &_button.response);
 }
 pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
+    ui.spacing_mut().interact_size.y = 21.;
+    ui.spacing_mut().button_padding.y = 1.;
+    ui.spacing_mut().item_spacing.y = 2.;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 1.;
         ui.spacing_mut().button_padding.x = 3.;
@@ -568,8 +571,8 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
     });
     ui.separator();
     let ids = selected(d);
-    ui.spacing_mut().scroll.dormant_handle_opacity = 0.85;
-    ui.spacing_mut().scroll.floating_width = 4.;
+    ui.spacing_mut().scroll.dormant_handle_opacity = 0.95;
+    ui.spacing_mut().scroll.floating_width = 6.;
     ScrollArea::vertical()
         .id_salt((d.state.scene.panel, &ids))
         .scroll_bar_visibility(
@@ -596,8 +599,26 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
             }
             if let [id] = ids.as_slice() {
                 ui.horizontal_wrapped(|ui| {
-                    let item = d.displayed().item(*id).unwrap();
-                    ui.strong(name(item));
+                    let mut title = name(d.displayed().item(*id).unwrap()).to_owned();
+                    ui.spacing_mut().item_spacing.x = 3.;
+                    ui.spacing_mut().button_padding.x = 3.;
+                    let width = (ui.available_width() - 120.).max(44.);
+                    if registry::draft(
+                        ui,
+                        &mut title,
+                        |ui, text| {
+                            ui.add(
+                                TextEdit::singleline(text)
+                                    .id(Id::unique("scene-object-name"))
+                                    .desired_width(width)
+                                    .font(TextStyle::Button),
+                            )
+                            .accessible_name("物の名前")
+                        },
+                        false,
+                    ) {
+                        d.apply_ops(vec![Op::Set(id.at("name"), Value::Text(title))]);
+                    }
                     if id.0 == Kind::Object {
                         ui.menu_button("形を差し替える", |ui| menu(d, ui, Some(*id)));
                     }
@@ -629,7 +650,11 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                     2
                 }
             });
+            let mut section = "";
             for row in rows {
+                if row.field.name == "name" && ids.len() == 1 {
+                    continue;
+                }
                 if !matches!(
                     row.field.name,
                     "shape"
@@ -645,6 +670,24 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                         | "bright"
                         | "duotone"
                 ) {
+                    let heading = if POS.contains(&row.field.name) {
+                        "位置"
+                    } else if ROT.contains(&row.field.name) {
+                        "向き"
+                    } else if SCALE.contains(&row.field.name) {
+                        "大きさ"
+                    } else {
+                        "その他"
+                    };
+                    let wave = row.field.name == "position.y"
+                        && matches!(row.source, "計算" | "計算＋手直し");
+                    if heading != section && !wave {
+                        if !section.is_empty() {
+                            ui.separator();
+                        }
+                        ui.strong(heading);
+                        section = heading;
+                    }
                     if matches!(row.field.name, "projection" | "type" | "color") {
                         look::fields(d, ui, &ids, &[row.field.name])
                     } else {
@@ -665,32 +708,18 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
             });
         });
 }
-pub(super) fn tree(d: &mut Doc, ui: &mut Ui) {
+pub(super) fn needs_reveal(d: &Doc) -> bool {
+    d.state.scene.scroll || selected(d).last().copied() != d.state.scene.listed_object
+}
+
+pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
     let ids = roots(d);
     let can_group = !ids.is_empty() && ids.iter().all(|x| x.0 == Kind::Object);
     let can_split = can_group
         && d.displayed()
             .items(Kind::Object)
             .any(|i| i.link("parent").is_some_and(|a| ids.contains(&a)));
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().button_padding.x = 3.;
-        ui.spacing_mut().item_spacing.x = 3.;
-        ui.strong("3Dの物");
-        if ui
-            .add_enabled(can_group, Button::new("組にする"))
-            .on_hover_text("Ctrl+G")
-            .clicked()
-        {
-            group(d, false)
-        }
-        if ui
-            .add_enabled(can_split, Button::new("組を解く"))
-            .on_hover_text("Ctrl+Shift+G")
-            .clicked()
-        {
-            group(d, true)
-        }
-    });
+
     let p = d.displayed();
     let s = p.selected_stage();
     let mut items: Vec<_> = [Kind::Object, Kind::Camera, Kind::Light]
@@ -711,55 +740,139 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui) {
         .collect();
     items.sort_by(|a, b| a.0.cmp(&b.0));
     let sel = selected(d);
-    let current = sel.first().copied();
+    let current = sel.last().copied();
     // 同じ物を選んだまま欄を縮めても、その行が一覧の外に残らないようにする。
     let height = ui.clip_rect().height().round();
     let reveal = current != d.state.scene.listed_object || height < d.state.scene.list_height;
     d.state.scene.list_height = height;
     d.state.scene.listed_object = current;
-    ui.scope(|ui| {
-        for (path, id, title, visible, fixed) in items {
-            ui.push_id(id, |ui| {
-                ui.horizontal(|ui| {
-                    if id.0 == Kind::Object {
-                        for (key, flag, on, off) in [
-                            ("visible", visible, "隠す", "表示"),
-                            ("fixed", fixed, "解除", "固定"),
-                        ] {
-                            let kind = if key == "visible" {
-                                doc::layers::Icon::Eye(flag)
-                            } else {
-                                doc::layers::Icon::Lock(flag)
-                            };
-                            if doc::layers::icon(
-                                ui,
-                                kind,
-                                &format!("{}を{}", title, if flag { on } else { off }),
-                                true,
-                            )
-                            .clicked()
-                            {
-                                d.apply_ops(vec![Op::Set(id.at(key), Value::Bool(!flag))])
-                            }
-                        }
-                    }
-                    ui.add_space((path.len() - 1).min(5) as f32 * 9.);
-                    let r = ui
-                        .add(Button::selectable(sel.contains(&id), &title).truncate())
-                        .on_hover_text(&title);
-                    if (sel.contains(&id) && d.state.scene.scroll)
-                        || (reveal && current == Some(id))
-                    {
-                        r.scroll_to_me(None);
-                        d.state.scene.scroll = false;
-                    }
-                    if r.clicked() {
-                        choose(d, id, ui.input(|i| i.modifiers.shift), r.double_clicked())
-                    }
-                })
-            });
+    if current.is_none() {
+        d.state.scene.scroll = false;
+    }
+    for (path, id, title, visible, fixed) in items {
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
+        let active = sel.contains(&id);
+        let painter = ui.painter_at(rect);
+        if active {
+            painter.rect_filled(rect, 0, Color32::from_rgb(255, 229, 202));
+            painter.rect_filled(Rect::from_min_size(rect.min, vec2(3., row_h)), 0, RED);
         }
-    });
+        painter.hline(
+            rect.x_range(),
+            rect.bottom(),
+            Stroke::new(1., Color32::from_gray(181)),
+        );
+        let at = rect.left_center();
+        if id.0 == Kind::Object {
+            for (x, key, flag, on, off, kind) in [
+                (
+                    18.,
+                    "visible",
+                    visible,
+                    "隠す",
+                    "表示",
+                    doc::layers::Icon::Eye(visible),
+                ),
+                (
+                    45.,
+                    "fixed",
+                    fixed,
+                    "解除",
+                    "固定",
+                    doc::layers::Icon::Lock(fixed),
+                ),
+            ] {
+                let mut area = ui.new_child(
+                    UiBuilder::new()
+                        .id_salt((id, key))
+                        .max_rect(Rect::from_center_size(at + vec2(x, 0.), vec2(27., 26.))),
+                );
+                if doc::layers::icon(
+                    &mut area,
+                    kind,
+                    &format!("{}を{}", title, if flag { on } else { off }),
+                    true,
+                )
+                .clicked()
+                {
+                    d.apply_ops(vec![Op::Set(id.at(key), Value::Bool(!flag))]);
+                }
+            }
+        }
+        let x = 75. + (path.len() - 1).min(5) as f32 * 9.;
+        let pen = Stroke::new(1., Color32::from_gray(146));
+        painter.line_segment([at + vec2(x, -row_h / 2.), at + vec2(x, 0.)], pen);
+        painter.line_segment([at + vec2(x, 0.), at + vec2(x + 12., 0.)], pen);
+        let actions = active && (can_split || (can_group && ids.len() >= 2));
+        let right = rect.right() - if actions { 32. } else { 5. };
+        let text_at = at + vec2(x + 18., 0.);
+        painter.text(
+            text_at,
+            Align2::LEFT_CENTER,
+            fitted(ui, &title, (right - text_at.x).max(0.), 13.),
+            FontId::proportional(13.),
+            DARK,
+        );
+        let r = ui.interact(
+            Rect::from_min_max(rect.min + vec2(59., 0.), pos2(right, rect.bottom())),
+            ui.scope_id().with(("object", id)),
+            Sense::click(),
+        );
+        r.widget_info(|| WidgetInfo::labeled(Role::Button, true, &title));
+        if current == Some(id) && (reveal || d.state.scene.scroll) {
+            // 選んだ物の上に残せる行を数え、先頭の行を不透明度の下に揃える。
+            let above = ((rect.top() - ui.clip_rect().top()) / row_h)
+                .round()
+                .clamp(0., (height / row_h).floor().max(1.) - 1.);
+            ui.scroll_to_rect(
+                rect.translate(vec2(0., -above * row_h)),
+                Some(eframe::egui::Align::Min),
+            );
+            d.state.scene.scroll = false;
+        }
+        if r.clicked() {
+            // 不透明度と「…」も、選んだ物が入っている層に合わせる。
+            d.editor.workspace().selected = layer_id;
+            choose(d, id, ui.input(|i| i.modifiers.shift), r.double_clicked());
+        }
+        if actions {
+            r.context_menu(|ui| {
+                if can_group
+                    && ids.len() >= 2
+                    && ui.button("組にする").on_hover_text("Ctrl+G").clicked()
+                {
+                    group(d, false);
+                    ui.close();
+                }
+                if can_split
+                    && ui
+                        .button("組を解く")
+                        .on_hover_text("Ctrl+Shift+G")
+                        .clicked()
+                {
+                    group(d, true);
+                    ui.close();
+                }
+            });
+            if current == Some(id) {
+                let split = ids.len() == 1;
+                let label = if split {
+                    "組を解く"
+                } else {
+                    "組にする"
+                };
+                let button = ui.place(
+                    Rect::from_center_size(rect.right_center() - vec2(17., 0.), vec2(26., 24.)),
+                    Button::new(if split { "−" } else { "＋" }),
+                );
+                button.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+                if button.on_hover_text(label).clicked() {
+                    group(d, split);
+                }
+            }
+        }
+        r.on_hover_text(title);
+    }
 }
 fn menu(d: &mut Doc, ui: &mut Ui, old: Option<Obj>) {
     ui.set_width(268.);

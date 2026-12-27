@@ -529,7 +529,7 @@ fn shots() {
     }
 }
 
-fn drag(h: &mut H, from: Pos2, to: Pos2) {
+pub(super) fn drag(h: &mut H, from: Pos2, to: Pos2) {
     h.hover_at(from);
     h.run_steps(2);
     h.drag_at(from);
@@ -1733,10 +1733,10 @@ fn audit_band() {
         ] {
             key(&mut h, key_code);
             assert_eq!(positions, fixed(&h));
-            assert_eq!(
-                h.query_all_by_label("不透明度").count(),
-                usize::from(key_code != Key::H)
-            );
+            let opacity: Vec<_> = h.query_all_by_label("不透明度").map(|n| n.rect()).collect();
+            let in_band = opacity.iter().filter(|r| r.bottom() < 90.).count();
+            assert_eq!(in_band, usize::from(key_code != Key::H));
+            assert_eq!(opacity.len() - in_band, 1);
             assert!(h.query_by_label("制作").is_none());
             assert_eq!(h.query_by_label("色を選ぶ").is_some(), key_code == Key::B);
             for tool in ["ブラシ", "消しゴム"] {
