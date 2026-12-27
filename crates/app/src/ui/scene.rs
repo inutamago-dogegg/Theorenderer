@@ -32,7 +32,7 @@ const SHAPES: [(&str, &str); 6] = [
 const POS: [&str; 3] = ["position.x", "position.y", "position.z"];
 const ROT: [&str; 3] = ["rotation.x", "rotation.y", "rotation.z"];
 const SCALE: [&str; 3] = ["scale.x", "scale.y", "scale.z"];
-fn selected(d: &Doc) -> Vec<Obj> {
+pub(super) fn selected(d: &Doc) -> Vec<Obj> {
     d.selection()
         .into_iter()
         .filter(|id| {
@@ -114,11 +114,16 @@ fn camera(id: Obj, s: Obj) -> Item {
         .with("name", Value::Text("カメラ".into()))
         .with("position.z", Value::Number(6.))
 }
-fn insert(d: &mut Doc, mut item: Item, replace: Option<Obj>) {
+fn insert(d: &mut Doc, item: Item, replace: Option<Obj>) {
+    insert_with(d, item, replace, vec![])
+}
+pub(super) fn insert_generated(d: &mut Doc, item: Item, ops: Vec<Op>) {
+    insert_with(d, item, None, ops)
+}
+fn insert_with(d: &mut Doc, mut item: Item, replace: Option<Obj>, mut ops: Vec<Op>) {
     let p = d.editor.project();
     let s = p.selected_stage();
     let id = item.id;
-    let mut ops = vec![];
     if let Some(old) = replace {
         if old.0 != Kind::Object || p.item(old).is_err() {
             return;
@@ -179,7 +184,9 @@ fn insert(d: &mut Doc, mut item: Item, replace: Option<Obj>) {
             }
         });
         for (k, x) in POS.into_iter().zip(at.to_array()) {
-            item.values.insert(k.into(), Value::Number(x as f64));
+            item.values
+                .entry(k.into())
+                .or_insert(Value::Number(x as f64));
         }
     }
     if matches!(item.values.get("part"),Some(Value::Text(part)) if part=="空へ続く階段") {
@@ -460,6 +467,8 @@ pub struct State {
     painter: Option<render::scene::Painter>,
     thumbs: HashMap<usize, TextureHandle>,
     scroll: bool,
+    listed_object: Option<Obj>,
+    list_height: f32,
     search: String,
     replacing: Option<Obj>,
     file: Option<std::sync::mpsc::Receiver<Option<PathBuf>>>,
@@ -558,10 +567,15 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
         }
     });
     ui.separator();
+    let ids = selected(d);
+    ui.spacing_mut().scroll.dormant_handle_opacity = 0.85;
+    ui.spacing_mut().scroll.floating_width = 4.;
     ScrollArea::vertical()
-        .id_salt(d.state.scene.panel)
+        .id_salt((d.state.scene.panel, &ids))
+        .scroll_bar_visibility(
+            eframe::egui::containers::scroll_area::ScrollBarVisibility::AlwaysVisible,
+        )
         .show(ui, |ui| {
-            let ids = selected(d);
             if d.state.scene.panel == 4 {
                 effects::panel(d, ui, ids);
                 return;
@@ -598,21 +612,16 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                     ui.scope(|ui| motion::panel(d, ui, *id));
                 }
             }
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("選んだ物の案を頼む").clicked() {
-                    d.state.compare.ask.open = true;
-                }
-                if ui.button("複製").clicked() {
-                    copies(d, false)
-                }
-                if ui.button("削除").clicked() {
-                    copies(d, true)
-                }
-            });
+            ui.spacing_mut().item_spacing.y = 2.;
+            ui.spacing_mut().item_spacing.x = 4.;
+            ui.spacing_mut().button_padding.x = 3.;
             let mut rows = d.rows();
             let preferred = [POS, ROT, SCALE][d.state.scene.mode];
             rows.sort_by_key(|row| {
-                if preferred.contains(&row.field.name) {
+                if row.field.name == "position.y" && matches!(row.source, "計算" | "計算＋手直し")
+                {
+                    -1
+                } else if preferred.contains(&row.field.name) {
                     0
                 } else if row.field.name == "name" {
                     1
@@ -643,6 +652,17 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                     }
                 }
             }
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("選んだ物の案を頼む").clicked() {
+                    d.state.compare.ask.open = true;
+                }
+                if ui.button("複製").clicked() {
+                    copies(d, false)
+                }
+                if ui.button("削除").clicked() {
+                    copies(d, true)
+                }
+            });
         });
 }
 pub(super) fn tree(d: &mut Doc, ui: &mut Ui) {
@@ -653,6 +673,8 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui) {
             .items(Kind::Object)
             .any(|i| i.link("parent").is_some_and(|a| ids.contains(&a)));
     ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().button_padding.x = 3.;
+        ui.spacing_mut().item_spacing.x = 3.;
         ui.strong("3Dの物");
         if ui
             .add_enabled(can_group, Button::new("組にする"))
@@ -689,6 +711,12 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui) {
         .collect();
     items.sort_by(|a, b| a.0.cmp(&b.0));
     let sel = selected(d);
+    let current = sel.first().copied();
+    // 同じ物を選んだまま欄を縮めても、その行が一覧の外に残らないようにする。
+    let height = ui.clip_rect().height().round();
+    let reveal = current != d.state.scene.listed_object || height < d.state.scene.list_height;
+    d.state.scene.list_height = height;
+    d.state.scene.listed_object = current;
     ui.scope(|ui| {
         for (path, id, title, visible, fixed) in items {
             ui.push_id(id, |ui| {
@@ -719,8 +747,10 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui) {
                     let r = ui
                         .add(Button::selectable(sel.contains(&id), &title).truncate())
                         .on_hover_text(&title);
-                    if sel.contains(&id) && d.state.scene.scroll {
-                        r.scroll_to_me(Some(Align::Center));
+                    if (sel.contains(&id) && d.state.scene.scroll)
+                        || (reveal && current == Some(id))
+                    {
+                        r.scroll_to_me(None);
                         d.state.scene.scroll = false;
                     }
                     if r.clicked() {
@@ -1175,7 +1205,7 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
     let keys = !ui
         .memory(|m| m.focused())
         .is_some_and(|id| egui_text_focused(ui.ctx(), id));
-    if keys {
+    if keys && !d.state.nodes.under_pointer(ui) {
         for (i, k) in [Key::W, Key::E, Key::R].into_iter().enumerate() {
             if ui.input(|v| v.key_pressed(k) && v.modifiers.is_none()) {
                 d.state.scene.mode = i
@@ -2300,8 +2330,11 @@ mod tests {
             h.get_by_label("見本").click();
             h.run_steps(3);
             h.get_by_label("天窓海岸").click();
-            super::super::tests::wait(&mut h, |s| s.doc.is_some());
-            h.step();
+            super::super::tests::wait(&mut h, |s| {
+                s.doc
+                    .as_ref()
+                    .is_some_and(|d| d.state.scene.picture.is_some() && d.rect.is_positive())
+            });
             let d = h.state().doc.as_ref().unwrap();
             let ball = d
                 .displayed()
@@ -2430,6 +2463,8 @@ mod tests {
                         .unwrap();
                 }
             }
+            h.get_by_label("共有の色に戻す").scroll_to_me();
+            h.run_steps(20);
             h.get_by_label("共有の色に戻す").click();
             h.run_steps(3);
             let d = h.state().doc.as_ref().unwrap();
@@ -2507,10 +2542,19 @@ mod tests {
                     .save(dir.join(format!("effects-paused-{width}.png")))
                     .unwrap();
             }
-            h.query_all_by_label("外す").next().unwrap().click();
-            h.run_steps(4);
-            h.get_by_label("外す").click();
-            h.run_steps(4);
+            for remaining in [1, 0] {
+                h.query_all_by_label("外す")
+                    .next()
+                    .expect("適用中の効果を外せる")
+                    .scroll_to_me();
+                h.run_steps(20);
+                h.query_all_by_label("外す")
+                    .next()
+                    .expect("効果の解除ボタン")
+                    .click();
+                h.run_steps(4);
+                assert_eq!(effect_order(h.state()).len(), remaining);
+            }
             h.hover_at(Pos2::ZERO);
             h.run_steps(2);
             assert!(effect_order(h.state()).is_empty());
@@ -2528,6 +2572,8 @@ mod tests {
             h.get_by_label("透視").click();
             h.run_steps(3);
 
+            h.get_by_label("＋ 追加").click();
+            h.run_steps(4);
             h.get_by_label("レイヤーを追加").click();
             h.run_steps(4);
             let p = h.state().doc.as_ref().unwrap().displayed();

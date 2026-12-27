@@ -390,7 +390,8 @@ impl Studio {
             focus: false,
         }
     }
-    fn enter(&mut self, doc: Doc) {
+    fn enter(&mut self, mut doc: Doc) {
+        doc.load_brushes(&self.config);
         self.dialog = None;
         self.error.clear();
         self.search.clear();
@@ -589,6 +590,10 @@ impl Studio {
             d.commit_name();
         }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            // メニューを閉じる Escape で、背後の立体の選択まで解除しない。
+            if Popup::is_any_open(ctx) {
+                return;
+            }
             if self.dialog.is_some() {
                 self.dialog = None;
                 self.missing = None;
@@ -815,6 +820,7 @@ impl Studio {
         if self.doc.is_some() {
             self.work(ui);
             if let Some(d) = &mut self.doc {
+                d.finish_sample(self.gpu.as_ref());
                 d.finish_field_drag(&ctx)
             }
         } else {
@@ -976,6 +982,7 @@ impl Studio {
                                                     );
                                                     preview::Load::show(
                                                         &mut self.load,
+                                                        self.gpu.as_ref(),
                                                         r,
                                                         ui,
                                                         rect,
@@ -1032,7 +1039,6 @@ impl Studio {
     }
     fn work(&mut self, ui: &mut Ui) {
         let d = self.doc.as_mut().unwrap();
-        compare::consult(d, ui, &self.config);
         motion::tick(d, ui);
         if d.screen_id() == "scene"
             && let Some(g) = &self.gpu
@@ -1197,6 +1203,7 @@ impl Studio {
                     });
                 });
         }
+        compare::consult(d, ui, &self.config);
         CentralPanel::default()
             .frame(Frame::new().fill(PANEL))
             .show(ui, |ui| d.body(ui));

@@ -63,10 +63,12 @@ fn stroke_layers_and_keys() {
     stroke(&mut h);
     assert!(doc(&h).error.contains("非表示"));
     click(&mut h, "『レイヤー1』を表示");
+    click(&mut h, "＋ 追加");
     click(&mut h, "レイヤーを追加");
     assert_eq!(doc(&h).editor.project().layers().len(), 2);
     command(&mut h, "『レイヤー2』を一つ下へ");
     assert_eq!(doc(&h).editor.project().layers()[0].id, 2);
+    click(&mut h, "…");
     click(&mut h, "『レイヤー2』を削除");
     assert_eq!(doc(&h).editor.project().layers().len(), 1);
     ctrl(&mut h, Key::Z);
@@ -499,6 +501,9 @@ fn shots() {
                     };
                     let bg = pixel(20., -8.);
                     let fill = pixel(20., 0.);
+                    if label == "ブラシの太さ" {
+                        assert!(r.width() > 120., "レールの測定位置が範囲外: {r:?}");
+                    }
                     let rail = pixel(120., 0.);
                     println!("{label} {scale}: {r:?} {bg:?} {fill:?} {rail:?}");
                     assert!(contrast(bg, fill) >= 3.);
@@ -608,6 +613,7 @@ fn text_field_and_window_close() {
 fn search_and_workspace_roundtrip() {
     let mut h = ready();
     let path = doc(&h).path.clone();
+    click(&mut h, "＋ 追加");
     click(&mut h, "レイヤーを追加");
     key(&mut h, Key::E);
     {
@@ -770,6 +776,7 @@ fn review_exclusive() {
     stroke(&mut a);
     idle(&mut a);
     if b.state().doc.is_some() {
+        click(&mut b, "＋ 追加");
         click(&mut b, "レイヤーを追加");
         idle(&mut b);
     }
@@ -812,7 +819,8 @@ fn review_external() {
 fn review_opacity() {
     let mut h = ready();
     let r = h
-        .query_all_by_label("レイヤーの不透明度")
+        .query_all_by_role(accesskit::Role::Slider)
+        .filter(|n| n.accesskit_node().label().as_deref() == Some("レイヤーの不透明度"))
         .find(|n| n.rect().width() >= 99.)
         .unwrap()
         .rect();
@@ -994,7 +1002,8 @@ fn review_paths_and_copy() {
 fn review_cancel_noop_tools() {
     let mut h = ready();
     let r = h
-        .query_all_by_label("レイヤーの不透明度")
+        .query_all_by_role(accesskit::Role::Slider)
+        .filter(|n| n.accesskit_node().label().as_deref() == Some("レイヤーの不透明度"))
         .find(|n| n.rect().width() >= 99.)
         .unwrap()
         .rect();
@@ -1027,7 +1036,8 @@ fn review_cancel_noop_tools() {
 fn review_keyboard_numeric() {
     let mut h = ready();
     let slider = h
-        .query_all_by_label("レイヤーの不透明度")
+        .query_all_by_role(accesskit::Role::Slider)
+        .filter(|n| n.accesskit_node().label().as_deref() == Some("レイヤーの不透明度"))
         .find(|n| n.rect().width() >= 99.)
         .unwrap();
     slider.focus();
@@ -1038,7 +1048,8 @@ fn review_keyboard_numeric() {
     ctrl(&mut h, Key::Z);
     assert_eq!(alpha(&h), 255);
     let r = h
-        .query_all_by_label("レイヤーの不透明度")
+        .query_all_by_role(accesskit::Role::Slider)
+        .filter(|n| n.accesskit_node().label().as_deref() == Some("レイヤーの不透明度"))
         .find(|n| n.rect().width() >= 99.)
         .unwrap()
         .rect();
@@ -1079,6 +1090,7 @@ fn review_name_order_visibility() {
     assert!(!doc(&h).editor.project().layers()[0].visible);
     ctrl(&mut h, Key::Z);
     assert!(doc(&h).editor.project().layers()[0].visible);
+    click(&mut h, "＋ 追加");
     click(&mut h, "レイヤーを追加");
     command(&mut h, "『レイヤー2』を一つ下へ");
     assert_eq!(doc(&h).editor.project().layers()[0].id, 2);
@@ -1100,6 +1112,7 @@ fn review_changed_recovery() {
         storage::resume(&doc(&h).path).unwrap().project.name,
         "別の続き"
     );
+    click(&mut h, "＋ 追加");
     click(&mut h, "レイヤーを追加");
     idle(&mut h);
     assert_eq!(h.state().dialog, Some(Dialog::Blocked));
@@ -1130,7 +1143,11 @@ fn review_unchanged_history() {
 #[test]
 fn layer_drag_and_history() {
     let mut h = ready();
+    click(&mut h, "…");
+    h.get_by_label("複製");
     assert!(h.query_by_label("『レイヤー1』を削除").is_none());
+    key(&mut h, Key::Escape);
+    click(&mut h, "＋ 追加");
     click(&mut h, "レイヤーを追加");
     let a = h.get_by_label("レイヤー2").rect().center();
     let b = h.get_by_label("レイヤー1").rect().center_bottom() - vec2(0., 4.);
@@ -1163,6 +1180,7 @@ fn layer_drag_and_history() {
 fn layer_edge_scroll() {
     let mut h = ready();
     for _ in 0..10 {
+        click(&mut h, "＋ 追加");
         click(&mut h, "レイヤーを追加");
     }
     h.run_steps(12);
@@ -1260,6 +1278,7 @@ fn rename_composition_shortcuts() {
 #[test]
 fn thumbnails_only_changed() {
     let mut h = ready();
+    click(&mut h, "＋ 追加");
     click(&mut h, "レイヤーを追加");
     wait(&mut h, |s| s.doc.as_ref().unwrap().thumbs.images.len() == 2);
     let ids = |h: &H| [1, 2].map(|id| doc(h).thumbs.images[&id].id());
@@ -1320,6 +1339,7 @@ fn pick_and_recent_colors() {
     };
     tint(&mut h, [255, 0, 0]);
     stroke(&mut h);
+    click(&mut h, "＋ 追加");
     click(&mut h, "レイヤーを追加");
     tint(&mut h, [0, 0, 255]);
     stroke(&mut h);
@@ -1668,6 +1688,7 @@ fn near_yellows() {
 #[test]
 fn audit_eye_and_hidden() {
     let mut h = ready();
+    click(&mut h, "＋ 追加");
     click(&mut h, "レイヤーを追加");
     click(&mut h, "『レイヤー1』を隠す");
     assert_eq!(doc(&h).selected_index(), 1);
@@ -1848,10 +1869,14 @@ fn audit_home() {
 #[test]
 fn audit_names_and_status() {
     let mut h = ready();
+    click(&mut h, "＋ 追加");
     click(&mut h, "レイヤーを追加");
+    click(&mut h, "＋ 追加");
     click(&mut h, "レイヤーを追加");
     click(&mut h, "レイヤー2");
+    click(&mut h, "…");
     click(&mut h, "『レイヤー2』を削除");
+    click(&mut h, "＋ 追加");
     click(&mut h, "レイヤーを追加");
     let p = doc(&h).editor.project();
     assert_eq!(
@@ -1990,4 +2015,31 @@ fn escape_restores_brush_sliders_until_release() {
         h.run_steps(3);
         assert_eq!(before, read(&h));
     }
+}
+
+#[test]
+fn layer_context_and_manual_settings_height() {
+    let mut h = ready();
+    let boundary = |h: &H| h.get_by_label("設定の高さを変える").rect().center();
+    let initial = boundary(&h);
+    h.get_by_label("レイヤー1").click_secondary();
+    h.run_steps(4);
+    click(&mut h, "複製");
+    assert_eq!(doc(&h).displayed().layers().len(), 2);
+    ctrl(&mut h, Key::Z);
+    assert_eq!(doc(&h).displayed().layers().len(), 1);
+    click(&mut h, "追加");
+    click(&mut h, "球");
+    let expanded = boundary(&h);
+    assert!(expanded.y > initial.y);
+    drag(&mut h, expanded, expanded - vec2(0., 42.));
+    let manual = boundary(&h);
+    assert!(manual.y < expanded.y - 20.);
+    click(&mut h, "＋ 追加");
+    click(&mut h, "＋ 線や形を描く");
+    assert_eq!(doc(&h).screen_id(), "canvas");
+    assert!((boundary(&h).y - manual.y).abs() < 2.);
+    key(&mut h, Key::W);
+    assert_eq!(doc(&h).screen_id(), "scene");
+    assert!((boundary(&h).y - manual.y).abs() < 2.);
 }

@@ -1,0 +1,232 @@
+use super::*;
+use egui::{Color32, FontId, text::Fonts};
+use theo_core::{
+    Content, Value,
+    placement::{generator, number, poses, value},
+};
+
+pub(super) fn feature(input: &Input, steps: &mut Vec<Step>) -> Result<()> {
+    if let Some(l) = input.layer
+        && matches!(l.content, Content::Shape | Content::Text)
+        && generator(input.frame, l.uid()).is_some()
+    {
+        let mut key = input.frame.render_stamp().to_le_bytes().to_vec();
+        key.extend(input.frame.time.seconds().to_le_bytes());
+        steps.push(Step {
+            name: "placement",
+            key,
+            pass: Pass::Draw(draw),
+        });
+    }
+    Ok(())
+}
+
+struct Mask {
+    width: usize,
+    height: usize,
+    alpha: Vec<u8>,
+}
+impl Mask {
+    fn text(text: &str, size: f32) -> Result<Self> {
+        let defs = crate::fonts::system();
+        if defs.font_data.is_empty() {
+            return Err(std::io::Error::other(
+                "文字を描けません。作品は残っています。日本語の書体を確認してください。",
+            ));
+        }
+        let mut fonts = Fonts::new(Default::default(), defs);
+        let galley = fonts.with_pixels_per_point(1.).layout_no_wrap(
+            text.into(),
+            FontId::proportional(size),
+            Color32::WHITE,
+        );
+        let atlas = fonts.image();
+        let width = galley.size().x.ceil() as usize;
+        let height = galley.size().y.ceil() as usize;
+        let len = width
+            .checked_mul(height)
+            .filter(|&n| n <= 16777216)
+            .ok_or_else(|| {
+                std::io::Error::other(
+                    "文字が大きすぎます。原文は残っています。文字を小さくしてください。",
+                )
+            })?;
+        let mut alpha = vec![0u8; len];
+        for row in &galley.rows {
+            for quad in row.row.visuals.mesh.vertices.as_chunks::<4>().0 {
+                let pos = row.pos + quad[0].pos.to_vec2();
+                let uv = quad[0].uv;
+                for y in 0..(quad[3].uv.y - uv.y) as usize {
+                    for x in 0..(quad[3].uv.x - uv.x) as usize {
+                        let dx = pos.x.round() as isize + x as isize;
+                        let dy = pos.y.round() as isize + y as isize;
+                        if (0..width as isize).contains(&dx) && (0..height as isize).contains(&dy) {
+                            let a = &mut alpha[dy as usize * width + dx as usize];
+                            *a = (*a).max(atlas[(uv.x as usize + x, uv.y as usize + y)].a());
+                        }
+                    }
+                }
+            }
+        }
+        Ok(Self {
+            width,
+            height,
+            alpha,
+        })
+    }
+}
+
+fn draw(input: &Input, g: &mut Gpu, target: &Texture) -> Result<()> {
+    let l = input.layer.unwrap();
+    let f = input.frame;
+    let id = l.uid();
+    let n = |k| number(f, id, k);
+    let (w, h) = input.project.size();
+    let mut pixels = vec![[0u8; 4]; w as usize * h as usize];
+    let mask = if l.content == Content::Text {
+        let text = match value(f, id, "text") {
+            Some(Value::Text(s)) => s.as_str(),
+            _ => "",
+        };
+        let size = n("size");
+        if !(1.0..=512.).contains(&size) || text.chars().count() > 16384 {
+            return Err(Error::other(
+                "文字を描けません。原文は残っています。文字サイズを1〜512にして、長い文章は分けてください。",
+            ));
+        }
+        Some(Mask::text(text, size as f32)?)
+    } else {
+        None
+    };
+    let circle = matches!(value(f,id,"shape"),Some(Value::Text(s)) if s=="circle");
+    let (width, height) = mask.as_ref().map_or((n("width"), n("height")), |m| {
+        (m.width as f64, m.height as f64)
+    });
+    let base = match value(f, id, "color") {
+        Some(Value::Color(c)) => *c,
+        _ => [1.; 4],
+    };
+    let (ox, oy, rot) = (n("position.x"), n("position.y"), n("rotation").to_radians());
+    let (sx, sy) = (n("scale.x"), n("scale.y"));
+    for pose in poses(f, generator(f, id).unwrap()) {
+        if sx == 0. || sy == 0. || width <= 0. || height <= 0. {
+            break;
+        }
+        let (s, c) = (rot + pose.angle).sin_cos();
+        let [x, y, _] = pose.offset;
+        let (cx, cy) = (ox + x, oy + y);
+        let rx = (c.abs() * (width * sx).abs() + s.abs() * (height * sy).abs()) / 2.;
+        let ry = (s.abs() * (width * sx).abs() + c.abs() * (height * sy).abs()) / 2.;
+        let col = pose.color.unwrap_or(base);
+        let rgb = [col[0], col[1], col[2]].map(|v| {
+            if v <= 0.0031308 {
+                12.92 * v
+            } else {
+                1.055 * v.powf(1. / 2.4) - 0.055
+            }
+        });
+        for j in (cy - ry) as u32..((cy + ry).ceil() as u32).min(h) {
+            for i in (cx - rx) as u32..((cx + rx).ceil() as u32).min(w) {
+                let (dx, dy) = (i as f64 + 0.5 - cx, j as f64 + 0.5 - cy);
+                let (u, v) = ((dx * c + dy * s) / sx, (-dx * s + dy * c) / sy);
+                let alpha = if let Some(m) = &mask {
+                    let (a, b) = (u + width / 2., v + height / 2.);
+                    if !(0.0..width).contains(&a) || !(0.0..height).contains(&b) {
+                        continue;
+                    }
+                    m.alpha[b as usize * m.width + a as usize] as f64 / 255.
+                } else if circle {
+                    (0.5 + (1. - (2. * u / width).hypot(2. * v / height)) * width.min(height) / 2.)
+                        .clamp(0., 1.)
+                } else {
+                    (0.5 + (width / 2. - u.abs()).min(height / 2. - v.abs())).clamp(0., 1.)
+                } * col[3];
+                if alpha <= 0. {
+                    continue;
+                }
+                let p = &mut pixels[j as usize * w as usize + i as usize];
+                let back = p[3] as f64 / 255. * (1. - alpha);
+                for k in 0..3 {
+                    p[k] = ((rgb[k] * 255. * alpha + p[k] as f64 * back) / (alpha + back)).round()
+                        as u8
+                }
+                p[3] = ((alpha + back) * 255.).round() as u8;
+            }
+        }
+    }
+    g.queue.write_texture(
+        target.as_image_copy(),
+        pixels.as_flattened(),
+        TexelCopyBufferLayout {
+            bytes_per_row: Some(w * 4),
+            ..Default::default()
+        },
+        target.size(),
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use theo_core::{Editor, FIRST, Item, Kind, Layer, Op};
+    #[test]
+    fn shapes_and_text_reach_export() {
+        let renderer = Renderer::new().unwrap();
+        for content in [Content::Shape, Content::Text] {
+            let mut e = Editor::new(Project::new("文字と図形".into(), 128, 64).unwrap());
+            let node = Id(Kind::Node, 1);
+            let mut layer = Layer::screen(2, FIRST, "印".into(), content);
+            for (k, v) in [
+                ("pattern", Value::Ref(Some(node))),
+                ("position.x", Value::Number(32.)),
+                ("position.y", Value::Number(32.)),
+                ("text", Value::Text("灯".into())),
+                ("size", Value::Number(26.)),
+                ("width", Value::Number(16.)),
+                ("height", Value::Number(16.)),
+                ("color", Value::Color([0., 0., 1., 1.])),
+            ] {
+                layer.values.insert(k.into(), v);
+            }
+            e.manual(vec![
+                Op::Create(
+                    Item::new(node, Some(FIRST))
+                        .with("op", Value::Choice("array".into()))
+                        .with("layout", Value::Choice("grid".into()))
+                        .with("copies", Value::Number(2.))
+                        .with("spacing", Value::Number(64.)),
+                ),
+                Op::Create(
+                    Item::new(Id(Kind::Node, 2), Some(FIRST))
+                        .with("op", Value::Choice("adjust".into()))
+                        .with("element", Value::Element(node, "1".into()))
+                        .with("tinted", Value::Bool(true))
+                        .with("color", Value::Color([1., 0., 0., 1.])),
+                ),
+                Op::Layer(Box::new(layer), 1),
+            ])
+            .unwrap();
+            let pixels = renderer.frame(e.project(), 0.).unwrap();
+            // 色だけを変えたので、縁の透明度も左右で一致する。
+            for row in pixels.as_chunks::<{ 128 * 4 }>().0 {
+                let (left, right) = row.split_at(64 * 4);
+                for (a, b) in left.as_chunks::<4>().0.iter().zip(right.as_chunks::<4>().0) {
+                    assert_eq!(a[3], b[3]);
+                }
+            }
+            for side in 0..2 {
+                let mut visible = 0;
+                for row in pixels.as_chunks::<{ 128 * 4 }>().0 {
+                    for pixel in row[side * 256..(side + 1) * 256].as_chunks::<4>().0 {
+                        if pixel[3] > 128 {
+                            assert_eq!(pixel[if side == 0 { 2 } else { 0 }], 255);
+                            visible += 1;
+                        }
+                    }
+                }
+                assert!(visible > 8)
+            }
+        }
+    }
+}

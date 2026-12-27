@@ -10,6 +10,7 @@ pub mod coast;
 mod glb;
 mod gpu;
 mod lighting;
+pub mod procedural;
 mod shape;
 pub mod surface;
 #[cfg(test)]
@@ -97,6 +98,57 @@ pub struct Scene {
 fn matrix(rows: [[f64; 4]; 4]) -> Mat4 {
     Mat4::from_cols_array_2d(&rows.map(|r| r.map(|v| v as f32))).transpose()
 }
+fn camera_matrices(
+    f: &Frame,
+    width: u32,
+    height: u32,
+    settings: &HashMap<theo_core::Addr, Value>,
+) -> Result<(Mat4, Mat4)> {
+    let get = |id: Id, key: &str| {
+        let addr = id.at(key);
+        settings
+            .get(&addr)
+            .or_else(|| f.values.get(&addr).map(|r| &r.value))
+    };
+    let link = |id, key: &str| get(id, key).and_then(Value::id);
+    let num = |id, key: &str, default: f32| {
+        get(id, key)
+            .and_then(|v| v.number().ok())
+            .map_or(default, |x| x as f32)
+    };
+    let choice = |id, key: &str| match get(id, key) {
+        Some(Value::Choice(c)) => c.as_str(),
+        _ => "",
+    };
+    let rot = |id| {
+        let [x, y, z] =
+            ["rotation.x", "rotation.y", "rotation.z"].map(|k| num(id, k, 0.).to_radians());
+        Quat::from_euler(EulerRot::ZYX, z, y, x)
+    };
+    let cam = link(f.stage, "camera").ok_or_else(|| Error::other("舞台にカメラがありません"))?;
+    let eye = Vec3::from_array(["position.x", "position.y", "position.z"].map(|k| num(cam, k, 0.)));
+    let near = num(cam, "near", 0.01);
+    let far = num(cam, "far", 1000.);
+    if width == 0 || height == 0 || near <= 0. || far <= near {
+        return Err(Error::other("画像の寸法か撮影範囲を確認してください"));
+    }
+    let aspect = width as f32 / height as f32;
+    let projection = if choice(cam, "projection") == "orthographic" {
+        let w = num(cam, "width", 10.) / 2.;
+        Mat4::orthographic_rh(-w, w, -w / aspect, w / aspect, near, far)
+    } else {
+        Mat4::perspective_rh(num(cam, "fov", 45.).to_radians(), aspect, near, far)
+    };
+    Ok((
+        Mat4::from_rotation_translation(rot(cam), eye).inverse(),
+        projection,
+    ))
+}
+pub fn projection_for(f: &Frame, id: Id, w: u32, h: u32) -> Option<Mat4> {
+    let world = matrix(*f.transforms.get(&id)?);
+    let (view, proj) = camera_matrices(f, w, h, &HashMap::new()).ok()?;
+    Some(proj * view * world)
+}
 impl Scene {
     /// 画像の寸法は描画時と同じものを渡す。素材のバイト列は作品側から受け取る。
     pub fn from_frame(
@@ -140,22 +192,7 @@ impl Scene {
                 ["rotation.x", "rotation.y", "rotation.z"].map(|k| num(id, k, 0.).to_radians());
             Quat::from_euler(EulerRot::ZYX, z, y, x)
         };
-        let cam =
-            link(f.stage, "camera").ok_or_else(|| Error::other("舞台にカメラがありません"))?;
-        let eye =
-            Vec3::from_array(["position.x", "position.y", "position.z"].map(|k| num(cam, k, 0.)));
-        let near = num(cam, "near", 0.01);
-        let far = num(cam, "far", 1000.);
-        if width == 0 || height == 0 || near <= 0. || far <= near {
-            return Err(Error::other("画像の寸法か撮影範囲を確認してください"));
-        }
-        let aspect = width as f32 / height as f32;
-        let projection = if choice(cam, "projection") == "orthographic" {
-            let w = num(cam, "width", 10.) / 2.;
-            Mat4::orthographic_rh(-w, w, -w / aspect, w / aspect, near, far)
-        } else {
-            Mat4::perspective_rh(num(cam, "fov", 45.).to_radians(), aspect, near, far)
-        };
+        let (view, projection) = camera_matrices(f, width, height, settings)?;
         let sky = link(f.stage, "sky").unwrap_or(Id(Kind::Sky, 0));
         let brightness = num(sky, "brightness", 1.);
         let mut s = Self {
@@ -165,7 +202,7 @@ impl Scene {
             tone: choice(f.stage, "toneMap") == "smooth",
             parts: vec![],
             parents: HashMap::new(),
-            view: Mat4::from_rotation_translation(rot(cam), eye).inverse(),
+            view,
             projection,
 
             shadow: true,
@@ -246,8 +283,15 @@ impl Scene {
             {
                 s.window = Some((id, color(id, "dark"), color(id, "bright")));
             }
-            let parts = match name {
-                "coast" => {
+            let node = theo_core::placement::generator(f, id);
+            let poses = node.map(|n| theo_core::placement::poses(f, n));
+            let generated = node.and_then(|n| procedural::geometry(f, n));
+            let parts = match (generated, name) {
+                (Some(g), _) => vec![Part {
+                    color: Vec4::new(0.13, 0.24, 0.32, 1.),
+                    ..g.part()
+                }],
+                (_, "coast") => {
                     let key = match get(id, "part") {
                         Some(Value::Text(key)) => key.as_str(),
                         _ => "",
@@ -261,8 +305,8 @@ impl Scene {
                     }
                     parts
                 }
-                "group" | "" => continue,
-                "glb" => {
+                (_, "group" | "") => continue,
+                (_, "glb") => {
                     let Some(asset) = link(id, "model") else {
                         return Err(Error::other(format!(
                             "物体 {} にモデルがありません。作品は変更していません。GLBを選んでください。",
@@ -364,7 +408,14 @@ impl Scene {
                             .entry(Arc::as_ptr(&p.mesh))
                             .or_insert_with(|| extent(&p.mesh));
                     }
-                    s.parts.push((id, p))
+                    procedural::place(
+                        &mut s,
+                        id,
+                        world,
+                        p,
+                        bindings.get(&id).map_or(0., |&b| num(b, "emission", 0.)),
+                        poses.as_deref(),
+                    )
                 }
             }
         }

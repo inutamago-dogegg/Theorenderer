@@ -105,6 +105,7 @@ impl Project {
                 }
             }
         }
+        let mut corrected = Set::new();
         for (&id, i) in &self.world.items {
             ensure(
                 id.1 != 0
@@ -194,6 +195,32 @@ impl Project {
                 }
                 K::Node => {
                     ensure(i.values.contains_key("op") && !i.values.contains_key("out"))?;
+                    for field in ["bake", "previousBake"] {
+                        if let Some(Value::Points(frames)) = i.values.get(field) {
+                            ensure(frames.len() <= crate::eval::dynamics::LIMIT + 1)?;
+                        }
+                    }
+                    if matches!(i.values.get("op"),Some(Value::Choice(kind)) if kind=="adjust") {
+                        let Some(Value::Element(owner, key)) = i.values.get("element") else {
+                            return Err(INVALID);
+                        };
+                        let slot = key.parse::<i64>().map_err(|_| INVALID)?;
+                        ensure(
+                            (-1000000000..=1000010000).contains(&slot)
+                                && key == &slot.to_string()
+                                && corrected.insert((*owner, slot)),
+                        )?;
+                        ensure(
+                            matches!(self.item(*owner)?.values.get("op"),Some(Value::Choice(kind)) if kind=="array"),
+                        )?;
+                    } else {
+                        ensure(!i.values.contains_key("element"))?;
+                    }
+                    if matches!(i.values.get("op"), Some(Value::Choice(op)) if op == "hlsl") {
+                        ensure(
+                            matches!(i.values.get("source"), Some(Value::Text(src)) if crate::formula::valid_source(src)),
+                        )?;
+                    }
                 }
                 K::Variant => {
                     ensure(self.variants.contains_key(&id))?;
@@ -248,6 +275,13 @@ impl Project {
     fn validate_values(&self, id: Id, vs: &Map<String, Value>) -> Checked<()> {
         for (n, v) in vs {
             lookup(&id.at(n))?.check(v)?;
+            if n == "pattern"
+                && let Value::Ref(Some(owner)) = v
+            {
+                ensure(
+                    matches!(self.item(*owner)?.values.get("op"),Some(Value::Choice(kind)) if kind=="array"),
+                )?;
+            }
             if let Value::Address(a) = v {
                 lookup(a)?;
             }

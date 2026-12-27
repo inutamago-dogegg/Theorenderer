@@ -2,8 +2,11 @@
 use super::*;
 use std::{collections::VecDeque, time::Instant};
 pub(super) fn mark(name: &str, r: &Response) {
-    r.ctx
-        .data_mut(|d| d.insert_temp(Id::unique(("replay", name)), r.rect));
+    let hovered = r.hovered();
+    r.ctx.data_mut(|d| {
+        d.insert_temp(Id::unique(("replay", name)), r.rect);
+        d.insert_temp(Id::unique(("replay-hover", name)), hovered);
+    });
 }
 pub(super) fn click_position(c: &Context, name: &str, doc: Option<&Doc>) -> Option<Pos2> {
     let target = if name == "diameter" {
@@ -26,8 +29,8 @@ pub(super) fn click_position(c: &Context, name: &str, doc: Option<&Doc>) -> Opti
 }
 #[derive(Debug, Clone, Copy)]
 enum Step {
+    Double(&'static str),
     PasteReference,
-    Double,
     Reorder,
     Fade,
     Named(&'static str),
@@ -46,6 +49,7 @@ enum Step {
     Scale(u32),
     Zoom,
     Pan,
+    AskSize(u32, u32),
     Resize,
     Close,
     Compare(&'static str),
@@ -319,17 +323,16 @@ impl Run {
                     return;
                 }
             }
-            Double => {
+            Double(name) => {
                 if self.start.elapsed() < Duration::from_millis(350) {
                     return;
                 }
-                let Some(r) = c.data_mut(|d| d.get_temp::<Rect>(Id::unique(("replay", "row"))))
-                else {
+                let Some(pos) = click_position(c, name, doc) else {
                     return;
                 };
                 self.double_time = Some(c.input(|i| i.time));
                 for _ in 0..2 {
-                    self.drag(r.center(), r.center(), PointerButton::Primary);
+                    self.drag(pos, pos, PointerButton::Primary);
                 }
             }
             Reorder | Fade => {
@@ -427,6 +430,16 @@ impl Run {
                 let Some(a) = click_position(c, name, doc) else {
                     return;
                 };
+                // 画面を切り替えた直後は、パネルの配置が次の描画で変わる。
+                // 今の中心に移動し、ボタン自身が反応してから押す。
+                if self.phase == "nodes" {
+                    let hovered =
+                        c.data_mut(|d| d.remove_temp::<bool>(Id::unique(("replay-hover", name))));
+                    if hovered != Some(true) || c.pointer_hover_pos() != Some(a) {
+                        self.queue.push_back(vec![Event::PointerMoved(a)]);
+                        return;
+                    }
+                }
                 self.drag(a, a, PointerButton::Primary);
             }
             Text(t) => {
@@ -479,6 +492,13 @@ impl Run {
                     center + vec2(110., 0.),
                     PointerButton::Primary,
                 );
+            }
+            AskSize(w, h) => {
+                let size = vec2(w as f32, h as f32);
+                if (c.content_rect().size() - size).length() > 0.5 {
+                    c.send_viewport_cmd(ViewportCommand::InnerSize(size));
+                    return;
+                }
             }
             Resize => {
                 let d = doc.unwrap();
@@ -539,7 +559,41 @@ impl Run {
                 }
                 let file = self.path(&format!("{name}.png"));
                 if !self.shot {
+                    let canvas = doc
+                        .filter(|_| name.starts_with("ask") && !name.contains("pair"))
+                        .map(|d| d.rect);
+                    let scale = c.pixels_per_point();
+                    let preview = matches!(name, "ask-reply" | "ask-reply-narrow")
+                        .then(|| click_position(c, "返事の絵", doc).expect("返事の絵"));
                     c.request_screenshot(move |image| {
+                        if let Some(rect) = canvas {
+                            let center = rect.center() * scale;
+                            let mut ink = false;
+                            let mut paper = false;
+                            let radius = (30. * scale).ceil() as usize;
+                            for y in (center.y as usize).saturating_sub(radius)
+                                ..(center.y as usize + radius).min(image.height())
+                            {
+                                let pixel = image.pixels()[y * image.width() + center.x as usize];
+                                ink |= pixel.r().max(pixel.g()).max(pixel.b()) < 180;
+                                paper |= pixel.r().min(pixel.g()).min(pixel.b()) > 240;
+                            }
+                            assert!(ink && paper, "{name} 線と白地が見えません");
+                        }
+                        if let Some(center) = preview {
+                            let center = center * scale;
+                            let radius = (12. * scale).ceil() as usize;
+                            let mut line = false;
+                            let mut white = false;
+                            for y in (center.y as usize).saturating_sub(radius)
+                                ..(center.y as usize + radius).min(image.height())
+                            {
+                                let p = image.pixels()[y * image.width() + center.x as usize];
+                                line |= p.b() > p.r() && p.r() < 220;
+                                white |= p.r().min(p.g()).min(p.b()) > 240;
+                            }
+                            assert!(line && white, "{name} 案の縮小図に線と白地が見えません");
+                        }
                         let mut encoder = png::Encoder::new(
                             fs::File::create(&file).unwrap(),
                             image.width() as u32,

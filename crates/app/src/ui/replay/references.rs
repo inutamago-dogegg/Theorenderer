@@ -3,6 +3,10 @@ use super::*;
 pub(super) fn steps(steps: &mut Vec<Step>) {
     new_work(steps);
     steps.extend([
+        // 層一覧を描く間にサムネイルを受け取る。資料に移ると更新されない。
+        Check("全層のサムネイル", |d| {
+            d.thumbs.images.len() == d.editor.project().layers().len()
+        }),
         Press(Key::Num2),
         Check("資料", |d| d.screen_id() == "references"),
         PasteReference,

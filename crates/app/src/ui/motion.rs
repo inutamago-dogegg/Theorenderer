@@ -614,14 +614,17 @@ pub(super) fn target(d: &mut Doc, ui: &mut Ui) {
     }
 }
 
-// 3Dの描画担当が未登録の間も、時間を動かすと球の位置を追える。
+// 道筋の座標で描く球は、通常の再生では作品に重ねない。
 fn guide(d: &Doc, painter: &Painter, image: Rect) {
     if !d.state.motion.open {
         return;
     }
     let g = painter.with_clip_rect(painter.clip_rect().intersect(image));
     path::paint(d, &g, image, true);
-    spheres(d, painter, image);
+    if d.state.motion.view.open && matches!(d.selection().as_slice(), [id] if id.0 == Kind::Object)
+    {
+        spheres(d, painter, image);
+    }
     path::paint(d, &g, image, false);
 }
 fn spheres(d: &Doc, painter: &Painter, image: Rect) {
@@ -651,9 +654,7 @@ fn spheres(d: &Doc, painter: &Painter, image: Rect) {
             continue;
         };
         let unit = image.height() / 8.;
-        let side = d.state.motion.view.open
-            && d.state.motion.view.side
-            && matches!(d.selection().as_slice(),[id] if id.0==Kind::Object);
+        let side = d.state.motion.view.side;
         let center = image.center()
             + vec2(
                 matrix[if side { 2 } else { 0 }][3] as f32,
@@ -751,6 +752,13 @@ pub(super) fn transform(d: &mut Doc, ops: Vec<Op>) -> Option<Vec<Op>> {
     let auto = d.state.motion.auto;
     edit_values(d, ops, auto)
 }
+pub(super) fn driven(p: &Project, a: &Addr) -> bool {
+    p.items(Kind::Wire).any(|i| i.address("to").ok() == Some(a))
+        || p.items(Kind::Correction).any(|i| {
+            i.address("target").ok() == Some(a)
+                && p.read_value(&i.id.at("enabled")) == Ok(Value::Bool(true))
+        })
+}
 pub(super) fn edit_values(d: &mut Doc, ops: Vec<Op>, auto: bool) -> Option<Vec<Op>> {
     let p = d.editor.project();
     let mut result = Vec::new();
@@ -760,14 +768,7 @@ pub(super) fn edit_values(d: &mut Doc, ops: Vec<Op>, auto: bool) -> Option<Vec<O
             result.push(op);
             continue;
         };
-        let driven = p
-            .items(Kind::Wire)
-            .any(|i| i.address("to").ok() == Some(&a))
-            || p.items(Kind::Correction).any(|i| {
-                i.address("target").ok() == Some(&a)
-                    && p.read_value(&i.id.at("enabled")) == Ok(Value::Bool(true))
-            });
-        if driven {
+        if driven(p, &a) {
             let e = trial.get_or_insert_with(|| Editor::new(p.clone()));
             let edits = e.edits_at(p.selected_stage(), a, p.workspace.time.into(), value, auto);
             match edits.and_then(|ops| {
