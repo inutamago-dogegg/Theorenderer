@@ -145,35 +145,20 @@ fn generated_movie() {
 }
 
 fn check_movie(d: &Path, p: &Path, c: Cancel, mut v: Video) {
-    eprintln!("step 1");
     assert_eq!(v.info.width, 64);
-    eprintln!("step 2");
     assert_eq!(v.info.duration, 2.);
-    eprintln!("step 3");
     assert_eq!(v.at(0.45).unwrap().seconds, 0.3);
-    eprintln!("step 4");
     assert_eq!(v.next_frame().unwrap().unwrap().seconds, 0.5);
-    eprintln!("step 5");
     assert_eq!(v.previous().unwrap().unwrap().seconds, 0.3);
-    eprintln!("step 6");
     assert_eq!(v.next_frame().unwrap().unwrap().seconds, 0.5);
-    eprintln!("step 7");
     assert_eq!(v.at(1.83).unwrap().seconds, 1.8);
-    eprintln!("step 8");
     assert_eq!(v.next_frame().unwrap().unwrap().seconds, 1.9);
-    eprintln!("step 9");
     assert!(v.next_frame().unwrap().is_none());
-    eprintln!("step 10");
     c.cancel();
-    eprintln!("step 11");
     assert!(v.at(0.).is_err());
-    eprintln!("step 12");
     let bytes = fs::read(p).unwrap();
-    eprintln!("step 13");
     let broken = d.join("cut.mp4");
-    eprintln!("step 14");
     fs::write(&broken, &bytes[..bytes.len() / 2]).unwrap();
-    eprintln!("step 15");
     assert!(Video::open(&broken, Cancel::default()).is_err());
 }
 

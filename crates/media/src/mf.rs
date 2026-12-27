@@ -1,26 +1,15 @@
 use super::*;
+use crate::mf_runtime::Runtime;
 use windows::{
     Win32::{
         Media::MediaFoundation::*,
-        System::{
-            Com::{StructuredStorage::*, *},
-            Variant::VT_I8,
-        },
+        System::{Com::StructuredStorage::*, Variant::VT_I8},
     },
     core::{GUID, HSTRING},
 };
 pub const NAME: &str = "Media Foundation";
 pub const BACKEND: Backend = Backend::MediaFoundation;
 const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
-struct Runtime;
-impl Drop for Runtime {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = MFShutdown();
-            CoUninitialize();
-        }
-    }
-}
 pub struct Reader {
     reader: IMFSourceReader,
     _runtime: Runtime,
@@ -38,15 +27,8 @@ fn win(e: windows::core::Error) -> io::Error {
 }
 impl Reader {
     pub fn open(path: &Path) -> io::Result<(Self, Info)> {
+        let runtime = Runtime::new()?;
         unsafe {
-            CoInitializeEx(None, COINIT_MULTITHREADED)
-                .ok()
-                .map_err(win)?;
-            if let Err(e) = MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET) {
-                CoUninitialize();
-                return Err(io::Error::other(format!("MFStartup {e}")));
-            }
-            let runtime = Runtime;
             let path = path.to_string_lossy();
             let path = path
                 .strip_prefix(r"\\?\")
@@ -156,7 +138,6 @@ impl Reader {
                         Some(&mut sample),
                     )
                     .map_err(win)?;
-                eprintln!("flags {flags:x} time {time} sample {}", sample.is_some());
                 self.ended = flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0;
                 if flags & MF_SOURCE_READERF_ERROR.0 as u32 != 0 {
                     return Err(bad());

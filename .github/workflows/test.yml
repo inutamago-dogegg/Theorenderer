@@ -48,14 +48,9 @@ jobs:
           if ((Get-FileHash $zip).Hash -ne 'fa7d4d7e795db0e2503f49f105f46ed5852386f0cfdd819899be3b65ebde24fc') { throw 'FFmpeg SHA-256' }
           Expand-Archive $zip $env:RUNNER_TEMP
           cargo test --locked -p theo-media --no-run
-      - name: without ffmpeg
-        if: ${{ !cancelled() }}
-        timeout-minutes: 2
-        run: cargo test --locked -p theo-media --lib -- --exact tests::movie --nocapture
-      - name: with ffmpeg
-        if: ${{ !cancelled() }}
-        timeout-minutes: 4
-        shell: pwsh
+      - shell: pwsh
         run: |
           $env:PATH = "$env:RUNNER_TEMP\ffmpeg-7.1-essentials_build\bin;$env:PATH"
-          cargo test --locked -p theo-media --lib -- --nocapture
+          cargo clippy --locked -p theo-media --all-targets -- -D warnings
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($i in 1..12) { cargo test --locked -p theo-media --lib; if ($LASTEXITCODE) { exit $LASTEXITCODE } }
