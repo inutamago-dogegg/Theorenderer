@@ -57,7 +57,10 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
         record = if s.writing || s.draft != Draft::default() || s.study.showing_results() {
             primary(ui, "ここを残す")
         } else {
-            ui.button("ここを残す")
+            let button = ui.button("ここを残す");
+            #[cfg(feature = "replay")]
+            replay::mark("ここを残す", &button);
+            button
         }
         .clicked();
         ui.separator();
