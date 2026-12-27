@@ -1,4 +1,5 @@
 mod drawing;
+pub mod effects;
 mod passes;
 pub mod scene;
 #[cfg(test)]
@@ -386,6 +387,7 @@ impl Renderer {
         let mut sources = HashMap::new();
         let mut changed = std::collections::BTreeSet::new();
         let mut reuse = images.steps.len();
+        let mut filtered = false;
         for layer in project.layers_in(stage).map(Some).chain([None]) {
             let opacity = match layer {
                 Some(l) => project.layer_opacity(frame, l).map_err(Error::other)?,
@@ -501,6 +503,16 @@ impl Renderer {
                 commands.push(command);
             }
         }
+        for (step, (tex, _, layer)) in steps.iter_mut().zip(&commands) {
+            if tex.is_some()
+                && let Some(l) = layer
+                && effects::active(project, frame, l.uid())
+            {
+                filtered = true;
+                step.key.extend(frame.render_stamp().to_le_bytes());
+                step.key.extend(frame.time.seconds().to_le_bytes());
+            }
+        }
         reuse = reuse.min(
             steps
                 .iter()
@@ -513,7 +525,8 @@ impl Renderer {
             && let Some(out) = images.output.take()
         {
             out
-        } else if !changed.is_empty()
+        } else if !filtered
+            && !changed.is_empty()
             && steps == images.steps
             && images.effects.is_empty()
             && let Some(out) = images.output.take()
@@ -558,6 +571,32 @@ impl Renderer {
             };
             for (i, (texture, effect, layer)) in commands.into_iter().enumerate().skip(start) {
                 if let Some(tex) = texture {
+                    let tex = if let Some(l) = layer
+                        && effects::active(project, frame, l.uid())
+                    {
+                        let out = create().texture;
+                        effects::layer(
+                            &Input {
+                                draft,
+                                project,
+                                frame,
+                                layer,
+                            },
+                            &mut Gpu {
+                                resources: &mut self.resources.borrow_mut(),
+                                device: d,
+                                queue: q,
+                                encoder: &mut enc,
+                                stride,
+                            },
+                            &tex,
+                            &out,
+                            l.uid(),
+                        )?;
+                        out
+                    } else {
+                        tex
+                    };
                     dispatch(
                         &mut enc,
                         &result,

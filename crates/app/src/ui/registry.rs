@@ -773,6 +773,15 @@ impl Doc {
         self.state.preview.is_some()
     }
     pub(super) fn finish_field_drag(&mut self, ctx: &Context) {
+        if self.state.scene.audition.is_some() {
+            if ctx.input(|i| !i.focused || i.key_pressed(Key::Escape))
+                || self.screen_id() != "scene"
+            {
+                self.state.scene.audition = None;
+                self.cancel_preview();
+            }
+            return;
+        }
         if self.previewing() && self.state.owner.is_none() {
             if ctx.input(|i| i.key_pressed(Key::Escape) || !i.focused) {
                 self.cancel_preview();

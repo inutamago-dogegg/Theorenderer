@@ -1007,6 +1007,7 @@ impl Studio {
             && let Some(g) = &self.gpu
         {
             d.state.scene.prepare(&g.renderer);
+            scene::advance(d, ui);
         }
         d.view_refresh(ui);
         if d.refresh {

@@ -1,13 +1,19 @@
 use super::*;
 use gltf::{
-    Gltf,
     animation::{Interpolation, util::ReadOutputs},
     material::AlphaMode,
     mesh::Mode,
 };
 use std::panic::{AssertUnwindSafe, catch_unwind};
-#[derive(Default)]
+mod compressed;
+#[derive(Clone, Default)]
+pub struct ModelInfo {
+    pub clips: Vec<(String, f32)>,
+    pub warnings: Vec<String>,
+}
+#[derive(Clone, Default)]
 pub struct Model {
+    pub clips: Vec<(String, f32)>,
     pub(super) parts: Vec<Part>,
     pub warnings: Vec<String>,
 }
@@ -22,7 +28,38 @@ pub(super) fn decode(bytes: &[u8]) -> Option<Arc<image::RgbaImage>> {
     reader.limits(limits);
     Some(Arc::new(reader.decode().ok()?.into_rgba8()))
 }
+struct Source {
+    file: gltf::Gltf,
+    images: Vec<Option<Arc<image::RgbaImage>>>,
+    info: ModelInfo,
+}
+
 impl Model {
+    pub(super) fn cached(bytes: &[u8], clip: usize, time: f32) -> Self {
+        use sha2::{Digest, Sha256};
+        type Entry = ([u8; 32], usize, u32, Model, Option<Arc<Source>>);
+        thread_local! {
+         static LAST: std::cell::RefCell<Option<Entry>> = const { std::cell::RefCell::new(None) };
+        }
+        let key: [u8; 32] = Sha256::digest(bytes).into();
+        LAST.with(|slot| {
+            if let Some((hash, index, t, model, _)) = &*slot.borrow()
+                && *hash == key
+                && *index == clip
+                && (*t == time.to_bits() || model.clips.is_empty())
+            {
+                return model.clone();
+            }
+            let mut source = slot
+                .borrow()
+                .as_ref()
+                .filter(|e| e.0 == key)
+                .and_then(|e| e.4.clone());
+            let model = Self::sample(bytes, clip, time, &mut source);
+            slot.replace(Some((key, clip, time.to_bits(), model.clone(), source)));
+            model
+        })
+    }
     pub fn len(&self) -> usize {
         self.parts.len()
     }
@@ -31,22 +68,28 @@ impl Model {
     }
     /// clip は0から始まる。時刻は秒で、範囲外は端の姿勢を保つ。
     pub fn read(bytes: &[u8], clip: usize, time: f32) -> Self {
+        Self::sample(bytes, clip, time, &mut None)
+    }
+    fn sample(bytes: &[u8], clip: usize, time: f32, source: &mut Option<Arc<Source>>) -> Self {
         let mut out = Self::default();
         if !matches!(
-            catch_unwind(AssertUnwindSafe(|| out.load(bytes, clip, time))),
+            catch_unwind(AssertUnwindSafe(|| out.load(bytes, clip, time, source))),
             Ok(Some(()))
         ) {
             out.warnings.push("GLB を読み取れませんでした".into())
         }
         out
     }
-    fn load(&mut self, bytes: &[u8], clip: usize, time: f32) -> Option<()> {
+    fn prepare(&mut self, bytes: &[u8]) -> Option<Source> {
         if !bytes.starts_with(b"glTF") {
             return None;
         }
-        let file = Gltf::from_slice_without_validation(bytes).ok()?;
-        self.warnings
-            .extend(file.extensions_used().map(str::to_owned));
+        let file = compressed::open(bytes, &mut self.warnings)?;
+        self.warnings.extend(
+            file.extensions_used()
+                .filter(|e| *e != "EXT_meshopt_compression")
+                .map(str::to_owned),
+        );
         let bin = file.blob.as_deref().unwrap_or_default();
         let data = |b: gltf::Buffer<'_>| {
             (b.index() == 0 && matches!(b.source(), gltf::buffer::Source::Bin)).then_some(bin)
@@ -69,12 +112,59 @@ impl Model {
                 .ok()
                 .flatten();
                 if loaded.is_none() {
-                    self.warnings
-                        .push(format!("画像 {} {}", img.index(), img.name().unwrap_or("")))
+                    self.warnings.push(format!(
+                        "画像 {} {}",
+                        img.index() + 1,
+                        img.name().unwrap_or("")
+                    ))
                 }
                 loaded
             })
             .collect();
+        for animation in file.animations() {
+            let title = animation
+                .name()
+                .filter(|n| !n.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("動き {}", animation.index() + 1));
+            let end = catch_unwind(|| {
+                animation
+                    .channels()
+                    .filter_map(|ch| ch.reader(data).read_inputs()?.last())
+                    .filter(|v| v.is_finite())
+                    .fold(0_f32, f32::max)
+            })
+            .unwrap_or_default();
+            self.clips.push((title, end));
+        }
+        Some(Source {
+            file,
+            images,
+            info: ModelInfo {
+                clips: self.clips.clone(),
+                warnings: self.warnings.clone(),
+            },
+        })
+    }
+    fn load(
+        &mut self,
+        bytes: &[u8],
+        clip: usize,
+        time: f32,
+        source: &mut Option<Arc<Source>>,
+    ) -> Option<()> {
+        if source.is_none() {
+            *source = Some(Arc::new(self.prepare(bytes)?))
+        }
+        let source = source.as_ref()?;
+        let file = &source.file;
+        let images = &source.images;
+        self.clips.clone_from(&source.info.clips);
+        self.warnings.clone_from(&source.info.warnings);
+        let bin = file.blob.as_deref().unwrap_or_default();
+        let data = |b: gltf::Buffer<'_>| {
+            (b.index() == 0 && matches!(b.source(), gltf::buffer::Source::Bin)).then_some(bin)
+        };
         let mut local: Vec<_> = file
             .nodes()
             .map(|n| Mat4::from_cols_array_2d(&n.transform().matrix()))
@@ -120,9 +210,9 @@ impl Model {
                 }));
                 if !matches!(result, Ok(Some(()))) {
                     self.warnings.push(format!(
-                        "動き {} / {}",
-                        animation.name().unwrap_or(""),
-                        ch.index()
+                        "「{}」の動き {}（位置・回転・倍率を直線補間で書き出してください）",
+                        self.clips[clip].0,
+                        ch.index() + 1
                     ))
                 }
             }
@@ -206,10 +296,11 @@ impl Model {
                         .unwrap_or_default();
                     let image = tex
                         .and_then(|t| images.get(t.texture().source().index()).cloned().flatten());
-                    let indices: Vec<_> = reader.read_indices().map_or_else(
-                        || (0..pos.len() as u32).collect(),
-                        |i| i.into_u32().collect(),
-                    );
+                    let indices: Vec<_> = if prim.indices().is_some() {
+                        reader.read_indices()?.into_u32().collect()
+                    } else {
+                        (0..pos.len() as u32).collect()
+                    };
                     if !indices.len().is_multiple_of(3)
                         || indices.is_empty()
                         || pos.iter().any(|p| !p.is_finite())
@@ -219,12 +310,16 @@ impl Model {
                     let mut vertices = Vec::with_capacity(indices.len());
                     for face in indices.as_chunks::<3>().0 {
                         let [a, b, c] = [face[0], face[1], face[2]].map(|j| j as usize);
-                        let flat = (*pos.get(b)? - *pos.get(a)?)
-                            .cross(*pos.get(c)? - pos[a])
-                            .normalize_or_zero();
+                        let flat = if normals.len() == pos.len() {
+                            Vec3::ZERO
+                        } else {
+                            (*pos.get(b)? - *pos.get(a)?)
+                                .cross(*pos.get(c)? - pos[a])
+                                .normalize_or_zero()
+                        };
                         for i in [a, b, c] {
                             vertices.push(shape::vertex(
-                                pos[i],
+                                *pos.get(i)?,
                                 normals.get(i).copied().unwrap_or(flat),
                                 uv.get(i).copied().unwrap_or_default(),
                             ))
@@ -267,9 +362,10 @@ impl Model {
                 match loaded {
                     Ok(Some(part)) => self.parts.push(part),
                     _ => self.warnings.push(format!(
-                        "部品 {} / {}",
+                        "立体 {} {}の部品 {}",
+                        mesh.index() + 1,
                         mesh.name().or(node.name()).unwrap_or(""),
-                        prim.index()
+                        prim.index() + 1
                     )),
                 }
             }
