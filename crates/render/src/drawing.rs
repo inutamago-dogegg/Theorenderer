@@ -2,13 +2,17 @@ use super::*;
 use theo_core::{Content, drawing::Canvas};
 use theo_core::{Kind, Layer, Pixel, Value, drawing as geo};
 pub(super) fn attached(p: &Project, l: &Layer) -> bool {
-    geo::moving(l)
+    l.dot_size(p.size()).is_some()
+        || geo::moving(l)
         || p.items(Kind::Paint)
             .any(|i| i.link("layer") == Some(l.uid()) && i.values.contains_key("view"))
 }
 fn source(l: &Layer, w: u32, h: u32) -> Vec<Pixel> {
     if let Content::Vector(lines) = &l.content {
         return geo::raster(lines, w, h);
+    }
+    if let Some(pixels) = l.expanded_dots((w, h)) {
+        return pixels;
     }
     let mut a = vec![[0; 4]; w as usize * h as usize];
     for &k in l.tiles().keys() {
@@ -26,6 +30,9 @@ fn compose(input: &Input, l: &Layer) -> Result<Vec<Pixel>> {
     let p = input.project;
     let (w, h) = p.size();
     let src = source(l, w, h);
+    if l.dot_size((w, h)).is_some() && !geo::moving(l) {
+        return Ok(src);
+    }
     if let Some(item) = p
         .items(Kind::Paint)
         .find(|i| i.link("layer") == Some(l.uid()) && i.values.contains_key("view"))
@@ -56,8 +63,13 @@ pub(super) fn drawing(input: &Input, steps: &mut Vec<Step>) -> Result<()> {
     if let Some(l) = input.layer
         && attached(input.project, l)
     {
-        let mut key = input.frame.render_stamp().to_le_bytes().to_vec();
-        key.extend(input.frame.time.seconds().to_le_bytes());
+        let mut key = if let Some(size) = l.dot_size(input.project.size()) {
+            format!("{size:?}{:?}", l.values.get("filter")).into_bytes()
+        } else {
+            let mut key = input.frame.render_stamp().to_le_bytes().to_vec();
+            key.extend(input.frame.time.seconds().to_le_bytes());
+            key
+        };
         for (k, t) in l.tiles() {
             key.extend(k.to_le_bytes());
             use std::hash::{DefaultHasher, Hash, Hasher};
@@ -201,6 +213,41 @@ mod tests {
             r.frame(e.project(), 0.).unwrap(),
             [30, 0, 0, 255, 0, 60, 0, 255, 0, 0, 90, 255]
         );
+    }
+
+    #[test]
+    fn drawing_dot_frame_boundaries() {
+        let mut e = Editor::new(Project::new("光".into(), 12, 6).unwrap());
+        let id = e.project().layers()[0].uid();
+        e.manual(vec![
+            Op::Set(id.at("resolution"), Value::Vec2([2., 1.])),
+            Op::Set(id.at("start"), Value::Time(1.0.into())),
+            Op::Set(id.at("end"), Value::Time(2.0.into())),
+        ])
+        .unwrap();
+        e.workspace().time = 1.;
+        e.workspace().brush.color = [200, 50, 20];
+        e.workspace().brush.opacity = 255;
+        e.begin_grid([10., 3.]).unwrap();
+        e.finish(false);
+        let r = Renderer::new().unwrap();
+        for time in [0., 1., 2., 1.] {
+            let image = r.frame(e.project(), time).unwrap();
+            for (i, &c) in image.as_chunks::<4>().0.iter().enumerate() {
+                assert_eq!(
+                    c,
+                    if time == 1. && i % 12 >= 6 {
+                        [200, 50, 20, 255]
+                    } else {
+                        [0; 4]
+                    }
+                );
+            }
+        }
+        e.manual(vec![Op::Set(id.at("filter"), Value::Text("linear".into()))])
+            .unwrap();
+        let image = r.frame(e.project(), 1.).unwrap();
+        assert!((1..255).contains(&image[5 * 4 + 3]));
     }
 
     #[test]

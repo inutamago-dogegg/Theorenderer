@@ -209,6 +209,208 @@ fn save_for_reopen(h: &mut H) {
     assert!(!d.dirty && d.error.is_empty(), "{}", d.error);
 }
 
+// 手描きの文字帯の周りに、粒の輪郭と水面の反射を見比べる夜景を置く。
+fn harbor(h: &mut H) {
+    use std::sync::Arc;
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let layer = &d.editor.project().layers()[1];
+    let mut tiles = layer.tiles().clone();
+    for y in 0..45_i32 {
+        for x in 0..80_i32 {
+            let dx = (x - 64).abs();
+            let roof = 28 - (x * 7 / 29 * 11 % 6);
+            let rgb = match (x, y) {
+                (63..=65, 14) => [255, 225, 154],
+                (_, 12..=13) if dx <= y - 11 => [218, 97, 72],
+                (_, 15 | 20..=22) if dx <= 2 => [207, 89, 69],
+                (_, 16..=29) if dx <= 1 + (y - 16) / 6 => [219, 211, 180],
+                (_, 30..=44) if dx <= 1 + y % 4 && y % 3 == 1 => [242, 166, 97],
+                (_, 30..=44) if (x + y * 17) % 23 < 5 && y % 2 == 0 => [66, 139, 158],
+                (_, 30..=44) => [19, 97 - y as u8, 129 - y as u8],
+                (_, 28..=29) => [10, 28, 49],
+                _ if !(22..=69).contains(&x) && y >= roof => {
+                    if x % 3 == 1 && y % 3 == 0 {
+                        [255, 184, 101]
+                    } else {
+                        [14, 32, 55]
+                    }
+                }
+                (_, 0..=13) if (x * 37 + y * 61) % 103 == 0 => [176, 211, 221],
+                (_, 0..=13) => [14, 29 + y as u8, 55 + y as u8],
+                _ if (14..=16).contains(&y) => [21, 47, 74],
+                _ => [24, 51, 78],
+            };
+            let tile = tiles
+                .entry(x as u64 / 64)
+                .or_insert_with(|| Arc::new(vec![[0; 4]; 4096]));
+            let pixel = &mut Arc::make_mut(tile)[(y * 64 + x % 64) as usize];
+            if pixel[3] == 0 || y >= 23 {
+                *pixel = [rgb[0], rgb[1], rgb[2], 255];
+            }
+        }
+    }
+    let id = layer.uid();
+    d.apply_ops(vec![theo_core::Op::PatchTiles(id, tiles)]);
+    h.run_steps(4);
+}
+
+#[test]
+fn drawing_dot_caption_flash_images() {
+    use theo_core::Value;
+    let dir = env::var_os("THEO_DRAW_IMAGES")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/drawing")
+        });
+    fs::create_dir_all(&dir).unwrap();
+    for (name, size) in [
+        ("flash", vec2(1280., 800.)),
+        ("flash-narrow", vec2(900., 650.)),
+    ] {
+        let path = root();
+        let state = p0::screen_state();
+        let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state.clone());
+        let mut app = Studio::new(path.join("config"), path.clone(), Some(state));
+        let mut p = Project::new("夜の港".into(), 480, 270).unwrap();
+        p.white = true;
+        p.workspace.time = 1.;
+        p.workspace.brush.color = [24, 51, 78];
+        p.workspace.brush.opacity = 255;
+        let folder = path.join("夜の港");
+        storage::Writer::new(folder.clone())
+            .submit(&p, Mode::Create)
+            .recv()
+            .unwrap()
+            .unwrap();
+        app.open(folder.clone());
+        let mut h = Harness::builder()
+            .renderer(gpu)
+            .with_theme(Theme::Light)
+            .with_context_setup(style)
+            .with_size(size)
+            .build_ui_state(studio_ui, app);
+        h.run_steps(6);
+        let capture = |h: &mut H, step: &str| {
+            h.render()
+                .unwrap()
+                .save(dir.join(format!("{name}-{step}.png")))
+                .unwrap();
+        };
+        click(&mut h, "全体を表示");
+        click(&mut h, "ドット絵");
+        capture(&mut h, "resolution");
+        click(&mut h, "80 × 45 px");
+        // 余白を含むパネル幅ではなく、作品の表示倍率で描画位置を決める。
+        let scale = doc(&h).editor.project().workspace.zoom;
+        for j in -5..=5 {
+            let y = j as f32 * 6. * scale;
+            drag(&mut h, vec2(-144. * scale, y), vec2(144. * scale, y));
+        }
+        let p = doc(&h).editor.project();
+        assert_eq!(p.layers()[1].dot_size(p.size()), Some((80, 45)));
+        assert!(!p.layers()[1].tiles().is_empty());
+        assert_eq!(p.layers()[1].pixel(40, 22), [24, 51, 78, 255]);
+        harbor(&mut h);
+        click(&mut h, "なめらか");
+        capture(&mut h, "smooth");
+        assert_eq!(
+            doc(&h).editor.project().layers()[1].values["filter"],
+            Value::Text("linear".into())
+        );
+        click(&mut h, "くっきり");
+        capture(&mut h, "sharp");
+        h.state_mut()
+            .doc
+            .as_mut()
+            .unwrap()
+            .editor
+            .workspace()
+            .brush
+            .color = [255, 218, 145];
+        click(&mut h, "文字を重ねる");
+        h.event(Event::Text("夜の港".into()));
+        h.run_steps(3);
+        capture(&mut h, "caption");
+        click(&mut h, "文字を置く");
+        let p = doc(&h).editor.project();
+        assert_eq!(p.layers()[2].values["text"], Value::Text("夜の港".into()));
+        assert!(!p.layers()[2].tiles().is_empty());
+        let caption = p.layers()[2].clone();
+        let dots = p.layers()[1].clone();
+        capture(&mut h, "title");
+        click(&mut h, "文字を直す");
+        h.event(Event::Text("灯".into()));
+        h.run_steps(3);
+        h.state_mut()
+            .doc
+            .as_mut()
+            .unwrap()
+            .editor
+            .workspace()
+            .selected = dots.id;
+        h.run_steps(2);
+        capture(&mut h, "edit");
+        click(&mut h, "変更する");
+        let p = doc(&h).editor.project();
+        assert_ne!(p.layers()[2].tiles(), caption.tiles());
+        assert_eq!(p.layers()[1], dots);
+        ctrl(&mut h, Key::Z);
+        assert_eq!(doc(&h).editor.project().layers()[2], caption);
+        h.state_mut()
+            .doc
+            .as_mut()
+            .unwrap()
+            .editor
+            .workspace()
+            .selected = caption.id;
+        h.run_steps(2);
+        click(&mut h, "このコマだけ描く");
+        let lamp = vec2(147., -48.);
+        for ray in [
+            vec2(44., 0.),
+            vec2(0., 32.),
+            vec2(14., 14.),
+            vec2(14., -14.),
+        ] {
+            drag(&mut h, (lamp - ray) * scale, (lamp + ray) * scale);
+        }
+        let p = doc(&h).editor.project();
+        let id = p.layers()[3].uid();
+        assert!(!p.layer(id).unwrap().tiles().is_empty());
+        let visible = |h: &H| {
+            let p = doc(h).editor.project();
+            p.screen_layers(p.workspace.time)
+                .unwrap()
+                .iter()
+                .any(|(l, _)| l.uid() == id)
+        };
+        assert!(visible(&h));
+        click(&mut h, "前のコマ");
+        assert!(!visible(&h));
+        capture(&mut h, "before");
+        click(&mut h, "描いたコマへ");
+        assert!(visible(&h));
+        click(&mut h, "次のコマ");
+        assert!(!visible(&h));
+        capture(&mut h, "after");
+        let before = doc(&h).editor.project().layers().to_vec();
+        stroke(&mut h);
+        assert_eq!(doc(&h).editor.project().layers(), before.as_slice());
+        assert_eq!(doc(&h).error, theo_core::Layer::OUTSIDE_CEL);
+        capture(&mut h, "outside");
+        click(&mut h, "描いたコマへ");
+        save_for_reopen(&mut h);
+        h.render()
+            .unwrap()
+            .save(dir.join(format!("{name}.png")))
+            .unwrap();
+        let saved = storage::open(&folder).unwrap();
+        assert_eq!(saved.layers(), doc(&h).editor.project().layers());
+        assert!(saved.layer(id).unwrap().shown_at(1.));
+        assert!(!saved.layer(id).unwrap().shown_at(31. / 30.));
+    }
+}
+
 #[test]
 fn drawing_canal_images() {
     use theo_core::{Kind, Value, drawing as geo};
@@ -351,9 +553,11 @@ fn drawing_turn_replace_and_pin() {
             Studio::new(path.join("config"), path.join("projects"), Some(state)),
         );
     let capture = |h: &mut H, name: &str| {
+        let zoom = doc(h).editor.project().workspace.zoom;
         for (suffix, size) in [("", vec2(1280., 800.)), ("-narrow", vec2(900., 650.))] {
             h.set_size(size);
             h.run_steps(5);
+            click(h, "全体を表示");
             h.render()
                 .unwrap()
                 .save(dir.join(format!("{name}{suffix}.png")))
@@ -361,12 +565,12 @@ fn drawing_turn_replace_and_pin() {
         }
         h.set_size(vec2(1280., 800.));
         h.run_steps(5);
+        h.state_mut().doc.as_mut().unwrap().editor.workspace().zoom = zoom;
+        h.run_steps(2);
     };
     h.state_mut().open(folder.clone());
     h.run_steps(6);
-    if doc(&h).screen_id() == "scene" {
-        click(&mut h, "重なり");
-    }
+    assert_eq!(doc(&h).screen_id(), "scene");
     click(&mut h, "立体に描く");
     assert_eq!(doc(&h).screen_id(), "canvas");
     drag(&mut h, Vec2::ZERO, Vec2::ZERO);

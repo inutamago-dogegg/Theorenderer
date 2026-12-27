@@ -1,5 +1,6 @@
 use super::*;
 mod canal;
+mod cels;
 mod parts;
 pub(super) fn register(r: &mut Registry) {
     r.sample(registry::Sample {
@@ -58,6 +59,7 @@ use theo_core::{
 };
 #[derive(Default)]
 pub(super) struct State {
+    caption: Option<cels::Caption>,
     detail: Option<Detail>,
     pub mode: &'static str,
     pub drag: Option<Drag>,
@@ -284,13 +286,27 @@ impl Doc {
         self.tool(Key::B);
     }
     pub(super) fn drawing_settings(&mut self, ui: &mut Ui) {
+        // 不透明度と層の一行を残し、収まらない操作だけをスクロールする。
+        let height = (ui.available_height() - 90.).max(ui.spacing().interact_size.y);
+        ScrollArea::vertical()
+            .id_salt("drawing_actions")
+            .max_height(height)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.;
+                self.drawing_actions(ui);
+            });
+    }
+    fn drawing_actions(&mut self, ui: &mut Ui) {
         self.part_settings(ui);
+        self.cel_settings(ui);
         let i = self.selected_index();
         let layer = &self.editor.project().layers()[i];
         let id = layer.id;
         let linked = group(layer).is_some();
         let is_vec = vector(layer).is_some();
         let raster = layer.content == Content::Raster;
+        let caption = raster && layer.values.contains_key("text");
 
         let compact = ui.available_width() < 250.;
         ui.horizontal_wrapped(|ui| {
@@ -331,7 +347,7 @@ impl Doc {
                             Value::Text(String::new()),
                         )])
                     }
-                } else if copy(ui, true).clicked() {
+                } else if !caption && copy(ui, true).clicked() {
                     self.duplicate_drawing(true)
                 }
             }
@@ -603,6 +619,18 @@ impl Doc {
         }
         let project = self.editor.project();
         let layer = &project.layers()[self.selected_index()];
+        if pressed
+            && layer.values.contains_key("text")
+            && layer.content == Content::Raster
+            && matches!(self.state.drawing.mode, "" | "grid")
+        {
+            if project.workspace.brush.erase {
+                self.error = "文字は「文字を直す」で編集できます。文字は残っています。".into();
+                return true;
+            }
+            self.add_layer();
+            return false;
+        }
         let brush = &project.workspace.brush;
         let lines = vector(layer);
         let state = &mut self.state.drawing;

@@ -1,5 +1,94 @@
 use super::*;
 pub type XY = [f64; 2];
+impl Layer {
+    pub const OUTSIDE_CEL: &str =
+        "このコマには描けません。「描いたコマへ」で戻れます。元の絵は残っています。";
+
+    pub fn shown_at(&self, seconds: f64) -> bool {
+        !matches!(self.values.get("start"), Some(Value::Time(t)) if seconds < t.seconds())
+            && !matches!(self.values.get("end"), Some(Value::Time(t)) if seconds >= t.seconds())
+    }
+
+    pub fn dot_size(&self, (w, h): (u32, u32)) -> Option<(u32, u32)> {
+        let Value::Vec2([x, y]) = self.values.get("resolution")? else {
+            return None;
+        };
+        (self.content == Content::Raster
+            && *x >= 1.
+            && *y >= 1.
+            && *x <= w as f64
+            && *y <= h as f64)
+            .then_some((*x as u32, *y as u32))
+    }
+
+    pub fn expanded_dots(&self, size: (u32, u32)) -> Option<Vec<Pixel>> {
+        let (w, h) = self.dot_size(size)?;
+        let (width, height) = size;
+        let mut pixels = Vec::with_capacity(width as usize * height as usize);
+        if matches!(self.values.get("filter"),Some(Value::Text(s)) if s=="linear") {
+            pixels
+                .extend((0..width * height).map(|i| self.screen_pixel(size, i % width, i / width)));
+        } else {
+            // 最近傍では同じ行を繰り返す。タイルを探すのは元の絵の画素ごとに一度。
+            let index =
+                |i: u32, n: u32, total: u32| ((i as f64 + 0.5) * n as f64 / total as f64) as u32;
+            let columns: Vec<_> = (0..width).map(|x| index(x, w, width) as usize).collect();
+            let mut row = Vec::with_capacity(w as usize);
+            let mut prev = None;
+            for y in 0..height {
+                let j = index(y, h, height);
+                if prev == Some(j) {
+                    pixels.extend_from_within(pixels.len() - width as usize..);
+                } else {
+                    row.clear();
+                    row.extend((0..w).map(|i| self.pixel(i, j)));
+                    pixels.extend(columns.iter().map(|&i| row[i]));
+                    prev = Some(j);
+                }
+            }
+        }
+        Some(pixels)
+    }
+
+    pub fn screen_pixel(&self, size: (u32, u32), x: u32, y: u32) -> Pixel {
+        let Some((w, h)) = self.dot_size(size) else {
+            return self.pixel(x, y);
+        };
+        let u = (x as f64 + 0.5) * w as f64 / size.0 as f64;
+        let v = (y as f64 + 0.5) * h as f64 / size.1 as f64;
+        if !matches!(self.values.get("filter"),Some(Value::Text(s)) if s=="linear") {
+            return self.pixel(u as u32, v as u32);
+        }
+        let axis = |p: f64, n: u32| {
+            let p = (p - 0.5).clamp(0., (n - 1) as f64);
+            [
+                (p as u32, 1. - p.fract()),
+                ((p as u32 + 1).min(n - 1), p.fract()),
+            ]
+        };
+        let mut sum = [0.; 4];
+        for (i, a) in axis(u, w) {
+            for (j, b) in axis(v, h) {
+                let c = self.pixel(i, j);
+                let alpha = c[3] as f64 * a * b;
+                for k in 0..3 {
+                    sum[k] += alpha * c[k] as f64;
+                }
+                sum[3] += alpha;
+            }
+        }
+        if sum[3] < 0.5 {
+            return [0; 4];
+        }
+        std::array::from_fn(|k| {
+            if k == 3 {
+                sum[3].round() as u8
+            } else {
+                (sum[k] / sum[3]).round() as u8
+            }
+        })
+    }
+}
 pub fn moving(l: &Layer) -> bool {
     l.values.contains_key("mechanism") || l.values.get("part_layer").and_then(Value::id).is_some()
 }
@@ -673,7 +762,7 @@ pub fn magnify(project: &Project, origin: XY, scale: f64, w: u32, h: u32) -> Opt
                 let sy = ((origin[1] + y as f64 + 0.5) / scale) as u32;
                 for (x, dst) in row.iter_mut().enumerate() {
                     let sx = ((origin[0] + x as f64 + 0.5) / scale) as u32;
-                    over(dst, layer.pixel(sx, sy), opacity)
+                    over(dst, layer.screen_pixel(project.size(), sx, sy), opacity)
                 }
             }
         }
@@ -740,6 +829,46 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn dots_and_single_frame() {
+        let mut e = Editor::new(Project::new("灯り".into(), 1920, 1080).unwrap());
+        let id = e.project().layers()[0].uid();
+        e.manual(vec![
+            Op::Set(id.at("resolution"), Value::Vec2([320., 180.])),
+            Op::Set(id.at("start"), Value::Time(Time::fraction(1, 30).unwrap())),
+            Op::Set(id.at("end"), Value::Time(Time::fraction(2, 30).unwrap())),
+        ])
+        .unwrap();
+        assert!(e.begin_grid([7., 7.]).is_err());
+        e.workspace().time = 1. / 30.;
+        e.workspace().brush.color = [240, 100, 10];
+        e.workspace().brush.opacity = 255;
+        e.begin_grid([7., 7.]).unwrap();
+        e.finish(false);
+        let p = e.project();
+        let l = &p.layers()[0];
+        assert_eq!(l.pixel(1, 1), [240, 100, 10, 255]);
+        assert_eq!(l.pixel(7, 7), [0; 4]);
+        for x in 6..12 {
+            assert_eq!(p.sample(x, 11), Some([240, 100, 10]));
+        }
+        assert_eq!(l.screen_pixel(p.size(), 12, 11), [0; 4]);
+        for (t, n) in [(0., 0), (1. / 30., 1), (2. / 30., 0)] {
+            assert_eq!(p.screen_layers(t).unwrap().len(), n);
+        }
+        e.manual(vec![Op::Set(id.at("filter"), Value::Text("linear".into()))])
+            .unwrap();
+        let p = e.project();
+        let [r, g, b, a] = p.layers()[0].screen_pixel(p.size(), 12, 8);
+        assert_eq!([r, g, b], [240, 100, 10]);
+        assert!((1..255).contains(&a));
+        e.undo();
+        assert_eq!(
+            e.project().layers()[0].screen_pixel((1920, 1080), 12, 8),
+            [0; 4]
+        );
+    }
+
     #[test]
     fn window_and_grid() {
         let mut wall = segment(1, [0.; 2], [32.; 2]);

@@ -366,7 +366,12 @@ impl Doc {
         self.queue(mode, copy);
     }
     fn queue(&mut self, mode: Mode, copy: Option<PathBuf>) {
-        self.finish_input();
+        if mode == Mode::Recovery && self.renaming {
+            // 前の描画の自動保存が遅れても、入力中の名前は確定しない。
+            self.editor.workspace().layout = self.layout();
+        } else {
+            self.finish_input();
+        }
         let p = self.editor.project();
         let undo = if mode == Mode::Recovery {
             self.editor.before_restore()
@@ -847,7 +852,12 @@ impl Doc {
             }
             return;
         }
-        if !mode.active() && inside && !self.hand && !self.panning {
+        if !mode.active()
+            && inside
+            && !self.hand
+            && !self.panning
+            && !self.dot_cursor(&painter, image, pos)
+        {
             painter.circle_stroke(pos, radius, Stroke::new(3., Color32::BLACK));
             painter.circle_stroke(pos, radius, Stroke::new(1., Color32::WHITE));
         }

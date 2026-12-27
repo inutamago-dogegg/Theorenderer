@@ -40,6 +40,11 @@ impl Doc {
                 self.show_pane(Tab::Settings);
             }
         }
+        let p = self.editor.project();
+        let dot = p.layers()[self.selected_index()]
+            .dot_size(p.size())
+            .is_some()
+            && matches!(self.state.drawing.mode, "" | "grid");
         let b = &mut self.editor.workspace().brush;
         let before = (b.diameter, b.opacity);
         ui.spacing_mut().slider_width = ((ui.available_width() - 345.) * 0.5).clamp(38., 155.);
@@ -48,18 +53,24 @@ impl Doc {
         } else {
             "ブラシの太さ"
         };
-        let diameter = ui.label(name);
-        let size = tool_slider(
-            ui,
-            Slider::new(&mut b.diameter, 1.0..=500.0)
-                .logarithmic(true)
-                .suffix(" px"),
-        )
-        .labelled_by(diameter.id);
-        #[cfg(feature = "replay")]
-        replay::mark(name, &size);
-        let changed = size.changed();
-        size.on_hover_text("細くする [　太くする ]");
+        let changed = if dot {
+            ui.label("1ドット");
+            false
+        } else {
+            let diameter = ui.label(name);
+            let size = tool_slider(
+                ui,
+                Slider::new(&mut b.diameter, 1.0..=500.0)
+                    .logarithmic(true)
+                    .suffix(" px"),
+            )
+            .labelled_by(diameter.id);
+            #[cfg(feature = "replay")]
+            replay::mark(name, &size);
+            let changed = size.changed();
+            size.on_hover_text("細くする [　太くする ]");
+            changed
+        };
         let alpha = percent(
             ui,
             &mut b.opacity,
