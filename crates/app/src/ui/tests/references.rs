@@ -46,9 +46,12 @@ fn art() -> ColorImage {
     img
 }
 pub(super) fn pasted(h: &mut H) {
+    paste_art(h, art());
+}
+fn paste_art(h: &mut H, image: ColorImage) {
     h.hover_at(pos2(310., 220.));
     h.step();
-    h.event(Event::PasteImage(Arc::new(art())));
+    h.event(Event::PasteImage(Arc::new(image)));
     h.run_steps(3);
     wait(h, |app| {
         app.doc
@@ -138,7 +141,10 @@ fn references_roundtrip() {
     let time = doc(&h).editor.project().workspace.time;
     key(&mut h, Key::Num2);
     assert_eq!(doc(&h).screen_id(), "references");
-    pasted(&mut h);
+    // 同じ絵と同じ初期記録は棚で一件になる。並行する編集試験と分ける。
+    let mut image = art();
+    image[(0, 0)] = Color32::WHITE;
+    paste_art(&mut h, image);
     let a = pos2(620., 230.);
     let b = pos2(840., 360.);
     h.hover_at(a);
@@ -169,6 +175,10 @@ fn references_roundtrip() {
     h.run_steps(3);
     click(&mut h, "形");
     click(&mut h, "ここを残す");
+    // 別の保存先に写す前に、元の作品の書き込みを終える。
+    h.state_mut().doc.as_mut().unwrap().write(Mode::Save);
+    wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
+    assert!(doc(&h).error.is_empty(), "{}", doc(&h).error);
     let p = doc(&h).editor.project();
     assert_eq!(p.items(Kind::Note).count(), 2);
     assert!(matches!(p.item(id).unwrap().values.get("related"),Some(Value::List(v)) if v.len()==1));

@@ -923,7 +923,12 @@ pub(super) fn migrate(
     mut check: impl FnMut(Step) -> Result<()>,
 ) -> Result<bool> {
     let mut entries = vec!["project.json".to_string()];
-    if tiles::exists(&root.join("recovery.json"))? {
+    // 保存時の cleanup が残すのは現在、直前、現在より新しい自動保存だけ。
+    let recovery = root.join("recovery.json");
+    if tiles::exists(&recovery)?
+        && manifest(&fs::read(recovery)?)?.generation
+            > manifest(&fs::read(root.join("project.json"))?)?.generation
+    {
         entries.push("recovery.json".into())
     }
     let mut seen = BTreeSet::new();
@@ -946,8 +951,11 @@ pub(super) fn migrate(
         if m.version != 2 {
             return Ok(false);
         }
-        for name in ["previous.json", "undo.json"] {
-            entries.push(format!("revision-{}/{name}", m.generation));
+        if entry == "project.json" {
+            entries.push(format!("revision-{}/previous.json", m.generation));
+        }
+        if !entry.ends_with("/undo.json") {
+            entries.push(format!("revision-{}/undo.json", m.generation));
         }
         if m.files
             .iter()
@@ -1783,6 +1791,20 @@ mod tests {
         let mut editor = Editor::new(p);
         editor.manual(ops).map_err(Error::other)?;
         assert_eq!(editor.project().items(Kind::Reference).count(), 2);
+        Ok(())
+    }
+    #[test]
+    fn migration_uses_only_retained_revisions() -> Result<()> {
+        let dir = scratch()?;
+        let work = dir.0.join("work");
+        let p = Project::new("保存".into(), 8, 8).unwrap();
+        for mode in [Mode::Create, Mode::Recovery, Mode::Save, Mode::Save] {
+            save(&work, &p, mode, |_| Ok(()))?;
+        }
+        let old = manifest(&fs::read(work.join("recovery.json"))?)?;
+        assert!(!folder(&work, old.generation).exists());
+        let (_, state) = Writer::open(work)?;
+        assert!(state.notice.is_none(), "{:?}", state.notice);
         Ok(())
     }
     #[test]

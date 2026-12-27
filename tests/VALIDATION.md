@@ -6,6 +6,8 @@
 
 ## 環境と再実行
 
+Linux での再確認（未実行）。`migration_uses_only_retained_revisions` は自動保存後に二度保存し、古い版の削除と再開時の警告の有無を調べる。`final_picture_cat` と `final_picture_pearl` は再開後も描き進められること、`references_roundtrip` は並行実行中も二つの記録が別の保存先で開けることを確認する。
+
 GitHub の全試験では `THEORENDERER_TEST_CLIPS` に `target/tmp` の絶対パスを指定する。子プロセスにも引き継ぎ、プロセスごとに資料棚と取り込み用の一時ファイルを同じ専用フォルダに置く。
 
 Windows x64 10.0.26300、rustc 1.98.1、cargo 1.98.1、egui・eframe 0.38.1、egui_dock 0.23.0、wgpu 30.0.2、Direct3D 12。実機の NVIDIA GeForce RTX 4080 SUPER とソフトウェア描画の Microsoft Basic Render Driver を区別した。依存の版と検査値は Cargo.lock を使う。
