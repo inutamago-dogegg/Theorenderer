@@ -819,7 +819,7 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
                 .clamp(0., (height / row_h).floor().max(1.) - 1.);
             ui.scroll_to_rect(
                 rect.translate(vec2(0., -above * row_h)),
-                Some(egui::Align::Min),
+                Some(eframe::egui::Align::Min),
             );
             d.state.scene.scroll = false;
         }
