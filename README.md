@@ -58,6 +58,8 @@ cargo test --workspace --locked
 
 共通部品の全機能は `cargo test --locked -p theocore --all-features` で試験します。作品の編集を扱う `theo-core` は別のパッケージです。
 
+実ウィンドウの試験（`node tests/replay.mjs`）では、描いた上に空のレイヤーを追加し、そのまま新しいレイヤーに描けることを確かめます。
+
 ノードの画面試験では、通常幅と狭い幅で、高さに波をつなぐ操作と街灯の列を選び直す操作を確かめます。[ノードの検証記録](tests/nodes/VALIDATION.md)
 
 配布版は、`crates/app/Cargo.toml` の `version` を上げてmainに入れると、GitHubが作ってReleasesに出します。番号は、直しだけなら末尾、機能を足したときや操作が変わったときは真ん中を上げます。

@@ -189,3 +189,7 @@ Windows、GeForce RTX 4080 SUPER。夜の標本と渡り鳥を白紙から作り
 今回追加した shots の確認では、空の一覧と作品のある一覧の「見本」で、100%と150%の明るい文字と地の比が4.5対1以上かを測る。walkthrough の20〜26の画面と replay の途中画像は未生成。
 
 - 2回目は Windows の既存画像 run-XVKvct を目視。次回は edit-work-150 の倍率の下端、scene-27-turn と drawing-28-leaves から picture までの線、gallery と reopened の絵を照合する。変更後の試験と撮影は未実施。
+
+## レイヤー追加の再試験（未実施）
+
+`node tests/replay.mjs` の edit で、倍率150%の「＋ 追加」と「レイヤーを追加」にポインターを移し、各ボタンが反応してから押す。追加前に描いた位置が新しい層では透明で、2枚目が選ばれていることを確かめる。
