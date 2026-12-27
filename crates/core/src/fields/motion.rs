@@ -1,5 +1,21 @@
 use super::*;
 pub(super) fn fields(m: &mut Fields) {
+    for k in [Layer, Object] {
+        add(m, [text(k, "motion.poses", "姿勢の控え")]);
+        for (name, label, v) in [
+            ("motion.x", "動きの左右", 0.),
+            ("motion.y", "動きの上下", 0.),
+            ("motion.z", "動きの奥行き", 0.),
+            ("motion.size", "動きの大きさ", 1.),
+            ("motion.speed", "動きの速さ", 1.),
+        ] {
+            if k == Layer && name == "motion.z" {
+                continue;
+            }
+            let f = field(k, name, label, Type::Number).default_value(Value::Number(v));
+            add(m, [if v == 1. { f.range(0.01, 100.) } else { f }]);
+        }
+    }
     for k in [Layer, Object, Paint, Cell, Note, Measurement] {
         add(
             m,

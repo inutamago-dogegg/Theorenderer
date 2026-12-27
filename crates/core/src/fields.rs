@@ -4,7 +4,7 @@ mod compare;
 mod drawing;
 mod motion;
 mod nodes;
-mod references;
+pub mod references;
 mod scene;
 use Kind::*;
 #[derive(Clone, Debug, PartialEq)]

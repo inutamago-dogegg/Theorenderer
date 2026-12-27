@@ -66,8 +66,8 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, id: Obj) {
             .iter()
             .any(|op| matches!(op, Op::Set(a, Value::Number(v)) if a.1 == "motionHold" && *v < 0.));
         d.apply_ops(ops);
-        if play {
-            d.state.scene.playing = true;
+        if play && !d.state.playing {
+            crate::ui::motion::play(d);
         }
     }
 }

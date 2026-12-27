@@ -1,0 +1,359 @@
+use super::*;
+use std::{
+    io::{self, Write},
+    path::Path,
+    sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
+    thread,
+};
+
+#[derive(Default)]
+pub(super) struct Progress {
+    stop: AtomicBool,
+    done: AtomicU32,
+    encoded: AtomicU32,
+}
+pub(super) struct Job {
+    pub dir: PathBuf,
+    pub total: u32,
+    pub movie: bool,
+    pub result: Option<io::Result<()>>,
+    plan: Arc<Plan>,
+    progress: Arc<Progress>,
+    handle: Option<thread::JoinHandle<io::Result<()>>>,
+}
+struct Plan {
+    p: Project,
+    opt: Options,
+    count: u32,
+    dir: PathBuf,
+}
+
+fn read_frame(path: &Path, size: (u32, u32)) -> io::Result<Vec<u8>> {
+    let frame = image::open(path).map(|img| img.into_rgba8());
+    match frame {
+        Ok(img) if img.dimensions() == size => Ok(img.into_raw()),
+        Err(image::ImageError::IoError(e)) if e.kind() == io::ErrorKind::PermissionDenied => Err(e),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "「{}」を元の大きさで読み込めません。別の場所に移して再開すると、このコマを作り直せます。",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            ),
+        )),
+    }
+}
+
+fn directory(base: &Path) -> io::Result<PathBuf> {
+    fs::create_dir_all(base)?;
+    for i in 1..=10000 {
+        let dir = base.join(format!("作品-{i:03}"));
+        match fs::create_dir(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::other("別の保存先を選んでください。"))
+}
+
+impl Job {
+    pub fn start(mut p: Project, opt: Options, base: &Path) -> io::Result<Self> {
+        let count = opt.count()?;
+        p.white = opt.white;
+        let dir = directory(base)?;
+        let mut settings = fs::File::create_new(dir.join("設定.json"))?;
+        settings.write_all(&serde_json::to_vec_pretty(&serde_json::json!({
+ "作品":p.name,"版":p.revision,"舞台":p.selected_stage(),"設定":opt,"枚数":count,"素材":p.asset_hashes()
+ }))?)?;
+        settings.sync_all()?;
+        let mut job = Self {
+            dir: dir.clone(),
+            total: count,
+            movie: opt.kind == Kind::Movie,
+            result: None,
+            plan: Arc::new(Plan { p, opt, count, dir }),
+            progress: Default::default(),
+            handle: None,
+        };
+        job.resume();
+        Ok(job)
+    }
+    pub fn resume(&mut self) {
+        self.progress.stop.store(false, Relaxed);
+        self.progress.encoded.store(0, Relaxed);
+        self.result = None;
+        let plan = self.plan.clone();
+        let progress = self.progress.clone();
+        match thread::Builder::new().spawn(move || plan.run(&progress)) {
+            Ok(h) => self.handle = Some(h),
+            Err(e) => self.result = Some(Err(e)),
+        }
+    }
+    pub fn poll(&mut self) {
+        if self.handle.as_ref().is_some_and(|h| h.is_finished()) {
+            self.result = Some(
+                self.handle
+                    .take()
+                    .unwrap()
+                    .join()
+                    .unwrap_or_else(|_| Err(io::Error::other("書き出しが止まりました。"))),
+            );
+        }
+    }
+    pub fn status(&self) -> (u32, bool) {
+        let n = self.progress.done.load(Relaxed);
+        if self.movie && n == self.total {
+            (self.progress.encoded.load(Relaxed), true)
+        } else {
+            (n, false)
+        }
+    }
+    pub fn cancel(&self) {
+        self.progress.stop.store(true, Relaxed)
+    }
+}
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.cancel()
+    }
+}
+impl Progress {
+    fn check(&self) -> io::Result<()> {
+        if self.stop.load(Relaxed) {
+            Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "取りやめました。完成したコマは残っています。",
+            ))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+// リンクを作れない持ち出し先でも、既存のファイルは開かない。
+fn publish(tmp: &Path, path: &Path) -> io::Result<()> {
+    match fs::hard_link(tmp, path) {
+        Ok(()) => return Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),
+        Err(_) => {}
+    }
+    let mut input = fs::File::open(tmp)?;
+    let mut output = fs::File::create_new(path)?;
+    let result = io::copy(&mut input, &mut output).and_then(|_| output.sync_all());
+    drop(output);
+    if result.is_err() {
+        let _ = fs::remove_file(path);
+    }
+    result
+}
+
+fn save_png(path: &Path, size: (u32, u32), bytes: &[u8]) -> io::Result<()> {
+    let tmp = path.with_extension("part");
+    let mut file = fs::File::create_new(&tmp)?;
+    let result = (|| {
+        let mut encoder = png::Encoder::new(&mut file, size.0, size.1);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
+        let mut writer = encoder.write_header()?;
+        writer.write_image_data(bytes)?;
+        writer.finish()?;
+        file.sync_all()?;
+        drop(file);
+        publish(&tmp, path)
+    })();
+    let _ = fs::remove_file(tmp);
+    result
+}
+
+impl Plan {
+    fn run(&self, progress: &Progress) -> io::Result<()> {
+        let opt = &self.opt;
+        let path = |i| self.dir.join(format!("{i:06}.png"));
+        let size = opt.size;
+        let first = progress.done.load(Relaxed);
+        let mut renderer = None;
+        for i in 0..self.count {
+            progress.check()?;
+            if i < first && path(i).try_exists()? {
+                if opt.kind != Kind::Movie {
+                    read_frame(&path(i), size)?;
+                }
+                continue;
+            }
+            if renderer.is_none() {
+                renderer = Some(render::Renderer::new()?);
+            }
+            let time = opt.start + f64::from(i) / f64::from(opt.fps);
+            let pixels = renderer.as_ref().unwrap().frame_at(
+                &self.p,
+                self.p.selected_stage(),
+                time.into(),
+            )?;
+            let pixels = resize(pixels, self.p.size(), size)?;
+            progress.check()?;
+            save_png(&path(i), size, &pixels)?;
+            if i >= first {
+                progress.done.store(i + 1, Relaxed);
+            }
+        }
+        drop(renderer);
+        if opt.kind == Kind::Movie {
+            progress.check()?;
+            let tmp = self.dir.join("変換中.mp4");
+            if tmp.try_exists()? {
+                return Err(io::Error::other(
+                    "変換中.mp4 がすでにあります。別の場所に移してください。",
+                ));
+            }
+            let result = theo_media::movie(&tmp, size, opt.fps, self.count, |i| {
+                progress.check()?;
+                let data = read_frame(&path(i), size)?;
+                progress.encoded.store(i + 1, Relaxed);
+                Ok(data)
+            })
+            .and_then(|()| {
+                progress.check()?;
+                fs::OpenOptions::new().write(true).open(&tmp)?.sync_all()?;
+                publish(&tmp, &self.dir.join("作品.mp4"))
+            });
+            let _ = fs::remove_file(tmp);
+            result?;
+        }
+        Ok(())
+    }
+}
+
+// 半透明の輪郭に透明画素の色が混ざらないよう、補間の間だけαを掛ける。
+fn resize(bytes: Vec<u8>, from: (u32, u32), to: (u32, u32)) -> io::Result<Vec<u8>> {
+    if from == to {
+        return Ok(bytes);
+    }
+    let mut img = image::RgbaImage::from_raw(from.0, from.1, bytes)
+        .ok_or_else(|| io::Error::other("絵の大きさが異なります。"))?;
+    for p in img.pixels_mut() {
+        let alpha = p[3] as u16;
+        for v in &mut p.0[..3] {
+            *v = ((*v as u16 * alpha + 127) / 255) as u8;
+        }
+    }
+    let mut out = image::imageops::resize(&img, to.0, to.1, image::imageops::FilterType::Triangle);
+    for p in out.pixels_mut() {
+        let alpha = p[3] as u16;
+        for v in &mut p.0[..3] {
+            if let Some(value) = (*v as u16 * 255 + alpha / 2).checked_div(alpha) {
+                *v = value.min(255) as u8;
+            }
+        }
+    }
+    Ok(out.into_raw())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resize_preserves_uniform_transparency() -> io::Result<()> {
+        for pixel in [[0, 0, 0, 0], [255, 0, 255, 128]] {
+            assert_eq!(resize(pixel.repeat(4), (2, 2), (1, 1))?, pixel);
+        }
+        Ok(())
+    }
+
+    fn options() -> Options {
+        Options {
+            kind: Kind::Sequence,
+            start: 0.,
+            end: 6.,
+            fps: 30,
+            size: (128, 64),
+            white: false,
+        }
+    }
+    fn folder() -> PathBuf {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/export")
+            .join(format!(
+                "{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+    #[test]
+    fn end_excluded_and_existing_files_survive() -> io::Result<()> {
+        let mut opt = options();
+        assert_eq!(opt.count()?, 180);
+        opt.start = 0.1;
+        opt.end = 0.4;
+        assert_eq!(opt.count()?, 9);
+        opt.end = opt.start;
+        assert!(opt.count().is_err());
+        let root = folder();
+        let dir = directory(&root)?;
+        assert_ne!(dir, directory(&root)?);
+        let path = dir.join("000000.png");
+        let rgba = [110, 47, 222, 71];
+        save_png(&path, (1, 1), &rgba)?;
+        assert!(save_png(&path, (1, 1), &[0; 4]).is_err());
+        assert_eq!(image::open(path).unwrap().into_rgba8().as_raw(), &rgba);
+        Ok(())
+    }
+    #[test]
+    fn resume_keeps_first_png_and_frozen_time() -> io::Result<()> {
+        let mut editor = Editor::new(Project::new("加筆".into(), 128, 64).unwrap());
+        editor.begin([10., 10.]).unwrap();
+        editor.line([100., 40.]).unwrap();
+        editor.finish(false);
+        editor.edit(Edit::Key(0., 35.)).unwrap();
+        editor.edit(Edit::Key(1., 215.)).unwrap();
+        let mut opt = options();
+        opt.fps = 2;
+        opt.end = 1.;
+        let dir = folder();
+        let plan = Plan {
+            p: editor.project().clone(),
+            dir: dir.clone(),
+            count: opt.count()?,
+            opt,
+        };
+        let progress = Progress::default();
+        let r = render::Renderer::new()?;
+        let first = r.frame_at(&plan.p, plan.p.selected_stage(), 0.0.into())?;
+        save_png(&dir.join("000000.png"), opt.size, &first)?;
+        progress.done.store(1, Relaxed);
+        progress.stop.store(true, Relaxed);
+        assert_eq!(
+            plan.run(&progress).unwrap_err().kind(),
+            io::ErrorKind::Interrupted
+        );
+        editor.undo();
+        progress.stop.store(false, Relaxed);
+        let saved = dir.join("000000.png");
+        fs::write(&saved, b"broken")?;
+        let error = plan.run(&progress).unwrap_err();
+        assert!(error.to_string().contains("000000.png"));
+        assert_eq!(fs::read(&saved)?, b"broken");
+        fs::remove_file(&saved)?;
+        plan.run(&progress)?;
+        progress.done.store(1, Relaxed);
+        fs::remove_file(dir.join("000001.png"))?;
+        plan.run(&progress)?;
+        let next = r.frame_at(&plan.p, plan.p.selected_stage(), 0.5.into())?;
+        assert!(first != next);
+        for (i, expected) in [first, next].into_iter().enumerate() {
+            let actual = image::open(dir.join(format!("{i:06}.png")))
+                .unwrap()
+                .into_rgba8()
+                .into_raw();
+            assert!(actual == expected);
+        }
+        assert!(!dir.join("000002.png").exists());
+        Ok(())
+    }
+}
