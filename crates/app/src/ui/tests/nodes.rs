@@ -42,19 +42,19 @@ fn nodes_height() {
             .with_size(size)
             .build_ui_state(studio_ui, app);
         h.run_steps(6);
-        let row = h.query_all_by_label("高さ").next().unwrap().rect();
-        let button = h
-            .query_all_by_label("計算で動かす")
-            .filter(|b| b.rect().center().y >= row.center().y - 3.)
-            .min_by(|a, b| {
-                (a.rect().center().y - row.center().y)
-                    .abs()
-                    .total_cmp(&(b.rect().center().y - row.center().y).abs())
-            })
-            .unwrap();
-        button.click();
+        // 設定が折り返されても、高さと同じ行のボタンを押す。
+        for scroll in [true, false] {
+            let row = h.get_by_label("高さ").parent().unwrap();
+            let button = row.get_by_label("計算で動かす");
+            if scroll {
+                button.scroll_to_me();
+                h.run_steps(15);
+            } else {
+                button.click();
+            }
+        }
         h.run_steps(5);
-        let a = doc(&h).state.nodes.socket.unwrap();
+        let a = doc(&h).state.nodes.socket.expect("高さの接続点");
         assert!(a.y > doc(&h).rect.bottom());
         let b = a - vec2(105., 0.);
         h.hover_at(a);
@@ -535,7 +535,10 @@ mod arrangement {
             h.run_steps(12);
             h.get_by_value("文字").click();
             h.run_steps(4);
-            click(&mut h, "街灯");
+            h.get_by_role(eframe::egui::accesskit::Role::ListBox)
+                .get_by_label("街灯")
+                .click();
+            h.run_steps(4);
             assert_eq!(doc(&h).selection(), vec![id]);
             press(&mut h, "先頭に追加");
             assert_eq!(copies(&h)[1].color, edited[5].color);
