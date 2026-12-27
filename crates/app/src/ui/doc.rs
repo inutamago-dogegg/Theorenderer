@@ -159,7 +159,11 @@ impl Doc {
                 .unwrap_or_else(initial);
         let mut doc = Self {
             jobs: vec![],
-            state: registry::View::for_project(&p),
+            state: {
+                let mut view = registry::View::for_project(&p);
+                view.motion = motion::State::load(layout);
+                view
+            },
             dormant: serde_json::from_value(layout["dormant"].clone()).unwrap_or_default(),
             brush_drag: None,
             brush_cancelled: false,
@@ -337,6 +341,7 @@ impl Doc {
     }
     fn layout(&self) -> serde_json::Value {
         let mut layout = serde_json::json!({"dock":self.dock,"hand":self.hand,"places":self.places,"other":self.other});
+        motion::save(self, &mut layout);
         if !self.dormant.is_empty() {
             layout["dormant"] = serde_json::json!(self.dormant);
         }
@@ -495,6 +500,9 @@ impl Doc {
         self.reveal = true;
     }
     pub fn toggle(&mut self, id: u64) {
+        if motion::toggle_visibility(self, id) {
+            return;
+        }
         match self.editor.toggle_visibility(id) {
             Ok(()) => {
                 if self.hidden.is_some() {
@@ -870,11 +878,16 @@ impl Doc {
             painter.circle_stroke(pos, radius, Stroke::new(3., Color32::BLACK));
             painter.circle_stroke(pos, radius, Stroke::new(1., Color32::WHITE));
         }
-        let p = self.editor.project();
-        let point = theo_core::drawing::pose(p, &p.layers()[self.selected_index()], None)
-            .local(<[f32; 2]>::from((source - image.min) / zoom).map(f64::from))
-            .map(|x| x as f32);
+        let point = || {
+            let p = self.editor.project();
+            motion::layer_point(
+                p,
+                &p.layers()[self.selected_index()],
+                (source - image.min) / zoom,
+            )
+        };
         if inside && pressed && !self.panning && image.contains(pos) {
+            let point = point();
             self.commit_name();
             let l = &self.editor.project().layers()[self.selected_index()];
             if !l.visible {
@@ -899,7 +912,7 @@ impl Doc {
                 Err(e) => self.error = e.into(),
             }
         } else if self.painting && pointer.is_some() && delta != Vec2::ZERO {
-            if let Err(e) = self.editor.line_pressure(point, self.pressure) {
+            if let Err(e) = self.editor.line_pressure(point(), self.pressure) {
                 self.error = e.into()
             }
             self.refresh = true;
@@ -936,15 +949,20 @@ impl Doc {
             let p = self.editor.project();
             if p.layers()
                 .iter()
-                .any(|l| l.id == p.workspace.selected && l.opacity != v)
+                .any(|l| l.id == p.workspace.selected && p.opacity(l, p.workspace.time) != v)
             {
-                self.edit(Edit::Opacity(v));
+                motion::opacity(self, v);
             }
         }
     }
     fn settings(&mut self, ui: &mut Ui) {
         if self.screen_id() == "scene" {
             scene::settings(self, ui);
+            return;
+        }
+        if self.state.motion.open {
+            motion::target(self, ui);
+            ScrollArea::vertical().show(ui, |ui| self.field_rows(ui));
             return;
         }
         if self.drawing_properties(ui) {

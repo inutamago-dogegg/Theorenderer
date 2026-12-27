@@ -504,6 +504,21 @@ fn drawing_canal_images() {
         let a = [710., 216.];
         assert!(geo::len(geo::sub(pose.local(pose.screen(a)), a)) < 1e-8);
         assert_eq!(p.items(Kind::Paint).count(), 0);
+
+        // 移動した歯車の上でも、筆先が回転前の同じ位置に戻る。
+        let id = wheel.uid();
+        let [x, y] = pose.screen(a);
+        let mut editor = theo_core::Editor::new(p);
+        editor
+            .manual(vec![theo_core::Op::Set(
+                id.at("motion.x"),
+                Value::Number(12.),
+            )])
+            .unwrap();
+        let p = editor.project();
+        let local =
+            crate::ui::motion::layer_point(p, p.layer(id).unwrap(), vec2(x as f32 + 12., y as f32));
+        assert!(geo::len(geo::sub(local.map(f64::from), a)) < 0.001);
     }
 }
 

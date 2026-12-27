@@ -45,14 +45,14 @@ async function run(root,env,feature){
   const exit=new Promise((resolve,reject)=>{child.once('error',reject);child.once('exit',resolve)});
   // 初期化は60秒。ドラッグ中は入力を送り終えるまで操作記録が変わらない。
   // Run::tick の60秒の判定とエラー記録を待ち、応答がない場合だけ外から止める。
-  let step='',deadline=Date.now()+60000,killed=false;
+  let step='',deadline=performance.now()+60000,killed=false;
   while(child.exitCode===null&&child.signalCode===null){
    if(fs.existsSync(file('step'))){
     const next=fs.readFileSync(file('step'),'utf8');
-    if(next&&step!==next){step=next;deadline=Date.now()+stepTimeoutMs;console.log(phase,step)}
+    if(next&&step!==next){step=next;deadline=performance.now()+stepTimeoutMs;console.log(phase,step)}
    }
    if(kill&&fs.existsSync(file('kill'))){killed=child.kill();break}
-   if(Date.now()>deadline){child.kill();await exit;throw Error(phase+' timeout '+(step||'最初の操作記録を待機中'))}
+   if(performance.now()>deadline){child.kill();await exit;throw Error(phase+' timeout '+(step||'最初の操作記録を待機中'))}
    await sleep(20);
   }
   const code=await exit;

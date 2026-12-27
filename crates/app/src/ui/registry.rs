@@ -167,6 +167,7 @@ pub struct View {
     pub(super) selection: Vec<Item>,
     pub groups: Vec<Item>,
     pub playing: bool,
+    pub motion: motion::State,
     pub owner: Option<(MarkInput, Rect)>,
     preview: Option<Preview>,
     cache: theo_core::Cache,
@@ -415,10 +416,17 @@ impl Doc {
         self.show_fields(ui, &REG)
     }
     pub(super) fn show_fields(&mut self, ui: &mut Ui, reg: &Registry) {
-        if self.state.selection.is_empty() && reg.actions.is_empty() && reg.sections.is_empty() {
+        if self.state.selection.is_empty()
+            && !self.state.motion.open
+            && reg.actions.iter().all(|a| a.0 == "motion")
+            && reg.sections.is_empty()
+        {
             return;
         }
-        let rows = self.rows();
+        let mut rows = self.rows();
+        if self.state.motion.open {
+            motion::prepare(&mut rows);
+        }
         for &(kind, title, names) in &reg.sections {
             let mut section = rows
                 .iter()
@@ -454,6 +462,7 @@ impl Doc {
                 let changed = match &mut value {
                     Value::Number(x) => {
                         let speed = match (row.field.kind, row.field.name) {
+                            _ if self.state.motion.open && row.field.unit == "m" => 0.1,
                             (Kind::Sky, "fog") => 0.001,
                             (Kind::Material | Kind::Binding | Kind::Sky | Kind::Light, _) => 0.01,
                             _ => 1.,
@@ -461,6 +470,7 @@ impl Doc {
                         number(ui, x, row, row.mixed, speed, label, &mut dragging)
                     }
                     Value::Int(x) => number(ui, x, row, row.mixed, 1., label, &mut dragging),
+                    Value::Ref(id) if row.field.name == "image" => motion::image(self, ui, id),
                     Value::Bool(x) => ui
                         .add(Checkbox::without_text(x).indeterminate(row.mixed))
                         .labelled_by(label)
@@ -522,13 +532,15 @@ impl Doc {
                     } else {
                         row.ops(value)
                     };
+                    let ops = motion::record(self, row, ops);
                     if dragging {
                         self.preview_ops(ops)
                     } else {
                         self.apply_ops(ops)
                     }
                 }
-                if row.source != "置いた値" {
+                if row.source != "置いた値" && !(self.state.motion.open && row.source == "キー")
+                {
                     ui.weak(row.source);
                 }
                 for (_, action) in &reg.actions {
@@ -576,7 +588,11 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
 ) -> bool {
     let mut drag = DragValue::new(x)
         .speed(speed)
-        .suffix(row.field.unit)
+        .suffix(if row.field.name == "opacity" {
+            ""
+        } else {
+            row.field.unit
+        })
         .update_while_editing(false);
     if let Some((a, b)) = row
         .field
@@ -737,10 +753,10 @@ struct Preview {
 }
 impl Doc {
     pub fn displayed(&self) -> &Project {
-        self.state
-            .preview
-            .as_ref()
-            .map_or_else(|| self.editor.project(), |p| &p.project)
+        self.state.preview.as_ref().map_or_else(
+            || super::motion::pose(self).unwrap_or_else(|| self.editor.project()),
+            |p| &p.project,
+        )
     }
     pub fn preview_ops(&mut self, ops: Vec<Op>) {
         let mut trial = Editor::new(self.editor.project().clone());

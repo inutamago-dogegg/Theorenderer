@@ -203,6 +203,7 @@ impl Project {
         }
         acyclic(&edges)?;
         let mut seen = Set::new();
+        self.motion.check_links()?;
         for k in self.motion.keys.iter() {
             ensure(k.id > 0 && k.id <= self.motion.last_id && seen.insert(k.id) && k.time.valid())?;
             self.stage_of(k.target)?;
