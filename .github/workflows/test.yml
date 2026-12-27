@@ -118,6 +118,8 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           CROSS_OUTPUT: ${{ github.workspace }}/target/cross
+          # WARP は一つの描画で全コアを使う。並べると描き終わるのを待つ時間を超える。
+          RUST_TEST_THREADS: ${{ runner.os == 'Windows' && '1' || '4' }}
         run: cargo test --workspace --locked
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() && matrix.os != 'macos' }}
