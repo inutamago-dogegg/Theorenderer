@@ -68,6 +68,8 @@ pub(in crate::ui) struct Ask {
     latest: Option<PathBuf>,
     thumbnails: BTreeMap<PathBuf, TextureHandle>,
     pending_image: Option<Receiver<()>>,
+    options: bool,
+    follow_up: bool,
     whole: bool,
     include_material: bool,
     automatic: bool,
@@ -210,6 +212,8 @@ impl Ask {
             self.message = ai::Failure::Storage.message().into();
             return false;
         }
+        self.follow_up = false;
+        self.options = false;
         self.latest = None;
         self.message.clear();
         self.report = Default::default();
@@ -335,6 +339,7 @@ impl Ask {
         }
         if let Some(id) = self.report.variant {
             let path = p.archive.clone();
+            self.follow_up = false;
             self.latest = Some(path.clone());
             if let Ok(variant) = d.editor.project().variant(id)
                 && let Ok(project) = variant.overlay()

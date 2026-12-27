@@ -76,12 +76,10 @@ fn ask_landscape(hide_layer: bool) {
             assert!(doc(h).state.compare.ask.open);
             let name = format!("{name}{}", if hide_layer { "-two-edits" } else { "" });
             let file = shots.join(format!("{name}{suffix}.png"));
-            let before = shots.join(format!("{name}{suffix}-before.png"));
-            if file.exists() && !before.exists() {
-                fs::copy(&file, before).unwrap();
-            }
             let image = h.render().unwrap();
-            image.save(file).unwrap();
+            if !hide_layer || !matches!(name.as_str(), "ask-two-edits" | "ask-wait-two-edits") {
+                image.save(file).unwrap();
+            }
             let rect = doc(h).rect.shrink(12.);
             let mut sea = 0;
             let mut sun = 0;
@@ -123,32 +121,18 @@ fn ask_landscape(hide_layer: bool) {
             .ask
             .history_thumbnail_ready()
     });
+    assert!(h.query_by_label("Codex に頼む").is_none());
+    h.get_by_label("本編と並べる");
     capture(&mut h, "ask-reply");
     click(&mut h, "保存した返事");
     h.run_steps(12);
     capture(&mut h, "ask-history");
     click(&mut h, "保存した返事");
-    let mut page = String::from(
-        r#"<!doctype html><meta charset="utf-8"><title>AIに頼む間の絵</title>
-<style>body{background:#292824;color:white;font:16px sans-serif}section{display:flex;gap:8px}figure{margin:0;flex:1;min-width:0}img{width:100%}</style>"#,
-    );
-    for (suffix, size) in [("", "1280×800"), ("-narrow", "860×600")] {
-        for (step, label) in [
-            ("ask", "頼む"),
-            ("ask-wait", "待つ"),
-            ("ask-reply", "返事を見る"),
-        ] {
-            page.push_str(&format!("<h2>{label}　{size}</h2><section>"));
-            for (end, caption) in [("-before", "変更前"), ("", "変更後")] {
-                page.push_str(&format!(
-                    "<figure><figcaption>{caption}</figcaption><img src='{step}{suffix}{end}.png'></figure>"
-                ));
-            }
-            page.push_str("</section>");
-        }
-    }
     if !hide_layer {
-        fs::write(shots.join("ask-comparison.html"), page).unwrap();
+        click(&mut h, "次の案を頼む");
+        h.run_steps(4);
+        h.get_by_label("Codex に頼む");
+        capture(&mut h, "ask-next");
     }
     click(&mut h, "本編と並べる");
     let extra = if hide_layer { "-two-edits" } else { "" };
@@ -206,6 +190,8 @@ fn ask_landscape(hide_layer: bool) {
     h.get_by_label("返事を貼り付ける");
     capture(&mut h, "ask-paste");
     click(&mut h, "依頼に戻る");
+    scroll_click(&mut h, "送るものを選ぶ");
+    capture(&mut h, "ask-options");
     scroll_click(&mut h, "今の絵を確認する");
     let start = Instant::now();
     while h
@@ -216,7 +202,11 @@ fn ask_landscape(hide_layer: bool) {
         std::thread::sleep(Duration::from_millis(10));
         h.step();
     }
+    scroll_click(&mut h, "送るものを閉じる");
     capture(&mut h, "ask-picture");
+    scroll_click(&mut h, "絵を外す");
+    h.run_steps(3);
+    assert!(h.query_by_label("絵を外す").is_none());
 }
 
 struct SheetReply;
@@ -296,6 +286,7 @@ fn motion_sheet_after_reopen() {
     d.state.compare.ask.words = "消える間を見て".into();
     d.state.compare.ask.fake = Some(Box::new(SheetReply));
     click(&mut h, "AIに頼む");
+    scroll_click(&mut h, "送るものを選ぶ");
     scroll_click(&mut h, "動きの節目を並べる");
     let start = Instant::now();
     let label = "選んだ物の周りも含め、この絵を送る";
@@ -305,7 +296,8 @@ fn motion_sheet_after_reopen() {
         h.step();
     }
     assert_eq!(doc(&h).editor.project().workspace.time, 0.4);
-    click(&mut h, label);
+    scroll_click(&mut h, label);
+    scroll_click(&mut h, "送るものを閉じる");
     let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/compare");
     fs::create_dir_all(&shots).unwrap();
     for (w, height, suffix) in [(860., 600., "-narrow"), (1280., 800., "")] {
@@ -393,8 +385,9 @@ fn automatic_reply_can_be_undone() {
     ask.words = "夕方の光に合わせて".into();
     ask.fake = Some(Box::new(Fake(rx, true)));
     click(&mut h, "AIに頼む");
+    scroll_click(&mut h, "送るものを選ぶ");
     click(&mut h, "自動で本編に採る");
-    click(&mut h, "Codex に頼む");
+    scroll_click(&mut h, "Codex に頼む");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().state.compare.ask.answer == "途中"
     });

@@ -12,6 +12,7 @@ pub(super) struct Preview {
     attach: bool,
     error: Option<&'static str>,
     motion: bool,
+    options: bool,
 }
 fn render_shot(p: &Project) -> Option<Shot> {
     let bytes = render::png(p, p.workspace.time).ok()?;
@@ -156,7 +157,7 @@ impl Preview {
             let preview = ui.add(
                 Image::new(texture)
                     .max_width(ui.available_width())
-                    .max_height(200.),
+                    .max_height(92.),
             );
             if !caption.is_empty() {
                 ui.label(caption);
@@ -171,6 +172,9 @@ impl Preview {
         } else {
             if let Some(error) = self.error {
                 ui.label(error);
+            }
+            if !self.options {
+                return;
             }
             let single = ui.button("今の絵を確認する").clicked();
             let motion = ui.button("動きの節目を並べる").clicked();
@@ -275,7 +279,7 @@ impl Ask {
         if let Some(id) = self.report.variant
             && d.editor.project().variant(id).is_ok()
         {
-            let compare = ui.button("本編と並べる");
+            let compare = primary(ui, "本編と並べる");
             #[cfg(feature = "replay")]
             crate::ui::replay::mark("本編と並べる", &compare);
             if compare.clicked() {
@@ -393,6 +397,15 @@ impl Ask {
                 });
             });
         }
+        if let Some(id) = self.report.variant
+            && d.editor.project().variant(id).is_ok()
+            && !self.follow_up
+        {
+            if !ui.button("次の案を頼む").clicked() {
+                return;
+            }
+            self.follow_up = true;
+        }
         if !self.history.is_empty() || !self.message.is_empty() {
             ui.separator();
         }
@@ -426,14 +439,28 @@ impl Ask {
         #[cfg(feature = "replay")]
         crate::ui::replay::mark("依頼文", &input);
         input.labelled_by(label.id);
-        ui.horizontal_wrapped(|ui| {
-            ui.radio_value(&mut self.whole, false, "選んだ所");
-            ui.radio_value(&mut self.whole, true, "舞台全体");
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.radio_value(&mut self.automatic, false, "確かめてから採る");
-            ui.radio_value(&mut self.automatic, true, "自動で本編に採る");
-        });
+        if ui
+            .button(if self.options {
+                "送るものを閉じる"
+            } else {
+                "送るものを選ぶ"
+            })
+            .clicked()
+        {
+            self.options = !self.options;
+        }
+        if self.options {
+            ui.horizontal_wrapped(|ui| {
+                ui.radio_value(&mut self.whole, false, "選んだ所");
+                ui.radio_value(&mut self.whole, true, "舞台全体");
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.radio_value(&mut self.automatic, false, "確かめてから採る");
+                ui.radio_value(&mut self.automatic, true, "自動で本編に採る");
+            });
+        } else if self.automatic {
+            ui.strong("返事を自動で本編に採ります");
+        }
         if !self.whole
             && (selection.is_empty() || (d.screen_id() == "scene" && d.state.selection.is_empty()))
         {
@@ -456,7 +483,9 @@ impl Ask {
                 .map(|i| i.id)
                 .collect();
             if !bindings.is_empty() {
-                ui.checkbox(&mut self.include_material, "選んだ物の材質も送る");
+                if self.options {
+                    ui.checkbox(&mut self.include_material, "選んだ物の材質も送る");
+                }
                 if self.include_material {
                     scope.extend(bindings);
                 }
@@ -503,7 +532,7 @@ impl Ask {
                     .join("、")
             ));
         }
-        ui.collapsing("送るものを選ぶ", |ui| {
+        if self.options {
             for &id in &draft.included {
                 ui.push_id(id, |ui| {
                     let mut include = !self.omitted.contains(&id);
@@ -545,13 +574,14 @@ impl Ask {
                     }
                 });
             }
-        });
+        }
         if (!self.omitted.is_empty() || !self.hidden.is_empty())
             && ui.button("外した項目をすべて戻す").clicked()
         {
             self.omitted.clear();
             self.hidden.clear();
         }
+        self.picture.options = self.options;
         self.picture.show(
             ui,
             p,
@@ -564,19 +594,23 @@ impl Ask {
             ui.label("送る物を一つ以上選んでください。");
             return;
         }
-        ui.horizontal_wrapped(|ui| {
-            ui.radio_value(&mut self.mode, 0, "今回だけ");
-            ui.radio_value(&mut self.mode, 1, "新しい会話");
-            if self.thread.is_some() {
-                ui.radio_value(&mut self.mode, 2, "前の続き");
-            }
-        });
+        if self.options {
+            ui.horizontal_wrapped(|ui| {
+                ui.radio_value(&mut self.mode, 0, "今回だけ");
+                ui.radio_value(&mut self.mode, 1, "新しい会話");
+                if self.thread.is_some() {
+                    ui.radio_value(&mut self.mode, 2, "前の続き");
+                }
+            });
+        }
         if self.mode == 2 {
             ui.weak("前の会話で送った内容も使います。");
         }
         if self.words.trim().is_empty() {
             ui.add_enabled(false, Button::new("Codex に頼む"));
-            ui.add_enabled(false, Button::new("普段の会話に渡す文をコピー"));
+            if self.options {
+                ui.add_enabled(false, Button::new("普段の会話に渡す文をコピー"));
+            }
             return;
         }
         let request = || {
@@ -602,15 +636,18 @@ impl Ask {
         };
         let mut prepared = None;
         let mut prepare = Some(request);
-        ui.collapsing("送る文を読む", |ui| {
-            let result = prepare.take().unwrap()();
-            if let Ok(r) = &result {
-                ui.label(r.prompt());
-            }
-            prepared = Some(result);
-        });
+        if self.options {
+            ui.collapsing("送る文を読む", |ui| {
+                let result = prepare.take().unwrap()();
+                if let Ok(r) = &result {
+                    ui.label(r.prompt());
+                }
+                prepared = Some(result);
+            });
+        }
         let send = primary(ui, "Codex に頼む").clicked();
-        let copy = ui.button("普段の会話に渡す文をコピー").clicked();
+        let copy = (self.options || !self.message.is_empty())
+            && ui.button("普段の会話に渡す文をコピー").clicked();
         if !send && !copy && prepared.is_none() {
             return;
         }
