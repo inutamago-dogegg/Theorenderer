@@ -50,6 +50,7 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
             ui.selectable_value(&mut s.compare, j, *label);
         }
     });
+    study::controls(d, s, i, ui);
     let Some(f) = &s.frame else {
         if s.request.is_some() {
             ui.spinner();
@@ -62,7 +63,13 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
     let (area, res) = ui.allocate_exact_size(
         vec2(
             ui.available_width(),
-            (ui.available_height() - 212.).max(176.),
+            (ui.available_height()
+                - if s.study.showing_results() {
+                    252.
+                } else {
+                    212.
+                })
+            .max(176.),
         ),
         Sense::click_and_drag(),
     );
@@ -76,10 +83,20 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
     }
     let uv = Rect::from_min_max(Pos2::ZERO, pos2(1., 1.));
     if s.compare != 0
-        && let Some(id) = d.texture
+        && let Some(id) = s.study.work_texture().or(d.texture)
     {
         let (w, h) = d.editor.project().size();
-        painter.image(id, fit(right, vec2(w as f32, h as f32)), uv, Color32::WHITE);
+        let work = fit(right, vec2(w as f32, h as f32));
+        painter.image(id, work, uv, Color32::WHITE);
+        if s.compare == 1 {
+            s.study.work_overlay(&painter, work);
+            if res.clicked()
+                && let Some(pt) = res.interact_pointer_pos()
+                && work.contains(pt)
+            {
+                s.study.trace(d, xy(work, pt), f.time);
+            }
+        }
     }
     if res.hovered() && res.hover_pos().is_some_and(|pos| left.contains(pos)) {
         let scroll = ui.input(|i| i.smooth_scroll_delta.y);
@@ -98,7 +115,7 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
     let r = Rect::from_center_size(base.center() + s.pan, base.size() * s.zoom);
     let p = painter.with_clip_rect(left.intersect(ui.clip_rect()));
     p.image(
-        f.texture.id(),
+        s.study.texture().unwrap_or(f.texture.id()),
         r,
         uv,
         if s.compare == 2 {
@@ -107,7 +124,10 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
             Color32::WHITE
         },
     );
-    if let Some(pos) = res.interact_pointer_pos() {
+    s.study.overlay(&p, r);
+    if !s.study.mirrored()
+        && let Some(pos) = res.interact_pointer_pos()
+    {
         if res.clicked() && left.contains(pos) && r.contains(pos) {
             let pt = xy(r, pos);
             s.draft.points = vec![pt];
@@ -137,12 +157,17 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
     if !ui.input(|i| i.pointer.primary_down()) {
         s.drag = None;
     }
-    let points: Vec<_> = s
+    let mut points: Vec<_> = s
         .draft
         .points
         .iter()
         .map(|a| r.min + r.size() * vec2(a[0] as f32, a[1] as f32))
         .collect();
+    if s.study.mirrored() {
+        for point in &mut points {
+            point.x = r.left() + r.right() - point.x
+        }
+    }
     for stroke in [
         Stroke::new(4., Color32::BLACK),
         Stroke::new(2., Color32::from_rgb(255, 219, 100)),
@@ -216,8 +241,11 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
             s.at = xy(line, pos)[0] * f.duration;
         }
     }
+    study::results(d, s, ui);
     ui.horizontal_wrapped(|ui| {
-        ui.weak("クリックで色を拾う　ホイールで拡大　右ドラッグで移動");
+        if !s.study.mirrored() {
+            ui.label("資料をクリックして色を拾う　ホイールで拡大　右ドラッグで移動");
+        }
         media::original(d, s, i, ui);
     });
 }

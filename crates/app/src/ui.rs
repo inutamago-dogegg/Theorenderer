@@ -1031,20 +1031,49 @@ impl Studio {
                 }
                 ui.separator();
                 d.switch_screen(ui, &REG);
-                let w = (ui.available_width() - 500.).clamp(50., 320.);
+                let compact = ui.available_width() < 490.;
+                let w = (ui.available_width() - if compact { 230. } else { 500. }).clamp(50., 320.);
                 self.title
                     .field(ui, &d.path, &d.editor.project().name, w, false);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if primary(ui, shortcut!("保存   ", "S")).clicked() {
+                    if primary(
+                        ui,
+                        if compact {
+                            "保存"
+                        } else {
+                            shortcut!("保存   ", "S")
+                        },
+                    )
+                    .clicked()
+                    {
                         d.write(Mode::Save)
                     }
-                    if dark_button(ui, "作品フォルダを開く").clicked() {
+                    if dark_button(
+                        ui,
+                        if compact {
+                            "開く"
+                        } else {
+                            "作品フォルダを開く"
+                        },
+                    )
+                    .clicked()
+                    {
                         open = true
                     }
-                    if dark_button(ui, "新しい作品").clicked() {
+                    if dark_button(ui, if compact { "新規" } else { "新しい作品" }).clicked()
+                    {
                         new = true
                     }
-                    if dark_button(ui, shortcut!("操作を検索   ", "K")).clicked() {
+                    if dark_button(
+                        ui,
+                        if compact {
+                            "操作を検索"
+                        } else {
+                            shortcut!("操作を検索   ", "K")
+                        },
+                    )
+                    .clicked()
+                    {
                         self.dialog = Some(Dialog::Commands);
                         self.command.clear();
                         self.focus = true;

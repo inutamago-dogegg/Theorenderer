@@ -7,6 +7,8 @@ pub(super) enum Loaded {
     Assets(Vec<Op>, String),
     Relink(KeyId, String),
     Mismatch,
+    Work(Vec<Op>, String),
+    WorkError,
     None,
 }
 fn import(d: &mut Doc, path: PathBuf) {
@@ -72,6 +74,9 @@ pub(super) fn receive(d: &mut Doc, input: Input, _: Pos2) {
         Input::File(path) => {
             let root = d.path.clone();
             d.state.references.pending.push_back(thread::spawn(move || {
+                if path.join("project.json").is_file() {
+                    return Ok(work_snapshot(&root, &path).unwrap_or(Loaded::WorkError));
+                }
                 let mut paths = vec![];
                 for e in fs::read_dir(&path)? {
                     let e = e?;
@@ -102,37 +107,48 @@ pub(super) fn receive(d: &mut Doc, input: Input, _: Pos2) {
         Input::Image(img) => {
             let root = d.path.clone();
             d.state.references.pending.push_back(thread::spawn(move || {
-                let path = root.join(format!(
-                    ".paste-{}-{}.png",
-                    std::process::id(),
-                    SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_nanos()
-                ));
                 let data: Vec<_> = img
                     .pixels()
                     .iter()
                     .flat_map(|p| p.to_srgba_unmultiplied())
                     .collect();
-                let file = fs::File::create_new(&path)?;
-                let result = (|| {
-                    use image::ImageEncoder;
-                    image::codecs::png::PngEncoder::new(file)
-                        .write_image(
-                            &data,
-                            img.width() as u32,
-                            img.height() as u32,
-                            image::ExtendedColorType::Rgba8,
-                        )
-                        .map_err(io::Error::other)?;
-                    assets(&root, vec![path.clone()], String::new())
-                })();
-                let _ = fs::remove_file(path);
-                result
+                snapshot(&root, &data, img.width() as u32, img.height() as u32)
             }));
         }
     }
+}
+fn work_snapshot(root: &Path, path: &Path) -> Option<Loaded> {
+    let p = storage::open(path).ok()?;
+    let time = p.workspace.time;
+    let frame = render::Renderer::new()
+        .ok()?
+        .frame_at(&p, p.selected_stage(), time.into())
+        .ok()?;
+    let (w, h) = p.size();
+    let Loaded::Assets(ops, _) = snapshot(root, &frame, w, h).ok()? else {
+        return None;
+    };
+    Some(Loaded::Work(ops, format!("{}　{time:.3} 秒", p.name)))
+}
+fn snapshot(root: &Path, data: &[u8], width: u32, height: u32) -> io::Result<Loaded> {
+    let path = root.join(format!(
+        ".paste-{}-{}.png",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    let file = fs::File::create_new(&path)?;
+    let result = (|| {
+        use image::ImageEncoder;
+        image::codecs::png::PngEncoder::new(file)
+            .write_image(data, width, height, image::ExtendedColorType::Rgba8)
+            .map_err(io::Error::other)?;
+        assets(root, vec![path.clone()], String::new())
+    })();
+    let _ = fs::remove_file(path);
+    result
 }
 fn assets(root: &Path, paths: Vec<PathBuf>, source: String) -> io::Result<Loaded> {
     let mut ops = vec![];
@@ -145,7 +161,13 @@ fn assets(root: &Path, paths: Vec<PathBuf>, source: String) -> io::Result<Loaded
 pub(super) fn add(d: &Doc, s: &mut State, ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
         for (j, label) in ["追加", "フォルダ", "連番"].iter().enumerate() {
-            if ui.button(*label).clicked() {
+            let button = ui.button(*label);
+            let button = if j == 1 {
+                button.on_hover_text("作品フォルダなら、保存した時刻の絵を一枚追加します")
+            } else {
+                button
+            };
+            if button.clicked() {
                 let root = d.path.clone();
                 s.pending.push_back(thread::spawn(move || {
                     let dialog = rfd::FileDialog::new();
@@ -216,6 +238,15 @@ pub(super) fn poll(d: &mut Doc, ui: &Ui) {
             };
             register(d, ids, path, ops, name, kind);
         }
+        Some(Loaded::Work(mut ops, name)) => {
+            let id = d.editor.project().next_id(K::Asset);
+            if let [Op::Imported(i, _)] = ops.as_mut_slice() {
+                i.id = id;
+                register(d, vec![id], String::new(), ops, name, "image");
+            }
+        }
+        Some(Loaded::WorkError) => d.state.references.message =
+            "作品の絵を取り込めません。今の作品はそのままです。別の作品を開いて素材を確認するか、書き出した画像を追加してください。".into(),
         Some(Loaded::Relink(id, path)) => {
             if d.editor.project().item(id).is_err() {
                 return;
@@ -326,7 +357,7 @@ pub(in crate::ui) fn matching_path(
 }
 pub(super) struct Picture {
     pub texture: TextureHandle,
-    pub pixels: image::RgbaImage,
+    pub pixels: std::sync::Arc<image::RgbaImage>,
     pub time: f64,
     pub duration: f64,
     pub interval: f64,
@@ -343,8 +374,14 @@ impl Player {
     fn open(path: PathBuf) -> Self {
         let (tx, rx) = std::sync::mpsc::channel::<(f64, i8, Reply)>();
         thread::spawn(move || {
-            let Ok(mut video) = Video::open(&path, Cancel::default()) else {
-                return;
+            let mut video = match Video::open(&path, Cancel::default()) {
+                Ok(video) => video,
+                Err(error) => {
+                    if let Ok((_, _, reply)) = rx.recv() {
+                        let _ = reply.send(Err(error));
+                    }
+                    return;
+                }
             };
             let mut current = None;
             while let Ok((t, step, reply)) = rx.recv() {
@@ -439,17 +476,21 @@ pub(super) fn update(d: &Doc, s: &mut State, i: &Item, ui: &Ui) {
                 s.at = f.seconds;
                 s.frame = Some(Picture {
                     texture,
-                    pixels: f.pixels,
+                    pixels: std::sync::Arc::new(f.pixels),
                     time: s.at,
                     duration,
                     interval,
                 });
                 s.last = now;
-            } else {
+            } else if let Err(error) = result {
                 s.play = false;
-                s.message =
+                s.video = None;
+                s.message = if error.kind() == io::ErrorKind::Unsupported {
+                    error.to_string()
+                } else {
                     "写しを開けません。記録は残っています。ファイルの形式を確認してください。"
-                        .into();
+                        .into()
+                };
                 s.step = 2;
             }
         }

@@ -3,7 +3,9 @@ use incoming::{Input, Receiver, Target};
 use std::{collections::VecDeque, path::Path, thread};
 use theo_core::{Id as KeyId, Item, Kind as K, Op, Value as V, fields::references::CATEGORIES};
 mod board;
+mod find;
 mod media;
+mod study;
 #[cfg(test)]
 pub(super) use media::matching_path;
 
@@ -52,17 +54,20 @@ fn toggle(d: &mut Doc) {
     if d.screen_id() == "references" {
         d.state.screen = Some("canvas");
         d.state.references.play = false;
+        d.state.references.study.cancel();
     } else {
         d.state.screen = Some("references");
     }
 }
 #[derive(Default)]
 pub(super) struct State {
+    study: study::Study,
     current: Option<KeyId>,
     queue: VecDeque<PathBuf>,
     video: Option<media::Player>,
     drafts: std::collections::BTreeMap<KeyId, (Draft, bool, f64)>,
-    search: String,
+    unfinished: std::collections::BTreeMap<KeyId, Vec<(Draft, bool, f64)>>,
+    search: find::Search,
     draft: Draft,
     link: Option<KeyId>,
     free: bool,
@@ -79,8 +84,9 @@ pub(super) struct State {
     drag: Option<Draft>,
     last: f64,
 }
-#[derive(Default, Clone)]
+#[derive(Default, Clone, PartialEq)]
 struct Draft {
+    source: Option<KeyId>,
     points: Vec<[f64; 2]>,
     color: Option<[f64; 4]>,
     memo: String,
@@ -125,6 +131,7 @@ impl State {
                 .insert(key, (std::mem::take(&mut self.draft), self.free, self.at));
         }
         self.current = Some(id);
+        self.study = Default::default();
         self.message.clear();
         self.video = None;
         self.request = None;
@@ -137,31 +144,64 @@ impl State {
         self.frame = None;
         self.drag = None;
     }
-    fn recall(&mut self, n: &Item) {
-        if let Some(id) = n.link("reference") {
-            self.select(id)
-        }
-        self.draft = Draft::default();
-        self.at = 0.;
+    fn recall(&mut self, p: &Project, n: &Item) {
+        let Some(id) = n.link("reference") else {
+            return;
+        };
+        self.select(id);
+        self.keep_draft(p, id);
+        self.draft = Draft::from_note(n);
+        self.at = self.draft.start.unwrap_or_default();
         self.free = text(n, "shape") == "freehand";
+    }
+    fn keep_draft(&mut self, p: &Project, id: KeyId) {
+        if self.draft == Draft::default() {
+            return;
+        }
+        if let Some(original) = self.draft.source.and_then(|key| p.item(key).ok())
+            && self.draft == Draft::from_note(original)
+            && self.free == (text(original, "shape") == "freehand")
+        {
+            return;
+        }
+        self.unfinished.entry(id).or_default().push((
+            std::mem::take(&mut self.draft),
+            self.free,
+            self.at,
+        ));
+    }
+    fn resume(&mut self, p: &Project, id: KeyId) {
+        if let Some(saved) = self.unfinished.get_mut(&id).and_then(Vec::pop) {
+            self.select(id);
+            self.keep_draft(p, id);
+            (self.draft, self.free, self.at) = saved;
+        }
+    }
+}
+impl Draft {
+    fn from_note(n: &Item) -> Self {
+        let mut draft = Self {
+            source: Some(n.id),
+            ..Self::default()
+        };
         if let Some(V::Points(v)) = n.values.get("region") {
-            self.draft.points = v.clone()
+            draft.points = v.clone()
         }
         if let Some(V::Color(v)) = n.values.get("color") {
-            self.draft.color = Some(*v)
+            draft.color = Some(*v)
         }
         if let Some(V::Time(t)) = n.values.get("start") {
-            self.at = t.seconds();
-            self.draft.start = Some(self.at)
+            draft.start = Some(t.seconds())
         }
         if let Some(V::Time(t)) = n.values.get("end") {
-            self.draft.end = Some(t.seconds())
+            draft.end = Some(t.seconds())
         }
-        self.draft.category = CATEGORIES
+        draft.category = CATEGORIES
             .iter()
             .position(|v| *v == text(n, "category"))
             .unwrap_or(7);
-        self.draft.memo = text(n, "memo").into();
+        draft.memo = text(n, "memo").into();
+        draft
     }
 }
 fn side(d: &mut Doc, ui: &mut Ui) {
@@ -197,7 +237,8 @@ fn full(d: &mut Doc, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             if ui.button("制作に戻る").clicked() {
                 d.state.screen = Some("canvas");
-                s.play = false
+                s.play = false;
+                s.study.cancel();
             }
             media::add(d, &mut s, ui);
         });
@@ -226,7 +267,7 @@ fn full(d: &mut Doc, ui: &mut Ui) {
         } else {
             ui.collapsing("資料と記録を探す", |ui| {
                 ScrollArea::vertical()
-                    .max_height(160.)
+                    .max_height(if s.search.comparing() { 260. } else { 160. })
                     .show(ui, |ui| library(d, &mut s, ui, true));
             });
             detail(d, &mut s, ui);
@@ -249,6 +290,11 @@ fn detail(d: &mut Doc, s: &mut State, ui: &mut Ui) {
         s.select(i.id)
     }
     ScrollArea::vertical().id_salt("detail").show(ui, |ui| {
+        if s.unfinished.get(&i.id).is_some_and(|v| !v.is_empty())
+            && ui.button("書きかけに戻る").clicked()
+        {
+            s.resume(d.editor.project(), i.id);
+        }
         board::show(d, s, i, ui);
         ui.separator();
         ui.horizontal_wrapped(|ui| {
@@ -288,6 +334,17 @@ fn detail(d: &mut Doc, s: &mut State, ui: &mut Ui) {
                 ("readability", "見やすさ"),
             ] {
                 edit(d, ui, i, k, label);
+                if k == "preference" {
+                    ui.horizontal_wrapped(|ui| {
+                        for value in ["好き", "苦手"] {
+                            if ui.selectable_label(text(i, k) == value, value).clicked()
+                                && text(i, k) != value
+                            {
+                                d.apply_ops(vec![Op::Set(i.id.at(k), V::Text(value.into()))]);
+                            }
+                        }
+                    });
+                }
             }
         });
     });
@@ -333,6 +390,7 @@ fn save(d: &mut Doc, s: &mut State, i: &Item) {
             .with("end", V::Time(x.max(y).into()));
     }
     let mut ops = vec![Op::Create(n)];
+    ops.extend(s.study.measurement(d.editor.project(), i, id, a));
     if let Some(old) = s.link.and_then(|k| d.editor.project().item(k).ok()) {
         let mut v = list(old, "related");
         v.push(id);
@@ -360,25 +418,40 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool) {
         ui.label("ここに画像や動画をドロップ");
         return;
     }
-    ui.add(
-        TextEdit::singleline(&mut s.search)
-            .hint_text("作品名・出所・分類・言葉")
-            .desired_width(f32::INFINITY),
-    );
     let notes: Vec<_> = d.editor.project().items(K::Note).cloned().collect();
+    let p = d.editor.project();
+    let top = ui.scope(|ui| s.search.controls(ui, p));
+    if let Some(id) = top.inner
+        && let Ok(n) = p.item(id)
+    {
+        s.recall(p, n);
+        d.state.screen = Some("references");
+    }
+    let mut groups = std::collections::BTreeMap::new();
+    let mut measurements = std::collections::BTreeMap::new();
+    for m in p.items(K::Measurement) {
+        if let Some(id) = m.link("note")
+            && let Some(V::Number(value)) = m.values.get("result")
+        {
+            measurements
+                .entry(id)
+                .or_insert_with(Vec::new)
+                .push(format!(
+                    "{}　{value:.2} {}",
+                    text(m, "method"),
+                    text(m, "unit")
+                ));
+        }
+    }
+    for (n, reason) in s.search.results(p, &notes) {
+        if let Some(id) = n.link("reference") {
+            groups.entry(id).or_insert_with(Vec::new).push((n, reason));
+        }
+    }
     let mut found = false;
     for (idx, i) in items.iter().enumerate() {
-        let matches = |a: &Item| {
-            a.values.values().any(
-                |v| matches!(v,V::Text(t) if t.to_lowercase().contains(&s.search.to_lowercase())),
-            )
-        };
-        let all = s.search.is_empty() || matches(i);
-        let group: Vec<_> = notes
-            .iter()
-            .filter(|n| n.link("reference") == Some(i.id) && (all || matches(n)))
-            .collect();
-        if !all && group.is_empty() {
+        let group = groups.remove(&i.id).unwrap_or_default();
+        if group.is_empty() && !s.search.matches(i, None) {
             continue;
         }
         found = true;
@@ -399,7 +472,7 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool) {
             s.select(i.id);
             d.state.screen = Some("references")
         }
-        if selected {
+        if selected && !s.search.comparing() {
             if let Some(pic) = &s.frame
                 && ui
                     .add(
@@ -424,7 +497,7 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool) {
                 }
             });
         }
-        for n in group {
+        for (n, reason) in group {
             ui.push_id(n.id, |ui| {
                 let mut label = text(n, "category").to_owned();
                 if let Some(V::Time(t)) = n.values.get("start") {
@@ -434,13 +507,41 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool) {
                     label.push('　');
                     label.push_str(text(n, "memo"));
                 }
-                if let Some(V::Color(c)) = n.values.get("color") {
-                    let [r, g, b, _] = c.map(|x| (x * 255.).round() as u8);
-                    ui.colored_label(Color32::from_rgb(r, g, b), "■");
-                }
-                if ui.add(Button::new(label).wrap()).clicked() {
-                    s.recall(n);
+                let open = ui
+                    .horizontal_wrapped(|ui| {
+                        if let Some(V::Color(c)) = n.values.get("color") {
+                            let [r, g, b, _] = c.map(|x| (x * 255.).round() as u8);
+                            ui.colored_label(Color32::from_rgb(r, g, b), "■");
+                        }
+                        ui.add(Button::new(label).wrap())
+                    })
+                    .inner;
+                #[cfg(feature = "replay")]
+                replay::mark("記録を開く", &open);
+                if open.clicked() {
+                    s.recall(d.editor.project(), n);
                     d.state.screen = Some("references")
+                }
+                if !reason.is_empty() {
+                    ui.label(reason.as_str());
+                }
+                ui.horizontal_wrapped(|ui| {
+                    for (label, opposite) in [("似た例", false), ("反対の例", true)] {
+                        let action = ui.small_button(label);
+                        #[cfg(feature = "replay")]
+                        replay::mark(label, &action);
+                        if action.clicked() {
+                            s.search.start(n.id, opposite);
+                            top.response.scroll_to_me(Some(Align::Min));
+                        }
+                    }
+                });
+                if let Some(values) = measurements.get(&n.id) {
+                    ui.collapsing("測った値を見る", |ui| {
+                        for value in values {
+                            ui.label(value.as_str());
+                        }
+                    });
                 }
                 ui.horizontal_wrapped(|ui| {
                     if ui
@@ -484,6 +585,13 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool) {
                                     ops.push(Op::Set(a.id.at("related"), V::List(v)))
                                 }
                             }
+                            ops.extend(
+                                d.editor
+                                    .project()
+                                    .items(K::Measurement)
+                                    .filter(|m| m.link("note") == Some(n.id))
+                                    .map(|m| Op::Remove(m.id)),
+                            );
                             ops.push(Op::Remove(n.id));
                             d.apply_ops(ops);
                             ui.close();
@@ -496,7 +604,7 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool) {
                             .link(format!("→ {} {}", text(a, "category"), text(a, "memo")))
                             .clicked()
                     {
-                        s.recall(a);
+                        s.recall(d.editor.project(), a);
                         d.state.screen = Some("references")
                     }
                 }
@@ -504,8 +612,45 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool) {
         }
     }
     if !found {
-        ui.label("一致する資料や記録はありません");
+        ui.label(if notes.is_empty() {
+            "記録はまだありません。絵の上で場所を選び「ここを残す」を押してください。"
+        } else {
+            "一致する資料や記録はありません"
+        });
     }
+}
+
+#[cfg(feature = "replay")]
+impl State {
+    pub(super) fn picture_ready(&self) -> bool {
+        self.frame.is_some()
+    }
+    pub(super) fn opened_example(&self) -> bool {
+        self.search.comparing() && self.draft.source.is_some() && self.picture_ready()
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn references_resume_before_recall() {
+    let p = Project::new("波".into(), 128, 128).unwrap();
+    let id = KeyId(K::Reference, 1);
+    let note = Item::new(KeyId(K::Note, 1), None)
+        .with("reference", V::Ref(Some(id)))
+        .with("memo", V::Text("夕日".into()));
+    let mut state = State::default();
+    state.select(id);
+    state.draft.memo = "波の反射".into();
+    state.draft.points = vec![[0.1, 0.2], [0.4, 0.6]];
+    state.at = 0.3;
+    state.free = true;
+    state.recall(&p, &note);
+    assert_eq!(state.draft.memo, "夕日");
+    state.resume(&p, id);
+    assert_eq!(state.draft.memo, "波の反射");
+    assert_eq!(state.draft.points, [[0.1, 0.2], [0.4, 0.6]]);
+    assert!(state.free);
+    assert_eq!(state.at, 0.3);
 }
 
 #[cfg(test)]
@@ -516,4 +661,20 @@ impl State {
     pub(super) fn loaded(&self) -> bool {
         self.frame.is_some()
     }
+}
+
+#[cfg(test)]
+pub(super) fn check_opposite(p: &Project, notes: &[Item]) {
+    let mut search = find::Search::default();
+    assert!(
+        search
+            .results(p, notes)
+            .iter()
+            .all(|(_, why)| why.is_empty())
+    );
+    search.start(notes[0].id, true);
+    let results = search.results(p, notes);
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].0.id, notes[1].id);
+    assert!(results[0].1.contains("色が近い"));
 }

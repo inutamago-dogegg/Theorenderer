@@ -47,6 +47,11 @@ fn show(d: &mut Doc, ui: &mut Ui) {
     d.state.compare = s;
 }
 impl State {
+    pub(super) fn open_variant(&mut self, id: Object) {
+        self.active = Some(id);
+        self.focus = None;
+        self.playing = false;
+    }
     pub(super) fn zoom(&self) -> f32 {
         if self.pictures.zoom == 0. {
             1.

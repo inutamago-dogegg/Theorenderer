@@ -1,5 +1,4 @@
 use super::*;
-use std::process::Command;
 fn dir(name: &str) -> PathBuf {
     let d = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/tmp")
@@ -97,39 +96,11 @@ fn animation() {
 fn movie() {
     let d = dir("video");
     let p = d.join("動画.bin");
-    let mut cmd = Command::new("ffmpeg");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
-    assert!(
-        cmd.args([
-            "-v",
-            "error",
-            "-y",
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=size=64x48:rate=10:duration=2",
-            "-vf",
-            "select=not(eq(n\\,4))",
-            "-fps_mode",
-            "vfr",
-            "-c:v",
-            "mpeg4",
-            "-threads",
-            "1",
-            "-f",
-            "mp4"
-        ])
-        .arg(&p)
-        .status()
-        .unwrap()
-        .success()
-    );
+    fs::write(&p, include_bytes!("../fixtures/gap.mp4")).unwrap();
     let c = Cancel::default();
     let mut v = Video::open(&p, c.clone()).unwrap();
+    #[cfg(windows)]
+    assert_eq!(v.backend(), Backend::MediaFoundation);
     assert_eq!(v.info.width, 64);
     assert_eq!(v.info.duration, 2.);
     assert_eq!(v.at(0.45).unwrap().seconds, 0.3);

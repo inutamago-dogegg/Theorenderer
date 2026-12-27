@@ -1,5 +1,5 @@
 use super::*;
-#[cfg(all(test, any(windows, target_os = "macos")))]
+#[cfg(test)]
 #[path = "video_tests.rs"]
 mod tests;
 use std::{
@@ -72,9 +72,17 @@ fn command(name: &str) -> Command {
     cmd
 }
 fn launch(cmd: &mut Command) -> io::Result<Process> {
-    cmd.spawn().map(Process).map_err(|e|{
-        let hint=if cfg!(target_os="linux") {"パッケージ管理で FFmpeg をインストールしてください（Ubuntu では sudo apt install ffmpeg）。"} else {"ffmpeg と ffprobe をインストールして PATH に追加してください。"};
-        io::Error::other(format!("{} を起動できません。{hint} ({e})",cmd.get_program().to_string_lossy()))
+    cmd.spawn().map(Process).map_err(|e| {
+        if cfg!(target_os = "linux") && e.kind() == io::ErrorKind::NotFound {
+            return io::Error::new(
+                io::ErrorKind::Unsupported,
+                "動画を開けません。FFmpeg が見つかりません。FFmpeg をインストールしてください（Ubuntu では sudo apt install ffmpeg）。記録は残っています。",
+            );
+        }
+        let name = cmd.get_program().to_string_lossy();
+        io::Error::other(format!(
+            "{name} を起動できません。ffmpeg と ffprobe のインストール先と PATH を確認してください。({e})"
+        ))
     })
 }
 fn receive<T>(rx: &Receiver<T>, c: &Cancel) -> io::Result<Option<T>> {

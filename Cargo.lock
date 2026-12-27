@@ -3435,6 +3435,7 @@ dependencies = [
  "rfd",
  "serde",
  "serde_json",
+ "theo-analysis",
  "theo-assist",
  "theo-core",
  "theo-media",
