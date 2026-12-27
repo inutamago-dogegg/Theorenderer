@@ -185,6 +185,24 @@ impl Preset {
             .with("shape", Choice("coast".into()))
             .with("part", Text(self.name.into()))
     }
+    /// 見本と同じ位置関係で、階段と手すりを別々に直せるようにする。
+    pub fn stair_parts(parent: Id, stage: Id) -> [Item; 2] {
+        let stairs = &catalog()[4];
+        let rail = catalog().iter().find(|p| p.name == "階段の手すり").unwrap();
+        let child = |p: &Preset, n| {
+            let mut item = p
+                .object(Id(Kind::Object, parent.1 + n), stage)
+                .with("parent", Ref(Some(parent)));
+            for (axis, (x, base)) in ["position.x", "position.y", "position.z"]
+                .into_iter()
+                .zip(p.origin.into_iter().zip(stairs.origin))
+            {
+                item = item.with(axis, Number(x - base));
+            }
+            item
+        };
+        [child(stairs, 1_u64), child(rail, 2_u64)]
+    }
     fn make(&self, detail: f32) -> Vec<Part> {
         let mut seed = self.seed;
         let mut r = || random(&mut seed);
@@ -425,6 +443,7 @@ impl Preset {
         let radius = (hi - lo).length() * 0.53;
         let view = Mat4::look_at_rh(center + vec3(0.5, 0.6, 1.) * radius * 2., center, Vec3::Y);
         let s = Scene {
+            motions: Default::default(),
             clear_sky: false,
             parts: parts
                 .into_iter()

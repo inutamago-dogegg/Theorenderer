@@ -2,5 +2,27 @@ use super::*;
 
 pub(super) fn steps(steps: &mut Vec<Step>) {
     new_work(steps);
-    steps.extend([Shot("start"), Close]);
+    steps.extend([
+        Press(Key::Num2),
+        Check("資料", |d| d.screen_id() == "references"),
+        PasteReference,
+        Check("貼り付け", |d| d.state.references.picture_ready()),
+        Click("ここを残す"),
+        Check("最初の記録", |d| {
+            d.editor.project().items(theo_core::Kind::Note).count() == 1
+        }),
+        Click("ここを残す"),
+        Check("二つ目の記録", |d| {
+            d.editor.project().items(theo_core::Kind::Note).count() == 2
+        }),
+        Click("似た例"),
+        Shot("start"),
+        Click("記録を開く"),
+        Check("記録の絵", |d| {
+            ready(d) && d.state.references.opened_example()
+        }),
+        Press(Key::Escape),
+        Check("制作", |d| d.screen_id() == "canvas"),
+        Close,
+    ]);
 }

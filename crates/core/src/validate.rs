@@ -171,7 +171,11 @@ impl Project {
                     required("reference")?;
                 }
                 K::Reference => {
-                    required("asset")?;
+                    ensure(
+                        i.link("asset").is_some()
+                            || matches!(i.values.get("path"),Some(Value::Text(p)) if !p.trim().is_empty())
+                            || matches!(i.values.get("frames"),Some(Value::List(ids)) if !ids.is_empty()),
+                    )?;
                 }
                 K::Asset => {
                     let data = self.asset_file(id)?;
@@ -230,6 +234,7 @@ impl Project {
         }
         acyclic(&edges)?;
         let mut seen = Set::new();
+        self.motion.check_links()?;
         for k in self.motion.keys.iter() {
             ensure(k.id > 0 && k.id <= self.motion.last_id && seen.insert(k.id) && k.time.valid())?;
             self.stage_of(k.target)?;

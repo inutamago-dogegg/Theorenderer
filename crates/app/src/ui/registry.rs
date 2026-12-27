@@ -148,7 +148,6 @@ pub static REG: std::sync::LazyLock<Registry> = std::sync::LazyLock::new(|| {
     scene::register(&mut r);
     drawing::register(&mut r);
     motion::register(&mut r);
-    nodes::register(&mut r);
     references::register(&mut r);
     compare::register(&mut r);
     r.validate();
@@ -157,6 +156,8 @@ pub static REG: std::sync::LazyLock<Registry> = std::sync::LazyLock::new(|| {
 #[derive(Default)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub struct View {
+    pub return_scene: bool,
+    pub references: references::State,
     pub scene: scene::State,
     pub drawing: drawing::State,
     pub compare: compare::State,
@@ -167,6 +168,7 @@ pub struct View {
     pub(super) selection: Vec<Item>,
     pub groups: Vec<Item>,
     pub playing: bool,
+    pub motion: motion::State,
     pub owner: Option<(MarkInput, Rect)>,
     preview: Option<Preview>,
     cache: theo_core::Cache,
@@ -174,20 +176,72 @@ pub struct View {
 impl View {
     pub(super) fn for_project(p: &Project) -> Self {
         Self {
-            screen: p
-                .layers()
-                .iter()
-                .any(|l| matches!(l.content, theo_core::Content::Scene3D))
+            selection: serde_json::from_value::<Vec<Item>>(p.workspace.layout["selection"].clone())
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|id| p.item(*id).is_ok() || p.layer(*id).is_ok())
+                .collect(),
+            screen: p.workspace.layout["scene"]
+                .as_bool()
+                .unwrap_or_else(|| {
+                    p.layers().iter().any(|l| {
+                        l.id == p.workspace.selected
+                            && matches!(l.content, theo_core::Content::Scene3D)
+                    })
+                })
                 .then_some("scene"),
             ..Self::default()
         }
     }
 }
 impl Doc {
+    pub(super) fn visit(&mut self, id: &'static str) {
+        self.cancel_mark();
+        self.cancel_preview();
+        if id == "references" && self.state.playing {
+            motion::play(self);
+        }
+        if matches!(self.screen_id(), "scene" | "canvas") {
+            self.state.return_scene = self.screen_id() == "scene";
+        }
+        if self.screen_id() == "references" && id != "references" {
+            self.state.references.leave();
+        }
+        self.state.screen = Some(if id == "canvas" && self.state.return_scene {
+            "scene"
+        } else {
+            id
+        });
+    }
     pub fn screen_id(&self) -> &'static str {
         self.state.screen.unwrap_or("canvas")
     }
     pub fn activate(&mut self, t: &Tool) {
+        if self.screen_id() == "scene" {
+            self.cancel_preview();
+            self.state.screen = None;
+            self.state.scene.previous = std::mem::take(&mut self.state.selection);
+            if let Some(i) = self.displayed().layers().iter().position(|l| {
+                l.content == theo_core::Content::Scene3D
+                    && l.stage == self.displayed().selected_stage()
+            }) {
+                let p = self.displayed();
+                if self.selected_index() <= i {
+                    let layer = p.layers()[i..]
+                        .iter()
+                        .find(|l| {
+                            matches!(
+                                l.content,
+                                theo_core::Content::Raster | theo_core::Content::Vector(_)
+                            ) && l.stage == p.selected_stage()
+                                && l.visible
+                                && !l.fixed
+                        })
+                        .map(|l| l.id);
+                    self.editor.workspace().selected = layer.unwrap_or(p.layers()[i].id);
+                }
+            }
+        }
         self.state.tool = Some(t.id);
         (t.activate)(self)
     }
@@ -200,6 +254,20 @@ impl Doc {
                 (c.run)(self);
                 return true;
             }
+        }
+        if matches!(self.screen_id(), "canvas" | "scene")
+            && ctx.input(|i| i.modifiers.is_none() && i.key_pressed(Key::W))
+        {
+            scene::activate(self, 0);
+            return true;
+        }
+        if self.screen_id() == "scene"
+            && ctx.input(|i| i.key_pressed(Key::E) || i.key_pressed(Key::R))
+        {
+            return false;
+        }
+        if matches!(self.screen_id(), "compare" | "references") {
+            return false;
         }
         if let Some(t) = REG.tools.iter().find(|t| {
             ctx.input(|i| !i.modifiers.command && !i.modifiers.ctrl && i.key_pressed(t.key))
@@ -293,7 +361,7 @@ fn source(s: &Source) -> &'static str {
         Source::Shared(_) => "共有",
         Source::Keys(_) => "キー",
         Source::Wire(..) | Source::Node(_) => "計算",
-        Source::Correction(_) => "手で補正",
+        Source::Correction(_) => "手直し",
     }
 }
 impl Doc {
@@ -331,7 +399,22 @@ impl Doc {
                 let mut mixed = false;
                 let mut all = vec![v.value.clone()];
                 let mut different = [false; 4];
-                let mut stage = source(&v.source);
+                let label = |value: &theo_core::Resolved| {
+                    if value
+                        .steps
+                        .iter()
+                        .any(|s| s.active && matches!(s.source, Source::Correction(_)))
+                    {
+                        match value.source {
+                            Source::Wire(..) => "計算＋手直し",
+                            Source::Keys(_) => "キー＋手直し",
+                            _ => "手直し",
+                        }
+                    } else {
+                        source(&value.source)
+                    }
+                };
+                let mut stage = label(v);
                 for other in values {
                     let other = other?;
                     mixed |= v.value != other.value;
@@ -340,8 +423,8 @@ impl Doc {
                         different[i] |= a != b
                     }
                     all.push(next);
-                    if stage != source(&other.source) {
-                        stage = "複数の段"
+                    if stage != label(other) {
+                        stage = "決まり方が異なります"
                     }
                 }
                 Some(Row {
@@ -373,12 +456,19 @@ impl Doc {
     }
     pub(super) fn show_fields(&mut self, ui: &mut Ui, reg: &Registry) {
         if self.state.selection.is_empty()
-            && reg.actions.iter().all(|(id, _)| *id == "nodes.drive")
+            && !self.state.motion.open
+            && reg
+                .actions
+                .iter()
+                .all(|a| matches!(a.0, "motion" | "nodes.drive"))
             && reg.sections.is_empty()
         {
             return;
         }
-        let rows = self.rows();
+        let mut rows = self.rows();
+        if self.state.motion.open {
+            motion::prepare(&mut rows);
+        }
         for &(kind, title, names) in &reg.sections {
             let mut section = rows
                 .iter()
@@ -414,6 +504,7 @@ impl Doc {
                 let changed = match &mut value {
                     Value::Number(x) => {
                         let speed = match (row.field.kind, row.field.name) {
+                            _ if self.state.motion.open && row.field.unit == "m" => 0.1,
                             (Kind::Sky, "fog") => 0.001,
                             (Kind::Material | Kind::Binding | Kind::Sky | Kind::Light, _) => 0.01,
                             _ => 1.,
@@ -421,6 +512,7 @@ impl Doc {
                         number(ui, x, row, row.mixed, speed, label, &mut dragging)
                     }
                     Value::Int(x) => number(ui, x, row, row.mixed, 1., label, &mut dragging),
+                    Value::Ref(id) if row.field.name == "image" => motion::image(self, ui, id),
                     Value::Bool(x) => ui
                         .add(Checkbox::without_text(x).indeterminate(row.mixed))
                         .labelled_by(label)
@@ -485,19 +577,24 @@ impl Doc {
                     if nodes::correct(self, &ops, dragging) {
                         return;
                     }
+                    let Some(ops) = motion::record(self, row, ops) else {
+                        return;
+                    };
                     if dragging {
                         self.preview_ops(ops)
                     } else {
                         self.apply_ops(ops)
                     }
                 }
-                if row.source != "置いた値" {
-                    ui.weak(row.source);
+                if row.source != "置いた値" && !(self.state.motion.open && row.source == "キー")
+                {
+                    ui.label(row.source);
                 }
                 for (_, action) in &reg.actions {
                     action(self, ui, row)
                 }
-            })
+            });
+            nodes::height(self, ui, row);
         });
     }
 }
@@ -539,7 +636,11 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
 ) -> bool {
     let mut drag = DragValue::new(x)
         .speed(speed)
-        .suffix(row.field.unit)
+        .suffix(if row.field.name == "opacity" {
+            ""
+        } else {
+            row.field.unit
+        })
         .update_while_editing(false);
     if let Some((a, b)) = row
         .field
@@ -647,11 +748,19 @@ impl Studio {
         if reg.samples.is_empty() {
             return;
         }
-        ui.menu_button("見本",|ui|{for s in &reg.samples{
-            if ui.button(s.name).clicked(){
-                ui.close();
-                if let Err(e)=self.copy_sample(s){self.error=format!("見本を開けません。{e}。元の見本は残っています。もう一度お試しください。");}
-            }}
+        let button = dark_button(ui, "見本");
+        Popup::menu(&button).show(|ui| {
+            ui.visuals_mut().override_text_color = None;
+            for s in &reg.samples {
+                if ui.button(s.name).clicked() {
+                    ui.close();
+                    if let Err(e) = self.copy_sample(s) {
+                        self.error = format!(
+                            "見本を開けません。{e}。元の見本は残っています。もう一度お試しください。"
+                        );
+                    }
+                }
+            }
         });
     }
 }
@@ -661,15 +770,24 @@ impl Doc {
             return;
         }
         for &(id, _, name) in &reg.screens {
-            if id == "canvas" && self.screen_id() == id {
+            if id == "scene" || (id == "canvas" && matches!(self.screen_id(), "canvas" | "scene")) {
                 continue;
             }
-            let screen = ui.selectable_label(self.screen_id() == id, name);
+            let name = if id == "canvas" {
+                "作品に戻る"
+            } else {
+                name
+            };
+            let active = self.screen_id() == id;
+            let screen = if active {
+                ui.selectable_label(true, name)
+            } else {
+                dark_button(ui, name)
+            };
             #[cfg(feature = "replay")]
             replay::mark(id, &screen);
-            if screen.clicked() && self.screen_id() != id {
-                self.cancel_mark();
-                self.state.screen = Some(id)
+            if !active && screen.clicked() {
+                self.visit(id);
             }
         }
     }
@@ -681,10 +799,10 @@ struct Preview {
 }
 impl Doc {
     pub fn displayed(&self) -> &Project {
-        self.state
-            .preview
-            .as_ref()
-            .map_or_else(|| self.editor.project(), |p| &p.project)
+        self.state.preview.as_ref().map_or_else(
+            || super::motion::pose(self).unwrap_or_else(|| self.editor.project()),
+            |p| &p.project,
+        )
     }
     pub fn preview_ops(&mut self, ops: Vec<Op>) {
         let mut trial = Editor::new(self.editor.project().clone());
@@ -717,6 +835,15 @@ impl Doc {
         self.state.preview.is_some()
     }
     pub(super) fn finish_field_drag(&mut self, ctx: &Context) {
+        if self.state.scene.audition.is_some() {
+            if ctx.input(|i| !i.focused || i.key_pressed(Key::Escape))
+                || self.screen_id() != "scene"
+            {
+                self.state.scene.audition = None;
+                self.cancel_preview();
+            }
+            return;
+        }
         if self.previewing() && self.state.owner.is_none() {
             if ctx.input(|i| i.key_pressed(Key::Escape) || !i.focused) {
                 self.cancel_preview();

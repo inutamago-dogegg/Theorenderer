@@ -89,8 +89,11 @@ fn reduce<'a>(
     let mut tiles = std::collections::BTreeMap::new();
     for (l, alpha) in layers {
         let opacity = alpha as f32 / 65025.;
-        if let theo_core::Content::Vector(lines) = &l.content {
-            let pixels = theo_core::drawing::raster(lines, w, h);
+        let expanded = match &l.content {
+            theo_core::Content::Vector(lines) => Some(theo_core::drawing::raster(lines, w, h)),
+            _ => l.expanded_dots((w, h)),
+        };
+        if let Some(pixels) = expanded {
             let mut drawn = theo_core::Tiles::new();
             for (index, pixel) in pixels.into_iter().enumerate().filter(|(_, p)| p[3] != 0) {
                 let x = index as u32 % w;
@@ -107,6 +110,7 @@ fn reduce<'a>(
                     .or_insert_with(Vec::new)
                     .push((tile, opacity))
             }
+            continue;
         }
         for (&key, data) in l.tiles() {
             tiles
@@ -195,8 +199,19 @@ impl LayerImages {
         self.seen.retain(|id, _| self.images.contains_key(id));
         for layer in p.layers().iter().rev() {
             let tiles = layer.tiles();
-            let unchanged = if let theo_core::Content::Vector(lines) = &layer.content {
-                let stamp = theo_core::drawing::stamp(lines);
+            let unchanged = if matches!(&layer.content, theo_core::Content::Vector(_))
+                || layer.dot_size(p.size()).is_some()
+            {
+                let stamp = if let theo_core::Content::Vector(lines) = &layer.content {
+                    theo_core::drawing::stamp(lines)
+                } else {
+                    format!(
+                        "{:?}{:?}",
+                        layer.dot_size(p.size()),
+                        layer.values.get("filter")
+                    )
+                    .into_bytes()
+                };
                 let same = self.vectors.get(&layer.id) == Some(&stamp);
                 if !same {
                     self.vectors.insert(layer.id, stamp);

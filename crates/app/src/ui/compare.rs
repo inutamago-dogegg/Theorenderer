@@ -1,20 +1,33 @@
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 use theo_core::{Addr, Grant, Id as Object, Item, Kind, Op, Origin, Value, fields};
+mod ask;
 mod pictures;
+pub(super) use ask::consult;
 mod view;
 type Picks = BTreeMap<Object, BTreeSet<u64>>;
+
+fn choice_text(selected: bool, label: impl Into<String>) -> RichText {
+    let text = RichText::new(label);
+    if selected {
+        text.color(Color32::WHITE)
+    } else {
+        text
+    }
+}
+
 #[derive(Default)]
 pub(super) struct State {
+    pub(in crate::ui) ask: ask::Ask,
     pub(super) view: view::View,
     drag: Option<(Object, u64, Project, Op)>,
     previews: u64,
     rows: Option<(Object, u64, Vec<theo_assist::Difference>)>,
+    operations: BTreeSet<u64>,
     overlay: Option<(Object, u64, Project)>,
     active: Option<Object>,
     picks: Picks,
     pictures: pictures::Pictures,
-    pub(super) playing: bool,
     focus: Option<Addr>,
 }
 pub(super) fn register(r: &mut Registry) {
@@ -31,7 +44,7 @@ fn name(p: &Project, id: Object) -> String {
                 Kind::Camera => "カメラ",
                 Kind::Sky => "空",
                 Kind::Object => "物体",
-                Kind::Material => "材質",
+                Kind::Material | Kind::Binding => "材質",
                 _ => "項目",
             },
             id.1
@@ -47,6 +60,14 @@ fn show(d: &mut Doc, ui: &mut Ui) {
     d.state.compare = s;
 }
 impl State {
+    pub(super) fn dragging(&self) -> bool {
+        self.drag.is_some() || self.pictures.drag.is_some()
+    }
+    pub(super) fn open_variant(&mut self, id: Object) {
+        self.active = Some(id);
+        self.focus = None;
+        self.pictures.side_by_side();
+    }
     pub(super) fn zoom(&self) -> f32 {
         if self.pictures.zoom == 0. {
             1.
@@ -95,7 +116,13 @@ impl State {
             self.active = ids.first().copied()
         }
         ui.horizontal(|ui| {
-            if ui.button("別の案を作る").clicked() {
+            if ui.button("AIに頼む").clicked() {
+                self.ask.open = true;
+            }
+            let create = ui.button("別の案を作る");
+            #[cfg(feature = "replay")]
+            replay::mark("別の案を作る", &create);
+            if create.clicked() {
                 let id = p.next_id(Kind::Variant);
                 let meta = Item::new(id, Some(stage));
                 match d
@@ -120,8 +147,9 @@ impl State {
                         if let Some(set) = self.picks.get(&id) {
                             title += &format!("  ({})", set.len())
                         }
+                        let selected = self.active == Some(id);
                         if ui
-                            .selectable_label(self.active == Some(id), title)
+                            .selectable_label(selected, choice_text(selected, title))
                             .clicked()
                         {
                             self.active = Some(id);
@@ -131,14 +159,31 @@ impl State {
                 })
             });
         });
+        let show_original = |ui: &mut Ui| {
+            if let Some(texture) = d.texture.filter(|_| !d.refresh) {
+                let (w, h) = p.size();
+                let size = vec2(w as f32, h as f32);
+                let (area, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+                let scale = (area.width() / size.x).min(area.height() / size.y);
+                ui.painter().rect_filled(area, 3., DARK);
+                ui.painter().image(
+                    texture,
+                    Rect::from_center_size(area.center(), size * scale),
+                    Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                    Color32::WHITE,
+                );
+            }
+        };
         let Some(id) = self.active else {
             ui.label("まだ案がありません。「別の案を作る」で今の絵を残して試せます。");
+            show_original(ui);
             return;
         };
         let Some(v) = p.variant(id).ok().filter(|_| ids.contains(&id)) else {
             if d.editor.project().variant(id).is_err() || p.variant(id).is_ok() {
                 ui.label("この案はありません。別の案を選ぶか、削除を元に戻してください。");
             }
+            show_original(ui);
             return;
         };
         if self
@@ -181,30 +226,34 @@ impl State {
             if ui.checkbox(&mut pin, "印を付ける").changed() {
                 d.apply_ops(vec![Op::Set(id.at("pinned"), Value::Bool(pin))]);
             }
-            if ui.button("案を捨てる").clicked() {
+            let discard = ui.button("案を捨てる");
+            #[cfg(feature = "replay")]
+            replay::mark("案を捨てる", &discard);
+            if discard.clicked() {
                 d.apply_ops(vec![Op::Remove(id)]);
             }
             ui.separator();
-            ui.label("時刻");
-            ui.separator();
-            if ui
-                .button(if self.playing { "停止" } else { "再生" })
-                .clicked()
-            {
-                self.playing = !self.playing
+            if !d.state.motion.open {
+                if ui
+                    .button(if d.state.playing { "停止" } else { "再生" })
+                    .clicked()
+                {
+                    motion::play(d);
+                }
+                let mut time = d.editor.project().workspace.time;
+                if ui
+                    .add(
+                        DragValue::new(&mut time)
+                            .range(0.0..=86400.)
+                            .speed(0.01)
+                            .fixed_decimals(2)
+                            .suffix(" 秒"),
+                    )
+                    .changed()
+                {
+                    motion::seek(d, time);
+                }
             }
-            let time = &mut d.editor.workspace().time;
-            if self.playing {
-                *time += ui.input(|i| i.stable_dt) as f64;
-                ui.ctx().request_repaint();
-            }
-            ui.add(
-                DragValue::new(time)
-                    .range(0.0..=86400.)
-                    .speed(0.01)
-                    .fixed_decimals(2)
-                    .suffix(" 秒"),
-            );
         });
         if self
             .rows
@@ -214,6 +263,12 @@ impl State {
             self.rows = theo_assist::compare(&p, stage, None, Some(id))
                 .ok()
                 .map(|rows| (id, revision, rows));
+            self.operations = self
+                .rows
+                .iter()
+                .flat_map(|(_, _, rows)| rows.iter())
+                .flat_map(|row| row.operations.iter().copied())
+                .collect();
             if self.drag.is_none() {
                 self.focus = self.focus.take().filter(|a| {
                     self.rows
@@ -224,7 +279,12 @@ impl State {
         }
         self.pictures.show(
             ui,
-            &p,
+            (
+                &p,
+                d.texture.filter(|_| {
+                    !d.refresh && p.workspace.time == d.editor.project().workspace.time
+                }),
+            ),
             &right,
             (id, revision, d.editor.project().workspace.time),
             self.focus.as_ref(),
@@ -244,11 +304,7 @@ impl State {
                         ui.label("この案は残したまま、新しい案で試せます。");
                     }
                 });
-            ScrollArea::vertical()
-                .id_salt("changes")
-                .show(&mut cols[1], |ui| {
-                    self.changes(d, ui, &p, &right, id);
-                });
+            self.changes(d, &mut cols[1], &p, &right, id);
         });
     }
 }
@@ -363,14 +419,15 @@ fn control(ui: &mut Ui, f: &fields::Field, v: &mut Value, title: &str) -> bool {
         Value::Bool(x) => ui.checkbox(x, title).changed(),
         Value::Number(x) if f.name == "opacity" && f.kind == Kind::Layer => {
             let mut percent = (*x * 100. / 255.).round();
-            let changed = ui
-                .add(
-                    Slider::new(&mut percent, 0.0..=100.)
-                        .integer()
-                        .suffix("%")
-                        .text(title),
-                )
-                .changed();
+            let slider = ui.add(
+                Slider::new(&mut percent, 0.0..=100.)
+                    .integer()
+                    .suffix("%")
+                    .text(title),
+            );
+            #[cfg(feature = "replay")]
+            replay::mark("案の濃さ", &slider);
+            let changed = slider.changed();
             if changed {
                 *x = (percent * 255. / 100.).round()
             }
@@ -405,7 +462,11 @@ fn control(ui: &mut Ui, f: &fields::Field, v: &mut Value, title: &str) -> bool {
                 ("Multiply", "乗算"),
                 ("Screen", "スクリーン"),
             ] {
-                if ui.selectable_label(x == key, text).clicked() {
+                let selected = x == key;
+                if ui
+                    .selectable_label(selected, choice_text(selected, text))
+                    .clicked()
+                {
                     *x = key.into();
                     changed = true
                 }
@@ -424,6 +485,23 @@ fn axes(ui: &mut Ui, title: &str, x: &mut [f64]) -> bool {
     }
     changed
 }
+#[test]
+fn describe_sky_color_like_the_reference_palette() {
+    let sky = Object(Kind::Sky, 1).at("top");
+    let color = serde_json::json!([
+        0.10449956357479095,
+        0.1781381368637085,
+        0.28932276368141174,
+        1.0
+    ]);
+    assert_eq!(describe(Some(&color), &sky), "#5B7592");
+    let translucent = serde_json::json!([1.0, 0.0, 0.0, 0.5]);
+    assert_eq!(
+        describe(Some(&translucent), &sky),
+        "#FF0000（不透明度 50.0%）"
+    );
+}
+
 fn describe(x: Option<&serde_json::Value>, a: &Addr) -> String {
     let Some(x) = x else { return "なし".into() };
     if a.1.starts_with("$tile.") {
@@ -451,6 +529,21 @@ fn describe(x: Option<&serde_json::Value>, a: &Addr) -> String {
         }
         .into(),
         serde_json::Value::Number(n) => n.to_string().trim_end_matches(".0").into(),
+        serde_json::Value::Array(xs)
+            if xs.len() == 4
+                && xs.iter().all(serde_json::Value::is_number)
+                && fields::lookup(a).is_ok_and(|f| matches!(f.ty, fields::Type::Color)) =>
+        {
+            let [r, g, b] = [0, 1, 2].map(|i| {
+                eframe::egui::ecolor::gamma_u8_from_linear_f32(xs[i].as_f64().unwrap() as f32)
+            });
+            let alpha = xs[3].as_f64().unwrap();
+            let mut color = format!("#{r:02X}{g:02X}{b:02X}");
+            if alpha != 1. {
+                color += &format!("（不透明度 {:.1}%）", alpha * 100.);
+            }
+            color
+        }
         serde_json::Value::Array(xs) => xs
             .iter()
             .map(|x| describe(Some(x), a))
@@ -465,10 +558,7 @@ impl State {
             ui.label("差を読み取れません。本編と案は残っています。別の案を選んでください。");
             return;
         };
-        let all: BTreeSet<_> = rows
-            .iter()
-            .flat_map(|r| r.operations.iter().copied())
-            .collect();
+        let all = &self.operations;
         // ドラッグ中に元の値を通過しても、確定するまでは選択を保つ。
         if self.drag.is_none()
             && let Some(set) = self.picks.get_mut(&id)
@@ -487,11 +577,11 @@ impl State {
             {
                 take = Some(self.picks.clone())
             }
-            if ui
-                .add_enabled(!all.is_empty(), Button::new("この案を全部採る"))
-                .clicked()
-            {
-                take = Some(Picks::from([(id, all)]))
+            let accept = ui.add_enabled(!all.is_empty(), Button::new("この案を全部採る"));
+            #[cfg(feature = "replay")]
+            crate::ui::replay::mark("この案を全部採る", &accept);
+            if accept.clicked() {
+                take = Some(Picks::from([(id, all.clone())]))
             }
         });
         for (&other, set) in &self.picks {
@@ -506,74 +596,99 @@ impl State {
                 "本編と同じです。"
             });
         }
-        for row in rows {
-            let a = &row.address;
-            let label = fields::lookup(a)
-                .map(|f| f.label)
-                .unwrap_or(match a.1.as_str() {
-                    "$order" => "重なり順",
-                    "$exists" => "有無",
-                    "$content" => "内容",
-                    s if s.starts_with("$key.") => "キー",
-                    _ => "描画",
-                });
-            let obj = if right.read_value(&a.0.at("name")).is_ok() {
-                right
-            } else {
-                p
-            };
-            let mut title = format!("{}　{}", name(obj, a.0), label);
-            let key = row
-                .after
-                .as_ref()
-                .or(row.before.as_ref())
-                .and_then(|x| serde_json::from_value::<theo_core::Key>(x.clone()).ok());
-            if let Some(k) = &key {
-                title += &format!(
-                    "　{} {:.2} 秒",
-                    fields::lookup(&k.addr()).map_or("", |f| f.label),
-                    k.time.seconds()
-                )
-            }
-            let value_addr = key.as_ref().map(|k| k.addr()).unwrap_or_else(|| a.clone());
-            let text = format!(
-                "{title}　{} → {}",
-                describe(row.before.as_ref(), &value_addr),
-                describe(row.after.as_ref(), &value_addr)
-            );
-            let mut checked = self
-                .picks
-                .get(&id)
-                .is_some_and(|set| row.operations.is_subset(set))
-                && !row.operations.is_empty();
-            let clicked = if row.operations.is_empty() {
-                ui.selectable_label(self.focus.as_ref() == Some(a), text)
-                    .clicked()
-            } else {
-                ui.checkbox(&mut checked, text).changed()
-            };
-            if clicked {
-                self.focus = if self.focus.as_ref() == Some(a) {
-                    None
-                } else {
-                    Some(a.clone())
-                };
-                d.select([a.0]);
-                if let Some(k) = key {
-                    self.playing = false;
-                    d.editor.workspace().time = k.time.seconds()
+        let height = ui
+            .spacing()
+            .interact_size
+            .y
+            .max(ui.text_style_height(&TextStyle::Button));
+        ScrollArea::vertical().id_salt(("changes", id)).show_rows(
+            ui,
+            height,
+            rows.len(),
+            |ui, range| {
+                ui.style_mut().wrap_mode = Some(TextWrapMode::Truncate);
+                for row in &rows[range] {
+                    let a = &row.address;
+                    let label = fields::lookup(a)
+                        .map(|f| f.label)
+                        .unwrap_or(match a.1.as_str() {
+                            "$order" => "重なり順",
+                            "$exists" => "有無",
+                            "$content" => "内容",
+                            s if s.starts_with("$key.") => "キー",
+                            _ => "描画",
+                        });
+                    let obj = if right.read_value(&a.0.at("name")).is_ok() {
+                        right
+                    } else {
+                        p
+                    };
+                    let mut title = format!("{}　{}", name(obj, a.0), label);
+                    let key = row
+                        .after
+                        .as_ref()
+                        .or(row.before.as_ref())
+                        .and_then(|x| serde_json::from_value::<theo_core::Key>(x.clone()).ok());
+                    if row
+                        .before
+                        .as_ref()
+                        .and_then(|x| serde_json::from_value::<theo_core::Key>(x.clone()).ok())
+                        .is_some_and(|k| k.manual)
+                    {
+                        title += "　手で付けたキー";
+                    }
+                    if let Some(k) = &key {
+                        title += &format!(
+                            "　{} {:.2} 秒",
+                            fields::lookup(&k.addr()).map_or("", |f| f.label),
+                            k.time.seconds()
+                        )
+                    }
+                    let value_addr = key.as_ref().map(|k| k.addr()).unwrap_or_else(|| a.clone());
+                    let text = format!(
+                        "{title}　{} → {}",
+                        describe(row.before.as_ref(), &value_addr),
+                        describe(row.after.as_ref(), &value_addr)
+                    );
+                    let mut checked = self
+                        .picks
+                        .get(&id)
+                        .is_some_and(|set| row.operations.is_subset(set))
+                        && !row.operations.is_empty();
+                    let clicked = if row.operations.is_empty() {
+                        let selected = self.focus.as_ref() == Some(a);
+                        ui.selectable_label(selected, choice_text(selected, text.as_str()))
+                            .on_hover_text(text)
+                            .clicked()
+                    } else {
+                        ui.checkbox(&mut checked, text.as_str())
+                            .on_hover_text(text)
+                            .changed()
+                    };
+                    if clicked {
+                        self.focus = if self.focus.as_ref() == Some(a) {
+                            None
+                        } else {
+                            Some(a.clone())
+                        };
+                        d.select([a.0]);
+                        if let Some(k) = key {
+                            d.state.playing = false;
+                            motion::seek(d, k.time.seconds())
+                        }
+                        let set = self.picks.entry(id).or_default();
+                        if checked {
+                            set.extend(&row.operations)
+                        } else {
+                            set.retain(|n| !row.operations.contains(n))
+                        }
+                        if set.is_empty() {
+                            self.picks.remove(&id);
+                        }
+                    }
                 }
-                let set = self.picks.entry(id).or_default();
-                if checked {
-                    set.extend(&row.operations)
-                } else {
-                    set.retain(|n| !row.operations.contains(n))
-                }
-                if set.is_empty() {
-                    self.picks.remove(&id);
-                }
-            }
-        }
+            },
+        );
         if let Some(choices) = take {
             match d.editor.accept_together(&choices) {
                 Ok(()) => {

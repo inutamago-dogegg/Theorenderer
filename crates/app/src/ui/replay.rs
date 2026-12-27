@@ -21,6 +21,7 @@ pub(super) fn click_position(c: &Context, name: &str, doc: Option<&Doc>) -> Opti
     let r = c.data_mut(|d| d.get_temp::<Rect>(Id::unique(("replay", target))))?;
     Some(match name {
         "tools-tab" => r.right_center() - vec2(10., 0.),
+        "案の濃さ" => r.left_center() + vec2(57., 0.),
         "diameter" => r.right_center() - vec2(18., 0.),
         "ブラシの太さ" => r.left_center() + vec2(55., 0.),
         _ => r.center(),
@@ -29,12 +30,15 @@ pub(super) fn click_position(c: &Context, name: &str, doc: Option<&Doc>) -> Opti
 #[derive(Debug, Clone, Copy)]
 enum Step {
     Double(&'static str),
+    PasteReference,
     Reorder,
     Fade,
     Named(&'static str),
+    ProjectName(&'static str),
     Color(&'static str),
     Diameter(&'static str),
     Line((i32, i32), (i32, i32)),
+    Ink(&'static str),
     Pick,
     Click(&'static str),
     Text(&'static str),
@@ -82,7 +86,7 @@ pub(super) struct Run {
     done: bool,
 }
 // Every mark in the landscape goes through the same controls and pointer events.
-mod compare;
+pub(super) mod compare;
 mod drawing;
 mod motion;
 mod nodes;
@@ -137,9 +141,8 @@ impl Run {
     }
     pub(super) fn input(&mut self, i: &mut RawInput) {
         i.events = self.queue.pop_front().unwrap_or_default();
-        // 描画が遅くてもダブルクリックの間隔を保ち、実時刻より先には進めない。
         if let Some(previous) = self.double_time {
-            let time = i.time.unwrap_or(previous + 0.03).min(previous + 0.03);
+            let time = click_time(previous, i.time);
             i.time = Some(time);
             self.double_time = (!self.queue.is_empty()).then_some(time);
         }
@@ -282,6 +285,15 @@ impl Run {
             .unwrap();
         }
         match step {
+            PasteReference => {
+                self.queue.push_back(vec![
+                    Event::PointerMoved(pos2(350., 240.)),
+                    Event::PasteImage(std::sync::Arc::new(ColorImage::filled(
+                        [320, 180],
+                        Color32::from_rgb(80, 120, 180),
+                    ))),
+                ]);
+            }
             Home => {
                 if doc.is_some() || s.dialog.is_some() {
                     return;
@@ -338,6 +350,12 @@ impl Run {
                 };
                 self.drag(a, b, PointerButton::Primary);
             }
+            ProjectName(name) => {
+                let Some(d) = doc else { return };
+                if !ready(d) || d.editor.project().name != name {
+                    return;
+                }
+            }
             Named(name) => {
                 let Some(d) = doc else { return };
                 if d.editor.project().layers()[d.selected_index()].name != name {
@@ -356,6 +374,32 @@ impl Run {
                 {
                     return;
                 }
+            }
+            Ink(path) => {
+                let d = doc.unwrap();
+                let w = &d.editor.project().workspace;
+                let values: Vec<f32> = path
+                    .split_whitespace()
+                    .map(|n| n.parse().unwrap())
+                    .collect();
+                let points: Vec<_> = values
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|v| {
+                        d.rect.center()
+                            + Vec2::from(w.pan)
+                            + vec2(v[0] - 960., v[1] - 540.) * w.zoom / c.pixels_per_point()
+                    })
+                    .collect();
+                self.drag(points[0], *points.last().unwrap(), PointerButton::Primary);
+                let release = self.queue.split_off(2);
+                self.queue.extend(
+                    points[1..points.len() - 1]
+                        .iter()
+                        .map(|&p| vec![Event::PointerMoved(p)]),
+                );
+                self.queue.extend(release);
             }
             Line(a, b) => {
                 let d = doc.unwrap();
@@ -502,6 +546,9 @@ impl Run {
                 {
                     return;
                 }
+                if name == "gallery" && !s.recent.iter().any(|r| r.preview.is_some()) {
+                    return;
+                }
                 let file = self.path(&format!("{name}.png"));
                 if !self.shot {
                     c.request_screenshot(move |image| {
@@ -567,4 +614,19 @@ impl Run {
         self.steps.pop_front();
         self.start = Instant::now();
     }
+}
+
+// 描画待ちが長くても、2回のボタン解放の間の3フレームを計150ms以内に収める。
+fn click_time(previous: f64, now: Option<f64>) -> f64 {
+    now.unwrap_or(previous + 0.05).min(previous + 0.05)
+}
+
+#[test]
+fn slow_frames_keep_double_click_interval() {
+    let first_release = 1.0;
+    let second_release = [1.4, 1.8, 2.2]
+        .into_iter()
+        .fold(first_release, |prev, now| click_time(prev, Some(now)));
+    assert!(second_release > first_release && second_release - first_release < 0.3);
+    assert_eq!(click_time(1.0, Some(1.01)), 1.01);
 }

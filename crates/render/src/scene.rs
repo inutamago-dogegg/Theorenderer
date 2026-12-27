@@ -12,9 +12,10 @@ mod gpu;
 mod lighting;
 pub mod procedural;
 mod shape;
+pub mod surface;
 #[cfg(test)]
 mod tests;
-pub use glb::Model;
+pub use glb::{Model, ModelInfo};
 pub fn valid_image(bytes: &[u8]) -> bool {
     glb::decode(bytes).is_some()
 }
@@ -74,6 +75,7 @@ impl Part {
         self.blend || self.color.w < 1.
     }
 }
+#[derive(Clone)]
 pub struct Scene {
     window: Option<(Id, Vec4, Vec4)>,
     lights: Vec<Lamp>,
@@ -91,6 +93,7 @@ pub struct Scene {
     horizon: Vec3,
     clear_sky: bool,
     pub warnings: Vec<String>,
+    pub motions: HashMap<Id, ModelInfo>,
 }
 fn matrix(rows: [[f64; 4]; 4]) -> Mat4 {
     Mat4::from_cols_array_2d(&rows.map(|r| r.map(|v| v as f32))).transpose()
@@ -209,6 +212,7 @@ impl Scene {
             top: color(sky, "top").truncate(),
             horizon: color(sky, "horizon").truncate(),
             warnings: vec![],
+            motions: HashMap::new(),
         };
         let mut bindings = HashMap::new();
         for a in f.values.keys() {
@@ -309,15 +313,31 @@ impl Scene {
                             id.1
                         )));
                     };
-                    let model = models.entry(asset).or_insert_with(|| {
-                        let model = Model::read(
-                            assets.get(&asset).map_or(&[][..], Vec::as_slice),
-                            0,
-                            f.time.seconds() as f32,
-                        );
-                        s.warnings.extend(model.warnings.clone());
-                        model
-                    });
+                    let clip = num(id, "motionClip", 0.).round() as usize;
+                    let hold = num(id, "motionHold", -1.);
+                    let time = if hold >= 0. {
+                        hold
+                    } else {
+                        (f.time.seconds() as f32 - num(id, "motionStart", 0.)).max(0.)
+                    };
+                    let model = models
+                        .entry((asset, clip, time.to_bits()))
+                        .or_insert_with(|| {
+                            let model = Model::cached(
+                                assets.get(&asset).map_or(&[][..], Vec::as_slice),
+                                clip,
+                                time,
+                            );
+                            s.warnings.extend(model.warnings.clone());
+                            model
+                        });
+                    s.motions.insert(
+                        id,
+                        ModelInfo {
+                            clips: model.clips.clone(),
+                            warnings: model.warnings.clone(),
+                        },
+                    );
                     if model.parts.is_empty() {
                         return Err(Error::other(format!(
                             "モデル {} を読み込めません。作品は変更していません。GLBを確認してください。",
@@ -429,6 +449,26 @@ impl Scene {
             .map(|x| (x, x))
             .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))
     }
+    /// 選んだ物の三角形を画面へ投影する。編集用の輪郭は作品には描き込まない。
+    pub fn projected_triangles(&self, id: Id) -> impl Iterator<Item = [glam::Vec2; 3]> + '_ {
+        let m = self.view_projection();
+        self.parts
+            .iter()
+            .filter(move |(o, _)| {
+                std::iter::successors(Some(*o), |x| self.parents.get(x).copied()).any(|x| x == id)
+            })
+            .flat_map(move |(_, part)| {
+                let clip = m * part.world;
+                part.mesh.as_chunks::<3>().0.iter().filter_map(move |tri| {
+                    let v = tri
+                        .each_ref()
+                        .map(|p| clip * Vec3::from_slice(p).extend(1.));
+                    v.iter()
+                        .all(|p| p.w > 0. && p.z >= 0.)
+                        .then(|| v.map(|p| p.truncate().truncate() / p.w))
+                })
+            })
+    }
     /// 左上を (0,0)、右下を (1,1) とした画面座標。
     pub fn pick(&self, x: f32, y: f32) -> Option<Id> {
         self.pick_except(x, y, &[])
@@ -437,6 +477,9 @@ impl Scene {
         self.projection * self.view
     }
     pub fn pick_except(&self, x: f32, y: f32, skip: &[Id]) -> Option<Id> {
+        self.pick_point(x, y, skip).map(|(id, _)| id)
+    }
+    fn pick_point(&self, x: f32, y: f32, skip: &[Id]) -> Option<(Id, Vec3)> {
         if !(0.0..=1.).contains(&x) || !(0.0..=1.).contains(&y) {
             return None;
         }
@@ -487,7 +530,7 @@ impl Scene {
                 let t = c.dot(q.cross(b)) / det;
                 if u >= 0. && v >= 0. && u + v <= 1. && t >= 0. && t < best {
                     best = t;
-                    hit = Some(*id)
+                    hit = Some((*id, p.local.transform_point3(a + b * u + c * v)))
                 }
             }
         }
@@ -517,7 +560,7 @@ pub(super) fn feature(input: &crate::Input, steps: &mut Vec<crate::Step>) -> Res
             return Ok(());
         }
         let mut key = f.render_stamp().to_le_bytes().to_vec();
-        key.push(input.draft as u8);
+
         key.extend(f.time.seconds().to_le_bytes());
         steps.push(crate::Step {
             name: "scene",
@@ -556,9 +599,41 @@ fn draw(input: &crate::Input, g: &mut crate::Gpu, target: &wgpu::Texture) -> Res
     }
     let (w, h) = input.project.size();
     let mut scene = Scene::from_frame(input.frame, w, h, &files.bytes)?;
-    scene.shadow = !input.draft;
     let painter = g.store(|gpu| Painter::prepare(gpu.device, gpu.queue));
     let output = painter.draw(&scene, w, h)?;
+    let mut masks = Vec::new();
+    for id in input
+        .project
+        .items(Kind::EffectUse)
+        .filter(|o| o.stage == Some(input.frame.stage))
+        .filter_map(|o| o.link("object"))
+        .collect::<std::collections::BTreeSet<_>>()
+    {
+        if !crate::effects::active(input.project, input.frame, id) {
+            continue;
+        }
+        scene.lights.clear();
+        scene.ambient = Vec3::ZERO;
+        scene.top = Vec3::ZERO;
+        scene.horizon = Vec3::ZERO;
+        scene.window = None;
+        scene.illustrated = false;
+        scene.tone = false;
+        scene.fog = 0.;
+        scene.shadow = false;
+        for (obj, part) in &mut scene.parts {
+            let selected = std::iter::successors(Some(*obj), |o| scene.parents.get(o).copied())
+                .any(|o| o == id);
+            part.color = Vec3::ZERO.extend(part.color.w);
+            part.surface.z = 0.;
+            part.maps[2] = None;
+            part.glow = if selected { Vec3::ONE } else { Vec3::ZERO };
+        }
+        masks.push((id, painter.draw(&scene, w, h)?));
+    }
+    if !masks.is_empty() {
+        return crate::effects::objects(input, g, &output, target, masks);
+    }
     let row = (4 * w).next_multiple_of(256);
     let size = u64::from(row) * u64::from(h);
     struct Transfer(wgpu::Buffer);

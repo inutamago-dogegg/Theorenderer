@@ -1,4 +1,7 @@
 mod drawing;
+pub mod effects;
+#[cfg(test)]
+mod export_test;
 pub mod fonts;
 pub mod hand;
 mod nodes;
@@ -342,15 +345,22 @@ impl Renderer {
                         source: &Texture,
                         opacity: u8,
                         mode: u8,
-                        tile: Option<u64>| {
+                        tile: Option<u64>,
+                        transform: &[u8]| {
             let view = source.create_view(&Default::default());
-            let mut params = [0; 16];
+            let mut params = [0; 32];
+            if transform.len() == 16 {
+                params[16..].copy_from_slice(transform)
+            } else {
+                params[24..28].copy_from_slice(&1f32.to_le_bytes());
+                params[28..].copy_from_slice(&1f32.to_le_bytes());
+            }
             params[0] = opacity;
             params[4] = mode;
             params[8..12].copy_from_slice(&stride.to_le_bytes());
             let (w, h) = if let Some(k) = tile {
                 let origin = (k as u32 * SIDE) | (((k >> 32) as u32 * SIDE) << 16);
-                params[12..].copy_from_slice(&origin.to_le_bytes());
+                params[12..16].copy_from_slice(&origin.to_le_bytes());
                 (SIDE, SIDE)
             } else {
                 (width, height)
@@ -393,6 +403,7 @@ impl Renderer {
         let mut sources = HashMap::new();
         let mut changed = std::collections::BTreeSet::new();
         let mut reuse = images.steps.len();
+        let mut filtered = false;
         for layer in project.layers_in(stage).map(Some).chain([None]) {
             let opacity = match layer {
                 Some(l) => project.layer_opacity(frame, l).map_err(Error::other)?,
@@ -409,6 +420,7 @@ impl Renderer {
             };
             if let Some(l) = layer
                 && l.content == Content::Raster
+                && !drawing::attached(project, l)
             {
                 let mut dirty = !cache.contains_key(&l.id);
                 let c = cache.entry(l.id).or_insert_with(create);
@@ -454,7 +466,22 @@ impl Renderer {
                 steps.push(passes::Stamp {
                     layer: Some(l.id),
                     name: "",
-                    key: vec![],
+                    key: {
+                        let trs =
+                            ["position.x", "position.y", "scale.x", "scale.y"].map(|k| match frame
+                                .values
+                                .get(&l.uid().at(k))
+                                .map(|v| &v.value)
+                            {
+                                Some(theo_core::Value::Number(v)) => *v as f32,
+                                _ => 1.,
+                            });
+                        if trs == [0., 0., 1., 1.] {
+                            vec![]
+                        } else {
+                            trs.into_iter().flat_map(f32::to_le_bytes).collect()
+                        }
+                    },
                     effect: false,
                     opacity,
                 });
@@ -508,6 +535,16 @@ impl Renderer {
                 commands.push(command);
             }
         }
+        for (step, (tex, _, layer)) in steps.iter_mut().zip(&commands) {
+            if tex.is_some()
+                && let Some(l) = layer
+                && effects::active(project, frame, l.uid())
+            {
+                filtered = true;
+                step.key.extend(frame.render_stamp().to_le_bytes());
+                step.key.extend(frame.time.seconds().to_le_bytes());
+            }
+        }
         reuse = reuse.min(
             steps
                 .iter()
@@ -520,7 +557,9 @@ impl Renderer {
             && let Some(out) = images.output.take()
         {
             out
-        } else if !changed.is_empty()
+        } else if !filtered
+            && !changed.is_empty()
+            && steps.iter().all(|s| s.key.is_empty())
             && steps == images.steps
             && images.effects.is_empty()
             && let Some(out) = images.output.take()
@@ -534,6 +573,7 @@ impl Renderer {
                     0,
                     if project.white { 1 } else { 3 },
                     Some(tile),
+                    &[],
                 );
                 for (step, (texture, _, _)) in steps.iter().zip(&commands) {
                     if let Some(tex) = texture {
@@ -544,6 +584,7 @@ impl Renderer {
                             step.opacity,
                             if step.name == "scene" { 4 } else { 0 },
                             Some(tile),
+                            &[],
                         );
                     }
                 }
@@ -559,12 +600,38 @@ impl Renderer {
             } else {
                 enc.clear_buffer(&result, 0, None);
                 if project.white {
-                    dispatch(&mut enc, &result, &base, 0, 1, None);
+                    dispatch(&mut enc, &result, &base, 0, 1, None, &[]);
                 }
                 0
             };
             for (i, (texture, effect, layer)) in commands.into_iter().enumerate().skip(start) {
                 if let Some(tex) = texture {
+                    let tex = if let Some(l) = layer
+                        && effects::active(project, frame, l.uid())
+                    {
+                        let out = create().texture;
+                        effects::layer(
+                            &Input {
+                                draft,
+                                project,
+                                frame,
+                                layer,
+                            },
+                            &mut Gpu {
+                                resources: &mut self.resources.borrow_mut(),
+                                device: d,
+                                queue: q,
+                                encoder: &mut enc,
+                                stride,
+                            },
+                            &tex,
+                            &out,
+                            l.uid(),
+                        )?;
+                        out
+                    } else {
+                        tex
+                    };
                     dispatch(
                         &mut enc,
                         &result,
@@ -572,6 +639,11 @@ impl Renderer {
                         steps[i].opacity,
                         if steps[i].name == "scene" { 4 } else { 0 },
                         None,
+                        if steps[i].name.is_empty() {
+                            &steps[i].key
+                        } else {
+                            &[]
+                        },
                     );
                 }
                 if let Some(effect) = effect {
@@ -618,7 +690,7 @@ impl Renderer {
         let result = if screen {
             let out = allocate();
             enc.copy_buffer_to_buffer(&result, 0, &out, 0, size);
-            dispatch(&mut enc, &out, &base, 0, 2, None);
+            dispatch(&mut enc, &out, &base, 0, 2, None, &[]);
             out
         } else {
             result
@@ -646,6 +718,27 @@ pub fn png(
 mod tests {
     use super::*;
     use theo_core::{Edit, Editor};
+    #[test]
+    fn motion_path_pixels() {
+        use theo_core::{Op, Value};
+        let r = Renderer::new().unwrap();
+        let mut e = Editor::new(Project::new("道筋".into(), 96, 64).unwrap());
+        e.begin([20., 32.]).unwrap();
+        e.finish(false);
+        let id = e.project().layers()[0].uid();
+        let before = r.frame(e.project(), 0.).unwrap();
+        e.manual(vec![Op::Set(id.at("motion.x"), Value::Number(42.))])
+            .unwrap();
+        let after = r.frame(e.project(), 0.).unwrap();
+        let pixel = |x: usize| (32 * 96 + x) * 4..(32 * 96 + x + 1) * 4;
+        assert_ne!(before[pixel(20)], before[pixel(62)]);
+        assert_eq!(after[pixel(62)], before[pixel(20)]);
+        assert_eq!(after[pixel(20)], before[pixel(62)]);
+        r.release_images();
+        assert_eq!(r.frame(e.project(), 0.).unwrap(), after);
+        e.undo();
+        assert_eq!(r.frame(e.project(), 0.).unwrap(), before);
+    }
     #[test]
     fn incremental_equals_full() {
         let r = Renderer::new().unwrap();

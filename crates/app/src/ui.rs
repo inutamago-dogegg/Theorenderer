@@ -19,6 +19,7 @@ use theo_core::{
     Edit, Editor, Project,
     storage::{self, Mode},
 };
+mod export;
 mod incoming;
 mod jobs;
 mod registry;
@@ -123,7 +124,7 @@ fn style(ctx: &Context) {
     v.panel_fill = PANEL;
     v.window_fill = PAPER;
     v.extreme_bg_color = PAPER;
-    v.override_text_color = Some(Color32::from_rgb(39, 39, 37));
+    v.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(39, 39, 37);
     v.selection.bg_fill = RED;
     v.selection.stroke = Stroke::new(1., Color32::WHITE);
     v.widgets.inactive.weak_bg_fill = PAPER;
@@ -482,7 +483,7 @@ impl Studio {
         self.leaving = Some(dest);
         self.alternate = None;
         if let Some(d) = &mut self.doc {
-            if !d.jobs.is_empty() {
+            if !d.jobs.is_empty() || d.state.references.busy() {
                 self.dialog = Some(Dialog::Jobs);
                 return;
             }
@@ -582,7 +583,22 @@ impl Studio {
                 self.leaving = None;
                 self.error.clear()
             } else if let Some(d) = &mut self.doc {
-                d.state.compare.view.reset();
+                if d.screen_id() == "compare"
+                    && !d.state.compare.view.mode().active()
+                    && !d.state.compare.dragging()
+                    && !d.previewing()
+                    && !ctx.input(|i| i.pointer.primary_down())
+                {
+                    d.visit("canvas");
+                    return;
+                }
+                if d.screen_id() != "references" {
+                    let reviewing = d.state.compare.view.mode().active();
+                    d.state.compare.view.reset();
+                    if reviewing && d.screen_id() == "scene" && !d.previewing() {
+                        return;
+                    }
+                }
                 if d.previewing() {
                     ctx.stop_dragging();
                 }
@@ -606,10 +622,10 @@ impl Studio {
             return;
         }
         if let Some(d) = &mut self.doc {
-            d.state.compare.view.keys(ctx);
+            d.state.compare.view.keys(ctx, d.state.motion.open);
         }
         if let Some(d) = &mut self.doc
-            && d.registered_key(ctx)
+            && (motion::keyboard(d, ctx) || d.registered_key(ctx))
         {
             return;
         }
@@ -923,6 +939,13 @@ impl Studio {
                                                         vec2(width, width * 9. / 16.),
                                                         Sense::click(),
                                                     );
+                                                    image.widget_info(|| {
+                                                        WidgetInfo::labeled(
+                                                            Role::Button,
+                                                            true,
+                                                            format!("『{}』を開く", r.name),
+                                                        )
+                                                    });
                                                     let image = image.on_hover_text(format!(
                                                         "{}\n{}",
                                                         r.name,
@@ -996,6 +1019,8 @@ impl Studio {
     }
     fn work(&mut self, ui: &mut Ui) {
         let d = self.doc.as_mut().unwrap();
+        compare::consult(d, ui, &self.config);
+        motion::tick(d, ui);
         if d.screen_id() == "scene"
             && let Some(g) = &self.gpu
         {
@@ -1020,6 +1045,9 @@ impl Studio {
         }
         let mut home = false;
         let mut new = false;
+        if export::show(d, ui.ctx()) {
+            self.picker.start(Purpose::Copy, self.projects.clone());
+        }
         let mut open = false;
         if !d.solo {
             header(ui, |ui| {
@@ -1031,31 +1059,68 @@ impl Studio {
                 }
                 ui.separator();
                 d.switch_screen(ui, &REG);
-                let w = (ui.available_width() - 500.).clamp(50., 320.);
+                let compact = ui.available_width() < 640.;
+                let w = (ui.available_width() - if compact { 320. } else { 590. }).clamp(50., 320.);
                 self.title
                     .field(ui, &d.path, &d.editor.project().name, w, false);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if primary(ui, shortcut!("保存   ", "S")).clicked() {
+                    if primary(
+                        ui,
+                        if compact {
+                            "保存"
+                        } else {
+                            shortcut!("保存   ", "S")
+                        },
+                    )
+                    .clicked()
+                    {
                         d.write(Mode::Save)
                     }
-                    if dark_button(ui, "作品フォルダを開く").clicked() {
+                    if dark_button(ui, d.export.label()).clicked() {
+                        d.export.open = true;
+                    }
+                    if dark_button(
+                        ui,
+                        if compact {
+                            "開く"
+                        } else {
+                            "作品フォルダを開く"
+                        },
+                    )
+                    .clicked()
+                    {
                         open = true
                     }
-                    if dark_button(ui, "新しい作品").clicked() {
+                    if dark_button(ui, if compact { "新規" } else { "新しい作品" }).clicked()
+                    {
                         new = true
                     }
-                    if dark_button(ui, shortcut!("操作を検索   ", "K")).clicked() {
+                    if dark_button(
+                        ui,
+                        if compact {
+                            "操作を検索"
+                        } else {
+                            shortcut!("操作を検索   ", "K")
+                        },
+                    )
+                    .clicked()
+                    {
                         self.dialog = Some(Dialog::Commands);
                         self.command.clear();
                         self.focus = true;
                     }
                 });
             });
-            Panel::top("bar")
-                .exact_size(42.)
-                .resizable(false)
-                .frame(Frame::new().fill(Color32::from_rgb(228, 225, 218)))
-                .show(ui, |ui| d.toolbar(ui));
+            if d.screen_id() != "references" {
+                Panel::top("bar")
+                    .exact_size(42.)
+                    .resizable(false)
+                    .frame(Frame::new().fill(Color32::from_rgb(228, 225, 218)))
+                    .show(ui, |ui| d.toolbar(ui));
+            }
+        }
+        if d.screen_id() != "references" {
+            motion::panel(d, ui);
         }
         if !d.jobs.is_empty() {
             Panel::bottom("jobs").show(ui, |ui| d.job_list(ui));
@@ -1070,6 +1135,9 @@ impl Studio {
                         ui.spacing_mut().interact_size.y = 23.;
                         ui.add_space(10.);
                         ui.visuals_mut().override_text_color = Some(WHITE);
+                        if d.screen_id() != "references" {
+                            motion::toggle(d, ui);
+                        }
                         ui.label(d.view_scale());
                         ui.separator();
                         if d.dirty {
@@ -1190,14 +1258,18 @@ impl Studio {
                 }
                 Dialog::Jobs => {
                     let d = self.doc.as_mut().unwrap();
-                    if d.jobs.is_empty() {
+                    let finished = d.jobs.is_empty() && !d.state.references.busy();
+                    if finished {
                         ui.label("処理が終わりました。");
                     } else {
                         ui.heading("処理が続いています");
+                        if d.state.references.busy() {
+                            ui.label("資料を取り込み中…");
+                        }
                         d.job_list(ui);
                     }
                     if ui
-                        .button(if d.jobs.is_empty() {
+                        .button(if finished {
                             "閉じる"
                         } else {
                             "処理を取りやめて閉じる"
@@ -1205,6 +1277,7 @@ impl Studio {
                         .clicked()
                     {
                         d.jobs.clear();
+                        d.state.references.cancel_imports();
                         if let Some(dest) = self.leaving.take() {
                             self.leave(dest)
                         }

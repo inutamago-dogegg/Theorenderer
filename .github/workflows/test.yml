@@ -7,6 +7,24 @@ on:
         type: choice
         default: windows-linux
         options: [windows-linux, windows, linux, macos, all]
+  push:
+    branches: ['claude/theorenderer-**']
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain*'
+      - '.cargo/config*'
+      - 'crates/**/Cargo.toml'
+      - 'crates/**/*.rs'
+      - 'crates/media/fixtures/**'
+      - 'crates/**/*.hlsl'
+      - 'crates/**/*.hlsli'
+      - 'crates/render/shaders/**'
+      - 'tests/**/*.rs'
+      - 'tests/**/*.mjs'
+      - 'tests/**/*.hlsl'
+      - 'tests/**/*.swift'
+      - '.github/workflows/test.yml'
   pull_request:
     paths:
       - 'Cargo.toml'
@@ -15,6 +33,7 @@ on:
       - '.cargo/config*'
       - 'crates/**/Cargo.toml'
       - 'crates/**/*.rs'
+      - 'crates/media/fixtures/**'
       - 'crates/**/*.hlsl'
       - 'crates/**/*.hlsli'
       - 'crates/render/shaders/**'
@@ -36,9 +55,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows","linux"]' || inputs.os == 'all' && '["windows","linux","macos"]' || inputs.os == 'windows-linux' && '["windows","linux"]' || format('["{0}"]', inputs.os)) }}
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows","linux"]' || github.event_name == 'push' && '["linux"]' || inputs.os == 'all' && '["windows","linux","macos"]' || inputs.os == 'windows-linux' && '["windows","linux"]' || format('["{0}"]', inputs.os)) }}
     runs-on: ${{ matrix.os == 'linux' && 'ubuntu-latest' || format('{0}-latest', matrix.os) }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -50,11 +69,11 @@ jobs:
             ~/.cargo/registry/cache
             target/debug
           key: ${{ runner.os }}-${{ runner.arch }}-rust-${{ hashFiles('Cargo.lock', '**/Cargo.toml', 'crates/render/shaders/*') }}
-      - name: Linux の描画装置と書体
+      - name: Linux の描画装置と書体、動画
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libwayland-dev libxkbcommon-dev fonts-noto-cjk
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libwayland-dev libxkbcommon-dev fonts-noto-cjk ffmpeg
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
           test -f "$icd"
           echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
@@ -78,6 +97,14 @@ jobs:
           Invoke-WebRequest 'https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/OTF/Japanese/NotoSansCJKjp-Regular.otf' -OutFile $font
           if ((Get-FileHash $font).Hash -ne '68a3fc98800b2a27b371f2fb79991daf3633bd89309d4ffaa6946fd587f375b5') { throw 'Noto SHA-256' }
           "THEORENDERER_JAPANESE_FONT=$font" >> $env:GITHUB_ENV
+      - name: Windows の試験用の動画を作る FFmpeg
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP ffmpeg.zip
+          Invoke-WebRequest 'https://github.com/GyanD/codexffmpeg/releases/download/7.1/ffmpeg-7.1-essentials_build.zip' -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne 'fa7d4d7e795db0e2503f49f105f46ed5852386f0cfdd819899be3b65ebde24fc') { throw 'FFmpeg SHA-256' }
+          Expand-Archive $zip $env:RUNNER_TEMP
+          (Join-Path $env:RUNNER_TEMP ffmpeg-7.1-essentials_build/bin) >> $env:GITHUB_PATH
       - name: Microsoft DXC と HLSL 再変換の照合
         if: ${{ !cancelled() && runner.os == 'Windows' }}
         run: |
@@ -130,11 +157,11 @@ jobs:
             ~/.cargo/registry/cache
             target/debug
           key: ${{ runner.os }}-${{ runner.arch }}-rust-${{ hashFiles('Cargo.lock', '**/Cargo.toml', 'crates/render/shaders/*') }}
-      - name: Linux の描画装置と書体
+      - name: Linux の描画装置と書体、動画
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libwayland-dev libxkbcommon-dev fonts-noto-cjk
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libwayland-dev libxkbcommon-dev fonts-noto-cjk ffmpeg
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
           test -f "$icd"
           echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
