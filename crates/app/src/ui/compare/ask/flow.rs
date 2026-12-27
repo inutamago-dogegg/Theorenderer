@@ -98,7 +98,13 @@ fn ask_landscape(hide_layer: bool) {
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().state.compare.ask.answer == "途中"
     });
-    h.state_mut().doc.as_mut().unwrap().add_layer();
+    let previous = doc(&h).selection();
+    let before = doc(&h).editor.project().layers().len();
+    click(&mut h, "＋ 追加");
+    click(&mut h, "レイヤーを追加");
+    assert_eq!(doc(&h).editor.project().layers().len(), before + 1);
+    let added = doc(&h).selection();
+    assert_ne!(added, previous);
     capture(&mut h, "ask-wait");
     tx.send(()).unwrap();
     wait(&mut h, |s| {
@@ -122,6 +128,7 @@ fn ask_landscape(hide_layer: bool) {
             .history_thumbnail_ready()
     });
     assert!(h.query_by_label("Codex に頼む").is_none());
+    assert_eq!(doc(&h).selection(), added);
     h.get_by_label("本編と並べる");
     capture(&mut h, "ask-reply");
     click(&mut h, "保存した返事");

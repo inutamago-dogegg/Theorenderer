@@ -1209,6 +1209,79 @@ fn drawing_photo_and_title() {
 }
 
 #[test]
+fn drawing_region_reference_compare_and_export() {
+    let mut h = ready();
+    key(&mut h, Key::Q);
+    drag(&mut h, vec2(-55., -30.), vec2(55., 30.));
+    click(&mut h, "中に描く");
+    stroke(&mut h);
+    let original = doc(&h).editor.project().layers()[0].clone();
+    assert_ne!(original.pixel(160, 100)[3], 0);
+    let selected = doc(&h).selection();
+    key(&mut h, Key::Q);
+    click(&mut h, "移す");
+    drag(&mut h, Vec2::ZERO, vec2(0., 38.));
+    assert!(doc(&h).previewing());
+    key(&mut h, Key::Num2);
+    assert_eq!(doc(&h).screen_id(), "references");
+    assert!(!doc(&h).warping());
+    assert!(!doc(&h).previewing());
+    key(&mut h, Key::Escape);
+    assert_eq!(doc(&h).screen_id(), "canvas");
+    assert_eq!(doc(&h).selection(), selected);
+    assert_eq!(doc(&h).editor.project().layers()[0], original);
+    click(&mut h, "移す");
+    drag(&mut h, Vec2::ZERO, vec2(0., 38.));
+    assert!(doc(&h).warping());
+    click(&mut h, "案を比べる");
+    assert_eq!(doc(&h).screen_id(), "compare");
+    assert!(!doc(&h).warping());
+    assert!(!doc(&h).previewing());
+    click(&mut h, "作品に戻る");
+    assert_eq!(doc(&h).selection(), selected);
+    assert_eq!(doc(&h).editor.project().layers()[0], original);
+    click(&mut h, "移す");
+    drag(&mut h, Vec2::ZERO, vec2(0., 38.));
+    key(&mut h, Key::Enter);
+    assert_ne!(doc(&h).editor.project().layers()[0], original);
+    ctrl(&mut h, Key::Z);
+    assert_eq!(doc(&h).editor.project().layers()[0], original);
+
+    let clean = doc(&h).editor.project();
+    let expected = render::Renderer::new()
+        .unwrap()
+        .frame_at(clean, clean.selected_stage(), clean.workspace.time.into())
+        .unwrap();
+    key(&mut h, Key::Num2);
+    references::pasted(&mut h);
+    key(&mut h, Key::Escape);
+    click(&mut h, "案を比べる");
+    click(&mut h, "別の案を作る");
+    click(&mut h, "表示");
+    h.get_by_label("レイヤー1　表示　オン → オフ");
+    assert_eq!(doc(&h).editor.project().layers()[0], original);
+    click(&mut h, "案を捨てる");
+    click(&mut h, "作品に戻る");
+    assert_eq!(doc(&h).selection(), selected);
+    ctrl(&mut h, Key::S);
+    idle(&mut h);
+    let dir = doc(&h).path.clone();
+    let saved = storage::open(&dir).unwrap();
+    assert_eq!(saved.layers()[0], original);
+    assert_eq!(saved.items(theo_core::Kind::Reference).count(), 1);
+    click(&mut h, "書き出す");
+    click(&mut h, "一枚を書き出す");
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().export.label() == "書き出し完了"
+    });
+    let png = image::open(dir.join("書き出し/作品-001/000000.png"))
+        .unwrap()
+        .into_rgba8();
+    assert_eq!(png.dimensions(), (320, 200));
+    assert!(png.into_raw() == expected);
+}
+
+#[test]
 fn drawing_region_workflow() {
     let mut h = ready();
     key(&mut h, Key::Q);

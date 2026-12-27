@@ -198,6 +198,7 @@ impl View {
 impl Doc {
     pub(super) fn visit(&mut self, id: &'static str) {
         self.cancel_mark();
+        self.cancel_region();
         self.cancel_preview();
         if id == "references" && self.state.playing {
             motion::play(self);
