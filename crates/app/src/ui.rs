@@ -1019,7 +1019,6 @@ impl Studio {
     }
     fn work(&mut self, ui: &mut Ui) {
         let d = self.doc.as_mut().unwrap();
-        compare::consult(d, ui, &self.config);
         motion::tick(d, ui);
         if d.screen_id() == "scene"
             && let Some(g) = &self.gpu
@@ -1180,6 +1179,7 @@ impl Studio {
                     });
                 });
         }
+        compare::consult(d, ui, &self.config);
         CentralPanel::default()
             .frame(Frame::new().fill(PANEL))
             .show(ui, |ui| d.body(ui));

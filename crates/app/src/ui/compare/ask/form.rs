@@ -22,6 +22,73 @@ fn render_shot(p: &Project) -> Option<Shot> {
     let im = ColorImage::from_rgba_unmultiplied([info.width as usize, info.height as usize], &buf);
     Some((bytes, im, String::new()))
 }
+// 返事を開き直しても、頼んだ時の案を同じ絵で見分けられるようにする。
+pub(super) fn save_thumbnail(project: Project, path: PathBuf) -> Receiver<()> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        if let Some((_, image, _)) = render_shot(&project) {
+            let (w, h) = (image.width(), image.height());
+            let scale = (240.0 / w as f32).min(150.0 / h as f32);
+            let cols = (w as f32 * scale).round().max(1.) as usize;
+            let rows = (h as f32 * scale).round().max(1.) as usize;
+            let mut bytes = vec![cols as u8, rows as u8];
+            for y in 0..rows {
+                for x in 0..cols {
+                    let pixel = image.pixels()[(y * h / rows) * w + x * w / cols];
+                    bytes.extend(pixel.to_array());
+                }
+            }
+            let _ = Ask::write_new(&path.with_extension("thumb"), &bytes);
+        }
+        let _ = tx.send(());
+    });
+    rx
+}
+
+fn read_thumbnail(mut file: impl std::io::Read) -> Option<ColorImage> {
+    let mut header = [0; 2];
+    file.read_exact(&mut header).ok()?;
+    let [w, h] = header.map(usize::from);
+    if !(1..=240).contains(&w) || !(1..=150).contains(&h) {
+        return None;
+    }
+    let mut rgba = vec![0; w * h * 4];
+    file.read_exact(&mut rgba).ok()?;
+    if file.read(&mut [0]).ok()? != 0 {
+        return None;
+    }
+    Some(ColorImage::from_rgba_premultiplied([w, h], &rgba))
+}
+
+fn thumbnail<'a>(
+    ui: &Ui,
+    textures: &'a mut BTreeMap<PathBuf, TextureHandle>,
+    path: &Path,
+) -> Option<&'a TextureHandle> {
+    if !textures.contains_key(path) {
+        let image = read_thumbnail(fs::File::open(path.with_extension("thumb")).ok()?)?;
+        textures.insert(
+            path.to_owned(),
+            ui.ctx()
+                .load_texture("返事の絵", image, TextureOptions::LINEAR),
+        );
+    }
+    textures.get(path)
+}
+
+#[test]
+fn thumbnail_requires_exact_pixel_data() {
+    let data = [1, 1, 35, 46, 68, 255, 0];
+    assert_eq!(
+        read_thumbnail(&data[..6]).unwrap().pixels()[0].to_array(),
+        [35, 46, 68, 255]
+    );
+    assert!(read_thumbnail(&data[..5]).is_none());
+    assert!(read_thumbnail(&data[..]).is_none());
+    assert!(read_thumbnail(&[0, 1][..]).is_none());
+    assert!(read_thumbnail(&[241, 1][..]).is_none());
+}
+
 impl Preview {
     pub(super) fn request_words(&self, words: &str) -> String {
         if self.attach
@@ -54,6 +121,7 @@ impl Preview {
             ui.weak("外した内容が写る可能性があるので、文だけ送ります。");
             return;
         }
+        let mut just_loaded = false;
         if let Some(rx) = &self.loading {
             match rx.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => {
@@ -70,6 +138,7 @@ impl Preview {
                 }
                 result => {
                     self.loading = None;
+                    just_loaded = true;
                     let result = result.unwrap_or(Err(PREVIEW_FAILED));
                     self.error = result.as_ref().err().copied();
                     self.ready = result.ok().map(|(png, im, caption)| {
@@ -83,7 +152,7 @@ impl Preview {
             }
         }
         if let Some((_, texture, caption)) = &self.ready {
-            ui.add(
+            let preview = ui.add(
                 Image::new(texture)
                     .max_width(ui.available_width())
                     .max_height(200.),
@@ -91,7 +160,10 @@ impl Preview {
             if !caption.is_empty() {
                 ui.label(caption);
             }
-            ui.checkbox(&mut self.attach, "選んだ物の周りも含め、この絵を送る");
+            let attach = ui.checkbox(&mut self.attach, "選んだ物の周りも含め、この絵を送る");
+            if just_loaded && attach.rect.bottom() > ui.clip_rect().bottom() {
+                ui.scroll_to_rect(preview.rect.union(attach.rect), Some(egui::Align::Center));
+            }
             if ui.button("絵を外す").clicked() {
                 *self = Self::default();
             }
@@ -164,6 +236,28 @@ impl Ask {
     }
     pub(super) fn form(&mut self, d: &mut Doc, ui: &mut Ui) {
         ui.set_width(ui.available_width().max(220.));
+        if let Some(rx) = &self.pending_image {
+            if matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+                ui.ctx().request_repaint_after(Duration::from_millis(100));
+            } else {
+                self.pending_image = None;
+            }
+        }
+        if !self.target.is_empty() && (self.job.is_some() || self.latest.is_some()) {
+            ui.strong(format!("頼んだ所　{}", self.target));
+        }
+        if let Some(path) = &self.latest
+            && let Some(texture) = thumbnail(ui, &mut self.thumbnails, path)
+        {
+            let preview = ui.add(
+                Image::new(texture)
+                    .max_width(ui.available_width())
+                    .max_height(140.),
+            );
+            #[cfg(feature = "replay")]
+            crate::ui::replay::mark("返事の絵", &preview);
+            let _ = preview;
+        }
         if self.job.is_some() {
             ui.horizontal_wrapped(|ui| self.progress(ui));
             ui.strong("頼んだこと");
@@ -259,31 +353,48 @@ impl Ask {
         if !self.history.is_empty() {
             ui.collapsing("保存した返事", |ui| {
                 let mut selected = None;
-                let height = ui.spacing().interact_size.y.max(
-                    ui.text_style_height(&TextStyle::Button) + 2. * ui.spacing().button_padding.y,
-                );
+                let height = 68.;
                 ScrollArea::vertical()
                     .id_salt("answers")
-                    .max_height(height * 6.)
+                    .max_height(height * 3.)
                     .show_rows(ui, height, self.history.len(), |ui, range| {
                         for n in range {
                             let i = self.history.len() - 1 - n;
                             let path = &self.history[i];
-                            if ui
-                                .button(format!("{}回目　{}", i + 1, stamp(path)))
-                                .clicked()
-                            {
-                                selected = Some(path.clone());
-                            }
+                            ui.horizontal(|ui| {
+                                ui.set_height(height);
+                                if let Some(texture) = thumbnail(ui, &mut self.thumbnails, path)
+                                    && ui
+                                        .add(Button::image(
+                                            Image::new(texture).max_width(96.).max_height(58.),
+                                        ))
+                                        .clicked()
+                                {
+                                    selected = Some(path.clone());
+                                }
+                                if ui
+                                    .add(
+                                        Button::new(format!("{}回目\n{}", i + 1, stamp(path)))
+                                            .wrap(),
+                                    )
+                                    .clicked()
+                                {
+                                    selected = Some(path.clone());
+                                }
+                            });
                         }
                     });
                 if let Some(path) = selected {
                     self.restore(&path);
                 }
-                ui.label(&self.answer);
+                ui.collapsing("返事の全文", |ui| {
+                    ui.label(&self.answer);
+                });
             });
         }
-        ui.separator();
+        if !self.history.is_empty() || !self.message.is_empty() {
+            ui.separator();
+        }
         let p = d.editor.project();
         let selection: BTreeSet<_> = d.selection().into_iter().collect();
         let names = selection
@@ -512,9 +623,11 @@ impl Ask {
                 return;
             }
         };
+        let target = target.to_owned();
         if send {
             if let Some(provider) = self.provider() {
                 if self.begin(request, p.selected_stage()) {
+                    self.target = target;
                     self.send(provider);
                 }
             } else {
@@ -525,6 +638,7 @@ impl Ask {
             if !self.begin(request, p.selected_stage()) {
                 return;
             }
+            self.target = target;
             ui.ctx().copy_text(prompt);
             self.pending.as_mut().unwrap().automatic = false;
             self.message = "文をコピーしました。絵は含みません。".into();

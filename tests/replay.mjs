@@ -60,6 +60,9 @@ async function run(root,env,feature){
   console.log(phase,fs.readFileSync(file('gpu'),'utf8'),Date.now()-start,'ms');
  }
  const required=p0?['edit-brush','edit-erase','edit-settings','edit-create','edit-work-100','edit-work-150','final-list','saved-opened']:[feature+'-start'];
+ if(feature==='compare'){
+  for(const name of ['ask-before','ask','ask-narrow','ask-wait','ask-wait-narrow','ask-reply','ask-reply-narrow','ask-pair-narrow']) required.push('compare-'+name);
+ }
  if(feature==='scene'||feature==='drawing'){
   for(const name of ['before-pair','pair','discarded','picture','gallery','reopened']) required.push(feature+'-'+name);
   required.push(...(feature==='scene'?['scene-20-sphere','scene-21-orbit','scene-27-turn','scene-32-return','scene-33-night','scene-35-stars']:

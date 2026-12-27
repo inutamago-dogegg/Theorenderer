@@ -63,6 +63,11 @@ struct Pending {
 pub(in crate::ui) struct Ask {
     pub(in crate::ui) open: bool,
     pub(in crate::ui) words: String,
+    pub(in crate::ui) camera: Option<(Vec2, f32, Vec2)>,
+    target: String,
+    latest: Option<PathBuf>,
+    thumbnails: BTreeMap<PathBuf, TextureHandle>,
+    pending_image: Option<Receiver<()>>,
     whole: bool,
     include_material: bool,
     automatic: bool,
@@ -126,23 +131,40 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
     }
     if a.open {
         let mut open = true;
-        let width = (ui.max_rect().width() * 0.31).clamp(248., 368.);
+        let width = (ui.available_width() * 0.29).clamp(268., 360.);
+        let area = Panel::right("ask_space")
+            .exact_size(width)
+            .resizable(false)
+            .frame(Frame::NONE)
+            .show(ui, |ui| ui.max_rect())
+            .inner;
         Window::new("別の案を頼む")
             .open(&mut open)
-            .default_width(width)
-            .min_width(248.)
-            .default_pos(pos2((ui.max_rect().right() - width - 30.).max(0.), 100.))
-            .max_height((ui.max_rect().height() - 155.).max(180.))
+            .fixed_rect(area)
+            .constrain_to(area)
+            .collapsible(false)
             .vscroll(true)
             .show(ui.ctx(), |ui| a.form(d, ui));
         a.open &= open;
     }
+    if !a.open {
+        a.camera = None;
+    }
     d.state.compare.ask = a;
 }
 impl Ask {
+    #[cfg(any(test, feature = "replay"))]
+    pub(in crate::ui) fn history_thumbnail_ready(&self) -> bool {
+        self.latest
+            .as_ref()
+            .is_some_and(|path| self.thumbnails.contains_key(path))
+    }
+
     fn restore(&mut self, path: &Path) {
         match ai::reopen(path) {
             Ok(answer) => {
+                self.latest = Some(path.to_owned());
+                self.target.clear();
                 self.thread = answer.thread;
                 self.choices.clear();
                 self.mode = 0;
@@ -188,6 +210,7 @@ impl Ask {
             self.message = ai::Failure::Storage.message().into();
             return false;
         }
+        self.latest = None;
         self.message.clear();
         self.report = Default::default();
         self.choices.clear();
@@ -311,6 +334,13 @@ impl Ask {
             return;
         }
         if let Some(id) = self.report.variant {
+            let path = p.archive.clone();
+            self.latest = Some(path.clone());
+            if let Ok(variant) = d.editor.project().variant(id)
+                && let Ok(project) = variant.overlay()
+            {
+                self.pending_image = Some(form::save_thumbnail(project, path));
+            }
             d.changed();
             d.state.compare.active = Some(id);
             d.state.compare.picks.clear();
@@ -361,6 +391,7 @@ impl Ask {
             self.message = ai::Failure::Storage.message().into();
             return false;
         }
+        pending.archive = path.clone();
         self.history.push(path);
         true
     }

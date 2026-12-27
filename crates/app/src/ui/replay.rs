@@ -46,6 +46,7 @@ enum Step {
     Scale(u32),
     Zoom,
     Pan,
+    AskSize(u32, u32),
     Resize,
     Close,
     Compare(&'static str),
@@ -480,6 +481,13 @@ impl Run {
                     PointerButton::Primary,
                 );
             }
+            AskSize(w, h) => {
+                let size = vec2(w as f32, h as f32);
+                if (c.content_rect().size() - size).length() > 0.5 {
+                    c.send_viewport_cmd(ViewportCommand::InnerSize(size));
+                    return;
+                }
+            }
             Resize => {
                 let d = doc.unwrap();
                 if self.width == 0. {
@@ -539,7 +547,41 @@ impl Run {
                 }
                 let file = self.path(&format!("{name}.png"));
                 if !self.shot {
+                    let canvas = doc
+                        .filter(|_| name.starts_with("ask") && !name.contains("pair"))
+                        .map(|d| d.rect);
+                    let scale = c.pixels_per_point();
+                    let preview = matches!(name, "ask-reply" | "ask-reply-narrow")
+                        .then(|| click_position(c, "返事の絵", doc).expect("返事の絵"));
                     c.request_screenshot(move |image| {
+                        if let Some(rect) = canvas {
+                            let center = rect.center() * scale;
+                            let mut ink = false;
+                            let mut paper = false;
+                            let radius = (30. * scale).ceil() as usize;
+                            for y in (center.y as usize).saturating_sub(radius)
+                                ..(center.y as usize + radius).min(image.height())
+                            {
+                                let pixel = image.pixels()[y * image.width() + center.x as usize];
+                                ink |= pixel.r().max(pixel.g()).max(pixel.b()) < 180;
+                                paper |= pixel.r().min(pixel.g()).min(pixel.b()) > 240;
+                            }
+                            assert!(ink && paper, "{name} 線と白地が見えません");
+                        }
+                        if let Some(center) = preview {
+                            let center = center * scale;
+                            let radius = (12. * scale).ceil() as usize;
+                            let mut line = false;
+                            let mut white = false;
+                            for y in (center.y as usize).saturating_sub(radius)
+                                ..(center.y as usize + radius).min(image.height())
+                            {
+                                let p = image.pixels()[y * image.width() + center.x as usize];
+                                line |= p.b() > p.r() && p.r() < 220;
+                                white |= p.r().min(p.g()).min(p.b()) > 240;
+                            }
+                            assert!(line && white, "{name} 案の縮小図に線と白地が見えません");
+                        }
                         let mut encoder = png::Encoder::new(
                             fs::File::create(&file).unwrap(),
                             image.width() as u32,
