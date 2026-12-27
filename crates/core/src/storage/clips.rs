@@ -1547,8 +1547,9 @@ mod tests {
         );
         Ok(())
     }
-    fn sequence_sample(count: u64) -> Result<(Scratch, Project)> {
-        let (dir, p) = sample(&format!("連番{count}"))?;
+    fn sequence_sample(label: &str, count: u64) -> Result<(Scratch, Project)> {
+        // 同じ枚数でも、並行する試験が棚の同じコマを消さないようにする。
+        let (dir, p) = sample(label)?;
         let first = Id(Kind::Asset, 1);
         let r = Id(Kind::Reference, 1);
         let file = p.asset_file(first).unwrap().clone();
@@ -1574,7 +1575,7 @@ mod tests {
     }
     #[test]
     fn sequence_keeps_time_order_and_missing_frames() -> Result<()> {
-        let (dir, p) = sequence_sample(4)?;
+        let (dir, p) = sequence_sample("連番の並べ替え", 4)?;
         let id = number(&p)?;
         let shelf = open_shelf()?;
         let work = dir.0.join("work");
@@ -1609,7 +1610,7 @@ mod tests {
     }
     #[test]
     fn incomplete_sequence_cannot_replace_intact_import() -> Result<()> {
-        let (_dir, p) = sequence_sample(3)?;
+        let (_dir, p) = sequence_sample("連番の欠落", 3)?;
         let id = number(&p)?;
         fs::remove_file(location()?.join(&id).join("frames/000003.png"))?;
         let mut fresh = p.clone();
@@ -1620,7 +1621,7 @@ mod tests {
     }
     #[test]
     fn discarded_sequence_does_not_bind_next_reference() -> Result<()> {
-        let (_dir, p) = sequence_sample(3)?;
+        let (_dir, p) = sequence_sample("連番の破棄", 3)?;
         let id = number(&p)?;
         let other = Project::new("別の絵".into(), 8, 8).unwrap();
         let (_, _, binding) = take_with(&other, &id, |_, _| true)?;
@@ -1630,7 +1631,7 @@ mod tests {
     }
     #[test]
     fn thousands_of_small_frames_cancel_without_commit() -> Result<()> {
-        let (_dir, p) = sequence_sample(2048)?;
+        let (_dir, p) = sequence_sample("連番の中断", 2048)?;
         let id = number(&p)?;
         let before = open_shelf()?.inspect(&id).map_err(problem)?;
         let other = Project::new("別の絵".into(), 8, 8).unwrap();
@@ -1852,9 +1853,11 @@ mod tests {
             assert_eq!(open(&work)?, p);
             assert!(asset.exists());
         }
-        let (_writer, state) = Writer::open(work.clone())?;
+        let (writer, state) = Writer::open(work.clone())?;
         assert_eq!(state.project, p);
         assert!(!asset.exists());
+        // Windows でも .edit.lock を含む全ファイルを読めるようにする。
+        drop(writer);
         inspect(&work, &bytes)?;
         Ok(())
     }
