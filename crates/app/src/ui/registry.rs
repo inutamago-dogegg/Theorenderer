@@ -831,7 +831,7 @@ impl Doc {
             }
             return;
         }
-        if self.previewing() && self.state.owner.is_none() {
+        if self.previewing() && self.state.owner.is_none() && !self.warping() {
             if ctx.input(|i| i.key_pressed(Key::Escape) || !i.focused) {
                 self.cancel_preview();
                 ctx.stop_dragging();

@@ -1,0 +1,515 @@
+use crate::{Gpu, Input, Pass, Step};
+use skrifa::{FontRef, MetadataProvider, instance::Size, outline::OutlinePen};
+use std::{collections::BTreeMap, io::BufReader, path::PathBuf, sync::OnceLock};
+use theo_core::{Content, Value, storage::AssetFile};
+type Values = BTreeMap<String, Value>;
+fn num(v: &Values, k: &str, d: f64) -> f64 {
+    v.get(k).and_then(|x| x.number().ok()).unwrap_or(d)
+}
+fn text<'a>(v: &'a Values, k: &str) -> &'a str {
+    match v.get(k) {
+        Some(Value::Text(s)) => s,
+        _ => "",
+    }
+}
+fn color(v: &Values, k: &str) -> [u8; 4] {
+    match v.get(k) {
+        Some(Value::Color(c)) => c.map(|f| (f * 255.).round() as u8),
+        _ => [0, 0, 0, 255],
+    }
+}
+fn flag(v: &Values, k: &str) -> bool {
+    matches!(v.get(k), Some(Value::Bool(true)))
+}
+pub fn origin(v: &Values, (w, h): (u32, u32)) -> [f64; 2] {
+    let mut p = [num(v, "position.x", 0.), num(v, "position.y", 0.)];
+    if let (Some(Value::Vec2(base)), Some(Value::Vec2(pin))) = (v.get("pin_base"), v.get("pin")) {
+        for (i, n) in [w, h].into_iter().enumerate() {
+            p[i] += (n as f64 - base[i]) * pin[i];
+        }
+    }
+    p
+}
+fn resolved(input: &Input) -> Values {
+    let l = input.layer.unwrap();
+    let mut v = l.values.clone();
+    for (addr, x) in &input.frame.values {
+        if addr.0 == l.uid() {
+            v.insert(addr.1.clone(), x.value.clone());
+        }
+    }
+    v
+}
+pub(crate) fn register(input: &Input, steps: &mut Vec<Step>) {
+    if let Some(l) = input.layer
+        && matches!(l.content, Content::Image | Content::Text)
+    {
+        let v = resolved(input);
+        let hash = asset(input, &v).map_or("", AssetFile::sha256);
+        if l.content == Content::Image && hash.is_empty() {
+            return;
+        }
+        steps.push(Step {
+            name: "lettering",
+            key: format!("{:?}{v:?}{hash}", l.content).into_bytes(),
+            pass: Pass::Draw(paint),
+        });
+    }
+}
+fn asset<'a>(input: &'a Input, v: &Values) -> Option<&'a AssetFile> {
+    input.project.asset_file(v.get("image")?.id()?).ok()
+}
+fn reader(f: &AssetFile) -> Option<image::ImageReader<BufReader<std::fs::File>>> {
+    image::ImageReader::new(BufReader::new(f.open_verified().ok()?))
+        .with_guessed_format()
+        .ok()
+}
+pub fn dimensions(f: &AssetFile) -> Option<(u32, u32)> {
+    let image = reader(f)?.decode().ok()?;
+    Some((image.width(), image.height()))
+}
+pub fn encode(path: &std::path::Path, w: u32, h: u32, rgba: &[u8]) -> std::io::Result<()> {
+    use image::ImageEncoder;
+    let f = std::fs::File::create_new(path)?;
+    let result = image::codecs::png::PngEncoder::new(f)
+        .write_image(rgba, w, h, image::ExtendedColorType::Rgba8)
+        .map_err(std::io::Error::other);
+    if result.is_err() {
+        let _ = std::fs::remove_file(path);
+    }
+    result
+}
+fn paint(input: &Input, g: &mut Gpu, texture: &wgpu::Texture) -> crate::Result<()> {
+    let (w, h) = input.project.size();
+    let v = resolved(input);
+    let mut out = image::RgbaImage::new(w, h);
+    if input.layer.unwrap().content == Content::Text {
+        letters(&mut out, &v);
+    } else if let Some(file) = asset(input, &v) {
+        let cache = g.store(|_| (String::new(), image::RgbaImage::default()));
+        if cache.0 != file.sha256() {
+            let img = reader(file).and_then(|r| r.decode().ok()).ok_or_else(|| {
+                std::io::Error::other(
+                    "写真を読み込めません。作品の配置は残っています。元の画像を確認してください。",
+                )
+            })?;
+            *cache = (file.sha256().into(), img.into_rgba8());
+        }
+        photo(&mut out, &cache.1, &v);
+    }
+    g.queue.write_texture(
+        texture.as_image_copy(),
+        out.as_raw(),
+        wgpu::TexelCopyBufferLayout {
+            bytes_per_row: Some(w * 4),
+            ..Default::default()
+        },
+        texture.size(),
+    );
+    Ok(())
+}
+fn photo(out: &mut image::RgbaImage, src: &image::RgbaImage, v: &Values) {
+    let [x, y] = origin(v, out.dimensions());
+    let w = num(v, "width", src.width() as f64).clamp(1., 65536.);
+    let h = num(v, "height", src.height() as f64).clamp(1., 65536.);
+    let (s, c) = num(v, "rotation", 0.).to_radians().sin_cos();
+    let (cx, cy) = (x + w / 2., y + h / 2.);
+    let (rx, ry) = (
+        (w * c.abs() + h * s.abs()) / 2.,
+        (w * s.abs() + h * c.abs()) / 2.,
+    );
+    let mut rect = [[0., 0.], [1., 1.]];
+    if let Some(Value::Points(p)) = v.get("crop")
+        && p.len() == 2
+    {
+        rect.copy_from_slice(p);
+    }
+    let light = num(v, "lightness", 0.);
+    let sat = num(v, "saturation", 1.);
+    for j in (cy - ry).floor() as u32..out.height().min((cy + ry).ceil() as u32) {
+        for i in (cx - rx).floor() as u32..out.width().min((cx + rx).ceil() as u32) {
+            let (dx, dy) = (i as f64 + 0.5 - cx, j as f64 + 0.5 - cy);
+            let u = (dx * c + dy * s) / w + 0.5;
+            let t = (dy * c - dx * s) / h + 0.5;
+            if !(0.0..1.).contains(&u) || !(0.0..1.).contains(&t) {
+                continue;
+            }
+            let at = |k: usize, f: f64, n: u32| {
+                ((rect[0][k] + f * (rect[1][k] - rect[0][k])) * n as f64 - 0.5)
+                    .clamp(0., (n - 1) as f64) as f32
+            };
+            if let Some(mut p) = image::imageops::interpolate_bilinear(
+                src,
+                at(0, u, src.width()),
+                at(1, t, src.height()),
+            ) {
+                let gray = 0.2126 * p[0] as f64 + 0.7152 * p[1] as f64 + 0.0722 * p[2] as f64;
+                for a in &mut p.0[..3] {
+                    *a = (gray + (*a as f64 - gray) * sat + light).round() as u8;
+                }
+                out.put_pixel(i, j, p);
+            }
+        }
+    }
+}
+struct Face {
+    path: PathBuf,
+    data: OnceLock<Option<Vec<u8>>>,
+}
+impl Face {
+    fn font(&self) -> Option<FontRef<'_>> {
+        FontRef::from_index(
+            self.data
+                .get_or_init(|| std::fs::read(&self.path).ok())
+                .as_ref()?,
+            0,
+        )
+        .ok()
+    }
+}
+fn faces() -> &'static BTreeMap<String, Face> {
+    static F: OnceLock<BTreeMap<String, Face>> = OnceLock::new();
+    F.get_or_init(|| {
+        let mut map = BTreeMap::new();
+        let mut dirs: Vec<PathBuf> = if cfg!(windows) {
+            vec![
+                PathBuf::from(
+                    std::env::var_os("SystemRoot").unwrap_or_else(|| "C:/Windows".into()),
+                )
+                .join("Fonts"),
+            ]
+        } else {
+            vec![
+                "/System/Library/Fonts".into(),
+                "/Library/Fonts".into(),
+                "/usr/share/fonts".into(),
+                "/usr/local/share/fonts".into(),
+            ]
+        };
+        while let Some(d) = dirs.pop() {
+            for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+                let path = e.path();
+                if e.file_type().is_ok_and(|t| t.is_dir()) {
+                    dirs.push(path);
+                    continue;
+                }
+                if let Some(n) = path.file_name().and_then(|s| s.to_str())
+                    && n.rsplit('.').next().is_some_and(|s| {
+                        matches!(s.to_lowercase().as_str(), "otf" | "ttf" | "ttc" | "otc")
+                    })
+                {
+                    map.insert(
+                        n.to_owned(),
+                        Face {
+                            path,
+                            data: OnceLock::new(),
+                        },
+                    );
+                }
+            }
+        }
+        map
+    })
+}
+pub fn fonts() -> impl Iterator<Item = &'static str> {
+    faces().keys().map(String::as_str)
+}
+pub fn fallback() -> &'static str {
+    static DEFAULT: OnceLock<&str> = OnceLock::new();
+    DEFAULT.get_or_init(|| {
+        [
+            "YuGothM.ttc",
+            "meiryo.ttc",
+            "msgothic.ttc",
+            "NotoSansCJK-Regular.ttc",
+            "ヒラギノ角ゴシック W3.ttc",
+        ]
+        .into_iter()
+        .chain(fonts().filter(|n| {
+            n.contains("Japan") || n.contains("JP") || n.contains("CJK") || n.contains("Hiragino")
+        }))
+        .find(|n| {
+            faces()
+                .get(*n)
+                .and_then(Face::font)
+                .is_some_and(|f| f.charmap().map('空').is_some())
+        })
+        .unwrap_or_else(|| fonts().next().unwrap_or(""))
+    })
+}
+#[derive(Default)]
+struct Path {
+    start: [f32; 2],
+    last: [f32; 2],
+    edges: Vec<([f32; 2], [f32; 2])>,
+}
+impl OutlinePen for Path {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.start = [x, y];
+        self.last = self.start;
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        let p = [x, y];
+        if self.last[1] != y {
+            self.edges.push((self.last, p));
+        }
+        self.last = p;
+    }
+    fn quad_to(&mut self, x: f32, y: f32, u: f32, v: f32) {
+        let [a, b] = self.last;
+        self.curve_to(
+            (a + 2. * x) / 3.,
+            (b + 2. * y) / 3.,
+            (u + 2. * x) / 3.,
+            (v + 2. * y) / 3.,
+            u,
+            v,
+        );
+    }
+    fn curve_to(&mut self, x: f32, y: f32, u: f32, v: f32, end_x: f32, end_y: f32) {
+        let [a, b] = self.last;
+        for i in 1..=12 {
+            let t = i as f32 / 12.;
+            let q = 1. - t;
+            let f = |a, x, u, z| {
+                q * q * q * a + 3. * q * q * t * x + 3. * q * t * t * u + t * t * t * z
+            };
+            self.line_to(f(a, x, u, end_x), f(b, y, v, end_y));
+        }
+    }
+    fn close(&mut self) {
+        self.line_to(self.start[0], self.start[1]);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Glyph {
+    p: [f32; 2],
+    size: f32,
+    ink: [u8; 4],
+    bold: bool,
+}
+fn glyph(out: &mut image::RgbaImage, path: &Path, g: Glyph, radius: f32) {
+    use image::Pixel;
+    let [x, y] = g.p;
+    let top = y + g.size * 0.86;
+    let mut hits = vec![];
+    let r = radius + if g.bold { g.size * 0.022 } else { 0. };
+    for j in (y - g.size * 0.35 - r).floor() as u32
+        ..out.height().min((y + g.size * 1.35 + r).ceil() as u32)
+    {
+        let mut spans = Vec::new();
+        let steps = if r > 0. { 4 } else { 0 };
+        for step in 0..=steps {
+            let dy = if steps == 0 {
+                0.
+            } else {
+                r * (step as f32 / 2. - 1.)
+            };
+            let expand = (r * r - dy * dy).max(0.).sqrt();
+            let scan = top - j as f32 - 0.5 + dy;
+            hits.clear();
+            for &([a, b], [u, v]) in &path.edges {
+                if (b <= scan) != (v <= scan) {
+                    hits.push((
+                        x + a + (scan - b) * (u - a) / (v - b),
+                        if v > b { 1 } else { -1 },
+                    ));
+                }
+            }
+            hits.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+            let mut depth = 0;
+            let mut start = 0.;
+            for &(pos, dir) in &hits {
+                if depth == 0 {
+                    start = pos;
+                }
+                depth += dir;
+                if depth == 0 {
+                    spans.push((start - expand, pos + expand));
+                }
+            }
+        }
+        spans.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let mut end = 0.0_f32;
+        for (a, b) in spans {
+            let a = a.max(end);
+            end = end.max(b);
+            for i in a.floor() as u32..out.width().min(b.ceil() as u32) {
+                let mut ink = g.ink;
+                ink[3] = (ink[3] as f32 * (b.min(i as f32 + 1.) - a.max(i as f32)).max(0.)) as u8;
+                if ink[3] > 0 {
+                    out.get_pixel_mut(i, j).blend(&image::Rgba(ink));
+                }
+            }
+        }
+    }
+}
+fn letters(out: &mut image::RgbaImage, v: &Values) {
+    let default = faces().get(fallback()).and_then(Face::font);
+    let chosen = faces().get(text(v, "font")).and_then(Face::font);
+    let size = num(v, "size", 58.).clamp(2., 2048.) as f32;
+    let vertical = flag(v, "vertical");
+    let advance = (size + num(v, "tracking", 0.) as f32).max(1.);
+    let leading = (size + num(v, "leading", 6.) as f32).max(1.);
+    let [x, y] = origin(v, out.dimensions()).map(|n| n as f32);
+    let range = match v.get("accent_range") {
+        Some(Value::Vec2([a, b])) => *a as usize..*b as usize,
+        _ => 0..0,
+    };
+    let mut index = 0;
+    let mut shapes = vec![];
+    let mut add = |ch: char, g: Glyph| {
+        if g.p[0] < -2. * g.size - 64.
+            || g.p[1] < -2. * g.size - 64.
+            || g.p[0] > out.width() as f32 + 64.
+            || g.p[1] > out.height() as f32 + 64.
+        {
+            return;
+        }
+        for face in [chosen.as_ref(), default.as_ref()].into_iter().flatten() {
+            if let Some(id) = face.charmap().map(ch)
+                && let Some(shape) = face.outline_glyphs().get(id)
+            {
+                let mut path = Path::default();
+                if shape.draw(Size::new(g.size), &mut path).is_ok() {
+                    shapes.push((path, g));
+                    break;
+                }
+            }
+        }
+    };
+    for (row, line) in text(v, "text").split('\n').enumerate() {
+        let len = line.chars().count();
+        let offset = match text(v, "align") {
+            "中央" => 0.5,
+            "末尾" => 1.,
+            _ => 0.,
+        } * len as f32
+            * advance;
+        let point = |u: f32, t: f32| {
+            let a = u - offset;
+            let b = row as f32 * leading + t;
+            if vertical {
+                [x - b, y + a]
+            } else {
+                [x + a, y + b]
+            }
+        };
+        for (i, ch) in line.chars().enumerate() {
+            let mark = range.contains(&(index + i));
+            add(
+                ch,
+                Glyph {
+                    p: point(i as f32 * advance, 0.),
+                    size,
+                    ink: color(v, if mark { "accent_color" } else { "color" }),
+                    bold: flag(v, if mark { "accent_bold" } else { "bold" }),
+                },
+            );
+        }
+        let ruby = text(v, "ruby");
+        let n = ruby.chars().count();
+        let (begin, end) = if range.is_empty() {
+            (0, len)
+        } else {
+            (
+                range.start.saturating_sub(index).min(len),
+                range.end.saturating_sub(index).min(len),
+            )
+        };
+        if n > 0
+            && end > begin
+            && (range.is_empty() && row == 0
+                || range.contains(&index.saturating_add(begin)) && index + begin == range.start)
+        {
+            let small = (size * 0.45).min(advance * (end - begin) as f32 / n as f32);
+            for (i, ch) in ruby.chars().enumerate() {
+                let u = (begin + end) as f32 * advance * 0.5 + (i as f32 - n as f32 * 0.5) * small;
+                add(
+                    ch,
+                    Glyph {
+                        p: point(u, if vertical { -size } else { -small }),
+                        size: small,
+                        ink: color(v, "color"),
+                        bold: false,
+                    },
+                );
+            }
+        }
+        index += len + 1;
+    }
+    if flag(v, "shadow") {
+        for (path, g) in &shapes {
+            let mut shadow = *g;
+            shadow.p = shadow.p.map(|a| a + size * 0.07);
+            shadow.ink = [0, 0, 0, 140];
+            glyph(out, path, shadow, 0.);
+        }
+    }
+    let stroke = num(v, "stroke", 0.).clamp(0., 32.) as f32;
+    if stroke > 0. {
+        for (path, g) in &shapes {
+            glyph(
+                out,
+                path,
+                Glyph {
+                    ink: color(v, "outline"),
+                    ..*g
+                },
+                stroke,
+            );
+        }
+    }
+    for (path, g) in shapes {
+        glyph(out, &path, g, 0.);
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn drawing_missing_font_preserves_original() {
+        let v = Values::from([
+            ("font".into(), Value::Text("ない書体.ttf".into())),
+            ("text".into(), Value::Text("潮風".into())),
+            ("size".into(), Value::Number(32.)),
+        ]);
+        let mut image = image::RgbaImage::new(96, 64);
+        letters(&mut image, &v);
+        assert_eq!(text(&v, "text"), "潮風");
+        assert_eq!(text(&v, "font"), "ない書体.ttf");
+        if !fallback().is_empty()
+            && faces()
+                .get(fallback())
+                .and_then(Face::font)
+                .is_some_and(|f| f.charmap().map('潮').is_some())
+        {
+            assert!(image.pixels().any(|p| p[3] > 0));
+        }
+    }
+    #[test]
+    fn drawing_portrait() {
+        let v = Values::from([
+            ("pin_base".into(), Value::Vec2([800., 400.])),
+            ("pin".into(), Value::Vec2([1., 0.5])),
+            ("position.x".into(), Value::Number(730.)),
+            ("position.y".into(), Value::Number(210.)),
+        ]);
+        assert_eq!(origin(&v, (400, 800)), [330., 410.]);
+    }
+    #[test]
+    fn drawing_crop() {
+        let mut src = image::RgbaImage::new(2, 1);
+        src.put_pixel(1, 0, image::Rgba([200, 20, 10, 255]));
+        let mut out = image::RgbaImage::new(1, 1);
+        let v = Values::from([
+            ("crop".into(), Value::Points(vec![[0.5, 0.], [1., 1.]])),
+            ("width".into(), Value::Number(1.)),
+            ("lightness".into(), Value::Number(10.)),
+        ]);
+        photo(&mut out, &src, &v);
+        assert_eq!(out.get_pixel(0, 0).0, [210, 30, 20, 255]);
+        assert_eq!(src.get_pixel(1, 0)[0], 200);
+    }
+}

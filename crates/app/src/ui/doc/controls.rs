@@ -23,10 +23,27 @@ impl Doc {
             }
             return;
         }
-        if self.hand {
+        if self.hand
+            || matches!(
+                self.state.drawing.mode,
+                "文字" | "選択" | "囲む" | "sample_color"
+            )
+        {
             return;
         }
         ui.separator();
+        if !self.editor.project().workspace.brush.erase {
+            self.brush_menu(ui);
+            ui.menu_button("色相環", |ui| {
+                self.close_brush_menu();
+                let ws = self.editor.workspace();
+                let count = ws.palette.len();
+                drawing::wheel(ui, ws, &mut self.hue);
+                if ws.palette.len() != count {
+                    self.flush(None);
+                }
+            });
+        }
         let brush = &self.editor.project().workspace.brush;
         if !brush.erase {
             let hit = ui.add_sized(
@@ -47,7 +64,7 @@ impl Doc {
             && matches!(self.state.drawing.mode, "" | "grid");
         let b = &mut self.editor.workspace().brush;
         let before = (b.diameter, b.opacity);
-        ui.spacing_mut().slider_width = ((ui.available_width() - 345.) * 0.5).clamp(38., 155.);
+        ui.spacing_mut().slider_width = ((ui.available_width() - 492.) * 0.5).clamp(38., 155.);
         let name = if b.erase {
             "消しゴムの太さ"
         } else {

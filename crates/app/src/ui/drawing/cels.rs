@@ -137,7 +137,7 @@ impl Doc {
                     }
                 }
             });
-            if ui.button("文字を重ねる").clicked() {
+            if dots.is_some() && ui.button("文字を重ねる").clicked() {
                 self.open_caption(false);
             }
             if ui

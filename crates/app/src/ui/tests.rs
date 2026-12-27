@@ -6,7 +6,7 @@ use std::{
     time::Instant,
 };
 type H = Harness<'static, Studio>;
-fn root() -> PathBuf {
+pub(super) fn root() -> PathBuf {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/tmp")
         .join(format!(

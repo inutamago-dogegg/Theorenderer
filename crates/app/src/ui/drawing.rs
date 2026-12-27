@@ -1,4 +1,8 @@
+mod brushes;
+mod lettering;
+mod region;
 use super::*;
+pub(super) use brushes::wheel;
 mod canal;
 mod cels;
 mod parts;
@@ -7,6 +11,11 @@ pub(super) fn register(r: &mut Registry) {
         name: "潮見の水路",
         build: canal::build,
     });
+    r.receiver(incoming::Receiver {
+        target: incoming::Target::Screen("canvas"),
+        kind: incoming::Kind::Image,
+        run: lettering::place,
+    });
     for (id, name, key, aliases, activate) in [
         (
             "brush",
@@ -14,6 +23,16 @@ pub(super) fn register(r: &mut Registry) {
             Key::B,
             "筆 brush",
             (|d: &mut Doc| d.tool(Key::B)) as registry::Run,
+        ),
+        (
+            "sample_color",
+            "スポイト",
+            Key::I,
+            "色を拾う",
+            |d| {
+                d.tool(Key::B);
+                d.state.drawing.mode = "sample_color";
+            },
         ),
         ("eraser", "消しゴム", Key::E, "eraser", |d| {
             d.tool(Key::E)
@@ -36,8 +55,14 @@ pub(super) fn register(r: &mut Registry) {
         ("曲線", "曲線", Key::C, "曲線", |d| {
             d.draw_tool("曲線")
         }),
+        ("文字", "文字", Key::T, "題 字幕", |d| {
+            d.draw_tool("文字")
+        }),
         ("選択", "選択", Key::V, "選択", |d| {
             d.draw_tool("選択")
+        }),
+        ("囲む", "囲む", Key::Q, "範囲選択 投げ縄", |d| {
+            d.draw_tool("囲む")
         }),
         ("hand", "表示を移動", Key::H, "手のひら pan", |d| {
             d.tool(Key::H)
@@ -60,6 +85,11 @@ use theo_core::{
 #[derive(Default)]
 pub(super) struct State {
     caption: Option<cels::Caption>,
+    area: region::Area,
+    sample_at: Option<(u32, u32)>,
+    lettering: lettering::State,
+    shelf: brushes::Shelf,
+    show_brushes: bool,
     detail: Option<Detail>,
     pub mode: &'static str,
     pub drag: Option<Drag>,
@@ -96,6 +126,45 @@ struct Detail {
     texture: TextureHandle,
 }
 impl Doc {
+    pub(super) fn sample_art(&mut self, x: u32, y: u32) {
+        let p = self.editor.project();
+        if p.layers()
+            .iter()
+            .any(|l| l.visible && matches!(l.content, Content::Image | Content::Text))
+        {
+            self.state.drawing.sample_at = Some((x, y));
+        } else if let Some(rgb) = p.sample(x, y) {
+            self.use_sample(rgb);
+        }
+    }
+
+    pub(super) fn finish_sample(&mut self, gpu: Option<&Gpu>) {
+        if let Some((x, y)) = self.state.drawing.sample_at.take()
+            && let Some(g) = gpu
+        {
+            let p = self.editor.project();
+            let (w, h) = p.size();
+            if x < w && y < h {
+                match g.renderer.frame(p, p.workspace.time) {
+                            Ok(frame) => {
+                                let i = 4 * (y as usize * w as usize + x as usize);
+                                if frame[i + 3] != 0 {
+                                    self.use_sample([frame[i], frame[i + 1], frame[i + 2]]);
+                                }
+                            }
+                            Err(_) => self.error = "色を拾えませんでした。今の色は残っています。絵が表示されてからもう一度押してください。".into(),
+                        }
+            }
+        }
+    }
+
+    fn use_sample(&mut self, rgb: [u8; 3]) {
+        self.editor.workspace().brush.color = rgb;
+        if self.state.drawing.mode == "sample_color" {
+            self.state.drawing.mode = "";
+        }
+    }
+
     pub(super) fn drawing_detail(&mut self, painter: &Painter, image: Rect, revision: u64) -> bool {
         let scale = painter.ctx().pixels_per_point();
         let p = self.editor.project();
@@ -103,6 +172,7 @@ impl Doc {
         let clip = image.intersect(painter.clip_rect());
         if p.layers().iter().any(geo::moving)
             || p.items(Kind::Paint).next().is_some()
+            || self.previewing()
             || zoom <= 1.001
             || self.painting
             || !clip.is_positive()
@@ -352,6 +422,10 @@ impl Doc {
                 }
             }
         });
+        ui.horizontal_wrapped(|ui| {
+            self.layer_mix(ui);
+            self.place_photo_button(ui);
+        });
     }
     pub(super) fn editing_line(&self) -> bool {
         let layer = &self.editor.project().layers()[self.selected_index()];
@@ -362,7 +436,19 @@ impl Doc {
             })
     }
     pub(super) fn drawing_properties(&mut self, ui: &mut Ui) -> bool {
+        if self.entering_title() {
+            ui.label(if cfg!(target_os = "macos") {
+                "⌘+Enter で決定　Esc で取り消し"
+            } else {
+                "Ctrl+Enter で決定　Esc で取り消し"
+            });
+            return true;
+        }
         let layer = &self.displayed().layers()[self.selected_index()];
+        if matches!(layer.content, Content::Image | Content::Text) {
+            self.letter_settings(ui);
+            return true;
+        }
         let id = layer.id;
         let Some(_) = vector(layer) else {
             return false;
@@ -617,8 +703,22 @@ impl Doc {
                 }
             }
         }
+        if self.region_input(painter, image, pos, pressed, down) {
+            return true;
+        }
         let project = self.editor.project();
         let layer = &project.layers()[self.selected_index()];
+        if pressed
+            && matches!(layer.content, Content::Image | Content::Text)
+            && matches!(self.state.drawing.mode, "" | "grid")
+        {
+            if project.workspace.brush.erase {
+                self.error = "写真や文字は消しゴムで消せません。元の絵は残っています。描いたレイヤーを選んでください。".into();
+                return true;
+            }
+            self.add_layer();
+            return false;
+        }
         if pressed
             && layer.values.contains_key("text")
             && layer.content == Content::Raster

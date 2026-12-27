@@ -1,0 +1,610 @@
+use super::*;
+use theo_core::{
+    Blend,
+    region::{Region, Warp},
+};
+
+#[derive(Default)]
+pub(super) struct Area {
+    shape: &'static str,
+    combine: &'static str,
+    tolerance: u8,
+    path: Vec<XY>,
+    outline: Vec<[XY; 2]>,
+    action: &'static str,
+    trial: Option<Trial>,
+    previous: Option<Trial>,
+}
+#[derive(Clone)]
+struct Trial {
+    source: Layer,
+    area: Region,
+    warp: Warp,
+    base: Warp,
+    revision: u64,
+    center: XY,
+    r: XY,
+    moved: Option<Region>,
+}
+impl Trial {
+    fn update(&mut self, action: &str, a: XY, b: XY) {
+        let [dx, dy] = geo::sub(b, a);
+        let [rx, ry] = self.r;
+        let mut w = self.base;
+        match action {
+            "大きさ" => {
+                w.scale[0] += dx / rx;
+                w.scale[1] += dy / ry;
+            }
+            "回す" => {
+                let angle = |p: XY| {
+                    let [x, y] = geo::sub(p, geo::add(self.center, w.shift));
+                    y.atan2(x)
+                };
+                w.angle += angle(b) - angle(a);
+            }
+            "斜め" => w.skew += dx / ry,
+            "遠近" => w.perspective = (w.perspective + dx / rx).clamp(-0.85, 0.85),
+            "曲げる" => {
+                let p = geo::sub(a, geo::add(self.center, w.shift));
+                let [u, v] = [0, 1].map(|i| (p[i] / self.r[i] + 1.).round().clamp(0., 2.) as usize);
+                let d = &mut w.bends[u + 3 * v];
+                *d = geo::add(*d, [dx, dy]);
+            }
+            _ => w.shift = geo::add(w.shift, [dx, dy]),
+        }
+        self.warp = w;
+    }
+}
+fn polygon(size: (u32, u32), path: &[XY]) -> Region {
+    let mut crossings = Vec::new();
+    let mut next = 0;
+    Region::make(size, |x, y| {
+        if x == 0 {
+            crossings.clear();
+            next = 0;
+            let y = y as f64 + 0.5;
+            for (&[a, b], &[c, d]) in path.iter().zip(path.iter().cycle().skip(1)) {
+                if (b > y) != (d > y) {
+                    crossings.push((c - a) * (y - b) / (d - b) + a);
+                }
+            }
+            crossings.sort_unstable_by(f64::total_cmp);
+        }
+        while crossings.get(next).is_some_and(|&v| v <= x as f64 + 0.5) {
+            next += 1;
+        }
+        if next % 2 == 1 { 255 } else { 0 }
+    })
+}
+impl Doc {
+    pub(in crate::ui) fn warping(&self) -> bool {
+        self.state.drawing.area.trial.is_some()
+    }
+    pub(in crate::ui) fn cancel_region(&mut self) {
+        let a = &mut self.state.drawing.area;
+        a.path.clear();
+        if let Some(t) = a.trial.take() {
+            if let Some(previous) = a.previous.as_ref()
+                && previous.revision != t.revision
+            {
+                a.previous = None;
+            }
+            a.outline = self
+                .editor
+                .selection
+                .as_ref()
+                .map(Region::outline)
+                .unwrap_or_default();
+            self.cancel_preview();
+        }
+    }
+    fn check_area_size(&mut self) {
+        if self
+            .editor
+            .selection
+            .as_ref()
+            .is_some_and(|r| r.size() != self.editor.project().size())
+        {
+            self.cancel_region();
+            self.set_area(None);
+        }
+    }
+    fn set_area(&mut self, area: Option<Region>) {
+        let a = &mut self.state.drawing.area;
+        a.previous = None;
+        a.outline = area.as_ref().map(Region::outline).unwrap_or_default();
+        self.editor.selection = area;
+    }
+    fn enclose(&mut self, shift: bool) {
+        let index = self.selected_index();
+        let a = &mut self.state.drawing.area;
+        let path = std::mem::take(&mut a.path);
+        let Some(&start) = path.first() else { return };
+        let end = *path.last().unwrap();
+        let p = self.editor.project();
+        let l = &p.layers()[index];
+        let color = l.screen_pixel(p.size(), start[0] as u32, start[1] as u32);
+        let region = if matches!(a.shape, "自由" | "多角形") {
+            if path.len() < 3 {
+                return;
+            }
+            polygon(p.size(), &path)
+        } else {
+            Region::make(p.size(), |x, y| {
+                let pt = [x as f64 + 0.5, y as f64 + 0.5];
+                let [u, v] = [0, 1]
+                    .map(|i| (2. * pt[i] - start[i] - end[i]) / (end[i] - start[i]).abs().max(1.));
+                let yes = match a.shape {
+                    "近い色" => l
+                        .screen_pixel(p.size(), x, y)
+                        .into_iter()
+                        .zip(color)
+                        .all(|(v, c)| v.abs_diff(c) <= a.tolerance),
+                    "楕円" => u * u + v * v <= 1.,
+                    _ => u.abs() <= 1. && v.abs() <= 1.,
+                };
+                if yes { 255 } else { 0 }
+            })
+        };
+        let op = if shift { "足す" } else { a.combine };
+        if let Some(mut old) = self.editor.selection.take() {
+            old.combine(&region, op);
+            self.set_area(Some(old));
+        } else if !matches!(op, "引く" | "重なり") {
+            self.set_area(Some(region));
+        }
+    }
+    fn start_warp(&mut self, action: &'static str) {
+        let p = self.editor.project();
+        let l = &p.layers()[self.selected_index()];
+        let a = &mut self.state.drawing.area;
+        a.action = action;
+        a.path.clear();
+        if a.trial.is_some() {
+            return;
+        }
+        if let Some(mut t) = a
+            .previous
+            .as_ref()
+            .filter(|t| t.revision == p.revision && t.source.id == l.id)
+            .cloned()
+        {
+            t.base = t.warp;
+            a.trial = Some(t);
+            return;
+        }
+        let Some(area) = self.editor.selection.as_ref() else {
+            return;
+        };
+        let Some([lo, hi]) = area.bounds() else {
+            return;
+        };
+        let r = [0, 1].map(|i| (hi[i] - lo[i]) * 0.5);
+        a.trial = Some(Trial {
+            source: l.clone(),
+            area: area.clone(),
+            center: geo::add(lo, r),
+            r,
+            warp: Warp::default(),
+            base: Warp::default(),
+            revision: p.revision,
+            moved: None,
+        });
+    }
+    fn decide_warp(&mut self) {
+        if !self.previewing() {
+            self.cancel_region();
+            return;
+        }
+        let Some(mut t) = self.state.drawing.area.trial.take() else {
+            return;
+        };
+        self.commit_preview();
+        if self.editor.project().revision != t.revision {
+            t.revision = self.editor.project().revision;
+            self.set_area(t.moved.take());
+            self.state.drawing.area.previous = Some(t);
+        } else {
+            self.state.drawing.area.outline = self
+                .editor
+                .selection
+                .as_ref()
+                .map(Region::outline)
+                .unwrap_or_default();
+        }
+        self.state.drawing.area.path.clear();
+    }
+    pub(super) fn region_input(
+        &mut self,
+        painter: &Painter,
+        image: Rect,
+        pos: Pos2,
+        pressed: bool,
+        down: bool,
+    ) -> bool {
+        self.check_area_size();
+        let i = self.selected_index();
+        let p = self.editor.project();
+        let layer = &p.layers()[i];
+        let zoom = image.width() / p.size().0 as f32;
+        let view = self.state.compare.view.mode();
+        let pt = <[f32; 2]>::from((view.point(image, pos) - image.min) / zoom).map(f64::from);
+        let screen = |p: XY| view.point(image, image.min + vec2(p[0] as f32, p[1] as f32) * zoom);
+        let a = &mut self.state.drawing.area;
+        let line = |x: XY, y: XY| {
+            let seg = [screen(x), screen(y)];
+            painter.line_segment(seg, Stroke::new(2.5, Color32::BLACK));
+            painter.line_segment(seg, Stroke::new(1., WHITE));
+        };
+        for &[x, y] in &a.outline {
+            line(x, y);
+        }
+        if self.state.drawing.mode != "囲む" {
+            return false;
+        }
+        let enter = painter.ctx().input(|i| i.key_pressed(Key::Enter));
+        if let Some(t) = &mut a.trial {
+            if t.source.id != layer.id || t.revision != p.revision {
+                self.cancel_region();
+                return true;
+            }
+            if enter {
+                self.decide_warp();
+                return true;
+            }
+            if a.action == "曲げる" {
+                for n in 0..9 {
+                    let xy = [0, 1].map(|i| {
+                        t.center[i]
+                            + t.warp.shift[i]
+                            + t.r[i] * ((if i == 0 { n % 3 } else { n / 3 }) as f64 - 1.)
+                            + t.warp.bends[n][i]
+                    });
+                    painter.circle_filled(screen(xy), 4., RED);
+                }
+            }
+            if pressed {
+                a.path = vec![pt];
+                t.base = t.warp;
+            }
+            if let Some(&start) = a.path.first() {
+                if a.path.last() != Some(&pt) {
+                    a.path.truncate(1);
+                    a.path.push(pt);
+                    t.update(a.action, start, pt);
+                    let (op, moved) = t.warp.apply(&t.source, layer, &t.area);
+                    a.outline = moved.outline();
+                    t.moved = Some(moved);
+                    if !down {
+                        a.path.clear()
+                    }
+                    self.preview_ops(vec![op]);
+                } else if !down {
+                    a.path.clear();
+                }
+            }
+            return true;
+        }
+        if pressed {
+            if a.shape != "多角形" {
+                a.path.clear()
+            }
+            a.path.push(pt)
+        }
+        let Some(&start) = a.path.first() else {
+            return true;
+        };
+        let poly = a.shape == "多角形";
+        if !poly && a.path.last() != Some(&pt) {
+            if a.shape != "自由" {
+                a.path.truncate(1)
+            }
+            a.path.push(pt);
+        }
+        match a.shape {
+            "多角形" | "自由" => {
+                for pair in a.path.windows(2) {
+                    line(pair[0], pair[1])
+                }
+                line(*a.path.last().unwrap(), pt);
+                line(pt, start);
+            }
+            "近い色" => {}
+            "楕円" => {
+                let edge = |i: f64| {
+                    let (s, c) = (i * std::f64::consts::TAU / 64.).sin_cos();
+                    [
+                        start[0] + (pt[0] - start[0]) * (1. + c) / 2.,
+                        start[1] + (pt[1] - start[1]) * (1. + s) / 2.,
+                    ]
+                };
+                for i in 0..64 {
+                    line(edge(i as f64), edge((i + 1) as f64))
+                }
+            }
+            _ => {
+                let b = [start[0], pt[1]];
+                let c = [pt[0], start[1]];
+                line(start, b);
+                line(b, pt);
+                line(pt, c);
+                line(c, start);
+            }
+        }
+        if (!poly && !down)
+            || (poly
+                && a.path.len() >= 3
+                && (enter || (pressed && screen(start).distance(pos) < 6.)))
+        {
+            self.enclose(painter.ctx().input(|i| i.modifiers.shift));
+        }
+        true
+    }
+
+    pub(in crate::ui) fn region_settings(&mut self, ui: &mut Ui) -> bool {
+        if self.state.drawing.mode != "囲む" {
+            return false;
+        }
+        self.check_area_size();
+        ScrollArea::vertical().id_salt("囲み").show(ui, |ui| {
+            let i = self.selected_index();
+            let l = &self.editor.project().layers()[i];
+            let raster = l.content == Content::Raster;
+            let can_mask = raster || matches!(l.content, Content::Vector(_));
+            let masked = l.mask.is_some();
+            let off = l.values.get("mask_off") == Some(&Value::Bool(true));
+            let id = l.uid();
+            if !self.warping() {
+                let selected = self.editor.selection.is_some();
+                let a = &mut self.state.drawing.area;
+                if !selected && matches!(a.combine, "引く" | "重なり") {
+                    a.combine = "新しく";
+                }
+                if a.shape.is_empty() {
+                    a.shape = "矩形";
+                    a.combine = "新しく";
+                    a.tolerance = 24;
+                }
+                if !raster && a.shape == "近い色" {
+                    a.shape = "矩形";
+                    a.path.clear();
+                }
+                ui.horizontal_wrapped(|ui| {
+                    for shape in ["矩形", "楕円", "自由", "多角形", "近い色"] {
+                        if shape == "近い色" && !raster {
+                            continue;
+                        }
+                        if ui.selectable_value(&mut a.shape, shape, shape).changed() {
+                            a.path.clear();
+                        }
+                    }
+                });
+                if a.shape == "近い色" {
+                    ui.add(Slider::new(&mut a.tolerance, 0..=255).text("色の差"));
+                }
+                if a.shape == "多角形" {
+                    ui.label("点を打って Enter で閉じる");
+                }
+                ui.horizontal_wrapped(|ui| {
+                    for op in ["新しく", "足す", "引く", "重なり"] {
+                        if selected || !matches!(op, "引く" | "重なり") {
+                            ui.selectable_value(&mut a.combine, op, op);
+                        }
+                    }
+                });
+                if self.editor.selection.is_some() {
+                    ui.separator();
+                    ui.horizontal_wrapped(|ui| {
+                        for action in ["ぼかす", "広げる", "縮める", "反転"] {
+                            if ui.button(action).clicked() {
+                                let mut r = self.editor.selection.take().unwrap();
+                                if action == "反転" {
+                                    r.invert()
+                                } else {
+                                    r.edge(action)
+                                }
+                                self.set_area(Some(r));
+                            }
+                        }
+                        if ui.button("選択解除").clicked() {
+                            self.set_area(None)
+                        }
+                    });
+                    if self.state.drawing.area.outline.is_empty() {
+                        ui.label("範囲が空です。囲み直すか、選択解除してください。");
+                    } else {
+                        ui.horizontal_wrapped(|ui| {
+                            if raster && ui.button("中に描く").clicked() {
+                                self.tool(Key::B)
+                            }
+                            if !can_mask {
+                                return;
+                            }
+                            for restore in [false, true] {
+                                if restore && !masked {
+                                    continue;
+                                }
+                                if ui
+                                    .button(if restore {
+                                        "隠した所を戻す"
+                                    } else {
+                                        "中を隠す"
+                                    })
+                                    .clicked()
+                                {
+                                    let ops = self.editor.selection.as_ref().unwrap().mask_ops(
+                                        self.editor.project(),
+                                        i,
+                                        restore,
+                                    );
+                                    self.apply_ops(ops);
+                                    self.editor.workspace().selected = id.1;
+                                }
+                            }
+                        });
+                    }
+                }
+                if can_mask
+                    && masked
+                    && ui
+                        .button(if off {
+                            "マスクを使う"
+                        } else {
+                            "マスクを切る"
+                        })
+                        .clicked()
+                {
+                    self.apply_ops(vec![Op::Set(id.at("mask_off"), Value::Bool(!off))]);
+                }
+            }
+            if raster && (self.warping() || !self.state.drawing.area.outline.is_empty()) {
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    for action in ["移す", "大きさ", "回す", "斜め", "遠近", "曲げる"]
+                    {
+                        if ui
+                            .selectable_label(
+                                self.warping() && self.state.drawing.area.action == action,
+                                action,
+                            )
+                            .clicked()
+                        {
+                            self.start_warp(action)
+                        }
+                    }
+                });
+                if self.warping() {
+                    ui.label(match self.state.drawing.area.action {
+                        "曲げる" => "赤い点をドラッグ",
+                        "回す" => "中心を囲むようにドラッグ",
+                        "遠近" | "斜め" => "左右にドラッグ",
+                        _ => "絵の上をドラッグ",
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("決定 Enter").clicked() {
+                            self.decide_warp()
+                        }
+                        if ui.button("戻す Esc").clicked() {
+                            self.cancel_region()
+                        }
+                    });
+                }
+            }
+        });
+        true
+    }
+    pub(super) fn layer_mix(&mut self, ui: &mut Ui) {
+        let p = self.editor.project();
+        let i = self.selected_index();
+        let l = &p.layers()[i];
+        if !matches!(
+            l.content,
+            Content::Raster | Content::Vector(_) | Content::Folder
+        ) {
+            return;
+        }
+        let modes = [
+            (Blend::Normal, "通常"),
+            (Blend::Multiply, "乗算"),
+            (Blend::Screen, "スクリーン"),
+            (Blend::Overlay, "オーバーレイ"),
+            (Blend::Add, "加算"),
+        ];
+        let label = modes.iter().find(|m| m.0 == l.blend).unwrap().1;
+        let id = l.uid();
+        let mut ops = vec![];
+        ui.menu_button(format!("重ね方・組　{label}"), |ui| {
+            if l.content != Content::Folder {
+                for (mode, name) in modes {
+                    if ui.selectable_label(mode == l.blend, name).clicked() {
+                        ops.push(Op::Set(id.at("blend"), Value::Choice(format!("{mode:?}"))));
+                    }
+                }
+                let below = p.layers()[..i]
+                    .iter()
+                    .rev()
+                    .find(|b| b.stage == l.stage && b.parent == l.parent);
+                let below =
+                    below.filter(|b| matches!(b.content, Content::Raster | Content::Vector(_)));
+                if l.clip || below.is_some() {
+                    let mut clip = l.clip;
+                    if ui.checkbox(&mut clip, "下の層で切り抜く").changed() {
+                        ops.push(Op::Set(id.at("clip"), Value::Bool(clip)))
+                    }
+                }
+                if let Some(b) = below
+                    && ui.button("下の層と組にする").clicked()
+                {
+                    let folder = p.next_id(Kind::Layer);
+                    let mut f = Layer::screen(folder.1, l.stage, "組".into(), Content::Folder);
+                    f.parent = l.parent;
+                    ops.push(Op::Layer(Box::new(f), i + 1));
+                    for target in [id, b.uid()] {
+                        ops.push(Op::Set(target.at("parent"), Value::Ref(Some(folder))))
+                    }
+                }
+                if l.content == Content::Raster {
+                    let mut protect = l.protect_alpha;
+                    if ui.checkbox(&mut protect, "透明部分を保護").changed() {
+                        ops.push(Op::Set(id.at("protect_alpha"), Value::Bool(protect)))
+                    }
+                }
+                if let Some(parent) = l.parent {
+                    if ui.button("組から外す").clicked() {
+                        ops.push(Op::Set(id.at("parent"), Value::Ref(None)))
+                    }
+                    if let Ok(f) = p.layer(parent) {
+                        ui.label(format!("組　{}", f.name));
+                    }
+                }
+                for f in p.layers().iter().filter(|f| {
+                    f.stage == l.stage && f.content == Content::Folder && Some(f.uid()) != l.parent
+                }) {
+                    if ui.button(format!("「{}」に入れる", f.name)).clicked() {
+                        ops.push(Op::Set(id.at("parent"), Value::Ref(Some(f.uid()))))
+                    }
+                }
+            } else {
+                for member in p.layers().iter().filter(|b| b.parent == Some(id)) {
+                    ui.label(member.name.as_str());
+                }
+                if ui.button("組を解く").clicked() {
+                    for b in p.layers().iter().filter(|b| b.parent == Some(id)) {
+                        ops.push(Op::Set(b.uid().at("parent"), Value::Ref(l.parent)))
+                    }
+                    ops.push(Op::Remove(id));
+                }
+            }
+            if !ops.is_empty() {
+                ui.close()
+            }
+        });
+        if !ops.is_empty() {
+            self.apply_ops(ops)
+        }
+    }
+}
+
+#[test]
+fn polygon_keeps_concave_gap_and_clips_off_canvas() {
+    let path = [
+        [-2., -1.],
+        [6., -1.],
+        [6., 5.],
+        [4., 5.],
+        [4., 2.],
+        [2., 2.],
+        [2., 5.],
+        [-2., 5.],
+    ];
+    let area = polygon((8, 6), &path);
+    for y in 0..6 {
+        for x in 0..8 {
+            assert_eq!(
+                area.at(x, y) != 0,
+                x < 6 && y < 5 && (y < 2 || !(2..4).contains(&x))
+            );
+        }
+    }
+}
