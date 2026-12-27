@@ -348,7 +348,7 @@ impl<'a> Changes<'a> {
 fn draw(d: &mut Doc, ui: &mut Ui) {
     let mut s = std::mem::take(&mut d.state.nodes);
     s.drawn = true;
-    let mut playing = d.state.compare.playing;
+    let mut playing = d.state.playing;
     let p = d.displayed();
     let stage = p.selected_stage();
     if ui.input(|i| i.key_pressed(Key::Escape) || !i.focused) {
@@ -431,10 +431,10 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
         }
         ui.ctx().request_repaint();
     }
-    if playing && !d.state.compare.playing {
+    if playing && !d.state.playing {
         d.state.screen = Some("canvas");
     }
-    d.state.compare.playing = playing && seek.is_none();
+    d.state.playing = playing && seek.is_none();
     if let Some(t) = seek {
         d.editor.workspace().time = t;
         d.refresh = true;

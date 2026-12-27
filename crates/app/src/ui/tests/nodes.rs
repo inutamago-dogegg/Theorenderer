@@ -856,6 +856,7 @@ fn join_picture() {
     timeline::seek(d, 0.5);
     click(&mut h, "時間");
     key(&mut h, Key::Space);
+    assert!(doc(&h).state.playing);
     h.run_steps(4);
     key(&mut h, Key::Space);
     assert!(!doc(&h).state.playing);
