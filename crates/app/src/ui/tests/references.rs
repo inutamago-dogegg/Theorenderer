@@ -674,7 +674,10 @@ fn references_png() {
 fn references_measure_and_save() {
     let mut h = ready();
     key(&mut h, Key::Num2);
-    pasted(&mut h);
+    // 並行する試験と棚の同じ資料を更新しない。
+    let mut image = art();
+    image[(0, 0)] = Color32::from_rgb(37, 92, 148);
+    paste_art(&mut h, image);
     view(&mut h, "白黒");
     view(&mut h, "元の絵");
     click(&mut h, "測る");
@@ -683,6 +686,10 @@ fn references_measure_and_save() {
     });
     click(&mut h, "光を見る");
     click(&mut h, "ここを残す");
+    // 別の保存先に写す前に、元の作品の書き込みを終える。
+    h.state_mut().doc.as_mut().unwrap().write(Mode::Save);
+    idle(&mut h);
+    assert!(doc(&h).error.is_empty(), "{}", doc(&h).error);
     let p = doc(&h).editor.project();
     let result = p.items(Kind::Measurement).next().unwrap();
     assert_eq!(result.values["method"], Value::Text("平均の明るさ".into()));

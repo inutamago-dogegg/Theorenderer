@@ -1334,6 +1334,18 @@ fn nodes_layer_opacity_preview_and_return() {
 
 #[test]
 fn join_layer_list() {
+    fn object_row(h: &H) -> egui_kittest::Node<'_> {
+        // スクロール前は行が上下に隠れていても、一覧の列で識別できる。
+        let rows = doc(h).layer_rows_rect;
+        let mut matches = h.query_all_by_label("目印").filter(|n| {
+            n.accesskit_node().role() == accesskit::Role::Button
+                && rows.x_range().contains(n.rect().center().x)
+        });
+        let row = matches.next().expect("一覧に目印がない");
+        assert!(matches.next().is_none(), "一覧に目印が複数ある");
+        row
+    }
+
     let path = root();
     let folder = path.join("水辺");
     let mut e = Editor::new(Project::new("水辺".into(), 320, 200).unwrap());
@@ -1478,7 +1490,10 @@ fn join_layer_list() {
         .unwrap()
         .save(out.join("layers-reordered.png"))
         .unwrap();
-    scroll_click(&mut h, "目印");
+    object_row(&h).scroll_to_me();
+    h.run_steps(15);
+    object_row(&h).click();
+    h.run_steps(4);
     assert_eq!(doc(&h).selection(), [target]);
     assert_eq!(doc(&h).editor.project().workspace.selected, 11);
     click(&mut h, "高さを波で動かす");
@@ -1502,8 +1517,15 @@ fn join_layer_list() {
         let top = rows.top();
         let bottom = rows.bottom();
         assert!(top >= opacity_bottom && bottom <= h.get_by_label("時間").rect().top());
-        let row = h.get_by_label("目印").rect();
+        let row = object_row(&h).rect();
         assert!(row.top() >= top && row.bottom() <= bottom);
+        let row_rect = |name: &str| {
+            if name == "目印" {
+                row
+            } else {
+                h.get_by_label(name).rect()
+            }
+        };
         let mut names = vec!["水面9".to_owned(), "水面10".to_owned(), "岸辺".to_owned()];
         names.extend((1..=10).map(|i| {
             if i == 2 {
@@ -1515,7 +1537,7 @@ fn join_layer_list() {
         let visible = names
             .iter()
             .filter(|n| {
-                let r = h.get_by_label(n.as_str()).rect();
+                let r = row_rect(n);
                 r.top() >= top && r.bottom() <= bottom
             })
             .count();
@@ -1528,7 +1550,7 @@ fn join_layer_list() {
             "{width}: {visible}行 一覧 {rows:?} 選択行 {row:?}"
         );
         for name in &names {
-            let r = h.get_by_label(name.as_str()).rect();
+            let r = row_rect(name);
             assert!(
                 r.bottom() <= top + 3. || r.top() >= top,
                 "{width}: {name} {r:?} 一覧 {rows:?}"
