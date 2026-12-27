@@ -136,10 +136,18 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
             .vscroll(true)
             .show(ui.ctx(), |ui| a.form(d, ui));
         a.open &= open;
+        if !a.open {
+            a.picture = Default::default();
+        }
     }
     d.state.compare.ask = a;
 }
 impl Ask {
+    #[cfg(test)]
+    pub(in crate::ui) fn confirmed_picture(&self) -> Option<bool> {
+        self.picture.confirmed()
+    }
+
     fn restore(&mut self, path: &Path) {
         match ai::reopen(path) {
             Ok(answer) => {
@@ -193,6 +201,7 @@ impl Ask {
         self.choices.clear();
         self.answer.clear();
         self.saved = None;
+        self.picture = Default::default();
         self.pending = Some(Pending {
             request: Arc::new(r),
             automatic: self.automatic,
