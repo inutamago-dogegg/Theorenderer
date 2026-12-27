@@ -33,6 +33,13 @@ fn ball_scene(d: &mut Doc, id: Target, stage: Target) {
         .unwrap();
 }
 
+fn delete_selected_keys(h: &mut H) {
+    // 物の「削除」と区別し、キーの「コピー」と同じグループから選ぶ。
+    let tools = h.get_by_label("コピー").parent().unwrap();
+    tools.get_by_label("削除").click();
+    h.run_steps(4);
+}
+
 #[test]
 fn motion_screen() {
     let path = root();
@@ -170,7 +177,7 @@ fn motion_screen() {
         click(&mut h, "貼り付け");
         assert_eq!(doc(&h).editor.project().motion_keys(), before);
         assert!(doc(&h).error.contains("空いているコマ"));
-        click(&mut h, "削除");
+        delete_selected_keys(&mut h);
         assert_eq!(doc(&h).editor.project().keys(&a).len(), 2);
         ctrl(&mut h, Key::Z);
         assert_eq!(doc(&h).editor.project().keys(&a).len(), 4);
@@ -209,7 +216,7 @@ fn motion_screen() {
         click(&mut h, "高さをここから記録");
         let other_height = other.at("position.y");
         assert_eq!(doc(&h).editor.project().keys(&other_height).len(), 1);
-        click(&mut h, "削除");
+        delete_selected_keys(&mut h);
         assert!(doc(&h).editor.project().keys(&other_height).is_empty());
         assert_eq!(doc(&h).editor.project().keys(&a), original);
         ctrl(&mut h, Key::Z);
