@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 theo-core = { path = "../core" }
-wgpu = { version = "30", default-features = false, features = ["std"] }
+wgpu = { version = "30", default-features = false, features = ["std","wgsl"] }
 pollster = "0.4"
 png = "0.18"
 glam = "0.30"

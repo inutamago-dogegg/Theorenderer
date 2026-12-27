@@ -1,4 +1,5 @@
 use super::*;
+mod effects;
 mod look;
 use glam::{EulerRot, Mat4, Quat, Vec3};
 use render::scene::{Scene, coast};
@@ -346,6 +347,13 @@ fn copies(d: &mut Doc, delete: bool) {
         {
             ops.push(Op::Remove(b.id))
         }
+        for e in p
+            .items(Kind::EffectUse)
+            .filter(|e| list.iter().any(|i| Some(i.id) == e.link("object")))
+        {
+            ops.extend(keys(e.id).map(|k| Op::DropKey(k.id)));
+            ops.push(Op::Remove(e.id));
+        }
         for i in list.into_iter().rev() {
             ops.push(Op::Remove(i.id))
         }
@@ -397,12 +405,23 @@ fn copies(d: &mut Doc, delete: bool) {
             ops.push(Op::Create(c.with("object", Value::Ref(Some(id)))))
         }
     }
+    for (n, (e, id)) in p
+        .items(Kind::EffectUse)
+        .filter_map(|e| Some((e, *map.get(&e.link("object")?)?)))
+        .enumerate()
+    {
+        let mut copy = e.clone();
+        copy.id = Obj(Kind::EffectUse, p.next_id(Kind::EffectUse).1 + n as u64);
+        ops.push(Op::Create(copy.with("object", Value::Ref(Some(id)))));
+    }
     apply(d, ops, next)
 }
 
 #[derive(Default)]
 pub struct State {
     panel: usize,
+    scope: usize,
+    pub(super) audition: Option<usize>,
     layers: bool,
     image: Option<(Vec<Obj>, &'static str)>,
     painter: Option<render::scene::Painter>,
@@ -446,7 +465,10 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 1.;
         ui.spacing_mut().button_padding.x = 3.;
-        for (i, title) in ["配置", "材質", "光と空", "撮影"].iter().enumerate() {
+        for (i, title) in ["配置", "材質", "光と空", "撮影", "効果"]
+            .iter()
+            .enumerate()
+        {
             ui.selectable_value(&mut d.state.scene.panel, i, *title);
         }
     });
@@ -455,6 +477,13 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
         .id_salt(d.state.scene.panel)
         .show(ui, |ui| {
             let ids = selected(d);
+            if d.state.scene.panel == 4 {
+                effects::panel(d, ui, ids);
+                return;
+            }
+            if d.state.scene.audition.take().is_some() {
+                d.cancel_preview();
+            }
             if d.state.scene.panel != 0 {
                 look::panel(d, ui, ids);
                 return;
@@ -1102,7 +1131,11 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
     };
     let thumb = size * (area.width() * 0.24 / size.x).min(area.height() * 0.25 / size.y);
     let small = Rect::from_min_size(area.max - thumb - Vec2::splat(9.), thumb);
-    for (rect, work) in [(r, side), (small, !side)] {
+    let show_small = side || d.state.scene.panel != 4;
+    for (rect, work) in [(r, side)]
+        .into_iter()
+        .chain(show_small.then_some((small, !side)))
+    {
         if work && (side || d.state.scene.orbit.is_some() || d.state.scene.drag.is_none()) {
             paint_image(ui, &pic.tex, rect)
         } else if let Some(t) = d.texture {
@@ -1115,18 +1148,21 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
         }
     }
     let resp = ui.interact(r, ui.scope_id().with("picture"), Sense::click_and_drag());
-    ui.painter()
-        .rect_stroke(small, 2., (1., WHITE), StrokeKind::Outside);
-    ui.painter().text(
-        small.left_top(),
-        Align2::LEFT_BOTTOM,
-        if side { "完成画面" } else { "シーン" },
-        FontId::proportional(13.),
-        WHITE,
-    );
-    if ui
-        .interact(small, ui.scope_id().with("swap"), Sense::click())
-        .clicked()
+    if show_small {
+        ui.painter()
+            .rect_stroke(small, 2., (1., WHITE), StrokeKind::Outside);
+        ui.painter().text(
+            small.left_top(),
+            Align2::LEFT_BOTTOM,
+            if side { "完成画面" } else { "シーン" },
+            FontId::proportional(13.),
+            WHITE,
+        );
+    }
+    if show_small
+        && ui
+            .interact(small, ui.scope_id().with("swap"), Sense::click())
+            .clicked()
     {
         d.state.scene.side = !side;
         d.state.scene.last = None
@@ -1217,13 +1253,19 @@ fn interact(d: &mut Doc, ui: &Ui, pic: &Picture, f: &theo_core::Frame, resp: Res
         }
         d.apply_ops(ops)
     }
-    for id in &ids {
-        let o = project(m, r, world(f, *id).w_axis.truncate());
-        if r.contains(o) {
-            ui.painter().circle_stroke(o, 8., (1.5, Color32::WHITE));
+    let show_handles = side || d.state.scene.panel != 4 || resp.hovered() || resp.dragged();
+    if show_handles {
+        for id in &ids {
+            let o = project(m, r, world(f, *id).w_axis.truncate());
+            if r.contains(o) {
+                ui.painter().circle_stroke(o, 8., (1.5, Color32::WHITE));
+            }
         }
     }
-    let mask = if !ids.is_empty() && m.project_point3(c).is_finite() && r.contains(project(m, r, c))
+    let mask = if show_handles
+        && !ids.is_empty()
+        && m.project_point3(c).is_finite()
+        && r.contains(project(m, r, c))
     {
         handles(ui, r, m, c, d.state.scene.mode, start)
     } else {
@@ -1321,13 +1363,108 @@ fn interact(d: &mut Doc, ui: &Ui, pic: &Picture, f: &theo_core::Frame, resp: Res
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui_kittest::{Harness, kittest::Queryable};
+    use egui_kittest::{
+        Harness,
+        kittest::{NodeT, Queryable},
+    };
     fn doc(p: Project) -> Doc {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        // 並列の試験では作品 ID に使う時刻が重なることがある。
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../target/scene-tests")
-            .join(&p.project_id);
+            .join(format!("{}-{n}", p.project_id));
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         Doc::new(path, p, false)
+    }
+
+    #[test]
+    fn effects_save_order_and_zero() {
+        let mut paper = Project::new("色を比べる".into(), 64, 40).unwrap();
+        paper.white = true;
+        let mut d = doc(paper);
+        let s = d.displayed().selected_stage();
+        let r = render::Renderer::new().unwrap();
+        let original = r.frame(d.displayed(), 0.).unwrap();
+        d.apply_ops(effects::add(d.displayed(), &[s], 19));
+        let id = render::effects::stack(d.displayed(), s)[0].id;
+        assert_ne!(r.frame(d.displayed(), 0.).unwrap(), original);
+        look::set(&mut d, &[id], "strength", Value::Number(0.));
+        assert_eq!(r.frame(d.displayed(), 0.).unwrap(), original);
+        look::set(&mut d, &[id], "strength", Value::Number(1.));
+        d.apply_ops(effects::add(d.displayed(), &[s], 15));
+        let a = r.frame(d.displayed(), 0.).unwrap();
+        d.apply_ops(effects::reorder(d.displayed(), &[s], 15, -1));
+        let b = r.frame(d.displayed(), 0.).unwrap();
+        assert_ne!(a, b);
+        d.write(Mode::Create);
+        let ctx = Context::default();
+        while d.waiting() {
+            d.poll(&ctx);
+            std::thread::sleep(Duration::from_millis(10))
+        }
+        assert!(d.error.is_empty(), "{}", d.error);
+        let p = storage::open(&d.path).unwrap();
+        let stack = render::effects::stack(&p, s);
+        assert_eq!(stack.len(), 2);
+        assert_eq!(stack[1].id, id);
+        assert_eq!(b, r.frame(&p, 0.).unwrap());
+    }
+    #[test]
+    fn history_applies_following_effect_only_once() {
+        let mut paper = Project::new("残像の色".into(), 65, 40).unwrap();
+        paper.white = true;
+        let mut d = doc(paper);
+        let stage = d.displayed().selected_stage();
+        let r = render::Renderer::new().unwrap();
+        for k in [8, 19] {
+            d.apply_ops(effects::add(d.displayed(), &[stage], k));
+        }
+        assert_eq!(render::effects::stack(d.displayed(), stage).len(), 2);
+        let black = r.frame(d.displayed(), 0.).unwrap();
+        assert_eq!(&black[..4], &[0, 0, 0, 255]);
+        assert_eq!(r.frame(d.displayed(), 1.).unwrap(), black);
+    }
+
+    #[test]
+    fn trace_effect_scopes() {
+        let mut d = doc(Project::new("球の縁".into(), 128, 72).unwrap());
+        let stage = d.displayed().selected_stage();
+        let ball = d.displayed().next_id(Kind::Object);
+        insert(
+            &mut d,
+            Item::new(ball, Some(stage)).with("shape", Value::Choice("sphere".into())),
+            None,
+        );
+        d.apply_ops(look::assign(d.displayed(), &[ball], None));
+        let layer = d
+            .displayed()
+            .layers_in(stage)
+            .find(|l| l.content == Content::Scene3D)
+            .unwrap()
+            .uid();
+        for (owner, k) in [(ball, 13), (layer, 4), (stage, 21)] {
+            d.apply_ops(effects::add(d.displayed(), &[owner], k));
+        }
+        let p = d.displayed();
+        let mut cache = Default::default();
+        let f = theo_core::evaluate(p, stage, 0.0.into(), &mut cache).unwrap();
+        let scene = Scene::from_frame(f, 128, 72, &HashMap::new()).unwrap();
+        let at = scene.view_projection().project_point3(Vec3::ZERO);
+        let trace = scene.trace(p, f, 0.5 + at.x * 0.5, 0.5 - at.y * 0.5);
+        let outside = scene.trace(p, f, -0.1, 0.5);
+        assert!(outside.effects.is_empty() && outside.lights.is_empty());
+        assert_eq!(trace.object, Some(ball));
+        assert_eq!(trace.materials.len(), 1);
+        assert_eq!(
+            trace.effects,
+            [ball, layer, stage].map(|o| render::effects::stack(p, o)[0].id)
+        );
+        let r = render::Renderer::new().unwrap();
+        let before = r.frame(p, 0.).unwrap();
+        look::set(&mut d, &trace.effects, "enabled", Value::Bool(false));
+        assert!(before != r.frame(d.displayed(), 0.).unwrap());
     }
 
     #[test]
@@ -1576,6 +1713,7 @@ mod tests {
         };
         d.write(Mode::Create);
         wait(&mut d);
+        assert!(d.error.is_empty(), "{}", d.error);
         let path = d.path.with_extension("png");
         let keys = [
             "image",
@@ -1623,6 +1761,7 @@ mod tests {
         assert!(before != after);
         d.write(Mode::Save);
         wait(&mut d);
+        assert!(d.error.is_empty(), "{}", d.error);
         let p = storage::open(&d.path).unwrap();
         assert!(
             keys.iter()
@@ -1880,6 +2019,78 @@ mod tests {
                     .items(Kind::Binding)
                     .any(|b| b.link("object") == Some(ball) && !b.values.contains_key("color"))
             );
+            h.get_by_label("効果").click();
+            h.run_steps(4);
+            let clean = output(h.state());
+            let effect_order = |app: &Studio| {
+                let p = app.doc.as_ref().unwrap().editor.project();
+                render::effects::stack(p, p.selected_stage())
+                    .into_iter()
+                    .map(|i| render::effects::NAMES[render::effects::kind(p, i).unwrap()])
+                    .collect::<Vec<_>>()
+            };
+            let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/scene");
+            fs::create_dir_all(&dir).unwrap();
+            if width != 1920. {
+                h.get_by_label("輪郭光").scroll_to_me();
+                h.run_steps(20);
+                h.get_by_label("輪郭光").hover();
+                h.run_steps(4);
+                assert!(h.state().doc.as_ref().unwrap().previewing());
+                assert!(effect_order(h.state()).is_empty());
+                h.render()
+                    .unwrap()
+                    .save(dir.join(format!("effects-preview-{width}.png")))
+                    .unwrap();
+                h.hover_at(Pos2::ZERO);
+                h.run_steps(3);
+                assert!(clean == output(h.state()));
+            }
+            for label in ["輪郭光", "モノクロ"] {
+                h.get_by_label(label).scroll_to_me();
+                h.run_steps(20);
+                h.get_by_label(label).click();
+                h.run_steps(4);
+                // 追加でポインターの下に移った別の効果を試したままにしない。
+                h.hover_at(Pos2::ZERO);
+                h.run_steps(2);
+            }
+            assert_eq!(effect_order(h.state()), ["輪郭光", "モノクロ"]);
+            h.get_by_label("輪郭光").scroll_to_me();
+            h.run_steps(20);
+            let layered = output(h.state());
+            assert!(layered != clean);
+            h.query_all_by_label("↑")
+                .find(|node| !node.accesskit_node().is_disabled())
+                .expect("モノクロを先にかけられる")
+                .click();
+            h.run_steps(4);
+            assert_eq!(effect_order(h.state()), ["モノクロ", "輪郭光"]);
+            assert!(layered != output(h.state()));
+            if width != 1920. {
+                h.render()
+                    .unwrap()
+                    .save(dir.join(format!("effects-{width}.png")))
+                    .unwrap();
+            }
+            h.get_by_label("モノクロ").click();
+            h.run_steps(4);
+            let paused = output(h.state());
+            assert!(paused != clean && paused != layered);
+            if width != 1920. {
+                h.render()
+                    .unwrap()
+                    .save(dir.join(format!("effects-paused-{width}.png")))
+                    .unwrap();
+            }
+            h.query_all_by_label("外す").next().unwrap().click();
+            h.run_steps(4);
+            h.get_by_label("外す").click();
+            h.run_steps(4);
+            h.hover_at(Pos2::ZERO);
+            h.run_steps(2);
+            assert!(effect_order(h.state()).is_empty());
+            assert!(clean == output(h.state()));
             h.get_by_label("撮影").click();
             h.run_steps(3);
             h.get_by_label("平行投影").click();

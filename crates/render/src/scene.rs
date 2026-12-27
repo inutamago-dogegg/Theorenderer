@@ -508,6 +508,39 @@ fn draw(input: &crate::Input, g: &mut crate::Gpu, target: &wgpu::Texture) -> Res
     scene.shadow = !input.draft;
     let painter = g.store(|gpu| Painter::prepare(gpu.device, gpu.queue));
     let output = painter.draw(&scene, w, h)?;
+    let mut masks = Vec::new();
+    for id in input
+        .project
+        .items(Kind::EffectUse)
+        .filter(|o| o.stage == Some(input.frame.stage))
+        .filter_map(|o| o.link("object"))
+        .collect::<std::collections::BTreeSet<_>>()
+    {
+        if !crate::effects::active(input.project, input.frame, id) {
+            continue;
+        }
+        scene.lights.clear();
+        scene.ambient = Vec3::ZERO;
+        scene.top = Vec3::ZERO;
+        scene.horizon = Vec3::ZERO;
+        scene.window = None;
+        scene.illustrated = false;
+        scene.tone = false;
+        scene.fog = 0.;
+        scene.shadow = false;
+        for (obj, part) in &mut scene.parts {
+            let selected = std::iter::successors(Some(*obj), |o| scene.parents.get(o).copied())
+                .any(|o| o == id);
+            part.color = Vec3::ZERO.extend(part.color.w);
+            part.surface.z = 0.;
+            part.maps[2] = None;
+            part.glow = if selected { Vec3::ONE } else { Vec3::ZERO };
+        }
+        masks.push((id, painter.draw(&scene, w, h)?));
+    }
+    if !masks.is_empty() {
+        return crate::effects::objects(input, g, &output, target, masks);
+    }
     let row = (4 * w).next_multiple_of(256);
     let size = u64::from(row) * u64::from(h);
     struct Transfer(wgpu::Buffer);
