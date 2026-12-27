@@ -414,6 +414,15 @@ impl Doc {
     pub fn waiting(&self) -> bool {
         !self.pending.is_empty()
     }
+    #[cfg(test)]
+    pub(super) fn wait_for_reference_save(&mut self, receipt: Receipt) {
+        self.pending.push_back((
+            Mode::Save,
+            self.revision,
+            receipt,
+            Some(self.editor.project().clone()),
+        ));
+    }
     pub fn poll(&mut self, ctx: &Context) {
         if let Some(end) = self.restore_until {
             let delay = end.saturating_duration_since(self.now());

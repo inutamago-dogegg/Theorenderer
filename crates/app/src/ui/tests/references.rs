@@ -105,6 +105,33 @@ fn reference_attachment_requires_confirmation_and_can_be_removed() {
 }
 
 #[test]
+fn references_revise_same_note() {
+    let mut h = ready();
+    key(&mut h, Key::Num2);
+    pasted(&mut h);
+    click(&mut h, "ここを残す");
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let p = d.editor.project();
+    let note = p.items(Kind::Note).next().unwrap().clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    d.state.references.revise(p, &note);
+    d.wait_for_reference_save(rx);
+    h.run_steps(3);
+    click(&mut h, "ここを残す");
+    assert!(doc(&h).saving());
+    tx.send(Ok(())).unwrap();
+    h.run_steps(3);
+    assert!(doc(&h).dirty);
+    let p = doc(&h).editor.project();
+    assert_eq!(p.items(Kind::Note).count(), 1);
+    let saved = p.item(note.id).unwrap();
+    assert_eq!(saved.values["memo"], Value::Text("二度目".into()));
+    assert_eq!(
+        saved.values["region"],
+        Value::Points(vec![[0.2, 0.1], [0.8, 0.9]])
+    );
+}
+#[test]
 fn references_roundtrip() {
     let mut h = ready();
     let before = doc(&h).selection();

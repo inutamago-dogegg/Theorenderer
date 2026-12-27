@@ -13,7 +13,7 @@
 2. [Theorenderer-UX.md](docs/Theorenderer-UX.md)　画面と操作。D42〜D49は確定。D65は未決、D70は推奨案。D62〜D64、D66〜D69、D71の規則は第5節。配置の案は [Theorenderer-Layout.md](docs/Theorenderer-Layout.md)
 3. [Theorenderer-Drawing.md](docs/Theorenderer-Drawing.md)、[Theorenderer-Architecture.md](docs/Theorenderer-Architecture.md)、[Theorenderer-AI-and-Project-Format.md](docs/Theorenderer-AI-and-Project-Format.md)
 4. [Theorenderer-Motion.md](docs/Theorenderer-Motion.md)　動きのつけ方と内部データ。D72は仮採用、D73は確定、D74は提案
-5. 必要に応じて `docs/` の残り
+5. 必要に応じて [棚の連番画像の保存形式](docs/tasks/theocore-5-shelf-format.md) など `docs/` の残り
 
 ## 進め方
 

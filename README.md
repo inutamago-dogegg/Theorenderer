@@ -33,7 +33,7 @@
 
 ### 資料を手元に残して絵を渡す
 
-資料はドキュメントの「Theo Clips」に残ります。資料欄でツール名を検索し、画像や動画を選ぶと別の作品でも使えます。GIFは棚に置けません。動画かPNGを選んでください。右クリックで棚から隠し、「非表示」で検索して戻せます。絵として置いた画像は作品に含まれます。古い作品で移行の案内が出たら、移し終えるまでフォルダを渡さず、絵だけを書き出してください。書き出し設定に作品名や素材の一覧は入りません。
+資料はドキュメントの「Theo Clips」に残ります。資料欄でツール名を検索し、画像や動画を選ぶと別の作品でも使えます。GIF、MOV、連番も選べます。連番は一件にまとまり、取り込み中は枚数の横の「中止」でやめられます。記録を開いて感想や囲みを直し、「ここを残す」で同じ記録を更新できます。右クリックで棚から隠し、「非表示」で検索して戻せます。絵として置いた画像は作品に含まれます。古い作品で移行の案内が出たら、移し終えるまでフォルダを渡さず、絵だけを書き出してください。書き出し設定に作品名や素材の一覧は入りません。
 
 AIに資料を一コマだけ見せるには、作品画面で「AIに頼む」を開き、「資料」に移ります。見せたいところで止め、「今の資料を確認する」で絵を見て「この資料の一コマを送る」を選びます。「絵を外す」で取り下げられます。文をコピーしても絵は付きません。
 
@@ -57,7 +57,7 @@ GitHub の全試験では、普段使う資料棚に試験の絵が混ざらな�
 ## 文書
 
 - [目的](docs/Theorenderer-Purpose.md)、[機能をそろえる計画](docs/Theorenderer-Full-Plan.md)、[変更の記録](CHANGELOG.md)
-- [白紙から小さな絵を仕上げる記録](docs/Theorenderer-Walkthrough.md)、[資料の画像と動画](docs/Theorenderer-Media.md)
+- [白紙から小さな絵を仕上げる記録](docs/Theorenderer-Walkthrough.md)、[資料の画像と動画](docs/Theorenderer-Media.md)、[棚の連番画像の保存形式](docs/tasks/theocore-5-shelf-format.md)
 - [画面と操作](docs/Theorenderer-UX.md)、[内部の設計](docs/Theorenderer-Architecture.md)、[動きのデータ](docs/Theorenderer-Motion.md)
 - [要件と試験の対応](tests/ACCEPTANCE.md)、[試験の結果](tests/VALIDATION.md)
 - `mocks/` は操作の見本で、製品とは別です([見本の使い方](docs/Theorenderer-Guide.md))

@@ -4,25 +4,27 @@ use theo_media::{Cancel, Sequence, Video};
 pub(super) type Job = thread::JoinHandle<io::Result<Loaded>>;
 pub(super) enum Loaded {
     Paths(Vec<PathBuf>),
-    Assets(Vec<Op>, String),
+    Assets(Vec<Op>, String, Progress),
     Single(Box<Op>, String, String, String),
-    Shared(KeyId, Vec<Op>),
+    Shared(KeyId, Vec<Op>, Box<storage::clips::Binding>, Progress),
     Relink(KeyId, String),
     Mismatch,
     Work(Vec<Op>, String),
     WorkError,
+    Visibility(bool),
     None,
 }
+pub(super) fn visibility(id: String, show: bool) -> Job {
+    thread::spawn(move || {
+        Ok(Loaded::Visibility(
+            storage::clips::visibility(&id, show).is_ok(),
+        ))
+    })
+}
 fn import(d: &mut Doc, path: PathBuf) {
-    if path
+    let gif = path
         .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("gif"))
-    {
-        d.state.references.message =
-            "GIFは資料棚に置けません。元のファイルは残っています。動画かPNGを選んでください。"
-                .into();
-        return;
-    }
+        .is_some_and(|e| e.eq_ignore_ascii_case("gif"));
     let input = Input::File(path.clone());
     match input.kind() {
         Some(incoming::Kind::Image | incoming::Kind::Video) => {
@@ -44,7 +46,12 @@ fn import(d: &mut Doc, path: PathBuf) {
                     .with("source", V::Text(source.clone()));
                 let op =
                     storage::import_asset(&storage::clips::staging()?, &path, item)?.finish()?;
-                Ok(Loaded::Single(Box::new(op), source, name, ty.into()))
+                Ok(Loaded::Single(
+                    Box::new(op),
+                    source,
+                    name,
+                    if gif { "gif".into() } else { ty.into() },
+                ))
             }));
         }
         Some(incoming::Kind::Folder) => receive(d, input, Pos2::ZERO),
@@ -104,6 +111,7 @@ pub(super) fn receive(d: &mut Doc, input: Input, _: Pos2) {
         }
         Input::File(path) if !path.is_dir() => import(d, path),
         Input::File(path) => {
+            let progress = Progress::start(&mut d.state.references.imports);
             let root = d.path.clone();
             d.state.references.pending.push_back(thread::spawn(move || {
                 if path.join("project.json").is_file() {
@@ -128,7 +136,7 @@ pub(super) fn receive(d: &mut Doc, input: Input, _: Pos2) {
                 {
                     let source = seq.files[0].1.to_string_lossy().into_owned();
                     return assets(
-                        &root,
+                        &progress,
                         seq.files.into_iter().map(|(_, p)| p).collect(),
                         source,
                     );
@@ -157,12 +165,12 @@ fn work_snapshot(root: &Path, path: &Path) -> Option<Loaded> {
         .frame_at(&p, p.selected_stage(), time.into())
         .ok()?;
     let (w, h) = p.size();
-    let Loaded::Assets(ops, _) = snapshot(root, &frame, w, h).ok()? else {
+    let Loaded::Assets(ops, _, _) = snapshot(root, &frame, w, h).ok()? else {
         return None;
     };
     Some(Loaded::Work(ops, format!("{}　{time:.3} 秒", p.name)))
 }
-fn snapshot(root: &Path, data: &[u8], width: u32, height: u32) -> io::Result<Loaded> {
+fn snapshot(_root: &Path, data: &[u8], width: u32, height: u32) -> io::Result<Loaded> {
     let cache = storage::clips::staging()?;
     let path = cache.join(format!(
         ".paste-{}-{}.png",
@@ -178,22 +186,74 @@ fn snapshot(root: &Path, data: &[u8], width: u32, height: u32) -> io::Result<Loa
         image::codecs::png::PngEncoder::new(file)
             .write_image(data, width, height, image::ExtendedColorType::Rgba8)
             .map_err(io::Error::other)?;
-        assets(root, vec![path.clone()], String::new())
+        assets(&Progress::default(), vec![path.clone()], String::new())
     })();
     let _ = fs::remove_file(path);
     result
 }
-fn assets(_root: &Path, paths: Vec<PathBuf>, source: String) -> io::Result<Loaded> {
-    let mut ops = vec![];
-    for p in paths {
-        let item = Item::new(KeyId(K::Asset, 1), None).with("type", V::Choice("image".into()));
-        ops.push(storage::import_asset(&storage::clips::staging()?, &p, item)?.finish()?);
+#[derive(Clone, Default)]
+pub(super) struct Progress(
+    std::sync::Arc<(
+        std::sync::atomic::AtomicBool,
+        std::sync::atomic::AtomicUsize,
+        std::sync::atomic::AtomicUsize,
+    )>,
+);
+use std::sync::atomic::Ordering::Relaxed;
+impl Progress {
+    pub(super) fn start(imports: &mut Vec<Self>) -> Self {
+        let job = Self::default();
+        imports.push(job.clone());
+        job
     }
-    Ok(Loaded::Assets(ops, source))
+    pub(super) fn step(&self, n: usize, total: usize) -> bool {
+        self.0.1.store(n, Relaxed);
+        self.0.2.store(total, Relaxed);
+        !self.0.0.load(Relaxed)
+    }
+    pub(super) fn cancel(&self) {
+        self.0.0.store(true, Relaxed)
+    }
 }
-pub(super) fn add(d: &Doc, s: &mut State, ui: &mut Ui) {
+fn assets(progress: &Progress, paths: Vec<PathBuf>, source: String) -> io::Result<Loaded> {
+    let mut ops = vec![];
+    let total = paths.len();
+    if total > 10_000 {
+        return Err(io::Error::other("連番は1万枚までです"));
+    }
+    let cache = storage::clips::staging()?;
+    let ext = paths
+        .first()
+        .and_then(|p| p.extension())
+        .map(|s| s.to_ascii_lowercase());
+    for (n, p) in paths.into_iter().enumerate() {
+        if !progress.step(n, total) {
+            return Ok(Loaded::None);
+        }
+        if p.extension().map(|s| s.to_ascii_lowercase()) != ext {
+            return Err(io::Error::other("連番は同じ拡張子の画像を選んでください"));
+        }
+        let item = Item::new(KeyId(K::Asset, 1), None).with("type", V::Choice("image".into()));
+        ops.push(storage::import_asset(&cache, &p, item)?.finish()?);
+    }
+    if !progress.step(total, total) {
+        return Ok(Loaded::None);
+    }
+    Ok(Loaded::Assets(ops, source, progress.clone()))
+}
+pub(super) fn add(_d: &Doc, s: &mut State, ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
         for (j, label) in ["追加", "フォルダ", "連番"].iter().enumerate() {
+            if j == 2
+                && let Some(job) = s.imports.iter().find(|v| v.0.2.load(Relaxed) > 1)
+            {
+                let (n, total) = (job.0.1.load(Relaxed), job.0.2.load(Relaxed));
+                if ui.button(format!("{n} / {total} 枚　中止")).clicked() {
+                    job.cancel();
+                    s.message = "取り込みをやめました。作品と棚はそのままです".into();
+                }
+                continue;
+            }
             let button = ui.button(*label);
             let button = if j == 1 {
                 button.on_hover_text("作品フォルダなら、保存した時刻の絵を一枚追加します")
@@ -201,7 +261,7 @@ pub(super) fn add(d: &Doc, s: &mut State, ui: &mut Ui) {
                 button
             };
             if button.clicked() {
-                let root = d.path.clone();
+                let progress = Progress::start(&mut s.imports);
                 s.pending.push_back(thread::spawn(move || {
                     let dialog = rfd::FileDialog::new();
                     match j {
@@ -217,7 +277,7 @@ pub(super) fn add(d: &Doc, s: &mut State, ui: &mut Ui) {
                             let seq = Sequence::open(&path, 24., &Cancel::default())?;
                             let path = seq.files[0].1.clone();
                             assets(
-                                &root,
+                                &progress,
                                 seq.files.into_iter().map(|(_, p)| p).collect(),
                                 path.to_string_lossy().into_owned(),
                             )
@@ -236,6 +296,8 @@ pub(super) fn poll(d: &mut Doc, ui: &Ui) {
         import(d, p);
     }
     let s = &mut d.state.references;
+    s.imports
+        .retain(|job| std::sync::Arc::strong_count(&job.0) > 1);
     if !s.pending.is_empty() || !s.queue.is_empty() {
         ui.ctx().request_repaint_after(Duration::from_millis(50))
     }
@@ -245,22 +307,35 @@ pub(super) fn poll(d: &mut Doc, ui: &Ui) {
 
     match s_job(&mut d.state.references) {
         Some(Loaded::None) => (),
+        Some(Loaded::Visibility(ok)) => {
+            let s = &mut d.state.references;
+            s.shelf = None;
+            s.listing = None;
+            if !ok {
+                s.message = "資料棚を変更できませんでした".into();
+            }
+            ui.ctx().request_repaint();
+        }
         Some(Loaded::Single(op,path,name,kind))=>{
             let mut op=*op;
             let id=d.editor.project().next_id(K::Asset);
             if let Op::Imported(i,_)=&mut op{i.id=id;}
             register(d,vec![id],path,vec![op],name,&kind);
         }
-        Some(Loaded::Shared(id,ops))=>{
+        Some(Loaded::Shared(id,ops,binding,_))=>{
             if id==d.editor.project().next_id(K::Reference){
                 d.apply_ops(ops);
-                if d.editor.project().item(id).is_ok(){d.state.references.select(id);d.visit("references");}
+                if d.editor.project().item(id).is_ok(){
+                    binding.attach(d.editor.project());
+                    d.state.references.select(id);
+                    d.visit("references");
+                }
             }else{d.state.references.message="もう一度資料を選んでください".into();}
         }
         Some(Loaded::Paths(paths)) if !paths.is_empty() => {
             d.state.references.queue.extend(paths);
         }
-        Some(Loaded::Assets(mut ops, path)) if !ops.is_empty() => {
+        Some(Loaded::Assets(mut ops, path, _)) if !ops.is_empty() => {
             let mut ids = vec![];
             let mut id = d.editor.project().next_id(K::Asset);
             for op in &mut ops {
@@ -318,14 +393,39 @@ pub(super) fn poll(d: &mut Doc, ui: &Ui) {
     }
 }
 fn s_job(s: &mut State) -> Option<Loaded> {
-    s.pending.pop_front()?.join().ok()?.ok()
+    match s.pending.pop_front()?.join().ok()? {
+        Ok(Loaded::Assets(_, _, job) | Loaded::Shared(_, _, _, job)) if job.0.0.load(Relaxed) => {
+            Some(Loaded::None)
+        }
+        Ok(v) => Some(v),
+        Err(e) if e.kind() == io::ErrorKind::Interrupted => Some(Loaded::None),
+        Err(e)
+            if e.to_string().starts_with("連番")
+                || e.to_string().starts_with("ほかの画面")
+                || e.to_string().starts_with("資料の情報") =>
+        {
+            s.message = e.to_string();
+            Some(Loaded::None)
+        }
+        Err(_) => None,
+    }
 }
-pub(super) fn sequence(root: PathBuf, path: PathBuf) -> Job {
+#[test]
+fn cancel_after_worker_finishes_discards_result() {
+    let mut state = State::default();
+    let job = Progress::start(&mut state.imports);
+    state.pending.push_back(thread::spawn(move || {
+        Ok(Loaded::Assets(Vec::new(), String::new(), job))
+    }));
+    state.imports[0].cancel();
+    assert!(matches!(s_job(&mut state), Some(Loaded::None)));
+}
+fn sequence(progress: Progress, path: PathBuf) -> Job {
     thread::spawn(move || {
         let seq = Sequence::open(&path, 24., &Cancel::default())?;
         let source = seq.files[0].1.to_string_lossy().into_owned();
         assets(
-            &root,
+            &progress,
             seq.files.into_iter().map(|(_, p)| p).collect(),
             source,
         )
@@ -343,7 +443,8 @@ pub(super) fn original(d: &Doc, s: &mut State, i: &Item, ui: &mut Ui) {
         })
         && ui.small_button("連番として追加").clicked()
     {
-        s.pending.push_back(sequence(d.path.clone(), p.into()));
+        let progress = Progress::start(&mut s.imports);
+        s.pending.push_back(sequence(progress, p.into()));
     }
     if !Path::new(p).is_file() {
         ui.label("原本が見つかりません。写しと記録は残っています。");
@@ -455,11 +556,34 @@ impl Player {
         Self(tx)
     }
 }
-fn decode(paths: Vec<PathBuf>, kind: String, t: f64, step: i8, fps: f64) -> ResultFrame {
+fn decode(
+    paths: Vec<PathBuf>,
+    kind: String,
+    t: f64,
+    step: i8,
+    fps: f64,
+    delays: Vec<f64>,
+) -> ResultFrame {
     let c = Cancel::default();
     let p = &paths[0];
     match kind.as_str() {
         "sequence" => {
+            if delays.len() == paths.len() {
+                let mut start = 0.;
+                let starts: Vec<_> = delays
+                    .iter()
+                    .map(|dt| {
+                        let at = start;
+                        start += dt;
+                        at
+                    })
+                    .collect();
+                let at = starts.partition_point(|v| *v <= t + 1e-9).saturating_sub(1);
+                let index = (at as i64 + step as i64).clamp(0, paths.len() as i64 - 1) as usize;
+                let mut frame = theo_media::picture(&paths[index], &c)?;
+                frame.seconds = starts[index];
+                return Ok((frame, starts[paths.len() - 1], delays[index]));
+            }
             let index =
                 ((t * fps).round() as i64 + step as i64).clamp(0, paths.len() as i64 - 1) as usize;
             let mut f = theo_media::picture(&paths[index], &c)?;
@@ -561,6 +685,12 @@ pub(super) fn update(d: &Doc, s: &mut State, i: &Item, ui: &Ui) {
         if ids.is_empty() {
             ids.extend(i.link("asset"))
         }
+        ids.retain(|id| {
+            d.editor
+                .project()
+                .asset_file(*id)
+                .is_ok_and(|a| !a.path().as_os_str().is_empty())
+        });
         let paths: Vec<_> = ids
             .iter()
             .filter_map(|id| {
@@ -571,7 +701,7 @@ pub(super) fn update(d: &Doc, s: &mut State, i: &Item, ui: &Ui) {
                     .map(|a| a.path().to_owned())
             })
             .collect();
-        if paths.len() != ids.len() || paths.is_empty() {
+        if paths.is_empty() || paths.len() != ids.len() {
             s.play = false;
             s.step = 2;
             s.message =
@@ -593,8 +723,9 @@ pub(super) fn update(d: &Doc, s: &mut State, i: &Item, ui: &Ui) {
                 .get_or_insert_with(|| Player::open(paths[0].clone()));
             let _ = player.0.send((at, step, tx));
         } else {
+            let delays = storage::clips::intervals(d.editor.project(), i, &ids);
             thread::spawn(move || {
-                let _ = tx.send(decode(paths, kind, at, step, fps));
+                let _ = tx.send(decode(paths, kind, at, step, fps, delays));
             });
         }
         s.request = Some(Request {

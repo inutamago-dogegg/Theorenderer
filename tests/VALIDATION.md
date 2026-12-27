@@ -194,3 +194,7 @@ Windows、GeForce RTX 4080 SUPER。夜の標本と渡り鳥を白紙から作り
 ### 資料を手元に残して作品を渡す
 
 未検証。設定と作品の場所に加え、THEORENDERER_SHELF に専用の一時フォルダを指定する。core の storage::clips の試験で、一画素の自作画像とメモを保存し、作品の全ファイルを読む。棚がない場合も絵と色が残り、旧作品の移行を中断しても元の内容を開けること。書き出しは private_references_stay_out_of_exports、依頼は only_confirmed_picture_reaches_work_folder で生成物を読む。
+
+## 資料を同じ記録で直す
+
+一時棚を使い、`cargo test -p theo-core --locked storage::clips::tests` とアプリの `references_revise_same_note` を実行する。二つの編集状態、書き込み待ち、GIF・MOVの保管、2,048枚の途中中止、欠落、時間と順序、8 MiB超過を対象とする。中止・競合・上限超過では保存済みの資料が変わらず、待機中の追加入力は残ること。未実行。

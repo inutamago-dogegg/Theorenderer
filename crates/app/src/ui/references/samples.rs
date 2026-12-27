@@ -76,6 +76,12 @@ impl Input {
         if need_frames && ids.is_empty() {
             ids.extend(i.link("asset"))
         }
+        ids.retain(|id| {
+            d.editor
+                .project()
+                .asset_file(*id)
+                .is_ok_and(|f| !f.path().as_os_str().is_empty())
+        });
         let paths = ids
             .into_iter()
             .map(|id| {

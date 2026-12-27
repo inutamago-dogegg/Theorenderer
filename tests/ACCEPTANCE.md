@@ -111,3 +111,7 @@ near_yellows で青だけが1違う2色を交互に描き、Alt で取った色�
 ### 資料を手元に残して作品を渡す
 
 未検証。設定と作品の場所に加え、THEORENDERER_SHELF に専用の一時フォルダを指定する。core の storage::clips の試験で、一画素の自作画像とメモを保存し、作品の全ファイルを読む。棚がない場合も絵と色が残り、旧作品の移行を中断しても元の内容を開けること。書き出しは private_references_stay_out_of_exports、依頼は only_confirmed_picture_reaches_work_folder で生成物を読む。
+
+## 資料を同じ記録で直す
+
+開いた記録の感想、囲み、同じ方法の測定を直し、同じ資料番号を保つ。連番は一件として別の作品で開ける。実装は `storage/clips.rs` と `ui/references`。保存待ちの入力は `references_revise_same_note`、一時棚の競合と連番は `storage::clips::tests` で確認する。未実行。

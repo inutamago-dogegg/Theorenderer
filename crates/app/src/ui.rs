@@ -1401,7 +1401,11 @@ fn fitted(ui: &Ui, name: &str, width: f32, size: f32) -> String {
 }
 fn reason(e: &std::io::Error) -> String {
     use std::io::ErrorKind::*;
-    if e.to_string() == storage::CONFLICT {
+    let message = e.to_string();
+    if message.starts_with("ほかの画面で資料") || message.starts_with("資料の情報") {
+        return message;
+    }
+    if message == storage::CONFLICT {
         return storage::CONFLICT.into();
     }
     match e.kind() {

@@ -104,7 +104,7 @@ impl Store<'_> {
         Ok(())
     }
     fn variant(&mut self, id: Id, v: &Variant) -> Result<()> {
-        let base = clips::split(&v.base)?;
+        let base = clips::project(&v.base, false, false)?;
         self.assets(&base)?;
         let mut pictures = BTreeMap::new();
         for l in &v.base.layers {

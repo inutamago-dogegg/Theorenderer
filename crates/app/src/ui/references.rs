@@ -93,6 +93,7 @@ pub(super) struct State {
     request: Option<media::Request>,
     step: i8,
     pending: VecDeque<media::Job>,
+    imports: Vec<media::Progress>,
     message: String,
     drag: Option<Draft>,
     last: f64,
@@ -135,6 +136,9 @@ impl State {
         !self.pending.is_empty() || !self.queue.is_empty()
     }
     pub(super) fn cancel_imports(&mut self) {
+        for job in self.imports.drain(..) {
+            job.cancel()
+        }
         self.pending.clear();
         self.queue.clear();
     }
@@ -310,6 +314,9 @@ fn detail(d: &mut Doc, s: &mut State, ui: &mut Ui) {
         {
             s.resume(d.editor.project(), i.id);
         }
+        if let Some(message) = storage::clips::frame_notice(d.editor.project(), i) {
+            ui.label(message);
+        }
         board::show(d, s, i, ui);
         if !s.writing {
             return;
@@ -387,9 +394,26 @@ fn edit(d: &mut Doc, ui: &mut Ui, i: &Item, k: &str, label: &str) {
         }
     });
 }
+fn replace_fields(ops: &mut Vec<Op>, old: &Item, new: Item, optional: &[&str]) {
+    for &key in optional {
+        if old.values.contains_key(key) && !new.values.contains_key(key) {
+            ops.push(Op::Clear(old.id.at(key)))
+        }
+    }
+    for (key, value) in new.values {
+        if old.values.get(&key) != Some(&value) {
+            ops.push(Op::Set(old.id.at(&key), value))
+        }
+    }
+}
 fn save(d: &mut Doc, s: &mut State, i: &Item) {
-    let id = d.editor.project().next_id(K::Note);
     let a = &s.draft;
+    let original = a
+        .source
+        .filter(|_| s.link.is_none())
+        .and_then(|id| d.editor.project().item(id).ok())
+        .filter(|n| n.link("reference") == Some(i.id));
+    let id = original.map_or_else(|| d.editor.project().next_id(K::Note), |n| n.id);
     let mut n = Item::new(id, None)
         .with("reference", V::Ref(Some(i.id)))
         .with("version", V::Text(text(i, "version").into()))
@@ -411,14 +435,40 @@ fn save(d: &mut Doc, s: &mut State, i: &Item) {
             .with("start", V::Time(x.min(y).into()))
             .with("end", V::Time(x.max(y).into()));
     }
-    let mut ops = vec![Op::Create(n)];
-    ops.extend(s.study.measurement(d.editor.project(), i, id, a));
+    let mut ops = vec![];
+    if let Some(old) = original {
+        replace_fields(&mut ops, old, n, &["color"]);
+    } else {
+        ops.push(Op::Create(n));
+    }
+    if let Some(Op::Create(measured)) = s.study.measurement(d.editor.project(), i, id, a) {
+        if let Some(old) =
+            d.editor.project().items(K::Measurement).find(|m| {
+                m.link("note") == Some(id) && text(m, "method") == text(&measured, "method")
+            })
+        {
+            replace_fields(
+                &mut ops,
+                old,
+                measured,
+                &["start", "end", "shape", "region"],
+            );
+        } else {
+            ops.push(Op::Create(measured));
+        }
+    }
     if let Some(old) = s.link.and_then(|k| d.editor.project().item(k).ok()) {
         let mut v = list(old, "related");
         v.push(id);
         ops.push(Op::Set(old.id.at("related"), V::List(v)));
     }
-    d.apply_ops(ops);
+    if !ops.is_empty() {
+        let revision = d.editor.project().revision;
+        d.apply_ops(ops);
+        if d.editor.project().revision == revision {
+            return;
+        }
+    }
     if d.editor.project().item(id).is_ok() {
         s.draft = Default::default();
         s.writing = false;
@@ -733,6 +783,11 @@ fn references_resume_before_recall() {
 
 #[cfg(test)]
 impl State {
+    pub(super) fn revise(&mut self, p: &Project, n: &Item) {
+        self.recall(p, n);
+        self.draft.memo = "二度目".into();
+        self.draft.points = vec![[0.2, 0.1], [0.8, 0.9]];
+    }
     pub(super) fn seconds(&self) -> Option<f64> {
         self.frame.as_ref().map(|f| f.time)
     }
@@ -790,7 +845,7 @@ fn shared(d: &mut Doc, s: &mut State, ui: &mut Ui) -> bool {
     if !list.unreadable.is_empty() {
         ui.label(format!("読めない資料が{}件あります", list.unreadable.len()));
     }
-    let mut refresh = false;
+
     for item in &list.items {
         let tool = item.tool.as_deref().unwrap_or("出所不明");
         let title = item
@@ -815,15 +870,18 @@ fn shared(d: &mut Doc, s: &mut State, ui: &mut Ui) -> bool {
             .inner;
         if response.clicked() {
             if item.removed {
-                refresh = true;
-                if storage::clips::visibility(&item.id, true).is_err() {
-                    s.message = "資料を戻せませんでした".into();
-                }
+                s.pending
+                    .push_back(media::visibility(item.id.clone(), true));
             } else {
                 let clip = item.id.clone();
                 let p = d.editor.project().clone();
+                let progress = media::Progress::start(&mut s.imports);
                 s.pending.push_back(thread::spawn(move || {
-                    storage::clips::take(&p, &clip).map(|(id, ops)| media::Loaded::Shared(id, ops))
+                    storage::clips::take_with(&p, &clip, |n, total| progress.step(n, total)).map(
+                        |(id, ops, binding)| {
+                            media::Loaded::Shared(id, ops, Box::new(binding), progress)
+                        },
+                    )
                 }));
             }
         }
@@ -836,18 +894,12 @@ fn shared(d: &mut Doc, s: &mut State, ui: &mut Ui) -> bool {
                 })
                 .clicked()
             {
-                if storage::clips::visibility(&item.id, item.removed).is_err() {
-                    s.message = "資料棚を変更できませんでした".into();
-                }
-                refresh = true;
+                s.pending
+                    .push_back(media::visibility(item.id.clone(), item.removed));
                 ui.close();
             }
         });
     }
-    if refresh {
-        s.shelf = None;
-        s.listing = None;
-        ui.ctx().request_repaint();
-    }
+
     found
 }
