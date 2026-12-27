@@ -566,7 +566,7 @@ fn drawing_canal_images() {
         drag(&mut h, at(588., 350.), at(633., 350.));
         drag(&mut h, at(633., 350.), at(602., 399.));
         assert_eq!(count(&h), 2);
-        click(&mut h, "はみ出し可");
+        scroll_click(&mut h, "はみ出し可");
         let p = doc(&h).editor.project();
         let number = p.layers()[doc(&h).selected_index()].uid();
         assert_eq!(
