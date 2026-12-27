@@ -2296,6 +2296,13 @@ mod tests {
                 .with_context_setup(style)
                 .with_size(vec2(width, if width == 1920. { 1080. } else { 720. }))
                 .build_ui_state(|ui, a: &mut Studio| a.show(ui), app);
+            // ソフトウェア描画では、溜まったコマを描き終えるまで render の待ち時間を超える。
+            let drain = || {
+                state
+                    .device
+                    .poll(egui_wgpu::wgpu::PollType::wait_indefinitely())
+                    .unwrap();
+            };
             h.run_steps(5);
             h.get_by_label("見本").click();
             h.run_steps(3);
@@ -2335,6 +2342,7 @@ mod tests {
                     let start = std::time::Instant::now();
                     h.hover_at(at + vec2(-10. - i as f32, 4.));
                     h.step();
+                    drain();
                     let _image = h.render().unwrap();
                     if i >= 5 {
                         times.push(start.elapsed().as_secs_f64() * 1000.)
@@ -2401,6 +2409,7 @@ mod tests {
             if std::env::var_os("SCENE_SHOTS").is_some() {
                 let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/scene");
                 fs::create_dir_all(&dir).unwrap();
+                drain();
                 h.render()
                     .unwrap()
                     .save(dir.join(format!("coast-{width}.png")))
@@ -2418,6 +2427,7 @@ mod tests {
                     h.run_steps(4);
                 }
                 if width != 1920. && std::env::var_os("LOOK_SHOTS").is_some() {
+                    drain();
                     h.render()
                         .unwrap()
                         .save(
@@ -2456,6 +2466,7 @@ mod tests {
                 h.run_steps(4);
                 assert!(h.state().doc.as_ref().unwrap().previewing());
                 assert!(effect_order(h.state()).is_empty());
+                drain();
                 h.render()
                     .unwrap()
                     .save(dir.join(format!("effects-preview-{width}.png")))
@@ -2486,6 +2497,7 @@ mod tests {
             assert_eq!(effect_order(h.state()), ["モノクロ", "輪郭光"]);
             assert!(layered != output(h.state()));
             if width != 1920. {
+                drain();
                 h.render()
                     .unwrap()
                     .save(dir.join(format!("effects-{width}.png")))
@@ -2496,6 +2508,7 @@ mod tests {
             let paused = output(h.state());
             assert!(paused != clean && paused != layered);
             if width != 1920. {
+                drain();
                 h.render()
                     .unwrap()
                     .save(dir.join(format!("effects-paused-{width}.png")))
@@ -2577,6 +2590,7 @@ mod tests {
                     h.get_by_label("読み込めなかった部分").click();
                     h.run_steps(20);
                     h.get_by_label("光の影響を受けない材質");
+                    drain();
                     h.render()
                         .unwrap()
                         .save(dir.join(format!("import-warning-{width}.png")))
@@ -2611,6 +2625,7 @@ mod tests {
                 assert_eq!(bounds(h.state().doc.as_ref().unwrap()), pose);
                 let stopped = h.state().doc.as_ref().unwrap().displayed().workspace.time;
                 let kind = if sample { "coast" } else { "new" };
+                drain();
                 h.render()
                     .unwrap()
                     .save(dir.join(format!("pose-{kind}-{width}.png")))
@@ -2622,6 +2637,7 @@ mod tests {
                 assert!(bounds(h.state().doc.as_ref().unwrap()).0.y > pose.0.y);
                 let start = p.item(id).unwrap().values["motionStart"].number().unwrap();
                 assert!((stopped - start - held).abs() < 1e-6);
+                drain();
                 h.render()
                     .unwrap()
                     .save(dir.join(format!("resume-{kind}-{width}.png")))
