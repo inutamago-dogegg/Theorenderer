@@ -156,6 +156,7 @@ impl Reader {
                         Some(&mut sample),
                     )
                     .map_err(win)?;
+                eprintln!("flags {flags:x} time {time} sample {}", sample.is_some());
                 self.ended = flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0;
                 if flags & MF_SOURCE_READERF_ERROR.0 as u32 != 0 {
                     return Err(bad());
