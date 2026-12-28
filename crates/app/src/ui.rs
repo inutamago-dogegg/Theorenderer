@@ -512,6 +512,13 @@ impl Studio {
         let path = self.location.join(creation::folder_name(name));
         let mut p = Project::new(name.into(), self.width, self.height)?;
         p.white = self.white;
+        let last = creation::Last {
+            size: (self.width, self.height),
+            white: self.white,
+            ..creation::Last::load(&self.config)
+        };
+        p.workspace.brush = last.brush.clone();
+        last.save(&self.config);
 
         let mut doc = Doc::new(path, p, false);
         doc.fit();
@@ -539,6 +546,7 @@ impl Studio {
     }
     fn finish_leave(&mut self) {
         if let Some(mut d) = self.doc.take() {
+            creation::Last::keep_brush(&self.config, &d.editor.project().workspace.brush);
             if let (Some(g), Some(id)) = (&self.gpu, d.texture.take()) {
                 g.renderer.release_images();
                 g.state.renderer.write().free_texture(&id)
@@ -1083,9 +1091,9 @@ impl Studio {
     fn new_dialog(&mut self) {
         self.form = Default::default();
         self.name = "作品1".into();
-        self.width = 1920;
-        self.height = 1080;
-        self.white = true;
+        let last = creation::Last::load(&self.config);
+        (self.width, self.height) = last.size;
+        self.white = last.white;
         self.inspect(true);
         self.dialog = Some(Dialog::New);
         self.error.clear();
