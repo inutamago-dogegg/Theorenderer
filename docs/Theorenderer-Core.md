@@ -184,7 +184,6 @@ Change = Batch(previous) | Paint(layer, tiles, revision) | Restore(previous)
 - F3・F4　`let a = id.at("position.y");` の型を `fields::lookup(&a)` で調べる。`editor.set_at(FIRST, a, 1.0.into(), Value::Number(3.), true)` で記録し、`evaluate` で由来も読む。
 - F5・F6　`Op::Asset` で写しを加え、資料と記録をIDで結ぶ。`editor.propose` → `variant.overlay()` → `variant.required(&selection)` → `editor.accept` の順で試す。
 
-<a id="feature-entry"></a>
 ### 曲から思いついた絵に戻る（D87、D88）
 
 元の曲を移した後も、気になった区間と書き留めた言葉を一緒に開けるようにする。曲は資料だけに使う。絵の素材や作品の時間には加えず、画像・動画にも含めない。ここでは保存処理だけを扱う。
@@ -195,6 +194,9 @@ Change = Batch(previous) | Paint(layer, tiles, revision) | Restore(previous)
 - 作品を渡すときは通常の資料と同じく、原本も言葉も渡さない。棚が消えたときは、作品に残る照合値で手元の控えを確かめ、区間と言葉を戻す。控えもない場所では番号と区間を保持する。
 - 共通棚の単一ファイルの一覧・記録更新を使う。共通部品の原本転送がまだ扱わない FLAC と M4A は、同じ棚で `original.flac` または `original.m4a` と `clip.json` をまとめて公開し、`storage::clips::song::source` で開く。
 
+- 別のツールから選んだ曲に作品で名前を付けても、棚の原題は変えない。二つの作品から同じ曲に初めて区間を残すときも、棚では一つの資料にまとめる。原本が消えたときは、同じ曲を選び直しても追加成功とはせず、区間と言葉は引き続き編集できる。
+
+<a id="feature-entry"></a>
 ## 7　機能ごとの入口
 
 作品を開いたまま、描く、動かす、資料を見る操作を行き来できるようにする。

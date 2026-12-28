@@ -675,7 +675,9 @@ pub(super) fn project(p: &Project, live: bool, retry_busy: bool) -> Result<Proje
                     }
                     let title = label(r, "name");
                     if title != seen.title {
-                        info["title"] = json!(title);
+                        if song::clip(r).is_none() || info["tool"] == TOOL {
+                            info["title"] = json!(title);
+                        }
                         seen.title = title;
                     }
                     if sequence.is_some() && (seen.order != order || seen.fps != rate(r)) {

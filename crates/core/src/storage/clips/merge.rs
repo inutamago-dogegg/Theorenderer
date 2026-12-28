@@ -78,9 +78,20 @@ pub(super) fn items(seen: &mut Seen, local: &Json, meta: &mut Json) -> Result<Js
     let bytes = fs::read(data()?.join("preferences").join(&seen.check))?;
     require(digest(&bytes) == seen.check)?;
     let previous: Json = serde_json::from_slice(&bytes)?;
-    let base = rows(&previous, &seen.ids)?;
     let local_base = rows(&previous, &BTreeMap::new())?;
     let mut out = rows(remote, &BTreeMap::new())?;
+    // 初めて区間を残す二作品では、先に保存した側の資料番号が棚の番号になる。
+    if let Some((reference, _)) = local_base
+        .values()
+        .find(|(i, _)| i.id.0 == Kind::Reference && song::clip(i).is_some())
+    {
+        let (other, _) = out
+            .values()
+            .find(|(i, _)| i.id.0 == Kind::Reference && song::clip(i) == song::clip(reference))
+            .ok_or_else(|| Error::other(BAD))?;
+        seen.ids.insert(reference.id, other.id);
+    }
+    let base = rows(&previous, &seen.ids)?;
     let raw = rows(local, &BTreeMap::new())?;
     let mut used: BTreeSet<_> = out.keys().chain(base.keys()).copied().collect();
     for &id in raw.keys() {

@@ -183,6 +183,9 @@ fn cancelled_copy_and_false_extension_leave_no_song() -> Result<()> {
     let mut e = blank();
     fs::write(&path, b"not a wave file")?;
     assert!(song::import(&mut e, &path, |_, _| true).is_err());
+    // MP3 の先頭だけが残り、最初のフレームすら読み切れない。
+    fs::write(&path, b"\xff\xfb\x90\x00\0\0\0\0\0\0\0\0")?;
+    assert!(song::import(&mut e, &path, |_, _| true).is_err());
     let bytes = wav(19);
     fs::write(&path, &bytes)?;
     let mut scanned = false;
@@ -223,7 +226,11 @@ fn foreign_original_and_unknown_fields_survive_annotation() -> Result<()> {
         "感想欄".into(),
         Some("光".into()),
     )?;
-    e.manual(vec![Op::Create(n)]).map_err(Error::other)?;
+    e.manual(vec![
+        Op::Create(n),
+        Op::Set(R.at("name"), Value::Text("作品での題".into())),
+    ])
+    .map_err(Error::other)?;
     split(e.project())?;
     let saved = shelf.info(&id).map_err(problem)?;
     for k in ["theorenone", "future", "title", "ext", "size"] {
@@ -238,5 +245,57 @@ fn foreign_original_and_unknown_fields_survive_annotation() -> Result<()> {
     let mut reader = blank();
     song::take(&mut reader, &id)?;
     assert_eq!(label(reader.project().item(N).unwrap(), "memo"), "感想欄");
+    Ok(())
+}
+
+#[test]
+fn first_intervals_from_two_projects_stay_with_the_same_song() -> Result<()> {
+    let (dir, picture) = sample("別の資料がある作品")?;
+    let path = dir.0.join("input.wav");
+    fs::write(&path, wav(31))?;
+    let mut a = Editor::new(picture);
+    let mut b = blank();
+    let r = song::import(&mut a, &path, |_, _| true)?;
+    let id = song::clip(a.project().item(r).unwrap()).unwrap().to_owned();
+    song::take(&mut b, &id)?;
+    for (editor, reference, text) in [(&mut a, r, "前"), (&mut b, R, "後")] {
+        let n = song::note(
+            editor.project(),
+            reference,
+            0.1.into(),
+            0.2.into(),
+            text.into(),
+            None,
+        )?;
+        editor.manual(vec![Op::Create(n)]).map_err(Error::other)?;
+        split(editor.project())?;
+    }
+    let mut reader = blank();
+    song::take(&mut reader, &id)?;
+    let notes: BTreeSet<_> = reader
+        .project()
+        .items(Kind::Note)
+        .map(|n| label(n, "memo"))
+        .collect();
+    assert_eq!(notes, BTreeSet::from(["前".to_owned(), "後".to_owned()]));
+    Ok(())
+}
+
+#[test]
+fn missing_original_is_reported_and_memo_remains_editable() -> Result<()> {
+    let (dir, p) = sample_song(37)?;
+    let work = dir.0.join("work");
+    save(&work, &p, Mode::Create, |_| Ok(()))?;
+    let id = song::clip(p.item(R).unwrap()).unwrap();
+    fs::remove_file(location()?.join(id).join("original.wav"))?;
+    let mut e = Editor::new(open(&work)?);
+    assert!(song::source(e.project().item(R).unwrap()).is_err());
+    let path = dir.0.join("input.wav");
+    fs::write(&path, wav(37))?;
+    assert!(song::import(&mut e, &path, |_, _| true).is_err());
+    e.manual(vec![Op::Set(N.at("memo"), Value::Text("追記".into()))])
+        .map_err(Error::other)?;
+    save(&work, e.project(), Mode::Save, |_| Ok(()))?;
+    assert_eq!(label(open(&work)?.item(N).unwrap(), "memo"), "追記");
     Ok(())
 }

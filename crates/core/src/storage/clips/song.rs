@@ -49,7 +49,10 @@ fn format(file: &mut File) -> Result<&'static str> {
         let mut count = [0];
         file.read_exact(&mut count)?;
         require(count[0] > 0)?;
-        file.seek(SeekFrom::Current(count[0] as i64))?;
+        let mut segments = vec![0; usize::from(count[0])];
+        file.read_exact(&mut segments)?;
+        let page_size: u64 = segments.iter().map(|&n| u64::from(n)).sum();
+        require(segments[0] >= 8 && file.stream_position()? + page_size <= len)?;
         let mut signature = [0; 8];
         file.read_exact(&mut signature)?;
         if &signature == b"OpusHead"
@@ -81,8 +84,22 @@ fn format(file: &mut File) -> Result<&'static str> {
             && frame[1] & 24 != 8
             && (1..15).contains(&(frame[2] >> 4))
             && frame[2] & 12 != 12
-            && len > offset + 4
         {
+            // Layer III の先頭フレームが途中で切れていないか確かめる。
+            let version = (frame[1] >> 3) & 3;
+            let index = usize::from(frame[2] >> 4) - 1;
+            let rates: [u64; 3] = [44100, 48000, 32000];
+            let rate = rates[usize::from((frame[2] >> 2) & 3)];
+            let samples: u64 = if version == 3 {
+                144000
+                    * [
+                        32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+                    ][index]
+            } else {
+                let scale = if version == 0 { 288000 } else { 144000 };
+                scale * [8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160][index]
+            };
+            require(offset + samples / rate + u64::from((frame[2] >> 1) & 1) <= len)?;
             return Ok("mp3");
         }
     }
@@ -256,10 +273,15 @@ pub fn import(
     let mut file = File::open(path)?;
     let ext = format(&mut file)?;
     let (digest, size) = scan(&mut file, &mut progress)?;
+    let shelf = open_shelf()?;
     if let Some(r) = existing(editor.project(), &digest) {
+        let item = editor.project().item(r).map_err(Error::other)?;
+        let mut saved = original(&shelf, clip(item).ok_or_else(invalid)?)?;
+        if scan(&mut saved, &mut progress)?.0 != digest {
+            return Err(Error::other("棚の曲が入れ替わっています"));
+        }
         return Ok(r);
     }
-    let shelf = open_shelf()?;
     let id = key(&digest);
     if shelf.info(&id).is_ok() {
         let mut original = original(&shelf, &id)?;
@@ -338,10 +360,15 @@ fn original(s: &Shelf, id: &str) -> Result<File> {
         }
     };
     let path = location()?.join(id).join(name);
+    if !path.is_file() {
+        return Err(Error::other("棚の曲が見つからないか、読み取れません"));
+    }
     shelf::safe(&path).map_err(problem)?;
-    require(path.is_file())?;
-    let f = File::open(path)?;
-    require(info["size"] == f.metadata()?.len())?;
+    let f = File::open(path).map_err(|_| Error::other("棚の曲が見つからないか、読み取れません"))?;
+    let metadata = f.metadata()?;
+    if info["size"] != metadata.len() {
+        return Err(Error::other("棚の曲の大きさが変わっています"));
+    }
     Ok(f)
 }
 
