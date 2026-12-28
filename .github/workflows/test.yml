@@ -132,14 +132,14 @@ jobs:
         shell: bash
         run: |
           heavy=(ui::tests::nodes:: ui::tests::walkthrough::)
-          scene=ui::scene::tests::scene_screen
+          scene=ui::scene::
           # 共通の部品の写しは、元の Theoreate が三つの OS で試す。ここでは写しが元と同じことだけを見る。
           all=(--workspace --exclude theocore --locked --no-fail-fast --)
           app=(--locked -p theorenderer --bin theorenderer --)
           case '${{ matrix.os }}' in
             windows) cargo test "${all[@]}" --skip "$scene" --skip "${heavy[0]}" --skip "${heavy[1]}" ;;
             windows-ui) cargo test "${app[@]}" "${heavy[@]}" ;;
-            windows-scene) cargo test "${app[@]}" --exact "$scene" ;;
+            windows-scene) cargo test "${app[@]}" "$scene" ;;
             *) cargo test "${all[@]}" ;;
           esac 2>&1 | tee target/test.log
           case '${{ matrix.os }}' in
