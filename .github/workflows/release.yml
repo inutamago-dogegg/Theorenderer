@@ -61,7 +61,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq mesa-vulkan-drivers libvulkan1 libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 fonts-noto-cjk xvfb
+          sudo apt-get install -yq mesa-vulkan-drivers libvulkan1 libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 fonts-noto-cjk xvfb libasound2-dev pkg-config
       # dist.mjsは通信せずにビルドするので、先に部品をそろえる。
       - run: cargo fetch --locked
       - name: 配布版を作る(Windows)
