@@ -154,7 +154,7 @@ fn covers_paper(p: &Project, layer: &Layer) -> bool {
 
 fn behind_drawing(p: &Project, mut index: usize) -> Option<usize> {
     let layers = p.layers();
-    let drawing = &layers[index];
+    let drawing = layers.get(index)?;
     match &drawing.content {
         Content::Raster if !drawing.tiles().is_empty() => {}
         Content::Vector(lines) if !lines.is_empty() => {}
@@ -206,10 +206,10 @@ fn insert_with(d: &mut Doc, mut item: Item, replace: Option<Obj>, mut ops: Vec<O
         return;
     }
     let mut resume = None;
-    if !p
+    let new_scene = !p
         .layers_in(s)
-        .any(|l| matches!(l.content, Content::Scene3D))
-    {
+        .any(|l| matches!(l.content, Content::Scene3D));
+    if new_scene {
         let mut layer = Layer::screen(p.next_id(Kind::Layer).1, s, "3D".into(), Content::Scene3D);
         let mut at = p.layers().len();
         if id.0 == Kind::Object
@@ -258,7 +258,7 @@ fn insert_with(d: &mut Doc, mut item: Item, replace: Option<Obj>, mut ops: Vec<O
     }
     d.state.screen = Some("scene");
     apply(d, ops, vec![id]);
-    if resume.is_some() && d.displayed().item(id).is_ok() {
+    if new_scene && d.displayed().item(id).is_ok() {
         d.state.scene.resume_drawing = resume;
     }
     if d.error == NEED_OBJECT && d.displayed().item(id).is_ok() {
@@ -2460,6 +2460,12 @@ mod tests {
         d.history(true);
         assert_eq!(d.selection(), [Obj(Kind::Layer, 3)]);
         assert_eq!(d.displayed().layers()[0].uid(), base);
+        d.history(false);
+        let scene = d.displayed().layers()[0].uid();
+        d.select([scene]);
+        d.visit("scene");
+        d.activate(REG.tools.iter().find(|tool| tool.key == Key::B).unwrap());
+        assert_eq!(d.selection(), [Obj(Kind::Layer, 3)]);
     }
 
     #[test]

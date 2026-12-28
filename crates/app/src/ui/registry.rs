@@ -194,7 +194,8 @@ impl Doc {
                 l.content == theo_core::Content::Scene3D
                     && l.stage == self.displayed().selected_stage()
             }) {
-                let resume = self.state.scene.resume_drawing.take();
+                // 3Dの層を選び直した時も、切り抜きの土台ではなく元の線へ戻る。
+                let resume = self.state.scene.resume_drawing;
                 let p = self.displayed();
                 if self.selected_index() <= i {
                     let scene = p.layers()[i].id;
