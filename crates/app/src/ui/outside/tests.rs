@@ -92,6 +92,7 @@ fn all_or_nothing() {
 fn propose_once_and_undo() {
     small(|r| {
         let before = r.editor.project().clone();
+        let base = r.base();
         let first = submit(r, &proposal()).unwrap();
         assert_eq!(first, submit(r, &proposal()).unwrap());
         assert!(matches!(r.previous("1", "別の内容"), Err(Error::Reused)));
@@ -105,6 +106,8 @@ fn propose_once_and_undo() {
             p.read_value(&id.at("name")),
             Ok(Value::Text("外部の案　夕方".into()))
         );
+        // 続けて頼まれた二つ目の案は、読み直さずに同じ base で置ける。
+        assert_eq!(base, r.base());
         let diff = r.compare(&json!({"variant":id})).unwrap();
         assert_eq!(diff["changes"][0]["can_accept"], true);
         assert_eq!(
@@ -129,7 +132,9 @@ fn propose_once_and_undo() {
 fn conflict_after_manual_edit() {
     small(|r| {
         submit(r, &proposal()).unwrap();
+        let base = r.base();
         r.editor.edit(Edit::Opacity(71)).unwrap();
+        assert_ne!(base, r.base());
         let diff = r.compare(&json!({"variant":r.arrived})).unwrap();
         assert_eq!(diff["changes"][0]["conflict"], true);
         assert_eq!(diff["changes"][0]["can_accept"], false);

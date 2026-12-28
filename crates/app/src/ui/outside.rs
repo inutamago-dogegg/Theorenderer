@@ -87,6 +87,8 @@ struct Connection {
     picture: RefCell<Option<picture::Picture>>,
     drawing: std::sync::Arc<()>,
     records: std::collections::VecDeque<(String, String, Confirmation)>,
+    /// 届いた案の分だけ進んだ番号（画面、作品）。絵は変わらないので、base から除く。
+    placed: (u64, u64),
 }
 struct Session {
     connection: Connection,
@@ -237,6 +239,9 @@ pub(super) fn show(d: &mut Doc, ctx: &egui::Context, dir: &Path) {
         .resizable(false)
         .collapsible(false)
         .default_width(width)
+        // 開いたボタンのある設定欄の左に出し、上の「‹ 作品一覧」や道具を隠さない。
+        .pivot(egui::Align2::RIGHT_TOP)
+        .default_pos(ctx.content_rect().right_top() + egui::vec2(-280., 96.))
         .max_width(width)
         .max_height((ctx.content_rect().height() - 80.).max(80.))
         .vscroll(true);
@@ -315,11 +320,16 @@ struct Reader<'a> {
     revision: u64,
     last: &'a RefCell<Option<String>>,
 }
+// 状態欄は暗いので、白い文字には暗い地を付ける。
+pub(super) fn status(text: &str) -> egui::Button<'_> {
+    egui::Button::new(egui::RichText::new(text).color(super::WHITE))
+        .fill(egui::Color32::from_gray(76))
+}
 pub(super) fn arrival(d: &mut Doc, ui: &mut egui::Ui) {
     if let Some(id) = d.outside.arrived {
         if d.editor.project().variant(id).is_err() {
             d.outside.arrived = None;
-        } else if ui.button("外部から案が届きました　見る").clicked() {
+        } else if ui.add(status("外部から案が届きました　見る")).clicked() {
             d.outside.arrived = None;
             d.state.compare.open_variant(id);
             d.visit("compare");
@@ -331,7 +341,7 @@ pub(super) fn poll(d: &mut Doc, ctx: &egui::Context, ime: bool) {
         return;
     }
     let busy = if d.saving() || d.waiting() {
-        Some("保存中")
+        Some("保存中です。数秒待ち、同じ内容をもう一度送ってください。")
     } else if ime
         || d.painting
         || d.previewing()
@@ -341,7 +351,7 @@ pub(super) fn poll(d: &mut Doc, ctx: &egui::Context, ime: bool) {
             i.pointer.any_down() || i.events.iter().any(|e| matches!(e, egui::Event::Ime(_)))
         })
     {
-        Some("編集中")
+        Some("描いている途中です。手が止まってから、同じ内容をもう一度送ってください。")
     } else {
         None
     };
@@ -459,11 +469,15 @@ impl Tool for Reader<'_> {
     fn commit(&mut self, draft: Self::Draft, _: Mode, r: Record) -> Result<Confirmation> {
         let (meta, batch, grant) = draft.ok_or(Error::Denied)?;
         let id = meta.id;
+        let before = self.editor.project().revision;
         self.editor
             .propose(meta, batch, &grant)
             .map_err(|e| problem("proposal", e))?;
         self.arrived = Some(id);
         self.revision += 1;
+        let placed = &mut self.connection.placed;
+        placed.0 += 1;
+        placed.1 += self.editor.project().revision - before;
         self.invalidate_picture();
         let reply = Confirmation {
             stamp: self.base(),
@@ -498,11 +512,12 @@ impl Reader<'_> {
     }
     fn base(&self) -> String {
         let p = self.editor.project();
+        let placed = self.connection.placed;
         theo_core::digest(
             &serde_json::to_vec(&(
                 self.generation,
-                self.revision,
-                p.revision,
+                self.revision.wrapping_sub(placed.0),
+                p.revision.wrapping_sub(placed.1),
                 self.stage_id(),
                 p.workspace.time,
                 &self.selected,

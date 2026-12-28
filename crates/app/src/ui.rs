@@ -1235,7 +1235,8 @@ impl Studio {
                         ui.add_space(10.);
                         ui.visuals_mut().override_text_color = Some(WHITE);
                         outside::arrival(d, ui);
-                        if d.outside.connected() && ui.button("外部とつながっています").clicked()
+                        if d.outside.connected()
+                            && ui.add(outside::status("外部とつながっています")).clicked()
                         {
                             d.outside.open = true;
                         }

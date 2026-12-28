@@ -47,7 +47,7 @@
 | R1 | 画面 home・enter・open。絵、名前、日時、名前検索、移動した作品の再指定、空の一覧 | shots、management_create_and_missing、search_and_workspace_roundtrip |
 | R2 | app/src/ui/creation.rs、folder.rs、ui.rs。空き番号、全選択、Enter、既定寸法と白、透明、保存先と実際のパス、入力中の検査 | new_enter_and_number、new_locations、new_validation、new_size_choices、new_composing、new_tab_order、management_create_and_missing、folder_cancel_invalid_and_create、shots |
 | R1・R2・R7・R11 | ui/title.rs、core/src/storage.rs。制作画面・一覧の改名、Ctrl+K、保存と続きの保全、編集中の拒否、フォルダ変更後の再開 | new_title_roundtrip、実ウィンドウの edit、saved、pending、final |
-| 接続1〜3 | app/src/ui/outside、assist/src/reply.rs、render/src/lib.rs。選んだ物だけを透明な背景で見る。許した案だけを置き、状態欄の「見る」から比較して一部を採る。案を置く操作と採る操作はそれぞれ一度で戻せる | scope_and_committed_values、connection_lifetime、all_or_nothing、propose_once_and_undo、conflict_after_manual_edit、partial_adoption、same_pixels_and_transparent_selection、stale_and_disconnected。本当の窓は未確認 |
+| 接続1〜3 | app/src/ui/outside、assist/src/reply.rs、render/src/lib.rs。選んだ物だけを透明な背景で見る。許した案だけを置き、状態欄の「見る」から比較して一部を採る。案を置く操作と採る操作はそれぞれ一度で戻せる | scope_and_committed_values、connection_lifetime、all_or_nothing、propose_once_and_undo、conflict_after_manual_edit、partial_adoption、same_pixels_and_transparent_selection、stale_and_disconnected。Windows の本当の窓に Codex をつなぎ、絵を見せる、二案を置く、比べて採って戻す、切断後に断る、を一回通した。最小化した窓、macOS、Linux、ほかの AI のソフトは未確認 |
 | R3 | 作品 toolbar・canvas・history、核 Editor の begin_pressure・line_pressure・finish。筆、消しゴム、筆圧、軌跡、タイル単位の履歴 | continuous_stroke、pressure_and_diagonal、cancel_and_noop、stroke_layers_and_keys |
 | R4 | 作品 layers・settings、核 Editor::edit・undo・redo。選択、追加、表示、名前、順序、削除、不透明度 | layers_and_keys、stroke_layers_and_keys、text_field_and_window_close |
 | R5 | 作品 canvas・fit。ポインター中心の拡縮、移動、全体表示、物理画素への整列 | zoom_pan_layout_commands_ime（ホイールと H）、canvas_physical_pixels（等倍、縮小、拡大） |
