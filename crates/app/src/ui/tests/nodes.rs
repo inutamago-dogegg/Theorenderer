@@ -855,7 +855,8 @@ fn join_picture() {
         .unwrap()
         .unwrap();
     h.state_mut().open(folder.clone());
-    h.run_steps(6);
+    // 前の作品もシーン画面なので、保存を終えて「浮標」に切り替わるまで待つ。
+    wait(&mut h, |s| s.doc.as_ref().is_some_and(|d| d.path == folder));
     assert_eq!(doc(&h).screen_id(), "scene");
     click(&mut h, "全体を表示");
     h.run_steps(6);
