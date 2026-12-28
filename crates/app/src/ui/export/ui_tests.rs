@@ -7,6 +7,7 @@ fn current_picture_and_transparent_sequence() {
     let capture = |h: &mut H, name: &str| {
         h.hover_at(pos2(4., 4.));
         h.run_steps(4);
+        drain(h);
         h.render().unwrap().save(shots.join(name)).unwrap();
     };
     let dir = path.join("手描き");
@@ -17,9 +18,9 @@ fn current_picture_and_transparent_sequence() {
         .recv()
         .unwrap()
         .unwrap();
-    let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
-        egui_kittest::wgpu::create_render_state(setup(), egui_wgpu::RendererOptions::PREDICTABLE),
-    );
+    let state =
+        egui_kittest::wgpu::create_render_state(setup(), egui_wgpu::RendererOptions::PREDICTABLE);
+    let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state.clone());
     let mut h = Harness::builder()
         .renderer(gpu)
         .with_size(vec2(1280., 800.))
@@ -27,7 +28,7 @@ fn current_picture_and_transparent_sequence() {
         .with_context_setup(style)
         .build_ui_state(
             studio_ui,
-            Studio::new(path.join("config"), path.join("projects"), None),
+            Studio::new(path.join("config"), path.join("projects"), Some(state)),
         );
     h.state_mut().open(dir.clone());
     h.run_steps(6);
@@ -57,6 +58,31 @@ fn current_picture_and_transparent_sequence() {
     click(&mut h, "透過連番に切り替える");
     h.get_by_label("終わりの時刻を含めず 180 枚");
     capture(&mut h, "透過連番.png");
+    let at = h.get_by_label("書き出しの終わり").rect().center();
+    motion::drag(&mut h, at, at - vec2(100., 0.));
+    let warning = "作品は6秒まであります";
+    h.get_by_label(warning);
+    capture(&mut h, "範囲.png");
+    h.set_size(vec2(860., 600.));
+    capture(&mut h, "範囲-狭い幅.png");
+    click(&mut h, "作品の終わりに合わせる");
+    h.get_by_label("終わりの時刻を含めず 180 枚");
+    assert!(h.query_by_label(warning).is_none());
+    ctrl(&mut h, Key::Z);
+    h.get_by_label(warning);
+    ctrl(&mut h, Key::Z);
+    let project = doc(&h).editor.project();
+    assert!(
+        project
+            .read_value(&project.selected_stage().at("exportRange"))
+            .is_err()
+    );
+    h.get_by_label("終わりの時刻を含めず 180 枚");
+    ctrl(&mut h, Key::Y);
+    h.get_by_label(warning);
+    h.set_size(vec2(1280., 800.));
+    h.run_steps(5);
+    click(&mut h, "作品の終わりに合わせる");
     h.state_mut()
         .doc
         .as_mut()

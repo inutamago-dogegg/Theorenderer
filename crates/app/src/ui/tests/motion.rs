@@ -1095,4 +1095,9 @@ fn end_matches_the_last_exported_frame() {
     assert_eq!(doc(&h).displayed().workspace.time, 0.);
     key(&mut h, Key::ArrowLeft);
     assert_eq!(doc(&h).displayed().workspace.time, 1.);
+    click(&mut h, "書き出す");
+    for format in ["動画（MP4）", "連番（PNG）"] {
+        click(&mut h, format);
+        h.get_by_label("終わりの時刻を含めず 31 枚");
+    }
 }

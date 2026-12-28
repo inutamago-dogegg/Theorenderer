@@ -93,6 +93,15 @@ fn fallback_movie() {
 }
 
 #[test]
+fn movie_frame_boundary() {
+    let mut v = Video::open(&fixture("bt709.mp4"), Cancel::default()).unwrap();
+    assert_eq!(v.at(0.499_999).unwrap().seconds, 0.3);
+    assert_eq!(v.at(0.499_999_7).unwrap().seconds, 0.5);
+    assert_eq!(v.previous().unwrap().unwrap().seconds, 0.3);
+    assert_eq!(v.next_frame().unwrap().unwrap().seconds, 0.5);
+}
+
+#[test]
 fn rotated_movie() {
     for (matrix, range) in [("bt709", "tv"), ("smpte170m", "pc")] {
         let mut v = Video::open(&fixture(&format!("{matrix}.mp4")), Cancel::default()).unwrap();

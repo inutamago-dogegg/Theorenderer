@@ -10,7 +10,7 @@
 
 0. [Theorenderer-Full-Plan.md](docs/Theorenderer-Full-Plan.md)　いま進めている計画。機能をそろえる順番と、機能どうしのつなぎ目
 1. [Theorenderer-Implementation.md](docs/Theorenderer-Implementation.md)　仕様が重なるときの優先順、P0〜P5の開発順と完了条件
-2. [Theorenderer-UX.md](docs/Theorenderer-UX.md)　画面と操作。D42〜D49、D86は確定。D65は未決、D70は推奨案。D62〜D64、D66〜D69、D71の規則は第5節。配置の案は [Theorenderer-Layout.md](docs/Theorenderer-Layout.md)
+2. [Theorenderer-UX.md](docs/Theorenderer-UX.md)　画面と操作。D42〜D49、D86、D87は確定。D65は未決、D70は推奨案。D62〜D64、D66〜D69、D71の規則は第5節。配置の案は [Theorenderer-Layout.md](docs/Theorenderer-Layout.md)
 3. [Theorenderer-Drawing.md](docs/Theorenderer-Drawing.md)、[Theorenderer-Architecture.md](docs/Theorenderer-Architecture.md)、[Theorenderer-AI-and-Project-Format.md](docs/Theorenderer-AI-and-Project-Format.md)
 4. [Theorenderer-Motion.md](docs/Theorenderer-Motion.md)　動きのつけ方と内部データ。D72は仮採用、D73は確定、D74は確定
 5. 必要に応じて [棚の連番画像の保存形式](docs/tasks/theocore-5-shelf-format.md) など `docs/` の残り
