@@ -77,6 +77,8 @@ pub(in crate::ui) struct Ask {
     hidden: BTreeSet<Addr>,
     mode: u8,
     thread: Option<String>,
+    #[cfg(not(test))]
+    connection: Option<ai::Connection>,
     job: Option<Job>,
     pending: Option<Pending>,
     pub(in crate::ui) answer: String,
@@ -124,13 +126,7 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
             .filter(|p| p.extension().is_some_and(|e| e == "reply"))
             .collect();
         a.history.sort();
-        if let Some(path) = a
-            .history
-            .iter()
-            .rev()
-            .find(|p| p.metadata().is_ok_and(|m| m.len() > 0))
-            .cloned()
-        {
+        if let Some(path) = a.history.iter().rev().find(|p| ai::has_reply(p)).cloned() {
             a.restore(&path);
         }
     }
@@ -308,7 +304,7 @@ impl Ask {
                     let cancelled = j.cancel.load(Ordering::Acquire);
                     self.job = None;
                     let path = self.pending.as_ref().unwrap().archive.clone();
-                    if path.metadata().is_ok_and(|m| m.len() > 0) {
+                    if ai::has_reply(&path) {
                         self.history.push(path);
                     }
                     match done {
