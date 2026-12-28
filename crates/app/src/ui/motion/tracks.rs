@@ -3,6 +3,7 @@ pub(super) const EASE: Curve = Curve::Bezier([[0.33, 0.], [0.67, 1.]]);
 pub(super) enum Drag {
     Box(Pos2, Vec<u64>),
     Move(Pos2, Option<f64>, bool),
+    Beat(Pos2, u64),
     Scrub,
 }
 impl State {
@@ -142,7 +143,11 @@ fn tail(p: &Project, k: &Point) -> f64 {
 }
 
 fn motion_end(p: &Project, moved: &[Point]) -> f64 {
-    let mut end = moved.iter().map(|k| tail(p, k)).fold(0., f64::max);
+    let mut end = if moved.is_empty() {
+        points(p).map(|k| tail(p, k)).fold(0., f64::max)
+    } else {
+        moved.iter().map(|k| tail(p, k)).fold(0., f64::max)
+    };
     // 先の節目に結んだ追従も、移した列の末尾まで続く。
     let by_id: std::collections::BTreeMap<_, _> = moved.iter().map(|k| (k.id, k)).collect();
     for k in points(p) {
@@ -158,13 +163,52 @@ fn motion_end(p: &Project, moved: &[Point]) -> f64 {
             .and_then(|id| points(p).find(|v| v.id == id))
             .unwrap_or(k);
         if let Some(last) = p.keys(&source.addr()).last()
-            && let Some(new_last) = by_id.get(&last.id)
+            && let Some(new_last) = by_id
+                .get(&last.id)
+                .copied()
+                .or_else(|| moved.is_empty().then_some(last))
         {
             end = end
                 .max((new_last.time.seconds() + 0.1) / p.motion_factor(k.target, "motion.speed"));
         }
     }
     end
+}
+
+pub(in crate::ui) fn picture_end(p: &Project) -> f64 {
+    use theo_core::eval::dynamics::{HZ, saved};
+    let stage = p.selected_stage();
+    let f = fps(p);
+    // キーと固定した動きは最後のコマを含む。層の終了時刻はその次の境界。
+    let mut last = motion_end(p, &[]);
+    let mut end = duration(p);
+    for layer in p.layers_in(stage) {
+        if let Some(Value::Time(t)) = layer.values.get("end") {
+            end = end.max(t.seconds());
+        }
+        if let Some(Value::Time(t)) = layer.values.get("start") {
+            last = last.max(t.seconds());
+        }
+        if let Some(Value::Frames(frames)) = layer.values.get("frames") {
+            let start = match layer.values.get("start") {
+                Some(Value::Time(t)) => t.seconds(),
+                _ => 0.,
+            };
+            end = end.max(start + frames.iter().map(|(_, t)| t.seconds()).sum::<f64>());
+        }
+    }
+    for kind in [Kind::Object, Kind::Paint, Kind::Cell, Kind::Node] {
+        for i in p.items(kind).filter(|i| i.stage.is_none_or(|s| s == stage)) {
+            if let Some(Value::Time(t)) = i.values.get("end") {
+                end = end.max(t.seconds());
+            }
+            if let Some(Value::Time(t)) = i.values.get("start") {
+                last = last.max(t.seconds());
+            }
+            last = last.max(saved(i, "bake").len().saturating_sub(1) as f64 / HZ);
+        }
+    }
+    end.max(((last * f + 1e-9).floor() + 1.) / f)
 }
 
 pub(super) fn transform(
@@ -423,6 +467,8 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
         );
     }
     let mut hits = vec![];
+    let mut names = vec![];
+
     let scroll_id = res.id.with("rows");
     let mut scroll = ui.data(|s| s.get_temp::<f32>(scroll_id).unwrap_or(0.));
     if let Some(i) = reveal.and_then(|a| rows.iter().position(|row| *row == a)) {
@@ -440,9 +486,10 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
     let tracks = g.with_clip_rect(clip.intersect(body));
     let cursor = x(p.workspace.time);
     g.vline(cursor, y..=r.bottom(), Stroke::new(1.5, RED));
-    let moving_beat = matches!(d.state.motion.drag, Some(Drag::Move(_, None, false)))
-        && d.state.motion.selected.len() == 1
-        && selected(d).first().is_some_and(named);
+    let moving_beat = match &d.state.motion.drag {
+        Some(Drag::Beat(_, id)) => Some(*id),
+        _ => None,
+    };
     let mut select = None;
     for (i, a) in rows.iter().enumerate() {
         let cy = y + i as f32 * 25. + 12. - scroll;
@@ -468,12 +515,7 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
             select = Some(a.0)
         }
         let keys = timeline(d).keys(a);
-        let grabbed = if moving_beat {
-            keys.iter()
-                .position(|k| d.state.motion.selected.contains(&k.id))
-        } else {
-            None
-        };
+        let grabbed = moving_beat.and_then(|id| keys.iter().position(|k| k.id == id));
         let mut label_end = body.left();
         for (index, k) in keys.iter().enumerate() {
             let c = pos2(x(key_time(p, k)), cy);
@@ -508,6 +550,8 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
                     if let Some(start) = left_edge {
                         let rect =
                             Rect::from_min_size(pos2(start, cy - text.size().y * 0.5), text.size());
+                        names.push((k.id, rect.intersect(clip)));
+
                         tracks.rect_filled(rect.expand(1.), 2, PAPER);
                         tracks.galley(rect.min, text, DARK);
                         label_end = rect.right() + 4.;
@@ -543,6 +587,13 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
             ));
         }
     }
+    #[cfg(test)]
+    {
+        d.state.motion.beat_label = names
+            .iter()
+            .find(|(id, _)| d.state.motion.selected.contains(id))
+            .map(|(_, rect)| rect.center());
+    }
     let (lo, hi) = bounds(p, &selected(d));
     // 秒数にかからない位置に置き、伸縮の取っ手と重なるときは取っ手を優先する。
     if lo >= hi || [lo, hi].iter().all(|&t| (x(t) - cursor).abs() >= 8.) {
@@ -571,17 +622,33 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
     if res.clicked() || res.drag_started_by(PointerButton::Primary) {
         let start = ui.input(|i| i.pointer.press_origin()).unwrap_or(q);
         let mods = ui.input(|i| i.modifiers);
+        let hit = hits
+            .iter()
+            .filter(|(_, c)| clip.contains(start) && c.distance(start) < 9.)
+            .min_by(|(_, a), (_, b)| a.distance(start).total_cmp(&b.distance(start)))
+            .map(|v| v.0)
+            .or_else(|| names.iter().find(|(_, r)| r.contains(start)).map(|v| v.0));
         let edge = [(lo, hi), (hi, lo)].into_iter().find(|(t, _)| {
-            lo < hi && (x(*t) - start.x).abs() < 7. && (start.y - y + 3.).abs() < 6.
+            hit.is_none()
+                && lo < hi
+                && (x(*t) - start.x).abs() < 7.
+                && (start.y - y + 3.).abs() < 6.
         });
         m.drag = Some(if let Some((_, pivot)) = edge {
             Drag::Move(start, Some(pivot), false)
-        } else if start.y < y {
+        } else if hit.is_none() && start.y < y {
             Drag::Scrub
-        } else if let Some(&(id, _)) = hits.iter().find(|(_, c)| c.distance(start) < 9.) {
-            if !res.clicked() && !mods.alt && points(p).any(|k| k.id == id && named(k)) {
+        } else if let Some(id) = hit
+            && !res.clicked()
+            && !mods.alt
+            && points(p).any(|k| k.id == id && named(k))
+        {
+            if m.selected.len() <= 1 {
                 m.selected = vec![id];
-            } else if !m.selected.contains(&id) {
+            }
+            Drag::Beat(start, id)
+        } else if let Some(id) = hit {
+            if !m.selected.contains(&id) {
                 if !mods.shift {
                     m.selected.clear()
                 }
@@ -610,6 +677,21 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
                     if area.contains(c) && !m.selected.contains(&id) {
                         m.selected.push(id)
                     }
+                }
+            }
+            Some(Drag::Beat(start, id)) => {
+                let delta = ((q.x - start.x) / drag_px) as f64;
+                let key = points(p).find(|k| k.id == *id).cloned();
+                if let Some(key) = key {
+                    transform(
+                        d,
+                        vec![key],
+                        delta,
+                        None,
+                        false,
+                        true,
+                        ui.input(|i| i.modifiers.shift),
+                    );
                 }
             }
             Some(Drag::Move(start, pivot, copy)) if !res.clicked() => {

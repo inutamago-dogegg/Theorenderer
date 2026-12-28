@@ -73,6 +73,7 @@ pub(super) fn fields(m: &mut Fields) {
             flag(Stage, "illustrated", "絵のような陰影", false),
             link(Stage, "camera", "完成画面のカメラ", Camera),
             link(Stage, "sky", "空", Sky),
+            field(Stage, "exportRange", "書き出す範囲", Type::Vec2),
             field(Stage, "duration", "長さ", Type::Time),
             link(Object, "parent", "親", Object),
             flag(Object, "visible", "表示", true).animated(),
