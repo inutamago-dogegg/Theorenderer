@@ -50,6 +50,8 @@ const RED: Color32 = Color32::from_rgb(206, 49, 29);
 const PAPER: Color32 = Color32::from_rgb(237, 234, 230);
 const PANEL: Color32 = Color32::from_rgb(212, 208, 200);
 fn setup() -> egui_wgpu::WgpuSetup {
+    #[cfg(test)]
+    render::wait_in_tests();
     let mut setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup.instance_descriptor.backends = render::BACKENDS;
     if render::warp_only() {

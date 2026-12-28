@@ -8,6 +8,8 @@ pub mod lettering;
 mod nodes;
 mod order;
 pub use drawing::brush_tip;
+#[doc(hidden)]
+pub use order::wait_in_tests;
 mod passes;
 mod placement;
 pub mod scene;

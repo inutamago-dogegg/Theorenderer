@@ -5,6 +5,12 @@ use std::time::{Duration, Instant};
 // 別の Device でも同じソフト描画器を使う。期限は画面が閉じた場合の保険。
 static CPU: Mutex<Option<Instant>> = Mutex::new(None);
 static REDRAW: AtomicBool = AtomicBool::new(false);
+static WAIT: AtomicBool = AtomicBool::new(false);
+/// 試験では一つのプロセスで多くの画面が同時に動く。飛ばさずに順番を待たせる。
+#[doc(hidden)]
+pub fn wait_in_tests() {
+    WAIT.store(true, Ordering::Relaxed);
+}
 
 pub(crate) struct Turn(Option<MutexGuard<'static, Option<Instant>>>);
 
@@ -29,6 +35,11 @@ pub(crate) fn background(cpu: bool) -> Turn {
 pub(crate) fn screen(cpu: bool) -> Option<Turn> {
     if !cpu {
         return Some(Turn(None));
+    }
+    if WAIT.load(Ordering::Relaxed) {
+        let mut turn = CPU.lock().unwrap_or_else(|e| e.into_inner());
+        *turn = None;
+        return Some(Turn(Some(turn)));
     }
     let mut turn = match CPU.try_lock() {
         Ok(turn) => turn,
