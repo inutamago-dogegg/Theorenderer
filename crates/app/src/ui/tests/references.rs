@@ -774,6 +774,8 @@ fn references_search_png() {
     click(&mut h, "色・明るさ・好みで絞る");
     h.run_steps(15);
     capture(&mut h, "filters-narrow");
+    // 条件と記録を開いても、道具の下で絵を見比べられる。
+    assert!(h.get_by_label("資料の情報").rect().bottom() + 136. <= 762.);
     click(&mut h, "色・明るさ・好みで絞る");
     h.run_steps(15);
     view(&mut h, "作品に重ねる");
@@ -1622,6 +1624,12 @@ fn references_record_button_is_distinct_from_writing() {
 #[test]
 fn references_gallery_png() {
     let mut first = art();
+    // 名前は空白で区切って部分一致する。「横長 1」は「横長 100」にも
+    // 当たるので、先頭の絵だけ緑の濃淡にして色名でも探せるようにする。
+    for pixel in first.pixels_mut() {
+        let light = pixel.g();
+        *pixel = Color32::from_rgb(light / 3, light, light / 2);
+    }
     first[(0, 0)] = Color32::from_rgb(41, 77, 129);
     let mut sky_colors = vec![first[(0, 0)].to_array()];
     let mut h = picture_harness_with(first);
@@ -1709,6 +1717,8 @@ fn references_gallery_png() {
             .len(),
         100
     );
+    assert!(rows[0].1.starts_with("緑・横長"));
+    assert!(!rows[99].1.contains("緑・横長"));
     let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
     fs::create_dir_all(&out).unwrap();
     for (label, width, index) in [
@@ -1786,6 +1796,42 @@ fn references_gallery_png() {
                 .references
                 .thumbnail_id(*id, doc(&h).editor.project())
         );
+        if label != "expanded" {
+            if label == "narrow" {
+                click(&mut h, "色・明るさ・好みで絞る");
+            }
+            let search = h.get_by_label("資料を探す").rect();
+            let add = h.get_by_label("画像や動画を追加").rect();
+            let last = &rows[99].1;
+            h.get_by_label(last).scroll_to_me();
+            let start = Instant::now();
+            loop {
+                let before = h.get_by_label(last).rect();
+                h.step();
+                let after = h.get_by_label(last).rect();
+                if after == before && after.bottom() <= 800. && after.top() > search.bottom() {
+                    break;
+                }
+                assert!(start.elapsed() < Duration::from_secs(20), "{after:?}");
+            }
+            wait(&mut h, |app| {
+                let d = app.doc.as_ref().unwrap();
+                d.state.references.thumbnails_idle()
+                    && d.state
+                        .references
+                        .thumbnail_ready(rows[99].0, d.editor.project())
+            });
+            assert_eq!(search, h.get_by_label("資料を探す").rect());
+            assert_eq!(add, h.get_by_label("画像や動画を追加").rect());
+            let first_visible = h.get_by_label(&rows[97].1).rect();
+            let above = if label == "narrow" {
+                "採った色や、記録した配色・光の値から探します。"
+            } else {
+                "色・明るさ・好みで絞る"
+            };
+            assert!(first_visible.top() >= h.get_by_label(above).rect().bottom());
+            assert!(h.get_by_label(last).rect().bottom() <= 800.);
+        }
         drain(&h);
         let image = h.render().unwrap();
         assert_eq!(image.dimensions(), (width as u32, 800));
@@ -1798,6 +1844,27 @@ fn references_gallery_png() {
         image
             .save(dir.join(format!("gallery-{label}.png")))
             .unwrap();
+        if label == "wide" {
+            // 一番下から先頭に戻らず、別の資料を名前で探し直せる。
+            click(&mut h, "資料を探す");
+            h.event(Event::Text(rows[0].1.clone()));
+            let start = Instant::now();
+            while h.query_by_label(&rows[99].1).is_some() {
+                assert!(start.elapsed() < Duration::from_secs(20));
+                h.step();
+            }
+            // 結果が一件に減った直後は、まだ末尾の送り位置で描かれている。
+            loop {
+                let result = h.get_by_label(&rows[0].1).rect();
+                let above = h.get_by_label("すべての資料に戻る").rect();
+                if result.top() >= above.bottom() && result.bottom() <= 762. {
+                    break;
+                }
+                assert!(start.elapsed() < Duration::from_secs(20), "{result:?}");
+                h.step();
+            }
+            click(&mut h, "すべての資料に戻る");
+        }
         if label == "expanded" {
             // 隣の行を越えた所に挿入線が出る。Esc で順は変わらない。
             let below = rect.center().y < 400.;
