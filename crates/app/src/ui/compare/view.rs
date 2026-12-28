@@ -4,11 +4,11 @@ const SMALL: u8 = 1;
 const GRAY: u8 = 2;
 const MIRROR: u8 = 4;
 const BLUR: u8 = 8;
-const MODES: [(Key, u8, &str); 4] = [
-    (Key::N, SMALL, "小さく"),
-    (Key::G, GRAY, "白黒"),
-    (Key::M, MIRROR, "左右逆"),
-    (Key::J, BLUR, "ぼかす"),
+const MODES: [(&str, u8, &str); 4] = [
+    ("small", SMALL, "小さく"),
+    ("gray", GRAY, "白黒"),
+    ("mirror", MIRROR, "左右逆"),
+    ("blur", BLUR, "ぼかす"),
 ];
 
 #[derive(Default)]
@@ -16,7 +16,7 @@ pub(in crate::ui) struct View {
     pub(in crate::ui) camera: Option<(f32, Vec2)>,
     fixed: u8,
     pub(in crate::ui) panels: bool,
-    held: [Option<f64>; 4],
+    held: [Option<(f64, Key)>; 4],
     peek: u8,
     last: u8,
     stroke: Option<ModeView>,
@@ -48,49 +48,32 @@ impl View {
             self.last = self.fixed
         }
     }
-    pub(in crate::ui) fn keys(&mut self, ctx: &Context, motion_open: bool) {
-        ctx.input(|i| {
-            for (index, (key, bit, _)) in MODES.into_iter().enumerate() {
-                // 時間欄では J で前のキーへ移る。離したときもぼかしを切り替えない。
-                if motion_open && key == Key::J {
-                    self.held[index] = None;
-                    continue;
-                }
-                let pressed = i.events.iter().any(|event| match event {
-                    Event::Key {
-                        key: k,
-                        pressed: true,
-                        repeat: false,
-                        modifiers,
-                        ..
-                    } => *k == key && modifiers.is_none(),
-                    _ => false,
-                });
-                if pressed {
-                    self.held[index] = Some(i.time);
-                }
-                if let Some(start) = self.held[index]
-                    && !i.key_down(key)
-                {
-                    self.held[index] = None;
-                    if i.key_released(key) && i.time - start < 0.3 {
-                        self.toggle(bit)
-                    }
-                }
-            }
-        });
+    pub(in crate::ui) fn toggle_id(&mut self, id: &str) {
+        if let Some((_, bit, _)) = MODES.into_iter().find(|m| m.0 == id) {
+            self.toggle(bit)
+        }
+    }
+    pub(in crate::ui) fn hold(&mut self, id: &str, key: Key, ctx: &Context) {
+        if let Some(index) = MODES.iter().position(|m| m.0 == id) {
+            self.held[index] = Some((ctx.input(|i| i.time), key))
+        }
     }
     pub(in crate::ui) fn release(&mut self, ctx: &Context) {
         ctx.input(|i| {
             if !i.pointer.secondary_down() || !i.focused {
                 self.peek = 0
             }
-            for (held, (key, _, _)) in self.held.iter_mut().zip(MODES) {
-                if !i.focused || (!i.key_down(key) && !i.key_released(key)) {
-                    *held = None
+            for (index, (_, bit, _)) in MODES.into_iter().enumerate() {
+                if let Some((start, key)) = self.held[index]
+                    && (!i.focused || !i.key_down(key))
+                {
+                    self.held[index] = None;
+                    if i.focused && i.key_released(key) && i.time - start < 0.3 {
+                        self.toggle(bit)
+                    }
                 }
             }
-        });
+        })
     }
     pub(in crate::ui) fn reset(&mut self) {
         self.stroke = None;
@@ -112,7 +95,7 @@ impl View {
             ui.ctx().request_repaint();
         }
     }
-    pub(in crate::ui) fn menu(&mut self, ui: &mut Ui) {
+    pub(in crate::ui) fn menu(&mut self, ui: &mut Ui, motion_open: bool) {
         ui.menu_button(
             if self.mode().active() {
                 "眺める ●"
@@ -126,7 +109,11 @@ impl View {
                         .add(
                             Button::new(label)
                                 .selected(self.mode().0 & bit != 0)
-                                .shortcut_text(key.name()),
+                                .shortcut_text(if key == "blur" && motion_open {
+                                    String::new()
+                                } else {
+                                    bindings::label(ui.ctx(), key)
+                                }),
                         )
                         .clicked()
                     {

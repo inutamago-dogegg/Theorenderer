@@ -141,6 +141,9 @@ fn reference_attachment_requires_confirmation_and_can_be_removed() {
     assert_eq!(doc(&h).state.compare.ask.confirmed_picture(), Some(true));
     click(&mut h, "絵を外す");
     assert_eq!(doc(&h).state.compare.ask.confirmed_picture(), None);
+    key(&mut h, Key::Num2);
+    assert_eq!(doc(&h).screen_id(), "canvas");
+    assert!(doc(&h).state.compare.ask.open);
 }
 
 #[test]
@@ -386,6 +389,7 @@ fn references_attachment_png() {
     key(&mut h, Key::Num2);
     click(&mut h, "AIに頼む");
     key(&mut h, Key::Num2);
+    assert_eq!(doc(&h).screen_id(), "references");
     h.run_steps(5);
     scroll_click(&mut h, "今の資料を確認する");
     wait(&mut h, |app| {

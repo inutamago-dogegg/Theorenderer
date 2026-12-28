@@ -68,6 +68,10 @@ impl State {
         self.focus = None;
         self.pictures.side_by_side();
     }
+    pub(super) fn fit(&mut self) {
+        self.pictures.zoom = 1.;
+        self.pictures.pan = Vec2::ZERO;
+    }
     pub(super) fn zoom(&self) -> f32 {
         if self.pictures.zoom == 0. {
             1.

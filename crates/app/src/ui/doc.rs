@@ -633,10 +633,16 @@ impl Doc {
             ui.scope_builder(
                 UiBuilder::new().max_rect(Rect::from_min_size(pos, vec2(92., 24.))),
                 |ui| {
-                    Frame::new()
-                        .fill(DARK)
-                        .inner_margin(3)
-                        .show(ui, |ui| ui.colored_label(WHITE, "Tabで戻す"));
+                    Frame::new().fill(DARK).inner_margin(3).show(ui, |ui| {
+                        ui.colored_label(WHITE, {
+                            let key = bindings::label(ui.ctx(), "solo");
+                            if key.is_empty() {
+                                "作品だけを表示".into()
+                            } else {
+                                format!("{key}で戻す")
+                            }
+                        })
+                    });
                 },
             );
             return;
@@ -740,17 +746,21 @@ impl Doc {
                 (
                     true,
                     Icon::Undo,
-                    shortcut!("元に戻す ", "Z"),
+                    bindings::hint(ui.ctx(), "元に戻す ", "undo"),
                     self.editor.can_undo(),
                 ),
                 (
                     false,
                     Icon::Redo,
-                    shortcut!("やり直す ", "Y"),
+                    bindings::hint(ui.ctx(), "やり直す ", "redo")
+                        .split(" / ")
+                        .next()
+                        .unwrap()
+                        .to_owned(),
                     self.editor.can_redo(),
                 ),
             ] {
-                if icon(ui, kind, label, enabled).clicked() && enabled {
+                if icon(ui, kind, &label, enabled).clicked() && enabled {
                     self.history(undo);
                 }
             }
@@ -766,13 +776,18 @@ impl Doc {
             if matches!(self.screen_id(), "canvas" | "scene") {
                 scene::add_menu(self, ui);
             }
-            self.state.compare.view.menu(ui);
+            self.state.compare.view.menu(ui, self.state.motion.open);
 
             if self.screen_id() == "compare" {
                 self.state.compare.toolbar(ui);
                 return;
             }
-            if !self.state.compare.view.mode().small() && ui.button("全体を表示").clicked() {
+            if !self.state.compare.view.mode().small()
+                && ui
+                    .button("全体を表示")
+                    .on_hover_text(bindings::label(ui.ctx(), "fit"))
+                    .clicked()
+            {
                 self.fit()
             }
             if self.screen_id() == "scene" {
@@ -1322,15 +1337,19 @@ impl Doc {
                     ]);
                 for (key, name, tool, mode) in tools {
                     let scene = self.screen_id() == "scene";
-                    let label = if matches!(key, Key::E | Key::R) && scene != tool.is_none() {
+                    let id = tool.map_or(["move", "rotate", "scale"][mode], |t| t.id);
+                    let binding = bindings::label(ui.ctx(), id);
+                    let label = if binding.is_empty() {
+                        name.into()
+                    } else if matches!(key, Key::E | Key::R) && scene != tool.is_none() {
                         format!(
                             "{}（{}で{}）",
                             name,
                             if scene { "描画中" } else { "3D操作中" },
-                            key.name()
+                            binding
                         )
                     } else {
-                        format!("{}（{}）", name, key.name())
+                        format!("{}（{}）", name, binding)
                     };
                     let active = if scene {
                         tool.is_none() && self.state.scene.mode == mode

@@ -6,6 +6,8 @@ type Values = BTreeMap<String, Value>;
 #[derive(Default)]
 pub(super) struct State {
     edit: Option<(u64, String)>,
+    finish: bool,
+    save: bool,
     pending: Option<(Layer, usize)>,
     focus: bool,
     range: Option<(u64, [f64; 2])>,
@@ -274,6 +276,14 @@ fn format_photo(ui: &mut Ui, v: &mut Values) {
 }
 
 impl Doc {
+    pub(in crate::ui) fn editing_letters(&self) -> bool {
+        self.state.drawing.lettering.edit.is_some()
+    }
+    pub(in crate::ui) fn letter_action(&mut self, id: &str) {
+        let s = &mut self.state.drawing.lettering;
+        s.finish = id == "finish-text";
+        s.save = id == "save";
+    }
     pub(super) fn entering_title(&self) -> bool {
         self.state.drawing.lettering.pending.is_some()
     }
@@ -452,13 +462,8 @@ impl Doc {
                 state.range = None;
                 ui.memory_mut(|m| m.request_focus(widget));
             }
-            let finish = ui.input_mut(|i| {
-                i.consume_key(Modifiers::COMMAND, Key::Enter)
-                    || i.consume_key(Modifiers::CTRL, Key::Enter)
-            });
-            let save = ui.input_mut(|i| {
-                i.consume_key(Modifiers::COMMAND, Key::S) || i.consume_key(Modifiers::CTRL, Key::S)
-            });
+            let finish = std::mem::take(&mut state.finish);
+            let save = std::mem::take(&mut state.save);
             let output = ui
                 .scope_builder(UiBuilder::new().max_rect(rect), |ui| {
                     TextEdit::multiline(&mut draft)
