@@ -3904,6 +3904,7 @@ dependencies = [
  "eframe",
  "egui_dock",
  "egui_kittest",
+ "getrandom 0.3.4",
  "glam",
  "image",
  "libc",
