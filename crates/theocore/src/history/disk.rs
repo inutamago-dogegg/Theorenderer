@@ -411,6 +411,13 @@ impl Disk {
         self.cache.drain(..).collect()
     }
 
+    pub(super) fn open_pack(&self, dir: &Path, key: &str) -> Result<Arc<Files>> {
+        if let Some((_, files)) = self.cache.iter().find(|(k, _)| k == key) {
+            return Ok(Arc::clone(files));
+        }
+        pack(&dir.join(format!("{key}.pack"))).map(Arc::new)
+    }
+
     pub fn add(
         &mut self,
         dir: &Path,
