@@ -37,6 +37,20 @@ fn formats_and_content_probe() {
     assert_eq!(Reader::open(&p).unwrap().info.rate, 44100);
 }
 #[test]
+fn vorbis_rewind_matches_first_page() {
+    let mut r = Reader::open(Path::new("fixtures/wave.ogg")).unwrap();
+    let mut first = Vec::new();
+    while let Some(frame) = r.next().unwrap() {
+        first.push([frame[0], frame[1]]);
+    }
+    assert_eq!(first.len(), 22050);
+    r.seek(0).unwrap();
+    for (i, expected) in first.iter().enumerate() {
+        assert_eq!(r.next().unwrap().unwrap(), &expected[..], "frame {i}");
+    }
+    assert!(r.next().unwrap().is_none());
+}
+#[test]
 fn seek_matches_continuous_decode() {
     for ext in ["wav", "flac", "ogg", "mp3", "m4a"] {
         let path = format!("fixtures/wave.{ext}");

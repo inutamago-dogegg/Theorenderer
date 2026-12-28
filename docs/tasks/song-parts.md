@@ -13,6 +13,8 @@
 
 ## 確かめ方
 
+同じ所を聴き直せるか、先頭から続けて読んだ音と途中へ移動して読んだ音を比べる。Ogg Vorbis は先頭に補正があるとき、初回も補正量が分かってから先頭を読み直す。音声が1ページに収まる自作波で、巻き戻しの前後で左右の全標本が一致するかも調べる。
+
 Windows（WASAPI）、Mac（CoreAudio）、Linux（ALSA）はいずれも組み立て未検証。Rust の宣言は Symphonia 1.53、CPAL 1.85、rodio 1.87。取得済みの encoding_rs 0.8.44 に合わせ、この部品は1.88以上。Linux は libasound2-dev と pkg-config が要る。
 
 `cargo test -p theo-song measure_ -- --ignored --nocapture --test-threads=1` で自作波を一形式ずつ生成する。10分のうち598秒への移動から最初の標本まで、先頭から0.25秒後と598秒から0.4秒後だけに置く目印のずれ、全曲の波形計算時間、Rust ヒープの増加の最大値はすべて未測定。機器は開かない。ヒープには試験自体を含み、別プロセスの FFmpeg と OS のキャッシュは含まない。

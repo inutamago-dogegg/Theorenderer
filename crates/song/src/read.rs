@@ -7,7 +7,7 @@ use std::{
 use symphonia::{
     core::{
         audio::SampleBuffer,
-        codecs::{CODEC_TYPE_MP3, Decoder},
+        codecs::{CODEC_TYPE_MP3, CODEC_TYPE_VORBIS, Decoder},
         errors::Error as DecodeError,
         formats::{FormatOptions, FormatReader, SeekMode, SeekTo},
         io::MediaSourceStream,
@@ -164,6 +164,19 @@ impl Reader {
             frames,
             title,
         };
+        // Symphonia 0.5.5 は最初の音声ページを読み込んだ後に先頭の遅延を調べる。
+        // 初回も巻き戻し時と同じ位置で余分な標本を除く。
+        if c.codec == CODEC_TYPE_VORBIS && c.delay.unwrap_or(0) > 0 {
+            p.format
+                .seek(
+                    SeekMode::Accurate,
+                    SeekTo::TimeStamp {
+                        ts: 0,
+                        track_id: id,
+                    },
+                )
+                .map_err(error)?;
+        }
         let mut r = Self {
             info,
             format: p.format,
