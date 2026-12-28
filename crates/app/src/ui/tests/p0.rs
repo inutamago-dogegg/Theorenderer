@@ -1891,7 +1891,9 @@ fn audit_home() {
     fs::write(config.join("recent.json"), b"bad").unwrap();
     let mut h = harness(&base);
     h.run_steps(3);
-    h.get_by_label("最近開いた作品の一覧を読み込めません。作品フォルダを開いてください。");
+    assert!(h.state().list_error);
+    assert!(h.state().recent.is_empty());
+    h.get_by_label("作品フォルダを開く");
     assert!(h.query_by_label("最近開いた作品はありません").is_none());
     assert_eq!(fs::read(config.join("recent.json")).unwrap(), b"bad");
 }

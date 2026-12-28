@@ -502,7 +502,7 @@ impl Doc {
                         self.saved_at = stamp(&self.path);
                     }
                     self.status = if *mode == Mode::Save {
-                        format!("{} に保存しました", self.saved_at)
+                        format!("最終保存　{}", self.saved_at)
                     } else {
                         String::new()
                     };
@@ -511,7 +511,7 @@ impl Doc {
                     let title = &self.editor.project().name;
                     let what =
                         if *mode == Mode::Create && e.kind() == std::io::ErrorKind::AlreadyExists {
-                            "同じ名前のフォルダがあります。別の作品名を入力してください"
+                            "同じ名前のフォルダがあります。作品名を変えてください"
                         } else if *mode == Mode::Recovery {
                             "続きを自動保存できません"
                         } else if *mode == Mode::Create {
@@ -525,16 +525,12 @@ impl Doc {
                         e.to_string()
                     } else if *mode == Mode::Recovery && self.error.contains("を保存できません")
                     {
-                        format!(
-                            "「{title}」を保存できません。保存と自動保存の両方に失敗しました。{}",
-                            reason(&e)
-                        )
+                        format!("「{title}」の保存と自動保存に失敗しました。{}", reason(&e))
                     } else {
                         format!(
                             "{what}。{}",
                             if e.kind() == std::io::ErrorKind::PermissionDenied {
-                                "この場所には保存できません。別の保存先を選んでください。"
-                                    .to_string()
+                                "別の保存先を選んでください。".to_string()
                             } else {
                                 reason(&e)
                             }
@@ -1062,10 +1058,7 @@ impl Doc {
             if !l.visible {
                 self.attempted = pos;
                 self.hidden = Some(l.id);
-                self.error = format!(
-                    "「{}」は非表示です。表示するか、別のレイヤーを選んでください。",
-                    l.name
-                );
+                self.error = format!("「{}」は非表示です。", l.name);
                 return;
             }
             match if self.state.drawing.mode == "grid" {

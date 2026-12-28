@@ -93,7 +93,7 @@ pub(super) fn load(config: &Path) -> io::Result<(Vec<Recent>, String)> {
             }
         }
         let message = if backup.is_some() {
-            "最近開いた作品の一覧が壊れていたので、空にしました。作品は消えていません。作品フォルダを開いてください。"
+            "最近開いた作品の一覧を読み込めません。"
         } else {
             ""
         };
@@ -254,11 +254,11 @@ fn move_error(name: &str, e: MoveIssue) -> String {
         _ => "この場所ではごみ箱が使えません。",
     };
     let name = short(name);
-    format!("「{name}」をごみ箱に移せません。{why}作品は残っています。")
+    format!("「{name}」をごみ箱に移せません。{why}")
 }
 fn locked(name: &str, action: &str) -> String {
     let name = short(name);
-    format!("「{name}」は別のウィンドウで開いています。閉じてから{action}してください。")
+    format!("「{name}」を別のウィンドウで閉じてから{action}してください。")
 }
 fn wait(job: &MoveJob) -> works::Outcome {
     loop {
@@ -495,10 +495,10 @@ impl Studio {
         let (color, text) = if !self.error.is_empty() && self.dialog.is_none() {
             (RED, self.error.clone())
         } else if self.list_error {
-            let text = "最近開いた作品の一覧を読み込めません。作品フォルダを開いてください。";
+            let text = "最近開いた作品の一覧を読み込めません。";
             (RED, text.into())
         } else if let Some(r) = removed {
-            let text = format!("「{}」をごみ箱に移動しました", short(&r.card.name));
+            let text = format!("ごみ箱　「{}」", short(&r.card.name));
             (ui.visuals().text_color(), text)
         } else {
             return;
@@ -532,13 +532,11 @@ impl Studio {
             }
             Err(MoveIssue::Occupied) => {
                 self.error = format!(
-                    "元の場所に「{}」と同じ名前の物があります。名前を変えてから、もう一度「元に戻す」を押してください。",
+                    "元の場所に同名の「{}」があります。先にそちらの名前を変えてください。",
                     short(&r.card.name)
                 )
             }
-            Err(_) => {
-                self.error = "元の場所に戻せません。ごみ箱と保存先を確認してください。".into()
-            }
+            Err(_) => self.error = "ごみ箱から元の場所に戻せません。".into(),
         }
     }
 }

@@ -272,17 +272,17 @@ pub(super) fn validate_glb(file: &storage::AssetFile) -> Result<(), String> {
         .and_then(|mut f| f.read_to_end(&mut bytes))
         .is_err()
     {
-        return Err(
-            "立体を読み込めません。作品はそのままです。元のGLBを選び直してください。".into(),
-        );
+        return Err("立体を読み込めません。GLBを選び直してください。".into());
     }
     let model = render::scene::Model::read(&bytes, 0, 0.);
     if model.is_empty() {
         if model.warnings.is_empty() {
-            return Err("GLBに表示できる面がありません。作品はそのままです。立体を選び、三角形の面を含めて書き出し直してください。".into());
+            return Err(
+                "GLBに表示できる面がありません。三角形の面を含めて書き出し直してください。".into(),
+            );
         }
         return Err(format!(
-            "GLBの立体を読めません（{}）。作品はそのままです。圧縮を切り、三角形の面と画像を含めて書き出し直してください。",
+            "GLBの立体を読み込めません（{}）。",
             model.warnings.join("、")
         ));
     }
@@ -297,7 +297,7 @@ fn import_map(d: &mut Doc, path: PathBuf, targets: Vec<theo_core::Addr>) {
             .is_err()
             || !render::scene::valid_image(&bytes)
         {
-            return Err("画像を読めません。別のPNGかJPEGを選んでください".into());
+            return Err("画像を読み込めません。別のPNGかJPEGを選んでください。".into());
         }
         Ok(())
     })
@@ -608,7 +608,7 @@ pub(super) fn escape(d: &mut Doc) {
         d.select(group)
     }
 }
-const NEED_OBJECT: &str = "「追加」から動かす物を置いてください。";
+const NEED_OBJECT: &str = "動かす物を追加";
 
 pub(super) fn activate(d: &mut Doc, mode: usize) {
     d.cancel_mark();
@@ -678,7 +678,7 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                 return;
             }
             if ids.is_empty() {
-                ui.label("絵か一覧で物を選ぶ");
+                ui.label("物を選ぶ");
                 return;
             }
             if ids.len() > 1 {
@@ -1216,7 +1216,7 @@ impl State {
             work,
         });
         if !missing.is_empty() {
-            return Err("読み込めない立体があります。配置は残っています。一覧で選び、GLBを差し替えてください。".into());
+            return Err("立体の読み込みに失敗しました。一覧からGLBを差し替えてください。".into());
         }
         Ok(())
     }
@@ -1446,21 +1446,6 @@ pub(super) fn toolbar(d: &mut Doc, ui: &mut Ui) {
     if !d.state.groups.is_empty() && ui.button("組の外へ").clicked() {
         escape(d)
     }
-    if ui.available_width() < 265. {
-        return;
-    }
-    if d.state.scene.drag.is_some() {
-        ui.label("Ctrlで刻む　Escで戻す");
-    } else if d.state.scene.side {
-        let key = bindings::label(ui.ctx(), "focus-object");
-        let mut help = String::from("Alt＋ドラッグで周回　中ドラッグで平行移動");
-        if !key.is_empty() {
-            help.push_str(&format!("　{key}で選択へ"));
-        }
-        ui.label(help);
-    } else {
-        ui.label("Alt＋ホイールで手前・奥へ　Shiftで選び足す");
-    }
 }
 fn draw_image(d: &mut Doc, ui: &mut Ui, keys: bool) {
     let (area, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
@@ -1523,7 +1508,7 @@ fn draw_image(d: &mut Doc, ui: &mut Ui, keys: bool) {
         ui.painter().text(
             area.center(),
             Align2::CENTER_CENTER,
-            "「追加」から形を置く",
+            "「追加」",
             FontId::proportional(16.),
             WHITE,
         );

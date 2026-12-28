@@ -22,7 +22,7 @@ pub(super) fn bar(
 ) -> Option<f64> {
     if let Some(mut job) = s.baking.take() {
         if job.stamp != stamp {
-            s.message="作品が変わったため固定を中止しました。変更は残っています。もう一度固定してください。".into();
+            s.message = "作品が変わりました。もう一度固定してください。".into();
         } else if job
             .task
             .as_ref()
@@ -30,11 +30,7 @@ pub(super) fn bar(
         {
             match job.task.take().unwrap().join() {
                 Ok(Ok(ops)) => ch.ops.extend(ops),
-                _ => {
-                    s.message =
-                        "固定できません。前の動きは残っています。入力と長さを確認してください。"
-                            .into()
-                }
+                _ => s.message = "動きの固定に失敗しました。".into(),
             }
         } else {
             ui.horizontal(|ui| {
@@ -155,10 +151,7 @@ pub(super) fn bar(
                     });
                     ui.ctx().request_repaint()
                 }
-                Err(_) => {
-                    s.message =
-                        "固定を始められません。動きは残っています。もう一度お試しください。".into()
-                }
+                Err(_) => s.message = "動きの固定を始められません。".into(),
             }
         }
         if action(ui, "終わりへ") {

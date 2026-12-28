@@ -124,7 +124,7 @@ fn search(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame, origin: P
                     })
                     .collect();
                 if list.is_empty() {
-                    ui.label("該当する計算がありません。別の言葉で探してください。");
+                    ui.label("一致する計算がありません。");
                     return;
                 }
                 let key = |k| ui.input(|i| i.key_pressed(k));
@@ -456,10 +456,6 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
         }
         if !s.message.is_empty() {
             ui.colored_label(ui.visuals().error_fg_color, &s.message);
-        } else if nodes.is_empty() && targets.is_empty() {
-            ui.weak("設定で動かしたい値の「計算で動かす」を押します");
-        } else if nodes.is_empty() {
-            ui.weak("丸から線を引いて、空いた所で離します");
         }
     });
     let rect = ui.available_rect_before_wrap();
@@ -799,8 +795,6 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
             {
                 ch.ops.push(Op::Remove(*w))
             }
-        } else {
-            label(&p, at + vec2(12., 62.) * z, "丸から線を引く", z * 0.85)
         }
     }
     let mut near = None;
@@ -898,9 +892,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
                     if !down && rect.contains(pointer) && pointer.distance(at) > 8. {
                         if let Some(b) = near {
                             if b.out == a.out {
-                                s.message =
-                                    "右の出力と左の入力をつないでください。元の線は残っています。"
-                                        .into()
+                                s.message = "右の出力と左の入力をつないでください。".into()
                             } else {
                                 let (src, dst) = if a.out { (&*a, &b) } else { (&b, &*a) };
                                 if src.color == dst.color {

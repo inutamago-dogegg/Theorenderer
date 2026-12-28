@@ -209,7 +209,15 @@ fn registered_job_history_conflict_and_close() {
     d.editor.workspace().selected = removed.1;
     d.edit(Edit::Delete);
     wait(&mut h, |s| s.doc.as_ref().unwrap().jobs.is_empty());
-    assert!(doc(&h).error.contains("対象を確認"), "{}", doc(&h).error);
+    assert!(!doc(&h).error.is_empty());
+    assert!(
+        doc(&h)
+            .editor
+            .project()
+            .layers()
+            .iter()
+            .all(|layer| layer.uid() != removed)
+    );
     assert_eq!(doc(&h).editor.project().layers()[0].name, original);
     let d = h.state_mut().doc.as_mut().unwrap();
     d.start_job("別作品", work);
@@ -217,6 +225,7 @@ fn registered_job_history_conflict_and_close() {
     other.state_mut().doc.as_mut().unwrap().jobs = std::mem::take(&mut d.jobs);
     wait(&mut other, |s| s.doc.as_ref().unwrap().jobs.is_empty());
     assert!(doc(&other).error.contains("別の作品"));
+    assert_eq!(doc(&h).editor.project().layers()[0].name, original);
     assert_eq!(doc(&other).editor.project().layers()[0].name, original);
     h.state_mut()
         .doc
@@ -225,6 +234,7 @@ fn registered_job_history_conflict_and_close() {
         .start_job("失敗例", |_| Err("読み取れません".into()));
     wait(&mut h, |s| s.doc.as_ref().unwrap().jobs.is_empty());
     assert!(doc(&h).error.contains("読み取れません"));
+    assert_eq!(doc(&h).editor.project().layers()[0].name, original);
     let (tx, rx) = std::sync::mpsc::channel();
     h.state_mut()
         .doc

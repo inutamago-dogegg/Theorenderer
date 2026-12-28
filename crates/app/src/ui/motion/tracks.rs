@@ -31,7 +31,7 @@ pub(super) fn selected(d: &Doc) -> Vec<Point> {
         .cloned()
         .collect()
 }
-const COLLISION: &str = "キーを置けません。元の位置に残しました。空いているコマへ移してください。";
+const COLLISION: &str = "キーを空いているコマへ移してください。";
 fn clear_collision(d: &mut Doc) {
     if d.error == COLLISION {
         d.error.clear();
@@ -408,7 +408,6 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
     let mut rows: Vec<_> = points(p).map(Point::addr).collect();
     rows.dedup();
     if rows.is_empty() {
-        ui.weak("設定で動かしたい値の横の◇を押します。");
         return;
     }
     if d.state.motion.graph > 0 {
@@ -728,7 +727,6 @@ fn graph(d: &mut Doc, ui: &mut Ui) {
     };
     let keys = p.keys(&k.addr());
     if keys.len() < 2 {
-        ui.weak("別の時刻で値を変えると、間の変化を調整できます。");
         return;
     }
     let index = keys

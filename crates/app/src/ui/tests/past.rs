@@ -9,7 +9,7 @@ fn select_saved() -> H {
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().past.labels() == Some(vec![])
     });
-    h.get_by_label("まだ前の形はありません。描き進めると、ここに残ります。");
+    assert!(!doc(&h).past.paired());
     let d = h.state_mut().doc.as_mut().unwrap();
     d.write(Mode::Save);
     wait(&mut h, |s| {
@@ -56,7 +56,7 @@ fn failed_keep_preserves_picture() {
     d.writer = storage::Writer::new(root().join("未作成"));
     click(&mut h, "この形に戻す");
     wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
-    assert!(doc(&h).error.starts_with("戻す直前の形を残せないため"));
+    assert!(!doc(&h).error.is_empty());
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 100);
 }
 
