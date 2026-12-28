@@ -214,7 +214,9 @@ AIに送る絵を選ぶときは、`reference_attachment_requires_confirmation_a
 
 ## 資料を同じ記録で直す
 
-一時棚を使い、`cargo test -p theo-core --locked storage::clips::tests` とアプリの `references_revise_same_note` を実行する。二つの編集状態、書き込み待ち、GIF・MOVの保管、2,048枚の途中中止、欠落、時間と順序、8 MiB超過を対象とする。中止・競合・上限超過では保存済みの資料が変わらず、待機中の追加入力は残ること。未実行。
+一時棚を使い、`cargo test -p theo-core --locked storage::clips::tests` とアプリの `references_revise_same_note` を実行する。二つの編集状態、書き込み待ち、GIF・MOVの保管、2,048枚の途中中止、欠落、時間と順序、8 MiB超過を対象とする。中止・上限超過では保存済みの資料が変わらず、待機中の追加入力は残ること。未実行。
+
+同じ一時棚を使う二つのプロセスで、題と感想、同じ感想、2秒を超える待機中の終了を調べる。作品ごとの文と棚の両方の文を照合する。棚から別の作品に読み込み、手で空行を入れた感想も全文で照合する。隠すと戻す操作では、待機後も資料の内容が変わらないことを調べる。古い印では Changed、ロック待ちでは Busy を期待する。画面は `references_two_windows_png` で幅1280と620の両方を `target/references` に出し、入力と警告の有無を確認する。未実行。
 
 ## 共通キーの確認手順
 

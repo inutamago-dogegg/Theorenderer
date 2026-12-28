@@ -27,6 +27,7 @@ pub(super) fn publish(
         parts.push(("undo-", before, 0, 0, 0));
     }
     let mut lock = None;
+    let mut shelf_pending = false;
     for step in STEPS {
         check(step)?;
         match step {
@@ -165,8 +166,14 @@ pub(super) fn publish(
                         }
                         Step::Manifest => {
                             p.validate().map_err(Error::other)?;
-                            let projected =
-                                clips::project(p, prefix.is_empty(), mode == Mode::Save)?;
+                            let projected = match clips::project(p, prefix.is_empty(), false) {
+                                Err(e) if prefix.is_empty() && clips::busy(&e) => {
+                                    // 棚の順番を待つ間も、作品と手元の控えから再開できるようにする。
+                                    shelf_pending = true;
+                                    clips::project(p, false, false)?
+                                }
+                                result => result?,
+                            };
                             let (project, files) = parts::save_parts(root, &projected)?;
                             let m = Manifest {
                                 version: 2,
@@ -227,6 +234,9 @@ pub(super) fn publish(
         l.watched = guard::watch(root)?;
     }
     drop(lock);
+    if shelf_pending {
+        clips::split(p)?;
+    }
     Ok(())
 }
 pub(super) fn protect(dir: &Path) -> Result<()> {
