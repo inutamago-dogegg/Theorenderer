@@ -21,7 +21,11 @@ index, apache, bare = [], None, []
 for p in json.load(sys.stdin)["packages"]:
     if not p["source"]:
         continue
-    index.append(" ".join(str(p[k]) for k in ("name", "version", "license", "repository")))
+    line = " ".join(str(p[k]) for k in ("name", "version", "license", "repository"))
+    if p["license"] == "MPL-2.0":
+        # 同じ版のソースの入手先も案内する。
+        line += " https://crates.io/api/v1/crates/{name}/{version}/download".format(**p)
+    index.append(line)
     found = False
     for f in pathlib.Path(p["manifest_path"]).parent.iterdir():
         if f.is_file() and f.name.upper().startswith(("LICENSE", "LICENCE", "COPYING", "NOTICE", "COPYRIGHT", "UNLICENSE")):
@@ -56,13 +60,15 @@ SOFTWARE.
 # 許諾文を同梱しない部品には、同じApache-2.0の文か、作者名を入れたMITの文を付ける。
 for p in bare:
     name = p["name"] + "-" + p["version"]
-    if "Apache-2.0" in (p["license"] or "") and apache:
+    if p["license"] == "MPL-2.0":
+        shutil.copyfile("tests/licenses/MPL-2.0.txt", out / (name + "-MPL-2.0.txt"))
+    elif "Apache-2.0" in (p["license"] or "") and apache:
         shutil.copyfile(apache, out / (name + "-Apache-2.0.txt"))
     elif "MIT" in (p["license"] or ""):
         holder = ", ".join(p["authors"]) or p["repository"] or p["name"]
         (out / (name + "-MIT.txt")).write_text(mit.format(holder), encoding="utf-8")
     else:
-        print("許諾文なし:", name, p["license"], file=sys.stderr)
+        sys.exit("許諾文なし: " + name + " " + str(p["license"]))
 (out / "index.txt").write_text("\n".join(sorted(index)) + "\n", encoding="utf-8")
 ' "$1"
 }
