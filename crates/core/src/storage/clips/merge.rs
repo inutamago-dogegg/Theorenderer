@@ -123,6 +123,7 @@ pub(super) fn items(seen: &mut Seen, local: &Json, meta: &mut Json) -> Result<Js
                 current.0.values.remove(key);
             }
         }
+        let hidden = song::hidden(&row.0);
         for (key, value) in row.0.values {
             let before = old.0.values.get(&key);
             if before != Some(&value) {
@@ -146,8 +147,8 @@ pub(super) fn items(seen: &mut Seen, local: &Json, meta: &mut Json) -> Result<Js
         if row.0.order != old.0.order {
             current.0.order = row.0.order;
         }
-        if song::hidden(&row.0) != song::hidden(&old.0) {
-            if song::hidden(&row.0) {
+        if hidden != song::hidden(&old.0) {
+            if hidden {
                 current.0.extra.insert("theoSongHidden".into(), json!(true));
             } else {
                 current.0.extra.remove("theoSongHidden");
