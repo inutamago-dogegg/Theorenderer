@@ -13,7 +13,7 @@ mod restore;
 mod validate;
 mod variant;
 pub use edit::*;
-pub use variant::{Adoption, Variant};
+pub use variant::{Adoption, CONFLICT, Variant};
 pub mod eval;
 pub mod formula;
 pub use eval::{Cache, Frame, Resolved, Source, evaluate};
