@@ -591,7 +591,7 @@ fn references_save_notices_png() {
         } else {
             let rect = h.get_by_label(message).rect();
             assert!(rect.left() >= 0. && rect.right() <= 620. && rect.bottom() <= 800.);
-            assert!(rect.height() > 23.);
+            assert!(rect.height() > 23., "{name}: {rect:?}");
         }
         drain(&h);
         h.render()

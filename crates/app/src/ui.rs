@@ -1164,8 +1164,13 @@ impl Studio {
             if shelf_error {
                 // 復元ボタンの幅にかかわらず、再保存の手順まで読めるようにする。
                 let font = TextStyle::Body.resolve(ui.style());
-                // 字幅の狭い書体でも、長い通知を全角約36文字で折り返す。
-                let width = (ui.available_width() - 20.).max(1.).min(font.size * 36.);
+                // 書体によって字幅が違うため、先頭36文字の実幅で折り返す。
+                let mut width = (ui.available_width() - 20.).max(1.).min(font.size * 36.);
+                if d.error.chars().nth(36).is_some() {
+                    let prefix = d.error.chars().take(36).collect();
+                    let line = ui.painter().layout_no_wrap(prefix, font.clone(), warning);
+                    width = width.min(line.size().x.ceil().max(1.));
+                }
                 let message = ui.painter().layout(d.error.clone(), font, warning, width);
                 Panel::bottom("reference-save-error")
                     .exact_size(message.size().y + 8.)
