@@ -86,14 +86,14 @@ fn capture(h: &mut H, name: &str) {
 
 #[test]
 fn look_find_and_resume_a_picture() {
-    let state = p0::screen_state();
     for size in [vec2(1280., 800.), vec2(860., 600.)] {
+        let state = p0::screen_state();
         let base = root();
         let mut app = Studio::new(base.join("config"), base.clone(), Some(state.clone()));
         app.capture_location = true;
         let mut h = Harness::builder()
             .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
-                state.clone(),
+                state,
             ))
             .with_theme(Theme::Light)
             .with_context_setup(style)
@@ -251,6 +251,7 @@ fn look_repair_unusable_reply() {
     h.state_mut().doc.as_mut().unwrap().state.compare.ask.answer = "{".into();
     h.step();
     scroll_click(&mut h, "返事を案にする");
+    h.get_by_label("AIからの返事");
     h.get_by_label("返事を貼り付ける").scroll_to_me();
     both(&mut h, "reply-error");
 }
