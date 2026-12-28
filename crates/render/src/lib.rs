@@ -53,6 +53,7 @@ pub struct Renderer {
     resources: RefCell<passes::Resources>,
     images: RefCell<passes::Images>,
     evaluation: RefCell<theo_core::Cache>,
+    merged: RefCell<theo_core::region::Composite>,
     cache: RefCell<HashMap<u64, Cached>>,
     device: Device,
     queue: Queue,
@@ -158,6 +159,7 @@ impl Renderer {
             resources: Default::default(),
             images: Default::default(),
             evaluation: Default::default(),
+            merged: Default::default(),
             cache: Default::default(),
             device: d,
             queue: q,
@@ -170,6 +172,7 @@ impl Renderer {
         self.images.take();
         self.resources.borrow_mut().clear();
         self.evaluation.take();
+        self.merged.take();
     }
     pub fn name(&self) -> String {
         self.device.adapter_info().name
@@ -406,7 +409,11 @@ impl Renderer {
         let mut changed = std::collections::BTreeSet::new();
         let mut reuse = images.steps.len();
         let mut filtered = false;
-        let merged = theo_core::region::composite(project, stage, frame).map_err(Error::other)?;
+        let merged = self
+            .merged
+            .borrow_mut()
+            .update(project, stage, frame)
+            .map_err(Error::other)?;
         for layer in project.layers_in(stage).map(Some).chain([None]) {
             let replacement = layer.and_then(|l| merged.get(&l.id));
             let layer = match replacement {
@@ -793,6 +800,45 @@ mod tests {
                 );
             }
             assert_eq!(r.frame(p, 0.).unwrap(), cached);
+        }
+    }
+    #[test]
+    fn blended_stroke_equals_full() {
+        use theo_core::{Op, Value};
+        let r = Renderer::new().unwrap();
+        let mut e = Editor::new(Project::new("重ね".into(), 200, 150).unwrap());
+        for (i, key) in ["", "blend", "clip"].into_iter().enumerate() {
+            if i > 0 {
+                e.edit(Edit::Add("上".into())).unwrap();
+                let id = e.project().layers()[i].uid();
+                let value = if key == "clip" {
+                    Value::Bool(true)
+                } else {
+                    Value::Choice("Multiply".into())
+                };
+                e.manual(vec![Op::Set(id.at(key), value)]).unwrap();
+            }
+            e.workspace().brush.color = [80 * i as u8, 200, 90];
+            e.begin([10., 40. * i as f32 + 10.]).unwrap();
+            e.line([190., 140.]).unwrap();
+            e.finish(false);
+        }
+        r.frame(e.project(), 0.).unwrap();
+        for i in 0..4 {
+            if i < 3 {
+                e.workspace().selected = e.project().layers()[i].id;
+                e.begin([30. + 50. * i as f32, 30.]).unwrap();
+                e.finish(false);
+            } else {
+                e.undo();
+            }
+            let cached = r.frame(e.project(), 0.).unwrap();
+            r.release_images();
+            assert_eq!(cached, r.frame(e.project(), 0.).unwrap());
+            for (n, px) in cached.as_chunks::<4>().0.iter().enumerate().step_by(97) {
+                let expected = (px[3] > 0).then_some([px[0], px[1], px[2]]);
+                assert_eq!(e.project().sample(n as u32 % 200, n as u32 / 200), expected);
+            }
         }
     }
     #[test]
