@@ -65,6 +65,10 @@ fn main() -> ExitCode {
             }
         }
     }
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    if args.first().is_some_and(|s| s == "cli" || s == "mcp") {
+        return ExitCode::from(ui::outside::command(args) as u8);
+    }
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(reason) => {

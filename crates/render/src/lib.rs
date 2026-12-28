@@ -193,7 +193,66 @@ impl Renderer {
         Some(self.pixels(project, project.selected_stage(), time.into()))
     }
     fn pixels(&self, project: &Project, stage: Id, time: Time) -> Result<Vec<u8>> {
-        let result = self.compose(project, stage, time, false, false)?;
+        let result = self.compose(project, stage, time, false, false, None)?;
+        self.read_pixels(&result)
+    }
+    /// 選択用の描画結果を通常の画面のキャッシュに戻さない。
+    pub fn selected_frame(
+        self,
+        mut p: Project,
+        stage: Id,
+        time: Time,
+        ids: &[Id],
+    ) -> Result<Vec<u8>> {
+        use theo_core::{Kind, Value};
+        let mixed = || Error::other("ほかの物と分けて描けません。作品全体で許すと絵を渡せます。");
+        p.white = false;
+        let mut cache = theo_core::Cache::default();
+        theo_core::evaluate(&p, stage, time, &mut cache).map_err(Error::other)?;
+        let mut frame = cache.into_frame().ok_or_else(mixed)?;
+        let objects = ids.iter().any(|id| id.0 == Kind::Object);
+        let mut layers = Vec::new();
+        for l in p.layers_in(stage) {
+            if !ids.contains(&l.uid()) && !(objects && l.content == Content::Scene3D) {
+                continue;
+            }
+            if l.mask.is_some()
+                || l.clip
+                || theo_core::drawing::base(&p, l).id != l.id
+                || p.items(Kind::Paint)
+                    .any(|i| i.link("layer") == Some(l.uid()) && i.values.contains_key("view"))
+                || matches!(l.content, Content::Folder)
+                || (l.content == Content::Scene3D && ids.contains(&l.uid()))
+            {
+                return Err(mixed());
+            }
+            layers.push(l.uid());
+        }
+        if layers.is_empty()
+            || ids
+                .iter()
+                .any(|id| !matches!(id.0, Kind::Object | Kind::Layer))
+            || ids
+                .iter()
+                .chain(&layers)
+                .any(|&id| effects::active(&p, &frame, id))
+            || (objects
+                && p.items(Kind::EffectUse)
+                    .any(|i| i.stage == Some(stage) && i.link("object").is_some()))
+        {
+            return Err(mixed());
+        }
+        self.release_images();
+        frame.transforms.retain(|id, _| ids.contains(id));
+        if objects {
+            frame
+                .values
+                .get_mut(&stage.at("clearSky"))
+                .ok_or_else(mixed)?
+                .value = Value::Bool(true);
+        }
+        let _turn = order::background(self.cpu);
+        let result = self.compose(&p, stage, time, false, false, Some((&frame, &layers)))?;
         self.read_pixels(&result)
     }
     fn read_pixels(&self, result: &Buffer) -> Result<Vec<u8>> {
@@ -223,7 +282,14 @@ impl Renderer {
     }
     pub fn submit(&self, project: &Project, time: f64) -> Result<Buffer> {
         let _turn = order::background(self.cpu);
-        self.compose(project, project.selected_stage(), time.into(), true, false)
+        self.compose(
+            project,
+            project.selected_stage(),
+            time.into(),
+            true,
+            false,
+            None,
+        )
     }
     pub fn screen(&self, project: &Project, time: f64) -> Result<Texture> {
         self.screen_at(project, project.selected_stage(), time.into())
@@ -251,7 +317,7 @@ impl Renderer {
         ))
     }
     fn texture(&self, project: &Project, stage: Id, time: Time, draft: bool) -> Result<Texture> {
-        let result = self.compose(project, stage, time, true, draft)?;
+        let result = self.compose(project, stage, time, true, draft, None)?;
         let (width, height) = project.size();
         let tex = self.device.create_texture(&TextureDescriptor {
             label: None,
@@ -291,6 +357,7 @@ impl Renderer {
         time: Time,
         screen: bool,
         draft: bool,
+        selection: Option<(&theo_core::Frame, &[Id])>,
     ) -> Result<Buffer> {
         if !time.valid() {
             return Err(Error::other("時刻を秒数で指定してください。"));
@@ -324,8 +391,12 @@ impl Renderer {
         };
 
         let mut evaluation = self.evaluation.borrow_mut();
-        let frame =
-            theo_core::evaluate(project, stage, time, &mut evaluation).map_err(Error::other)?;
+        let frame = match selection {
+            Some((frame, _)) => frame,
+            None => {
+                theo_core::evaluate(project, stage, time, &mut evaluation).map_err(Error::other)?
+            }
+        };
         let mut images = self.images.take();
         let context = (
             frame.project.clone(),
@@ -434,12 +505,21 @@ impl Renderer {
         let mut changed = std::collections::BTreeSet::new();
         let mut reuse = images.steps.len();
         let mut filtered = false;
-        let merged = self
-            .merged
-            .borrow_mut()
-            .update(project, stage, frame)
-            .map_err(Error::other)?;
+        // 選んだ物だけの絵は、作品全体の重ね置きに混ぜない。
+        let merged = if selection.is_some() {
+            Default::default()
+        } else {
+            self.merged
+                .borrow_mut()
+                .update(project, stage, frame)
+                .map_err(Error::other)?
+        };
         for layer in project.layers_in(stage).map(Some).chain([None]) {
+            if let Some((_, ids)) = selection
+                && !layer.is_some_and(|l| ids.contains(&l.uid()))
+            {
+                continue;
+            }
             let replacement = layer.and_then(|l| merged.get(&l.id));
             let layer = match replacement {
                 Some(Some(flat)) => Some(flat),

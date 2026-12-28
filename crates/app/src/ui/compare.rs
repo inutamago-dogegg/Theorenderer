@@ -35,9 +35,24 @@ pub(super) fn register(r: &mut Registry) {
     r.screen("compare", "案を比べる", show);
     r.screen("past", "前の形", past::show);
 }
-fn name(p: &Project, id: Object) -> String {
+pub(super) fn name(p: &Project, id: Object) -> String {
+    let owner = || {
+        let item = p.item(id).ok()?;
+        item.link("object").or_else(|| item.link("layer"))
+    };
     match p.read_value(&id.at("name")) {
         Ok(Value::Text(t)) if !t.trim().is_empty() => t,
+        // 名前のない材質と効果は、付いている物の名前で呼ぶ。
+        _ if matches!(id.0, Kind::Binding | Kind::EffectUse)
+            && let Some(owner) = owner() =>
+        {
+            let part = if id.0 == Kind::Binding {
+                "材質"
+            } else {
+                "効果"
+            };
+            format!("{}の{part}", name(p, owner))
+        }
         _ => format!(
             "{} {}",
             match id.0 {
