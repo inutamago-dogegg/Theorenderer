@@ -1782,6 +1782,41 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn copies_and_bin_leave_the_shelf_intact() -> Result<()> {
+        let (dir, p) = sample("作品一覧")?;
+        let work = dir.0.join("work");
+        save(&work, &p, Mode::Create, |_| Ok(()))?;
+        let r = Id(Kind::Reference, 1);
+        let link = split(&p)?.item(r).unwrap().extra[LINK].clone();
+        let clip = link["files"][0][1].as_str().unwrap();
+        let (copy, _) = crate::storage::duplicate(&work, "春")?;
+        let bin = dir.0.join("bin");
+        let job = theocore::works::MoveJob::with(work, move |path| {
+            crate::storage::check_move(path)?;
+            fs::rename(path, bin)?;
+            Ok(None)
+        });
+        assert!(
+            job.wait(std::time::Duration::from_secs(10))
+                .unwrap()
+                .unwrap()
+                .is_none()
+        );
+        let copied = open(&copy)?;
+        assert_eq!(split(&copied)?.item(r).unwrap().extra[LINK], link);
+        assert!(!missing(copied.item(r).unwrap()));
+        assert!(open_shelf()?.source(clip).is_ok());
+        assert!(
+            open_shelf()?
+                .info(clip)
+                .map_err(problem)?
+                .to_string()
+                .contains("感想欄")
+        );
+        take(&copied, clip)?;
+        Ok(())
+    }
+    #[test]
     fn portable_work_and_missing_clip() -> Result<()> {
         let (dir, p) = sample("共有")?;
         let work = dir.0.join("work");

@@ -94,6 +94,20 @@ pub(in crate::ui) struct Ask {
     #[cfg(test)]
     pub(in crate::ui) fake: Option<Box<dyn Provider + Send>>,
 }
+#[test]
+fn copy_has_its_own_answers() {
+    let config = crate::ui::tests::root();
+    let root = config.join("春");
+    let p = Project::new("春".into(), 8, 8).unwrap();
+    theo_core::storage::Writer::new(root.clone())
+        .submit(&p, theo_core::storage::Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let (copy, _) = theo_core::storage::duplicate(&root, "春").unwrap();
+    let other = theo_core::storage::open(&copy).unwrap();
+    assert_ne!(archive_dir(&config, &p), archive_dir(&config, &other));
+}
 fn archive_dir(config: &Path, p: &Project) -> PathBuf {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut h = DefaultHasher::new();

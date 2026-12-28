@@ -63,53 +63,61 @@ fn inspect(
     if default && !dir.exists() {
         fs::create_dir_all(dir).map_err(|_| BAD)?;
     }
-    if !dir.try_exists().map_err(|_| BAD)? {
-        return Err(MISSING);
-    }
-    if !dir.is_dir() {
-        return Err(BAD);
-    }
     let mut value = name.to_owned();
     if auto {
-        let names: std::collections::HashSet<_> = fs::read_dir(dir)
-            .map_err(|_| BAD)?
-            .flatten()
-            .map(|f| f.file_name())
-            .collect();
-        value = (1u64..)
-            .map(|n| format!("作品{n}"))
-            .find(|v| !names.contains(std::ffi::OsStr::new(v)))
-            .unwrap();
-    }
-    if !value.trim().is_empty()
-        && dir
-            .join(folder_name(&value))
-            .try_exists()
-            .map_err(|_| BAD)?
-    {
-        return Err(DUP);
-    }
-    #[cfg(unix)]
-    if !value.trim().is_empty() {
-        let wanted = folder_name(&value).to_lowercase();
-        if fs::read_dir(dir)
-            .map_err(|_| BAD)?
-            .flatten()
-            .any(|f| f.file_name().to_string_lossy().to_lowercase() == wanted)
-        {
-            return Err(DUP);
+        for n in 1u64.. {
+            value = format!("作品{n}");
+            match works::unique(dir, &value) {
+                Ok(candidate) if candidate == value => break,
+                Ok(_) => continue,
+                Err(works::UniqueIssue::Read(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                    return Err(MISSING);
+                }
+                Err(_) => return Err(BAD),
+            }
         }
     }
-    if probe_write {
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let probe = dir.join(format!(".theorenderer-{}-{stamp}", std::process::id()));
-        fs::create_dir(&probe).map_err(|_| BAD)?;
-        fs::remove_dir(probe).map_err(|_| BAD)?;
+    let folder = folder_name(&value);
+    if !probe_write {
+        // 書き込みは最初に試してある。打つたびに保存先へ書かない。
+        return match works::unique(dir, &folder) {
+            Ok(free) if free != folder => Err(DUP),
+            Ok(_) => Ok(value),
+            Err(works::UniqueIssue::Name(_)) if value.trim().is_empty() => Ok(value),
+            Err(works::UniqueIssue::Read(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                Err(MISSING)
+            }
+            Err(_) => Err(BAD),
+        };
+    }
+    let check = works::inspect(dir, &folder, false, ".theorenderer");
+    if check.parent == Some(works::PlaceIssue::Missing) {
+        return Err(MISSING);
+    }
+    if check.parent.is_some() || (!value.trim().is_empty() && check.name.is_some()) {
+        return Err(BAD);
+    }
+    if check.duplicate {
+        return Err(DUP);
     }
     Ok(value)
+}
+#[test]
+fn inspect_after_replacement() {
+    let dir = super::tests::root();
+    fs::create_dir(dir.join("Spring_")).unwrap();
+    for probe in [true, false] {
+        assert_eq!(inspect(&dir, false, "spring?", false, probe), Err(DUP));
+        assert_eq!(inspect(&dir, false, "", false, probe).unwrap(), "");
+        assert_eq!(inspect(&dir, false, "春", false, probe).unwrap(), "春");
+        assert_eq!(
+            inspect(&dir.join("無い"), false, "春", false, probe),
+            Err(MISSING)
+        );
+    }
+    assert_eq!(inspect(&dir, false, "", true, true).unwrap(), "作品1");
+    fs::create_dir(dir.join("作品1")).unwrap();
+    assert_eq!(inspect(&dir, false, "", true, true).unwrap(), "作品2");
 }
 fn path_line(ui: &mut Ui, path: &Path, small: bool) {
     let full = path.display().to_string();

@@ -877,8 +877,11 @@ fn review_cards() {
                     .unwrap();
             }
             app.recent.push(Recent {
-                name: format!("card{i}"),
-                path,
+                entry: works::Entry {
+                    name: format!("card{i}"),
+                    path,
+                    last: 0,
+                },
                 opened: String::new(),
                 preview: None,
                 unavailable: false,
