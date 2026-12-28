@@ -898,8 +898,15 @@ fn references_png() {
     click(&mut h, "数字を見る");
     h.run_steps(18);
     capture(&mut h, "numbers");
+    assert!(h.get_by_label_contains("8　#").rect().bottom() < h.get_by_label("配色").rect().top());
     h.set_size(vec2(620., 800.));
+    h.run_steps(6);
+    if h.query_by_label_contains("1　#").is_none() {
+        click(&mut h, "数字を見る");
+        h.run_steps(18);
+    }
     capture(&mut h, "numbers-narrow");
+    assert!(h.get_by_label_contains("8　#").rect().bottom() < h.get_by_label("配色").rect().top());
     h.set_size(vec2(1280., 800.));
     h.run_steps(6);
 
@@ -1800,6 +1807,7 @@ fn references_gallery_png() {
             h.run_steps(3);
             drain(&h);
             let dragging = h.render().unwrap();
+            dragging.save(dir.join("gallery-drag.png")).unwrap();
             let x = gap.x as u32;
             let y = gap.y as u32;
             assert_ne!(image.get_pixel(x, y), dragging.get_pixel(x, y));
@@ -1808,6 +1816,17 @@ fn references_gallery_png() {
             key(&mut h, Key::Escape);
             h.drop_at(end);
             h.run_steps(4);
+            assert_eq!(rect, h.get_by_label(title).rect());
+            h.hover_at(pos2(2., 2.));
+            key(&mut h, Key::F2);
+            h.run_steps(4);
+            drain(&h);
+            h.get_by_label("名前");
+            h.render()
+                .unwrap()
+                .save(dir.join("gallery-rename.png"))
+                .unwrap();
+            key(&mut h, Key::Escape);
             assert_eq!(rect, h.get_by_label(title).rect());
         }
     }
@@ -2012,12 +2031,12 @@ fn references_mixed_shelf_png() {
     assert!(heading.rect().bottom() <= top("長さ　0.10 秒"));
     assert!(top("長さ　0.10 秒") < top("いつものアプリで聴く"));
     assert!(top("いつものアプリで聴く") < top("短く鳴ってすぐに消える"));
-    assert!(top("短く鳴ってすぐに消える") < top("音はまだ作品に置けません"));
+    assert!(top("短く鳴ってすぐに消える") < top("音は作品には置けません"));
     assert!(h.query_by_label("ここを残す").is_none());
     assert!(h.query_by_label("作品に置く").is_none());
     key(&mut h, Key::Enter);
     assert_eq!(doc(&h).editor.project().items(Kind::Reference).count(), 0);
-    h.get_by_label("音はまだ作品に置けません");
+    h.get_by_label("音は作品には置けません");
     click(&mut h, "いつものアプリで聴く");
     wait(&mut h, |a| {
         a.doc
@@ -2072,7 +2091,7 @@ fn references_mixed_shelf_png() {
     h.run_steps(4);
     ready(&mut h);
     h.get_by_label("短く鳴ってすぐに消える");
-    h.get_by_label("音はまだ作品に置けません");
+    h.get_by_label("音は作品には置けません");
     assert_eq!(doc(&h).editor.project().items(Kind::Reference).count(), 0);
     for (path, bytes) in metadata {
         assert_eq!(fs::read(path).unwrap(), bytes);

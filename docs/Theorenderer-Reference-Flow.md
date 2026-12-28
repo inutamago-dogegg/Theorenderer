@@ -49,6 +49,6 @@
 
 変更後の画面と、入力欄を閉じて開き直した後の記録は次の試験で確認する。記録前の書きかけがアプリ終了後も残るかは未確認。
 
-「画像や動画を追加」を押すと、「画像や動画を選ぶ」「フォルダから選ぶ」「連番画像を選ぶ」の3つが表示される。`references_png` でこの3項目を確認する。
+[「画像や動画を追加」](images/references/add-menu.png)を押すと、「画像や動画を選ぶ」「フォルダから選ぶ」「連番画像を選ぶ」の3つが表示される。`references_png` でこの3項目を確認する。
 
-一覧の試験 `references_gallery_png` は自作の100枚から縮小図を押して選ぶ。一覧の出力先は [1280×800](images/references/gallery-wide.png) と [620×800](images/references/gallery-narrow.png)。左欄を広げた画像は `target/references/gallery-expanded.png` に出す。
+一覧の試験 `references_gallery_png` は自作の100枚から縮小図を押して選ぶ。一覧の出力先は [1280×800](images/references/gallery-wide.png) と [620×800](images/references/gallery-narrow.png)。左欄を広げたところ、並べ替えの線、名前の編集中の画像は `target/references/` にそれぞれ `gallery-expanded.png`、`gallery-drag.png`、`gallery-rename.png` として出す。
