@@ -9,7 +9,7 @@
 |惹かれる|絵、動画、連番を残し、好きな所に言葉を付け、後で探せる|references_roundtrip、references_follow_interest_png、references_gallery_png、references_movie、references_sequence|曲を聴いて残す(未実装)|
 |置いてみる|線、写真、文字、3Dの物を一枚に混ぜる|one_picture_roundtrip、drawing_photo_and_title、placement_workflow|本物のペンの筆圧、日本語の変換、OSからのドロップ|
 |眺める|作品を大きく、白黒や左右逆で見直す|view_flow、zoom_pan_layout_commands_ime|画面の色の見え方|
-|変えてみる|つかんで動かし、効果や光を試し、必ず戻れる|scene_screen、drawing_workflow、drawing_cancel_and_edit|大きな作品で、筆や物が遅れずについてくるか|
+|変えてみる|つかんで動かし、効果や光を試し、必ず戻れる|scene_screen、drawing_workflow、drawing_cancel_and_edit|4K・8層の全体表示では筆の移動9点すべてで表示指示・GPU完了通知まで33ms超。60Hzでの追従と物の移動は未測定|
 |見比べる|二つの案を同じ見え方で並べ、一部だけ採る|compare_flow、take_only_opacity_from_two_changes||
 |見比べる|前の形を日時と小さい絵から探し、今の絵と並べ、戻して、間違えたらまた帰れる。残した案は戻した後も比べて採れる|compare_restore_and_undo、failed_keep_preserves_picture、retained_variant_compares_and_can_be_adopted|本当の窓で、大きな作品の絵が並ぶまでの待ち|
 |動かす|絵を見ながら間を直し、後の動きもついてくる|motion_beat_drag_screen、motion_beats_screen、motion_path_screen|再生の滑らかさ|

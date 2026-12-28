@@ -23,9 +23,9 @@ export function stats(values){
 // 合成が筆の処理より先なら、同じコマの present はまだ前の絵。
 export function observations(run){
  const rows=[];
- let previous=run.previous,firstPending=0;
+ let previous=run.previous,firstPending=0,lastShown=0;
  for(const [i,f] of run.frames.entries()){
-  if(f.present==null) continue;
+  if(f.present==null || f.hidden || f.status===2) continue;
   const interval=previous==null?null:f.present-previous;
   previous=f.present;
   for(;firstPending<f.shown;firstPending++){
@@ -34,13 +34,15 @@ export function observations(run){
    rows.push({phase:source.phase,half:source.input<1000?'early':'late',
     inputIndex:firstPending,displayIndex:i,display:f.present-source.input,
     gpu:f.gpu==null?null:f.gpu-source.input,pen:source.pen,
-    compose:f.compose,panes:source.panes});
+    compose:f.compose,panes:source.panes,
+    composeTotal:run.frames.slice(firstPending,i+1).reduce((sum,x)=>sum+x.compose,0)});
   }
   // 間隔は入力数にかかわらず一つの表示につき一度だけ数える。
   const phase=f.shown?run.frames[f.shown-1].phase:null;
-  if(i>0 && f.shown===run.frames[i-1].shown && f.phase==='after'){
+  if(f.shown===lastShown && f.phase==='after'){
    rows.push({phase:'after',interval,panes:f.panes,compose:f.compose});
   } else if(phase) rows.push({phase,interval});
+  lastShown=f.shown;
  }
  const release=run.frames.find(f=>f.phase==='release').input;
  rows.push({phase:'release',save:run.saved-release,thumbnail:run.thumbnail-release});
@@ -48,7 +50,7 @@ export function observations(run){
 }
 
 const labels={display:'入力→表示指示',gpu:'入力→GPU完了通知',interval:'表示間隔',
- pen:'筆・履歴',compose:'合成・転送',panes:'欄',save:'自動保存完了',thumbnail:'縮小図更新'};
+ pen:'筆・履歴',compose:'合成・転送',composeTotal:'待ち時間中の合成・転送',panes:'欄',save:'自動保存完了',thumbnail:'縮小図更新'};
 const phases={first:'最初の点',move:'描画中',early:'前半',late:'後半',release:'離した時',after:'離した後'};
 const fmt=x=>Number.isFinite(x)?x.toFixed(2):'—';
 
@@ -70,7 +72,8 @@ export function report(dir,begin,reason){
   '', '記録した線 '+runs.length+' / 57 本。'+(reason||''),'',
   '単位は ms。超過率は %。各回の欄は中央値。前半と後半の境は押してから1秒。空欄は観測なし。',
   '入力はアプリへの引き渡しから、線を含む最初の表示指示の戻りとGPU完了通知まで。通知にはコールバックの遅れを含む。機器の待ちと実際の発光は対象外。',
-  '筆と欄は入力コマのCPU時間、合成・転送は表示コマのCPU時間。欄は作品以外のタブの描画処理。自動保存と縮小図は離してから完了を確認するまで。',
+  '筆と欄は入力コマ、合成・転送は表示コマでの経過時間。待ち時間中の合計は入力コマから表示コマまで。欄は作品以外のタブの描画処理。自動保存と縮小図は離してから完了を確認するまで。',
+  '最小化・遮蔽の通知がある間は次の表示まで待ち時間に含める。通知のない重なりは不明。',
   '8点は同じコマに渡し、筆は最後の座標を使う。非表示はGPU面の遮蔽通知、指示なしは原因不明。'];
  for(let i=0;i<runs.length;i+=3){
   const group=runs.slice(i,i+3), r=group[0];
