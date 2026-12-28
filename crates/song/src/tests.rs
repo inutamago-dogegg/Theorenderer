@@ -83,9 +83,15 @@ fn cancelling_stops_decode_after_the_first_batch() {
 fn errors() {
     let p = dir().join("damaged.wav");
     fs::write(&p, b"not audio").unwrap();
-    assert_eq!(Reader::open(&p).err(), Some(Error::Unsupported));
+    assert_eq!(Reader::open(&p).err(), Some(Error::Corrupt));
     fs::write(&p, b"\0\0\0\x08ftyp\0\0\0\x08enca").unwrap();
-    assert_eq!(Reader::open(&p).err(), Some(Error::Protected));
+    assert_eq!(
+        Reader::open(&p).err(),
+        Some(Error::Protected {
+            format: "M4A",
+            duration: None
+        })
+    );
     let data = fs::read("fixtures/wave.wav").unwrap();
     fs::write(&p, &data[..40000]).unwrap();
     let result = Reader::open(&p).and_then(|mut r| {
@@ -174,7 +180,8 @@ fn measure_seek_and_wave() {
                 x = r.next().unwrap().unwrap()[0];
             }
             // 先頭は0.25秒後、598秒では0.4秒後に別の目印を置く。
-            let delta = index - if sec == 0 { 11027 } else { 17642 };
+            // FFmpeg のモノ→左右で振幅は 0.8/√2。閾値 0.2 を初めて超えるのは3標本後。
+            let delta = index - if sec == 0 { 11028 } else { 17643 };
             println!(
                 "{ext} {sec}s first={elapsed:?} offset={delta} frames ({:.3} ms) length={:?}",
                 delta as f64 / 44.1,
@@ -208,5 +215,165 @@ fn measure_seek_and_wave() {
         drop(r);
         fs::remove_file(path).unwrap();
         assert!(errors.iter().all(|d| d.abs() < 45), "{ext}: {errors:?}");
+    }
+}
+
+#[test]
+fn alac_keeps_the_original_start_and_seek_position() {
+    let mut src = Reader::open(Path::new("fixtures/wave.wav")).unwrap();
+    let mut r = Reader::open(Path::new("fixtures/lossless.m4a")).unwrap();
+    assert_eq!(r.info.frames, Some(22050));
+    for pos in [0, 18367, 123, 22049] {
+        src.seek(pos).unwrap();
+        r.seek(pos).unwrap();
+        for _ in 0..256.min(22050 - pos) {
+            assert_eq!(r.next().unwrap().unwrap(), src.next().unwrap().unwrap());
+        }
+    }
+    assert!(r.next().unwrap().is_none());
+}
+
+#[test]
+fn aac_wave_ends_at_the_edit_boundary() {
+    let mut r = Reader::open(Path::new("fixtures/wave.m4a")).unwrap();
+    assert_eq!(r.info.frames, Some(22050));
+    let mut peaks = vec![];
+    wave::scan(&mut r, 22000..u64::MAX, 441, &AtomicBool::new(false), |b| {
+        peaks.extend(b);
+        true
+    })
+    .unwrap();
+    assert_eq!(peaks.len(), 1);
+    assert_eq!(peaks[0].frames, 50);
+}
+
+#[test]
+fn unsupported_wave_is_distinct_from_a_broken_file() {
+    let mut data = fs::read("fixtures/wave.wav").unwrap();
+    let fmt = data.windows(4).position(|w| w == b"fmt ").unwrap();
+    data[fmt + 8..fmt + 10].copy_from_slice(&0x0055u16.to_le_bytes());
+    let path = dir().join("unsupported.wav");
+    fs::write(&path, data).unwrap();
+    assert_eq!(
+        inspect(&path),
+        Err(Error::Unsupported {
+            format: "WAV",
+            duration: None,
+        })
+    );
+}
+
+#[test]
+fn protected_track_keeps_the_listening_range() {
+    let mut data = fs::read("fixtures/wave.m4a").unwrap();
+    let stsd = data.windows(4).position(|w| w == b"stsd").unwrap();
+    let entry = &mut data[stsd + 16..stsd + 20];
+    assert_eq!(entry, b"mp4a");
+    entry.copy_from_slice(b"enca");
+    let path = dir().join("protected.m4a");
+    fs::write(&path, data).unwrap();
+    assert_eq!(
+        inspect(&path),
+        Err(Error::Protected {
+            format: "M4A",
+            duration: Some(Duration::from_millis(500)),
+        })
+    );
+}
+
+#[test]
+fn opus_retains_the_listening_range() {
+    assert_eq!(
+        inspect(Path::new("fixtures/wave.opus")),
+        Err(Error::Unsupported {
+            format: "Opus",
+            duration: Some(Duration::from_millis(500))
+        })
+    );
+}
+
+#[test]
+fn high_resolution_wave_preserves_peaks_and_silences_invalid_samples() {
+    for ext in [false, true] {
+        for (tag, bits) in [(1u16, 24u16), (3, 32)] {
+            let mut fmt = Vec::new();
+            fmt.extend(if ext { 0xfffeu16 } else { tag }.to_le_bytes());
+            fmt.extend(1u16.to_le_bytes());
+            fmt.extend(44100u32.to_le_bytes());
+            fmt.extend((44100 * u32::from(bits / 8)).to_le_bytes());
+            fmt.extend((bits / 8).to_le_bytes());
+            fmt.extend(bits.to_le_bytes());
+            if ext {
+                fmt.extend(22u16.to_le_bytes());
+                fmt.extend(bits.to_le_bytes());
+                fmt.extend(4u32.to_le_bytes());
+                fmt.extend(u32::from(tag).to_le_bytes());
+                fmt.extend([0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113]);
+            }
+            let (data, expected): (Vec<u8>, Vec<f32>) = if bits == 24 {
+                (
+                    vec![0, 0, 128, 1, 0, 0, 0, 0, 64, 0, 0, 0],
+                    vec![-1., 1. / 8388608., 0.5, 0.],
+                )
+            } else {
+                (
+                    [
+                        1.75f32,
+                        -2.,
+                        f32::NAN,
+                        f32::INFINITY,
+                        f32::NEG_INFINITY,
+                        0.25,
+                    ]
+                    .into_iter()
+                    .flat_map(f32::to_le_bytes)
+                    .collect(),
+                    vec![1.75, -2., 0., 0., 0., 0.25],
+                )
+            };
+            let mut bytes = b"RIFF".to_vec();
+            bytes.extend((20 + fmt.len() as u32 + data.len() as u32).to_le_bytes());
+            bytes.extend(b"WAVEfmt ");
+            bytes.extend((fmt.len() as u32).to_le_bytes());
+            bytes.extend(fmt);
+            bytes.extend(b"data");
+            bytes.extend((data.len() as u32).to_le_bytes());
+            bytes.extend(data);
+            let path = dir().join(format!("resolution-{bits}-{ext}.wav"));
+            fs::write(&path, bytes).unwrap();
+            let mut r = Reader::open(&path).unwrap();
+            for x in expected {
+                assert_eq!(r.next().unwrap().unwrap(), &[x]);
+            }
+            assert!(r.next().unwrap().is_none());
+            if bits == 32 {
+                let task = Waveform::start(path, 0..6, 6).unwrap();
+                let peak = task.batches().recv().unwrap().unwrap()[0];
+                assert_eq!((peak.min, peak.max), (-2., 1.75));
+                assert!(peak.rms.is_finite());
+            }
+        }
+    }
+}
+
+#[test]
+fn signalled_he_aac_is_not_played_as_lc() {
+    // 自作AAC-LCの設定だけを差し替える。音声本体を復号する前に判別する。
+    let mut data = fs::read("fixtures/wave.m4a").unwrap();
+    let i = data
+        .windows(5)
+        .position(|w| w == [0x12, 0x10, 0x56, 0xe5, 0])
+        .unwrap();
+    let path = dir().join("sbr.m4a");
+    for config in [[0x2b, 0x92, 0x08, 0, 0], [0x13, 0x90, 0x56, 0xe5, 0xa0]] {
+        data[i..i + 5].copy_from_slice(&config);
+        fs::write(&path, &data).unwrap();
+        assert_eq!(
+            inspect(&path),
+            Err(Error::Unsupported {
+                format: "HE-AAC",
+                duration: Some(Duration::from_millis(500))
+            })
+        );
     }
 }
