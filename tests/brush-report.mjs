@@ -22,7 +22,8 @@ export function stats(values){
 
 // 合成が筆の処理より先なら、同じコマの present はまだ前の絵。
 export function observations(run){
- const rows=[];
+ const rows=run.frames.filter(f=>Number.isFinite(f.interval)).map(f=>({phase:f.phase,frameInterval:f.interval}));
+ if(run.frames.every(f=>!('present' in f))) return rows;
  let previous=run.previous,firstPending=0,lastShown=0;
  for(const [i,f] of run.frames.entries()){
   if(f.present==null || f.hidden || f.status===2) continue;
@@ -49,16 +50,17 @@ export function observations(run){
  return rows;
 }
 
-const labels={display:'入力→表示指示',gpu:'入力→GPU完了通知',interval:'表示間隔',
+const labels={frameInterval:"入力コマ間隔",display:'入力→表示指示',gpu:'入力→GPU完了通知',interval:'表示間隔',
  pen:'筆・履歴',compose:'合成・転送',composeTotal:'待ち時間中の合成・転送',panes:'欄',save:'自動保存完了',thumbnail:'縮小図更新'};
 const phases={first:'最初の点',move:'描画中',early:'前半',late:'後半',release:'離した時',after:'離した後'};
 const fmt=x=>Number.isFinite(x)?x.toFixed(2):'—';
 
 export const conditionCount=20;
-const totalRuns=conditionCount*3;
+
 const branches={reuse:'そのまま使う',tiles:'変わったタイルだけ',full:'全部'};
 
-export function report(dir,begin,reason,commit,optLevel){
+export function report(dir,begin,reason,commit,optLevel,{short=false,plain=false,mode=''}={}){
+ const totalRuns=short?5:conditionCount*3;
  const end=cpu();
  const cpuPercent=begin&&end&&end.total>begin.total?100*(1-(end.idle-begin.idle)/(end.total-begin.total)):null;
  const runs=[];
@@ -68,10 +70,22 @@ export function report(dir,begin,reason,commit,optLevel){
   try { runs.push(JSON.parse(fs.readFileSync(file,'utf8'))); }
   catch(e){ if(!reason) throw e; break; }
  }
+ const partial=[];
+ const journal=path.join(dir,'frames.jsonl');
+ if(fs.existsSync(journal)){
+  for(const line of fs.readFileSync(journal,'utf8').split('\n')){
+   if(!line) continue;
+   try {
+    const [trial,frame]=JSON.parse(line);
+    if(trial===runs.length) partial.push(frame);
+   } catch { break; } // 強制終了で末尾の書き込みが途切れた
+  }
+ }
  const gpuFile=path.join(dir,'brush-gpu');
  const gpu=fs.existsSync(gpuFile)?fs.readFileSync(gpuFile,'utf8'):'不明';
  const warpFile=path.join(dir,'brush-warp');
- const warp=fs.existsSync(warpFile)?JSON.parse(fs.readFileSync(warpFile,'utf8')):null;
+ const warpText=fs.existsSync(warpFile)?fs.readFileSync(warpFile,'utf8'):'';
+ const warp=warpText==='true'?true:warpText==='false'?false:null;
  const optimization=optLevel==null?'不明':optLevel==='0'?'なし':'あり';
  const conditions=[];
  const lines=['# 大きな作品での筆の追従','',
@@ -83,7 +97,9 @@ export function report(dir,begin,reason,commit,optLevel){
   '筆と欄は入力コマ、合成・転送は表示コマでの経過時間。待ち時間中の合計は入力コマから表示コマまで。欄は作品以外のタブの描画処理。自動保存と縮小図は離してから完了を確認するまで。',
   '最小化・遮蔽の通知がある間は次の表示まで待ち時間に含める。通知のない重なりは不明。',
   '8点は同じコマに渡し、筆は最後の座標を使う。非表示はGPU面の遮蔽通知、指示なしは原因不明。'];
- lines.push('重ね直しは region の更新、送信はタイル転送と命令作成、合成GPUは合成命令の送信直前から完了通知まで（キュー待ちを含む）。変更数は送り直したタイルの位置数。合成なしは空欄。');
+ lines[0]+=' ／ brush '+mode;
+ if(plain) lines.splice(lines.findIndex(x=>x.startsWith('入力は')),4,'入力時刻は押した時から。間隔は次の入力コマまで。');
+ else lines.push('重ね直しは region の更新、送信はタイル転送と命令作成とsubmitの合計、合成GPUは合成命令の送信直前から完了通知まで（キュー待ちを含む）。変更数は送り直したタイルの位置数。合成なしは空欄。');
  for(const group of Map.groupBy(runs,r=>r.condition).values()){
   const r=group[0];
   const name=r.width+'×'+r.height+' ／ '+r.layers+'層 ／ '+r.diameter+'px ／ '+(r.actual?'等倍':'全体')+' ／ '+r.batch+'点'+(r.masked?' ／ 切り抜き・マスクあり':'');
@@ -91,11 +107,11 @@ export function report(dir,begin,reason,commit,optLevel){
   const frames=group.flatMap(g=>g.frames);
   const occluded=frames.filter(f=>f.status===2||f.hidden).length;
   const missing=frames.filter(f=>f.status>2&&!f.hidden).length;
-  const unobserved=frames.filter(f=>f.phase!=='after').length-rows.flat().filter(x=>x.display!=null).length;
+  const unobserved=plain?null:frames.filter(f=>f.phase!=='after').length-rows.flat().filter(x=>x.display!=null).length;
   const hz=r.refreshMilliHz/1000;
   const summary=[];
   lines.push('','## '+name,'',
-   (hz?fmt(hz)+' Hz（'+fmt(1000/hz)+' ms）':'更新周期不明')+' ／ 垂直同期 '+(r.vsync==='AutoVsync'?'あり（AutoVsync）':r.vsync)+' ／ 非表示 '+occluded+' ／ 指示なし '+missing+' ／ 表示を追えなかった入力 '+unobserved,'',
+   plain?'入力コマの間隔のみ':(hz?fmt(hz)+' Hz（'+fmt(1000/hz)+' ms）':'更新周期不明')+' ／ 垂直同期 '+(r.vsync==='AutoVsync'?'あり（AutoVsync）':r.vsync)+' ／ 非表示 '+occluded+' ／ 指示なし '+missing+' ／ 表示を追えなかった入力 '+unobserved,'',
    '|区間|測定|回数|中央値|95%|最大|>16.7|>33|1回目|2回目|3回目|中央値の幅|',
    '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|');
   for(const [phase,title] of Object.entries(phases)){
@@ -113,10 +129,21 @@ export function report(dir,begin,reason,commit,optLevel){
      trials[0]?.median,trials[1]?.median,trials[2]?.median,spread].map(fmt)].join('|')+'|');
    }
   }
-  lines.push('','|回|コマ|区間|重ね直し|送信|合成GPU|変更数|合成方法|',
+  lines.push('',plain?'|回|コマ|区間|入力|間隔|':'|回|コマ|区間|入力|間隔|プロセスCPU|描画CPU|変更位置|転送枚数|重ね直し枚数|再度重ねた枚数|dispatch|転送|命令作成|submit|',
+   plain?'|---:|---:|---|---:|---:|':'|---:|---:|---|'+ '---:|'.repeat(12));
+  for(const run of group){
+   for(const [i,f] of run.frames.entries()){
+    const row=[run.repeat,i+1,phases[f.phase],fmt(f.input),fmt(f.interval)];
+    if(!plain) row.push(fmt(f.processCpu),fmt(f.threadCpu),f.changed,f.uploads,f.rebuilt,f.repeats,f.dispatches,
+     ...['write','commands','submit'].map(key=>fmt(f.compositions.reduce((sum,c)=>sum+c[key],0))));
+    lines.push('|'+row.join('|')+'|');
+   }
+  }
+  if(!plain) lines.push('','|回|コマ|区間|重ね直し|送信|合成GPU|変更数|合成方法|',
    '|---:|---:|---|---:|---:|---:|---:|---|');
   for(const run of group){
    for(const [index,frame] of run.frames.entries()){
+    if(plain) continue;
     for(const c of frame.compositions.length?frame.compositions:[{}]){
      lines.push('|'+[run.repeat,index+1,phases[frame.phase],fmt(c.region),fmt(c.send),fmt(c.gpu),
       c.tiles??'—',branches[c.branch]??'—'].join('|')+'|');
@@ -128,9 +155,10 @@ export function report(dir,begin,reason,commit,optLevel){
  const windowFile=path.join(dir,'brush-window');
  const windowState=fs.existsSync(windowFile)?fs.readFileSync(windowFile,'utf8'):'最小化・遮蔽の通知なし';
  lines.splice(4,0,'窓の最終通知　'+windowState,'');
- const result={gpu,warp,commit,profile:"release",optLevel,cpuPercent,reason,windowState,conditions,runs};
+ if(partial.length) lines.push('','途中の線 '+(runs.length+1)+' 本目の '+partial.length+' コマは brush.json の partial に記録。集計には含めない。');
+ const result={mode,partial,gpu,warp,commit,profile:"release",optLevel,cpuPercent,reason,windowState,conditions,runs};
  fs.writeFileSync(path.join(dir,'brush.json'),JSON.stringify(result));
  fs.writeFileSync(path.join(dir,'brush.md'),lines.join('\n')+'\n');
- if(!reason && (runs.length!==totalRuns || !runs.some(r=>r.frames.some(f=>f.gpu!=null&&f.present!=null))))
-  throw Error('表示指示とGPU完了を記録できませんでした。brush.md を確認してください');
+ if(!reason && (runs.length!==totalRuns || !runs.some(r=>r.frames.some(f=>plain?Number.isFinite(f.interval):f.gpu!=null&&f.present!=null))))
+  throw Error(plain?'コマ間隔の記録が足りません。brush.md を確認してください':'表示指示とGPU完了を記録できませんでした。brush.md を確認してください');
 }

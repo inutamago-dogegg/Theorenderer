@@ -3,7 +3,41 @@ use serde_json::json;
 use std::{cell::Cell, sync::OnceLock};
 
 const CONDITIONS: usize = 20;
-const TOTAL: usize = CONDITIONS * 3;
+const SHORT: [usize; 5] = [1, 4, 3, 2, 19];
+const PLAIN: bool = cfg!(feature = "brush-plain");
+
+#[cfg(windows)]
+fn cpu() -> Option<[u64; 2]> {
+    use windows::Win32::{Foundation::FILETIME, System::Threading::*};
+    let ticks = |v: FILETIME| (u64::from(v.dwHighDateTime) << 32) | u64::from(v.dwLowDateTime);
+    let [mut created, mut exit, mut kernel, mut user] = [FILETIME::default(); 4];
+    // 現在のプロセスと、このコマを描くスレッドの疑似ハンドル。
+    unsafe {
+        GetProcessTimes(
+            GetCurrentProcess(),
+            &mut created,
+            &mut exit,
+            &mut kernel,
+            &mut user,
+        )
+        .ok()?;
+        let process = ticks(kernel) + ticks(user);
+        GetThreadTimes(
+            GetCurrentThread(),
+            &mut created,
+            &mut exit,
+            &mut kernel,
+            &mut user,
+        )
+        .ok()?;
+        Some([process, ticks(kernel) + ticks(user)])
+    }
+}
+
+#[cfg(not(windows))]
+fn cpu() -> Option<[u64; 2]> {
+    None
+}
 
 type Hook = fn(u8, Instant, u32);
 type Completion = Arc<OnceLock<Instant>>;
@@ -27,13 +61,17 @@ fn notify(status: u8, at: Instant, rate: u32) {
         }
     }
 }
+#[cfg(not(feature = "brush-plain"))]
 pub(in crate::ui) fn accepted() {
     ACCEPTED.set(INDEX.get());
 }
+#[cfg(not(feature = "brush-plain"))]
 pub(in crate::ui) struct Timer(usize, Instant);
+#[cfg(not(feature = "brush-plain"))]
 pub(in crate::ui) fn timer(part: usize) -> Timer {
     Timer(part, Instant::now())
 }
+#[cfg(not(feature = "brush-plain"))]
 impl Drop for Timer {
     fn drop(&mut self) {
         let mut cost = COST.get();
@@ -46,6 +84,9 @@ impl Drop for Timer {
 }
 
 struct Sample {
+    elapsed: f64,
+    cpu: Option<[f64; 2]>,
+    point: [f32; 2],
     accepted: bool,
     hidden: bool,
     input: Instant,
@@ -56,6 +97,51 @@ struct Sample {
     shown: usize,
     cost: [f64; 3],
     compositions: Vec<render::brush::Composition>,
+}
+
+impl Sample {
+    fn json(&self, start: Instant) -> serde_json::Value {
+        let ms = |t: Instant| t.duration_since(start).as_secs_f64() * 1000.;
+        let f = self;
+        if PLAIN {
+            return json!({"phase":f.phase,"input":ms(f.input),"interval":f.elapsed});
+        }
+        let mut changed = std::collections::HashSet::new();
+        let mut rebuilt = std::collections::HashSet::new();
+        let (mut uploads, mut repeats, mut dispatches) = (0, 0, 0);
+        let compositions: Vec<_> = f
+            .compositions
+            .iter()
+            .map(|c| {
+                let w = &c.work;
+                changed.extend(w.changed.iter().copied());
+                for &k in &w.rebuilt {
+                    if !rebuilt.insert(k) {
+                        repeats += 1;
+                    }
+                }
+                uploads += w.uploads;
+                dispatches += w.dispatches;
+                json!({
+                    "region":c.region.as_secs_f64()*1000.,
+                    "send":c.send.as_secs_f64()*1000.,
+                    "write":w.write.as_secs_f64()*1000.,
+                    "commands":(c.send-w.write-w.submit).as_secs_f64()*1000.,
+                    "submit":w.submit.as_secs_f64()*1000.,
+                    "gpu":c.gpu.get().map(|d| d.as_secs_f64()*1000.),
+                    "tiles":c.tiles,"branch":c.branch
+                })
+            })
+            .collect();
+        json!({
+            "interval":f.elapsed,"point":f.point,"processCpu":f.cpu.map(|v|v[0]),"threadCpu":f.cpu.map(|v|v[1]),
+            "changed":changed.len(),"uploads":uploads,"rebuilt":rebuilt.len()+repeats,"repeats":repeats,"dispatches":dispatches,
+            "compositions":compositions,
+            "input":ms(f.input),"phase":f.phase,"present":f.present.map(ms),"hidden":f.hidden,"accepted":f.accepted,
+            "gpu":f.done.get().copied().map(ms),"status":f.status,"shown":f.shown,
+            "pen":f.cost[0],"compose":f.cost[1],"panes":f.cost[2]
+        })
+    }
 }
 
 #[derive(Default, PartialEq)]
@@ -72,8 +158,13 @@ enum Stage {
 #[derive(Default)]
 pub(super) struct Bench {
     trial: usize,
+    short: bool,
+    legacy: bool,
+    initialized: bool,
+    last_cpu: Option<[u64; 2]>,
+    journal: Option<std::sync::mpsc::Sender<(usize, Instant, Arc<Sample>)>>,
     stage: Stage,
-    frames: Vec<Sample>,
+    frames: Vec<Arc<Sample>>,
     center: Pos2,
     extent: Vec2,
     last: Pos2,
@@ -87,8 +178,22 @@ pub(super) struct Bench {
 }
 
 impl Bench {
+    pub(super) fn new() -> Self {
+        Self {
+            short: std::env::var_os("BRUSH_SHORT").is_some(),
+            legacy: !PLAIN && std::env::var_os("BRUSH_POLL").is_some(),
+            ..Self::default()
+        }
+    }
+    fn index(&self) -> usize {
+        if self.short {
+            SHORT[self.trial]
+        } else {
+            self.trial % CONDITIONS
+        }
+    }
     fn condition(&self) -> (u32, u32, usize, u32, bool, usize) {
-        let n = self.trial % CONDITIONS;
+        let n = self.index();
         let (w, h, layers) = [(3840, 2160, 8), (3840, 2160, 1), (1920, 1080, 8)][(n / 6).min(2)];
         if n == 19 {
             (3840, 2160, 8, 200, false, 1)
@@ -103,23 +208,34 @@ impl Bench {
         let hidden = view.minimized == Some(true) || view.occluded == Some(true);
         let events = &mut raw.events;
         let now = Instant::now();
+        let current = if PLAIN { None } else { cpu() };
+        let start = self.frames.first().map(|f| f.input).unwrap_or(now);
         let present = PRESENT.take();
         let status = STATUS.replace(4);
         let cost = COST.take();
-        let compositions = render::brush::next_frame(matches!(
-            self.stage,
-            Stage::Press | Stage::Move | Stage::After
-        ));
+        let compositions = render::brush::next_frame(
+            !PLAIN && matches!(self.stage, Stage::Press | Stage::Move | Stage::After),
+        );
         if let Some(f) = self.frames.last_mut()
             && self.stage != Stage::Drain
         {
+            let f = Arc::get_mut(f).unwrap();
+            f.elapsed = now.duration_since(f.input).as_secs_f64() * 1000.;
+            f.cpu = current.zip(self.last_cpu).map(|(end, begin)| {
+                [0, 1].map(|i| end[i].saturating_sub(begin[i]) as f64 / 10000.)
+            });
             f.accepted = ACCEPTED.get() == INDEX.get();
             f.present = present;
             f.status = status;
             f.cost = cost;
             f.compositions = compositions;
             f.shown = SHOWN.get();
+            if let Some(tx) = &self.journal {
+                tx.send((self.trial, start, self.frames.last().unwrap().clone()))
+                    .unwrap();
+            }
         }
+        self.last_cpu = current;
         let button = |pos, pressed| Event::PointerButton {
             pos,
             pressed,
@@ -172,10 +288,16 @@ impl Bench {
             }
             Stage::After => "after",
         };
-        self.frames.push(Sample {
+        self.frames.push(Arc::new(Sample {
+            elapsed: 0.,
+            cpu: None,
+            point: [
+                (self.last.x - self.center.x) / self.zoom,
+                (self.last.y - self.center.y) / self.zoom,
+            ],
             accepted: false,
             hidden,
-            input: Instant::now(),
+            input: now,
             phase,
             done: Default::default(),
             status: 4,
@@ -183,7 +305,7 @@ impl Bench {
             shown: 0,
             cost: [0.; 3],
             compositions: Vec::new(),
-        });
+        }));
         INDEX.set(self.frames.len());
     }
 
@@ -204,8 +326,18 @@ impl Bench {
             )
             .unwrap();
         }
-        if self.poller.is_none() {
-            // 次の描画指示まで完了通知を寝かせない。描画側では待たない。
+        if !self.initialized {
+            self.initialized = true;
+            let file = root.join("frames.jsonl");
+            let (sender, receiver) = std::sync::mpsc::channel();
+            self.journal = Some(sender);
+            std::thread::spawn(move || {
+                use std::io::Write;
+                let mut file = fs::File::create(file).unwrap();
+                for (trial, start, frame) in receiver {
+                    writeln!(file, "{}", json!([trial, frame.json(start)])).unwrap();
+                }
+            });
             let state = &s.gpu.as_ref().unwrap().state;
             fs::write(root.join("brush-gpu"), state.adapter.get_info().name).unwrap();
             fs::write(
@@ -213,7 +345,9 @@ impl Bench {
                 render::is_warp(&state.adapter).to_string(),
             )
             .unwrap();
-            let device = state.device.clone();
+        }
+        if self.legacy && self.poller.is_none() {
+            let device = s.gpu.as_ref().unwrap().state.device.clone();
             let (tx, rx) = std::sync::mpsc::channel();
             self.poller = Some(tx);
             std::thread::spawn(move || {
@@ -225,8 +359,22 @@ impl Bench {
                 }
             });
         }
+        if !PLAIN && !self.legacy {
+            let _ = s
+                .gpu
+                .as_ref()
+                .unwrap()
+                .state
+                .device
+                .poll(wgpu::PollType::Poll);
+        }
+        let total = if self.short {
+            SHORT.len()
+        } else {
+            CONDITIONS * 3
+        };
         let (w, h, layers, diameter, actual, batch) = self.condition();
-        let masked = self.trial % CONDITIONS == 19;
+        let masked = self.index() == 19;
         let repeat = self.trial / CONDITIONS;
         if self.stage == Stage::Setup {
             if s.creating.is_some() || s.after_save {
@@ -268,13 +416,15 @@ impl Bench {
             ACCEPTED.set(0);
             SHOWN.set(0);
             INDEX.set(0);
-            c.data_mut(|data| {
-                data.insert_temp(Id::unique("brush-present"), notify as Hook);
-                data.insert_temp(Id::unique("brush-monitor"), Some(notify as Hook));
-            });
+            if !PLAIN {
+                c.data_mut(|data| {
+                    data.insert_temp(Id::unique("brush-present"), notify as Hook);
+                    data.insert_temp(Id::unique("brush-monitor"), Some(notify as Hook));
+                });
+            }
             fs::write(
                 root.join("brush-step"),
-                format!("{} / {TOTAL}", self.trial + 1),
+                format!("{} / {total}", self.trial + 1),
             )
             .unwrap();
             return false;
@@ -304,32 +454,24 @@ impl Bench {
             }
             let start = self.frames[0].input;
             let ms = |t: Instant| t.duration_since(start).as_secs_f64() * 1000.;
-            let frames: Vec<_> = self
-                .frames
-                .iter()
-                .map(|f| {
-                    let compositions: Vec<_> = f.compositions.iter().map(|c| json!({
-                        "region":c.region.as_secs_f64()*1000.,
-                        "send":c.send.as_secs_f64()*1000.,
-                        "gpu":c.gpu.get().map(|d| d.as_secs_f64()*1000.),
-                        "tiles":c.tiles,"branch":c.branch
-                    })).collect();
-                    json!({
-                        "compositions":compositions,
-                        "input":ms(f.input),"phase":f.phase,"present":f.present.map(ms),"hidden":f.hidden,"accepted":f.accepted,
-                        "gpu":f.done.get().copied().map(ms),"status":f.status,"shown":f.shown,
-                        "pen":f.cost[0],"compose":f.cost[1],"panes":f.cost[2]
-                    })
-                })
-                .collect();
-            let output = json!({
+            let frames: Vec<_> = self.frames.iter().map(|f| f.json(start)).collect();
+            let mut output = json!({
                 "width":w,"height":h,"layers":layers,"diameter":diameter,"actual":actual,
-                "zoom":self.zoom,"batch":batch,"repeat":repeat+1,"masked":masked,"condition":self.trial%CONDITIONS,
-                "refreshMilliHz":RATE.get(),"vsync":format!("{:?}",egui_wgpu::WgpuConfiguration::default().surface.present_mode),
-                "saved":self.saved.map(ms),"thumbnail":self.thumbnail.map(ms),
-                "previous":self.previous.map(|t| -start.duration_since(t).as_secs_f64()*1000.),
-                "frames":frames
+                "zoom":self.zoom,"batch":batch,"repeat":repeat+1,"masked":masked,"condition":self.index(),"frames":frames
             });
+            if !PLAIN {
+                output["refreshMilliHz"] = json!(RATE.get());
+                output["vsync"] = json!(format!(
+                    "{:?}",
+                    egui_wgpu::WgpuConfiguration::default().surface.present_mode
+                ));
+                output["saved"] = json!(self.saved.map(ms));
+                output["thumbnail"] = json!(self.thumbnail.map(ms));
+                output["previous"] = json!(
+                    self.previous
+                        .map(|t| -start.duration_since(t).as_secs_f64() * 1000.)
+                );
+            }
             let pending = root.join("trial.tmp");
             fs::write(&pending, output.to_string()).unwrap();
             fs::rename(pending, root.join(format!("trial-{}.json", self.trial))).unwrap();
@@ -338,12 +480,11 @@ impl Bench {
             self.saved = None;
             self.thumbnail = None;
             self.stage = Stage::Setup;
-            if self.trial == TOTAL {
+            if self.trial == total {
                 return true;
             }
             let next = self.condition();
-            if masked || self.trial % CONDITIONS == 19 || (next.0, next.1, next.2) != (w, h, layers)
-            {
+            if masked || self.index() == 19 || (next.0, next.1, next.2) != (w, h, layers) {
                 s.leave(Exit::Home);
             }
             return false;
@@ -371,7 +512,7 @@ impl Bench {
                 self.stage = Stage::Last;
             }
         }
-        if let Some(frame) = self.frames.last() {
+        if !PLAIN && let Some(frame) = self.frames.last() {
             c.data_mut(|data| data.insert_temp(Id::unique("brush-done"), frame.done.clone()));
         }
         false

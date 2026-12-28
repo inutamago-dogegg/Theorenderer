@@ -347,6 +347,10 @@ impl Renderer {
                 view_formats: &[],
             }),
         };
+        #[cfg(feature = "replay")]
+        let measuring = brush::start(screen);
+        #[cfg(feature = "replay")]
+        let dispatches = std::cell::Cell::new(0);
         let dispatch = |enc: &mut CommandEncoder,
                         result: &Buffer,
                         source: &Texture,
@@ -399,6 +403,10 @@ impl Renderer {
                 let mut pass = enc.begin_compute_pass(&Default::default());
                 pass.set_pipeline(&self.pipeline);
                 pass.set_bind_group(0, &group, &[]);
+                #[cfg(feature = "replay")]
+                if measuring.is_some() {
+                    dispatches.set(dispatches.get() + 1);
+                }
                 pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
             }
         };
@@ -412,7 +420,12 @@ impl Renderer {
         let mut reuse = images.steps.len();
         let mut filtered = false;
         #[cfg(feature = "replay")]
-        let start = brush::start(screen);
+        let mut work = measuring.map(|_| {
+            theo_core::region::trace_tiles(true);
+            brush::Work::default()
+        });
+        #[cfg(feature = "replay")]
+        let start = measuring.map(|_| std::time::Instant::now());
         let merged = self
             .merged
             .borrow_mut()
@@ -420,6 +433,10 @@ impl Renderer {
             .map_err(Error::other)?;
         #[cfg(feature = "replay")]
         let region = start.map(|t| t.elapsed());
+        #[cfg(feature = "replay")]
+        if let Some(metrics) = &mut work {
+            metrics.rebuilt = theo_core::region::trace_tiles(false);
+        }
         for layer in project.layers_in(stage).map(Some).chain([None]) {
             let replacement = layer.and_then(|l| merged.get(&l.id));
             let layer = match replacement {
@@ -454,6 +471,8 @@ impl Renderer {
                     let y = ((k >> 32) as u32) * SIDE;
                     let mut dest = c.texture.as_image_copy();
                     dest.origin = Origin3d { x, y, z: 0 };
+                    #[cfg(feature = "replay")]
+                    let writing = start.map(|_| std::time::Instant::now());
                     q.write_texture(
                         dest,
                         bytes,
@@ -467,6 +486,11 @@ impl Renderer {
                             depth_or_array_layers: 1,
                         },
                     );
+                    #[cfg(feature = "replay")]
+                    if let (Some(metrics), Some(at)) = (&mut work, writing) {
+                        metrics.write += at.elapsed();
+                        metrics.uploads += 1;
+                    }
                 };
                 c.tiles.retain(|k, _| {
                     if l.tiles().contains_key(k) {
@@ -576,7 +600,9 @@ impl Renderer {
                 .count(),
         );
         #[cfg(feature = "replay")]
-        let tiles = changed.len();
+        if let Some(metrics) = &mut work {
+            metrics.changed.extend(changed.iter().copied());
+        }
         #[cfg(feature = "replay")]
         let branch;
         let result = if reuse == steps.len()
@@ -739,13 +765,17 @@ impl Renderer {
         let submitted = start.map(|_| std::time::Instant::now());
         q.submit([commands]);
         #[cfg(feature = "replay")]
-        if let (Some(start), Some(region), Some(submitted)) = (start, region, submitted) {
+        if let (Some(start), Some(region), Some(submitted), Some(mut work)) =
+            (start, region, submitted, work)
+        {
+            work.submit = submitted.elapsed();
+            work.dispatches = dispatches.get();
             brush::record(
                 q,
                 submitted,
                 region,
-                submitted.duration_since(start) - region,
-                tiles,
+                submitted.duration_since(start) - region + work.submit,
+                work,
                 branch,
             );
         }

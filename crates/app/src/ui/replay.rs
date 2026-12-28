@@ -129,7 +129,7 @@ impl Run {
             _ => steps = p0::steps(&phase, steps),
         }
         Some(Self {
-            brush: (phase == "brush").then(brush::Bench::default),
+            brush: (phase == "brush").then(brush::Bench::new),
             root,
             phase,
             steps: steps.into(),

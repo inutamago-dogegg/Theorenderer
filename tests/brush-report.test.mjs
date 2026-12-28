@@ -56,3 +56,36 @@ test('途中で止まっても切り抜きの有無を分け、各回の合成�
  assert.equal(result.runs[1].frames[0].compositions[0].tiles,2);
  assert.deepEqual(result.conditions.map(c=>c.summary.find(s=>s.key==='display').total.n),[2,1]);
 });
+
+test('短い通常描画の測定で、表示通知がなくても5本のコマ間隔を比較できる',t=>{
+ const root=new URL('../target/',import.meta.url);
+ fs.mkdirSync(root,{recursive:true});
+ const dir=fs.mkdtempSync(new URL('brush-plain-',root));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ for(const [i,condition] of [1,4,3,2,19].entries()){
+  fs.writeFileSync(path.join(dir,'trial-'+i+'.json'),JSON.stringify({
+   condition,masked:condition===19,actual:condition===3||condition===4,repeat:1,
+   width:3840,height:2160,layers:8,diameter:[200,200,12,500,200][i],batch:1,
+   frames:[{phase:'first',input:0,interval:10},{phase:'move',input:10,interval:23+i}]
+  }));
+ }
+ report(dir,null,null,'abc','3',{short:true,plain:true,mode:'short plain'});
+ const result=JSON.parse(fs.readFileSync(path.join(dir,'brush.json'),'utf8'));
+ assert.deepEqual(result.conditions.map(c=>c.summary.find(s=>s.phase==='move'&&s.key==='frameInterval').total.median),[23,24,25,26,27]);
+ const md=fs.readFileSync(path.join(dir,'brush.md'),'utf8');
+ assert.match(md,/5 \/ 5 本/);
+ assert.doesNotMatch(md,/GPU完了|表示指示/);
+});
+
+test('1本目の途中で止まっても最後に書けたコマを残し、未完の行は集計しない',t=>{
+ const root=new URL('../target/',import.meta.url);
+ fs.mkdirSync(root,{recursive:true});
+ const dir=fs.mkdtempSync(new URL('brush-partial-',root));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const frame={phase:'first',input:0,interval:39,uploads:7,changed:5,repeats:1,dispatches:12};
+ fs.writeFileSync(path.join(dir,'frames.jsonl'),JSON.stringify([0,frame])+'\n[0,{"phase":');
+ report(dir,null,'時間上限','abc','3',{short:true,mode:'short'});
+ const result=JSON.parse(fs.readFileSync(path.join(dir,'brush.json'),'utf8'));
+ assert.deepEqual(result.partial,[frame]);
+ assert.deepEqual(result.conditions,[]);
+});

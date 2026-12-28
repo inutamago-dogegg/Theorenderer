@@ -416,6 +416,16 @@ impl Part {
         Self { source, tiles }
     }
 }
+#[cfg(feature = "replay")]
+thread_local! {
+    static REBUILT: std::cell::RefCell<Option<Vec<u64>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(feature = "replay")]
+pub fn trace_tiles(active: bool) -> Vec<u64> {
+    REBUILT.replace(active.then(Vec::new)).unwrap_or_default()
+}
+
 impl Run {
     fn new(
         size: (u32, u32),
@@ -444,6 +454,12 @@ impl Run {
                 .flat_map(|y| (0..size.0.div_ceil(SIDE) as u64).map(move |x| y << 32 | x))
                 .collect()
         };
+        #[cfg(feature = "replay")]
+        REBUILT.with_borrow_mut(|trace| {
+            if let Some(trace) = trace {
+                trace.extend_from_slice(&keys);
+            }
+        });
         // 濃さを変えた時などの全面の重ね直しは、手分けする。
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
         let share = keys.len().div_ceil(threads).max(32);

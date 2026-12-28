@@ -4,7 +4,18 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[derive(Default)]
+pub struct Work {
+    pub write: Duration,
+    pub submit: Duration,
+    pub uploads: usize,
+    pub dispatches: usize,
+    pub changed: Vec<u64>,
+    pub rebuilt: Vec<u64>,
+}
+
 pub struct Composition {
+    pub work: Work,
     pub region: Duration,
     pub send: Duration,
     pub tiles: usize,
@@ -29,7 +40,7 @@ pub(super) fn record(
     submitted: Instant,
     region: Duration,
     send: Duration,
-    tiles: usize,
+    work: Work,
     branch: &'static str,
 ) {
     let gpu = Arc::new(OnceLock::new());
@@ -41,7 +52,8 @@ pub(super) fn record(
         frame.as_mut().unwrap().push(Composition {
             region,
             send,
-            tiles,
+            tiles: work.changed.len(),
+            work,
             branch,
             gpu,
         })
