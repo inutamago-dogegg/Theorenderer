@@ -294,9 +294,7 @@ impl Reading {
                 if let Some(page) = self.pages.get(self.index) {
                     ui.add(Label::new(RichText::new(page).size(15.)).wrap());
                 }
-                if self.entry.audio {
-                    ui.label("音は作品には置けません");
-                } else {
+                if !self.entry.audio {
                     ui.add(Label::new(format!("{}　ここでは開けません", self.entry.kind)).wrap());
                 }
             });

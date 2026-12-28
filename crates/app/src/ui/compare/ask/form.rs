@@ -511,6 +511,46 @@ impl Ask {
         #[cfg(feature = "replay")]
         crate::ui::replay::mark("依頼文", &input);
         input.labelled_by(label.id);
+        let mut notes = p
+            .items(Kind::Note)
+            .filter_map(|note| {
+                let Value::Text(memo) = note.values.get("memo")? else {
+                    return None;
+                };
+                (!memo.trim().is_empty()).then_some((note.id, memo))
+            })
+            .peekable();
+        if notes.peek().is_some() {
+            ui.group(|ui| {
+                ui.strong("資料");
+                ScrollArea::vertical()
+                    .id_salt("reference_words")
+                    .max_height(ui.available_height().clamp(100., 180.))
+                    .show(ui, |ui| {
+                        for (id, memo) in notes {
+                            let mut selected =
+                                self.notes.iter().any(|(i, s)| *i == id && s == memo);
+                            if ui
+                                .push_id(id, |ui| ui.checkbox(&mut selected, memo.as_str()))
+                                .inner
+                                .changed()
+                            {
+                                self.notes.retain(|(i, _)| *i != id);
+                                if selected {
+                                    self.notes.push((id, memo.clone()));
+                                }
+                            }
+                        }
+                    });
+            });
+        }
+        if !self.notes.is_empty() {
+            ui.strong("送る言葉");
+            self.notes.retain(|(_, memo)| {
+                ui.label(memo.as_str());
+                !ui.button("この言葉を外す").clicked()
+            });
+        }
         if ui
             .button(if self.options {
                 "送るものを閉じる"
@@ -704,11 +744,11 @@ impl Ask {
                     depicts: draft.included.clone(),
                 });
             }
-            draft.prepare()
+            draft.prepare_with_notes(&self.notes)
         };
         let mut prepared = None;
         let mut prepare = Some(request);
-        if self.options {
+        if self.options || !self.notes.is_empty() {
             ui.collapsing("送る文を読む", |ui| {
                 let result = prepare.take().unwrap()();
                 if let Ok(r) = &result {

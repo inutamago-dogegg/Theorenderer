@@ -2104,12 +2104,12 @@ fn references_mixed_shelf_png() {
     assert!(heading.rect().bottom() <= top("長さ　0.10 秒"));
     assert!(top("長さ　0.10 秒") < top("いつものアプリで聴く"));
     assert!(top("いつものアプリで聴く") < top("短く鳴ってすぐに消える"));
-    assert!(top("短く鳴ってすぐに消える") < top("音は作品には置けません"));
+    assert!(h.query_by_label("音は作品には置けません").is_none());
     assert!(h.query_by_label("ここを残す").is_none());
     assert!(h.query_by_label("作品に置く").is_none());
     key(&mut h, Key::Enter);
     assert_eq!(doc(&h).editor.project().items(Kind::Reference).count(), 0);
-    h.get_by_label("音は作品には置けません");
+    assert!(h.query_by_label("音は作品には置けません").is_none());
     click(&mut h, "いつものアプリで聴く");
     wait(&mut h, |a| {
         a.doc
@@ -2164,7 +2164,7 @@ fn references_mixed_shelf_png() {
     h.run_steps(4);
     ready(&mut h);
     h.get_by_label("短く鳴ってすぐに消える");
-    h.get_by_label("音は作品には置けません");
+    assert!(h.query_by_label("音は作品には置けません").is_none());
     assert_eq!(doc(&h).editor.project().items(Kind::Reference).count(), 0);
     for (path, bytes) in metadata {
         assert_eq!(fs::read(path).unwrap(), bytes);
@@ -2245,9 +2245,37 @@ fn references_shelf_song_keeps_unfinished_words_when_switching_songs() {
     assert!(matches!(note.values.get("end"), Some(Value::Time(t)) if t.seconds() == 0.1));
 }
 
+struct WordsOnly(String);
+impl theo_assist::Provider for WordsOnly {
+    fn run(
+        &self,
+        request: &theo_assist::Request,
+        archive: &std::path::Path,
+        cancel: &std::sync::atomic::AtomicBool,
+        notify: &mut dyn FnMut(theo_assist::Progress),
+    ) -> Result<theo_assist::Answer, theo_assist::Failure> {
+        assert_eq!(request.prompt(), self.0);
+        assert!(request.images().is_empty());
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(()).unwrap();
+        theo_assist::Provider::run(
+            &super::compare_ask_flow::Fake(rx, true),
+            request,
+            archive,
+            cancel,
+            notify,
+        )
+    }
+}
+
+// 曲から描き、言葉だけで頼んだ案の一部を採って、開き直して聴く。
 #[test]
 fn references_song_replay_range_png() {
-    let mut h = picture_window(&Project::new("夕暮れ".into(), 160, 100).unwrap());
+    let mut clean = Project::new("夕暮れ".into(), 320, 200).unwrap();
+    clean.white = true;
+    let mut h = picture_window(&clean);
+    h.set_size(vec2(1040., 690.));
+    h.step();
     let path = root().join("波の間.wav");
     let mut wav = shelf_tone();
     let n = 32000u32;
@@ -2296,12 +2324,67 @@ fn references_song_replay_range_png() {
     h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
     h.step();
     assert_eq!(doc(&h).editor.project().item(note.id).unwrap(), &note);
-    h.state_mut().doc.as_mut().unwrap().write(Mode::Save);
-    wait(&mut h, |a| !a.doc.as_ref().unwrap().waiting());
-    let dir = doc(&h).path.clone();
     key(&mut h, Key::Num2);
     let output = doc(&h).state.references.song_output();
     assert!(output.status().playing);
+    stroke(&mut h);
+    assert!(output.status().playing);
+    assert_eq!(doc(&h).editor.project().layers()[0].pixel(160, 100)[3], 255);
+
+    // 資料が一件もない絵で、同じ言葉を直接書いた依頼と全文を比べる。
+    let words = "夕方の光を少し淡くして";
+    let expected = theo_assist::Draft::new(
+        &clean,
+        clean.selected_stage(),
+        &[clean.layers()[0].uid()].into_iter().collect(),
+        theo_core::Grant {
+            origin: theo_core::Origin::Ai,
+            scope: None,
+            fixed: clean.fixed(),
+            direct: false,
+        },
+        format!("{words}\n波の向こうに白い線"),
+    )
+    .unwrap()
+    .prepare()
+    .unwrap();
+    let ask = &mut h.state_mut().doc.as_mut().unwrap().state.compare.ask;
+    ask.fake = Some(Box::new(WordsOnly(expected.prompt().to_owned())));
+    ask.words = words.into();
+    click(&mut h, "AIに頼む");
+    click(&mut h, "波の向こうに白い線");
+    h.get_by_label("送る言葉");
+    h.get_by_label("送る文を読む");
+    click(&mut h, "Codex に頼む");
+    wait(&mut h, |a| {
+        a.doc
+            .as_ref()
+            .unwrap()
+            .editor
+            .project()
+            .items(Kind::Variant)
+            .next()
+            .is_some()
+    });
+    wait(&mut h, |a| {
+        a.doc
+            .as_ref()
+            .unwrap()
+            .state
+            .compare
+            .ask
+            .history_thumbnail_ready()
+    });
+    click(&mut h, "本編と並べる");
+    click(&mut h, "レイヤー1　不透明度　100% → 60%");
+    wait(&mut h, |a| a.doc.as_ref().unwrap().state.compare.ready());
+    click(&mut h, "選んだ所を採る");
+    let layer = &doc(&h).editor.project().layers()[0];
+    assert_eq!(layer.opacity, 153);
+    assert!(layer.visible);
+    h.state_mut().doc.as_mut().unwrap().write(Mode::Save);
+    wait(&mut h, |a| !a.doc.as_ref().unwrap().waiting());
+    let dir = doc(&h).path.clone();
     h.state_mut().leave(Exit::Home);
     wait(&mut h, |a| a.doc.is_none() && !output.status().playing);
     drop(output);
@@ -2315,6 +2398,10 @@ fn references_song_replay_range_png() {
     });
     assert!(!doc(&h).state.references.song_playing());
     assert_eq!(doc(&h).editor.project().item(note.id).unwrap(), &note);
+    let layer = &doc(&h).editor.project().layers()[0];
+    assert_eq!(layer.opacity, 153);
+    assert!(layer.visible);
+    assert_eq!(layer.pixel(160, 100)[3], 255);
     click(&mut h, "　1.000 秒　波の向こうに白い線");
     wait(&mut h, |a| {
         a.doc.as_ref().unwrap().state.references.song_loop() == Some(8000..24000)
@@ -2329,7 +2416,7 @@ fn references_song_replay_range_png() {
             items: vec![],
             unreadable: vec![],
         }));
-    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/references");
     fs::create_dir_all(&out).unwrap();
     for (size, width) in [("wide", 1040.), ("narrow", 540.)] {
         h.set_size(vec2(width, 690.));
@@ -2346,11 +2433,11 @@ fn references_song_replay_range_png() {
                 "{label} {rect:?}"
             );
         }
-        drain(&h);
-        h.render()
-            .unwrap()
-            .save(out.join(format!("song-{size}.png")))
-            .unwrap();
+        assert!(h.query_by_label("音は作品には置けません").is_none());
+        if size == "wide" {
+            drain(&h);
+            h.render().unwrap().save(out.join("song-wide.png")).unwrap();
+        }
     }
     click(&mut h, "止める");
     wait(&mut h, |a| {

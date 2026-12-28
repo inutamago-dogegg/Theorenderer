@@ -176,6 +176,18 @@ struct Draft {
     start: Option<f64>,
     end: Option<f64>,
 }
+fn record_button(ui: &mut Ui, writing: &mut bool, changed: bool) -> bool {
+    ui.toggle_value(writing, "言葉を添える");
+    if *writing || changed {
+        dark_button(ui, "ここを残す")
+    } else {
+        let button = ui.button("ここを残す");
+        #[cfg(feature = "replay")]
+        replay::mark("ここを残す", &button);
+        button
+    }
+    .clicked()
+}
 fn text<'a>(i: &'a Item, k: &str) -> &'a str {
     match i.values.get(k) {
         Some(V::Text(t) | V::Choice(t)) => t,

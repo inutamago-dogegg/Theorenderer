@@ -629,8 +629,9 @@ pub(super) fn show(d: &mut Doc, s: &mut State, current: Option<&Item>, ui: &mut 
                 }
             }
             ui.horizontal_wrapped(|ui| {
-                ui.toggle_value(&mut l.writing, "言葉を添える");
-                if dark_button(ui, "ここを残す").clicked() {
+                let changed =
+                    l.range.is_some() || l.category.is_some() || l.memo != Draft::default();
+                if super::record_button(ui, &mut l.writing, changed) {
                     record = Some(at);
                 }
             });
@@ -654,7 +655,6 @@ pub(super) fn show(d: &mut Doc, s: &mut State, current: Option<&Item>, ui: &mut 
             if let Some(r) = &mut s.reading {
                 r.impressions(ui);
             }
-            ui.label("音は作品には置けません");
         });
     if l.writing
         || !l.memo.memo.is_empty()
