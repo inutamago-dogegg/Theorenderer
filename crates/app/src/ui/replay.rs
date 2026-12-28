@@ -196,20 +196,21 @@ impl Run {
         w.layout = serde_json::json!({"hand":d.hand,"panes":panes});
         serde_json::to_value(w).unwrap()
     }
-    fn snapshot(&self, s: &Studio, p: &Project, state: serde_json::Value) {
+    fn snapshot(&self, s: &Studio, p: &Project, state: &serde_json::Value) -> Option<()> {
         fs::write(
             self.path("rgba"),
             s.gpu
                 .as_ref()
                 .unwrap()
                 .renderer
-                .frame(p, p.workspace.time)
+                .try_frame(p, p.workspace.time)?
                 .unwrap(),
         )
         .unwrap();
         fs::write(self.path("state.json"), state.to_string()).unwrap();
+        Some(())
     }
-    fn compare(&self, s: &Studio, d: &Doc, prev: &str) {
+    fn compare(&self, s: &Studio, d: &Doc, prev: &str) -> Option<()> {
         let p = d.editor.project();
         assert_eq!(p.name, "夕映えの湖");
         let frame = s
@@ -217,7 +218,7 @@ impl Run {
             .as_ref()
             .unwrap()
             .renderer
-            .frame(p, p.workspace.time)
+            .try_frame(p, p.workspace.time)?
             .unwrap();
         assert!(
             frame == fs::read(self.root.join(format!("{prev}-rgba"))).unwrap(),
@@ -246,6 +247,7 @@ impl Run {
         assert_eq!((info.width, info.height), p.size());
         assert!(frame == bytes, "CLI pixels");
         fs::write(self.path("matched"), frame.len().to_string()).unwrap();
+        Some(())
     }
     pub(super) fn tick(&mut self, s: &Studio, c: &Context) {
         c.request_repaint_after(Duration::from_millis(15));
@@ -255,8 +257,11 @@ impl Run {
         if self.done {
             return;
         }
-        if let Some((p, state)) = self.last.take() {
-            self.snapshot(s, &p, state);
+        if let Some((p, state)) = &self.last {
+            if self.snapshot(s, p, state).is_none() {
+                return;
+            }
+            self.last = None;
         }
         let Some(&step) = self.steps.front() else {
             return;
@@ -627,7 +632,9 @@ impl Run {
                 if !d.dirty || !d.rect.is_positive() || d.refresh || s.dialog.is_some() {
                     return;
                 }
-                self.compare(s, d, prev);
+                if self.compare(s, d, prev).is_none() {
+                    return;
+                }
                 if self.phase == "final" {
                     assert!(
                         fs::read(self.root.join("pending-rgba")).unwrap()
@@ -640,7 +647,12 @@ impl Run {
                     return;
                 }
                 let d = doc.unwrap();
-                self.snapshot(s, d.editor.project(), self.state(d));
+                if self
+                    .snapshot(s, d.editor.project(), &self.state(d))
+                    .is_none()
+                {
+                    return;
+                }
                 fs::write(self.path("kill"), "").unwrap();
                 self.done = true;
             }

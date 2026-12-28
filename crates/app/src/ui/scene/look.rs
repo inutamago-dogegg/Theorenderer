@@ -406,13 +406,10 @@ fn sample(d: &Doc, ui: &mut Ui, id: Obj, ops: &[Op]) -> bool {
     let p = d.editor.project();
     let stamp = (d.revision, p.workspace.time.to_bits(), d.selection());
     type Cached = ((u64, u64, Vec<Obj>), TextureHandle);
-    let mut tex = ui
-        .data(|data| data.get_temp::<Cached>(key))
-        .filter(|v| v.0 == stamp)
-        .map(|v| v.1);
-    if tex.is_none()
-        && let Some(g) = &d.state.scene.painter
-    {
+    let cached = ui.data(|data| data.get_temp::<Cached>(key));
+    let current = cached.as_ref().is_some_and(|v| v.0 == stamp);
+    let mut tex = cached.map(|v| v.1);
+    if !current && let Some(g) = &d.state.scene.painter {
         let mut e = theo_core::Editor::new(p.clone());
         if e.manual(ops.to_vec()).is_ok() {
             let q = e.project();
@@ -442,7 +439,10 @@ fn sample(d: &Doc, ui: &mut Ui, id: Obj, ops: &[Op]) -> bool {
                     }
                 }
                 if let Ok(scene) = Scene::from_frame(f, 128, 72, &files)
-                    && let Ok(bytes) = g.rgba(&scene, 128, 72)
+                    && let Some(Ok(bytes)) = g.try_rgba(&scene, 128, 72).or_else(|| {
+                        ui.ctx().request_repaint();
+                        None
+                    })
                 {
                     let t = ui.ctx().load_texture(
                         "見本",

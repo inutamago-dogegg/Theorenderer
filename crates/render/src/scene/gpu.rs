@@ -124,6 +124,7 @@ macro_rules! shader {
     }};
 }
 pub struct Painter {
+    cpu: bool,
     cache: std::sync::Mutex<Cache>,
     compare: Sampler,
     sampler: Sampler,
@@ -278,6 +279,7 @@ impl Painter {
                 min_filter: FilterMode::Linear,
                 ..Default::default()
             }),
+            cpu: d.adapter_info().device_type == DeviceType::Cpu,
             d: d.clone(),
             q: q.clone(),
             shadow: pipeline(&shader!(d, "shadow"), "shadow", None, false),
@@ -628,6 +630,14 @@ impl Painter {
         Ok(output)
     }
     pub fn rgba(&self, s: &Scene, w: u32, h: u32) -> Result<Vec<u8>> {
+        let _turn = crate::order::background(self.cpu);
+        self.pixels(s, w, h)
+    }
+    pub fn try_rgba(&self, s: &Scene, w: u32, h: u32) -> Option<Result<Vec<u8>>> {
+        let _turn = crate::order::screen(self.cpu)?;
+        Some(self.pixels(s, w, h))
+    }
+    fn pixels(&self, s: &Scene, w: u32, h: u32) -> Result<Vec<u8>> {
         let t = self.draw(s, w, h)?;
         let row = (w * 4).next_multiple_of(256);
         let size = row as u64 * h as u64;
