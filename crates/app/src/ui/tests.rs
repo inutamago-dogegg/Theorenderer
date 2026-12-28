@@ -246,7 +246,7 @@ mod references;
 mod scene;
 mod works_ui;
 
-fn drain(h: &H) {
+pub(super) fn drain(h: &H) {
     h.state()
         .gpu
         .as_ref()
