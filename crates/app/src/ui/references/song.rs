@@ -1,6 +1,9 @@
 use super::*;
 mod bar;
+mod icons;
 pub(super) use bar::{Background, draw_bar};
+pub(super) use icons::clock;
+use icons::*;
 use std::{
     io,
     sync::{
@@ -162,6 +165,10 @@ pub(super) struct Listening {
     anchor: Option<f64>,
     before: Option<(f64, f64)>,
     replay: bool,
+    repeating: bool,
+    edge: Option<bool>,
+    toggle: bool,
+    edit: Option<(KeyId, String)>,
     memo: Draft,
     writing: bool,
     category: Option<usize>,
@@ -191,7 +198,7 @@ impl Listening {
         if self.key == id
             && let Some(n) = self.track.as_ref().and_then(|t| t.length)
         {
-            return format!("曲 {n:.2} 秒");
+            return clock(n);
         }
         base.into()
     }
@@ -213,11 +220,13 @@ impl Listening {
         self.replay = true;
     }
     fn resume(&mut self, draft: &Draft) {
+        self.stop();
+        self.edge = None;
         self.memo.clone_from(draft);
         self.range = draft.start.zip(draft.end);
         self.category = draft.song_category;
         self.writing = true;
-        self.stop();
+        self.repeating = self.range.is_some();
     }
 
     pub(super) fn needs_retry(&self) -> bool {
@@ -240,9 +249,9 @@ impl Listening {
 
     fn send(&mut self, c: Command) {
         if let Some(p) = self.track.as_ref().and_then(|t| t.player.as_ref())
-            && let Err(e) = p.send(c)
+            && p.send(c).is_err()
         {
-            self.error = e.message().into();
+            self.error = "曲を再生できません".into();
         }
     }
     fn play(&mut self, at: f64) {
@@ -256,11 +265,7 @@ impl Listening {
             return;
         };
         let frame = |t: f64| (t * rate as f64).round() as u64;
-        self.send(Command::Repeat(
-            self.range
-                .filter(|(a, b)| a < b)
-                .map(|(a, b)| frame(a)..frame(b)),
-        ));
+        self.sync_repeat();
         self.send(Command::Seek(frame(at)));
         self.active = true;
         self.send(Command::Play);
@@ -281,14 +286,13 @@ impl Listening {
                 .ok()
                 .and_then(Result::ok);
             if self.track.is_none() {
-                self.error="棚の曲が見つからないか、写しを作れません。記録は残っています。棚の原本と空き容量を確認してください".into();
+                self.error = "原本を読み込めません".into();
             }
         }
         if self.launching.as_ref().is_some_and(|j| j.is_finished())
             && !matches!(self.launching.take().unwrap().join(), Ok(Ok(())))
         {
-            self.error =
-                "曲を開けません。既定のアプリを確認してください。記録は残っています".into();
+            self.error = "曲を開けません".into();
         }
         if let Some(t) = &mut self.track {
             if let Some(w) = &t.wave {
@@ -349,7 +353,8 @@ impl Listening {
         let time = |p: Pos2| {
             (((p.x - rect.left()) / rect.width()).clamp(0., 1.) as f64 * len * rate).round() / rate
         };
-        let anchor = |p: Pos2| match self.range {
+        let range = self.range;
+        let anchor = |p: Pos2| match range {
             Some((a, b))
                 if (x(a) - p.x).abs() <= 7. && (x(a) - p.x).abs() <= (x(b) - p.x).abs() =>
             {
@@ -358,6 +363,7 @@ impl Listening {
             Some((a, b)) if (x(b) - p.x).abs() <= 7. => Some(a),
             _ => None,
         };
+        let hit = hit.on_hover_cursor(CursorIcon::Crosshair);
         if hit.hover_pos().and_then(anchor).is_some() {
             ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
         }
@@ -365,16 +371,23 @@ impl Listening {
             && let Some(p) = ui.input(|i| i.pointer.press_origin())
         {
             self.before = self.range;
+            self.edge = anchor(p).map(|fixed| range.is_some_and(|(a, _)| fixed == a));
             self.anchor = Some(anchor(p).unwrap_or_else(|| time(p)));
         }
         if let Some(p) = hit.interact_pointer_pos() {
             if hit.clicked() {
-                self.range = None;
-                self.play(time(p));
+                self.edge = anchor(p).map(|fixed| range.is_some_and(|(a, _)| fixed == a));
+                if self.edge.is_none() {
+                    self.repeating = false;
+                    self.play(time(p));
+                }
             } else if let Some(a) = self.anchor {
                 let b = time(p);
                 if a != b {
                     self.range = Some((a.min(b), a.max(b)));
+                    if self.edge.is_some() {
+                        self.edge = Some(b > a);
+                    }
                 }
             }
         }
@@ -382,6 +395,7 @@ impl Listening {
             && self.anchor.take().is_some()
             && let Some((a, _)) = self.range
         {
+            self.repeating = true;
             self.play(a);
         }
         let painter = ui.painter_at(rect);
@@ -414,89 +428,172 @@ impl Listening {
             );
         }
         if let Some((a, b)) = self.range {
-            for t in [a, b] {
+            for (right, t) in [(false, a), (true, b)] {
+                let selected = self.edge == Some(right);
+                let handle = ui.interact(
+                    Rect::from_center_size(pos2(x(t), mid), vec2(12., 32.)).intersect(rect),
+                    hit.id.with(right),
+                    Sense::hover(),
+                );
+                handle.widget_info(|| {
+                    WidgetInfo::labeled(Role::Button, true, if right { "終わり" } else { "始まり" })
+                });
                 painter.line_segment(
                     [pos2(x(t), rect.top()), pos2(x(t), rect.bottom())],
                     Stroke::new(2., Color32::WHITE),
                 );
                 painter.rect_filled(
-                    Rect::from_center_size(pos2(x(t), mid), vec2(7., 26.)),
+                    Rect::from_center_size(pos2(x(t), mid), vec2(9., 32.)),
                     3.,
-                    Color32::WHITE,
+                    if selected {
+                        Color32::from_rgb(255, 191, 96)
+                    } else {
+                        Color32::WHITE
+                    },
                 );
+                if selected && self.anchor.is_some() {
+                    let cx =
+                        x(t).clamp(rect.left() + 36., rect.right().max(rect.left() + 72.) - 36.);
+                    let c = pos2(cx, rect.top() + 17.);
+                    painter.rect_filled(
+                        Rect::from_center_size(c, vec2(72., 24.)),
+                        4.,
+                        Color32::BLACK,
+                    );
+                    painter.text(
+                        c,
+                        Align2::CENTER_CENTER,
+                        format!("{}:{:06.3}", (t / 60.) as u64, t % 60.),
+                        FontId::proportional(13.),
+                        Color32::WHITE,
+                    );
+                }
             }
         }
         painter.line_segment(
             [pos2(x(at), rect.top()), pos2(x(at), rect.bottom())],
             Stroke::new(2., Color32::from_rgb(255, 191, 96)),
         );
-        ui.label("押した所から再生　ドラッグした範囲を繰り返す");
+        if self.peaks.is_empty() {
+            for i in 0..=40 {
+                let px = x(len * i as f64 / 40.);
+                let dy = if i % 5 == 0 { 12. } else { 5. };
+                painter.line_segment(
+                    [pos2(px, mid - dy), pos2(px, mid + dy)],
+                    Stroke::new(1., ink),
+                );
+            }
+        }
+        let name = match hit.hover_pos().and_then(anchor) {
+            Some(t) if range.is_some_and(|(a, _)| a == t) => "終わり",
+            Some(_) => "始まり",
+            _ => "曲の波形",
+        };
+        hit.on_hover_text(name);
     }
 
-    fn controls(&mut self, ui: &mut Ui) -> f64 {
+    fn sync_repeat(&mut self) {
+        let Some(t) = &self.track else { return };
+        let rate = t.rate as f64;
+        let span = self.range.or_else(|| t.length.map(|n| (0., n)));
+        let frames = span
+            .filter(|_| self.repeating)
+            .map(|(a, b)| (a * rate).round() as u64..(b * rate).round() as u64)
+            .filter(|r| !r.is_empty());
+        self.send(Command::Repeat(frames));
+    }
+    fn controls(&mut self, ui: &mut Ui, notes: &[Item], recall: &mut Option<KeyId>) {
         let Some(track) = &self.track else {
             if self.loading.is_some() {
-                ui.label("曲を開いています…");
-                if ui.button("中止").clicked() {
-                    self.cancel.store(true, Ordering::Relaxed);
-                    self.loading = None;
-                    self.error = "曲を開くのをやめました。記録は残っています".into();
-                }
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    if icon(ui, Icon::Close, "中止", false).clicked() {
+                        self.cancel.store(true, Ordering::Relaxed);
+                        self.loading = None;
+                        self.error = "読み込み中止".into();
+                    }
+                });
             }
-            return 0.;
+            return;
         };
-        let rate = track.rate as f64;
-        let at = self.status.position as f64 / rate.max(1.);
-        let length = track.length;
-        let playable = track.player.is_some();
-        if let Some(e) = self.status.error.or(track.problem) {
-            match e {
-                Error::Unsupported { format, .. } => {
-                    ui.label(format!(
-                        "{format} はここで再生できません。秒数で範囲を残せます"
+        let rate = if track.rate == 0 {
+            1000.
+        } else {
+            track.rate as f64
+        };
+        let at = self.status.position as f64 / rate;
+        let length = track.length.filter(|n| *n > 0.);
+        let error = self.status.error.or(track.problem);
+        let playable = track.player.is_some() && self.status.error.is_none();
+        let file = track.file.clone();
+        if let Some(len) = length {
+            let mut ends = Vec::<f32>::new();
+            let mut markers = Vec::new();
+            let w = ui.available_width().max(24.);
+            for n in notes {
+                let Some(V::Time(t)) = n.values.get("start") else {
+                    continue;
+                };
+                let x = (w * (t.seconds() / len) as f32).clamp(10., w - 10.);
+                let row = ends
+                    .iter()
+                    .position(|end| *end <= x - 10.)
+                    .unwrap_or(ends.len());
+                if row == ends.len() {
+                    ends.push(0.);
+                }
+                ends[row] = x + 10.;
+                markers.push((row, x, n, t.seconds()));
+            }
+            if !markers.is_empty() {
+                let (strip, _) =
+                    ui.allocate_exact_size(vec2(w, ends.len() as f32 * 21.), Sense::hover());
+                for (row, x, n, t) in markers {
+                    let c = strip.min + vec2(x, row as f32 * 21. + 10.);
+                    let r = ui.interact(
+                        Rect::from_center_size(c, vec2(19., 20.)),
+                        ui.id().with(("mark", n.id)),
+                        Sense::click(),
+                    );
+                    let name = format!("{}　{}", clock(t), text(n, "memo"));
+                    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+                    let ink = if r.hovered() || self.memo.source == Some(n.id) {
+                        RED
+                    } else {
+                        Color32::from_rgb(30, 104, 115)
+                    };
+                    ui.painter().add(Shape::convex_polygon(
+                        vec![
+                            c + vec2(-6., -6.),
+                            c + vec2(6., -6.),
+                            c + vec2(6., 2.),
+                            c + vec2(0., 8.),
+                            c + vec2(-6., 2.),
+                        ],
+                        ink,
+                        Stroke::NONE,
                     ));
-                }
-                _ => {
-                    ui.label(e.message());
+                    if r.on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text(name)
+                        .clicked()
+                    {
+                        *recall = Some(n.id);
+                    }
                 }
             }
-            if matches!(
-                e,
-                Error::Unsupported { .. }
-                    | Error::Protected { .. }
-                    | Error::NoDevice
-                    | Error::Disconnected
-                    | Error::Output
-            ) && ui
-                .add_enabled(
-                    self.launching.is_none(),
-                    Button::new("いつものアプリで聴く"),
-                )
-                .clicked()
-            {
-                let file = track.file.clone();
-                self.launching = Some(thread::spawn(move || {
-                    external::audio::launch(&file.0)?;
-                    file.1.store(true, Ordering::Relaxed);
-                    Ok(())
-                }));
-            }
-        }
-        if playable && let Some(len) = length.filter(|n| *n > 0.) {
             self.waveform(ui, len, rate, at);
         }
-        ui.horizontal_wrapped(|ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 5.;
             if playable {
-                if ui
-                    .button(if self.status.playing {
-                        "止める"
-                    } else if at > 0. {
-                        "続ける"
+                if icon(ui, Icon::Start, "曲をはじめから", false).clicked() {
+                    self.play(if self.repeating {
+                        self.range.map_or(0., |v| v.0)
                     } else {
-                        "再生"
-                    })
-                    .clicked()
-                {
+                        0.
+                    });
+                }
+                if transport(ui, self.status.playing, at > 0.).clicked() || self.toggle {
                     if self.status.playing {
                         self.stop()
                     } else {
@@ -507,62 +604,46 @@ impl Listening {
                         })
                     }
                 }
-                if ui.button("はじめから").clicked() {
-                    self.play(self.range.map_or(0., |v| v.0));
+                if icon(ui, Icon::Loop, "繰り返し", self.repeating).clicked() {
+                    self.repeating = !self.repeating;
+                    self.sync_repeat();
                 }
-                ui.label(format!("{at:.3} 秒"));
-                if ui.button("ここから").clicked() {
-                    self.range = Some((at, at));
-                    self.send(Command::Repeat(None));
-                }
-                if ui.button("ここまで").clicked() {
-                    let a = self.range.map_or(0., |r| r.0);
-                    if a != at {
-                        self.range = Some((a.min(at), a.max(at)));
-                        self.play(a.min(at));
-                    }
-                }
+            } else if ui
+                .add_enabled(
+                    self.launching.is_none(),
+                    Button::new("いつものアプリで聴く"),
+                )
+                .clicked()
+            {
+                self.launching = Some(thread::spawn(move || {
+                    external::audio::launch(&file.0)?;
+                    file.1.store(true, Ordering::Relaxed);
+                    Ok(())
+                }));
             }
             if let Some(n) = length {
-                ui.label(format!("長さ　{n:.2} 秒"));
+                ui.label(format!("{} / {}", clock(at), clock(n)));
+            } else if playable {
+                ui.label(clock(at));
             }
         });
-        if !playable || length.is_none() || self.range.is_some() {
-            let (mut a, mut b) = self.range.unwrap_or((at, at));
-            let mut changed = false;
-            ui.horizontal_wrapped(|ui| {
-                for (label, value) in [("始まり", &mut a), ("終わり", &mut b)] {
-                    ui.label(label);
-                    let field = ui.add(
-                        DragValue::new(value)
-                            .speed(0.01)
-                            .range(0.0..=length.unwrap_or(f64::MAX))
-                            .fixed_decimals(3)
-                            .suffix(" 秒"),
-                    );
-                    ui.ctx().accesskit_node_builder(field.id, |n| {
-                        n.set_label(format!("{label}の秒数"))
-                    });
-                    changed |= field.changed();
-                }
-            });
-            if changed {
-                self.range = Some((a, b));
-                if playable {
-                    self.send(Command::Repeat(
-                        (a < b).then(|| (a * rate).round() as u64..(b * rate).round() as u64),
-                    ));
-                }
+        self.toggle = false;
+        match error {
+            Some(Error::Disconnected | Error::NoDevice | Error::Output) => {
+                ui.label("再生機器がありません");
+            }
+            Some(Error::Unsupported { .. } | Error::Protected { .. }) | None => {}
+            _ => {
+                ui.label("曲を再生できません");
             }
         }
-        at
     }
 }
 
 pub(super) fn show(d: &mut Doc, s: &mut State, current: Option<&Item>, ui: &mut Ui) {
     if let Some(i) = current
         && s.unfinished.get(&i.id).is_some_and(|v| !v.is_empty())
-        && ui.button("書きかけに戻る").clicked()
+        && icon(ui, Icon::Draft, "書きかけに戻る", false).clicked()
     {
         s.resume(d.editor.project(), i.id);
         s.song.resume(&s.draft);
@@ -570,11 +651,11 @@ pub(super) fn show(d: &mut Doc, s: &mut State, current: Option<&Item>, ui: &mut 
     let l = &mut s.song;
     if let Some(job) = &l.preview {
         if !job.is_finished() {
-            ui.label("棚の曲を開いています…");
-            if ui.button("中止").clicked() {
+            ui.spinner();
+            if icon(ui, Icon::Close, "中止", false).clicked() {
                 *l = Listening::default();
                 s.reading = None;
-                s.message = "曲を開くのをやめました。記録は残っています".into();
+                s.message = "読み込み中止".into();
                 ui.ctx().request_repaint();
                 return;
             }
@@ -583,7 +664,7 @@ pub(super) fn show(d: &mut Doc, s: &mut State, current: Option<&Item>, ui: &mut 
         }
         l.addition = l.preview.take().unwrap().join().ok().and_then(Result::ok);
         if l.addition.is_none() {
-            s.message = "棚の曲を確認できません。記録は残っています。原本を確認してください".into();
+            s.message = "原本を読み込めません".into();
             ui.ctx().request_repaint();
             return;
         }
@@ -611,46 +692,169 @@ pub(super) fn show(d: &mut Doc, s: &mut State, current: Option<&Item>, ui: &mut 
     if let Some(n) = l.track.as_ref().and_then(|t| t.length) {
         s.song_lengths.insert(l.key.clone(), n);
     }
-    let mut record = None;
+    let mut notes: Vec<_> = d
+        .editor
+        .project()
+        .items(K::Note)
+        .filter(|n| current.is_some() && !clips::hidden(n) && n.link("reference") == Some(item.id))
+        .cloned()
+        .collect();
+    let start = |n: &Item| match n.values.get("start") {
+        Some(V::Time(t)) => t.seconds(),
+        _ => -1.,
+    };
+    notes.sort_by(|a, b| start(a).total_cmp(&start(b)));
+    let mut recall = None;
+    let mut remove = None;
+    let mut link = s.link;
+    let mut search = None;
+    let mut record = false;
     let mut restore = false;
     ScrollArea::vertical()
         .id_salt(("song", item.id))
         .show(ui, |ui| {
-            ui.add(Label::new(RichText::new(text(&item, "name")).heading().strong()).wrap());
-            let at = l.controls(ui);
+            ui.add(Label::new(RichText::new(text(&item, "name")).heading().strong()).truncate());
+            l.controls(ui, &notes, &mut recall);
             if !l.error.is_empty() {
                 ui.add(Label::new(&l.error).wrap());
-                if l.needs_retry() && ui.button("もう一度開く").clicked() {
+                if l.needs_retry() && icon(ui, Icon::Retry, "もう一度開く", false).clicked() {
                     l.retry();
                     ui.ctx().request_repaint();
                 }
                 if current.is_some() && l.needs_retry() {
-                    restore = ui.button("同じ曲を選び直す").clicked();
+                    restore = icon(ui, Icon::Restore, "同じ曲を選び直す", false).clicked();
                 }
             }
-            ui.horizontal_wrapped(|ui| {
-                let changed =
-                    l.range.is_some() || l.category.is_some() || l.memo != Draft::default();
-                if super::record_button(ui, &mut l.writing, changed) {
-                    record = Some(at);
-                }
-            });
+
+            let unknown = l.track.as_ref().is_some_and(|t| t.length.is_none());
+            l.writing = l.range.is_some() || unknown;
             if l.writing {
-                ui.horizontal_wrapped(|ui| {
-                    for (i, name) in CATEGORIES.iter().enumerate() {
-                        if ui.selectable_label(l.category == Some(i), *name).clicked() {
-                            l.category = if l.category == Some(i) { None } else { Some(i) };
-                        }
-                    }
+                ui.horizontal(|ui| {
+                    let field = ui.add(
+                        TextEdit::singleline(&mut l.memo.memo)
+                            .id_salt(("song-memo", item.id, l.memo.source))
+                            .desired_width((ui.available_width() - 65.).max(1.)),
+                    );
+                    ui.ctx()
+                        .accesskit_node_builder(field.id, |n| n.set_label("浮かんだ画"));
+                    let enter = field.lost_focus()
+                        && !d.composing
+                        && ui.input(|i| i.key_pressed(Key::Enter));
+                    let valid = l.range.is_some() || !l.memo.memo.trim().is_empty();
+                    record = ui.add_enabled(valid, Button::new("残す")).clicked() || enter && valid;
                 });
-                let field = ui.add(
-                    TextEdit::multiline(&mut l.memo.memo)
-                        .desired_rows(2)
-                        .desired_width(f32::INFINITY)
-                        .hint_text("何に惹かれた？　言葉はあとからでも"),
-                );
-                ui.ctx()
-                    .accesskit_node_builder(field.id, |n| n.set_label("浮かんだ画"));
+            }
+            for n in &notes {
+                ui.push_id(("song-row", n.id), |ui| {
+                    ui.horizontal(|ui| {
+                        let draft = Draft::from_note(n);
+                        let times = draft
+                            .start
+                            .zip(draft.end)
+                            .map(|(a, b)| format!("{} – {}", clock(a), clock(b)))
+                            .unwrap_or_default();
+                        let label = format!("{}　{}", times, draft.memo.replace(['\r', '\n'], " "));
+                        ui.spacing_mut().item_spacing.x = 5.;
+                        let w = (ui.available_width() - 110.).max(1.);
+                        if let Some((_, words)) = l.edit.as_mut().filter(|(id, _)| *id == n.id) {
+                            let f = ui.add(TextEdit::singleline(words).desired_width(w));
+                            ui.ctx()
+                                .accesskit_node_builder(f.id, |node| node.set_label("記録の言葉"));
+                            if f.lost_focus() && !d.composing {
+                                if !ui.input(|i| i.key_pressed(Key::Escape)) && *words != draft.memo
+                                {
+                                    d.apply_ops(vec![Op::Set(
+                                        n.id.at("memo"),
+                                        V::Text(words.clone()),
+                                    )]);
+                                    if l.memo.source == Some(n.id) && l.memo.memo == draft.memo {
+                                        l.memo.memo.clone_from(words);
+                                    }
+                                }
+                                l.edit = None;
+                            } else if !f.has_focus() {
+                                f.request_focus();
+                            }
+                        } else if ui
+                            .add_sized(vec2(w, 26.), Button::new(label).truncate())
+                            .clicked()
+                        {
+                            recall = Some(n.id);
+                        }
+                        if icon(ui, Icon::Draft, "言葉を直す", false).clicked() {
+                            l.edit = Some((n.id, draft.memo));
+                        }
+
+                        let more = icon(ui, Icon::More, "関連する記録", link == Some(n.id));
+                        Popup::menu(&more).show(|ui| {
+                            for (name, opposite) in [("似た例", false), ("反対の例", true)] {
+                                if icon(
+                                    ui,
+                                    if opposite {
+                                        Icon::Opposite
+                                    } else {
+                                        Icon::Similar
+                                    },
+                                    name,
+                                    false,
+                                )
+                                .clicked()
+                                {
+                                    search = Some((n.id, opposite));
+                                    ui.close();
+                                }
+                            }
+                            if icon(
+                                ui,
+                                Icon::Link,
+                                if link == Some(n.id) {
+                                    "つなぐのをやめる"
+                                } else {
+                                    "ここからつなぐ"
+                                },
+                                link == Some(n.id),
+                            )
+                            .clicked()
+                            {
+                                link = if link == Some(n.id) { None } else { Some(n.id) };
+                                ui.close();
+                            }
+                            if let Some(first) = link
+                                .filter(|id| *id != n.id)
+                                .and_then(|id| d.editor.project().item(id).ok())
+                                && icon(ui, Icon::Join, "ここへ", false).clicked()
+                            {
+                                let mut ids = list(first, "related");
+                                if !ids.contains(&n.id) {
+                                    ids.push(n.id);
+                                    d.apply_ops(vec![Op::Set(
+                                        first.id.at("related"),
+                                        V::List(ids),
+                                    )]);
+                                }
+                                link = None;
+                                ui.close();
+                            }
+                            for id in list(n, "related") {
+                                if let Ok(other) = d.editor.project().item(id)
+                                    && ui
+                                        .link(if text(other, "memo").is_empty() {
+                                            clock(Draft::from_note(other).start.unwrap_or_default())
+                                        } else {
+                                            text(other, "memo").to_owned()
+                                        })
+                                        .clicked()
+                                {
+                                    recall = Some(id);
+                                    ui.close();
+                                }
+                            }
+                        });
+                        if icon(ui, Icon::Trash, "記録を削除", false).clicked() {
+                            remove = Some(n.id);
+                        }
+                    })
+                });
             }
             if let Some(r) = &mut s.reading {
                 r.impressions(ui);
@@ -682,49 +886,51 @@ pub(super) fn show(d: &mut Doc, s: &mut State, current: Option<&Item>, ui: &mut 
         }
         s.background = None;
     }
+    s.link = link;
+    if let Some((id, opposite)) = search {
+        s.search.start(id, opposite);
+    }
     if restore {
         media::restore_song(d.editor.project().clone(), s, item.id);
     }
-    if let Some(at) = record {
-        save(d, s, &item, at);
+    if let Some(n) = notes.iter().find(|n| Some(n.id) == remove) {
+        remove_note(d, s, n);
+    } else if let Some(n) = recall.and_then(|id| d.editor.project().item(id).ok()) {
+        s.recall(d.editor.project(), n);
+    } else if record {
+        save(d, s, &item);
     }
 }
-fn save(d: &mut Doc, s: &mut State, item: &Item, at: f64) {
+fn save(d: &mut Doc, s: &mut State, item: &Item) {
     let l = &mut s.song;
     let mut ops = vec![];
     if let Some(add) = &l.addition {
         if !add.fits(d.editor.project()) {
-            s.message = "資料が変わりました。入力は残っています。棚の曲を選び直してください".into();
+            s.message = "資料が変わりました".into();
             return;
         }
         ops.clone_from(&add.ops);
     }
     let mut preview = Editor::new(d.editor.project().clone());
     if !ops.is_empty() && preview.manual(ops.clone()).is_err() {
-        s.message = "曲を追加できません。入力は残っています".into();
+        s.message = "曲を追加できません".into();
         return;
     }
     let p = preview.project();
-    let length = l.track.as_ref().and_then(|t| t.length);
-    let Some((a, b)) = l
-        .range
-        .map(|(a, b)| if a == b && a < at { (a, at) } else { (a, b) })
-        .or_else(|| length.filter(|end| *end > at).map(|end| (at, end)))
-    else {
-        l.range = Some((at, at));
-        s.message = "終わりの秒数を入れてください。言葉は残っています".into();
-        return;
-    };
-    let category = l.category.map(|j| CATEGORIES[j].to_string());
-    let Ok(note) = clips::note(
-        p,
-        item.id,
-        a.into(),
-        b.into(),
-        l.memo.memo.clone(),
-        category,
-    ) else {
-        s.message = "始まりより後に終わりを指定してください。言葉は残っています".into();
+
+    let note = if let Some((a, b)) = l.range {
+        let Ok(note) = clips::note(p, item.id, a.into(), b.into(), l.memo.memo.clone(), None)
+        else {
+            l.error = "範囲が短すぎます".into();
+            return;
+        };
+        note
+    } else if l.track.as_ref().is_some_and(|t| t.length.is_none()) && !l.memo.memo.trim().is_empty()
+    {
+        Item::new(p.next_id(K::Note), None)
+            .with("reference", V::Ref(Some(item.id)))
+            .with("memo", V::Text(l.memo.memo.clone()))
+    } else {
         return;
     };
     let mut id = note.id;
@@ -736,7 +942,7 @@ fn save(d: &mut Doc, s: &mut State, item: &Item, at: f64) {
         .filter(|n| n.link("reference") == Some(item.id))
     {
         id = old.id;
-        replace_fields(&mut ops, old, note, &["category"]);
+        replace_fields(&mut ops, old, note, &[]);
     } else {
         ops.push(Op::Create(note));
     }
@@ -765,7 +971,7 @@ fn save(d: &mut Doc, s: &mut State, item: &Item, at: f64) {
     s.draft = Draft::default();
     s.writing = false;
     s.link = None;
-    s.message = "記録しました".into();
+    s.message.clear();
 }
 
 #[cfg(test)]
@@ -791,5 +997,49 @@ impl State {
         let range = p.repeat_range()?;
         let status = p.status();
         (status.playing && status.position == range.start).then_some(range)
+    }
+}
+
+impl State {
+    pub(in crate::ui) fn song_open(&self) -> bool {
+        self.song.track.is_some()
+    }
+    pub(in crate::ui) fn song_key(&mut self, id: &str) {
+        let l = &mut self.song;
+        let Some(track) = &l.track else { return };
+        if id == "song-play" {
+            l.toggle = true;
+            return;
+        }
+        let Some(len) = track.length else { return };
+        let position = track
+            .player
+            .as_ref()
+            .and_then(|p| p.try_status())
+            .map_or(l.status.position, |s| s.position);
+        let at = position as f64 / track.rate.max(1) as f64;
+        let (a, b) = l.range.unwrap_or((0., len));
+        let step = if id.ends_with("-large") { 0.1 } else { 0.001 };
+        let delta = if id.starts_with("song-left") {
+            -step
+        } else {
+            step
+        };
+        let (a, b, right) = match id {
+            "song-in" if track.player.is_some() => (at, if at < b { b } else { len }, false),
+            "song-out" if track.player.is_some() => (if a < at { a } else { 0. }, at, true),
+            "song-in" | "song-out" => return,
+            _ => match l.edge {
+                Some(true) => (a, (b + delta).min(len), true),
+                Some(false) => ((a + delta).max(0.), b, false),
+                None => return,
+            },
+        };
+        if a < b {
+            l.range = Some((a, b));
+            l.edge = Some(right);
+            l.repeating = true;
+            l.sync_repeat();
+        }
     }
 }

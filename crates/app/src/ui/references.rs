@@ -374,7 +374,7 @@ fn full(d: &mut Doc, ui: &mut Ui) {
         if width <= 650. && !s.message.is_empty() {
             ui.label(&s.message);
         }
-        if s.link.is_some() {
+        if s.link.is_some() && !s.song_open() {
             ui.label("つなぎ先の記録を選ぶか、新しい場所を残してください。");
         }
         if width > 650. {
@@ -778,7 +778,7 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
             .map(|id| {
                 s.song_lengths
                     .get(id)
-                    .map(|n| format!("曲 {n:.2} 秒"))
+                    .map(|n| song::clock(*n))
                     .unwrap_or_else(|| {
                         s.other
                             .get(id)
@@ -849,6 +849,14 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
             }
         }
         for (n, reason) in group {
+            if song.is_some()
+                && selected
+                && !s.search.comparing()
+                && s.reading.is_none()
+                && d.screen_id() == "references"
+            {
+                continue;
+            }
             ui.push_id(n.id, |ui| {
                 let open = ui
                     .horizontal_wrapped(|ui| {
@@ -892,7 +900,11 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                                 ui.end_row();
                             }
                         }
-                        let mut label = text(n, "category").to_owned();
+                        let mut label = if song.is_some() {
+                            String::new()
+                        } else {
+                            text(n, "category").to_owned()
+                        };
                         if let Some(V::Time(t)) = n.values.get("start") {
                             label.push_str(&format!("　{:.3} 秒", t.seconds()));
                         }
@@ -972,26 +984,7 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                     ui.menu_button("…", |ui| {
                         edit(d, ui, n, "memo", "言葉");
                         if ui.button("記録を削除").clicked() {
-                            if s.link == Some(n.id) {
-                                s.link = None;
-                            }
-                            let mut ops = vec![];
-                            for a in &notes {
-                                let mut v = list(a, "related");
-                                if v.contains(&n.id) {
-                                    v.retain(|k| *k != n.id);
-                                    ops.push(Op::Set(a.id.at("related"), V::List(v)))
-                                }
-                            }
-                            ops.extend(
-                                d.editor
-                                    .project()
-                                    .items(K::Measurement)
-                                    .filter(|m| m.link("note") == Some(n.id))
-                                    .map(|m| Op::Remove(m.id)),
-                            );
-                            ops.push(Op::Remove(n.id));
-                            d.apply_ops(ops);
+                            remove_note(d, s, n);
                             ui.close();
                         }
                     });
@@ -1345,4 +1338,27 @@ fn shared(
         d.visit("references");
     }
     found
+}
+
+fn remove_note(d: &mut Doc, s: &mut State, n: &Item) {
+    if s.link == Some(n.id) {
+        s.link = None;
+    }
+    let mut ops = vec![];
+    for a in d.editor.project().items(K::Note) {
+        let mut v = list(a, "related");
+        if v.contains(&n.id) {
+            v.retain(|k| *k != n.id);
+            ops.push(Op::Set(a.id.at("related"), V::List(v)))
+        }
+    }
+    ops.extend(
+        d.editor
+            .project()
+            .items(K::Measurement)
+            .filter(|m| m.link("note") == Some(n.id))
+            .map(|m| Op::Remove(m.id)),
+    );
+    ops.push(Op::Remove(n.id));
+    d.apply_ops(ops);
 }

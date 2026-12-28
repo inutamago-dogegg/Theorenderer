@@ -48,6 +48,23 @@ pub(super) fn table(reg: &Registry) -> keys::Table {
         action("duplicate", "", "", "graph scene"),
         action("delete", "", "", "graph scene points"),
         action("play", "", "", "time"),
+        action("song-play", "曲を再生・一時停止", "Space", "song"),
+        action("song-in", "曲の始まり", "I", "song"),
+        action("song-out", "曲の終わり", "O", "song"),
+        action("song-left", "つまみを左へ", "Left", "song"),
+        action("song-right", "つまみを右へ", "Right", "song"),
+        action(
+            "song-left-large",
+            "つまみを大きく左へ",
+            "Shift+Left",
+            "song",
+        ),
+        action(
+            "song-right-large",
+            "つまみを大きく右へ",
+            "Shift+Right",
+            "song",
+        ),
         action("previous-key", "前のキー", "J", "timeline"),
         action("next-key", "次のキー", "K", "time"),
         action("start", "初め", "Home", "time"),
@@ -251,6 +268,9 @@ pub(super) fn hint(ctx: &Context, name: &str, id: &str) -> String {
 impl Doc {
     pub(super) fn scopes(&self, ctx: &Context) -> Vec<&'static str> {
         let mut scopes = vec![];
+        if self.screen_id() == "references" && self.state.references.song_open() {
+            scopes.push("song");
+        }
         if self.screen_id() != "references" && self.state.nodes.under_pointer(ctx) {
             scopes.push("graph")
         }
@@ -309,6 +329,7 @@ impl Doc {
             return;
         }
         match id {
+            id if id.starts_with("song-") => self.state.references.song_key(id),
             "save" => {
                 self.finish_letters();
                 self.write(Mode::Save)
@@ -399,7 +420,9 @@ impl Studio {
                 .iter()
                 .filter_map(|e| match e {
                     Event::Key { key, repeat, .. } => Some((
-                        self.bindings.find(e, &scopes, text, control)?.to_owned(),
+                        self.bindings
+                            .find(e, &scopes, text, control && !scopes.contains(&"song"))?
+                            .to_owned(),
                         Some((*key, *repeat)),
                     )),
                     Event::Copy if !text => Some(("copy".into(), None)),
@@ -409,6 +432,20 @@ impl Studio {
                 .collect::<Vec<_>>()
         });
         for (id, press) in actions {
+            if id.starts_with("song-") {
+                if text {
+                    continue;
+                }
+                if let Some((key, repeat)) = press {
+                    ctx.input_mut(|i| {
+                        i.events
+                            .retain(|e| !matches!(e,Event::Key{key:k,..} if *k==key))
+                    });
+                    if repeat && matches!(id.as_str(), "song-play" | "song-in" | "song-out") {
+                        continue;
+                    }
+                }
+            }
             if exporting
                 && (text
                     || ctx.input(|i| i.pointer.primary_down())

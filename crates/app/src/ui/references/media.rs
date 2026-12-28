@@ -404,15 +404,12 @@ pub(super) fn poll(d: &mut Doc, ui: &Ui) {
                     if add.restored || s.song.needs_retry() {
                         s.song.retry();
                     }
-                    if add.restored {
-                        s.message="棚に曲を戻しました。範囲と言葉はそのままです".into();
-                    }
                 }
             }
-            Ok(_) => d.state.references.message = "資料が変わりました。曲をもう一度選んでください".into(),
-            Err(e) if e.kind()==io::ErrorKind::WouldBlock => d.state.references.message="ほかの窓がこの曲を追加しています。終わってから選び直してください".into(),
-            Err(e) if e.kind()==io::ErrorKind::InvalidInput => d.state.references.message="同じ曲か確認できません。記録は残っています。同じ原本を選んでください".into(),
-            Err(_) => d.state.references.message = "曲を追加できません。元のファイルと棚の空き容量を確認してください。記録は残っています".into(),
+            Ok(_) => d.state.references.message = "資料が変わりました".into(),
+            Err(e) if e.kind()==io::ErrorKind::WouldBlock => d.state.references.message="ほかの窓で取り込み中です".into(),
+            Err(e) if e.kind()==io::ErrorKind::InvalidInput => d.state.references.message="同じ原本か確認できません".into(),
+            Err(_) => d.state.references.message = "曲を追加できません".into(),
         },
         Some(Loaded::Visibility(ok)) => {
             let s = &mut d.state.references;

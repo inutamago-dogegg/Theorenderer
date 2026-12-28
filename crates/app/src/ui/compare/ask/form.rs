@@ -547,8 +547,25 @@ impl Ask {
         if !self.notes.is_empty() {
             ui.strong("送る言葉");
             self.notes.retain(|(_, memo)| {
-                ui.label(memo.as_str());
-                !ui.button("この言葉を外す").clicked()
+                ui.horizontal_top(|ui| {
+                    let (rect, remove) = ui.allocate_exact_size(vec2(24., 24.), Sense::click());
+                    remove
+                        .widget_info(|| WidgetInfo::labeled(Role::Button, true, "この言葉を外す"));
+                    let v = ui.style().interact(&remove);
+                    ui.painter().rect_filled(rect, 4., v.bg_fill);
+                    for dy in [-5., 5.] {
+                        ui.painter().line_segment(
+                            [rect.center() - vec2(5., dy), rect.center() + vec2(5., dy)],
+                            v.fg_stroke,
+                        );
+                    }
+                    ui.add(Label::new(memo.as_str()).wrap());
+                    !remove
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text("この言葉を外す")
+                        .clicked()
+                })
+                .inner
             });
         }
         if ui

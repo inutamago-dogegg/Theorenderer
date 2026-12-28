@@ -58,7 +58,7 @@ impl State {
     }
 }
 
-// 行には再生位置を出さない。再生状態か原本が変わった時だけ描き直す。
+// 原本の確認は描画スレッドの外で行う。
 pub(super) struct Watch {
     _cancel: mpsc::Sender<()>,
     problem: mpsc::Receiver<&'static str>,
@@ -116,6 +116,7 @@ impl Watch {
 }
 
 pub(in crate::ui::references) fn draw_bar(d: &mut Doc, ui: &Ui) {
+    let foreground = d.screen_id() == "references" && d.state.references.background.is_none();
     let blocked = d.painting || d.state.owner.is_some() || ui.ctx().text_edit_focused();
     let s = &mut d.state.references;
     let (l, id) = match &mut s.background {
@@ -156,26 +157,29 @@ pub(in crate::ui::references) fn draw_bar(d: &mut Doc, ui: &Ui) {
             let _ = player.send(Command::Stop);
         }
         l.status.playing = false;
-        l.error = format!("{message}。記録は残っています。棚の原本を確認してください");
+        l.error = message.into();
         thread::spawn(move || drop(track));
+    }
+    if foreground {
+        return;
     }
     let reason = watch.reason.or_else(|| {
         l.status.error.map(|e| match e {
-            Error::Disconnected | Error::NoDevice | Error::Output => {
-                "音を出す機器を確認してください"
-            }
+            Error::Disconnected | Error::NoDevice | Error::Output => "再生機器がありません",
             _ => "曲を再生できません",
         })
     });
-    let range = l
-        .range
-        .filter(|(a, b)| a < b)
-        .map(|(a, b)| format!("繰り返し {a:.3}〜{b:.3} 秒"));
+    if l.status.playing {
+        ui.ctx().request_repaint_after(Duration::from_millis(50));
+    }
+    let rate = l.track.as_ref().map_or(1., |t| t.rate.max(1) as f64);
+    let length = l.track.as_ref().and_then(|t| t.length).filter(|n| *n > 0.);
+    let mut seek = None;
     let width = (ui.max_rect().width() - 12.).clamp(1., 660.);
     let mut back = false;
     let mut close = false;
     let mut toggle = false;
-    let mut restart = false;
+
     Area::new(Id::unique("listening"))
         .order(Order::Foreground)
         .movable(false)
@@ -197,27 +201,63 @@ pub(in crate::ui::references) fn draw_bar(d: &mut Doc, ui: &Ui) {
                             r.ctx.accesskit_node_builder(r.id, |n| n.set_label(name));
                             !blocked && r.clicked() && !r.ctx.input(|i| i.key_pressed(Key::Space))
                         };
-                        close = pressed(ui.button("閉じる"), "曲を閉じる");
+
+                        close = pressed(icon(ui, Icon::Close, "曲を閉じる", false), "曲を閉じる");
+                        let room = ui.available_width();
                         if let Some(reason) = reason {
                             ui.label(reason);
-                        } else {
-                            if let Some(label) = range {
-                                ui.add(Label::new(RichText::new(label).small()).extend());
-                            }
-                            restart = pressed(ui.button("はじめから"), "曲をはじめから");
-                            let label = if l.status.playing {
-                                "止める"
-                            } else {
-                                "続ける"
+                        } else if let Some(len) = length {
+                            let (r, hit) = ui.allocate_exact_size(
+                                vec2((room * 0.46).max(24.), 25.),
+                                Sense::click(),
+                            );
+                            hit.widget_info(|| {
+                                WidgetInfo::labeled(Role::Button, true, "曲の再生位置")
+                            });
+                            let hit = hit
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .on_hover_text("曲の再生位置");
+                            let rail = r.shrink2(vec2(5., 0.));
+                            let x = |t: f64| {
+                                rail.left() + rail.width() * (t / len).clamp(0., 1.) as f32
                             };
-                            toggle = pressed(ui.button(label), &format!("曲を{label}"));
+                            let y = r.center().y;
+                            let p = ui.painter();
+                            p.line_segment(
+                                [rail.left_center(), rail.right_center()],
+                                Stroke::new(3., Color32::GRAY),
+                            );
+                            if let Some((a, b)) = l.range {
+                                p.line_segment(
+                                    [pos2(x(a), y), pos2(x(b), y)],
+                                    Stroke::new(5., Color32::from_rgb(30, 124, 134)),
+                                );
+                            }
+                            p.circle_filled(pos2(x(l.status.position as f64 / rate), y), 5., RED);
+                            if !blocked
+                                && hit.clicked()
+                                && let Some(pos) = hit.interact_pointer_pos()
+                            {
+                                seek = Some(
+                                    (((pos.x - rail.left()) / rail.width()).clamp(0., 1.) as f64)
+                                        * len,
+                                );
+                            }
                         }
-                        let size = vec2(ui.available_width().max(1.), 25.);
+                        let size = vec2((ui.available_width() - 36.).max(1.), 25.);
                         back = pressed(
                             ui.add_sized(size, Button::new(&l.title).truncate())
                                 .on_hover_text(&l.title),
                             "資料の曲へ戻る",
                         );
+                        if reason.is_none() {
+                            let name = if l.status.playing {
+                                "曲を止める"
+                            } else {
+                                "曲を続ける"
+                            };
+                            toggle = pressed(transport(ui, l.status.playing, true), name);
+                        }
                     },
                 );
             });
@@ -228,8 +268,12 @@ pub(in crate::ui::references) fn draw_bar(d: &mut Doc, ui: &Ui) {
         l.active = false;
         l.watch = None;
         s.background = None;
-    } else if restart {
-        l.play(l.range.filter(|(a, b)| a < b).map_or(0., |r| r.0));
+    } else if let Some(t) = seek {
+        if l.repeating && l.range.is_some_and(|(a, b)| t < a || t >= b) {
+            l.repeating = false;
+            l.sync_repeat();
+        }
+        l.send(Command::Seek((t * rate).round() as u64));
     } else if toggle {
         if l.status.playing {
             l.stop();
