@@ -26,6 +26,7 @@ impl Drop for Study {
 }
 #[derive(Default)]
 pub(super) struct Study {
+    pub(super) palette_height: f32,
     tracing: Option<thread::JoinHandle<Vec<KeyId>>>,
     mode: usize,
     next_mode: Option<usize>,
@@ -369,6 +370,9 @@ pub(super) fn controls(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
 }
 pub(super) fn results(d: &mut Doc, s: &mut State, ui: &mut Ui) {
     let study = &mut s.study;
+    let top = ui.cursor().top();
+    let mut bottom = top;
+    study.palette_height = 0.;
     study.links(d, ui);
     let Some(out) = &mut study.output else { return };
     if let Some(e) = out.problem {
@@ -417,13 +421,17 @@ pub(super) fn results(d: &mut Doc, s: &mut State, ui: &mut Ui) {
     {
         ui.columns(2, |cols| {
             (
-                out.left.details(&mut cols[0], tab, "資料", scale),
-                right.details(&mut cols[1], tab, "作品", scale),
+                out.left
+                    .details(&mut cols[0], tab, "資料", scale, &mut bottom),
+                right.details(&mut cols[1], tab, "作品", scale, &mut bottom),
             )
         })
     } else {
-        (out.left.details(ui, tab, "資料", scale), None)
+        (out.left.details(ui, tab, "資料", scale, &mut bottom), None)
     };
+    if bottom > top {
+        study.palette_height = (bottom - top + ui.spacing().item_spacing.y).ceil();
+    }
     if let Some(t) = jump {
         s.play = false;
         s.at = t

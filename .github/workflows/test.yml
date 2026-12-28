@@ -55,8 +55,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 3Dの画面の試験は、WARP では一つで20分を超える。Windows だけ別の仕事に分け、並べて流す。
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows","windows-scene","linux"]' || github.event_name == 'push' && '["linux"]' || inputs.os == 'windows' && '["windows","windows-scene"]' || inputs.os == 'all' && '["windows","windows-scene","linux","macos"]' || inputs.os == 'windows-linux' && '["windows","windows-scene","linux"]' || format('["{0}"]', inputs.os)) }}
+        # WARP は遅いので、Windows の画面の試験だけ別の仕事に分け、並べて流す。流す試験は合わせて全部。
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows","windows-ui","windows-scene","linux"]' || github.event_name == 'push' && '["linux"]' || inputs.os == 'windows' && '["windows","windows-ui","windows-scene"]' || inputs.os == 'all' && '["windows","windows-ui","windows-scene","linux","macos"]' || inputs.os == 'windows-linux' && '["windows","windows-ui","windows-scene","linux"]' || format('["{0}"]', inputs.os)) }}
     runs-on: ${{ matrix.os == 'linux' && 'ubuntu-latest' || matrix.os == 'macos' && 'macos-latest' || 'windows-latest' }}
     timeout-minutes: 60
     steps:
@@ -74,7 +74,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libwayland-dev libxkbcommon-dev fonts-noto-cjk ffmpeg
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libwayland-dev libxkbcommon-dev fonts-noto-cjk ffmpeg libasound2-dev pkg-config
           sudo apt-get install -y gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-ugly
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
           test -f "$icd"
@@ -114,7 +114,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node tests/shaders.mjs --require-dxc
       - name: Clippy
-        if: ${{ !cancelled() && matrix.os != 'windows-scene' }}
+        if: ${{ !cancelled() && !startsWith(matrix.os, 'windows-') }}
         shell: bash
         run: cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | tee target/clippy.log
       - name: 全試験と固定作品の出力
@@ -128,14 +128,22 @@ jobs:
           RUST_TEST_THREADS: ${{ runner.os == 'Windows' && '1' || '4' }}
         shell: bash
         run: |
+          heavy=(ui::tests::nodes:: ui::tests::walkthrough::)
+          scene=ui::scene::tests::scene_screen
+          # 共通の部品の写しは、元の Theoreate が三つの OS で試す。ここでは写しが元と同じことだけを見る。
+          all=(--workspace --exclude theocore --locked --no-fail-fast --)
+          app=(--locked -p theorenderer --bin theorenderer --)
           case '${{ matrix.os }}' in
-            windows) args=(--workspace --locked --no-fail-fast -- --skip ui::scene::tests::scene_screen) ;;
-            windows-scene) args=(--locked -p theorenderer --bin theorenderer -- --exact ui::scene::tests::scene_screen) ;;
-            *) args=(--workspace --locked --no-fail-fast) ;;
+            windows) cargo test "${all[@]}" --skip "$scene" --skip "${heavy[0]}" --skip "${heavy[1]}" ;;
+            windows-ui) cargo test "${app[@]}" "${heavy[@]}" ;;
+            windows-scene) cargo test "${app[@]}" --exact "$scene" ;;
+            *) cargo test "${all[@]}" ;;
+          esac 2>&1 | tee target/test.log
+          case '${{ matrix.os }}' in
+            # 名前が変わって一つも流れないまま合格にしない。
+            windows-*) grep -qE '^test result: ok\. [1-9]' target/test.log ;;
+            *) cargo test --locked -p theocore --test origin 2>&1 | tee -a target/test.log ;;
           esac
-          cargo test "${args[@]}" 2>&1 | tee target/test.log
-          # 名前が変わって一つも流れないまま合格にしない。
-          if [ '${{ matrix.os }}' = windows-scene ]; then grep -q '1 passed' target/test.log; fi
       - name: 落ちた試験の要点
         if: failure()
         run: node tests/failures.mjs target/clippy.log target/test.log
@@ -181,7 +189,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libwayland-dev libxkbcommon-dev fonts-noto-cjk ffmpeg
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libwayland-dev libxkbcommon-dev fonts-noto-cjk ffmpeg libasound2-dev pkg-config
           sudo apt-get install -y gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-ugly
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
           test -f "$icd"
