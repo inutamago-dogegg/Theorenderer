@@ -1,0 +1,118 @@
+use super::*;
+use crate::ui::tests::root;
+
+#[test]
+fn move_and_retry() {
+    let base = root();
+    let mut app = Studio::new(base.join("config"), base.clone(), None);
+    for name in ["春", "夏", "秋"] {
+        let path = base.join(name);
+        let p = Project::new(name.into(), 8, 8).unwrap();
+        storage::Writer::new(path.clone())
+            .submit(&p, Mode::Create)
+            .recv()
+            .unwrap()
+            .unwrap();
+        app.register(path, name.into(), None);
+    }
+    let entry = app.recent[1].entry.clone();
+    let path = entry.path.clone();
+    let bin = base.join("bin");
+    let target = bin.clone();
+    let (send, rx) = std::sync::mpsc::channel();
+    let job = move_job(path.clone(), move |p| {
+        rx.recv().unwrap();
+        fs::rename(p, target)?;
+        Ok(None)
+    });
+    app.gallery.jobs.push(Pending {
+        entry,
+        job: Job::Move(job, 0),
+    });
+    assert!(app.gallery.busy(&path).is_some());
+    assert!(app.gallery.busy(&base.join("春")).is_none());
+    app.open(path.clone());
+    assert!(app.doc.is_none());
+    send.send(()).unwrap();
+    app.poll_gallery(&Context::default(), true);
+    assert_eq!(app.recent.len(), 2);
+    assert!(app.gallery.removed.as_ref().unwrap().restore.is_none());
+    app.restore_work();
+    assert_eq!(app.recent.len(), 2);
+    let dest = path.clone();
+    app.gallery.removed.as_mut().unwrap().restore = Some(Box::new(move || {
+        if dest.try_exists()? {
+            return Err(MoveIssue::Occupied);
+        }
+        fs::rename(&bin, &dest)?;
+        Ok(())
+    }));
+    assert!(!path.exists());
+    fs::write(&path, b"keep").unwrap();
+    app.restore_work();
+    assert!(app.error.contains("もう一度"));
+    assert_eq!(fs::read(&path).unwrap(), b"keep");
+    fs::remove_file(&path).unwrap();
+    app.restore_work();
+    assert!(path.join("project.json").is_file());
+    let (rows, _) = load(&app.config).unwrap();
+    assert_eq!(
+        rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+        ["秋", "夏", "春"]
+    );
+}
+
+#[test]
+fn refuse_foreign_and_link() {
+    let base = root();
+    let foreign = base.join("春");
+    fs::create_dir(&foreign).unwrap();
+    fs::write(foreign.join("project.json"), b"{}").unwrap();
+    let refused = |path| {
+        let e = wait(&move_job(path, |_| Ok(None))).unwrap_err();
+        assert!(!move_error("春", e).contains("ごみ箱が使えません"));
+    };
+    refused(foreign.clone());
+    let real = base.join("夏");
+    let p = Project::new("夏".into(), 8, 8).unwrap();
+    storage::Writer::new(real.clone())
+        .submit(&p, Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let link = base.join("link");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    #[cfg(windows)]
+    if std::os::windows::fs::symlink_dir(&real, &link).is_err() {
+        return;
+    }
+    refused(link);
+    assert!(real.exists());
+}
+
+#[test]
+fn reasons() {
+    let err = || io::Error::other("試験");
+    for (e, why) in [
+        (
+            MoveIssue::TooBig(err()),
+            "ごみ箱に入る大きさを超えています。",
+        ),
+        (MoveIssue::TooLong(err()), "ファイルの場所が深すぎます。"),
+        (MoveIssue::Denied(err()), "保存先に書き込めません。"),
+        (
+            MoveIssue::Unavailable(err()),
+            "この場所ではごみ箱が使えません。",
+        ),
+    ] {
+        assert_eq!(
+            move_error("春", e),
+            format!("「春」をごみ箱に移せません。{why}作品は残っています。")
+        );
+    }
+    assert_eq!(
+        move_error("春", io::Error::from(io::ErrorKind::WouldBlock).into()),
+        "「春」は別のウィンドウで開いています。閉じてからごみ箱に移動してください。"
+    );
+}

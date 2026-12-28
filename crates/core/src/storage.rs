@@ -1,3 +1,5 @@
+mod duplicate;
+pub use duplicate::{check_move, duplicate};
 mod publish;
 use publish::{protect, publish};
 mod writer;
