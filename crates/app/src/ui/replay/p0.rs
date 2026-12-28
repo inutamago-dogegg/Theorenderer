@@ -2,7 +2,13 @@ use super::*;
 
 fn initial_tabs(d: &Doc) -> bool {
     use doc::Tab::{Canvas, Layers, Settings, Tools};
-    let tabs = [Canvas, Tools, Settings, Layers];
+    let tabs = [
+        Canvas,
+        Tools,
+        Settings,
+        Layers,
+        crate::ui::references::tab(),
+    ];
     d.dock.iter_all_tabs().count() == tabs.len()
         && tabs.iter().all(|t| d.dock.find_tab(t).is_some())
 }
@@ -238,8 +244,8 @@ pub(super) fn steps(phase: &str, mut steps: Vec<Step>) -> Vec<Step> {
             Click("layer-add-menu"),
             Click("add"),
             Check("add", |d| {
-                d.editor.project().layers().len() == 2
-                    && d.editor.project().workspace.selected == d.editor.project().layers()[1].id
+                let p = d.editor.project();
+                p.layers().len() == 2 && p.workspace.selected == p.layers()[1].id && !ink(d, -200)
             }),
             Stroke(-100),
             Check("layer", |d| ink(d, -100)),

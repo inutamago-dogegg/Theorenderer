@@ -3,6 +3,20 @@ use std::io;
 mod job;
 use job::Job;
 
+fn display_location(path: &std::path::Path) -> String {
+    #[cfg(test)]
+    {
+        format!(
+            "作品例/{}",
+            path.file_name().unwrap_or_default().to_string_lossy()
+        )
+    }
+    #[cfg(not(test))]
+    {
+        path.display().to_string()
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Serialize)]
 enum Kind {
     Still,
@@ -106,7 +120,7 @@ impl PanelState {
                 }
             }
         }
-        ui.add(Label::new(job.dir.display().to_string()).wrap());
+        ui.add(Label::new(display_location(&job.dir)).wrap());
         if ui.button("保存先を開く").clicked() {
             let cmd = if cfg!(windows) {
                 "explorer.exe"
@@ -230,7 +244,7 @@ pub(super) fn show(d: &mut Doc, ctx: &Context) -> bool {
                 }
                 ui.separator();
                 ui.strong(if state.job.is_some() { "次の保存先" } else { "保存先" });
-                ui.add(Label::new(state.location.display().to_string()).wrap());
+                ui.add(Label::new(display_location(&state.location)).wrap());
                 if ui.button("保存先を変える…").clicked() {
                     state.picker.start(Purpose::Open, state.location.clone())
                 }
@@ -392,7 +406,7 @@ impl AssetPreview {
         } else {
             ui.label("この素材はここで表示できません。");
         }
-        ui.add(Label::new(path.display().to_string()).wrap());
+        ui.add(Label::new(display_location(path)).wrap());
     }
 }
 

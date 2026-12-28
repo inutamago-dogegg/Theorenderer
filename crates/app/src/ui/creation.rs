@@ -285,6 +285,14 @@ impl Studio {
                 }
             });
         }
+        // 撮影時も作成、重複の確認、フォルダ選択には実際の場所を使う。
+        let location = self.location.as_path();
+        #[cfg(any(test, feature = "replay"))]
+        let location = if self.capture_location {
+            Path::new("作品")
+        } else {
+            location
+        };
         ui.label("保存先");
         ui.horizontal(|ui| {
             Frame::new()
@@ -294,7 +302,7 @@ impl Studio {
                 .show(ui, |ui| {
                     ui.set_width(348.);
                     ui.set_height(18.);
-                    path_line(ui, &self.location, false);
+                    path_line(ui, location, false);
                 });
             let b = ui.add_sized([38., 30.], Button::new(""));
             ui.ctx()
@@ -316,13 +324,13 @@ impl Studio {
                 self.picker.start(Purpose::Create, self.location.clone())
             }
         });
-        path_line(ui, &self.location.join(folder_name(&self.name)), true);
+        path_line(ui, &location.join(folder_name(&self.name)), true);
         if !self.error.is_empty() && !self.form.duplicate {
             ui.colored_label(
                 RED,
                 format!(
                     "「{}」{}",
-                    fitted(ui, &self.location.display().to_string(), 162., 13.),
+                    fitted(ui, &location.display().to_string(), 162., 13.),
                     self.error
                 ),
             );

@@ -105,6 +105,15 @@ fn only_confirmed_picture_reaches_work_folder() {
         Value::Text("観察した箇所外した絵".into()),
     ));
     e.manual(ops).unwrap();
+    let work_copy = project.join("work");
+    storage::Writer::new(work_copy.clone())
+        .submit(e.project(), storage::Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let reopened = storage::open(&work_copy).unwrap();
+    assert_eq!(&reopened, e.project());
+    let e = Editor::new(reopened);
     let mut d = draft(&e, &[]);
     let hidden = pictures.pop().unwrap();
     let chosen = pictures.pop().unwrap();

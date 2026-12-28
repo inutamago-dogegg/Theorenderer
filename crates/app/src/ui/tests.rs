@@ -140,6 +140,17 @@ mod p0;
 mod references;
 mod scene;
 
+fn drain(h: &H) {
+    h.state()
+        .gpu
+        .as_ref()
+        .unwrap()
+        .state
+        .device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+}
+
 fn idle(h: &mut H) {
     wait(h, |s| {
         s.doc

@@ -189,12 +189,14 @@ impl Item {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct World {
+    pub clips: crate::storage::clips::Session,
     pub items: BTreeMap<Id, Arc<Item>>,
     pub assets: BTreeMap<String, AssetFile>,
 }
 impl Default for World {
     fn default() -> Self {
         Self {
+            clips: Default::default(),
             items: BTreeMap::from([(FIRST, Arc::new(Item::new(FIRST, None)))]),
             assets: BTreeMap::new(),
         }

@@ -52,6 +52,8 @@ pub enum Reason {
     Added,
     /// 本人が自分で保存した。
     Saved,
+    /// 外で直された。
+    External,
     #[serde(other)]
     Other,
 }
@@ -146,6 +148,7 @@ pub struct Reader {
     dir: PathBuf,
     ephemeral: fn(&str) -> bool,
     disk: Disk,
+    missing: bool,
 }
 
 fn order(a: &str, b: &str) -> std::cmp::Ordering {
@@ -660,9 +663,20 @@ impl History {
     }
 
     /// 別スレッドで使える読み取り用の写しを開く。
+    /// フォルダもロックも作らない。
+    /// 履歴がまだなければ空の写しを返し、`Reader::missing` が true になる。
     /// 写しを作れない場合は Err。
     pub fn reader(&self) -> Result<Reader> {
-        let disk = self.0.verification.snapshot(&self.0.dir)?;
+        let dir = &self.0.dir;
+        let parent = dir
+            .parent()
+            .ok_or_else(|| Error::Invalid(dir.display().to_string()))?;
+        let missing = local(parent)?.is_none() || local(dir)?.is_none();
+        let disk = if missing {
+            Disk::default()
+        } else {
+            self.0.verification.snapshot(dir)?
+        };
         // 新しい版の時点があっても、読める物は見せる。
         let disk = self.0.verification.collect(disk);
         Ok(Reader {
@@ -670,6 +684,7 @@ impl History {
             dir: self.0.dir.clone(),
             ephemeral: self.0.ephemeral,
             disk,
+            missing,
         })
     }
 
@@ -892,6 +907,15 @@ impl Reader {
     /// 指定時点や必要な束を読めなければ Err。
     pub fn read(&mut self, id: &str, names: Option<&BTreeSet<String>>) -> Result<Files> {
         self.disk.get(&self.dir, id, names)
+    }
+    /// 履歴がまだ一度も作られていないか。
+    pub fn missing(&self) -> bool {
+        self.missing
+    }
+    /// 時点にある名前だけを返す。中身の束は読まない。
+    /// 時点がない場合や記録を読めない場合は Err。
+    pub fn names(&self, id: &str) -> Result<BTreeSet<String>> {
+        Ok(self.disk.point(&self.dir, id)?.files.into_keys().collect())
     }
     /// 二時点、または時点と現在の原文で異なる名前を返す。
     /// 比較する時点や必要な束の情報がなければ Err。

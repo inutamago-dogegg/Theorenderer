@@ -108,7 +108,11 @@ impl Project {
             .collect()
     }
 }
-fn stream(input: &mut File, mut out: impl Write, cancel: &AtomicBool) -> Result<(String, u64)> {
+pub(super) fn stream(
+    input: &mut File,
+    mut out: impl Write,
+    cancel: &AtomicBool,
+) -> Result<(String, u64)> {
     let mut sha = Sha256::new();
     let mut buf = vec![0; 256 * 1024];
     let mut len = 0;

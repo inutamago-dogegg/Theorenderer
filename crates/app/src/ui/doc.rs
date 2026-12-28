@@ -109,6 +109,10 @@ pub(super) struct Doc {
     pub rect: Rect,
     #[cfg(test)]
     pub tools_rect: Rect,
+    #[cfg(test)]
+    pub layer_rows_rect: Rect,
+    #[cfg(test)]
+    pub height_record_clip: Rect,
     pub texture: Option<TextureId>,
     pub error: String,
     pub(super) writer: Writer,
@@ -202,6 +206,10 @@ impl Doc {
             rect: Rect::NOTHING,
             #[cfg(test)]
             tools_rect: Rect::NOTHING,
+            #[cfg(test)]
+            layer_rows_rect: Rect::NOTHING,
+            #[cfg(test)]
+            height_record_clip: Rect::NOTHING,
             texture: None,
             error: String::new(),
             pending: VecDeque::new(),
@@ -421,6 +429,15 @@ impl Doc {
     }
     pub fn waiting(&self) -> bool {
         !self.pending.is_empty()
+    }
+    #[cfg(test)]
+    pub(super) fn wait_for_reference_save(&mut self, receipt: Receipt) {
+        self.pending.push_back((
+            Mode::Save,
+            self.revision,
+            receipt,
+            Some(self.editor.project().clone()),
+        ));
     }
     pub fn poll(&mut self, ctx: &Context) {
         if let Some(end) = self.restore_until {
@@ -655,7 +672,17 @@ impl Doc {
             && (split.fraction - self.auto_height).abs() < f32::EPSILON
         {
             self.auto_height = if self.screen_id() == "scene" && !scene::selected(self).is_empty() {
-                0.61
+                // タブ、余白、境目に加え、描画設定、追加、不透明度、計算の高さを取る。
+                // 一覧の高さは行単位で切り捨てるため、文字が高い環境でも5行分を先に残す。
+                let line = ui
+                    .text_style_height(&TextStyle::Body)
+                    .max(ui.text_style_height(&TextStyle::Button))
+                    .ceil();
+                let layers = 5. * 28. + 4. * (line + 2.).max(22.) + 56.;
+                // 時間を開いたときは、設定タブと分類の下に操作できる一行を残す。
+                let height = split.rect.height().max(1.);
+                let settings = if self.state.motion.open { 124. } else { 0. };
+                ((height - layers).max(settings) / height).clamp(0.25, 0.61)
             } else {
                 0.49
             };
@@ -1052,7 +1079,10 @@ impl Doc {
         }
         if self.state.motion.open {
             motion::target(self, ui);
-            ScrollArea::vertical().show(ui, |ui| self.field_rows(ui));
+            // 時間を開いて設定欄が低いときも、見えている高さの中央に項目を送る。
+            ScrollArea::vertical()
+                .min_scrolled_height(0.)
+                .show(ui, |ui| self.field_rows(ui));
             return;
         }
         if self.region_settings(ui) || self.drawing_properties(ui) {
@@ -1070,8 +1100,13 @@ impl Doc {
             let b = &mut ws.brush;
             controls::plane(ui, &mut b.color, &mut self.hue);
             ui.horizontal(|ui| {
+                if ui.available_width() < 140. {
+                    ui.spacing_mut().item_spacing.x = 3.;
+                }
                 let label = ui.label("色");
-                let (rect, _) = ui.allocate_exact_size(vec2(32., 21.), Sense::hover());
+                // 横幅が狭くても色番号の末尾まで読めるようにする。
+                let swatch = (ui.available_width() - 84.).clamp(12., 32.);
+                let (rect, _) = ui.allocate_exact_size(vec2(swatch, 21.), Sense::hover());
                 ui.painter().rect_filled(
                     rect,
                     2,
@@ -1146,7 +1181,11 @@ impl Doc {
             ));
             return;
         }
-        ui.label(format!("作品サイズ   {w} × {h} px"));
+        if ui.available_width() < 155. {
+            ui.label(format!("{w} × {h} px"));
+        } else {
+            ui.label(format!("作品サイズ   {w} × {h} px"));
+        }
         ui.label(if p.white {
             "背景   白"
         } else {
