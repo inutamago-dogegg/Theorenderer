@@ -159,7 +159,7 @@ fn encode(path: &Path, w: u32, h: u32, fps: u32, count: u32, read: Frames<'_>) -
         }
         let result = (0..count).try_for_each(|i| {
             let mut data = read(i)?;
-            for p in data.chunks_exact_mut(4) {
+            for p in data.as_chunks_mut::<4>().0 {
                 p.swap(0, 2)
             }
             if theo_append(ptr, data.as_ptr(), i.into(), fps) == 0 {
