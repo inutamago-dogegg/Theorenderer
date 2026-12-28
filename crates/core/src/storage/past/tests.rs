@@ -289,11 +289,57 @@ fn interrupted_point() -> Result<()> {
         let (mut r, _) = clock(&root, &p);
         r.record(&p, Reason::Auto)?;
         assert!(
-            r.record_with(&art(&[2]), Reason::Saved, &mut stop(at))
+            r.record_with(&art(&[2]), Reason::Saved, None, &mut stop(at))
                 .is_err()
         );
         drop(r);
         reopen(&root, &p, &q)?;
+    }
+    Ok(())
+}
+#[test]
+fn proposals_left_behind_survive_pruning() -> Result<()> {
+    use crate::{Editor, Grant, Item, Op, Origin, Value};
+    let root = path();
+    let old = Project::new("灯台".into(), 64, 64).unwrap();
+    drop(create(&root, &old)?);
+    let (mut r, time) = clock(&root, &old);
+    let mut e = Editor::new(old.clone());
+    let mut left_ids = vec![];
+    // 同じ日に二度、別の場面に置いた案を残して戻す。
+    for _ in 0..2 {
+        let stage = e.project().next_id(Kind::Stage);
+        e.manual(vec![Op::Create(Item::new(stage, None))]).unwrap();
+        let id = e.project().next_id(Kind::Variant);
+        e.propose(
+            Item::new(id, Some(stage)).with("name", Value::Text("夕方".into())),
+            e.project().batch(Origin::Screen, vec![]),
+            &Grant::manual(),
+        )
+        .unwrap();
+        time.fetch_add(60_000, Ordering::SeqCst);
+        let before = e.project().clone();
+        let left = e.restore_past(old.clone()).unwrap();
+        r.record_named(&before, Reason::BeforeRestore, left_name(&left))?;
+        time.fetch_add(60_000, Ordering::SeqCst);
+        r.record(e.project(), Reason::Restored)?;
+        left_ids.extend(left.into_iter().map(|(id, _)| id));
+    }
+    assert_eq!(left_ids.len(), 2);
+    // 今の絵も、この日の最後の形も別にある。
+    r.record(&art(&[9]), Reason::Saved)?;
+    time.fetch_add(40 * 86_400_000, Ordering::SeqCst);
+    r.record(&art(&[8]), Reason::Saved)?;
+    let count = r.past.list()?.len();
+    r.past.clean(540, &mut |_| Ok(()))?;
+    let points = r.past.list()?;
+    assert!(points.len() < count);
+    for id in left_ids {
+        assert!(points.iter().any(|e| {
+            r.past
+                .read(&e.id, &old)
+                .is_ok_and(|p| p.variant(id).is_ok())
+        }));
     }
     Ok(())
 }

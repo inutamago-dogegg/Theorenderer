@@ -86,7 +86,7 @@ impl Lease {
 }
 type Owner = std::sync::Arc<std::sync::Mutex<Option<Lease>>>;
 struct Job {
-    keep: Option<past::Reason>,
+    keep: Option<(past::Reason, Option<String>)>,
     owner: Owner,
     project: Project,
     mode: Mode,
@@ -222,11 +222,11 @@ impl Writer {
                         return Ok(());
                     }
                     let lease = owner.as_mut().ok_or_else(|| Error::other(CONFLICT))?;
-                    if let Some(reason) = job.keep {
+                    if let Some((reason, name)) = job.keep {
                         lease.verify(&root)?;
                         drop(owner);
                         busy = Some(work.begin(past::Doing::Keeping));
-                        return recorder.record(&job.project, reason);
+                        return recorder.record_named(&job.project, reason, name);
                     }
                     if job.mode == Mode::WorkspaceOnly {
                         session(&root, &job.project, lease)
@@ -285,7 +285,12 @@ impl Writer {
         self.3.notice.lock().unwrap().take()
     }
     pub fn keep(&self, p: &Project, reason: past::Reason) -> Receipt {
-        self.send(p, Mode::Save, None, None, Some(reason))
+        self.send(p, Mode::Save, None, None, Some((reason, None)))
+    }
+    /// 戻す直前の形を残す。戻せない案や資料があれば、後の整理でも消えないようにする。
+    pub fn keep_before_restore(&self, p: &Project, left: &[(Id, String)]) -> Receipt {
+        let keep = (past::Reason::BeforeRestore, past::left_name(left));
+        self.send(p, Mode::Save, None, None, Some(keep))
     }
     fn send(
         &self,
@@ -293,7 +298,7 @@ impl Writer {
         mode: Mode,
         undo: Option<&Project>,
         copy: Option<(PathBuf, Project)>,
-        keep: Option<past::Reason>,
+        keep: Option<(past::Reason, Option<String>)>,
     ) -> Receipt {
         let (tx, rx) = mpsc::channel();
         self.3.work.wanted.fetch_add(1, Ordering::SeqCst);

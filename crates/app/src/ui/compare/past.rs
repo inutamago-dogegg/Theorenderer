@@ -79,10 +79,12 @@ impl Worker {
         }
     }
 }
+// 戻せない物を先に調べ、直前の形を残してから戻す。
 enum Restore {
-    Keeping(u64, storage::Receipt),
     Ready(u64),
     Preparing(u64),
+    Prepared(u64, Prepared),
+    Keeping(u64, storage::Receipt, Prepared),
     Apply(u64, Prepared),
 }
 #[derive(Default)]
@@ -146,10 +148,7 @@ impl History {
     }
     fn start(&mut self, d: &Doc) {
         self.message.clear();
-        self.restore = Some(Restore::Keeping(
-            d.revision,
-            d.writer.keep(d.editor.project(), Reason::BeforeRestore),
-        ));
+        self.restore = Some(Restore::Ready(d.revision));
     }
     fn send(&mut self, d: &Doc, ctx: &Context, job: Work) {
         let w = self
@@ -211,7 +210,7 @@ impl History {
                         }
                         Reply::Prepare(p) => {
                             if let Some(Restore::Preparing(n)) = &self.restore {
-                                self.restore = Some(Restore::Apply(*n, p));
+                                self.restore = Some(Restore::Prepared(*n, p));
                             }
                         }
                     }
@@ -220,15 +219,13 @@ impl History {
                 Err(TryRecvError::Empty) => {}
             }
         }
-        if let Some(Restore::Keeping(n, rx)) = &self.restore
+        if let Some(Restore::Keeping(_, rx, _)) = &self.restore
             && let Some(result) = receipt(rx)
+            && let Some(Restore::Keeping(n, _, prepared)) = self.restore.take()
         {
             match result {
-                Ok(()) => {
-                    self.restore = Some(Restore::Ready(*n));
-                }
+                Ok(()) => self.restore = Some(Restore::Apply(n, prepared)),
                 Err(e) => {
-                    self.restore = None;
                     d.error = format!("戻す直前の形を残せないため、戻しませんでした。{e}");
                 }
             }
@@ -240,7 +237,17 @@ impl History {
             return;
         }
         match self.restore.take() {
-            Some(Restore::Ready(n) | Restore::Apply(n, _)) if n != d.revision => self.start(d),
+            Some(Restore::Ready(n) | Restore::Prepared(n, _) | Restore::Apply(n, _))
+                if n != d.revision =>
+            {
+                self.start(d)
+            }
+            Some(Restore::Prepared(n, Ok(prepared))) => {
+                let rx = d
+                    .writer
+                    .keep_before_restore(d.editor.project(), &prepared.1);
+                self.restore = Some(Restore::Keeping(n, rx, Ok(prepared)));
+            }
             Some(Restore::Ready(n)) => {
                 self.restore = Some(Restore::Preparing(n));
                 self.send(
@@ -274,7 +281,9 @@ impl History {
                     }
                 }
             }
-            Some(Restore::Apply(_, Err(e))) => d.error = format!("{BROKEN}{e}"),
+            Some(Restore::Prepared(_, Err(e)) | Restore::Apply(_, Err(e))) => {
+                d.error = format!("{BROKEN}{e}")
+            }
             other => self.restore = other,
         }
     }
@@ -370,7 +379,8 @@ impl History {
                             chosen = Some((e.id.clone(), label.clone()));
                         }
                         let paint = ui.painter();
-                        if self.selected.as_ref() == Some(&e.id) || response.hovered() {
+                        let marked = self.selected.as_ref() == Some(&e.id) || response.hovered();
+                        if marked {
                             paint.rect_filled(r, 4., ui.visuals().selection.bg_fill);
                         }
                         if let Some(Some(t)) = self.cards.get(&e.id) {
@@ -393,16 +403,20 @@ impl History {
                                 Align2::CENTER_CENTER,
                                 text,
                                 FontId::proportional(13.),
-                                ui.visuals().text_color(),
+                                if marked {
+                                    Color32::WHITE
+                                } else {
+                                    ui.visuals().text_color()
+                                },
                             );
                         }
                     }
                 });
             }
-            ui.small(format!(
-                "前の形が使っている容量　{:.1} MB",
+            ui.label(RichText::new(format!(
+                "前の形が使っている容量　{:.1} MB　自動で残した形は、1日たつと1時間に1つ、1週間たつと1日に1つになります。",
                 self.size as f64 / 1_000_000.
-            ));
+            )).size(12.));
         } else if self.refresh || !idle {
             ui.label(READING);
         } else {

@@ -406,6 +406,11 @@ pub(super) fn used_assets(root: &Path) -> Result<BTreeSet<String>> {
     Past::new(root.into(), Options::default()).used_assets()
 }
 
+/// 戻せずに残していく案や資料がある時の印。名前のある時点は間引かれない。
+pub(super) fn left_name(left: &[(Id, String)]) -> Option<String> {
+    (!left.is_empty()).then(|| "戻せない案や資料があります".into())
+}
+
 pub(super) struct Recorder {
     pub(super) past: Past,
     pub(super) initial: Option<Project>,
@@ -430,11 +435,25 @@ impl Recorder {
         }
     }
     pub(super) fn record(&mut self, p: &Project, reason: Reason) -> Result<()> {
-        self.record_with(p, reason, &mut |_| Ok(()))
+        self.record_named(p, reason, None)
     }
-    fn record_with(&mut self, p: &Project, reason: Reason, check: &mut Check<'_>) -> Result<()> {
+    pub(super) fn record_named(
+        &mut self,
+        p: &Project,
+        reason: Reason,
+        name: Option<String>,
+    ) -> Result<()> {
+        self.record_with(p, reason, name, &mut |_| Ok(()))
+    }
+    fn record_with(
+        &mut self,
+        p: &Project,
+        reason: Reason,
+        name: Option<String>,
+        check: &mut Check<'_>,
+    ) -> Result<()> {
         if let Some(initial) = self.initial.take()
-            && let Err(e) = self.point(&initial, Reason::Opened, check)
+            && let Err(e) = self.point(&initial, Reason::Opened, None, check)
         {
             self.initial = Some(initial);
             return Err(e);
@@ -446,7 +465,7 @@ impl Recorder {
                 now - *start < self.interval
             });
         if !skip {
-            self.point(p, reason, check)?;
+            self.point(p, reason, name, check)?;
         }
         Ok(())
     }
@@ -493,7 +512,13 @@ impl Recorder {
         }
         self.past.clean(offset, check)
     }
-    fn point(&mut self, p: &Project, reason: Reason, check: &mut Check<'_>) -> Result<()> {
+    fn point(
+        &mut self,
+        p: &Project,
+        reason: Reason,
+        name: Option<String>,
+        check: &mut Check<'_>,
+    ) -> Result<()> {
         let root = &self.past.root;
         let mut snap = Snapshot {
             previous: std::mem::take(&mut self.cache),
@@ -516,7 +541,7 @@ impl Recorder {
             Reason::Auto => Some(history.auto(&snap.raw).map_err(Error::other)?),
             _ => Some(
                 history
-                    .save(&snap.raw, reason, None)
+                    .save(&snap.raw, reason, name)
                     .map_err(Error::other)?,
             ),
         };
