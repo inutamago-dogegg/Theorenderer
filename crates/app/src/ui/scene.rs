@@ -2412,7 +2412,7 @@ mod tests {
         );
         validate_glb(reopened.asset_file(asset).unwrap()).unwrap();
     }
-    use super::super::tests::{buoy, reveal, root, wait};
+    use super::super::tests::{buoy, reveal, root, settle, wait};
     type Screen = Harness<'static, Studio>;
 
     fn screen(size: Vec2) -> (Screen, egui_wgpu::RenderState) {
@@ -2722,10 +2722,21 @@ mod tests {
         show(&mut h, "モノクロ", 1280.);
         let layered = output(h.state());
         assert!(layered != clean);
-        h.query_all_by_label("↑")
-            .find(|node| !node.accesskit_node().is_disabled())
-            .expect("モノクロを先にかけられる")
-            .click();
+        // 押す矢印そのものを見える所へ送り、止まってから押す。
+        fn earlier(h: &Screen) -> egui_kittest::Node<'_> {
+            h.query_all_by_label("↑")
+                .find(|node| !node.accesskit_node().is_disabled())
+                .expect("モノクロを先にかけられる")
+        }
+        earlier(&h).scroll_to_me();
+        h.step();
+        settle(
+            &mut h,
+            "↑",
+            Rect::from_min_size(Pos2::ZERO, vec2(1280., 720.)),
+            |h| earlier(h).rect(),
+        );
+        earlier(&h).click();
         h.step();
         wait(&mut h, |s| effect_order(s) == ["モノクロ", "輪郭光"]);
         assert_eq!(effect_order(h.state()), ["モノクロ", "輪郭光"]);

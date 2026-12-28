@@ -68,12 +68,19 @@ pub(super) fn reveal(h: &mut H, label: &str, bounds: Rect) {
     settle(h, label, bounds, rect);
 }
 
-fn settle(h: &mut H, label: &str, bounds: Rect, rect: impl Fn(&H) -> Rect) {
+// 欄送りは次のコマから始まることがあるので、続けて動かなくなるまで待つ。
+pub(super) fn settle(h: &mut H, label: &str, bounds: Rect, rect: impl Fn(&H) -> Rect) {
     let mut last = rect(h);
+    let mut still = 0;
     for _ in 0..120 {
         h.step();
         let current = rect(h);
-        if current == last && bounds.contains_rect(current) {
+        still = if current == last && bounds.contains_rect(current) {
+            still + 1
+        } else {
+            0
+        };
+        if still >= 4 {
             return;
         }
         last = current;
