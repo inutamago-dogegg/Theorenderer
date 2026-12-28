@@ -99,6 +99,7 @@
 |上の帯と欄|ui/doc.rs で履歴の矢印、見出しからの配置復帰、道具欄の幅を確認|narrow_tools_and_header、dock_and_session|
 |書体|ui/fonts.rs でシステム書体の名前、太さ、代替時の文字を確認|system_faces、fallback_faces|
 |太さ、色|ui/doc.rs と core の Project::sample で合成色と透明部分、履歴の保存、文字入力との分離を確認|pick_and_recent_colors、rename_composition_shortcuts、incremental_equals_full|
+|重ね方を変えたレイヤーに描く|乗算、マスク、切り抜きのある重なりに一筆足し、変わったタイルだけを重ね直した絵が、全面を重ねた絵と一致し、ほかのタイルに触れないことを確認|stroke_recomposes_only_touched_tiles、blended_stroke_equals_full|
 
 実ウィンドウでも「夕映えの湖」の空、山、湖、光を入力し、編集から再開まで52.648秒で完走した。日本語は文字イベントで渡した。
 

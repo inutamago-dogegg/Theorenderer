@@ -272,86 +272,270 @@ pub fn over(dst: Pixel, src: Pixel, opacity: u8, mode: Blend) -> Pixel {
     out
 }
 
-// 特別な合成のある連続した描画層だけをまとめる。立体や文字の順序は変えない。
-pub fn composite(p: &Project, stage: Id, f: &Frame) -> Checked<BTreeMap<u64, Option<Layer>>> {
-    let mut out = BTreeMap::new();
-    let layers: Vec<_> = p.layers_in(stage).collect();
-    for run in layers.split(|l| {
-        !matches!(
-            l.content,
-            Content::Raster | Content::Vector(_) | Content::Folder
-        )
-    }) {
-        if !run
-            .iter()
-            .any(|l| l.mask.is_some() || l.clip || l.blend != Blend::Normal)
-        {
-            continue;
-        }
-        let (w, h) = p.size();
-        let mut result = vec![
-            if p.white && run.first().is_some_and(|a| a.id == layers[0].id) {
-                [255; 4]
-            } else {
-                [0; 4]
-            };
-            w as usize * h as usize
-        ];
-        let mut previous = BTreeMap::new();
-        let mut first = None;
-        for &l in run {
-            if l.content == Content::Folder {
-                continue;
-            }
-            out.insert(l.id, None);
-            let opacity = p.layer_opacity(f, l)?;
-            if opacity == 0 {
-                previous.insert(l.parent, Vec::<u8>::new());
-                continue;
-            }
-            first.get_or_insert(l);
-            let raw = |l: &Layer| match &l.content {
-                Content::Vector(lines) => drawing::raster(lines, w, h),
-                _ => (0..h)
-                    .flat_map(|y| (0..w).map(move |x| l.screen_pixel((w, h), x, y)))
-                    .collect(),
-            };
-            let pixels = raw(l);
-            let mask = l
-                .mask
-                .filter(|_| l.values.get("mask_off") != Some(&Value::Bool(true)))
-                .map(|id| p.layer(id).map(raw))
-                .transpose()?;
-            let below = previous.entry(l.parent).or_default();
-            if !l.clip {
-                below.clear();
-            }
-            let mut alpha = Vec::with_capacity(pixels.len());
-            for (i, (dst, mut src)) in result.iter_mut().zip(pixels).enumerate() {
-                if let Some(m) = &mask {
-                    src[3] = mul(src[3], m[i][3]);
-                }
-                if l.clip {
-                    src[3] = mul(src[3], below.get(i).copied().unwrap_or(0));
-                }
-                alpha.push(mul(src[3], opacity));
-                if src[3] != 0 {
-                    *dst = over(*dst, src, opacity, l.blend);
-                }
-            }
-            *below = alpha;
-        }
-        if let Some(l) = first {
-            let mut flat = Layer::screen(l.id, stage, l.name.clone(), Content::Raster);
-            for (i, c) in result.into_iter().enumerate() {
-                if c[3] != 0 {
-                    put(&mut flat.tiles, None, i as u32 % w, i as u32 / w, c)
-                }
-            }
-            out.insert(l.id, Some(flat));
+// 一枚の層を、重ねる時に使うタイルにした物。線と粗い点の絵は、元が変わった時だけ描き直す。
+struct Part {
+    source: Source,
+    tiles: Tiles,
+}
+#[derive(PartialEq)]
+enum Source {
+    Lines(Vec<Line>),
+    Dots(Tiles, [Option<Value>; 2]),
+    Plain,
+}
+// 重ね方のうち、変わると全面に効く物。
+#[derive(Clone, PartialEq)]
+struct Step {
+    layer: u64,
+    mask: Option<u64>,
+    parent: Option<Id>,
+    opacity: u8,
+    clip: bool,
+    blend: Blend,
+}
+struct Run {
+    size: (u32, u32),
+    white: bool,
+    steps: Vec<Step>,
+    inputs: BTreeMap<u64, Tiles>,
+    flat: Tiles,
+}
+/// 特別な合成の結果。筆を動かす間は、変わったタイルだけを重ね直す。
+#[derive(Default)]
+pub struct Composite {
+    parts: BTreeMap<u64, Part>,
+    runs: BTreeMap<u64, Run>,
+    only: Option<u64>,
+}
+impl Composite {
+    /// 一点の色を知る時に、その点を含むタイルだけを重ねる。
+    pub fn around(x: u32, y: u32) -> Self {
+        Self {
+            only: Some(offset(x, y).0),
+            ..Self::default()
         }
     }
-    Ok(out)
+    // 特別な合成のある連続した描画層だけをまとめる。立体や文字の順序は変えない。
+    pub fn update(
+        &mut self,
+        p: &Project,
+        stage: Id,
+        f: &Frame,
+    ) -> Checked<BTreeMap<u64, Option<Layer>>> {
+        let mut out = BTreeMap::new();
+        let mut parts = std::mem::take(&mut self.parts);
+        let mut runs = std::mem::take(&mut self.runs);
+        let layers: Vec<_> = p.layers_in(stage).collect();
+        for run in layers.split(|l| {
+            !matches!(
+                l.content,
+                Content::Raster | Content::Vector(_) | Content::Folder
+            )
+        }) {
+            if !run
+                .iter()
+                .any(|l| l.mask.is_some() || l.clip || l.blend != Blend::Normal)
+            {
+                continue;
+            }
+            let mut first = None;
+            let mut steps = vec![];
+            let mut inputs = BTreeMap::new();
+            for &l in run {
+                if l.content == Content::Folder {
+                    continue;
+                }
+                out.insert(l.id, None);
+                let opacity = p.layer_opacity(f, l)?;
+                let mask = l
+                    .mask
+                    .filter(|_| l.values.get("mask_off") != Some(&Value::Bool(true)));
+                let mask = mask.map(|id| p.layer(id)).transpose()?;
+                if opacity != 0 {
+                    first.get_or_insert(l);
+                    for l in [Some(l), mask].into_iter().flatten() {
+                        if let std::collections::btree_map::Entry::Vacant(slot) = inputs.entry(l.id)
+                        {
+                            let part = Part::new(l, p.size(), parts.remove(&l.id));
+                            slot.insert(part.tiles.clone());
+                            self.parts.insert(l.id, part);
+                        }
+                    }
+                }
+                steps.push(Step {
+                    layer: l.id,
+                    mask: mask.map(|m| m.id),
+                    parent: l.parent,
+                    opacity,
+                    clip: l.clip,
+                    blend: l.blend,
+                });
+            }
+            let Some(l) = first else { continue };
+            let old = runs.remove(&l.id);
+            let white = p.white && run[0].id == layers[0].id;
+            let run = Run::new(p.size(), white, steps, inputs, old, self.only);
+            let mut flat = Layer::screen(l.id, stage, l.name.clone(), Content::Raster);
+            flat.tiles = run.flat.clone();
+            out.insert(l.id, Some(flat));
+            self.runs.insert(l.id, run);
+        }
+        Ok(out)
+    }
+}
+impl Part {
+    fn new(l: &Layer, size: (u32, u32), old: Option<Self>) -> Self {
+        let source = match &l.content {
+            Content::Vector(lines) => Source::Lines(lines.clone()),
+            _ if l.dot_size(size).is_some() => Source::Dots(
+                l.tiles.clone(),
+                ["resolution", "filter"].map(|k| l.values.get(k).cloned()),
+            ),
+            _ => {
+                return Self {
+                    source: Source::Plain,
+                    tiles: l.tiles.clone(),
+                };
+            }
+        };
+        if let Some(old) = old
+            && old.source == source
+        {
+            return old;
+        }
+        let pixels = match &source {
+            Source::Lines(lines) => drawing::raster(lines, size.0, size.1),
+            _ => l.expanded_dots(size).unwrap_or_default(),
+        };
+        let mut tiles = Tiles::new();
+        for (i, c) in pixels.into_iter().enumerate() {
+            if c[3] != 0 {
+                put(&mut tiles, None, i as u32 % size.0, i as u32 / size.0, c)
+            }
+        }
+        Self { source, tiles }
+    }
+}
+impl Run {
+    fn new(
+        size: (u32, u32),
+        white: bool,
+        steps: Vec<Step>,
+        inputs: BTreeMap<u64, Tiles>,
+        old: Option<Self>,
+        only: Option<u64>,
+    ) -> Self {
+        let old = old.filter(|o| o.size == size && o.white == white && o.steps == steps);
+        let mut run = Self {
+            size,
+            white,
+            steps,
+            inputs,
+            flat: Tiles::new(),
+        };
+        let keys: Vec<u64> = if let Some(k) = only {
+            vec![k]
+        } else if let Some(old) = old {
+            let keys = run.changed(&old);
+            run.flat = old.flat;
+            keys
+        } else {
+            (0..size.1.div_ceil(SIDE) as u64)
+                .flat_map(|y| (0..size.0.div_ceil(SIDE) as u64).map(move |x| y << 32 | x))
+                .collect()
+        };
+        // 濃さを変えた時などの全面の重ね直しは、手分けする。
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let share = keys.len().div_ceil(threads).max(32);
+        let compose = |keys: &[u64]| -> Vec<_> { keys.iter().map(|&k| (k, run.tile(k))).collect() };
+        let done = if keys.len() <= share {
+            compose(&keys)
+        } else {
+            std::thread::scope(|s| {
+                let work: Vec<_> = keys
+                    .chunks(share)
+                    .map(|k| s.spawn(move || compose(k)))
+                    .collect();
+                work.into_iter()
+                    .flat_map(|w| w.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                    .collect()
+            })
+        };
+        for (k, tile) in done {
+            match tile {
+                None => {
+                    run.flat.remove(&k);
+                }
+                Some(t) if run.flat.get(&k).is_some_and(|old| **old == t) => {}
+                Some(t) => {
+                    run.flat.insert(k, Arc::new(t));
+                }
+            }
+        }
+        run
+    }
+    fn changed(&self, old: &Self) -> Vec<u64> {
+        let mut keys = std::collections::BTreeSet::new();
+        let none = Tiles::new();
+        for (id, new) in &self.inputs {
+            let old = old.inputs.get(id).unwrap_or(&none);
+            let same = |a: &Tiles, k, t| a.get(k).is_some_and(|o| Arc::ptr_eq(o, t));
+            keys.extend(new.iter().filter(|(k, t)| !same(old, k, t)).map(|t| *t.0));
+            keys.extend(old.keys().filter(|k| !new.contains_key(k)));
+        }
+        let (w, h) = self.size;
+        keys.retain(|&k| (k as u32) * SIDE < w && ((k >> 32) as u32) * SIDE < h);
+        keys.into_iter().collect()
+    }
+    // タイル一枚を下から重ねる。何も残らなければNone。
+    fn tile(&self, k: u64) -> Option<Vec<Pixel>> {
+        let columns = (self.size.0 - k as u32 * SIDE).min(SIDE);
+        let rows = (self.size.1 - (k >> 32) as u32 * SIDE).min(SIDE);
+        let inside: Vec<usize> = (0..rows)
+            .flat_map(|y| (0..columns).map(move |x| (y * SIDE + x) as usize))
+            .collect();
+        let mut result = vec![[0; 4]; (SIDE * SIDE) as usize];
+        if self.white {
+            for &i in &inside {
+                result[i] = [255; 4];
+            }
+        }
+        // 切り抜きは、同じまとまりのすぐ下の層に残った濃さに従う。
+        let mut previous: BTreeMap<_, Option<Vec<u8>>> = BTreeMap::new();
+        for s in &self.steps {
+            let below = previous.entry(s.parent).or_default();
+            let cut = below.take();
+            let get = |id: u64| self.inputs.get(&id).and_then(|t| t.get(&k));
+            let mask = s.mask.map(get);
+            let Some(pixels) = get(s.layer) else { continue };
+            if s.opacity == 0 || mask == Some(None) || (s.clip && cut.is_none()) {
+                continue;
+            }
+            let mut alpha = vec![0; result.len()];
+            for &i in &inside {
+                let mut src = pixels[i];
+                if let Some(Some(m)) = mask {
+                    src[3] = mul(src[3], m[i][3]);
+                }
+                if s.clip {
+                    src[3] = mul(src[3], cut.as_ref().map_or(0, |c| c[i]));
+                }
+                if src[3] != 0 {
+                    alpha[i] = mul(src[3], s.opacity);
+                    result[i] = over(result[i], src, s.opacity, s.blend);
+                }
+            }
+            *below = Some(alpha);
+        }
+        let mut left = false;
+        for c in &mut result {
+            if c[3] == 0 {
+                *c = [0; 4];
+            }
+            left |= c[3] != 0;
+        }
+        left.then_some(result)
+    }
 }
 
 #[cfg(test)]
@@ -468,6 +652,61 @@ mod tests {
         assert_eq!(e.project().sample(6, 8), Some([255, 80, 70]));
         e.undo();
         assert_eq!(e.project().sample(6, 8), None);
+    }
+    #[test]
+    fn stroke_recomposes_only_touched_tiles() {
+        let mut e = Editor::new(Project::new("重ね".into(), 200, 150).unwrap());
+        let mut look = Composite::default();
+        let flat = |c: &mut Composite, p: &Project| {
+            let stage = p.selected_stage();
+            let mut cache = Cache::default();
+            let f = evaluate(p, stage, 0_f64.into(), &mut cache).unwrap();
+            let out = c.update(p, stage, f).unwrap();
+            out.into_values().flatten().next().unwrap().tiles
+        };
+        e.workspace().brush.diameter = 60.;
+        for (i, blend) in ["Multiply", "Screen", "Add"].into_iter().enumerate() {
+            if i > 0 {
+                e.edit(Edit::Add("上".into())).unwrap();
+            }
+            e.workspace().brush.color = [90 * i as u8, 200, 60];
+            e.begin([10., 20. + 30. * i as f32]).unwrap();
+            e.line([190., 140.]).unwrap();
+            e.finish(false);
+            let id = e.project().layers()[i].uid();
+            e.manual(vec![Op::Set(id.at("blend"), Value::Choice(blend.into()))])
+                .unwrap();
+        }
+        let area = Region::make((200, 150), |x, _| if x < 120 { 255 } else { 0 });
+        e.manual(area.mask_ops(e.project(), 1, false)).unwrap();
+        let top = e.project().layers()[2].uid();
+        e.manual(vec![Op::Set(top.at("clip"), Value::Bool(true))])
+            .unwrap();
+        let before = flat(&mut look, e.project());
+        e.workspace().selected = e.project().layers()[0].id;
+        e.workspace().brush.diameter = 8.;
+        e.begin([30., 30.]).unwrap();
+        e.finish(false);
+        for (step, few) in [(0, true), (1, true), (2, false), (3, false)] {
+            match step {
+                1 => e.undo(),
+                2 => e
+                    .manual(vec![Op::Set(top.at("opacity"), Value::Number(120.))])
+                    .unwrap(),
+                3 => e
+                    .manual(vec![Op::Set(top.at("clip"), Value::Bool(false))])
+                    .unwrap(),
+                _ => {}
+            }
+            let now = flat(&mut look, e.project());
+            assert_eq!(now, flat(&mut Composite::default(), e.project()));
+            if few {
+                let kept = now
+                    .iter()
+                    .filter(|(k, t)| before.get(k).is_some_and(|o| Arc::ptr_eq(o, t)));
+                assert_eq!(kept.count(), before.len() - 1);
+            }
+        }
     }
     #[test]
     fn blend_uses_backdrop_alpha() {
