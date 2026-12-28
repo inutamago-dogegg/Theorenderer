@@ -55,13 +55,14 @@ pub(super) fn button(d: &mut Doc, ui: &mut Ui, a: Addr) {
 pub(super) fn open_pending(d: &mut Doc) {
     if !std::mem::take(&mut d.state.nodes.drawn) {
         d.state.nodes.rect = None;
+        d.state.nodes.action = None;
         d.state.nodes.checking = None;
         d.state.nodes.baking = None;
         d.state.nodes.cancel_drag();
         d.state.nodes.search = None;
     }
     if std::mem::take(&mut d.state.nodes.pending) {
-        if d.screen_id() == "scene" && d.dock.find_tab(&tab()).is_none() {
+        if d.dock.find_tab(&tab()).is_none() {
             d.fit();
         }
         d.show_pane(tab());
@@ -70,6 +71,7 @@ pub(super) fn open_pending(d: &mut Doc) {
 }
 #[derive(Default)]
 pub(super) struct State {
+    pub(super) action: Option<(String, Pos2)>,
     rect: Option<Rect>,
     purpose: usize,
     views: Map<usize, purpose::View>,
@@ -349,6 +351,10 @@ impl<'a> Changes<'a> {
     }
 }
 fn draw(d: &mut Doc, ui: &mut Ui) {
+    // 再生と配線の操作が折り返しても、下に値を読む場所を残す。
+    ui.spacing_mut().item_spacing = vec2(5., 3.);
+    ui.spacing_mut().interact_size.y = 22.;
+    ui.spacing_mut().button_padding.y = 2.;
     let mut s = std::mem::take(&mut d.state.nodes);
     s.drawn = true;
     let mut playing = d.state.playing;
@@ -447,7 +453,18 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
 }
 
 impl State {
-    pub(super) fn under_pointer(&self, ui: &Ui) -> bool {
+    pub(super) fn searching(&self) -> bool {
+        self.search.is_some()
+    }
+    pub(super) fn available(&self, id: &str) -> bool {
+        match id {
+            "copy" | "duplicate" => !self.selected.is_empty(),
+            "delete" => self.selected_wire.is_some() || !self.selected.is_empty(),
+            "paste" => !self.clip.is_empty(),
+            _ => true,
+        }
+    }
+    pub(super) fn under_pointer(&self, ui: &Context) -> bool {
         self.rect
             .is_some_and(|r| ui.input(|i| i.pointer.hover_pos().is_some_and(|p| r.contains(p))))
     }
@@ -585,7 +602,7 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
     let mut focus = None;
     let panel = Panel::bottom("placement")
         .default_size(height * 0.36)
-        .size_range(90.0..=(height * 0.7).max(90.))
+        .size_range((height * 0.36).min(210.)..=(height * 0.7).max(90.))
         .resizable(true);
     panel.show(ui, |ui| {
         ScrollArea::vertical().show(ui, |ui| {
@@ -756,6 +773,26 @@ pub(super) fn height(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
                                 control = control.range(0.01..=86400.);
                             }
                             let response = ui.add(control);
+                            if key == "phase" {
+                                let key = response.id.with("height");
+                                let height = ui.clip_rect().height().round();
+                                let previous = ui.data_mut(|m| {
+                                    let old = m.get_temp::<(f32, bool)>(key);
+                                    m.insert_temp(
+                                        key,
+                                        (height, ui.clip_rect().contains(response.rect.center())),
+                                    );
+                                    old
+                                });
+                                if previous.is_some_and(|(old, visible)| visible && height < old)
+                                    && response.rect.bottom() > ui.clip_rect().bottom()
+                                {
+                                    response.scroll_to_me_animation(
+                                        None,
+                                        style::ScrollAnimation::none(),
+                                    );
+                                }
+                            }
                             if response.changed() && !ui.input(|i| i.key_pressed(Key::Escape)) {
                                 edits.push(Op::Set(node.at(key), Value::Number(v)));
                             }
@@ -773,18 +810,26 @@ pub(super) fn height(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
                     edits.push(Op::Set(id.at("enabled"), Value::Bool(on)));
                 }
             }
-            if let Some((id, _)) = wire {
+            if let Some((id, node)) = wire {
+                let wave = p.read_value(&node.at("op")) == Ok(Value::Choice("wave".into()));
                 ui.horizontal_wrapped(|ui| {
                     ui.label(if adjusted && !p.keys(&target).is_empty() {
-                        "外すとキー＋手直し"
+                        "キーの動きと手直しは残ります"
                     } else if adjusted {
-                        "外すと元の高さ＋手直し"
+                        "元の高さに手直しを残します"
                     } else if p.keys(&target).is_empty() {
-                        "外すと元の高さ"
+                        "元の高さに戻ります"
                     } else {
-                        "外すとキーの動き"
+                        "キーの動きに戻ります"
                     });
-                    if ui.button("線を外す").clicked() {
+                    if ui
+                        .button(if wave {
+                            "波で動かすのをやめる"
+                        } else {
+                            "高さの連動をやめる"
+                        })
+                        .clicked()
+                    {
                         edits.push(Op::Remove(id));
                     }
                 });
@@ -799,7 +844,7 @@ pub(super) fn height(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
             {
                 let active = wire.is_some_and(|(_, id)| id == n.id);
                 if ui
-                    .selectable_label(active, format!("波 {} → 高さ", i + 1))
+                    .selectable_label(active, format!("波 {} で上下させる", i + 1))
                     .clicked()
                     && !active
                 {

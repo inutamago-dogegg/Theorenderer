@@ -109,6 +109,10 @@ pub(super) struct Doc {
     pub rect: Rect,
     #[cfg(test)]
     pub tools_rect: Rect,
+    #[cfg(test)]
+    pub layer_rows_rect: Rect,
+    #[cfg(test)]
+    pub height_record_clip: Rect,
     pub texture: Option<TextureId>,
     pub error: String,
     pub(super) writer: Writer,
@@ -202,6 +206,10 @@ impl Doc {
             rect: Rect::NOTHING,
             #[cfg(test)]
             tools_rect: Rect::NOTHING,
+            #[cfg(test)]
+            layer_rows_rect: Rect::NOTHING,
+            #[cfg(test)]
+            height_record_clip: Rect::NOTHING,
             texture: None,
             error: String::new(),
             pending: VecDeque::new(),
@@ -625,10 +633,16 @@ impl Doc {
             ui.scope_builder(
                 UiBuilder::new().max_rect(Rect::from_min_size(pos, vec2(92., 24.))),
                 |ui| {
-                    Frame::new()
-                        .fill(DARK)
-                        .inner_margin(3)
-                        .show(ui, |ui| ui.colored_label(WHITE, "Tabで戻す"));
+                    Frame::new().fill(DARK).inner_margin(3).show(ui, |ui| {
+                        ui.colored_label(WHITE, {
+                            let key = bindings::label(ui.ctx(), "solo");
+                            if key.is_empty() {
+                                "作品だけを表示".into()
+                            } else {
+                                format!("{key}で戻す")
+                            }
+                        })
+                    });
                 },
             );
             return;
@@ -664,7 +678,17 @@ impl Doc {
             && (split.fraction - self.auto_height).abs() < f32::EPSILON
         {
             self.auto_height = if self.screen_id() == "scene" && !scene::selected(self).is_empty() {
-                0.61
+                // タブ、余白、境目に加え、描画設定、追加、不透明度、計算の高さを取る。
+                // 一覧の高さは行単位で切り捨てるため、文字が高い環境でも5行分を先に残す。
+                let line = ui
+                    .text_style_height(&TextStyle::Body)
+                    .max(ui.text_style_height(&TextStyle::Button))
+                    .ceil();
+                let layers = 5. * 28. + 4. * (line + 2.).max(22.) + 56.;
+                // 時間を開いたときは、設定タブと分類の下に操作できる一行を残す。
+                let height = split.rect.height().max(1.);
+                let settings = if self.state.motion.open { 124. } else { 0. };
+                ((height - layers).max(settings) / height).clamp(0.25, 0.61)
             } else {
                 0.49
             };
@@ -722,17 +746,21 @@ impl Doc {
                 (
                     true,
                     Icon::Undo,
-                    shortcut!("元に戻す ", "Z"),
+                    bindings::hint(ui.ctx(), "元に戻す ", "undo"),
                     self.editor.can_undo(),
                 ),
                 (
                     false,
                     Icon::Redo,
-                    shortcut!("やり直す ", "Y"),
+                    bindings::hint(ui.ctx(), "やり直す ", "redo")
+                        .split(" / ")
+                        .next()
+                        .unwrap()
+                        .to_owned(),
                     self.editor.can_redo(),
                 ),
             ] {
-                if icon(ui, kind, label, enabled).clicked() && enabled {
+                if icon(ui, kind, &label, enabled).clicked() && enabled {
                     self.history(undo);
                 }
             }
@@ -748,13 +776,18 @@ impl Doc {
             if matches!(self.screen_id(), "canvas" | "scene") {
                 scene::add_menu(self, ui);
             }
-            self.state.compare.view.menu(ui);
+            self.state.compare.view.menu(ui, self.state.motion.open);
 
             if self.screen_id() == "compare" {
                 self.state.compare.toolbar(ui);
                 return;
             }
-            if !self.state.compare.view.mode().small() && ui.button("全体を表示").clicked() {
+            if !self.state.compare.view.mode().small()
+                && ui
+                    .button("全体を表示")
+                    .on_hover_text(bindings::label(ui.ctx(), "fit"))
+                    .clicked()
+            {
                 self.fit()
             }
             if self.screen_id() == "scene" {
@@ -1061,7 +1094,10 @@ impl Doc {
         }
         if self.state.motion.open {
             motion::target(self, ui);
-            ScrollArea::vertical().show(ui, |ui| self.field_rows(ui));
+            // 時間を開いて設定欄が低いときも、見えている高さの中央に項目を送る。
+            ScrollArea::vertical()
+                .min_scrolled_height(0.)
+                .show(ui, |ui| self.field_rows(ui));
             return;
         }
         if self.region_settings(ui) || self.drawing_properties(ui) {
@@ -1079,8 +1115,13 @@ impl Doc {
             let b = &mut ws.brush;
             controls::plane(ui, &mut b.color, &mut self.hue);
             ui.horizontal(|ui| {
+                if ui.available_width() < 140. {
+                    ui.spacing_mut().item_spacing.x = 3.;
+                }
                 let label = ui.label("色");
-                let (rect, _) = ui.allocate_exact_size(vec2(32., 21.), Sense::hover());
+                // 横幅が狭くても色番号の末尾まで読めるようにする。
+                let swatch = (ui.available_width() - 84.).clamp(12., 32.);
+                let (rect, _) = ui.allocate_exact_size(vec2(swatch, 21.), Sense::hover());
                 ui.painter().rect_filled(
                     rect,
                     2,
@@ -1155,7 +1196,11 @@ impl Doc {
             ));
             return;
         }
-        ui.label(format!("作品サイズ   {w} × {h} px"));
+        if ui.available_width() < 155. {
+            ui.label(format!("{w} × {h} px"));
+        } else {
+            ui.label(format!("作品サイズ   {w} × {h} px"));
+        }
         ui.label(if p.white {
             "背景   白"
         } else {
@@ -1292,15 +1337,19 @@ impl Doc {
                     ]);
                 for (key, name, tool, mode) in tools {
                     let scene = self.screen_id() == "scene";
-                    let label = if matches!(key, Key::E | Key::R) && scene != tool.is_none() {
+                    let id = tool.map_or(["move", "rotate", "scale"][mode], |t| t.id);
+                    let binding = bindings::label(ui.ctx(), id);
+                    let label = if binding.is_empty() {
+                        name.into()
+                    } else if matches!(key, Key::E | Key::R) && scene != tool.is_none() {
                         format!(
                             "{}（{}で{}）",
                             name,
                             if scene { "描画中" } else { "3D操作中" },
-                            key.name()
+                            binding
                         )
                     } else {
-                        format!("{}（{}）", name, key.name())
+                        format!("{}（{}）", name, binding)
                     };
                     let active = if scene {
                         tool.is_none() && self.state.scene.mode == mode

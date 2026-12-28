@@ -404,7 +404,14 @@ fn shots() {
             .build_ui_state(studio_ui, app);
         let mut other = None;
         for name in [
-            "empty", "home", "new", "locked", "work", "commands", "blocked",
+            "empty",
+            "home",
+            "new",
+            "locked",
+            "work",
+            "commands",
+            "commands-fit",
+            "blocked",
         ] {
             match name {
                 "home" => {
@@ -412,6 +419,7 @@ fn shots() {
                     h.state_mut().finish_leave();
                 }
                 "new" => {
+                    h.state_mut().capture_location = true;
                     h.state_mut().new_dialog();
                     h.state_mut().name = "朝の湖と山の向こうから昇る太陽の絵・第二稿".into();
                 }
@@ -429,6 +437,12 @@ fn shots() {
                     assert!(h.state().doc.is_some());
                 }
                 "commands" => ctrl(&mut h, Key::K),
+                "commands-fit" => {
+                    assert_eq!(h.state().dialog, Some(Dialog::Commands));
+                    let fit = h.state().bindings.active_label("fit", &["global"]);
+                    assert!(!fit.is_empty());
+                    h.state_mut().command = fit;
+                }
                 "blocked" => {
                     key(&mut h, Key::Escape);
                     let lock = fs::File::options()
@@ -460,12 +474,17 @@ fn shots() {
                 });
             }
             h.check_accessibility();
+            if name == "new" {
+                h.get_by_label("作品");
+                assert_eq!(h.state().location, path);
+            }
             if name == "empty" {
                 let heading = h.get_by_label("最近開いた作品").rect().left();
                 let empty = h.get_by_label("最近開いた作品はありません").rect().left();
                 assert_eq!(heading, empty);
                 println!("scale={scale} heading={heading} empty={empty}");
             }
+            drain(&h);
             let image = h.render().unwrap();
             if matches!(name, "empty" | "home") {
                 let r = h.get_by_label("見本").rect().shrink(3.);
@@ -524,7 +543,7 @@ fn shots() {
     }
 }
 
-fn drag(h: &mut H, from: Pos2, to: Pos2) {
+pub(super) fn drag(h: &mut H, from: Pos2, to: Pos2) {
     h.hover_at(from);
     h.run_steps(2);
     h.drag_at(from);
@@ -1728,10 +1747,17 @@ fn audit_band() {
         ] {
             key(&mut h, key_code);
             assert_eq!(positions, fixed(&h));
-            assert_eq!(
-                h.query_all_by_label("不透明度").count(),
-                usize::from(key_code != Key::H)
-            );
+            let opacity: Vec<_> = h.query_all_by_label("不透明度").map(|n| n.rect()).collect();
+            let in_band = opacity.iter().filter(|r| r.bottom() < 90.).count();
+            assert_eq!(in_band, usize::from(key_code != Key::H));
+            assert_eq!(opacity.len(), in_band);
+            let layer_labels = h
+                .query_all_by_label("レイヤーの不透明度")
+                .filter(|n| n.accesskit_node().role() == accesskit::Role::Label)
+                .map(|n| n.rect())
+                .collect::<Vec<_>>();
+            assert_eq!(layer_labels.len(), 1);
+            assert!(layer_labels[0].top() >= 90.);
             assert!(h.query_by_label("制作").is_none());
             assert_eq!(h.query_by_label("色を選ぶ").is_some(), key_code == Key::B);
             for tool in ["ブラシ", "消しゴム"] {

@@ -48,6 +48,44 @@ fn art() -> ColorImage {
 pub(super) fn pasted(h: &mut H) {
     paste_art(h, art());
 }
+pub(super) fn open_wave_reference(h: &mut H) {
+    // 別作品から一時棚に保存し、画面が棚を読み直すまで待つ。
+    let mut source = ready();
+    key(&mut source, Key::Num2);
+    let mut image = art();
+    image[(0, 0)] = Color32::from_rgb(17, 81, 137);
+    paste_art(&mut source, image);
+    let d = source.state_mut().doc.as_mut().unwrap();
+    let id = d.editor.project().items(Kind::Reference).next().unwrap().id;
+    d.apply_ops(vec![theo_core::Op::Set(
+        id.at("name"),
+        Value::Text("波の色".into()),
+    )]);
+    ctrl(&mut source, Key::S);
+    idle(&mut source);
+    assert!(doc(&source).error.is_empty(), "{}", doc(&source).error);
+    key(h, Key::Num2);
+    assert_eq!(doc(h).screen_id(), "references");
+    // 縮小図のボタン名は題名だけ。出所は画面が読み込んだ棚で確かめる。
+    let row = "波の色";
+    let start = Instant::now();
+    while h.query_by_label(row).is_none() {
+        assert!(start.elapsed() < Duration::from_secs(60), "{row}");
+        std::thread::sleep(Duration::from_millis(10));
+        h.step();
+    }
+    assert!(doc(h).state.references.has_shelf_image(row, "Theorenderer"));
+    scroll_click(h, row);
+    wait(h, |app| app.doc.as_ref().unwrap().state.references.loaded());
+    view(h, "左右に並べる");
+    let d = doc(h);
+    let pixels = d
+        .state
+        .references
+        .preview_pixels(d.editor.project())
+        .unwrap();
+    assert_eq!(&pixels.get_pixel(0, 0).0[..3], &[17, 81, 137]);
+}
 fn paste_art(h: &mut H, image: ColorImage) {
     h.hover_at(pos2(310., 220.));
     h.step();
@@ -105,6 +143,9 @@ fn reference_attachment_requires_confirmation_and_can_be_removed() {
     assert_eq!(doc(&h).state.compare.ask.confirmed_picture(), Some(true));
     click(&mut h, "絵を外す");
     assert_eq!(doc(&h).state.compare.ask.confirmed_picture(), None);
+    key(&mut h, Key::Num2);
+    assert_eq!(doc(&h).screen_id(), "canvas");
+    assert!(doc(&h).state.compare.ask.open);
 }
 
 #[test]
@@ -134,6 +175,87 @@ fn references_revise_same_note() {
         Value::Points(vec![[0.2, 0.1], [0.8, 0.9]])
     );
 }
+#[test]
+fn gallery_keys_leave_hidden_motion_and_layers_alone() {
+    let mut h = ready();
+    click(&mut h, "時間");
+    click(&mut h, "不透明度をここから記録");
+    ctrl(&mut h, Key::C);
+    assert!(doc(&h).state.motion.can_paste());
+    key(&mut h, Key::ArrowRight);
+    key(&mut h, Key::Num2);
+    let mut image = art();
+    image[(0, 0)] = Color32::from_rgb(37, 119, 201);
+    paste_art(&mut h, image);
+    let id = doc(&h)
+        .editor
+        .project()
+        .items(Kind::Reference)
+        .next()
+        .unwrap()
+        .id;
+    let before = doc(&h).revision;
+    for k in [Key::Delete, Key::Backspace] {
+        key(&mut h, k);
+    }
+    for k in [Key::C, Key::V, Key::D] {
+        ctrl(&mut h, k);
+    }
+    assert_eq!(doc(&h).revision, before);
+    listed_key(&mut h, "全体を表示", "fit");
+    let pan = [31., 19.];
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.editor.workspace().pan = pan;
+    d.state.references.pose_zoom();
+    h.run_steps(3);
+    h.get_by_label("全体を表示");
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Num1);
+    h.run_steps(3);
+    assert!(h.query_by_label("全体を表示").is_none());
+    assert_eq!(doc(&h).editor.project().workspace.pan, pan);
+    h.state_mut()
+        .doc
+        .as_mut()
+        .unwrap()
+        .state
+        .references
+        .pose_zoom();
+    h.query_all_by_label("名前")
+        .find(|n| n.accesskit_node().role() == accesskit::Role::TextInput)
+        .unwrap()
+        .focus();
+    h.run_steps(3);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(3);
+    h.event(Event::Paste("空色".into()));
+    // 30fpsで文字欄の取り消し履歴に「空色」が残るまで1秒以上待つ。
+    h.run_steps(35);
+    let name = |h: &H| doc(h).editor.project().read_value(&id.at("name")).unwrap();
+    assert_eq!(name(&h), Value::Text("空色".into()));
+    key(&mut h, Key::Backspace);
+    assert_eq!(name(&h), Value::Text("空".into()));
+    h.event(Event::Copy);
+    h.run_steps(3);
+    for k in [Key::C, Key::V, Key::D] {
+        ctrl(&mut h, k);
+    }
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run_steps(3);
+    assert_eq!(name(&h), Value::Text("空色".into()));
+    assert!(doc(&h).editor.project().item(id).is_ok());
+    assert!(!doc(&h).editor.can_redo());
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Num1);
+    h.run_steps(3);
+    h.get_by_label("全体を表示");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(3);
+    key(&mut h, Key::Delete);
+    assert_eq!(name(&h), Value::Text(String::new()));
+    assert_eq!(doc(&h).editor.project().motion_keys().len(), 1);
+    assert_eq!(doc(&h).editor.project().layers().len(), 1);
+    assert_eq!(doc(&h).editor.project().workspace.pan, pan);
+}
+
 #[test]
 fn references_roundtrip() {
     let mut h = ready();
@@ -263,7 +385,10 @@ pub(super) fn opposite_pair(h: &mut H) {
 fn references_opposite_after_reopen() {
     let mut h = ready();
     key(&mut h, Key::Num2);
-    pasted(&mut h);
+    // 並行する試験と棚の記録を共有せず、比較する二件には同じ絵を使う。
+    let mut image = art();
+    image[(1, 0)] = Color32::from_rgb(87, 102, 150);
+    paste_art(&mut h, image);
     opposite_pair(&mut h);
     click(&mut h, "光　灯台");
     wait(&mut h, |a| {
@@ -277,6 +402,8 @@ fn references_opposite_after_reopen() {
     view(&mut h, "作品に重ねる");
     click(&mut h, "すべての資料に戻る");
     assert!(h.query_by_label("光　夕映え").is_some());
+    idle(&mut h);
+    assert!(doc(&h).error.is_empty(), "{}", doc(&h).error);
     let path = root().join("好み");
     storage::Writer::new(path.clone())
         .submit(doc(&h).editor.project(), Mode::Create)
@@ -300,6 +427,10 @@ fn drain(h: &H) {
 }
 
 fn picture_harness() -> H {
+    picture_harness_with(art())
+}
+
+fn picture_harness_with(image: ColorImage) -> H {
     let path = root();
     let dir = path.join("夕暮れ");
     let p = super::compare::landscape();
@@ -333,7 +464,7 @@ fn picture_harness() -> H {
             items: vec![],
             unreadable: vec![],
         }));
-    pasted(&mut h);
+    paste_art(&mut h, image);
     assert_eq!(doc(&h).saved_at, "2026/01/01  12:00");
     h.run_steps(4);
     h
@@ -349,6 +480,7 @@ fn references_attachment_png() {
     key(&mut h, Key::Num2);
     click(&mut h, "AIに頼む");
     key(&mut h, Key::Num2);
+    assert_eq!(doc(&h).screen_id(), "references");
     h.run_steps(5);
     scroll_click(&mut h, "今の資料を確認する");
     wait(&mut h, |app| {
@@ -662,7 +794,7 @@ fn references_measure_and_save() {
     click(&mut h, "ここを残す");
     // 別の保存先に写す前に、元の作品の書き込みを終える。
     h.state_mut().doc.as_mut().unwrap().write(Mode::Save);
-    wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
+    idle(&mut h);
     assert!(doc(&h).error.is_empty(), "{}", doc(&h).error);
     let p = doc(&h).editor.project();
     let result = p.items(Kind::Measurement).next().unwrap();
@@ -1111,7 +1243,10 @@ fn compare_layout(h: &mut H, size: &str) {
 fn references_follow_interest_png() {
     let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
     for (size, width) in [("wide", 1280.), ("narrow", 620.)] {
-        let mut h = picture_harness();
+        // 一時棚は画像の内容で資料を識別する。測定範囲外の一点で他の試験と各幅を分ける。
+        let mut image = art();
+        image[(0, 0)] = Color32::from_rgb(83, 102, if size == "wide" { 151 } else { 152 });
+        let mut h = picture_harness_with(image);
         // 岬と水面を残したまま空の色を重ねる。
         let sky = add_sky(&mut h, 110);
         h.state_mut()
@@ -1189,6 +1324,8 @@ fn references_follow_interest_png() {
         wait(&mut h, |app| {
             app.doc.as_ref().unwrap().state.references.measured()
         });
+        idle(&mut h);
+        assert!(doc(&h).error.is_empty(), "{}", doc(&h).error);
         shot(&mut h, "4-palette");
         let color = doc(&h).state.references.study_color();
         click(&mut h, "今の作品で試す");

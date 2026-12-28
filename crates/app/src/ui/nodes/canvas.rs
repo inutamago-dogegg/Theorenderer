@@ -172,6 +172,21 @@ fn search(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame, origin: P
                 base = *v
             }
         }
+        // すでに置いた計算は動かさず、空いている左側に新しい式を置く。
+        let size = vec2(W, 57. + sp.3.len() as f32 * 24.);
+        let mut occupied: Vec<_> = ch.p.items(K::Node)
+            .filter(|i| i.stage == Some(ch.stage) && purpose::of_node(i) == s.purpose)
+            .filter(|i| !matches!(i.values.get("op"), Some(V::Choice(k)) if k == "array" || k == "adjust"))
+            .map(|i| Rect::from_min_size(pos(i), vec2(W, 57. + spec(i).3.len() as f32 * 24.)))
+            .collect();
+        occupied.sort_by(|a, b| b.min.x.total_cmp(&a.min.x));
+        for r in occupied {
+            if r.expand(12.)
+                .intersects(Rect::from_min_size(at.to_pos2(), size))
+            {
+                at.x = r.min.x - W - 36.;
+            }
+        }
         let id = ch.add(sp.0, at.to_pos2(), base);
         if matches!(sp.0, "color" | "gradient")
             && let Some(start) = &q.start
@@ -279,7 +294,11 @@ fn move_to(ch: &mut Changes<'_>, id: KeyId, p: Pos2) {
     }
 }
 pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) {
-    s.rect = Some(ui.available_rect_before_wrap());
+    let area = ui.available_rect_before_wrap();
+    if s.rect.is_some_and(|old| old.size() != area.size()) && s.drag.is_none() {
+        s.fit = true;
+    }
+    s.rect = Some(area);
     let project = ch.p;
     let nodes: Vec<_> = project
         .items(K::Node)
@@ -319,11 +338,14 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
     let toolbar_wire = s
         .target
         .as_ref()
-        .filter(|_| s.zoom <= 0.4)
+        .filter(|_| s.zoom < 0.95)
         .and_then(|a| wires.get(a))
         .map(|(w, _)| *w);
     ui.horizontal_wrapped(|ui| {
-        add = ui.button("＋ 計算を追加").clicked();
+        add = ui
+            .button("＋ 計算を追加")
+            .on_hover_text(bindings::label(ui.ctx(), "graph-add"))
+            .clicked();
         if let Some(w) = toolbar_wire
             && ui.button("線を外す").clicked()
         {
@@ -350,7 +372,11 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
                 }
             }
         }
-        if ui.button("全体を見る").on_hover_text("F").clicked() {
+        if ui
+            .button("全体を見る")
+            .on_hover_text(bindings::label(ui.ctx(), "graph-fit"))
+            .clicked()
+        {
             s.fit = true
         }
         if s.selected.len() > 1 && ui.button("整列").clicked() {
@@ -413,10 +439,18 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
                     ch.ops.push(Op::Set(id.at("note"), V::Text(group.clone())))
                 }
             }
-            if ui.button("複製").clicked() {
+            if ui
+                .button("複製")
+                .on_hover_text(bindings::label(ui.ctx(), "duplicate"))
+                .clicked()
+            {
                 s.selected = ch.paste(&copy(s, project), vec2(28., 42.))
             }
-            if ui.button("削除").clicked() {
+            if ui
+                .button("削除")
+                .on_hover_text(bindings::label(ui.ctx(), "delete"))
+                .clicked()
+            {
                 ch.delete(&s.selected)
             }
         }
@@ -430,6 +464,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
     });
     let rect = ui.available_rect_before_wrap();
     if rect.width() < 20. || rect.height() < 20. {
+        s.action = None;
         return;
     }
     let bg = ui.allocate_rect(rect, Sense::click_and_drag());
@@ -441,36 +476,37 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
         .unwrap_or(rect.center());
     let over = rect.contains(pointer) && s.search.is_none() && ui.rect_contains_pointer(rect);
     let mods = ui.input(|i| i.modifiers);
-    let key = |k| ui.input(|i| i.key_pressed(k));
-    let keys = over && !ui.ctx().egui_wants_keyboard_input();
-    if keys {
-        if key(Key::F) || key(Key::Home) {
+    let action = s.action.take();
+    let at = action.as_ref().map_or(pointer, |(_, at)| *at);
+    let key = |id: &str| action.as_ref().is_some_and(|(name, _)| name == id);
+    if action.is_some() {
+        if key("graph-fit") {
             s.fit = true
         }
-        if key(Key::Delete) {
+        if key("delete") {
             if let Some(id) = s.selected_wire.take() {
                 ch.ops.push(Op::Remove(id));
             } else {
                 ch.delete(&s.selected)
             }
         }
-        if ui.input(|i| i.events.contains(&Event::Copy)) || mods.command && key(Key::C) {
+        if key("copy") && s.available("copy") {
             s.clip = copy(s, project)
         }
-        if mods.command && key(Key::D) {
+        if key("duplicate") {
             s.selected = ch.paste(&copy(s, project), vec2(26., 48.))
         }
-        if (ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Paste(_))))
-            || mods.command && key(Key::V))
-            && !s.clip.is_empty()
-        {
-            let delta = (pointer - rect.center() - s.pan) / s.zoom - pos(&s.clip[0]).to_vec2();
+        if key("paste") && !s.clip.is_empty() {
+            let delta = (at - rect.center() - s.pan) / s.zoom - pos(&s.clip[0]).to_vec2();
             s.selected = ch.paste(&s.clip, delta)
         }
     }
-    if add || keys && (bg.double_clicked() || mods.shift && key(Key::A)) {
+    if add
+        || over && !ui.ctx().egui_wants_keyboard_input() && bg.double_clicked()
+        || key("graph-add")
+    {
         s.search = Some(Search {
-            at: if add { rect.center() } else { pointer },
+            at: if add { rect.center() } else { at },
             start: None,
             text: String::new(),
             index: 0,
@@ -489,7 +525,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
         }
         if bounds.is_positive() {
             s.zoom = ((rect.width() - 40.) / bounds.width())
-                .min((rect.height() - 34.) / bounds.height())
+                .min((rect.height() - 14.) / bounds.height())
                 .clamp(0.02, 1.);
             s.pan = -bounds.center().to_vec2() * s.zoom;
             if nodes.is_empty() {
@@ -752,7 +788,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
         );
         label(&p, at + vec2(12., 41.) * z, value(&f.values[a].value), z);
         if let Some((w, _)) = wires.get(a) {
-            if z > 0.4
+            if z >= 0.95
                 && toolbar_wire != Some(*w)
                 && ui
                     .place(

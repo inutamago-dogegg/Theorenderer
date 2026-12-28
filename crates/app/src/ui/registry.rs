@@ -105,41 +105,9 @@ impl Registry {
         assert!(!self.actions.iter().any(|p| p.0 == id));
         self.actions.push((id, a))
     }
+    #[cfg(test)]
     pub fn validate(&self) {
-        let mut keys: Vec<(Option<&'static str>, KeyboardShortcut)> = vec![];
-        let mut bind = |scope: Option<&'static str>, mut k: KeyboardShortcut| {
-            if !cfg!(target_os = "macos") && k.modifiers.ctrl {
-                k.modifiers.ctrl = false;
-                k.modifiers.command = true
-            }
-            assert!(
-                !keys
-                    .iter()
-                    .any(|(s, x)| *x == k && (s.is_none() || scope.is_none() || *s == scope)),
-                "キーが重複しています {k:?}"
-            );
-            keys.push((scope, k))
-        };
-        for k in [Key::K, Key::S, Key::Z, Key::Y] {
-            bind(None, KeyboardShortcut::new(Modifiers::COMMAND, k))
-        }
-        for k in [
-            Key::Space,
-            Key::Tab,
-            Key::Escape,
-            Key::OpenBracket,
-            Key::CloseBracket,
-        ]
-        .into_iter()
-        .chain(self.tools.iter().map(|t| t.key))
-        {
-            bind(None, KeyboardShortcut::new(Modifiers::NONE, k))
-        }
-        for c in &self.commands {
-            if let Some(k) = c.key {
-                bind(c.screen, k)
-            }
-        }
+        theocore::keys::Keys::open(&tests::root(), "theorenderer", bindings::table(self)).unwrap();
     }
 }
 pub static REG: std::sync::LazyLock<Registry> = std::sync::LazyLock::new(|| {
@@ -151,7 +119,6 @@ pub static REG: std::sync::LazyLock<Registry> = std::sync::LazyLock::new(|| {
     nodes::register(&mut r);
     references::register(&mut r);
     compare::register(&mut r);
-    r.validate();
     r
 });
 #[derive(Default)]
@@ -246,38 +213,6 @@ impl Doc {
         }
         self.state.tool = Some(t.id);
         (t.activate)(self)
-    }
-    pub fn registered_key(&mut self, ctx: &Context) -> bool {
-        for c in &REG.commands {
-            if c.screen.is_none_or(|s| s == self.screen_id())
-                && let Some(k) = c.key
-                && ctx.input_mut(|i| i.consume_shortcut(&k))
-            {
-                (c.run)(self);
-                return true;
-            }
-        }
-        if matches!(self.screen_id(), "canvas" | "scene")
-            && ctx.input(|i| i.modifiers.is_none() && i.key_pressed(Key::W))
-        {
-            scene::activate(self, 0);
-            return true;
-        }
-        if self.screen_id() == "scene"
-            && ctx.input(|i| i.key_pressed(Key::E) || i.key_pressed(Key::R))
-        {
-            return false;
-        }
-        if matches!(self.screen_id(), "compare" | "references") {
-            return false;
-        }
-        if let Some(t) = REG.tools.iter().find(|t| {
-            ctx.input(|i| !i.modifiers.command && !i.modifiers.ctrl && i.key_pressed(t.key))
-        }) {
-            self.activate(t);
-            return true;
-        }
-        false
     }
     pub fn select(&mut self, ids: impl IntoIterator<Item = Item>) {
         self.cancel_preview();
@@ -590,7 +525,18 @@ impl Doc {
                 }
                 if row.source != "置いた値" && !(self.state.motion.open && row.source == "キー")
                 {
-                    ui.label(row.source);
+                    let source = if row.field.kind == Kind::Object && row.field.name == "position.y"
+                    {
+                        match row.source {
+                            "計算＋手直し" => "動きに手直しあり",
+                            "計算" => "動きに合わせる",
+                            "キー＋手直し" => "キーの動きを手直し",
+                            other => other,
+                        }
+                    } else {
+                        row.source
+                    };
+                    ui.label(source);
                 }
                 for (_, action) in &reg.actions {
                     action(self, ui, row)

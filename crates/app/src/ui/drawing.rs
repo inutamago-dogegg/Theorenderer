@@ -356,14 +356,18 @@ impl Doc {
         self.tool(Key::B);
     }
     pub(super) fn drawing_settings(&mut self, ui: &mut Ui) {
-        // 下の追加、見出し、スライダー、計算の4行と一覧の先頭行を残す。
+        // 物を選んだときは不透明度の見出しとスライダーが同じ行に並ぶ。
         let line = ui
             .text_style_height(&TextStyle::Body)
             .max(ui.text_style_height(&TextStyle::Button))
             .ceil();
-        let controls = 4. * (line + 2.).max(22.) + 4.;
-        let height =
-            (ui.available_height() - ui.spacing().item_spacing.y - controls - 31.).max(24.);
+        let (controls, rows) = if scene::selected(self).is_empty() {
+            (4., 31.)
+        } else {
+            (3., 5. * 28.)
+        };
+        let reserved = controls * (line + 2.).max(22.) + 4. + rows;
+        let height = (ui.available_height() - ui.spacing().item_spacing.y - reserved).max(24.);
         ScrollArea::vertical()
             .id_salt(("layer-details", self.editor.project().workspace.selected))
             .max_height(height)
@@ -457,10 +461,11 @@ impl Doc {
     }
     pub(super) fn drawing_properties(&mut self, ui: &mut Ui) -> bool {
         if self.entering_title() {
-            ui.label(if cfg!(target_os = "macos") {
-                "⌘+Enter で決定\nEsc で取り消し"
+            let key = bindings::label(ui.ctx(), "finish-text");
+            ui.label(if key.is_empty() {
+                "Esc で取り消し".into()
             } else {
-                "Ctrl+Enter で決定\nEsc で取り消し"
+                format!("{key} で決定\nEsc で取り消し")
             });
             return true;
         }
@@ -954,5 +959,11 @@ impl Doc {
             }
         }
         true
+    }
+}
+
+impl State {
+    pub(super) fn window_open(&self) -> bool {
+        self.show_brushes || self.caption.is_some()
     }
 }

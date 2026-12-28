@@ -6,6 +6,8 @@ type Values = BTreeMap<String, Value>;
 #[derive(Default)]
 pub(super) struct State {
     edit: Option<(u64, String)>,
+    finish: bool,
+    save: bool,
     pending: Option<(Layer, usize)>,
     focus: bool,
     range: Option<(u64, [f64; 2])>,
@@ -150,8 +152,20 @@ fn face_label(name: &str) -> &str {
     }
 }
 
-fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
+fn text_choices(v: &Values) -> (String, String) {
     let mut font = string(v, "font");
+    if font.is_empty() {
+        font = art::fallback().into();
+    }
+    let mut align = string(v, "align");
+    if align.is_empty() {
+        align = "先頭".into();
+    }
+    (font, align)
+}
+
+fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
+    let (mut font, mut align) = text_choices(v);
     if !font.is_empty() && !art::fonts().any(|n| n == font) {
         ui.label(format!(
             "「{font}」が見つかりません。原文を残し、{}で表示しています。",
@@ -161,7 +175,11 @@ fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
     ui.label("書体");
     ComboBox::from_id_salt("face")
         .width(ui.available_width())
-        .selected_text(face_label(&font))
+        .selected_text(if font.is_empty() {
+            "使える書体がありません"
+        } else {
+            face_label(&font)
+        })
         .show_ui(ui, |ui| {
             for name in art::fonts() {
                 if ui
@@ -180,7 +198,6 @@ fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
     });
     number(ui, v, "size", "大きさ", 58., 2.0..=2048.);
     fill(ui, v, "color", "塗り");
-    let mut align = string(v, "align");
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 3.;
         ui.spacing_mut().button_padding.x = 4.;
@@ -259,6 +276,14 @@ fn format_photo(ui: &mut Ui, v: &mut Values) {
 }
 
 impl Doc {
+    pub(in crate::ui) fn editing_letters(&self) -> bool {
+        self.state.drawing.lettering.edit.is_some()
+    }
+    pub(in crate::ui) fn letter_action(&mut self, id: &str) {
+        let s = &mut self.state.drawing.lettering;
+        s.finish = id == "finish-text";
+        s.save = id == "save";
+    }
     pub(super) fn entering_title(&self) -> bool {
         self.state.drawing.lettering.pending.is_some()
     }
@@ -437,13 +462,8 @@ impl Doc {
                 state.range = None;
                 ui.memory_mut(|m| m.request_focus(widget));
             }
-            let finish = ui.input_mut(|i| {
-                i.consume_key(Modifiers::COMMAND, Key::Enter)
-                    || i.consume_key(Modifiers::CTRL, Key::Enter)
-            });
-            let save = ui.input_mut(|i| {
-                i.consume_key(Modifiers::COMMAND, Key::S) || i.consume_key(Modifiers::CTRL, Key::S)
-            });
+            let finish = std::mem::take(&mut state.finish);
+            let save = std::mem::take(&mut state.save);
             let output = ui
                 .scope_builder(UiBuilder::new().max_rect(rect), |ui| {
                     TextEdit::multiline(&mut draft)
@@ -569,4 +589,17 @@ impl Doc {
         }
         false
     }
+}
+
+#[test]
+fn repeated_letters_show_render_defaults_without_changing_the_layer() {
+    let mut values = Values::new();
+    assert_eq!(
+        text_choices(&values),
+        (art::fallback().into(), "先頭".into())
+    );
+    assert!(values.is_empty());
+    values.insert("font".into(), Value::Text("指定書体".into()));
+    values.insert("align".into(), Value::Text("末尾".into()));
+    assert_eq!(text_choices(&values), ("指定書体".into(), "末尾".into()));
 }

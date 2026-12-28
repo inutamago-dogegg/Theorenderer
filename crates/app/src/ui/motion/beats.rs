@@ -52,10 +52,10 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
             let mut frame = (shown_time * f).round();
             let r = ui.add(
                 DragValue::new(&mut frame)
-                    .range(0.0..=duration(p) * f)
+                    .range(0.0..=f64::INFINITY)
                     .suffix(" コマ"),
             );
-            if r.changed() {
+            if r.changed() || r.dragged() {
                 shift = Some(frame / f - t);
                 preview = r.dragged();
             }
@@ -138,7 +138,15 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
         if d.error.starts_with("結べません。") {
             d.error.clear();
         }
-        tracks::transform(d, keys, delta, None, false, preview)
+        tracks::transform(
+            d,
+            keys,
+            delta,
+            None,
+            false,
+            preview,
+            ui.input(|i| i.modifiers.shift),
+        )
     } else if k != shown
         && (key.accent.is_some() || k.accent.as_deref() != Some(&theo_core::Accent::default()))
     {

@@ -64,6 +64,10 @@ impl State {
         (self.request.is_none() && frame.time == self.at && !self.play).then_some(&frame.pixels)
     }
 
+    pub(super) fn fit(&mut self) {
+        self.zoom = 1.;
+        self.pan = Vec2::ZERO;
+    }
     pub(super) fn leave(&mut self) {
         self.play = false;
         self.study.cancel();
@@ -392,7 +396,7 @@ fn source(d: &mut Doc, i: &Item, ui: &mut Ui) {
 }
 fn edit(d: &mut Doc, ui: &mut Ui, i: &Item, k: &str, label: &str) {
     ui.horizontal(|ui| {
-        ui.label(label);
+        let caption = ui.label(label);
         let mut v = text(i, k).to_owned();
         if ui
             .add(
@@ -400,6 +404,7 @@ fn edit(d: &mut Doc, ui: &mut Ui, i: &Item, k: &str, label: &str) {
                     .id_salt((i.id, k))
                     .desired_width(f32::INFINITY),
             )
+            .labelled_by(caption.id)
             .changed()
         {
             d.apply_ops(vec![Op::Set(i.id.at(k), V::Text(v))])
@@ -850,6 +855,17 @@ impl State {
     pub(super) fn loaded(&self) -> bool {
         self.frame.is_some()
     }
+    pub(super) fn has_shelf_image(&self, title: &str, tool: &str) -> bool {
+        let Some(Ok(list)) = &self.shelf else {
+            return false;
+        };
+        list.items.iter().any(|item| {
+            !item.removed
+                && !item.structure_clip
+                && item.title.as_deref() == Some(title)
+                && item.tool.as_deref() == Some(tool)
+        })
+    }
     pub(super) fn thumbnail_ready(&self, id: KeyId, project: &Project) -> bool {
         let asset = project.item(id).unwrap().link("asset").unwrap();
         self.thumbs
@@ -869,6 +885,10 @@ impl State {
     }
     pub(super) fn showing(&self, id: KeyId) -> bool {
         self.current == Some(id) && self.loaded()
+    }
+    pub(super) fn pose_zoom(&mut self) {
+        self.zoom = 2.;
+        self.pan = vec2(20., 10.);
     }
     pub(super) fn pose_import(&mut self) {
         media::Progress::start(&mut self.imports).step(3720, 10000);

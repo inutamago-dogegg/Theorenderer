@@ -1,8 +1,8 @@
 # P0 受け入れ項目
 
-自動保存の後に保存を繰り返しても、開き直したときに整理済みの版を資料の移行失敗として扱わない。`storage/clips.rs` の `migration_uses_only_retained_revisions` で確認する（未実行）。
-
 実ウィンドウの `edit` では、道具を閉じる前と開き直した後に、キャンバス、道具、設定、レイヤー、資料の5枚が過不足なくそろうことを確認する。
+
+自動保存の後に保存を繰り返しても、開き直したときに整理済みの版を資料の移行失敗として扱わない。`storage/clips.rs` の `migration_uses_only_retained_revisions` で確認する（未実行）。
 
 [F0](base/ACCEPTANCE.md) ・ [F1](scene/ACCEPTANCE.md) ・ [F2](drawing/ACCEPTANCE.md) ・ [F3](motion/ACCEPTANCE.md) ・ [F4](nodes/ACCEPTANCE.md) ・ [F5](references/ACCEPTANCE.md) ・ [F6](compare/ACCEPTANCE.md)
 
@@ -119,6 +119,10 @@ near_yellows で青だけが1違う2色を交互に描き、Alt で取った色�
 ## 資料を同じ記録で直す
 
 開いた記録の感想、囲み、同じ方法の測定を直し、同じ資料番号を保つ。連番は一件として別の作品で開ける。実装は `storage/clips.rs` と `ui/references`。保存待ちの入力は `references_revise_same_note`、一時棚の競合と連番は `storage::clips::tests` で確認する。未実行。
+
+## 操作検索とキー
+
+操作を探して同じキーで実行できること。実装は `ui/bindings.rs` と `ui/commands.rs`。表の全割り当ては `printed_bindings_resolve_in_each_scope`、画面の切り替えと割り当て変更は `ui/tests.rs` で調べる。実行は未確認。
 
 ## 資料を絵で探す
 

@@ -112,51 +112,31 @@ pub(super) fn play(d: &mut Doc) {
     d.state.playing = !d.state.playing;
     d.state.motion.anchor = None;
 }
-pub(super) fn keyboard(d: &mut Doc, c: &Context) -> bool {
-    if d.screen_id() == "references" {
-        return false;
+impl State {
+    pub(super) fn selected_keys(&self) -> bool {
+        self.open && !self.selected.is_empty()
     }
-    if d.state.motion.open && c.input(|i| i.modifiers.command) {
-        if c.input(|i| i.key_pressed(Key::C)) && tracks::copy_selected(d) {
-            return true;
+    pub(super) fn can_paste(&self) -> bool {
+        self.open && !self.copy.is_empty()
+    }
+}
+pub(super) fn keyboard(d: &mut Doc, id: &str) {
+    match id {
+        "copy" => {
+            tracks::copy_selected(d);
         }
-        if c.input(|i| i.key_pressed(Key::V)) && !d.state.motion.copy.is_empty() {
-            tracks::paste(d);
-            return true;
-        }
+        "paste" => tracks::paste(d),
+        "play" => play(d),
+        "previous-key" => jump(d, Key::J),
+        "next-key" => jump(d, Key::K),
+        "start" => jump(d, Key::Home),
+        "end" => jump(d, Key::End),
+        "previous-frame" => jump(d, Key::ArrowLeft),
+        "next-frame" => jump(d, Key::ArrowRight),
+        "ease" => curve(d, EASE),
+        "delete" => delete(d),
+        _ => unreachable!("操作表に実行先がありません: {id}"),
     }
-    if c.input(|i| i.modifiers.any()) {
-        return false;
-    }
-    let pressed = |k| c.input(|i| i.key_pressed(k));
-    if pressed(Key::Space) {
-        play(d);
-        return true;
-    }
-    for k in [
-        Key::J,
-        Key::K,
-        Key::Home,
-        Key::End,
-        Key::ArrowLeft,
-        Key::ArrowRight,
-    ] {
-        if pressed(k) && (k != Key::J || d.state.motion.open) {
-            jump(d, k);
-            return true;
-        }
-    }
-    if d.state.motion.open && !d.state.motion.selected.is_empty() {
-        if pressed(Key::F9) {
-            curve(d, EASE);
-            return true;
-        }
-        if c.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Delete)) {
-            delete(d);
-            return true;
-        }
-    }
-    false
 }
 pub(super) fn tick(d: &mut Doc, ui: &Ui) {
     if d.state.motion.pose.is_some() && pose(d).is_none() {
@@ -287,6 +267,10 @@ fn diamond(d: &mut Doc, ui: &mut Ui, row: &Row) {
         return;
     }
     let p = d.editor.project();
+    #[cfg(test)]
+    if row.field.name == "position.y" {
+        d.height_record_clip = ui.clip_rect();
+    }
     let addresses = || row.ids.iter().map(|id| id.at(row.field.name));
     let on = addresses().all(|a| !p.keys(&a).is_empty());
     let label = if on {
@@ -380,7 +364,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
                 }
                 if ui
                     .button(if d.state.playing { "停止" } else { "再生" })
-                    .on_hover_text("Space")
+                    .on_hover_text(bindings::label(ui.ctx(), "play"))
                     .clicked()
                 {
                     play(d)
