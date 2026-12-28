@@ -2342,31 +2342,38 @@ mod tests {
     fn glb_drop_and_reopen() {
         let mut d = doc(Project::new("持ち込み".into(), 640, 360).unwrap());
         let ctx = Context::default();
-        let wait = |d: &mut Doc| {
-            for _ in 0..1000 {
+        let wait = |d: &mut Doc, stage: &str| {
+            let start = std::time::Instant::now();
+            loop {
                 d.poll(&ctx);
                 d.poll_jobs(&ctx);
                 if !d.waiting() && d.jobs.is_empty() {
                     return;
                 }
+                assert!(
+                    start.elapsed() < Duration::from_secs(60),
+                    "{stage}で時間切れ（保存待ち={}、残りの処理={}）{}",
+                    d.waiting(),
+                    d.jobs.len(),
+                    d.error
+                );
                 std::thread::sleep(Duration::from_millis(10));
             }
-            panic!("{}", d.error);
         };
         d.write(Mode::Create);
-        wait(&mut d);
+        wait(&mut d, "作品の作成");
         let path = d.path.with_extension("glb");
-        let drop_file = |d: &mut Doc| {
+        let drop_file = |d: &mut Doc, stage: &str| {
             assert!(REG.route(
                 d,
                 &incoming::Target::Screen("scene"),
                 incoming::Input::File(path.clone()),
                 Pos2::ZERO
             ));
-            wait(d);
+            wait(d, stage);
         };
         fs::write(&path, moving_glb(false)).unwrap();
-        drop_file(&mut d);
+        drop_file(&mut d, "GLBの読み込み");
         assert_eq!(selected(&d).len(), 1, "{}", d.error);
         let id = selected(&d)[0];
         let asset = d.displayed().item(id).unwrap().link("model").unwrap();
@@ -2382,12 +2389,12 @@ mod tests {
         d.history(false);
         let revision = d.displayed().revision;
         fs::write(&path, b"broken").unwrap();
-        drop_file(&mut d);
+        drop_file(&mut d, "壊れたGLBの読み込み");
         assert_eq!(revision, d.displayed().revision);
         assert!(d.error.contains("GLB"), "{}", d.error);
         fs::remove_file(&path).unwrap();
         d.write(Mode::Save);
-        wait(&mut d);
+        wait(&mut d, "再読込前の保存");
         let reopened = storage::open(&d.path).unwrap();
         assert_eq!(reopened.item(id).unwrap().link("model"), Some(asset));
         assert_eq!(

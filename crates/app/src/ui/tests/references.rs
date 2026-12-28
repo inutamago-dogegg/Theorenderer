@@ -427,6 +427,10 @@ fn drain(h: &H) {
 }
 
 fn picture_harness() -> H {
+    picture_harness_with(art())
+}
+
+fn picture_harness_with(image: ColorImage) -> H {
     let path = root();
     let dir = path.join("夕暮れ");
     let p = super::compare::landscape();
@@ -460,7 +464,7 @@ fn picture_harness() -> H {
             items: vec![],
             unreadable: vec![],
         }));
-    pasted(&mut h);
+    paste_art(&mut h, image);
     assert_eq!(doc(&h).saved_at, "2026/01/01  12:00");
     h.run_steps(4);
     h
@@ -1239,7 +1243,10 @@ fn compare_layout(h: &mut H, size: &str) {
 fn references_follow_interest_png() {
     let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
     for (size, width) in [("wide", 1280.), ("narrow", 620.)] {
-        let mut h = picture_harness();
+        // 一時棚は画像の内容で資料を識別する。測定範囲外の一点で他の試験と各幅を分ける。
+        let mut image = art();
+        image[(0, 0)] = Color32::from_rgb(83, 102, if size == "wide" { 151 } else { 152 });
+        let mut h = picture_harness_with(image);
         // 岬と水面を残したまま空の色を重ねる。
         let sky = add_sky(&mut h, 110);
         h.state_mut()
@@ -1317,6 +1324,8 @@ fn references_follow_interest_png() {
         wait(&mut h, |app| {
             app.doc.as_ref().unwrap().state.references.measured()
         });
+        idle(&mut h);
+        assert!(doc(&h).error.is_empty(), "{}", doc(&h).error);
         shot(&mut h, "4-palette");
         let color = doc(&h).state.references.study_color();
         click(&mut h, "今の作品で試す");
