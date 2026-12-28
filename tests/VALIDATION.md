@@ -233,3 +233,7 @@ AIに送る絵を選ぶときは、`reference_attachment_requires_confirmation_a
 ## 資料の曲の位置と波形
 
 `cargo test -p theo-song` で自作の5形式、途中で切れたファイル、出力の代役、逆位相の波形と中止を調べる。実機は開かない。10分の波は [測定手順](../docs/tasks/song-parts.md) に従い、先頭と598秒で目印が1ミリ秒以内に収まり、波形計算のヒープ増加が32 MiB未満かを調べる。全OSで未実行、未測定。
+
+## 線を残して球を置く（D86）
+
+draw_over_new_ball_and_continue は320×200の白紙に赤い線を引き、球を置いた中央とBで描き足した部分の画素を調べる。加筆を取り消し、次の一回で球と3Dの層が消えて元の層が選ばれることを確認する。ball_behind_clipped_ink_keeps_the_group_and_brush_target は球の追加を取り消してやり直した後も、3Dの層からBで組の中の切り抜いた線に戻る。ball_stays_in_front_of_solid_paint は全面を塗った紙の前に球を置く。glb_drop_and_reopen では取り込んだ立体も一度で戻す。いずれも未実行。

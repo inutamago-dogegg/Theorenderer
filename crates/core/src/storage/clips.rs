@@ -4,6 +4,7 @@ use std::{collections::BTreeSet, io::Read, sync::OnceLock};
 use theocore::shelf::{self, Shelf, stream};
 
 mod merge;
+pub mod song;
 
 fn retry<T>(
     mut write: impl FnMut() -> std::result::Result<T, shelf::Error>,
@@ -231,6 +232,9 @@ pub fn preview_source(id: &str) -> Result<(PathBuf, String)> {
 }
 
 pub fn clip_id(p: &Project, r: &Item) -> Option<String> {
+    if let Some(id) = song::clip(r) {
+        return Some(id.to_owned());
+    }
     let file = p.asset_file(r.link("asset")?).ok()?;
     let guard = p.world.clips.0.lock().ok()?;
     Some(guard.get(&(r.id, file.hash.clone()))?.clip.clone())
@@ -630,7 +634,11 @@ fn project_inner(p: &Project, live: bool, retry_busy: bool, readonly: bool) -> R
         let file = first
             .map(|id| p.asset_file(id).map_err(Error::other))
             .transpose()?;
-        let identity = (r.id, file.map(|f| f.hash.clone()).unwrap_or_default());
+        let identity = (
+            r.id,
+            file.map(|f| f.hash.clone())
+                .unwrap_or_else(|| song::identity(r)),
+        );
         let previous = p.world.clips.0.lock().unwrap().get(&identity).cloned();
         if sequence.is_some()
             && previous.is_none()
@@ -650,7 +658,10 @@ fn project_inner(p: &Project, live: bool, retry_busy: bool, readonly: bool) -> R
         let mut note = None;
         let mut frames = BTreeMap::new();
         if let Some(mut seen) = previous {
-            if live && check != seen.check {
+            if live
+                && check != seen.check
+                && (song::clip(r).is_none() || shelf.inspect(&seen.clip).is_ok())
+            {
                 let original = seen.clone();
                 prefs(&record)?;
                 let mut changes = 0;
@@ -673,7 +684,9 @@ fn project_inner(p: &Project, live: bool, retry_busy: bool, readonly: bool) -> R
                     }
                     let title = label(r, "name");
                     if title != seen.title {
-                        info["title"] = json!(title);
+                        if song::clip(r).is_none() || info["tool"] == TOOL {
+                            info["title"] = json!(title);
+                        }
                         seen.title = title;
                     }
                     if sequence.is_some() && (seen.order != order || seen.fps != rate(r)) {
@@ -866,7 +879,12 @@ fn restore_one(world: &mut World, id: Id, link: &Json) -> Result<()> {
         .as_str()
         .or_else(|| links.first().map(|v| v.1.as_str()))
         .ok_or_else(|| Error::other(BAD))?;
-    let (info, mark) = shelf.inspect(clip).map_err(problem)?;
+    let (info, mark) = match shelf.inspect(clip) {
+        Ok(pair) => pair,
+        // 旧版も書ける、素材を持たない資料のリンク。控えが曲の場合だけ復元する。
+        Err(_) if links.is_empty() => (Json::Null, String::new()),
+        Err(e) => return Err(problem(e)),
+    };
     let mut mark = link["stamp"].as_str().map(str::to_owned).unwrap_or(mark);
     let check = link["check"].as_str().ok_or_else(|| Error::other(BAD))?;
     require(check.len() == 64 && check.bytes().all(|b| b.is_ascii_hexdigit()))?;
@@ -951,6 +969,13 @@ fn restore_one(world: &mut World, id: Id, link: &Json) -> Result<()> {
         }
     }
     let records: Vec<(Item, Vec<String>)> = serde_json::from_value(record)?;
+    if info.is_null() {
+        require(
+            records
+                .iter()
+                .any(|(i, _)| i.id == id && song::clip(i) == Some(clip)),
+        )?;
+    }
     let allowed = asset_ids(&world.items[&id]);
     for (mut i, seconds) in records {
         for k in seconds {
@@ -1023,6 +1048,10 @@ fn restore_one(world: &mut World, id: Id, link: &Json) -> Result<()> {
                 order = frame_ids(old);
                 fps = rate(old);
             }
+        }
+        if song::clip(r).is_some() {
+            require(song::clip(r) == Some(clip) && links.is_empty())?;
+            hash = song::identity(r);
         }
         world.clips.0.lock().unwrap().insert(
             (id, hash),
@@ -1484,6 +1513,7 @@ pub fn take_with(
 mod tests {
     use super::*;
     mod concurrent;
+    mod songs;
     #[test]
     fn contents_separates_all_ratings() -> Result<()> {
         let mut p = Project::new("テスト".into(), 8, 8).unwrap();

@@ -167,3 +167,7 @@ near_yellows で青だけが1違う2色を交互に描き、Alt で取った色�
 ## 絵を描きながら資料の曲を聴き直す
 
 `crates/song` の `repeat_only_selected_samples` で区間外の標本が混ざらないこと、`heard_clock_seek_stop_and_reconnect` で先読み中の位置と停止、`worker_reopens_at_last_heard_frame` で出力を失っても続きが残ることを調べる。画面には未接続。未実行。
+
+## 線を残して球を置く（D86）
+
+scene.rs で新しい3Dの層を線の後ろに入れる。draw_over_new_ball_and_continue で球の前に線が残り、Bで同じ層に描き足せるか、one_picture_roundtrip で並べ替えずに保存して再開できるかを調べる。未実行。
