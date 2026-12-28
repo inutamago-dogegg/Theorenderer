@@ -229,3 +229,7 @@ AIに送る絵を選ぶときは、`reference_attachment_requires_confirmation_a
 ## 作品を開き直して動画と見比べる
 
 白紙からの再開は `one_picture_roundtrip` で節目の名前を作った欄を閉じずに引く。MP4が毎秒30枚で6.2秒になり、先頭・節目・その後・末尾が本編と対応するかを調べる。再開前後の四枚、動き、二案、手で短くした範囲を照合する。範囲を延ばして取り消す操作は `current_picture_and_transparent_sequence`、動画と連番の枚数と末尾・先頭の往復は `end_matches_the_last_exported_frame` で調べる。[操作手順](../docs/Theorenderer-Walkthrough.md)。取り込み元ではLinuxで合格。統合後は未実行。
+
+## 資料の曲の位置と波形
+
+`cargo test -p theo-song` で自作の5形式、途中で切れたファイル、出力の代役、逆位相の波形と中止を調べる。実機は開かない。10分の波は [測定手順](../docs/tasks/song-parts.md) に従い、先頭と598秒で目印が1ミリ秒以内に収まり、波形計算のヒープ増加が32 MiB未満かを調べる。全OSで未実行、未測定。
