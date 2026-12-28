@@ -777,6 +777,7 @@ fn join_picture() {
             Studio::new(path.join("config"), path.join("projects"), Some(state)),
         );
     let shot = |h: &mut H, name: &str| {
+        h.state_mut().doc.as_mut().unwrap().saved_at = "2026/01/01 09:00".into();
         h.run_steps(6);
         drain(h);
         h.render()
@@ -856,6 +857,9 @@ fn join_picture() {
     h.state_mut().open(folder.clone());
     h.run_steps(6);
     assert_eq!(doc(&h).screen_id(), "scene");
+    click(&mut h, "全体を表示");
+    h.run_steps(6);
+    assert!(doc(&h).editor.project().workspace.zoom > 1.);
     click(&mut h, "＋ 追加");
     shot(&mut h, "02-layer-add");
     click(&mut h, "立体に描く");
@@ -1434,6 +1438,7 @@ fn join_layer_list() {
         );
     h.state_mut().open(folder);
     h.run_steps(8);
+    h.state_mut().doc.as_mut().unwrap().saved_at = "2026/01/01 09:00".into();
     let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/join");
     fs::create_dir_all(&out).unwrap();
     click(&mut h, "全体を表示");
@@ -1582,8 +1587,16 @@ fn join_layer_list() {
     p0::drag(&mut h, start, start + vec2(32., 0.));
     let before = doc(&h).editor.project().clone();
     assert_ne!(before.read_value(&input).unwrap(), old);
+    let capture = |h: &mut H, name: &str| {
+        h.hover_at(pos2(400., 300.));
+        h.run_steps(6);
+        drain(h);
+        h.render().unwrap().save(out.join(name)).unwrap();
+    };
     super::references::open_wave_reference(&mut h);
+    capture(&mut h, "layers-reference.png");
     key(&mut h, Key::Escape);
+    capture(&mut h, "layers-return.png");
     assert_eq!(doc(&h).screen_id(), "scene");
     assert_eq!(doc(&h).selection(), [target]);
     assert_eq!(doc(&h).editor.project().workspace.selected, 11);
