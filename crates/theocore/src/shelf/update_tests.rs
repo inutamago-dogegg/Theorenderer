@@ -332,9 +332,7 @@ fn readers_during_changes() {
                         .and_then(|(_, mark)| s.update(ID, &mark, version(n)));
                     match result {
                         Ok(_) => break,
-                        Err(Error::Missing(_) | Error::Busy(_)) => {
-                            thread::sleep(Duration::from_millis(1))
-                        }
+                        Err(Error::Missing(_)) => thread::sleep(Duration::from_millis(1)),
                         Err(e) => panic!("{e:?}"),
                     }
                 }
@@ -343,13 +341,8 @@ fn readers_during_changes() {
         scope.spawn(|| {
             barrier.wait();
             for _ in 0..20 {
-                // 混んだパソコンでは、部品の約束どおり「使用中」が返る。
-                while let Err(e) = s.hide(ID) {
-                    assert!(matches!(e, Error::Busy(_)), "{e:?}");
-                }
-                while let Err(e) = s.show(ID) {
-                    assert!(matches!(e, Error::Busy(_)), "{e:?}");
-                }
+                s.hide(ID).unwrap();
+                s.show(ID).unwrap();
                 thread::sleep(Duration::from_millis(2));
             }
         });
