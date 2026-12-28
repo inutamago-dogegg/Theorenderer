@@ -431,11 +431,18 @@ fn picture_harness() -> H {
 }
 
 fn picture_harness_with(image: ColorImage) -> H {
+    let mut h = picture_window(&super::compare::landscape());
+    paste_art(&mut h, image);
+    assert_eq!(doc(&h).saved_at, "2026/01/01  12:00");
+    h.run_steps(4);
+    h
+}
+
+fn picture_window(p: &Project) -> H {
     let path = root();
     let dir = path.join("夕暮れ");
-    let p = super::compare::landscape();
     storage::Writer::new(dir.clone())
-        .submit(&p, Mode::Create)
+        .submit(p, Mode::Create)
         .recv()
         .unwrap()
         .unwrap();
@@ -464,10 +471,82 @@ fn picture_harness_with(image: ColorImage) -> H {
             items: vec![],
             unreadable: vec![],
         }));
-    paste_art(&mut h, image);
-    assert_eq!(doc(&h).saved_at, "2026/01/01  12:00");
-    h.run_steps(4);
     h
+}
+
+#[test]
+fn references_two_windows_png() {
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/references");
+    fs::create_dir_all(&out).unwrap();
+    let mut image = art();
+    image[(0, 0)] = Color32::from_rgb(75, 88, 123);
+    let mut left = picture_harness_with(image);
+    click(&mut left, "言葉を添える");
+    click(&mut left, "光");
+    click(&mut left, "ここを残す");
+    ctrl(&mut left, Key::S);
+    idle(&mut left);
+    let mut right = picture_window(doc(&left).editor.project());
+    for (h, memo) in [(&mut left, "水面の光"), (&mut right, "空の光")] {
+        let d = h.state_mut().doc.as_mut().unwrap();
+        let id = d.editor.project().items(Kind::Note).next().unwrap().id;
+        d.apply_ops(vec![theo_core::Op::Set(
+            id.at("memo"),
+            Value::Text(memo.into()),
+        )]);
+        ctrl(h, Key::S);
+    }
+    for (side, h, memo) in [
+        ("left", &mut left, "水面の光"),
+        ("right", &mut right, "空の光"),
+    ] {
+        idle(h);
+        assert!(doc(h).error.is_empty(), "{}", doc(h).error);
+        scroll_click(h, &format!("光　{memo}"));
+        wait(h, |app| app.doc.as_ref().unwrap().state.references.loaded());
+        for (size, width) in [("wide", 1280.), ("narrow", 620.)] {
+            h.set_size(vec2(width, 800.));
+            h.hover_at(pos2(2., 2.));
+            h.run_steps(15);
+            drain(h);
+            h.render()
+                .unwrap()
+                .save(out.join(format!("shared-{side}-{size}.png")))
+                .unwrap();
+        }
+    }
+
+    // 棚から読み直したときは、保存の順によらず両方の文を読める。
+    let p = doc(&left).editor.project();
+    let clip = storage::clips::clip_id(p, p.items(Kind::Reference).next().unwrap()).unwrap();
+    let mut h = picture_window(&super::compare::landscape());
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let (_, ops) = storage::clips::take(d.editor.project(), &clip).unwrap();
+    d.apply_ops(ops);
+    h.run_steps(8);
+    let note = doc(&h).editor.project().items(Kind::Note).next().unwrap();
+    let Value::Text(memo) = &note.values["memo"] else {
+        panic!("感想がありません");
+    };
+    assert!(matches!(
+        memo.as_str(),
+        "水面の光\n\n空の光" | "空の光\n\n水面の光"
+    ));
+    let label = format!("光　{memo}");
+    scroll_click(&mut h, &label);
+    wait(&mut h, |app| {
+        app.doc.as_ref().unwrap().state.references.loaded()
+    });
+    for (size, width) in [("wide", 1280.), ("narrow", 620.)] {
+        h.set_size(vec2(width, 800.));
+        h.hover_at(pos2(2., 2.));
+        h.run_steps(15);
+        drain(&h);
+        h.render()
+            .unwrap()
+            .save(out.join(format!("shared-merged-{size}.png")))
+            .unwrap();
+    }
 }
 
 #[test]
@@ -523,15 +602,12 @@ fn references_save_notices_png() {
     for (name, message) in [
         (
             "changed",
-            "続きを自動保存できません。ほかの画面で資料が変わりました。入力は残っています。内容を確認して、もう一度保存してください",
+            "続きを自動保存できません。ほかの画面で資料が変わりました。\n入力は残っています。内容を確認して、もう一度保存してください",
         ),
-        (
-            "busy",
-            "続きを自動保存できません。ほかの画面で資料を保存中です。入力は残っています。少し待ってから保存してください",
-        ),
+        ("busy", storage::clips::PENDING_MESSAGE),
         (
             "limit",
-            "続きを自動保存できません。資料の情報が8 MiBを超えました。入力は残っています。囲みや測定結果の量を確認してください",
+            "続きを自動保存できません。資料の情報が8 MiBを超えました。\n入力は残っています。囲みや測定結果の量を確認してください",
         ),
         ("import", ""),
     ] {
@@ -547,7 +623,7 @@ fn references_save_notices_png() {
         } else {
             let rect = h.get_by_label(message).rect();
             assert!(rect.left() >= 0. && rect.right() <= 620. && rect.bottom() <= 800.);
-            assert!(rect.height() > 23.);
+            assert!(rect.height() > 23., "{name}: {rect:?}");
         }
         drain(&h);
         h.render()
@@ -1496,5 +1572,245 @@ fn references_gallery_png() {
         image
             .save(out.join(format!("gallery-{label}.png")))
             .unwrap();
+    }
+}
+
+// 外部素材は使わず、8 kHz の単音を 0.1 秒だけ作る。
+fn shelf_tone() -> Vec<u8> {
+    let mut data = b"RIFF".to_vec();
+    data.extend(836u32.to_le_bytes());
+    data.extend(b"WAVEfmt ");
+    data.extend(16u32.to_le_bytes());
+    data.extend([1, 0, 1, 0]);
+    data.extend(8000u32.to_le_bytes());
+    data.extend(8000u32.to_le_bytes());
+    data.extend([1, 0, 8, 0]);
+    data.extend(b"data");
+    data.extend(800u32.to_le_bytes());
+    data.extend((0..800).map(|i| if i % 20 < 10 { 140u8 } else { 116 }));
+    data
+}
+
+#[test]
+fn references_mixed_shelf_png() {
+    use theocore::shelf::Shelf;
+    let dir = root();
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/references");
+    fs::create_dir_all(&out).unwrap();
+    let tone = shelf_tone();
+    let title = "../音:短い響き?";
+    let mut original = PathBuf::new();
+    let mut metadata = Vec::new();
+    for (i, (name, tool, ext, kind)) in [
+        (title, "echo", "wav", ""),
+        ("線の譜", "paper", "", "譜面"),
+        ("下書き", "paper", "txt", ""),
+        ("紙面", "paper", "pdf", ""),
+        ("未対応の資料", "paper", "xyz", ""),
+        ("読めない音", "echo", "wav", ""),
+        ("長い文", "paper", "md", ""),
+        ("先頭だけの音", "echo", "ogg", ""),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = format!("00000000-0000-0000-0000-{i:012}");
+        let folder = dir.join(&id);
+        fs::create_dir(&folder).unwrap();
+        let mut v = serde_json::json!({"id":id,"version":1,"title":name,"tool":tool,"memo":format!("記録 {i}"),"ext":ext,"size":0});
+        if i == 1 {
+            v["snapshot"] = serde_json::json!({"work":{"kind":kind},"nodes":[]});
+        }
+        if i == 6 {
+            v["memo"] = serde_json::json!("行".repeat(50000));
+            v["duration"] = serde_json::json!({});
+        }
+        if ext == "ogg" {
+            let mut header = b"OggS\0\x02".to_vec();
+            header.resize(26, 0);
+            header.extend([1, 19]);
+            header.extend(b"OpusHead\x01\x01");
+            header.resize(47, 0);
+            fs::write(folder.join("original.ogg"), &header).unwrap();
+            v["size"] = serde_json::json!(header.len());
+        }
+        if ext == "wav" {
+            let bytes = if i == 0 {
+                tone.as_slice()
+            } else {
+                b"#!/bin/sh\n"
+            };
+            let path = folder.join("original.wav");
+            fs::write(&path, bytes).unwrap();
+            v["size"] = serde_json::json!(bytes.len());
+            if i == 0 {
+                original = path;
+            }
+        }
+        let info = folder.join("clip.json");
+        let bytes = serde_json::to_vec(&v).unwrap();
+        fs::write(&info, &bytes).unwrap();
+        metadata.push((info, bytes));
+    }
+    let mut h = picture_window(&super::compare::landscape());
+    let local = root();
+    let local_id = "00000000-0000-0000-0000-000000000001";
+    fs::create_dir(local.join(local_id)).unwrap();
+    let local_info = serde_json::json!({
+        "id": local_id, "version": 1, "title": "メモ", "ext": "txt", "tool": storage::clips::TOOL
+    });
+    fs::write(
+        local.join(local_id).join("clip.json"),
+        serde_json::to_vec(&local_info).unwrap(),
+    )
+    .unwrap();
+    let hidden_id = "00000000-0000-0000-0000-000000000002";
+    let hidden = local.join(format!(".{hidden_id}.removed"));
+    fs::create_dir(&hidden).unwrap();
+    let hidden_info = serde_json::json!({
+        "id": hidden_id, "version": 1, "title": "隠した文", "ext": "txt", "tool": "paper"
+    });
+    fs::write(
+        hidden.join("clip.json"),
+        serde_json::to_vec(&hidden_info).unwrap(),
+    )
+    .unwrap();
+    h.state_mut()
+        .doc
+        .as_mut()
+        .unwrap()
+        .state
+        .references
+        .mixed_shelf(Shelf::open(&local, "test").unwrap());
+    h.run_steps(5);
+    h.get_by_label("メモ");
+    assert!(h.query_by_label("ツール").is_none());
+    h.state_mut()
+        .doc
+        .as_mut()
+        .unwrap()
+        .state
+        .references
+        .mixed_shelf(Shelf::open(&dir, "test").unwrap());
+    h.run_steps(5);
+    h.get_by_role(accesskit::Role::TextInput).focus();
+    h.run_steps(3);
+    h.event(Event::Text("pApEr".into()));
+    h.run_steps(5);
+    h.get_by_label("紙面");
+    assert!(h.query_by_label(title).is_none());
+    click(&mut h, "すべての資料に戻る");
+    h.get_by_label(title);
+    let ready = |h: &mut H| {
+        wait(h, |a| {
+            a.doc.as_ref().unwrap().state.references.reading_ready()
+        })
+    };
+    for (name, kind, memo) in [
+        ("線の譜", "譜面", "記録 1"),
+        ("下書き", "文章", "記録 2"),
+        ("紙面", "PDF", "記録 3"),
+        ("未対応の資料", "XYZ", "記録 4"),
+    ] {
+        scroll_click(&mut h, name);
+        ready(&mut h);
+        h.get_by_label(&format!("{kind}　ここでは開けません"));
+        h.get_by_label(memo);
+        assert!(h.query_by_label("いつものアプリで聴く").is_none());
+    }
+    scroll_click(&mut h, "長い文");
+    ready(&mut h);
+    click(&mut h, "次へ");
+    click(&mut h, "前へ");
+    for name in ["先頭だけの音", "読めない音"] {
+        scroll_click(&mut h, name);
+        ready(&mut h);
+        click(&mut h, "いつものアプリで聴く");
+        let start = Instant::now();
+        let message =
+            "音の形式を確認できません。棚はそのままです。保存したツールで音を確認してください。";
+        while h.query_by_label(message).is_none() {
+            assert!(start.elapsed() < Duration::from_secs(30));
+            std::thread::sleep(Duration::from_millis(10));
+            h.step();
+        }
+        assert!(doc(&h).state.references.opened_audio().is_none());
+    }
+    scroll_click(&mut h, "Echo");
+    assert!(h.query_by_label("紙面").is_none());
+    h.get_by_label("すべての資料に戻る");
+    click(&mut h, "すべての資料に戻る");
+    h.get_by_label("紙面");
+    scroll_click(&mut h, "Echo");
+    scroll_click(&mut h, title);
+    ready(&mut h);
+    h.get_by_label("長さ　0.10 秒");
+    h.get_by_label("記録 0");
+    assert!(h.query_by_label("ここを残す").is_none());
+    assert!(h.query_by_label("作品に置く").is_none());
+    key(&mut h, Key::Enter);
+    assert_eq!(doc(&h).editor.project().items(Kind::Reference).count(), 0);
+    h.get_by_label("音はまだ作品に置けません");
+    click(&mut h, "いつものアプリで聴く");
+    wait(&mut h, |a| {
+        a.doc
+            .as_ref()
+            .unwrap()
+            .state
+            .references
+            .opened_audio()
+            .is_some()
+    });
+    let copy = doc(&h).state.references.opened_audio().unwrap();
+    assert_eq!(copy.extension().unwrap(), "wav");
+    assert!(!copy.starts_with(&dir));
+    assert_eq!(fs::read(copy).unwrap(), tone);
+    fs::write(copy, b"").unwrap();
+    assert_eq!(fs::read(&original).unwrap(), tone);
+    fs::remove_file(copy).unwrap();
+    scroll_click(&mut h, "すべての資料に戻る");
+    h.get_by_label("紙面");
+    for (size, width) in [("wide", 1280.), ("narrow", 620.)] {
+        h.set_size(vec2(width, 800.));
+        h.run_steps(6);
+        if size == "narrow" {
+            click(&mut h, "資料と記録を探す");
+            h.run_steps(15);
+            h.query_all_by_label(title)
+                .find(|n| n.accesskit_node().role() == accesskit::Role::Button)
+                .unwrap()
+                .scroll_to_me();
+            h.run_steps(15);
+        }
+        h.hover_at(pos2(2., 2.));
+        h.run_steps(5);
+        drain(&h);
+        h.render()
+            .unwrap()
+            .save(out.join(format!("mixed-{size}.png")))
+            .unwrap();
+    }
+    h.set_size(vec2(1280., 800.));
+    h.run_steps(5);
+    scroll_click(&mut h, "読めない音");
+    ready(&mut h);
+    h.get_by_label(title).scroll_to_me();
+    h.run_steps(15);
+    let start = h.get_by_label(title).rect().center();
+    let end = start + vec2(360., 0.);
+    h.hover_at(start);
+    h.step();
+    h.drag_at(start);
+    h.step();
+    h.hover_at(end);
+    h.step();
+    h.drop_at(end);
+    h.run_steps(4);
+    ready(&mut h);
+    h.get_by_label("記録 0");
+    h.get_by_label("音はまだ作品に置けません");
+    assert_eq!(doc(&h).editor.project().items(Kind::Reference).count(), 0);
+    for (path, bytes) in metadata {
+        assert_eq!(fs::read(path).unwrap(), bytes);
     }
 }
