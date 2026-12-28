@@ -138,14 +138,19 @@ impl Doc {
         }
     }
 
-    pub(super) fn finish_sample(&mut self, gpu: Option<&Gpu>) {
+    pub(super) fn finish_sample(&mut self, gpu: Option<&Gpu>, ctx: &Context) {
         if let Some((x, y)) = self.state.drawing.sample_at.take()
             && let Some(g) = gpu
         {
             let p = self.editor.project();
             let (w, h) = p.size();
             if x < w && y < h {
-                match g.renderer.frame(p, p.workspace.time) {
+                let Some(result) = g.renderer.try_frame(p, p.workspace.time) else {
+                    self.state.drawing.sample_at = Some((x, y));
+                    ctx.request_repaint();
+                    return;
+                };
+                match result {
                             Ok(frame) => {
                                 let i = 4 * (y as usize * w as usize + x as usize);
                                 if frame[i + 3] != 0 {

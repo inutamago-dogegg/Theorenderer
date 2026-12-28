@@ -53,16 +53,11 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
         .response
         .on_hover_text("ドラッグで囲む　クリックで色を拾う　ホイールで拡大　右ドラッグで移動");
         ui.separator();
-        ui.toggle_value(&mut s.writing, "言葉を添える");
-        record = if s.writing || s.draft != Draft::default() || s.study.showing_results() {
-            dark_button(ui, "ここを残す")
-        } else {
-            let button = ui.button("ここを残す");
-            #[cfg(feature = "replay")]
-            replay::mark("ここを残す", &button);
-            button
-        }
-        .clicked();
+        record = super::record_button(
+            ui,
+            &mut s.writing,
+            s.draft != Draft::default() || s.study.showing_results(),
+        );
         ui.separator();
         study::actions(s, ui);
         ui.menu_button("資料の情報", |ui| {

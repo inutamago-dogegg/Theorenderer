@@ -34,7 +34,7 @@ Windows（WASAPI）、Mac（CoreAudio）、Linux（ALSA）はいずれも組み�
 
 ## 配布に含めるとき
 
-Cargo.lock で theo-song からだけ到達する部品のうち、対象3 OS に関係するもの。共有依存と他 OS 専用の依存は除いた。各版の Cargo.toml と収録された許諾文を照合した。選択できるものは下表の条件を使う。現状はアプリに未接続。
+Cargo.lock で theo-song からだけ到達する部品のうち、対象3 OS に関係するもの。共有依存と他 OS 専用の依存は除いた。各版の Cargo.toml と収録された許諾文を照合した。選択できるものは下表の条件を使う。資料の画面から使用する。
 
 |対象|名前|版|条件|配布時に要ること|
 |---|---|---|---|---|
@@ -56,4 +56,4 @@ Cargo.lock で theo-song からだけ到達する部品のうち、対象3 OS �
 
 Symphonia 系13個は無変更で使う。配布物の licenses/index.txt に各部品が [MPL-2.0](https://www.mozilla.org/MPL/2.0/) の対象であることと、[同じ版のソース](https://crates.io/api/v1/crates/symphonia/0.5.5/download)の入手先を記す。各 URL の末尾の `symphonia/0.5.5/download` の名前を表の各 crate 名に替える。改変した場合は対象の変更後ソースを提供する。
 
-取得した Symphonia 系、dasp_sample、表の objc2 系には直下に許諾文がない。配布の処理(tests/dist.mjs、tests/dist.sh)が、不足する Apache-2.0 と MPL-2.0 の本文と、Symphonia の同じ版のソースの入手先を同梱する。許諾文のない部品が増えた時は配布を止める。Apache-2.0 の対象に NOTICE があれば該当部分も残す。Linux のシステム側の ALSA は同梱を前提にしない。
+取得した Symphonia 系、dasp_sample、表の objc2 系には直下に許諾文がない。配布の処理(tests/dist.mjs、tests/dist.sh)が、不足する Apache-2.0 と MPL-2.0 の本文と、Symphonia の同じ版のソースの入手先を同梱する。必要な許諾文を用意できない時は配布を止める。Apache-2.0 の対象に NOTICE があれば該当部分も残す。Linux のシステム側の ALSA は同梱を前提にしない。
