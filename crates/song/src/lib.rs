@@ -1,10 +1,17 @@
 //! 絵を描きながら資料の曲を聴く。時刻と範囲は曲の標本フレーム単位、終端は含まない。
+mod mp4;
 mod playback;
 mod read;
 mod wave;
 pub use playback::{Command, Player, Status};
 use std::{io, time::Duration};
 pub use wave::{Peak, Waveform};
+
+/// 機器を開かずに、聴ける曲と外部で聴く資料を区別する。
+pub fn inspect(path: &std::path::Path) -> Result<Info, Error> {
+    std::panic::catch_unwind(|| read::Reader::open(path).map(|r| r.info))
+        .unwrap_or(Err(Error::Corrupt))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Info {
@@ -29,8 +36,14 @@ impl Info {
 pub enum Error {
     NoDevice,
     Disconnected,
-    Unsupported,
-    Protected,
+    Unsupported {
+        format: &'static str,
+        duration: Option<Duration>,
+    },
+    Protected {
+        format: &'static str,
+        duration: Option<Duration>,
+    },
     Corrupt,
     Missing,
     Permission,
@@ -45,10 +58,10 @@ impl Error {
             Self::Disconnected => {
                 "音の出力が途切れました。機器をつなぎ直して再生すると、続きから聴けます。"
             }
-            Self::Unsupported => {
+            Self::Unsupported { .. } => {
                 "この形式の曲は開けません。WAVなどの対応する形式を選んでください。"
             }
-            Self::Protected => "保護された曲は開けません。保護のない曲を選んでください。",
+            Self::Protected { .. } => "保護された曲は開けません。保護のない曲を選んでください。",
             Self::Corrupt => "曲のデータを読み取れません。元のファイルを確認してください。",
             Self::Missing => "曲が見つかりません。移動先のファイルを選んでください。",
             Self::Permission => {
