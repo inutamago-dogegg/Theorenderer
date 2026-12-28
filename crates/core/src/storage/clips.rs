@@ -76,8 +76,7 @@ fn data() -> Result<PathBuf> {
         .filter(|p| p.is_absolute())
         .ok_or_else(|| Error::other("設定の保存先を確認してください"))
 }
-pub const PENDING_MESSAGE: &str =
-    "棚にはまだ保存できていません。入力はここに残っています。少し待ってから保存してください";
+pub const PENDING_MESSAGE: &str = "棚にはまだ保存できていません。入力はここに残っています。\n少し待ってから「保存」を押してください";
 
 #[derive(Debug)]
 struct ShelfBusy;
@@ -95,7 +94,7 @@ pub fn busy(e: &Error) -> bool {
 fn problem(e: shelf::Error) -> Error {
     match e {
         shelf::Error::Changed(_) => Error::other(
-            "ほかの画面で資料が変わりました。入力は残っています。内容を確認して、もう一度保存してください",
+            "ほかの画面で資料が変わりました。\n入力は残っています。内容を確認して、もう一度保存してください",
         ),
         shelf::Error::Busy(_) => Error::new(ErrorKind::WouldBlock, ShelfBusy),
         shelf::Error::Full(_) => {
@@ -471,7 +470,7 @@ fn bounded(info: &Json) -> Result<Vec<u8>> {
     let bytes = serde_json::to_vec(info)?;
     if bytes.len() > 8 * 1024 * 1024 {
         return Err(Error::other(
-            "資料の情報が8 MiBを超えました。入力は残っています。囲みや測定結果の量を確認してください",
+            "資料の情報が8 MiBを超えました。\n入力は残っています。囲みや測定結果の量を確認してください",
         ));
     }
     Ok(bytes)

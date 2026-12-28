@@ -515,6 +515,38 @@ fn references_two_windows_png() {
                 .unwrap();
         }
     }
+
+    // 棚から読み直したときは、保存の順によらず両方の文を読める。
+    let p = doc(&left).editor.project();
+    let clip = storage::clips::clip_id(p, p.items(Kind::Reference).next().unwrap()).unwrap();
+    let mut h = picture_window(&super::compare::landscape());
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let (_, ops) = storage::clips::take(d.editor.project(), &clip).unwrap();
+    d.apply_ops(ops);
+    h.run_steps(8);
+    let note = doc(&h).editor.project().items(Kind::Note).next().unwrap();
+    let Value::Text(memo) = &note.values["memo"] else {
+        panic!("感想がありません");
+    };
+    assert!(matches!(
+        memo.as_str(),
+        "水面の光\n\n空の光" | "空の光\n\n水面の光"
+    ));
+    let label = format!("光　{memo}");
+    scroll_click(&mut h, &label);
+    wait(&mut h, |app| {
+        app.doc.as_ref().unwrap().state.references.loaded()
+    });
+    for (size, width) in [("wide", 1280.), ("narrow", 620.)] {
+        h.set_size(vec2(width, 800.));
+        h.hover_at(pos2(2., 2.));
+        h.run_steps(15);
+        drain(&h);
+        h.render()
+            .unwrap()
+            .save(out.join(format!("shared-merged-{size}.png")))
+            .unwrap();
+    }
 }
 
 #[test]
@@ -570,12 +602,12 @@ fn references_save_notices_png() {
     for (name, message) in [
         (
             "changed",
-            "続きを自動保存できません。ほかの画面で資料が変わりました。入力は残っています。内容を確認して、もう一度保存してください",
+            "続きを自動保存できません。ほかの画面で資料が変わりました。\n入力は残っています。内容を確認して、もう一度保存してください",
         ),
         ("busy", storage::clips::PENDING_MESSAGE),
         (
             "limit",
-            "続きを自動保存できません。資料の情報が8 MiBを超えました。入力は残っています。囲みや測定結果の量を確認してください",
+            "続きを自動保存できません。資料の情報が8 MiBを超えました。\n入力は残っています。囲みや測定結果の量を確認してください",
         ),
         ("import", ""),
     ] {
