@@ -12,11 +12,11 @@ fn nodes_registered_in_studio() {
 
 #[test]
 fn nodes_height() {
-    let state = p0::screen_state();
     for size in [vec2(1280., 800.), vec2(900., 650.)] {
+        let state = p0::screen_state();
         let path = root();
         let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state.clone());
-        let mut app = Studio::new(path.join("config"), path.clone(), Some(state.clone()));
+        let mut app = Studio::new(path.join("config"), path.clone(), Some(state));
         let e = buoy();
         let p = e.project();
         let ball = Target(Kind::Object, 1);

@@ -2699,6 +2699,17 @@ mod tests {
         assert!(clean == output(h.state()));
         for label in ["輪郭光", "モノクロ"] {
             show(&mut h, label, 1280.);
+            // スクロール中は位置を取り直し、狙った効果を試せてから押す。
+            let ready = (0..120).any(|_| {
+                let button = h.get_by_label(label);
+                let rect = button.rect();
+                button.hover();
+                h.step();
+                let scene = &h.state().doc.as_ref().unwrap().state.scene;
+                scene.audition.map(|k| render::effects::NAMES[k]) == Some(label)
+                    && h.get_by_label(label).rect() == rect
+            });
+            assert!(ready, "{label} にカーソルを合わせて試せません");
             h.get_by_label(label).click();
             h.step();
             // 追加でポインターの下に移った別の効果を試したままにしない。
@@ -2718,6 +2729,7 @@ mod tests {
         wait(&mut h, |s| effect_order(s) == ["モノクロ", "輪郭光"]);
         assert_eq!(effect_order(h.state()), ["モノクロ", "輪郭光"]);
         assert!(layered != output(h.state()));
+        show(&mut h, "モノクロ", 1280.);
         h.get_by_label("モノクロ").click();
         h.step();
         let paused = output(h.state());
