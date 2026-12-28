@@ -6,6 +6,7 @@ enum Action {
     Open,
     Home,
     Title,
+    Outside,
     Bound(usize, Option<Pos2>),
     Restore,
     Past,
@@ -62,6 +63,7 @@ impl Studio {
         add(Open, "作品フォルダを開く", "", "作品を開く open");
         if let Some(d) = &self.doc {
             add(Title, "作品名を変更", "", "改名 rename");
+            add(Outside, "外部からの操作", "", "接続 切断 AI CLI MCP");
             add(Past, "前の形", "", "履歴 戻す");
             let mut scopes = d.scopes(&ctx);
             // 検索結果にマウスを移しても、開いた場所の操作を選ぶ。
@@ -231,6 +233,7 @@ impl Studio {
                     }
                     Bound(index, graph) => d.run_key(&self.bindings.rows()[index].id, graph),
                     Restore => d.restore(),
+                    Outside => d.outside.open = true,
                     Past => d.visit("past"),
                     Solo => d.solo = !d.solo,
                     Fit => d.fit_view(),
