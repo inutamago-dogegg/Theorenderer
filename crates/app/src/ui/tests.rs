@@ -49,6 +49,7 @@ fn scroll_click(h: &mut H, name: &str) {
     h.run_steps(15);
     click(h, name);
 }
+#[track_caller]
 pub(super) fn wait(h: &mut H, done: impl Fn(&Studio) -> bool) {
     let start = Instant::now();
     while !done(h.state()) {
