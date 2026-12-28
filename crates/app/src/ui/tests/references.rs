@@ -1786,6 +1786,42 @@ fn references_gallery_png() {
                 .references
                 .thumbnail_id(*id, doc(&h).editor.project())
         );
+        if label != "expanded" {
+            if label == "narrow" {
+                click(&mut h, "色・明るさ・好みで絞る");
+            }
+            let search = h.get_by_label("資料を探す").rect();
+            let add = h.get_by_label("画像や動画を追加").rect();
+            let last = &rows[99].1;
+            h.get_by_label(last).scroll_to_me();
+            let start = Instant::now();
+            loop {
+                let before = h.get_by_label(last).rect();
+                h.step();
+                let after = h.get_by_label(last).rect();
+                if after == before && after.bottom() <= 800. && after.top() > search.bottom() {
+                    break;
+                }
+                assert!(start.elapsed() < Duration::from_secs(20), "{after:?}");
+            }
+            wait(&mut h, |app| {
+                let d = app.doc.as_ref().unwrap();
+                d.state.references.thumbnails_idle()
+                    && d.state
+                        .references
+                        .thumbnail_ready(rows[99].0, d.editor.project())
+            });
+            assert_eq!(search, h.get_by_label("資料を探す").rect());
+            assert_eq!(add, h.get_by_label("画像や動画を追加").rect());
+            let first_visible = h.get_by_label(&rows[97].1).rect();
+            let above = if label == "narrow" {
+                "採った色や、記録した配色・光の値から探します。"
+            } else {
+                "色・明るさ・好みで絞る"
+            };
+            assert!(first_visible.top() >= h.get_by_label(above).rect().bottom());
+            assert!(h.get_by_label(last).rect().bottom() <= 800.);
+        }
         drain(&h);
         let image = h.render().unwrap();
         assert_eq!(image.dimensions(), (width as u32, 800));
@@ -1798,6 +1834,18 @@ fn references_gallery_png() {
         image
             .save(dir.join(format!("gallery-{label}.png")))
             .unwrap();
+        if label == "wide" {
+            // 一番下から先頭に戻らず、別の資料を名前で探し直せる。
+            click(&mut h, "資料を探す");
+            h.event(Event::Text(rows[0].1.clone()));
+            let start = Instant::now();
+            while h.query_by_label(&rows[99].1).is_some() {
+                assert!(start.elapsed() < Duration::from_secs(20));
+                h.step();
+            }
+            h.get_by_label(&rows[0].1);
+            click(&mut h, "すべての資料に戻る");
+        }
         if label == "expanded" {
             // 隣の行を越えた所に挿入線が出る。Esc で順は変わらない。
             let below = rect.center().y < 400.;

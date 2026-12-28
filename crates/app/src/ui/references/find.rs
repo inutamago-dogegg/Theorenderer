@@ -201,15 +201,20 @@ impl Search {
         };
     }
 
-    pub(super) fn controls(&mut self, ui: &mut Ui, p: &Project) -> Option<KeyId> {
-        ui.add(
+    pub(super) fn words(&mut self, ui: &mut Ui) {
+        let field = ui.add(
             TextEdit::singleline(&mut self.words)
                 .hint_text("名前・言葉・ツール・非表示")
                 .desired_width(f32::INFINITY),
-        )
-        .on_hover_text(
+        );
+        ui.ctx()
+            .accesskit_node_builder(field.id, |n| n.set_label("資料を探す"));
+        field.on_hover_text(
             "作品名、作者、出所、分類、言葉、ツール名で検索。隠した資料は「非表示」で探せます。",
         );
+    }
+
+    pub(super) fn controls(&mut self, ui: &mut Ui, p: &Project) -> Option<KeyId> {
         if let Some((id, opposite)) = self.anchor {
             if let Ok(n) = p.item(id) {
                 let name = n

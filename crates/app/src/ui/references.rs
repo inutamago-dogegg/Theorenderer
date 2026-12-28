@@ -328,11 +328,7 @@ fn full(d: &mut Doc, ui: &mut Ui) {
                         ui.available_height(),
                     ),
                     Layout::top_down(Align::Min),
-                    |ui| {
-                        ScrollArea::vertical()
-                            .id_salt("shelf")
-                            .show(ui, |ui| library(d, &mut s, ui, true, true));
-                    },
+                    |ui| library(d, &mut s, ui, true, true),
                 );
                 let divider = ui.separator();
                 let grip = ui
@@ -354,11 +350,7 @@ fn full(d: &mut Doc, ui: &mut Ui) {
             media::add(d, &mut s, ui);
             CollapsingHeader::new("資料と記録を探す")
                 .open(s.rename.as_ref().map(|_| true))
-                .show(ui, |ui| {
-                    ScrollArea::vertical()
-                        .max_height(if s.search.comparing() { 260. } else { 216. })
-                        .show(ui, |ui| library(d, &mut s, ui, true, false));
-                });
+                .show(ui, |ui| library(d, &mut s, ui, true, false));
             detail(d, &mut s, ui);
         }
     });
@@ -594,18 +586,35 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
     {
         ui.label("ここに画像や動画をドロップ");
     }
-    let notes: Vec<_> = d.editor.project().items(K::Note).cloned().collect();
     let p = d.editor.project();
     let shelf = s.shelf.as_ref().and_then(|v| v.as_ref().ok());
     s.search.tools(ui, shelf);
-    let top = ui.scope(|ui| s.search.controls(ui, p));
-    if let Some(id) = top.inner
+    s.search.words(ui);
+    let gap = ui.spacing().item_spacing.y;
+    let three_rows = 3. * thumbnails::row_height(ui.available_width(), !add) + 2. * gap;
+    let filters = ScrollArea::vertical()
+        .id_salt("reference-filters")
+        .max_height((ui.available_height() - three_rows - gap).max(0.))
+        .show(ui, |ui| s.search.controls(ui, p));
+    if let Some(id) = filters.inner
         && let Ok(n) = p.item(id)
     {
         s.recall(p, n);
         d.visit("references");
     }
+    let mut list = ScrollArea::vertical()
+        .id_salt("shelf")
+        .min_scrolled_height(three_rows);
+    if !add {
+        list = list.max_height(if s.search.comparing() { 260. } else { 216. });
+    }
+    list.show(ui, |ui| library_rows(d, s, ui, expanded, &items));
+}
+
+fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: &[Item]) {
     let p = d.editor.project();
+    let notes: Vec<_> = p.items(K::Note).cloned().collect();
+    let start = ui.cursor().min;
     let mut groups = std::collections::BTreeMap::new();
     let mut measurements = std::collections::BTreeMap::new();
     for m in p.items(K::Measurement) {
@@ -827,7 +836,7 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
                         replay::mark(label, &action);
                         if action.clicked() {
                             s.search.start(n.id, opposite);
-                            top.response.scroll_to_me(Some(Align::Min));
+                            ui.scroll_to_rect(Rect::from_pos(start), Some(Align::Min));
                         }
                     }
                 });
