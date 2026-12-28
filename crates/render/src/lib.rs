@@ -6,7 +6,10 @@ pub mod fonts;
 pub mod hand;
 pub mod lettering;
 mod nodes;
+mod order;
 pub use drawing::brush_tip;
+#[doc(hidden)]
+pub use order::wait_in_tests;
 mod passes;
 mod placement;
 pub mod scene;
@@ -49,6 +52,7 @@ struct Cached {
     tiles: Tiles,
 }
 pub struct Renderer {
+    cpu: bool,
     features: Vec<Feature>,
     resources: RefCell<passes::Resources>,
     images: RefCell<passes::Images>,
@@ -155,6 +159,7 @@ impl Renderer {
             cache: None,
         });
         Self {
+            cpu: d.adapter_info().device_type == DeviceType::Cpu,
             features: passes::features(),
             resources: Default::default(),
             images: Default::default(),
@@ -182,6 +187,14 @@ impl Renderer {
         self.frame_at(project, project.selected_stage(), time.into())
     }
     pub fn frame_at(&self, project: &Project, stage: Id, time: Time) -> Result<Vec<u8>> {
+        let _turn = order::background(self.cpu);
+        self.pixels(project, stage, time)
+    }
+    pub fn try_frame(&self, project: &Project, time: f64) -> Option<Result<Vec<u8>>> {
+        let _turn = order::screen(self.cpu)?;
+        Some(self.pixels(project, project.selected_stage(), time.into()))
+    }
+    fn pixels(&self, project: &Project, stage: Id, time: Time) -> Result<Vec<u8>> {
         let result = self.compose(project, stage, time, false, false, None)?;
         self.read_pixels(&result)
     }
@@ -240,6 +253,7 @@ impl Renderer {
                 .ok_or_else(mixed)?
                 .value = Value::Bool(true);
         }
+        let _turn = order::background(self.cpu);
         let result = self.compose(&p, stage, time, false, false, Some((&frame, &layers)))?;
         self.read_pixels(&result)
     }
@@ -269,6 +283,7 @@ impl Renderer {
             .to_vec())
     }
     pub fn submit(&self, project: &Project, time: f64) -> Result<Buffer> {
+        let _turn = order::background(self.cpu);
         self.compose(
             project,
             project.selected_stage(),
@@ -291,6 +306,19 @@ impl Renderer {
         time: Time,
         draft: bool,
     ) -> Result<Texture> {
+        let _turn = order::background(self.cpu);
+        self.texture(project, stage, time, draft)
+    }
+    pub fn try_screen(&self, project: &Project, draft: bool) -> Option<Result<Texture>> {
+        let _turn = order::screen(self.cpu)?;
+        Some(self.texture(
+            project,
+            project.selected_stage(),
+            project.workspace.time.into(),
+            draft,
+        ))
+    }
+    fn texture(&self, project: &Project, stage: Id, time: Time, draft: bool) -> Result<Texture> {
         let result = self.compose(project, stage, time, true, draft, None)?;
         let (width, height) = project.size();
         let tex = self.device.create_texture(&TextureDescriptor {

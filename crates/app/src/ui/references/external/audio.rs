@@ -61,10 +61,18 @@ fn wave(file: &mut fs::File, len: u64) -> Option<f64> {
 }
 
 pub(super) fn duration(shelf: &Shelf, id: &str, ext: &str) -> Option<f64> {
+    let mut file = storage::clips::song::original(shelf, id).ok()?;
     if ext != "wav" {
-        return None;
+        return match theo_song::inspect_file(file) {
+            Ok(info) => info.duration(),
+            Err(
+                theo_song::Error::Unsupported { duration, .. }
+                | theo_song::Error::Protected { duration, .. },
+            ) => duration,
+            Err(_) => None,
+        }
+        .map(|n| n.as_secs_f64());
     }
-    let mut file = shelf.source(id).ok()?;
     let len = file.metadata().ok()?.len();
     wave(&mut file, len)
 }
@@ -229,7 +237,7 @@ pub(super) fn cleanup() {
     let Ok(files) = fs::read_dir(dir) else { return };
     for file in files.flatten() {
         let name = file.file_name();
-        let Some((stem, "wav" | "ogg" | "mp3")) = name
+        let Some((stem, "wav" | "ogg" | "mp3" | "flac" | "m4a")) = name
             .to_str()
             .and_then(|n| n.strip_prefix("listen-"))
             .and_then(|n| n.rsplit_once('.'))
@@ -292,14 +300,14 @@ fn uptime() -> Option<Duration> {
         .ok()
 }
 
-#[cfg(test)]
-fn launch(path: &Path) -> io::Result<()> {
+#[cfg(any(test, feature = "replay"))]
+pub(in crate::ui::references) fn launch(path: &Path) -> io::Result<()> {
     assert_eq!(path.parent(), Some(storage::clips::staging()?.as_path()));
     assert!(path.is_file());
     Ok(())
 }
-#[cfg(all(not(test), windows))]
-fn launch(path: &Path) -> io::Result<()> {
+#[cfg(all(not(any(test, feature = "replay")), windows))]
+pub(in crate::ui::references) fn launch(path: &Path) -> io::Result<()> {
     use windows::{
         Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
         core::{HSTRING, PCWSTR, w},
@@ -321,8 +329,8 @@ fn launch(path: &Path) -> io::Result<()> {
         Err(io::Error::other(OPEN))
     }
 }
-#[cfg(all(not(test), unix))]
-fn launch(path: &Path) -> io::Result<()> {
+#[cfg(all(not(any(test, feature = "replay")), unix))]
+pub(in crate::ui::references) fn launch(path: &Path) -> io::Result<()> {
     let program = if cfg!(target_os = "macos") {
         "/usr/bin/open"
     } else {
