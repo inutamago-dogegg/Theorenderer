@@ -59,9 +59,10 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
                 shift = Some(frame / f - t);
                 preview = r.dragged();
             }
-            if ui.button("ここへ移す").clicked() {
+            if ui.button("再生位置へ移す").clicked() {
                 shift = Some(p.workspace.time - t);
             }
+            ui.label("下の帯で名前を引くと、後の動きも移ります。");
         }
         if ac.after.is_some() && ui.button("結び付きを外す").clicked() {
             ac.after = None
