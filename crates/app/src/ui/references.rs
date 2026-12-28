@@ -634,7 +634,7 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
                     }
                     for (label, to) in [("上へ", idx.checked_sub(1)), ("下へ", Some(idx + 1))] {
                         if let Some(j) = to.filter(|j| *j < items.len())
-                            && ui.button(label).clicked()
+                            && ui.small_button(label).clicked()
                         {
                             d.apply_ops(vec![
                                 Op::Set(i.id.at("order"), V::Int(order(&items[j]))),
