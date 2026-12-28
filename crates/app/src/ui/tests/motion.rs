@@ -1078,3 +1078,21 @@ fn motion_beat_drag_screen() {
         assert_eq!(times(doc(&h).editor.project()), [15, 36, 45, 66, 177]);
     }
 }
+
+#[test]
+fn end_matches_the_last_exported_frame() {
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let stage = d.editor.project().selected_stage();
+    d.apply_ops(vec![theo_core::Op::Set(
+        stage.at("duration"),
+        theo_core::Value::Time((31. / 30.).into()),
+    )]);
+    click(&mut h, "時間");
+    key(&mut h, Key::End);
+    assert_eq!(doc(&h).displayed().workspace.time, 1.);
+    key(&mut h, Key::ArrowRight);
+    assert_eq!(doc(&h).displayed().workspace.time, 0.);
+    key(&mut h, Key::ArrowLeft);
+    assert_eq!(doc(&h).displayed().workspace.time, 1.);
+}

@@ -1,6 +1,6 @@
 use super::*;
 use theo_assist::{Answer, Failure, Progress, Provider, Request};
-struct Fake(std::sync::mpsc::Receiver<()>, bool);
+pub(super) struct Fake(pub(super) std::sync::mpsc::Receiver<()>, pub(super) bool);
 impl Provider for Fake {
     fn run(
         &self,
