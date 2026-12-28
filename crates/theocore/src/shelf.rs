@@ -439,17 +439,7 @@ impl Shelf {
             }
         };
         // 時間のほとんどは一件ごとにファイルを開く待ちなので、並べて読む。
-        let each = found.len().div_ceil(8).max(16);
-        let results: Vec<_> = std::thread::scope(|scope| {
-            let jobs: Vec<_> = found
-                .chunks(each)
-                .map(|part| scope.spawn(move || part.iter().map(read).collect::<Vec<_>>()))
-                .collect();
-            jobs.into_iter()
-                .flat_map(|job| job.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
-                .collect()
-        });
-        for result in results {
+        for result in crate::abreast::abreast(&found, read) {
             match result {
                 Ok(item) => out.items.push(item),
                 Err(bad) => out.unreadable.push(bad),
