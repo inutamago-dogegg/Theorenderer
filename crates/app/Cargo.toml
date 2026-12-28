@@ -10,6 +10,7 @@ replay = ["theo-core/replay"]
 theocore = { path = "../theocore", features = ["keys"] }
 theo-analysis = { path = "../analysis" }
 theo-media = { path = "../media" }
+theo-song = { path = "../song" }
 rfd = "=0.15.4"
 image = { version = "0.25", default-features = false, features = ["png"] }
 glam = "0.30"

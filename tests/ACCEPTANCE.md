@@ -170,3 +170,7 @@ near_yellows で青だけが1違う2色を交互に描き、Alt で取った色�
 ## 線を残して球を置く（D86）
 
 scene.rs で新しい3Dの層を線の後ろに入れる。draw_over_new_ball_and_continue で球の前に線が残り、Bで同じ層に描き足せるか、one_picture_roundtrip で並べ替えずに保存して再開できるかを調べる。未実行。
+
+### D88　曲から浮かんだ画を残す
+
+資料の画面で自作波を読み、範囲と言葉を残す。references_song_replay_range_png で取り消し、やり直し、保存、再開後の無音と記録を押したときの再生範囲、狭い画面を確認する。references_song_unsupported_and_missing_keep_words で未対応の形式と原本がないときの表示を確認する。出力は Player::silent を使う。実行、画像、実機の聴取は未検証。

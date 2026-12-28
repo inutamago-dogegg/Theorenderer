@@ -1,7 +1,7 @@
 use super::*;
 use std::{io, sync::Arc};
 use theocore::shelf::{Listing, Shelf};
-mod audio;
+pub(super) mod audio;
 
 pub(super) type Entries = std::collections::BTreeMap<String, Arc<Entry>>;
 pub(super) type Catalog = (Listing, Entries);
@@ -56,9 +56,14 @@ fn classify(shelf: Shelf, list: Listing) -> Catalog {
         {
             continue;
         }
-        let audio = !item.structure_clip && matches!(ext, "wav" | "mp3" | "ogg");
+        let audio = !item.structure_clip && matches!(ext, "wav" | "mp3" | "ogg" | "flac" | "m4a");
         let kind = if audio {
-            "音".into()
+            v["durationMs"]
+                .as_f64()
+                .map(|n| n / 1000.)
+                .or_else(|| v["duration"].as_f64())
+                .or_else(|| audio::duration(&shelf, &item.id, ext))
+                .map_or_else(|| "曲".into(), |n| format!("曲 {n:.2} 秒"))
         } else {
             item.kind
                 .as_deref()
@@ -188,6 +193,18 @@ impl Reading {
             error: None,
             #[cfg(test)]
             opened: None,
+        }
+    }
+    pub(super) fn impressions(&mut self, ui: &mut Ui) {
+        if self.loading.as_ref().is_some_and(|j| j.is_finished()) {
+            (self.title, self.duration, self.pages) =
+                self.loading.take().unwrap().join().unwrap_or_default();
+        }
+        if self.loading.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(50));
+        }
+        for page in &self.pages {
+            ui.add(Label::new(page).wrap());
         }
     }
     pub(super) fn show(&mut self, ui: &mut Ui) {

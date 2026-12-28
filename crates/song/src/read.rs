@@ -49,7 +49,10 @@ pub(crate) struct Reader {
 }
 impl Reader {
     pub fn open(path: &Path) -> Result<Self, Error> {
-        let mut f = File::open(path)?;
+        Self::from_file(File::open(path)?)
+    }
+    pub(crate) fn from_file(mut f:File)->Result<Self,Error>{
+        f.rewind()?;
         let len = f.metadata()?.len();
         let mut h = [0; 12];
         let n = f.read(&mut h)?;

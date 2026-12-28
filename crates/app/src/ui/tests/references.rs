@@ -940,12 +940,12 @@ fn references_png() {
     wait(&mut h, |a| {
         a.doc.as_ref().unwrap().state.references.filtered()
     });
-    click(&mut h, "画像や動画を追加");
-    h.get_by_label("画像や動画を選ぶ");
+    click(&mut h, "資料を追加");
+    h.get_by_label("画像・動画・曲を選ぶ");
     h.get_by_label("フォルダから選ぶ");
     h.get_by_label("連番画像を選ぶ");
     capture(&mut h, "add-menu");
-    click(&mut h, "画像や動画を追加");
+    click(&mut h, "資料を追加");
     assert_eq!(doc(&h).screen_id(), "references");
     capture(&mut h, "motion-only");
     click(&mut h, "動きを測る");
@@ -1801,7 +1801,7 @@ fn references_gallery_png() {
                 click(&mut h, "色・明るさ・好みで絞る");
             }
             let search = h.get_by_label("資料を探す").rect();
-            let add = h.get_by_label("画像や動画を追加").rect();
+            let add = h.get_by_label("資料を追加").rect();
             let last = &rows[99].1;
             h.get_by_label(last).scroll_to_me();
             let start = Instant::now();
@@ -1822,7 +1822,7 @@ fn references_gallery_png() {
                         .thumbnail_ready(rows[99].0, d.editor.project())
             });
             assert_eq!(search, h.get_by_label("資料を探す").rect());
-            assert_eq!(add, h.get_by_label("画像や動画を追加").rect());
+            assert_eq!(add, h.get_by_label("資料を追加").rect());
             let first_visible = h.get_by_label(&rows[97].1).rect();
             let above = if label == "narrow" {
                 "採った色や、記録した配色・光の値から探します。"
@@ -2169,4 +2169,116 @@ fn references_mixed_shelf_png() {
     for (path, bytes) in metadata {
         assert_eq!(fs::read(path).unwrap(), bytes);
     }
+}
+
+fn song_input(h:&mut H,path:&std::path::Path){
+    h.hover_at(pos2(440.,300.));
+    h.step();
+    h.event(Event::Paste(path.to_string_lossy().into_owned()));
+    h.step();
+    wait(h,|a| a.doc.as_ref().unwrap().state.references.song_ready());
+}
+
+#[test]
+fn references_song_replay_range_png(){
+    let mut h=picture_window(&Project::new("夕暮れ".into(),160,100).unwrap());
+    let path=root().join("波の間.wav");
+    let mut wav=shelf_tone();
+    let n=32000u32;
+    wav[4..8].copy_from_slice(&(n+36).to_le_bytes());
+    wav[40..44].copy_from_slice(&n.to_le_bytes());
+    wav.truncate(44);
+    wav.extend((0..n).map(|j|{
+        let t=j as f32/8000.;
+        (128.+95.*(t*1300.).sin()*(t*4.).sin().abs()*(0.7+0.3*(t*16.).cos())) as u8
+    }));
+    fs::write(&path,wav).unwrap();
+    song_input(&mut h,&path);
+    assert!(!doc(&h).state.references.song_playing());
+    let wave=h.get_by_label("曲の波形").rect();
+    let a=pos2(wave.left()+wave.width()*0.25,wave.center().y);
+    let b=pos2(wave.left()+wave.width()*0.75,wave.center().y);
+    h.hover_at(a);h.step();h.drag_at(a);h.step();h.hover_at(b);h.step();h.drop_at(b);h.step();
+    wait(&mut h,|a|a.doc.as_ref().unwrap().state.references.song_loop()==Some(8000..24000));
+    click(&mut h,"言葉を添える");
+    h.get_by_label("浮かんだ画").focus();h.step();
+    h.event(Event::Text("波の向こうに白い線".into()));h.step();
+    click(&mut h,"ここを残す");
+    let note=doc(&h).editor.project().items(Kind::Note).next().unwrap().clone();
+    assert!(matches!(note.values.get("memo"),Some(Value::Text(t)) if t=="波の向こうに白い線"));
+    assert!(!note.values.contains_key("category"));
+    ctrl(&mut h,Key::Z);
+    assert_eq!(doc(&h).editor.project().items(Kind::Note).count(),0);
+    h.key_press_modifiers(Modifiers::COMMAND|Modifiers::SHIFT,Key::Z);h.step();
+    assert_eq!(doc(&h).editor.project().item(note.id).unwrap(),&note);
+    h.state_mut().doc.as_mut().unwrap().write(Mode::Save);
+    wait(&mut h,|a| !a.doc.as_ref().unwrap().waiting());
+    let dir=doc(&h).path.clone();
+    key(&mut h,Key::Num2);
+    wait(&mut h,|a|!a.doc.as_ref().unwrap().state.references.song_playing());
+    h.state_mut().leave(Exit::Home);
+    wait(&mut h,|a|a.doc.is_none());
+    h.state_mut().open(dir);h.step();
+    if doc(&h).screen_id()!="references"{key(&mut h,Key::Num2);}
+    wait(&mut h,|a|a.doc.as_ref().unwrap().state.references.song_ready());
+    assert!(!doc(&h).state.references.song_playing());
+    assert_eq!(doc(&h).editor.project().item(note.id).unwrap(),&note);
+    click(&mut h,"　1.000 秒　波の向こうに白い線");
+    wait(&mut h,|a|a.doc.as_ref().unwrap().state.references.song_loop()==Some(8000..24000));
+    h.state_mut().doc.as_mut().unwrap().state.references.pose_shelf(Ok(storage::clips::Listing{items:vec![],unreadable:vec![]}));
+    let out=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
+    fs::create_dir_all(&out).unwrap();
+    for (size,width) in [("wide",1040.),("narrow",540.)]{
+        h.set_size(vec2(width,690.));h.hover_at(pos2(2.,2.));h.step();
+        for label in ["曲の波形","止める","ここを残す","浮かんだ画"]{
+            let rect=h.get_by_label(label).rect();
+            assert!(rect.left()>=0.&&rect.right()<=width&&rect.bottom()<=690.,"{label} {rect:?}");
+        }
+        drain(&h);h.render().unwrap().save(out.join(format!("song-{size}.png"))).unwrap();
+    }
+    click(&mut h,"止める");
+    wait(&mut h,|a|!a.doc.as_ref().unwrap().state.references.song_playing());
+}
+
+#[test]
+fn references_song_unsupported_and_missing_keep_words(){
+    let mut h=ready();
+    key(&mut h,Key::Num2);
+    let path=root().join("短い音.wav");
+    let mut data=shelf_tone();
+    data[20..22].copy_from_slice(&0x0055u16.to_le_bytes());
+    fs::write(&path,data).unwrap();
+    song_input(&mut h,&path);
+    h.get_by_label("WAV はここで再生できません。秒数で範囲を残せます");
+    h.get_by_label("いつものアプリで聴く");
+    h.get_by_label("始まり");
+    h.get_by_label("終わり");
+    h.get_by_label("終わりの秒数").set_value_accesskit(0.08);h.step();
+    h.get_by_label("始まりの秒数").set_value_accesskit(0.02);h.step();
+    click(&mut h,"言葉を添える");
+    h.get_by_label("浮かんだ画").focus();h.step();
+    h.event(Event::Text("点がひとつ".into()));h.step();
+    click(&mut h,"ここを残す");
+    let saved=doc(&h).editor.project().items(Kind::Note).next().unwrap().clone();
+    assert!(matches!(saved.values.get("start"),Some(Value::Time(v)) if v.seconds()==0.02));
+    assert!(matches!(saved.values.get("end"),Some(Value::Time(v)) if v.seconds()==0.08));
+    assert!(matches!(saved.values.get("memo"),Some(Value::Text(v)) if v=="点がひとつ"));
+    let dir=doc(&h).path.clone();
+    let item=doc(&h).editor.project().items(Kind::Reference).next().unwrap();
+    let id=storage::clips::song::clip(item).unwrap().to_owned();
+    h.state_mut().doc.as_mut().unwrap().write(Mode::Save);
+    wait(&mut h,|a|!a.doc.as_ref().unwrap().waiting());
+    h.state_mut().leave(Exit::Home);
+    wait(&mut h,|a|a.doc.is_none());
+    let file=storage::clips::staging().unwrap().parent().unwrap().join("clips").join(id).join("original.wav");
+    fs::remove_file(file).unwrap();
+    h.state_mut().open(dir);h.step();
+    if doc(&h).screen_id()!="references"{key(&mut h,Key::Num2);}
+    let start=Instant::now();
+    while h.query_by_label("棚の曲が見つからないか、写しを作れません。記録は残っています。棚の原本と空き容量を確認してください").is_none(){
+        assert!(start.elapsed()<Duration::from_secs(20));h.step();
+    }
+    assert_eq!(doc(&h).editor.project().item(saved.id).unwrap(),&saved);
+    key(&mut h,Key::Num2);
+    assert_eq!(doc(&h).screen_id(),"canvas");
 }
