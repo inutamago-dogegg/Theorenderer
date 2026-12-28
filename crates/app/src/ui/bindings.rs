@@ -1,5 +1,5 @@
 use super::*;
-use theocore::keys::{self, Action, Chord, Focus, GLOBAL, Keys, Platform, Press};
+use theocore::keys::{self, Action, Chord, GLOBAL, Keys, Platform, Press};
 
 fn action(id: &str, name: &str, defaults: &str, scopes: &str) -> Action {
     let mut a = keys::common(id).unwrap_or_else(|| Action {
@@ -18,7 +18,7 @@ fn action(id: &str, name: &str, defaults: &str, scopes: &str) -> Action {
 
 pub(super) fn table(reg: &Registry) -> keys::Table {
     let mut actions = vec![
-        action("new", "新しい作品", "Mod+N", ""),
+        action("new", "", "", ""),
         action("commands", "", "", ""),
         action("save", "", "", ""),
         action("undo", "", "", ""),
@@ -60,22 +60,6 @@ pub(super) fn table(reg: &Registry) -> keys::Table {
         action("mirror", "左右逆", "M", ""),
         action("blur", "ぼかす", "J", "review"),
     ];
-    // この版の共通表には削除の二つ目の既定キーがない。
-    if actions
-        .iter()
-        .find(|a| a.id == "delete")
-        .unwrap()
-        .keys
-        .len()
-        == 1
-    {
-        actions.push(action(
-            "delete-back",
-            "削除",
-            "Backspace",
-            "graph scene points",
-        ));
-    }
     for t in &reg.tools {
         let mut a = action(
             t.id,
@@ -133,7 +117,6 @@ fn chord(k: Key, physical: Option<Key>, m: Modifiers) -> Option<Chord> {
 }
 
 pub(super) struct Bindings {
-    place: PathBuf,
     keys: Keys,
     focused: bool,
     labels: Arc<std::collections::HashMap<String, String>>,
@@ -151,7 +134,6 @@ impl Bindings {
         };
         let keys = Keys::open(&place, "theorenderer", table(&REG)).unwrap();
         let mut this = Self {
-            place,
             keys,
             focused: false,
             labels: Arc::default(),
@@ -160,41 +142,15 @@ impl Bindings {
         this
     }
     fn rebuild(&mut self) {
-        // 古い部品でも他のツールが保存した common.new を読む。書き込みはしない。
-        let mut t = table(&REG);
-        let custom_delete = self
-            .keys
-            .all()
-            .iter()
-            .any(|r| r.id == "delete" && r.changed);
-        if custom_delete {
-            t.actions.retain(|a| a.id != "delete-back");
-        }
-        if keys::common("new").is_none()
-            && matches!(self.keys.health(), keys::Health::Good | keys::Health::Newer)
-            && let Ok(bytes) = fs::read(self.place.join("keys.json"))
-            && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes)
-            && let Ok(keys) = serde_json::from_value::<Vec<Chord>>(v["common"]["new"].clone())
-        {
-            t.actions.iter_mut().find(|a| a.id == "new").unwrap().keys = keys;
-        }
-        self.keys = Keys::open(&self.place, "theorenderer", t).unwrap_or_else(|_| {
-            let mut fallback = table(&REG);
-            if custom_delete {
-                fallback.actions.retain(|a| a.id != "delete-back");
-            }
-            Keys::open(&self.place, "theorenderer", fallback).unwrap()
-        });
         let mut labels = std::collections::HashMap::<String, String>::new();
         for row in self.keys.all() {
-            let id = canonical(&row.id);
-            let label = labels.entry(id.into()).or_default();
-            for k in &row.keys {
-                if !label.is_empty() {
-                    label.push_str(" / ")
-                }
-                label.push_str(&display(&k.key));
-            }
+            let label = row
+                .keys
+                .iter()
+                .map(|k| k.label.as_str())
+                .collect::<Vec<_>>()
+                .join(" / ");
+            labels.insert(row.id.clone(), label);
         }
         self.labels = Arc::new(labels);
     }
@@ -215,10 +171,10 @@ impl Bindings {
     pub(super) fn active_label(&self, id: &str, scopes: &[&str]) -> String {
         self.rows()
             .iter()
-            .filter(|row| canonical(&row.id) == id)
+            .filter(|row| row.id == id)
             .flat_map(|row| &row.keys)
-            .filter(|k| self.keys.find(&k.key, scopes, Focus::Open).map(canonical) == Some(id))
-            .map(|k| display(&k.key))
+            .filter(|k| self.keys.find(&k.key, scopes, keys::Focus::Open) == Some(id))
+            .map(|k| k.label.as_str())
             .collect::<Vec<_>>()
             .join(" / ")
     }
@@ -260,26 +216,21 @@ impl Bindings {
             return None;
         };
         let focus = if text {
-            Focus::Text
+            keys::Focus::Text
         } else if control {
-            Focus::Control
+            keys::Focus::Control
         } else {
-            Focus::Open
+            keys::Focus::Open
         };
         let c = chord(*key, *physical_key, *modifiers)?;
-        self.keys.find(&c, scopes, focus).map(canonical)
+        self.keys.find(&c, scopes, focus).filter(|&id| {
+            !text
+                || !matches!(
+                    id,
+                    "duplicate" | "delete" | "copy" | "paste" | "undo" | "redo" | "fit"
+                )
+        })
     }
-}
-fn display(key: &Chord) -> String {
-    let label = key.label(Platform::current());
-    if cfg!(target_os = "macos") {
-        label.replace("Backspace", "⌫").replace("Delete", "⌦")
-    } else {
-        label
-    }
-}
-fn canonical(id: &str) -> &str {
-    if id == "delete-back" { "delete" } else { id }
 }
 pub(super) fn label(ctx: &Context, id: &str) -> String {
     ctx.data(|d| {
@@ -300,7 +251,7 @@ pub(super) fn hint(ctx: &Context, name: &str, id: &str) -> String {
 impl Doc {
     pub(super) fn scopes(&self, ctx: &Context) -> Vec<&'static str> {
         let mut scopes = vec![];
-        if self.state.nodes.under_pointer(ctx) {
+        if self.screen_id() != "references" && self.state.nodes.under_pointer(ctx) {
             scopes.push("graph")
         }
         let motion = &self.state.motion;
@@ -549,18 +500,18 @@ mod tests {
             };
             for scope in scopes {
                 for k in &row.keys {
-                    let event = press(&display(&k.key));
+                    let event = press(&k.label);
                     assert_eq!(
                         keys.find(&event, &[scope, GLOBAL], false, false),
-                        Some(canonical(&row.id)),
+                        Some(row.id.as_str()),
                         "{} {}",
                         row.name,
                         k.label
                     );
                     assert!(
-                        keys.labels[canonical(&row.id)]
+                        keys.labels[row.id.as_str()]
                             .split(" / ")
-                            .any(|s| s == display(&k.key))
+                            .any(|s| s == k.label)
                     );
                 }
             }
@@ -573,6 +524,8 @@ mod tests {
         for id in [
             "undo",
             "redo",
+            "duplicate",
+            "fit",
             "copy",
             "paste",
             "delete",

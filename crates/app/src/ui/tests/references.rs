@@ -66,13 +66,15 @@ pub(super) fn open_wave_reference(h: &mut H) {
     assert!(doc(&source).error.is_empty(), "{}", doc(&source).error);
     key(h, Key::Num2);
     assert_eq!(doc(h).screen_id(), "references");
-    let row = "波の色　Theorenderer";
+    // 縮小図のボタン名は題名だけ。出所は画面が読み込んだ棚で確かめる。
+    let row = "波の色";
     let start = Instant::now();
     while h.query_by_label(row).is_none() {
         assert!(start.elapsed() < Duration::from_secs(60), "{row}");
         std::thread::sleep(Duration::from_millis(10));
         h.step();
     }
+    assert!(doc(h).state.references.has_shelf_image(row, "Theorenderer"));
     scroll_click(h, row);
     wait(h, |app| app.doc.as_ref().unwrap().state.references.loaded());
     view(h, "左右に並べる");
@@ -174,6 +176,87 @@ fn references_revise_same_note() {
     );
 }
 #[test]
+fn gallery_keys_leave_hidden_motion_and_layers_alone() {
+    let mut h = ready();
+    click(&mut h, "時間");
+    click(&mut h, "不透明度をここから記録");
+    ctrl(&mut h, Key::C);
+    assert!(doc(&h).state.motion.can_paste());
+    key(&mut h, Key::ArrowRight);
+    key(&mut h, Key::Num2);
+    let mut image = art();
+    image[(0, 0)] = Color32::from_rgb(37, 119, 201);
+    paste_art(&mut h, image);
+    let id = doc(&h)
+        .editor
+        .project()
+        .items(Kind::Reference)
+        .next()
+        .unwrap()
+        .id;
+    let before = doc(&h).revision;
+    for k in [Key::Delete, Key::Backspace] {
+        key(&mut h, k);
+    }
+    for k in [Key::C, Key::V, Key::D] {
+        ctrl(&mut h, k);
+    }
+    assert_eq!(doc(&h).revision, before);
+    listed_key(&mut h, "全体を表示", "fit");
+    let pan = [31., 19.];
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.editor.workspace().pan = pan;
+    d.state.references.pose_zoom();
+    h.run_steps(3);
+    h.get_by_label("全体を表示");
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Num1);
+    h.run_steps(3);
+    assert!(h.query_by_label("全体を表示").is_none());
+    assert_eq!(doc(&h).editor.project().workspace.pan, pan);
+    h.state_mut()
+        .doc
+        .as_mut()
+        .unwrap()
+        .state
+        .references
+        .pose_zoom();
+    h.query_all_by_label("名前")
+        .find(|n| n.accesskit_node().role() == accesskit::Role::TextInput)
+        .unwrap()
+        .focus();
+    h.run_steps(3);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(3);
+    h.event(Event::Paste("空色".into()));
+    // 30fpsで文字欄の取り消し履歴に「空色」が残るまで1秒以上待つ。
+    h.run_steps(35);
+    let name = |h: &H| doc(h).editor.project().read_value(&id.at("name")).unwrap();
+    assert_eq!(name(&h), Value::Text("空色".into()));
+    key(&mut h, Key::Backspace);
+    assert_eq!(name(&h), Value::Text("空".into()));
+    h.event(Event::Copy);
+    h.run_steps(3);
+    for k in [Key::C, Key::V, Key::D] {
+        ctrl(&mut h, k);
+    }
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run_steps(3);
+    assert_eq!(name(&h), Value::Text("空色".into()));
+    assert!(doc(&h).editor.project().item(id).is_ok());
+    assert!(!doc(&h).editor.can_redo());
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Num1);
+    h.run_steps(3);
+    h.get_by_label("全体を表示");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(3);
+    key(&mut h, Key::Delete);
+    assert_eq!(name(&h), Value::Text(String::new()));
+    assert_eq!(doc(&h).editor.project().motion_keys().len(), 1);
+    assert_eq!(doc(&h).editor.project().layers().len(), 1);
+    assert_eq!(doc(&h).editor.project().workspace.pan, pan);
+}
+
+#[test]
 fn references_roundtrip() {
     let mut h = ready();
     let before = doc(&h).selection();
@@ -198,6 +281,10 @@ fn references_roundtrip() {
     click(&mut h, "ここを残す");
     let n = doc(&h).editor.project().items(Kind::Note).next().unwrap();
     assert!(matches!(n.values.get("region"),Some(Value::Points(v)) if v.len()==2));
+    assert_eq!(
+        storage::clips::caption("image", std::iter::once(n)),
+        "囲みあり　画像・光"
+    );
     let id = n.id;
     click(&mut h, "ここからつなぐ");
     click(&mut h, "四角で囲む");
@@ -340,6 +427,10 @@ fn drain(h: &H) {
 }
 
 fn picture_harness() -> H {
+    picture_harness_with(art())
+}
+
+fn picture_harness_with(image: ColorImage) -> H {
     let path = root();
     let dir = path.join("夕暮れ");
     let p = super::compare::landscape();
@@ -373,8 +464,8 @@ fn picture_harness() -> H {
             items: vec![],
             unreadable: vec![],
         }));
-    pasted(&mut h);
-    h.state_mut().doc.as_mut().unwrap().saved_at = "2026/01/01 12:00".into();
+    paste_art(&mut h, image);
+    assert_eq!(doc(&h).saved_at, "2026/01/01  12:00");
     h.run_steps(4);
     h
 }
@@ -654,7 +745,13 @@ fn references_png() {
     wait(&mut h, |a| {
         a.doc.as_ref().unwrap().state.references.filtered()
     });
-    h.get_by_label("連番");
+    click(&mut h, "画像や動画を追加");
+    h.get_by_label("画像や動画を選ぶ");
+    h.get_by_label("フォルダから選ぶ");
+    h.get_by_label("連番画像を選ぶ");
+    capture(&mut h, "add-menu");
+    click(&mut h, "画像や動画を追加");
+    assert_eq!(doc(&h).screen_id(), "references");
     capture(&mut h, "motion-only");
     click(&mut h, "動きを測る");
     wait(&mut h, |a| {
@@ -683,9 +780,9 @@ fn references_png() {
 fn references_measure_and_save() {
     let mut h = ready();
     key(&mut h, Key::Num2);
-    // 並行する試験と棚の同じ資料を更新しない。
+    // 並行する試験と棚の資料を共有しないように、左上の一画素を変える。
     let mut image = art();
-    image[(0, 0)] = Color32::from_rgb(37, 92, 148);
+    image[(0, 0)] = Color32::from_rgb(85, 102, 150);
     paste_art(&mut h, image);
     view(&mut h, "白黒");
     view(&mut h, "元の絵");
@@ -1146,7 +1243,10 @@ fn compare_layout(h: &mut H, size: &str) {
 fn references_follow_interest_png() {
     let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
     for (size, width) in [("wide", 1280.), ("narrow", 620.)] {
-        let mut h = picture_harness();
+        // 一時棚は画像の内容で資料を識別する。測定範囲外の一点で他の試験と各幅を分ける。
+        let mut image = art();
+        image[(0, 0)] = Color32::from_rgb(83, 102, if size == "wide" { 151 } else { 152 });
+        let mut h = picture_harness_with(image);
         // 岬と水面を残したまま空の色を重ねる。
         let sky = add_sky(&mut h, 110);
         h.state_mut()
@@ -1224,6 +1324,8 @@ fn references_follow_interest_png() {
         wait(&mut h, |app| {
             app.doc.as_ref().unwrap().state.references.measured()
         });
+        idle(&mut h);
+        assert!(doc(&h).error.is_empty(), "{}", doc(&h).error);
         shot(&mut h, "4-palette");
         let color = doc(&h).state.references.study_color();
         click(&mut h, "今の作品で試す");
@@ -1245,5 +1347,154 @@ fn references_follow_interest_png() {
         );
         wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
         shot(&mut h, "5-trial");
+    }
+}
+
+#[test]
+fn references_gallery_png() {
+    let mut h = picture_harness();
+    let mut sky_colors = vec![art()[(0, 0)].to_array()];
+    for j in 1..30usize {
+        let mut img = ColorImage::filled([960, 540], Color32::BLACK);
+        let phase = j as f32 * 0.87;
+        let sun = vec2(120. + (j % 6) as f32 * 140., 88. + (j / 6) as f32 * 42.);
+        let sky = |offset: f32| 96. + 62. * (phase + offset).cos();
+        let zenith = [sky(0.), sky(2.), sky(4.)];
+        let horizon = [255., 200., 148.];
+        let blend = |a: [f32; 3], b: [f32; 3], t: f32| {
+            let channel = |k: usize| (a[k] + (b[k] - a[k]) * t.clamp(0., 1.)) as u8;
+            Color32::from_rgb(channel(0), channel(1), channel(2))
+        };
+        for x in 0..960 {
+            let u = x as f32;
+            let far = 268. + 55. * (u * 0.009 + phase).sin() + 12. * (u * 0.021).sin();
+            let near = 335. + 49. * (u * 0.007 - phase).sin();
+            for y in 0..540 {
+                let v = y as f32;
+                let dx = u - sun.x;
+                img[(x, y)] = if y >= 384 {
+                    let depth = (v - 384.) / 156.;
+                    let wave = (v * 1.73 + u * 0.016).sin();
+                    let glint = dx + 14. * (v * 0.51).sin();
+                    if wave > 0.46
+                        && glint.abs() < (26. + depth * 62.) * (0.7 + 0.3 * (v * 0.8).cos())
+                    {
+                        blend([255., 227., 169.], [220., 136., 90.], depth)
+                    } else {
+                        blend([88., 138., 155.], [23., 49., 77.], depth + wave * 0.045)
+                    }
+                } else if v > near {
+                    Color32::from_rgb(43, 52, 82)
+                } else if v > far {
+                    blend([92., 80., 120.], horizon, (v - far) / 420.)
+                } else {
+                    let distance = dx.hypot(v - sun.y);
+                    if distance < 54. {
+                        Color32::from_rgb(255, 242, 194)
+                    } else {
+                        blend(
+                            zenith,
+                            horizon,
+                            v / 365. + 0.32 * (1. - distance / 165.).max(0.).powi(2),
+                        )
+                    }
+                };
+            }
+        }
+        sky_colors.push(img[(0, 0)].to_array());
+        h.hover_at(pos2(490., 300.));
+        h.step();
+        h.event(Event::PasteImage(Arc::new(img)));
+        h.run_steps(3);
+        wait(&mut h, |app| {
+            app.doc
+                .as_ref()
+                .unwrap()
+                .editor
+                .project()
+                .items(Kind::Reference)
+                .count()
+                == j + 1
+        });
+    }
+    let rows: Vec<_> = doc(&h)
+        .editor
+        .project()
+        .items(Kind::Reference)
+        .map(|r| {
+            let Value::Text(title) = &r.values["name"] else {
+                panic!()
+            };
+            assert!(title.contains("・横長 "));
+            (r.id, title.clone())
+        })
+        .collect();
+    assert_eq!(
+        rows.iter()
+            .map(|(_, n)| n)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        30
+    );
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
+    fs::create_dir_all(&out).unwrap();
+    for (label, width, index) in [("wide", 1280., 21usize), ("narrow", 620., 13)] {
+        h.set_size(vec2(width, 800.));
+        h.run_steps(6);
+        if width < 650. {
+            click(&mut h, "資料と記録を探す");
+            h.run_steps(20);
+        }
+        let (id, title) = &rows[index];
+        h.get_by_label(title).scroll_to_me();
+        h.run_steps(25);
+        wait(&mut h, |app| {
+            app.doc
+                .as_ref()
+                .unwrap()
+                .state
+                .references
+                .thumbnail_ready(*id, app.doc.as_ref().unwrap().editor.project())
+        });
+        let cached = doc(&h)
+            .state
+            .references
+            .thumbnail_id(*id, doc(&h).editor.project());
+        let rect = h.get_by_label(title).rect();
+        let at = pos2(rect.left() + 40., rect.center().y);
+        h.hover_at(at);
+        h.step();
+        h.drag_at(at);
+        h.step();
+        h.drop_at(at);
+        h.run_steps(6);
+        wait(&mut h, |app| {
+            app.doc.as_ref().unwrap().state.references.showing(*id)
+        });
+        let d = doc(&h);
+        let pixels = d
+            .state
+            .references
+            .preview_pixels(d.editor.project())
+            .unwrap();
+        assert_eq!(pixels.get_pixel(0, 0).0, sky_colors[index]);
+        h.hover_at(pos2(2., 2.));
+        h.run_steps(10);
+        wait(&mut h, |app| {
+            app.doc.as_ref().unwrap().state.references.thumbnails_idle()
+        });
+        assert_eq!(
+            cached,
+            doc(&h)
+                .state
+                .references
+                .thumbnail_id(*id, doc(&h).editor.project())
+        );
+        drain(&h);
+        let image = h.render().unwrap();
+        assert_eq!(image.dimensions(), (width as u32, 800));
+        image
+            .save(out.join(format!("gallery-{label}.png")))
+            .unwrap();
     }
 }

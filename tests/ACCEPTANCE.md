@@ -123,3 +123,7 @@ near_yellows で青だけが1違う2色を交互に描き、Alt で取った色�
 ## 操作検索とキー
 
 操作を探して同じキーで実行できること。実装は `ui/bindings.rs` と `ui/commands.rs`。表の全割り当ては `printed_bindings_resolve_in_each_scope`、画面の切り替えと割り当て変更は `ui/tests.rs` で調べる。実行は未確認。
+
+## 資料を絵で探す
+
+資料一覧（`ui/references.rs`）の `references_gallery_png` で自作画像30枚を貼り付け、1280×800 と 620×800 で別々の縮小図を押す。表示された資料の番号と画像の読み込みを確認する。`list_only_shows_last_legacy_version` で感想を変えた二つの番号から新しい一件だけが残ることを確認する。未実行。
