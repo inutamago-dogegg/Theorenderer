@@ -1622,6 +1622,12 @@ fn references_record_button_is_distinct_from_writing() {
 #[test]
 fn references_gallery_png() {
     let mut first = art();
+    // 名前は空白で区切って部分一致する。「横長 1」は「横長 100」にも
+    // 当たるので、先頭の絵だけ緑の濃淡にして色名でも探せるようにする。
+    for pixel in first.pixels_mut() {
+        let light = pixel.g();
+        *pixel = Color32::from_rgb(light / 3, light, light / 2);
+    }
     first[(0, 0)] = Color32::from_rgb(41, 77, 129);
     let mut sky_colors = vec![first[(0, 0)].to_array()];
     let mut h = picture_harness_with(first);
@@ -1709,6 +1715,8 @@ fn references_gallery_png() {
             .len(),
         100
     );
+    assert!(rows[0].1.starts_with("緑・横長"));
+    assert!(!rows[99].1.contains("緑・横長"));
     let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
     fs::create_dir_all(&out).unwrap();
     for (label, width, index) in [
