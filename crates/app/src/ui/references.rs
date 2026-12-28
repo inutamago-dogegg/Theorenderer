@@ -3,6 +3,7 @@ use incoming::{Input, Receiver, Target};
 use std::{collections::VecDeque, path::Path, thread};
 use theo_core::{Id as KeyId, Item, Kind as K, Op, Value as V, fields::references::CATEGORIES};
 mod board;
+mod external;
 mod find;
 mod media;
 mod study;
@@ -59,6 +60,7 @@ fn toggle(d: &mut Doc) {
 }
 impl State {
     pub(super) fn preview_pixels(&self, p: &Project) -> Option<&std::sync::Arc<image::RgbaImage>> {
+        self.reading.is_none().then_some(())?;
         p.item(self.current?).ok()?;
         let frame = self.frame.as_ref()?;
         (self.request.is_none() && frame.time == self.at && !self.play).then_some(&frame.pixels)
@@ -77,7 +79,9 @@ impl State {
 pub(super) struct State {
     thumbs: thumbnails::Thumbnails,
     shelf: Option<std::io::Result<storage::clips::Listing>>,
-    listing: Option<thread::JoinHandle<std::io::Result<storage::clips::Listing>>>,
+    listing: Option<thread::JoinHandle<std::io::Result<external::Catalog>>>,
+    other: external::Entries,
+    reading: Option<external::Reading>,
     checked: f64,
     study: study::Study,
     current: Option<KeyId>,
@@ -151,6 +155,7 @@ impl State {
         self.queue.clear();
     }
     fn select(&mut self, id: KeyId) {
+        self.reading = None;
         if let Some(key) = self.current {
             self.drafts
                 .insert(key, (std::mem::take(&mut self.draft), self.free, self.at));
@@ -241,10 +246,11 @@ fn side(d: &mut Doc, ui: &mut Ui) {
                 d.visit("references")
             }
             let items = refs(d);
-            if let Some(i) = items
-                .iter()
-                .find(|i| Some(i.id) == s.current)
-                .or(items.first())
+            if s.reading.is_none()
+                && let Some(i) = items
+                    .iter()
+                    .find(|i| Some(i.id) == s.current)
+                    .or(items.first())
             {
                 if Some(i.id) != s.current {
                     s.select(i.id)
@@ -299,6 +305,10 @@ fn full(d: &mut Doc, ui: &mut Ui) {
     d.state.references = s;
 }
 fn detail(d: &mut Doc, s: &mut State, ui: &mut Ui) {
+    if let Some(reading) = &mut s.reading {
+        reading.show(ui);
+        return;
+    }
     let items = refs(d);
     let Some(i) = items
         .iter()
@@ -510,11 +520,18 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
         ui.label("取り込み中…");
     }
     let items = refs(d);
-    if items.is_empty() {
+    if items.is_empty()
+        && !s
+            .shelf
+            .as_ref()
+            .is_some_and(|l| l.as_ref().is_ok_and(|l| !l.items.is_empty()))
+    {
         ui.label("ここに画像や動画をドロップ");
     }
     let notes: Vec<_> = d.editor.project().items(K::Note).cloned().collect();
     let p = d.editor.project();
+    let shelf = s.shelf.as_ref().and_then(|v| v.as_ref().ok());
+    s.search.tools(ui, shelf);
     let top = ui.scope(|ui| s.search.controls(ui, p));
     if let Some(id) = top.inner
         && let Ok(n) = p.item(id)
@@ -550,24 +567,32 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
             by_reference.entry(id).or_insert_with(Vec::new).push(note);
         }
     }
-    let visible_clips: std::collections::BTreeSet<_> = s
+    let visible_clips: std::collections::BTreeMap<_, _> = s
         .shelf
         .as_ref()
         .and_then(|result| result.as_ref().ok())
         .into_iter()
         .flat_map(|list| &list.items)
         .filter(|item| !item.removed)
-        .map(|item| item.id.clone())
+        .map(|item| (item.id.clone(), item.tool.as_deref().map(external::short)))
         .collect();
     let mut shown = std::collections::BTreeSet::new();
     let mut found = false;
     for (idx, i) in items.iter().enumerate() {
+        let clip = storage::clips::clip_id(d.editor.project(), i);
+        let origin = clip
+            .as_deref()
+            .and_then(|id| visible_clips.get(id).and_then(Option::as_deref))
+            .unwrap_or(storage::clips::TOOL);
+        if !s.search.accepts(origin) {
+            continue;
+        }
         let group = groups.remove(&i.id).unwrap_or_default();
         if group.is_empty() && !s.search.matches(i, None) {
             continue;
         }
         found = true;
-        let selected = s.current == Some(i.id);
+        let selected = s.reading.is_none() && s.current == Some(i.id);
         let title = if storage::clips::missing(i) {
             "この資料はこのパソコンにありません"
         } else {
@@ -593,8 +618,8 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
             s.select(i.id);
             d.visit("references")
         }
-        if let Some(id) = storage::clips::clip_id(d.editor.project(), i)
-            && visible_clips.contains(&id)
+        if let Some(id) = clip
+            && visible_clips.contains_key(id.as_str())
         {
             shown.insert(id.clone());
             hit.context_menu(|ui| {
@@ -800,7 +825,13 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
         }
     }
     found |= shared(d, s, ui, &shown);
-    if !found && !items.is_empty() {
+    if !found
+        && s.shelf
+            .as_ref()
+            .is_some_and(|l| l.as_ref().is_ok_and(|l| !l.items.is_empty()))
+    {
+        ui.label("一致する資料や記録はありません");
+    } else if !found && !items.is_empty() {
         ui.label(if notes.is_empty() {
             "記録はまだありません。絵の上で場所を選び「ここを残す」を押してください。"
         } else {
@@ -921,14 +952,18 @@ fn refresh_shelf(s: &mut State, ui: &Ui) {
         let job = s.listing.take().unwrap();
         s.shelf = Some(
             job.join()
-                .unwrap_or_else(|_| Err(std::io::Error::other("資料棚を開けません"))),
+                .unwrap_or_else(|_| Err(std::io::Error::other("資料棚を開けません")))
+                .map(|(list, other)| {
+                    s.other = other;
+                    list
+                }),
         );
         s.checked = now;
         // 棚や素材が戻ったら、前に開けなかった縮小図だけを読み直す。
         s.thumbs.ready.retain(|_, texture| texture.is_some());
     }
     if s.listing.is_none() && (s.shelf.is_none() || now - s.checked > 5.) {
-        s.listing = Some(thread::spawn(storage::clips::list));
+        s.listing = Some(thread::spawn(external::catalog));
     }
     if s.listing.is_some() {
         ui.ctx()
@@ -960,12 +995,20 @@ fn shared(
             continue;
         }
 
-        let tool = item.tool.as_deref().unwrap_or("出所不明");
+        let raw = item.tool.as_deref().unwrap_or("出所不明");
+        if !s.search.accepts(raw) {
+            continue;
+        }
+        let tool = external::display(raw);
+        let entry = s.other.get(&item.id);
+        let selected = s.reading.as_ref().is_some_and(|r| r.id == item.id);
         let title = item
             .title
             .as_deref()
             .filter(|v| !v.is_empty())
             .unwrap_or("名前のない資料");
+        let short = external::short(title);
+        let title = short.as_str();
         let row = format!("{title}　{tool}");
         if !s.search.shelf_match(&row, item.removed) {
             continue;
@@ -978,20 +1021,39 @@ fn shared(
                 } else {
                     row
                 };
-                if item.removed || item.structure_clip {
+                if !item.removed
+                    && let Some(entry) = entry
+                {
+                    s.thumbs.row(
+                        ui,
+                        title,
+                        &format!("{}・{tool}", entry.kind),
+                        selected,
+                        Some((&item.id, thumbnails::Source::Other(entry.audio))),
+                    )
+                } else if item.removed || item.structure_clip {
                     ui.selectable_label(false, label)
                 } else {
                     s.thumbs.row(
                         ui,
                         title,
-                        tool,
+                        &tool,
                         false,
                         Some((&item.id, thumbnails::Source::Shelf(&item.id))),
                     )
                 }
             })
             .inner;
-        if response.clicked() {
+        if !item.removed
+            && let Some(entry) = entry
+            && (response.clicked() || response.drag_started())
+        {
+            s.play = false;
+            s.study.cancel();
+            s.message.clear();
+            s.reading = Some(external::Reading::new(&item.id, entry.clone()));
+            d.visit("references");
+        } else if response.clicked() {
             if item.removed {
                 s.pending
                     .push_back(media::visibility(item.id.clone(), true));

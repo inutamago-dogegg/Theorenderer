@@ -89,12 +89,7 @@ impl Studio {
         if self.list_error {
             return;
         }
-        if let Err(e) = fs::create_dir_all(&self.config).and_then(|_| {
-            fs::write(
-                self.config.join("recent.json"),
-                serde_json::to_vec(&self.recent)?,
-            )
-        }) {
+        if let Err(e) = gallery::save(&self.config, &self.recent) {
             self.error = format!("最近開いた作品の一覧を更新できません。{}", reason(&e))
         }
     }
@@ -150,7 +145,8 @@ impl Studio {
                         d.checkpoint.name.clone_from(&name);
                     }
                     if let Some(r) = self.recent.iter_mut().find(|r| r.path == path) {
-                        r.name = name;
+                        let last = r.last;
+                        works::update(std::slice::from_mut(&mut r.entry), &path, name, last);
                     }
                     self.save_recents();
                     self.title.pending = None;

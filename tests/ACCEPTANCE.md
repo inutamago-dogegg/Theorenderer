@@ -118,7 +118,7 @@ near_yellows で青だけが1違う2色を交互に描き、Alt で取った色�
 
 ## 資料を同じ記録で直す
 
-開いた記録の感想、囲み、同じ方法の測定を直し、同じ資料番号を保つ。連番は一件として別の作品で開ける。実装は `storage/clips.rs` と `ui/references`。保存待ちの入力は `references_revise_same_note`、一時棚の競合と連番は `storage::clips::tests` で確認する。未実行。
+開いた記録の感想、囲み、同じ方法の測定を直し、同じ資料番号を保つ。連番は一件として別の作品で開ける。実装は `storage/clips.rs` と `ui/references`。保存待ちの入力は `references_revise_same_note`、二つの作品に残る文と棚で合わせた文は `two_processes_share_one_clip`、両方の幅の画面は `references_two_windows_png`、一時棚の競合と連番は `storage::clips::tests` で確認する。未実行。
 
 ## 操作検索とキー
 

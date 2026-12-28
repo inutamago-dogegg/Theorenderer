@@ -462,7 +462,9 @@ impl Doc {
             self.failed = self.conflict || result.is_err() && *mode != Mode::WorkspaceOnly;
             match result {
                 Ok(()) => {
-                    if *mode != Mode::Recovery || self.error.starts_with("続きを自動保存できません")
+                    if *mode != Mode::Recovery
+                        || self.error.starts_with("続きを自動保存できません")
+                        || self.error == storage::clips::PENDING_MESSAGE
                     {
                         self.error.clear();
                     }
@@ -496,8 +498,9 @@ impl Doc {
                         } else {
                             &format!("「{title}」を保存できません")
                         };
-                    self.error = if *mode == Mode::Recovery
-                        && self.error.contains("を保存できません")
+                    self.error = if storage::clips::busy(&e) {
+                        e.to_string()
+                    } else if *mode == Mode::Recovery && self.error.contains("を保存できません")
                     {
                         format!(
                             "「{title}」を保存できません。保存と自動保存の両方に失敗しました。{}",

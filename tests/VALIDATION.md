@@ -214,7 +214,9 @@ AIに送る絵を選ぶときは、`reference_attachment_requires_confirmation_a
 
 ## 資料を同じ記録で直す
 
-一時棚を使い、`cargo test -p theo-core --locked storage::clips::tests` とアプリの `references_revise_same_note` を実行する。二つの編集状態、書き込み待ち、GIF・MOVの保管、2,048枚の途中中止、欠落、時間と順序、8 MiB超過を対象とする。中止・競合・上限超過では保存済みの資料が変わらず、待機中の追加入力は残ること。未実行。
+一時棚を使い、`cargo test -p theo-core --locked storage::clips::tests` とアプリの `references_revise_same_note` を実行する。二つの編集状態、書き込み待ち、GIF・MOVの保管、2,048枚の途中中止、欠落、時間と順序、8 MiB超過を対象とする。中止・上限超過では保存済みの資料が変わらず、待機中の追加入力は残ること。未実行。
+
+同じ一時棚を使う二つのプロセスで、題と感想、同じ感想、2秒を超える待機中の終了を調べる。作品ごとの文と棚の両方の文を照合する。棚から別の作品に読み込み、手で空行を入れた感想も全文で照合する。隠すと戻す操作では、待機後も資料の内容が変わらないことを調べる。古い印では Changed、ロック待ちでは Busy を期待する。画面は `references_two_windows_png` で幅1280と620の両方を `target/references` に出し、入力と警告の有無を確認する。未実行。
 
 ## 共通キーの確認手順
 
@@ -224,4 +226,4 @@ AIに送る絵を選ぶときは、`reference_attachment_requires_confirmation_a
 
 資料一覧の `references_gallery_png` で自作画像30枚を貼り付け、1280×800 と 620×800 で別々の縮小図を押す。選んだ資料の番号、左上の空の色、縮小図の再利用を確認する。`list_only_shows_last_legacy_version` で感想を変えた二つの番号から新しい一件だけが残ることを確認する。未実行。
 
-白紙からの再開は `one_picture_roundtrip` で節目の名前を作った欄を閉じずに引く。MP4が毎秒30枚で6.2秒になり、先頭・節目・その後・末尾が本編と対応するかを調べる。再開前後の四枚、動き、二案、手で短くした範囲を照合する。範囲を延ばして取り消す操作は current_picture_and_transparent_sequence、動画と連番の枚数と末尾・先頭の往復は `end_matches_the_last_exported_frame` で調べる。[操作手順](../docs/Theorenderer-Walkthrough.md)。未実行。
+白紙からの再開は `one_picture_roundtrip` で節目の名前を作った欄を閉じずに引く。MP4が毎秒30枚で6.2秒になり、先頭・節目・その後・末尾が本編と対応するかを調べる。再開前後の四枚、動き、二案、手で短くした範囲を照合する。範囲を延ばして取り消す操作は `current_picture_and_transparent_sequence`、動画と連番の枚数と末尾・先頭の往復は `end_matches_the_last_exported_frame` で調べる。[操作手順](../docs/Theorenderer-Walkthrough.md)。末尾を含む四枚の比較と範囲の確認は未実行。従来の三枚（先頭・節目・その後）の比較と末尾・先頭の往復はWindowsとLinuxで合格。

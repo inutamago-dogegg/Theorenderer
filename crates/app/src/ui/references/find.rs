@@ -3,6 +3,7 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Search {
     words: String,
+    tool: Option<String>,
     hue: &'static str,
     light: &'static str,
     preference: &'static str,
@@ -132,6 +133,52 @@ fn choices(ui: &mut Ui, name: &str, current: &mut &'static str, values: &[&'stat
 }
 
 impl Search {
+    pub(super) fn accepts(&self, raw: &str) -> bool {
+        self.tool
+            .as_ref()
+            .is_none_or(|v| *v == external::display(raw))
+    }
+    pub(super) fn tools(&mut self, ui: &mut Ui, list: Option<&storage::clips::Listing>) {
+        let Some(list) = list else {
+            self.tool = None;
+            return;
+        };
+        let hidden = self.words.split_whitespace().any(|w| w == "非表示");
+        let tools: std::collections::BTreeSet<_> = list
+            .items
+            .iter()
+            .filter(|r| r.removed == hidden)
+            .filter_map(|r| r.tool.as_deref())
+            .filter(|s| !s.trim().is_empty())
+            .map(external::display)
+            .collect();
+        if self.tool.as_ref().is_some_and(|t| !tools.contains(t)) {
+            self.tool = None;
+        }
+        if tools
+            .iter()
+            .all(|t| t.eq_ignore_ascii_case(storage::clips::TOOL))
+        {
+            self.tool = None;
+            return;
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.label("ツール");
+            for name in tools {
+                if ui
+                    .add(
+                        Button::new(name.as_str())
+                            .selected(self.tool.as_ref() == Some(&name))
+                            .frame(true)
+                            .wrap(),
+                    )
+                    .clicked()
+                {
+                    self.tool = Some(name);
+                }
+            }
+        });
+    }
     pub(super) fn shelf_match(&self, row: &str, removed: bool) -> bool {
         self.anchor.is_none()
             && self.hue.is_empty()
@@ -216,7 +263,10 @@ impl Search {
         if !filters.is_empty() {
             ui.label(filters.as_str());
         }
-        if (!filters.is_empty() || self.anchor.is_some() || !self.words.is_empty())
+        if (self.tool.is_some()
+            || !filters.is_empty()
+            || self.anchor.is_some()
+            || !self.words.is_empty())
             && ui.button("すべての資料に戻る").clicked()
         {
             *self = Self::default();
@@ -336,6 +386,7 @@ mod tests {
             .with("category", V::Text("光".into()))
             .with("memo", V::Text("波の反射".into()));
         let search = Search {
+            tool: None,
             words: "nagi 海 光 反射".into(),
             hue: "青",
             light: "暗い",

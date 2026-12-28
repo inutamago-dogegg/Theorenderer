@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-theocore = { path = "../theocore", default-features = false, features = ["shelf"] }
+theocore = { path = "../theocore", default-features = false, features = ["shelf", "works"] }
 serde = { version = "1", features = ["derive","rc"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 crc32fast = "1"

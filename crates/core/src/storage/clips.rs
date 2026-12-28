@@ -3,7 +3,21 @@ use serde_json::{Value as Json, json};
 use std::{collections::BTreeSet, io::Read, sync::OnceLock};
 use theocore::shelf::{self, Shelf, stream};
 
-const TOOL: &str = "Theorenderer";
+mod merge;
+
+fn retry<T>(
+    mut write: impl FnMut() -> std::result::Result<T, shelf::Error>,
+) -> std::result::Result<T, shelf::Error> {
+    for _ in 0..2 {
+        match write() {
+            Err(shelf::Error::Busy(_)) => std::thread::sleep(std::time::Duration::from_millis(80)),
+            result => return result,
+        }
+    }
+    write()
+}
+
+pub const TOOL: &str = "Theorenderer";
 const LINK: &str = "theoClip";
 const PENDING_RATING: &str = "theoPendingRating";
 static CONFIG: OnceLock<PathBuf> = OnceLock::new();
@@ -28,7 +42,13 @@ fn test_profile(dir: &Path) -> Option<&Path> {
     build.parent()
 }
 
+#[cfg(test)]
+static SHARED_TEST_ROOT: OnceLock<PathBuf> = OnceLock::new();
 fn test_root() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(root) = SHARED_TEST_ROOT.get() {
+        return Some(root.clone());
+    }
     static START: OnceLock<u128> = OnceLock::new();
     let run = START.get_or_init(|| {
         std::time::SystemTime::now()
@@ -61,14 +81,27 @@ fn data() -> Result<PathBuf> {
         .filter(|p| p.is_absolute())
         .ok_or_else(|| Error::other("設定の保存先を確認してください"))
 }
+pub const PENDING_MESSAGE: &str = "棚にはまだ保存できていません。入力はここに残っています。\n少し待ってから「保存」を押してください";
+
+#[derive(Debug)]
+struct ShelfBusy;
+impl std::fmt::Display for ShelfBusy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(PENDING_MESSAGE)
+    }
+}
+impl std::error::Error for ShelfBusy {}
+
+pub fn busy(e: &Error) -> bool {
+    e.get_ref().is_some_and(|cause| cause.is::<ShelfBusy>())
+}
+
 fn problem(e: shelf::Error) -> Error {
     match e {
         shelf::Error::Changed(_) => Error::other(
-            "ほかの画面で資料が変わりました。入力は残っています。内容を確認して、もう一度保存してください",
+            "ほかの画面で資料が変わりました。\n入力は残っています。内容を確認して、もう一度保存してください",
         ),
-        shelf::Error::Busy(_) => Error::other(
-            "ほかの画面で資料を保存中です。入力は残っています。少し待ってから保存してください",
-        ),
+        shelf::Error::Busy(_) => Error::new(ErrorKind::WouldBlock, ShelfBusy),
         shelf::Error::Full(_) => {
             Error::new(ErrorKind::StorageFull, "資料を保存する空きがありません")
         }
@@ -90,7 +123,7 @@ fn location() -> Result<PathBuf> {
     require(std::env::var_os("THEORENDERER_REPLAY").is_none())?;
     shelf::default_dir().map_err(problem)
 }
-fn open_shelf() -> Result<Shelf> {
+pub fn open_shelf() -> Result<Shelf> {
     Shelf::open(location()?, TOOL).map_err(problem)
 }
 pub fn list() -> Result<shelf::Listing> {
@@ -205,7 +238,7 @@ pub fn clip_id(p: &Project, r: &Item) -> Option<String> {
 
 pub fn visibility(id: &str, show: bool) -> Result<()> {
     let shelf = open_shelf()?;
-    if show { shelf.show(id) } else { shelf.hide(id) }.map_err(problem)
+    retry(|| if show { shelf.show(id) } else { shelf.hide(id) }).map_err(problem)
 }
 fn label(i: &Item, key: &str) -> String {
     match i.values.get(key) {
@@ -292,7 +325,7 @@ fn publish_clip(s: &Shelf, file: &AssetFile, mut info: Json) -> Result<String> {
         }
         require(offset == file.bytes)?;
         stream::finish(&tmp.0, &req).map_err(problem)?;
-        match s.add(&tmp.0, &id, &id, None) {
+        match retry(|| s.add(&tmp.0, &id, &id, None)) {
             Ok(()) => {}
             Err(shelf::Error::Exists(_) | shelf::Error::Unfinished(_)) => continue,
             Err(e) => return Err(problem(e)),
@@ -344,6 +377,26 @@ fn prefs(value: &Json) -> Result<String> {
     }
     require(fs::read(path)? == bytes)?;
     Ok(hash)
+}
+
+// 作品を先に公開した場合は、再開時に済んだ変更を二重に送らない。
+fn receipt(clip: &str, mark: &str, base: &str, check: &str) -> Result<PathBuf> {
+    let key = digest(&serde_json::to_vec(&(clip, mark, base, check))?);
+    Ok(data()?.join("preferences").join(format!("saved-{key}")))
+}
+
+fn remember(seen: &Seen, saved: &Seen) -> Result<()> {
+    let path = receipt(&seen.clip, &seen.mark, &seen.check, &saved.check)?;
+    let tmp = scratch()?;
+    let file = tmp.0.join("receipt");
+    let ids: Vec<_> = saved.ids.iter().collect();
+    write(&file, &serde_json::to_vec(&(&saved.mark, ids))?)?;
+    if let Err(e) = fs::rename(file, &path)
+        && !path.exists()
+    {
+        return Err(e);
+    }
+    Ok(())
 }
 fn rational(i: &mut Item) -> Result<Vec<String>> {
     let mut changed = vec![];
@@ -399,7 +452,7 @@ struct Seen {
     clip: String,
     mark: String,
     check: String,
-    conflict: bool,
+    ids: BTreeMap<Id, Id>,
     frames: BTreeMap<Id, Json>,
     missing: Vec<usize>,
     title: String,
@@ -422,7 +475,7 @@ fn bounded(info: &Json) -> Result<Vec<u8>> {
     let bytes = serde_json::to_vec(info)?;
     if bytes.len() > 8 * 1024 * 1024 {
         return Err(Error::other(
-            "資料の情報が8 MiBを超えました。入力は残っています。囲みや測定結果の量を確認してください",
+            "資料の情報が8 MiBを超えました。\n入力は残っています。囲みや測定結果の量を確認してください",
         ));
     }
     Ok(bytes)
@@ -454,7 +507,7 @@ fn sequence_clip(s: &Shelf, files: &[&AssetFile], mut info: Json) -> Result<Stri
         let mut output = File::create_new(dir.join(name))?;
         io::copy(&mut f.open_verified()?, &mut output)?;
     }
-    s.add(&tmp.0, &id, &id, None).map_err(problem)?;
+    retry(|| s.add(&tmp.0, &id, &id, None)).map_err(problem)?;
     Ok(id)
 }
 fn members(p: &Project, r: &Item, ids: &BTreeSet<Id>) -> BTreeSet<Id> {
@@ -506,7 +559,7 @@ fn contents(
 pub(super) fn split(p: &Project) -> Result<Project> {
     project(p, true, true)
 }
-pub(super) fn project(p: &Project, live: bool, manual: bool) -> Result<Project> {
+pub(super) fn project(p: &Project, live: bool, retry_busy: bool) -> Result<Project> {
     let mut out = p.clone();
     if p.items(Kind::Reference).next().is_none() {
         return Ok(out);
@@ -589,79 +642,79 @@ pub(super) fn project(p: &Project, live: bool, manual: bool) -> Result<Project> 
         let mut frames = BTreeMap::new();
         if let Some(mut seen) = previous {
             if live && check != seen.check {
-                let (mut info, mark) = shelf.inspect(&seen.clip).map_err(problem)?;
-                if mark != seen.mark || (seen.conflict && !manual) {
-                    seen.mark = mark;
-                    seen.conflict = true;
-                    p.world.clips.0.lock().unwrap().insert(identity, seen);
-                    return Err(problem(shelf::Error::Changed(PathBuf::new())));
-                }
-                if !info["theorenderer"].is_object() && !info["theorenderer"].is_null() {
-                    return Err(Error::other(BAD));
-                }
-                // 旧形式の作品にはまだ控えがない。更新前の世代も開けるようにする。
-                if let Some(old) = info["theorenderer"].get("items").filter(|v| v.is_array()) {
-                    prefs(old)?;
-                }
-                let before_update = seen.clone();
-                info["theorenderer"]["items"] = record.clone();
-                if let (Some(id), Some(f)) = (first, file) {
-                    info["theorenderer"]["asset"] = json!(id);
-                    info["theorenderer"]["hash"] = json!(f.hash);
-                }
-                let title = label(r, "name");
-                if title != seen.title {
-                    info["title"] = json!(title);
-                    seen.title = title;
-                }
-                if sequence.is_some() && (seen.order != order || seen.fps != rate(r)) {
-                    require(
-                        seen.order.first() == order.first() && seen.order.len() == order.len(),
-                    )?;
-                    let current = info["frames"].as_array().ok_or_else(|| Error::other(BAD))?;
-                    let by_name: BTreeMap<_, _> = current
-                        .iter()
-                        .map(|v| (v["name"].as_str().unwrap_or_default(), v))
-                        .collect();
-                    let mut rows = current.clone();
-                    let mut present = order.iter();
-                    for (index, row) in rows.iter_mut().enumerate() {
-                        if seen.missing.binary_search(&index).is_ok()
-                            && current.len() != order.len()
-                        {
-                            continue;
+                let original = seen.clone();
+                prefs(&record)?;
+                let mut changes = 0;
+                loop {
+                    seen = original.clone();
+                    let (mut info, mark) = shelf.inspect(&seen.clip).map_err(problem)?;
+                    if !info["theorenderer"].is_object() && !info["theorenderer"].is_null() {
+                        return Err(Error::other(BAD));
+                    }
+                    // 旧形式の作品にはまだ控えがない。更新前の世代も開けるようにする。
+                    if let Some(old) = info["theorenderer"].get("items").filter(|v| v.is_array()) {
+                        prefs(old)?;
+                    }
+                    let merged = merge::items(&mut seen, &record, &mut info["theorenderer"])?;
+                    info["theorenderer"]["items"] = merged;
+                    if let (Some(id), Some(f)) = (first, file) {
+                        info["theorenderer"]["asset"] =
+                            json!(seen.ids.get(&id).copied().unwrap_or(id));
+                        info["theorenderer"]["hash"] = json!(f.hash);
+                    }
+                    let title = label(r, "name");
+                    if title != seen.title {
+                        info["title"] = json!(title);
+                        seen.title = title;
+                    }
+                    if sequence.is_some() && (seen.order != order || seen.fps != rate(r)) {
+                        require(
+                            seen.order.first() == order.first() && seen.order.len() == order.len(),
+                        )?;
+                        let current = info["frames"].as_array().ok_or_else(|| Error::other(BAD))?;
+                        let by_name: BTreeMap<_, _> = current
+                            .iter()
+                            .map(|v| (v["name"].as_str().unwrap_or_default(), v))
+                            .collect();
+                        let mut rows = current.clone();
+                        let mut present = order.iter();
+                        for (index, row) in rows.iter_mut().enumerate() {
+                            if seen.missing.binary_search(&index).is_ok()
+                                && current.len() != order.len()
+                            {
+                                continue;
+                            }
+                            let key = present.next().ok_or_else(|| Error::other(BAD))?;
+                            let entry =
+                                seen.frames.get_mut(key).ok_or_else(|| Error::other(BAD))?;
+                            let name = entry["name"].as_str().ok_or_else(|| Error::other(BAD))?;
+                            *row = (*by_name.get(name).ok_or_else(|| Error::other(BAD))?).clone();
+                            if seen.fps != rate(r)
+                                && let Some(fps) = rate(r)
+                            {
+                                row["duration"] = json!(1000. / fps);
+                            }
+                            entry.clone_from(row);
                         }
-                        let key = present.next().ok_or_else(|| Error::other(BAD))?;
-                        let entry = seen.frames.get_mut(key).ok_or_else(|| Error::other(BAD))?;
-                        let name = entry["name"].as_str().ok_or_else(|| Error::other(BAD))?;
-                        *row = (*by_name.get(name).ok_or_else(|| Error::other(BAD))?).clone();
-                        if seen.fps != rate(r)
-                            && let Some(fps) = rate(r)
-                        {
-                            row["duration"] = json!(1000. / fps);
+                        require(present.next().is_none())?;
+                        info["frames"] = Json::Array(rows);
+                        seen.order = order.clone();
+                        seen.fps = rate(r);
+                    }
+                    bounded(&info)?;
+                    let update = || shelf.update(&seen.clip, &mark, info.clone());
+                    match if retry_busy { retry(update) } else { update() } {
+                        Ok(mark) => {
+                            seen.mark = mark;
+                            seen.check = check.clone();
+                            if retry_busy {
+                                remember(&original, &seen)?;
+                            }
+                            break;
                         }
-                        entry.clone_from(row);
+                        Err(shelf::Error::Changed(_)) if changes < 8 => changes += 1,
+                        Err(e) => return Err(problem(e)),
                     }
-                    require(present.next().is_none())?;
-                    info["frames"] = Json::Array(rows);
-                    seen.order = order.clone();
-                    seen.fps = rate(r);
-                }
-                bounded(&info)?;
-                match shelf.update(&seen.clip, &seen.mark, info) {
-                    Ok(mark) => {
-                        seen.mark = mark;
-                        seen.check = check.clone();
-                        seen.conflict = false;
-                    }
-                    Err(e @ shelf::Error::Changed(_)) => {
-                        let mut seen = before_update;
-                        seen.mark = shelf.inspect(&seen.clip).map_err(problem)?.1;
-                        seen.conflict = true;
-                        p.world.clips.0.lock().unwrap().insert(identity, seen);
-                        return Err(problem(e));
-                    }
-                    Err(e) => return Err(problem(e)),
                 }
                 p.world
                     .clips
@@ -722,7 +775,8 @@ pub(super) fn project(p: &Project, live: bool, manual: bool) -> Result<Project> 
                     key(&digest(format!("{hash}-{n}").as_bytes()))
                 };
                 if shelf.info(&id).is_err() {
-                    match shelf.snapshot(&staging()?, &id, info.clone(), None) {
+                    let root = staging()?;
+                    match retry(|| shelf.snapshot(&root, &id, info.clone(), None)) {
                         Ok(()) => {}
                         Err(shelf::Error::Exists(_) | shelf::Error::Unfinished(_)) => continue,
                         Err(e) => return Err(problem(e)),
@@ -748,7 +802,7 @@ pub(super) fn project(p: &Project, live: bool, manual: bool) -> Result<Project> 
                     clip: clip.clone(),
                     mark,
                     check: check.clone(),
-                    conflict: false,
+                    ids: BTreeMap::new(),
                     missing: vec![],
                     title: label(r, "name"),
                     order: order.clone(),
@@ -757,14 +811,13 @@ pub(super) fn project(p: &Project, live: bool, manual: bool) -> Result<Project> 
                 },
             );
         }
-        let stamp = p
-            .world
-            .clips
-            .0
-            .lock()
-            .unwrap()
-            .get(&identity)
-            .map(|v| v.mark.clone());
+        let binding = p.world.clips.0.lock().unwrap().get(&identity).cloned();
+        let stamp = binding.as_ref().map(|v| &v.mark);
+        let pending = binding
+            .as_ref()
+            .filter(|v| v.check != check)
+            .map(|v| &v.check);
+        let mapping: Vec<_> = binding.iter().flat_map(|v| v.ids.iter()).collect();
         // 履歴の復元用。作品には内容を入れず、手元の控えの印だけ残す。
         prefs(&record)?;
         let names: Vec<_> = frames.iter().map(|(id, row)| (id, &row["name"])).collect();
@@ -779,7 +832,7 @@ pub(super) fn project(p: &Project, live: bool, manual: bool) -> Result<Project> 
         let stub = Arc::make_mut(world.items.get_mut(&r.id).unwrap());
         stub.extra.insert(
             LINK.into(),
-            json!({"note":note,"files":links,"check":check,"names":names,"rating":pref,"stamp":stamp}),
+            json!({"note":note,"files":links,"check":check,"names":names,"rating":pref,"stamp":stamp,"pending":pending,"mapping":mapping}),
         );
     }
     let keep: BTreeSet<_> = p
@@ -799,7 +852,7 @@ fn restore_one(world: &mut World, id: Id, link: &Json) -> Result<()> {
         .or_else(|| links.first().map(|v| v.1.as_str()))
         .ok_or_else(|| Error::other(BAD))?;
     let (info, mark) = shelf.inspect(clip).map_err(problem)?;
-    let mark = link["stamp"].as_str().map(str::to_owned).unwrap_or(mark);
+    let mut mark = link["stamp"].as_str().map(str::to_owned).unwrap_or(mark);
     let check = link["check"].as_str().ok_or_else(|| Error::other(BAD))?;
     require(check.len() == 64 && check.bytes().all(|b| b.is_ascii_hexdigit()))?;
     let mut record = info["theorenderer"]["items"].clone();
@@ -930,17 +983,43 @@ fn restore_one(world: &mut World, id: Id, link: &Json) -> Result<()> {
     }
     if links.len() <= 1 {
         let r = &world.items[&id];
+        let mut ids = serde_json::from_value::<Vec<(Id, Id)>>(
+            link.get("mapping").cloned().unwrap_or_else(|| json!([])),
+        )?;
+        let mut baseline = check;
+        let mut title = label(r, "name");
+        let mut order = frame_ids(r);
+        let mut fps = rate(r);
+        if let Some(base) = link["pending"].as_str() {
+            require(base.len() == 64 && base.bytes().all(|b| b.is_ascii_hexdigit()))?;
+            let path = receipt(clip, &mark, base, check)?;
+            if let Ok(bytes) = fs::read(path) {
+                (mark, ids) = serde_json::from_slice(&bytes)?;
+            } else {
+                baseline = base;
+                let bytes = fs::read(data()?.join("preferences").join(base))?;
+                require(digest(&bytes) == base)?;
+                let rows: Vec<(Item, Vec<String>)> = serde_json::from_slice(&bytes)?;
+                let (old, _) = rows
+                    .iter()
+                    .find(|(i, _)| i.id == id)
+                    .ok_or_else(|| Error::other(BAD))?;
+                title = label(old, "name");
+                order = frame_ids(old);
+                fps = rate(old);
+            }
+        }
         world.clips.0.lock().unwrap().insert(
             (id, hash),
             Seen {
                 clip: clip.to_owned(),
                 mark,
-                check: check.to_owned(),
-                conflict: false,
+                check: baseline.to_owned(),
+                ids: ids.into_iter().collect(),
                 missing: gaps,
-                title: label(r, "name"),
-                order: frame_ids(r),
-                fps: rate(r),
+                title,
+                order,
+                fps,
                 frames,
             },
         );
@@ -1227,6 +1306,7 @@ pub fn take_with(
         Item::new(asset, None).with("type", Value::Choice(kind.into())),
         file.clone(),
     )];
+    let mut mapping = BTreeMap::new();
     let meta = &info["theorenderer"];
     if meta["hash"].as_str() == Some(file.sha256()) && meta["items"].is_array() {
         let records: Vec<(Item, Vec<String>)> = serde_json::from_value(meta["items"].clone())?;
@@ -1249,6 +1329,7 @@ pub fn take_with(
                 _ => return Err(Error::other(BAD)),
             };
             ids.insert(i.id, new);
+            mapping.insert(new, i.id);
         }
         for (mut i, _) in records {
             let Some(&new) = ids.get(&i.id) else { continue };
@@ -1357,7 +1438,8 @@ pub fn take_with(
     let p = preview.project();
     let r = p.item(id).map_err(Error::other)?;
     let (record, _) = contents(p, r, &members(p, r, &asset_ids(r)))?;
-    let check = digest(&bounded(&record)?);
+    bounded(&record)?;
+    let check = prefs(&record)?;
     if let Some(rows) = info["frames"].as_array()
         && !progress(rows.len(), rows.len())
     {
@@ -1372,7 +1454,7 @@ pub fn take_with(
             clip: clip.into(),
             mark,
             check,
-            conflict: false,
+            ids: mapping,
             missing: gaps,
             title: label(r, "name"),
             order: frame_ids(r),
@@ -1386,6 +1468,7 @@ pub fn take_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod concurrent;
     #[test]
     fn contents_separates_all_ratings() -> Result<()> {
         let mut p = Project::new("テスト".into(), 8, 8).unwrap();
@@ -1534,17 +1617,17 @@ mod tests {
         info["theorenderer"]["extension"] = json!(true);
         shelf.update(&id, &mark, info.clone()).map_err(problem)?;
         memo(&mut left, "左")?;
-        assert!(
-            number(left.project())
-                .unwrap_err()
-                .to_string()
-                .contains("ほかの画面")
-        );
+        assert!(matches!(
+            shelf.update(&id, &mark, info.clone()),
+            Err(shelf::Error::Changed(_))
+        ));
         assert_eq!(shelf.info(&id).map_err(problem)?, info);
         assert_eq!(number(left.project())?, id);
         memo(&mut right, "右")?;
-        assert!(number(right.project()).is_err());
-        assert!(project(right.project(), true, false).is_err());
+        project(right.project(), true, false)?;
+        let merged = shelf.info(&id).map_err(problem)?;
+        assert!(merged.to_string().contains("左"));
+        assert!(merged.to_string().contains("右"));
         assert_eq!(
             label(right.project().item(Id(Kind::Note, 1)).unwrap(), "memo"),
             "右"
@@ -1556,6 +1639,7 @@ mod tests {
             assert_eq!(after[field], info[field]);
         }
         assert_eq!(after["theorenderer"]["extension"], true);
+        assert!(after["theorenderer"]["items"].to_string().contains("左"));
         assert!(
             after["theorenderer"]["items"]
                 .to_string()
@@ -1565,12 +1649,59 @@ mod tests {
     }
     #[test]
     fn busy_writer_does_not_block_more_input() -> Result<()> {
-        use sha2::{Digest, Sha256};
         let (dir, p) = sample("待機")?;
         let work = dir.0.join("work");
         save(&work, &p, Mode::Create, |_| Ok(()))?;
         let id = number(&p)?;
         let before = open_shelf()?.info(&id).map_err(problem)?;
+        let lock = hold(&id)?;
+        let shelf = open_shelf()?;
+        let (_, mark) = shelf.inspect(&id).map_err(problem)?;
+        assert!(matches!(
+            shelf.update(&id, &mark, before.clone()),
+            Err(shelf::Error::Busy(_))
+        ));
+        assert_eq!(shelf.info(&id).map_err(problem)?, before);
+        let (writer, state) = Writer::open(work)?;
+        let mut editor = Editor::new(state.project);
+        memo(&mut editor, "途中")?;
+        let reply = writer.submit(editor.project(), Mode::Save);
+        memo(&mut editor, "続き")?;
+        assert!(matches!(reply.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        let start = std::time::Instant::now();
+        while label(
+            open(&dir.0.join("work"))?.item(Id(Kind::Note, 1)).unwrap(),
+            "memo",
+        ) != "途中"
+        {
+            assert!(start.elapsed() < std::time::Duration::from_secs(15));
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(shelf.info(&id).map_err(problem)?, before);
+        drop(lock);
+        reply.recv().unwrap()?;
+        assert!(
+            shelf
+                .info(&id)
+                .map_err(problem)?
+                .to_string()
+                .contains("途中")
+        );
+        writer
+            .submit(editor.project(), Mode::Save)
+            .recv()
+            .unwrap()?;
+        assert!(
+            open_shelf()?
+                .info(&id)
+                .map_err(problem)?
+                .to_string()
+                .contains("続き")
+        );
+        Ok(())
+    }
+    fn hold(id: &str) -> Result<File> {
+        use sha2::{Digest, Sha256};
         let root = location()?.canonicalize()?;
         #[cfg(unix)]
         let name = {
@@ -1593,34 +1724,7 @@ mod tests {
             .truncate(false)
             .open(locks.join(format!("{hash}-{slot}.lock")))?;
         lock.try_lock().map_err(Error::other)?;
-        let (writer, state) = Writer::open(work)?;
-        let mut editor = Editor::new(state.project);
-        memo(&mut editor, "途中")?;
-        let reply = writer.submit(editor.project(), Mode::Save);
-        memo(&mut editor, "続き")?;
-        assert!(matches!(reply.try_recv(), Err(mpsc::TryRecvError::Empty)));
-        assert!(
-            reply
-                .recv()
-                .unwrap()
-                .unwrap_err()
-                .to_string()
-                .contains("保存中")
-        );
-        drop(lock);
-        assert_eq!(open_shelf()?.info(&id).map_err(problem)?, before);
-        writer
-            .submit(editor.project(), Mode::Save)
-            .recv()
-            .unwrap()?;
-        assert!(
-            open_shelf()?
-                .info(&id)
-                .map_err(problem)?
-                .to_string()
-                .contains("続き")
-        );
-        Ok(())
+        Ok(lock)
     }
     fn sequence_sample(label: &str, count: u64) -> Result<(Scratch, Project)> {
         // 同じ枚数でも、並行する試験が棚の同じコマを消さないようにする。
@@ -1779,6 +1883,41 @@ mod tests {
             let (_, ops) = take(editor.project(), &id)?;
             editor.manual(ops).map_err(Error::other)?;
         }
+        Ok(())
+    }
+    #[test]
+    fn copies_and_bin_leave_the_shelf_intact() -> Result<()> {
+        let (dir, p) = sample("作品一覧")?;
+        let work = dir.0.join("work");
+        save(&work, &p, Mode::Create, |_| Ok(()))?;
+        let r = Id(Kind::Reference, 1);
+        let link = split(&p)?.item(r).unwrap().extra[LINK].clone();
+        let clip = link["files"][0][1].as_str().unwrap();
+        let (copy, _) = crate::storage::duplicate(&work, "春")?;
+        let bin = dir.0.join("bin");
+        let job = theocore::works::MoveJob::with(work, move |path| {
+            crate::storage::check_move(path)?;
+            fs::rename(path, bin)?;
+            Ok(None)
+        });
+        assert!(
+            job.wait(std::time::Duration::from_secs(10))
+                .unwrap()
+                .unwrap()
+                .is_none()
+        );
+        let copied = open(&copy)?;
+        assert_eq!(split(&copied)?.item(r).unwrap().extra[LINK], link);
+        assert!(!missing(copied.item(r).unwrap()));
+        assert!(open_shelf()?.source(clip).is_ok());
+        assert!(
+            open_shelf()?
+                .info(clip)
+                .map_err(problem)?
+                .to_string()
+                .contains("感想欄")
+        );
+        take(&copied, clip)?;
         Ok(())
     }
     #[test]
