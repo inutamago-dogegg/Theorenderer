@@ -17,7 +17,7 @@ fn retry<T>(
     write()
 }
 
-const TOOL: &str = "Theorenderer";
+pub const TOOL: &str = "Theorenderer";
 const LINK: &str = "theoClip";
 const PENDING_RATING: &str = "theoPendingRating";
 static CONFIG: OnceLock<PathBuf> = OnceLock::new();
@@ -118,7 +118,7 @@ fn location() -> Result<PathBuf> {
     require(std::env::var_os("THEORENDERER_REPLAY").is_none())?;
     shelf::default_dir().map_err(problem)
 }
-fn open_shelf() -> Result<Shelf> {
+pub fn open_shelf() -> Result<Shelf> {
     Shelf::open(location()?, TOOL).map_err(problem)
 }
 pub fn list() -> Result<shelf::Listing> {

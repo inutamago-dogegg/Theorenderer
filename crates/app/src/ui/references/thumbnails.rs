@@ -10,6 +10,7 @@ pub(super) struct Thumbnails {
 }
 
 pub(super) enum Source<'a> {
+    Other(bool),
     File(&'a Path),
     Shelf(&'a str),
 }
@@ -42,6 +43,7 @@ impl Thumbnails {
             return;
         }
         let path = match source {
+            Source::Other(_) => return,
             Source::File(path) => Ok(path.to_owned()),
             Source::Shelf(id) => Err(id.to_owned()),
         };
@@ -77,7 +79,14 @@ impl Thumbnails {
         selected: bool,
         source: Option<(&str, Source<'_>)>,
     ) -> Response {
-        let (rect, hit) = ui.allocate_exact_size(vec2(ui.available_width(), 66.), Sense::click());
+        let (rect, hit) = ui.allocate_exact_size(
+            vec2(ui.available_width(), 66.),
+            if matches!(&source, Some((_, Source::Other(_)))) {
+                Sense::click_and_drag()
+            } else {
+                Sense::click()
+            },
+        );
         hit.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, title));
         let details = source
             .as_ref()
@@ -91,7 +100,35 @@ impl Thumbnails {
             painter.rect_filled(rect, 4., style.weak_bg_fill);
             let area = Rect::from_min_size(rect.min + vec2(5., 5.), vec2(88., 56.));
             painter.rect_filled(area, 3., Color32::from_gray(46));
-            if let Some((key, source)) = source {
+            if let Some((_, Source::Other(audio))) = &source {
+                if *audio {
+                    for (i, height) in [4., 9., 6., 16., 10., 19., 7., 13., 5., 8., 3.]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let center = area.center() + vec2((i as f32 - 5.) * 6., 0.);
+                        painter.rect_filled(
+                            Rect::from_center_size(center, vec2(3., height * 2.)),
+                            1.5,
+                            Color32::from_rgb(135, 215, 228),
+                        );
+                    }
+                } else {
+                    painter.text(
+                        area.center(),
+                        Align2::CENTER_CENTER,
+                        caption
+                            .split('・')
+                            .next()
+                            .unwrap_or("")
+                            .chars()
+                            .take(6)
+                            .collect::<String>(),
+                        FontId::proportional(13.),
+                        Color32::WHITE,
+                    );
+                }
+            } else if let Some((key, source)) = source {
                 self.request(key, source, ui);
                 if let Some(Some(texture)) = self.ready.get(key) {
                     let size = texture.resolution_vec2();
