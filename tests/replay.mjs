@@ -33,6 +33,8 @@ for(const feature of selected?[selected]:features){
  const env={...buildEnv,THEORENDERER_SHELF:path.join(dir,'clips'),THEORENDERER_KEYS:path.join(dir,'Theo'),THEORENDERER_CONFIG:path.join(dir,'config'),
   THEORENDERER_PROJECTS:path.join(dir,'projects')};
  if(brush){
+  // 筆の計測は新規作成画面を通らず、作品を直接保存する。
+  fs.mkdirSync(env.THEORENDERER_PROJECTS,{recursive:true});
   const begin=cpu();
   let reason;
   try { reason=await run(dir,env,feature); }
