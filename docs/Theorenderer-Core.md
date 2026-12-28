@@ -151,6 +151,8 @@ Change = Batch(previous) | Paint(layer, tiles, revision) | Restore(previous)
 | 作品直下の `scenes/`、`layers/`、`materials/`、`graphs/`、`motion/`、`tracks/` | 舞台単位の木、層別の線や設定、定義別の材質・効果、グラフ別の配線、舞台別の補正とキー。動きには独自の種類と版を付ける。手書き関数は `shaders/` に分離 |
 | 作品直下の `variants/`、`pictures/`、`notes/` | 案ごとの操作列と元の版、案の画素、資料の番号・範囲・色と素材の台帳。個人プロフィール、認証情報、会話は入れない |
 | `assets/<sha256>`、`theorenderer-N.tiles` | 作品内の素材の写しとP0の画素群。世代内の `pixels.bin` は（層ID、位置）から（格納世代、枠、CRC）を引く圧縮索引 |
+| `history/` | 前の形の時点、文字の部品、レイヤーごとの画素の表。素材は照合値と長さで参照する |
+| `history-tiles/` | 前の形と別案で共有する圧縮済みの画素。時点より先に公開する |
 | 直下の `workspace.json`、`title.json` | 対応する世代の作業状態と、絵の履歴から独立した作品名。画面だけ壊れたら控え、次に初期配置で開く |
 
 ### 別の作品でも資料を見返す

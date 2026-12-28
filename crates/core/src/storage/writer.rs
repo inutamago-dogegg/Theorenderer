@@ -85,6 +85,7 @@ impl Lease {
 }
 type Owner = std::sync::Arc<std::sync::Mutex<Option<Lease>>>;
 struct Job {
+    keep: Option<past::Reason>,
     owner: Owner,
     project: Project,
     mode: Mode,
@@ -93,7 +94,7 @@ struct Job {
     reply: mpsc::Sender<Result<()>>,
 }
 #[derive(Clone)]
-pub struct Writer(mpsc::Sender<Job>, Owner, PathBuf);
+pub struct Writer(mpsc::Sender<Job>, Owner, PathBuf, past::Past);
 impl Writer {
     // Display names belong to the folder, independently of painting history.
     pub fn rename(&self, name: &str) -> Result<()> {
@@ -141,12 +142,17 @@ impl Writer {
         if state.notice.is_none() && state.project.items(Kind::Reference).any(clips::missing) {
             state.notice = Some("この資料はこのパソコンにありません".into());
         }
-        Ok((Self::start(root, Some(lease)), state))
+        Ok((
+            Self::start(root, Some(lease), Some(state.project.clone())),
+            state,
+        ))
     }
     pub fn new(root: PathBuf) -> Self {
-        Self::start(root, None)
+        Self::start(root, None, None)
     }
-    fn start(root: PathBuf, lease: Option<Lease>) -> Self {
+    fn start(root: PathBuf, lease: Option<Lease>, initial: Option<Project>) -> Self {
+        let mut recorder = past::Recorder::new(root.clone(), initial, Default::default());
+        let past = recorder.past.clone();
         let (tx, rx) = mpsc::channel::<Job>();
         let path = root.clone();
         thread::spawn(move || {
@@ -169,9 +175,15 @@ impl Writer {
                     let mut owner = job.owner.lock().unwrap();
                     if job.mode == Mode::Create {
                         *owner = Some(Lease::create(&root, &job.project)?);
+                        recorder.initial = Some(job.project.clone());
                         return Ok(());
                     }
                     let lease = owner.as_mut().ok_or_else(|| Error::other(CONFLICT))?;
+                    if let Some(reason) = job.keep {
+                        lease.verify(&root)?;
+                        drop(owner);
+                        return recorder.record(&job.project, reason);
+                    }
                     if job.mode == Mode::WorkspaceOnly {
                         session(&root, &job.project, lease)
                     } else {
@@ -182,14 +194,31 @@ impl Writer {
                             job.undo.as_ref(),
                             Some(lease),
                             |_| Ok(()),
-                        )
+                        )?;
+                        drop(owner);
+                        let reason = if job.mode == Mode::Save {
+                            past::Reason::Saved
+                        } else {
+                            past::Reason::Auto
+                        };
+                        *recorder.past.notice.lock().unwrap() = None;
+                        if let Err(e) = recorder.record(&job.project, reason) {
+                            *recorder.past.notice.lock().unwrap() =
+                                Some(format!("作品は保存しました。前の形は残せませんでした。{e}"));
+                        }
+                        Ok(())
                     }
                 })();
                 drop(job.owner);
                 let _ = job.reply.send(result);
             }
         });
-        Self(tx, std::sync::Arc::new(std::sync::Mutex::new(lease)), path)
+        Self(
+            tx,
+            std::sync::Arc::new(std::sync::Mutex::new(lease)),
+            path,
+            past,
+        )
     }
     pub fn submit(&self, p: &Project, mode: Mode) -> Receipt {
         self.enqueue(p, mode, None, None)
@@ -201,8 +230,31 @@ impl Writer {
         undo: Option<&Project>,
         copy: Option<(PathBuf, Project)>,
     ) -> Receipt {
+        self.send(p, mode, undo, copy, None)
+    }
+    pub fn past(&self) -> past::Past {
+        self.3.clone()
+    }
+    pub fn set_past_offset(&self, minutes: i32) {
+        *self.3.offset.lock().unwrap() = Some(minutes)
+    }
+    pub fn take_past_notice(&self) -> Option<String> {
+        self.3.notice.lock().unwrap().take()
+    }
+    pub fn keep(&self, p: &Project, reason: past::Reason) -> Receipt {
+        self.send(p, Mode::Save, None, None, Some(reason))
+    }
+    fn send(
+        &self,
+        p: &Project,
+        mode: Mode,
+        undo: Option<&Project>,
+        copy: Option<(PathBuf, Project)>,
+        keep: Option<past::Reason>,
+    ) -> Receipt {
         let (tx, rx) = mpsc::channel();
         let _ = self.0.send(Job {
+            keep,
             owner: self.1.clone(),
             project: p.clone(),
             mode,
