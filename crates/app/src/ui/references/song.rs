@@ -484,12 +484,6 @@ impl Listening {
                 );
             }
         }
-        let name = match hit.hover_pos().and_then(anchor) {
-            Some(t) if range.is_some_and(|(a, _)| a == t) => "終わり",
-            Some(_) => "始まり",
-            _ => "曲の波形",
-        };
-        hit.on_hover_text(name);
     }
 
     fn sync_repeat(&mut self) {
@@ -552,7 +546,7 @@ impl Listening {
                     let c = strip.min + vec2(x, row as f32 * 21. + 10.);
                     let r = ui.interact(
                         Rect::from_center_size(c, vec2(19., 20.)),
-                        ui.id().with(("mark", n.id)),
+                        ui.scope_id().with(("mark", n.id)),
                         Sense::click(),
                     );
                     let name = format!("{}　{}", clock(t), text(n, "memo"));
@@ -776,7 +770,12 @@ pub(super) fn show(d: &mut Doc, s: &mut State, current: Option<&Item>, ui: &mut 
                                 f.request_focus();
                             }
                         } else if ui
-                            .add_sized(vec2(w, 26.), Button::new(label).truncate())
+                            .add_sized(
+                                vec2(w, 26.),
+                                Button::new((label, eframe::egui::Atom::grow()))
+                                    .frame_when_inactive(false)
+                                    .truncate(),
+                            )
                             .clicked()
                         {
                             recall = Some(n.id);

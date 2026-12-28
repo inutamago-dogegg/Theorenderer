@@ -2713,7 +2713,10 @@ fn references_song_overlapping_marks_recall_each_range_and_keep_inline_edit() {
     let mut h = ready();
     key(&mut h, Key::Num2);
     let path = root().join("重なる波.wav");
-    fs::write(&path, shelf_tone()).unwrap();
+    // 同じ中身の曲は棚で記録を共有するので、ほかの試験と違う音にする。
+    let mut tone = shelf_tone();
+    tone[44] = 103;
+    fs::write(&path, tone).unwrap();
     song_input(&mut h, &path);
     click(&mut h, "曲の波形");
     let player = doc(&h).state.references.song_output();
@@ -2735,7 +2738,21 @@ fn references_song_overlapping_marks_recall_each_range_and_keep_inline_edit() {
     let first = h.get_by_label("0:00.1　青").rect();
     let second = h.get_by_label("0:00.1　白").rect();
     assert!(!first.intersects(second));
-    for (name, start) in [("0:00.1　青", 400), ("0:00.1　白", 408)] {
+    // 始まりは押した時の再生位置なので、混んだPCでは少し後ろになる。残した記録と比べる。
+    let start = |words: &str| {
+        let p = doc(&h).editor.project();
+        let note = p
+            .items(Kind::Note)
+            .find(|n| n.values.get("memo") == Some(&Value::Text(words.into())))
+            .unwrap();
+        let Some(Value::Time(t)) = note.values.get("start") else {
+            panic!("{words}");
+        };
+        (t.seconds() * 8000.).round() as u64
+    };
+    let starts = [start("青"), start("白")];
+    assert_ne!(starts[0], starts[1]);
+    for (name, start) in ["0:00.1　青", "0:00.1　白"].into_iter().zip(starts) {
         click(&mut h, name);
         wait(&mut h, |a| {
             a.doc.as_ref().unwrap().state.references.song_loop() == Some(start..800)

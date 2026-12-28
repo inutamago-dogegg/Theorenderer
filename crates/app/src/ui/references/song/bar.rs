@@ -246,8 +246,13 @@ pub(in crate::ui::references) fn draw_bar(d: &mut Doc, ui: &Ui) {
                         }
                         let size = vec2((ui.available_width() - 36.).max(1.), 25.);
                         back = pressed(
-                            ui.add_sized(size, Button::new(&l.title).truncate())
-                                .on_hover_text(&l.title),
+                            ui.add_sized(
+                                size,
+                                Button::new((l.title.as_str(), eframe::egui::Atom::grow()))
+                                    .frame_when_inactive(false)
+                                    .truncate(),
+                            )
+                            .on_hover_text(&l.title),
                             "資料の曲へ戻る",
                         );
                         if reason.is_none() {
