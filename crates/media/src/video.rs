@@ -320,6 +320,8 @@ impl Video {
         if !t.is_finite() || t < 0. || t >= self.info.duration {
             return Err(bad());
         }
+        // 各読み込み経路が返す表示時刻と同じマイクロ秒単位で比べる。
+        let t = (t * 1e6).round() / 1e6;
         let mut span = (2. / self.info.fps).max(0.1);
         loop {
             let start = (t - span).max(0.);

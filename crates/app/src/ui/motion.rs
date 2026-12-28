@@ -5,11 +5,14 @@ mod path;
 pub(super) use path::layer_point;
 mod beats;
 mod tracks;
+pub(super) use tracks::picture_end;
 use tracks::*;
 #[derive(Default)]
 pub struct State {
     pub open: bool,
     auto: bool,
+    #[cfg(test)]
+    pub(super) beat_label: Option<Pos2>,
     beats: bool,
     beat_name: String,
     pose_name: String,
@@ -71,7 +74,7 @@ pub(super) fn save(d: &Doc, l: &mut serde_json::Value) {
 fn fps(p: &Project) -> f64 {
     p.fps.map_or(30., Time::seconds)
 }
-fn duration(p: &Project) -> f64 {
+pub(super) fn duration(p: &Project) -> f64 {
     match p.read_value(&p.selected_stage().at("duration")) {
         Ok(Value::Time(t)) if t.seconds() > 0. => t.seconds(),
         _ => 6.,

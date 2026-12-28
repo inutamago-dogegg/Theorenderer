@@ -642,7 +642,7 @@ fn add_above_scene_and_return_to_object() {
 
 #[test]
 fn one_picture_roundtrip() {
-    use theo_core::Kind;
+    use theo_core::{Kind, Value};
     let path = root();
     let state = p0::screen_state();
     let mut h = Harness::builder()
@@ -707,6 +707,13 @@ fn one_picture_roundtrip() {
         let at = h.get_by_label("高さ").rect().center();
         motion::drag(&mut h, at, at + vec2(dx, 0.));
     }
+    key(&mut h, Key::End);
+    key(&mut h, Key::ArrowLeft);
+    let at = h.get_by_label("高さ").rect().center();
+    motion::drag(&mut h, at, at + vec2(12., 0.));
+    key(&mut h, Key::ArrowRight);
+    let at = h.get_by_label("高さ").rect().center();
+    motion::drag(&mut h, at, at + vec2(-17., 0.));
     let frames = |h: &H| {
         doc(h)
             .editor
@@ -716,7 +723,7 @@ fn one_picture_roundtrip() {
             .map(|k| (k.time.seconds() * 30.).round() as i32)
             .collect::<Vec<_>>()
     };
-    assert_eq!(frames(&h), [0, 15, 30]);
+    assert_eq!(frames(&h), [0, 15, 30, 178, 179]);
     shot(&mut h, "05-keys");
     let heights = |h: &H| {
         doc(h)
@@ -737,9 +744,14 @@ fn one_picture_roundtrip() {
     click(&mut h, "節目と姿勢");
     click(&mut h, "節目にする");
     shot(&mut h, "06-beat");
-    click(&mut h, "キーの編集に戻る");
+    h.set_size(vec2(860., 600.));
+    shot(&mut h, "06-beat-narrow");
+    h.set_size(vec2(1280., 800.));
+    h.run_steps(5);
+    let middle = doc(&h).state.motion.beat_label.expect("節目の名前");
     motion::drag(&mut h, middle, middle + vec2(36., 0.));
-    assert_eq!(frames(&h), [0, 21, 36]);
+    assert_eq!(frames(&h), [0, 21, 36, 184, 185]);
+    h.get_by_label("キーの編集に戻る");
     assert_eq!(heights(&h), original);
     shot(&mut h, "07-shift");
     assert!(doc(&h).editor.project().keys(&height)[1].accent.is_some());
@@ -825,6 +837,7 @@ fn one_picture_roundtrip() {
     assert_eq!(doc(&h).editor.project().motion_keys(), drawn.motion_keys());
     click(&mut h, "書き出す");
     click(&mut h, "動画（MP4）");
+    h.get_by_label("終わりの時刻を含めず 186 枚");
     shot(&mut h, "12-export");
     click(&mut h, "動画を書き出す");
     let start = Instant::now();
@@ -836,9 +849,19 @@ fn one_picture_roundtrip() {
     assert_eq!(doc(&h).export.label(), "書き出し完了");
     shot(&mut h, "13-exported");
     let movie = dir.join("書き出し/作品-001/作品.mp4");
+    let at = h.get_by_label("書き出しの始まり").rect().center();
+    motion::drag(&mut h, at, at + vec2(50., 0.));
+    let at = h.get_by_label("書き出しの終わり").rect().center();
+    motion::drag(&mut h, at, at - vec2(100., 0.));
+    h.get_by_label("作品は6.2秒まであります");
     ctrl(&mut h, Key::S);
     idle(&mut h);
     let before = doc(&h).editor.project().clone();
+    let range = before.selected_stage().at("exportRange");
+    let Value::Vec2([start, end]) = before.read_value(&range).unwrap() else {
+        panic!("書き出し範囲がありません");
+    };
+    assert!(start > 0. && start < end && end < 6.2);
     let frame = |h: &H, time| {
         h.state()
             .gpu
@@ -848,9 +871,23 @@ fn one_picture_roundtrip() {
             .frame(doc(h).displayed(), time)
             .unwrap()
     };
-    let times = [0., 21. / 30., 36. / 30.];
+    let video = theo_media::Video::open(&movie, Default::default()).unwrap();
+    assert!((video.info.duration - 186. / 30.).abs() < 0.5 / 30.);
+    drop(video);
+    let times = [0., 21. / 30., 36. / 30., 185. / 30.];
     let pictures = times.map(|t| frame(&h, t));
     assert!(pictures[0] != pictures[1] && pictures[1] != pictures[2]);
+    let penultimate = frame(&h, 184. / 30.);
+    assert!(penultimate != pictures[3]);
+    let folder = movie.parent().unwrap();
+    assert!(
+        image::open(folder.join("000185.png"))
+            .unwrap()
+            .into_rgba8()
+            .as_raw()
+            == &pictures[3]
+    );
+    assert!(!folder.join("000186.png").exists());
     let renderer = &h.state().gpu.as_ref().unwrap().renderer;
     let darkest = |id| {
         let overlay = before.variant(id).unwrap().overlay().unwrap();
@@ -883,14 +920,21 @@ fn one_picture_roundtrip() {
         let decoded = theo_media::frame_at(&movie, t, &Default::default()).unwrap();
         assert_eq!(decoded.pixels.dimensions(), (w, height_px));
         // MP4の圧縮による色のずれを許し、動きが止まった動画や順序の逆転を検出する。
-        let errors = pictures.each_ref().map(|picture| {
+        let error_for = |picture: &Vec<u8>| {
             decoded
                 .pixels
                 .pixels()
                 .zip(picture.as_chunks::<4>().0)
                 .map(|(a, b)| (0..3).map(|c| u64::from(a[c].abs_diff(b[c]))).sum::<u64>())
                 .sum::<u64>()
-        });
+        };
+        let errors = pictures.each_ref().map(error_for);
+        if i == 3 {
+            assert!(
+                errors[i] < error_for(&penultimate),
+                "動画の末尾が一つ前の絵に近い"
+            );
+        }
         for (j, error) in errors.iter().enumerate() {
             if i != j {
                 assert!(errors[i] < *error, "{t}秒の動画が別のコマに近い {errors:?}");
@@ -915,6 +959,7 @@ fn one_picture_roundtrip() {
     assert_eq!(doc(&h).path, dir);
     shot(&mut h, "15-reopened");
     let after = doc(&h).editor.project();
+    assert_eq!(after.read_value(&range), before.read_value(&range));
     assert_eq!(after.workspace.time, before.workspace.time);
     assert_eq!(after.motion_keys(), before.motion_keys());
     assert_eq!(after.items(Kind::Variant).count(), 2);
@@ -928,4 +973,14 @@ fn one_picture_roundtrip() {
     for (t, picture) in times.into_iter().zip(pictures) {
         assert!(frame(&h, t) == picture, "{t}秒の絵が変わった");
     }
+    click(&mut h, "書き出す");
+    click(&mut h, "連番（PNG）");
+    h.get_by_label("作品は6.2秒まであります");
+    click(&mut h, "作品の終わりに合わせる");
+    assert_eq!(
+        doc(&h).editor.project().read_value(&range).unwrap(),
+        Value::Vec2([start, 186. / 30.])
+    );
+    let count = ((6.2 - start) * 30. - 1e-9).ceil() as u32;
+    h.get_by_label(&format!("終わりの時刻を含めず {count} 枚"));
 }
