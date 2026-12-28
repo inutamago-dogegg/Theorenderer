@@ -1496,5 +1496,33 @@ fn references_gallery_png() {
         image
             .save(out.join(format!("gallery-{label}.png")))
             .unwrap();
+        let up = h.get_by_label("上へ").rect();
+        let down = h.get_by_label("下へ").rect();
+        assert!(up.right() <= down.left() && down.right() <= width);
+        if label == "narrow" {
+            {
+                let field = h
+                    .query_all_by_label("名前")
+                    .find(|n| n.accesskit_node().role() == accesskit::Role::TextInput)
+                    .unwrap();
+                let rect = field.rect();
+                assert!(rect.right() <= up.left());
+                for button in [up, down] {
+                    assert!((button.center().y - rect.center().y).abs() <= 1.);
+                    assert!(button.height() >= rect.height() - 1.);
+                }
+                field.focus();
+            }
+            h.run_steps(3);
+            h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+            h.run_steps(3);
+            let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/references");
+            std::fs::create_dir_all(&shots).unwrap();
+            drain(&h);
+            h.render()
+                .unwrap()
+                .save(shots.join("rename-narrow.png"))
+                .unwrap();
+        }
     }
 }
