@@ -351,14 +351,19 @@ impl Doc {
 
 impl Studio {
     pub(super) fn front_window(&self, ctx: &Context) -> bool {
+        self.other_window(ctx) || self.doc.as_ref().is_some_and(|d| d.export.open)
+    }
+    fn other_window(&self, ctx: &Context) -> bool {
         self.dialog.is_some()
             || Popup::is_any_open(ctx)
-            || self.doc.as_ref().is_some_and(|d| {
-                d.export.open || d.state.drawing.window_open() || d.state.nodes.searching()
-            })
+            || self
+                .doc
+                .as_ref()
+                .is_some_and(|d| d.state.drawing.window_open() || d.state.nodes.searching())
     }
     pub(super) fn route_keys(&mut self, ctx: &Context) {
-        if self.front_window(ctx) || !ctx.input(|i| i.focused) {
+        let exporting = self.doc.as_ref().is_some_and(|d| d.export.open);
+        if self.other_window(ctx) || !ctx.input(|i| i.focused) {
             return;
         }
         if !ctx.input(|i| {
@@ -403,6 +408,13 @@ impl Studio {
                 .collect::<Vec<_>>()
         });
         for (id, press) in actions {
+            if exporting
+                && (text
+                    || ctx.input(|i| i.pointer.primary_down())
+                    || !matches!(id.as_str(), "save" | "undo" | "redo"))
+            {
+                continue;
+            }
             // 依頼欄を開いたまま、送る一コマを資料画面で選べるようにする。
             if self.doc.as_ref().is_some_and(|d| d.state.compare.ask.open)
                 && !matches!(id.as_str(), "save" | "undo" | "redo" | "references.toggle")

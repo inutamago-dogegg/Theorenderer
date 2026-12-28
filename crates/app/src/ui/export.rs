@@ -2,6 +2,82 @@ use super::*;
 use std::io;
 mod job;
 use job::Job;
+use theo_core::{Op, Value};
+
+#[derive(Default)]
+struct MediaLengths {
+    known: std::collections::HashMap<PathBuf, Option<f64>>,
+    pending: Option<std::thread::JoinHandle<(PathBuf, io::Result<f64>)>>,
+}
+impl MediaLengths {
+    fn end(&mut self, p: &Project, ctx: &Context) -> Option<(f64, bool)> {
+        if self.pending.as_ref().is_some_and(|j| j.is_finished()) {
+            let (path, result) = self.pending.take().unwrap().join().ok()?;
+            self.known.insert(path, result.ok());
+        }
+        let mut end = 0_f64;
+        let mut missing = false;
+        for i in p
+            .items(theo_core::Kind::Reference)
+            .filter(|r| r.stage.is_none_or(|stage| stage == p.selected_stage()))
+        {
+            let Some(Value::Choice(kind)) = i.values.get("type") else {
+                continue;
+            };
+            if kind == "sequence" {
+                if let Some(Value::List(ids)) = i.values.get("frames") {
+                    let delays = storage::clips::intervals(p, i, ids);
+                    let fps = i
+                        .values
+                        .get("fps")
+                        .and_then(|v| v.number().ok())
+                        .unwrap_or(24.);
+                    end = end.max(if delays.len() == ids.len() {
+                        delays.iter().sum()
+                    } else {
+                        ids.len() as f64 / fps
+                    });
+                }
+                continue;
+            }
+            if !matches!(kind.as_str(), "video" | "gif") {
+                continue;
+            }
+            let Some(file) = i.link("asset").and_then(|id| p.asset_file(id).ok()) else {
+                missing = true;
+                continue;
+            };
+            let path = file.path().to_owned();
+            if let Some(&len) = self.known.get(&path) {
+                if let Some(len) = len {
+                    end = end.max(len);
+                } else {
+                    missing = true;
+                }
+            } else {
+                if self.pending.is_none() {
+                    let gif = kind == "gif";
+                    self.pending = Some(std::thread::spawn(move || {
+                        let read = || -> io::Result<f64> {
+                            let c = theo_media::Cancel::default();
+                            if gif {
+                                theo_media::gif(&path, &c)?
+                                    .try_fold(0., |sum, pair| Ok(sum + pair?.1))
+                            } else {
+                                Ok(theo_media::Video::open(&path, c)?.info.duration)
+                            }
+                        };
+                        let result = read();
+                        (path, result)
+                    }));
+                }
+                ctx.request_repaint_after(Duration::from_millis(50));
+                return None;
+            }
+        }
+        Some((end, missing))
+    }
+}
 
 fn display_location(path: &std::path::Path) -> String {
     #[cfg(test)]
@@ -56,6 +132,7 @@ impl Options {
 pub(super) struct PanelState {
     pub open: bool,
     options: Option<Options>,
+    media: MediaLengths,
     location: PathBuf,
     picker: Picker,
     job: Option<Job>,
@@ -156,12 +233,15 @@ pub(super) fn show(d: &mut Doc, ctx: &Context) -> bool {
         ctx.request_repaint_after(Duration::from_millis(120))
     }
     if !state.open {
+        state.media.known.retain(|_, len| len.is_some());
         return false;
     }
     let mut open = true;
     let mut copy = false;
     let mut state = std::mem::take(&mut d.export);
     let p = d.displayed();
+    let addr = p.selected_stage().at("exportRange");
+    let mut change = None;
     if state.location.as_os_str().is_empty() {
         state.location = d.path.join("書き出し")
     }
@@ -183,7 +263,7 @@ pub(super) fn show(d: &mut Doc, ctx: &Context) -> bool {
                 let opt = state.options.get_or_insert_with(|| Options {
                     kind: Kind::Still,
                     start: 0.,
-                    end: 6.,
+                    end: motion::duration(p),
                     fps: p
                         .fps
                         .map_or(30, |v| v.seconds().round() as u32)
@@ -199,23 +279,55 @@ pub(super) fn show(d: &mut Doc, ctx: &Context) -> bool {
                 if opt.kind == Kind::Still {
                     ui.label(format!("今の位置　{:.3} 秒", p.workspace.time));
                 } else {
+                    let saved = match p.read_value(&addr) {
+                        Ok(Value::Vec2(range)) => Some(range),
+                        _ => None,
+                    };
+                    let Some((media, missing)) = state.media.end(p, ctx) else {
+                        ui.label("動画の長さを調べています。");
+                        return;
+                    };
+                    let end = motion::picture_end(p).max(media);
+                    [opt.start, opt.end] = saved.unwrap_or([0., end]);
+                    let before = [opt.start, opt.end];
+                    let mut dragging = false;
                     ui.horizontal_wrapped(|ui| {
                         ui.label("始まり");
-                        ui.add(
+                        let response = ui.add(
                             DragValue::new(&mut opt.start)
                                 .speed(0.01)
+                                .clamp_existing_to_range(false)
                                 .range(0.0..=86400.)
                                 .suffix(" 秒"),
                         );
+                        dragging |= response.dragged();
+                        ui.ctx().accesskit_node_builder(response.id, |n| n.set_label("書き出しの始まり"));
                         ui.label("終わり");
-                        ui.add(
+                        let response = ui.add(
                             DragValue::new(&mut opt.end)
                                 .speed(0.01)
+                                .clamp_existing_to_range(false)
                                 .range(0.0..=86400.)
                                 .suffix(" 秒"),
                         );
+                        dragging |= response.dragged();
+                        ui.ctx().accesskit_node_builder(response.id, |n| n.set_label("書き出しの終わり"));
                         ui.add(DragValue::new(&mut opt.fps).range(1..=120).suffix(" 枚/秒"));
                     });
+                    if missing {
+                        ui.label("資料の長さを読めません。動画の写しを確認してください。");
+                    }
+                    if saved.is_some() && opt.end + 1e-9 < end {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(format!("作品は{}秒まであります", (end * 1000.).round() / 1000.));
+                            if ui.button("作品の終わりに合わせる").clicked() {
+                                opt.end = end;
+                            }
+                        });
+                    }
+                    if before != [opt.start, opt.end] {
+                        change = Some((Op::Set(addr.clone(), Value::Vec2([opt.start, opt.end])), dragging));
+                    }
                     if let Ok(n) = opt.count() {
                         ui.label(format!("終わりの時刻を含めず {n} 枚"));
                     }
@@ -358,6 +470,13 @@ pub(super) fn show(d: &mut Doc, ctx: &Context) -> bool {
                 ui.label(&state.notice);
             }
         });
+    if let Some((op, dragging)) = change {
+        if dragging {
+            d.preview_ops(vec![op])
+        } else {
+            d.apply_ops(vec![op])
+        }
+    }
     state.open = open;
     d.export = state;
     copy

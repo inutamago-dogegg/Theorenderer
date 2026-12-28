@@ -228,4 +228,4 @@ AIに送る絵を選ぶときは、`reference_attachment_requires_confirmation_a
 
 ## 作品を開き直して動画と見比べる
 
-白紙からの再開は `one_picture_roundtrip` でMP4の先頭・節目・その後を本編と比べ、再開前後の三枚、動き、二案を照合する。末尾と先頭の往復は `end_matches_the_last_exported_frame` で調べる。[操作手順](../docs/Theorenderer-Walkthrough.md)。取り込み元ではWindowsとLinuxで合格。統合後は未実行。
+白紙からの再開は `one_picture_roundtrip` で節目の名前を作った欄を閉じずに引く。MP4が毎秒30枚で6.2秒になり、先頭・節目・その後・末尾が本編と対応するかを調べる。再開前後の四枚、動き、二案、手で短くした範囲を照合する。範囲を延ばして取り消す操作は `current_picture_and_transparent_sequence`、動画と連番の枚数と末尾・先頭の往復は `end_matches_the_last_exported_frame` で調べる。[操作手順](../docs/Theorenderer-Walkthrough.md)。取り込み元ではLinuxで合格。統合後は未実行。

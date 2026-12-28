@@ -8,7 +8,7 @@
 |---|---|---|
 | 形式と配布 | Windows は Media Foundation、Mac は AVFoundation。H.264 などの対応は環境次第。Linux は GStreamer などの導入状況も異なる | MP4、WebM、AVI など。使えるコーデックはビルド次第。各OSで ffmpeg と ffprobe が必要 |
 | ライセンス | OSの提供条件に従う。追加コーデックは別に確認 | LGPL が基本。ビルドによって GPL や再配布不可の構成もある。別プロセスでも同梱時は条件を確認する |
-| コマ送り | 最寄りのキーフレームから読み、表示時刻を照合する処理をOS別に作る | 指定より前から復号し、次の表示時刻までを同じ絵として扱う。前の絵がなければ探す幅を広げる |
+| コマ送り | 最寄りのキーフレームから読み、表示時刻を照合する処理をOS別に作る | 指定より前から復号し、指定時刻と表示時刻をともにマイクロ秒に丸めて比べる。次の表示時刻までを同じ絵として扱う。前の絵がなければ探す幅を広げる |
 | 書き出し | Windows の Sink Writer などを個別に実装 | 同じ実行ファイルで連続した絵を符号化できる。配布時はエンコーダーも確認する |
 
 気になった動きをすぐ見返せるよう、Windows は Media Foundation、Mac は AVFoundation で最初の一枚まで読む。開けなければ手元の ffprobe と ffmpeg を試す。Linux は初めからこの二つを使う。FFmpeg は同梱しない。Ubuntu なら `sudo apt install ffmpeg` で両方を入れられる。Mac は Xcode の clang で AVFoundation との接続部分をビルドする。Mac と Linux の実機では未検証。
