@@ -6,12 +6,17 @@ mod board;
 mod external;
 mod find;
 mod media;
+mod song;
+pub(super) fn receive_song(d: &mut Doc, input: Input, pos: Pos2) {
+    media::receive(d, input, pos);
+}
 mod study;
 mod thumbnails;
 #[cfg(test)]
 pub(super) use media::matching_path;
 
 pub(super) fn poll(d: &mut Doc, ui: &Ui) {
+    song::draw_bar(d, ui);
     if d.state.references.busy() && !d.previewing() && !d.painting && d.state.owner.is_none() {
         media::poll(d, ui)
     }
@@ -36,6 +41,19 @@ pub(super) fn register(r: &mut Registry) {
             });
         }
     }
+    r.command(registry::Command {
+        id: "references.add",
+        name: "資料を追加",
+        screen: Some("references"),
+        key: None,
+        run: |d| {
+            d.state.references.pending.push_back(thread::spawn(|| {
+                Ok(rfd::FileDialog::new()
+                    .pick_files()
+                    .map_or(media::Loaded::None, media::Loaded::Paths))
+            }))
+        },
+    });
     r.command(registry::Command {
         id: "references.rename",
         name: "資料の名前を変更",
@@ -64,6 +82,9 @@ pub(super) fn register(r: &mut Registry) {
 }
 pub(super) fn escape(d: &mut Doc) {
     let s = &mut d.state.references;
+    if s.song.cancel_drag() {
+        return;
+    }
     if s.rename.is_some() || s.moving.is_some() {
         s.rename = None;
         s.moving = None;
@@ -95,6 +116,7 @@ impl State {
         self.pan = Vec2::ZERO;
     }
     pub(super) fn leave(&mut self) {
+        self.song.cancel_drag();
         self.rename = None;
         self.moving = None;
         self.play = false;
@@ -103,6 +125,10 @@ impl State {
 }
 #[derive(Default)]
 pub(super) struct State {
+    song: song::Listening,
+    background: Option<song::Background>,
+    song_lengths: std::collections::BTreeMap<String, f64>,
+    shelf_drafts: std::collections::BTreeMap<String, Draft>,
     rename: Option<(KeyId, String, bool)>,
     moving: Option<KeyId>,
     column_width: f32,
@@ -146,8 +172,21 @@ struct Draft {
     color: Option<[f64; 4]>,
     memo: String,
     category: usize,
+    song_category: Option<usize>,
     start: Option<f64>,
     end: Option<f64>,
+}
+fn record_button(ui: &mut Ui, writing: &mut bool, changed: bool) -> bool {
+    ui.toggle_value(writing, "言葉を添える");
+    if *writing || changed {
+        dark_button(ui, "ここを残す")
+    } else {
+        let button = ui.button("ここを残す");
+        #[cfg(feature = "replay")]
+        replay::mark("ここを残す", &button);
+        button
+    }
+    .clicked()
 }
 fn text<'a>(i: &'a Item, k: &str) -> &'a str {
     match i.values.get(k) {
@@ -168,7 +207,13 @@ fn order(i: &Item) -> i64 {
     }
 }
 fn refs(d: &Doc) -> Vec<Item> {
-    let mut v: Vec<_> = d.editor.project().items(K::Reference).cloned().collect();
+    let mut v: Vec<_> = d
+        .editor
+        .project()
+        .items(K::Reference)
+        .filter(|i| !storage::clips::song::hidden(i))
+        .cloned()
+        .collect();
     v.sort_by_key(order);
     v
 }
@@ -184,12 +229,16 @@ impl State {
         self.queue.clear();
     }
     fn select(&mut self, id: KeyId) {
+        if self.current != Some(id) || self.reading.is_some() {
+            self.put_aside();
+        }
         self.reading = None;
         if let Some(key) = self.current {
             self.drafts
                 .insert(key, (std::mem::take(&mut self.draft), self.free, self.at));
         }
         self.current = Some(id);
+        self.resume_selected_song(id);
         self.study = Default::default();
         self.message.clear();
         self.video = None;
@@ -211,6 +260,11 @@ impl State {
         self.select(id);
         self.keep_draft(p, id);
         self.draft = Draft::from_note(n);
+        if p.item(id)
+            .is_ok_and(|i| storage::clips::song::clip(i).is_some())
+        {
+            self.song.recall(&self.draft);
+        }
         self.writing = true;
         self.at = self.draft.start.unwrap_or_default();
         self.free = text(n, "shape") == "freehand";
@@ -262,6 +316,7 @@ impl Draft {
             .iter()
             .position(|v| *v == text(n, "category"))
             .unwrap_or(7);
+        draft.song_category = CATEGORIES.iter().position(|v| *v == text(n, "category"));
         draft.memo = text(n, "memo").into();
         draft
     }
@@ -285,21 +340,23 @@ fn side(d: &mut Doc, ui: &mut Ui) {
                     s.select(i.id)
                 }
                 s.play = false;
-                media::update(d, &mut s, i, ui);
-                if !s.search.comparing() {
-                    let (area, hit) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), 124.), Sense::click());
-                    if let Some(pic) = &s.frame {
-                        let size = pic.texture.resolution_vec2();
-                        let scale = (area.width() / size.x).min(area.height() / size.y);
-                        ui.painter().image(
-                            pic.texture.id(),
-                            Rect::from_center_size(area.center(), size * scale),
-                            Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-                            Color32::WHITE,
-                        );
-                        if hit.clicked() {
-                            d.visit("references");
+                if storage::clips::song::clip(i).is_none() {
+                    media::update(d, &mut s, i, ui);
+                    if !s.search.comparing() {
+                        let (area, hit) = ui
+                            .allocate_exact_size(vec2(ui.available_width(), 124.), Sense::click());
+                        if let Some(pic) = &s.frame {
+                            let size = pic.texture.resolution_vec2();
+                            let scale = (area.width() / size.x).min(area.height() / size.y);
+                            ui.painter().image(
+                                pic.texture.id(),
+                                Rect::from_center_size(area.center(), size * scale),
+                                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                                Color32::WHITE,
+                            );
+                            if hit.clicked() {
+                                d.visit("references");
+                            }
                         }
                     }
                 }
@@ -317,7 +374,7 @@ fn full(d: &mut Doc, ui: &mut Ui) {
         if width <= 650. && !s.message.is_empty() {
             ui.label(&s.message);
         }
-        if s.link.is_some() {
+        if s.link.is_some() && !s.song_open() {
             ui.label("つなぎ先の記録を選ぶか、新しい場所を残してください。");
         }
         if width > 650. {
@@ -361,8 +418,12 @@ fn full(d: &mut Doc, ui: &mut Ui) {
     d.state.references = s;
 }
 fn detail(d: &mut Doc, s: &mut State, ui: &mut Ui) {
-    if let Some(reading) = &mut s.reading {
-        reading.show(ui);
+    if s.reading.is_some() {
+        if s.song.previewing() {
+            song::show(d, s, None, ui);
+        } else if let Some(reading) = &mut s.reading {
+            reading.show(ui);
+        }
         return;
     }
     let items = refs(d);
@@ -371,11 +432,16 @@ fn detail(d: &mut Doc, s: &mut State, ui: &mut Ui) {
         .find(|i| Some(i.id) == s.current)
         .or(items.first())
     else {
-        ui.label("画像や動画をここにドロップするか、貼り付けてください。");
+        s.put_aside();
+        ui.label("画像、動画、曲をここにドロップしてください。");
         return;
     };
     if Some(i.id) != s.current {
         s.select(i.id)
+    }
+    if storage::clips::song::clip(i).is_some() {
+        song::show(d, s, Some(i), ui);
+        return;
     }
     if storage::clips::missing(i) {
         ui.label("この資料はこのパソコンにありません");
@@ -584,7 +650,7 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
             .as_ref()
             .is_some_and(|l| l.as_ref().is_ok_and(|l| !l.items.is_empty()))
     {
-        ui.label("ここに画像や動画をドロップ");
+        ui.label("ここに画像、動画、曲をドロップ");
     }
     let p = d.editor.project();
     let shelf = s.shelf.as_ref().and_then(|v| v.as_ref().ok());
@@ -620,7 +686,11 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
 
 fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: &[Item]) {
     let p = d.editor.project();
-    let notes: Vec<_> = p.items(K::Note).cloned().collect();
+    let notes: Vec<_> = p
+        .items(K::Note)
+        .filter(|i| !storage::clips::song::hidden(i))
+        .cloned()
+        .collect();
     let start = ui.cursor().min;
     let mut groups = std::collections::BTreeMap::new();
     let mut measurements = std::collections::BTreeMap::new();
@@ -700,6 +770,23 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
         let thumbnail = source
             .as_ref()
             .and_then(|(key, _)| s.thumbs.ready.get(*key)?.clone());
+        let song = storage::clips::song::clip(i);
+        let source = song
+            .map(|id| (id, thumbnails::Source::Other(true)))
+            .or(source);
+        let caption = song
+            .map(|id| {
+                s.song_lengths
+                    .get(id)
+                    .map(|n| song::clock(*n))
+                    .unwrap_or_else(|| {
+                        s.other
+                            .get(id)
+                            .map(|v| v.kind.clone())
+                            .unwrap_or_else(|| "曲".into())
+                    })
+            })
+            .unwrap_or(caption);
         let hit = s.thumbs.row(ui, title, &caption, selected, source);
         let name_rect = thumbnails::name_rect(hit.rect, s.thumbs.compact);
         let editable = !storage::clips::missing(i) && !s.search.comparing();
@@ -762,6 +849,14 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
             }
         }
         for (n, reason) in group {
+            if song.is_some()
+                && selected
+                && !s.search.comparing()
+                && s.reading.is_none()
+                && d.screen_id() == "references"
+            {
+                continue;
+            }
             ui.push_id(n.id, |ui| {
                 let open = ui
                     .horizontal_wrapped(|ui| {
@@ -805,7 +900,11 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                                 ui.end_row();
                             }
                         }
-                        let mut label = text(n, "category").to_owned();
+                        let mut label = if song.is_some() {
+                            String::new()
+                        } else {
+                            text(n, "category").to_owned()
+                        };
                         if let Some(V::Time(t)) = n.values.get("start") {
                             label.push_str(&format!("　{:.3} 秒", t.seconds()));
                         }
@@ -885,26 +984,7 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                     ui.menu_button("…", |ui| {
                         edit(d, ui, n, "memo", "言葉");
                         if ui.button("記録を削除").clicked() {
-                            if s.link == Some(n.id) {
-                                s.link = None;
-                            }
-                            let mut ops = vec![];
-                            for a in &notes {
-                                let mut v = list(a, "related");
-                                if v.contains(&n.id) {
-                                    v.retain(|k| *k != n.id);
-                                    ops.push(Op::Set(a.id.at("related"), V::List(v)))
-                                }
-                            }
-                            ops.extend(
-                                d.editor
-                                    .project()
-                                    .items(K::Measurement)
-                                    .filter(|m| m.link("note") == Some(n.id))
-                                    .map(|m| Op::Remove(m.id)),
-                            );
-                            ops.push(Op::Remove(n.id));
-                            d.apply_ops(ops);
+                            remove_note(d, s, n);
                             ui.close();
                         }
                     });
@@ -1151,6 +1231,7 @@ fn shared(
         ui.label(format!("読めない資料が{}件あります", list.unreadable.len()));
     }
 
+    let mut open = None;
     for item in &list.items {
         if !item.removed && shown.contains(&item.id) {
             continue;
@@ -1188,7 +1269,7 @@ fn shared(
                     s.thumbs.row(
                         ui,
                         title,
-                        &format!("{}・{tool}", entry.kind),
+                        &format!("{}・{tool}", s.song.caption(&item.id, &entry.kind)),
                         selected,
                         Some((&item.id, thumbnails::Source::Other(entry.audio))),
                     )
@@ -1209,11 +1290,7 @@ fn shared(
             && let Some(entry) = entry
             && (response.clicked() || response.drag_started())
         {
-            s.play = false;
-            s.study.cancel();
-            s.message.clear();
-            s.reading = Some(external::Reading::new(&item.id, entry.clone()));
-            d.visit("references");
+            open = Some((item.id.clone(), entry.clone()));
         } else if response.clicked() {
             if item.removed {
                 s.pending
@@ -1247,5 +1324,41 @@ fn shared(
         });
     }
 
+    if let Some((id, entry)) = open {
+        s.play = false;
+        s.study.cancel();
+        s.message.clear();
+        if !entry.audio || !s.resume_shelf_song(&id) {
+            s.put_aside();
+            if entry.audio {
+                s.song.preview(d.editor.project(), id.clone());
+            }
+            s.reading = Some(external::Reading::new(&id, entry));
+        }
+        d.visit("references");
+    }
     found
+}
+
+fn remove_note(d: &mut Doc, s: &mut State, n: &Item) {
+    if s.link == Some(n.id) {
+        s.link = None;
+    }
+    let mut ops = vec![];
+    for a in d.editor.project().items(K::Note) {
+        let mut v = list(a, "related");
+        if v.contains(&n.id) {
+            v.retain(|k| *k != n.id);
+            ops.push(Op::Set(a.id.at("related"), V::List(v)))
+        }
+    }
+    ops.extend(
+        d.editor
+            .project()
+            .items(K::Measurement)
+            .filter(|m| m.link("note") == Some(n.id))
+            .map(|m| Op::Remove(m.id)),
+    );
+    ops.push(Op::Remove(n.id));
+    d.apply_ops(ops);
 }
