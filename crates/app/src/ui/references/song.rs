@@ -752,6 +752,9 @@ impl State {
     pub(in crate::ui) fn song_ready(&self) -> bool {
         self.song.track.as_ref().is_some_and(|t| t.wave.is_none()) && !self.busy()
     }
+    pub(in crate::ui) fn shelf_song_ready(&self, clip: &str) -> bool {
+        self.song.key == clip && self.song_ready()
+    }
     pub(in crate::ui) fn song_playing(&self) -> bool {
         self.song
             .track

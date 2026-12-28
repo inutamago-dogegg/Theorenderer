@@ -2183,12 +2183,14 @@ fn song_input(h: &mut H, path: &std::path::Path) {
 fn references_shelf_song_keeps_unfinished_words_when_switching_songs() {
     let mut h = ready();
     let mut other = theo_core::Editor::new(Project::new("別の作品".into(), 64, 64).unwrap());
+    let mut songs = std::collections::BTreeMap::new();
     for (name, sample) in [("短い波", 101), ("小さな波", 102)] {
         let mut data = shelf_tone();
         data[44] = sample;
         let path = root().join(format!("{name}.wav"));
         fs::write(&path, data).unwrap();
-        storage::clips::song::import(&mut other, &path, |_, _| true).unwrap();
+        let id = storage::clips::song::import(&mut other, &path, |_, _| true).unwrap();
+        songs.insert(name, id);
     }
     key(&mut h, Key::Num2);
     h.state_mut()
@@ -2200,8 +2202,18 @@ fn references_shelf_song_keeps_unfinished_words_when_switching_songs() {
         .mixed_shelf(storage::clips::open_shelf().unwrap());
     h.step();
     let choose = |h: &mut H, name: &str| {
+        let item = other.project().item(songs[name]).unwrap();
+        let clip = storage::clips::song::clip(item).unwrap();
+        reveal(h, name, Rect::from_min_size(Pos2::ZERO, vec2(1280., 800.)));
         click(h, name);
-        wait(h, |a| a.doc.as_ref().unwrap().state.references.song_ready());
+        wait(h, |a| {
+            a.doc
+                .as_ref()
+                .unwrap()
+                .state
+                .references
+                .shelf_song_ready(clip)
+        });
         assert!(!doc(h).state.references.song_playing());
     };
     choose(&mut h, "短い波");
