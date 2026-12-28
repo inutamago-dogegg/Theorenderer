@@ -855,6 +855,17 @@ impl State {
     pub(super) fn loaded(&self) -> bool {
         self.frame.is_some()
     }
+    pub(super) fn has_shelf_image(&self, title: &str, tool: &str) -> bool {
+        let Some(Ok(list)) = &self.shelf else {
+            return false;
+        };
+        list.items.iter().any(|item| {
+            !item.removed
+                && !item.structure_clip
+                && item.title.as_deref() == Some(title)
+                && item.tool.as_deref() == Some(tool)
+        })
+    }
     pub(super) fn thumbnail_ready(&self, id: KeyId, project: &Project) -> bool {
         let asset = project.item(id).unwrap().link("asset").unwrap();
         self.thumbs

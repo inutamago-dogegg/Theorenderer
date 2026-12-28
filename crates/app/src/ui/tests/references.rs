@@ -66,13 +66,15 @@ pub(super) fn open_wave_reference(h: &mut H) {
     assert!(doc(&source).error.is_empty(), "{}", doc(&source).error);
     key(h, Key::Num2);
     assert_eq!(doc(h).screen_id(), "references");
-    let row = "波の色　Theorenderer";
+    // 縮小図のボタン名は題名だけ。出所は画面が読み込んだ棚で確かめる。
+    let row = "波の色";
     let start = Instant::now();
     while h.query_by_label(row).is_none() {
         assert!(start.elapsed() < Duration::from_secs(60), "{row}");
         std::thread::sleep(Duration::from_millis(10));
         h.step();
     }
+    assert!(doc(h).state.references.has_shelf_image(row, "Theorenderer"));
     scroll_click(h, row);
     wait(h, |app| app.doc.as_ref().unwrap().state.references.loaded());
     view(h, "左右に並べる");
