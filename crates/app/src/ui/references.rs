@@ -63,6 +63,10 @@ impl State {
         (self.request.is_none() && frame.time == self.at && !self.play).then_some(&frame.pixels)
     }
 
+    pub(super) fn fit(&mut self) {
+        self.zoom = 1.;
+        self.pan = Vec2::ZERO;
+    }
     pub(super) fn leave(&mut self) {
         self.play = false;
         self.study.cancel();

@@ -287,7 +287,7 @@ fn local_ops(id: Obj, m: Mat4) -> Vec<Op> {
     }
     ops
 }
-fn group(d: &mut Doc, split: bool) {
+pub(super) fn group(d: &mut Doc, split: bool) {
     let p = d.editor.project();
     let ids = roots(d);
     if ids.is_empty() || ids.iter().any(|i| i.0 != Kind::Object) {
@@ -362,7 +362,7 @@ fn group(d: &mut Doc, split: bool) {
     }
     apply(d, ops, next)
 }
-fn copies(d: &mut Doc, delete: bool) {
+pub(super) fn copies(d: &mut Doc, delete: bool) {
     let ids = roots(d);
     let p = d.editor.project();
     let mut ops = vec![];
@@ -474,7 +474,8 @@ pub struct State {
     file: Option<std::sync::mpsc::Receiver<Option<PathBuf>>>,
     pub(super) mode: usize,
     individual: bool,
-    side: bool,
+    pub(super) focus_selection: bool,
+    pub(super) side: bool,
     orbit: Option<Mat4>,
     focus: Option<Vec3>,
     last: Option<(Pos2, Vec<Obj>)>,
@@ -575,6 +576,8 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
     ui.spacing_mut().scroll.floating_width = 6.;
     ScrollArea::vertical()
         .id_salt((d.state.scene.panel, &ids))
+        // 短い案内だけのときもスクロールバーを欄の右端に置く。
+        .auto_shrink([false, true])
         // 時間のグラフを開いたときも、実際に見える範囲の中央に寄せる。
         .min_scrolled_height(0.)
         .scroll_bar_visibility(
@@ -701,10 +704,18 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                 if ui.button("選んだ物の案を頼む").clicked() {
                     d.state.compare.ask.open = true;
                 }
-                if ui.button("複製").clicked() {
+                if ui
+                    .button("複製")
+                    .on_hover_text(bindings::label(ui.ctx(), "duplicate"))
+                    .clicked()
+                {
                     copies(d, false)
                 }
-                if ui.button("削除").clicked() {
+                if ui
+                    .button("削除")
+                    .on_hover_text(bindings::label(ui.ctx(), "delete"))
+                    .clicked()
+                {
                     copies(d, true)
                 }
             });
@@ -841,7 +852,10 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
             r.context_menu(|ui| {
                 if can_group
                     && ids.len() >= 2
-                    && ui.button("組にする").on_hover_text("Ctrl+G").clicked()
+                    && ui
+                        .button("組にする")
+                        .on_hover_text(bindings::label(ui.ctx(), "group"))
+                        .clicked()
                 {
                     group(d, false);
                     ui.close();
@@ -849,7 +863,7 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
                 if can_split
                     && ui
                         .button("組を解く")
-                        .on_hover_text("Ctrl+Shift+G")
+                        .on_hover_text(bindings::label(ui.ctx(), "ungroup"))
                         .clicked()
                 {
                     group(d, true);
@@ -1317,25 +1331,7 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
             ui.ctx().request_repaint_after(Duration::from_millis(100))
         }
     }
-    let keys = !ui
-        .memory(|m| m.focused())
-        .is_some_and(|id| egui_text_focused(ui.ctx(), id));
-    if keys && !d.state.nodes.under_pointer(ui) {
-        for (i, k) in [Key::W, Key::E, Key::R].into_iter().enumerate() {
-            if ui.input(|v| v.key_pressed(k) && v.modifiers.is_none()) {
-                d.state.scene.mode = i
-            }
-        }
-        if ui.input(|v| (v.modifiers.command || v.modifiers.ctrl) && v.key_pressed(Key::G)) {
-            group(d, ui.input(|v| v.modifiers.shift))
-        }
-        if ui.input(|v| (v.modifiers.command || v.modifiers.ctrl) && v.key_pressed(Key::D)) {
-            copies(d, false)
-        }
-        if ui.input(|v| v.key_pressed(Key::Delete)) {
-            copies(d, true)
-        }
-    }
+    let keys = std::mem::take(&mut d.state.scene.focus_selection);
     draw_image(d, ui, keys);
 }
 pub(super) fn toolbar(d: &mut Doc, ui: &mut Ui) {
@@ -1371,7 +1367,12 @@ pub(super) fn toolbar(d: &mut Doc, ui: &mut Ui) {
     if d.state.scene.drag.is_some() {
         ui.label("Ctrlで刻む　Escで戻す");
     } else if d.state.scene.side {
-        ui.label("Alt＋ドラッグで周回　中ドラッグで平行移動　Fで選択へ");
+        let key = bindings::label(ui.ctx(), "focus-object");
+        let mut help = String::from("Alt＋ドラッグで周回　中ドラッグで平行移動");
+        if !key.is_empty() {
+            help.push_str(&format!("　{key}で選択へ"));
+        }
+        ui.label(help);
     } else {
         ui.label("Alt＋ホイールで手前・奥へ　Shiftで選び足す");
     }
@@ -1571,7 +1572,7 @@ fn interact(
     if side {
         let delta = resp.drag_delta();
         let mut target = focus;
-        if keys && ui.input(|i| i.key_pressed(Key::F)) && !ids.is_empty() {
+        if keys && !ids.is_empty() {
             target = c;
             work.w_axis = (c + cam.z_axis.truncate() * 4.).extend(1.)
         } else if resp.dragged_by(PointerButton::Middle) {

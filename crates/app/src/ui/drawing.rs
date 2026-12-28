@@ -461,10 +461,11 @@ impl Doc {
     }
     pub(super) fn drawing_properties(&mut self, ui: &mut Ui) -> bool {
         if self.entering_title() {
-            ui.label(if cfg!(target_os = "macos") {
-                "⌘+Enter で決定\nEsc で取り消し"
+            let key = bindings::label(ui.ctx(), "finish-text");
+            ui.label(if key.is_empty() {
+                "Esc で取り消し".into()
             } else {
-                "Ctrl+Enter で決定\nEsc で取り消し"
+                format!("{key} で決定\nEsc で取り消し")
             });
             return true;
         }
@@ -958,5 +959,11 @@ impl Doc {
             }
         }
         true
+    }
+}
+
+impl State {
+    pub(super) fn window_open(&self) -> bool {
+        self.show_brushes || self.caption.is_some()
     }
 }

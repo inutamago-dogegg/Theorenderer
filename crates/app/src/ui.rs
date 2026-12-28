@@ -1,7 +1,8 @@
+#[cfg(test)]
 macro_rules! shortcut {
     ($left:literal,$right:literal) => {
         if cfg!(target_os = "macos") {
-            concat!($left, "Cmd+", $right)
+            concat!($left, "⌘", $right)
         } else {
             concat!($left, "Ctrl+", $right)
         }
@@ -24,6 +25,7 @@ mod incoming;
 mod jobs;
 mod registry;
 use registry::{REG, Registry};
+mod bindings;
 mod commands;
 mod compare;
 mod creation;
@@ -281,6 +283,8 @@ enum Exit {
 #[cfg(feature = "replay")]
 mod replay;
 struct Studio {
+    bindings: bindings::Bindings,
+    graph_commands: Option<Pos2>,
     #[cfg(any(test, feature = "replay"))]
     capture_location: bool,
     #[cfg(feature = "replay")]
@@ -330,7 +334,13 @@ impl eframe::App for Studio {
         }
     }
     fn raw_input_hook(&mut self, ctx: &Context, input: &mut RawInput) {
-        incoming::clipboard(ctx, input, self.doc.is_some() && self.dialog.is_none());
+        self.bindings.refresh_focus(input.focused);
+        let work = self.doc.is_some()
+            && !self.doc.as_ref().is_some_and(|d| d.state.compare.ask.open)
+            && !self.front_window(ctx)
+            && !self.ime
+            && !input.events.iter().any(|e| matches!(e, Event::Ime(_)));
+        incoming::clipboard(ctx, input, work, &self.bindings, self.doc.as_ref());
         #[cfg(feature = "replay")]
         if let Some(r) = &mut self.replay {
             r.input(input)
@@ -362,6 +372,8 @@ impl Studio {
         let remembered = saved.is_some();
         let location = saved.unwrap_or_else(|| projects.clone());
         Self {
+            bindings: bindings::Bindings::new(&config),
+            graph_commands: None,
             config,
             projects,
             recent,
@@ -566,7 +578,7 @@ impl Studio {
                     !matches!(
                         e,
                         Event::Key {
-                            key: Key::Enter | Key::Escape,
+                            key: Key::Enter | Key::Escape | Key::ArrowUp | Key::ArrowDown,
                             ..
                         }
                     )
@@ -599,10 +611,25 @@ impl Studio {
         }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             // メニューを閉じる Escape で、背後の立体の選択まで解除しない。
-            if Popup::is_any_open(ctx) {
+            if Popup::is_any_open(ctx)
+                || (self.dialog.is_none()
+                    && (self.front_window(ctx)
+                        || self.doc.as_ref().is_some_and(|d| d.state.compare.ask.open)))
+            {
                 return;
             }
             if self.dialog.is_some() {
+                ctx.input_mut(|i| {
+                    i.events.retain(|e| {
+                        !matches!(
+                            e,
+                            Event::Key {
+                                key: Key::Escape,
+                                ..
+                            }
+                        )
+                    })
+                });
                 self.dialog = None;
                 self.missing = None;
                 self.form = Default::default();
@@ -638,69 +665,7 @@ impl Studio {
             }
             return;
         }
-        if self.dialog.is_none()
-            && self.doc.as_ref().is_some_and(|d| d.solo)
-            && ctx.input(|i| i.key_pressed(Key::Tab))
-        {
-            self.doc.as_mut().unwrap().solo = false;
-            ctx.memory_mut(|m| m.stop_text_input());
-            return;
-        }
-        if self.dialog.is_some()
-            || ctx
-                .memory(|m| m.focused())
-                .is_some_and(|id| egui_text_focused(ctx, id))
-        {
-            return;
-        }
-        if let Some(d) = &mut self.doc {
-            d.state.compare.view.keys(ctx, d.state.motion.open);
-        }
-        if let Some(d) = &mut self.doc
-            && (motion::keyboard(d, ctx) || d.registered_key(ctx))
-        {
-            return;
-        }
-        let pressed = |k| ctx.input(|i| i.key_pressed(k));
-        if ctx.input(|i| i.modifiers.command || (!cfg!(target_os = "macos") && i.modifiers.ctrl)) {
-            if pressed(Key::K) {
-                self.command.clear();
-                self.dialog = Some(Dialog::Commands);
-                self.focus = true
-            } else if let Some(d) = &mut self.doc {
-                if pressed(Key::S) {
-                    d.write(Mode::Save)
-                }
-                if pressed(Key::Z) {
-                    d.history(true)
-                }
-                if pressed(Key::Y) {
-                    d.history(false)
-                }
-            }
-        } else if let Some(d) = &mut self.doc {
-            if pressed(Key::OpenBracket) || pressed(Key::CloseBracket) {
-                let b = &mut d.editor.workspace().brush;
-                let grow = pressed(Key::CloseBracket);
-                let x = b.diameter;
-                let below = |limit| x < limit || (!grow && x == limit);
-                let step = if below(10.) {
-                    1.
-                } else if below(30.) {
-                    2.
-                } else if below(100.) {
-                    5.
-                } else if below(200.) {
-                    10.
-                } else {
-                    25.
-                };
-                b.diameter = (x + if grow { step } else { -step }).clamp(1., 500.);
-            }
-            if pressed(Key::Tab) {
-                d.solo = !d.solo
-            }
-        }
+        self.route_keys(ctx);
     }
     fn pick_open(&mut self) {
         self.picker.start(Purpose::Open, self.projects.clone())
@@ -747,6 +712,7 @@ impl Studio {
         }
     }
     fn show(&mut self, ui: &mut Ui) {
+        self.bindings.begin(ui.ctx());
         let ctx = ui.ctx().clone();
         if let Some((purpose, result)) = self.picker.poll() {
             match result {
@@ -831,6 +797,25 @@ impl Studio {
         if self.after_save || self.picker.busy() || self.title.busy() {
             ui.disable()
         }
+        // 手前の入力欄に届く文字とキーを、下の画面が先に処理しないようにする。
+        let modal_events = self.dialog.is_some().then(|| {
+            ctx.input_mut(|i| {
+                let events = i.events.clone();
+                i.events.retain(|e| {
+                    !matches!(
+                        e,
+                        Event::Key { .. }
+                            | Event::Text(_)
+                            | Event::Copy
+                            | Event::Cut
+                            | Event::Paste(_)
+                            | Event::PasteImage(_)
+                            | Event::Ime(_)
+                    )
+                });
+                events
+            })
+        });
         if self.doc.is_some() {
             self.work(ui);
             if let Some(d) = &mut self.doc {
@@ -839,6 +824,9 @@ impl Studio {
             }
         } else {
             self.home(ui)
+        }
+        if let Some(events) = modal_events {
+            ctx.input_mut(|i| i.events = events);
         }
         if let Some(dialog) = self.dialog {
             self.modal(&ctx, dialog)
@@ -886,7 +874,9 @@ impl Studio {
                             if ui.button("作品フォルダを開く").clicked() {
                                 self.pick_open()
                             }
-                            let new = ui.button("新しい作品");
+                            let new = ui
+                                .button("新しい作品")
+                                .on_hover_text(bindings::label(ui.ctx(), "new"));
                             #[cfg(feature = "replay")]
                             replay::mark("新しい作品", &new);
                             if new.clicked() {
@@ -1096,21 +1086,14 @@ impl Studio {
                 }
                 ui.separator();
                 d.switch_screen(ui, &REG);
+                let save_label = bindings::hint(ui.ctx(), "保存   ", "save");
+                let search_label = bindings::hint(ui.ctx(), "操作を検索   ", "commands");
                 let compact = ui.available_width() < 640.;
                 let w = (ui.available_width() - if compact { 320. } else { 590. }).clamp(50., 320.);
                 self.title
                     .field(ui, &d.path, &d.editor.project().name, w, false);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if primary(
-                        ui,
-                        if compact {
-                            "保存"
-                        } else {
-                            shortcut!("保存   ", "S")
-                        },
-                    )
-                    .clicked()
-                    {
+                    if primary(ui, if compact { "保存" } else { &save_label }).clicked() {
                         d.write(Mode::Save)
                     }
                     if dark_button(ui, d.export.label()).clicked() {
@@ -1128,7 +1111,9 @@ impl Studio {
                     {
                         open = true
                     }
-                    if dark_button(ui, if compact { "新規" } else { "新しい作品" }).clicked()
+                    if dark_button(ui, if compact { "新規" } else { "新しい作品" })
+                        .on_hover_text(bindings::label(ui.ctx(), "new"))
+                        .clicked()
                     {
                         new = true
                     }
@@ -1137,11 +1122,12 @@ impl Studio {
                         if compact {
                             "操作を検索"
                         } else {
-                            shortcut!("操作を検索   ", "K")
+                            &search_label
                         },
                     )
                     .clicked()
                     {
+                        self.graph_commands = None;
                         self.dialog = Some(Dialog::Commands);
                         self.command.clear();
                         self.focus = true;
@@ -1219,7 +1205,12 @@ impl Studio {
                             ui.add(Label::new(RichText::new(&d.error).color(warning)).truncate())
                                 .on_hover_text(&d.error);
                         } else if d.restored {
-                            ui.label(shortcut!("", "Zで続きに戻れます"));
+                            let undo = bindings::label(ui.ctx(), "undo");
+                            ui.label(if undo.is_empty() {
+                                "元に戻す操作で続きに戻れます".into()
+                            } else {
+                                format!("{undo}で続きに戻れます")
+                            });
                         } else if d.saving() {
                             ui.label("保存中…");
                         } else if d.waiting() {
