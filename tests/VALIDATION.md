@@ -177,7 +177,8 @@ RTX 4080 SUPER での今回の測定。3840×2160、200 px の中央値は先の
 - Windows の通常と WARP の CROSS_OUTPUT に別々のフォルダを指定。portable_project で131×79、時刻1秒。両出力を CI と同じ入力構成に並べて CROSS_INPUT で比較した。差0/10,349画素、最大0、RGBAの平均絶対差0。もう一方の作品を開き直した結果も同じ。ここで用いた両出力は Windows のもの。
 - node tests/replay.mjs は1回。target/replay/run-BPR1vu、elapsed-ms は96,807。前回停止した消しゴムの数値入力を含め完走。node tests/dist.mjs dist-next は Windows GUI、ライセンス153件。引数なしは終了値1。
 - GitHub の公式タグを API で照合。checkout v6.0.2、cache v5.0.3、upload-artifact v4.6.2、download-artifact v4.3.0。PRでは Windows と Linux、手動では単独・両方・Mac を含む全OSを選択。Mac は手動だけ。Linux は lavapipe、Mac は Metal を指定。Mac の window は起動したアプリ自身の画像に swift tests/mac-window.swift で文字認識を行う。
-- Mac と Linux は cargo tree による依存解決のみ。ビルド、保存・復旧、標準フォルダ選択、実フォントと欠落時の警告、Cmd、Mac の窓、GitHub Actions の実行、Windows と Linux 間の画素差は未検証。
+- 2026-12-28、GitHub の Mac(Apple シリコン、Metal)で全試験とClippyに合格。拡張子のない動画をOSの機能で開くこと、書き出した動画の色を含む。本物の Mac での操作、日本語入力、筆圧、macOS 13以前は未検証。
+- 以下はその前の記録。Mac と Linux は cargo tree による依存解決のみ。ビルド、保存・復旧、標準フォルダ選択、実フォントと欠落時の警告、Cmd、Mac の窓、GitHub Actions の実行、Windows と Linux 間の画素差は未検証。
 
 ## F6　2026-12-26　Windows
 
@@ -251,3 +252,7 @@ AIに送る絵を選ぶときは、`reference_attachment_requires_confirmation_a
 |one_picture_roundtrip|白紙と資料を並べ、線と球を重ね、節目から動きをずらす。二案を比べ、本編を動画にし、閉じて開いても絵・時刻・動き・案・範囲が同じ。狭い幅で範囲を末尾に合わせられる|one_picture_roundtrip|
 
 海岸以外の3D操作には320×200の球、白紙には320×180を使う。動画は186枚のまま。途中の画面の保存と比較用の画像の合成は行わない。文書に載せる画像の更新は[3Dの画面](../docs/tasks/f1-3d.md)を参照。
+
+## 線を残して球を置く（D86）
+
+draw_over_new_ball_and_continue は320×200の白紙に赤い線を引き、球を置いた中央とBで描き足した部分の画素を調べる。加筆を取り消し、次の一回で球と3Dの層が消えて元の層が選ばれることを確認する。ball_behind_clipped_ink_keeps_the_group_and_brush_target は球の追加を取り消してやり直した後も、3Dの層からBで組の中の切り抜いた線に戻る。ball_stays_in_front_of_solid_paint は全面を塗った紙の前に球を置く。glb_drop_and_reopen では取り込んだ立体も一度で戻す。いずれも未実行。

@@ -1,5 +1,8 @@
 #import <AVFoundation/AVFoundation.h>
 #import <dispatch/dispatch.h>
+#import <dlfcn.h>
+#import <stdio.h>
+#import <string.h>
 
 @interface TheoMovie : NSObject
 @property(strong) AVAsset *asset;
@@ -10,6 +13,17 @@
 @implementation TheoMovie
 @end
 
+// 作品と棚の動画は拡張子のない名前で置く。AVFoundation は拡張子で形式を決めるので、中身から伝える。
+static NSString *theo_type(const char *path) {
+    uint8_t head[12] = {0};
+    FILE *f = fopen(path, "rb");
+    if (!f) return nil;
+    size_t n = fread(head, 1, sizeof head, f);
+    fclose(f);
+    if (n != sizeof head || memcmp(head + 4, "ftyp", 4)) return nil;
+    return memcmp(head + 8, "qt  ", 4) ? @"video/mp4" : @"video/quicktime";
+}
+
 void *theo_open(const char *path, uint32_t *w, uint32_t *h, int *rotation,
                 double *duration, double *fps) {
     @autoreleasepool {
@@ -17,7 +31,12 @@ void *theo_open(const char *path, uint32_t *w, uint32_t *h, int *rotation,
         NSString *file = [NSString stringWithUTF8String:path];
         if (!file) return NULL;
         NSURL *url = [NSURL fileURLWithPath:file];
-        m.asset = [AVURLAsset URLAssetWithURL:url options:@{AVURLAssetPreferPreciseDurationAndTimingKey:@YES}];
+        NSMutableDictionary *options = [@{AVURLAssetPreferPreciseDurationAndTimingKey:@YES} mutableCopy];
+        // macOS 14 からの項目。古い Mac でもアプリが起動できるよう、ある時だけ使う。
+        CFStringRef const *key = dlsym(RTLD_DEFAULT, "AVURLAssetOverrideMIMETypeKey");
+        NSString *type = key ? theo_type(path) : nil;
+        if (type) options[(__bridge NSString *)*key] = type;
+        m.asset = [AVURLAsset URLAssetWithURL:url options:options];
         m.track = [m.asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
         if (!m.track) return NULL;
         CGAffineTransform t = m.track.preferredTransform;
@@ -93,7 +112,12 @@ void *theo_output(const char *path, int w, int h) {
   NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
   o.writer = [AVAssetWriter assetWriterWithURL:url fileType:AVFileTypeMPEG4 error:nil];
   o.input = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:
-    @{AVVideoCodecKey: AVVideoCodecTypeH264, AVVideoWidthKey:@(w), AVVideoHeightKey:@(h)}];
+    @{AVVideoCodecKey: AVVideoCodecTypeH264, AVVideoWidthKey:@(w), AVVideoHeightKey:@(h),
+      // 書いておかないと、読む側が小さな動画の色を別の決まりで戻し、赤が沈む。
+      AVVideoColorPropertiesKey:@{
+        AVVideoColorPrimariesKey:AVVideoColorPrimaries_ITU_R_709_2,
+        AVVideoTransferFunctionKey:AVVideoTransferFunction_ITU_R_709_2,
+        AVVideoYCbCrMatrixKey:AVVideoYCbCrMatrix_ITU_R_709_2}}];
   o.pixels = [AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:o.input sourcePixelBufferAttributes:
     @{(id)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_32BGRA),
       (id)kCVPixelBufferWidthKey:@(w),(id)kCVPixelBufferHeightKey:@(h)}];
@@ -118,6 +142,10 @@ int theo_append(void *ptr, const uint8_t *src, int64_t index, int fps) {
   for(size_t y=0;y<CVPixelBufferGetHeight(b);y++)
    memcpy((uint8_t*)CVPixelBufferGetBaseAddress(b)+y*CVPixelBufferGetBytesPerRow(b),src+y*row,row);
   CVPixelBufferUnlockBaseAddress(b,0);
+  // 元の画素も同じ決まりだと伝え、書き出しの途中で色を変えさせない。
+  CVBufferSetAttachment(b,kCVImageBufferColorPrimariesKey,kCVImageBufferColorPrimaries_ITU_R_709_2,kCVAttachmentMode_ShouldPropagate);
+  CVBufferSetAttachment(b,kCVImageBufferTransferFunctionKey,kCVImageBufferTransferFunction_ITU_R_709_2,kCVAttachmentMode_ShouldPropagate);
+  CVBufferSetAttachment(b,kCVImageBufferYCbCrMatrixKey,kCVImageBufferYCbCrMatrix_ITU_R_709_2,kCVAttachmentMode_ShouldPropagate);
   BOOL ok=[o.pixels appendPixelBuffer:b withPresentationTime:CMTimeMake(index,fps)];
   CVPixelBufferRelease(b);
   return ok;

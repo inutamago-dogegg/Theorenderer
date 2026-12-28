@@ -643,6 +643,51 @@ fn add_above_scene_and_return_to_object() {
 }
 
 #[test]
+fn draw_over_new_ball_and_continue() {
+    let mut h = ready();
+    key(&mut h, Key::B);
+    let line = doc(&h).selection();
+    let brush = &mut h.state_mut().doc.as_mut().unwrap().editor.workspace().brush;
+    brush.color = [255, 0, 0];
+    brush.opacity = 255;
+    brush.diameter = 6.;
+    drawing::drag(&mut h, vec2(-45., 0.), vec2(45., 0.));
+    key(&mut h, Key::W);
+    click(&mut h, "追加");
+    click(&mut h, "球");
+    let ball = doc(&h).selection()[0];
+    assert_eq!(ball.0, theo_core::Kind::Object);
+    let renderer = render::Renderer::new().unwrap();
+    let picture = |h: &H| renderer.frame(doc(h).displayed(), 0.).unwrap();
+    let before = picture(&h);
+    let center = 100 * 320 + 160;
+    assert_eq!(before.as_chunks::<4>().0[center], [255, 0, 0, 255]);
+    // 線のすぐ下には球の陰影があり、白紙のままではない。
+    assert!((105..125).any(|y| {
+        let [r, g, b, _] = before.as_chunks::<4>().0[y * 320 + 160];
+        r < 255 && g < 255 && b < 255
+    }));
+    key(&mut h, Key::B);
+    assert_eq!(doc(&h).selection(), line);
+    drawing::drag(&mut h, vec2(0., 0.), vec2(0., 45.));
+    let after = picture(&h);
+    let ink = doc(&h).displayed().layer(line[0]).unwrap();
+    assert!((104..125).any(|y| {
+        let i = y * 320 + 160;
+        let red = [255, 0, 0, 255];
+        before.as_chunks::<4>().0[i] != red
+            && after.as_chunks::<4>().0[i] == red
+            && ink.pixel(160, y as u32) == red
+    }));
+    ctrl(&mut h, Key::Z);
+    assert_eq!(picture(&h), before);
+    ctrl(&mut h, Key::Z);
+    assert_eq!(doc(&h).selection(), line);
+    assert!(doc(&h).displayed().item(ball).is_err());
+    assert_eq!(doc(&h).displayed().layers().len(), 1);
+}
+
+#[test]
 fn one_picture_roundtrip() {
     use theo_core::{Kind, Value};
     let path = root();
@@ -684,6 +729,7 @@ fn one_picture_roundtrip() {
     drawing::drag(&mut h, vec2(-150., 72.), vec2(150., 72.));
     assert!(!blank.same_art(doc(&h).editor.project()));
     assert!(!doc(&h).editor.project().layers()[0].tiles().is_empty());
+    let line = doc(&h).selection()[0];
     key(&mut h, Key::W);
     click(&mut h, "追加");
     click(&mut h, "球");
@@ -760,10 +806,6 @@ fn one_picture_roundtrip() {
     assert!(doc(&h).editor.project().keys(&height)[1].accent.is_some());
     click(&mut h, "時間を閉じる");
     key(&mut h, Key::B);
-    click(&mut h, "レイヤー1");
-    // 3Dの背景で隠れた線を、比較する前に手前へ戻す。
-    let line = doc(&h).selection()[0];
-    command(&mut h, "『レイヤー1』を一つ上へ");
     let drawn = doc(&h).editor.project().clone();
     let line_index = doc(&h).selected_index();
     assert_eq!(line, drawn.layers()[line_index].uid());

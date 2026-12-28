@@ -178,7 +178,7 @@ struct Recent {
     unavailable: bool,
 }
 #[cfg(unix)]
-fn local(time: SystemTime) -> String {
+fn local_parts(time: SystemTime) -> ([i32; 5], i32) {
     let seconds = time
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -187,21 +187,23 @@ fn local(time: SystemTime) -> String {
     // localtime_r writes a complete tm on success and keeps no pointer to it.
     let t = unsafe {
         if libc::localtime_r(&seconds, out.as_mut_ptr()).is_null() {
-            return String::new();
+            return Default::default();
         }
         out.assume_init()
     };
-    format!(
-        "{}/{:02}/{:02}  {:02}:{:02}",
-        t.tm_year + 1900,
-        t.tm_mon + 1,
-        t.tm_mday,
-        t.tm_hour,
-        t.tm_min
+    (
+        [
+            t.tm_year + 1900,
+            t.tm_mon + 1,
+            t.tm_mday,
+            t.tm_hour,
+            t.tm_min,
+        ],
+        (t.tm_gmtoff / 60) as i32,
     )
 }
 #[cfg(windows)]
-fn local(time: SystemTime) -> String {
+fn local_parts(time: SystemTime) -> ([i32; 5], i32) {
     use windows::Win32::{
         Foundation::{FILETIME, SYSTEMTIME},
         System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime},
@@ -223,13 +225,22 @@ fn local(time: SystemTime) -> String {
         if FileTimeToSystemTime(&file, &mut utc).is_err()
             || SystemTimeToTzSpecificLocalTime(None, &utc, &mut t).is_err()
         {
-            return String::new();
+            return Default::default();
         }
     }
-    format!(
-        "{}/{:02}/{:02}  {:02}:{:02}",
-        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute
+    let days = (i32::from(t.wDayOfWeek) - i32::from(utc.wDayOfWeek) + 8) % 7 - 1;
+    let minutes = |v: SYSTEMTIME| i32::from(v.wHour) * 60 + i32::from(v.wMinute);
+    (
+        [t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute].map(i32::from),
+        days * 1440 + minutes(t) - minutes(utc),
     )
+}
+fn local(time: SystemTime) -> String {
+    let ([y, m, d, h, min], _) = local_parts(time);
+    if y == 0 {
+        return String::new();
+    }
+    format!("{y}/{m:02}/{d:02}  {h:02}:{min:02}")
 }
 fn display_time(time: SystemTime) -> String {
     if cfg!(test) || (cfg!(feature = "replay") && std::env::var_os("THEORENDERER_REPLAY").is_some())
@@ -784,7 +795,11 @@ impl Studio {
                 self.dialog = Some(Dialog::Blocked);
                 d.conflict = false;
             }
-            if self.after_save && !d.waiting() {
+            if self.after_save && !d.waiting() && d.needs_write && !d.failed {
+                // 閉じるための保存を頼んだ後に、前の形への交換が終わることがある。
+                d.flush(None);
+            }
+            if self.after_save && !d.waiting() && (d.failed || !d.keeping()) {
                 if d.failed {
                     d.conflict = false;
                     self.after_save = false;
@@ -1217,7 +1232,7 @@ impl Studio {
                         }
                         ui.label(d.view_scale());
                         ui.separator();
-                        if d.dirty {
+                        if d.dirty && d.screen_id() != "past" {
                             let label = d.restore_label();
                             let response = ui.add_enabled(
                                 !d.waiting(),

@@ -1,0 +1,87 @@
+use super::*;
+use theo_core::{FIRST, Grant, Item, Kind, Op, Origin, Value};
+
+fn select_saved() -> H {
+    let mut h = ready();
+    h.set_size(vec2(860., 600.));
+    h.run_steps(3);
+    click(&mut h, "前の形");
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().past.labels() == Some(vec![])
+    });
+    h.get_by_label("まだ前の形はありません。描き進めると、ここに残ります。");
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.write(Mode::Save);
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().past.labels() == Some(vec!["保存した時", "開いた時"])
+    });
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.edit(Edit::Opacity(100));
+    wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
+    click(&mut h, "今日 12時00分 保存した時");
+    wait(&mut h, |s| s.doc.as_ref().unwrap().past.paired());
+    h
+}
+
+#[test]
+fn compare_restore_and_undo() {
+    let mut h = select_saved();
+    // 自動保存の途中で押しても、保存が終われば戻る。
+    let (saved, receipt) = std::sync::mpsc::channel();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.wait_for_reference_save(receipt);
+    click(&mut h, "この形に戻す");
+    assert_eq!(doc(&h).editor.project().layers()[0].opacity, 100);
+    saved.send(Ok(())).unwrap();
+    wait(&mut h, |s| {
+        let d = s.doc.as_ref().unwrap();
+        !d.waiting()
+            && d.past
+                .labels()
+                .is_some_and(|v| v.contains(&"戻す前") && v.contains(&"戻した後"))
+    });
+    assert_eq!(doc(&h).screen_id(), "past");
+    assert_eq!(doc(&h).editor.project().layers()[0].opacity, 255);
+    ctrl(&mut h, Key::Z);
+    assert_eq!(doc(&h).editor.project().layers()[0].opacity, 100);
+    click(&mut h, "案を比べる");
+    assert!(h.query_by_label("この形に戻す").is_none());
+    assert!(h.query_by_label("今日 12時00分 保存した時").is_none());
+}
+
+#[test]
+fn failed_keep_preserves_picture() {
+    let mut h = select_saved();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.writer = storage::Writer::new(root().join("未作成"));
+    click(&mut h, "この形に戻す");
+    wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
+    assert!(doc(&h).error.starts_with("戻す直前の形を残せないため"));
+    assert_eq!(doc(&h).editor.project().layers()[0].opacity, 100);
+}
+
+#[test]
+fn retained_variant_compares_and_can_be_adopted() {
+    let old = Project::new("灯台".into(), 64, 64).unwrap();
+    let mut e = Editor::new(old.clone());
+    let id = old.next_id(Kind::Variant);
+    let op = Op::Set(old.layers()[0].uid().at("opacity"), Value::Number(80.));
+    e.propose(
+        Item::new(id, Some(FIRST)),
+        old.batch(Origin::Screen, vec![op]),
+        &Grant::manual(),
+    )
+    .unwrap();
+    e.edit(Edit::Visible(false)).unwrap();
+    e.restore_past(old).unwrap();
+    assert!(
+        !theo_assist::compare(e.project(), FIRST, None, Some(id))
+            .unwrap()
+            .is_empty()
+    );
+    let before = e.project().clone();
+    e.accept_together(&[(id, [1].into())].into()).unwrap();
+    assert_eq!(e.project().layers()[0].opacity, 80);
+    e.undo();
+    assert!(e.project().same_art(&before));
+}

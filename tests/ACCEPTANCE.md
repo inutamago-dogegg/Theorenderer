@@ -11,10 +11,11 @@
 |眺める|作品を大きく、白黒や左右逆で見直す|view_flow、zoom_pan_layout_commands_ime|画面の色の見え方|
 |変えてみる|つかんで動かし、効果や光を試し、必ず戻れる|scene_screen、drawing_workflow、drawing_cancel_and_edit|大きな作品で、筆や物が遅れずについてくるか|
 |見比べる|二つの案を同じ見え方で並べ、一部だけ採る|compare_flow、take_only_opacity_from_two_changes||
+|見比べる|前の形を日時と小さい絵から探し、今の絵と並べ、戻して、間違えたらまた帰れる。残した案は戻した後も比べて採れる|compare_restore_and_undo、failed_keep_preserves_picture、retained_variant_compares_and_can_be_adopted|本当の窓で、大きな作品の絵が並ぶまでの待ち|
 |動かす|絵を見ながら間を直し、後の動きもついてくる|motion_beat_drag_screen、motion_beats_screen、motion_path_screen|再生の滑らかさ|
 |詰める|一か所だけ直し、線や手直しが残る|drawing_region_workflow、join_picture、nodes_height||
 |行き詰まる|集めた資料やAIの案を今の絵で試し、選んで採る|references_try_one_color、ask_for_another_picture|本物のAIの返事で通すこと|
-|仕上げる|見たままの絵と動画を書き出し、開き直しても同じ|one_picture_roundtrip、current_picture_and_transparent_sequence、cli_matches_screen|Macで作った書き出し|
+|仕上げる|見たままの絵と動画を書き出し、開き直しても同じ|one_picture_roundtrip、current_picture_and_transparent_sequence、cli_matches_screen|本物のMacでの書き出し(GitHubのMacでは動画の色と長さを確認)|
 
 本人が良いと思えるかは、試験では確かめない。
 
@@ -166,3 +167,7 @@ near_yellows で青だけが1違う2色を交互に描き、Alt で取った色�
 ## 絵を描きながら資料の曲を聴き直す
 
 `crates/song` の `repeat_only_selected_samples` で区間外の標本が混ざらないこと、`heard_clock_seek_stop_and_reconnect` で先読み中の位置と停止、`worker_reopens_at_last_heard_frame` で出力を失っても続きが残ることを調べる。画面には未接続。未実行。
+
+## 線を残して球を置く（D86）
+
+scene.rs で新しい3Dの層を線の後ろに入れる。draw_over_new_ball_and_continue で球の前に線が残り、Bで同じ層に描き足せるか、one_picture_roundtrip で並べ替えずに保存して再開できるかを調べる。未実行。

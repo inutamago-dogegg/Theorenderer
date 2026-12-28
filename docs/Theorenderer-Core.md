@@ -151,6 +151,8 @@ Change = Batch(previous) | Paint(layer, tiles, revision) | Restore(previous)
 | 作品直下の `scenes/`、`layers/`、`materials/`、`graphs/`、`motion/`、`tracks/` | 舞台単位の木、層別の線や設定、定義別の材質・効果、グラフ別の配線、舞台別の補正とキー。動きには独自の種類と版を付ける。手書き関数は `shaders/` に分離 |
 | 作品直下の `variants/`、`pictures/`、`notes/` | 案ごとの操作列と元の版、案の画素、資料の番号・範囲・色と素材の台帳。個人プロフィール、認証情報、会話は入れない |
 | `assets/<sha256>`、`theorenderer-N.tiles` | 作品内の素材の写しとP0の画素群。世代内の `pixels.bin` は（層ID、位置）から（格納世代、枠、CRC）を引く圧縮索引 |
+| `history/` | 前の形の時点、文字の部品、レイヤーごとの画素の表。素材は照合値と長さで参照する |
+| `history-tiles/` | 前の形と別案で共有する圧縮済みの画素。時点より先に公開する |
 | 直下の `workspace.json`、`title.json` | 対応する世代の作業状態と、絵の履歴から独立した作品名。画面だけ壊れたら控え、次に初期配置で開く |
 
 ### 別の作品でも資料を見返す
@@ -183,6 +185,17 @@ Change = Batch(previous) | Paint(layer, tiles, revision) | Restore(previous)
 - F1・F2　`p.next_id(Kind::Object)` で番号を取り、`Op::Create` で物体を加える。層は `Layer::screen` と `Op::Layer`、一筆は `Op::PatchTiles`。
 - F3・F4　`let a = id.at("position.y");` の型を `fields::lookup(&a)` で調べる。`editor.set_at(FIRST, a, 1.0.into(), Value::Number(3.), true)` で記録し、`evaluate` で由来も読む。
 - F5・F6　`Op::Asset` で写しを加え、資料と記録をIDで結ぶ。`editor.propose` → `variant.overlay()` → `variant.required(&selection)` → `editor.accept` の順で試す。
+
+### 曲から思いついた絵に戻る（D87、D88）
+
+元の曲を移した後も、気になった区間と書き留めた言葉を一緒に開けるようにする。曲は資料だけに使う。絵の素材や作品の時間には加えず、画像・動画にも含めない。ここでは保存処理だけを扱う。
+
+- 手元の WAV、MP3、FLAC、Ogg、M4A は中身から形式を調べ、照合値が同じ棚の原本を使う。新しい曲は写しを照合してから公開する。棚から選ぶときは写さない。再生の可否や曲の長さは保存の条件にしない。
+- 作品形式は2のまま。素材を持たない既存の `Reference` と棚の番号（`theoClip.note`）を使う。曲の番号と照合値は資料の任意項目 `theoSong` に置く。旧版も資料の任意項目を保持する。曲のない作品には項目を足さない。
+- 区間は `Note` の `start`、`end` に曲の先頭からの秒数を置く。作品の毎秒のコマ数には連動しない。`region` は置かず、言葉は `memo`、分類は任意。作品内で隠すときは任意項目 `theoSongHidden` を使う。棚から隠す操作とは別に戻せる。
+- 作品を渡すときは通常の資料と同じく、原本も言葉も渡さない。棚が消えたときは、作品に残る照合値で手元の控えを確かめ、区間と言葉を戻す。控えもない場所では番号と区間を保持する。
+- 共通棚の単一ファイルの一覧・記録更新を使う。共通部品の原本転送がまだ扱わない FLAC と M4A は、同じ棚で `original.flac` または `original.m4a` と `clip.json` をまとめて公開し、`storage::clips::song::source` で開く。
+- 別のツールから選んだ曲に作品で名前を付けても、棚の原題は変えない。二つの作品から同じ曲に初めて区間を残すときも、棚では一つの資料にまとめる。原本が消えたときは、同じ曲を選び直しても追加成功とはせず、区間と言葉は引き続き編集できる。
 
 <a id="feature-entry"></a>
 ## 7　機能ごとの入口

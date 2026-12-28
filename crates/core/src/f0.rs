@@ -468,7 +468,7 @@ mod disk;
 // 旧試験のバイト列も製品と同じ経路でファイルにする。
 impl Op {
     #[allow(non_snake_case)]
-    fn Asset(item: Item, bytes: Arc<Vec<u8>>) -> Self {
+    pub(crate) fn Asset(item: Item, bytes: Arc<Vec<u8>>) -> Self {
         let root = path();
         fs::create_dir(&root).unwrap();
         let source = root.join("input");

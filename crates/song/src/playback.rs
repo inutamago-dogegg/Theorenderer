@@ -474,7 +474,7 @@ fn callback<T: SizedSample + FromSample<f32>>(
                     (_, 1) => r,
                     _ => 0.,
                 };
-                *y = T::from_sample(x.clamp(-1., 1.));
+                *y = T::from_sample(if x.is_finite() { x.clamp(-1., 1.) } else { 0. });
             }
         }
     }

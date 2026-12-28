@@ -285,6 +285,7 @@ impl Doc {
     pub(super) fn fit_view(&mut self) {
         match self.screen_id() {
             "compare" => self.state.compare.fit(),
+            "past" => self.past.fit(),
             "references" => self.state.references.fit(),
             _ => self.fit(),
         }

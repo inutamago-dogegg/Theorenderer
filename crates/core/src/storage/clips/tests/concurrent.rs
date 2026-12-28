@@ -74,13 +74,23 @@ fn two_processes_share_one_clip() -> Result<()> {
             &std::env::var("THEO_CASE").unwrap(),
         );
     }
-    for case in ["fields", "memo", "close"] {
-        let (dir, p) = sample(&format!("二窓-{case}"))?;
+    for case in ["fields", "memo", "close", "song"] {
+        let (dir, p) = if case == "song" {
+            songs::sample_song(11)?
+        } else {
+            sample(&format!("二窓-{case}"))?
+        };
         let left = dir.0.join("left");
         let right = dir.0.join("right");
         save(&left, &p, Mode::Create, |_| Ok(()))?;
         save(&right, &p, Mode::Create, |_| Ok(()))?;
-        let id = number(&p)?;
+        let id = if case == "song" {
+            song::clip(p.item(Id(Kind::Reference, 1)).unwrap())
+                .unwrap()
+                .to_owned()
+        } else {
+            number(&p)?
+        };
         let spawn = |side: &str| {
             std::process::Command::new(std::env::current_exe()?)
                 .arg("two_processes_share_one_clip")
@@ -121,8 +131,12 @@ fn two_processes_share_one_clip() -> Result<()> {
         assert_eq!(saved.matches(expected).count(), 1);
         assert_eq!(saved.matches("右の文").count(), 1);
         let mut reader = Editor::new(Project::new("棚から開く".into(), 8, 8).unwrap());
-        let (_, ops) = take(reader.project(), &id)?;
-        reader.manual(ops).map_err(Error::other)?;
+        if case == "song" {
+            song::take(&mut reader, &id)?;
+        } else {
+            let (_, ops) = take(reader.project(), &id)?;
+            reader.manual(ops).map_err(Error::other)?;
+        }
         let text = label(reader.project().item(n).unwrap(), "memo");
         if case == "fields" {
             assert_eq!(text, "右の文");
@@ -133,7 +147,14 @@ fn two_processes_share_one_clip() -> Result<()> {
                 "左の文\n\n右の文" | "右の文\n\n左の文"
             ));
         }
-        assert_eq!(number(&b)?, id);
+        if case == "song" {
+            assert_eq!(
+                song::clip(b.item(Id(Kind::Reference, 1)).unwrap()),
+                Some(id.as_str())
+            );
+        } else {
+            assert_eq!(number(&b)?, id);
+        }
         assert_eq!(open_shelf()?.info(&id).map_err(problem)?, info);
     }
     Ok(())

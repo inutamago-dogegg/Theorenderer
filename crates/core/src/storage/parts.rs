@@ -49,6 +49,7 @@ impl Part {
 }
 struct Store<'a> {
     root: &'a Path,
+    past: Option<&'a mut past::Snapshot>,
     files: BTreeSet<Part>,
 }
 impl Store<'_> {
@@ -58,6 +59,12 @@ impl Store<'_> {
             len: data.len() as u64,
             hash: digest(data),
         };
+        if let Some(past) = &mut self.past {
+            past.text(&file, data)?;
+            let hash = file.hash.clone();
+            self.files.insert(file);
+            return Ok(hash);
+        }
         let path = file.path(self.root)?;
         if !tiles::exists(&path)? {
             let parent = path.parent().unwrap();
@@ -82,7 +89,20 @@ impl Store<'_> {
     fn picture(&mut self, tiles: &Tiles) -> Result<BTreeMap<u64, String>> {
         tiles
             .iter()
-            .map(|(&pos, t)| Ok((pos, self.put("pictures", t.as_flattened())?)))
+            .map(|(&pos, t)| {
+                let hash = if let Some(past) = &mut self.past {
+                    let hash = past.tile(t)?;
+                    self.files.insert(Part {
+                        kind: "pictures".into(),
+                        hash: hash.clone(),
+                        len: 16384,
+                    });
+                    hash
+                } else {
+                    self.put("pictures", t.as_flattened())?
+                };
+                Ok((pos, hash))
+            })
             .collect()
     }
     fn asset(&mut self, data: &AssetFile) -> Result<String> {
@@ -92,7 +112,11 @@ impl Store<'_> {
             len: data.bytes,
         };
         if !self.files.contains(&part) {
-            data.copy_to(&part.path(self.root)?)?;
+            if self.past.is_none() {
+                data.copy_to(&part.path(self.root)?)?;
+            } else {
+                AssetFile::new(part.path(self.root)?, part.hash.clone(), part.len).check()?;
+            }
             self.files.insert(part);
         }
         Ok(data.hash.clone())
@@ -104,7 +128,11 @@ impl Store<'_> {
         Ok(())
     }
     fn variant(&mut self, id: Id, v: &Variant) -> Result<()> {
-        let base = clips::project(&v.base, false, false)?;
+        let mut base = if self.past.is_some() {
+            clips::past(&v.base)?
+        } else {
+            clips::project(&v.base, false, false)?
+        };
         self.assets(&base)?;
         let mut pictures = BTreeMap::new();
         for l in &v.base.layers {
@@ -114,6 +142,11 @@ impl Store<'_> {
         }
         let mut patches = BTreeMap::new();
         let mut batch = v.batch.clone();
+        if self.past.is_some() {
+            base.project_id.clear();
+            base.name.clear();
+            batch.project_id.clear();
+        }
         let mut imports = BTreeMap::new();
         for (n, op) in &mut batch.ops {
             match op {
@@ -188,8 +221,16 @@ pub(super) fn save(root: &Path, p: &Project) -> Result<(Project, Vec<Part>)> {
     save_parts(root, &projected)
 }
 pub(super) fn save_parts(root: &Path, p: &Project) -> Result<(Project, Vec<Part>)> {
+    split_into(root, p, None)
+}
+pub(super) fn split_into(
+    root: &Path,
+    p: &Project,
+    past: Option<&mut past::Snapshot>,
+) -> Result<(Project, Vec<Part>)> {
     let mut s = Store {
         root,
+        past,
         files: BTreeSet::new(),
     };
     s.assets(p)?;
@@ -246,6 +287,15 @@ fn from_pictures(refs: &BTreeMap<u64, String>, blobs: &Blobs) -> Result<Tiles> {
         .collect()
 }
 pub(super) fn load(root: &Path, p: &mut Project, parts: &[Part]) -> Result<()> {
+    load_from(root, p, parts, |f| f.load(root), false)
+}
+pub(super) fn load_from(
+    root: &Path,
+    p: &mut Project,
+    parts: &[Part],
+    mut get: impl FnMut(&Part) -> Result<Vec<u8>>,
+    past: bool,
+) -> Result<()> {
     let mut layers = BTreeMap::new();
     let mut assets = BTreeMap::new();
     let mut blobs = Blobs::new();
@@ -264,7 +314,7 @@ pub(super) fn load(root: &Path, p: &mut Project, parts: &[Part]) -> Result<()> {
                         .is_none(),
             )?;
         } else {
-            blobs.insert(f.hash.clone(), Arc::new(f.load(root)?));
+            blobs.insert(f.hash.clone(), Arc::new(get(f)?));
         }
     }
     let asset = |hash: &str| assets.get(hash).cloned().ok_or_else(|| Error::other(BAD));
@@ -274,20 +324,25 @@ pub(super) fn load(root: &Path, p: &mut Project, parts: &[Part]) -> Result<()> {
             "assets" | "pictures" | "shaders" => continue,
             "layers" => {
                 let (n, l): (usize, Layer) =
-                    serde_json::from_slice(&f.load(root)?).map_err(|_| Error::other(NEW))?;
+                    serde_json::from_slice(&get(f)?).map_err(|_| Error::other(NEW))?;
                 require(layers.insert(n, l).is_none())?;
             }
             "tracks" => {
-                let data = f.load(root)?;
+                let data = get(f)?;
                 version(&data)?;
                 let keys = decode_keys(&data)?;
                 Arc::make_mut(&mut p.motion.keys).extend(keys.keys.iter().cloned());
             }
             "variants" => {
                 let mut v: SavedVariant =
-                    serde_json::from_slice(&f.load(root)?).map_err(|_| Error::other(NEW))?;
+                    serde_json::from_slice(&get(f)?).map_err(|_| Error::other(NEW))?;
                 let mut batch =
                     Batch::decode(&serde_json::to_vec(&v.batch)?).map_err(Error::other)?;
+                if past {
+                    v.base.project_id = p.project_id.clone();
+                    v.base.name.clone_from(&p.name);
+                    batch.project_id = p.project_id.clone();
+                }
                 for (n, op) in &mut batch.ops {
                     match op {
                         Op::PatchTiles(_, patch) => {
@@ -332,7 +387,7 @@ pub(super) fn load(root: &Path, p: &mut Project, parts: &[Part]) -> Result<()> {
             }
             _ => {
                 let items: Vec<Item> =
-                    serde_json::from_slice(&f.load(root)?).map_err(|_| Error::other(NEW))?;
+                    serde_json::from_slice(&get(f)?).map_err(|_| Error::other(NEW))?;
                 for mut i in items {
                     require(seen.insert(i.id) && group(&i).0 == f.kind)?;
                     if let Some(Value::Blob(hash)) = i.values.get("source") {
