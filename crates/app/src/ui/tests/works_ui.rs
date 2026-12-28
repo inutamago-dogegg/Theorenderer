@@ -119,6 +119,12 @@ fn gallery_before_and_after() {
             {
                 assert!(bounds.contains_rect(h.get_by_label(item).rect()));
             }
+            if !right {
+                h.render()
+                    .unwrap()
+                    .save(out.join(format!("{label}-menu.png")))
+                    .unwrap();
+            }
             key(&mut h, Key::ArrowDown);
             if right {
                 key(&mut h, Key::Enter)
@@ -139,5 +145,16 @@ fn gallery_before_and_after() {
             .unwrap()
             .save(out.join(format!("{label}-copied.png")))
             .unwrap();
+        gallery::tests::show_moved(h.state_mut(), 0);
+        h.run_steps(4);
+        h.render()
+            .unwrap()
+            .save(out.join(format!("{label}-moved.png")))
+            .unwrap();
+        let bar = h.get_by_label("「春 のコピー」をごみ箱に移動しました");
+        assert!((bar.rect().left() - h.get_by_label("最近開いた作品").rect().left()).abs() < 2.);
+        click(&mut h, "元に戻す");
+        assert_eq!(h.state().recent[0].name, "春 のコピー");
+        assert!(h.query_by_label("元に戻す").is_none());
     }
 }

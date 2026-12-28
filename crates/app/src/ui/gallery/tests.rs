@@ -1,6 +1,16 @@
 use super::*;
 use crate::ui::tests::root;
 
+/// 移した直後の画面を写すために、一件を移した形にする。ごみ箱もファイルも触らない。
+pub(in crate::ui) fn show_moved(app: &mut Studio, index: usize) {
+    let card = app.recent.remove(index);
+    app.gallery.removed = Some(Removed {
+        card,
+        index,
+        restore: Some(Box::new(|| Ok(()))),
+    });
+}
+
 #[test]
 fn move_and_retry() {
     let base = root();

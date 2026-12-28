@@ -1,5 +1,5 @@
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 use super::*;
 use std::{io, path::Path, thread};
 use works::{Entry, MoveIssue, MoveJob};
@@ -454,12 +454,13 @@ impl Studio {
             ctx.request_repaint_after(Duration::from_millis(20))
         }
     }
-    pub(super) fn restore_bar(&mut self, ui: &mut Ui) {
+    pub(super) fn restore_bar(&mut self, ui: &mut Ui, margin: f32) {
         let Some(r) = &self.gallery.removed else {
             return;
         };
         let undo = ui
             .horizontal(|ui| {
+                ui.add_space(margin);
                 ui.label(format!("「{}」をごみ箱に移動しました", r.card.name));
                 r.restore.is_some() && ui.button("元に戻す").clicked()
             })

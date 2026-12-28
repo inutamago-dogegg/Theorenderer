@@ -903,7 +903,7 @@ impl Studio {
                     );
                 });
                 ui.add_space(31.);
-                self.restore_bar(ui);
+                self.restore_bar(ui, margin);
                 if !self.error.is_empty() && self.dialog.is_none() {
                     ui.colored_label(RED, &self.error);
                 }
