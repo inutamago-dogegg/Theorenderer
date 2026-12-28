@@ -1,5 +1,5 @@
 use super::*;
-use theocore::keys::{self, Action, Chord, GLOBAL, Keys, Platform, Press};
+use theocore::keys::{self, Action, Chord, Focus, GLOBAL, Keys, Platform, Press};
 
 fn action(id: &str, name: &str, defaults: &str, scopes: &str) -> Action {
     let mut a = keys::common(id).unwrap_or_else(|| Action {
@@ -217,7 +217,7 @@ impl Bindings {
             .iter()
             .filter(|row| canonical(&row.id) == id)
             .flat_map(|row| &row.keys)
-            .filter(|k| self.keys.find(&k.key, scopes, false).map(canonical) == Some(id))
+            .filter(|k| self.keys.find(&k.key, scopes, Focus::Open).map(canonical) == Some(id))
             .map(|k| display(&k.key))
             .collect::<Vec<_>>()
             .join(" / ")
@@ -259,25 +259,15 @@ impl Bindings {
         else {
             return None;
         };
-        if control
-            && *key == Key::Backspace
-            && !modifiers.command
-            && !modifiers.ctrl
-            && !modifiers.alt
-        {
-            return None;
-        }
-        if text
-            && *key == Key::F10
-            && modifiers.shift
-            && !modifiers.alt
-            && !modifiers.command
-            && !modifiers.ctrl
-        {
-            return None;
-        }
+        let focus = if text {
+            Focus::Text
+        } else if control {
+            Focus::Control
+        } else {
+            Focus::Open
+        };
         let c = chord(*key, *physical_key, *modifiers)?;
-        self.keys.find(&c, scopes, text).map(canonical)
+        self.keys.find(&c, scopes, focus).map(canonical)
     }
 }
 fn display(key: &Chord) -> String {
