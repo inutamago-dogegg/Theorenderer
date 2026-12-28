@@ -130,6 +130,17 @@ pub fn load(_skip: usize) -> FontDefinitions {
             break;
         }
     }
+    // 日本語の書体には、キーの表示に使う ⌦ などの記号がない。
+    #[cfg(target_os = "macos")]
+    if let Ok(bytes) = fs::read("/System/Library/Fonts/Apple Symbols.ttf") {
+        let key = "Symbols".to_owned();
+        fonts
+            .font_data
+            .insert(key.clone(), Arc::new(FontData::from_owned(bytes)));
+        for family in fonts.families.values_mut() {
+            family.push(key.clone());
+        }
+    }
     fonts
 }
 fn candidates() -> Vec<PathBuf> {

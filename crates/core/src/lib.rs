@@ -9,6 +9,7 @@ mod edit;
 mod model;
 pub mod storage;
 use storage::AssetFile;
+mod restore;
 mod validate;
 mod variant;
 pub use edit::*;
@@ -550,12 +551,7 @@ impl Editor {
         p.stamp = eval::Stamp::default();
     }
     pub fn restore(&mut self, mut saved: Project) {
-        for (&k, &v) in &self.project.issued {
-            let n = saved.issued.entry(k).or_default();
-            *n = (*n).max(v)
-        }
-        saved.next = saved.next.max(self.project.next);
-        saved.motion.last_id = saved.motion.last_id.max(self.project.motion.last_id);
+        saved.keep_numbers(&self.project);
         self.finish(false);
         self.undo.push(Change::Restore(Box::new(std::mem::replace(
             &mut self.project,

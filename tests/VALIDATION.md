@@ -179,7 +179,8 @@ RTX 4080 SUPER での今回の測定。3840×2160、200 px の中央値は先の
 - Windows の通常と WARP の CROSS_OUTPUT に別々のフォルダを指定。portable_project で131×79、時刻1秒。両出力を CI と同じ入力構成に並べて CROSS_INPUT で比較した。差0/10,349画素、最大0、RGBAの平均絶対差0。もう一方の作品を開き直した結果も同じ。ここで用いた両出力は Windows のもの。
 - node tests/replay.mjs は1回。target/replay/run-BPR1vu、elapsed-ms は96,807。前回停止した消しゴムの数値入力を含め完走。node tests/dist.mjs dist-next は Windows GUI、ライセンス153件。引数なしは終了値1。
 - GitHub の公式タグを API で照合。checkout v6.0.2、cache v5.0.3、upload-artifact v4.6.2、download-artifact v4.3.0。PRでは Windows と Linux、手動では単独・両方・Mac を含む全OSを選択。Mac は手動だけ。Linux は lavapipe、Mac は Metal を指定。Mac の window は起動したアプリ自身の画像に swift tests/mac-window.swift で文字認識を行う。
-- Mac と Linux は cargo tree による依存解決のみ。ビルド、保存・復旧、標準フォルダ選択、実フォントと欠落時の警告、Cmd、Mac の窓、GitHub Actions の実行、Windows と Linux 間の画素差は未検証。
+- 2026-12-28、GitHub の Mac(Apple シリコン、Metal)で全試験とClippyに合格。拡張子のない動画をOSの機能で開くこと、書き出した動画の色を含む。本物の Mac での操作、日本語入力、筆圧、macOS 13以前は未検証。
+- 以下はその前の記録。Mac と Linux は cargo tree による依存解決のみ。ビルド、保存・復旧、標準フォルダ選択、実フォントと欠落時の警告、Cmd、Mac の窓、GitHub Actions の実行、Windows と Linux 間の画素差は未検証。
 
 ## F6　2026-12-26　Windows
 
