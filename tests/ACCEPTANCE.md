@@ -126,6 +126,8 @@ near_yellows で青だけが1違う2色を交互に描き、Alt で取った色�
 
 ## 資料を絵で探す
 
-資料一覧（`ui/references.rs`）の `references_gallery_png` で自作画像30枚を貼り付け、1280×800 と 620×800 で別々の縮小図を押す。表示された資料の番号と画像の読み込みを確認する。`list_only_shows_last_legacy_version` で感想を変えた二つの番号から新しい一件だけが残ることを確認する。未実行。
+資料一覧（`ui/tests/references.rs`）の `references_gallery_png` で自作画像100枚を貼り付け、1280×800 の通常幅と左欄を広げた状態、620×800 の一覧で別々の縮小図を押す。選択前後の行の位置、広げた欄の挿入線と Esc での中止も調べる。表示された資料の番号と画像の読み込みを確認する。`list_only_shows_last_legacy_version` で感想を変えた二つの番号から新しい一件だけが残ることを確認する。未実行。
+
+## 作品を開き直して動画と見比べる
 
 白紙からの再開は `one_picture_roundtrip` でMP4の先頭・節目・その後を本編と比べ、再開前後の三枚、動き、二案を照合する。末尾と先頭の往復は `end_matches_the_last_exported_frame` で調べる。[操作手順](../docs/Theorenderer-Walkthrough.md)。未実行。

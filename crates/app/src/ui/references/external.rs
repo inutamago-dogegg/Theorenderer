@@ -90,7 +90,9 @@ type Job = thread::JoinHandle<Result<PathBuf, &'static str>>;
 pub(super) struct Reading {
     pub(super) id: String,
     entry: Arc<Entry>,
-    loading: Option<thread::JoinHandle<Vec<String>>>,
+    loading: Option<thread::JoinHandle<Content>>,
+    title: String,
+    duration: Option<String>,
     pages: Vec<String>,
     index: usize,
     opening: Option<Job>,
@@ -99,9 +101,14 @@ pub(super) struct Reading {
     opened: Option<PathBuf>,
 }
 
-fn pages(entry: &Entry, id: &str) -> Vec<String> {
+type Content = (String, Option<String>, Vec<String>);
+fn pages(entry: &Entry, id: &str) -> Content {
     let Ok(v) = entry.shelf.info(id) else {
-        return vec!["資料の情報を読めません。棚から選び直してください。".into()];
+        return (
+            "資料の情報を読めません。棚から選び直してください。".into(),
+            None,
+            vec![],
+        );
     };
     let mut body = String::new();
     let mut append = |s: &str| {
@@ -112,12 +119,12 @@ fn pages(entry: &Entry, id: &str) -> Vec<String> {
             body.push_str(s);
         }
     };
-    append(
-        v["title"]
-            .as_str()
-            .filter(|v| !v.trim().is_empty())
-            .unwrap_or("名前のない資料"),
-    );
+    let title = v["title"]
+        .as_str()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or("名前のない資料")
+        .to_owned();
+    let mut duration = None;
     if entry.audio {
         let seconds = v["durationMs"]
             .as_f64()
@@ -126,7 +133,7 @@ fn pages(entry: &Entry, id: &str) -> Vec<String> {
             .filter(|n| n.is_finite() && *n > 0. && *n < 1e10)
             .or_else(|| audio::duration(&entry.shelf, id, &entry.ext));
         if let Some(n) = seconds {
-            append(&format!("長さ　{n:.2} 秒"));
+            duration = Some(format!("長さ　{n:.2} 秒"));
         }
     }
     for k in [
@@ -159,8 +166,10 @@ fn pages(entry: &Entry, id: &str) -> Vec<String> {
         pages.push(rest[..pos].to_owned());
         rest = &rest[pos..];
     }
-    pages.push(rest.to_owned());
-    pages
+    if !rest.is_empty() {
+        pages.push(rest.to_owned());
+    }
+    (title, duration, pages)
 }
 
 impl Reading {
@@ -171,6 +180,8 @@ impl Reading {
             id: id.into(),
             entry,
             loading: Some(thread::spawn(move || pages(&source, &key))),
+            title: String::new(),
+            duration: None,
             pages: vec![],
             index: 0,
             opening: None,
@@ -181,12 +192,12 @@ impl Reading {
     }
     pub(super) fn show(&mut self, ui: &mut Ui) {
         if self.loading.as_ref().is_some_and(|j| j.is_finished()) {
-            self.pages = self
+            (self.title, self.duration, self.pages) = self
                 .loading
                 .take()
                 .unwrap()
                 .join()
-                .unwrap_or_else(|_| vec!["資料を選び直してください。".into()]);
+                .unwrap_or_else(|_| ("資料を選び直してください。".into(), None, vec![]));
         }
         if self.opening.as_ref().is_some_and(|j| j.is_finished()) {
             match self
@@ -205,69 +216,71 @@ impl Reading {
                 Err(e) => self.error = Some(e),
             }
         }
-        if self.entry.audio {
-            let listen = ui.horizontal_wrapped(|ui| {
-                ui.label("音はまだ作品に置けません");
-                ui.add_enabled(
-                    self.opening.is_none(),
-                    Button::new(RichText::new("いつものアプリで聴く").strong()),
-                )
-                .clicked()
-            });
-            if listen.inner {
-                let entry = self.entry.clone();
-                let id = self.id.clone();
-                self.error = None;
-                self.opening = Some(thread::spawn(move || {
-                    audio::listen(&entry.shelf, &id, &entry.ext)
-                }));
-            }
-            if self.opening.is_some() {
-                ui.label("音を開いています…");
-            }
-            if let Some(message) = self.error {
-                ui.add(Label::new(message).wrap());
-            }
-        } else {
-            ui.add(Label::new(format!("{}　ここでは開けません", self.entry.kind)).wrap());
-        }
-        ui.separator();
-        if self.loading.is_some() || self.opening.is_some() {
+        if self.loading.is_some() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(50));
-        }
-        if self.pages.len() > 1 {
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add_enabled(self.index > 0, Button::new("前へ"))
-                    .clicked()
-                {
-                    self.index -= 1;
-                }
-                ui.label(format!("{} / {}", self.index + 1, self.pages.len()));
-                if ui
-                    .add_enabled(self.index + 1 < self.pages.len(), Button::new("次へ"))
-                    .clicked()
-                {
-                    self.index += 1;
-                }
-            });
+            ui.label("資料を読んでいます…");
+            return;
         }
         ScrollArea::vertical()
             .id_salt((&self.id, self.index))
             .show(ui, |ui| {
                 ui.set_max_width(ui.available_width().min(640.));
-                if let Some(page) = self.pages.get(self.index) {
-                    for (i, line) in page.split("\n\n").enumerate() {
-                        if self.index == 0 && i == 0 {
-                            ui.add(Label::new(RichText::new(line).heading().strong()).wrap());
-                            ui.add_space(4.);
-                        } else {
-                            ui.add(Label::new(RichText::new(line).size(15.)).wrap());
-                        }
+                ui.add(Label::new(RichText::new(&self.title).heading().strong()).wrap());
+                if let Some(duration) = &self.duration {
+                    ui.label(duration);
+                }
+                if self.entry.audio {
+                    let listen = ui.horizontal_wrapped(|ui| {
+                        ui.add_enabled(
+                            self.opening.is_none(),
+                            Button::new(RichText::new("いつものアプリで聴く").strong()),
+                        )
+                        .clicked()
+                    });
+                    if listen.inner {
+                        let entry = self.entry.clone();
+                        let id = self.id.clone();
+                        self.error = None;
+                        self.opening = Some(thread::spawn(move || {
+                            audio::listen(&entry.shelf, &id, &entry.ext)
+                        }));
                     }
+                    if self.opening.is_some() {
+                        ui.label("音を開いています…");
+                    }
+                    if let Some(message) = self.error {
+                        ui.add(Label::new(message).wrap());
+                    }
+                }
+                if self.opening.is_some() {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(50));
+                }
+                if self.pages.len() > 1 {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .add_enabled(self.index > 0, Button::new("前へ"))
+                            .clicked()
+                        {
+                            self.index -= 1;
+                        }
+                        ui.label(format!("{} / {}", self.index + 1, self.pages.len()));
+                        if ui
+                            .add_enabled(self.index + 1 < self.pages.len(), Button::new("次へ"))
+                            .clicked()
+                        {
+                            self.index += 1;
+                        }
+                    });
+                }
+                if let Some(page) = self.pages.get(self.index) {
+                    ui.add(Label::new(RichText::new(page).size(15.)).wrap());
+                }
+                if self.entry.audio {
+                    ui.weak("音はまだ作品に置けません");
                 } else {
-                    ui.label("資料を読んでいます…");
+                    ui.add(Label::new(format!("{}　ここでは開けません", self.entry.kind)).wrap());
                 }
             });
     }

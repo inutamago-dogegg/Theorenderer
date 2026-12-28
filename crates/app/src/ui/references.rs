@@ -37,6 +37,24 @@ pub(super) fn register(r: &mut Registry) {
         }
     }
     r.command(registry::Command {
+        id: "references.rename",
+        name: "資料の名前を変更",
+        screen: Some("references"),
+        key: Some(KeyboardShortcut::new(Modifiers::NONE, Key::F2)),
+        run: |d| {
+            let s = &mut d.state.references;
+            if s.reading.is_none()
+                && s.rename.is_none()
+                && !s.search.comparing()
+                && let Some(id) = s.current
+                && let Ok(i) = d.editor.project().item(id)
+                && !storage::clips::missing(i)
+            {
+                s.rename = Some((id, text(i, "name").to_owned(), true));
+            }
+        },
+    });
+    r.command(registry::Command {
         id: "references.toggle",
         name: "資料を開く・閉じる",
         screen: None,
@@ -45,7 +63,13 @@ pub(super) fn register(r: &mut Registry) {
     });
 }
 pub(super) fn escape(d: &mut Doc) {
-    if let Some(a) = d.state.references.drag.take() {
+    let s = &mut d.state.references;
+    if s.rename.is_some() || s.moving.is_some() {
+        s.rename = None;
+        s.moving = None;
+        return;
+    }
+    if let Some(a) = s.drag.take() {
         d.state.references.draft = a
     } else {
         toggle(d)
@@ -71,12 +95,17 @@ impl State {
         self.pan = Vec2::ZERO;
     }
     pub(super) fn leave(&mut self) {
+        self.rename = None;
+        self.moving = None;
         self.play = false;
         self.study.cancel();
     }
 }
 #[derive(Default)]
 pub(super) struct State {
+    rename: Option<(KeyId, String, bool)>,
+    moving: Option<KeyId>,
+    column_width: f32,
     thumbs: thumbnails::Thumbnails,
     shelf: Option<std::io::Result<storage::clips::Listing>>,
     listing: Option<thread::JoinHandle<std::io::Result<external::Catalog>>>,
@@ -257,6 +286,23 @@ fn side(d: &mut Doc, ui: &mut Ui) {
                 }
                 s.play = false;
                 media::update(d, &mut s, i, ui);
+                if !s.search.comparing() {
+                    let (area, hit) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), 124.), Sense::click());
+                    if let Some(pic) = &s.frame {
+                        let size = pic.texture.resolution_vec2();
+                        let scale = (area.width() / size.x).min(area.height() / size.y);
+                        ui.painter().image(
+                            pic.texture.id(),
+                            Rect::from_center_size(area.center(), size * scale),
+                            Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                            Color32::WHITE,
+                        );
+                        if hit.clicked() {
+                            d.visit("references");
+                        }
+                    }
+                }
             }
             library(d, &mut s, ui, false, true);
         });
@@ -277,7 +323,10 @@ fn full(d: &mut Doc, ui: &mut Ui) {
         if width > 650. {
             ui.horizontal_top(|ui| {
                 ui.allocate_ui_with_layout(
-                    vec2(244., ui.available_height()),
+                    vec2(
+                        s.column_width.clamp(244., width * 0.46),
+                        ui.available_height(),
+                    ),
                     Layout::top_down(Align::Min),
                     |ui| {
                         ScrollArea::vertical()
@@ -285,16 +334,31 @@ fn full(d: &mut Doc, ui: &mut Ui) {
                             .show(ui, |ui| library(d, &mut s, ui, true, true));
                     },
                 );
-                ui.separator();
+                let divider = ui.separator();
+                let grip = ui
+                    .interact(
+                        divider.rect.expand2(vec2(3., 0.)),
+                        divider.id.with("width"),
+                        Sense::drag(),
+                    )
+                    .on_hover_cursor(CursorIcon::ResizeHorizontal);
+                grip.widget_info(|| WidgetInfo::labeled(Role::Button, true, "資料欄の幅"));
+                if grip.dragged() {
+                    s.column_width = (s.column_width.clamp(244., width * 0.46)
+                        + grip.drag_delta().x)
+                        .clamp(244., width * 0.46);
+                }
                 ui.vertical(|ui| detail(d, &mut s, ui));
             });
         } else {
             media::add(d, &mut s, ui);
-            ui.collapsing("資料と記録を探す", |ui| {
-                ScrollArea::vertical()
-                    .max_height(if s.search.comparing() { 260. } else { 216. })
-                    .show(ui, |ui| library(d, &mut s, ui, true, false));
-            });
+            CollapsingHeader::new("資料と記録を探す")
+                .open(s.rename.as_ref().map(|_| true))
+                .show(ui, |ui| {
+                    ScrollArea::vertical()
+                        .max_height(if s.search.comparing() { 260. } else { 216. })
+                        .show(ui, |ui| library(d, &mut s, ui, true, false));
+                });
             detail(d, &mut s, ui);
         }
     });
@@ -348,6 +412,7 @@ fn detail(d: &mut Doc, s: &mut State, ui: &mut Ui) {
             return;
         }
         ui.horizontal_wrapped(|ui| {
+            ui.visuals_mut().selection.bg_fill = Color32::from_gray(88);
             for (j, c) in CATEGORIES.iter().enumerate() {
                 ui.selectable_value(&mut s.draft.category, j, *c);
             }
@@ -504,6 +569,7 @@ fn save(d: &mut Doc, s: &mut State, i: &Item) {
     }
 }
 fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
+    s.thumbs.compact = !add;
     s.thumbs.poll(ui);
     refresh_shelf(s, ui);
     if expanded {
@@ -578,6 +644,8 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
         .collect();
     let mut shown = std::collections::BTreeSet::new();
     let mut found = false;
+    let mut rows = Vec::new();
+    let mut name_visible = false;
     for (idx, i) in items.iter().enumerate() {
         let clip = storage::clips::clip_id(d.editor.project(), i);
         let origin = clip
@@ -613,9 +681,29 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
             .and_then(|k| project.asset_file(k).ok())
             .filter(|f| !f.path().as_os_str().is_empty())
             .map(|f| (f.sha256(), thumbnails::Source::File(f.path())));
+        let thumbnail = source
+            .as_ref()
+            .and_then(|(key, _)| s.thumbs.ready.get(*key)?.clone());
         let hit = s.thumbs.row(ui, title, &caption, selected, source);
+        let name_rect = thumbnails::name_rect(hit.rect, s.thumbs.compact);
+        let editable = !storage::clips::missing(i) && !s.search.comparing();
+        if editable {
+            rows.push((idx, hit.rect));
+            if hit.drag_started_by(PointerButton::Primary) {
+                s.moving = Some(i.id);
+            }
+            if hit.double_clicked()
+                && hit
+                    .interact_pointer_pos()
+                    .is_some_and(|p| name_rect.contains(p))
+            {
+                s.rename = Some((i.id, text(i, "name").to_owned(), true));
+            }
+        }
         if hit.clicked() {
-            s.select(i.id);
+            if !selected {
+                s.select(i.id);
+            }
             d.visit("references")
         }
         if let Some(id) = clip
@@ -632,42 +720,29 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
         if storage::clips::missing(i) {
             continue;
         }
-        if selected && !s.search.comparing() {
-            let rename = text(i, "type") == "image" && text(i, "path").is_empty();
-            let inline = rename && expanded && items.len() > 1 && ui.available_width() >= 310.;
-            if rename && !inline {
-                edit(d, ui, i, "name", "名前");
-            }
-            if !expanded
-                && let Some(pic) = &s.frame
-                && ui
-                    .add(
-                        Image::new(&pic.texture)
-                            .max_size(vec2(ui.available_width(), 124.))
-                            .sense(Sense::click()),
-                    )
-                    .clicked()
-            {
-                d.visit("references")
-            }
-            if items.len() > 1 {
-                ui.horizontal_wrapped(|ui| {
-                    if inline {
-                        ui.allocate_ui(vec2(ui.available_width() - 100., 0.), |ui| {
-                            edit(d, ui, i, "name", "名前");
-                        });
-                    }
-                    for (label, to) in [("上へ", idx.checked_sub(1)), ("下へ", Some(idx + 1))] {
-                        if let Some(j) = to.filter(|j| *j < items.len())
-                            && ui.small_button(label).clicked()
-                        {
-                            d.apply_ops(vec![
-                                Op::Set(i.id.at("order"), V::Int(order(&items[j]))),
-                                Op::Set(items[j].id.at("order"), V::Int(order(i))),
-                            ]);
-                        }
-                    }
-                });
+        if let Some((id, value, focus)) = &mut s.rename
+            && *id == i.id
+        {
+            name_visible = true;
+            let field = ui.place(
+                name_rect,
+                TextEdit::singleline(value)
+                    .id_salt(("reference-name", i.id))
+                    .desired_width(name_rect.width()),
+            );
+            ui.ctx()
+                .accesskit_node_builder(field.id, |n| n.set_label("名前"));
+            if *focus {
+                creation::select(&field, value.chars().count());
+                hit.scroll_to_me(None);
+                *focus = false;
+            } else if ui.input(|i| i.key_pressed(Key::Escape)) {
+                s.rename = None;
+            } else if field.lost_focus() || field.clicked_elsewhere() {
+                if *value != text(i, "name") {
+                    d.apply_ops(vec![Op::Set(i.id.at("name"), V::Text(value.clone()))]);
+                }
+                s.rename = None;
             }
         }
         for (n, reason) in group {
@@ -675,9 +750,7 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
                 let open = ui
                     .horizontal_wrapped(|ui| {
                         if expanded
-                            && selected
                             && text(i, "type") == "image"
-                            && let Some(pic) = &s.frame
                             && let Some(V::Points(points)) = n.values.get("region")
                             && !points.is_empty()
                             && points.iter().flatten().all(|v| (0.0..=1.0).contains(v))
@@ -689,18 +762,27 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
                             let uv = crop
                                 .expand(0.055)
                                 .intersect(Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)));
-                            let size = uv.size() * pic.texture.resolution_vec2();
-                            let scale = (ui.available_width().min(128.) / size.x).min(78. / size.y);
-                            if ui
-                                .add(
-                                    Image::new(&pic.texture)
-                                        .uv(uv)
-                                        .maintain_aspect_ratio(false)
-                                        .fit_to_exact_size(size * scale)
-                                        .sense(Sense::click()),
-                                )
-                                .clicked()
-                            {
+                            let (area, hit) = ui.allocate_exact_size(
+                                vec2(ui.available_width().min(128.), 78.),
+                                Sense::click(),
+                            );
+                            let texture = s
+                                .frame
+                                .as_ref()
+                                .filter(|_| selected)
+                                .map(|pic| &pic.texture)
+                                .or(thumbnail.as_ref());
+                            if let Some(texture) = texture {
+                                let size = uv.size() * texture.resolution_vec2();
+                                let scale = (area.width() / size.x).min(area.height() / size.y);
+                                ui.painter().image(
+                                    texture.id(),
+                                    Rect::from_center_size(area.center(), size * scale),
+                                    uv,
+                                    Color32::WHITE,
+                                );
+                            }
+                            if hit.clicked() {
                                 s.recall(d.editor.project(), n);
                             }
                             if ui.available_width() < 200. {
@@ -822,6 +904,69 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
                     }
                 }
             });
+        }
+    }
+    // 絞り込みで見えない行に F2 の入力待ちを残さない。
+    if !name_visible {
+        s.rename = None;
+    }
+    if let Some(id) = s.moving {
+        let (pointer, release, cancel) = ui.input(|i| {
+            (
+                i.pointer.interact_pos(),
+                i.pointer.primary_released(),
+                !i.focused || i.key_pressed(Key::Escape),
+            )
+        });
+        let clip = ui.clip_rect();
+        if !cancel
+            && !release
+            && let Some(p) = pointer.filter(|p| clip.contains(*p))
+        {
+            let speed = (clip.top() + 22. - p.y).max(0.) - (p.y - clip.bottom() + 22.).max(0.);
+            if speed != 0. {
+                ui.scroll_with_delta(vec2(0., speed));
+                ui.ctx().request_repaint();
+            }
+        }
+        if !cancel
+            && let Some(p) = pointer.filter(|p| ui.clip_rect().contains(*p))
+            && let Some((idx, rect)) = rows.iter().find(|(_, r)| {
+                r.expand2(vec2(0., ui.spacing().item_spacing.y / 2.))
+                    .contains(p)
+            })
+            && let Some(from) = items.iter().position(|item| item.id == id)
+        {
+            let after = p.y >= rect.center().y;
+            let slot = *idx + usize::from(after);
+            let to = slot - usize::from(slot > from);
+            let gap = ui.spacing().item_spacing.y / 2.;
+            let y = if after {
+                rect.bottom() + gap
+            } else {
+                rect.top() - gap
+            };
+            let y = y.clamp(clip.top(), clip.bottom().max(clip.top()));
+            ui.painter().hline(rect.x_range(), y, Stroke::new(3., RED));
+            if release && from != to {
+                // 移動区間の資料も一緒に動かし、一回の取り消しで全て戻す。
+                let range = from.min(to)..=from.max(to);
+                let mut ids: Vec<_> = items[range.clone()].iter().map(|item| item.id).collect();
+                if from < to {
+                    ids.rotate_left(1);
+                } else {
+                    ids.rotate_right(1);
+                }
+                d.apply_ops(
+                    ids.into_iter()
+                        .zip(&items[range])
+                        .map(|(id, item)| Op::Set(id.at("order"), V::Int(order(item))))
+                        .collect(),
+                );
+            }
+        }
+        if cancel || release || !ui.input(|i| i.pointer.primary_down()) {
+            s.moving = None;
         }
     }
     found |= shared(d, s, ui, &shown);
