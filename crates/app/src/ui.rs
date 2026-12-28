@@ -1084,6 +1084,8 @@ impl Studio {
         }
         d.view_refresh(ui);
         if d.refresh {
+            #[cfg(feature = "replay")]
+            let _composition = replay::brush::timer(1);
             let mut texture = d.texture;
             let p = d.displayed();
             let preview = d.opacity.map(|v| p.preview_opacity(v));

@@ -3,14 +3,17 @@ import path from 'node:path';
 import {spawn,execFileSync} from 'node:child_process';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
+import {brushBuild} from './brush-hook.mjs';
+import {cpu,report} from './brush-report.mjs';
 process.chdir(fileURLToPath(new URL('..',import.meta.url)));
 
 const features=['p0','scene','drawing','motion','nodes','references','compare'];
 const args=process.argv.slice(2);
 const name=args[0]?.toLowerCase();
 const selected=/^f[1-6]$/.test(name)?features[Number(name[1])]:name;
-if(args.length>1 || (args.length && !features.includes(selected))){
- throw Error('機能を一つ指定してください。'+features.join(', ')+' または F1〜F6');
+const brush=selected==='brush';
+if(args.length>1 || (args.length && !brush && !features.includes(selected))){
+ throw Error('機能を一つ指定してください。'+features.join(', ')+', brush または F1〜F6');
 }
 fs.mkdirSync('target/replay',{recursive:true});
 const root=fs.mkdtempSync(path.resolve('target/replay/run-'));
@@ -19,17 +22,23 @@ const buildEnv={...process.env,TEMP:root,TMP:root,APPDATA:root,LOCALAPPDATA:root
  THEORENDERER_SHELF:path.join(root,'clips'),THEORENDERER_KEYS:path.join(root,'Theo'),THEORENDERER_CONFIG:path.join(root,'config'),THEORENDERER_PROJECTS:path.join(root,'projects')};
 delete buildEnv.THEORENDERER_WARP;
 delete buildEnv.THEORENDERER_REPLAY_PENDING;
-execFileSync('cargo',['build','--release','--offline','--locked','--features','replay'],{env:buildEnv,stdio:'inherit',windowsHide:true});
+execFileSync('cargo',['build','--release','--offline','--locked','--features','replay',...(brush?brushBuild(root):[])],{env:buildEnv,stdio:'inherit',windowsHide:true});
 const exe=path.join(root,'theorenderer.exe');
 fs.copyFileSync('target/release/theorenderer.exe',exe);
 if(!fs.readFileSync(exe).includes('THEORENDERER_REPLAY'))throw Error('replay feature missing');
 const start=Date.now();
 for(const feature of selected?[selected]:features){
- const dir=feature==='p0'?root:path.join(root,feature);
+ const dir=feature==='p0'||brush?root:path.join(root,feature);
  fs.mkdirSync(dir,{recursive:true});
  const env={...buildEnv,THEORENDERER_SHELF:path.join(dir,'clips'),THEORENDERER_KEYS:path.join(dir,'Theo'),THEORENDERER_CONFIG:path.join(dir,'config'),
   THEORENDERER_PROJECTS:path.join(dir,'projects')};
- await run(dir,env,feature);
+ if(brush){
+  const begin=cpu();
+  let reason;
+  try { reason=await run(dir,env,feature); }
+  catch(e){ reason=e.message; throw e; }
+  finally { report(dir,begin,reason); }
+ } else await run(dir,env,feature);
 }
 fs.writeFileSync(path.join(root,'elapsed-ms'),String(Date.now()-start));
 
@@ -52,13 +61,18 @@ async function run(root,env,feature){
     if(next&&step!==next){step=next;deadline=performance.now()+stepTimeoutMs;console.log(phase,step)}
    }
    if(kill&&fs.existsSync(file('kill'))){killed=child.kill();break}
-   if(performance.now()>deadline){child.kill();await exit;throw Error(phase+' timeout '+(step||'最初の操作記録を待機中'))}
+   if(brush && Date.now()-start>=295000){
+    child.kill();await exit;
+    return '時間上限。完了した線のみ集計。最後の進行状況 '+step;
+   }
+   if(!brush&&performance.now()>deadline){child.kill();await exit;throw Error(phase+' timeout '+(step||'最初の操作記録を待機中'))}
    await sleep(20);
   }
   const code=await exit;
   if(kill?!killed:code!==0||!fs.existsSync(file('close')))throw Error(phase+' '+step+' exit '+code);
   console.log(phase,fs.readFileSync(file('gpu'),'utf8'),Date.now()-start,'ms');
  }
+ if(brush) return;
  const required=p0?['edit-brush','edit-erase','edit-settings','edit-create','edit-work-100','edit-work-150','final-list','saved-opened']:[feature+'-start'];
  if(feature==='compare'){
   for(const name of ['ask-before','ask','ask-narrow','ask-wait','ask-wait-narrow','ask-reply','ask-reply-narrow','ask-pair-narrow']) required.push('compare-'+name);

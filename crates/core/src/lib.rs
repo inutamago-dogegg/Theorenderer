@@ -211,6 +211,47 @@ fn initial() -> Workspace {
     Workspace::new(1)
 }
 impl Project {
+    #[cfg(feature = "replay")]
+    pub fn brush_scene(width: u32, height: u32, count: usize) -> Self {
+        let mut editor = Editor::new(Self::new("波紋".into(), width, height).unwrap());
+        for n in 1..count {
+            editor.edit(Edit::Add(format!("波紋 {n}"))).unwrap();
+        }
+        let mut p = editor.project;
+        for (i, layer) in p.layers.iter_mut().enumerate() {
+            let n = i as u32;
+            layer.opacity = 255 - 20 * i as u8;
+            layer.blend = [Blend::Normal, Blend::Screen, Blend::Multiply][i % 3];
+            for ty in 0..height.div_ceil(SIDE) {
+                for tx in 0..width.div_ceil(SIDE) {
+                    let mut pixels = vec![[0; 4]; (SIDE * SIDE) as usize];
+                    for (j, pixel) in pixels.iter_mut().enumerate() {
+                        let x = tx * SIDE + j as u32 % SIDE;
+                        let y = ty * SIDE + j as u32 / SIDE;
+                        if x < width && y < height {
+                            let r = x.abs_diff(width / 3 + n * 47).pow(2)
+                                + y.abs_diff(height / 2 + n * 23).pow(2);
+                            let band = (r.isqrt() % 96) as u8;
+                            if n == 0 || band > 12 {
+                                *pixel = [
+                                    30 + band,
+                                    80 + n as u8 * 12,
+                                    210 - band,
+                                    if n == 0 { 255 } else { 100 + band },
+                                ];
+                            }
+                        }
+                    }
+                    layer
+                        .tiles
+                        .insert((u64::from(ty) << 32) | u64::from(tx), Arc::new(pixels));
+                }
+            }
+        }
+        p.workspace.selected = p.layers[count.saturating_sub(4)].id;
+        p
+    }
+
     pub fn new(name: String, width: u32, height: u32) -> Result<Self, &'static str> {
         if name.trim().is_empty()
             || width == 0

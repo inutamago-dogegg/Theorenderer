@@ -1016,6 +1016,10 @@ impl Doc {
                 (source - image.min) / zoom,
             )
         };
+        #[cfg(feature = "replay")]
+        let _pen = super::replay::brush::timer(0);
+        #[cfg(feature = "replay")]
+        let was_painting = self.painting;
         if inside && pressed && !self.panning && image.contains(pos) {
             let point = point();
             self.commit_name();
@@ -1060,6 +1064,10 @@ impl Doc {
                     self.changed()
                 }
             }
+        }
+        #[cfg(feature = "replay")]
+        if was_painting != self.painting || (self.painting && delta != Vec2::ZERO) {
+            super::replay::brush::accepted();
         }
         if self.refresh {
             ui.ctx().request_repaint()
@@ -1281,6 +1289,8 @@ impl TabViewer for Doc {
     }
     fn ui(&mut self, ui: &mut Ui, t: &mut Tab) {
         if let Some(p) = REG.panes.iter().find(|p| p.tab == *t) {
+            #[cfg(feature = "replay")]
+            let _pane = (*t != Tab::Canvas).then(|| super::replay::brush::timer(2));
             self.receive(ui, t);
             (p.draw)(self, ui)
         }

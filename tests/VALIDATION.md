@@ -143,6 +143,8 @@ Windows x64 10.0.26300、NVIDIA GeForce RTX 4080 SUPER、Direct3D 12、eframe 0.
 
 ## 筆の入力から描画指示まで
 
+大きな作品で線が筆についてくるかを測るには、実ウィンドウを隠さずに `node tests/replay.mjs brush` を実行する。通常の通しには含めない。実行時だけ `target/replay/run-*` に egui-wgpu の計測用コピーを作り、同じ場所の `brush.md` と `brush.json` に入力から表示指示とGPU完了通知までを記録する。機器の待ちと画面が光るまでの時間は含まない。
+
 実GPUで THEORENDERER_WARP を指定せず `cargo run --release --offline --locked --example latency` を実行。各条件で43回、最初の3回を除き40回を計測。x=200 から232までの一筆を y=200 から毎回8画素ずらし、Editor::begin の直前から line、finish、Renderer::screen が描画をキューに送って戻るまでを測る。中央値は昇順の20・21番目の平均、p95 は38番目。画面提示、GPU の完了、ペン機器の入力待ち、保存は含まない。
 
 | 作品 | 太さ | 中央値 (ms) | p95 (ms) |

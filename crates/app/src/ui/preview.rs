@@ -201,6 +201,11 @@ pub(super) struct LayerImages {
     worker: Option<Receiver<(u64, ColorImage)>>,
 }
 impl LayerImages {
+    #[cfg(feature = "replay")]
+    pub(super) fn settled(&self, revision: u64) -> bool {
+        self.worker.is_none() && self.current.is_some_and(|(r, _)| r == revision)
+    }
+
     pub fn update(&mut self, ctx: &Context, p: &Project, rev: u64) {
         if let Some(rx) = &self.worker {
             match rx.try_recv() {

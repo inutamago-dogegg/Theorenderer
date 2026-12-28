@@ -1,0 +1,17 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {observations,stats} from './brush-report.mjs';
+
+test('線が見える前の表示や隠れたコマで入力の待ち時間を打ち切らない',()=>{
+ const rows=observations({previous:-10,saved:70,thumbnail:60,frames:[
+  {input:0,phase:'first',shown:0,present:5,gpu:7},
+  {input:10,phase:'move',shown:1,present:null,gpu:null},
+  {input:20,phase:'release',shown:2,present:34,gpu:38},
+  {input:40,phase:'after',shown:3,present:50,gpu:54}
+ ]});
+ const points=rows.filter(x=>x.display!=null);
+ assert.deepEqual(points.map(x=>[x.display,x.gpu]),[[34,38],[24,28],[30,34]]);
+ assert.deepEqual(stats(points.map(x=>x.display)),{
+  n:3,median:30,p95:34,max:34,over16:100,over33:100/3
+ });
+});
