@@ -34,6 +34,24 @@ fn files(root: &Path, entry: &str, m: &Manifest) -> Result<BTreeSet<PathBuf>> {
     }
     Ok(out)
 }
+// 作品を開いている間だけ比べる値で、保存する照合値ではない。画素の束は大きいので、全部を読みつつ速く求める。
+fn fingerprint(path: &Path) -> Result<String> {
+    use std::{hash::Hasher, io::Read};
+    let mut file = File::open(path)?;
+    let mut hash = std::hash::DefaultHasher::new();
+    let mut buf = vec![0; 1 << 20];
+    let mut len = 0u64;
+    loop {
+        let n = match file.read(&mut buf) {
+            Ok(0) => return Ok(format!("{len}:{:016x}", hash.finish())),
+            Ok(n) => n,
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        hash.write(&buf[..n]);
+        len += n as u64;
+    }
+}
 pub(super) type Watched = BTreeMap<PathBuf, Option<String>>;
 pub(super) fn watch(root: &Path) -> Result<Watched> {
     let mut out = Watched::new();
@@ -66,7 +84,7 @@ pub(super) fn watch(root: &Path) -> Result<Watched> {
                         .ok()
                         .map(|m| format!("{}:{:?}", m.len(), m.modified().ok()))
                 } else {
-                    fs::read(&file).ok().map(|data| digest(&data))
+                    fingerprint(&file).ok()
                 };
                 out.insert(file, stamp);
             }
@@ -122,4 +140,54 @@ pub(super) fn archive(root: &Path, saved: &Manifest, generation: u64) -> Result<
         File::open(&dir)?.sync_all()?;
     }
     replace_entry(&dir, root, "legacy-v1")
+}
+
+// 長さも更新日時も変えずに画素の束の最後だけを書き換えても、上書きせずに止まる。
+#[test]
+fn changed_pixels_stop_saving() -> Result<()> {
+    let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
+    fs::create_dir_all(&target)?;
+    let root = target
+        .canonicalize()?
+        .join(format!("guard-{}", std::process::id()));
+    let mut editor = Editor::new(Project::new("見張り".into(), 640, 640).unwrap());
+    let id = editor.project().layers()[0].uid();
+    let tiles = (0..100u64)
+        .map(|i| {
+            (
+                (i / 10) << 32 | i % 10,
+                Arc::new(vec![[9, 9, 9, 255]; 4096]),
+            )
+        })
+        .collect();
+    editor.manual(vec![Op::PatchTiles(id, tiles)]).unwrap();
+    let writer = Writer::new(root.clone());
+    let save = |mode| {
+        writer
+            .submit(editor.project(), mode)
+            .recv()
+            .map_err(Error::other)?
+    };
+    save(Mode::Create)?;
+    save(Mode::Save)?;
+    let entry = fs::read(root.join("project.json"))?;
+    let pack = root.join("theorenderer-1.tiles");
+    let original = fs::read(&pack)?;
+    assert!(original.len() > 1 << 20);
+    let time = fs::metadata(&pack)?.modified()?;
+    let replace = |data: &[u8]| {
+        fs::write(&pack, data)?;
+        File::options().write(true).open(&pack)?.set_modified(time)
+    };
+    let mut changed = original.clone();
+    *changed.last_mut().unwrap() ^= 1;
+    replace(&changed)?;
+    for mode in [Mode::Save, Mode::Recovery] {
+        assert_eq!(save(mode).unwrap_err().to_string(), CONFLICT);
+    }
+    assert_eq!(fs::read(root.join("project.json"))?, entry);
+    replace(&original)?;
+    save(Mode::Save)?;
+    drop(writer);
+    fs::remove_dir_all(root)
 }
