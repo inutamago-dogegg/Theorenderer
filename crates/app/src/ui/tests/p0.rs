@@ -196,16 +196,26 @@ fn switch_and_create_resume() {
     assert_eq!(pixel(&h), 255);
     key(&mut h, Key::E);
     stroke(&mut h);
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.editor.workspace().brush.diameter = 37.;
     click(&mut h, "新しい作品");
     wait(&mut h, |s| s.dialog == Some(Dialog::New));
+    (h.state_mut().width, h.state_mut().height) = (640, 360);
     h.event(Event::Text("あさ".into()));
     h.run_steps(2);
     click(&mut h, "「あさ」を作成");
     wait(&mut h, |s| s.doc.is_some());
-    assert_eq!(doc(&h).editor.project().name, "あさ");
+    let p = doc(&h).editor.project();
+    assert_eq!(p.name, "あさ");
+    assert_eq!(
+        (p.workspace.brush.diameter, p.workspace.brush.erase),
+        (37., false)
+    );
     h.state_mut().open(first.clone());
     wait(&mut h, |s| s.doc.as_ref().unwrap().path == first);
     assert_eq!(pixel(&h), 0);
+    h.state_mut().new_dialog();
+    assert_eq!((h.state().width, h.state().height), (640, 360));
 }
 #[test]
 fn quit_drains_old_writes_and_last_stroke() {
