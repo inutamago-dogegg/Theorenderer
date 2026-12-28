@@ -431,11 +431,18 @@ fn picture_harness() -> H {
 }
 
 fn picture_harness_with(image: ColorImage) -> H {
+    let mut h = picture_window(&super::compare::landscape());
+    paste_art(&mut h, image);
+    assert_eq!(doc(&h).saved_at, "2026/01/01  12:00");
+    h.run_steps(4);
+    h
+}
+
+fn picture_window(p: &Project) -> H {
     let path = root();
     let dir = path.join("夕暮れ");
-    let p = super::compare::landscape();
     storage::Writer::new(dir.clone())
-        .submit(&p, Mode::Create)
+        .submit(p, Mode::Create)
         .recv()
         .unwrap()
         .unwrap();
@@ -464,10 +471,82 @@ fn picture_harness_with(image: ColorImage) -> H {
             items: vec![],
             unreadable: vec![],
         }));
-    paste_art(&mut h, image);
-    assert_eq!(doc(&h).saved_at, "2026/01/01  12:00");
-    h.run_steps(4);
     h
+}
+
+#[test]
+fn references_two_windows_png() {
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/references");
+    fs::create_dir_all(&out).unwrap();
+    let mut image = art();
+    image[(0, 0)] = Color32::from_rgb(75, 88, 123);
+    let mut left = picture_harness_with(image);
+    click(&mut left, "言葉を添える");
+    click(&mut left, "光");
+    click(&mut left, "ここを残す");
+    ctrl(&mut left, Key::S);
+    idle(&mut left);
+    let mut right = picture_window(doc(&left).editor.project());
+    for (h, memo) in [(&mut left, "水面の光"), (&mut right, "空の光")] {
+        let d = h.state_mut().doc.as_mut().unwrap();
+        let id = d.editor.project().items(Kind::Note).next().unwrap().id;
+        d.apply_ops(vec![theo_core::Op::Set(
+            id.at("memo"),
+            Value::Text(memo.into()),
+        )]);
+        ctrl(h, Key::S);
+    }
+    for (side, h, memo) in [
+        ("left", &mut left, "水面の光"),
+        ("right", &mut right, "空の光"),
+    ] {
+        idle(h);
+        assert!(doc(h).error.is_empty(), "{}", doc(h).error);
+        scroll_click(h, &format!("光　{memo}"));
+        wait(h, |app| app.doc.as_ref().unwrap().state.references.loaded());
+        for (size, width) in [("wide", 1280.), ("narrow", 620.)] {
+            h.set_size(vec2(width, 800.));
+            h.hover_at(pos2(2., 2.));
+            h.run_steps(15);
+            drain(h);
+            h.render()
+                .unwrap()
+                .save(out.join(format!("shared-{side}-{size}.png")))
+                .unwrap();
+        }
+    }
+
+    // 棚から読み直したときは、保存の順によらず両方の文を読める。
+    let p = doc(&left).editor.project();
+    let clip = storage::clips::clip_id(p, p.items(Kind::Reference).next().unwrap()).unwrap();
+    let mut h = picture_window(&super::compare::landscape());
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let (_, ops) = storage::clips::take(d.editor.project(), &clip).unwrap();
+    d.apply_ops(ops);
+    h.run_steps(8);
+    let note = doc(&h).editor.project().items(Kind::Note).next().unwrap();
+    let Value::Text(memo) = &note.values["memo"] else {
+        panic!("感想がありません");
+    };
+    assert!(matches!(
+        memo.as_str(),
+        "水面の光\n\n空の光" | "空の光\n\n水面の光"
+    ));
+    let label = format!("光　{memo}");
+    scroll_click(&mut h, &label);
+    wait(&mut h, |app| {
+        app.doc.as_ref().unwrap().state.references.loaded()
+    });
+    for (size, width) in [("wide", 1280.), ("narrow", 620.)] {
+        h.set_size(vec2(width, 800.));
+        h.hover_at(pos2(2., 2.));
+        h.run_steps(15);
+        drain(&h);
+        h.render()
+            .unwrap()
+            .save(out.join(format!("shared-merged-{size}.png")))
+            .unwrap();
+    }
 }
 
 #[test]
@@ -523,15 +602,12 @@ fn references_save_notices_png() {
     for (name, message) in [
         (
             "changed",
-            "続きを自動保存できません。ほかの画面で資料が変わりました。入力は残っています。内容を確認して、もう一度保存してください",
+            "続きを自動保存できません。ほかの画面で資料が変わりました。\n入力は残っています。内容を確認して、もう一度保存してください",
         ),
-        (
-            "busy",
-            "続きを自動保存できません。ほかの画面で資料を保存中です。入力は残っています。少し待ってから保存してください",
-        ),
+        ("busy", storage::clips::PENDING_MESSAGE),
         (
             "limit",
-            "続きを自動保存できません。資料の情報が8 MiBを超えました。入力は残っています。囲みや測定結果の量を確認してください",
+            "続きを自動保存できません。資料の情報が8 MiBを超えました。\n入力は残っています。囲みや測定結果の量を確認してください",
         ),
         ("import", ""),
     ] {
@@ -547,7 +623,7 @@ fn references_save_notices_png() {
         } else {
             let rect = h.get_by_label(message).rect();
             assert!(rect.left() >= 0. && rect.right() <= 620. && rect.bottom() <= 800.);
-            assert!(rect.height() > 23.);
+            assert!(rect.height() > 23., "{name}: {rect:?}");
         }
         drain(&h);
         h.render()

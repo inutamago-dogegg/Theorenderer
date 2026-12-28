@@ -12,15 +12,11 @@ pub(super) enum Loaded {
     Mismatch,
     Work(Vec<Op>, String),
     WorkError,
-    Visibility(bool),
+    Visibility(io::Result<()>),
     None,
 }
 pub(super) fn visibility(id: String, show: bool) -> Job {
-    thread::spawn(move || {
-        Ok(Loaded::Visibility(
-            storage::clips::visibility(&id, show).is_ok(),
-        ))
-    })
+    thread::spawn(move || Ok(Loaded::Visibility(storage::clips::visibility(&id, show))))
 }
 fn import(d: &mut Doc, path: PathBuf) {
     let gif = path
@@ -337,8 +333,12 @@ pub(super) fn poll(d: &mut Doc, ui: &Ui) {
             let s = &mut d.state.references;
             s.shelf = None;
             s.listing = None;
-            if !ok {
-                s.message = "資料棚を変更できませんでした".into();
+            if let Err(e) = ok {
+                s.message = if storage::clips::busy(&e) {
+                    "棚の表示をまだ変えられていません。少し待ってからもう一度お試しください".into()
+                } else {
+                    "資料棚を変更できませんでした".into()
+                };
             }
             ui.ctx().request_repaint();
         }
