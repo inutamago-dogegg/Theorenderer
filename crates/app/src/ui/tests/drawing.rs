@@ -157,7 +157,7 @@ fn drawing_workflow() {
 }
 fn drawing_screen(ui: &mut Ui, studio: &mut Studio) {
     if let Some(doc) = &mut studio.doc {
-        doc.saved_at = "2026/01/01 09:00".into();
+        doc.saved_at = date();
     }
     studio_ui(ui, studio);
 }

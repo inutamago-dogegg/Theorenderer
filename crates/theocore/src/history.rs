@@ -28,7 +28,7 @@ pub(crate) use branches::Target;
 pub use branches::{Addition, Branch, BranchError};
 mod imports;
 mod objects;
-pub use objects::{Change, Hit, ObjectEvent, Occurrence, Search, SearchStep, Take};
+pub use objects::{Change, Hit, ObjectEvent, Occurrence, Recent, Search, SearchStep, Take};
 mod locking;
 #[path = "history/maintenance.rs"]
 mod maintenance;
@@ -133,7 +133,8 @@ struct Session {
     last: Mutex<Option<LastRecord>>,
     pending: Mutex<Option<Point>>,
     /// 記録できなかった形と、そのときの案。
-    deferred: Mutex<Option<(Option<String>, Files)>>,
+    /// ロックを取れずに後回しにした形。案ごとに、一番新しい物を一つ持つ。
+    deferred: Mutex<Vec<(Option<String>, Files)>>,
 }
 
 struct LastRecord {
@@ -144,6 +145,7 @@ struct LastRecord {
 
 /// 保存とは独立した読み取り用の写し。
 pub struct Reader {
+    points: Mutex<std::collections::VecDeque<Arc<Point>>>,
     branch: Option<String>,
     dir: PathBuf,
     ephemeral: fn(&str) -> bool,
@@ -212,7 +214,7 @@ impl History {
             branch: Mutex::new(None),
             last: Mutex::new(None),
             pending: Mutex::new(None),
-            deferred: Mutex::new(None),
+            deferred: Mutex::new(Vec::new()),
         }))
     }
     #[cfg(feature = "store")]
@@ -372,16 +374,26 @@ impl History {
     /// 編集後に間隔を見て自動で記録する。
     /// ロックや自動記録に失敗すると Err。
     pub fn auto(&self, raw: &Files) -> Result<String> {
-        let result = self.auto_inner(raw);
+        self.auto_with(raw, || None)
+    }
+    pub(crate) fn auto_with(
+        &self,
+        raw: &Files,
+        read: impl FnOnce() -> Option<Files>,
+    ) -> Result<String> {
+        let result = self.auto_inner(raw, read);
         if matches!(result, Err(Error::Busy(..))) {
-            *self.0.deferred.lock().unwrap() = Some((self.branch(), raw.clone()));
+            let branch = self.branch();
+            let mut deferred = self.0.deferred.lock().unwrap();
+            deferred.retain(|(b, _)| *b != branch);
+            deferred.push((branch, raw.clone()));
         }
         result
     }
-    fn auto_inner(&self, raw: &Files) -> Result<String> {
+    fn auto_inner(&self, raw: &Files, read: impl FnOnce() -> Option<Files>) -> Result<String> {
         self.check_busy()?;
         let branch = self.branch();
-        if self.0.pending.lock().unwrap().is_none() && self.0.deferred.lock().unwrap().is_none() {
+        if self.0.pending.lock().unwrap().is_none() && self.0.deferred.lock().unwrap().is_empty() {
             let mut last = self.0.last.lock().unwrap();
             if let Some(record) = last.as_mut()
                 && Some(&record.branch) == branch.as_ref()
@@ -393,38 +405,61 @@ impl History {
                 }
             }
         }
-        self.capture(raw, Reason::Auto, None, true)
+        self.capture(raw, Reason::Auto, None, true, read)
     }
 
     /// 間隔によらず今の形を残す。名前があれば時点に付ける。
     /// ロック、時点や名前の書き込みに失敗すると Err。
     pub fn save(&self, raw: &Files, reason: Reason, name: Option<String>) -> Result<String> {
-        self.capture(raw, reason, name, false)
+        self.capture(raw, reason, name, false, || None)
     }
     fn flush_deferred(&self, d: &mut Disk) -> Result<()> {
-        let deferred = self.0.deferred.lock().unwrap().take();
-        if let Some((branch, raw)) = deferred
-            && let Err(e) = self.record_in(
-                d,
-                branch.clone().or_else(|| self.branch()),
-                &raw,
-                Reason::Auto,
-                None,
-            )
-        {
-            self.0.deferred.lock().unwrap().get_or_insert((branch, raw));
-            return Err(e);
+        // 書けた物から外す。途中で失敗しても、残りは次の機会まで持ち続ける。
+        loop {
+            let Some((branch, raw)) = self.0.deferred.lock().unwrap().first().cloned() else {
+                return Ok(());
+            };
+            let to = branch.clone().or_else(|| self.branch());
+            self.record_in(d, to, &raw, Reason::Auto, None)?;
+            self.0
+                .deferred
+                .lock()
+                .unwrap()
+                .retain(|(b, files)| *b != branch || *files != raw);
         }
-        Ok(())
     }
-    fn capture(
+    /// 後回しにした形があるか。
+    #[cfg(feature = "store")]
+    pub(crate) fn has_deferred(&self) -> bool {
+        !self.0.deferred.lock().unwrap().is_empty()
+    }
+    /// 後回しにした形だけを、ロックを持ったまま残す。
+    #[cfg(feature = "store")]
+    pub(crate) fn record_deferred(&self, _lock: File) -> Result<()> {
+        let mut d = self.load(false)?;
+        self.flush_deferred(&mut d)
+    }
+    pub(crate) fn capture(
         &self,
         raw: &Files,
         reason: Reason,
         name: Option<String>,
         use_interval: bool,
+        read: impl FnOnce() -> Option<Files>,
     ) -> Result<String> {
-        let _lock = self.lock()?;
+        let lock = self.lock()?;
+        self.capture_locked(lock, raw, reason, name, use_interval, read)
+    }
+    /// `read` もロックを持ったまま呼ぶ。Store につないだ履歴のロックは、作品の保存と同じ物。
+    pub(crate) fn capture_locked(
+        &self,
+        _lock: File,
+        raw: &Files,
+        reason: Reason,
+        name: Option<String>,
+        use_interval: bool,
+        read: impl FnOnce() -> Option<Files>,
+    ) -> Result<String> {
         let mut d = self.load(false)?;
         self.flush_deferred(&mut d)?;
         if use_interval && self.0.pending.lock().unwrap().is_none() {
@@ -458,7 +493,8 @@ impl History {
                 return Ok(p.id.clone());
             }
         }
-        self.record(&mut d, raw, reason, name)
+        let current = read();
+        self.record(&mut d, current.as_ref().unwrap_or(raw), reason, name)
     }
 
     fn store_pack(&self, d: &mut Disk, id: &str, files: &Files, raw: &Files) -> Result<()> {
@@ -680,6 +716,7 @@ impl History {
         // 新しい版の時点があっても、読める物は見せる。
         let disk = self.0.verification.collect(disk);
         Ok(Reader {
+            points: Mutex::default(),
             branch: self.branch(),
             dir: self.0.dir.clone(),
             ephemeral: self.0.ephemeral,
@@ -871,6 +908,18 @@ impl Prepared {
     }
 }
 impl Reader {
+    fn point(&self, id: &str) -> Result<Arc<Point>> {
+        let mut points = self.points.lock().unwrap();
+        let point = if let Some(i) = points.iter().position(|p| p.id == id) {
+            points.remove(i).unwrap()
+        } else {
+            Arc::new(self.disk.point(&self.dir, id)?)
+        };
+        points.push_front(Arc::clone(&point));
+        points.truncate(4);
+        Ok(point)
+    }
+
     /// 時刻順に時点と名前を返す。時刻の読めない時点は、番号が一つ前の時点の次に置く。
     pub fn list(&self) -> Vec<Entry> {
         let c = &self.disk.catalog;
@@ -906,7 +955,8 @@ impl Reader {
     /// 指定した名前の原文を読む。None なら全部。
     /// 指定時点や必要な束を読めなければ Err。
     pub fn read(&mut self, id: &str, names: Option<&BTreeSet<String>>) -> Result<Files> {
-        self.disk.get(&self.dir, id, names)
+        let point = self.point(id)?;
+        self.disk.contents(&self.dir, &point, names)
     }
     /// 履歴がまだ一度も作られていないか。
     pub fn missing(&self) -> bool {
@@ -915,24 +965,32 @@ impl Reader {
     /// 時点にある名前だけを返す。中身の束は読まない。
     /// 時点がない場合や記録を読めない場合は Err。
     pub fn names(&self, id: &str) -> Result<BTreeSet<String>> {
-        Ok(self.disk.point(&self.dir, id)?.files.into_keys().collect())
+        Ok(self.point(id)?.files.keys().cloned().collect())
     }
     /// 二時点、または時点と現在の原文で異なる名前を返す。
     /// 比較する時点や必要な束の情報がなければ Err。
     pub fn diff(&self, id: &str, other: Against<'_>) -> Result<BTreeSet<String>> {
         let find = |key: &str| {
             let c = &self.disk.catalog;
-            let p = self.disk.point(&self.dir, key)?;
+            let p = self.point(key)?;
             if p.files.values().any(|h| !c.packs.contains_key(h)) {
                 return Err(Error::Corrupt(key.into()));
             }
-            Ok(p.files)
+            Ok(p)
         };
         let a = find(id)?;
+        let (point, current);
         let b = match other {
-            Against::Point(key) => find(key)?,
-            Against::Current(raw) => hashes(self.ephemeral, raw),
+            Against::Point(key) => {
+                point = find(key)?;
+                &point.files
+            }
+            Against::Current(raw) => {
+                current = hashes(self.ephemeral, raw);
+                &current
+            }
         };
+        let a = &a.files;
         Ok(a.keys()
             .chain(b.keys())
             .filter(|k| a.get(*k) != b.get(*k))

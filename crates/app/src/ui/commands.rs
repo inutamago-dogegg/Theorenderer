@@ -70,7 +70,7 @@ impl Studio {
             }
             for (index, row) in self.bindings.rows().iter().enumerate() {
                 let id = row.id.as_str();
-                if matches!(id, "new" | "commands" | "delete-back" | "solo" | "fit")
+                if matches!(id, "new" | "commands" | "solo" | "fit")
                     || id == "undo" && !d.editor.can_undo()
                     || id == "redo" && !d.editor.can_redo()
                     || id == "paste" && !graph && !scopes.contains(&"clipboard")

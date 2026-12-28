@@ -231,13 +231,21 @@ fn local(time: SystemTime) -> String {
         t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute
     )
 }
+fn display_time(time: SystemTime) -> String {
+    if cfg!(test) || (cfg!(feature = "replay") && std::env::var_os("THEORENDERER_REPLAY").is_some())
+    {
+        "2026/01/01  12:00".into()
+    } else {
+        local(time)
+    }
+}
 fn date() -> String {
-    local(SystemTime::now())
+    display_time(SystemTime::now())
 }
 fn stamp(path: &std::path::Path) -> String {
     fs::metadata(path.join("project.json"))
         .and_then(|m| m.modified())
-        .map(local)
+        .map(display_time)
         .unwrap_or_default()
 }
 struct Gpu {
