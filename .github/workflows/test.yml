@@ -162,6 +162,7 @@ jobs:
         env:
           THEORENDERER_CONFIG: ${{ github.workspace }}/target/window/config
           THEORENDERER_PROJECTS: ${{ github.workspace }}/target/window/projects
+          THEORENDERER_SHELF: ${{ github.workspace }}/target/window/shelf
           THEORENDERER_REPLAY: ${{ github.workspace }}/target/window
           REPLAY_PHASE: window
         run: |
