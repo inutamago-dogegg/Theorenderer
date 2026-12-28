@@ -206,11 +206,15 @@ impl Reading {
             }
         }
         if self.entry.audio {
-            ui.label("音はまだ作品に置けません");
-            if ui
-                .add_enabled(self.opening.is_none(), Button::new("いつものアプリで聴く"))
+            let listen = ui.horizontal_wrapped(|ui| {
+                ui.label("音はまだ作品に置けません");
+                ui.add_enabled(
+                    self.opening.is_none(),
+                    Button::new(RichText::new("いつものアプリで聴く").strong()),
+                )
                 .clicked()
-            {
+            });
+            if listen.inner {
                 let entry = self.entry.clone();
                 let id = self.id.clone();
                 self.error = None;
@@ -222,11 +226,12 @@ impl Reading {
                 ui.label("音を開いています…");
             }
             if let Some(message) = self.error {
-                ui.label(message);
+                ui.add(Label::new(message).wrap());
             }
         } else {
             ui.add(Label::new(format!("{}　ここでは開けません", self.entry.kind)).wrap());
         }
+        ui.separator();
         if self.loading.is_some() || self.opening.is_some() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(50));
@@ -251,12 +256,14 @@ impl Reading {
         ScrollArea::vertical()
             .id_salt((&self.id, self.index))
             .show(ui, |ui| {
+                ui.set_max_width(ui.available_width().min(640.));
                 if let Some(page) = self.pages.get(self.index) {
                     for (i, line) in page.split("\n\n").enumerate() {
                         if self.index == 0 && i == 0 {
-                            ui.add(Label::new(RichText::new(line).heading()).wrap());
+                            ui.add(Label::new(RichText::new(line).heading().strong()).wrap());
+                            ui.add_space(4.);
                         } else {
-                            ui.add(Label::new(line).wrap());
+                            ui.add(Label::new(RichText::new(line).size(15.)).wrap());
                         }
                     }
                 } else {
