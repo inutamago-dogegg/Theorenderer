@@ -476,22 +476,29 @@ impl History {
                 && d.hands_free()
                 && self.pictures.drag.is_none()
                 && ui.ctx().dragged_id().is_none();
-            if ui
-                .add_enabled(
-                    enabled,
-                    Button::new(if busy {
-                        "戻しています…"
-                    } else {
-                        "この形に戻す"
-                    }),
-                )
-                .clicked()
-            {
+            // 「この形」が指す、右の絵の真下に置く。
+            let clicked = ui
+                .horizontal(|ui| {
+                    ui.add_space(ui.available_width() / 2.);
+                    ui.add_enabled(
+                        enabled,
+                        Button::new(if busy {
+                            "戻しています…"
+                        } else {
+                            "この形に戻す"
+                        }),
+                    )
+                    .clicked()
+                })
+                .inner;
+            if clicked {
                 self.start(d);
                 ui.ctx().request_repaint();
             }
         } else if self.selected.is_some() {
             ui.label(READING);
+        } else if self.entries.as_ref().is_some_and(|v| !v.is_empty()) {
+            ui.label("見たい形を選ぶと、今の絵と並びます。");
         }
     }
 }
