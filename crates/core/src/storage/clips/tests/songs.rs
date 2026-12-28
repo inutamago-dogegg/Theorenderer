@@ -87,6 +87,11 @@ fn flac_original_round_trips_without_transcoding() -> Result<()> {
 }
 
 pub(super) fn sample_song(period: u8) -> Result<(Scratch, Project)> {
+    let (dir, e) = song_editor(period)?;
+    Ok((dir, e.project().clone()))
+}
+
+fn song_editor(period: u8) -> Result<(Scratch, Editor)> {
     let dir = scratch()?;
     let path = dir.0.join("input.bin");
     fs::write(&path, wav(period))?;
@@ -104,7 +109,7 @@ pub(super) fn sample_song(period: u8) -> Result<(Scratch, Project)> {
         None,
     )?;
     e.manual(vec![Op::Create(n)]).map_err(Error::other)?;
-    Ok((dir, e.project().clone()))
+    Ok((dir, e))
 }
 
 #[test]
@@ -143,12 +148,12 @@ fn moved_original_keeps_interval_after_fps_change_and_reopen() -> Result<()> {
 
 #[test]
 fn undo_interval_edit_move_hide_and_delete() -> Result<()> {
-    let (_dir, p) = sample_song(17)?;
-    let mut e = Editor::new(p);
+    let (_dir, mut e) = song_editor(17)?;
     let before = e.project().item(N).unwrap().clone();
     e.undo();
     assert!(e.project().item(N).is_err());
     e.redo();
+    assert_eq!(e.project().item(N).unwrap(), &before);
     e.manual(vec![
         Op::Set(N.at("end"), Value::Time(0.75.into())),
         Op::Set(N.at("memo"), Value::Text("変更".into())),
