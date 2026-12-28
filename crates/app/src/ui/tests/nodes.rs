@@ -61,7 +61,7 @@ fn nodes_height() {
         let a = doc(&h).state.nodes.socket.expect("高さの接続点");
         assert!(a.y > doc(&h).rect.bottom());
         assert!(bounds.contains(a));
-        if size.x == 900. {
+        if size.x == 1280. {
             continue;
         }
         let b = a - vec2(105., 0.);
@@ -91,12 +91,12 @@ fn nodes_height() {
             f.values[&height].value,
             Value::Number(old.number().unwrap() + 1.)
         );
-        h.get_by_label("線を外す").click();
-        h.run_steps(4);
+        reveal(&mut h, "線を外す", bounds);
+        click(&mut h, "線を外す");
         let p = doc(&h).editor.project();
         assert!(!p.items(Kind::Wire).any(|w| w.address("to") == Ok(&height)));
         assert_eq!(p.read_value(&height).unwrap(), old);
-        h.state_mut().doc.as_mut().unwrap().editor.undo();
+        click(&mut h, shortcut!("元に戻す ", "Z"));
         assert!(
             doc(&h)
                 .editor
@@ -104,7 +104,7 @@ fn nodes_height() {
                 .items(Kind::Wire)
                 .any(|w| w.address("to") == Ok(&height))
         );
-        h.state_mut().doc.as_mut().unwrap().editor.redo();
+        click(&mut h, shortcut!("やり直す ", "Y"));
         assert!(
             !doc(&h)
                 .editor
@@ -823,8 +823,17 @@ fn join_picture() {
         .unwrap();
     assert!(!d.editor.project().layer(ink).unwrap().tiles().is_empty());
     let d = h.state_mut().doc.as_mut().unwrap();
+    // 中央に入る三角形が球の後ろに隠れないよう、先に球を横へ寄せる。
+    let x = ball.at("position.x");
+    let original_x = d.editor.project().read_value(&x).unwrap();
+    d.apply_ops(vec![Op::Set(x.clone(), Value::Number(1.5))]);
+    let before_import = output(&h);
+    let d = h.state_mut().doc.as_mut().unwrap();
     let file = path.join("三角.glb");
-    fs::write(&file, triangle_glb()).unwrap();
+    let triangle = triangle_glb();
+    let warnings = render::scene::Model::read(&triangle, 0, 0.).warnings;
+    assert!(warnings.is_empty(), "{warnings:?}");
+    fs::write(&file, triangle).unwrap();
     assert!(REG.route(
         d,
         &incoming::Target::Screen("scene"),
@@ -848,7 +857,17 @@ fn join_picture() {
         .find(|i| i.link("model").is_some())
         .unwrap()
         .id;
-    d.apply_ops(vec![Op::Set(model.at("position.x"), Value::Number(-1.6))]);
+    assert_eq!(
+        d.editor.project().read_value(&x).unwrap(),
+        Value::Number(1.5)
+    );
+    assert!(!d.editor.project().layer(ink).unwrap().tiles().is_empty());
+    assert!(before_import != output(&h), "三角形が絵に現れません");
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.apply_ops(vec![
+        Op::Set(x, original_x),
+        Op::Set(model.at("position.x"), Value::Number(-1.6)),
+    ]);
     d.select([ball]);
     d.state.screen = Some("scene");
     let a = ball.at("position.y");
@@ -901,6 +920,22 @@ fn join_picture() {
         );
     }
     assert_eq!(h.ctx.content_rect().size(), vec2(1280., 800.));
+    let d = doc(&h);
+    assert!(d.texture.is_some() && d.error.is_empty(), "{}", d.error);
+    let center = d.rect.center();
+    drain(&h);
+    let screen = h.render().unwrap();
+    // 絵の中央付近に、浮標か空の青がまとまって見える。
+    let blue = (-40..40)
+        .flat_map(|y| (-40..40).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let [r, _, b, _] = screen
+                .get_pixel((center.x as i32 + x) as u32, (center.y as i32 + y) as u32)
+                .0;
+            b.saturating_sub(r) > 20
+        })
+        .count();
+    assert!(blue > 100, "浮標と空が見えません（青い画素 {blue}）");
     h.set_size(vec2(960., 600.));
     h.step();
     assert_eq!(h.ctx.content_rect().size(), vec2(960., 600.));
