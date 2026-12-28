@@ -404,7 +404,14 @@ fn shots() {
             .build_ui_state(studio_ui, app);
         let mut other = None;
         for name in [
-            "empty", "home", "new", "locked", "work", "commands", "blocked",
+            "empty",
+            "home",
+            "new",
+            "locked",
+            "work",
+            "commands",
+            "commands-fit",
+            "blocked",
         ] {
             match name {
                 "home" => {
@@ -430,6 +437,12 @@ fn shots() {
                     assert!(h.state().doc.is_some());
                 }
                 "commands" => ctrl(&mut h, Key::K),
+                "commands-fit" => {
+                    assert_eq!(h.state().dialog, Some(Dialog::Commands));
+                    let fit = h.state().bindings.active_label("fit", &["global"]);
+                    assert!(!fit.is_empty());
+                    h.state_mut().command = fit;
+                }
                 "blocked" => {
                     key(&mut h, Key::Escape);
                     let lock = fs::File::options()
@@ -471,6 +484,7 @@ fn shots() {
                 assert_eq!(heading, empty);
                 println!("scale={scale} heading={heading} empty={empty}");
             }
+            drain(&h);
             let image = h.render().unwrap();
             if matches!(name, "empty" | "home") {
                 let r = h.get_by_label("見本").rect().shrink(3.);

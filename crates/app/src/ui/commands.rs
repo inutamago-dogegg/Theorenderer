@@ -27,7 +27,7 @@ impl Studio {
             let mut key = |key| i.consume_key(Modifiers::NONE, key);
             (key(Key::ArrowUp), key(Key::ArrowDown), key(Key::Enter))
         });
-        let hint = "操作名を入力（例　レイヤーを追加）";
+        let hint = "操作名やキーで検索（例　保存）";
         let r = ui.add(
             TextEdit::singleline(&mut self.command)
                 .align(Align2::LEFT_CENTER)
@@ -49,12 +49,7 @@ impl Studio {
                 .to_lowercase()
                 .contains(&query)
             {
-                let label = if key.is_empty() {
-                    name.to_string()
-                } else {
-                    format!("{name}    {key}")
-                };
-                list.push((act, label));
+                list.push((act, name.to_owned(), key.to_owned()));
             }
         };
         add(
@@ -190,14 +185,15 @@ impl Studio {
         let mut execute = enter.then_some(list[self.choice].0);
         let height = (ctx.content_rect().height() - 164.).clamp(80., 390.);
         ScrollArea::vertical().max_height(height).show(ui, |ui| {
-            for (idx, (act, name)) in list.into_iter().enumerate() {
+            for (idx, (act, name, key)) in list.into_iter().enumerate() {
                 let enabled = !matches!(act, Restore) || !self.doc.as_ref().unwrap().waiting();
+                let row = Button::selectable(idx == self.choice, &name)
+                    .right_text(&key)
+                    .min_size(vec2(ui.available_width(), 0.))
+                    .truncate();
                 let hit = ui
-                    .add_enabled(
-                        enabled,
-                        Button::selectable(idx == self.choice, &name).truncate(),
-                    )
-                    .on_hover_text(&name);
+                    .add_enabled(enabled, row)
+                    .on_hover_text(format!("{name}  {key}").trim_end());
                 if idx == self.choice && (up || down || r.changed()) {
                     hit.scroll_to_me(None);
                 }
