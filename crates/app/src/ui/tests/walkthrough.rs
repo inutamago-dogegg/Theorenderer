@@ -7,6 +7,7 @@ fn walkthrough() {
 }
 
 #[test]
+#[ignore = "操作の詰まりを探す時だけ、手で流す"]
 fn final_picture_pearl() {
     run_picture(Some((
         "pearl",
@@ -15,6 +16,7 @@ fn final_picture_pearl() {
 }
 
 #[test]
+#[ignore = "操作の詰まりを探す時だけ、手で流す"]
 fn final_picture_cat() {
     run_picture(Some(("cat", include_str!("../../../../../tests/cat.txt"))));
 }

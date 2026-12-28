@@ -898,8 +898,21 @@ fn references_png() {
     click(&mut h, "数字を見る");
     h.run_steps(18);
     capture(&mut h, "numbers");
+    assert!(h.get_by_label_contains("8　#").rect().bottom() < h.get_by_label("配色").rect().top());
     h.set_size(vec2(620., 800.));
+    h.run_steps(6);
+    if h.query_by_label_contains("1　#").is_none() {
+        click(&mut h, "数字を見る");
+        h.run_steps(18);
+    }
     capture(&mut h, "numbers-narrow");
+    for index in 1..=8 {
+        let label = format!("{index}　#");
+        let row = h.get_by_label_contains(label.as_str()).rect();
+        assert!(row.top() > h.get_by_label("数字を見る").rect().bottom());
+        assert!(row.bottom() < h.get_by_label("配色").rect().top());
+    }
+    assert!(h.get_by_label_contains("8　#").rect().bottom() < h.get_by_label("配色").rect().top());
     h.set_size(vec2(1280., 800.));
     h.run_steps(6);
 
@@ -1800,6 +1813,7 @@ fn references_gallery_png() {
             h.run_steps(3);
             drain(&h);
             let dragging = h.render().unwrap();
+            dragging.save(dir.join("gallery-drag.png")).unwrap();
             let x = gap.x as u32;
             let y = gap.y as u32;
             assert_ne!(image.get_pixel(x, y), dragging.get_pixel(x, y));
@@ -1808,6 +1822,17 @@ fn references_gallery_png() {
             key(&mut h, Key::Escape);
             h.drop_at(end);
             h.run_steps(4);
+            assert_eq!(rect, h.get_by_label(title).rect());
+            h.hover_at(pos2(2., 2.));
+            key(&mut h, Key::F2);
+            h.run_steps(4);
+            drain(&h);
+            h.get_by_label("名前");
+            h.render()
+                .unwrap()
+                .save(dir.join("gallery-rename.png"))
+                .unwrap();
+            key(&mut h, Key::Escape);
             assert_eq!(rect, h.get_by_label(title).rect());
         }
     }
