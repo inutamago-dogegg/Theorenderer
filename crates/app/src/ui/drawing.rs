@@ -3,6 +3,7 @@ mod lettering;
 mod region;
 use super::*;
 pub(super) use brushes::wheel;
+use eframe::egui;
 mod canal;
 mod cels;
 mod parts;

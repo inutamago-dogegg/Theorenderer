@@ -144,7 +144,13 @@ mod tests {
                 .pixels(art, art.selected_stage(), 0.0.into())
                 .unwrap()
         };
-        assert!(expected.chunks_exact(4).any(|pixel| pixel[3] != 0));
+        assert!(
+            expected
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[3] != 0)
+        );
         renderer.cpu = true;
         renderer.release_images();
         assert_eq!(renderer.frame(art, 0.).unwrap(), expected);
