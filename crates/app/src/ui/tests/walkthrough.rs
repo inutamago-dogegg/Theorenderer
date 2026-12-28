@@ -696,6 +696,7 @@ fn one_picture_roundtrip() {
     click(&mut h, "球");
     let ball = doc(&h).selection()[0];
     assert_eq!(ball.0, Kind::Object);
+    assert!(doc(&h).error.is_empty(), "{}", doc(&h).error);
     shot(&mut h, "04-ball");
     let height = ball.at("position.y");
     click(&mut h, "時間");
@@ -746,6 +747,7 @@ fn one_picture_roundtrip() {
     shot(&mut h, "06-beat");
     h.set_size(vec2(860., 600.));
     shot(&mut h, "06-beat-narrow");
+    h.get_by_label("下の帯で名前を引くと、後の動きも移ります。");
     h.set_size(vec2(1280., 800.));
     h.run_steps(5);
     let middle = doc(&h).state.motion.beat_label.expect("節目の名前");
@@ -976,7 +978,11 @@ fn one_picture_roundtrip() {
     click(&mut h, "書き出す");
     click(&mut h, "連番（PNG）");
     h.get_by_label("作品は6.2秒まであります");
+    shot(&mut h, "16-range");
+    h.set_size(vec2(860., 600.));
+    shot(&mut h, "16-range-narrow");
     click(&mut h, "作品の終わりに合わせる");
+    shot(&mut h, "17-aligned-narrow");
     assert_eq!(
         doc(&h).editor.project().read_value(&range).unwrap(),
         Value::Vec2([start, 186. / 30.])

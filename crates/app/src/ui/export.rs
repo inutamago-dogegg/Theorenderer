@@ -249,6 +249,7 @@ pub(super) fn show(d: &mut Doc, ctx: &Context) -> bool {
         .open(&mut open)
         .default_pos(pos2((ctx.content_rect().right() - 400.).max(0.), 54.))
         .default_width(380.)
+        .default_height((ctx.content_rect().height() - 64.).clamp(200., 560.))
         .vscroll(true)
         .show(ctx, |ui| {
             state.progress(ui);
@@ -319,7 +320,7 @@ pub(super) fn show(d: &mut Doc, ctx: &Context) -> bool {
                     }
                     if saved.is_some() && opt.end + 1e-9 < end {
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(format!("作品は{}秒まであります", (end * 1000.).round() / 1000.));
+                            ui.strong(format!("作品は{}秒まであります", (end * 1000.).round() / 1000.));
                             if ui.button("作品の終わりに合わせる").clicked() {
                                 opt.end = end;
                             }
