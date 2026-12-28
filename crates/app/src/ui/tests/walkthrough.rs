@@ -659,32 +659,24 @@ fn one_picture_roundtrip() {
             studio_ui,
             Studio::new(path.join("config"), path.join("projects"), Some(state)),
         );
-    let shot = |h: &mut H, name: &str| {
-        h.hover_at(pos2(1., 1.));
-        h.run_steps(4);
-        drain(h);
-        h.render()
-            .unwrap()
-            .save(path.join(format!("{name}-ui.png")))
-            .unwrap();
-    };
+
     h.state_mut().capture_location = true;
-    h.run_steps(5);
+    h.step();
     click(&mut h, "新しい作品");
     h.event(Event::Text("操作を試した絵".into()));
-    shot(&mut h, "00-create");
+    h.state_mut().width = 320;
+    h.state_mut().height = 180;
     h.run_steps(4);
     click(&mut h, "「操作を試した絵」を作成");
     wait(&mut h, |s| s.doc.is_some());
     let dir = doc(&h).path.clone();
     assert!(dir.starts_with(&path));
-    shot(&mut h, "01-blank");
+    assert_eq!(doc(&h).editor.project().size(), (320, 180));
     key(&mut h, Key::Num2);
     references::pasted(&mut h);
     click(&mut h, "見方を変える");
     click(&mut h, "左右に並べる");
     h.get_by_label("両方を測る");
-    shot(&mut h, "02-reference");
     key(&mut h, Key::Escape);
     assert_eq!(doc(&h).screen_id(), "canvas");
     key(&mut h, Key::B);
@@ -692,20 +684,19 @@ fn one_picture_roundtrip() {
     drawing::drag(&mut h, vec2(-150., 72.), vec2(150., 72.));
     assert!(!blank.same_art(doc(&h).editor.project()));
     assert!(!doc(&h).editor.project().layers()[0].tiles().is_empty());
-    shot(&mut h, "03-line");
     key(&mut h, Key::W);
     click(&mut h, "追加");
     click(&mut h, "球");
     let ball = doc(&h).selection()[0];
     assert_eq!(ball.0, Kind::Object);
     assert!(doc(&h).error.is_empty(), "{}", doc(&h).error);
-    shot(&mut h, "04-ball");
     let height = ball.at("position.y");
     click(&mut h, "時間");
     click(&mut h, "高さをここから記録");
     for dx in [14., -10.] {
         for _ in 0..15 {
-            key(&mut h, Key::ArrowRight);
+            h.key_press(Key::ArrowRight);
+            h.step();
         }
         let at = h.get_by_label("高さ").rect().center();
         motion::drag(&mut h, at, at + vec2(dx, 0.));
@@ -727,7 +718,6 @@ fn one_picture_roundtrip() {
             .collect::<Vec<_>>()
     };
     assert_eq!(frames(&h), [0, 15, 30, 178, 179]);
-    shot(&mut h, "05-keys");
     let heights = |h: &H| {
         doc(h)
             .editor
@@ -746,18 +736,27 @@ fn one_picture_roundtrip() {
     motion::drag(&mut h, middle, middle);
     click(&mut h, "節目と姿勢");
     click(&mut h, "節目にする");
-    shot(&mut h, "06-beat");
     h.set_size(vec2(860., 600.));
-    shot(&mut h, "06-beat-narrow");
+    h.step();
     h.get_by_label("下の帯で名前を引くと、後の動きも移ります。");
     h.set_size(vec2(1280., 800.));
-    h.run_steps(5);
+    h.step();
+    settle(
+        &mut h,
+        "節目の名前",
+        Rect::from_min_size(Pos2::ZERO, vec2(1280., 800.)),
+        |h| {
+            Rect::from_center_size(
+                doc(h).state.motion.beat_label.expect("節目の名前"),
+                Vec2::splat(1.),
+            )
+        },
+    );
     let middle = doc(&h).state.motion.beat_label.expect("節目の名前");
     motion::drag(&mut h, middle, middle + vec2(36., 0.));
     assert_eq!(frames(&h), [0, 21, 36, 184, 185]);
     h.get_by_label("キーの編集に戻る");
     assert_eq!(heights(&h), original);
-    shot(&mut h, "07-shift");
     assert!(doc(&h).editor.project().keys(&height)[1].accent.is_some());
     click(&mut h, "時間を閉じる");
     key(&mut h, Key::B);
@@ -765,7 +764,6 @@ fn one_picture_roundtrip() {
     // 3Dの背景で隠れた線を、比較する前に手前へ戻す。
     let line = doc(&h).selection()[0];
     command(&mut h, "『レイヤー1』を一つ上へ");
-    shot(&mut h, "08-line-front");
     let drawn = doc(&h).editor.project().clone();
     let line_index = doc(&h).selected_index();
     assert_eq!(line, drawn.layers()[line_index].uid());
@@ -774,7 +772,6 @@ fn one_picture_roundtrip() {
     click(&mut h, "別の案を作る");
     click(&mut h, "表示");
     wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
-    shot(&mut h, "09-hidden");
     let manual = doc(&h)
         .editor
         .project()
@@ -802,21 +799,12 @@ fn one_picture_roundtrip() {
     h.get_by_role(accesskit::Role::MultilineTextInput).click();
     h.run_steps(3);
     h.event(Event::Text("夕方の光に合わせて、線を淡くして".into()));
-    shot(&mut h, "10-ask");
     h.run_steps(3);
-    let send = h.get_by_label("Codex に頼む").rect();
-    if send.bottom() > 770. {
-        h.hover_at(pos2(send.center().x, 650.));
-        h.step();
-        h.event(Event::MouseWheel {
-            unit: MouseWheelUnit::Point,
-            phase: TouchPhase::Move,
-            source: MouseWheelSource::Wheel,
-            delta: vec2(0., 700. - send.bottom()),
-            modifiers: Modifiers::NONE,
-        });
-        h.run_steps(20);
-    }
+    reveal(
+        &mut h,
+        "Codex に頼む",
+        Rect::from_min_size(Pos2::ZERO, vec2(1280., 770.)),
+    );
     click(&mut h, "Codex に頼む");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().state.compare.ask.answer == "途中"
@@ -835,14 +823,12 @@ fn one_picture_roundtrip() {
     click(&mut h, "本編と並べる");
     wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
     h.get_by_label("レイヤー1　不透明度　100% → 60%");
-    shot(&mut h, "11-faint");
     click(&mut h, "作品に戻る");
     assert_eq!(doc(&h).editor.project().layers(), drawn.layers());
     assert_eq!(doc(&h).editor.project().motion_keys(), drawn.motion_keys());
     click(&mut h, "書き出す");
     click(&mut h, "動画（MP4）");
     h.get_by_label("終わりの時刻を含めず 186 枚");
-    shot(&mut h, "12-export");
     click(&mut h, "動画を書き出す");
     let start = Instant::now();
     while doc(&h).export.label() == "書き出し中" {
@@ -851,7 +837,6 @@ fn one_picture_roundtrip() {
         h.step();
     }
     assert_eq!(doc(&h).export.label(), "書き出し完了");
-    shot(&mut h, "13-exported");
     let movie = dir.join("書き出し/作品-001/作品.mp4");
     let at = h.get_by_label("書き出しの始まり").rect().center();
     motion::drag(&mut h, at, at + vec2(50., 0.));
@@ -945,23 +930,13 @@ fn one_picture_roundtrip() {
             }
         }
     }
-    image::save_buffer(
-        path.join("操作を試した絵.png"),
-        &pictures[1],
-        w,
-        height_px,
-        image::ColorType::Rgba8,
-    )
-    .unwrap();
     click(&mut h, "‹ 作品一覧");
     wait(&mut h, |s| {
         s.doc.is_none() && s.recent.iter().any(|r| r.preview.is_some())
     });
-    shot(&mut h, "14-list");
     click(&mut h, "『操作を試した絵』を開く");
     wait(&mut h, |s| s.doc.is_some());
     assert_eq!(doc(&h).path, dir);
-    shot(&mut h, "15-reopened");
     let after = doc(&h).editor.project();
     assert_eq!(after.read_value(&range), before.read_value(&range));
     assert_eq!(after.workspace.time, before.workspace.time);
@@ -980,11 +955,9 @@ fn one_picture_roundtrip() {
     click(&mut h, "書き出す");
     click(&mut h, "連番（PNG）");
     h.get_by_label("作品は6.2秒まであります");
-    shot(&mut h, "16-range");
     h.set_size(vec2(860., 600.));
-    shot(&mut h, "16-range-narrow");
+    h.step();
     click(&mut h, "作品の終わりに合わせる");
-    shot(&mut h, "17-aligned-narrow");
     assert_eq!(
         doc(&h).editor.project().read_value(&range).unwrap(),
         Value::Vec2([start, 186. / 30.])

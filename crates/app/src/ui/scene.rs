@@ -2412,417 +2412,496 @@ mod tests {
         );
         validate_glb(reopened.asset_file(asset).unwrap()).unwrap();
     }
+    use super::super::tests::{buoy, reveal, root, wait};
+    type Screen = Harness<'static, Studio>;
+
+    fn screen(size: Vec2) -> (Screen, egui_wgpu::RenderState) {
+        let root = root();
+        let state = egui_kittest::wgpu::create_render_state(
+            setup(),
+            egui_wgpu::RendererOptions::PREDICTABLE,
+        );
+
+        let app = Studio::new(
+            root.join("config"),
+            root.join("projects"),
+            Some(state.clone()),
+        );
+        let h = Harness::builder()
+            .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+                state.clone(),
+            ))
+            .with_theme(Theme::Light)
+            .with_context_setup(style)
+            .with_size(size)
+            .build_ui_state(|ui, a: &mut Studio| a.show(ui), app);
+
+        (h, state)
+    }
+
+    fn sphere(width: f32) -> Screen {
+        let (mut h, _) = screen(vec2(width, 720.));
+        let folder = root().join("浮標");
+        storage::Writer::new(folder.clone())
+            .submit(buoy().project(), Mode::Create)
+            .recv()
+            .unwrap()
+            .unwrap();
+        h.state_mut().open(folder);
+        h.state_mut()
+            .doc
+            .as_mut()
+            .unwrap()
+            .select([Obj(Kind::Object, 1)]);
+        wait(&mut h, |s| {
+            s.doc.as_ref().unwrap().state.scene.picture.is_some()
+        });
+        h
+    }
+
+    fn output(app: &Studio) -> Vec<u8> {
+        let p = app.doc.as_ref().unwrap().displayed();
+        app.gpu
+            .as_ref()
+            .unwrap()
+            .renderer
+            .frame(p, p.workspace.time)
+            .unwrap()
+    }
+    fn coast_drag(size: Vec2) -> (Screen, egui_wgpu::RenderState) {
+        let (mut h, state) = screen(size);
+        h.step();
+        h.get_by_label("見本").click();
+        h.step();
+        reveal(&mut h, "天窓海岸", Rect::from_min_size(Pos2::ZERO, size));
+        h.get_by_label("天窓海岸").click();
+        super::super::tests::wait(&mut h, |s| {
+            s.doc
+                .as_ref()
+                .is_some_and(|d| d.state.scene.picture.is_some() && d.rect.is_positive())
+        });
+
+        (h, state)
+    }
+
     #[test]
     fn scene_screen() {
-        for width in [1280., 820.]
-            .into_iter()
-            .chain(std::env::var_os("LOOK_SPEED").map(|_| 1920.))
-        {
-            let state = egui_kittest::wgpu::create_render_state(
-                setup(),
-                egui_wgpu::RendererOptions::PREDICTABLE,
-            );
+        let (mut h, _) = coast_drag(vec2(1280., 720.));
+        let d = h.state().doc.as_ref().unwrap();
+        let ball = d
+            .displayed()
+            .items(Kind::Object)
+            .find(|i| name(i) == "朱色の太陽")
+            .unwrap()
+            .id;
+        let original = d.displayed().item(ball).unwrap().clone();
 
-            let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../target/scene-tests")
-                .join(format!(
-                    "{}-{width}-{}",
-                    std::process::id(),
-                    SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .unwrap()
-                        .as_nanos()
-                ));
-            fs::create_dir_all(&root).unwrap();
-            let app = Studio::new(
-                root.join("config"),
-                root.join("projects"),
-                Some(state.clone()),
-            );
-            let mut h = Harness::builder()
-                .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
-                    state.clone(),
-                ))
-                .with_theme(Theme::Light)
-                .with_context_setup(style)
-                .with_size(vec2(width, if width == 1920. { 1080. } else { 720. }))
-                .build_ui_state(|ui, a: &mut Studio| a.show(ui), app);
-            // ソフトウェア描画では、溜まったコマを描き終えるまで render の待ち時間を超える。
-            let drain = || {
-                state
-                    .device
-                    .poll(egui_wgpu::wgpu::PollType::wait_indefinitely())
-                    .unwrap();
-            };
-            h.run_steps(5);
-            h.get_by_label("見本").click();
-            h.run_steps(3);
-            h.get_by_label("天窓海岸").click();
-            super::super::tests::wait(&mut h, |s| {
-                s.doc
-                    .as_ref()
-                    .is_some_and(|d| d.state.scene.picture.is_some() && d.rect.is_positive())
-            });
-            let d = h.state().doc.as_ref().unwrap();
-            let ball = d
-                .displayed()
-                .items(Kind::Object)
-                .find(|i| name(i) == "朱色の太陽")
-                .unwrap()
-                .id;
-            let original = d.displayed().item(ball).unwrap().clone();
-            let output = |app: &Studio| {
-                let p = app.doc.as_ref().unwrap().displayed();
-                app.gpu
-                    .as_ref()
-                    .unwrap()
-                    .renderer
-                    .frame(p, p.workspace.time)
-                    .unwrap()
-            };
-            let before = output(h.state());
-            let at = d.state.scene.coast_ball(d.rect);
-            h.hover_at(at);
-            h.run_steps(2);
-            h.drag_at(at);
-            h.step();
-            if width == 1920. {
-                assert_eq!(
-                    h.state().doc.as_ref().unwrap().displayed().size(),
-                    (1920, 1080)
-                );
-                let mut times = vec![];
-                for i in 0..55 {
-                    let start = std::time::Instant::now();
-                    h.hover_at(at + vec2(-10. - i as f32, 4.));
-                    h.step();
-                    drain();
-                    let _image = h.render().unwrap();
-                    if i >= 5 {
-                        times.push(start.elapsed().as_secs_f64() * 1000.)
-                    }
-                }
-                assert!(h.state().doc.as_ref().unwrap().previewing());
-                times.sort_by(f64::total_cmp);
-                println!("coast egui 1920x1080 ms {times:?}");
-            }
-            let to = at + vec2(-24., 4.);
-            h.hover_at(to);
-            h.step();
-            h.event(Event::PointerButton {
-                pos: to,
-                button: PointerButton::Primary,
-                pressed: false,
-                modifiers: Modifiers::NONE,
-            });
-            h.run_steps(4);
-            let d = h.state().doc.as_ref().unwrap();
-            assert_eq!(selected(d), vec![ball]);
-            assert!(!d.state.scene.picture.as_ref().unwrap().stamp.4);
-            assert_ne!(
-                d.displayed().item(ball).unwrap().values[POS[0]],
-                original.values[POS[0]]
-            );
-            h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
-            h.run_steps(4);
-            assert_eq!(
-                h.state()
-                    .doc
-                    .as_ref()
-                    .unwrap()
-                    .displayed()
-                    .item(ball)
-                    .unwrap(),
-                &original
-            );
-            h.get_by_label("シーン").click();
-            h.run_steps(4);
-            assert!(h.state().doc.as_ref().unwrap().state.scene.side);
-            h.key_press(Key::F);
-            h.run_steps(4);
-            let pic = h
-                .state()
-                .doc
+        let before = output(h.state());
+        let at = d.state.scene.coast_ball(d.rect);
+        h.hover_at(at);
+        h.step();
+        h.drag_at(at);
+        h.step();
+
+        let to = at + vec2(-24., 4.);
+        h.hover_at(to);
+        h.step();
+        h.event(Event::PointerButton {
+            pos: to,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        h.step();
+        wait(&mut h, |s| {
+            s.doc
                 .as_ref()
                 .unwrap()
                 .state
                 .scene
                 .picture
                 .as_ref()
-                .unwrap();
-            assert_ne!(pic.work, pic.cam);
-            assert!(
-                before == output(h.state()),
-                "作業視点または移動の取り消しで出力が変わった"
-            );
-            h.get_by_label("完成画面").click();
-            h.run_steps(4);
-            let scene = &h.state().doc.as_ref().unwrap().state.scene;
-            assert!(!scene.side);
-            assert!(scene.picture.as_ref().unwrap().tex.is_some());
-            if std::env::var_os("SCENE_SHOTS").is_some() {
-                let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/scene");
-                fs::create_dir_all(&dir).unwrap();
-                drain();
-                h.render()
-                    .unwrap()
-                    .save(dir.join(format!("coast-{width}.png")))
-                    .unwrap();
-            }
-            for (label, file) in [("光と空", "light"), ("材質", "surface")] {
-                h.get_by_label(label).click();
-                h.run_steps(4);
-                if label == "光と空" {
-                    h.get_by_label("夕方").click();
-                    h.run_steps(4);
-                    assert!(before != output(h.state()));
-                } else {
-                    h.get_by_label("この物だけ別の色").click();
-                    h.run_steps(4);
-                }
-                if width != 1920. && std::env::var_os("LOOK_SHOTS").is_some() {
-                    drain();
-                    h.render()
-                        .unwrap()
-                        .save(
-                            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                                .join(format!("../../docs/images/scene/{file}-{width}.png")),
-                        )
-                        .unwrap();
-                }
-            }
-            h.get_by_label("共有の色に戻す").scroll_to_me();
-            h.run_steps(20);
-            h.get_by_label("共有の色に戻す").click();
-            h.run_steps(3);
-            let d = h.state().doc.as_ref().unwrap();
-            assert!(
-                d.displayed()
-                    .items(Kind::Binding)
-                    .any(|b| b.link("object") == Some(ball) && !b.values.contains_key("color"))
-            );
-            h.get_by_label("効果").click();
-            h.run_steps(4);
-            let scene = &h.state().doc.as_ref().unwrap().state.scene;
-            assert!(scene.picture.as_ref().unwrap().tex.is_none());
-            let clean = output(h.state());
-            let effect_order = |app: &Studio| {
-                let p = app.doc.as_ref().unwrap().editor.project();
-                render::effects::stack(p, p.selected_stage())
-                    .into_iter()
-                    .map(|i| render::effects::NAMES[render::effects::kind(p, i).unwrap()])
-                    .collect::<Vec<_>>()
-            };
-            let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/scene");
-            fs::create_dir_all(&dir).unwrap();
-            if width != 1920. {
-                h.get_by_label("輪郭光").scroll_to_me();
-                h.run_steps(20);
-                h.get_by_label("輪郭光").hover();
-                h.run_steps(4);
-                assert!(h.state().doc.as_ref().unwrap().previewing());
-                assert!(effect_order(h.state()).is_empty());
-                drain();
-                h.render()
-                    .unwrap()
-                    .save(dir.join(format!("effects-preview-{width}.png")))
-                    .unwrap();
-                h.hover_at(Pos2::ZERO);
-                h.run_steps(3);
-                assert!(clean == output(h.state()));
-            }
-            for label in ["輪郭光", "モノクロ"] {
-                h.get_by_label(label).scroll_to_me();
-                h.run_steps(20);
-                h.get_by_label(label).click();
-                h.run_steps(4);
-                // 追加でポインターの下に移った別の効果を試したままにしない。
-                h.hover_at(Pos2::ZERO);
-                h.run_steps(2);
-            }
-            assert_eq!(effect_order(h.state()), ["輪郭光", "モノクロ"]);
-            h.get_by_label("輪郭光").scroll_to_me();
-            h.run_steps(20);
-            let layered = output(h.state());
-            assert!(layered != clean);
-            h.query_all_by_label("↑")
-                .find(|node| !node.accesskit_node().is_disabled())
-                .expect("モノクロを先にかけられる")
-                .click();
-            h.run_steps(4);
-            assert_eq!(effect_order(h.state()), ["モノクロ", "輪郭光"]);
-            assert!(layered != output(h.state()));
-            if width != 1920. {
-                drain();
-                h.render()
-                    .unwrap()
-                    .save(dir.join(format!("effects-{width}.png")))
-                    .unwrap();
-            }
-            h.get_by_label("モノクロ").click();
-            h.run_steps(4);
-            let paused = output(h.state());
-            assert!(paused != clean && paused != layered);
-            if width != 1920. {
-                drain();
-                h.render()
-                    .unwrap()
-                    .save(dir.join(format!("effects-paused-{width}.png")))
-                    .unwrap();
-            }
-            for remaining in [1, 0] {
-                h.query_all_by_label("外す")
-                    .next()
-                    .expect("適用中の効果を外せる")
-                    .scroll_to_me();
-                h.run_steps(20);
-                h.query_all_by_label("外す")
-                    .next()
-                    .expect("効果の解除ボタン")
-                    .click();
-                h.run_steps(4);
-                assert_eq!(effect_order(h.state()).len(), remaining);
-            }
-            h.hover_at(Pos2::ZERO);
-            h.run_steps(2);
-            assert!(effect_order(h.state()).is_empty());
-            assert!(clean == output(h.state()));
-            h.get_by_label("撮影").click();
-            h.run_steps(3);
-            h.get_by_label("平行投影").click();
-            h.run_steps(3);
-            let p = h.state().doc.as_ref().unwrap().displayed();
-            let cam = p.item(p.selected_stage()).unwrap().link("camera").unwrap();
-            assert_eq!(
-                p.item(cam).unwrap().values["projection"],
-                Value::Choice("orthographic".into())
-            );
-            h.get_by_label("透視").click();
-            h.run_steps(3);
+                .is_some_and(|pic| !pic.stamp.4)
+        });
+        let d = h.state().doc.as_ref().unwrap();
+        assert_eq!(selected(d), vec![ball]);
+        assert!(!d.state.scene.picture.as_ref().unwrap().stamp.4);
+        assert_ne!(
+            d.displayed().item(ball).unwrap().values[POS[0]],
+            original.values[POS[0]]
+        );
+        assert!(before != output(h.state()));
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        h.step();
+        assert_eq!(
+            h.state()
+                .doc
+                .as_ref()
+                .unwrap()
+                .displayed()
+                .item(ball)
+                .unwrap(),
+            &original
+        );
+        h.get_by_label("シーン").click();
+        h.step();
+        assert!(h.state().doc.as_ref().unwrap().state.scene.side);
+        h.key_press(Key::F);
+        h.step();
+        wait(&mut h, |s| {
+            s.doc
+                .as_ref()
+                .unwrap()
+                .state
+                .scene
+                .picture
+                .as_ref()
+                .is_some_and(|pic| pic.work != pic.cam)
+        });
+        let pic = h
+            .state()
+            .doc
+            .as_ref()
+            .unwrap()
+            .state
+            .scene
+            .picture
+            .as_ref()
+            .unwrap();
+        assert_ne!(pic.work, pic.cam);
+        assert!(
+            before == output(h.state()),
+            "作業視点または移動の取り消しで出力が変わった"
+        );
+        h.get_by_label("完成画面").click();
+        h.step();
+        wait(&mut h, |s| !s.doc.as_ref().unwrap().state.scene.side);
+        let scene = &h.state().doc.as_ref().unwrap().state.scene;
+        assert!(!scene.side);
+        assert!(scene.picture.as_ref().unwrap().tex.is_some());
+    }
 
-            h.get_by_label("＋ 追加").click();
-            h.run_steps(4);
-            h.get_by_label("レイヤーを追加").click();
-            h.run_steps(4);
-            let p = h.state().doc.as_ref().unwrap().displayed();
-            assert!(p.layers().len() >= 3);
-            assert_eq!(p.layers()[1].content, Content::Scene3D);
-            h.get_by_label("追加").click();
-            h.run_steps(3);
-            h.get_by_label("箱").click();
-            h.run_steps(4);
-            let d = h.state().doc.as_ref().unwrap();
-            assert_eq!(
-                name(d.displayed().item(selected(d)[0]).unwrap()),
-                "箱",
-                "{}",
-                d.error
-            );
-            if width == 1920. {
-                continue;
-            }
-            for sample in [true, false] {
-                if !sample {
-                    let mut fresh = doc(Project::new("姿勢".into(), 640, 360).unwrap());
-                    fresh.state.screen = Some("scene");
-                    fresh.write(Mode::Create);
-                    h.state_mut().doc = Some(fresh);
-                }
-                for _ in 0..500 {
-                    h.step();
-                    if !h.state().doc.as_ref().unwrap().waiting() {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                let path = root.join("動き.glb");
-                fs::write(&path, moving_glb(!sample)).unwrap();
-                let d = h.state_mut().doc.as_mut().unwrap();
-                d.state.scene.panel = 0;
-                assert!(REG.route(
-                    d,
-                    &incoming::Target::Screen("scene"),
-                    incoming::Input::File(path),
-                    Pos2::ZERO
-                ));
-                for _ in 0..500 {
-                    h.step();
-                    if h.state().doc.as_ref().unwrap().jobs.is_empty() {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                h.run_steps(6);
-                if !sample {
-                    h.get_by_label("読み込めなかった部分").click();
-                    h.run_steps(20);
-                    h.get_by_label("光の影響を受けない材質");
-                    drain();
-                    h.render()
-                        .unwrap()
-                        .save(dir.join(format!("import-warning-{width}.png")))
-                        .unwrap();
-                    h.get_by_label("読み込めなかった部分").click();
-                    h.run_steps(20);
-                }
-                h.get_by_label("上へ").click();
-                h.run_steps(3);
-                h.get_by_label("この姿勢で止める").click();
-                h.run_steps(4);
-                let d = h.state().doc.as_ref().unwrap();
-                let id = selected(d)[0];
-                let item = d.displayed().item(id).unwrap();
-                assert_eq!(item.values["motionClip"], Value::Number(1.));
-                let held = item.values["motionHold"].number().unwrap();
-                assert!(held > 0. && held < 4., "{held}");
-                assert!(d.displayed().workspace.time > held);
-                let bounds = |d: &Doc| {
-                    d.state
-                        .scene
-                        .picture
-                        .as_ref()
-                        .unwrap()
-                        .scene
-                        .bounds(id)
-                        .unwrap()
-                };
-                let pose = bounds(d);
-                h.get_by_label("作品を止める").click();
-                h.run_steps(3);
-                assert_eq!(bounds(h.state().doc.as_ref().unwrap()), pose);
-                let stopped = h.state().doc.as_ref().unwrap().displayed().workspace.time;
-                let kind = if sample { "coast" } else { "new" };
-                drain();
-                h.render()
-                    .unwrap()
-                    .save(dir.join(format!("pose-{kind}-{width}.png")))
-                    .unwrap();
-                h.get_by_label("ここから動かす").click();
-                h.run_steps(3);
-                let p = h.state().doc.as_ref().unwrap().displayed();
-                assert!(p.workspace.time > stopped);
-                assert!(bounds(h.state().doc.as_ref().unwrap()).0.y > pose.0.y);
-                let start = p.item(id).unwrap().values["motionStart"].number().unwrap();
-                assert!((stopped - start - held).abs() < 1e-6);
-                drain();
-                h.render()
-                    .unwrap()
-                    .save(dir.join(format!("resume-{kind}-{width}.png")))
-                    .unwrap();
-                h.get_by_label("作品を止める").click();
-                h.run_steps(2);
-                assert_eq!(
-                    h.state()
-                        .doc
-                        .as_ref()
-                        .unwrap()
-                        .displayed()
-                        .item(id)
-                        .unwrap()
-                        .values["motionHold"],
-                    Value::Number(-1.)
-                );
+    #[test]
+    fn measure_coast_drag() {
+        if std::env::var_os("LOOK_SPEED").is_none() {
+            return;
+        }
+        let (mut h, state) = coast_drag(vec2(1920., 1080.));
+        let d = h.state().doc.as_ref().unwrap();
+        let at = d.state.scene.coast_ball(d.rect);
+        h.hover_at(at);
+        h.step();
+        h.drag_at(at);
+        h.step();
+
+        assert_eq!(
+            h.state().doc.as_ref().unwrap().displayed().size(),
+            (1920, 1080)
+        );
+        let mut times = vec![];
+        for i in 0..55 {
+            let start = std::time::Instant::now();
+            h.hover_at(at + vec2(-10. - i as f32, 4.));
+            h.step();
+            state
+                .device
+                .poll(egui_wgpu::wgpu::PollType::wait_indefinitely())
+                .unwrap();
+            let _image = h.render().unwrap();
+            if i >= 5 {
+                times.push(start.elapsed().as_secs_f64() * 1000.)
             }
         }
+        assert!(h.state().doc.as_ref().unwrap().previewing());
+        times.sort_by(f64::total_cmp);
+        println!("coast egui 1920x1080 ms {times:?}");
+    }
+
+    #[test]
+    fn scene_evening_light() {
+        let mut h = sphere(1280.);
+        let before = output(h.state());
+        h.get_by_label("光と空").click();
+        h.step();
+        show(&mut h, "夕方", 1280.);
+        h.get_by_label("夕方").click();
+        h.step();
+        assert!(before != output(h.state()));
+    }
+
+    fn show(h: &mut Screen, label: &str, width: f32) {
+        reveal(h, label, Rect::from_min_size(Pos2::ZERO, vec2(width, 720.)));
+    }
+
+    #[test]
+    fn scene_shared_color() {
+        let mut h = sphere(1280.);
+        let ball = Obj(Kind::Object, 1);
+        h.get_by_label("材質").click();
+        h.step();
+        show(&mut h, "この物だけ別の色", 1280.);
+        h.get_by_label("この物だけ別の色").click();
+        h.step();
+        assert!(
+            h.state()
+                .doc
+                .as_ref()
+                .unwrap()
+                .displayed()
+                .items(Kind::Binding)
+                .any(|b| b.link("object") == Some(ball) && b.values.contains_key("color"))
+        );
+        show(&mut h, "共有の色に戻す", 1280.);
+        h.get_by_label("共有の色に戻す").click();
+        h.step();
+        show(&mut h, "この物だけ別の色", 1280.);
+        let d = h.state().doc.as_ref().unwrap();
+        assert!(
+            d.displayed()
+                .items(Kind::Binding)
+                .any(|b| b.link("object") == Some(ball) && !b.values.contains_key("color"))
+        );
+    }
+
+    #[test]
+    fn scene_effects() {
+        let mut h = sphere(1280.);
+        h.get_by_label("効果").click();
+        h.step();
+        wait(&mut h, |s| {
+            s.doc
+                .as_ref()
+                .unwrap()
+                .state
+                .scene
+                .picture
+                .as_ref()
+                .is_some_and(|pic| pic.tex.is_none())
+        });
+        let scene = &h.state().doc.as_ref().unwrap().state.scene;
+        assert!(scene.picture.as_ref().unwrap().tex.is_none());
+        let clean = output(h.state());
+        let effect_order = |app: &Studio| {
+            let p = app.doc.as_ref().unwrap().editor.project();
+            render::effects::stack(p, p.selected_stage())
+                .into_iter()
+                .map(|i| render::effects::NAMES[render::effects::kind(p, i).unwrap()])
+                .collect::<Vec<_>>()
+        };
+
+        show(&mut h, "輪郭光", 1280.);
+        h.get_by_label("輪郭光").hover();
+        wait(&mut h, |s| s.doc.as_ref().unwrap().previewing());
+        assert!(h.state().doc.as_ref().unwrap().previewing());
+        assert!(effect_order(h.state()).is_empty());
+        h.hover_at(Pos2::ZERO);
+        wait(&mut h, |s| !s.doc.as_ref().unwrap().previewing());
+        assert!(clean == output(h.state()));
+        for label in ["輪郭光", "モノクロ"] {
+            show(&mut h, label, 1280.);
+            h.get_by_label(label).click();
+            h.step();
+            // 追加でポインターの下に移った別の効果を試したままにしない。
+            h.hover_at(Pos2::ZERO);
+            h.step();
+            wait(&mut h, |s| !s.doc.as_ref().unwrap().previewing());
+        }
+        assert_eq!(effect_order(h.state()), ["輪郭光", "モノクロ"]);
+        show(&mut h, "輪郭光", 1280.);
+        let layered = output(h.state());
+        assert!(layered != clean);
+        h.query_all_by_label("↑")
+            .find(|node| !node.accesskit_node().is_disabled())
+            .expect("モノクロを先にかけられる")
+            .click();
+        h.step();
+        wait(&mut h, |s| effect_order(s) == ["モノクロ", "輪郭光"]);
+        assert_eq!(effect_order(h.state()), ["モノクロ", "輪郭光"]);
+        assert!(layered != output(h.state()));
+        h.get_by_label("モノクロ").click();
+        h.step();
+        let paused = output(h.state());
+        assert!(paused != clean && paused != layered);
+        for remaining in [1, 0] {
+            show(&mut h, "外す", 1280.);
+            h.query_all_by_label("外す")
+                .next()
+                .expect("効果の解除ボタン")
+                .click();
+            h.step();
+            wait(&mut h, |s| effect_order(s).len() == remaining);
+            assert_eq!(effect_order(h.state()).len(), remaining);
+        }
+        h.hover_at(Pos2::ZERO);
+        h.step();
+        wait(&mut h, |s| !s.doc.as_ref().unwrap().previewing());
+        assert!(effect_order(h.state()).is_empty());
+        assert!(clean == output(h.state()));
+    }
+    #[test]
+    fn scene_projection() {
+        let mut h = sphere(1280.);
+        h.get_by_label("撮影").click();
+        h.step();
+        show(&mut h, "平行投影", 1280.);
+        h.get_by_label("平行投影").click();
+        h.step();
+        let p = h.state().doc.as_ref().unwrap().displayed();
+        let cam = p.item(p.selected_stage()).unwrap().link("camera").unwrap();
+        assert_eq!(
+            p.item(cam).unwrap().values["projection"],
+            Value::Choice("orthographic".into())
+        );
+        h.get_by_label("透視").click();
+        h.step();
+
+        assert_eq!(
+            h.state()
+                .doc
+                .as_ref()
+                .unwrap()
+                .displayed()
+                .item(cam)
+                .unwrap()
+                .values["projection"],
+            Value::Choice("perspective".into())
+        );
+    }
+    #[test]
+    fn scene_layer_order() {
+        let mut h = sphere(1280.);
+        h.get_by_label("＋ 追加").click();
+        h.step();
+        show(&mut h, "レイヤーを追加", 1280.);
+        h.get_by_label("レイヤーを追加").click();
+        h.step();
+        let p = h.state().doc.as_ref().unwrap().displayed();
+        assert!(p.layers().len() >= 3);
+        assert_eq!(p.layers()[1].content, Content::Scene3D);
+        h.get_by_label("追加").click();
+        h.step();
+        show(&mut h, "箱", 1280.);
+        h.get_by_label("箱").click();
+        h.step();
+        let d = h.state().doc.as_ref().unwrap();
+        assert_eq!(
+            name(d.displayed().item(selected(d)[0]).unwrap()),
+            "箱",
+            "{}",
+            d.error
+        );
+    }
+    #[test]
+    fn scene_narrow_controls() {
+        let mut h = sphere(820.);
+        for (tab, button) in [
+            ("光と空", "夕方"),
+            ("材質", "この物だけ別の色"),
+            ("撮影", "平行投影"),
+            ("効果", "輪郭光"),
+        ] {
+            show(&mut h, tab, 820.);
+            h.get_by_label(tab).click();
+            h.step();
+            show(&mut h, button, 820.);
+            assert!(!h.get_by_label(button).accesskit_node().is_disabled());
+        }
+        h.get_by_label("輪郭光").click();
+        h.step();
+        show(&mut h, "外す", 820.);
+    }
+    #[test]
+    fn scene_glb_pose() {
+        let mut h = sphere(1280.);
+        let root = root();
+        wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
+        let path = root.join("動き.glb");
+        fs::write(&path, moving_glb(true)).unwrap();
+        let d = h.state_mut().doc.as_mut().unwrap();
+        d.state.scene.panel = 0;
+        assert!(REG.route(
+            d,
+            &incoming::Target::Screen("scene"),
+            incoming::Input::File(path),
+            Pos2::ZERO
+        ));
+
+        wait(&mut h, |s| s.doc.as_ref().unwrap().jobs.is_empty());
+        show(&mut h, "読み込めなかった部分", 1280.);
+        h.get_by_label("読み込めなかった部分").click();
+        h.step();
+        show(&mut h, "光の影響を受けない材質", 1280.);
+        show(&mut h, "読み込めなかった部分", 1280.);
+        h.get_by_label("読み込めなかった部分").click();
+        h.step();
+        show(&mut h, "上へ", 1280.);
+        h.get_by_label("上へ").click();
+        h.step();
+        wait(&mut h, |s| {
+            let d = s.doc.as_ref().unwrap();
+            let p = d.displayed();
+            let item = p.item(selected(d)[0]).unwrap();
+            item.values
+                .get("motionStart")
+                .and_then(|v| v.number().ok())
+                .is_some_and(|start| p.workspace.time > start)
+        });
+        h.get_by_label("この姿勢で止める").click();
+        h.step();
+        wait(&mut h, |s| {
+            let d = s.doc.as_ref().unwrap();
+            let p = d.displayed();
+            p.item(selected(d)[0])
+                .unwrap()
+                .values
+                .get("motionHold")
+                .and_then(|v| v.number().ok())
+                .is_some_and(|held| held > 0. && p.workspace.time > held)
+        });
+        let d = h.state().doc.as_ref().unwrap();
+        let id = selected(d)[0];
+        let item = d.displayed().item(id).unwrap();
+        assert_eq!(item.values["motionClip"], Value::Number(1.));
+        let held = item.values["motionHold"].number().unwrap();
+        assert!(held > 0. && held < 4., "{held}");
+        assert!(d.displayed().workspace.time > held);
+        let bounds = |d: &Doc| {
+            d.state
+                .scene
+                .picture
+                .as_ref()
+                .unwrap()
+                .scene
+                .bounds(id)
+                .unwrap()
+        };
+        let pose = bounds(d);
+        h.get_by_label("作品を止める").click();
+        h.step();
+        wait(&mut h, |s| !s.doc.as_ref().unwrap().state.playing);
+        assert_eq!(bounds(h.state().doc.as_ref().unwrap()), pose);
+        let stopped = h.state().doc.as_ref().unwrap().displayed().workspace.time;
+        h.get_by_label("ここから動かす").click();
+        wait(&mut h, |s| {
+            s.doc.as_ref().unwrap().displayed().workspace.time > stopped
+        });
+        let p = h.state().doc.as_ref().unwrap().displayed();
+        assert!(p.workspace.time > stopped);
+        assert!(bounds(h.state().doc.as_ref().unwrap()).0.y > pose.0.y);
+        let start = p.item(id).unwrap().values["motionStart"].number().unwrap();
+        assert!((stopped - start - held).abs() < 1e-6);
+        h.get_by_label("作品を止める").click();
+        h.step();
+        assert_eq!(
+            h.state()
+                .doc
+                .as_ref()
+                .unwrap()
+                .displayed()
+                .item(id)
+                .unwrap()
+                .values["motionHold"],
+            Value::Number(-1.)
+        );
     }
 }

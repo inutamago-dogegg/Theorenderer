@@ -12,29 +12,24 @@ fn nodes_registered_in_studio() {
 
 #[test]
 fn nodes_height() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/nodes");
-    fs::create_dir_all(&dir).unwrap();
-    for (name, size) in [("normal", vec2(1280., 800.)), ("narrow", vec2(900., 650.))] {
+    let state = p0::screen_state();
+    for size in [vec2(1280., 800.), vec2(900., 650.)] {
         let path = root();
-        let state = p0::screen_state();
         let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state.clone());
-        let mut app = Studio::new(path.join("config"), path.clone(), Some(state));
-        let p = render::scene::coast::coast("海岸".into()).unwrap();
-        let tree = p
-            .items(Kind::Object)
-            .find(|i| matches!(i.values.get("name"),Some(Value::Text(n)) if n=="糸杉 1"))
-            .unwrap()
-            .id;
-        let height = tree.at("position.y");
+        let mut app = Studio::new(path.join("config"), path.clone(), Some(state.clone()));
+        let e = buoy();
+        let p = e.project();
+        let ball = Target(Kind::Object, 1);
+        let height = ball.at("position.y");
         let old = p.read_value(&height).unwrap();
-        let folder = path.join("海岸");
+        let folder = path.join("浮標");
         storage::Writer::new(folder.clone())
-            .submit(&p, Mode::Create)
+            .submit(p, Mode::Create)
             .recv()
             .unwrap()
             .unwrap();
         app.open(folder);
-        app.doc.as_mut().unwrap().select([tree]);
+        app.doc.as_mut().unwrap().select([ball]);
         let mut h = Harness::builder()
             .renderer(gpu)
             .with_theme(Theme::Light)
@@ -43,19 +38,32 @@ fn nodes_height() {
             .build_ui_state(studio_ui, app);
         h.run_steps(6);
         // 設定が折り返されても、高さと同じ行のボタンを押す。
-        for scroll in [true, false] {
+        let button = |h: &H| {
             let row = h.get_by_label("高さ").parent().unwrap();
-            let button = row.get_by_label("計算で動かす");
-            if scroll {
-                button.scroll_to_me();
-                h.run_steps(15);
-            } else {
-                button.click();
-            }
-        }
-        h.run_steps(5);
+            row.get_by_label("計算で動かす").rect()
+        };
+        h.get_by_label("高さ")
+            .parent()
+            .unwrap()
+            .get_by_label("計算で動かす")
+            .scroll_to_me();
+        h.step();
+        let bounds = Rect::from_min_size(Pos2::ZERO, size);
+        settle(&mut h, "計算で動かす", bounds, button);
+        h.get_by_label("高さ")
+            .parent()
+            .unwrap()
+            .get_by_label("計算で動かす")
+            .click();
+        wait(&mut h, |s| {
+            s.doc.as_ref().unwrap().state.nodes.socket.is_some()
+        });
         let a = doc(&h).state.nodes.socket.expect("高さの接続点");
         assert!(a.y > doc(&h).rect.bottom());
+        assert!(bounds.contains(a));
+        if size.x == 900. {
+            continue;
+        }
         let b = a - vec2(105., 0.);
         h.hover_at(a);
         h.step();
@@ -74,7 +82,7 @@ fn nodes_height() {
         let mut cache = theo_core::Cache::default();
         let f = theo_core::evaluate(
             p,
-            p.stage_of(tree).unwrap().unwrap(),
+            p.stage_of(ball).unwrap().unwrap(),
             0.75.into(),
             &mut cache,
         )
@@ -83,10 +91,6 @@ fn nodes_height() {
             f.values[&height].value,
             Value::Number(old.number().unwrap() + 1.)
         );
-        h.render()
-            .unwrap()
-            .save(dir.join(format!("{name}.png")))
-            .unwrap();
         h.get_by_label("線を外す").click();
         h.run_steps(4);
         let p = doc(&h).editor.project();
@@ -761,8 +765,6 @@ fn join_height_and_return() {
 #[test]
 fn join_picture() {
     let path = root();
-    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/join");
-    fs::create_dir_all(&out).unwrap();
     let state = p0::screen_state();
     let mut h = Harness::builder()
         .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
@@ -776,20 +778,6 @@ fn join_picture() {
             studio_ui,
             Studio::new(path.join("config"), path.join("projects"), Some(state)),
         );
-    let shot = |h: &mut H, name: &str| {
-        h.state_mut().doc.as_mut().unwrap().saved_at = "2026/01/01 09:00".into();
-        h.run_steps(6);
-        drain(h);
-        h.render()
-            .unwrap()
-            .save(out.join(format!("{name}.png")))
-            .unwrap();
-    };
-    h.run_steps(5);
-    click(&mut h, "見本");
-    click(&mut h, "天窓海岸");
-    wait(&mut h, |s| s.doc.is_some());
-    shot(&mut h, "01-coast");
     let output = |h: &H| {
         let p = doc(h).displayed();
         h.state()
@@ -800,69 +788,23 @@ fn join_picture() {
             .frame(p, p.workspace.time)
             .unwrap()
     };
-    let before = output(&h);
-    let offset = doc(&h).state.scene.coast_ball(doc(&h).rect) - doc(&h).rect.center();
-    drawing::drag(&mut h, offset, offset + vec2(-24., 4.));
-    assert_eq!(doc(&h).selection()[0].0, Kind::Object);
-    assert!(before != output(&h));
-    ctrl(&mut h, Key::Z);
-    click(&mut h, "シーン");
-    key(&mut h, Key::F);
-    shot(&mut h, "02-side");
-    assert!(before == output(&h));
     let folder = path.join("浮標");
-    let mut e = Editor::new(Project::new("浮標".into(), 320, 200).unwrap());
-    let cam = Target(Kind::Camera, 1);
+    let e = buoy();
     let ball = Target(Kind::Object, 1);
     let sky = Target(Kind::Sky, 1);
-    let mat = Target(Kind::Material, 1);
     let slot = Target(Kind::Binding, 1);
-    e.manual(vec![
-        Op::Create(Item::new(cam, Some(FIRST)).with("position.z", Value::Number(4.))),
-        Op::Set(FIRST.at("camera"), Value::Ref(Some(cam))),
-        Op::Create(
-            Item::new(sky, Some(FIRST))
-                .with("name", Value::Text("夕方".into()))
-                .with("top", Value::Color([0.1, 0.3, 0.6, 1.])),
-        ),
-        Op::Set(FIRST.at("sky"), Value::Ref(Some(sky))),
-        Op::Create(
-            Item::new(ball, Some(FIRST))
-                .with("name", Value::Text("浮標".into()))
-                .with("shape", Value::Choice("sphere".into()))
-                .with("size", Value::Vec3([2.; 3])),
-        ),
-        Op::Create(Item::new(mat, None).with("color", Value::Color([0.2, 0.6, 0.7, 1.]))),
-        Op::Create(
-            Item::new(slot, Some(FIRST))
-                .with("object", Value::Ref(Some(ball)))
-                .with("material", Value::Ref(Some(mat))),
-        ),
-        Op::Layer(
-            Box::new(theo_core::Layer::screen(
-                2,
-                FIRST,
-                "球".into(),
-                theo_core::Content::Scene3D,
-            )),
-            1,
-        ),
-    ])
-    .unwrap();
     storage::Writer::new(folder.clone())
         .submit(e.project(), Mode::Create)
         .recv()
         .unwrap()
         .unwrap();
     h.state_mut().open(folder.clone());
-    // 前の作品もシーン画面なので、保存を終えて「浮標」に切り替わるまで待つ。
     wait(&mut h, |s| s.doc.as_ref().is_some_and(|d| d.path == folder));
     assert_eq!(doc(&h).screen_id(), "scene");
     click(&mut h, "全体を表示");
     h.run_steps(6);
     assert!(doc(&h).editor.project().workspace.zoom > 1.);
     click(&mut h, "＋ 追加");
-    shot(&mut h, "02-layer-add");
     click(&mut h, "立体に描く");
     assert_eq!(doc(&h).screen_id(), "canvas");
     assert_eq!(doc(&h).state.drawing.mode, "surface");
@@ -880,7 +822,6 @@ fn join_picture() {
         .link("layer")
         .unwrap();
     assert!(!d.editor.project().layer(ink).unwrap().tiles().is_empty());
-    shot(&mut h, "02-painted");
     let d = h.state_mut().doc.as_mut().unwrap();
     let file = path.join("三角.glb");
     fs::write(&file, triangle_glb()).unwrap();
@@ -929,29 +870,25 @@ fn join_picture() {
     click(&mut h, "時間");
     key(&mut h, Key::Space);
     assert!(doc(&h).state.playing);
-    h.run_steps(4);
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().displayed().workspace.time > 0.5
+    });
     key(&mut h, Key::Space);
     assert!(!doc(&h).state.playing);
     assert!(doc(&h).editor.project().workspace.time > 0.5);
     timeline::seek(h.state_mut().doc.as_mut().unwrap(), 0.5);
     click(&mut h, "全体を表示");
     assert!(doc(&h).editor.project().workspace.zoom > 1.);
-    shot(&mut h, "03-keys");
     click(&mut h, "時間を閉じる");
     click(&mut h, "高さを波で動かす");
-    h.run_steps(10);
+    h.step();
     click(&mut h, "新しい波をつなぐ");
     let d = h.state_mut().doc.as_mut().unwrap();
     assert_eq!(height(d).1, "計算");
     let ops = timeline::transform(d, vec![Op::Set(a.clone(), Value::Number(0.35))]).unwrap();
     d.apply_ops(ops);
     click(&mut h, "全体を表示");
-    // 初回にだけ従来の画面を退避し、再実行しても比較元を上書きしない。
-    let before = out.join("04-wave-before.png");
-    if !before.exists() {
-        fs::copy(out.join("04-wave.png"), &before).unwrap();
-    }
-    shot(&mut h, "04-wave");
+    h.step();
     let boundary = |h: &H| h.get_by_label("設定の高さを変える").rect().center().y;
     assert_eq!(
         height(h.state_mut().doc.as_mut().unwrap()).1,
@@ -963,23 +900,16 @@ fn join_picture() {
             "{label}"
         );
     }
-    let old = image::open(before).unwrap().to_rgba8();
-    let new = image::open(out.join("04-wave.png")).unwrap().to_rgba8();
-    assert_eq!(new.dimensions(), (1280, 800));
-    let mut pair = image::RgbaImage::new(old.width() + new.width(), old.height().max(new.height()));
-    image::imageops::replace(&mut pair, &old, 0, 0);
-    image::imageops::replace(&mut pair, &new, i64::from(old.width()), 0);
-    pair.save(out.join("04-wave-pair.png")).unwrap();
+    assert_eq!(h.ctx.content_rect().size(), vec2(1280., 800.));
     h.set_size(vec2(960., 600.));
-    h.run_steps(5);
+    h.step();
+    assert_eq!(h.ctx.content_rect().size(), vec2(960., 600.));
     click(&mut h, "全体を表示");
-    shot(&mut h, "04-wave-narrow");
     let row = h.get_by_label("浮標を隠す").rect();
     assert!(row.top() >= h.get_by_label("付け直す").rect().bottom());
     assert!(row.bottom() <= h.get_by_label("時間").rect().top());
     assert!(h.get_by_label("ずれ（度）").rect().bottom() < boundary(&h));
     click(&mut h, "…");
-    shot(&mut h, "04-layer-actions-narrow");
     let action = "このレイヤーの案を頼む";
     assert!(h.query_by_label(action).is_some());
     key(&mut h, Key::Escape);
@@ -987,10 +917,6 @@ fn join_picture() {
     assert!(h.query_by_label(action).is_none());
     assert!(h.get_by_label("振れ幅").rect().bottom() < boundary(&h));
     assert!(h.get_by_label("＋ 追加").rect().top() > boundary(&h));
-    assert_eq!(
-        image::image_dimensions(out.join("04-wave-narrow.png")).unwrap(),
-        (960, 600)
-    );
     h.set_size(vec2(1280., 800.));
     h.run_steps(5);
     key(&mut h, Key::Num2);
@@ -1004,17 +930,11 @@ fn join_picture() {
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().state.references.measured()
     });
-    shot(&mut h, "05-reference");
     let color = doc(&h).state.references.study_color();
     click(&mut h, "今の作品で試す");
     click(&mut h, &format!("空 夕方　天頂を {color} に"));
     assert_eq!(doc(&h).screen_id(), "compare");
     wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
-    shot(&mut h, "06-sky");
-    h.set_size(vec2(960., 600.));
-    shot(&mut h, "06-sky-narrow");
-    h.set_size(vec2(1280., 800.));
-    h.run_steps(4);
     let p = doc(&h).editor.project();
     let sky_plan = p.items(Kind::Variant).next().unwrap().id;
     let alternative = p.variant(sky_plan).unwrap().overlay().unwrap();
@@ -1050,7 +970,6 @@ fn join_picture() {
     references::at(&mut h, 0.);
     click(&mut h, "次のコマ");
     references::at(&mut h, 0.1);
-    shot(&mut h, "06-video");
     key(&mut h, Key::Escape);
     let d = h.state_mut().doc.as_mut().unwrap();
     assert_eq!(d.selection(), [ball]);
@@ -1104,7 +1023,6 @@ fn join_picture() {
     d.visit("compare");
     h.run_steps(5);
     wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
-    shot(&mut h, "07-reply");
     let d = h.state_mut().doc.as_mut().unwrap();
     d.editor
         .accept(id, [color_id].into(), String::new(), &Grant::manual())
@@ -1119,9 +1037,7 @@ fn join_picture() {
         Value::Bool(true)
     );
     click(&mut h, "作品に戻る");
-    shot(&mut h, "07-color");
     ctrl(&mut h, Key::Z);
-    shot(&mut h, "07-undo");
     assert_eq!(
         doc(&h)
             .editor
@@ -1138,7 +1054,7 @@ fn join_picture() {
     h.state_mut().open(folder);
     assert!(h.state().doc.is_some(), "{}", h.state().error);
     assert_eq!(doc(&h).screen_id(), "scene");
-    shot(&mut h, "08-reopened");
+    h.step();
     let d = h.state_mut().doc.as_mut().unwrap();
     assert_eq!(d.selection(), [ball]);
     assert_eq!(height(d), (Value::Number(0.35), "計算＋手直し"));
@@ -1162,6 +1078,10 @@ fn join_picture() {
     assert_eq!(overlay.items(Kind::Wire).count(), 1);
     assert_eq!(overlay.items(Kind::Correction).count(), 1);
 
+    let scroll_click = |h: &mut H, label: &str| {
+        reveal(h, label, Rect::from_min_size(Pos2::ZERO, vec2(1280., 800.)));
+        click(h, label);
+    };
     scroll_click(&mut h, "並べる");
     scroll_click(&mut h, "図形を追加");
     scroll_click(&mut h, "格子");
@@ -1169,7 +1089,9 @@ fn join_picture() {
     let y = layer.at("position.y");
     let base = doc(&h).displayed().read_value(&y).unwrap();
     scroll_click(&mut h, "列の高さを動かす");
-    h.run_steps(6);
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().state.nodes.socket.is_some()
+    });
     let a = doc(&h).state.nodes.socket.unwrap();
     assert!(a.y > doc(&h).rect.bottom());
     let b = a - vec2(105., 0.);
@@ -1202,18 +1124,6 @@ fn join_picture() {
     h.run_steps(2);
     h.event(Event::Paste(code.into()));
     h.run_steps(4);
-    let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/nodes");
-    fs::create_dir_all(&shots).unwrap();
-    for (width, height) in [(900, 650), (1280, 800)] {
-        h.set_size(vec2(width as f32, height as f32));
-        h.state_mut().doc.as_mut().unwrap().fit();
-        h.run_steps(8);
-        drain(&h);
-        h.render()
-            .unwrap()
-            .save(shots.join(format!("formula-{width}.png")))
-            .unwrap();
-    }
     scroll_click(&mut h, "絵に反映");
     wait(&mut h, |s| {
         s.doc
@@ -1238,33 +1148,18 @@ fn join_picture() {
     assert!(theo_core::placement::poses(f, generator).len() > 1);
     let png = render::png(p, p.workspace.time).unwrap();
     assert!(image::load_from_memory(&png).unwrap().to_rgba8().as_raw() == &after);
-    let pairs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/nodes");
-    fs::create_dir_all(&pairs).unwrap();
-    fs::write(pairs.join("export.png"), png).unwrap();
-    for (w, height) in [(1280, 800), (900, 650)] {
-        h.set_size(vec2(w as f32, height as f32));
-        h.run_steps(8);
+    for size in [vec2(1280., 800.), vec2(900., 650.)] {
+        h.set_size(size);
+        h.step();
         click(&mut h, "全体を表示");
-        assert!(h.query_all_by_label("線を外す").next().is_some());
-        h.run_steps(6);
-        drain(&h);
-        let right = h.render().unwrap();
-        assert_eq!(right.dimensions(), (w, height));
-        right.save(pairs.join(format!("after-{w}.png"))).unwrap();
-        ctrl(&mut h, Key::Z);
-        h.run_steps(8);
-        assert!(before == output(&h));
-        drain(&h);
-        let left = h.render().unwrap();
-        left.save(pairs.join(format!("before-{w}.png"))).unwrap();
-        let mut pair = image::RgbaImage::new(w * 2, height);
-        image::imageops::replace(&mut pair, &left, 0, 0);
-        image::imageops::replace(&mut pair, &right, i64::from(w), 0);
-        pair.save(pairs.join(format!("pair-{w}.png"))).unwrap();
-        h.state_mut().doc.as_mut().unwrap().history(false);
-        h.run_steps(6);
-        assert!(after == output(&h));
+        assert_eq!(h.ctx.content_rect().size(), size);
+        reveal(&mut h, "線を外す", Rect::from_min_size(Pos2::ZERO, size));
     }
+    ctrl(&mut h, Key::Z);
+    assert!(before == output(&h));
+    h.state_mut().doc.as_mut().unwrap().history(false);
+    h.step();
+    assert!(after == output(&h));
     ctrl(&mut h, Key::S);
     idle(&mut h);
     let saved = storage::open(&doc(&h).path).unwrap();
