@@ -100,6 +100,10 @@ fn rewrite(root: &Path, id: &str, name: &str) -> Result<()> {
             continue;
         }
         let mut m = manifest(&fs::read(&entry)?)?;
+        // 一つ前の版が持つ、さらに前への控え。指す版は掃除済みで、案の部品もないことがある。
+        if entry.ends_with("previous.json") && !folder(root, m.generation).try_exists()? {
+            continue;
+        }
         // 第1版は入口のハッシュが番号になる。読み込み時に補った値ごと第2版にして全世代に同じ番号を明記する。
         m.version = 2;
         m.project.project_id = id.into();
