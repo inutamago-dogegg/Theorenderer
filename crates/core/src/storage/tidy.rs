@@ -31,6 +31,7 @@ impl Editor {
         let mut live = BTreeSet::new();
         if !restore {
             live.extend(self.project.asset_hashes());
+            live.extend(past::used_assets(root)?);
             for change in self.undo.iter().chain(&self.redo) {
                 if let Change::Restore(p) | Change::Batch(p) = change {
                     live.extend(p.asset_hashes());

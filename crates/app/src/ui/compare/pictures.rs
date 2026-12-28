@@ -8,7 +8,12 @@ struct Job {
     ctx: Context,
 }
 type Images = Vec<ColorImage>;
-type FrameKey = ((Object, u64, f64), view::ModeView);
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Source {
+    Item(Object),
+    Past(u64),
+}
+type FrameKey = ((Source, u64, f64), view::ModeView);
 struct Worker {
     send: Sender<Job>,
     recv: Receiver<Option<Images>>,
@@ -21,8 +26,13 @@ impl Worker {
             let renderer = render::Renderer::new();
             for job in jobs {
                 let stage = job.p.selected_stage();
-                let (w, h) = job.p.size();
                 let frame = |p: &Project| {
+                    let (w, h) = p.size();
+                    let stage = if p.item(stage).is_ok() {
+                        stage
+                    } else {
+                        p.selected_stage()
+                    };
                     let bytes = renderer
                         .as_ref()
                         .ok()?
@@ -68,7 +78,7 @@ impl Frames {
         ui: &Ui,
         p: &Project,
         right: Option<&Project>,
-        wanted: (Object, u64, f64),
+        wanted: (Source, u64, f64),
         mode: view::ModeView,
     ) {
         let worker = self.worker.get_or_insert_with(Worker::new);
@@ -116,6 +126,10 @@ pub(super) struct Pictures {
     pub(crate) rect: Option<Rect>,
 }
 impl Pictures {
+    #[cfg(test)]
+    pub(super) fn paired(&self) -> bool {
+        self.frames.pending.is_none() && self.frames.textures.as_ref().is_some_and(|t| t.len() == 2)
+    }
     pub(super) fn side_by_side(&mut self) {
         self.wipe = false;
     }
@@ -160,12 +174,14 @@ impl Pictures {
                 .suffix(" 倍"),
         );
     }
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn show(
         &mut self,
         ui: &mut Ui,
         (p, original): (&Project, Option<TextureId>),
         right: &Project,
-        wanted: (Object, u64, f64),
+        wanted: (Source, u64, f64),
+        labels: [String; 2],
         focus: Option<&Addr>,
         view: &mut view::View,
     ) {
@@ -176,12 +192,13 @@ impl Pictures {
         let mode = view.mode();
         self.review(view.reviewing());
         let (id, revision, _) = wanted;
+        let past = matches!(id, Source::Past(_));
         self.frames
             .update(ui, p, Some(right), wanted, mode.filter());
         let (area, response) = ui.allocate_exact_size(
             vec2(
                 ui.available_width(),
-                if mode.active() && !view.panels {
+                if past || mode.active() && !view.panels {
                     ui.available_height()
                 } else {
                     (ui.available_height() * 0.66)
@@ -250,28 +267,32 @@ impl Pictures {
                 Align2::CENTER_CENTER,
                 if self.frames.pending.is_some() {
                     "絵を描いています…"
-                } else {
+                } else if !past {
                     "絵を表示できません。本編と案は残っています。"
+                } else {
+                    "絵を表示できません。今の絵はそのままです。"
                 },
                 FontId::proportional(15.),
                 WHITE,
             );
             return;
         };
-        let scale = ((width - 20.) / size.x)
-            .min((area.height() - 48.) / size.y)
+        let (rw, rh) = right.size();
+        let other = vec2(rw as f32, rh as f32);
+        let scale = ((width - 20.) / size.x.max(other.x))
+            .min((area.height() - 48.) / size.y.max(other.y))
             .max(0.001)
             * self.zoom;
-        let labels = ["本編".to_string(), name(p, id)];
         let pair = if let Some(textures) = textures {
             [Some(textures[0].id()), Some(textures[1].id())]
         } else {
             [
                 preview,
-                preview.filter(|_| p.variant(id).is_ok_and(|v| v.batch.ops.is_empty())),
+                preview.filter(|_| matches!(id,Source::Item(id) if p.variant(id).is_ok_and(|v| v.batch.ops.is_empty()))),
             ]
         };
         for (i, texture) in pair.into_iter().enumerate() {
+            let size = if i == 0 { size } else { other };
             let mut clip = area;
             if i == 0 {
                 clip.max.x = boundary
@@ -338,7 +359,11 @@ impl Pictures {
                 band.center(),
                 Align2::CENTER_CENTER,
                 &labels[i],
-                FontId::proportional(15.),
+                FontId::proportional(if !past {
+                    15.
+                } else {
+                    (clip.width() / labels[i].chars().count() as f32).min(15.)
+                }),
                 WHITE,
             );
         }

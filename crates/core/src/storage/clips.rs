@@ -564,6 +564,12 @@ pub(super) fn split(p: &Project) -> Result<Project> {
     project(p, true, true)
 }
 pub(super) fn project(p: &Project, live: bool, retry_busy: bool) -> Result<Project> {
+    project_inner(p, live, retry_busy, false)
+}
+pub(super) fn past(p: &Project) -> Result<Project> {
+    project_inner(p, false, false, true)
+}
+fn project_inner(p: &Project, live: bool, retry_busy: bool, readonly: bool) -> Result<Project> {
     let mut out = p.clone();
     if p.items(Kind::Reference).next().is_none() {
         return Ok(out);
@@ -645,6 +651,9 @@ pub(super) fn project(p: &Project, live: bool, retry_busy: bool) -> Result<Proje
                 .any(|((id, _), entry)| *id == r.id && !entry.frames.is_empty())
         {
             return Err(Error::other("連番の一枚目は変更できません"));
+        }
+        if readonly && previous.is_none() {
+            return Err(Error::other("資料を保存してから前の形を残してください"));
         }
         let mut note = None;
         let mut frames = BTreeMap::new();
@@ -832,7 +841,9 @@ pub(super) fn project(p: &Project, live: bool, retry_busy: bool) -> Result<Proje
             .map(|v| &v.check);
         let mapping: Vec<_> = binding.iter().flat_map(|v| v.ids.iter()).collect();
         // 履歴の復元用。作品には内容を入れず、手元の控えの印だけ残す。
-        prefs(&record)?;
+        if !readonly {
+            prefs(&record)?;
+        }
         let names: Vec<_> = frames.iter().map(|(id, row)| (id, &row["name"])).collect();
         let pref = if ratings.is_empty() {
             r.extra
@@ -840,7 +851,11 @@ pub(super) fn project(p: &Project, live: bool, retry_busy: bool) -> Result<Proje
                 .and_then(Json::as_str)
                 .map(str::to_owned)
         } else {
-            Some(prefs(&json!(ratings))?)
+            Some(if readonly {
+                digest(&serde_json::to_vec(&json!(ratings))?)
+            } else {
+                prefs(&json!(ratings))?
+            })
         };
         let stub = Arc::make_mut(world.items.get_mut(&r.id).unwrap());
         stub.extra.insert(

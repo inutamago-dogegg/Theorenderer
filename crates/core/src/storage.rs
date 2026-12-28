@@ -9,6 +9,7 @@ mod asset;
 pub mod clips;
 mod guard;
 mod parts;
+pub mod past;
 mod tidy;
 pub use asset::{AssetFile, AssetImport, import_asset};
 mod tiles;
