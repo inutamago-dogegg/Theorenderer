@@ -57,6 +57,8 @@ AIに資料を一コマだけ見せるには、作品画面で「AIに頼む」�
 
 ## 開発
 
+白紙から動画の書き出しと再開までを調べる試験は `one_picture_roundtrip` です。模擬の返事を使い、作品と動画は `target/tmp/`、従来の二枚の操作記録は `target/walkthrough/` に出します。
+
 Rust(2024 edition)と、WindowsではVisual StudioのC++ビルドツールが要ります。描画はWindowsでDirect3D 12、LinuxでVulkan、MacでMetalを使います。動画は、WindowsとMacではOSの機能で開き、Linuxと、OSが開けない形式ではFFmpegを使います。試験にもFFmpegが要ります。
 
 ```powershell
@@ -82,7 +84,7 @@ GitHub の全試験では、普段使う資料棚に試験の絵が混ざらな�
 ## 文書
 
 - [目的](docs/Theorenderer-Purpose.md)、[機能をそろえる計画](docs/Theorenderer-Full-Plan.md)、[変更の記録](CHANGELOG.md)
-- [白紙から小さな絵を仕上げる記録](docs/Theorenderer-Walkthrough.md)、[資料の画像と動画](docs/Theorenderer-Media.md)、[棚の連番画像の保存形式](docs/tasks/theocore-5-shelf-format.md)
+- [白紙から操作を試した絵と記録](docs/Theorenderer-Walkthrough.md)、[資料の画像と動画](docs/Theorenderer-Media.md)、[棚の連番画像の保存形式](docs/tasks/theocore-5-shelf-format.md)
 - [画面と操作](docs/Theorenderer-UX.md)、[内部の設計](docs/Theorenderer-Architecture.md)、[動きのデータ](docs/Theorenderer-Motion.md)
 - [要件と試験の対応](tests/ACCEPTANCE.md)、[試験の結果](tests/VALIDATION.md)
 - `mocks/` は操作の見本で、製品とは別です([見本の使い方](docs/Theorenderer-Guide.md))
