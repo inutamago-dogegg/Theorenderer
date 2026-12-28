@@ -86,7 +86,8 @@ fn jump(d: &mut Doc, key: Key) {
     let p = d.editor.project();
     let t = p.workspace.time;
     let f = fps(p);
-    let last = (duration(p) * f).ceil() - 1.;
+    // 再生や書き出しと同じく、秒への換算誤差で終端の一枚を足さない。
+    let last = (duration(p) * f - 1e-9).ceil().max(1.) - 1.;
     let times = || points(p).map(|k| key_time(p, k));
     let next = match key {
         Key::J => times()
