@@ -144,7 +144,11 @@ impl Pictures {
         if small {
             return;
         }
-        if ui.button("全体を表示").clicked() {
+        if ui
+            .button("全体を表示")
+            .on_hover_text(bindings::label(ui.ctx(), "fit"))
+            .clicked()
+        {
             self.zoom = 1.;
             self.pan = Vec2::ZERO;
         }

@@ -289,10 +289,11 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
             .iter()
             .any(|k| interpolates(&k.value) && d.editor.project().keys(&k.addr()).len() > 1);
         ui.add_enabled_ui(continuous, |ui| {
+            let ease = bindings::hint(ui.ctx(), "緩急  ", "ease");
             for (label, c) in [
                 ("保持", Curve::Hold),
                 ("直線", Curve::Linear),
-                ("緩急  F9", EASE),
+                (ease.as_str(), EASE),
                 ("ゆっくり出る", Curve::Bezier([[0.42, 0.], [1., 1.]])),
                 ("ゆっくり止まる", Curve::Bezier([[0., 0.], [0.58, 1.]])),
             ] {
@@ -303,15 +304,24 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
         });
         ui.separator();
         ui.add_enabled_ui(!selection.is_empty(), |ui| {
-            if ui.button("コピー").clicked() {
+            if ui
+                .button("コピー")
+                .on_hover_text(bindings::label(ui.ctx(), "copy"))
+                .clicked()
+            {
                 copy_selected(d);
             }
-            if ui.button("削除").clicked() {
+            if ui
+                .button("削除")
+                .on_hover_text(bindings::label(ui.ctx(), "delete"))
+                .clicked()
+            {
                 delete(d)
             }
         });
         if ui
             .add_enabled(!d.state.motion.copy.is_empty(), Button::new("貼り付け"))
+            .on_hover_text(bindings::label(ui.ctx(), "paste"))
             .clicked()
         {
             paste(d)

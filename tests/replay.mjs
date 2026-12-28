@@ -16,7 +16,7 @@ fs.mkdirSync('target/replay',{recursive:true});
 const root=fs.mkdtempSync(path.resolve('target/replay/run-'));
 console.log(root);
 const buildEnv={...process.env,TEMP:root,TMP:root,APPDATA:root,LOCALAPPDATA:root,
- THEORENDERER_SHELF:path.join(root,'clips'),THEORENDERER_CONFIG:path.join(root,'config'),THEORENDERER_PROJECTS:path.join(root,'projects')};
+ THEORENDERER_SHELF:path.join(root,'clips'),THEORENDERER_KEYS:path.join(root,'Theo'),THEORENDERER_CONFIG:path.join(root,'config'),THEORENDERER_PROJECTS:path.join(root,'projects')};
 delete buildEnv.THEORENDERER_WARP;
 delete buildEnv.THEORENDERER_REPLAY_PENDING;
 execFileSync('cargo',['build','--release','--offline','--locked','--features','replay'],{env:buildEnv,stdio:'inherit',windowsHide:true});
@@ -27,7 +27,7 @@ const start=Date.now();
 for(const feature of selected?[selected]:features){
  const dir=feature==='p0'?root:path.join(root,feature);
  fs.mkdirSync(dir,{recursive:true});
- const env={...buildEnv,THEORENDERER_SHELF:path.join(dir,'clips'),THEORENDERER_CONFIG:path.join(dir,'config'),
+ const env={...buildEnv,THEORENDERER_SHELF:path.join(dir,'clips'),THEORENDERER_KEYS:path.join(dir,'Theo'),THEORENDERER_CONFIG:path.join(dir,'config'),
   THEORENDERER_PROJECTS:path.join(dir,'projects')};
  await run(dir,env,feature);
 }

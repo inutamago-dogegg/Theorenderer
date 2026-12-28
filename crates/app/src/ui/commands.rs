@@ -6,12 +6,8 @@ enum Action {
     Open,
     Home,
     Title,
-    Tool(&'static registry::Tool),
-    Custom(registry::Run),
-    Save,
+    Bound(usize, Option<Pos2>),
     Restore,
-    Undo,
-    Redo,
     Solo,
     Fit,
     Reset,
@@ -25,12 +21,13 @@ impl Studio {
     pub(super) fn commands(&mut self, ui: &mut Ui) {
         use Action::*;
         let ctx = ui.ctx().clone();
-        ui.heading("操作を検索");
+        ui.heading("操作を検索")
+            .on_hover_text(bindings::label(&ctx, "commands"));
         let (up, down, enter) = ctx.input_mut(|i| {
             let mut key = |key| i.consume_key(Modifiers::NONE, key);
             (key(Key::ArrowUp), key(Key::ArrowDown), key(Key::Enter))
         });
-        let hint = "操作名を入力（例　レイヤーを追加）";
+        let hint = "操作名やキーで検索（例　保存）";
         let r = ui.add(
             TextEdit::singleline(&mut self.command)
                 .align(Align2::LEFT_CENTER)
@@ -52,40 +49,67 @@ impl Studio {
                 .to_lowercase()
                 .contains(&query)
             {
-                let label = if key.is_empty() {
-                    name.to_string()
-                } else {
-                    format!("{name}    {key}")
-                };
-                list.push((act, label));
+                list.push((act, name.to_owned(), key.to_owned()));
             }
         };
-        add(New, "新しい作品", "", "新規 作成 作品を新しく作る new");
+        add(
+            New,
+            "新しい作品",
+            &bindings::label(&ctx, "new"),
+            "新規 作成 作品を新しく作る new",
+        );
         add(Open, "作品フォルダを開く", "", "作品を開く open");
         if let Some(d) = &self.doc {
             add(Title, "作品名を変更", "", "改名 rename");
-            for t in &REG.tools {
-                add(Tool(t), t.name, t.key.name(), t.aliases)
+            let mut scopes = d.scopes(&ctx);
+            // 検索結果にマウスを移しても、開いた場所の操作を選ぶ。
+            scopes.retain(|&scope| scope != "graph");
+            let graph = self.graph_commands.is_some();
+            if graph {
+                scopes.insert(0, "graph");
             }
-            for c in REG
-                .commands
-                .iter()
-                .filter(|c| c.screen.is_none_or(|s| s == d.screen_id()))
-            {
-                let key = c.key.map(|k| ctx.format_shortcut(&k)).unwrap_or_default();
-                add(Custom(c.run), c.name, &key, "")
-            }
-            add(Save, "保存", shortcut!("", "S"), "save");
-            if d.editor.can_undo() {
-                add(
-                    Undo,
-                    "元に戻す",
-                    shortcut!("", "Z"),
-                    "undo 取り消し 取消 戻る",
+            for (index, row) in self.bindings.rows().iter().enumerate() {
+                let id = row.id.as_str();
+                if matches!(id, "new" | "commands" | "delete-back" | "solo" | "fit")
+                    || id == "undo" && !d.editor.can_undo()
+                    || id == "redo" && !d.editor.can_redo()
+                    || id == "paste" && !graph && !scopes.contains(&"clipboard")
+                    || graph && !d.state.nodes.available(id)
+                    || !graph
+                        && (id == "duplicate" || id == "delete" && !scopes.contains(&"points"))
+                        && scene::selected(d).is_empty()
+                {
+                    continue;
+                }
+                let active = row.scopes.is_empty()
+                    || row.scopes.iter().any(|s| scopes.contains(&s.as_str()));
+                let tool = REG.tools.iter().any(|t| t.id == id);
+                if !active && !tool {
+                    continue;
+                }
+                let key = if active {
+                    self.bindings.active_label(id, &scopes)
+                } else {
+                    String::new()
+                };
+                let words = format!(
+                    "{id} {} {}",
+                    row.words.join(" "),
+                    match id {
+                        "undo" => "取消 戻る",
+                        "redo" => "やり直し",
+                        _ => "",
+                    }
                 );
-            }
-            if d.editor.can_redo() {
-                add(Redo, "やり直す", shortcut!("", "Y"), "redo やり直し");
+                let name = match id {
+                    "delete" if graph => "選んだ計算や線を削除",
+                    "delete" if scopes.contains(&"points") => "選んだ時間のキーを削除",
+                    "delete" => "選んだ立体を削除",
+                    "duplicate" if graph => "選んだ計算を複製",
+                    "duplicate" => "選んだ立体を複製",
+                    _ => &row.name,
+                };
+                add(Bound(index, self.graph_commands), name, &key, &words);
             }
             if d.dirty {
                 add(Restore, &d.restore_label(), "", "保存した時点に戻す 復元");
@@ -140,10 +164,10 @@ impl Studio {
                 } else {
                     "作品だけを表示"
                 },
-                "Tab",
+                &bindings::label(&ctx, "solo"),
                 "全画面",
             );
-            add(Fit, "全体を表示", "", "fit");
+            add(Fit, "全体を表示", &bindings::label(&ctx, "fit"), "fit");
             add(Reset, "画面配置をリセット", "", "配置を初期状態に戻す");
             add(Home, "作品一覧に戻る", "", "home");
         }
@@ -161,14 +185,23 @@ impl Studio {
         let mut execute = enter.then_some(list[self.choice].0);
         let height = (ctx.content_rect().height() - 164.).clamp(80., 390.);
         ScrollArea::vertical().max_height(height).show(ui, |ui| {
-            for (idx, (act, name)) in list.into_iter().enumerate() {
+            for (idx, (act, name, key)) in list.into_iter().enumerate() {
                 let enabled = !matches!(act, Restore) || !self.doc.as_ref().unwrap().waiting();
+                let row = Button::selectable(idx == self.choice, &name)
+                    .right_text(&key)
+                    .min_size(vec2(ui.available_width(), 0.))
+                    .truncate();
                 let hit = ui
-                    .add_enabled(
-                        enabled,
-                        Button::selectable(idx == self.choice, &name).truncate(),
-                    )
-                    .on_hover_text(&name);
+                    .add_enabled(enabled, row)
+                    .on_hover_text(format!("{name}  {key}").trim_end());
+                // 左右に分けた操作名とキーを、読み上げでは一つの名前にする。
+                ctx.accesskit_node_builder(hit.id, |node| {
+                    node.set_label(if key.is_empty() {
+                        name
+                    } else {
+                        format!("{name}    {key}")
+                    });
+                });
                 if idx == self.choice && (up || down || r.changed()) {
                     hit.scroll_to_me(None);
                 }
@@ -194,14 +227,10 @@ impl Studio {
                         self.title
                             .begin(d.path.clone(), d.editor.project().name.clone());
                     }
-                    Tool(t) => d.activate(t),
-                    Custom(run) => run(d),
-                    Save => d.write(Mode::Save),
+                    Bound(index, graph) => d.run_key(&self.bindings.rows()[index].id, graph),
                     Restore => d.restore(),
-                    Undo => d.history(true),
-                    Redo => d.history(false),
                     Solo => d.solo = !d.solo,
-                    Fit => d.fit(),
+                    Fit => d.fit_view(),
                     Reset => d.reset(),
                     Pane(tab) => d.show_pane(tab.clone()),
                     Add => d.add_layer(),
