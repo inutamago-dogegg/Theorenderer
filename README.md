@@ -12,6 +12,8 @@
 
 - **配布版(0.1.0)でできること**　作品を作る、レイヤーに描く、保存する、続きから開く、画面と同じ絵をPNGで書き出す
 - **ソースコードから起動すると試せること**(次の版に入ります)
+  - 「前の形」で日時と小さい絵を選ぶと、今の絵と左右に並びます。描き進めると自動で10分ごとに残り、保存した時の絵も選べます。一覧の下で使っている容量を確認できます。自動で残した形は、1日たつと1時間に1つ、1週間たつと1日に1つになります。「保存した時」「戻す前」などは、30日たつと、ほかの形と合わせて1日に1つになります。
+  - 「この形に戻す」で絵を戻しても、案と資料のメモは残ります。戻した直後は Ctrl+Z で続きに戻れます。前の形にない場面に置いた案や資料は「戻す前」に残り、その「戻す前」は日がたっても消えません。
   - 3Dの物を置き、光、空気、材質、効果を変える。レイヤー欄で中の物を選び、設定欄で名前を変える
   - 筆、線、図形、文字で描き、レイヤーを重ねて3Dや写真と組み合わせる。囲んだ所だけを描き直す
   - 位置や色にキーを打って動かし、動く道筋や間を直す
@@ -67,7 +69,7 @@ AIに資料を一コマだけ見せるには、作品画面で「AIに頼む」�
 
 白紙から動画の書き出しと再開までを調べる試験は `one_picture_roundtrip` です。模擬の返事を使い、操作を試した絵、途中の画面、動画は `target/tmp/`、従来の二枚の操作記録は `target/walkthrough/` に出します。
 
-Rust(2024 edition)と、WindowsではVisual StudioのC++ビルドツールが要ります。描画はWindowsでDirect3D 12、LinuxでVulkan、MacでMetalを使います。動画は、WindowsとMacではOSの機能で開き、Linuxと、OSが開けない形式ではFFmpegを使います。試験にもFFmpegが要ります。アプリのビルドと試験には Rust 1.88 以上、Linux（Debian、Ubuntu）では `libasound2-dev` と `pkg-config` が要ります。
+Rust(2024 edition)と、WindowsではVisual StudioのC++ビルドツールが要ります。描画はWindowsでDirect3D 12、LinuxでVulkan、MacでMetalを使います。動画は、WindowsとMacではOSの機能で開き、Linuxと、OSが開けない形式ではFFmpegを使います(macOS 13以前では、作品に入れた動画にもFFmpegが要ります)。試験にもFFmpegが要ります。アプリのビルドとワークスペース全体の試験には Rust 1.88 以上、Linux（Debian、Ubuntu）では `libasound2-dev` と `pkg-config` が要ります。
 
 ```powershell
 cargo run --release --locked -p theorenderer   # 起動する

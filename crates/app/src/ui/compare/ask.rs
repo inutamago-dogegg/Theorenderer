@@ -372,6 +372,7 @@ impl Ask {
             self.message = "案が届きました。本編はそのままです。".into();
             if p.automatic {
                 let selected = self.report.usable.iter().map(|i| *i as u64 + 1).collect();
+                d.keep_before_ai([id]);
                 match d.editor.accept_together(&BTreeMap::from([(id, selected)])) {
                     Ok(()) => {
                         d.changed();
