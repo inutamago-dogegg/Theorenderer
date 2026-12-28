@@ -801,7 +801,7 @@ fn motion_beats_screen() {
         editor.manual(vec![Op::PutKey(child)]).unwrap();
         let unrelated = editor.project().keys(&flag_y).to_vec();
         h.run_steps(4);
-        click(&mut h, "ここへ移す");
+        click(&mut h, "再生位置へ移す");
         assert_eq!(doc(&h).editor.project().keys(&flag_y), unrelated);
         click(&mut h, "閉");
         assert!(doc(&h).displayed().keys(&a).is_empty());

@@ -1,5 +1,36 @@
 # P0 受け入れ項目
 
+## 作る人ができることと、確かめる試験
+
+[軸](../docs/Theorenderer-Purpose.md)の九つの瞬間ごとに、画面の操作で最後まで通す試験を挙げる。試験は、ここか下の「失わない守り」に結び付く物から足す。
+
+|瞬間|作る人ができること|通す試験|まだ確かめていないこと|
+|---|---|---|---|
+|惹かれる|絵、動画、連番を残し、好きな所に言葉を付け、後で探せる|references_roundtrip、references_follow_interest_png、references_gallery_png、references_movie、references_sequence|曲を聴いて残す(未実装)|
+|置いてみる|線、写真、文字、3Dの物を一枚に混ぜる|one_picture_roundtrip、drawing_photo_and_title、placement_workflow|本物のペンの筆圧、日本語の変換、OSからのドロップ|
+|眺める|作品を大きく、白黒や左右逆で見直す|view_flow、zoom_pan_layout_commands_ime|画面の色の見え方|
+|変えてみる|つかんで動かし、効果や光を試し、必ず戻れる|scene_screen、drawing_workflow、drawing_cancel_and_edit|大きな作品で、筆や物が遅れずについてくるか|
+|見比べる|二つの案を同じ見え方で並べ、一部だけ採る|compare_flow、take_only_opacity_from_two_changes||
+|動かす|絵を見ながら間を直し、後の動きもついてくる|motion_beat_drag_screen、motion_beats_screen、motion_path_screen|再生の滑らかさ|
+|詰める|一か所だけ直し、線や手直しが残る|drawing_region_workflow、join_picture、nodes_height||
+|行き詰まる|集めた資料やAIの案を今の絵で試し、選んで採る|references_try_one_color、ask_for_another_picture|本物のAIの返事で通すこと|
+|仕上げる|見たままの絵と動画を書き出し、開き直しても同じ|one_picture_roundtrip、current_picture_and_transparent_sequence、cli_matches_screen|Macで作った書き出し|
+
+本人が良いと思えるかは、試験では確かめない。
+
+### 失わない守り
+
+描いた物、資料、書いた言葉を失わないこと、頼んでいない物を外へ送らないことを確かめる試験は減らさない。core の保存の試験、crash_and_recover、quit_drains_old_writes_and_last_stroke、save_failure_and_reopen、review_external、references_two_windows_png、changed_pixels_stop_saving、AIに送る中身を調べる assist の試験など。
+
+### 流し方
+
+- 直している間は、触った所の試験だけを流す。全部は、まとまりをmainへ入れる前に、GitHubで一度流す。
+- Windowsの画面の試験は、三つの仕事に分けて並べる。合わせて全部になる。
+- theocore の中身は、元の Theoreate が三つのOSで試す。ここでは写しが元と同じことを origin で確かめる。
+- 自作の絵を長く描き続ける final_picture_pearl と final_picture_cat は、毎回は流さない。描く、動かす、書き出す、開き直すは one_picture_roundtrip が通す。
+- 窓を本当に開いて通すのは、本人に渡す前にまとめて行う。
+- 部品の内側や画面の写しだけを見る試験は、上のどれかに結び付かなければ足さない。
+
 実ウィンドウの `edit` では、道具を閉じる前と開き直した後に、キャンバス、道具、設定、レイヤー、資料の5枚が過不足なくそろうことを確認する。
 
 自動保存の後に保存を繰り返しても、開き直したときに整理済みの版を資料の移行失敗として扱わない。`storage/clips.rs` の `migration_uses_only_retained_revisions` で確認する（未実行）。

@@ -95,11 +95,13 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
         media::original(d, s, i, ui);
         return;
     };
+    // 前の描画で折り返した最後の色まで確保し、以降のグラフはスクロールで見る。
+    let palette_height = s.study.palette_height;
     let reserve = 10.
         + if s.writing { 148. } else { 0. }
         + if f.duration > 0. { 96. } else { 0. }
         + if s.study.showing_results() {
-            if f.duration > 0. { 164. } else { 140. }
+            palette_height.max(if f.duration > 0. { 164. } else { 140. })
         } else {
             0.
         };
@@ -282,8 +284,11 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
     }
     ScrollArea::vertical()
         .id_salt("results")
-        .max_height(154.)
+        .max_height(palette_height.max(154.))
         .show(ui, |ui| study::results(d, s, ui));
+    if palette_height != s.study.palette_height {
+        ui.ctx().request_repaint();
+    }
     if !text(i, "path").is_empty() && !Path::new(text(i, "path")).is_file() {
         ui.label("原本が見つかりません。写しと記録は残っています。");
     }
