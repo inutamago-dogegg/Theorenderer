@@ -15,7 +15,7 @@
 |動かす|絵を見ながら間を直し、後の動きもついてくる|motion_beat_drag_screen、motion_beats_screen、motion_path_screen|再生の滑らかさ|
 |詰める|一か所だけ直し、線や手直しが残る|drawing_region_workflow、join_picture、nodes_height||
 |行き詰まる|集めた資料やAIの案を今の絵で試し、選んで採る|references_try_one_color、ask_for_another_picture|本物のAIの返事で通すこと|
-|仕上げる|見たままの絵と動画を書き出し、開き直しても同じ|one_picture_roundtrip、current_picture_and_transparent_sequence、cli_matches_screen|Macで作った書き出し|
+|仕上げる|見たままの絵と動画を書き出し、開き直しても同じ|one_picture_roundtrip、current_picture_and_transparent_sequence、cli_matches_screen|本物のMacでの書き出し(GitHubのMacでは動画の色と長さを確認)|
 
 本人が良いと思えるかは、試験では確かめない。
 
