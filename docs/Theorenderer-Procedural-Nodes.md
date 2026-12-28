@@ -12,7 +12,7 @@
 
 [Blender](https://docs.blender.org/manual/en/latest/animation/drivers/usage.html) は値の右クリックから削除、[After Effects](https://helpx.adobe.com/be_en/after-effects/desktop/work-with-expressions/edit-expressions/edit-expressions.html) は値の横をAltまたはOptionとクリックして式を外せる。本作は配線を見てから外せるよう、変更前後とも閉じた状態から開いて外すまで2クリック。欄の追加はない。
 
-画面試験 `join_picture` は加筆、キー、波、比較、AIの模擬返答から一部を採用して取り消し、再開後に図形を並べて式で動かす。式の適用前を左、適用後を右にした画像を `target/nodes/pair-1280.png` と `pair-900.png` に残す。PNGの画素は同時刻の画面用レンダラーと照合する。実行、画像の目視、操作の実測は未確認。
+画面試験 `join_picture` は加筆、キー、波、比較、AIの模擬返答から一部を採用して取り消し、再開後に図形を並べて式で動かす。式の適用前後の絵を取り消しとやり直しで照合し、PNGの画素は同時刻の画面用レンダラーと照合する。実行、画像の目視、操作の実測は未確認。
 
 ## 1　人とAIが同じ作品を編集する
 
