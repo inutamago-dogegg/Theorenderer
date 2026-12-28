@@ -77,6 +77,7 @@ impl theo_assist::Provider for Reply {
         notify(theo_assist::Progress {
             activity: "返事を作っています",
             elapsed: Duration::ZERO,
+            part: None,
             received: Some("線の濃さを調整中".into()),
         });
         let root = PathBuf::from(env::var_os("THEORENDERER_REPLAY").unwrap());

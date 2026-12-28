@@ -292,16 +292,24 @@ impl Ask {
             self.fake.take()
         }
         #[cfg(not(test))]
-        Some(Box::new(ai::Codex {
-            executable: executable()?,
-            conversation: match self.mode {
-                1 => ai::Conversation::New,
-                2 => ai::Conversation::Resume(self.thread.clone()?),
-                _ => ai::Conversation::Once,
-            },
-            model: None,
-            effort: None,
-        }))
+        {
+            let path = executable()?;
+            if self
+                .connection
+                .as_ref()
+                .is_none_or(|c| c.executable() != path)
+            {
+                self.connection = Some(ai::Connection::new(path));
+            }
+            Some(Box::new(ai::Codex {
+                connection: self.connection.clone()?,
+                conversation: match self.mode {
+                    1 => ai::Conversation::New,
+                    2 => ai::Conversation::Resume(self.thread.clone()?),
+                    _ => ai::Conversation::Once,
+                },
+            }))
+        }
     }
     pub(super) fn form(&mut self, d: &mut Doc, ui: &mut Ui) {
         ui.set_width(ui.available_width().max(220.));
