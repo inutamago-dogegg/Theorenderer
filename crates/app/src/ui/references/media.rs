@@ -149,34 +149,49 @@ pub(super) fn receive(d: &mut Doc, input: Input, _: Pos2) {
                     .iter()
                     .flat_map(|p| p.to_srgba_unmultiplied())
                     .collect();
-                let mut rgb = [0u64; 3];
-                let mut weight = 0u64;
-                for px in data
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .step_by((img.pixels().len() / 4096).max(1))
-                {
-                    weight += u64::from(px[3]);
-                    for j in 0..3 {
-                        rgb[j] += u64::from(px[j]) * u64::from(px[3]);
-                    }
-                }
-                let color = find::Sample::hue(rgb.map(|n| n as f64 / weight.max(1) as f64 / 255.));
+                let color = pasted_color(&data);
                 let shape = match img.width().cmp(&img.height()) {
                     std::cmp::Ordering::Greater => "横長",
                     std::cmp::Ordering::Less => "縦長",
                     _ => "正方形",
                 };
                 match snapshot(&root, &data, img.width() as u32, img.height() as u32)? {
-                    Loaded::Assets(ops, _, _) => {
-                        Ok(Loaded::Pasted(ops, format!("{color}・{shape}")))
-                    }
+                    Loaded::Assets(ops, _, _) => Ok(Loaded::Pasted(
+                        ops,
+                        color.map_or_else(|| shape.to_owned(), |c| format!("{c}・{shape}")),
+                    )),
                     other => Ok(other),
                 }
             }));
         }
     }
+}
+// 補色を足して灰色にしない。見える画素を色別に数え、優勢な色だけを使う。
+fn pasted_color(data: &[u8]) -> Option<&'static str> {
+    let mut total = 0u64;
+    let mut gray = 0u64;
+    let mut colors = std::collections::BTreeMap::new();
+    for &[r, g, b, a] in data.as_chunks::<4>().0 {
+        if a == 0 {
+            continue;
+        }
+        let weight = u64::from(a);
+        total += weight;
+        let peak = r.max(g).max(b);
+        let delta = peak - r.min(g).min(b);
+        if delta == 0 {
+            gray += weight;
+        } else if u16::from(delta) * 10 >= u16::from(peak) {
+            let hue = find::Sample::hue([r, g, b].map(|v| f64::from(v) / f64::from(peak)));
+            *colors.entry(hue).or_insert(0u64) += weight;
+        }
+    }
+    if total > 0 && gray == total {
+        return Some("無彩色");
+    }
+    colors
+        .into_iter()
+        .find_map(|(color, n)| (n * 3 >= total * 2).then_some(color))
 }
 fn work_snapshot(root: &Path, path: &Path) -> Option<Loaded> {
     let p = storage::open(path).ok()?;

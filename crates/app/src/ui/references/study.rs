@@ -379,6 +379,9 @@ pub(super) fn results(d: &mut Doc, s: &mut State, ui: &mut Ui) {
     }
     if study.tab != 4 {
         ui.horizontal_wrapped(|ui| {
+            if s.writing {
+                ui.visuals_mut().selection.bg_fill = Color32::from_gray(88);
+            }
             for (j, l) in ["配色を見る", "光を見る", "構図を見る", "質感を見る"]
                 .iter()
                 .enumerate()
