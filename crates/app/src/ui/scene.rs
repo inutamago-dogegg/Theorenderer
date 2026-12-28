@@ -576,6 +576,8 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
     ui.spacing_mut().scroll.floating_width = 6.;
     ScrollArea::vertical()
         .id_salt((d.state.scene.panel, &ids))
+        // 短い案内だけのときもスクロールバーを欄の右端に置く。
+        .auto_shrink([false, true])
         // 時間のグラフを開いたときも、実際に見える範囲の中央に寄せる。
         .min_scrolled_height(0.)
         .scroll_bar_visibility(

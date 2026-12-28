@@ -298,7 +298,10 @@ pub(super) fn opposite_pair(h: &mut H) {
 fn references_opposite_after_reopen() {
     let mut h = ready();
     key(&mut h, Key::Num2);
-    pasted(&mut h);
+    // 並行する試験と棚の記録を共有せず、比較する二件には同じ絵を使う。
+    let mut image = art();
+    image[(1, 0)] = Color32::from_rgb(87, 102, 150);
+    paste_art(&mut h, image);
     opposite_pair(&mut h);
     click(&mut h, "光　灯台");
     wait(&mut h, |a| {
@@ -312,6 +315,8 @@ fn references_opposite_after_reopen() {
     view(&mut h, "作品に重ねる");
     click(&mut h, "すべての資料に戻る");
     assert!(h.query_by_label("光　夕映え").is_some());
+    idle(&mut h);
+    assert!(doc(&h).error.is_empty(), "{}", doc(&h).error);
     let path = root().join("好み");
     storage::Writer::new(path.clone())
         .submit(doc(&h).editor.project(), Mode::Create)
