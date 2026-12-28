@@ -16,11 +16,16 @@ fn test_profile(dir: &Path) -> Option<&Path> {
     if dir.ends_with("deps") {
         return dir.parent();
     }
-    let build = dir.parent()?.parent()?;
-    if dir.ends_with("out") && build.ends_with("build") {
-        return build.parent();
+    if !dir.ends_with("out") {
+        return None;
     }
-    None
+    // cargo の版により build/<名前>/out と build/<名前>/<番号>/out の二通りがある。
+    let build = dir
+        .ancestors()
+        .skip(2)
+        .take(2)
+        .find(|at| at.ends_with("build"))?;
+    build.parent()
 }
 
 fn test_root() -> Option<PathBuf> {
@@ -1944,9 +1949,13 @@ mod tests {
     }
 
     #[test]
-    fn clip_test_profile_covers_both_cargo_layouts() {
+    fn clip_test_profile_covers_cargo_layouts() {
         let profile = Path::new("target/debug");
-        for subdir in ["deps", "build/theo_assist-123/out"] {
+        for subdir in [
+            "deps",
+            "build/theo_assist-123/out",
+            "build/theo-assist/0123456789abcdef/out",
+        ] {
             assert_eq!(test_profile(&profile.join(subdir)), Some(profile));
         }
         assert_eq!(test_profile(profile), None);
