@@ -29,6 +29,8 @@ mod bindings;
 mod commands;
 mod compare;
 mod creation;
+mod gallery;
+use theocore::works;
 mod doc;
 mod drawing;
 mod folder;
@@ -166,8 +168,9 @@ fn style(ctx: &Context) {
 }
 #[derive(Serialize, Deserialize, Clone)]
 struct Recent {
-    name: String,
-    path: PathBuf,
+    #[serde(flatten)]
+    entry: works::Entry,
+    #[serde(default)]
     opened: String,
     #[serde(skip)]
     preview: Option<TextureHandle>,
@@ -300,6 +303,7 @@ struct Studio {
     config: PathBuf,
     projects: PathBuf,
     recent: Vec<Recent>,
+    gallery: gallery::Gallery,
     load: Option<preview::Load>,
     gpu: Option<Gpu>,
     doc: Option<Doc>,
@@ -362,13 +366,9 @@ impl Studio {
             renderer: render::Renderer::init(state.device.clone(), state.queue.clone()),
             state,
         });
-        let (mut recent, list_error) = match fs::read(config.join("recent.json")) {
-            Ok(bytes) => match serde_json::from_slice::<Vec<Recent>>(&bytes) {
-                Ok(v) => (v, false),
-                Err(_) => (vec![], true),
-            },
-            Err(e) => (vec![], e.kind() != std::io::ErrorKind::NotFound),
-        };
+        let loaded = gallery::load(&config);
+        let list_error = loaded.is_err();
+        let (mut recent, error) = loaded.unwrap_or_default();
         for r in &mut recent {
             if let Some(name) = storage::title(&r.path) {
                 r.name = name
@@ -385,6 +385,7 @@ impl Studio {
             config,
             projects,
             recent,
+            gallery: Default::default(),
             load: None,
             gpu,
             doc: None,
@@ -413,7 +414,7 @@ impl Studio {
             width: 1920,
             height: 1080,
             white: true,
-            error: String::new(),
+            error,
             creating: None,
             focus: false,
         }
@@ -428,21 +429,9 @@ impl Studio {
             r.preview = None;
             r.unavailable = false;
         }
-        if let Some((old, _)) = self.missing.take() {
-            self.recent.retain(|r| r.path != old);
-        }
-        self.recent.retain(|r| r.path != doc.path);
-        self.recent.insert(
-            0,
-            Recent {
-                name: doc.editor.project().name.clone(),
-                path: doc.path.clone(),
-                opened: date(),
-                preview: None,
-                unavailable: false,
-            },
-        );
-        self.save_recents();
+        self.gallery.reset();
+        let old = self.missing.take().map(|(path, _)| path);
+        self.register(doc.path.clone(), doc.editor.project().name.clone(), old);
         self.doc = Some(doc);
     }
     fn open(&mut self, path: PathBuf) {
@@ -451,6 +440,9 @@ impl Studio {
         } else {
             path
         };
+        if self.gallery.busy(&path).is_some() {
+            return;
+        }
         match storage::Writer::open(path.clone()) {
             Err(e) => {
                 self.dialog = Some(Dialog::Open);
@@ -744,6 +736,7 @@ impl Studio {
             self.title.closing = true;
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
+        self.poll_gallery(&ctx, ctx.input(|i| i.viewport().close_requested()));
         self.poll_title(&ctx);
         if self.title.closing && !self.title.busy() {
             self.title.closing = false;
@@ -759,7 +752,11 @@ impl Studio {
                 self.leave(Exit::Quit)
             }
         }
-        if !self.after_save && !self.picker.busy() && self.creating.is_none() && !self.title.busy()
+        if !self.after_save
+            && !self.picker.busy()
+            && self.creating.is_none()
+            && !self.title.busy()
+            && self.gallery.menu.is_none()
         {
             self.shortcut(&ctx);
         }
@@ -799,6 +796,7 @@ impl Studio {
             }
         }
         if self.quit {
+            self.poll_gallery(&ctx, true);
             ctx.send_viewport_cmd(ViewportCommand::Close);
             return;
         }
@@ -904,16 +902,7 @@ impl Studio {
                         },
                     );
                 });
-                ui.add_space(31.);
-                if !self.error.is_empty() && self.dialog.is_none() {
-                    ui.colored_label(RED, &self.error);
-                }
-                if self.list_error {
-                    ui.colored_label(
-                        RED,
-                        "最近開いた作品の一覧を読み込めません。作品フォルダを開いてください。",
-                    );
-                }
+                self.notice_row(ui, margin);
                 if !self.search.is_empty()
                     && !self
                         .recent
@@ -939,100 +928,136 @@ impl Studio {
                 }
                 ui.spacing_mut().item_spacing = vec2(16., 20.);
                 let row_height = width * 9. / 16. + 90.;
-                ScrollArea::vertical().show_rows(
-                    ui,
-                    row_height,
-                    cards.len().div_ceil(3),
-                    |ui, rows| {
-                        for (i, row) in cards.chunks_mut(3).enumerate() {
-                            if !rows.contains(&i) {
-                                for r in row {
-                                    r.preview = None;
-                                }
-                                continue;
+                let mut scroll = ScrollArea::vertical();
+                if self.gallery.focus.is_some() {
+                    scroll = scroll.vertical_scroll_offset(0.);
+                }
+                scroll.show_rows(ui, row_height, cards.len().div_ceil(3), |ui, rows| {
+                    for (i, row) in cards.chunks_mut(3).enumerate() {
+                        if !rows.contains(&i) {
+                            for r in row {
+                                r.preview = None;
                             }
-                            ui.allocate_ui_with_layout(
-                                vec2(ui.available_width(), row_height),
-                                Layout::left_to_right(Align::Min),
-                                |ui| {
-                                    ui.add_space(margin);
-                                    for r in row {
-                                        let card = Frame::new()
-                                            .fill(PANEL)
-                                            .corner_radius(2)
-                                            .stroke(Stroke::new(1., Color32::from_gray(155)))
-                                            .inner_margin(0)
-                                            .show(ui, |ui| {
-                                                ui.vertical(|ui| {
-                                                    ui.set_width(width);
-                                                    ui.spacing_mut().item_spacing = vec2(7., 9.);
-                                                    let (rect, image) = ui.allocate_exact_size(
-                                                        vec2(width, width * 9. / 16.),
-                                                        Sense::click(),
-                                                    );
-                                                    image.widget_info(|| {
-                                                        WidgetInfo::labeled(
-                                                            Role::Button,
-                                                            true,
-                                                            format!("『{}』を開く", r.name),
-                                                        )
-                                                    });
-                                                    let image = image.on_hover_text(format!(
+                            continue;
+                        }
+                        ui.allocate_ui_with_layout(
+                            vec2(ui.available_width(), row_height),
+                            Layout::left_to_right(Align::Min),
+                            |ui| {
+                                ui.add_space(margin);
+                                for r in row {
+                                    let busy = self.gallery.busy(&r.path);
+                                    let mut button = None;
+                                    let card = Frame::new()
+                                        .fill(PANEL)
+                                        .corner_radius(2)
+                                        .stroke(Stroke::new(1., Color32::from_gray(155)))
+                                        .inner_margin(0)
+                                        .show(ui, |ui| {
+                                            ui.vertical(|ui| {
+                                                ui.set_width(width);
+                                                if busy.is_some() {
+                                                    ui.disable();
+                                                }
+                                                ui.spacing_mut().item_spacing = vec2(7., 9.);
+                                                let (rect, image) = ui.allocate_exact_size(
+                                                    vec2(width, width * 9. / 16.),
+                                                    Sense::click(),
+                                                );
+                                                image.widget_info(|| {
+                                                    WidgetInfo::labeled(
+                                                        Role::Button,
+                                                        busy.is_none(),
+                                                        format!("『{}』を開く", r.name),
+                                                    )
+                                                });
+                                                let image = image.on_hover_text(format!(
+                                                    "{}\n{}",
+                                                    r.name,
+                                                    r.path.display()
+                                                ));
+                                                if image.clicked() {
+                                                    open = Some(r.path.clone());
+                                                }
+                                                #[cfg(feature = "replay")]
+                                                replay::mark(&r.name, &image);
+                                                ui.painter().rect_filled(
+                                                    rect,
+                                                    2,
+                                                    Color32::from_rgb(107, 104, 96),
+                                                );
+                                                preview::Load::show(
+                                                    &mut self.load,
+                                                    self.gpu.as_ref(),
+                                                    r,
+                                                    ui,
+                                                    rect,
+                                                );
+                                                ui.horizontal(|ui| {
+                                                    ui.add_space(12.);
+                                                    if self.title.field(
+                                                        ui,
+                                                        &r.path,
+                                                        &r.name,
+                                                        width - 30.,
+                                                        true,
+                                                    ) {
+                                                        open = Some(r.path.clone())
+                                                    }
+                                                });
+                                                ui.horizontal(|ui| {
+                                                    ui.add_space(12.);
+                                                    let text = busy.unwrap_or(&r.opened);
+                                                    ui.allocate_ui_with_layout(
+                                                        vec2(width - 76., 26.),
+                                                        Layout::left_to_right(Align::Center),
+                                                        |ui| ui.add(Label::new(text).truncate()),
+                                                    )
+                                                    .inner
+                                                    .on_hover_text(format!(
                                                         "{}\n{}",
                                                         r.name,
                                                         r.path.display()
                                                     ));
-                                                    if image.clicked() {
-                                                        open = Some(r.path.clone());
-                                                    }
-                                                    #[cfg(feature = "replay")]
-                                                    replay::mark(&r.name, &image);
-                                                    ui.painter().rect_filled(
-                                                        rect,
-                                                        2,
-                                                        Color32::from_rgb(107, 104, 96),
+                                                    ui.with_layout(
+                                                        Layout::right_to_left(Align::Center),
+                                                        |ui| {
+                                                            ui.add_space(6.);
+                                                            let b = ui.button("…");
+                                                            ui.ctx().accesskit_node_builder(
+                                                                b.id,
+                                                                |n| {
+                                                                    n.set_label(format!(
+                                                                        "{}のメニュー",
+                                                                        r.name
+                                                                    ))
+                                                                },
+                                                            );
+                                                            button = Some(b);
+                                                        },
                                                     );
-                                                    preview::Load::show(
-                                                        &mut self.load,
-                                                        self.gpu.as_ref(),
-                                                        r,
-                                                        ui,
-                                                        rect,
-                                                    );
-                                                    ui.horizontal(|ui| {
-                                                        ui.add_space(12.);
-                                                        if self.title.field(
-                                                            ui,
-                                                            &r.path,
-                                                            &r.name,
-                                                            width - 30.,
-                                                            true,
-                                                        ) {
-                                                            open = Some(r.path.clone())
-                                                        }
-                                                    });
-                                                    ui.horizontal(|ui| {
-                                                        ui.add_space(12.);
-                                                        ui.label(&r.opened).on_hover_text(format!(
-                                                            "{}\n{}",
-                                                            r.name,
-                                                            r.path.display()
-                                                        ));
-                                                    });
-                                                    ui.add_space(6.);
                                                 });
+                                                ui.add_space(6.);
                                             });
-                                        card.response.on_hover_text(format!(
-                                            "{}\n{}",
-                                            r.name,
-                                            r.path.display()
-                                        ));
+                                        });
+                                    if let Some(b) = button
+                                        && busy.is_none()
+                                    {
+                                        self.gallery.card(ui, &card.response, &b, r);
                                     }
-                                },
-                            );
-                        }
-                    },
-                );
+                                    card.response.on_hover_text(format!(
+                                        "{}\n{}",
+                                        r.name,
+                                        r.path.display()
+                                    ));
+                                }
+                            },
+                        );
+                    }
+                });
+                // 絞り込みで出ていなくても、並びを上に留め続けない。
+                self.gallery.focus = None;
+                self.gallery_menu(ui);
                 if let Some(path) = open {
                     self.open(path)
                 }

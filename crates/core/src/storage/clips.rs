@@ -30,11 +30,16 @@ fn test_profile(dir: &Path) -> Option<&Path> {
     if dir.ends_with("deps") {
         return dir.parent();
     }
-    let build = dir.parent()?.parent()?;
-    if dir.ends_with("out") && build.ends_with("build") {
-        return build.parent();
+    if !dir.ends_with("out") {
+        return None;
     }
-    None
+    // cargo の版により build/<名前>/out と build/<名前>/<番号>/out の二通りがある。
+    let build = dir
+        .ancestors()
+        .skip(2)
+        .take(2)
+        .find(|at| at.ends_with("build"))?;
+    build.parent()
 }
 
 #[cfg(test)]
@@ -1881,6 +1886,41 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn copies_and_bin_leave_the_shelf_intact() -> Result<()> {
+        let (dir, p) = sample("作品一覧")?;
+        let work = dir.0.join("work");
+        save(&work, &p, Mode::Create, |_| Ok(()))?;
+        let r = Id(Kind::Reference, 1);
+        let link = split(&p)?.item(r).unwrap().extra[LINK].clone();
+        let clip = link["files"][0][1].as_str().unwrap();
+        let (copy, _) = crate::storage::duplicate(&work, "春")?;
+        let bin = dir.0.join("bin");
+        let job = theocore::works::MoveJob::with(work, move |path| {
+            crate::storage::check_move(path)?;
+            fs::rename(path, bin)?;
+            Ok(None)
+        });
+        assert!(
+            job.wait(std::time::Duration::from_secs(10))
+                .unwrap()
+                .unwrap()
+                .is_none()
+        );
+        let copied = open(&copy)?;
+        assert_eq!(split(&copied)?.item(r).unwrap().extra[LINK], link);
+        assert!(!missing(copied.item(r).unwrap()));
+        assert!(open_shelf()?.source(clip).is_ok());
+        assert!(
+            open_shelf()?
+                .info(clip)
+                .map_err(problem)?
+                .to_string()
+                .contains("感想欄")
+        );
+        take(&copied, clip)?;
+        Ok(())
+    }
+    #[test]
     fn portable_work_and_missing_clip() -> Result<()> {
         let (dir, p) = sample("共有")?;
         let work = dir.0.join("work");
@@ -2048,9 +2088,13 @@ mod tests {
     }
 
     #[test]
-    fn clip_test_profile_covers_both_cargo_layouts() {
+    fn clip_test_profile_covers_cargo_layouts() {
         let profile = Path::new("target/debug");
-        for subdir in ["deps", "build/theo_assist-123/out"] {
+        for subdir in [
+            "deps",
+            "build/theo_assist-123/out",
+            "build/theo-assist/0123456789abcdef/out",
+        ] {
             assert_eq!(test_profile(&profile.join(subdir)), Some(profile));
         }
         assert_eq!(test_profile(profile), None);

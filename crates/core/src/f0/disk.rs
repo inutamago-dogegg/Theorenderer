@@ -15,6 +15,104 @@ fn tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     files
 }
 #[test]
+fn independent_copies() {
+    let parent = path();
+    fs::create_dir_all(&parent).unwrap();
+    let root = parent.join("絵");
+    let mut e = complete();
+    save(&root, &e.project, Create, |_| Ok(())).unwrap();
+    let before = e.project.clone();
+    e.manual(vec![set(MAT, "roughness", Number(0.25))]).unwrap();
+    save(&root, &e.project, Save, |_| Ok(())).unwrap();
+    let checkpoint = e.project.clone();
+    e.manual(vec![set(MAT, "roughness", Number(0.75))]).unwrap();
+    let (writer, _) = Writer::open(root.clone()).unwrap();
+    writer.rename("春").unwrap();
+    writer
+        .enqueue(&e.project, Recovery, Some(&checkpoint), None)
+        .recv()
+        .unwrap()
+        .unwrap();
+    for err in [
+        storage::duplicate(&root, "春").unwrap_err(),
+        storage::check_move(&root).unwrap_err(),
+    ] {
+        assert_eq!(err.kind(), std::io::ErrorKind::WouldBlock);
+    }
+    drop(writer);
+    fs::write(root.join("memo"), b"note").unwrap();
+    fs::write(root.join(".title-1-2.tmp"), b"partial").unwrap();
+    let original = tree(&root);
+    let (copy, name) = storage::duplicate(&root, "春").unwrap();
+    assert_eq!(copy, parent.join("絵 のコピー"));
+    assert_eq!(name, "春 のコピー");
+    assert_eq!(fs::read(copy.join("memo")).unwrap(), b"note");
+    for file in [".edit.lock", ".write.lock", ".title-1-2.tmp"] {
+        assert!(!copy.join(file).exists())
+    }
+    let state = resume(&copy).unwrap();
+    assert!(state.continued);
+    let id = &state.project.project_id;
+    assert_ne!(id, &before.project_id);
+    for (p, source) in [
+        (&state.project, &e.project),
+        (&state.checkpoint, &checkpoint),
+        (state.undo.as_ref().unwrap(), &checkpoint),
+        (&storage::previous(&copy).unwrap(), &before),
+        (&storage::recover(&copy).unwrap(), &e.project),
+    ] {
+        assert_eq!(p.name, name);
+        assert_eq!(&p.project_id, id);
+        assert_eq!(&p.variant(VAR).unwrap().base.project_id, id);
+        assert_eq!(p.asset(PIC).unwrap(), source.asset(PIC).unwrap());
+        assert_eq!(&p.variant(VAR).unwrap().batch.project_id, id);
+        assert_eq!(
+            p.read_value(&MAT.at("roughness")),
+            source.read_value(&MAT.at("roughness"))
+        );
+    }
+    assert_eq!(
+        storage::duplicate(&root, "春").unwrap(),
+        (parent.join("絵 のコピー 2"), "春 のコピー 2".into())
+    );
+    let (next, _) = storage::duplicate(&copy, &name).unwrap();
+    assert_ne!(&open(&next).unwrap().project_id, id);
+    let mut changed = Editor::new(state.project);
+    changed
+        .manual(vec![set(MAT, "roughness", Number(0.4))])
+        .unwrap();
+    save(&copy, &changed.project, Save, |_| Ok(())).unwrap();
+    assert_eq!(tree(&root), original);
+    let frozen = tree(&copy);
+    save(&root, &e.project, Save, |_| Ok(())).unwrap();
+    assert_eq!(tree(&copy), frozen);
+}
+
+#[test]
+fn copy_first_version() {
+    for fixture in ["v1", "v1-restore"] {
+        let root = path();
+        theocore::works::duplicate(
+            &Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures")
+                .join(fixture),
+            &root,
+            |_| false,
+        )
+        .unwrap();
+        let old = resume(&root).unwrap();
+        let (copy, _) = storage::duplicate(&root, "春").unwrap();
+        let new = resume(&copy).unwrap();
+        assert_ne!(old.project.project_id, new.project.project_id);
+        assert_eq!(new.project.project_id, new.checkpoint.project_id);
+        assert_eq!(old.project.layers, new.project.layers);
+        assert_eq!(old.undo.is_some(), new.undo.is_some());
+        if let Some(undo) = new.undo {
+            assert_eq!(undo.project_id, new.project.project_id)
+        }
+    }
+}
+#[test]
 fn t11_migration() {
     let original = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v1-restore");
     let restored = resume(&original).unwrap();

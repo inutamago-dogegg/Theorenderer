@@ -13,6 +13,7 @@ impl Provider for Fake {
         notify(Progress {
             activity: "返事を作っています",
             elapsed: Duration::ZERO,
+            part: None,
             received: Some("途中".into()),
         });
         self.0.recv_timeout(Duration::from_secs(30)).unwrap();
