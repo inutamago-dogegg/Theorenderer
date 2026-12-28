@@ -146,6 +146,13 @@ pub(super) fn items(seen: &mut Seen, local: &Json, meta: &mut Json) -> Result<Js
         if row.0.order != old.0.order {
             current.0.order = row.0.order;
         }
+        if song::hidden(&row.0) != song::hidden(&old.0) {
+            if song::hidden(&row.0) {
+                current.0.extra.insert("theoSongHidden".into(), json!(true));
+            } else {
+                current.0.extra.remove("theoSongHidden");
+            }
+        }
         if row.1 != old.1 {
             current.1 = row.1;
         }
