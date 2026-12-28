@@ -264,10 +264,11 @@ struct Gpu {
     renderer: render::Renderer,
 }
 impl Gpu {
-    fn image(&self, p: &Project, draft: bool, id: &mut Option<TextureId>) -> std::io::Result<()> {
-        let tex =
-            self.renderer
-                .screen_quality(p, p.selected_stage(), p.workspace.time.into(), draft)?;
+    fn image(&self, p: &Project, draft: bool, id: &mut Option<TextureId>) -> std::io::Result<bool> {
+        let Some(tex) = self.renderer.try_screen(p, draft) else {
+            return Ok(false);
+        };
+        let tex = tex?;
         let view = tex.create_view(&Default::default());
         let mut r = self.state.renderer.write();
         let f = wgpu::SamplerDescriptor {
@@ -285,7 +286,7 @@ impl Gpu {
         } else {
             *id = Some(r.register_native_texture_with_sampler_options(&self.state.device, &view, f))
         }
-        Ok(())
+        Ok(true)
     }
 }
 #[derive(PartialEq, Clone, Copy, Debug)]
@@ -840,7 +841,7 @@ impl Studio {
         if self.doc.is_some() {
             self.work(ui);
             if let Some(d) = &mut self.doc {
-                d.finish_sample(self.gpu.as_ref());
+                d.finish_sample(self.gpu.as_ref(), &ctx);
                 d.finish_field_drag(&ctx)
             }
         } else {
@@ -1102,17 +1103,23 @@ impl Studio {
             let mut texture = d.texture;
             let p = d.displayed();
             let preview = d.opacity.map(|v| p.preview_opacity(v));
-            if let Some(g) = &self.gpu
-                && let Err(e) = g.image(
+            let mut retry = false;
+            if let Some(g) = &self.gpu {
+                match g.image(
                     preview.as_ref().unwrap_or(p),
                     d.screen_id() == "scene" && d.previewing(),
                     &mut texture,
-                )
-            {
-                d.error = format!("作品を表示できません。{}", reason(&e))
+                ) {
+                    Ok(false) => {
+                        retry = true;
+                        ui.ctx().request_repaint();
+                    }
+                    Ok(true) => {}
+                    Err(e) => d.error = format!("作品を表示できません。{}", reason(&e)),
+                }
             }
             d.texture = texture;
-            d.refresh = false;
+            d.refresh = retry;
         }
         let mut home = false;
         let mut new = false;
