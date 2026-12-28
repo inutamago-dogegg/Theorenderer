@@ -4,6 +4,7 @@ type Preview = (ColorImage, Option<String>);
 
 #[derive(Default)]
 pub(super) struct Thumbnails {
+    pub(super) compact: bool,
     pub(super) ready: std::collections::BTreeMap<String, Option<TextureHandle>>,
     captions: std::collections::BTreeMap<String, String>,
     pub(super) loading: Option<(String, thread::JoinHandle<Option<Preview>>)>,
@@ -15,6 +16,21 @@ pub(super) enum Source<'a> {
     Shelf(&'a str),
 }
 
+fn size(width: f32, compact: bool) -> Vec2 {
+    if compact {
+        return vec2(88., 56.);
+    }
+    vec2(88., 56.) * (1. + (width - 260.) / 180.).clamp(1., 2.)
+}
+pub(super) fn name_rect(rect: Rect, compact: bool) -> Rect {
+    Rect::from_min_max(
+        pos2(
+            rect.left() + size(rect.width(), compact).x + 13.,
+            rect.center().y - 26.,
+        ),
+        pos2(rect.right() - 4., rect.center().y + 1.),
+    )
+}
 impl Thumbnails {
     pub(super) fn poll(&mut self, ui: &Ui) {
         if self
@@ -79,14 +95,13 @@ impl Thumbnails {
         selected: bool,
         source: Option<(&str, Source<'_>)>,
     ) -> Response {
-        let (rect, hit) = ui.allocate_exact_size(
-            vec2(ui.available_width(), 66.),
-            if matches!(&source, Some((_, Source::Other(_)))) {
-                Sense::click_and_drag()
-            } else {
-                Sense::click()
-            },
-        );
+        let thumb = size(ui.available_width(), self.compact);
+        let sense = if matches!(&source, Some((_, Source::Shelf(_)))) {
+            Sense::click()
+        } else {
+            Sense::click_and_drag()
+        };
+        let (rect, hit) = ui.allocate_exact_size(vec2(ui.available_width(), thumb.y + 10.), sense);
         hit.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, title));
         let details = source
             .as_ref()
@@ -98,7 +113,7 @@ impl Thumbnails {
             let ink = style.text_color();
             let painter = ui.painter();
             painter.rect_filled(rect, 4., style.weak_bg_fill);
-            let area = Rect::from_min_size(rect.min + vec2(5., 5.), vec2(88., 56.));
+            let area = Rect::from_min_size(rect.min + vec2(5., 5.), thumb);
             painter.rect_filled(area, 3., Color32::from_gray(46));
             if let Some((_, Source::Other(audio))) = &source {
                 if *audio {
@@ -168,7 +183,7 @@ impl Thumbnails {
                     (rect.right() - x - 5.).max(1.),
                 );
                 let galley = painter.layout_job(job);
-                let top = rect.top() + y - galley.size().y * 0.5;
+                let top = rect.center().y - 33. + y - galley.size().y * 0.5;
                 painter.galley(pos2(x, top), galley, ink);
             }
         }

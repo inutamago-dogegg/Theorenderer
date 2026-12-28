@@ -176,6 +176,84 @@ fn references_revise_same_note() {
     );
 }
 #[test]
+fn pasted_picture_names_follow_visible_pixels() {
+    let mut h = ready();
+    key(&mut h, Key::Num2);
+    let gray = Color32::from_gray(117);
+    for (index, (left, right, expected)) in [
+        (gray, gray, "無彩色・横長 1"),
+        (gray, Color32::BLUE, "横長 2"),
+        (
+            Color32::from_rgb(1, 2, 12),
+            Color32::from_rgb(1, 2, 12),
+            "青・横長 3",
+        ),
+        (
+            Color32::from_rgb(0, 96, 255),
+            Color32::from_rgb(255, 159, 0),
+            "横長 4",
+        ),
+        (
+            Color32::from_rgb(117, 118, 117),
+            Color32::from_rgb(117, 118, 117),
+            "横長 5",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut img = ColorImage::filled([160, 64], left);
+        let split = if index == 1 { 159 } else { 80 };
+        for y in 0..64 {
+            for x in split..160 {
+                img[(x, y)] = right;
+            }
+        }
+        h.hover_at(pos2(310., 220.));
+        h.step();
+        h.event(Event::PasteImage(Arc::new(img)));
+        h.run_steps(3);
+        wait(&mut h, |a| {
+            a.doc
+                .as_ref()
+                .unwrap()
+                .editor
+                .project()
+                .items(Kind::Reference)
+                .count()
+                == index + 1
+        });
+        let item = doc(&h)
+            .editor
+            .project()
+            .items(Kind::Reference)
+            .nth(index)
+            .unwrap();
+        assert_eq!(item.values["name"], Value::Text(expected.into()));
+    }
+    let row = h.get_by_label("無彩色・横長 1").rect();
+    let at = pos2(row.right() - 32., row.center().y - 12.);
+    h.hover_at(at);
+    h.step();
+    for _ in 0..2 {
+        h.hover_at(at);
+        h.step();
+        h.drag_at(at);
+        h.step();
+        h.drop_at(at);
+        h.step();
+    }
+    h.run_steps(3);
+    assert!(
+        h.query_all_by_label("名前")
+            .any(|n| n.accesskit_node().role() == accesskit::Role::TextInput)
+    );
+    key(&mut h, Key::Escape);
+    assert_eq!(doc(&h).screen_id(), "references");
+    h.get_by_label("無彩色・横長 1");
+}
+
+#[test]
 fn gallery_keys_leave_hidden_motion_and_layers_alone() {
     let mut h = ready();
     click(&mut h, "時間");
@@ -220,20 +298,26 @@ fn gallery_keys_leave_hidden_motion_and_layers_alone() {
         .state
         .references
         .pose_zoom();
-    h.query_all_by_label("名前")
-        .find(|n| n.accesskit_node().role() == accesskit::Role::TextInput)
-        .unwrap()
-        .focus();
-    h.run_steps(3);
+    let old = doc(&h).editor.project().read_value(&id.at("name")).unwrap();
+    listed_key(&mut h, "資料の名前を変更", "references.rename");
+    key(&mut h, Key::F2);
+    let name = |h: &H| {
+        h.query_all_by_label("名前")
+            .find(|n| n.accesskit_node().role() == accesskit::Role::TextInput)
+            .unwrap()
+            .accesskit_node()
+            .value()
+            .unwrap_or_default()
+    };
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);
     h.run_steps(3);
     h.event(Event::Paste("空色".into()));
     // 30fpsで文字欄の取り消し履歴に「空色」が残るまで1秒以上待つ。
     h.run_steps(35);
-    let name = |h: &H| doc(h).editor.project().read_value(&id.at("name")).unwrap();
-    assert_eq!(name(&h), Value::Text("空色".into()));
+
+    assert_eq!(name(&h), "空色");
     key(&mut h, Key::Backspace);
-    assert_eq!(name(&h), Value::Text("空".into()));
+    assert_eq!(name(&h), "空");
     h.event(Event::Copy);
     h.run_steps(3);
     for k in [Key::C, Key::V, Key::D] {
@@ -241,7 +325,7 @@ fn gallery_keys_leave_hidden_motion_and_layers_alone() {
     }
     h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     h.run_steps(3);
-    assert_eq!(name(&h), Value::Text("空色".into()));
+    assert_eq!(name(&h), "空色");
     assert!(doc(&h).editor.project().item(id).is_ok());
     assert!(!doc(&h).editor.can_redo());
     h.key_press_modifiers(Modifiers::SHIFT, Key::Num1);
@@ -250,7 +334,27 @@ fn gallery_keys_leave_hidden_motion_and_layers_alone() {
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);
     h.run_steps(3);
     key(&mut h, Key::Delete);
-    assert_eq!(name(&h), Value::Text(String::new()));
+    assert_eq!(name(&h), "");
+    key(&mut h, Key::Escape);
+    assert_eq!(doc(&h).screen_id(), "references");
+    assert_eq!(
+        doc(&h).editor.project().read_value(&id.at("name")).unwrap(),
+        old
+    );
+    key(&mut h, Key::F2);
+    ctrl(&mut h, Key::A);
+    h.event(Event::Text("空色".into()));
+    h.run_steps(3);
+    key(&mut h, Key::Enter);
+    assert_eq!(
+        doc(&h).editor.project().read_value(&id.at("name")).unwrap(),
+        Value::Text("空色".into())
+    );
+    ctrl(&mut h, Key::Z);
+    assert_eq!(
+        doc(&h).editor.project().read_value(&id.at("name")).unwrap(),
+        old
+    );
     assert_eq!(doc(&h).editor.project().motion_keys().len(), 1);
     assert_eq!(doc(&h).editor.project().layers().len(), 1);
     assert_eq!(doc(&h).editor.project().workspace.pan, pan);
@@ -1216,11 +1320,57 @@ fn references_folder() {
             .count()
             == 2
     });
-    // 選択した画像がボタンの上に表示され、クリック位置が決まるまで待つ。
     wait(&mut h, |app| {
         app.doc.as_ref().unwrap().state.references.loaded()
     });
-    click(&mut h, "上へ");
+    let names: Vec<_> = doc(&h)
+        .editor
+        .project()
+        .items(Kind::Reference)
+        .map(|i| {
+            let Value::Text(name) = &i.values["name"] else {
+                panic!()
+            };
+            name.clone()
+        })
+        .collect();
+    let first = h.get_by_label(&names[0]).rect();
+    let second = h.get_by_label(&names[1]).rect();
+    click(&mut h, &names[0]);
+    assert_eq!(second, h.get_by_label(&names[1]).rect());
+    click(&mut h, &names[1]);
+    let drag = |h: &mut H, cancel: bool| {
+        let start = second.center();
+        let end = first.center() - vec2(0., 12.);
+        h.hover_at(start);
+        h.step();
+        h.drag_at(start);
+        h.step();
+        h.hover_at(end);
+        h.step();
+        if cancel {
+            key(h, Key::Escape);
+        }
+        h.drop_at(end);
+        h.run_steps(4);
+    };
+    let order = |h: &H| {
+        doc(h)
+            .editor
+            .project()
+            .items(Kind::Reference)
+            .map(|i| i.values["order"].clone())
+            .collect::<Vec<_>>()
+    };
+    let original = order(&h);
+    drag(&mut h, true);
+    assert_eq!(order(&h), original);
+    assert_eq!(doc(&h).screen_id(), "references");
+    drag(&mut h, false);
+    assert_ne!(order(&h), original);
+    ctrl(&mut h, Key::Z);
+    assert_eq!(order(&h), original);
+    drag(&mut h, false);
     let p = doc(&h).editor.project();
     let name = {
         let mut items = p.items(Kind::Reference);
@@ -1427,13 +1577,45 @@ fn references_follow_interest_png() {
 }
 
 #[test]
+fn references_record_button_is_distinct_from_writing() {
+    let mut img = art();
+    img[(0, 0)] = Color32::from_rgb(44, 81, 218);
+    let mut h = picture_harness_with(img);
+    for writing in [true, false] {
+        click(&mut h, "言葉を添える");
+        h.hover_at(pos2(2., 2.));
+        h.run_steps(6);
+        let words = h.get_by_label("言葉を添える").rect();
+        let record = h.get_by_label("ここを残す").rect();
+        drain(&h);
+        let frame = h.render().unwrap();
+        let red = |r: Rect| {
+            (r.top() as u32..r.bottom() as u32).any(|y| {
+                (r.left() as u32..r.right() as u32).any(|x| {
+                    let [r, g, b, _] = frame.get_pixel(x, y).0;
+                    r > 170 && g < 90 && b < 80
+                })
+            })
+        };
+        assert_eq!(red(words), writing);
+        assert!(!red(record));
+        if writing {
+            let fill = frame.get_pixel((record.left() + 4.) as u32, record.center().y as u32);
+            assert!(fill.0[..3].iter().all(|&v| v < 110));
+        }
+    }
+}
+
+#[test]
 fn references_gallery_png() {
-    let mut h = picture_harness();
-    let mut sky_colors = vec![art()[(0, 0)].to_array()];
-    for j in 1..30usize {
+    let mut first = art();
+    first[(0, 0)] = Color32::from_rgb(41, 77, 129);
+    let mut sky_colors = vec![first[(0, 0)].to_array()];
+    let mut h = picture_harness_with(first);
+    for j in 1..100usize {
         let mut img = ColorImage::filled([960, 540], Color32::BLACK);
         let phase = j as f32 * 0.87;
-        let sun = vec2(120. + (j % 6) as f32 * 140., 88. + (j / 6) as f32 * 42.);
+        let sun = vec2(120. + (j % 6) as f32 * 140., 88. + (j / 6 % 5) as f32 * 42.);
         let sky = |offset: f32| 96. + 62. * (phase + offset).cos();
         let zenith = [sky(0.), sky(2.), sky(4.)];
         let horizon = [255., 200., 148.];
@@ -1477,6 +1659,7 @@ fn references_gallery_png() {
                 };
             }
         }
+        img[(0, 0)] = Color32::from_rgb(42, 77, j as u8);
         sky_colors.push(img[(0, 0)].to_array());
         h.hover_at(pos2(490., 300.));
         h.step();
@@ -1501,7 +1684,8 @@ fn references_gallery_png() {
             let Value::Text(title) = &r.values["name"] else {
                 panic!()
             };
-            assert!(title.contains("・横長 "));
+            assert!(title.ends_with(&format!("横長 {}", r.id.1)));
+            assert!(!title.contains("無彩色"));
             (r.id, title.clone())
         })
         .collect();
@@ -1510,11 +1694,27 @@ fn references_gallery_png() {
             .map(|(_, n)| n)
             .collect::<std::collections::BTreeSet<_>>()
             .len(),
-        30
+        100
     );
     let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
     fs::create_dir_all(&out).unwrap();
-    for (label, width, index) in [("wide", 1280., 21usize), ("narrow", 620., 13)] {
+    for (label, width, index) in [
+        ("wide", 1280., 21usize),
+        ("expanded", 1280., 61),
+        ("narrow", 620., 13),
+    ] {
+        if label == "expanded" {
+            let start = h.get_by_label("資料欄の幅").rect().center();
+            let end = start + vec2(184., 0.);
+            h.hover_at(start);
+            h.step();
+            h.drag_at(start);
+            h.step();
+            h.hover_at(end);
+            h.step();
+            h.drop_at(end);
+            h.run_steps(5);
+        }
         h.set_size(vec2(width, 800.));
         h.run_steps(6);
         if width < 650. {
@@ -1537,6 +1737,12 @@ fn references_gallery_png() {
             .references
             .thumbnail_id(*id, doc(&h).editor.project());
         let rect = h.get_by_label(title).rect();
+        if label == "expanded" {
+            assert!(rect.height() > 100.);
+        }
+        if label != "expanded" {
+            assert_eq!(rect.height(), 66.);
+        }
         let at = pos2(rect.left() + 40., rect.center().y);
         h.hover_at(at);
         h.step();
@@ -1554,6 +1760,7 @@ fn references_gallery_png() {
             .preview_pixels(d.editor.project())
             .unwrap();
         assert_eq!(pixels.get_pixel(0, 0).0, sky_colors[index]);
+        assert_eq!(rect, h.get_by_label(title).rect());
         h.hover_at(pos2(2., 2.));
         h.run_steps(10);
         wait(&mut h, |app| {
@@ -1569,9 +1776,40 @@ fn references_gallery_png() {
         drain(&h);
         let image = h.render().unwrap();
         assert_eq!(image.dimensions(), (width as u32, 800));
+        let dir = if label == "expanded" {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/references")
+        } else {
+            out.clone()
+        };
+        fs::create_dir_all(&dir).unwrap();
         image
-            .save(out.join(format!("gallery-{label}.png")))
+            .save(dir.join(format!("gallery-{label}.png")))
             .unwrap();
+        if label == "expanded" {
+            // 隣の行を越えた所に挿入線が出る。Esc で順は変わらない。
+            let below = rect.center().y < 400.;
+            let neighbor = if below { index + 1 } else { index - 1 };
+            let next = h.get_by_label(&rows[neighbor].1).rect();
+            let gap = rect.center().lerp(next.center(), 1.5);
+            let end = next.center() + vec2(0., if below { 18. } else { -18. });
+            h.hover_at(at);
+            h.step();
+            h.drag_at(at);
+            h.step();
+            h.hover_at(end);
+            h.run_steps(3);
+            drain(&h);
+            let dragging = h.render().unwrap();
+            let x = gap.x as u32;
+            let y = gap.y as u32;
+            assert_ne!(image.get_pixel(x, y), dragging.get_pixel(x, y));
+            let [r, g, b, _] = dragging.get_pixel(x, y).0;
+            assert!(r > 170 && g < 90 && b < 80);
+            key(&mut h, Key::Escape);
+            h.drop_at(end);
+            h.run_steps(4);
+            assert_eq!(rect, h.get_by_label(title).rect());
+        }
     }
 }
 
@@ -1617,7 +1855,15 @@ fn references_mixed_shelf_png() {
         let id = format!("00000000-0000-0000-0000-{i:012}");
         let folder = dir.join(&id);
         fs::create_dir(&folder).unwrap();
-        let mut v = serde_json::json!({"id":id,"version":1,"title":name,"tool":tool,"memo":format!("記録 {i}"),"ext":ext,"size":0});
+        let memo = match i {
+            0 => "短く鳴ってすぐに消える",
+            1 => "線の間隔が広い",
+            2 => "冒頭に余白がある",
+            3 => "右下に小さな印がある",
+            4 => "見出しが太い",
+            _ => "",
+        };
+        let mut v = serde_json::json!({"id":id,"version":1,"title":name,"tool":tool,"memo":memo,"ext":ext,"size":0});
         if i == 1 {
             v["snapshot"] = serde_json::json!({"work":{"kind":kind},"nodes":[]});
         }
@@ -1713,10 +1959,10 @@ fn references_mixed_shelf_png() {
         })
     };
     for (name, kind, memo) in [
-        ("線の譜", "譜面", "記録 1"),
-        ("下書き", "文章", "記録 2"),
-        ("紙面", "PDF", "記録 3"),
-        ("未対応の資料", "XYZ", "記録 4"),
+        ("線の譜", "譜面", "線の間隔が広い"),
+        ("下書き", "文章", "冒頭に余白がある"),
+        ("紙面", "PDF", "右下に小さな印がある"),
+        ("未対応の資料", "XYZ", "見出しが太い"),
     ] {
         scroll_click(&mut h, name);
         ready(&mut h);
@@ -1733,6 +1979,8 @@ fn references_mixed_shelf_png() {
     for name in ["先頭だけの音", "読めない音"] {
         scroll_click(&mut h, name);
         ready(&mut h);
+        assert!(h.query_by_label("短く鳴ってすぐに消える").is_none());
+        assert!(h.query_by_label("記録 0").is_none());
         click(&mut h, "いつものアプリで聴く");
         let start = Instant::now();
         let message =
@@ -1756,13 +2004,20 @@ fn references_mixed_shelf_png() {
     scroll_click(&mut h, "Echo");
     scroll_click(&mut h, title);
     ready(&mut h);
-    h.get_by_label("長さ　0.10 秒");
-    h.get_by_label("記録 0");
+    let top = |label: &str| h.get_by_label(label).rect().top();
+    let heading = h
+        .query_all_by_label(title)
+        .find(|n| n.accesskit_node().role() != accesskit::Role::Button)
+        .unwrap();
+    assert!(heading.rect().bottom() <= top("長さ　0.10 秒"));
+    assert!(top("長さ　0.10 秒") < top("いつものアプリで聴く"));
+    assert!(top("いつものアプリで聴く") < top("短く鳴ってすぐに消える"));
+    assert!(top("短く鳴ってすぐに消える") < top("音は作品には置けません"));
     assert!(h.query_by_label("ここを残す").is_none());
     assert!(h.query_by_label("作品に置く").is_none());
     key(&mut h, Key::Enter);
     assert_eq!(doc(&h).editor.project().items(Kind::Reference).count(), 0);
-    h.get_by_label("音はまだ作品に置けません");
+    h.get_by_label("音は作品には置けません");
     click(&mut h, "いつものアプリで聴く");
     wait(&mut h, |a| {
         a.doc
@@ -1816,8 +2071,8 @@ fn references_mixed_shelf_png() {
     h.drop_at(end);
     h.run_steps(4);
     ready(&mut h);
-    h.get_by_label("記録 0");
-    h.get_by_label("音はまだ作品に置けません");
+    h.get_by_label("短く鳴ってすぐに消える");
+    h.get_by_label("音は作品には置けません");
     assert_eq!(doc(&h).editor.project().items(Kind::Reference).count(), 0);
     for (path, bytes) in metadata {
         assert_eq!(fs::read(path).unwrap(), bytes);

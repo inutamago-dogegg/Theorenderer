@@ -155,7 +155,7 @@ fn changed_pixels_stop_saving() -> Result<()> {
     let tiles = (0..100u64)
         .map(|i| {
             (
-                (i / 10) << 32 | i % 10,
+                ((i / 10) << 32) | (i % 10),
                 Arc::new(vec![[9, 9, 9, 255]; 4096]),
             )
         })
