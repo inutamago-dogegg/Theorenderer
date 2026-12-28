@@ -9,9 +9,10 @@ const features=['p0','scene','drawing','motion','nodes','references','compare'];
 const args=process.argv.slice(2);
 const name=args[0]?.toLowerCase();
 const selected=/^f[1-6]$/.test(name)?features[Number(name[1])]:name;
-if(args.length>1 || (args.length && !features.includes(selected))){
- throw Error('機能を一つ指定してください。'+features.join(', ')+' または F1〜F6');
+if(args.length>1 || (args.length && selected!=='input' && !features.includes(selected))){
+ throw Error('機能を一つ指定してください。'+[...features,'input'].join(', ')+' または F1〜F6');
 }
+if(selected==='input' && process.platform!=='win32') throw Error('入力試験には Windows が必要です');
 fs.mkdirSync('target/replay',{recursive:true});
 const root=fs.mkdtempSync(path.resolve('target/replay/run-'));
 console.log(root);
@@ -58,6 +59,10 @@ async function run(root,env,feature){
   const code=await exit;
   if(kill?!killed:code!==0||!fs.existsSync(file('close')))throw Error(phase+' '+step+' exit '+code);
   console.log(phase,fs.readFileSync(file('gpu'),'utf8'),Date.now()-start,'ms');
+ }
+ if(feature==='input'){
+  console.log(fs.readFileSync(path.join(root,'input-results.txt'),'utf8'));
+  return;
  }
  const required=p0?['edit-brush','edit-erase','edit-settings','edit-create','edit-work-100','edit-work-150','final-list','saved-opened']:[feature+'-start'];
  if(feature==='compare'){

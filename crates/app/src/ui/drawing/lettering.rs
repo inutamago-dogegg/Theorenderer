@@ -481,6 +481,8 @@ impl Doc {
                 output.response.request_focus();
                 state.focus = state.pending.is_some() && down;
             }
+            #[cfg(feature = "replay")]
+            crate::ui::replay::field("絵の文字", &output.response, &draft);
             if output.response.has_focus() && !self.composing {
                 state.range = output.cursor_range.filter(|r| !r.is_empty()).map(|range| {
                     let r = range.as_sorted_char_range();

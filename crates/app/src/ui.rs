@@ -357,6 +357,15 @@ impl eframe::App for Studio {
         }
     }
     fn raw_input_hook(&mut self, ctx: &Context, input: &mut RawInput) {
+        #[cfg(all(feature = "replay", windows))]
+        if let Some(r) = &mut self.replay
+            && r.is_input_probe()
+        {
+            ctx.data_mut(|data| data.remove::<(&'static str, String)>(Id::unique("input-field")));
+            r.input(input);
+            self.bindings.refresh_focus(input.focused);
+            return;
+        }
         self.bindings.refresh_focus(input.focused);
         let work = self.doc.is_some()
             && !self.doc.as_ref().is_some_and(|d| d.state.compare.ask.open)

@@ -309,6 +309,8 @@ impl Doc {
                             .id(Id::unique("rename"))
                             .align(Align2::LEFT_CENTER),
                     );
+                    #[cfg(feature = "replay")]
+                    crate::ui::replay::field("層名", &response, &self.rename);
                     ui.ctx()
                         .accesskit_node_builder(response.id, |n| n.set_label("レイヤー名"));
                     if self.focus_name || self.composing {

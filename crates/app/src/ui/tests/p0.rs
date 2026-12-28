@@ -2072,3 +2072,39 @@ fn layer_context_and_manual_settings_height() {
     assert_eq!(doc(&h).screen_id(), "scene");
     assert!((boundary(&h).y - manual.y).abs() < 2.);
 }
+
+#[test]
+fn pen_keeps_a_corner_between_two_redraws() {
+    let mut h = ready();
+    let center = doc(&h).rect.center();
+    let z = doc(&h).editor.project().workspace.zoom;
+    let left = center - vec2(32., 0.) * z;
+    let right = center + vec2(32., 0.) * z;
+    h.hover_at(left);
+    h.step();
+    h.event(Event::Touch {
+        device_id: TouchDeviceId(1),
+        id: TouchId(1),
+        phase: TouchPhase::Start,
+        pos: left,
+        force: Some(1.),
+    });
+    h.drag_at(left);
+    h.step();
+    for pos in [center - vec2(0., 24.) * z, right] {
+        h.event(Event::Touch {
+            device_id: TouchDeviceId(1),
+            id: TouchId(1),
+            phase: TouchPhase::Move,
+            pos,
+            force: Some(1.),
+        });
+        h.event(Event::PointerMoved(pos));
+    }
+    h.step();
+    h.drop_at(right);
+    h.step();
+    let layer = &doc(&h).editor.project().layers()[0];
+    assert!(layer.pixel(160, 76)[3] > 0);
+    assert_eq!(layer.pixel(160, 100)[3], 0);
+}

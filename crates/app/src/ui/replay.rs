@@ -1,6 +1,22 @@
 //! Real eframe event replay. Only observations, input events and viewport commands.
 use super::*;
 use std::{collections::VecDeque, time::Instant};
+thread_local! {
+    static CHECKING_IME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(super) fn reject_ime_action(action: &str) {
+    assert!(!CHECKING_IME.get(), "変換中に{action}が実行されました");
+}
+
+pub(super) fn field(name: &'static str, r: &Response, value: &str) {
+    mark(name, r);
+    if r.has_focus() {
+        r.ctx
+            .data_mut(|d| d.insert_temp(Id::unique("input-field"), (name, value.to_owned())));
+    }
+}
+
 pub(super) fn mark(name: &str, r: &Response) {
     let hovered = r.hovered();
     r.ctx.data_mut(|d| {
@@ -29,6 +45,8 @@ pub(super) fn click_position(c: &Context, name: &str, doc: Option<&Doc>) -> Opti
 }
 #[derive(Debug, Clone, Copy)]
 enum Step {
+    #[cfg(windows)]
+    Input(input::Action),
     Double(&'static str),
     PasteReference,
     Reorder,
@@ -85,10 +103,14 @@ pub(super) struct Run {
     initial: f32,
     width: f32,
     done: bool,
+    #[cfg(windows)]
+    probe: input::Probe,
 }
 // Every mark in the landscape goes through the same controls and pointer events.
 pub(super) mod compare;
 mod drawing;
+#[cfg(windows)]
+mod input;
 mod motion;
 mod nodes;
 mod p0;
@@ -117,6 +139,8 @@ impl Run {
         let phase = env::var("REPLAY_PHASE").unwrap();
         let mut steps = vec![Scale(100), Home];
         match phase.as_str() {
+            #[cfg(windows)]
+            "input" => input::steps(&mut steps),
             "scene" => scene::steps(&mut steps),
             "drawing" => drawing::steps(&mut steps),
             "motion" => motion::steps(&mut steps),
@@ -138,9 +162,25 @@ impl Run {
             initial: 0.,
             width: 0.,
             done: false,
+            #[cfg(windows)]
+            probe: Default::default(),
         })
     }
+    #[cfg(windows)]
+    pub(super) fn is_input_probe(&self) -> bool {
+        self.phase == "input"
+    }
     pub(super) fn input(&mut self, i: &mut RawInput) {
+        #[cfg(windows)]
+        if self.phase == "input" {
+            if self.probe.native || !self.queue.is_empty() {
+                input::foreground();
+            }
+            if self.probe.native {
+                self.probe.receive(i);
+                return;
+            }
+        }
         i.events = self.queue.pop_front().unwrap_or_default();
         if let Some(previous) = self.double_time {
             let time = click_time(previous, i.time);
@@ -270,6 +310,36 @@ impl Run {
                     .map(|d| (&d.error, d.renaming, &d.editor.project().workspace.brush))
             );
         }
+        #[cfg(windows)]
+        if let Some(expected) = self.probe.tool {
+            let d = s.doc.as_ref().unwrap();
+            assert_eq!(
+                expected,
+                (
+                    d.state.drawing.mode,
+                    d.editor.project().workspace.brush.erase,
+                    d.state.playing,
+                    d.revision
+                )
+            );
+            if let Input(input::Action::Verify(label)) = step {
+                let active = c.data_mut(|data| {
+                    data.get_temp::<(&'static str, String)>(Id::unique("input-field"))
+                });
+                assert_eq!(active.as_ref().map(|f| f.0), Some(label));
+                if s.ime {
+                    let (rect, cursor) = c.output(|o| {
+                        let ime = o.ime.as_ref().unwrap();
+                        (ime.rect, ime.cursor_rect)
+                    });
+                    assert!(rect.expand(2.).contains(cursor.center()));
+                    if !self.probe.recorded {
+                        self.log_input(format!("{label} 変換中 欄={rect:?} 候補位置={cursor:?}"));
+                        self.probe.recorded = true;
+                    }
+                }
+            }
+        }
         if !self.queue.is_empty() {
             return;
         }
@@ -286,6 +356,12 @@ impl Run {
             .unwrap();
         }
         match step {
+            #[cfg(windows)]
+            Input(action) => {
+                if !self.input_step(action, s, c) {
+                    return;
+                }
+            }
             PasteReference => {
                 self.queue.push_back(vec![
                     Event::PointerMoved(pos2(350., 240.)),

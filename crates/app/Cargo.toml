@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
-replay = ["theo-core/replay"]
+replay = ["theo-core/replay", "windows/Win32_UI_Controls", "windows/Win32_UI_Input_Pointer", "windows/Win32_Graphics_Gdi", "windows/Win32_UI_Input_Ime", "windows/Win32_UI_Input_KeyboardAndMouse"]
 
 [dependencies]
 theocore = { path = "../theocore", features = ["keys"] }

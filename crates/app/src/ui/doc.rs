@@ -125,6 +125,7 @@ pub(super) struct Doc {
     pub saved: bool,
 
     pressure: Option<f32>,
+    pen: Option<(TouchDeviceId, TouchId)>,
     panning: bool,
     pub(super) fit: bool,
     pub(super) thumbs: preview::LayerImages,
@@ -221,6 +222,7 @@ impl Doc {
             saved: false,
 
             pressure: None,
+            pen: None,
             panning: false,
             fit: false,
             thumbs: Default::default(),
@@ -381,6 +383,8 @@ impl Doc {
     }
     pub fn write(&mut self, mode: Mode) {
         if mode == Mode::Save {
+            #[cfg(feature = "replay")]
+            replay::reject_ime_action("保存");
             self.finish_letters();
         }
         if mode == Mode::Recovery && self.renaming {
@@ -1047,48 +1051,95 @@ impl Doc {
             painter.circle_stroke(pos, radius, Stroke::new(3., Color32::BLACK));
             painter.circle_stroke(pos, radius, Stroke::new(1., Color32::WHITE));
         }
-        let point = || {
+        // 同じ描画の間に届いた筆圧つきの移動も、曲がり角ごとに筆へ渡す。
+        let mut samples = Vec::new();
+        if !self.painting {
+            self.pen = None;
+        }
+        if self.painting || pressed {
+            ui.input(|i| {
+                for e in &i.events {
+                    if let Event::Touch {
+                        phase,
+                        pos,
+                        force: Some(force),
+                        device_id,
+                        id,
+                    } = e
+                    {
+                        match phase {
+                            TouchPhase::Start if pressed && self.pen.is_none() => {
+                                self.pen = Some((*device_id, *id));
+                                samples.push((*pos, Some(*force)));
+                            }
+                            TouchPhase::Move if self.pen == Some((*device_id, *id)) => {
+                                samples.push((*pos, Some(*force)));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            });
+        }
+        let start = inside && pressed && !self.panning && image.contains(pos);
+        let single = (samples.is_empty()
+            && self.pen.is_none()
+            && (start || self.painting && pointer.is_some() && delta != Vec2::ZERO))
+            .then_some((pos, self.pressure));
+        let mut previous = pos - delta;
+        let dt = ui.input(|i| i.stable_dt).max(0.001) * 1000. / samples.len().max(1) as f32;
+        for (index, (at, pressure)) in samples.into_iter().chain(single).enumerate() {
             let p = self.editor.project();
-            motion::layer_point(
+            let point = motion::layer_point(
                 p,
                 &p.layers()[self.selected_index()],
-                (source - image.min) / zoom,
-            )
-        };
-        if inside && pressed && !self.panning && image.contains(pos) {
-            let point = point();
-            self.commit_name();
-            let l = &self.editor.project().layers()[self.selected_index()];
-            if !l.visible {
-                self.attempted = pos;
-                self.hidden = Some(l.id);
-                self.error = format!(
-                    "「{}」は非表示です。表示するか、別のレイヤーを選んでください。",
-                    l.name
-                );
-                return;
-            }
-            match if self.state.drawing.mode == "grid" {
-                self.editor.begin_grid(point)
-            } else {
-                self.editor.begin_pressure(point, self.pressure)
-            } {
-                Ok(()) => {
-                    self.painting = true;
-                    self.refresh = true;
-                    self.error.clear()
+                (mode.point(image, at) - image.min) / zoom,
+            );
+            if start && index == 0 {
+                if !image.contains(at) {
+                    return;
                 }
-                Err(e) => self.error = e.into(),
+                self.commit_name();
+                let l = &self.editor.project().layers()[self.selected_index()];
+                if !l.visible {
+                    self.attempted = at;
+                    self.hidden = Some(l.id);
+                    self.error = format!(
+                        "「{}」は非表示です。表示するか、別のレイヤーを選んでください。",
+                        l.name
+                    );
+                    return;
+                }
+                let result = if self.state.drawing.mode == "grid" {
+                    self.editor.begin_grid(point)
+                } else {
+                    self.editor.begin_pressure(point, pressure)
+                };
+                if let Err(e) = result {
+                    self.error = e.into();
+                    break;
+                }
+                self.painting = true;
+                self.error.clear();
+            } else if self.painting {
+                if let Err(e) =
+                    self.editor
+                        .pen_sample(point, pressure, 0., at.distance(previous) / zoom / dt)
+                {
+                    self.error = e.into();
+                    break;
+                }
+            } else {
+                break;
             }
-        } else if self.painting && pointer.is_some() && delta != Vec2::ZERO {
-            if let Err(e) = self.editor.pen_sample(
-                point(),
-                self.pressure,
-                0.,
-                delta.length() / zoom / (ui.input(|i| i.stable_dt).max(0.001) * 1000.),
-            ) {
-                self.error = e.into()
-            }
+            #[cfg(feature = "replay")]
+            ui.ctx().data_mut(|data| {
+                let id = Id::unique("pen-samples");
+                if let Some(n) = data.get_temp::<usize>(id) {
+                    data.insert_temp(id, n + 1);
+                }
+            });
+            previous = at;
             self.refresh = true;
         }
         if !down {

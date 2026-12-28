@@ -413,13 +413,15 @@ fn detail(d: &mut Doc, s: &mut State, ui: &mut Ui) {
             .id_salt(("memo", i.id))
             .max_height(74.)
             .show(ui, |ui| {
-                ui.add(
+                let _memo = ui.add(
                     TextEdit::multiline(&mut s.draft.memo)
                         .id_salt(("words", i.id))
                         .desired_rows(2)
                         .desired_width(f32::INFINITY)
                         .hint_text("何に惹かれた？　言葉はあとからでも"),
                 );
+                #[cfg(feature = "replay")]
+                crate::ui::replay::field("資料の言葉", &_memo, &s.draft.memo);
             });
         ui.horizontal_wrapped(|ui| {
             if ui

@@ -31,6 +31,8 @@ impl Title {
                     .align(Align2::LEFT_CENTER)
                     .text_color(DARK),
             );
+            #[cfg(feature = "replay")]
+            crate::ui::replay::field("作品名", &r, &self.value);
             ui.ctx()
                 .accesskit_node_builder(r.id, |n| n.set_label("作品名"));
             if self.focus {

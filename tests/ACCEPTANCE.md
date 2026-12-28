@@ -172,3 +172,5 @@ near_yellows で青だけが1違う2色を交互に描き、Alt で取った色�
 ## 線を残して球を置く（D86）
 
 scene.rs で新しい3Dの層を線の後ろに入れる。draw_over_new_ball_and_continue で球の前に線が残り、Bで同じ層に描き足せるか、one_picture_roundtrip で並べ替えずに保存して再開できるかを調べる。未実行。
+
+- ペンの強弱と日本語変換中の操作は `ui/replay/input.rs` で確認する。描画間の折れ点は `pen_keeps_a_corner_between_two_redraws` で確認する。いずれも未実行。

@@ -510,6 +510,8 @@ impl Ask {
 
         #[cfg(feature = "replay")]
         crate::ui::replay::mark("依頼文", &input);
+        #[cfg(feature = "replay")]
+        crate::ui::replay::field("依頼", &input, &self.words);
         input.labelled_by(label.id);
         if ui
             .button(if self.options {

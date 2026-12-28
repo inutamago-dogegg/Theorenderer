@@ -257,3 +257,12 @@ AIに送る絵を選ぶときは、`reference_attachment_requires_confirmation_a
 ## 線を残して球を置く（D86）
 
 draw_over_new_ball_and_continue は320×200の白紙に赤い線を引き、球を置いた中央とBで描き足した部分の画素を調べる。加筆を取り消し、次の一回で球と3Dの層が消えて元の層が選ばれることを確認する。ball_behind_clipped_ink_keeps_the_group_and_brush_target は球の追加を取り消してやり直した後も、3Dの層からBで組の中の切り抜いた線に戻る。ball_stays_in_front_of_solid_paint は全面を塗った紙の前に球を置く。glb_drop_and_reopen では取り込んだ立体も一度で戻す。いずれも未実行。
+
+## 筆の強弱と日本語変換（Windows、未実行）
+
+線の強弱を描き分け、変換中も描いている絵や入力欄を保てるかを見る。
+`node tests/replay.mjs input` は release・replay の試験窓を使う。結果は `target/replay/run-*/input/input-results.txt` に残す。
+
+- WM_POINTER → winit の GetPointerPenInfo → Touch.force → egui の Touch と主ボタン → Doc::canvas → begin_pressure / pen_sample → Media::weight。層の不透明度が半分以上の画素で弱・強・弱の幅、連続性、マウスの径を調べる。浮かせた位置、速い線の送信・受信・筆の点数、横ボタンと反対側の挙動も記録する。
+- WM_IME_COMPOSITION → winit の Preedit / Commit → egui の Ime → Studio::shortcut と TextEdit。作品名、層名、絵の文字、依頼、操作検索、資料の言葉で確定後の文字とフォーカス、欄とカーソルの矩形を調べる。egui-winit はカーソル矩形を物理画素に換算して set_ime_cursor_area に渡す。
+- 日本語入力が既に有効なら試験窓にキーを送る。設定は変更しない。キーの結果と、raw_input_hook で合成する変換中の操作は区別する。候補窓そのものの表示、実機のペンは対象外。
