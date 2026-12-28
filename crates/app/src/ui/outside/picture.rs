@@ -144,10 +144,9 @@ fn encode(source: RgbaImage, edge: u32, mut reply: Json) -> Result<Json> {
             .map_err(|_| Error::Busy)?;
         reply["width"] = json!(width);
         reply["height"] = json!(height);
-        reply["png"] = json!(base64(png.get_ref()));
-        // MCP は同じ結果を文字列と構造化データの両方で返す。
-        let text = reply.to_string();
-        if text.len() + json!(text).to_string().len() + 1024 < bridge::LIMIT {
+        // この形なら、MCP の相手には見られる絵として届く。
+        reply["image"] = json!({"mimeType":"image/png","data":base64(png.get_ref())});
+        if reply.to_string().len() + 1024 < bridge::LIMIT {
             return Ok(reply);
         }
         if n == 1 {
@@ -200,7 +199,7 @@ mod tests {
                     2 => r.whole = true,
                     _ => *r.connection = Connection::default(),
                 }
-                let _ = tx.send(Ok(json!({"png":"古い絵"})));
+                let _ = tx.send(Ok(json!({"image":"古い絵"})));
                 assert!(matches!(r.picture(&poll), Err(Error::Missing)));
             }
         });
@@ -235,10 +234,10 @@ mod tests {
             };
             r.whole = true;
             let png = |bytes| {
-                encode(RgbaImage::from_raw(16, 16, bytes).unwrap(), 1024, json!({})).unwrap()["png"]
+                encode(RgbaImage::from_raw(16, 16, bytes).unwrap(), 1024, json!({})).unwrap()["image"]
                     .clone()
             };
-            assert_eq!(fetch(r)["png"], png(blank));
+            assert_eq!(fetch(r)["image"], png(blank));
             r.editor
                 .manual(vec![theo_core::Op::Set(
                     Id(Kind::Layer, 2).at("visible"),
@@ -246,7 +245,7 @@ mod tests {
                 )])
                 .unwrap();
             r.whole = false;
-            assert_eq!(fetch(r)["png"], png(vec![0; 16 * 16 * 4]));
+            assert_eq!(fetch(r)["image"], png(vec![0; 16 * 16 * 4]));
         });
     }
 }
