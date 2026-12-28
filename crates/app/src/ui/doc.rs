@@ -87,6 +87,7 @@ fn initial() -> DockState<Tab> {
     dock
 }
 pub(super) struct Doc {
+    pub(super) outside: outside::Panel,
     pub path: PathBuf,
     pub state: registry::View,
     dormant: Vec<Tab>,
@@ -198,6 +199,7 @@ impl Doc {
             checkpoint: p.clone(),
             continued: recovered,
             failed: false,
+            outside: Default::default(),
             status: String::new(),
             editor: Editor::new(p),
             dock,
@@ -1181,6 +1183,9 @@ impl Doc {
         }
     }
     fn settings(&mut self, ui: &mut Ui) {
+        if ui.button("外部からの操作").clicked() {
+            self.outside.open = true;
+        }
         if self.screen_id() == "scene" {
             scene::settings(self, ui);
             return;

@@ -157,6 +157,50 @@ pub(super) fn select(r: &Response, len: usize) {
         state.store(&r.ctx, r.id);
     }
 }
+/// 次の新しい作品で初めに出す、前の作品の大きさと筆。読めなければ最初の値に戻す。
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(super) struct Last {
+    pub(super) size: (u32, u32),
+    pub(super) white: bool,
+    pub(super) brush: theo_core::Brush,
+}
+impl Default for Last {
+    fn default() -> Self {
+        Self {
+            size: (1920, 1080),
+            white: true,
+            brush: Default::default(),
+        }
+    }
+}
+impl Last {
+    pub(super) fn load(config: &Path) -> Self {
+        fs::read(config.join("last.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+    // 残せなくても作品には響かないので、知らせない。
+    pub(super) fn save(&self, config: &Path) {
+        let tmp = config.join("last.tmp");
+        let _ = fs::create_dir_all(config)
+            .and_then(|_| fs::write(&tmp, serde_json::to_vec(self)?))
+            .and_then(|_| fs::rename(tmp, config.join("last.json")));
+    }
+    pub(super) fn keep_brush(config: &Path, brush: &theo_core::Brush) {
+        let brush = theo_core::Brush {
+            erase: false,
+            ..brush.clone()
+        };
+        Self {
+            brush,
+            ..Self::load(config)
+        }
+        .save(config);
+    }
+}
+
 impl Studio {
     pub(super) fn inspect(&mut self, place: bool) {
         let name = self.name.clone();
