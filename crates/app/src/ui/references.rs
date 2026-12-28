@@ -1226,6 +1226,7 @@ fn shared(
         ui.label(format!("読めない資料が{}件あります", list.unreadable.len()));
     }
 
+    let mut open = None;
     for item in &list.items {
         if !item.removed && shown.contains(&item.id) {
             continue;
@@ -1284,17 +1285,7 @@ fn shared(
             && let Some(entry) = entry
             && (response.clicked() || response.drag_started())
         {
-            s.play = false;
-            s.study.cancel();
-            s.message.clear();
-            if !entry.audio || !s.resume_shelf_song(&item.id) {
-                s.put_aside();
-                if entry.audio {
-                    s.song.preview(d.editor.project(), item.id.clone());
-                }
-                s.reading = Some(external::Reading::new(&item.id, entry.clone()));
-            }
-            d.visit("references");
+            open = Some((item.id.clone(), entry.clone()));
         } else if response.clicked() {
             if item.removed {
                 s.pending
@@ -1328,5 +1319,18 @@ fn shared(
         });
     }
 
+    if let Some((id, entry)) = open {
+        s.play = false;
+        s.study.cancel();
+        s.message.clear();
+        if !entry.audio || !s.resume_shelf_song(&id) {
+            s.put_aside();
+            if entry.audio {
+                s.song.preview(d.editor.project(), id.clone());
+            }
+            s.reading = Some(external::Reading::new(&id, entry));
+        }
+        d.visit("references");
+    }
     found
 }
