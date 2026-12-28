@@ -583,8 +583,14 @@ pub(super) fn show(d: &mut Doc, s: &mut State, current: Option<&Item>, ui: &mut 
     if !l.key.is_empty() && Some(l.key.as_str()) != clips::clip(&item) {
         *l = Listening::default();
     }
-    if current.is_some() && l.key.is_empty() && !l.replay && s.writing {
-        l.resume(&s.draft);
+    if l.key.is_empty() && !l.replay {
+        if current.is_some() && s.writing {
+            l.resume(&s.draft);
+        } else if current.is_none()
+            && let Some(draft) = s.reading.as_ref().and_then(|r| s.shelf_drafts.get(&r.id))
+        {
+            l.resume(draft);
+        }
     }
     l.update(ui, &item);
     if let Some(n) = l.track.as_ref().and_then(|t| t.length) {
@@ -635,12 +641,25 @@ pub(super) fn show(d: &mut Doc, s: &mut State, current: Option<&Item>, ui: &mut 
             }
             ui.label("音は作品には置けません");
         });
-    if current.is_some() && (l.writing || !l.memo.memo.is_empty() || l.memo.source.is_some()) {
-        s.draft.clone_from(&l.memo);
-        s.draft.song_category = l.category;
-        s.draft.start = l.range.map(|v| v.0);
-        s.draft.end = l.range.map(|v| v.1);
-        s.writing = l.writing;
+    if l.writing
+        || !l.memo.memo.is_empty()
+        || l.memo.source.is_some()
+        || (current.is_none() && l.range.is_some())
+        || l.category.is_some()
+        || l.memo.start.is_some()
+    {
+        l.memo.song_category = l.category;
+        l.memo.start = l.range.map(|v| v.0);
+        l.memo.end = l.range.map(|v| v.1);
+        if current.is_some() {
+            s.draft.clone_from(&l.memo);
+            s.writing = l.writing;
+        } else if let Some(reading) = &s.reading {
+            s.shelf_drafts
+                .entry(reading.id.clone())
+                .or_default()
+                .clone_from(&l.memo);
+        }
     }
     if restore {
         media::restore_song(d.editor.project().clone(), s, item.id);
@@ -712,7 +731,8 @@ fn save(d: &mut Doc, s: &mut State, item: &Item, at: f64) {
             return;
         }
     }
-    if s.reading.is_some() {
+    if let Some(reading) = &s.reading {
+        s.shelf_drafts.remove(&reading.id);
         let mut listening = std::mem::take(&mut s.song);
         listening.addition = None;
         s.select(item.id);

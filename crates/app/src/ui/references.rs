@@ -126,6 +126,7 @@ impl State {
 pub(super) struct State {
     song: song::Listening,
     song_lengths: std::collections::BTreeMap<String, f64>,
+    shelf_drafts: std::collections::BTreeMap<String, Draft>,
     rename: Option<(KeyId, String, bool)>,
     moving: Option<KeyId>,
     column_width: f32,

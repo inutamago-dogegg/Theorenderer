@@ -2180,6 +2180,49 @@ fn song_input(h: &mut H, path: &std::path::Path) {
 }
 
 #[test]
+fn references_shelf_song_keeps_unfinished_words_when_switching_songs() {
+    let mut h = ready();
+    let mut other = theo_core::Editor::new(Project::new("別の作品".into(), 64, 64).unwrap());
+    for (name, sample) in [("短い波", 101), ("小さな波", 102)] {
+        let mut data = shelf_tone();
+        data[44] = sample;
+        let path = root().join(format!("{name}.wav"));
+        fs::write(&path, data).unwrap();
+        storage::clips::song::import(&mut other, &path, |_, _| true).unwrap();
+    }
+    key(&mut h, Key::Num2);
+    h.state_mut()
+        .doc
+        .as_mut()
+        .unwrap()
+        .state
+        .references
+        .mixed_shelf(storage::clips::open_shelf().unwrap());
+    h.step();
+    let choose = |h: &mut H, name: &str| {
+        click(h, name);
+        wait(h, |a| a.doc.as_ref().unwrap().state.references.song_ready());
+        assert!(!doc(h).state.references.song_playing());
+    };
+    choose(&mut h, "短い波");
+    click(&mut h, "言葉を添える");
+    h.get_by_label("浮かんだ画").focus();
+    h.step();
+    h.event(Event::Text("細い光".into()));
+    h.step();
+    choose(&mut h, "小さな波");
+    assert!(h.query_by_label("浮かんだ画").is_none());
+    choose(&mut h, "短い波");
+    assert_eq!(doc(&h).editor.project().items(Kind::Reference).count(), 0);
+    click(&mut h, "ここを残す");
+    let p = doc(&h).editor.project();
+    assert_eq!(p.items(Kind::Reference).count(), 1);
+    let note = p.items(Kind::Note).next().unwrap();
+    assert!(matches!(note.values.get("memo"), Some(Value::Text(v)) if v == "細い光"));
+    assert!(matches!(note.values.get("end"), Some(Value::Time(t)) if t.seconds() == 0.1));
+}
+
+#[test]
 fn references_song_replay_range_png() {
     let mut h = picture_window(&Project::new("夕暮れ".into(), 160, 100).unwrap());
     let path = root().join("波の間.wav");
@@ -2269,6 +2312,10 @@ fn references_song_replay_range_png() {
         h.set_size(vec2(width, 690.));
         h.hover_at(pos2(2., 2.));
         h.step();
+        if size == "narrow" {
+            let past = h.get_by_label("前の形").rect();
+            assert!(past.right() <= h.get_by_label("操作を検索").rect().left());
+        }
         for label in ["曲の波形", "止める", "ここを残す", "浮かんだ画"] {
             let rect = h.get_by_label(label).rect();
             assert!(
