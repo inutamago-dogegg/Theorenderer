@@ -224,4 +224,4 @@ AIに送る絵を選ぶときは、`reference_attachment_requires_confirmation_a
 
 ## 資料を絵で探す
 
-資料一覧の `references_gallery_png` で自作画像30枚を貼り付け、1280×800 と 620×800 で別々の縮小図を押す。選んだ資料の番号、左上の空の色、縮小図の再利用を確認する。`list_only_shows_last_legacy_version` で感想を変えた二つの番号から新しい一件だけが残ることを確認する。未実行。
+資料一覧の `references_gallery_png` で自作画像100枚を貼り付け、1280×800 の通常幅と左欄を広げた状態、620×800 の一覧で別々の縮小図を押す。選択前後の行の位置、広げた欄の挿入線と Esc での中止も調べる。選んだ資料の番号、左上の空の色、縮小図の再利用を確認する。`list_only_shows_last_legacy_version` で感想を変えた二つの番号から新しい一件だけが残ることを確認する。未実行。

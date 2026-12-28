@@ -55,7 +55,7 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
         ui.separator();
         ui.toggle_value(&mut s.writing, "言葉を添える");
         record = if s.writing || s.draft != Draft::default() || s.study.showing_results() {
-            primary(ui, "ここを残す")
+            dark_button(ui, "ここを残す")
         } else {
             let button = ui.button("ここを残す");
             #[cfg(feature = "replay")]
