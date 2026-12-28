@@ -99,7 +99,14 @@ pub(super) struct Index {
     modified: BTreeMap<PathBuf, (u64, std::time::SystemTime)>,
 }
 impl Index {
-    pub(super) fn open(root: &Path, strict: bool) -> Result<Self> {
+    pub(super) fn open(root: &Path) -> Result<Self> {
+        Self::scan(root, None)
+    }
+    /// 全部の画素をほどいて確かめる。読めない束が一つでもあれば失敗する。
+    pub(super) fn verified(root: &Path, check: &mut Check<'_>) -> Result<Self> {
+        Self::scan(root, Some(check))
+    }
+    fn scan(root: &Path, mut strict: Option<&mut Check<'_>>) -> Result<Self> {
         let dir = root.join("history-tiles");
         let mut out = Self::default();
         if !exists(&dir)? {
@@ -133,9 +140,12 @@ impl Index {
             }
             match scan(&path) {
                 Ok(pack) => {
-                    if strict {
+                    if let Some(check) = &mut strict {
                         let mut files = Files::new();
-                        for (hash, slot) in &pack {
+                        for (i, (hash, slot)) in pack.iter().enumerate() {
+                            if i % 256 == 0 {
+                                check(Stage::Reading)?;
+                            }
                             slot.decode(hash, &mut files)?;
                         }
                     }
@@ -143,7 +153,7 @@ impl Index {
                     out.slots.extend(pack.clone());
                     out.packs.insert(path, pack);
                 }
-                Err(e) if strict => return Err(e),
+                Err(e) if strict.is_some() => return Err(e),
                 Err(_) => {}
             }
         }
@@ -169,7 +179,7 @@ impl Index {
             .iter()
             .any(|(path, old)| stamp(path).as_ref().ok() != Some(old))
         {
-            *self = Self::open(root, false)?;
+            *self = Self::open(root)?;
         }
         let mut bytes = MAGIC.to_vec();
         for (hash, t) in tiles {
@@ -243,7 +253,7 @@ impl Index {
 }
 #[cfg(test)]
 pub(super) fn count(root: &Path) -> Result<usize> {
-    Ok(Index::open(root, true)?
+    Ok(Index::verified(root, &mut |_| Ok(()))?
         .packs
         .values()
         .map(|p| p.len())

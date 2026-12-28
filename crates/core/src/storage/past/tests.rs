@@ -100,6 +100,7 @@ fn receipt_and_copy() -> Result<()> {
     w.submit(&changed(2), Mode::Recovery).recv().unwrap()?;
     let past = w.past();
     w.submit(&changed(3), Mode::Save).recv().unwrap()?;
+    // 返事の後すぐ閉じても、残し終わるまで待つので、開き直せて前の形も揃う。
     drop(w);
     drop(Writer::open(root.clone())?);
     let first = past
@@ -129,6 +130,7 @@ fn failure_is_separate() -> Result<()> {
         let q = p.preview_opacity(120);
         w.submit(&q, Mode::Save).recv().unwrap()?;
         assert!(open(&root)?.same_art(&q));
+        w.past().work.wait();
         assert!(w.take_past_notice().is_some());
         assert!(w.take_past_notice().is_none());
         assert!(w.keep(&q, Reason::BeforeAi).recv().unwrap().is_err());
@@ -232,6 +234,7 @@ fn parts_and_variant() -> Result<()> {
     for _ in 0..2 {
         w.submit(&plain, Mode::Save).recv().unwrap()?;
     }
+    past.work.wait();
     assert!(Editor::new(plain).loose_assets(&root, false)?.is_empty());
     assert!(past.read(&id, p)?.same_art(p));
     drop(w);
@@ -419,4 +422,22 @@ fn damaged_history_stops_cleanup() -> Result<()> {
         );
     }
     Ok(())
+}
+
+#[test]
+fn next_edit_stops_cleanup_and_it_resumes() -> Result<()> {
+    let (root, p, q) = baseline()?;
+    let mut r = aged(&root, &p)?;
+    *r.past.offset.lock().unwrap() = Some(540);
+    let before = tree(&root)?;
+    r.past.work.wanted.store(1, Ordering::SeqCst);
+    r.tidy();
+    assert_eq!(tree(&root)?, before);
+    assert!(r.untidy() && r.past.notice.lock().unwrap().is_none());
+    r.past.work.wanted.store(0, Ordering::SeqCst);
+    r.tidy();
+    assert!(!r.untidy());
+    assert_eq!(r.past.list()?.len(), 3);
+    drop(r);
+    reopen(&root, &p, &q)
 }

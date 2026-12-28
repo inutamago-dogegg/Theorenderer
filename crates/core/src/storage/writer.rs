@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::atomic::Ordering;
 pub type Receipt = mpsc::Receiver<Result<()>>;
 pub const CONFLICT: &str = "開いた後に作品が変更されました。上書きせず別の場所に保存してください。";
 const ENTRIES: [&str; 4] = [
@@ -94,7 +95,24 @@ struct Job {
     reply: mpsc::Sender<Result<()>>,
 }
 #[derive(Clone)]
-pub struct Writer(mpsc::Sender<Job>, Owner, PathBuf, past::Past);
+pub struct Writer(
+    mpsc::Sender<Job>,
+    Owner,
+    PathBuf,
+    past::Past,
+    // 読まない。最後の一つが消える時の待ちのために持つ。
+    #[allow(dead_code)] std::sync::Arc<Closing>,
+);
+// 最後の一つが消える時に、残している途中の前の形を待つ。整理は途中でやめさせる。
+struct Closing(std::sync::Arc<past::Work>);
+impl Drop for Closing {
+    fn drop(&mut self) {
+        self.0.wanted.fetch_add(1, Ordering::SeqCst);
+        self.0.wait();
+    }
+}
+// 間引きは画素を全部確かめるので、しばらく触っていない時に行う。
+const IDLE: std::time::Duration = std::time::Duration::from_secs(60);
 impl Writer {
     // Display names belong to the folder, independently of painting history.
     pub fn rename(&self, name: &str) -> Result<()> {
@@ -155,8 +173,33 @@ impl Writer {
         let past = recorder.past.clone();
         let (tx, rx) = mpsc::channel::<Job>();
         let path = root.clone();
+        let owner: Owner = std::sync::Arc::new(std::sync::Mutex::new(lease));
+        let lent = std::sync::Arc::downgrade(&owner);
+        let work = past.work.clone();
+        let closing = std::sync::Arc::new(Closing(work.clone()));
         thread::spawn(move || {
-            for job in rx {
+            loop {
+                let job = if recorder.untidy() {
+                    match rx.recv_timeout(IDLE) {
+                        Ok(job) => job,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            // 整理の間に、別の窓が同じ作品を開かないようにする。
+                            let _busy = work.begin(past::Doing::Cleaning);
+                            if let Some(_owner) = lent.upgrade() {
+                                recorder.tidy();
+                            }
+                            continue;
+                        }
+                        Err(_) => break,
+                    }
+                } else {
+                    match rx.recv() {
+                        Ok(job) => job,
+                        Err(_) => break,
+                    }
+                };
+                work.wanted.fetch_sub(1, Ordering::SeqCst);
+                let mut busy = None;
                 let result = (|| {
                     if let Some((path, checkpoint)) = &job.copy {
                         if let Some(parent) = path.parent() {
@@ -182,6 +225,7 @@ impl Writer {
                     if let Some(reason) = job.keep {
                         lease.verify(&root)?;
                         drop(owner);
+                        busy = Some(work.begin(past::Doing::Keeping));
                         return recorder.record(&job.project, reason);
                     }
                     if job.mode == Mode::WorkspaceOnly {
@@ -196,6 +240,9 @@ impl Writer {
                             |_| Ok(()),
                         )?;
                         drop(owner);
+                        // 作品はもう保存できている。前の形を残す間、保存の返事を待たせない。
+                        busy = Some(work.begin(past::Doing::Keeping));
+                        let _ = job.reply.send(Ok(()));
                         let reason = if job.mode == Mode::Save {
                             past::Reason::Saved
                         } else {
@@ -210,15 +257,11 @@ impl Writer {
                     }
                 })();
                 drop(job.owner);
+                drop(busy);
                 let _ = job.reply.send(result);
             }
         });
-        Self(
-            tx,
-            std::sync::Arc::new(std::sync::Mutex::new(lease)),
-            path,
-            past,
-        )
+        Self(tx, owner, path, past, closing)
     }
     pub fn submit(&self, p: &Project, mode: Mode) -> Receipt {
         self.enqueue(p, mode, None, None)
@@ -253,6 +296,7 @@ impl Writer {
         keep: Option<past::Reason>,
     ) -> Receipt {
         let (tx, rx) = mpsc::channel();
+        self.3.work.wanted.fetch_add(1, Ordering::SeqCst);
         let _ = self.0.send(Job {
             keep,
             owner: self.1.clone(),

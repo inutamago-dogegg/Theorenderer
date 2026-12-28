@@ -2,7 +2,10 @@ use super::*;
 use parts::Part;
 use std::{
     collections::BTreeSet,
-    sync::{Mutex, RwLock, Weak},
+    sync::{
+        Condvar, Mutex, RwLock, Weak,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 pub use theocore::history::Reason;
 use theocore::history::{self, Files, History, Options};
@@ -12,6 +15,7 @@ mod tiles;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Stage {
+    Reading,
     BeforePack,
     AfterPack,
     BeforePoint,
@@ -225,6 +229,45 @@ pub struct Past {
     pixels: Shared,
     pub(super) offset: Arc<Mutex<Option<i32>>>,
     pub(super) notice: Arc<Mutex<Option<String>>>,
+    pub(super) work: Arc<Work>,
+}
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) enum Doing {
+    #[default]
+    Nothing,
+    Keeping,
+    Cleaning,
+}
+/// 書く側が今していること。保存の返事は先に返すので、閉じる側はこれを見て待つ。
+#[derive(Default)]
+pub(super) struct Work {
+    doing: Mutex<Doing>,
+    changed: Condvar,
+    // 頼まれた仕事の数と、閉じる合図。どちらかがあれば整理をやめる。
+    pub(super) wanted: AtomicU64,
+    kept: AtomicU64,
+}
+impl Work {
+    pub(super) fn begin(self: &Arc<Self>, doing: Doing) -> Busy {
+        *self.doing.lock().unwrap() = doing;
+        Busy(self.clone())
+    }
+    pub(super) fn wait(&self) {
+        let doing = self.doing.lock().unwrap();
+        drop(
+            self.changed
+                .wait_while(doing, |d| *d != Doing::Nothing)
+                .unwrap(),
+        );
+    }
+}
+pub(super) struct Busy(Arc<Work>);
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.0.kept.fetch_add(1, Ordering::SeqCst);
+        *self.0.doing.lock().unwrap() = Doing::Nothing;
+        self.0.changed.notify_all();
+    }
 }
 pub struct Entry {
     pub id: String,
@@ -240,7 +283,16 @@ impl Past {
             pixels: Arc::default(),
             offset: Arc::default(),
             notice: Arc::default(),
+            work: Arc::default(),
         }
+    }
+    /// 前の形を残している途中か。作品を閉じる時は、これが終わるまで待つ。
+    pub fn keeping(&self) -> bool {
+        *self.work.doing.lock().unwrap() == Doing::Keeping
+    }
+    /// 残すか整理するたびに増える。一覧を読み直す合図に使う。
+    pub fn revision(&self) -> u64 {
+        self.work.kept.load(Ordering::SeqCst)
     }
     fn reader(&self) -> Result<history::Reader> {
         // 書き手の検証結果で索引を修復しないよう、閲覧は別のセッションで行う。
@@ -271,7 +323,7 @@ impl Past {
         decode(
             &self.root,
             &raw,
-            &tiles::Index::open(&self.root, false)?,
+            &tiles::Index::open(&self.root)?,
             &self.pixels,
             current,
         )
@@ -307,25 +359,45 @@ impl Past {
         Ok(assets)
     }
     fn references(&self, assets: &mut BTreeSet<String>) -> Result<BTreeSet<String>> {
+        self.references_with(assets, &mut |_| Ok(()))
+    }
+    fn references_with(
+        &self,
+        assets: &mut BTreeSet<String>,
+        check: &mut Check<'_>,
+    ) -> Result<BTreeSet<String>> {
         // 参照の切れた文字の束の破損も、今回の走査で拾う。
         let scan = History::new(&self.root.join("history"), |_| false, Options::default());
-        let used = scan
-            .used_blobs(|raw| {
-                mentions(raw, assets).map_err(|e| history::Error::Corrupt(e.to_string()))
-            })
-            .map_err(Error::other)?;
+        let mut stopped = None;
+        let used = scan.used_blobs(|raw| {
+            check(Stage::Reading)
+                .map_err(|e| stopped = Some(e))
+                .and_then(|()| mentions(raw, assets).map_err(|e| stopped = Some(e)))
+                .map_err(|()| history::Error::Corrupt(BAD.into()))
+        });
+        // やめた時は、壊れていた時と分けられるように、元の理由を返す。
+        if let Some(e) = stopped {
+            return Err(e);
+        }
+        let used = used.map_err(Error::other)?;
         if let Some(error) = scan.take_warning() {
             return Err(Error::other(error));
         }
         Ok(used)
     }
     fn clean(&self, offset: i32, check: &mut Check<'_>) -> Result<()> {
-        let _guard = self.gate.write().unwrap();
         // 時点を間引く前に、画素の束を全部ほどき、全時点の参照先があることを確かめる。
-        let mut index = tiles::Index::open(&self.root, true)?;
-        index.contains(&self.references(&mut BTreeSet::new())?)?;
-        self.history.prune(offset).map_err(Error::other)?;
-        let used = self.references(&mut BTreeSet::new())?;
+        // 書くのはこの処理だけなので、確かめる間は一覧と読み出しを待たせない。
+        let mut index = tiles::Index::verified(&self.root, check)?;
+        index.contains(&self.references_with(&mut BTreeSet::new(), check)?)?;
+        check(Stage::Reading)?;
+        {
+            let _guard = self.gate.write().unwrap();
+            self.history.prune(offset).map_err(Error::other)?;
+        }
+        // ここでやめても、使わない画素が残るだけで、次の整理で消える。
+        let used = self.references_with(&mut BTreeSet::new(), check)?;
+        let _guard = self.gate.write().unwrap();
         index.clean(&self.root, &used, check)
     }
 }
@@ -376,30 +448,50 @@ impl Recorder {
         if !skip {
             self.point(p, reason, check)?;
         }
-        let offset = *self.past.offset.lock().unwrap();
-        if !self.cleaned
-            && let Some(offset) = offset
-        {
-            self.cleaned = true;
-            self.index = None;
+        Ok(())
+    }
+    /// 開いてから何か残し、まだ整理していない。
+    pub(super) fn untidy(&self) -> bool {
+        !self.cleaned && self.start.is_some() && self.past.offset.lock().unwrap().is_some()
+    }
+    /// 触っていない間に、古い形を間引く。次の仕事が来たらやめて、また後でやり直す。
+    pub(super) fn tidy(&mut self) {
+        let work = self.past.work.clone();
+        let mut check = |_| {
+            if work.wanted.load(Ordering::SeqCst) > 0 {
+                return Err(ErrorKind::Interrupted.into());
+            }
+            Ok(())
+        };
+        match self.tidy_with(&mut check) {
+            Err(e) if e.kind() == ErrorKind::Interrupted => return,
             // 残すことはできているので、整理の失敗は別の知らせにする。
-            // 間引く時点がある日だけ、画素の束を全部確かめる。
-            let points: Vec<_> = self
-                .past
-                .reader()?
-                .list()
-                .into_iter()
-                .filter_map(|e| e.point.ok())
-                .collect();
-            if !history::discard(&points, &Files::new(), now, offset).is_empty()
-                && let Err(e) = self.past.clean(offset, check)
-            {
+            Err(e) => {
                 *self.past.notice.lock().unwrap() = Some(format!(
                     "読めない前の形があるため、古い形の整理を止めました。前の形は残っています。{e}"
-                ));
+                ))
             }
+            Ok(()) => {}
         }
-        Ok(())
+        self.cleaned = true;
+    }
+    fn tidy_with(&mut self, check: &mut Check<'_>) -> Result<()> {
+        let Some(offset) = *self.past.offset.lock().unwrap() else {
+            return Ok(());
+        };
+        self.index = None;
+        // 間引く時点がある日だけ、画素の束を全部確かめる。
+        let points: Vec<_> = self
+            .past
+            .reader()?
+            .list()
+            .into_iter()
+            .filter_map(|e| e.point.ok())
+            .collect();
+        if history::discard(&points, &Files::new(), (self.now)(), offset).is_empty() {
+            return Ok(());
+        }
+        self.past.clean(offset, check)
     }
     fn point(&mut self, p: &Project, reason: Reason, check: &mut Check<'_>) -> Result<()> {
         let root = &self.past.root;
@@ -410,7 +502,7 @@ impl Recorder {
         snap.build(root, p)?;
         let mut index = match self.index.take() {
             Some(index) => index,
-            None => tiles::Index::open(root, false)?,
+            None => tiles::Index::open(root)?,
         };
         index.add(root, &snap.pixels, check)?;
         self.index = Some(index);
