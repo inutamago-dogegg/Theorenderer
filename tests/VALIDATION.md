@@ -208,6 +208,8 @@ replay の references で画像を貼り付け、範囲や言葉を加えずに�
 
 ## 資料を手元に残して作品を渡す
 
+AIに送る絵を選ぶときは、`reference_attachment_requires_confirmation_and_can_be_removed` で依頼欄を開いたまま「2」で資料を開き、確認前・承認後・取り外し後の状態と「2」で制作に戻れることを調べる。`references_attachment_png` では幅860で資料を開いてから確認画面を撮る。修正後は未実行。
+
 未検証。設定と作品の場所に加え、THEORENDERER_SHELF に専用の一時フォルダを指定する。core の storage::clips の試験で、一画素の自作画像とメモを保存し、作品の全ファイルを読む。棚がない場合も絵と色が残り、旧作品の移行を中断しても元の内容を開けること。書き出しは private_references_stay_out_of_exports、依頼は only_confirmed_picture_reaches_work_folder で生成物を読む。
 
 ## 資料を同じ記録で直す

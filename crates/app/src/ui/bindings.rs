@@ -462,9 +462,9 @@ impl Studio {
                 .collect::<Vec<_>>()
         });
         for (id, press) in actions {
-            // 依頼欄は作品と並べて使う。採った変更の保存と履歴だけを受け付ける。
+            // 依頼欄を開いたまま、送る一コマを資料画面で選べるようにする。
             if self.doc.as_ref().is_some_and(|d| d.state.compare.ask.open)
-                && !matches!(id.as_str(), "save" | "undo" | "redo")
+                && !matches!(id.as_str(), "save" | "undo" | "redo" | "references.toggle")
             {
                 continue;
             }
