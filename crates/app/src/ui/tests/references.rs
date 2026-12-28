@@ -2217,6 +2217,13 @@ fn references_shelf_song_keeps_unfinished_words_when_switching_songs() {
         assert!(!doc(h).state.references.song_playing());
     };
     choose(&mut h, "短い波");
+    click(&mut h, "曲の波形");
+    let output = doc(&h).state.references.song_output();
+    wait(&mut h, |_| output.status().playing);
+    click(&mut h, "曲を止める");
+    wait(&mut h, |_| !output.status().playing);
+    let paused = output.status().position;
+    assert!(paused > 0);
     click(&mut h, "言葉を添える");
     h.get_by_label("浮かんだ画").focus();
     h.step();
@@ -2225,6 +2232,10 @@ fn references_shelf_song_keeps_unfinished_words_when_switching_songs() {
     choose(&mut h, "小さな波");
     assert!(h.query_by_label("浮かんだ画").is_none());
     choose(&mut h, "短い波");
+    click(&mut h, "曲を続ける");
+    wait(&mut h, |_| output.status().playing);
+    assert!(doc(&h).state.references.song_playing());
+    assert_eq!(output.status().position, paused);
     assert_eq!(doc(&h).editor.project().items(Kind::Reference).count(), 0);
     click(&mut h, "ここを残す");
     let p = doc(&h).editor.project();
@@ -2452,7 +2463,7 @@ fn capture_song_bar(h: &mut H, size: &str) {
     h.hover_at(pos2(2., 2.));
     h.step();
     drain(h);
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/references");
     fs::create_dir_all(&dir).unwrap();
     h.render()
         .unwrap()
@@ -2474,6 +2485,7 @@ fn references_song_draw_and_listen_png() {
         (d.rect, w.zoom, w.pan, d.selection())
     };
     let before = view(&h);
+    assert_eq!(doc(&h).editor.project().layers()[0].pixel(160, 100)[3], 0);
     stroke(&mut h);
     assert!(output.status().playing);
     assert_eq!(doc(&h).editor.project().layers()[0].pixel(160, 100)[3], 255);

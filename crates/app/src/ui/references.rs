@@ -226,6 +226,7 @@ impl State {
                 .insert(key, (std::mem::take(&mut self.draft), self.free, self.at));
         }
         self.current = Some(id);
+        self.resume_selected_song(id);
         self.study = Default::default();
         self.message.clear();
         self.video = None;
@@ -1286,11 +1287,13 @@ fn shared(
             s.play = false;
             s.study.cancel();
             s.message.clear();
-            s.put_aside();
-            if entry.audio {
-                s.song.preview(d.editor.project(), item.id.clone());
+            if !entry.audio || !s.resume_shelf_song(&item.id) {
+                s.put_aside();
+                if entry.audio {
+                    s.song.preview(d.editor.project(), item.id.clone());
+                }
+                s.reading = Some(external::Reading::new(&item.id, entry.clone()));
             }
-            s.reading = Some(external::Reading::new(&item.id, entry.clone()));
             d.visit("references");
         } else if response.clicked() {
             if item.removed {

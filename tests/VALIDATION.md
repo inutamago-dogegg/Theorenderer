@@ -266,4 +266,4 @@ draw_over_new_ball_and_continue は320×200の白紙に赤い線を引き、球�
 
 ### D88　鳴らしたまま描く
 
-資料の曲の一行（app の references/song/bar.rs）を無音の Player::silent で調べる。references_song_draw_and_listen_png は途中から鳴らして線を描き、先頭への移動、停止、再開、Space、閉じるを操作し、出力位置、線、選択、倍率、位置、取り消しを確認する。references_song_bar_narrow_png は曲名と各ボタンの収まりと波形への戻りを、references_song_stops_when_switching_projects は前の作品の出力停止を確認する。実行、画像、実機での聴取と筆の遅れは未検証。
+references_shelf_song_keeps_unfinished_words_when_switching_songs では、別の曲を見て戻った後、止めた位置から再開し、書きかけの言葉を残せることを調べる。資料の曲の一行（app の references/song/bar.rs）を無音の Player::silent で調べる。references_song_draw_and_listen_png は途中から鳴らして線を描き、先頭への移動、停止、再開、Space、閉じるを操作し、出力位置、線、選択、倍率、位置、取り消しを確認する。references_song_bar_narrow_png は曲名と各ボタンの収まりと波形への戻りを、references_song_stops_when_switching_projects は前の作品の出力停止を確認する。実行、画像、実機での聴取と筆の遅れは未検証。

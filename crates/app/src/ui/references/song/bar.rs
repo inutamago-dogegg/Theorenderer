@@ -19,9 +19,37 @@ impl State {
         }
     }
 
+    pub(in crate::ui::references) fn resume_selected_song(&mut self, id: KeyId) {
+        if self
+            .background
+            .as_ref()
+            .is_some_and(|bg| bg.reading.is_none() && bg.current == Some(id))
+            && let Some(bg) = self.background.take()
+        {
+            self.song = bg.song;
+        }
+    }
+
+    pub(in crate::ui::references) fn resume_shelf_song(&mut self, key: &str) -> bool {
+        if self.song.active && self.song.key == key && self.reading.is_some() {
+            return true;
+        }
+        if self
+            .background
+            .as_ref()
+            .is_some_and(|bg| bg.reading.is_some() && bg.song.key == key)
+        {
+            self.return_to_song();
+            return true;
+        }
+        false
+    }
+
     fn return_to_song(&mut self) {
         if let Some(bg) = self.background.take() {
-            if let Some(id) = bg.current {
+            if bg.reading.is_none()
+                && let Some(id) = bg.current
+            {
                 self.select(id);
             }
             self.reading = bg.reading;
@@ -53,14 +81,18 @@ impl Watch {
                 }
                 if std::time::Instant::now() >= next {
                     next = std::time::Instant::now() + Duration::from_secs(2);
-                    if let Ok(shelf) = storage::clips::open_shelf()
-                        && clips::original(&shelf, &key).is_err()
+                    let shelf = storage::clips::open_shelf();
+                    if !shelf
+                        .as_ref()
+                        .is_ok_and(|s| clips::original(s, &key).is_ok())
                     {
                         let _ = player.send(Command::Stop);
-                        let hidden = shelf
-                            .list()
-                            .is_ok_and(|l| l.items.iter().any(|i| i.id == key && i.removed));
-                        let _ = report.send(if hidden {
+                        let _ = report.send(if shelf.is_err() {
+                            "棚を開けません"
+                        } else if shelf.is_ok_and(|s| {
+                            s.list()
+                                .is_ok_and(|l| l.items.iter().any(|i| i.id == key && i.removed))
+                        }) {
                             "棚から隠した曲です"
                         } else {
                             "原本が見つかりません"
@@ -84,7 +116,7 @@ impl Watch {
 }
 
 pub(in crate::ui::references) fn draw_bar(d: &mut Doc, ui: &Ui) {
-    let blocked = d.painting || d.state.owner.is_some();
+    let blocked = d.painting || d.state.owner.is_some() || ui.ctx().text_edit_focused();
     let s = &mut d.state.references;
     let (l, id) = match &mut s.background {
         Some(bg) => (&mut bg.song, bg.current),
@@ -98,6 +130,8 @@ pub(in crate::ui::references) fn draw_bar(d: &mut Doc, ui: &Ui) {
             .get_or_insert_with(|| Watch::start(ui.ctx().clone(), l.key.clone(), player));
         if let Some(status) = player.try_status() {
             l.status = status;
+        } else {
+            ui.ctx().request_repaint_after(Duration::from_millis(33));
         }
     }
     let Some(watch) = &mut l.watch else { return };
@@ -195,7 +229,7 @@ pub(in crate::ui::references) fn draw_bar(d: &mut Doc, ui: &Ui) {
         l.watch = None;
         s.background = None;
     } else if restart {
-        l.play(l.range.map_or(0., |r| r.0));
+        l.play(l.range.filter(|(a, b)| a < b).map_or(0., |r| r.0));
     } else if toggle {
         if l.status.playing {
             l.stop();
