@@ -194,11 +194,13 @@ impl Doc {
                 l.content == theo_core::Content::Scene3D
                     && l.stage == self.displayed().selected_stage()
             }) {
+                let resume = self.state.scene.resume_drawing.take();
                 let p = self.displayed();
                 if self.selected_index() <= i {
+                    let scene = p.layers()[i].id;
                     let layer = p.layers()[i..]
                         .iter()
-                        .find(|l| {
+                        .filter(|l| {
                             matches!(
                                 l.content,
                                 theo_core::Content::Raster | theo_core::Content::Vector(_)
@@ -206,6 +208,7 @@ impl Doc {
                                 && l.visible
                                 && !l.fixed
                         })
+                        .min_by_key(|l| resume != Some((scene, l.id)))
                         .map(|l| l.id);
                     self.editor.workspace().selected = layer.unwrap_or(p.layers()[i].id);
                 }
