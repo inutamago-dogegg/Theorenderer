@@ -855,7 +855,13 @@ fn one_picture_roundtrip() {
     let darkest = |id| {
         let overlay = before.variant(id).unwrap().overlay().unwrap();
         let pixels = renderer.frame(&overlay, times[1]).unwrap();
-        pixels.chunks_exact(4).map(|p| p[0]).min().unwrap()
+        pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| p[0])
+            .min()
+            .unwrap()
     };
     let ai = before
         .items(Kind::Variant)
@@ -863,7 +869,13 @@ fn one_picture_roundtrip() {
         .unwrap()
         .id;
     // 白紙と白い球だけなら、線を薄くしても最暗部は変わらない。
-    let ink = pictures[1].chunks_exact(4).map(|p| p[0]).min().unwrap();
+    let ink = pictures[1]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| p[0])
+        .min()
+        .unwrap();
     let faint = darkest(ai);
     assert!(ink < faint && faint < darkest(manual));
     let (w, height_px) = before.size();
