@@ -36,6 +36,7 @@ struct Edit {
     seconds: Json,
 }
 pub struct Reply(Vec<Json>);
+pub type Proposal = (Item, Batch, Grant);
 pub fn parse(text: &str) -> Checked<Reply> {
     if text.len() > 2_000_000 {
         return Err(BAD);
@@ -93,6 +94,41 @@ fn decode<T: serde::de::DeserializeOwned>(j: &Json) -> Checked<T> {
     serde_json::from_value(j.clone()).map_err(|_| BAD)
 }
 impl Request {
+    /// 接続先には依頼文や画像を作らず、画面で許した ID だけを印にする。
+    pub fn external(p: &Project, stage: Id, allowed: impl Fn(Id) -> bool) -> Checked<Self> {
+        let mut draft = Draft::new(
+            p,
+            stage,
+            &Set::new(),
+            Grant {
+                origin: Origin::Ai,
+                direct: false,
+                ..Grant::manual()
+            },
+            String::new(),
+        )?;
+        draft.included.retain(|&id| allowed(id));
+        draft
+            .grant
+            .scope
+            .as_mut()
+            .ok_or(INVALID)?
+            .retain(|id| draft.included.contains(id));
+        let marks = draft
+            .included
+            .into_iter()
+            .map(|id| (format!("{:?}:{}", id.0, id.1), id))
+            .collect();
+        Ok(Self {
+            base: draft.base,
+            stage,
+            grant: draft.grant,
+            marks,
+            excluded_fields: Set::new(),
+            prompt: String::new(),
+            images: vec![],
+        })
+    }
     fn mark(&self, j: &Json) -> Checked<Id> {
         self.marks
             .get(j.as_str().ok_or(BAD)?)
@@ -190,14 +226,41 @@ impl Request {
         reply: &Reply,
         choices: &Map<usize, Choice>,
     ) -> Checked<Report> {
-        let current = editor.project();
+        let (report, plan) = self.plan(editor.project(), reply, choices, None)?;
+        if let Some((meta, batch, grant)) = plan {
+            editor.propose(meta, batch, &grant)?;
+        }
+        Ok(report)
+    }
+    pub fn plan_external(
+        &self,
+        current: &Project,
+        reply: &Reply,
+        name: &str,
+        whole: bool,
+    ) -> Checked<(Report, Option<Proposal>)> {
+        if contains_local_path(name) {
+            return Err(BAD);
+        }
+        self.plan(current, reply, &Map::new(), Some((name, whole)))
+    }
+    fn plan(
+        &self,
+        current: &Project,
+        reply: &Reply,
+        choices: &Map<usize, Choice>,
+        external: Option<(&str, bool)>,
+    ) -> Checked<(Report, Option<Proposal>)> {
         if current.project_id != self.base.project_id {
             return Err(MISSING);
         }
         current.item(self.stage)?;
         let mut grant = self.grant.clone();
         grant.fixed.extend(current.fixed());
-        let meta = Item::new(current.next_id(Kind::Variant), Some(self.stage));
+        let mut meta = Item::new(current.next_id(Kind::Variant), Some(self.stage));
+        if let Some((name, _)) = external {
+            meta = meta.with("name", Value::Text(format!("外部の案　{name}")));
+        }
         let mut report = Report::default();
         let mut preview = current.clone();
         let mut batch = current.batch(Origin::Ai, vec![]);
@@ -207,7 +270,25 @@ impl Request {
                     return Err(BAD);
                 }
                 let e: Edit = decode(j)?;
-                let id = *self.marks.get(&e.target).ok_or(MISSING)?;
+                if let Some((_, whole)) = external {
+                    if matches!(e.op.as_str(), "delete" | "remove" | "clear" | "drop_key") {
+                        return Err("外部の案では削除できません。");
+                    }
+                    if e.op == "add" && !whole {
+                        return Err("選んだ物だけのときは追加できません。");
+                    }
+                    if matches!(e.op.as_str(), "expression" | "hlsl")
+                        || matches!(e.field.as_str(), "source" | "path")
+                        || e.value.as_str().is_some_and(contains_local_path)
+                    {
+                        return Err("ファイルや式は指定できません。");
+                    }
+                }
+                let id = *self.marks.get(&e.target).ok_or(if external.is_some() {
+                    "許した範囲の外です。"
+                } else {
+                    MISSING
+                })?;
                 if !grant.scope.as_ref().is_some_and(|s| s.contains(&id))
                     || grant.fixed.contains(&id)
                 {
@@ -327,10 +408,13 @@ impl Request {
                 report.rejected.push((index, reason))
             }
         }
+        if external.is_some() && (!report.rejected.is_empty() || !report.review.is_empty()) {
+            return Ok((report, None));
+        }
         if report.conflicts.is_empty() && !batch.ops.is_empty() {
             report.variant = Some(meta.id);
-            editor.propose(meta, batch, &grant)?;
+            return Ok((report, Some((meta, batch, grant))));
         }
-        Ok(report)
+        Ok((report, None))
     }
 }

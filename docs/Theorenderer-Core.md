@@ -200,6 +200,8 @@ Change = Batch(previous) | Paint(layer, tiles, revision) | Restore(previous)
 <a id="feature-entry"></a>
 ## 7　機能ごとの入口
 
+- `crates/app/src/ui/outside.rs` の `Session` は作品画面と同じ寿命で、設定フォルダーを受付に使う。同じ設定で複数作品が同時に接続するのを防ぎ、MCPを起動し直さずに済む。`connection.json` に作品IDと毎回新しい鍵を置く。`poll` は一画面につき最大一件。`outside/read.rs` の `Reader::answer` は本編の確定値と時刻から許可範囲を組み立てる。`outside/tests.rs` は一時フォルダーで接続を確認する。
+
 作品を開いたまま、描く、動かす、資料を見る操作を行き来できるようにする。
 各担当は `crates/app/src/ui/`（以下 `ui/`）の自分のファイルで `pub(super) fn register(r: &mut Registry)` を実装する。以下の例では先頭の `use super::Registry;` を `use super::*;` に替えて、親の型やモジュールを参照する。
 `registry::REG` が初回に全員分を呼ぶ。未登録の入口は表示されない。次は登録例で、関数名は各担当が用意する処理を示す。
