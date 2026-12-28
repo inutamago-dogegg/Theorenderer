@@ -253,6 +253,20 @@ impl Project {
         p
     }
 
+    #[cfg(feature = "replay")]
+    pub fn masked_brush_scene(width: u32, height: u32) -> Self {
+        let mut p = Self::brush_scene(width, height, 8);
+        // 上の絵を、筆を入れる層の濃さで切り抜く。
+        p.layers[5].clip = true;
+        let mask =
+            region::Region::make((width, height), |x, _| if x < width / 4 { 255 } else { 0 });
+        let ops = mask.mask_ops(&p, 2, false);
+        let mut editor = Editor::new(p);
+        editor.manual(ops).unwrap();
+        editor.project.workspace.selected = editor.project.layers[4].id;
+        editor.project
+    }
+
     pub fn new(name: String, width: u32, height: u32) -> Result<Self, &'static str> {
         if name.trim().is_empty()
             || width == 0

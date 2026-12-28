@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
-replay = ["theo-core/replay"]
+replay = ["theo-core/replay", "render/replay"]
 
 [dependencies]
 theocore = { path = "../theocore", features = ["keys"] }

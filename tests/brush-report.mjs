@@ -54,11 +54,15 @@ const labels={display:'入力→表示指示',gpu:'入力→GPU完了通知',int
 const phases={first:'最初の点',move:'描画中',early:'前半',late:'後半',release:'離した時',after:'離した後'};
 const fmt=x=>Number.isFinite(x)?x.toFixed(2):'—';
 
-export function report(dir,begin,reason){
+export const conditionCount=20;
+const totalRuns=conditionCount*3;
+const branches={reuse:'そのまま使う',tiles:'変わったタイルだけ',full:'全部'};
+
+export function report(dir,begin,reason,commit,optLevel){
  const end=cpu();
  const cpuPercent=begin&&end&&end.total>begin.total?100*(1-(end.idle-begin.idle)/(end.total-begin.total)):null;
  const runs=[];
- for(let i=0;i<57;i++){
+ for(let i=0;i<totalRuns;i++){
   const file=path.join(dir,'trial-'+i+'.json');
   if(!fs.existsSync(file)) break;
   try { runs.push(JSON.parse(fs.readFileSync(file,'utf8'))); }
@@ -66,18 +70,23 @@ export function report(dir,begin,reason){
  }
  const gpuFile=path.join(dir,'brush-gpu');
  const gpu=fs.existsSync(gpuFile)?fs.readFileSync(gpuFile,'utf8'):'不明';
+ const warpFile=path.join(dir,'brush-warp');
+ const warp=fs.existsSync(warpFile)?JSON.parse(fs.readFileSync(warpFile,'utf8')):null;
+ const optimization=optLevel==null?'不明':optLevel==='0'?'なし':'あり';
  const conditions=[];
  const lines=['# 大きな作品での筆の追従','',
-  'GPU '+gpu+' ／ CPU全体 '+(cpuPercent==null?'取得不可':fmt(cpuPercent)+'%')+'（準備と保存を含む実行中の平均）',
-  '', '記録した線 '+runs.length+' / 57 本。'+(reason||''),'',
+  '装置 '+gpu+' ／ WARP '+(warp==null?'不明':warp?'はい':'いいえ')+' ／ 最適化'+optimization+'（release、opt-level '+(optLevel??'不明')+'） ／ commit '+commit,
+  'CPU全体 '+(cpuPercent==null?'取得不可':fmt(cpuPercent)+'%')+'（準備と保存を含む実行中の平均）',
+  '', '記録した線 '+runs.length+' / '+totalRuns+' 本。'+(reason||''),'',
   '単位は ms。超過率は %。各回の欄は中央値。前半と後半の境は押してから1秒。空欄は観測なし。',
   '入力はアプリへの引き渡しから、線を含む最初の表示指示の戻りとGPU完了通知まで。通知にはコールバックの遅れを含む。機器の待ちと実際の発光は対象外。',
   '筆と欄は入力コマ、合成・転送は表示コマでの経過時間。待ち時間中の合計は入力コマから表示コマまで。欄は作品以外のタブの描画処理。自動保存と縮小図は離してから完了を確認するまで。',
   '最小化・遮蔽の通知がある間は次の表示まで待ち時間に含める。通知のない重なりは不明。',
   '8点は同じコマに渡し、筆は最後の座標を使う。非表示はGPU面の遮蔽通知、指示なしは原因不明。'];
- for(let i=0;i<runs.length;i+=3){
-  const group=runs.slice(i,i+3), r=group[0];
-  const name=r.width+'×'+r.height+' ／ '+r.layers+'層 ／ '+r.diameter+'px ／ '+(r.actual?'等倍':'全体')+' ／ '+r.batch+'点';
+ lines.push('重ね直しは region の更新、送信はタイル転送と命令作成、合成GPUは合成命令の送信直前から完了通知まで（キュー待ちを含む）。変更数は送り直したタイルの位置数。合成なしは空欄。');
+ for(const group of Map.groupBy(runs,r=>r.condition).values()){
+  const r=group[0];
+  const name=r.width+'×'+r.height+' ／ '+r.layers+'層 ／ '+r.diameter+'px ／ '+(r.actual?'等倍':'全体')+' ／ '+r.batch+'点'+(r.masked?' ／ 切り抜き・マスクあり':'');
   const rows=group.map(observations);
   const frames=group.flatMap(g=>g.frames);
   const occluded=frames.filter(f=>f.status===2||f.hidden).length;
@@ -104,14 +113,24 @@ export function report(dir,begin,reason){
      trials[0]?.median,trials[1]?.median,trials[2]?.median,spread].map(fmt)].join('|')+'|');
    }
   }
+  lines.push('','|回|コマ|区間|重ね直し|送信|合成GPU|変更数|合成方法|',
+   '|---:|---:|---|---:|---:|---:|---:|---|');
+  for(const run of group){
+   for(const [index,frame] of run.frames.entries()){
+    for(const c of frame.compositions.length?frame.compositions:[{}]){
+     lines.push('|'+[run.repeat,index+1,phases[frame.phase],fmt(c.region),fmt(c.send),fmt(c.gpu),
+      c.tiles??'—',branches[c.branch]??'—'].join('|')+'|');
+    }
+   }
+  }
   conditions.push({name,occluded,missing,unobserved,summary});
  }
  const windowFile=path.join(dir,'brush-window');
  const windowState=fs.existsSync(windowFile)?fs.readFileSync(windowFile,'utf8'):'最小化・遮蔽の通知なし';
  lines.splice(4,0,'窓の最終通知　'+windowState,'');
- const result={gpu,cpuPercent,reason,windowState,conditions,runs};
+ const result={gpu,warp,commit,profile:"release",optLevel,cpuPercent,reason,windowState,conditions,runs};
  fs.writeFileSync(path.join(dir,'brush.json'),JSON.stringify(result));
  fs.writeFileSync(path.join(dir,'brush.md'),lines.join('\n')+'\n');
- if(!reason && (runs.length!==57 || !runs.some(r=>r.frames.some(f=>f.gpu!=null&&f.present!=null))))
+ if(!reason && (runs.length!==totalRuns || !runs.some(r=>r.frames.some(f=>f.gpu!=null&&f.present!=null))))
   throw Error('表示指示とGPU完了を記録できませんでした。brush.md を確認してください');
 }

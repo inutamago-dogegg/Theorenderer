@@ -2,6 +2,9 @@ use super::*;
 use serde_json::json;
 use std::{cell::Cell, sync::OnceLock};
 
+const CONDITIONS: usize = 20;
+const TOTAL: usize = CONDITIONS * 3;
+
 type Hook = fn(u8, Instant, u32);
 type Completion = Arc<OnceLock<Instant>>;
 thread_local! {
@@ -52,6 +55,7 @@ struct Sample {
     present: Option<Instant>,
     shown: usize,
     cost: [f64; 3],
+    compositions: Vec<render::brush::Composition>,
 }
 
 #[derive(Default, PartialEq)]
@@ -84,9 +88,11 @@ pub(super) struct Bench {
 
 impl Bench {
     fn condition(&self) -> (u32, u32, usize, u32, bool, usize) {
-        let n = self.trial / 3;
+        let n = self.trial % CONDITIONS;
         let (w, h, layers) = [(3840, 2160, 8), (3840, 2160, 1), (1920, 1080, 8)][(n / 6).min(2)];
-        if n == 18 {
+        if n == 19 {
+            (3840, 2160, 8, 200, false, 1)
+        } else if n == 18 {
             (3840, 2160, 8, 200, false, 8)
         } else {
             (w, h, layers, [12, 200, 500][n % 3], n % 6 >= 3, 1)
@@ -100,6 +106,10 @@ impl Bench {
         let present = PRESENT.take();
         let status = STATUS.replace(4);
         let cost = COST.take();
+        let compositions = render::brush::next_frame(matches!(
+            self.stage,
+            Stage::Press | Stage::Move | Stage::After
+        ));
         if let Some(f) = self.frames.last_mut()
             && self.stage != Stage::Drain
         {
@@ -107,6 +117,7 @@ impl Bench {
             f.present = present;
             f.status = status;
             f.cost = cost;
+            f.compositions = compositions;
             f.shown = SHOWN.get();
         }
         let button = |pos, pressed| Event::PointerButton {
@@ -171,6 +182,7 @@ impl Bench {
             present: None,
             shown: 0,
             cost: [0.; 3],
+            compositions: Vec::new(),
         });
         INDEX.set(self.frames.len());
     }
@@ -194,7 +206,14 @@ impl Bench {
         }
         if self.poller.is_none() {
             // 次の描画指示まで完了通知を寝かせない。描画側では待たない。
-            let device = s.gpu.as_ref().unwrap().state.device.clone();
+            let state = &s.gpu.as_ref().unwrap().state;
+            fs::write(root.join("brush-gpu"), state.adapter.get_info().name).unwrap();
+            fs::write(
+                root.join("brush-warp"),
+                render::is_warp(&state.adapter).to_string(),
+            )
+            .unwrap();
+            let device = state.device.clone();
             let (tx, rx) = std::sync::mpsc::channel();
             self.poller = Some(tx);
             std::thread::spawn(move || {
@@ -207,13 +226,19 @@ impl Bench {
             });
         }
         let (w, h, layers, diameter, actual, batch) = self.condition();
+        let masked = self.trial % CONDITIONS == 19;
+        let repeat = self.trial / CONDITIONS;
         if self.stage == Stage::Setup {
             if s.creating.is_some() || s.after_save {
                 return false;
             }
             if s.doc.is_none() {
                 assert!(s.error.is_empty(), "{}", s.error);
-                let p = Project::brush_scene(w, h, layers);
+                let p = if masked {
+                    Project::masked_brush_scene(w, h)
+                } else {
+                    Project::brush_scene(w, h, layers)
+                };
                 let mut d = Doc::new(s.projects.join(format!("waves-{}", self.trial)), p, false);
                 d.fit();
                 d.write(Mode::Create);
@@ -222,7 +247,10 @@ impl Bench {
             }
             let d = s.doc.as_mut().unwrap();
             assert!(!d.failed, "{}", d.error);
-            if !ready(d) || !d.rect.is_positive() || d.thumbs.images.len() != layers {
+            if !ready(d)
+                || !d.rect.is_positive()
+                || d.thumbs.images.len() != d.editor.project().layers().len()
+            {
                 return false;
             }
             let ws = d.editor.workspace();
@@ -244,7 +272,11 @@ impl Bench {
                 data.insert_temp(Id::unique("brush-present"), notify as Hook);
                 data.insert_temp(Id::unique("brush-monitor"), Some(notify as Hook));
             });
-            fs::write(root.join("brush-step"), format!("{} / 57", self.trial + 1)).unwrap();
+            fs::write(
+                root.join("brush-step"),
+                format!("{} / {TOTAL}", self.trial + 1),
+            )
+            .unwrap();
             return false;
         }
         let d = s.doc.as_ref().unwrap();
@@ -254,17 +286,20 @@ impl Bench {
             self.zoom = p.workspace.zoom;
             self.center = d.rect.center();
             self.extent = d.rect.size().min(vec2(w as f32, h as f32) * self.zoom) * 0.38;
-            if self.trial == 0 {
+            if masked {
+                assert_eq!(d.selected_index(), 4);
+                assert!(p.layers()[5].clip && p.layers()[2].mask.is_some());
+            }
+            if self.trial == 0 || masked {
                 self.before = p.layers()[d.selected_index()].pixel(w / 2, h / 2);
             }
             return false;
         }
         if self.stage == Stage::Drain {
-            if self
-                .frames
-                .iter()
-                .any(|f| f.present.is_some() && f.done.get().is_none())
-            {
+            if self.frames.iter().any(|f| {
+                (f.present.is_some() && f.done.get().is_none())
+                    || f.compositions.iter().any(|c| c.gpu.get().is_none())
+            }) {
                 return false;
             }
             let start = self.frames[0].input;
@@ -273,7 +308,14 @@ impl Bench {
                 .frames
                 .iter()
                 .map(|f| {
+                    let compositions: Vec<_> = f.compositions.iter().map(|c| json!({
+                        "region":c.region.as_secs_f64()*1000.,
+                        "send":c.send.as_secs_f64()*1000.,
+                        "gpu":c.gpu.get().map(|d| d.as_secs_f64()*1000.),
+                        "tiles":c.tiles,"branch":c.branch
+                    })).collect();
                     json!({
+                        "compositions":compositions,
                         "input":ms(f.input),"phase":f.phase,"present":f.present.map(ms),"hidden":f.hidden,"accepted":f.accepted,
                         "gpu":f.done.get().copied().map(ms),"status":f.status,"shown":f.shown,
                         "pen":f.cost[0],"compose":f.cost[1],"panes":f.cost[2]
@@ -282,27 +324,26 @@ impl Bench {
                 .collect();
             let output = json!({
                 "width":w,"height":h,"layers":layers,"diameter":diameter,"actual":actual,
-                "zoom":self.zoom,"batch":batch,"repeat":self.trial%3+1,
+                "zoom":self.zoom,"batch":batch,"repeat":repeat+1,"masked":masked,"condition":self.trial%CONDITIONS,
                 "refreshMilliHz":RATE.get(),"vsync":format!("{:?}",egui_wgpu::WgpuConfiguration::default().surface.present_mode),
                 "saved":self.saved.map(ms),"thumbnail":self.thumbnail.map(ms),
                 "previous":self.previous.map(|t| -start.duration_since(t).as_secs_f64()*1000.),
                 "frames":frames
             });
-            fs::write(
-                root.join(format!("trial-{}.json", self.trial)),
-                output.to_string(),
-            )
-            .unwrap();
+            let pending = root.join("trial.tmp");
+            fs::write(&pending, output.to_string()).unwrap();
+            fs::rename(pending, root.join(format!("trial-{}.json", self.trial))).unwrap();
             self.trial += 1;
             self.frames.clear();
             self.saved = None;
             self.thumbnail = None;
             self.stage = Stage::Setup;
-            if self.trial == 57 {
+            if self.trial == TOTAL {
                 return true;
             }
             let next = self.condition();
-            if (next.0, next.1, next.2) != (w, h, layers) {
+            if masked || self.trial % CONDITIONS == 19 || (next.0, next.1, next.2) != (w, h, layers)
+            {
                 s.leave(Exit::Home);
             }
             return false;
@@ -319,7 +360,7 @@ impl Bench {
                 && self.frames.last().is_some_and(|f| f.phase == "after")
                 && !d.refresh
             {
-                if self.trial == 0 {
+                if self.trial == 0 || masked {
                     assert_ne!(
                         self.before,
                         d.editor.project().layers()[d.selected_index()].pixel(w / 2, h / 2),

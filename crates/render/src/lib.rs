@@ -1,3 +1,5 @@
+#[cfg(feature = "replay")]
+pub mod brush;
 mod drawing;
 pub mod effects;
 #[cfg(test)]
@@ -409,11 +411,15 @@ impl Renderer {
         let mut changed = std::collections::BTreeSet::new();
         let mut reuse = images.steps.len();
         let mut filtered = false;
+        #[cfg(feature = "replay")]
+        let start = brush::start(screen);
         let merged = self
             .merged
             .borrow_mut()
             .update(project, stage, frame)
             .map_err(Error::other)?;
+        #[cfg(feature = "replay")]
+        let region = start.map(|t| t.elapsed());
         for layer in project.layers_in(stage).map(Some).chain([None]) {
             let replacement = layer.and_then(|l| merged.get(&l.id));
             let layer = match replacement {
@@ -569,10 +575,18 @@ impl Renderer {
                 .take_while(|(a, b)| a == b)
                 .count(),
         );
+        #[cfg(feature = "replay")]
+        let tiles = changed.len();
+        #[cfg(feature = "replay")]
+        let branch;
         let result = if reuse == steps.len()
             && reuse == images.steps.len()
             && let Some(out) = images.output.take()
         {
+            #[cfg(feature = "replay")]
+            {
+                branch = "reuse";
+            }
             out
         } else if !filtered
             && !changed.is_empty()
@@ -582,6 +596,10 @@ impl Renderer {
             && let Some(out) = images.output.take()
         {
             // 層順・濃さ・追加描画が同じなら、消したタイルも含めてその範囲だけを重ね直す。
+            #[cfg(feature = "replay")]
+            {
+                branch = "tiles";
+            }
             for tile in changed {
                 dispatch(
                     &mut enc,
@@ -608,6 +626,10 @@ impl Renderer {
             }
             out
         } else {
+            #[cfg(feature = "replay")]
+            {
+                branch = "full";
+            }
             let result = allocate();
             images.effects.retain(|&i, _| i < reuse);
             let start = if let Some((&i, previous)) = images.effects.iter().max_by_key(|(i, _)| **i)
@@ -712,7 +734,21 @@ impl Renderer {
         } else {
             result
         };
-        q.submit([enc.finish()]);
+        let commands = enc.finish();
+        #[cfg(feature = "replay")]
+        let submitted = start.map(|_| std::time::Instant::now());
+        q.submit([commands]);
+        #[cfg(feature = "replay")]
+        if let (Some(start), Some(region), Some(submitted)) = (start, region, submitted) {
+            brush::record(
+                q,
+                submitted,
+                region,
+                submitted.duration_since(start) - region,
+                tiles,
+                branch,
+            );
+        }
         Ok(result)
     }
 }

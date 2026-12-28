@@ -4,7 +4,7 @@ import {spawn,execFileSync} from 'node:child_process';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {brushBuild} from './brush-hook.mjs';
-import {cpu,report} from './brush-report.mjs';
+import {cpu,report,conditionCount} from './brush-report.mjs';
 process.chdir(fileURLToPath(new URL('..',import.meta.url)));
 
 const features=['p0','scene','drawing','motion','nodes','references','compare'];
@@ -22,7 +22,9 @@ const buildEnv={...process.env,TEMP:root,TMP:root,APPDATA:root,LOCALAPPDATA:root
  THEORENDERER_SHELF:path.join(root,'clips'),THEORENDERER_KEYS:path.join(root,'Theo'),THEORENDERER_CONFIG:path.join(root,'config'),THEORENDERER_PROJECTS:path.join(root,'projects')};
 delete buildEnv.THEORENDERER_WARP;
 delete buildEnv.THEORENDERER_REPLAY_PENDING;
-execFileSync('cargo',['build','--release','--offline','--locked','--features','replay',...(brush?brushBuild(root):[])],{env:buildEnv,stdio:'inherit',windowsHide:true});
+const build=execFileSync('cargo',['build','--release','--offline','--locked','--features','replay',
+ ...(brush?['--message-format=json-render-diagnostics',...brushBuild(root)]:[])],
+ {env:buildEnv,stdio:brush?['ignore','pipe','inherit']:'inherit',encoding:'utf8',maxBuffer:32*1024*1024,windowsHide:true});
 const exe=path.join(root,'theorenderer.exe');
 fs.copyFileSync('target/release/theorenderer.exe',exe);
 if(!fs.readFileSync(exe).includes('THEORENDERER_REPLAY'))throw Error('replay feature missing');
@@ -35,11 +37,14 @@ for(const feature of selected?[selected]:features){
  if(brush){
   // 筆の計測は新規作成画面を通らず、作品を直接保存する。
   fs.mkdirSync(env.THEORENDERER_PROJECTS,{recursive:true});
+  const artifact=build.trim().split('\n').map(line=>JSON.parse(line))
+   .find(m=>m.reason==='compiler-artifact' && m.target.name==='theorenderer' && m.executable);
+  const commit=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8',windowsHide:true}).trim();
   const begin=cpu();
   let reason;
   try { reason=await run(dir,env,feature); }
   catch(e){ reason=e.message; throw e; }
-  finally { report(dir,begin,reason); }
+  finally { report(dir,begin,reason,commit,artifact?.profile.opt_level); }
  } else await run(dir,env,feature);
 }
 fs.writeFileSync(path.join(root,'elapsed-ms'),String(Date.now()-start));
@@ -63,7 +68,8 @@ async function run(root,env,feature){
     if(next&&step!==next){step=next;deadline=performance.now()+stepTimeoutMs;console.log(phase,step)}
    }
    if(kill&&fs.existsSync(file('kill'))){killed=child.kill();break}
-   if(brush && Date.now()-start>=295000){
+   if(brush && Date.now()-start>=295000 &&
+      (fs.existsSync(path.join(root,'trial-'+(conditionCount-1)+'.json')) || performance.now()>deadline)){
     child.kill();await exit;
     return '時間上限。完了した線のみ集計。最後の進行状況 '+step;
    }
