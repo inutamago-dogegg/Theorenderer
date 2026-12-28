@@ -256,7 +256,13 @@ impl Doc {
                 {
                     lock = Some((l.uid(), !l.fixed));
                 }
-                let thumb = Rect::from_center_size(at + vec2(78., 0.), vec2(36., 24.));
+                let narrow =
+                    rect.width() < 145. && !matches!(l.content, theo_core::Content::Scene3D);
+                let thumb = if narrow {
+                    Rect::from_center_size(at + vec2(72., 0.), vec2(24., 16.))
+                } else {
+                    Rect::from_center_size(at + vec2(78., 0.), vec2(36., 24.))
+                };
                 painter.rect_filled(thumb, 1, Color32::WHITE);
                 if matches!(l.content, theo_core::Content::Scene3D) {
                     let c = thumb.center();
@@ -292,8 +298,10 @@ impl Doc {
                     Stroke::new(1., Color32::from_gray(146)),
                     StrokeKind::Inside,
                 );
-                let name_rect =
-                    Rect::from_min_max(rect.min + vec2(100., 4.), rect.max - vec2(4., 4.));
+                let name_rect = Rect::from_min_max(
+                    pos2(thumb.right() + 4., rect.top() + 4.),
+                    rect.max - vec2(4., 4.),
+                );
                 if selected && self.renaming {
                     let response = ui.place(
                         name_rect,
@@ -346,7 +354,7 @@ impl Doc {
                         painter.with_clip_rect(name_rect).text(
                             name_rect.left_center(),
                             Align2::LEFT_CENTER,
-                            fitted(ui, &l.name, name_rect.width(), 13.),
+                            fitted(ui, layer_label(&l.name, narrow), name_rect.width(), 13.),
                             FontId::proportional(13.),
                             DARK,
                         );
@@ -487,4 +495,23 @@ impl Doc {
             self.layer_rows_rect = _rows.inner_rect;
         }
     }
+}
+
+fn layer_label(name: &str, narrow: bool) -> &str {
+    if narrow
+        && let Some(number) = name.strip_prefix("レイヤー")
+        && !number.is_empty()
+        && number.bytes().all(|b| b.is_ascii_digit())
+    {
+        return number;
+    }
+    name
+}
+
+#[test]
+fn narrow_layer_numbers() {
+    assert_eq!(layer_label("レイヤー12", true), "12");
+    assert_eq!(layer_label("レイヤー12", false), "レイヤー12");
+    assert_eq!(layer_label("レイヤーの光", true), "レイヤーの光");
+    assert_eq!(layer_label("レイヤー", true), "レイヤー");
 }
