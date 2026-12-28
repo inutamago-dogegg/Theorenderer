@@ -76,6 +76,8 @@ cargo test --workspace --locked
 
 GitHub の全試験では、普段使う資料棚に試験の絵が混ざらないよう、`target/tmp` 内にプロセスごとの資料棚を作ります。同時編集の試験だけは、二つの子プロセスに同じ一時棚を渡します。
 
+画面の試験で共通の待機処理が時間切れになったときは、失敗した行から、どの操作の結果を待っていたかを確認できます。
+
 作品をコマンドで書き出すときは `theorenderer render <作品フォルダ> --time <秒> --out <png>` を使います。試験の環境と、描画のプログラム(HLSL)を直すときの手順は [試験の結果](tests/VALIDATION.md) にあります。
 
 共通部品の全機能は `cargo test --locked -p theocore --all-features` で試験します。作品の編集を扱う `theo-core` は別のパッケージです。

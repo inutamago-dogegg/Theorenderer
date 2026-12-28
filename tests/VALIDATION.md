@@ -242,7 +242,7 @@ AIに送る絵を選ぶときは、`reference_attachment_requires_confirmation_a
 |---|---|---|
 |scene_screen、join_picture|天窓海岸を開く。物を動かすと絵が変わり、取り消して作業視点を変えても元の絵を出力できる。完成画面に戻れる|scene_screen|
 |scene_screen|夕方の光で絵が変わる。個別色を使い、共有色に戻せる|scene_evening_light、scene_shared_color|
-|scene_screen|効果を試して戻す。二つ重ね、順を変え、一つを止め、全部外すと元の絵になる|scene_effects|
+|scene_screen|カーソルを合わせた「輪郭光」が追加前に試せ、離すと元に戻る。二つ重ね、順を変え、一つを止め、全部外すと元の絵になる|scene_effects|
 |scene_screen|平行投影と透視を切り替える。3Dの層を残して層と箱を足す|scene_projection、scene_layer_order|
 |scene_screen|GLBで読めなかった部分を確認し、選んだ動きを途中で止めてその姿勢から再開する|scene_glb_pose|
 |scene_screen|狭くても設定を開き効果を押せる|scene_narrow_controls|

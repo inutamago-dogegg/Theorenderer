@@ -2689,17 +2689,9 @@ mod tests {
                 .collect::<Vec<_>>()
         };
 
-        show(&mut h, "輪郭光", 1280.);
-        h.get_by_label("輪郭光").hover();
-        wait(&mut h, |s| s.doc.as_ref().unwrap().previewing());
-        assert!(h.state().doc.as_ref().unwrap().previewing());
-        assert!(effect_order(h.state()).is_empty());
-        h.hover_at(Pos2::ZERO);
-        wait(&mut h, |s| !s.doc.as_ref().unwrap().previewing());
-        assert!(clean == output(h.state()));
-        for label in ["輪郭光", "モノクロ"] {
-            show(&mut h, label, 1280.);
-            // スクロール中は位置を取り直し、狙った効果を試せてから押す。
+        let try_effect = |h: &mut Screen, label: &str| {
+            show(h, label, 1280.);
+            // スクロール中は位置を取り直し、狙った効果を試せるまでカーソルを合わせる。
             let ready = (0..120).any(|_| {
                 let button = h.get_by_label(label);
                 let rect = button.rect();
@@ -2710,6 +2702,15 @@ mod tests {
                     && h.get_by_label(label).rect() == rect
             });
             assert!(ready, "{label} にカーソルを合わせて試せません");
+        };
+        try_effect(&mut h, "輪郭光");
+        assert!(h.state().doc.as_ref().unwrap().previewing());
+        assert!(effect_order(h.state()).is_empty());
+        h.hover_at(Pos2::ZERO);
+        wait(&mut h, |s| !s.doc.as_ref().unwrap().previewing());
+        assert!(clean == output(h.state()));
+        for label in ["輪郭光", "モノクロ"] {
+            try_effect(&mut h, label);
             h.get_by_label(label).click();
             h.step();
             // 追加でポインターの下に移った別の効果を試したままにしない。
@@ -2718,7 +2719,7 @@ mod tests {
             wait(&mut h, |s| !s.doc.as_ref().unwrap().previewing());
         }
         assert_eq!(effect_order(h.state()), ["輪郭光", "モノクロ"]);
-        show(&mut h, "輪郭光", 1280.);
+        show(&mut h, "モノクロ", 1280.);
         let layered = output(h.state());
         assert!(layered != clean);
         h.query_all_by_label("↑")
