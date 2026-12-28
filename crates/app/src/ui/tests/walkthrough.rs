@@ -40,9 +40,11 @@ fn run_picture(work: Option<(&str, &str)>) {
             studio_ui,
             Studio::new(path.join("config"), path.join("projects"), Some(state)),
         );
-    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../docs/images")
-        .join(if work.is_some() { "final" } else { "core" });
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(if work.is_some() {
+        "../../target/walkthrough"
+    } else {
+        "../../docs/images/core"
+    });
     fs::create_dir_all(&out).unwrap();
     let mut start_frame = None;
     let mut moving_frame = None;
@@ -416,7 +418,7 @@ fn run_picture(work: Option<(&str, &str)>) {
                 buf.slice(..).map_async(wgpu::MapMode::Read, |s| s.unwrap());
                 device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
                 let pixels = buf.slice(..).get_mapped_range().unwrap();
-                assert!(pixels[..] == rgba, "画面と仕上げが異なる");
+                assert!(pixels[..] == rgba, "画面と原寸の絵が異なる");
                 if let Some(exe) = std::env::var_os("WALK_CLI") {
                     let file = path.join(format!("{value}.png"));
                     assert!(
@@ -635,5 +637,295 @@ fn add_above_scene_and_return_to_object() {
         assert!(after.layers()[0].tiles().is_empty());
         key(&mut h, Key::W);
         assert_eq!(doc(&h).selection(), object);
+    }
+}
+
+#[test]
+fn one_picture_roundtrip() {
+    use theo_core::Kind;
+    let path = root();
+    let state = p0::screen_state();
+    let mut h = Harness::builder()
+        .with_step_dt(1. / 30.)
+        .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+            state.clone(),
+        ))
+        .with_size(vec2(1280., 800.))
+        .with_theme(Theme::Light)
+        .with_context_setup(style)
+        .build_ui_state(
+            studio_ui,
+            Studio::new(path.join("config"), path.join("projects"), Some(state)),
+        );
+    let shot = |h: &mut H, name: &str| {
+        h.hover_at(pos2(1., 1.));
+        h.run_steps(4);
+        drain(h);
+        h.render()
+            .unwrap()
+            .save(path.join(format!("{name}-ui.png")))
+            .unwrap();
+    };
+    h.state_mut().capture_location = true;
+    h.run_steps(5);
+    click(&mut h, "新しい作品");
+    h.event(Event::Text("操作を試した絵".into()));
+    shot(&mut h, "00-create");
+    h.run_steps(4);
+    click(&mut h, "「操作を試した絵」を作成");
+    wait(&mut h, |s| s.doc.is_some());
+    let dir = doc(&h).path.clone();
+    assert!(dir.starts_with(&path));
+    shot(&mut h, "01-blank");
+    key(&mut h, Key::Num2);
+    references::pasted(&mut h);
+    click(&mut h, "見方を変える");
+    click(&mut h, "左右に並べる");
+    h.get_by_label("両方を測る");
+    shot(&mut h, "02-reference");
+    key(&mut h, Key::Escape);
+    assert_eq!(doc(&h).screen_id(), "canvas");
+    key(&mut h, Key::B);
+    let blank = doc(&h).editor.project().clone();
+    drawing::drag(&mut h, vec2(-150., 72.), vec2(150., 72.));
+    assert!(!blank.same_art(doc(&h).editor.project()));
+    assert!(!doc(&h).editor.project().layers()[0].tiles().is_empty());
+    shot(&mut h, "03-line");
+    key(&mut h, Key::W);
+    click(&mut h, "追加");
+    click(&mut h, "球");
+    let ball = doc(&h).selection()[0];
+    assert_eq!(ball.0, Kind::Object);
+    shot(&mut h, "04-ball");
+    let height = ball.at("position.y");
+    click(&mut h, "時間");
+    click(&mut h, "高さをここから記録");
+    for dx in [14., -10.] {
+        for _ in 0..15 {
+            key(&mut h, Key::ArrowRight);
+        }
+        let at = h.get_by_label("高さ").rect().center();
+        motion::drag(&mut h, at, at + vec2(dx, 0.));
+    }
+    let frames = |h: &H| {
+        doc(h)
+            .editor
+            .project()
+            .keys(&height)
+            .iter()
+            .map(|k| (k.time.seconds() * 30.).round() as i32)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(frames(&h), [0, 15, 30]);
+    shot(&mut h, "05-keys");
+    let heights = |h: &H| {
+        doc(h)
+            .editor
+            .project()
+            .keys(&height)
+            .iter()
+            .map(|k| k.value.number().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let original = heights(&h);
+    assert!(original[0] < original[1] && original[1] > original[2]);
+    let middle = pos2(
+        181. + (1280. - 199.) / 12.,
+        h.get_by_label("保持").rect().bottom() + 36.,
+    );
+    motion::drag(&mut h, middle, middle);
+    click(&mut h, "節目と姿勢");
+    click(&mut h, "節目にする");
+    shot(&mut h, "06-beat");
+    click(&mut h, "キーの編集に戻る");
+    motion::drag(&mut h, middle, middle + vec2(36., 0.));
+    assert_eq!(frames(&h), [0, 21, 36]);
+    assert_eq!(heights(&h), original);
+    shot(&mut h, "07-shift");
+    assert!(doc(&h).editor.project().keys(&height)[1].accent.is_some());
+    click(&mut h, "時間を閉じる");
+    key(&mut h, Key::B);
+    click(&mut h, "レイヤー1");
+    // 3Dの背景で隠れた線を、比較する前に手前へ戻す。
+    let line = doc(&h).selection()[0];
+    command(&mut h, "『レイヤー1』を一つ上へ");
+    shot(&mut h, "08-line-front");
+    let drawn = doc(&h).editor.project().clone();
+    let line_index = doc(&h).selected_index();
+    assert_eq!(line, drawn.layers()[line_index].uid());
+    assert_eq!(doc(&h).selection()[0], line);
+    click(&mut h, "案を比べる");
+    click(&mut h, "別の案を作る");
+    click(&mut h, "表示");
+    wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
+    shot(&mut h, "09-hidden");
+    let manual = doc(&h)
+        .editor
+        .project()
+        .items(Kind::Variant)
+        .next()
+        .unwrap()
+        .id;
+    assert!(
+        !doc(&h)
+            .editor
+            .project()
+            .variant(manual)
+            .unwrap()
+            .overlay()
+            .unwrap()
+            .layers()[line_index]
+            .visible
+    );
+    click(&mut h, "作品に戻る");
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    h.state_mut().doc.as_mut().unwrap().state.compare.ask.fake =
+        Some(Box::new(compare_ask_flow::Fake(rx, false)));
+    click(&mut h, "AIに頼む");
+    h.get_by_role(accesskit::Role::MultilineTextInput).click();
+    h.run_steps(3);
+    h.event(Event::Text("夕方の光に合わせて、線を淡くして".into()));
+    shot(&mut h, "10-ask");
+    h.run_steps(3);
+    let send = h.get_by_label("Codex に頼む").rect();
+    if send.bottom() > 770. {
+        h.hover_at(pos2(send.center().x, 650.));
+        h.step();
+        h.event(Event::MouseWheel {
+            unit: MouseWheelUnit::Point,
+            phase: TouchPhase::Move,
+            source: MouseWheelSource::Wheel,
+            delta: vec2(0., 700. - send.bottom()),
+            modifiers: Modifiers::NONE,
+        });
+        h.run_steps(20);
+    }
+    click(&mut h, "Codex に頼む");
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().state.compare.ask.answer == "途中"
+    });
+    tx.send(()).unwrap();
+    wait(&mut h, |s| {
+        s.doc
+            .as_ref()
+            .unwrap()
+            .editor
+            .project()
+            .items(Kind::Variant)
+            .count()
+            == 2
+    });
+    click(&mut h, "本編と並べる");
+    wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
+    h.get_by_label("レイヤー1　不透明度　100% → 60%");
+    shot(&mut h, "11-faint");
+    click(&mut h, "作品に戻る");
+    assert_eq!(doc(&h).editor.project().layers(), drawn.layers());
+    assert_eq!(doc(&h).editor.project().motion_keys(), drawn.motion_keys());
+    click(&mut h, "書き出す");
+    click(&mut h, "動画（MP4）");
+    shot(&mut h, "12-export");
+    click(&mut h, "動画を書き出す");
+    let start = Instant::now();
+    while doc(&h).export.label() == "書き出し中" {
+        assert!(start.elapsed() < Duration::from_secs(600));
+        std::thread::sleep(Duration::from_millis(50));
+        h.step();
+    }
+    assert_eq!(doc(&h).export.label(), "書き出し完了");
+    shot(&mut h, "13-exported");
+    let movie = dir.join("書き出し/作品-001/作品.mp4");
+    ctrl(&mut h, Key::S);
+    idle(&mut h);
+    let before = doc(&h).editor.project().clone();
+    let frame = |h: &H, time| {
+        h.state()
+            .gpu
+            .as_ref()
+            .unwrap()
+            .renderer
+            .frame(doc(h).displayed(), time)
+            .unwrap()
+    };
+    let times = [0., 21. / 30., 36. / 30.];
+    let pictures = times.map(|t| frame(&h, t));
+    assert!(pictures[0] != pictures[1] && pictures[1] != pictures[2]);
+    let renderer = &h.state().gpu.as_ref().unwrap().renderer;
+    let darkest = |id| {
+        let overlay = before.variant(id).unwrap().overlay().unwrap();
+        let pixels = renderer.frame(&overlay, times[1]).unwrap();
+        pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| p[0])
+            .min()
+            .unwrap()
+    };
+    let ai = before
+        .items(Kind::Variant)
+        .find(|v| v.id != manual)
+        .unwrap()
+        .id;
+    // 白紙と白い球だけなら、線を薄くしても最暗部は変わらない。
+    let ink = pictures[1]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| p[0])
+        .min()
+        .unwrap();
+    let faint = darkest(ai);
+    assert!(ink < faint && faint < darkest(manual));
+    let (w, height_px) = before.size();
+    for (i, t) in times.into_iter().enumerate() {
+        let decoded = theo_media::frame_at(&movie, t, &Default::default()).unwrap();
+        assert_eq!(decoded.pixels.dimensions(), (w, height_px));
+        // MP4の圧縮による色のずれを許し、動きが止まった動画や順序の逆転を検出する。
+        let errors = pictures.each_ref().map(|picture| {
+            decoded
+                .pixels
+                .pixels()
+                .zip(picture.as_chunks::<4>().0)
+                .map(|(a, b)| (0..3).map(|c| u64::from(a[c].abs_diff(b[c]))).sum::<u64>())
+                .sum::<u64>()
+        });
+        for (j, error) in errors.iter().enumerate() {
+            if i != j {
+                assert!(errors[i] < *error, "{t}秒の動画が別のコマに近い {errors:?}");
+            }
+        }
+    }
+    image::save_buffer(
+        path.join("操作を試した絵.png"),
+        &pictures[1],
+        w,
+        height_px,
+        image::ColorType::Rgba8,
+    )
+    .unwrap();
+    click(&mut h, "‹ 作品一覧");
+    wait(&mut h, |s| {
+        s.doc.is_none() && s.recent.iter().any(|r| r.preview.is_some())
+    });
+    shot(&mut h, "14-list");
+    click(&mut h, "『操作を試した絵』を開く");
+    wait(&mut h, |s| s.doc.is_some());
+    assert_eq!(doc(&h).path, dir);
+    shot(&mut h, "15-reopened");
+    let after = doc(&h).editor.project();
+    assert_eq!(after.workspace.time, before.workspace.time);
+    assert_eq!(after.motion_keys(), before.motion_keys());
+    assert_eq!(after.items(Kind::Variant).count(), 2);
+    for item in before.items(Kind::Variant) {
+        assert_eq!(
+            after.variant(item.id).unwrap(),
+            before.variant(item.id).unwrap()
+        );
+    }
+    assert!(after.same_art(&before));
+    for (t, picture) in times.into_iter().zip(pictures) {
+        assert!(frame(&h, t) == picture, "{t}秒の絵が変わった");
     }
 }
