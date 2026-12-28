@@ -906,6 +906,12 @@ fn references_png() {
         h.run_steps(18);
     }
     capture(&mut h, "numbers-narrow");
+    for index in 1..=8 {
+        let label = format!("{index}　#");
+        let row = h.get_by_label_contains(label.as_str()).rect();
+        assert!(row.top() > h.get_by_label("数字を見る").rect().bottom());
+        assert!(row.bottom() < h.get_by_label("配色").rect().top());
+    }
     assert!(h.get_by_label_contains("8　#").rect().bottom() < h.get_by_label("配色").rect().top());
     h.set_size(vec2(1280., 800.));
     h.run_steps(6);

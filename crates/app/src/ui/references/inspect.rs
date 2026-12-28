@@ -112,6 +112,7 @@ impl Side {
         tab: usize,
         label: &str,
         scale: f64,
+        palette_bottom: &mut f32,
     ) -> Option<f64> {
         if tab == 0 {
             ui.spacing_mut().item_spacing.y = 3.;
@@ -209,7 +210,7 @@ impl Side {
         ui.push_id((label, tab), |ui| {
             ui.collapsing("数字を見る", |ui| match tab {
                 0 => {
-                    ui.horizontal_wrapped(|ui| {
+                    let numbers = ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = vec2(14., 2.);
                         for (j, c) in v.palette.iter().enumerate() {
                             let [r, g, b] = c.rgb.map(srgb);
@@ -223,6 +224,7 @@ impl Side {
                             );
                         }
                     });
+                    *palette_bottom = (*palette_bottom).max(numbers.response.rect.bottom());
                     if let Ok(h) = v.hue {
                         histogram(ui, "色相ごとの面積（有彩色）", &h, 30., "°");
                     } else {
