@@ -166,7 +166,12 @@ impl Search {
             ui.label("ツール");
             for name in tools {
                 if ui
-                    .selectable_label(self.tool.as_ref() == Some(&name), name.as_str())
+                    .add(
+                        Button::new(name.as_str())
+                            .selected(self.tool.as_ref() == Some(&name))
+                            .frame(true)
+                            .wrap(),
+                    )
                     .clicked()
                 {
                     self.tool = Some(name);

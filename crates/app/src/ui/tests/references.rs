@@ -1701,6 +1701,12 @@ fn references_mixed_shelf_png() {
     assert!(h.query_by_label(title).is_none());
     click(&mut h, "すべての資料に戻る");
     h.get_by_label(title);
+    let capture = |h: &mut H, name: &str| {
+        h.hover_at(pos2(2., 2.));
+        h.run_steps(5);
+        drain(h);
+        h.render().unwrap().save(out.join(name)).unwrap();
+    };
     let ready = |h: &mut H| {
         wait(h, |a| {
             a.doc.as_ref().unwrap().state.references.reading_ready()
@@ -1717,10 +1723,12 @@ fn references_mixed_shelf_png() {
         h.get_by_label(&format!("{kind}　ここでは開けません"));
         h.get_by_label(memo);
         assert!(h.query_by_label("いつものアプリで聴く").is_none());
+        capture(&mut h, &format!("mixed-{kind}.png"));
     }
     scroll_click(&mut h, "長い文");
     ready(&mut h);
     click(&mut h, "次へ");
+    capture(&mut h, "mixed-long.png");
     click(&mut h, "前へ");
     for name in ["先頭だけの音", "読めない音"] {
         scroll_click(&mut h, name);
@@ -1735,10 +1743,14 @@ fn references_mixed_shelf_png() {
             h.step();
         }
         assert!(doc(&h).state.references.opened_audio().is_none());
+        if name == "読めない音" {
+            capture(&mut h, "mixed-error.png");
+        }
     }
     scroll_click(&mut h, "Echo");
     assert!(h.query_by_label("紙面").is_none());
     h.get_by_label("すべての資料に戻る");
+    capture(&mut h, "mixed-filter.png");
     click(&mut h, "すべての資料に戻る");
     h.get_by_label("紙面");
     scroll_click(&mut h, "Echo");
@@ -1776,19 +1788,16 @@ fn references_mixed_shelf_png() {
         if size == "narrow" {
             click(&mut h, "資料と記録を探す");
             h.run_steps(15);
+            h.get_by_label("Echo").scroll_to_me();
+            h.run_steps(15);
+            capture(&mut h, "mixed-tools-narrow.png");
             h.query_all_by_label(title)
                 .find(|n| n.accesskit_node().role() == accesskit::Role::Button)
                 .unwrap()
                 .scroll_to_me();
             h.run_steps(15);
         }
-        h.hover_at(pos2(2., 2.));
-        h.run_steps(5);
-        drain(&h);
-        h.render()
-            .unwrap()
-            .save(out.join(format!("mixed-{size}.png")))
-            .unwrap();
+        capture(&mut h, &format!("mixed-{size}.png"));
     }
     h.set_size(vec2(1280., 800.));
     h.run_steps(5);
