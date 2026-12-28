@@ -26,6 +26,7 @@ impl Progress {
 }
 type ImportAction = Box<dyn FnOnce(&mut Doc, incoming::Input, Pos2) + Send>;
 pub(super) enum Import {
+    Model,
     Place(ImportAction, Pos2),
     Assign(Vec<theo_core::Addr>),
 }
@@ -164,6 +165,10 @@ impl Doc {
                         item.id = self.editor.project().next_id(theo_core::Kind::Asset);
                         let id = item.id;
                         match action {
+                            Import::Model => {
+                                scene::place_model(self, ops);
+                                continue;
+                            }
                             Import::Place(run, pos) => Some((run, pos, id)),
                             Import::Assign(targets) => {
                                 ops.extend(

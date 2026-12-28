@@ -59,7 +59,6 @@ impl Registry {
                 return true;
             }
             let asset = match r.kind {
-                Kind::Glb => Some("glb"),
                 Kind::Video => Some("video"),
                 Kind::Image => Some("image"),
                 _ => None,
