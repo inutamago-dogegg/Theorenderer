@@ -16,6 +16,10 @@ pub(super) enum Source<'a> {
     Shelf(&'a str),
 }
 
+pub(super) fn row_height(width: f32, compact: bool) -> f32 {
+    size(width, compact).y + 10.
+}
+
 fn size(width: f32, compact: bool) -> Vec2 {
     if compact {
         return vec2(88., 56.);
@@ -101,7 +105,9 @@ impl Thumbnails {
         } else {
             Sense::click_and_drag()
         };
-        let (rect, hit) = ui.allocate_exact_size(vec2(ui.available_width(), thumb.y + 10.), sense);
+        let width = ui.available_width();
+        let (rect, hit) =
+            ui.allocate_exact_size(vec2(width, row_height(width, self.compact)), sense);
         hit.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, title));
         let details = source
             .as_ref()
