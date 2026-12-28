@@ -37,6 +37,7 @@ mod folder;
 mod fonts;
 mod motion;
 mod nodes;
+pub(crate) mod outside;
 mod preview;
 mod references;
 mod scene;
@@ -111,9 +112,7 @@ pub fn run() -> eframe::Result {
                     );
                 }
             }
-            let settings = env::var_os("THEORENDERER_CONFIG")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| folder::native::settings().join("Theorenderer"));
+            let settings = outside::config();
             theo_core::storage::clips::configure(settings.clone());
             let projects = env::var_os("THEORENDERER_PROJECTS")
                 .map(PathBuf::from)
@@ -513,6 +512,13 @@ impl Studio {
         let path = self.location.join(creation::folder_name(name));
         let mut p = Project::new(name.into(), self.width, self.height)?;
         p.white = self.white;
+        let last = creation::Last {
+            size: (self.width, self.height),
+            white: self.white,
+            ..creation::Last::load(&self.config)
+        };
+        p.workspace.brush = last.brush.clone();
+        last.save(&self.config);
 
         let mut doc = Doc::new(path, p, false);
         doc.fit();
@@ -540,6 +546,7 @@ impl Studio {
     }
     fn finish_leave(&mut self) {
         if let Some(mut d) = self.doc.take() {
+            creation::Last::keep_brush(&self.config, &d.editor.project().workspace.brush);
             if let (Some(g), Some(id)) = (&self.gpu, d.texture.take()) {
                 g.renderer.release_images();
                 g.state.renderer.write().free_texture(&id)
@@ -723,6 +730,9 @@ impl Studio {
         }
     }
     fn show(&mut self, ui: &mut Ui) {
+        if let Some(d) = &mut self.doc {
+            outside::poll(d, ui.ctx(), self.ime);
+        }
         self.bindings.begin(ui.ctx());
         let ctx = ui.ctx().clone();
         if let Some((purpose, result)) = self.picker.poll() {
@@ -1081,9 +1091,9 @@ impl Studio {
     fn new_dialog(&mut self) {
         self.form = Default::default();
         self.name = "作品1".into();
-        self.width = 1920;
-        self.height = 1080;
-        self.white = true;
+        let last = creation::Last::load(&self.config);
+        (self.width, self.height) = last.size;
+        self.white = last.white;
         self.inspect(true);
         self.dialog = Some(Dialog::New);
         self.error.clear();
@@ -1116,6 +1126,7 @@ impl Studio {
         }
         let mut home = false;
         let mut new = false;
+        outside::show(d, ui.ctx(), &self.config);
         if export::show(d, ui.ctx()) {
             self.picker.start(Purpose::Copy, self.projects.clone());
         }
@@ -1196,7 +1207,11 @@ impl Studio {
         if !d.jobs.is_empty() {
             Panel::bottom("jobs").show(ui, |ui| d.job_list(ui));
         }
-        if !d.solo || !d.error.is_empty() && d.hidden.is_none() {
+        if d.outside.arrived.is_some()
+            || d.outside.connected()
+            || !d.solo
+            || !d.error.is_empty() && d.hidden.is_none()
+        {
             let show_error =
                 !d.error.is_empty() && d.hidden.is_none() && self.dialog != Some(Dialog::Blocked);
             let shelf_error = show_error && d.screen_id() == "references";
@@ -1227,6 +1242,12 @@ impl Studio {
                         ui.spacing_mut().interact_size.y = 23.;
                         ui.add_space(10.);
                         ui.visuals_mut().override_text_color = Some(WHITE);
+                        outside::arrival(d, ui);
+                        if d.outside.connected()
+                            && ui.add(outside::status("外部とつながっています")).clicked()
+                        {
+                            d.outside.open = true;
+                        }
                         if d.screen_id() != "references" {
                             motion::toggle(d, ui);
                         }
