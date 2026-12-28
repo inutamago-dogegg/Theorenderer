@@ -4,7 +4,7 @@ use std::{
     path::PathBuf,
     process::Command,
     sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
+    time::{Duration, Instant},
 };
 const L: Id = Id(Kind::Layer, 1);
 fn root(label: &str) -> PathBuf {
@@ -126,31 +126,30 @@ fn only_confirmed_picture_reaches_work_folder() {
         depicts: Set::from([Id(Kind::Reference, 2)]),
     });
     let r = d.prepare().unwrap();
-    let work = root("pictures");
-    runner::write_request(&work, &r, &mut Command::new("unused")).unwrap();
-    assert_eq!(fs::read_dir(&work).unwrap().count(), 3);
-    let sent = fs::read(work.join("frame-0.png")).unwrap();
-    assert_eq!(sent, chosen);
+    let outgoing = runner::request(&r, &project.join("picture.reply"), &Conversation::Once);
+    assert_eq!(outgoing.images.len(), 1);
+    assert_eq!(outgoing.images[0].format, theocore::assist::Format::Png);
+    let sent = &outgoing.images[0].bytes;
+    assert_eq!(sent, &chosen);
     assert!(
-        image::load_from_memory(&sent)
+        image::load_from_memory(sent)
             .unwrap()
             .into_rgba8()
             .pixels()
             .all(|pixel| pixel.0 == [255, 0, 0, 255])
     );
-    assert_eq!(
-        fs::read_to_string(work.join("request.txt")).unwrap(),
-        r.prompt()
-    );
+    assert_eq!(outgoing.prompt, r.prompt());
     let copy = r.without_images();
     assert!(copy.images().is_empty());
-    assert_eq!(
-        copy.prompt(),
-        fs::read_to_string(work.join("request.txt")).unwrap()
-    );
+    assert_eq!(copy.prompt(), outgoing.prompt);
     assert!(!contains_local_path("https://example.invalid/art"));
-    for file in fs::read_dir(&work).unwrap() {
-        let bytes = fs::read(file.unwrap().path()).unwrap();
+    assert_eq!(outgoing.schema, Some(schema()));
+    let schema = outgoing.schema.unwrap().to_string();
+    for bytes in [
+        sent.as_slice(),
+        outgoing.prompt.as_bytes(),
+        schema.as_bytes(),
+    ] {
         assert!(!bytes.windows(hidden.len()).any(|w| w == hidden));
         for secret in [
             "選んだ絵",
@@ -161,7 +160,7 @@ fn only_confirmed_picture_reaches_work_folder() {
             "観察した箇所",
             "測定の要約",
         ] {
-            assert!(!String::from_utf8_lossy(&bytes).contains(secret));
+            assert!(!String::from_utf8_lossy(bytes).contains(secret));
         }
     }
     for words in [
@@ -327,8 +326,27 @@ fn additions_keys_locks() {
             .is_empty()
     );
 }
+const THREAD: &str = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+
 #[test]
 fn fake_process() {
+    let mut d = draft(&editor(), &[L]);
+    d.pictures.push(Picture {
+        png: vec![1, 2],
+        depicts: Set::from([L]),
+    });
+    let r = d.prepare().unwrap();
+    let cancel = AtomicBool::new(false);
+    if let Some(path) = std::env::var_os("THEORENDERER_FAKE_OWNER") {
+        let dir = PathBuf::from(path);
+        let c = Codex {
+            connection: Connection::new(dir.join(format!("fake{}", std::env::consts::EXE_SUFFIX))),
+            conversation: Conversation::New,
+        };
+        let result = c.run(&r, &dir.join("crash.reply"), &cancel, &mut |_| {});
+        panic!("依頼中に終了するはずです {result:?}");
+    }
+
     let dir = root("cli");
     let exe = dir.join(format!("fake{}", std::env::consts::EXE_SUFFIX));
     assert!(
@@ -339,74 +357,202 @@ fn fake_process() {
             .unwrap()
             .success()
     );
-    let mut d = draft(&editor(), &[L]);
-    d.pictures.push(Picture {
-        png: vec![1, 2],
-        depicts: Set::from([L]),
-    });
-    let r = d.prepare().unwrap();
+    let mode = |name: &str| fs::write(dir.join("mode"), name).unwrap();
+    let count = |name: &str| {
+        fs::read_to_string(dir.join("log"))
+            .unwrap()
+            .lines()
+            .filter(|line| *line == name)
+            .count()
+    };
+    let path = |name: &str| dir.join(format!("{name}.reply"));
+    let run = |c: &Codex, name: &str| c.run(&r, &path(name), &cancel, &mut |_| {});
     let mut c = Codex {
-        executable: exe,
-        conversation: Conversation::New,
-        model: None,
-        effort: None,
-    };
-    let cancel = AtomicBool::new(false);
-    let missing = Codex {
-        executable: dir.join("missing.exe"),
+        connection: Connection::new(dir.join("missing.exe")),
         conversation: Conversation::Once,
-        model: None,
-        effort: None,
     };
-    assert_eq!(
-        missing.run(&r, &dir.join("missing"), &cancel, &mut |_| {}),
-        Err(Failure::Missing)
-    );
+    assert_eq!(run(&c, "missing"), Err(Failure::Missing));
+    assert!(!path("missing").exists());
+    c.connection = Connection::new(exe.clone());
     c.conversation = Conversation::Resume("--last".into());
-    assert_eq!(
-        c.run(&r, &dir.join("invalid"), &cancel, &mut |_| {}),
-        Err(Failure::Settings)
-    );
+    assert_eq!(run(&c, "invalid"), Err(Failure::Settings));
     c.conversation = Conversation::New;
-    let path = dir.join("one");
+    mode("ok");
     let mut received = false;
     let answer = c
-        .run(&r, &path, &cancel, &mut |p| {
+        .run(&r, &path("one"), &cancel, &mut |p| {
             if let Some(t) = p.received {
-                assert_eq!(reopen(&path).unwrap().text, t);
-                received = true
+                assert!(p.part.is_none());
+                assert_eq!(reopen(&path("one")).unwrap().text, t);
+                received = true;
             }
         })
         .unwrap();
     assert!(received);
+    assert_eq!(answer.thread.as_deref(), Some(THREAD));
+    assert_eq!(reopen(&path("one")).unwrap(), answer);
+    let sent: Json = serde_json::from_slice(&fs::read(dir.join("sent")).unwrap()).unwrap();
+    assert_eq!(
+        sent["params"]["input"],
+        json!([
+            {"type":"text","text":r.prompt()},
+            {"type":"image","url":"data:image/png;base64,AQI="}
+        ])
+    );
+    assert_eq!(sent["params"]["outputSchema"], schema());
+    assert!(sent["params"]["outputSchema"]["properties"]["edits"].is_object());
+
     c.conversation = Conversation::Resume(answer.thread.unwrap());
-    c.effort = Some("high".into());
-    c.run(&r, &dir.join("resume"), &cancel, &mut |_| {})
-        .unwrap();
+    let resumed = run(&c, "resume").unwrap();
+    assert_eq!(resumed.thread.as_deref(), Some(THREAD));
+    assert_eq!(reopen(&path("resume")).unwrap(), resumed);
+    assert_eq!(count("app-server"), 1);
+    assert_eq!(count("thread/resume"), 1);
+    assert_eq!(count("mcpServerStatus/list"), 2);
+    mode("tools");
+    assert_eq!(run(&c, "tools"), Err(Failure::Tools));
+    assert_eq!(count("mcpServerStatus/list"), 3);
+    assert_eq!(count("turn/start"), 2);
+    assert_eq!(run(&c, "absent/file"), Err(Failure::Storage));
+    assert_eq!(count("turn/start"), 2);
+
+    let legacy = path("legacy");
+    let row = |text: &str| json!({"thread":THREAD,"text":text}).to_string();
+    let first = row("前");
+    let both = format!("{first}\n{}\n", row("後"));
+    mode("ok");
+    for (name, data, expected) in [
+        ("single", first, "前"),
+        ("multiple", both.clone(), "後"),
+        ("truncated", format!("{both}{{\"text\":"), "後"),
+    ] {
+        fs::write(&legacy, data).unwrap();
+        let old = reopen(&legacy).unwrap();
+        assert_eq!(old.text, expected);
+        c.conversation = Conversation::Resume(old.thread.unwrap());
+        assert_eq!(run(&c, name).unwrap().thread.as_deref(), Some(THREAD));
+    }
+    fs::write(&legacy, "{\"theo-reply\":2}\n").unwrap();
+    assert_eq!(reopen(&legacy), Err(Failure::Newer));
+    fs::write(&legacy, "{\"theo-reply\":1}\n{\"end\":\"failed\"}\n").unwrap();
+    assert!(!has_reply(&legacy));
+    fs::write(
+        &legacy,
+        "{\"theo-reply\":1}\n{\"reply\":\"前\"}\n{\"part\":\"続き\"}\n",
+    )
+    .unwrap();
+    assert_eq!(reopen(&legacy).unwrap().text, "続き");
+
     c.conversation = Conversation::Once;
-    for (mode, expected) in [
-        ("cut", Failure::Interrupted),
+    mode("wrapped");
+    assert!(run(&c, "wrapped").unwrap().thread.is_none());
+    mode("cut");
+    let mut parts = Vec::new();
+    let mut received = Vec::new();
+    let result = c.run(&r, &path("cut"), &cancel, &mut |p| {
+        parts.extend(p.part);
+        received.extend(p.received);
+    });
+    assert_eq!(result, Err(Failure::Interrupted));
+    assert_eq!(parts, ["途", "途中"]);
+    assert_eq!(received, ["途中"]);
+    assert_eq!(reopen(&path("cut")).unwrap().text, "途中");
+    for (name, expected) in [
+        ("exit", Failure::Interrupted),
         ("silent", Failure::Interrupted),
         ("offline", Failure::Offline),
         ("broken", Failure::Malformed),
-        ("quota", Failure::Quota(Some("19:10".into()))),
-        ("wait", Failure::Cancelled),
+        ("quota", Failure::Quota(Some(1_900_000_000))),
+        ("login", Failure::SignIn),
+        ("tool", Failure::ToolStarted),
+        ("old", Failure::Outdated),
     ] {
-        c.model = Some(mode.into());
-        let path = dir.join(mode);
-        let result = c.run(&r, &path, &cancel, &mut |p| {
-            if p.activity == "返事を作っています" {
-                cancel.store(true, Ordering::Release)
-            }
-        });
-        assert_eq!(result, Err(expected));
-        if mode == "cut" || mode == "silent" {
-            assert!(parse(&reopen(&path).unwrap().text).is_ok());
-            assert!(reopen(&path).unwrap().thread.is_none());
+        mode(name);
+        if name == "old" {
+            c.connection = Connection::new(exe.clone());
+        }
+        assert_eq!(run(&c, name), Err(expected), "{name}");
+        if matches!(name, "exit" | "silent") {
+            let saved = reopen(&path(name)).unwrap();
+            assert!(parse(&saved.text).is_ok());
+            assert!(saved.thread.is_none());
         }
     }
-    std::thread::sleep(Duration::from_millis(1100));
+    // 続けて頼む間は待たせ、使わない時間が過ぎたら終わらせる。
+    mode("ok");
+    let rest = Duration::from_millis(1500);
+    c.connection = Connection::with_rest(exe.clone(), rest);
+    let before = count("app-server");
+    run(&c, "rest-1").unwrap();
+    std::thread::sleep(rest / 2);
+    run(&c, "rest-2").unwrap();
+    std::thread::sleep(rest / 2);
+    run(&c, "rest-3").unwrap();
+    assert_eq!(count("app-server"), before + 1);
+    let beat = || {
+        let last = fs::read(dir.join("beat")).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        fs::read(dir.join("beat")).unwrap() != last
+    };
+    assert!(beat());
+    std::thread::sleep(rest + Duration::from_millis(500));
+    assert!(!beat());
+    run(&c, "rest-4").unwrap();
+    assert_eq!(count("app-server"), before + 2);
+    mode("timeout");
+    c.connection = Connection::with_limit(exe.clone(), Duration::from_secs(2));
+    assert_eq!(run(&c, "timeout"), Err(Failure::Timeout));
+    c.connection = Connection::new(exe);
+    mode("wait");
+    let mut at = None;
+    let result = c.run(&r, &path("wait"), &cancel, &mut |p| {
+        if p.part.as_deref() == Some("途中") && at.is_none() {
+            at = Some(Instant::now());
+            cancel.store(true, Ordering::Release);
+        }
+    });
+    assert_eq!(result, Err(Failure::Cancelled));
+    assert!(at.unwrap().elapsed() < Duration::from_secs(3));
+    cancel.store(false, Ordering::Release);
+    mode("ok");
+    run(&c, "again").unwrap();
+    assert_eq!(count("turn/interrupt"), 1);
+    drop(c);
+    std::thread::sleep(Duration::from_millis(4300));
+    assert!(!dir.join("escaped").exists());
+    fs::remove_file(dir.join("ready")).unwrap();
+
+    mode("crash");
+    let mut owner = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "tests::fake_process"])
+        .env("THEORENDERER_FAKE_OWNER", &dir)
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    let crash = path("crash");
+    while !reopen(&crash).is_ok_and(|a| a.text == "途中") {
+        if owner.try_wait().unwrap().is_some() || start.elapsed() > Duration::from_secs(15) {
+            let _ = owner.kill();
+            let _ = owner.wait();
+            panic!("途中の返事が保存されませんでした");
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    owner.kill().unwrap();
+    owner.wait().unwrap();
+    assert!(dir.join("ready").exists());
+    assert_eq!(
+        reopen(&crash).unwrap(),
+        Answer {
+            thread: Some(THREAD.into()),
+            text: "途中".into()
+        }
+    );
+    std::thread::sleep(Duration::from_millis(4300));
+    assert!(!dir.join("server-escaped").exists());
     assert!(!dir.join("escaped").exists());
 }
 #[path = "boundaries.rs"]
 mod boundaries;
+#[path = "real.rs"]
+mod real;

@@ -85,16 +85,15 @@ fn narrowed_grant_and_omitted_field() {
 }
 #[test]
 fn service_failures() {
-    assert_eq!(runner::classify("Please login"), Failure::SignIn);
-    assert_eq!(runner::classify("network error"), Failure::Offline);
-    assert_eq!(
-        runner::classify("usage_limit_reached"),
-        Failure::Quota(None)
-    );
-    assert_eq!(
-        runner::classify("rate_limit_exceeded resets_at:123"),
-        Failure::Quota(Some("123".into()))
-    );
+    use theocore::assist::Failure as Shared;
+    for (shared, expected) in [
+        (Shared::Login, Failure::SignIn),
+        (Shared::Offline, Failure::Offline),
+        (Shared::Limit(None), Failure::Quota(None)),
+        (Shared::Limit(Some(123)), Failure::Quota(Some(123))),
+    ] {
+        assert_eq!(Failure::from(shared), expected);
+    }
 }
 #[test]
 fn light_effect_wire_and_manual_key() {
