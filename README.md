@@ -69,7 +69,7 @@ AIに資料を一コマだけ見せるには、作品画面で「AIに頼む」�
 
 白紙から動画の書き出しと再開までを調べる試験は `one_picture_roundtrip` です。模擬の返事を使い、操作を試した絵、途中の画面、動画は `target/tmp/`、従来の二枚の操作記録は `target/walkthrough/` に出します。
 
-Rust(2024 edition)と、WindowsではVisual StudioのC++ビルドツールが要ります。描画はWindowsでDirect3D 12、LinuxでVulkan、MacでMetalを使います。動画は、WindowsとMacではOSの機能で開き、Linuxと、OSが開けない形式ではFFmpegを使います。試験にもFFmpegが要ります。資料の曲を聴く部品の開発とワークスペース全体の試験には Rust 1.88 以上、Linux（Debian、Ubuntu）では `libasound2-dev` と `pkg-config` が要ります。
+Rust(2024 edition)と、WindowsではVisual StudioのC++ビルドツールが要ります。描画はWindowsでDirect3D 12、LinuxでVulkan、MacでMetalを使います。動画は、WindowsとMacではOSの機能で開き、Linuxと、OSが開けない形式ではFFmpegを使います(macOS 13以前では、作品に入れた動画にもFFmpegが要ります)。試験にもFFmpegが要ります。資料の曲を聴く部品の開発とワークスペース全体の試験には Rust 1.88 以上、Linux（Debian、Ubuntu）では `libasound2-dev` と `pkg-config` が要ります。
 
 ```powershell
 cargo run --release --locked -p theorenderer   # 起動する
