@@ -14,6 +14,7 @@ use theo_song::{Command, Error, Peak, Player, Waveform};
 pub(super) struct Addition {
     pub item: Box<Item>,
     pub ops: Vec<Op>,
+    pub restored: bool,
 }
 impl Addition {
     pub fn fits(&self, p: &Project) -> bool {
@@ -29,10 +30,10 @@ impl Addition {
 }
 pub(super) fn prepare(
     p: Project,
-    load: impl FnOnce(&mut theo_core::Editor) -> io::Result<KeyId>,
+    load: impl FnOnce(&mut theo_core::Editor) -> io::Result<(KeyId, bool)>,
 ) -> io::Result<Addition> {
     let mut editor = theo_core::Editor::new(p.clone());
-    let id = load(&mut editor)?;
+    let (id, restored) = load(&mut editor)?;
     let after = editor.project();
     let item = after.item(id).map_err(io::Error::other)?.clone();
     let ops = [K::Reference, K::Note]
@@ -42,13 +43,20 @@ pub(super) fn prepare(
         .cloned()
         .map(Op::Create)
         .collect();
-    Ok(Addition { item:Box::new(item), ops })
+    Ok(Addition {
+        item: Box::new(item),
+        ops,
+        restored,
+    })
 }
 
-struct CopyFile(PathBuf);
+struct CopyFile(PathBuf, AtomicBool);
 impl Drop for CopyFile {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        // 外部アプリが開く写しは次の起動時の掃除に任せる。
+        if !self.1.load(Ordering::Relaxed) {
+            let _ = fs::remove_file(&self.0);
+        }
     }
 }
 struct Track {
@@ -83,7 +91,7 @@ fn open(item: Item, cancel: Arc<AtomicBool>) -> io::Result<Track> {
         options.mode(0o600);
     }
     let mut out = options.open(&path)?;
-    let file = Arc::new(CopyFile(path));
+    let file = Arc::new(CopyFile(path, AtomicBool::new(false)));
     use io::{Read, Write};
     let mut buf = vec![0; 256 * 1024];
     loop {
@@ -168,7 +176,7 @@ impl Listening {
     pub(super) fn preview(&mut self, p: &Project, id: String) {
         let p = p.clone();
         self.preview = Some(thread::spawn(move || {
-            prepare(p, |editor| clips::take(editor, &id))
+            prepare(p, |editor| clips::take(editor, &id).map(|id| (id, false)))
         }));
     }
     pub(super) fn previewing(&self) -> bool {
@@ -195,13 +203,34 @@ impl Listening {
         self.cancel_drag();
         self.send(Command::Stop);
     }
-    pub(super) fn recall(&mut self, draft: &Draft, note:&Item) {
-        self.category=CATEGORIES.iter().position(|v|*v==text(note,"category"));
-        self.range = draft.start.zip(draft.end);
+    pub(super) fn recall(&mut self, draft: &Draft) {
+        self.resume(draft);
         self.replay = true;
-        self.writing = true;
-        self.memo = draft.clone();
     }
+    fn resume(&mut self, draft: &Draft) {
+        self.memo.clone_from(draft);
+        self.range = draft.start.zip(draft.end);
+        self.category = draft.song_category;
+        self.writing = true;
+        self.stop();
+    }
+
+    pub(super) fn needs_retry(&self) -> bool {
+        self.track.is_none() && self.loading.is_none() && !self.key.is_empty()
+    }
+    pub(super) fn retry(&mut self) {
+        self.stop();
+        self.cancel.store(true, Ordering::Relaxed);
+        self.key.clear();
+        self.error.clear();
+        self.cancel = Arc::default();
+        self.status = Default::default();
+        self.peaks.clear();
+        if let Some(track) = self.track.take() {
+            thread::spawn(move || drop(track));
+        }
+    }
+
     fn send(&mut self, c: Command) {
         if let Some(p) = self.track.as_ref().and_then(|t| t.player.as_ref())
             && let Err(e) = p.send(c)
@@ -214,7 +243,11 @@ impl Listening {
             return;
         };
         let frame = |t: f64| (t * rate as f64).round() as u64;
-        self.send(Command::Repeat(self.range.map(|(a, b)| frame(a)..frame(b))));
+        self.send(Command::Repeat(
+            self.range
+                .filter(|(a, b)| a < b)
+                .map(|(a, b)| frame(a)..frame(b)),
+        ));
         self.send(Command::Seek(frame(at)));
         self.send(Command::Play);
     }
@@ -226,9 +259,15 @@ impl Listening {
             self.loading = Some(thread::spawn(move || open(item, flag)));
         }
         if self.loading.as_ref().is_some_and(|j| j.is_finished()) {
-            match self.loading.take().unwrap().join().ok().and_then(Result::ok){
-                Some(t)=>self.track=Some(t),
-                None=>self.error="棚の曲が見つからないか、写しを作れません。記録は残っています。棚の原本と空き容量を確認してください".into(),
+            self.track = self
+                .loading
+                .take()
+                .unwrap()
+                .join()
+                .ok()
+                .and_then(Result::ok);
+            if self.track.is_none() {
+                self.error="棚の曲が見つからないか、写しを作れません。記録は残っています。棚の原本と空き容量を確認してください".into();
             }
         }
         if self.launching.as_ref().is_some_and(|j| j.is_finished())
@@ -422,7 +461,11 @@ impl Listening {
                 .clicked()
             {
                 let file = track.file.clone();
-                self.launching = Some(thread::spawn(move || external::audio::launch(&file.0)));
+                self.launching = Some(thread::spawn(move || {
+                    external::audio::launch(&file.0)?;
+                    file.1.store(true, Ordering::Relaxed);
+                    Ok(())
+                }));
             }
         }
         if playable && let Some(len) = length.filter(|n| *n > 0.) {
@@ -454,6 +497,17 @@ impl Listening {
                     self.play(self.range.map_or(0., |v| v.0));
                 }
                 ui.label(format!("{at:.3} 秒"));
+                if ui.button("ここから").clicked() {
+                    self.range = Some((at, at));
+                    self.send(Command::Repeat(None));
+                }
+                if ui.button("ここまで").clicked() {
+                    let a = self.range.map_or(0., |r| r.0);
+                    if a != at {
+                        self.range = Some((a.min(at), a.max(at)));
+                        self.play(a.min(at));
+                    }
+                }
             }
             if let Some(n) = length {
                 ui.label(format!("長さ　{n:.2} 秒"));
@@ -465,24 +519,25 @@ impl Listening {
             ui.horizontal_wrapped(|ui| {
                 for (label, value) in [("始まり", &mut a), ("終わり", &mut b)] {
                     ui.label(label);
-                    let field = ui
-                        .add(
-                            DragValue::new(value)
-                                .speed(0.01)
-                                .range(0.0..=length.unwrap_or(f64::MAX))
-                                .fixed_decimals(3)
-                                .suffix(" 秒"),
-                        );
-                    ui.ctx().accesskit_node_builder(field.id,|n|n.set_label(format!("{label}の秒数")));
+                    let field = ui.add(
+                        DragValue::new(value)
+                            .speed(0.01)
+                            .range(0.0..=length.unwrap_or(f64::MAX))
+                            .fixed_decimals(3)
+                            .suffix(" 秒"),
+                    );
+                    ui.ctx().accesskit_node_builder(field.id, |n| {
+                        n.set_label(format!("{label}の秒数"))
+                    });
                     changed |= field.changed();
                 }
             });
             if changed {
                 self.range = Some((a, b));
-                if playable && a < b {
-                    self.send(Command::Repeat(Some(
-                        (a * rate).round() as u64..(b * rate).round() as u64,
-                    )));
+                if playable {
+                    self.send(Command::Repeat(
+                        (a < b).then(|| (a * rate).round() as u64..(b * rate).round() as u64),
+                    ));
                 }
             }
         }
@@ -491,10 +546,24 @@ impl Listening {
 }
 
 pub(super) fn show(d: &mut Doc, s: &mut State, current: Option<&Item>, ui: &mut Ui) {
+    if let Some(i) = current
+        && s.unfinished.get(&i.id).is_some_and(|v| !v.is_empty())
+        && ui.button("書きかけに戻る").clicked()
+    {
+        s.resume(d.editor.project(), i.id);
+        s.song.resume(&s.draft);
+    }
     let l = &mut s.song;
     if let Some(job) = &l.preview {
         if !job.is_finished() {
             ui.label("棚の曲を開いています…");
+            if ui.button("中止").clicked() {
+                *l = Listening::default();
+                s.reading = None;
+                s.message = "曲を開くのをやめました。記録は残っています".into();
+                ui.ctx().request_repaint();
+                return;
+            }
             ui.ctx().request_repaint_after(Duration::from_millis(50));
             return;
         }
@@ -514,11 +583,15 @@ pub(super) fn show(d: &mut Doc, s: &mut State, current: Option<&Item>, ui: &mut 
     if !l.key.is_empty() && Some(l.key.as_str()) != clips::clip(&item) {
         *l = Listening::default();
     }
+    if current.is_some() && l.key.is_empty() && !l.replay && s.writing {
+        l.resume(&s.draft);
+    }
     l.update(ui, &item);
-    if let Some(n)=l.track.as_ref().and_then(|t|t.length) {
-        s.song_lengths.insert(l.key.clone(),n);
+    if let Some(n) = l.track.as_ref().and_then(|t| t.length) {
+        s.song_lengths.insert(l.key.clone(), n);
     }
     let mut record = None;
+    let mut restore = false;
     ScrollArea::vertical()
         .id_salt(("song", item.id))
         .show(ui, |ui| {
@@ -526,6 +599,13 @@ pub(super) fn show(d: &mut Doc, s: &mut State, current: Option<&Item>, ui: &mut 
             let at = l.controls(ui);
             if !l.error.is_empty() {
                 ui.add(Label::new(&l.error).wrap());
+                if l.needs_retry() && ui.button("もう一度開く").clicked() {
+                    l.retry();
+                    ui.ctx().request_repaint();
+                }
+                if current.is_some() && l.needs_retry() {
+                    restore = ui.button("同じ曲を選び直す").clicked();
+                }
             }
             ui.horizontal_wrapped(|ui| {
                 ui.toggle_value(&mut l.writing, "言葉を添える");
@@ -555,6 +635,16 @@ pub(super) fn show(d: &mut Doc, s: &mut State, current: Option<&Item>, ui: &mut 
             }
             ui.label("音は作品には置けません");
         });
+    if current.is_some() && (l.writing || !l.memo.memo.is_empty() || l.memo.source.is_some()) {
+        s.draft.clone_from(&l.memo);
+        s.draft.song_category = l.category;
+        s.draft.start = l.range.map(|v| v.0);
+        s.draft.end = l.range.map(|v| v.1);
+        s.writing = l.writing;
+    }
+    if restore {
+        media::restore_song(d.editor.project().clone(), s, item.id);
+    }
     if let Some(at) = record {
         save(d, s, &item, at);
     }
@@ -576,7 +666,11 @@ fn save(d: &mut Doc, s: &mut State, item: &Item, at: f64) {
     }
     let p = preview.project();
     let length = l.track.as_ref().and_then(|t| t.length);
-    let Some((a, b)) = l.range.or_else(|| length.map(|end| (at, end))) else {
+    let Some((a, b)) = l
+        .range
+        .map(|(a, b)| if a == b && a < at { (a, at) } else { (a, b) })
+        .or_else(|| length.filter(|end| *end > at).map(|end| (at, end)))
+    else {
         l.range = Some((at, at));
         s.message = "終わりの秒数を入れてください。言葉は残っています".into();
         return;
@@ -635,16 +729,20 @@ fn save(d: &mut Doc, s: &mut State, item: &Item, at: f64) {
 
 #[cfg(test)]
 impl State {
-    pub(in crate::ui) fn song_ready(&self)->bool{
-        self.song.track.as_ref().is_some_and(|t|t.wave.is_none()) && !self.busy()
+    pub(in crate::ui) fn song_ready(&self) -> bool {
+        self.song.track.as_ref().is_some_and(|t| t.wave.is_none()) && !self.busy()
     }
-    pub(in crate::ui) fn song_playing(&self)->bool{
-        self.song.track.as_ref().and_then(|t|t.player.as_ref()).is_some_and(|p|p.status().playing)
+    pub(in crate::ui) fn song_playing(&self) -> bool {
+        self.song
+            .track
+            .as_ref()
+            .and_then(|t| t.player.as_ref())
+            .is_some_and(|p| p.status().playing)
     }
-    pub(in crate::ui) fn song_loop(&self)->Option<std::ops::Range<u64>>{
-        let p=self.song.track.as_ref()?.player.as_ref()?;
-        let range=p.repeat_range()?;
-        let status=p.status();
-        (status.playing && status.position==range.start).then_some(range)
+    pub(in crate::ui) fn song_loop(&self) -> Option<std::ops::Range<u64>> {
+        let p = self.song.track.as_ref()?.player.as_ref()?;
+        let range = p.repeat_range()?;
+        let status = p.status();
+        (status.playing && status.position == range.start).then_some(range)
     }
 }

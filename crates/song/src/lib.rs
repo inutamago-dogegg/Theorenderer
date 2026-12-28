@@ -14,8 +14,9 @@ pub fn inspect(path: &std::path::Path) -> Result<Info, Error> {
 }
 
 /// 棚が開いた原本から、写しを作る前に一覧用の長さを読む。
-pub fn inspect_file(file:std::fs::File)->Result<Info,Error>{
-    std::panic::catch_unwind(||read::Reader::from_file(file).map(|r|r.info)).unwrap_or(Err(Error::Corrupt))
+pub fn inspect_file(file: std::fs::File) -> Result<Info, Error> {
+    std::panic::catch_unwind(|| read::Reader::from_file(file).map(|r| r.info))
+        .unwrap_or(Err(Error::Corrupt))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

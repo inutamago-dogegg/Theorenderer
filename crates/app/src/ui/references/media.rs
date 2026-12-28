@@ -19,6 +19,25 @@ pub(super) enum Loaded {
 pub(super) fn visibility(id: String, show: bool) -> Job {
     thread::spawn(move || Ok(Loaded::Visibility(storage::clips::visibility(&id, show))))
 }
+pub(super) fn restore_song(p: Project, s: &mut State, id: KeyId) {
+    load_song(p, s, None, Some(id));
+}
+
+fn load_song(p: Project, s: &mut State, path: Option<PathBuf>, missing: Option<KeyId>) {
+    let progress = Progress::start(&mut s.imports);
+    progress.0.3.store(true, Relaxed);
+    s.pending.push_back(thread::spawn(move || {
+        let Some(path) = path.or_else(|| rfd::FileDialog::new().pick_file()) else {
+            return Ok(Loaded::None);
+        };
+        let result = song::prepare(p, |editor| {
+            storage::clips::song::import_with_status(editor, &path, missing, |n, total| {
+                progress.step(n as usize, total as usize)
+            })
+        });
+        Ok(Loaded::Song(result, progress))
+    }));
+}
 fn import(d: &mut Doc, path: PathBuf) {
     let gif = path
         .extension()
@@ -26,18 +45,17 @@ fn import(d: &mut Doc, path: PathBuf) {
     let input = Input::File(path.clone());
     match input.kind() {
         Some(incoming::Kind::Song) => {
-            let p = d.editor.project().clone();
-            let s = &mut d.state.references;
-            let progress = Progress::start(&mut s.imports);
-            progress.0.3.store(true, Relaxed);
-            s.pending.push_back(thread::spawn(move || {
-                let result = song::prepare(p, |editor| {
-                    storage::clips::song::import(editor, &path, |n, total| {
-                        progress.step(n as usize, total as usize)
-                    })
-                });
-                Ok(Loaded::Song(result, progress))
-            }));
+            // 複数曲を一度に落としても、一つ前の追加後に次の資料番号を取る。
+            if !d.state.references.pending.is_empty() {
+                d.state.references.queue.push_back(path);
+                return;
+            }
+            load_song(
+                d.editor.project().clone(),
+                &mut d.state.references,
+                Some(path),
+                None,
+            );
         }
         Some(incoming::Kind::Image | incoming::Kind::Video) => {
             let ty = if matches!(input.kind(), Some(incoming::Kind::Video)) {
@@ -380,10 +398,20 @@ pub(super) fn poll(d: &mut Doc, ui: &Ui) {
                 if !add.ops.is_empty() { d.apply_ops(add.ops); }
                 if d.editor.project().item(id).is_ok() {
                     d.state.references.select(id);
-                    d.state.references.shelf = None;
+                    let s=&mut d.state.references;
+                    s.shelf=None;
+                    s.listing=None;
+                    if add.restored || s.song.needs_retry() {
+                        s.song.retry();
+                    }
+                    if add.restored {
+                        s.message="棚に曲を戻しました。範囲と言葉はそのままです".into();
+                    }
                 }
             }
             Ok(_) => d.state.references.message = "資料が変わりました。曲をもう一度選んでください".into(),
+            Err(e) if e.kind()==io::ErrorKind::WouldBlock => d.state.references.message="ほかの窓がこの曲を追加しています。終わってから選び直してください".into(),
+            Err(e) if e.kind()==io::ErrorKind::InvalidInput => d.state.references.message="同じ曲か確認できません。記録は残っています。同じ原本を選んでください".into(),
             Err(_) => d.state.references.message = "曲を追加できません。元のファイルと棚の空き容量を確認してください。記録は残っています".into(),
         },
         Some(Loaded::Visibility(ok)) => {

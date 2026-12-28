@@ -125,7 +125,7 @@ impl State {
 #[derive(Default)]
 pub(super) struct State {
     song: song::Listening,
-    song_lengths: std::collections::BTreeMap<String,f64>,
+    song_lengths: std::collections::BTreeMap<String, f64>,
     rename: Option<(KeyId, String, bool)>,
     moving: Option<KeyId>,
     column_width: f32,
@@ -169,6 +169,7 @@ struct Draft {
     color: Option<[f64; 4]>,
     memo: String,
     category: usize,
+    song_category: Option<usize>,
     start: Option<f64>,
     end: Option<f64>,
 }
@@ -246,7 +247,7 @@ impl State {
         if p.item(id)
             .is_ok_and(|i| storage::clips::song::clip(i).is_some())
         {
-            self.song.recall(&self.draft,n);
+            self.song.recall(&self.draft);
         }
         self.writing = true;
         self.at = self.draft.start.unwrap_or_default();
@@ -299,6 +300,7 @@ impl Draft {
             .iter()
             .position(|v| *v == text(n, "category"))
             .unwrap_or(7);
+        draft.song_category = CATEGORIES.iter().position(|v| *v == text(n, "category"));
         draft.memo = text(n, "memo").into();
         draft
     }
@@ -668,7 +670,11 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
 
 fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: &[Item]) {
     let p = d.editor.project();
-    let notes: Vec<_> = p.items(K::Note).filter(|i|!storage::clips::song::hidden(i)).cloned().collect();
+    let notes: Vec<_> = p
+        .items(K::Note)
+        .filter(|i| !storage::clips::song::hidden(i))
+        .cloned()
+        .collect();
     let start = ui.cursor().min;
     let mut groups = std::collections::BTreeMap::new();
     let mut measurements = std::collections::BTreeMap::new();
@@ -754,7 +760,15 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
             .or(source);
         let caption = song
             .map(|id| {
-                s.song_lengths.get(id).map(|n|format!("曲 {n:.2} 秒")).unwrap_or_else(||s.other.get(id).map(|v|v.kind.clone()).unwrap_or_else(||"曲".into()))
+                s.song_lengths
+                    .get(id)
+                    .map(|n| format!("曲 {n:.2} 秒"))
+                    .unwrap_or_else(|| {
+                        s.other
+                            .get(id)
+                            .map(|v| v.kind.clone())
+                            .unwrap_or_else(|| "曲".into())
+                    })
             })
             .unwrap_or(caption);
         let hit = s.thumbs.row(ui, title, &caption, selected, source);

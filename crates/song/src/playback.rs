@@ -85,7 +85,11 @@ impl Player {
     }
     /// 再生側が受け取った繰り返し範囲。終端は含まない。
     pub fn repeat_range(&self) -> Option<Range<u64>> {
-        self.shared.lock().unwrap_or_else(|e|e.into_inner()).repeat.clone()
+        self.shared
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .repeat
+            .clone()
     }
     pub fn status(&self) -> Status {
         self.shared

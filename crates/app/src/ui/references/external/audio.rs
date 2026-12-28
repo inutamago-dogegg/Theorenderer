@@ -61,13 +61,17 @@ fn wave(file: &mut fs::File, len: u64) -> Option<f64> {
 }
 
 pub(super) fn duration(shelf: &Shelf, id: &str, ext: &str) -> Option<f64> {
-    let mut file = shelf.source(id).ok()?;
+    let mut file = storage::clips::song::original(shelf, id).ok()?;
     if ext != "wav" {
-        return match theo_song::inspect_file(file){
-            Ok(info)=>info.duration(),
-            Err(theo_song::Error::Unsupported{duration,..}|theo_song::Error::Protected{duration,..})=>duration,
-            Err(_)=>None,
-        }.map(|n|n.as_secs_f64());
+        return match theo_song::inspect_file(file) {
+            Ok(info) => info.duration(),
+            Err(
+                theo_song::Error::Unsupported { duration, .. }
+                | theo_song::Error::Protected { duration, .. },
+            ) => duration,
+            Err(_) => None,
+        }
+        .map(|n| n.as_secs_f64());
     }
     let len = file.metadata().ok()?.len();
     wave(&mut file, len)
