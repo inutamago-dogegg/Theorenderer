@@ -2354,7 +2354,13 @@ fn references_song_replay_range_png() {
     click(&mut h, "AIに頼む");
     click(&mut h, "波の向こうに白い線");
     h.get_by_label("送る言葉");
-    h.get_by_label("送る文を読む");
+    click(&mut h, "この言葉を外す");
+    h.step();
+    assert!(h.query_by_label("送る言葉").is_none());
+    click(&mut h, "波の向こうに白い線");
+    click(&mut h, "送る文を読む");
+    h.get_by_label(expected.prompt());
+    click(&mut h, "送る文を読む");
     click(&mut h, "Codex に頼む");
     wait(&mut h, |a| {
         a.doc
