@@ -13,6 +13,7 @@ pub(super) struct Area {
     outline: Vec<[XY; 2]>,
     action: &'static str,
     trial: Option<Trial>,
+    confirm: bool,
     previous: Option<Trial>,
 }
 #[derive(Clone)]
@@ -78,11 +79,27 @@ fn polygon(size: (u32, u32), path: &[XY]) -> Region {
     })
 }
 impl Doc {
+    pub(in crate::ui) fn region_scope(&self) -> Option<&'static str> {
+        let area = &self.state.drawing.area;
+        if self.screen_id() != "canvas" || self.state.drawing.mode != "囲む" {
+            None
+        } else if area.trial.is_some() {
+            Some("warp")
+        } else if area.shape == "多角形" && area.path.len() >= 3 {
+            Some("polygon")
+        } else {
+            None
+        }
+    }
+    pub(in crate::ui) fn confirm_region(&mut self) {
+        self.state.drawing.area.confirm = true;
+    }
     pub(in crate::ui) fn warping(&self) -> bool {
         self.state.drawing.area.trial.is_some()
     }
     pub(in crate::ui) fn cancel_region(&mut self) {
         let a = &mut self.state.drawing.area;
+        a.confirm = false;
         a.path.clear();
         if let Some(t) = a.trial.take() {
             if let Some(previous) = a.previous.as_ref()
@@ -243,7 +260,7 @@ impl Doc {
         if self.state.drawing.mode != "囲む" {
             return false;
         }
-        let enter = painter.ctx().input(|i| i.key_pressed(Key::Enter));
+        let enter = std::mem::take(&mut a.confirm);
         if let Some(t) = &mut a.trial {
             if t.source.id != layer.id || t.revision != p.revision {
                 self.cancel_region();
@@ -384,7 +401,12 @@ impl Doc {
                     ui.add(Slider::new(&mut a.tolerance, 0..=255).text("色の差"));
                 }
                 if a.shape == "多角形" {
-                    ui.label("点を打って Enter で閉じる");
+                    let key = bindings::label(ui.ctx(), "close-polygon");
+                    if key.is_empty() {
+                        ui.label("最初の点を押して閉じる");
+                    } else {
+                        ui.label(format!("点を打って {key} で閉じる"));
+                    }
                 }
                 ui.horizontal_wrapped(|ui| {
                     for op in ["新しく", "足す", "引く", "重なり"] {
@@ -483,7 +505,10 @@ impl Doc {
                         _ => "絵の上をドラッグ",
                     });
                     ui.horizontal_wrapped(|ui| {
-                        if ui.button("決定 Enter").clicked() {
+                        if ui
+                            .button(bindings::hint(ui.ctx(), "決定 ", "confirm-warp"))
+                            .clicked()
+                        {
                             self.decide_warp()
                         }
                         if ui.button("戻す Esc").clicked() {

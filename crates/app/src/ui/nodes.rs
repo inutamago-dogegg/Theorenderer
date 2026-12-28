@@ -55,6 +55,7 @@ pub(super) fn button(d: &mut Doc, ui: &mut Ui, a: Addr) {
 pub(super) fn open_pending(d: &mut Doc) {
     if !std::mem::take(&mut d.state.nodes.drawn) {
         d.state.nodes.rect = None;
+        d.state.nodes.action = None;
         d.state.nodes.checking = None;
         d.state.nodes.baking = None;
         d.state.nodes.cancel_drag();
@@ -70,6 +71,7 @@ pub(super) fn open_pending(d: &mut Doc) {
 }
 #[derive(Default)]
 pub(super) struct State {
+    pub(super) action: Option<(String, Pos2)>,
     rect: Option<Rect>,
     purpose: usize,
     views: Map<usize, purpose::View>,
@@ -451,7 +453,18 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
 }
 
 impl State {
-    pub(super) fn under_pointer(&self, ui: &Ui) -> bool {
+    pub(super) fn searching(&self) -> bool {
+        self.search.is_some()
+    }
+    pub(super) fn available(&self, id: &str) -> bool {
+        match id {
+            "copy" | "duplicate" => !self.selected.is_empty(),
+            "delete" => self.selected_wire.is_some() || !self.selected.is_empty(),
+            "paste" => !self.clip.is_empty(),
+            _ => true,
+        }
+    }
+    pub(super) fn under_pointer(&self, ui: &Context) -> bool {
         self.rect
             .is_some_and(|r| ui.input(|i| i.pointer.hover_pos().is_some_and(|p| r.contains(p))))
     }

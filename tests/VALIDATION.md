@@ -208,8 +208,14 @@ replay の references で画像を貼り付け、範囲や言葉を加えずに�
 
 ## 資料を手元に残して作品を渡す
 
+AIに送る絵を選ぶときは、`reference_attachment_requires_confirmation_and_can_be_removed` で依頼欄を開いたまま「2」で資料を開き、確認前・承認後・取り外し後の状態と「2」で制作に戻れることを調べる。`references_attachment_png` では幅860で資料を開いてから確認画面を撮る。修正後は未実行。
+
 未検証。設定と作品の場所に加え、THEORENDERER_SHELF に専用の一時フォルダを指定する。core の storage::clips の試験で、一画素の自作画像とメモを保存し、作品の全ファイルを読む。棚がない場合も絵と色が残り、旧作品の移行を中断しても元の内容を開けること。書き出しは private_references_stay_out_of_exports、依頼は only_confirmed_picture_reaches_work_folder で生成物を読む。
 
 ## 資料を同じ記録で直す
 
 一時棚を使い、`cargo test -p theo-core --locked storage::clips::tests` とアプリの `references_revise_same_note` を実行する。二つの編集状態、書き込み待ち、GIF・MOVの保管、2,048枚の途中中止、欠落、時間と順序、8 MiB超過を対象とする。中止・競合・上限超過では保存済みの資料が変わらず、待機中の追加入力は残ること。未実行。
+
+## 共通キーの確認手順
+
+一時設定でEを描画と立体で押し、消しゴムと回転に分かれることを確認する。検索中、文字編集中、日本語変換中の削除で作品が変わらないこと、ボタン上でBackspaceだけが止まることを調べる。設定変更後は窓に戻って表示と操作を照合し、壊した後は既定に戻ることを調べる。検索中は日本語変換の下矢印とEnterで候補の選択や実行が起きないことを調べる。立体を複製し、絵の上でBackspaceを押して複製だけが消え、取り消すと戻ることを調べる。実ウィンドウの再生では `THEORENDERER_KEYS` に各試験専用のTheoフォルダを渡す。実測は未確認。
