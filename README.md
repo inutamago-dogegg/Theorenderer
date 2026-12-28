@@ -70,9 +70,9 @@ AIに資料を一コマだけ見せるには、作品画面で「AIに頼む」�
 
 ## 開発
 
-白紙から動画の書き出しと再開までを調べる試験は `one_picture_roundtrip` です。模擬の返事を使い、操作を試した絵、途中の画面、動画は `target/tmp/`、従来の二枚の操作記録は `target/walkthrough/` に出します。
+白紙から動画の書き出しと再開までを調べる試験は `one_picture_roundtrip` です。模擬の返事を使い、作品と動画を `target/tmp/` に出します。従来の二枚の操作記録は `target/walkthrough/` に出します。画面試験で確かめる操作は[試験の対応表](tests/VALIDATION.md#絵を変えて戻す画面試験)にまとめています。
 
-Rust(2024 edition)と、WindowsではVisual StudioのC++ビルドツールが要ります。描画はWindowsでDirect3D 12、LinuxでVulkan、MacでMetalを使います。動画は、WindowsとMacではOSの機能で開き、Linuxと、OSが開けない形式ではFFmpegを使います。試験にもFFmpegが要ります。資料の曲を聴く部品の開発とワークスペース全体の試験には Rust 1.88 以上、Linux（Debian、Ubuntu）では `libasound2-dev` と `pkg-config` が要ります。
+Rust(2024 edition)と、WindowsではVisual StudioのC++ビルドツールが要ります。描画はWindowsでDirect3D 12、LinuxでVulkan、MacでMetalを使います。動画は、WindowsとMacではOSの機能で開き、Linuxと、OSが開けない形式ではFFmpegを使います(macOS 13以前では、作品に入れた動画にもFFmpegが要ります)。試験にもFFmpegが要ります。資料の曲を聴く部品の開発とワークスペース全体の試験には Rust 1.88 以上、Linux（Debian、Ubuntu）では `libasound2-dev` と `pkg-config` が要ります。
 
 ```powershell
 cargo run --release --locked -p theorenderer   # 起動する
@@ -83,6 +83,9 @@ cargo test --workspace --locked
 
 GitHub の全試験では、普段使う資料棚に試験の絵が混ざらないよう、`target/tmp` 内にプロセスごとの資料棚を作ります。同時編集の試験だけは、二つの子プロセスに同じ一時棚を渡します。
 
+Windows では、3D の場面（ui::scene::）で描画装置を使う試験を一つずつ実行します。
+画面の試験で共通の待機処理が時間切れになったときは、失敗した行から、どの操作の結果を待っていたかを確認できます。
+
 作品をコマンドで書き出すときは `theorenderer render <作品フォルダ> --time <秒> --out <png>` を使います。試験の環境と、描画のプログラム(HLSL)を直すときの手順は [試験の結果](tests/VALIDATION.md) にあります。
 
 共通部品の全機能は `cargo test --locked -p theocore --all-features` で試験します。作品の編集を扱う `theo-core` は別のパッケージです。
@@ -91,7 +94,7 @@ GitHub の全試験では、普段使う資料棚に試験の絵が混ざらな�
 実ウィンドウの試験（`node tests/replay.mjs`）では、描いた上に空のレイヤーを追加し、そのまま新しいレイヤーに描けることを確かめます。道具を閉じて開き直した後も、資料を含む初期のタブがすべてそろうことを確認します。
 資料の試験では、画像を貼り付けただけでは記録が増えず、「ここを残す」を押すたびに1件ずつ増えることを確かめます。別の作品から棚に保存した画像は、出所を確認し、縮小図から元の画像を開けることを調べます。AIへの依頼欄を開いたまま「2」で資料を開閉し、送る一コマを確認して外せることも確かめます。
 
-通常幅と狭い幅で、高さの記録を始める操作、高さに波をつなぐ操作、街灯の列を選び直す操作を確かめます。レイヤー一覧は、選んだ物を含む5行以上が上下とも欠けずに見えるかを調べます。棚の資料と作品を見比べてから、同じ物の波の調整に戻れるかも確かめます。[ノードの検証記録](tests/nodes/VALIDATION.md)
+通常幅と狭い幅で、高さの記録を始める操作、高さの接続点を開く操作、街灯の列を選び直す操作を確かめます。幅900では波をつなぎ、外し、元に戻してやり直すところまで調べます。レイヤー一覧は、選んだ物を含む5行以上が上下とも欠けずに見えるかを調べます。棚の資料と作品を見比べてから、同じ物の波の調整に戻れるかも確かめます。[ノードの検証記録](tests/nodes/VALIDATION.md)
 
 配布版は、`crates/app/Cargo.toml` の `version` を上げてmainに入れると、GitHubが作ってReleasesに出します。番号は、直しだけなら末尾、機能を足したときや操作が変わったときは真ん中を上げます。
 

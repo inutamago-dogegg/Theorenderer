@@ -15,7 +15,7 @@
 |動かす|絵を見ながら間を直し、後の動きもついてくる|motion_beat_drag_screen、motion_beats_screen、motion_path_screen|再生の滑らかさ|
 |詰める|一か所だけ直し、線や手直しが残る|drawing_region_workflow、join_picture、nodes_height||
 |行き詰まる|集めた資料やAIの案を今の絵で試し、選んで採る|references_try_one_color、ask_for_another_picture|本物のAIの返事で通すこと|
-|仕上げる|見たままの絵と動画を書き出し、開き直しても同じ|one_picture_roundtrip、current_picture_and_transparent_sequence、cli_matches_screen|Macで作った書き出し|
+|仕上げる|見たままの絵と動画を書き出し、開き直しても同じ|one_picture_roundtrip、current_picture_and_transparent_sequence、cli_matches_screen|本物のMacでの書き出し(GitHubのMacでは動画の色と長さを確認)|
 
 本人が良いと思えるかは、試験では確かめない。
 
@@ -47,7 +47,7 @@
 | R1 | 画面 home・enter・open。絵、名前、日時、名前検索、移動した作品の再指定、空の一覧 | shots、management_create_and_missing、search_and_workspace_roundtrip |
 | R2 | app/src/ui/creation.rs、folder.rs、ui.rs。空き番号、全選択、Enter、既定寸法と白、透明、保存先と実際のパス、入力中の検査 | new_enter_and_number、new_locations、new_validation、new_size_choices、new_composing、new_tab_order、management_create_and_missing、folder_cancel_invalid_and_create、shots |
 | R1・R2・R7・R11 | ui/title.rs、core/src/storage.rs。制作画面・一覧の改名、Ctrl+K、保存と続きの保全、編集中の拒否、フォルダ変更後の再開 | new_title_roundtrip、実ウィンドウの edit、saved、pending、final |
-| 接続1〜3 | app/src/ui/outside、assist/src/reply.rs、render/src/lib.rs。選んだ物だけを透明な背景で見る。許した案だけを置き、状態欄の「見る」から比較して一部を採る。案を置く操作と採る操作はそれぞれ一度で戻せる | scope_and_committed_values、connection_lifetime、all_or_nothing、propose_once_and_undo、conflict_after_manual_edit、partial_adoption、same_pixels_and_transparent_selection、stale_and_disconnected。Windows の本当の窓に Codex をつなぎ、絵を見せる、二案を置く、比べて採って戻す、切断後に断る、を一回通した。最小化した窓、macOS、Linux、ほかの AI のソフトは未確認 |
+| 接続1〜3 | app/src/ui/outside、assist/src/reply.rs、render/src/lib.rs。選んだ物だけを透明な背景で見る。許した案だけを置き、状態欄の「見る」から比較して一部を採る。案を置く操作と採る操作はそれぞれ一度で戻せる | scope_and_committed_values、connection_lifetime、all_or_nothing、propose_once_and_undo、conflict_after_manual_edit、partial_adoption、same_pixels_and_transparent_selection、stale_and_disconnected、wait_for_a_short_save、names_as_on_screen。Windows の本当の窓に Codex をつなぎ、絵を見せる、二案を置く、比べて採って戻す、切断後に断る、を通した。「選んだ物だけ」では範囲外の項目を渡さず案も増えないこと、色と高さの二か所を変える案から色だけを採れることも見た。最小化した窓、macOS、Linux、ほかの AI のソフトは未確認 |
 | R3 | 作品 toolbar・canvas・history、核 Editor の begin_pressure・line_pressure・finish。筆、消しゴム、筆圧、軌跡、タイル単位の履歴 | continuous_stroke、pressure_and_diagonal、cancel_and_noop、stroke_layers_and_keys |
 | R4 | 作品 layers・settings、核 Editor::edit・undo・redo。選択、追加、表示、名前、順序、削除、不透明度 | layers_and_keys、stroke_layers_and_keys、text_field_and_window_close |
 | R5 | 作品 canvas・fit。ポインター中心の拡縮、移動、全体表示、物理画素への整列 | zoom_pan_layout_commands_ime（ホイールと H）、canvas_physical_pixels（等倍、縮小、拡大） |
@@ -100,6 +100,7 @@
 |上の帯と欄|ui/doc.rs で履歴の矢印、見出しからの配置復帰、道具欄の幅を確認|narrow_tools_and_header、dock_and_session|
 |書体|ui/fonts.rs でシステム書体の名前、太さ、代替時の文字を確認|system_faces、fallback_faces|
 |太さ、色|ui/doc.rs と core の Project::sample で合成色と透明部分、履歴の保存、文字入力との分離を確認|pick_and_recent_colors、rename_composition_shortcuts、incremental_equals_full|
+|重ね方を変えたレイヤーに描く|乗算、マスク、切り抜きのある重なりに一筆足し、変わったタイルだけを重ね直した絵が、全面を重ねた絵と一致し、ほかのタイルに触れないことを確認|stroke_recomposes_only_touched_tiles、blended_stroke_equals_full|
 
 実ウィンドウでも「夕映えの湖」の空、山、湖、光を入力し、編集から再開まで52.648秒で完走した。日本語は文字イベントで渡した。
 

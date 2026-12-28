@@ -1,4 +1,4 @@
-use super::{Doc, folder, local};
+use super::{Doc, compare, folder, local};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
@@ -8,7 +8,7 @@ use std::{
     env, fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 use theo_core::{Addr, Id, Kind, Project, Value, fields};
 use theocore::{
@@ -98,6 +98,8 @@ struct Session {
     file: PathBuf,
     generation: String,
     last: RefCell<Option<String>>,
+    /// 保存を待って、受付を後回しにし始めた時刻。
+    held: Option<Instant>,
 }
 impl Drop for Session {
     fn drop(&mut self) {
@@ -162,6 +164,7 @@ impl Session {
             file,
             generation,
             last: Default::default(),
+            held: None,
         };
         let result = serde_json::to_writer(&mut out, &ticket).is_ok() && out.flush().is_ok();
         drop(out);
@@ -236,73 +239,77 @@ pub(super) fn show(d: &mut Doc, ctx: &egui::Context, dir: &Path) {
     let width = (ctx.content_rect().width() - 48.).clamp(100., 360.);
     let window = egui::Window::new("外部からの操作")
         .open(&mut open)
-        .resizable(false)
         .collapsible(false)
-        .default_width(width)
+        // 中身の大きさに合わせ、題の帯の幅と下の空きをそろえる。
+        .auto_sized()
         // 開いたボタンのある設定欄の左に出し、上の「‹ 作品一覧」や道具を隠さない。
         .pivot(egui::Align2::RIGHT_TOP)
-        .default_pos(ctx.content_rect().right_top() + egui::vec2(-280., 96.))
-        .max_width(width)
-        .max_height((ctx.content_rect().height() - 80.).max(80.))
-        .vscroll(true);
+        .default_pos(ctx.content_rect().right_top() + egui::vec2(-280., 96.));
+    let height = (ctx.content_rect().height() - 150.).max(80.);
     window.show(ctx, |ui| {
-        ui.set_max_width(width);
-        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-        ui.label(
+        ui.set_width(width);
+        egui::ScrollArea::vertical()
+            .max_height(height)
+            .show(ui, |ui| {
+                ui.set_width(width);
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                ui.label(
             "使っているAIのソフトから、この作品を見られるようにします。許すまで何も渡しません。",
         );
-        if let Some(s) = &panel.session {
-            ui.label(format!("作品　{}", p.name));
-            ui.label(if panel.whole {
-                "範囲　作品全体"
-            } else {
-                "範囲　選んだ物だけ"
-            });
-            ui.label(if panel.allow {
-                "案を置けます。採るのはこの画面だけです。"
-            } else {
-                "読み取りだけ"
-            });
-            ui.label(s.last.borrow().as_deref().unwrap_or("まだ読まれていません"));
-            if ui.button("切断").clicked() {
-                panel.session = None;
-                panel.allow = false;
-                panel.notice.clear();
-            }
-        } else {
-            ui.radio_value(&mut panel.whole, false, "選んだ物だけ");
-            ui.radio_value(&mut panel.whole, true, "作品全体");
-            ui.checkbox(&mut panel.allow, "案を置くことも許す");
-            if ui.button("この作品をつなぐ").clicked() {
-                match Session::connect(dir, p, ctx.clone()) {
-                    Ok(s) => {
-                        panel.session = Some(s);
+                if let Some(s) = &panel.session {
+                    ui.label(format!("作品　{}", p.name));
+                    ui.label(if panel.whole {
+                        "範囲　作品全体"
+                    } else {
+                        "範囲　選んだ物だけ"
+                    });
+                    ui.label(if panel.allow {
+                        "案を置けます。採るのはこの画面だけです。"
+                    } else {
+                        "読み取りだけ"
+                    });
+                    ui.label(s.last.borrow().as_deref().unwrap_or("まだ読まれていません"));
+                    if ui.button("切断").clicked() {
+                        panel.session = None;
+                        panel.allow = false;
                         panel.notice.clear();
                     }
-                    Err(reason) => panel.notice = reason.into(),
+                } else {
+                    ui.radio_value(&mut panel.whole, false, "選んだ物だけ");
+                    ui.radio_value(&mut panel.whole, true, "作品全体");
+                    ui.checkbox(&mut panel.allow, "案を置くことも許す");
+                    if ui.button("この作品をつなぐ").clicked() {
+                        match Session::connect(dir, p, ctx.clone()) {
+                            Ok(s) => {
+                                panel.session = Some(s);
+                                panel.notice.clear();
+                            }
+                            Err(reason) => panel.notice = reason.into(),
+                        }
+                    }
                 }
-            }
-        }
-        ui.separator();
-        if ui.button("接続設定をコピー").clicked() {
-            if let Some(exe) = env::current_exe()
-                .ok()
-                .and_then(|p| p.into_os_string().into_string().ok())
-            {
-                ctx.copy_text(json!({"command":exe,"args":["mcp"]}).to_string());
-                panel.notice = "接続設定をコピーしました。".into();
-            } else {
-                panel.notice =
-                    "実行ファイルの場所を取得できません。アプリを起動し直してください。".into();
-            }
-        }
-        ui.label("初回だけ、AIソフトのMCPサーバー設定で、このアプリの欄に貼り付けます。");
-        if !panel.notice.is_empty() {
-            ui.label(&panel.notice);
-        }
-        if ui.button("閉じる").clicked() {
-            panel.open = false
-        }
+                ui.separator();
+                if ui.button("接続設定をコピー").clicked() {
+                    if let Some(exe) = env::current_exe()
+                        .ok()
+                        .and_then(|p| p.into_os_string().into_string().ok())
+                    {
+                        ctx.copy_text(json!({"command":exe,"args":["mcp"]}).to_string());
+                        panel.notice = "接続設定をコピーしました。".into();
+                    } else {
+                        panel.notice =
+                            "実行ファイルの場所を取得できません。アプリを起動し直してください。"
+                                .into();
+                    }
+                }
+                ui.label("初回だけ、AIソフトのMCPサーバー設定で、このアプリの欄に貼り付けます。");
+                if !panel.notice.is_empty() {
+                    ui.label(&panel.notice);
+                }
+                if ui.button("閉じる").clicked() {
+                    panel.open = false
+                }
+            });
     });
     panel.open &= open && !ctx.input(|i| i.key_pressed(egui::Key::Escape));
 }
@@ -336,11 +343,27 @@ pub(super) fn arrival(d: &mut Doc, ui: &mut egui::Ui) {
         }
     }
 }
+// 保存はたいていすぐ終わる。相手が受付を待つのは5秒なので、3秒までは断らずに待たせる。
+const HOLD: Duration = Duration::from_secs(3);
+fn hold(since: &mut Option<Instant>, saving: bool, now: Instant) -> bool {
+    if !saving {
+        *since = None;
+        return false;
+    }
+    now.duration_since(*since.get_or_insert(now)) < HOLD
+}
 pub(super) fn poll(d: &mut Doc, ctx: &egui::Context, ime: bool) {
     if !d.outside.connected() {
         return;
     }
-    let busy = if d.saving() || d.waiting() {
+    let saving = d.saving() || d.waiting();
+    if let Some(s) = &mut d.outside.session
+        && hold(&mut s.held, saving, Instant::now())
+    {
+        ctx.request_repaint_after(Duration::from_millis(30));
+        return;
+    }
+    let busy = if saving {
         Some("保存中です。数秒待ち、同じ内容をもう一度送ってください。")
     } else if ime
         || d.painting
@@ -397,6 +420,26 @@ impl Tool for Reader<'_> {
     }
     fn operations() -> Vec<Operation> {
         read::operations()
+    }
+    fn message(error: &Error) -> String {
+        match error {
+            // 作品を開いていても、つないでいなければここへ来る。
+            Error::AppRequired => "アプリで作品を開き、「外部からの操作」でつないでください",
+            Error::Invalid { .. } => "入力を確認してください",
+            Error::Unknown { .. } => "操作がありません",
+            Error::Stale { .. } => "作品が変更されています",
+            Error::Reused => "操作番号が使われています",
+            Error::Missing => "作品がありません",
+            Error::Busy => "使用中です",
+            Error::Denied => "許可されていません",
+            Error::Unsupported => "この反映方法は使えません",
+            Error::Tool { message, .. } => message,
+            Error::Disconnected => "接続が切れました",
+            Error::Timeout => "応答がありません",
+            Error::Pending { .. } => "変更の結果を操作番号で確認してください",
+            Error::Failed { reason, .. } => return Self::message(reason),
+        }
+        .into()
     }
     fn open(_: &Path) -> Result<Self> {
         Err(Error::AppRequired)

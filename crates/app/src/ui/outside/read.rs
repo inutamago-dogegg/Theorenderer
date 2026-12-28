@@ -187,7 +187,7 @@ impl Reader<'_> {
                 for &id in selected.iter().skip(q.offset).take(PAGE + 1) {
                     let mut row = view.describe(id);
                     if rows.len() < PAGE {
-                        names.insert(view.name(id));
+                        names.insert(compare::name(p, id));
                     }
                     row["references"] = Json::Array(
                         view.direct(id)
@@ -227,7 +227,7 @@ impl Reader<'_> {
                         && safe(&v, allowed)
                     {
                         if rows.len() < PAGE {
-                            names.insert(view.name(a.0));
+                            names.insert(compare::name(p, a.0));
                         }
                         json!({"address":a,"value":v,"type":format!("{:?}",f.ty),"unit":f.unit,"range":f.range,"key":f.key,"label":f.label})
                     } else {

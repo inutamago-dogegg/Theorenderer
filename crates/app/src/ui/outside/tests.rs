@@ -367,3 +367,43 @@ fn connection_lifetime() {
     denied(client(&dir, "mcp", None, &mut r));
     fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn wait_for_a_short_save() {
+    let start = Instant::now();
+    let mut since = None;
+    assert!(!hold(&mut since, false, start));
+    assert!(hold(&mut since, true, start));
+    assert!(hold(&mut since, true, start + HOLD / 2));
+    // 長い保存では待たせ続けず、送り直すよう返す。
+    assert!(!hold(&mut since, true, start + HOLD));
+    assert!(!hold(&mut since, false, start + HOLD));
+    assert!(hold(&mut since, true, start + HOLD * 2));
+}
+#[test]
+fn names_as_on_screen() {
+    let mut editor = Editor::new(Project::new("小さな絵".into(), 16, 16).unwrap());
+    let ball = Id(Kind::Object, 1);
+    let part = Id(Kind::Binding, 1);
+    let material = Id(Kind::Material, 1);
+    let ops = vec![
+        theo_core::Op::Create(theo_core::Item::new(material, None)),
+        theo_core::Op::Create(
+            theo_core::Item::new(ball, Some(theo_core::FIRST))
+                .with("name", Value::Text("月".into())),
+        ),
+        theo_core::Op::Create(
+            theo_core::Item::new(part, Some(theo_core::FIRST))
+                .with("object", Value::Ref(Some(ball)))
+                .with("material", Value::Ref(Some(material))),
+        ),
+    ];
+    editor.manual(ops).unwrap();
+    let p = editor.project();
+    assert_eq!(compare::name(p, part), "月の材質");
+    assert_eq!(compare::name(p, material), "材質 1");
+    assert_eq!(
+        <Reader<'_> as Tool>::message(&Error::AppRequired),
+        "アプリで作品を開き、「外部からの操作」でつないでください"
+    );
+}

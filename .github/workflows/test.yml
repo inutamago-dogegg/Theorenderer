@@ -107,6 +107,9 @@ jobs:
           if ((Get-FileHash $zip).Hash -ne 'fa7d4d7e795db0e2503f49f105f46ed5852386f0cfdd819899be3b65ebde24fc') { throw 'FFmpeg SHA-256' }
           Expand-Archive $zip $env:RUNNER_TEMP
           (Join-Path $env:RUNNER_TEMP ffmpeg-7.1-essentials_build/bin) >> $env:GITHUB_PATH
+      - name: Mac の試験用の動画を作る FFmpeg
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: brew install ffmpeg
       - name: Microsoft DXC と HLSL 再変換の照合
         if: ${{ !cancelled() && runner.os == 'Windows' }}
         run: |
@@ -128,15 +131,16 @@ jobs:
           RUST_TEST_THREADS: ${{ runner.os == 'Windows' && '1' || '4' }}
         shell: bash
         run: |
-          heavy=(ui::tests::nodes:: ui::tests::walkthrough::)
-          scene=ui::scene::tests::scene_screen
+          heavy=(ui::tests::nodes:: ui::tests::walkthrough:: ui::tests::references::)
+          scene=(ui::scene:: ui::tests::drawing::)
+          skip=(); for t in "${heavy[@]}" "${scene[@]}"; do skip+=(--skip "$t"); done
           # 共通の部品の写しは、元の Theoreate が三つの OS で試す。ここでは写しが元と同じことだけを見る。
           all=(--workspace --exclude theocore --locked --no-fail-fast --)
           app=(--locked -p theorenderer --bin theorenderer --)
           case '${{ matrix.os }}' in
-            windows) cargo test "${all[@]}" --skip "$scene" --skip "${heavy[0]}" --skip "${heavy[1]}" ;;
+            windows) cargo test "${all[@]}" "${skip[@]}" ;;
             windows-ui) cargo test "${app[@]}" "${heavy[@]}" ;;
-            windows-scene) cargo test "${app[@]}" --exact "$scene" ;;
+            windows-scene) cargo test "${app[@]}" "${scene[@]}" ;;
             *) cargo test "${all[@]}" ;;
           esac 2>&1 | tee target/test.log
           case '${{ matrix.os }}' in
@@ -159,6 +163,7 @@ jobs:
         env:
           THEORENDERER_CONFIG: ${{ github.workspace }}/target/window/config
           THEORENDERER_PROJECTS: ${{ github.workspace }}/target/window/projects
+          THEORENDERER_SHELF: ${{ github.workspace }}/target/window/shelf
           THEORENDERER_REPLAY: ${{ github.workspace }}/target/window
           REPLAY_PHASE: window
         run: |

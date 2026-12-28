@@ -6,6 +6,87 @@ use std::{
     time::Instant,
 };
 type H = Harness<'static, Studio>;
+
+pub(super) fn buoy() -> Editor {
+    use theo_core::{FIRST, Id as Target, Item, Kind, Op, Value};
+    let mut e = Editor::new(Project::new("浮標".into(), 320, 200).unwrap());
+    let cam = Target(Kind::Camera, 1);
+    let ball = Target(Kind::Object, 1);
+    let sky = Target(Kind::Sky, 1);
+    let mat = Target(Kind::Material, 1);
+    let slot = Target(Kind::Binding, 1);
+    e.manual(vec![
+        Op::Create(Item::new(cam, Some(FIRST)).with("position.z", Value::Number(4.))),
+        Op::Set(FIRST.at("camera"), Value::Ref(Some(cam))),
+        Op::Create(
+            Item::new(sky, Some(FIRST))
+                .with("name", Value::Text("夕方".into()))
+                .with("top", Value::Color([0.1, 0.3, 0.6, 1.])),
+        ),
+        Op::Set(FIRST.at("sky"), Value::Ref(Some(sky))),
+        Op::Create(
+            Item::new(ball, Some(FIRST))
+                .with("name", Value::Text("浮標".into()))
+                .with("shape", Value::Choice("sphere".into()))
+                .with("size", Value::Vec3([2.; 3])),
+        ),
+        Op::Create(Item::new(mat, None).with("color", Value::Color([0.2, 0.6, 0.7, 1.]))),
+        Op::Create(
+            Item::new(slot, Some(FIRST))
+                .with("object", Value::Ref(Some(ball)))
+                .with("material", Value::Ref(Some(mat))),
+        ),
+        Op::Layer(
+            Box::new(theo_core::Layer::screen(
+                2,
+                FIRST,
+                "球".into(),
+                theo_core::Content::Scene3D,
+            )),
+            1,
+        ),
+    ])
+    .unwrap();
+    e
+}
+
+pub(super) fn reveal(h: &mut H, label: &str, bounds: Rect) {
+    let visible = (0..120).any(|_| {
+        if h.query_all_by_label(label).next().is_some() {
+            return true;
+        }
+        h.step();
+        false
+    });
+    assert!(visible, "{label} が現れません");
+    let rect = |h: &H| h.query_all_by_label(label).next().expect(label).rect();
+    h.query_all_by_label(label)
+        .next()
+        .expect(label)
+        .scroll_to_me();
+    h.step();
+    settle(h, label, bounds, rect);
+}
+
+// 欄送りは次のコマから始まることがあるので、続けて動かなくなるまで待つ。
+pub(super) fn settle(h: &mut H, label: &str, bounds: Rect, rect: impl Fn(&H) -> Rect) {
+    let mut last = rect(h);
+    let mut still = 0;
+    for _ in 0..120 {
+        h.step();
+        let current = rect(h);
+        still = if current == last && bounds.contains_rect(current) {
+            still + 1
+        } else {
+            0
+        };
+        if still >= 4 {
+            return;
+        }
+        last = current;
+    }
+    panic!("{label} が表示範囲に収まらないか、移動中です {last:?}");
+}
 pub(super) fn root() -> PathBuf {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/tmp")
@@ -49,6 +130,7 @@ fn scroll_click(h: &mut H, name: &str) {
     h.run_steps(15);
     click(h, name);
 }
+#[track_caller]
 pub(super) fn wait(h: &mut H, done: impl Fn(&Studio) -> bool) {
     let start = Instant::now();
     while !done(h.state()) {
@@ -164,7 +246,7 @@ mod references;
 mod scene;
 mod works_ui;
 
-fn drain(h: &H) {
+pub(super) fn drain(h: &H) {
     h.state()
         .gpu
         .as_ref()

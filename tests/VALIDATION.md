@@ -177,7 +177,8 @@ RTX 4080 SUPER での今回の測定。3840×2160、200 px の中央値は先の
 - Windows の通常と WARP の CROSS_OUTPUT に別々のフォルダを指定。portable_project で131×79、時刻1秒。両出力を CI と同じ入力構成に並べて CROSS_INPUT で比較した。差0/10,349画素、最大0、RGBAの平均絶対差0。もう一方の作品を開き直した結果も同じ。ここで用いた両出力は Windows のもの。
 - node tests/replay.mjs は1回。target/replay/run-BPR1vu、elapsed-ms は96,807。前回停止した消しゴムの数値入力を含め完走。node tests/dist.mjs dist-next は Windows GUI、ライセンス153件。引数なしは終了値1。
 - GitHub の公式タグを API で照合。checkout v6.0.2、cache v5.0.3、upload-artifact v4.6.2、download-artifact v4.3.0。PRでは Windows と Linux、手動では単独・両方・Mac を含む全OSを選択。Mac は手動だけ。Linux は lavapipe、Mac は Metal を指定。Mac の window は起動したアプリ自身の画像に swift tests/mac-window.swift で文字認識を行う。
-- Mac と Linux は cargo tree による依存解決のみ。ビルド、保存・復旧、標準フォルダ選択、実フォントと欠落時の警告、Cmd、Mac の窓、GitHub Actions の実行、Windows と Linux 間の画素差は未検証。
+- 2026-12-28、GitHub の Mac(Apple シリコン、Metal)で全試験とClippyに合格。拡張子のない動画をOSの機能で開くこと、書き出した動画の色を含む。本物の Mac での操作、日本語入力、筆圧、macOS 13以前は未検証。
+- 以下はその前の記録。Mac と Linux は cargo tree による依存解決のみ。ビルド、保存・復旧、標準フォルダ選択、実フォントと欠落時の警告、Cmd、Mac の窓、GitHub Actions の実行、Windows と Linux 間の画素差は未検証。
 
 ## F6　2026-12-26　Windows
 
@@ -233,6 +234,25 @@ AIに送る絵を選ぶときは、`reference_attachment_requires_confirmation_a
 ## 資料の曲の位置と波形
 
 `cargo test -p theo-song` で自作の5形式、途中で切れたファイル、出力の代役、逆位相の波形と中止を調べる。実機は開かない。10分の波は [測定手順](../docs/tasks/song-parts.md) に従い、先頭と598秒で目印が1ミリ秒以内に収まり、波形計算のヒープ増加が32 MiB未満かを調べる。全OSで未実行、未測定。
+
+## 絵を変えて戻す画面試験
+
+同じ絵に手を入れた後、残したい線や動きが変わっていないかを次の操作で調べる。以下の表で追加した画素比較と狭い幅での操作は未実行。変更前の記録は2026-12-29、Windows の WARP で実行。組み立てを除き、`ui::scene::` の22件は並べて69〜72秒、`one_picture_roundtrip` は42秒、`join_picture` は38秒、`nodes_height` は10秒。同じ `ui::scene::` は四回のうち一回、途中で試験のプログラムがアクセス違反(0xc0000005)で終わり、続けた三回はすべて通った。原因は未特定。Windows で描画装置の作成と解放が別の場面の描画に重ならないよう、`ui::scene::` 内で装置を使う試験を直列にし、画面を閉じる前に描画完了を待つようにした。変更後は未実行。
+
+|変更前の試験|作る人ができること（変更前後で共通）|変更後の試験|
+|---|---|---|
+|scene_screen、join_picture|天窓海岸を開く。物を動かすと絵が変わり、取り消して作業視点を変えても元の絵を出力できる。完成画面に戻れる|scene_screen|
+|scene_screen|夕方の光で絵が変わる。個別色を使い、共有色に戻せる|scene_evening_light、scene_shared_color|
+|scene_screen|カーソルを合わせた「輪郭光」が追加前に試せ、離すと元に戻る。二つ重ね、順を変え、一つを止めると直前の絵から変わる。全部外すと元の絵になる|scene_effects|
+|scene_screen|平行投影と透視を切り替える。3Dの層を残して層と箱を足す|scene_projection、scene_layer_order|
+|scene_screen|GLBで読めなかった部分を確認し、選んだ動きを途中で止めてその姿勢から再開する|scene_glb_pose|
+|scene_screen、join_picture|白紙にGLBを追加して開き直せる。加筆した球のある作品に警告のない三角形を追加すると、球と加筆が残り、絵が変わる|glb_drop_and_reopen、join_picture|
+|scene_screen|幅820で光・材質・撮影・効果の欄を開ける。夕方を押すと絵が変わり、輪郭光を追加できる|scene_narrow_controls|
+|nodes_height|幅1280と900で高さから接続点を開ける。幅900で波をつなぎ、外して元の高さに戻し、取り消しとやり直しができる|nodes_height|
+|join_picture|球への加筆、GLB、キーと再生、波と手直しを組み合わせ、画面に絵が出る。資料の色を試し、動画を送り、模擬案の一部を採って戻し、再開できる。格子の式を変え、PNGと保存後の絵を照合できる|join_picture|
+|one_picture_roundtrip|白紙と資料を並べ、線と球を重ね、節目から動きをずらす。二案を比べ、本編を動画にし、閉じて開いても絵・時刻・動き・案・範囲が同じ。狭い幅で範囲を末尾に合わせられる|one_picture_roundtrip|
+
+海岸以外の3D操作には320×200の球、白紙には320×180を使う。動画は186枚のまま。途中の画面の保存と比較用の画像の合成は行わない。文書に載せる画像の更新は[3Dの画面](../docs/tasks/f1-3d.md)を参照。
 
 ## 線を残して球を置く（D86）
 

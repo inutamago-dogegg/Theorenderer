@@ -62,19 +62,22 @@ function standard(prefix,file,pattern){
 }
 const apache=standard('ahash-','LICENSE-APACHE',/Apache License/);
 const boost=standard('error-code-','LICENSE',/Boost Software License/);
+// MPL-2.0の部品は、同じ版のソースの入手先も案内する。
+const entry=(name,license,id)=>[name,license,id,...(license==='MPL-2.0'?[name.replace(/^(.*)-(\d.*)$/,'https://crates.io/api/v1/crates/$1/$2/download')]:[])].join(' ');
 const index=[];
 for(const [id,dir] of manifests){
  const name=path.basename(dir);
  const files=fs.readdirSync(dir,{withFileTypes:true}).filter(f=>f.isFile()&&/^(licen[cs]e|copying|notice|copyright|unlicense)/i.test(f.name));
  const license=fs.readFileSync(path.join(dir,'Cargo.toml'),'utf8').match(/^license = "(.*)"/m)?.[1];
- index.push([name,license,id].join(' '));
+ index.push(entry(name,license,id));
 
  const dest=path.join(stage,'licenses',name);
  fs.mkdirSync(dest,{recursive:true});
  if(!files.length){
   if(license==='BSL-1.0')fs.copyFileSync(boost,path.join(dest,'BSL-1.0.txt'));
+  else if(license==='MPL-2.0')fs.copyFileSync('tests/licenses/MPL-2.0.txt',path.join(dest,'MPL-2.0.txt'));
   else{
-   assert(['Apache-2.0','MIT OR Apache-2.0'].includes(license),name);
+   assert(license?.split(/ OR |\//).includes('Apache-2.0'),name+' '+license);
    fs.copyFileSync(apache,path.join(dest,'Apache-2.0.txt'));
   }
  }
