@@ -831,7 +831,7 @@ fn one_picture_roundtrip() {
             decoded
                 .pixels
                 .pixels()
-                .zip(picture.chunks_exact(4))
+                .zip(picture.as_chunks::<4>().0)
                 .map(|(a, b)| (0..3).map(|c| u64::from(a[c].abs_diff(b[c]))).sum::<u64>())
                 .sum::<u64>()
         });
