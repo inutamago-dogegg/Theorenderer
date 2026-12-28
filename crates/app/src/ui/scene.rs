@@ -204,6 +204,9 @@ fn insert_with(d: &mut Doc, mut item: Item, replace: Option<Obj>, mut ops: Vec<O
     }
     d.state.screen = Some("scene");
     apply(d, ops, vec![id]);
+    if d.error == NEED_OBJECT && d.displayed().item(id).is_ok() {
+        d.error.clear();
+    }
 }
 pub(super) fn validate_glb(file: &storage::AssetFile) -> Result<(), String> {
     let mut bytes = vec![];
@@ -528,6 +531,8 @@ pub(super) fn escape(d: &mut Doc) {
         d.select(group)
     }
 }
+const NEED_OBJECT: &str = "「追加」から動かす物を置いてください。";
+
 pub(super) fn activate(d: &mut Doc, mode: usize) {
     d.cancel_mark();
     d.state.drawing.drag = None;
@@ -548,7 +553,7 @@ pub(super) fn activate(d: &mut Doc, mode: usize) {
         }
         d.state.screen = Some("scene");
     } else {
-        d.error = "「追加」から動かす物を置いてください。".into();
+        d.error = NEED_OBJECT.into();
     }
 }
 pub(super) fn add_menu(d: &mut Doc, ui: &mut Ui) {
