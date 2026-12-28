@@ -94,6 +94,28 @@ fn rename_first(h: &mut H) {
     h.run_steps(3);
     assert!(doc(h).renaming);
 }
+fn listed_key(h: &mut H, name: &str, id: &str) {
+    ctrl(h, Key::K);
+    h.event(Event::Text(name.into()));
+    h.run_steps(3);
+    let row = h
+        .state()
+        .bindings
+        .rows()
+        .iter()
+        .find(|r| r.id == id)
+        .unwrap();
+    let keys = row
+        .keys
+        .iter()
+        .map(|k| k.label.as_str())
+        .collect::<Vec<_>>()
+        .join(" / ");
+    assert!(!keys.is_empty());
+    h.get_by_label(&format!("{name}    {keys}"));
+    key(h, Key::Escape);
+}
+
 fn command(h: &mut H, name: &str) {
     ctrl(h, Key::K);
     h.event(Event::Text(name.into()));
@@ -270,6 +292,29 @@ fn keys_fit_new_and_compare() {
 }
 
 #[test]
+fn layer_row_does_not_receive_object_shortcuts() {
+    let mut h = ready();
+    stroke(&mut h);
+    click(&mut h, "レイヤー1");
+    let before = doc(&h).revision;
+    for k in [Key::Delete, Key::Backspace] {
+        key(&mut h, k);
+    }
+    for k in [Key::C, Key::V, Key::D] {
+        ctrl(&mut h, k);
+    }
+    assert_eq!(doc(&h).revision, before);
+    listed_key(&mut h, "全体を表示", "fit");
+    h.state_mut().doc.as_mut().unwrap().editor.workspace().pan = [30., 20.];
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Num1);
+    h.run_steps(3);
+    assert_eq!(doc(&h).editor.project().workspace.pan, [0.; 2]);
+    listed_key(&mut h, "元に戻す", "undo");
+    ctrl(&mut h, Key::Z);
+    assert!(doc(&h).editor.can_redo());
+}
+
+#[test]
 fn text_field_keeps_editing_keys() {
     let mut h = ready();
     stroke(&mut h);
@@ -278,7 +323,11 @@ fn text_field_keeps_editing_keys() {
     for k in [Key::E, Key::Space, Key::Backspace, Key::Delete] {
         key(&mut h, k);
     }
-    ctrl(&mut h, Key::Z);
+    for k in [Key::C, Key::V, Key::D, Key::Z] {
+        ctrl(&mut h, k);
+    }
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Num1);
+    h.run_steps(3);
     assert!(doc(&h).renaming);
     assert_eq!(doc(&h).revision, before);
     assert!(!doc(&h).state.playing);

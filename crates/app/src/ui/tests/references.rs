@@ -174,6 +174,87 @@ fn references_revise_same_note() {
     );
 }
 #[test]
+fn gallery_keys_leave_hidden_motion_and_layers_alone() {
+    let mut h = ready();
+    click(&mut h, "時間");
+    click(&mut h, "不透明度をここから記録");
+    ctrl(&mut h, Key::C);
+    assert!(doc(&h).state.motion.can_paste());
+    key(&mut h, Key::ArrowRight);
+    key(&mut h, Key::Num2);
+    let mut image = art();
+    image[(0, 0)] = Color32::from_rgb(37, 119, 201);
+    paste_art(&mut h, image);
+    let id = doc(&h)
+        .editor
+        .project()
+        .items(Kind::Reference)
+        .next()
+        .unwrap()
+        .id;
+    let before = doc(&h).revision;
+    for k in [Key::Delete, Key::Backspace] {
+        key(&mut h, k);
+    }
+    for k in [Key::C, Key::V, Key::D] {
+        ctrl(&mut h, k);
+    }
+    assert_eq!(doc(&h).revision, before);
+    listed_key(&mut h, "全体を表示", "fit");
+    let pan = [31., 19.];
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.editor.workspace().pan = pan;
+    d.state.references.pose_zoom();
+    h.run_steps(3);
+    h.get_by_label("全体を表示");
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Num1);
+    h.run_steps(3);
+    assert!(h.query_by_label("全体を表示").is_none());
+    assert_eq!(doc(&h).editor.project().workspace.pan, pan);
+    h.state_mut()
+        .doc
+        .as_mut()
+        .unwrap()
+        .state
+        .references
+        .pose_zoom();
+    h.query_all_by_label("名前")
+        .find(|n| n.accesskit_node().role() == accesskit::Role::TextInput)
+        .unwrap()
+        .focus();
+    h.run_steps(3);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(3);
+    h.event(Event::Paste("空色".into()));
+    // 30fpsで文字欄の取り消し履歴に「空色」が残るまで1秒以上待つ。
+    h.run_steps(35);
+    let name = |h: &H| doc(h).editor.project().read_value(&id.at("name")).unwrap();
+    assert_eq!(name(&h), Value::Text("空色".into()));
+    key(&mut h, Key::Backspace);
+    assert_eq!(name(&h), Value::Text("空".into()));
+    h.event(Event::Copy);
+    h.run_steps(3);
+    for k in [Key::C, Key::V, Key::D] {
+        ctrl(&mut h, k);
+    }
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run_steps(3);
+    assert_eq!(name(&h), Value::Text("空色".into()));
+    assert!(doc(&h).editor.project().item(id).is_ok());
+    assert!(!doc(&h).editor.can_redo());
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Num1);
+    h.run_steps(3);
+    h.get_by_label("全体を表示");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(3);
+    key(&mut h, Key::Delete);
+    assert_eq!(name(&h), Value::Text(String::new()));
+    assert_eq!(doc(&h).editor.project().motion_keys().len(), 1);
+    assert_eq!(doc(&h).editor.project().layers().len(), 1);
+    assert_eq!(doc(&h).editor.project().workspace.pan, pan);
+}
+
+#[test]
 fn references_roundtrip() {
     let mut h = ready();
     let before = doc(&h).selection();

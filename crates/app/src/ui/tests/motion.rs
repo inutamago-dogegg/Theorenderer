@@ -344,6 +344,45 @@ fn motion_values_and_storage() {
     assert_eq!(e.project().value(1, "opacity", 2.), Some(120.));
 }
 #[test]
+fn timeline_shortcuts_only_edit_motion_keys() {
+    for remove in [Key::Delete, Key::Backspace] {
+        let mut h = ready();
+        click(&mut h, "時間");
+        let layer = doc(&h).editor.project().layers()[0].uid();
+        let opacity = layer.at("opacity");
+        click(&mut h, "不透明度をここから記録");
+        let center = doc(&h).rect.center();
+        h.hover_at(center);
+        h.step();
+        assert!(doc(&h).state.motion.selected_keys());
+        listed_key(&mut h, "全体を表示", "fit");
+        h.state_mut().doc.as_mut().unwrap().editor.workspace().pan = [30., 20.];
+        h.key_press_modifiers(Modifiers::SHIFT, Key::Num1);
+        h.run_steps(3);
+        assert_eq!(doc(&h).editor.project().workspace.pan, [0.; 2]);
+        assert!(doc(&h).state.motion.selected_keys());
+        listed_key(&mut h, "コピー", "copy");
+        ctrl(&mut h, Key::C);
+        assert!(doc(&h).state.motion.can_paste());
+        listed_key(&mut h, "貼り付け", "paste");
+        key(&mut h, Key::ArrowRight);
+        ctrl(&mut h, Key::V);
+        assert_eq!(doc(&h).editor.project().keys(&opacity).len(), 2);
+        let before = doc(&h).revision;
+        ctrl(&mut h, Key::D);
+        assert_eq!(doc(&h).revision, before);
+        listed_key(&mut h, "選んだ時間のキーを削除", "delete");
+        h.hover_at(center);
+        h.step();
+        key(&mut h, remove);
+        assert_eq!(doc(&h).editor.project().keys(&opacity).len(), 1);
+        ctrl(&mut h, Key::Z);
+        assert_eq!(doc(&h).editor.project().keys(&opacity).len(), 2);
+        assert_eq!(doc(&h).editor.project().layers()[0].uid(), layer);
+    }
+}
+
+#[test]
 fn motion_recording() {
     let mut h = ready();
     click(&mut h, "時間");

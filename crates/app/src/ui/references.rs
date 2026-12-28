@@ -396,7 +396,7 @@ fn source(d: &mut Doc, i: &Item, ui: &mut Ui) {
 }
 fn edit(d: &mut Doc, ui: &mut Ui, i: &Item, k: &str, label: &str) {
     ui.horizontal(|ui| {
-        ui.label(label);
+        let caption = ui.label(label);
         let mut v = text(i, k).to_owned();
         if ui
             .add(
@@ -404,6 +404,7 @@ fn edit(d: &mut Doc, ui: &mut Ui, i: &Item, k: &str, label: &str) {
                     .id_salt((i.id, k))
                     .desired_width(f32::INFINITY),
             )
+            .labelled_by(caption.id)
             .changed()
         {
             d.apply_ops(vec![Op::Set(i.id.at(k), V::Text(v))])
@@ -873,6 +874,10 @@ impl State {
     }
     pub(super) fn showing(&self, id: KeyId) -> bool {
         self.current == Some(id) && self.loaded()
+    }
+    pub(super) fn pose_zoom(&mut self) {
+        self.zoom = 2.;
+        self.pan = vec2(20., 10.);
     }
     pub(super) fn pose_import(&mut self) {
         media::Progress::start(&mut self.imports).step(3720, 10000);
