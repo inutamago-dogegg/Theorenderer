@@ -299,3 +299,51 @@ fn missing_original_is_reported_and_memo_remains_editable() -> Result<()> {
     assert_eq!(label(open(&work)?.item(N).unwrap(), "memo"), "追記");
     Ok(())
 }
+
+#[test]
+fn earlier_picture_comes_back_and_the_song_stays() -> Result<()> {
+    let dir = scratch()?;
+    let work = dir.0.join("work");
+    let mut e = blank();
+    let writer = crate::storage::Writer::new(work);
+    let save = |e: &Editor, mode| writer.submit(e.project(), mode).recv().unwrap();
+    save(&e, Mode::Create)?;
+    let input = dir.0.join("input.wav");
+    fs::write(&input, wav(37))?;
+    let r = song::import(&mut e, &input, |_, _| true)?;
+    save(&e, Mode::Save)?;
+    // 前の形を残した後に、区間と言葉を足し、絵を変える。
+    writer
+        .keep(e.project(), crate::storage::past::Reason::Saved)
+        .recv()
+        .unwrap()?;
+    let n = song::note(
+        e.project(),
+        r,
+        0.25.into(),
+        0.5.into(),
+        "雨の前".into(),
+        None,
+    )?;
+    let id = n.id;
+    e.manual(vec![Op::Create(n)]).map_err(Error::other)?;
+    e.edit(crate::Edit::Opacity(70)).unwrap();
+    save(&e, Mode::Save)?;
+    writer
+        .keep(e.project(), crate::storage::past::Reason::BeforeRestore)
+        .recv()
+        .unwrap()?;
+    let past = writer.past();
+    let points = past.list()?;
+    let earlier = points
+        .iter()
+        .filter_map(|p| past.read(&p.id, e.project()).ok())
+        .rfind(|p| p.layers[0].opacity == 255 && p.item(r).is_ok())
+        .expect("曲を足した後の形");
+    assert!(earlier.item(id).is_err());
+    assert!(e.restore_past(earlier).unwrap().is_empty());
+    assert_eq!(e.project().layers[0].opacity, 255);
+    assert_eq!(label(e.project().item(id).unwrap(), "memo"), "雨の前");
+    song::source(e.project().item(r).unwrap())?;
+    save(&e, Mode::Save)
+}

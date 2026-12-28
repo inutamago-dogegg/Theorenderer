@@ -209,7 +209,9 @@ impl Doc {
         if s.view.mode().small() {
             return "縮小表示".into();
         }
-        let zoom = if self.screen_id() == "compare" {
+        let zoom = if self.screen_id() == "past" {
+            self.past.zoom()
+        } else if self.screen_id() == "compare" {
             s.zoom()
         } else {
             s.view
@@ -233,7 +235,7 @@ impl Doc {
             p,
             None,
             (
-                p.selected_stage(),
+                pictures::Source::Item(p.selected_stage()),
                 self.state.compare.view.revision,
                 p.workspace.time,
             ),

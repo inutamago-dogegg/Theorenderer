@@ -81,7 +81,11 @@ impl Load {
 }
 
 // 平面の層だけでは、くり抜いた所から見える球や空が一覧で消える。
-fn scene_card(renderer: &render::Renderer, p: &Project, size: [usize; 2]) -> Option<ColorImage> {
+pub(super) fn scene_card(
+    renderer: &render::Renderer,
+    p: &Project,
+    size: [usize; 2],
+) -> Option<ColorImage> {
     let (w, h) = p.size();
     let rgba = renderer.frame(p, p.workspace.time).ok()?;
     let frame = image::RgbaImage::from_raw(w, h, rgba)?;

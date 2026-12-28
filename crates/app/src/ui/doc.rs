@@ -116,6 +116,7 @@ pub(super) struct Doc {
     pub texture: Option<TextureId>,
     pub error: String,
     pub(super) writer: Writer,
+    pub(super) past: compare::past::History,
     pending: VecDeque<(Mode, u64, Receipt, Option<Project>)>,
     pub(super) revision: u64,
     pub needs_write: bool,
@@ -156,6 +157,7 @@ impl Doc {
         Self::with_writer(path, p, recovered, writer)
     }
     pub fn with_writer(path: PathBuf, p: Project, recovered: bool, writer: Writer) -> Self {
+        writer.set_past_offset(local_parts(SystemTime::now()).1);
         let layout = &p.workspace.layout;
         let hand = layout["hand"].as_bool().unwrap_or(false);
         let dock =
@@ -213,6 +215,7 @@ impl Doc {
             texture: None,
             error: String::new(),
             pending: VecDeque::new(),
+            past: Default::default(),
             revision: 0,
             needs_write: false,
             saved: false,
@@ -304,6 +307,9 @@ impl Doc {
             saved.workspace.selected = selected
         }
         self.editor.restore(saved);
+        self.did_restore();
+    }
+    pub(super) fn did_restore(&mut self) {
         self.state.selection.clear();
         self.state.groups.clear();
         self.changed();
@@ -368,7 +374,8 @@ impl Doc {
         self.state.scene.save_view(&mut layout);
         layout["selection"] = serde_json::json!(self.state.selection);
         layout["scene"] = (self.screen_id() == "scene"
-            || (matches!(self.screen_id(), "compare" | "references") && self.state.return_scene))
+            || (matches!(self.screen_id(), "compare" | "references" | "past")
+                && self.state.return_scene))
             .into();
         layout
     }
@@ -428,7 +435,23 @@ impl Doc {
         }
     }
     pub fn waiting(&self) -> bool {
-        !self.pending.is_empty()
+        !self.pending.is_empty() || self.past.waiting()
+    }
+    // 保存の返事の後も、前の形を残し終わるまでは作品を閉じない。
+    pub(super) fn keeping(&self) -> bool {
+        self.past.keeping() || self.writer.past().keeping()
+    }
+    pub(super) fn can_restore_past(&self) -> bool {
+        self.pending.is_empty() && self.hands_free()
+    }
+    /// 筆やドラッグの途中ではない。
+    pub(super) fn hands_free(&self) -> bool {
+        !self.painting
+            && self.drag_layer.is_none()
+            && self.brush_drag.is_none()
+            && self.state.owner.is_none()
+            && !self.state.compare.dragging()
+            && !self.previewing()
     }
     #[cfg(test)]
     pub(super) fn wait_for_reference_save(&mut self, receipt: Receipt) {
@@ -524,7 +547,13 @@ impl Doc {
             }
             self.pending.pop_front();
         }
-        if self.waiting() {
+        self.poll_past(ctx);
+        if self.error.is_empty()
+            && let Some(msg) = self.writer.take_past_notice()
+        {
+            self.error = msg;
+        }
+        if self.waiting() || self.keeping() {
             ctx.request_repaint_after(Duration::from_millis(20))
         }
     }
@@ -608,7 +637,7 @@ impl Doc {
     }
     pub fn body(&mut self, ui: &mut Ui) {
         references::poll(self, ui);
-        if self.screen_id() == "compare" {
+        if matches!(self.screen_id(), "compare" | "past") {
             self.screen(ui);
             return;
         }
@@ -768,7 +797,7 @@ impl Doc {
                 }
             }
             ui.separator();
-            if self.screen_id() != "compare" {
+            if !matches!(self.screen_id(), "compare" | "past") {
                 let ask = ui.button("AIに頼む");
                 #[cfg(feature = "replay")]
                 replay::mark("AIに頼む", &ask);
@@ -780,6 +809,16 @@ impl Doc {
                 scene::add_menu(self, ui);
             }
             self.state.compare.view.menu(ui, self.state.motion.open);
+            if self.screen_id() == "past" {
+                if ui
+                    .button("全体を表示")
+                    .on_hover_text(bindings::label(ui.ctx(), "fit"))
+                    .clicked()
+                {
+                    self.past.fit();
+                }
+                return;
+            }
 
             if self.screen_id() == "compare" {
                 self.state.compare.toolbar(ui);

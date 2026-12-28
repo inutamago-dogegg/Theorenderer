@@ -2,6 +2,7 @@ use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 use theo_core::{Addr, Grant, Id as Object, Item, Kind, Op, Origin, Value, fields};
 mod ask;
+pub(super) mod past;
 mod pictures;
 pub(super) use ask::consult;
 mod view;
@@ -32,6 +33,7 @@ pub(super) struct State {
 }
 pub(super) fn register(r: &mut Registry) {
     r.screen("compare", "案を比べる", show);
+    r.screen("past", "前の形", past::show);
 }
 fn name(p: &Project, id: Object) -> String {
     match p.read_value(&id.at("name")) {
@@ -290,7 +292,12 @@ impl State {
                 }),
             ),
             &right,
-            (id, revision, d.editor.project().workspace.time),
+            (
+                pictures::Source::Item(id),
+                revision,
+                d.editor.project().workspace.time,
+            ),
+            ["本編".into(), name(&p, id)],
             self.focus.as_ref(),
             &mut self.view,
         );
@@ -694,6 +701,7 @@ impl State {
             },
         );
         if let Some(choices) = take {
+            d.keep_before_ai(choices.keys().copied());
             match d.editor.accept_together(&choices) {
                 Ok(()) => {
                     d.changed();
