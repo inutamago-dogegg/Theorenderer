@@ -338,8 +338,7 @@ fn earlier_picture_comes_back_and_the_song_stays() -> Result<()> {
     let earlier = points
         .iter()
         .filter_map(|p| past.read(&p.id, e.project()).ok())
-        .filter(|p| p.layers[0].opacity == 255 && p.item(r).is_ok())
-        .next_back()
+        .rfind(|p| p.layers[0].opacity == 255 && p.item(r).is_ok())
         .expect("曲を足した後の形");
     assert!(earlier.item(id).is_err());
     assert!(e.restore_past(earlier).unwrap().is_empty());
