@@ -138,7 +138,7 @@ impl Doc {
         }
     }
 
-    pub(super) fn finish_sample(&mut self, gpu: Option<&Gpu>, ctx: &egui::Context) {
+    pub(super) fn finish_sample(&mut self, gpu: Option<&Gpu>, ctx: &Context) {
         if let Some((x, y)) = self.state.drawing.sample_at.take()
             && let Some(g) = gpu
         {

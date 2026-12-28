@@ -3099,12 +3099,12 @@ mod tests {
         assert_eq!(bounds(h.state().doc.as_ref().unwrap()), pose);
         let stopped = h.state().doc.as_ref().unwrap().displayed().workspace.time;
         h.get_by_label("ここから動かす").click();
+        // GPUがない時は、ほかの描画が空くまで前の絵が残る。
         wait(&mut h, |s| {
-            s.doc.as_ref().unwrap().displayed().workspace.time > stopped
+            let d = s.doc.as_ref().unwrap();
+            d.displayed().workspace.time > stopped && bounds(d).0.y > pose.0.y
         });
         let p = h.state().doc.as_ref().unwrap().displayed();
-        assert!(p.workspace.time > stopped);
-        assert!(bounds(h.state().doc.as_ref().unwrap()).0.y > pose.0.y);
         let start = p.item(id).unwrap().values["motionStart"].number().unwrap();
         assert!((stopped - start - held).abs() < 1e-6);
         h.get_by_label("作品を止める").click();
