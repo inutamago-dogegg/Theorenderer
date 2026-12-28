@@ -393,7 +393,9 @@ impl Project {
             .any(|l| l.clip || l.mask.is_some() || l.blend != Blend::Normal)
         {
             let frame = evaluate(self, stage, self.workspace.time.into(), &mut cache).ok()?;
-            region::composite(self, stage, frame).ok()?
+            region::Composite::around(x, y)
+                .update(self, stage, frame)
+                .ok()?
         } else {
             BTreeMap::new()
         };
