@@ -1,13 +1,13 @@
 use crate::{Error, Info};
 use std::{
     fs::File,
-    io::{ErrorKind, Read, Seek, SeekFrom},
+    io::{ErrorKind, Read, Seek},
     path::Path,
 };
 use symphonia::{
     core::{
         audio::SampleBuffer,
-        codecs::{CODEC_TYPE_MP3, CODEC_TYPE_VORBIS, Decoder},
+        codecs::{CODEC_TYPE_AAC, CODEC_TYPE_MP3, CODEC_TYPE_OPUS, CODEC_TYPE_VORBIS, Decoder},
         errors::Error as DecodeError,
         formats::{FormatOptions, FormatReader, SeekMode, SeekTo},
         io::MediaSourceStream,
@@ -26,65 +26,13 @@ fn title(mut m: Metadata<'_>) -> Option<String> {
 }
 fn error(e: DecodeError) -> Error {
     match e {
-        DecodeError::Unsupported(_) => Error::Unsupported,
+        DecodeError::Unsupported(_) => Error::Unsupported {
+            format: "Audio",
+            duration: None,
+        },
         DecodeError::IoError(e) => e.into(),
         _ => Error::Corrupt,
     }
-}
-
-// MP4 の音声トラックの編集リストだけを見る。曲本体(mdat)は読み飛ばす。
-fn boxes(f: &mut File, mut pos: u64, end: u64, depth: u8) -> Result<u64, Error> {
-    let mut skip = 0;
-    let mut tracks = 0;
-    while end.saturating_sub(pos) >= 8 && depth < 8 {
-        f.seek(SeekFrom::Start(pos))?;
-        let mut h = [0; 8];
-        f.read_exact(&mut h)?;
-        let mut start = pos + 8;
-        let size = match u32::from_be_bytes(h[..4].try_into().unwrap()) {
-            0 => end - pos,
-            1 => {
-                let mut b = [0; 8];
-                f.read_exact(&mut b)?;
-                start += 8;
-                u64::from_be_bytes(b)
-            }
-            n => n as u64,
-        };
-        let next = pos
-            .checked_add(size)
-            .filter(|n| *n >= start && *n <= end)
-            .ok_or(Error::Corrupt)?;
-        match &h[4..] {
-            b"moov" | b"trak" | b"edts" | b"mdia" | b"minf" | b"stbl" => {
-                if &h[4..] == b"trak" {
-                    tracks += 1;
-                }
-                skip = skip.max(boxes(f, start, next, depth + 1)?)
-            }
-            b"stsd" if next - start >= 8 => {
-                boxes(f, start + 8, next, depth + 1)?;
-            }
-            b"enca" | b"drms" => return Err(Error::Protected),
-            b"elst" if next - start >= 16 => {
-                let mut b = [0; 24];
-                let len = (next - start).min(24) as usize;
-                f.read_exact(&mut b[..len])?;
-                if b[4..8] == 1u32.to_be_bytes() {
-                    let offset = match b[0] {
-                        0 => i32::from_be_bytes(b[12..16].try_into().unwrap()) as i64,
-                        1 if len == 24 => i64::from_be_bytes(b[16..].try_into().unwrap()),
-                        _ => 0,
-                    };
-                    skip = offset.max(0) as u64;
-                }
-            }
-            _ => {}
-        }
-        pos = next;
-    }
-    // 別トラックの編集時刻で曲の先頭を切らない。
-    Ok(if tracks > 1 { 0 } else { skip })
 }
 
 pub(crate) struct Reader {
@@ -97,6 +45,7 @@ pub(crate) struct Reader {
     pub pos: u64,
     skip: u64,
     approx: bool,
+    format_name: &'static str,
 }
 impl Reader {
     pub fn open(path: &Path) -> Result<Self, Error> {
@@ -105,7 +54,11 @@ impl Reader {
         let mut h = [0; 12];
         let n = f.read(&mut h)?;
         let mp4 = n >= 8 && &h[4..8] == b"ftyp";
-        let skip = if mp4 { boxes(&mut f, 0, len, 0)? } else { 0 };
+        let edit = if mp4 {
+            crate::mp4::Edit::read(&mut f, len)?
+        } else {
+            Default::default()
+        };
         f.rewind()?;
         let options = FormatOptions {
             enable_gapless: true,
@@ -118,46 +71,97 @@ impl Reader {
                 &options,
                 &Default::default(),
             )
-            .map_err(|_| {
-                if mp4
-                    || h.starts_with(b"RIFF")
-                    || h.starts_with(b"fLaC")
-                    || h.starts_with(b"OggS")
-                    || h.starts_with(b"ID3")
-                {
-                    Error::Corrupt
-                } else {
-                    Error::Unsupported
-                }
+            .map_err(|e| match e {
+                // Symphonia 0.5.5 は形式不明や data の欠落にも Unsupported を返す。
+                DecodeError::Unsupported(
+                    "wav: unsupported wave format" | "wav: unsupported fmt_ext sub-type",
+                ) => Error::Unsupported {
+                    format: "WAV",
+                    duration: None,
+                },
+                DecodeError::IoError(e) => e.into(),
+                _ => Error::Corrupt,
             })?;
         let title = p
             .metadata
             .get()
             .and_then(title)
             .or_else(|| title(p.format.metadata()));
-        let (t, decoder) = p
-            .format
-            .tracks()
-            .iter()
-            .find_map(|t| {
-                get_codecs()
-                    .make(&t.codec_params, &Default::default())
-                    .ok()
-                    .map(|d| (t, d))
-            })
-            .ok_or(Error::Unsupported)?;
+        let mut selected = None;
+        let mut failure = Error::Corrupt;
+        for t in p.format.tracks() {
+            let c = &t.codec_params;
+            let duration = edit.duration().or_else(|| {
+                let rate = c.sample_rate.filter(|&r| r > 0)?;
+                Info {
+                    rate,
+                    channels: 0,
+                    frames: if c.codec == CODEC_TYPE_OPUS && h.starts_with(b"OggS") {
+                        // Oggの終端時刻にはOpusHeadの先頭余白が含まれる。
+                        // 1ページの曲ではSymphoniaのdelayは末尾の詰め物で上書きされる。
+                        let head = c.extra_data.as_deref()?.get(10..12)?;
+                        let skip = u16::from_le_bytes([head[0], head[1]]);
+                        c.n_frames?.checked_sub(u64::from(skip))
+                    } else {
+                        c.n_frames
+                    },
+                    title: None,
+                }
+                .duration()
+            });
+            if c.codec == CODEC_TYPE_OPUS {
+                return Err(Error::Unsupported {
+                    format: "Opus",
+                    duration,
+                });
+            }
+            if c.codec == CODEC_TYPE_AAC && c.extra_data.as_deref().is_some_and(he_aac) {
+                return Err(Error::Unsupported {
+                    format: "HE-AAC",
+                    duration,
+                });
+            }
+            match get_codecs().make(c, &Default::default()) {
+                Ok(decoder) => {
+                    selected = Some((t, decoder));
+                    break;
+                }
+                Err(DecodeError::Unsupported(_)) => {
+                    failure = Error::Unsupported {
+                        format: if c.codec == CODEC_TYPE_AAC {
+                            "AAC"
+                        } else if mp4 {
+                            "M4A"
+                        } else if h.starts_with(b"OggS") {
+                            "Ogg"
+                        } else if h.starts_with(b"RIFF") {
+                            "WAV"
+                        } else {
+                            "Audio"
+                        },
+                        duration,
+                    }
+                }
+                Err(e) => return Err(error(e)),
+            }
+        }
+        let (t, decoder) = selected.ok_or(failure)?;
         let id = t.id;
         let c = &t.codec_params;
         let rate = c.sample_rate.filter(|r| *r > 0).ok_or(Error::Corrupt)?;
-        // パケット時刻をそのまま標本番号として扱える曲に限る。
         if mp4
             && c.time_base
                 .is_some_and(|tb| u64::from(tb.numer) * u64::from(rate) != u64::from(tb.denom))
         {
-            return Err(Error::Unsupported);
+            return Err(Error::Unsupported {
+                format: "M4A",
+                duration: edit.duration(),
+            });
         }
+        let (skip, frames) = edit.bounds(rate, c.n_frames);
+        let codec = c.codec;
         let approx = c.codec == CODEC_TYPE_MP3 && c.delay.is_none();
-        let frames = c.n_frames.map(|n| n.saturating_sub(skip));
+
         let info = Info {
             rate,
             channels: c.channels.map_or(0, |c| c.count()),
@@ -177,6 +181,7 @@ impl Reader {
                 )
                 .map_err(error)?;
         }
+
         let mut r = Self {
             info,
             format: p.format,
@@ -187,6 +192,9 @@ impl Reader {
             pos: 0,
             skip,
             approx,
+            format_name: get_codecs()
+                .get_codec(codec)
+                .map_or("Audio", |d| d.short_name),
         };
         if !r.load(0)? {
             return Err(Error::Corrupt);
@@ -208,7 +216,13 @@ impl Reader {
             if p.track_id() != self.id {
                 continue;
             }
-            let b = self.decoder.decode(&p).map_err(error)?;
+            let b = self.decoder.decode(&p).map_err(|e| match e {
+                DecodeError::Unsupported(_) => Error::Unsupported {
+                    format: self.format_name,
+                    duration: self.info.duration(),
+                },
+                other => error(other),
+            })?;
             let channels = b.spec().channels.count();
             if channels == 0
                 || (self.info.channels != 0 && channels != self.info.channels)
@@ -224,7 +238,11 @@ impl Reader {
             let mut buf = SampleBuffer::<f32>::new(b.capacity() as u64, *b.spec());
             buf.copy_interleaved_ref(b);
             self.data.clear();
-            self.data.extend_from_slice(buf.samples());
+            self.data.extend(
+                buf.samples()
+                    .iter()
+                    .map(|&x| if x.is_finite() { x } else { 0.0 }),
+            );
             self.offset = drop as usize * channels;
             return Ok(true);
         }
@@ -268,4 +286,19 @@ impl Reader {
     pub fn bytes(&self) -> usize {
         self.data.capacity() * 4
     }
+}
+
+// AudioSpecificConfig の明示的な SBR / PS と、後方互換の syncExtension。
+fn he_aac(data: &[u8]) -> bool {
+    let Some(&first) = data.first() else {
+        return false;
+    };
+    if matches!(first >> 3, 5 | 29) {
+        return true;
+    }
+    // 0x2b7 (11 bit), extensionAudioObjectType=5 (5 bit), sbrPresentFlag=1。
+    data.windows(3).any(|w| {
+        let bits = u32::from_be_bytes([0, w[0], w[1], w[2]]);
+        (0..8).any(|shift| (bits >> shift) & 0x1ffff == (0x2b7 << 6 | 5 << 1 | 1))
+    })
 }

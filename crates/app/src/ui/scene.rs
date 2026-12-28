@@ -120,6 +120,58 @@ fn insert(d: &mut Doc, item: Item, replace: Option<Obj>) {
 pub(super) fn insert_generated(d: &mut Doc, item: Item, ops: Vec<Op>) {
     insert_with(d, item, None, ops)
 }
+fn covers_paper(p: &Project, layer: &Layer) -> bool {
+    if !layer.visible || layer.opacity != 255 || layer.mask.is_some() {
+        return false;
+    }
+    let (w, h) = layer.dot_size(p.size()).unwrap_or(p.size());
+    match &layer.content {
+        Content::Raster => {
+            let side = theo_core::SIDE;
+            (0..h.div_ceil(side)).all(|y| {
+                (0..w.div_ceil(side)).all(|x| {
+                    let key = (u64::from(y) << 32) | u64::from(x);
+                    layer.tiles().get(&key).is_some_and(|tile| {
+                        tile.chunks_exact(side as usize)
+                            .take((h - y * side) as usize)
+                            .all(|row| {
+                                row.iter()
+                                    .take((w - x * side) as usize)
+                                    .all(|c| c[3] == 255)
+                            })
+                    })
+                })
+            })
+        }
+        Content::Vector(lines) if lines.iter().any(|l| l.closed && l.fill.is_some()) => {
+            theo_core::drawing::raster(lines, w, h)
+                .iter()
+                .all(|c| c[3] == 255)
+        }
+        _ => false,
+    }
+}
+
+fn behind_drawing(p: &Project, mut index: usize) -> Option<usize> {
+    let layers = p.layers();
+    let drawing = layers.get(index)?;
+    match &drawing.content {
+        Content::Raster if !drawing.tiles().is_empty() => {}
+        Content::Vector(lines) if !lines.is_empty() => {}
+        _ => return None,
+    }
+    // 切り抜きの途中に3Dを挟むと、直下の絵を参照できなくなる。
+    loop {
+        let layer = &layers[index];
+        if !layer.clip {
+            return (!covers_paper(p, layer)).then_some(index);
+        }
+        index = layers[..index]
+            .iter()
+            .rposition(|l| l.stage == drawing.stage && l.parent == drawing.parent)?;
+    }
+}
+
 fn insert_with(d: &mut Doc, mut item: Item, replace: Option<Obj>, mut ops: Vec<Op>) {
     let p = d.editor.project();
     let s = p.selected_stage();
@@ -153,19 +205,21 @@ fn insert_with(d: &mut Doc, mut item: Item, replace: Option<Obj>, mut ops: Vec<O
         apply(d, ops, vec![old]);
         return;
     }
-    if !p
+    let mut resume = None;
+    let new_scene = !p
         .layers_in(s)
-        .any(|l| matches!(l.content, Content::Scene3D))
-    {
-        ops.push(Op::Layer(
-            Box::new(Layer::screen(
-                p.next_id(Kind::Layer).1,
-                s,
-                "3D".into(),
-                Content::Scene3D,
-            )),
-            p.layers().len(),
-        ));
+        .any(|l| matches!(l.content, Content::Scene3D));
+    if new_scene {
+        let mut layer = Layer::screen(p.next_id(Kind::Layer).1, s, "3D".into(), Content::Scene3D);
+        let mut at = p.layers().len();
+        if id.0 == Kind::Object
+            && let Some(index) = behind_drawing(p, d.selected_index())
+        {
+            at = index;
+            layer.parent = p.layers()[index].parent;
+            resume = Some((layer.id, p.workspace.selected));
+        }
+        ops.push(Op::Layer(Box::new(layer), at));
     }
     if p.item(s).ok().and_then(|i| i.link("camera")).is_none() && id.0 != Kind::Camera {
         let cam = p.next_id(Kind::Camera);
@@ -204,6 +258,9 @@ fn insert_with(d: &mut Doc, mut item: Item, replace: Option<Obj>, mut ops: Vec<O
     }
     d.state.screen = Some("scene");
     apply(d, ops, vec![id]);
+    if new_scene && d.displayed().item(id).is_ok() {
+        d.state.scene.resume_drawing = resume;
+    }
     if d.error == NEED_OBJECT && d.displayed().item(id).is_ok() {
         d.error.clear();
     }
@@ -246,17 +303,32 @@ fn import_map(d: &mut Doc, path: PathBuf, targets: Vec<theo_core::Addr>) {
     })
 }
 fn imported(d: &mut Doc, input: incoming::Input, _: Pos2) {
-    place_asset(d, input, None)
+    match input {
+        incoming::Input::File(path) => {
+            d.import_checked(path, "glb", jobs::Import::Model, |_| Ok(()))
+        }
+        asset @ incoming::Input::Asset(_) => place_asset(d, asset, None),
+        _ => {}
+    }
+}
+pub(super) fn place_model(d: &mut Doc, ops: Vec<Op>) {
+    let [Op::Imported(item, _)] = ops.as_slice() else {
+        return;
+    };
+    let obj = model_object(d.editor.project(), item.id, name(item));
+    insert_with(d, obj, None, ops);
+}
+fn model_object(p: &Project, asset: Obj, title: &str) -> Item {
+    Item::new(p.next_id(Kind::Object), Some(p.selected_stage()))
+        .with("name", Value::Text(title.into()))
+        .with("shape", Value::Choice("glb".into()))
+        .with("model", Value::Ref(Some(asset)))
 }
 fn place_asset(d: &mut Doc, input: incoming::Input, old: Option<Obj>) {
     if let incoming::Input::Asset(asset) = input {
         let p = d.editor.project();
         let title = p.item(asset).map(name).unwrap_or("立体");
-        let obj = Item::new(p.next_id(Kind::Object), Some(p.selected_stage()))
-            .with("name", Value::Text(title.into()))
-            .with("shape", Value::Choice("glb".into()))
-            .with("model", Value::Ref(Some(asset)));
-
+        let obj = model_object(p, asset, title);
         insert(d, obj, old);
     }
 }
@@ -464,6 +536,8 @@ pub(super) fn copies(d: &mut Doc, delete: bool) {
 pub struct State {
     panel: usize,
     pub(super) previous: Vec<Obj>,
+    // 新しい3Dの層と、筆に戻る先。切り抜きの土台とは限らない。
+    pub(super) resume_drawing: Option<(u64, u64)>,
     scope: usize,
     pub(super) audition: Option<usize>,
     image: Option<(Vec<Obj>, &'static str)>,
@@ -500,12 +574,15 @@ impl State {
             "orbit":self.orbit.map(|m|m.to_cols_array()),
             "focus":self.focus.map(|v|v.to_array()),
             "previous":self.previous,
+            "resumeDrawing":self.resume_drawing,
         });
     }
     pub(super) fn load_view(&mut self, layout: &serde_json::Value) {
         let view = &layout["sceneView"];
         self.side = view["side"].as_bool().unwrap_or(false);
         self.previous = serde_json::from_value(view["previous"].clone()).unwrap_or_default();
+        self.resume_drawing =
+            serde_json::from_value(view["resumeDrawing"].clone()).unwrap_or_default();
         self.orbit = serde_json::from_value::<[f32; 16]>(view["orbit"].clone())
             .ok()
             .map(|a| Mat4::from_cols_array(&a))
@@ -1322,13 +1399,16 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
                     import_map(d, path, ids.iter().map(|id| id.at(key)).collect());
                 }
             } else if let Some(path) = path {
-                let old = d.state.scene.replacing.take();
-                d.import_file(
-                    path,
-                    "glb",
-                    move |d, input, _| place_asset(d, input, old),
-                    Pos2::ZERO,
-                )
+                if let Some(old) = d.state.scene.replacing.take() {
+                    d.import_file(
+                        path,
+                        "glb",
+                        move |d, input, _| place_asset(d, input, Some(old)),
+                        Pos2::ZERO,
+                    )
+                } else {
+                    imported(d, incoming::Input::File(path), Pos2::ZERO)
+                }
             } else {
                 d.state.scene.replacing = None
             }
@@ -2344,6 +2424,68 @@ mod tests {
         out
     }
     #[test]
+    fn ball_behind_clipped_ink_keeps_the_group_and_brush_target() {
+        let mut d = doc(Project::new("組".into(), 32, 24).unwrap());
+        let stage = d.displayed().selected_stage();
+        d.editor.begin([10., 10.]).unwrap();
+        d.editor.line([22., 10.]).unwrap();
+        d.editor.finish(false);
+        let folder = Layer::screen(2, stage, "組".into(), Content::Folder);
+        let mut ink = Layer::screen(3, stage, "線".into(), Content::Raster);
+        ink.parent = Some(folder.uid());
+        ink.clip = true;
+        let base = d.displayed().layers()[0].uid();
+        d.apply_ops(vec![
+            Op::Set(base.at("parent"), Value::Ref(Some(folder.uid()))),
+            Op::Layer(Box::new(folder), 1),
+            Op::Layer(Box::new(ink), 1),
+        ]);
+        d.editor.begin([12., 10.]).unwrap();
+        d.editor.line([20., 10.]).unwrap();
+        d.editor.finish(false);
+        let ball = d.displayed().next_id(Kind::Object);
+        insert(
+            &mut d,
+            Item::new(ball, Some(stage)).with("shape", Value::Choice("sphere".into())),
+            None,
+        );
+        let layers = d.displayed().layers();
+        assert_eq!(layers[0].content, Content::Scene3D);
+        assert_eq!(layers[0].parent, Some(layers[3].uid()));
+        assert_eq!(layers[1].uid(), base);
+        assert!(layers[2].clip);
+        assert_eq!(d.selection(), [ball]);
+        d.activate(REG.tools.iter().find(|tool| tool.key == Key::B).unwrap());
+        assert_eq!(d.selection(), [Obj(Kind::Layer, 3)]);
+        d.history(true);
+        assert_eq!(d.selection(), [Obj(Kind::Layer, 3)]);
+        assert_eq!(d.displayed().layers()[0].uid(), base);
+        d.history(false);
+        let scene = d.displayed().layers()[0].uid();
+        d.select([scene]);
+        d.visit("scene");
+        d.activate(REG.tools.iter().find(|tool| tool.key == Key::B).unwrap());
+        assert_eq!(d.selection(), [Obj(Kind::Layer, 3)]);
+    }
+
+    #[test]
+    fn ball_stays_in_front_of_solid_paint() {
+        let mut d = doc(Project::new("紙".into(), 16, 12).unwrap());
+        d.editor.workspace().brush.diameter = 64.;
+        d.editor.begin([8., 6.]).unwrap();
+        d.editor.finish(false);
+        assert!((0..12).all(|y| (0..16).all(|x| d.displayed().layers()[0].pixel(x, y)[3] == 255)));
+        let ball = d.displayed().next_id(Kind::Object);
+        let stage = d.displayed().selected_stage();
+        insert(
+            &mut d,
+            Item::new(ball, Some(stage)).with("shape", Value::Choice("sphere".into())),
+            None,
+        );
+        assert_eq!(d.displayed().layers()[1].content, Content::Scene3D);
+    }
+
+    #[test]
     fn glb_drop_and_reopen() {
         let mut d = doc(Project::new("持ち込み".into(), 640, 360).unwrap());
         let ctx = Context::default();
@@ -2382,6 +2524,11 @@ mod tests {
         assert_eq!(selected(&d).len(), 1, "{}", d.error);
         let id = selected(&d)[0];
         let asset = d.displayed().item(id).unwrap().link("model").unwrap();
+        d.history(true);
+        assert!(d.displayed().item(id).is_err());
+        assert!(d.displayed().item(asset).is_err());
+        assert_eq!(d.displayed().layers().len(), 1);
+        d.history(false);
         d.apply_ops(vec![
             Op::Set(id.at("motionClip"), Value::Number(1.)),
             Op::Set(id.at("motionHold"), Value::Number(0.5)),
