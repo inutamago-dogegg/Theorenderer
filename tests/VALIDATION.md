@@ -235,6 +235,24 @@ AIに送る絵を選ぶときは、`reference_attachment_requires_confirmation_a
 
 `cargo test -p theo-song` で自作の5形式、途中で切れたファイル、出力の代役、逆位相の波形と中止を調べる。実機は開かない。10分の波は [測定手順](../docs/tasks/song-parts.md) に従い、先頭と598秒で目印が1ミリ秒以内に収まり、波形計算のヒープ増加が32 MiB未満かを調べる。全OSで未実行、未測定。
 
+## 絵を変えて戻す画面試験
+
+同じ絵に手を入れた後、残したい線や動きが変わっていないかを次の操作で調べる。2026-12-29、Windows の WARP で実行。組み立てを除き、`ui::scene::` の22件は並べて69〜72秒、`one_picture_roundtrip` は42秒、`join_picture` は38秒、`nodes_height` は10秒。同じ `ui::scene::` は四回のうち一回、途中で試験のプログラムがアクセス違反(0xc0000005)で終わり、続けた三回はすべて通った。原因は分かっていない。
+
+|変更前の試験|作る人ができること（変更前後で共通）|変更後の試験|
+|---|---|---|
+|scene_screen、join_picture|天窓海岸を開く。物を動かすと絵が変わり、取り消して作業視点を変えても元の絵を出力できる。完成画面に戻れる|scene_screen|
+|scene_screen|夕方の光で絵が変わる。個別色を使い、共有色に戻せる|scene_evening_light、scene_shared_color|
+|scene_screen|カーソルを合わせた「輪郭光」が追加前に試せ、離すと元に戻る。二つ重ね、順を変え、一つを止め、全部外すと元の絵になる|scene_effects|
+|scene_screen|平行投影と透視を切り替える。3Dの層を残して層と箱を足す|scene_projection、scene_layer_order|
+|scene_screen|GLBで読めなかった部分を確認し、選んだ動きを途中で止めてその姿勢から再開する|scene_glb_pose|
+|scene_screen|狭くても設定を開き効果を押せる|scene_narrow_controls|
+|nodes_height|高さに波をつなぎ、外して元の高さに戻す。取り消しとやり直しができる。狭くても高さから接続点を開ける|nodes_height|
+|join_picture|球への加筆、GLB、キーと再生、波と手直しを組み合わせる。資料の色を試し、動画を送り、模擬案の一部を採って戻し、再開できる。格子の式を変え、PNGと保存後の絵を照合できる|join_picture|
+|one_picture_roundtrip|白紙と資料を並べ、線と球を重ね、節目から動きをずらす。二案を比べ、本編を動画にし、閉じて開いても絵・時刻・動き・案・範囲が同じ。狭い幅で範囲を末尾に合わせられる|one_picture_roundtrip|
+
+海岸以外の3D操作には320×200の球、白紙には320×180を使う。動画は186枚のまま。途中の画面の保存と比較用の画像の合成は行わない。文書に載せる画像の更新は[3Dの画面](../docs/tasks/f1-3d.md)を参照。
+
 ## 線を残して球を置く（D86）
 
 draw_over_new_ball_and_continue は320×200の白紙に赤い線を引き、球を置いた中央とBで描き足した部分の画素を調べる。加筆を取り消し、次の一回で球と3Dの層が消えて元の層が選ばれることを確認する。ball_behind_clipped_ink_keeps_the_group_and_brush_target は球の追加を取り消してやり直した後も、3Dの層からBで組の中の切り抜いた線に戻る。ball_stays_in_front_of_solid_paint は全面を塗った紙の前に球を置く。glb_drop_and_reopen では取り込んだ立体も一度で戻す。いずれも未実行。

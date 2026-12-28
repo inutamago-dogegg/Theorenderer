@@ -67,7 +67,7 @@ AIに資料を一コマだけ見せるには、作品画面で「AIに頼む」�
 
 ## 開発
 
-白紙から動画の書き出しと再開までを調べる試験は `one_picture_roundtrip` です。模擬の返事を使い、操作を試した絵、途中の画面、動画は `target/tmp/`、従来の二枚の操作記録は `target/walkthrough/` に出します。
+白紙から動画の書き出しと再開までを調べる試験は `one_picture_roundtrip` です。模擬の返事を使い、作品と動画を `target/tmp/` に出します。従来の二枚の操作記録は `target/walkthrough/` に出します。画面試験で確かめる操作は[試験の対応表](tests/VALIDATION.md#絵を変えて戻す画面試験)にまとめています。
 
 Rust(2024 edition)と、WindowsではVisual StudioのC++ビルドツールが要ります。描画はWindowsでDirect3D 12、LinuxでVulkan、MacでMetalを使います。動画は、WindowsとMacではOSの機能で開き、Linuxと、OSが開けない形式ではFFmpegを使います(macOS 13以前では、作品に入れた動画にもFFmpegが要ります)。試験にもFFmpegが要ります。アプリのビルドとワークスペース全体の試験には Rust 1.88 以上、Linux（Debian、Ubuntu）では `libasound2-dev` と `pkg-config` が要ります。
 
@@ -79,6 +79,8 @@ cargo test --workspace --locked
 ```
 
 GitHub の全試験では、普段使う資料棚に試験の絵が混ざらないよう、`target/tmp` 内にプロセスごとの資料棚を作ります。同時編集の試験だけは、二つの子プロセスに同じ一時棚を渡します。
+
+画面の試験で共通の待機処理が時間切れになったときは、失敗した行から、どの操作の結果を待っていたかを確認できます。
 
 作品をコマンドで書き出すときは `theorenderer render <作品フォルダ> --time <秒> --out <png>` を使います。試験の環境と、描画のプログラム(HLSL)を直すときの手順は [試験の結果](tests/VALIDATION.md) にあります。
 
