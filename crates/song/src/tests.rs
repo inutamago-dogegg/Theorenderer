@@ -248,6 +248,40 @@ fn aac_wave_ends_at_the_edit_boundary() {
 }
 
 #[test]
+fn unsupported_wave_is_distinct_from_a_broken_file() {
+    let mut data = fs::read("fixtures/wave.wav").unwrap();
+    let fmt = data.windows(4).position(|w| w == b"fmt ").unwrap();
+    data[fmt + 8..fmt + 10].copy_from_slice(&0x0055u16.to_le_bytes());
+    let path = dir().join("unsupported.wav");
+    fs::write(&path, data).unwrap();
+    assert_eq!(
+        inspect(&path),
+        Err(Error::Unsupported {
+            format: "WAV",
+            duration: None,
+        })
+    );
+}
+
+#[test]
+fn protected_track_keeps_the_listening_range() {
+    let mut data = fs::read("fixtures/wave.m4a").unwrap();
+    let stsd = data.windows(4).position(|w| w == b"stsd").unwrap();
+    let entry = &mut data[stsd + 16..stsd + 20];
+    assert_eq!(entry, b"mp4a");
+    entry.copy_from_slice(b"enca");
+    let path = dir().join("protected.m4a");
+    fs::write(&path, data).unwrap();
+    assert_eq!(
+        inspect(&path),
+        Err(Error::Protected {
+            format: "M4A",
+            duration: Some(Duration::from_millis(500)),
+        })
+    );
+}
+
+#[test]
 fn opus_retains_the_listening_range() {
     assert_eq!(
         inspect(Path::new("fixtures/wave.opus")),

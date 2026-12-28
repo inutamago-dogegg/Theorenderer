@@ -71,7 +71,17 @@ impl Reader {
                 &options,
                 &Default::default(),
             )
-            .map_err(|_| Error::Corrupt)?;
+            .map_err(|e| match e {
+                // Symphonia 0.5.5 は形式不明や data の欠落にも Unsupported を返す。
+                DecodeError::Unsupported(
+                    "wav: unsupported wave format" | "wav: unsupported fmt_ext sub-type",
+                ) => Error::Unsupported {
+                    format: "WAV",
+                    duration: None,
+                },
+                DecodeError::IoError(e) => e.into(),
+                _ => Error::Corrupt,
+            })?;
         let title = p
             .metadata
             .get()
