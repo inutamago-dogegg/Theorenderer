@@ -226,4 +226,4 @@ AIに送る絵を選ぶときは、`reference_attachment_requires_confirmation_a
 
 資料一覧の `references_gallery_png` で自作画像30枚を貼り付け、1280×800 と 620×800 で別々の縮小図を押す。選んだ資料の番号、左上の空の色、縮小図の再利用を確認する。`list_only_shows_last_legacy_version` で感想を変えた二つの番号から新しい一件だけが残ることを確認する。未実行。
 
-白紙からの再開は `one_picture_roundtrip` でMP4の先頭・節目・その後を本編と比べ、再開前後の三枚、動き、二案を照合する。末尾と先頭の往復は `end_matches_the_last_exported_frame` で調べる。[操作手順](../docs/Theorenderer-Walkthrough.md)。未実行。
+白紙からの再開は `one_picture_roundtrip` でMP4の先頭・節目・その後を本編と比べ、再開前後の三枚、動き、二案を照合する。末尾と先頭の往復は `end_matches_the_last_exported_frame` で調べる。[操作手順](../docs/Theorenderer-Walkthrough.md)。WindowsとLinuxで合格。
