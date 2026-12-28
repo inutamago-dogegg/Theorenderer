@@ -192,12 +192,23 @@ impl Gallery {
             b.request_focus();
             self.focus = None;
         }
-        let right = card.contains_pointer() && ui.input(|i| i.pointer.secondary_clicked());
-        if right || b.clicked() {
+        // 右クリックは押した所、「…」とキーはボタンの下に出す。
+        let right = card
+            .contains_pointer()
+            .then(|| {
+                ui.input(|i| {
+                    i.pointer
+                        .secondary_clicked()
+                        .then(|| i.pointer.interact_pos())
+                })
+            })
+            .flatten()
+            .flatten();
+        if right.is_some() || b.clicked() {
             self.menu = Some(Menu {
                 entry: r.entry.clone(),
                 button: b.id,
-                at: b.rect.left_bottom(),
+                at: right.unwrap_or(b.rect.left_bottom()),
                 choice: 0,
                 missing: r.missing(&["project.json"]),
                 fresh: true,
@@ -221,6 +232,16 @@ fn reveal(path: &Path) -> io::Result<()> {
     });
     Ok(())
 }
+/// 知らせの一行に収まるように、長い作品名を縮める。
+fn short(name: &str) -> String {
+    let mut rest = name.chars();
+    let head: String = rest.by_ref().take(15).collect();
+    match rest.next() {
+        Some(last) if rest.next().is_none() => format!("{head}{last}"),
+        Some(_) => format!("{head}…"),
+        None => head,
+    }
+}
 fn move_error(name: &str, e: MoveIssue) -> String {
     let why = match e {
         MoveIssue::Other(e) if e.kind() == io::ErrorKind::WouldBlock => {
@@ -232,9 +253,11 @@ fn move_error(name: &str, e: MoveIssue) -> String {
         MoveIssue::Other(e) => &reason(&e),
         _ => "この場所ではごみ箱が使えません。",
     };
+    let name = short(name);
     format!("「{name}」をごみ箱に移せません。{why}作品は残っています。")
 }
 fn locked(name: &str, action: &str) -> String {
+    let name = short(name);
     format!("「{name}」は別のウィンドウで開いています。閉じてから{action}してください。")
 }
 fn wait(job: &MoveJob) -> works::Outcome {
@@ -303,7 +326,7 @@ impl Studio {
         let items: &[&str] = if m.missing {
             &["場所を選び直す", "一覧から外す"]
         } else {
-            &["名前を変える", "複製", "フォルダーを表示", "ごみ箱に移動"]
+            &["名前を変える", "複製", "フォルダを表示", "ごみ箱に移動"]
         };
         let ctx = ui.ctx();
         let mut action = None;
@@ -327,18 +350,22 @@ impl Studio {
         let popup = Area::new(Id::unique("work-menu"))
             .order(Order::Foreground)
             .fixed_pos(m.at)
+            .constrain_to(ctx.content_rect())
             .show(ctx, |ui| {
                 Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_min_width(165.);
-                    for (n, &label) in items.iter().enumerate() {
-                        let b = ui.selectable_label(n == m.choice, label);
-                        if n == m.choice {
-                            b.request_focus()
+                    ui.set_width(165.);
+                    // 印も押せる所も、行の端から端まで。
+                    ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
+                        for (n, &label) in items.iter().enumerate() {
+                            let b = ui.selectable_label(n == m.choice, label);
+                            if n == m.choice {
+                                b.request_focus()
+                            }
+                            if b.clicked() {
+                                action = Some(label)
+                            }
                         }
-                        if b.clicked() {
-                            action = Some(label)
-                        }
-                    }
+                    });
                 });
             });
         if close
@@ -359,7 +386,7 @@ impl Studio {
         let path = entry.path.clone();
         match action {
             "名前を変える" => self.title.begin(path, entry.name),
-            "フォルダーを表示" => {
+            "フォルダを表示" => {
                 if let Err(e) = reveal(&path) {
                     self.error = reason(&e)
                 }
@@ -380,7 +407,8 @@ impl Studio {
                         job: Job::Copy(handle),
                     }),
                     Err(e) => {
-                        self.error = format!("「{}」を複製できません。{}", entry.name, reason(&e))
+                        self.error =
+                            format!("「{}」を複製できません。{}", short(&entry.name), reason(&e))
                     }
                 }
             }
@@ -415,8 +443,11 @@ impl Studio {
                             self.error = locked(&entry.name, "複製")
                         }
                         Err(e) => {
-                            self.error =
-                                format!("「{}」を複製できません。{}", entry.name, reason(&e))
+                            self.error = format!(
+                                "「{}」を複製できません。{}",
+                                short(&entry.name),
+                                reason(&e)
+                            )
                         }
                     }
                 }
@@ -454,18 +485,35 @@ impl Studio {
             ctx.request_repaint_after(Duration::from_millis(20))
         }
     }
-    pub(super) fn restore_bar(&mut self, ui: &mut Ui, margin: f32) {
-        let Some(r) = &self.gallery.removed else {
+    /// 見出しと一覧の間のすき間に、知らせと「元に戻す」を出す。出ても消えても絵は動かない。
+    pub(super) fn notice_row(&mut self, ui: &mut Ui, margin: f32) {
+        const HEIGHT: f32 = 31.;
+        let mut area = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), HEIGHT));
+        area = area.shrink2(vec2(margin, 0.));
+        ui.add_space(HEIGHT);
+        let removed = self.gallery.removed.as_ref();
+        let (color, text) = if !self.error.is_empty() && self.dialog.is_none() {
+            (RED, self.error.clone())
+        } else if self.list_error {
+            let text = "最近開いた作品の一覧を読み込めません。作品フォルダを開いてください。";
+            (RED, text.into())
+        } else if let Some(r) = removed {
+            let text = format!("「{}」をごみ箱に移動しました", short(&r.card.name));
+            (ui.visuals().text_color(), text)
+        } else {
             return;
         };
-        let undo = ui
-            .horizontal(|ui| {
-                ui.add_space(margin);
-                ui.label(format!("「{}」をごみ箱に移動しました", r.card.name));
-                r.restore.is_some() && ui.button("元に戻す").clicked()
-            })
-            .inner;
-        if undo {
+        let mut row = ui.new_child(
+            UiBuilder::new()
+                .max_rect(area)
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        row.scope(|ui| {
+            ui.set_max_width(area.width() - 80.);
+            ui.add(Label::new(RichText::new(&text).color(color)).truncate())
+                .on_hover_text(&text);
+        });
+        if removed.is_some_and(|r| r.restore.is_some()) && row.button("元に戻す").clicked() {
             self.restore_work();
         }
     }
@@ -485,7 +533,7 @@ impl Studio {
             Err(MoveIssue::Occupied) => {
                 self.error = format!(
                     "元の場所に「{}」と同じ名前の物があります。名前を変えてから、もう一度「元に戻す」を押してください。",
-                    r.card.name
+                    short(&r.card.name)
                 )
             }
             Err(_) => {

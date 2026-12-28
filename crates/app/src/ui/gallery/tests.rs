@@ -72,6 +72,49 @@ fn move_and_retry() {
     );
 }
 
+/// 自分で作った架空の作品一つだけを、本物のごみ箱へ送って戻す。ほかの物は触らず、空にもしない。
+#[test]
+#[ignore = "本物のごみ箱を使うため、手動で流す"]
+fn real_bin_roundtrip() {
+    fn tree(root: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+        let mut found = std::collections::BTreeMap::new();
+        let mut dirs = vec![root.to_path_buf()];
+        while let Some(dir) = dirs.pop() {
+            for f in fs::read_dir(dir).unwrap() {
+                let path = f.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path)
+                } else {
+                    let name = path.strip_prefix(root).unwrap().to_path_buf();
+                    found.insert(name, fs::read(&path).unwrap());
+                }
+            }
+        }
+        found
+    }
+    // 試験の場所はWindowsの長い書き方で、ごみ箱は受け付けない。画面で選ぶ場所と同じ、ふつうの書き方にする。
+    let base = root().to_string_lossy().into_owned();
+    let base = PathBuf::from(base.strip_prefix(r"\\?\").unwrap_or(&base));
+    let path = base.join("ごみ箱の試験の作品");
+    let p = Project::new("ごみ箱の試験".into(), 8, 8).unwrap();
+    storage::Writer::new(path.clone())
+        .submit(&p, Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let before = tree(&path);
+    let mut app = Studio::new(base.join("config"), base.clone(), None);
+    app.register(path.clone(), "ごみ箱の試験".into(), None);
+    app.card_action(app.recent[0].entry.clone(), "ごみ箱に移動");
+    app.poll_gallery(&Context::default(), true);
+    assert_eq!(app.error, "");
+    assert!(app.recent.is_empty() && !path.exists());
+    app.restore_work();
+    assert_eq!(app.error, "");
+    assert_eq!(app.recent.len(), 1);
+    assert_eq!(tree(&path), before);
+}
+
 #[test]
 fn refuse_foreign_and_link() {
     let base = root();

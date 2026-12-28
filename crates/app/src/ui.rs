@@ -902,17 +902,7 @@ impl Studio {
                         },
                     );
                 });
-                ui.add_space(31.);
-                self.restore_bar(ui, margin);
-                if !self.error.is_empty() && self.dialog.is_none() {
-                    ui.colored_label(RED, &self.error);
-                }
-                if self.list_error {
-                    ui.colored_label(
-                        RED,
-                        "最近開いた作品の一覧を読み込めません。作品フォルダを開いてください。",
-                    );
-                }
+                self.notice_row(ui, margin);
                 if !self.search.is_empty()
                     && !self
                         .recent
