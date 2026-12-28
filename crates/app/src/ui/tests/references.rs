@@ -2289,11 +2289,11 @@ fn references_song_replay_range_png() {
     wait(&mut h, |a| !a.doc.as_ref().unwrap().waiting());
     let dir = doc(&h).path.clone();
     key(&mut h, Key::Num2);
-    wait(&mut h, |a| {
-        !a.doc.as_ref().unwrap().state.references.song_playing()
-    });
+    let output = doc(&h).state.references.song_output();
+    assert!(output.status().playing);
     h.state_mut().leave(Exit::Home);
-    wait(&mut h, |a| a.doc.is_none());
+    wait(&mut h, |a| a.doc.is_none() && !output.status().playing);
+    drop(output);
     h.state_mut().open(dir);
     h.step();
     if doc(&h).screen_id() != "references" {
@@ -2418,4 +2418,132 @@ fn references_song_unsupported_and_missing_keep_words() {
     assert_eq!(doc(&h).editor.project().item(saved.id).unwrap(), &saved);
     key(&mut h, Key::Num2);
     assert_eq!(doc(&h).screen_id(), "canvas");
+}
+
+fn start_drawing_song(h: &mut H, repeat: bool) -> std::sync::Arc<theo_song::Player> {
+    let path = root().join("夜明けの海に光の筋が浮かんで消えるまでの長い響き.wav");
+    fs::write(&path, shelf_tone()).unwrap();
+    song_input(h, &path);
+    assert!(h.query_by_label("曲を閉じる").is_none());
+    if repeat {
+        let wave = h.get_by_label("曲の波形").rect();
+        let a = wave.center() - vec2(wave.width() * 0.25, 0.);
+        let b = wave.center() + vec2(wave.width() * 0.25, 0.);
+        h.hover_at(a);
+        h.step();
+        h.drag_at(a);
+        h.step();
+        h.hover_at(b);
+        h.step();
+        h.drop_at(b);
+        h.step();
+    } else {
+        click(h, "曲の波形");
+    }
+    let output = doc(h).state.references.song_output();
+    wait(h, |_| output.status().playing);
+    assert!(output.status().position > 0);
+    key(h, Key::Num2);
+    assert_eq!(doc(h).screen_id(), "canvas");
+    output
+}
+
+fn capture_song_bar(h: &mut H, size: &str) {
+    h.hover_at(pos2(2., 2.));
+    h.step();
+    drain(h);
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
+    fs::create_dir_all(&dir).unwrap();
+    h.render()
+        .unwrap()
+        .save(dir.join(format!("drawing-song-{size}.png")))
+        .unwrap();
+}
+
+#[test]
+fn references_song_draw_and_listen_png() {
+    let mut p = Project::new("夕暮れ".into(), 320, 200).unwrap();
+    p.white = true;
+    let mut h = picture_window(&p);
+    h.set_size(vec2(1040., 690.));
+    h.step();
+    let output = start_drawing_song(&mut h, false);
+    let view = |h: &H| {
+        let d = doc(h);
+        let w = &d.editor.project().workspace;
+        (d.rect, w.zoom, w.pan, d.selection())
+    };
+    let before = view(&h);
+    stroke(&mut h);
+    assert!(output.status().playing);
+    assert_eq!(doc(&h).editor.project().layers()[0].pixel(160, 100)[3], 255);
+    let revision = doc(&h).editor.project().revision;
+    capture_song_bar(&mut h, "wide");
+    click(&mut h, "曲をはじめから");
+    wait(&mut h, |_| {
+        output.status().position == 0 && output.status().playing
+    });
+    click(&mut h, "曲を止める");
+    wait(&mut h, |_| !output.status().playing);
+    click(&mut h, "曲を続ける");
+    wait(&mut h, |_| output.status().playing);
+    key(&mut h, Key::Space);
+    assert!(doc(&h).state.playing && output.status().playing);
+    assert_eq!(output.status().position, 0);
+    key(&mut h, Key::Space);
+    click(&mut h, "曲を閉じる");
+    wait(&mut h, |_| !output.status().playing);
+    assert!(h.query_by_label("曲を閉じる").is_none());
+    assert_eq!(view(&h), before);
+    assert_eq!(doc(&h).editor.project().revision, revision);
+    assert_eq!(doc(&h).editor.project().layers()[0].pixel(160, 100)[3], 255);
+    ctrl(&mut h, Key::Z);
+    assert_eq!(doc(&h).editor.project().layers()[0].pixel(160, 100)[3], 0);
+}
+
+#[test]
+fn references_song_bar_narrow_png() {
+    let mut h = picture_window(&Project::new("夕暮れ".into(), 160, 100).unwrap());
+    let output = start_drawing_song(&mut h, true);
+    assert!(output.repeat_range().is_some());
+    h.set_size(vec2(540., 600.));
+    h.step();
+    capture_song_bar(&mut h, "narrow");
+    let mut right = 0.;
+    for name in [
+        "資料の曲へ戻る",
+        "曲を止める",
+        "曲をはじめから",
+        "曲を閉じる",
+    ] {
+        let r = h.get_by_label(name).rect();
+        assert!(
+            r.left() >= right && r.width() > 20. && r.right() <= 540. && r.bottom() <= 600.,
+            "{name} {r:?}"
+        );
+        right = r.right();
+    }
+    let pos = output.status().position;
+    click(&mut h, "資料の曲へ戻る");
+    h.get_by_label("曲の波形");
+    assert_eq!(output.status().position, pos);
+    assert!(output.status().playing);
+}
+
+#[test]
+fn references_song_stops_when_switching_projects() {
+    let mut h = ready();
+    key(&mut h, Key::Num2);
+    let output = start_drawing_song(&mut h, false);
+    let dir = root().join("朝");
+    storage::Writer::new(dir.clone())
+        .submit(&Project::new("朝".into(), 160, 100).unwrap(), Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    h.state_mut().open(dir.clone());
+    wait(&mut h, |a| {
+        a.doc.as_ref().is_some_and(|d| d.path == dir) && !output.status().playing
+    });
+    assert!(h.query_by_label("曲を閉じる").is_none());
 }

@@ -1,4 +1,6 @@
 use super::*;
+mod bar;
+pub(super) use bar::{Background, draw_bar};
 use std::{
     io,
     sync::{
@@ -60,7 +62,7 @@ impl Drop for CopyFile {
     }
 }
 struct Track {
-    player: Option<Player>,
+    player: Option<Arc<Player>>,
     wave: Option<Waveform>,
     file: Arc<CopyFile>,
     rate: u32,
@@ -123,7 +125,7 @@ fn open(item: Item, cancel: Arc<AtomicBool>) -> io::Result<Track> {
             #[cfg(not(any(test, feature = "replay")))]
             let player = Player::open(path.clone());
             match player {
-                Ok(p) => track.player = Some(p),
+                Ok(p) => track.player = Some(Arc::new(p)),
                 Err(e) => track.problem = Some(e),
             }
             if let Some(n) = info.frames.filter(|n| *n > 0) {
@@ -148,6 +150,9 @@ pub(super) struct Listening {
     preview: Option<thread::JoinHandle<io::Result<Addition>>>,
     addition: Option<Addition>,
     key: String,
+    title: String,
+    active: bool,
+    watch: Option<bar::Watch>,
     loading: Option<thread::JoinHandle<io::Result<Track>>>,
     cancel: Arc<AtomicBool>,
     track: Option<Track>,
@@ -222,6 +227,8 @@ impl Listening {
         self.stop();
         self.cancel.store(true, Ordering::Relaxed);
         self.key.clear();
+        self.active = false;
+        self.watch = None;
         self.error.clear();
         self.cancel = Arc::default();
         self.status = Default::default();
@@ -239,7 +246,13 @@ impl Listening {
         }
     }
     fn play(&mut self, at: f64) {
-        let Some(rate) = self.track.as_ref().map(|t| t.rate).filter(|r| *r > 0) else {
+        let Some(rate) = self
+            .track
+            .as_ref()
+            .filter(|t| t.player.is_some())
+            .map(|t| t.rate)
+            .filter(|r| *r > 0)
+        else {
             return;
         };
         let frame = |t: f64| (t * rate as f64).round() as u64;
@@ -249,6 +262,7 @@ impl Listening {
                 .map(|(a, b)| frame(a)..frame(b)),
         ));
         self.send(Command::Seek(frame(at)));
+        self.active = true;
         self.send(Command::Play);
     }
     fn update(&mut self, ui: &Ui, item: &Item) {
@@ -298,7 +312,7 @@ impl Listening {
                     t.wave = None;
                 }
             }
-            if let Some(status) = t.player.as_ref().and_then(Player::try_status) {
+            if let Some(status) = t.player.as_deref().and_then(Player::try_status) {
                 self.status = status;
             }
             if self.replay && t.player.is_some() {
@@ -592,6 +606,7 @@ pub(super) fn show(d: &mut Doc, s: &mut State, current: Option<&Item>, ui: &mut 
             l.resume(draft);
         }
     }
+    text(&item, "name").clone_into(&mut l.title);
     l.update(ui, &item);
     if let Some(n) = l.track.as_ref().and_then(|t| t.length) {
         s.song_lengths.insert(l.key.clone(), n);
@@ -660,6 +675,12 @@ pub(super) fn show(d: &mut Doc, s: &mut State, current: Option<&Item>, ui: &mut 
                 .or_default()
                 .clone_from(&l.memo);
         }
+    }
+    if l.active {
+        if l.watch.is_none() {
+            ui.ctx().request_repaint();
+        }
+        s.background = None;
     }
     if restore {
         media::restore_song(d.editor.project().clone(), s, item.id);
@@ -754,6 +775,9 @@ impl State {
     }
     pub(in crate::ui) fn shelf_song_ready(&self, clip: &str) -> bool {
         self.song.key == clip && self.song_ready()
+    }
+    pub(in crate::ui) fn song_output(&self) -> Arc<Player> {
+        self.song.track.as_ref().unwrap().player.clone().unwrap()
     }
     pub(in crate::ui) fn song_playing(&self) -> bool {
         self.song

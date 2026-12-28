@@ -16,6 +16,7 @@ mod thumbnails;
 pub(super) use media::matching_path;
 
 pub(super) fn poll(d: &mut Doc, ui: &Ui) {
+    song::draw_bar(d, ui);
     if d.state.references.busy() && !d.previewing() && !d.painting && d.state.owner.is_none() {
         media::poll(d, ui)
     }
@@ -115,7 +116,7 @@ impl State {
         self.pan = Vec2::ZERO;
     }
     pub(super) fn leave(&mut self) {
-        self.song.stop();
+        self.song.cancel_drag();
         self.rename = None;
         self.moving = None;
         self.play = false;
@@ -125,6 +126,7 @@ impl State {
 #[derive(Default)]
 pub(super) struct State {
     song: song::Listening,
+    background: Option<song::Background>,
     song_lengths: std::collections::BTreeMap<String, f64>,
     shelf_drafts: std::collections::BTreeMap<String, Draft>,
     rename: Option<(KeyId, String, bool)>,
@@ -216,7 +218,7 @@ impl State {
     }
     fn select(&mut self, id: KeyId) {
         if self.current != Some(id) || self.reading.is_some() {
-            self.song = Default::default();
+            self.put_aside();
         }
         self.reading = None;
         if let Some(key) = self.current {
@@ -417,7 +419,7 @@ fn detail(d: &mut Doc, s: &mut State, ui: &mut Ui) {
         .find(|i| Some(i.id) == s.current)
         .or(items.first())
     else {
-        s.song = Default::default();
+        s.put_aside();
         ui.label("画像、動画、曲をここにドロップしてください。");
         return;
     };
@@ -1284,7 +1286,7 @@ fn shared(
             s.play = false;
             s.study.cancel();
             s.message.clear();
-            s.song = Default::default();
+            s.put_aside();
             if entry.audio {
                 s.song.preview(d.editor.project(), item.id.clone());
             }
