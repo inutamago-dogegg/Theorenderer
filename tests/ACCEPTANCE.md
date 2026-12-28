@@ -131,3 +131,7 @@ near_yellows で青だけが1違う2色を交互に描き、Alt で取った色�
 ## 作品を開き直して動画と見比べる
 
 白紙からの再開は `one_picture_roundtrip` で節目の名前を作った欄を閉じずに引く。MP4が毎秒30枚で6.2秒になり、先頭・節目・その後・末尾が本編と対応するかを調べる。再開前後の四枚、動き、二案、手で短くした範囲を照合する。範囲を延ばして取り消す操作は current_picture_and_transparent_sequence、動画と連番の枚数と末尾・先頭の往復は `end_matches_the_last_exported_frame` で調べる。[操作手順](../docs/Theorenderer-Walkthrough.md)。未実行。
+
+## 絵を描きながら資料の曲を聴き直す
+
+`crates/song` の `repeat_only_selected_samples` で区間外の標本が混ざらないこと、`heard_clock_seek_stop_and_reconnect` で先読み中の位置と停止、`worker_reopens_at_last_heard_frame` で出力を失っても続きが残ることを調べる。画面には未接続。未実行。
