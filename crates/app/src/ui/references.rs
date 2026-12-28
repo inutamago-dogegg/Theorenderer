@@ -592,9 +592,16 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
     s.search.words(ui);
     let gap = ui.spacing().item_spacing.y;
     let three_rows = 3. * thumbnails::row_height(ui.available_width(), !add) + 2. * gap;
+    // 狭い窓では一覧の下に道具と絵も並ぶ。長い条件だけを欄内で送る。
+    let list_height = if s.search.comparing() { 260. } else { 216. };
+    let reserved = if add {
+        three_rows
+    } else {
+        list_height + three_rows
+    };
     let filters = ScrollArea::vertical()
         .id_salt("reference-filters")
-        .max_height((ui.available_height() - three_rows - gap).max(0.))
+        .max_height((ui.available_height() - reserved - gap).max(0.))
         .show(ui, |ui| s.search.controls(ui, p));
     if let Some(id) = filters.inner
         && let Ok(n) = p.item(id)
@@ -606,7 +613,7 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
         .id_salt("shelf")
         .min_scrolled_height(three_rows);
     if !add {
-        list = list.max_height(if s.search.comparing() { 260. } else { 216. });
+        list = list.max_height(list_height);
     }
     list.show(ui, |ui| library_rows(d, s, ui, expanded, &items));
 }

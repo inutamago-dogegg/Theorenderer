@@ -774,6 +774,8 @@ fn references_search_png() {
     click(&mut h, "色・明るさ・好みで絞る");
     h.run_steps(15);
     capture(&mut h, "filters-narrow");
+    // 条件と記録を開いても、道具の下で絵を見比べられる。
+    assert!(h.get_by_label("資料の情報").rect().bottom() + 136. <= 762.);
     click(&mut h, "色・明るさ・好みで絞る");
     h.run_steps(15);
     view(&mut h, "作品に重ねる");
@@ -1851,7 +1853,16 @@ fn references_gallery_png() {
                 assert!(start.elapsed() < Duration::from_secs(20));
                 h.step();
             }
-            h.get_by_label(&rows[0].1);
+            // 結果が一件に減った直後は、まだ末尾の送り位置で描かれている。
+            loop {
+                let result = h.get_by_label(&rows[0].1).rect();
+                let above = h.get_by_label("すべての資料に戻る").rect();
+                if result.top() >= above.bottom() && result.bottom() <= 762. {
+                    break;
+                }
+                assert!(start.elapsed() < Duration::from_secs(20), "{result:?}");
+                h.step();
+            }
             click(&mut h, "すべての資料に戻る");
         }
         if label == "expanded" {
