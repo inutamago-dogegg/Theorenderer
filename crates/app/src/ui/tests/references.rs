@@ -2012,12 +2012,12 @@ fn references_mixed_shelf_png() {
     assert!(heading.rect().bottom() <= top("長さ　0.10 秒"));
     assert!(top("長さ　0.10 秒") < top("いつものアプリで聴く"));
     assert!(top("いつものアプリで聴く") < top("短く鳴ってすぐに消える"));
-    assert!(top("短く鳴ってすぐに消える") < top("音はまだ作品に置けません"));
+    assert!(top("短く鳴ってすぐに消える") < top("音は作品には置けません"));
     assert!(h.query_by_label("ここを残す").is_none());
     assert!(h.query_by_label("作品に置く").is_none());
     key(&mut h, Key::Enter);
     assert_eq!(doc(&h).editor.project().items(Kind::Reference).count(), 0);
-    h.get_by_label("音はまだ作品に置けません");
+    h.get_by_label("音は作品には置けません");
     click(&mut h, "いつものアプリで聴く");
     wait(&mut h, |a| {
         a.doc
@@ -2072,7 +2072,7 @@ fn references_mixed_shelf_png() {
     h.run_steps(4);
     ready(&mut h);
     h.get_by_label("短く鳴ってすぐに消える");
-    h.get_by_label("音はまだ作品に置けません");
+    h.get_by_label("音は作品には置けません");
     assert_eq!(doc(&h).editor.project().items(Kind::Reference).count(), 0);
     for (path, bytes) in metadata {
         assert_eq!(fs::read(path).unwrap(), bytes);

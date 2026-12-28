@@ -278,7 +278,7 @@ impl Reading {
                     ui.add(Label::new(RichText::new(page).size(15.)).wrap());
                 }
                 if self.entry.audio {
-                    ui.weak("音はまだ作品に置けません");
+                    ui.weak("音は作品には置けません");
                 } else {
                     ui.add(Label::new(format!("{}　ここでは開けません", self.entry.kind)).wrap());
                 }
