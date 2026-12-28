@@ -301,6 +301,7 @@ fn changed_tool_binding_in_search_and_canvas() {
     h.event(Event::Text("消しゴム".into()));
     h.run_steps(3);
     h.get_by_label("消しゴム    F8");
+    assert!(h.query_by_label("消しゴム    E").is_none());
     key(&mut h, Key::Escape);
     key(&mut h, Key::E);
     assert!(!doc(&h).editor.project().workspace.brush.erase);

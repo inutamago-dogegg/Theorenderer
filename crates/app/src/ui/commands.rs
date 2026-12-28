@@ -194,6 +194,14 @@ impl Studio {
                 let hit = ui
                     .add_enabled(enabled, row)
                     .on_hover_text(format!("{name}  {key}").trim_end());
+                // 左右に分けた操作名とキーを、読み上げでは一つの名前にする。
+                ctx.accesskit_node_builder(hit.id, |node| {
+                    node.set_label(if key.is_empty() {
+                        name
+                    } else {
+                        format!("{name}    {key}")
+                    });
+                });
                 if idx == self.choice && (up || down || r.changed()) {
                     hit.scroll_to_me(None);
                 }
