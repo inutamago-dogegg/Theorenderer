@@ -2853,6 +2853,10 @@ mod tests {
         try_effect(&mut h, "輪郭光");
         assert!(h.state().doc.as_ref().unwrap().previewing());
         assert!(effect_order(h.state()).is_empty());
+        assert!(
+            clean != output(h.state()),
+            "輪郭光を試しても絵が変わりません"
+        );
         h.hover_at(Pos2::ZERO);
         wait(&mut h, |s| !s.doc.as_ref().unwrap().previewing());
         assert!(clean == output(h.state()));
@@ -2887,12 +2891,13 @@ mod tests {
         h.step();
         wait(&mut h, |s| effect_order(s) == ["モノクロ", "輪郭光"]);
         assert_eq!(effect_order(h.state()), ["モノクロ", "輪郭光"]);
-        assert!(layered != output(h.state()));
+        let reordered = output(h.state());
+        assert!(layered != reordered);
         show(&mut h, "モノクロ", 1280.);
         h.get_by_label("モノクロ").click();
         h.step();
         let paused = output(h.state());
-        assert!(paused != clean && paused != layered);
+        assert!(paused != clean && paused != layered && paused != reordered);
         for remaining in [1, 0] {
             show(&mut h, "外す", 1280.);
             h.query_all_by_label("外す")
@@ -2976,6 +2981,12 @@ mod tests {
             h.step();
             show(&mut h, button, 820.);
             assert!(!h.get_by_label(button).accesskit_node().is_disabled());
+            if button == "夕方" {
+                let before = output(h.state());
+                h.get_by_label(button).click();
+                h.step();
+                assert!(before != output(h.state()));
+            }
         }
         h.get_by_label("輪郭光").click();
         h.step();
