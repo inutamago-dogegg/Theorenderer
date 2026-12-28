@@ -1,0 +1,9 @@
+[package]
+name = "theo-song"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+
+[dependencies]
+cpal = { version = "0.18.2", default-features = false }
+symphonia = { version = "0.5.5", default-features = false, features = ["pcm", "wav", "mp3", "flac", "ogg", "vorbis", "isomp4", "aac", "alac"] }

@@ -112,14 +112,18 @@ impl Side {
         tab: usize,
         label: &str,
         scale: f64,
+        palette_bottom: &mut f32,
     ) -> Option<f64> {
+        if tab == 0 {
+            ui.spacing_mut().item_spacing.y = 3.;
+        }
         ui.strong(label);
         if let Some(e) = self.error {
             ui.label(e);
         }
         if !self.changes.is_empty() {
             ui.label(format!(
-                "黄色は変化した所。棒は変化した面積の割合（上端 {scale:.2}%）"
+                "黄色は変化した所です。棒の高さは変化した面積の割合です（目盛りの上限 {scale:.2}%）"
             ));
             let (r, res) = ui.allocate_exact_size(vec2(ui.available_width(), 48.), Sense::click());
             let first = self.changes.first()?.0[0];
@@ -206,14 +210,21 @@ impl Side {
         ui.push_id((label, tab), |ui| {
             ui.collapsing("数字を見る", |ui| match tab {
                 0 => {
-                    for (j, c) in v.palette.iter().enumerate() {
-                        let [r, g, b] = c.rgb.map(srgb);
-                        ui.label(format!(
-                            "{}　#{r:02X}{g:02X}{b:02X}　{:.1}%",
-                            j + 1,
-                            c.fraction * 100.
-                        ));
-                    }
+                    let numbers = ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(14., 2.);
+                        for (j, c) in v.palette.iter().enumerate() {
+                            let [r, g, b] = c.rgb.map(srgb);
+                            ui.add(
+                                Label::new(format!(
+                                    "{}　#{r:02X}{g:02X}{b:02X}　{:.1}%",
+                                    j + 1,
+                                    c.fraction * 100.
+                                ))
+                                .extend(),
+                            );
+                        }
+                    });
+                    *palette_bottom = (*palette_bottom).max(numbers.response.rect.bottom());
                     if let Ok(h) = v.hue {
                         histogram(ui, "色相ごとの面積（有彩色）", &h, 30., "°");
                     } else {
