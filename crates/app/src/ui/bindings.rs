@@ -377,6 +377,7 @@ impl Studio {
     }
     fn other_window(&self, ctx: &Context) -> bool {
         self.dialog.is_some()
+            || self.doc.as_ref().is_some_and(|d| d.outside.open)
             || Popup::is_any_open(ctx)
             || self
                 .doc

@@ -276,7 +276,7 @@ fn process(
                 let time = i.frame.time.seconds() - n / fps;
                 if time >= 0. {
                     let old =
-                        r.0.compose(e.project(), i.frame.stage, time.into(), false, draft)?;
+                        r.0.compose(e.project(), i.frame.stage, time.into(), false, draft, None)?;
                     history.push((old, a * 0.35 * (1. - n as f32 / 21.)));
                 }
             }
