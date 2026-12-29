@@ -132,7 +132,7 @@ pub(super) struct Doc {
     pub(super) thumbs: preview::LayerImages,
     hex: String,
     hue: f32,
-    color_open: bool,
+    pub(super) color_open: bool,
     auto_height: f32,
     last_scale: Option<f32>,
     other: (f32, u8),
@@ -647,6 +647,7 @@ impl Doc {
         }
     }
     pub fn cancel(&mut self) {
+        self.state.sparks.drag = None;
         if self.screen_id() == "references" {
             references::escape(self);
             return;
@@ -1035,6 +1036,18 @@ impl Doc {
             compare::ask_frame(&painter, image.intersect(rect));
         }
         let source = mode.point(image, pos);
+        if self.spark_selected() {
+            if !mode.active() && !self.hand && !asking {
+                self.spark_canvas(
+                    &painter,
+                    image,
+                    pos,
+                    inside && pressed && !self.panning && image.contains(pos),
+                    down,
+                );
+            }
+            return;
+        }
         if !self.hand
             && self.letter_input(
                 ui,
@@ -1223,6 +1236,12 @@ impl Doc {
                 }
             });
             self.color_settings(ui);
+            return;
+        }
+        if self.spark_selected() {
+            ScrollArea::vertical()
+                .min_scrolled_height(0.)
+                .show(ui, |ui| self.spark_settings(ui));
             return;
         }
         self.part_settings(ui);

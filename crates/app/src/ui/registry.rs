@@ -128,6 +128,7 @@ pub struct View {
     pub return_scene: bool,
     pub references: references::State,
     pub scene: scene::State,
+    pub sparks: sparks::State,
     pub drawing: drawing::State,
     pub compare: compare::State,
     pub nodes: nodes::State,
@@ -607,6 +608,7 @@ impl Doc {
                     Value::Number(x) => {
                         let speed = match (row.field.kind, row.field.name) {
                             _ if self.state.motion.open && row.field.unit == "m" => 0.1,
+                            (Kind::Layer, "spark_life" | "spark_drag") => 0.01,
                             (Kind::Sky, "fog") => 0.001,
                             (Kind::Material | Kind::Binding | Kind::Sky | Kind::Light, _) => 0.01,
                             _ => 1.,
@@ -1029,6 +1031,10 @@ impl Doc {
                 self.state.scene.audition = None;
                 self.cancel_preview();
             }
+            return;
+        }
+        if self.state.sparks.drag.is_some() {
+            // 面の判定を含めてキャンバス側で一度だけ確定する。
             return;
         }
         if self.previewing() && self.state.owner.is_none() && !self.warping() {

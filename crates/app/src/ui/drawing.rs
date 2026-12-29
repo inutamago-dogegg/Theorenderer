@@ -184,7 +184,8 @@ impl Doc {
         let p = self.editor.project();
         let zoom = image.width() * scale / p.size().0 as f32;
         let clip = image.intersect(painter.clip_rect());
-        if p.layers().iter().any(geo::moving)
+        if p.layers().iter().any(theo_core::sparks::enabled)
+            || p.layers().iter().any(geo::moving)
             || p.items(Kind::Paint).next().is_some()
             || self.previewing()
             || zoom <= 1.001
@@ -421,6 +422,7 @@ impl Doc {
             self.add_drawing_layer(!is_vec);
             ui.close();
         }
+        self.spark_menu(ui);
         self.place_photo_button(ui);
         self.part_add(ui);
         self.cel_add(ui);

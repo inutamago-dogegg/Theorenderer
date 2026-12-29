@@ -39,6 +39,7 @@ enum Action {
     Add,
     ObjectMenu,
     ObjectSection(&'static str),
+    Spark(usize),
     Delete,
     Toggle,
     Move(bool),
@@ -432,6 +433,14 @@ impl Studio {
                     add(ObjectSection(title), title, "", words);
                 }
             }
+            for (index, name) in sparks::NAMES.iter().enumerate() {
+                add(
+                    Spark(index),
+                    name,
+                    "",
+                    "飛沫 火花 粒 パーティクル レイヤーを追加",
+                );
+            }
             if layers.len() > 1 {
                 add(
                     Delete,
@@ -522,6 +531,9 @@ impl Studio {
                         let hit = ui
                             .add_enabled(enabled, row)
                             .on_hover_text(format!("{name}  {key}").trim_end());
+                        if let Spark(index) = act {
+                            sparks::sample(ui, &hit, index);
+                        }
                         // 左右に分けた操作名とキーを、読み上げでは一つの名前にする。
                         ctx.accesskit_node_builder(hit.id, |node| {
                             node.set_label(if key.is_empty() {
@@ -584,6 +596,7 @@ impl Studio {
                         d.state.scene.reveal_section(title);
                     }
                     Add => d.new_paint_layer(false),
+                    Spark(index) => d.add_spark(index),
                     Layer(action) => d.run_layer_action(action),
                     Vector => d.add_drawing_layer(true),
                     Light => d.new_paint_layer(true),
