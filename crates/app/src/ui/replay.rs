@@ -173,11 +173,14 @@ impl Run {
     pub(super) fn input(&mut self, i: &mut RawInput) {
         #[cfg(windows)]
         if self.phase == "input" {
-            if self.probe.native || !self.queue.is_empty() {
-                input::foreground();
-            }
             if self.probe.native {
+                input::foreground();
                 self.probe.receive(i);
+                return;
+            }
+            // 前面になるまで操作を取り出さず、実際の入力も混ぜない。
+            if !self.queue.is_empty() && input::active_test_window().is_none() {
+                i.events.clear();
                 return;
             }
         }
@@ -309,6 +312,10 @@ impl Run {
                     .as_ref()
                     .map(|d| (&d.error, d.renaming, &d.editor.project().workspace.brush))
             );
+        }
+        #[cfg(windows)]
+        if self.is_input_probe() && !self.probe.native && input::active_test_window().is_none() {
+            return;
         }
         #[cfg(windows)]
         if let Some(expected) = self.probe.tool {

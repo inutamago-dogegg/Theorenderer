@@ -71,15 +71,17 @@ pub(super) fn steps(v: &mut Vec<Step>) {
     v.push(Close);
 }
 
-pub(super) fn foreground() -> HWND {
+pub(super) fn active_test_window() -> Option<HWND> {
     unsafe {
         let w = GetForegroundWindow();
         let mut pid = 0;
         GetWindowThreadProcessId(w, Some(&mut pid));
-        assert_eq!(pid, std::process::id(), "試験窓が前面にありません");
-        assert_eq!(w, GetActiveWindow());
-        w
+        (pid == std::process::id() && w == GetActiveWindow()).then_some(w)
     }
+}
+
+pub(super) fn foreground() -> HWND {
+    active_test_window().expect("試験窓が前面にありません")
 }
 
 struct Device(HSYNTHETICPOINTERDEVICE);
