@@ -287,7 +287,14 @@ impl Request {
         edits: Vec<Json>,
         effect: Option<Id>,
     ) -> Checked<Proposal> {
-        if self.limits.is_some() || current.selected_stage() != self.stage || edits.len() > LIMIT {
+        // 囲んだ所や時間だけを頼まれた時は、手順をまとめて掛けない。
+        if self
+            .limits
+            .as_ref()
+            .is_some_and(|l| l.area.is_some() || l.times.is_some())
+            || current.selected_stage() != self.stage
+            || edits.len() > LIMIT
+        {
             return Err(OUTSIDE);
         }
         if let Some(owner) = effect
@@ -438,7 +445,7 @@ impl Request {
                 }
                 let area = self.limits.as_ref().and_then(|l| l.area.as_ref());
                 if let Some(limits) = &self.limits
-                    && (e.op == "add"
+                    && (e.op == "add" && external.is_none()
                         || area.is_some() && (e.op != "set" || e.field != "pixels")
                         || area.is_none()
                             && limits.times.is_some_and(|[a, b]| {

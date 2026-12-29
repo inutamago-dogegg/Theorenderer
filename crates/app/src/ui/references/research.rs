@@ -533,7 +533,7 @@ impl Search {
                             TextureOptions::LINEAR,
                         )
                     });
-                    let size = texture.size_vec2();
+                    let size = texture.resolution_vec2();
                     let scale = (ui.available_width() / size.x).min(110. / size.y);
                     let label = format!("公式ページ　{}", e.title);
                     let hit = ui
@@ -543,7 +543,7 @@ impl Search {
                                 .sense(Sense::click()),
                         )
                         .on_hover_text(&label);
-                    hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
+                    hit.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
                     if hit.hovered() {
                         ui.painter().rect_stroke(
                             hit.rect,
