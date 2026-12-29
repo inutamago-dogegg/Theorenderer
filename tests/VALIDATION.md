@@ -276,6 +276,24 @@ draw_over_new_ball_and_continue は320×200の白紙に赤い線を引き、球�
 
 保存側は `interrupted_song_can_be_added_without_disturbing_another_copy` で別の窓の写しと旧版の作業場所を守り、ロック解放後にすぐ追加できることを調べる。`only_identical_audio_restores_the_original_and_keeps_the_interval` で同じ大きさの別の音を拒み、同じ音でだけ原本が戻り、題・並び順・範囲・言葉が残ることを調べる。Linuxで通した。
 
+### 筆を動かしたときの追従（brush short）
+
+通常計測5本のうち、入力を受けてタイルを送った15コマ。単位はms。待ちと各工程は重なる。GPUは送信直前から通知まで。画面転送単独は未計測のため、合成・転送から重ね直しと送信を引いた残りを併記する。
+
+|項目|変更前 平均|変更前 中央値|変更後 平均|変更後 中央値|
+|---|---:|---:|---:|---:|
+|コマ間隔|2770.02|1199.41|||
+|待ち（間隔−描画スレッドCPU）|2685.65|1183.78|||
+|命令作成・bind groupなど|1780.15|21.00|||
+|重ね直し|460.67|346.07|||
+|GPU|259.87|268.38|||
+|描画スレッドCPU|84.38|62.50|||
+|submit|43.99|0.91|||
+|画面転送を含む残り|23.39|1.65|||
+|write_texture|5.99|4.08|||
+|延べ転送枚数|60.6|38|||
+|dispatch回数|122.2|77|||
+
 ### D88　鳴らしたまま描く
 
 references_shelf_song_keeps_unfinished_words_when_switching_songs では、別の曲を見て戻った後、止めた位置から再開し、書きかけの言葉を残せることを調べる。資料の曲の一行（app の references/song/bar.rs）を無音の Player::silent で調べる。references_song_draw_and_listen_png は途中から鳴らして線を描き、先頭への移動、停止、再開、Space、閉じるを操作し、出力位置、線、選択、倍率、位置、取り消しを確認する。references_song_bar_narrow_png は曲名と各ボタンの収まりと波形への戻りを、references_song_stops_when_switching_projects は前の作品の出力停止を確認する。Linuxで通し、画像も見た。実機での聴取と筆の遅れは未検証。
