@@ -250,9 +250,11 @@ pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
             }
         });
         if d.state.motion.beats {
-            out.run("キーの編集に戻る", "キーとポーズ 節目", |d| {
-                d.state.motion.beats = false
-            });
+            out.run(
+                "キーの編集に戻る",
+                "キーとポーズ 節目",
+                |d| d.state.motion.beats = false,
+            );
         }
     }
     if d.state.motion.open && d.state.motion.selected_keys() {
