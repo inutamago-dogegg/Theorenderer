@@ -6,6 +6,8 @@ enum Action {
     Open,
     Home,
     Title,
+    Export,
+    Card(usize, &'static str),
     Outside,
     Bound(usize, Option<Pos2>),
     Restore,
@@ -61,7 +63,32 @@ impl Studio {
             "新規 作成 作品を新しく作る new",
         );
         add(Open, "作品フォルダを開く", "", "作品を開く open");
+        if self.doc.is_none() && !query.is_empty() {
+            for (i, r) in self.recent.iter().enumerate() {
+                if self.gallery.busy(&r.path).is_some() {
+                    continue;
+                }
+                for &item in gallery::actions(r.missing(&["project.json"])) {
+                    add(
+                        Card(i, item),
+                        &format!("{}　「{}」", item, r.name),
+                        "",
+                        if item == "複製" {
+                            "写す コピー"
+                        } else {
+                            ""
+                        },
+                    );
+                }
+            }
+        }
         if let Some(d) = &self.doc {
+            add(
+                Export,
+                "書き出す",
+                "",
+                "書き出し 保存先 PNG MP4 動画 連番 静止画 素材ごと別の場所にコピー 使っていない素材を片付ける",
+            );
             add(Title, "作品名を変更", "", "改名 rename");
             add(Outside, "外部からの操作", "", "接続 切断 AI CLI MCP");
             add(Past, "前の形", "", "履歴 戻す");
@@ -223,9 +250,11 @@ impl Studio {
             New => self.leave(Exit::New),
             Open => self.pick_open(),
             Home => self.leave(Exit::Home),
+            Card(i, item) => self.card_action(self.recent[i].entry.clone(), item),
             action => {
                 let d = self.doc.as_mut().unwrap();
                 match action {
+                    Export => d.export.open = true,
                     Title => {
                         d.solo = false;
                         self.title

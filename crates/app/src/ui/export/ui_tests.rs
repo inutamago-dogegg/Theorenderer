@@ -6,7 +6,7 @@ fn current_picture_and_transparent_sequence() {
     fs::create_dir_all(&shots).unwrap();
     let capture = |h: &mut H, name: &str| {
         h.hover_at(pos2(4., 4.));
-        h.run_steps(4);
+        h.step();
         drain(h);
         h.render().unwrap().save(shots.join(name)).unwrap();
     };
@@ -36,6 +36,7 @@ fn current_picture_and_transparent_sequence() {
     stroke(&mut h);
     let picture = doc(&h).editor.project().clone();
     click(&mut h, "書き出す");
+    wait(&mut h, |s| s.doc.as_ref().unwrap().export.picture_ready());
     capture(&mut h, "書き出し画面.png");
     click(&mut h, "一枚を書き出す");
     wait(&mut h, |s| {

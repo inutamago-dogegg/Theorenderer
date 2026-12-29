@@ -1,0 +1,218 @@
+use super::*;
+
+// 同じ岬を背景に、帆の形と色で一覧から描きかけの絵を探せるようにする。
+fn harbor(name: &str, i: usize) -> Project {
+    let mut e = Editor::new(compare::landscape());
+    e.rename_project(name.into());
+    let mut stroke = |color, diameter, a, b| {
+        let brush = &mut e.workspace().brush;
+        brush.color = color;
+        brush.diameter = diameter;
+        e.begin(a).unwrap();
+        e.line(b).unwrap();
+        e.finish(false);
+    };
+    let sail = [
+        [244, 112, 75],
+        [255, 234, 182],
+        [76, 187, 186],
+        [240, 174, 66],
+        [143, 139, 203],
+        [234, 151, 164],
+    ][i];
+    let x = [226., 367., 180., 408., 268., 330.][i];
+    let y = 260. - (i % 3) as f32 * 14.;
+    let ink = [32, 39, 61];
+    let height = y - 140. - i as f32 * 7.;
+    stroke(ink, 4., [x, y], [x, y - height - 8.]);
+    for k in 0..24 {
+        let t = k as f32 / 24.;
+        let top = y - height + t * (height - 15.);
+        stroke(sail, 6., [x - 6., top], [x - 6. - t * height * 0.55, top]);
+        stroke(
+            [255, 226, 173],
+            5.,
+            [x + 6., top + 11. * (1. - t)],
+            [x + 6. + t * height * 0.32, top],
+        );
+    }
+    stroke(
+        ink,
+        10.,
+        [x - height * 0.61, y - 6.],
+        [x + height * 0.4, y - 6.],
+    );
+    for k in 0..5 {
+        let w = height * 0.35 - k as f32 * 3.;
+        let v = y + 4. + k as f32 * 6.;
+        stroke(sail, 2., [x - w, v], [x + w * 0.5, v]);
+    }
+    e.project().clone()
+}
+
+fn capture(h: &mut H, name: &str) {
+    h.hover_at(pos2(4., 4.));
+    h.step();
+    if matches!(name, "still" | "movie" | "done" | "export-error") {
+        wait(h, |s| s.doc.as_ref().unwrap().export.picture_ready());
+    }
+    drain(h);
+    let image = h.render().unwrap();
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/look");
+    fs::create_dir_all(&out).unwrap();
+    image
+        .save(out.join(format!("{name}-{}x{}.png", image.width(), image.height())))
+        .unwrap();
+    if name == "six" {
+        // 読み込み済みでも、作品欄が下地だけのままなら見分けられない。
+        for row in &h.state().recent {
+            let label = format!("『{}』を開く", row.name);
+            let r = h.get_by_label(&label).rect().shrink(4.);
+            let mut sky = 0;
+            let mut sea = 0;
+            for y in (r.top() as u32..(r.bottom() as u32).min(image.height())).step_by(4) {
+                for x in (r.left() as u32..(r.right() as u32).min(image.width())).step_by(4) {
+                    let [red, _, blue, _] = image.get_pixel(x, y).0;
+                    if red > 150 && red > blue.saturating_add(20) {
+                        sky += 1;
+                    }
+                    if red < 100 && blue > red.saturating_add(20) {
+                        sea += 1;
+                    }
+                }
+            }
+            assert!(sky > 10 && sea > 10, "{}の夕空と海が見えません", row.name);
+        }
+    }
+}
+
+#[test]
+fn look_find_and_resume_a_picture() {
+    for size in [vec2(1280., 800.), vec2(860., 600.)] {
+        let state = p0::screen_state();
+        let base = root();
+        let mut app = Studio::new(base.join("config"), base.clone(), Some(state.clone()));
+        app.capture_location = true;
+        let mut h = Harness::builder()
+            .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+                state,
+            ))
+            .with_theme(Theme::Light)
+            .with_context_setup(style)
+            .with_size(size)
+            .build_ui_state(studio_ui, app);
+        capture(&mut h, "empty");
+        click(&mut h, "新しい作品");
+        wait(&mut h, |s| s.form.pending.is_none());
+        capture(&mut h, "new");
+        key(&mut h, Key::Escape);
+        let names = ["赤い帆", "帰り道", "潮風", "西の光", "沖の影", "薄明"];
+        for (i, name) in names.into_iter().enumerate().rev() {
+            let path = base.join(name);
+            storage::Writer::new(path.clone())
+                .submit(&harbor(name, i), Mode::Create)
+                .recv()
+                .unwrap()
+                .unwrap();
+            h.state_mut().register(path, name.into(), None);
+        }
+        for (i, row) in h.state_mut().recent.iter_mut().enumerate() {
+            row.opened = format!("2026年6月{}日 16時30分", 18 - i);
+        }
+        wait(&mut h, |s| s.recent.iter().all(|r| r.preview.is_some()));
+        capture(&mut h, "six");
+        click(&mut h, "赤い帆のメニュー");
+        click(&mut h, "名前を変える");
+        assert!(h.state().title.editing.is_some());
+        capture(&mut h, "rename");
+        key(&mut h, Key::Escape);
+        click(&mut h, "赤い帆のメニュー");
+        capture(&mut h, "delete");
+        key(&mut h, Key::Escape);
+        gallery::tests::show_moved(h.state_mut(), 0);
+        capture(&mut h, "moved");
+        h.state_mut().open(base.join("遠い港"));
+        assert_eq!(h.state().dialog, Some(Dialog::Open));
+        capture(&mut h, "open-error");
+    }
+}
+
+#[test]
+fn look_export_a_picture() {
+    let mut h = picture();
+    let dest = doc(&h).path.join("書き出し");
+    click(&mut h, "書き出す");
+    both(&mut h, "still");
+    click(&mut h, "動画（MP4）");
+    both(&mut h, "movie");
+    click(&mut h, "今の一枚（PNG）");
+    fs::write(&dest, []).unwrap();
+    click(&mut h, "一枚を書き出す");
+    assert!(!dest.is_dir());
+    both(&mut h, "export-error");
+    fs::remove_file(&dest).unwrap();
+    click(&mut h, "一枚を書き出す");
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().export.label() == "書き出し完了"
+    });
+    assert!(dest.join("作品-001/000000.png").is_file());
+    both(&mut h, "done");
+    h.state_mut()
+        .doc
+        .as_mut()
+        .unwrap()
+        .export
+        .pose_for_capture(false);
+    both(&mut h, "progress");
+}
+
+fn picture() -> H {
+    let base = root();
+    let path = base.join("赤い帆");
+    storage::Writer::new(path.clone())
+        .submit(&harbor("赤い帆", 0), Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let state = p0::screen_state();
+    let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state.clone());
+    let mut app = Studio::new(base.join("config"), base, Some(state));
+    app.open(path);
+    let mut h = Harness::builder()
+        .renderer(gpu)
+        .with_theme(Theme::Light)
+        .with_context_setup(style)
+        .with_size(vec2(1280., 800.))
+        .build_ui_state(studio_ui, app);
+    idle(&mut h);
+    h
+}
+
+fn both(h: &mut H, name: &str) {
+    for size in [vec2(1280., 800.), vec2(860., 600.)] {
+        h.set_size(size);
+        capture(h, name);
+    }
+    h.set_size(vec2(1280., 800.));
+    h.step();
+}
+
+#[test]
+fn look_retry_save_without_leaving_picture() {
+    let mut h = picture();
+    h.state_mut().doc.as_mut().unwrap().edit(Edit::Opacity(225));
+    idle(&mut h);
+    let path = doc(&h).path.clone();
+    let lock = fs::File::options()
+        .write(true)
+        .open(path.join(".write.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    ctrl(&mut h, Key::S);
+    wait(&mut h, |s| s.doc.as_ref().unwrap().failed);
+    both(&mut h, "save-error");
+    drop(lock);
+    click(&mut h, "保存を再試行");
+    idle(&mut h);
+    assert_eq!(storage::open(&path).unwrap(), *doc(&h).editor.project());
+}

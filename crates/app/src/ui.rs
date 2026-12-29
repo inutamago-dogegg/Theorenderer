@@ -133,6 +133,9 @@ pub fn run() -> eframe::Result {
         }),
     )
 }
+fn flat_controls(ui: &mut Ui) {
+    ui.visuals_mut().button_frame = false;
+}
 fn style(ctx: &Context) {
     ctx.set_fonts(fonts::system());
     ctx.set_theme(Theme::Light);
@@ -890,28 +893,22 @@ impl Studio {
             .frame(
                 Frame::new()
                     .fill(Color32::from_rgb(189, 186, 178))
-                    .inner_margin(30),
+                    .inner_margin(Margin::symmetric(30, 10)),
             )
             .show(ui, |ui| {
-                ui.add_space(68.);
+                flat_controls(ui);
                 let margin = ((ui.available_width() - 1072.) * 0.5).max(0.);
-                let width = (ui.available_width().min(1072.) - 40.) / 3.;
+                let columns = if self.recent.len() >= 6 { 4 } else { 3 };
+                let grid = ui.available_width().min(1072.);
+                let width = (grid - 16. * (columns - 1) as f32 - 8.) / columns as f32;
                 ui.horizontal(|ui| {
                     ui.add_space(margin);
                     ui.allocate_ui_with_layout(
-                        vec2(width * 3. + 40., 32.),
+                        vec2(grid, 32.),
                         Layout::right_to_left(Align::Center),
                         |ui| {
                             if ui.button("作品フォルダを開く").clicked() {
                                 self.pick_open()
-                            }
-                            let new = ui
-                                .button("新しい作品")
-                                .on_hover_text(bindings::label(ui.ctx(), "new"));
-                            #[cfg(feature = "replay")]
-                            replay::mark("新しい作品", &new);
-                            if new.clicked() {
-                                self.new_dialog()
                             }
                             let search = ui.add_sized(
                                 [158., 32.],
@@ -943,24 +940,26 @@ impl Studio {
                 }
                 let mut open = None;
                 let query = self.search.to_lowercase();
-                let mut cards = Vec::new();
+                let empty = self.recent.is_empty();
+                let mut cards = vec![None];
+                let mut create = false;
                 for r in &mut self.recent {
                     if r.name.to_lowercase().contains(&query) {
-                        cards.push(r)
+                        cards.push(Some(r))
                     } else {
                         r.preview = None;
                     }
                 }
-                ui.spacing_mut().item_spacing = vec2(16., 20.);
-                let row_height = width * 9. / 16. + 90.;
+                ui.spacing_mut().item_spacing = vec2(16., 10.);
+                let row_height = width * 9. / 16. + 64.;
                 let mut scroll = ScrollArea::vertical();
                 if self.gallery.focus.is_some() {
                     scroll = scroll.vertical_scroll_offset(0.);
                 }
-                scroll.show_rows(ui, row_height, cards.len().div_ceil(3), |ui, rows| {
-                    for (i, row) in cards.chunks_mut(3).enumerate() {
+                scroll.show_rows(ui, row_height, cards.len().div_ceil(columns), |ui, rows| {
+                    for (i, row) in cards.chunks_mut(columns).enumerate() {
                         if !rows.contains(&i) {
-                            for r in row {
+                            for r in row.iter_mut().flatten() {
                                 r.preview = None;
                             }
                             continue;
@@ -971,6 +970,21 @@ impl Studio {
                             |ui| {
                                 ui.add_space(margin);
                                 for r in row {
+                                    let Some(r) = r else {
+                                        let w = if empty { grid - 8. } else { width };
+                                        let new = ui
+                                            .add_sized(
+                                                [w, row_height - 6.],
+                                                Button::new(RichText::new("新しい作品").size(19.))
+                                                    .fill(PAPER)
+                                                    .stroke(Stroke::NONE),
+                                            )
+                                            .on_hover_text(bindings::label(ui.ctx(), "new"));
+                                        #[cfg(feature = "replay")]
+                                        replay::mark("新しい作品", &new);
+                                        create = new.clicked();
+                                        continue;
+                                    };
                                     let busy = self.gallery.busy(&r.path);
                                     let mut button = None;
                                     let card = Frame::new()
@@ -984,7 +998,7 @@ impl Studio {
                                                 if busy.is_some() {
                                                     ui.disable();
                                                 }
-                                                ui.spacing_mut().item_spacing = vec2(7., 9.);
+                                                ui.spacing_mut().item_spacing = vec2(7., 2.);
                                                 let (rect, image) = ui.allocate_exact_size(
                                                     vec2(width, width * 9. / 16.),
                                                     Sense::click(),
@@ -1032,23 +1046,68 @@ impl Studio {
                                                 });
                                                 ui.horizontal(|ui| {
                                                     ui.add_space(12.);
-                                                    let text = busy.unwrap_or(&r.opened);
+                                                    let failure =
+                                                        self.gallery.failure.as_ref().filter(
+                                                            |(path, msg)| {
+                                                                *path == r.path
+                                                                    && !msg.is_empty()
+                                                                    && msg == &self.error
+                                                            },
+                                                        );
+                                                    let text = if let Some((_, msg)) = failure {
+                                                        RichText::new(msg).color(RED)
+                                                    } else {
+                                                        RichText::new(busy.unwrap_or(&r.opened))
+                                                    };
                                                     ui.allocate_ui_with_layout(
                                                         vec2(width - 76., 26.),
                                                         Layout::left_to_right(Align::Center),
                                                         |ui| ui.add(Label::new(text).truncate()),
                                                     )
                                                     .inner
-                                                    .on_hover_text(format!(
-                                                        "{}\n{}",
-                                                        r.name,
-                                                        r.path.display()
+                                                    .on_hover_text(failure.map_or_else(
+                                                        || {
+                                                            format!(
+                                                                "{}\n{}",
+                                                                r.name,
+                                                                r.path.display()
+                                                            )
+                                                        },
+                                                        |(_, msg)| msg.clone(),
                                                     ));
                                                     ui.with_layout(
                                                         Layout::right_to_left(Align::Center),
                                                         |ui| {
                                                             ui.add_space(6.);
-                                                            let b = ui.button("…");
+                                                            let visible = ui.rect_contains_pointer(
+                                                                Rect::from_min_size(
+                                                                    rect.min,
+                                                                    vec2(width, row_height),
+                                                                ),
+                                                            );
+                                                            let b = ui.add(
+                                                                Button::new(
+                                                                    RichText::new("…").color(
+                                                                        if visible {
+                                                                            DARK
+                                                                        } else {
+                                                                            Color32::TRANSPARENT
+                                                                        },
+                                                                    ),
+                                                                )
+                                                                .frame(false),
+                                                            );
+                                                            if b.has_focus() {
+                                                                ui.painter().text(
+                                                                    b.rect.center(),
+                                                                    Align2::CENTER_CENTER,
+                                                                    "…",
+                                                                    FontId::proportional(16.),
+                                                                    DARK,
+                                                                );
+                                                            }
+                                                            let b =
+                                                                b.on_hover_text("作品のメニュー");
                                                             ui.ctx().accesskit_node_builder(
                                                                 b.id,
                                                                 |n| {
@@ -1062,7 +1121,7 @@ impl Studio {
                                                         },
                                                     );
                                                 });
-                                                ui.add_space(6.);
+                                                ui.add_space(4.);
                                             });
                                         });
                                     if let Some(b) = button
@@ -1083,6 +1142,9 @@ impl Studio {
                 // 絞り込みで出ていなくても、並びを上に留め続けない。
                 self.gallery.focus = None;
                 self.gallery_menu(ui);
+                if create {
+                    self.new_dialog();
+                }
                 if let Some(path) = open {
                     self.open(path)
                 }
@@ -1127,7 +1189,7 @@ impl Studio {
         let mut home = false;
         let mut new = false;
         outside::show(d, ui.ctx(), &self.config);
-        if export::show(d, ui.ctx()) {
+        if export::show(d, ui.ctx(), &self.config) {
             self.picker.start(Purpose::Copy, self.projects.clone());
         }
         let mut open = false;
@@ -1201,6 +1263,38 @@ impl Studio {
                     .show(ui, |ui| d.toolbar(ui));
             }
         }
+        let failed_mode = d
+            .save_failure
+            .as_ref()
+            .filter(|(_, message)| message == &d.error)
+            .map(|(mode, _)| *mode);
+        let save_error = failed_mode.is_some()
+            && !d.error.is_empty()
+            && self.dialog != Some(Dialog::Blocked)
+            && d.screen_id() != "references";
+        if save_error {
+            Panel::top("save-failure").resizable(false).show(ui, |ui| {
+                flat_controls(ui);
+                ui.horizontal_wrapped(|ui| {
+                    let recovery = failed_mode == Some(Mode::Recovery);
+                    ui.colored_label(
+                        RED,
+                        if recovery {
+                            "続きを自動保存できません"
+                        } else {
+                            "作品を保存できません"
+                        },
+                    )
+                    .on_hover_text(&d.error);
+                    if ui
+                        .add_enabled(!d.waiting(), Button::new("保存を再試行"))
+                        .clicked()
+                    {
+                        d.write(failed_mode.unwrap_or(Mode::Save));
+                    }
+                });
+            });
+        }
         if d.screen_id() != "references" {
             motion::panel(d, ui);
         }
@@ -1212,8 +1306,10 @@ impl Studio {
             || !d.solo
             || !d.error.is_empty() && d.hidden.is_none()
         {
-            let show_error =
-                !d.error.is_empty() && d.hidden.is_none() && self.dialog != Some(Dialog::Blocked);
+            let show_error = !save_error
+                && !d.error.is_empty()
+                && d.hidden.is_none()
+                && self.dialog != Some(Dialog::Blocked);
             let shelf_error = show_error && d.screen_id() == "references";
             let warning = Color32::from_rgb(255, 155, 123);
             if shelf_error {

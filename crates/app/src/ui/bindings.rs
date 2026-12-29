@@ -352,7 +352,7 @@ impl Doc {
 
 impl Studio {
     pub(super) fn front_window(&self, ctx: &Context) -> bool {
-        self.other_window(ctx) || self.doc.as_ref().is_some_and(|d| d.export.open)
+        self.other_window(ctx) || self.doc.as_ref().is_some_and(|d| d.export.settings_open())
     }
     fn other_window(&self, ctx: &Context) -> bool {
         self.dialog.is_some()
@@ -364,7 +364,7 @@ impl Studio {
                 .is_some_and(|d| d.state.drawing.window_open() || d.state.nodes.searching())
     }
     pub(super) fn route_keys(&mut self, ctx: &Context) {
-        let exporting = self.doc.as_ref().is_some_and(|d| d.export.open);
+        let exporting = self.doc.as_ref().is_some_and(|d| d.export.settings_open());
         if self.other_window(ctx) || !ctx.input(|i| i.focused) {
             return;
         }
