@@ -458,14 +458,68 @@ pub(super) fn validate_glb(file: &storage::AssetFile) -> Result<(), String> {
     Ok(())
 }
 fn import_map(d: &mut Doc, path: PathBuf, targets: Vec<theo_core::Addr>) {
-    d.import_checked(path, "image", jobs::Import::Assign(targets), |file| {
+    let sky = targets.first().is_some_and(|a| a.0.0 == Kind::Sky);
+    import_picture(d, path, jobs::Import::Assign(targets), sky)
+}
+pub(super) fn drop_environment(d: &mut Doc, path: PathBuf) {
+    let stage = d.displayed().selected_stage();
+    import_picture(d, path, jobs::Import::Environment(stage), true)
+}
+pub(super) fn assign_environment(p: &Project, stage: Obj, asset: Obj, ops: &mut Vec<Op>) {
+    if !p.layers_in(stage).any(|l| l.content == Content::Scene3D) {
+        let layer = Layer::screen(
+            p.next_id(Kind::Layer).1,
+            stage,
+            "3D".into(),
+            Content::Scene3D,
+        );
+        ops.push(Op::Layer(Box::new(layer), p.layers().len()));
+    }
+    if p.item(stage).ok().and_then(|s| s.link("camera")).is_none() {
+        let cam = p.next_id(Kind::Camera);
+        ops.push(Op::Create(camera(cam, stage)));
+        ops.push(Op::Set(stage.at("camera"), Value::Ref(Some(cam))));
+    }
+    let sky = p
+        .item(stage)
+        .ok()
+        .and_then(|s| s.link("sky"))
+        .unwrap_or_else(|| {
+            let id = p.next_id(Kind::Sky);
+            ops.push(Op::Create(
+                Item::new(id, Some(stage)).with("name", Value::Text("空".into())),
+            ));
+            ops.push(Op::Set(stage.at("sky"), Value::Ref(Some(id))));
+            id
+        });
+    ops.push(Op::Set(sky.at("image"), Value::Ref(Some(asset))));
+}
+fn import_picture(d: &mut Doc, path: PathBuf, action: jobs::Import, sky: bool) {
+    const MAX_SKY_BYTES: u64 = 128 << 20;
+    const TOO_LARGE: &str = "環境画像は128 MiB以内のものを選んでください。";
+    if sky && path.metadata().is_ok_and(|m| m.len() > MAX_SKY_BYTES) {
+        d.error = TOO_LARGE.into();
+        return;
+    }
+    let hdr = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("hdr"));
+    d.import_checked(path, "image", action, move |file| {
+        if sky && file.bytes() > MAX_SKY_BYTES {
+            return Err(TOO_LARGE.into());
+        }
         let mut bytes = vec![];
         if file
             .open_verified()
             .and_then(|mut f| f.read_to_end(&mut bytes))
             .is_err()
-            || !render::scene::valid_image(&bytes)
         {
+            return Err("画像を読み込めません。別の画像を選んでください。".into());
+        }
+        if sky {
+            return render::scene::check_environment(&bytes, hdr).map_err(|e| e.to_string());
+        }
+        if !render::scene::valid_image(&bytes) {
             return Err("画像を読み込めません。別のPNGかJPEGを選んでください。".into());
         }
         Ok(())
@@ -1815,7 +1869,7 @@ impl State {
                 .chain(
                     f.values
                         .iter()
-                        .filter(|(a, _)| a.0.0 == Kind::Binding)
+                        .filter(|(a, _)| matches!(a.0.0, Kind::Binding | Kind::Sky))
                         .filter_map(|(_, v)| v.value.id().filter(|id| id.0 == Kind::Asset)),
                 )
             {
@@ -3144,6 +3198,125 @@ mod tests {
             Value::Choice("coast".into())
         );
     }
+    #[test]
+    fn hdr_sunset_lights_metal_and_matte_after_reopen_and_copy() {
+        let _guard = scene_gpu_guard();
+        let mut d = doc(Project::new("夕方の箱".into(), 128, 72).unwrap());
+        let stage = d.displayed().selected_stage();
+        let ctx = Context::default();
+        let wait = |d: &mut Doc| {
+            let start = std::time::Instant::now();
+            while d.waiting() || d.keeping() || !d.jobs.is_empty() {
+                d.poll(&ctx);
+                d.poll_jobs(&ctx);
+                assert!(start.elapsed() < Duration::from_secs(20), "{}", d.error);
+                std::thread::yield_now();
+            }
+        };
+        d.write(Mode::Create);
+        wait(&mut d);
+        let path = d.path.with_extension("HDR");
+        // 同じ赤い帯を、明るさ1と8で書く。暗い部分は同じ。
+        let sunset = |exponent: u8| {
+            let mut data = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 4 +X 8\n".to_vec();
+            for y in 0..4 {
+                for _ in 0..8 {
+                    data.extend(if y == 1 || y == 2 {
+                        [128, 0, 0, exponent]
+                    } else {
+                        [0, 0, 64, 127]
+                    });
+                }
+            }
+            data
+        };
+        fs::write(&path, sunset(129)).unwrap();
+        assert!(REG.route(
+            &mut d,
+            &incoming::Target::Screen("canvas"),
+            incoming::Input::File(path.clone()),
+            Pos2::ZERO
+        ));
+        wait(&mut d);
+        assert!(d.error.is_empty(), "{}", d.error);
+        let sky = d.displayed().item(stage).unwrap().link("sky").unwrap();
+        for (x, metal) in [(-0.9, 1.), (0.9, 0.)] {
+            let mat = d.displayed().next_id(Kind::Material);
+            primitive(&mut d, "箱", "box", None);
+            let id = selected(&d)[0];
+            d.apply_ops(vec![
+                Op::Set(id.at("position.x"), Value::Number(x)),
+                Op::Set(mat.at("metallic"), Value::Number(metal)),
+                Op::Set(mat.at("roughness"), Value::Number(0.55)),
+                Op::Set(mat.at("color"), Value::Color([0.2, 0.2, 0.2, 1.])),
+            ]);
+        }
+        look::set(&mut d, &[stage], "clearSky", Value::Bool(true));
+        let renderer = render::Renderer::new().unwrap();
+        let clipped = renderer.frame(d.displayed(), 0.).unwrap();
+        let replace = |d: &mut Doc, bytes: Vec<u8>| {
+            fs::write(&path, bytes).unwrap();
+            import_map(d, path.clone(), vec![sky.at("image")]);
+            wait(d);
+        };
+        replace(&mut d, sunset(132));
+        assert!(d.error.is_empty(), "{}", d.error);
+        let bright = renderer.frame(d.displayed(), 0.).unwrap();
+        for half in 0..2 {
+            assert!(
+                bright
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(clipped.as_chunks::<4>().0)
+                    .enumerate()
+                    .any(|(i, (a, b))| i % 128 / 64 == half
+                        && a[3] == 255
+                        && a[0] > b[0].saturating_add(24)),
+                "箱の赤い光が弱い {half}"
+            );
+        }
+        let rev = d.displayed().revision;
+        let mut short = sunset(132);
+        short.pop();
+        for bad in [
+            short,
+            b"broken".to_vec(),
+            b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 8193\n".to_vec(),
+        ] {
+            replace(&mut d, bad);
+            assert!(!d.error.is_empty());
+            d.error.clear();
+            assert_eq!(d.displayed().revision, rev);
+        }
+        d.history(true);
+        assert_eq!(renderer.frame(d.displayed(), 0.).unwrap(), clipped);
+        d.history(false);
+        look::set(&mut d, &[stage], "clearSky", Value::Bool(false));
+        look::set(&mut d, &[sky], "brightness", Value::Number(0.1));
+        let expected = renderer.frame(d.displayed(), 0.).unwrap();
+        assert!(expected[0] > 180 && expected[1] < 30);
+        fs::remove_file(&path).unwrap();
+        d.write(Mode::Save);
+        wait(&mut d);
+        assert!(d.error.is_empty(), "{}", d.error);
+        let root = d.path.clone();
+        drop(d);
+        drop(renderer);
+        let (copy, _) = storage::duplicate(&root, "夕方の箱").unwrap();
+        for folder in [root, copy] {
+            let p = storage::open(&folder).unwrap();
+            let png = render::png(&p, 0.).unwrap();
+            assert_eq!(
+                image::load_from_memory(&png)
+                    .unwrap()
+                    .into_rgba8()
+                    .into_raw(),
+                expected
+            );
+        }
+    }
+
     #[test]
     fn surface_maps_reopen() {
         let _guard = scene_gpu_guard();

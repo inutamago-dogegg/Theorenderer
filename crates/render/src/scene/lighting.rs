@@ -119,6 +119,14 @@ impl Scene {
         } else {
             data.extend([0.; 24]);
         }
+        data.extend(self.environment.as_ref().map_or([0.; 4], |env| {
+            [
+                1.,
+                env.rotation,
+                env.brightness,
+                env.pixels.width().max(env.pixels.height()).ilog2() as f32,
+            ]
+        }));
         Ok((data, maps))
     }
 }

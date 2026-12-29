@@ -149,6 +149,7 @@
 | 137 | 立体の一部だけを光らせ、つやや凹凸を描く | 出来る。筆跡を面に付け、レイヤーごとに隠して比べる | [立体に描く](Theorenderer-Guide.md#立体の一部に光やつやを描く) | [painted_materials_follow_the_ball_and_survive_png_export](../crates/app/src/ui/tests/drawing.rs) |
 | 138 | 題字を中央に置き、札の間をそろえ、絵を反転する | 出来る | レイヤーの右クリック、操作の検索、選択 | [位置と向き](../crates/app/src/ui/tests/arrangement.rs) |
 | 139 | 三分割、中央、余白、升目を重ねて位置を決める | 出来る | 表示を変える | [表示と出力](../crates/app/src/ui/tests/arrangement.rs) |
+| 140 | 夕日の強い光を金属に映し、周りの物も照らす | 出来る | 光と空、環境画像、HDRのドロップ | [取り込みから書き出しまで](../crates/app/src/ui/scene.rs) |
 
 ## 層の形から後ろの絵を変える
 
