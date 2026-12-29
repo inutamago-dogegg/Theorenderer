@@ -7,6 +7,7 @@ const PREVIEW_FAILED: &str = "絵の準備に失敗しました。";
 type Shot = (Vec<u8>, ColorImage, Vec<f64>);
 #[derive(Default)]
 pub(super) struct Preview {
+    contour: bool,
     pub(super) steps: bool,
     key: Option<(u64, Object, f64, BTreeSet<Object>)>,
     loading: Option<Receiver<Result<Shot, &'static str>>>,
@@ -195,6 +196,7 @@ impl Preview {
             })
         {
             *self = Self {
+                contour: self.contour,
                 selected,
                 options,
                 removed: self.removed,
@@ -278,6 +280,12 @@ impl Preview {
             if self.reference.is_some() {
                 ui.checkbox(&mut self.steps, "作り方を手順ごとに聞く");
             }
+            if self.contour {
+                if just_loaded {
+                    ui.ctx().request_repaint();
+                }
+                return;
+            }
             let remove = ui.button("絵を外す");
             if just_loaded && remove.rect.bottom() > ui.clip_rect().bottom() {
                 ui.scroll_to_rect(preview.rect.union(remove.rect), Some(egui::Align::Center));
@@ -293,7 +301,12 @@ impl Preview {
                     return;
                 }
             }
-            let prepare_selection = selected && self.key.is_none() && !self.removed;
+            if self.contour && self.error.is_some() && !ui.button("絵を用意し直す").clicked()
+            {
+                return;
+            }
+            let prepare_selection =
+                self.contour || (selected && self.key.is_none() && !self.removed);
             if !prepare_selection && !self.options && references.is_none() {
                 return;
             }
@@ -376,8 +389,24 @@ pub(super) struct CachedDraft {
     fixed: BTreeSet<Object>,
     draft: ai::Draft,
 }
+fn send_button(ui: &mut Ui, enabled: bool, by_key: bool) -> bool {
+    ui.horizontal(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.add_enabled_ui(enabled, |ui| primary(ui, "Codex に頼む"))
+                .inner
+                .on_hover_text(ui.ctx().format_shortcut(&SEND))
+                .clicked()
+        })
+        .inner
+    })
+    .inner
+        || by_key && enabled
+}
 impl Ask {
     pub(in crate::ui) fn conversation(&self) -> Option<ai::Conversation> {
+        if self.contour.active {
+            return Some(ai::Conversation::Once);
+        }
         Some(match self.mode {
             1 => ai::Conversation::New,
             2 => ai::Conversation::Resume(self.thread.clone()?),
@@ -416,7 +445,9 @@ impl Ask {
     }
     /// 頼み文の欄。Ctrl+Enterで送るよう押されたら真を返す。
     fn words_input(&mut self, ui: &mut Ui) -> bool {
-        let question = if self.thread.is_some() && self.mode == 2 {
+        let question = if self.contour.active {
+            "何を囲む？"
+        } else if self.thread.is_some() && self.mode == 2 {
             "もう少しどうしたい？"
         } else {
             "どう変えてみたい？"
@@ -429,36 +460,52 @@ impl Ask {
                 }
             }
         });
-        let id = Id::unique("ask-words");
+        let id = Id::unique(if self.contour.active {
+            "contour-words"
+        } else {
+            "ask-words"
+        });
         let send = self.job.is_none()
             && !self.unsent.composing
             && ui.memory(|m| m.has_focus(id))
             && ui.input_mut(|i| i.consume_shortcut(&SEND));
         let input = ui
             .add(
-                TextEdit::multiline(&mut self.words)
-                    .id(id)
-                    .background_color(Color32::WHITE)
-                    .frame(
-                        Frame::new()
-                            .fill(Color32::WHITE)
-                            .stroke(Stroke::new(1., Color32::GRAY))
-                            .inner_margin(6),
-                    )
-                    .hint_text(question)
-                    .desired_rows(3)
-                    .desired_width(f32::INFINITY),
+                TextEdit::multiline(if self.contour.active {
+                    &mut self.contour.words
+                } else {
+                    &mut self.words
+                })
+                .id(id)
+                .background_color(Color32::WHITE)
+                .frame(
+                    Frame::new()
+                        .fill(Color32::WHITE)
+                        .stroke(Stroke::new(1., Color32::GRAY))
+                        .inner_margin(6),
+                )
+                .hint_text(question)
+                .desired_rows(3)
+                .desired_width(f32::INFINITY),
             )
             .accessible_name(question);
         #[cfg(feature = "replay")]
         crate::ui::replay::mark("依頼文", &input);
         #[cfg(feature = "replay")]
-        crate::ui::replay::field("依頼", &input, &self.words);
+        crate::ui::replay::field(
+            "依頼",
+            &input,
+            if self.contour.active {
+                &self.contour.words
+            } else {
+                &self.words
+            },
+        );
         if !self.input_focused {
             self.input_focused = true;
             input.request_focus();
         }
-        if input.changed() && !self.unsent.composing {
+        if input.changed() && !self.unsent.composing && !self.contour.active {
             self.keep_words();
         }
         send
@@ -495,6 +542,42 @@ impl Ask {
     }
     pub(super) fn form(&mut self, d: &mut Doc, ui: &mut Ui) {
         ui.set_width(ui.available_width().max(220.));
+        if self.contour.active && self.job.is_none() {
+            if !self.message.is_empty() {
+                ui.label(&self.message);
+            }
+            if self.contour.show(d, ui) {
+                if !self.contour.active {
+                    self.open = false;
+                }
+                return;
+            }
+            self.picture.contour = true;
+            let p = d.editor.project();
+            let empty = BTreeSet::new();
+            let ready = self.picture.attach;
+            ui.strong("送る物　今の絵");
+            self.picture
+                .show(ui, p, d.revision, None, true, (&empty, &empty));
+            let by_key = self.words_input(ui);
+            let enabled = ready
+                && self.picture.attach
+                && !self.contour.words.trim().is_empty()
+                && !d.composing
+                && !self.unsent.composing;
+            if send_button(ui, enabled, by_key)
+                && let Some((png, _, _)) = &self.picture.ready
+            {
+                match ai::Request::contours(p, &self.contour.words, png.clone()) {
+                    Ok(request) => {
+                        self.contour.key = Some(contours::FrameKey::new(p));
+                        self.submit(request, p.selected_stage(), "今の絵".into());
+                    }
+                    Err(e) => self.message = e.into(),
+                }
+            }
+            return;
+        }
         if self.research.open {
             self.research.show(d, ui, &self.folder);
             return;
@@ -545,11 +628,17 @@ impl Ask {
         if self.job.is_some() {
             ui.horizontal_wrapped(|ui| self.progress(ui));
             ui.label(&self.job.as_ref().unwrap().sent);
-            self.words_input(ui);
+            if !self.contour.active {
+                self.words_input(ui);
+            }
             return;
         }
         if !self.message.is_empty() {
             ui.label(&self.message);
+        }
+        if self.contour.available() && ui.button("囲みの候補を見る").clicked() {
+            self.enclose();
+            return;
         }
         if let Some(id) = self.report.variant
             && d.editor.project().variant(id).is_ok()
@@ -814,18 +903,7 @@ impl Ask {
                 .draft
                 .as_ref()
                 .is_none_or(|c| !c.draft.included.is_subset(&self.omitted));
-        let send = ui
-            .horizontal(|ui| {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.add_enabled_ui(enabled, |ui| primary(ui, "Codex に頼む"))
-                        .inner
-                        .on_hover_text(ui.ctx().format_shortcut(&SEND))
-                        .clicked()
-                })
-                .inner
-            })
-            .inner
-            || by_key && enabled;
+        let send = send_button(ui, enabled, by_key);
         let mut notes = p
             .items(Kind::Note)
             .filter_map(|note| {
@@ -1132,19 +1210,7 @@ impl Ask {
         };
         let target = target.to_owned();
         if send {
-            if let Some(provider) = self.provider() {
-                if self.begin(request, p.selected_stage()) {
-                    self.target = target;
-                    self.send(provider);
-                }
-            } else {
-                self.manual_fallback = !self.picture.steps;
-                self.message = if self.picture.steps {
-                    ai::Failure::Missing.message().into()
-                } else {
-                    trouble(&ai::Failure::Missing)
-                };
-            }
+            self.submit(request, p.selected_stage(), target);
         } else if copy {
             let request = request.without_images();
             let prompt = request.prompt().to_owned();
@@ -1155,6 +1221,21 @@ impl Ask {
             ui.ctx().copy_text(prompt);
             self.pending.as_mut().unwrap().automatic = false;
             self.message = "依頼文をコピーしました。".into();
+        }
+    }
+    fn submit(&mut self, request: ai::Request, stage: Object, target: String) {
+        if let Some(provider) = self.provider() {
+            if self.begin(request, stage) {
+                self.target = target;
+                self.send(provider);
+            }
+        } else {
+            self.manual_fallback = !self.picture.steps && !self.contour.active;
+            self.message = if self.picture.steps || self.contour.active {
+                ai::Failure::Missing.message().into()
+            } else {
+                trouble(&ai::Failure::Missing)
+            };
         }
     }
     fn conflicts(&mut self, d: &mut Doc, ui: &mut Ui) {

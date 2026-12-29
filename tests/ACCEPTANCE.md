@@ -320,3 +320,7 @@ one_stroke_does_not_rewrite_the_whole_work は、一筆の控えと変えない�
 ## 140　夕日の光を金属と周りの物で見比べる
 
 [hdr_sunset_lights_metal_and_matte_after_reopen_and_copy](../crates/app/src/ui/scene.rs) は白紙に自作のHDRを落とし、金属の箱とつやを抑えた箱を置く。背景を隠し、赤い帯の明るさを1から8に替えて両方の赤が強まることを比べる。破損、途中切れ、寸法超過の後も一回の取り消しで前の光に戻ること、背景を戻して原本を消し、保存後の作品と複製から書き出したPNGが保存前の絵に一致することを確かめる。実行と目視は未確認。
+
+## 140　言葉で指定した物の内側だけ塗り替える
+
+[依頼と候補](../crates/app/src/ui/compare/ask/contours.rs)と[囲み](../crates/app/src/ui/drawing/region.rs)を使う。[画面試験](../crates/app/src/ui/compare/ask/flow.rs)の recolor_only_the_chosen_ring_from_blank_to_export は白紙から描き、送るPNGを補助表示のない絵と照合する。偽の返事から番号と絵で候補を切り替え、確定、取り消し、やり直し、塗り替え、保存、再開後のPNGで穴と外の色を確かめる。最大4候補、合計2048点。時刻を変えると確定できず、中止直前の返事は開き直しても候補にならないことを調べる。壊れた返事、点不足、上限超過、絵の外の点は小さな試験で扱う。ビルド、試験、実接続、写真の点検は未実施。

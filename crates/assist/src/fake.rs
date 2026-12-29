@@ -165,6 +165,7 @@ fn serve(dir: &Path) {
                     _ => {
                         let answer = r#"{\"edits\":[{\"op\":\"set\",\"target\":\"m1\",\"field\":\"opacity\",\"value\":100,\"seconds\":null}]}"#;
                         let text = match mode.as_str() {
+                            "contour" => r#"{\"edits\":[{\"op\":\"set\",\"target\":\"1\",\"field\":\"contour\",\"value\":[[1,1],[14,1],[1,14]],\"seconds\":null}]}"#.into(),
                             "broken" => "oops".into(),
                             "wrapped" => format!("案です\\n```json\\n{answer}\\n```\\n以上"),
                             _ => answer.to_owned(),

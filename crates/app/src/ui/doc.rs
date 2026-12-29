@@ -421,6 +421,15 @@ impl Doc {
         if undo && self.past.cancel() {
             return;
         }
+        if self.editor.selection_history(undo) {
+            if undo {
+                self.editor.undo();
+            } else {
+                self.editor.redo();
+            }
+            self.refresh_area();
+            return;
+        }
         if undo && calculations::restore(self) {
             return;
         }
@@ -1215,6 +1224,18 @@ impl Doc {
             compare::ask_frame(&painter, image.intersect(rect));
         }
         self.follow_image = image;
+        if self.screen_id() == "canvas"
+            && self.state.compare.ask.draw_contours(
+                self.editor.project(),
+                &painter,
+                image,
+                inside.then_some(pos),
+                pressed && !self.panning && !space,
+                mode.uv().min.x > 0.,
+            )
+        {
+            return;
+        }
         if !mode.active()
             && !asking
             && !self.panning

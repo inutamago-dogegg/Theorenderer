@@ -59,6 +59,10 @@ impl Trial {
     }
 }
 fn polygon(size: (u32, u32), path: &[XY]) -> Region {
+    contours(size, &[path])
+}
+
+fn contours(size: (u32, u32), paths: &[&[XY]]) -> Region {
     let mut crossings = Vec::new();
     let mut next = 0;
     Region::make(size, |x, y| {
@@ -66,7 +70,10 @@ fn polygon(size: (u32, u32), path: &[XY]) -> Region {
             crossings.clear();
             next = 0;
             let y = y as f64 + 0.5;
-            for (&[a, b], &[c, d]) in path.iter().zip(path.iter().cycle().skip(1)) {
+            for (&[a, b], &[c, d]) in paths
+                .iter()
+                .flat_map(|path| path.iter().zip(path.iter().cycle().skip(1)))
+            {
                 if (b > y) != (d > y) {
                     crossings.push((c - a) * (y - b) / (d - b) + a);
                 }
@@ -138,10 +145,31 @@ impl Doc {
         }
     }
     fn set_area(&mut self, area: Option<Region>) {
+        self.editor.selection = area;
+        self.refresh_area();
+    }
+    pub(in crate::ui) fn refresh_area(&mut self) {
         let a = &mut self.state.drawing.area;
         a.previous = None;
-        a.outline = area.as_ref().map(Region::outline).unwrap_or_default();
-        self.editor.selection = area;
+        a.outline = self
+            .editor
+            .selection
+            .as_ref()
+            .map(Region::outline)
+            .unwrap_or_default();
+    }
+    pub(in crate::ui) fn accept_contours(&mut self, paths: &[Vec<XY>]) -> bool {
+        let area = contours(
+            self.editor.project().size(),
+            &paths.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+        );
+        if area.bounds().is_none() || self.warping() || self.painting || self.previewing() {
+            return false;
+        }
+        self.cancel_region();
+        self.editor.accept_selection(area);
+        self.refresh_area();
+        true
     }
     fn enclose(&mut self, shift: bool) {
         let index = self.selected_index();
@@ -428,6 +456,15 @@ impl Doc {
                         }
                     }
                 });
+                if ui
+                    .add_enabled(
+                        self.state.compare.ask.can_enclose(),
+                        Button::new("AIに囲んでもらう"),
+                    )
+                    .clicked()
+                {
+                    self.state.compare.ask.enclose();
+                }
                 if a.shape == "近い色" {
                     ui.add(Slider::new(&mut a.tolerance, 0..=255).text("色の差"));
                 }

@@ -550,6 +550,7 @@ struct Stroke {
     coverage: BTreeMap<u64, Vec<u8>>,
 }
 enum Change {
+    Selection(Option<region::Region>),
     Restore(Box<Project>),
     Paint(Id, Tiles, u64),
     Batch(Box<Project>),
@@ -622,12 +623,37 @@ impl Editor {
             .position(|l| l.id == self.project.workspace.selected)
             .ok_or("レイヤー一覧から描く先を選んでください。")
     }
+    pub fn accept_selection(&mut self, area: region::Region) {
+        self.undo
+            .push(Change::Selection(self.selection.replace(area)));
+        self.redo.clear();
+    }
+    pub fn selection_history(&self, undo: bool) -> bool {
+        matches!(
+            if undo {
+                self.undo.last()
+            } else {
+                self.redo.last()
+            },
+            Some(Change::Selection(_))
+        )
+    }
+    pub fn clear_stage_selection(&mut self) {
+        self.selection = None;
+        for stack in [&mut self.undo, &mut self.redo] {
+            stack.retain(|c| !matches!(c, Change::Selection(_)));
+        }
+    }
     fn swap(&mut self, c: &mut Change) {
         let p = &mut self.project;
         let high = p.issued.clone();
         let next = p.next;
         let last_id = p.motion.last_id;
         match c {
+            Change::Selection(area) => {
+                std::mem::swap(&mut self.selection, area);
+                return;
+            }
             Change::Restore(old) => std::mem::swap(p, old.as_mut()),
             Change::Paint(id, tiles, rev) => {
                 std::mem::swap(&mut p.revision, rev);

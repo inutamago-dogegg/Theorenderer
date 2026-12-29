@@ -1676,6 +1676,7 @@ impl Studio {
                         ui.add_space(10.);
                         widgets::dark(ui);
                         outside::arrival(d, ui);
+                        d.state.compare.ask.arrival(ui);
                         if d.outside.connected()
                             && ui
                                 .add(outside::status("接続中"))
