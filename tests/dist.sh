@@ -106,6 +106,16 @@ Linux)
     mkdir "$stage/$name"
     cp "$exe" "$stage/$name/"
     licenses "$stage/$name/licenses"
+    # 手書きの式を変換する道具。条件の違う libdxil.so は入れない。
+    dxc="$stage/$name/dxc"
+    mkdir -p "$dxc/bin" "$dxc/lib" "$stage/$name/licenses/DirectXShaderCompiler"
+    cp target/dxc/bin/dxc "$dxc/bin/"
+    cp target/dxc/lib/libdxcompiler.so "$dxc/lib/"
+    cp target/dxc/LICENSE-LLVM.txt "$stage/$name/licenses/DirectXShaderCompiler/"
+    cp tests/licenses/DXC-ThirdPartyNotices.txt "$stage/$name/licenses/DirectXShaderCompiler/ThirdPartyNotices.txt"
+    echo 'RWTexture2D<float4> o:register(u0);[numthreads(1,1,1)]void main(uint3 p:SV_DispatchThreadID){o[p.xy]=1;}' >"$stage/sample.hlsl"
+    "$dxc/bin/dxc" -spirv -T cs_6_0 -WX "$stage/sample.hlsl" -Fo "$stage/sample.spv"
+    test -s "$stage/sample.spv"
     tar -C "$stage" -czf "target/$name.tar.gz" "$name"
     ;;
 *)
