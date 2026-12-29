@@ -116,6 +116,7 @@ pub(super) struct Doc {
     #[cfg(test)]
     pub height_record_clip: Rect,
     pub texture: Option<TextureId>,
+    pub(super) fitting: fitting::Fitting,
     pub error: String,
     pub(super) writer: Writer,
     pub(super) past: compare::past::History,
@@ -232,6 +233,7 @@ impl Doc {
             #[cfg(test)]
             height_record_clip: Rect::NOTHING,
             texture: None,
+            fitting: Default::default(),
             error: String::new(),
             pending: VecDeque::new(),
             past: Default::default(),
@@ -683,6 +685,7 @@ impl Doc {
     }
     pub fn tool(&mut self, key: Key) {
         self.finish_field_change();
+        self.state.scene.layer_mode = None;
         self.cancel_region();
         self.finish_stroke();
         self.state.drawing.mode = "";
@@ -698,7 +701,12 @@ impl Doc {
         }
     }
     pub fn cancel(&mut self) {
+        if self.fitting.cancel() {
+            self.refresh = true;
+            return;
+        }
         self.state.sparks.drag = None;
+        self.state.scene.layer_drag = None;
         if self.screen_id() == "references" {
             references::escape(self);
             return;
@@ -959,7 +967,8 @@ impl Doc {
     fn canvas(&mut self, ui: &mut Ui) {
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         self.rect = rect;
-        let (w, h) = self.editor.project().size();
+        let temporary = self.fitting.size();
+        let (w, h) = temporary.unwrap_or_else(|| self.editor.project().size());
         // 倍率は作品の1画素に対応する物理画素数。egui の座標だけをポイントに直す。
         let scale = ui.pixels_per_point();
         let size = vec2(w as f32, h as f32) / scale;
@@ -1008,7 +1017,7 @@ impl Doc {
             magnification = zoom;
             pan = offset;
         }
-        if self.fit {
+        if self.fit || self.fitting.trial() {
             magnification = ((rect.width() - 16.) / size.x)
                 .min((rect.height() - 16.) / size.y)
                 .clamp(0.01, 64.);
@@ -1038,7 +1047,9 @@ impl Doc {
         }
         let limit = ((rect.size() + size * magnification) * 0.5 - vec2(12., 12.)).max(Vec2::ZERO);
         pan = pan.clamp(-limit, limit);
-        if mode.active() {
+        if temporary.is_some() {
+            // 試す間の倍率と位置は作品に残さない。
+        } else if mode.active() {
             self.state.compare.view.camera = Some((magnification, pan));
         } else if asking {
             self.state.compare.ask.camera = Some((rect.size(), magnification, pan));
@@ -1075,7 +1086,9 @@ impl Doc {
                 }
             }
         }
-        if (mode.active() || !self.drawing_detail(&painter, image, self.revision))
+        if (temporary.is_some()
+            || mode.active()
+            || !self.drawing_detail(&painter, image, self.revision))
             && let Some(id) = self.view_texture(ui)
         {
             painter.image(id, image, mode.uv(), Color32::WHITE);
@@ -1091,6 +1104,15 @@ impl Doc {
         {
             compare::ask_frame(&painter, image.intersect(rect));
         }
+        if !mode.active()
+            && !asking
+            && !self.panning
+            && !space
+            && !middle
+            && scene::pivot::canvas(self, ui, &response, image)
+        {
+            return;
+        }
         let source = mode.point(image, pos);
         if self.spark_selected() {
             if !mode.active() && !self.hand && !asking {
@@ -1102,6 +1124,20 @@ impl Doc {
                     down,
                 );
             }
+            return;
+        }
+        if !mode.active()
+            && !asking
+            && self.screen_id() == "canvas"
+            && self.fit_handles(
+                ui,
+                &painter,
+                image,
+                inside && pressed && !space && !self.hand,
+                down,
+                pos,
+            )
+        {
             return;
         }
         if !self.hand
@@ -1331,6 +1367,11 @@ impl Doc {
             scene::settings(self, ui);
             return;
         }
+        if self.state.scene.layer_mode.is_some()
+            && let Some(ids) = scene::pivot::layers(self)
+        {
+            scene::pivot::switch(self, ui, &ids);
+        }
         if self.state.motion.open {
             motion::target(self, ui);
             // 時間を開いて設定欄が低いときも、見えている高さの中央に項目を送る。
@@ -1339,6 +1380,19 @@ impl Doc {
                 .show(ui, |ui| self.field_rows(ui));
             return;
         }
+        if self.screen_id() == "canvas" && self.fit_target().is_some() {
+            ScrollArea::vertical()
+                .id_salt("fit-settings")
+                .min_scrolled_height(0.)
+                .show(ui, |ui| {
+                    self.fit_settings(ui);
+                    self.paint_settings(ui);
+                });
+            return;
+        }
+        self.paint_settings(ui);
+    }
+    fn paint_settings(&mut self, ui: &mut Ui) {
         if self.region_settings(ui) || self.drawing_properties(ui) {
             return;
         }
@@ -1581,6 +1635,9 @@ impl Doc {
                     ui.label("作品");
                 }
                 let scene = self.screen_id() == "scene";
+                if !scene && !self.state.compare.view.mode().active() {
+                    self.fit_menu(ui);
+                }
                 if scene {
                     scene::view_switch(self, ui);
                 }
@@ -1661,6 +1718,8 @@ impl Doc {
                         };
                         let active = if scene {
                             tool.is_none() && self.state.scene.mode == mode
+                        } else if let Some(active) = self.state.scene.layer_mode {
+                            tool.is_none() && active == mode
                         } else if let Some(tool) = tool {
                             if !self.state.drawing.mode.is_empty() {
                                 self.state.drawing.mode == tool.id
@@ -1872,6 +1931,11 @@ impl Doc {
                         if response.clicked() {
                             if let Some(tool) = tool {
                                 self.activate(tool)
+                            } else if !scene && mode != 0 && scene::pivot::layers(self).is_some() {
+                                self.finish_stroke();
+                                self.cancel_mark();
+                                self.hand = false;
+                                self.state.scene.layer_mode = Some(mode);
                             } else {
                                 scene::activate(self, mode)
                             }

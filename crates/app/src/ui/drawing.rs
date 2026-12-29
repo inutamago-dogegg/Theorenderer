@@ -195,6 +195,7 @@ impl Doc {
         let zoom = image.width() * scale / p.size().0 as f32;
         let clip = image.intersect(painter.clip_rect());
         if p.layers().iter().any(theo_core::sparks::enabled)
+            || p.screen_layout().ok().flatten().is_some()
             || p.layers().iter().any(geo::moving)
             || p.items(Kind::Paint).next().is_some()
             || self.previewing()
@@ -303,6 +304,16 @@ impl Doc {
                 .values
                 .insert("layer".into(), Value::Ref(Some(copy_id)));
             ops.push(Op::Create(paint));
+        }
+        if source.values.contains_key("pivot.x") || source.values.contains_key("pivot.rotation") {
+            for name in ["position.x", "position.y", "rotation", "scale.x", "scale.y"] {
+                for k in p.keys(&source.uid().at(name)) {
+                    let mut key = k.clone();
+                    key.id = 0;
+                    key.target = copy_id;
+                    ops.push(Op::PutKey(key));
+                }
+            }
         }
         self.apply_ops(ops)
     }

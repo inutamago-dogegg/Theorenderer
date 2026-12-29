@@ -1,4 +1,6 @@
-# P0 受け入れ項目
+# 作品を作る操作と試験の範囲
+
+[機能一覧](../docs/Theorenderer-Feature-List.md)から各操作に関係する試験を探せる。以下の冒頭はP0の範囲。
 
 ## 作る人ができることと、確かめる試験
 
@@ -204,8 +206,12 @@ scene.rs で新しい3Dの層を線の後ろに入れる。draw_over_new_ball_an
 
 - F7　実機の表示色と再生の滑らかさ。画素の一致や処理時間の測定とは分ける。
 
-100　揺れの一部を保存し、元を変えて途中に戻り、固定を外して取り消す。crates/core/src/eval/dynamics/range.rs と range/tests.rs。画面未接続、未実行。
+100　揺れの一部を保存し、元を変えて途中に戻り、固定を外して取り消す。crates/core/src/eval/dynamics/range.rs と range/tests.rs。
 
 ### 資料の言葉と囲み（未実行）
 
 資料の絵と入力欄は references/board.rs と references.rs で扱う。references_follow_interest_png で欄を閉じた後の言葉、references_write_beside_region_at_860 で入力位置と変換、references_png で囲みを直した後の件数を確認する。
+
+## 仕様の参照を確かめる
+
+リポジトリの先頭で `node tools/check-docs.mjs` と `node tests/check-spec.mjs` を実行する。後者は機能番号、判断の所在、文書内の相対リンクと画像、見出しを調べる。

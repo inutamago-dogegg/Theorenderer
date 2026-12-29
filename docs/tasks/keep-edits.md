@@ -44,7 +44,6 @@
 |線や形を引いたまま画面、層、道具を替える、保存する、閉じる|drawing.rs 939 で最後の位置までを元の層で確定。jobs.rs 131 で線を引く間は取り込み結果を待つ|drawing.rs の leaving_mid_rectangle_keeps_the_shape_and_one_undo_removes_it と a_finished_job_does_not_replace_a_line_being_drawn|
 |不透明度などを引いたまま離れる|registry.rs 816–843 と doc.rs 415 で最後の値を反映。Escape での取消と試し表示は対象外。範囲変形は下記|base.rs の leaving_a_field_keeps_the_last_opacity_and_allows_undo と closing_during_a_field_drag_resumes_with_the_visible_opacity|
 |「文字を重ねる」「文字を直す」で窓や作品を閉じる|drawing/cels.rs 27–43,290–309,408–421。文字、色、大きさ、位置を作品の作業状態に残す。同じ層で同じ欄を開くと再開できる。Escape は取消。doc.rs 509–518 で下書きの保存失敗時は閉じない|drawing.rs の reopening_a_caption_draft_does_not_place_it_until_requested|
-
 |作品名の変更に失敗して同じ作品を再編集|作品ごとに失敗した名前を保持。成功時に外す|p0.rs の new_title_roundtrip（別窓のロック）|
 |数値を打って Enter 前に欄を隠す|共通の数値欄は読めた値を元の対象で仮表示し、離脱時に一度反映。Escape は取消|base.rs の hiding_a_number_before_enter_keeps_the_typed_percentage|
 |時間を閉じる、道筋の点を離す前に移る|動かしたキーと点を元の層に反映。節目と姿勢の入力名は作業状態に残す|motion.rs の hiding_the_timeline_mid_move_keeps_the_key_and_unplaced_names、motion/path.rs の leaving_during_a_path_drag_keeps_the_point_on_the_original_layer|

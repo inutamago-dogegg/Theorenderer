@@ -64,6 +64,9 @@ pub struct Part {
     pub max: Size,
     pub hug: [bool; 2],
     pub detached: bool,
+    // 自由に動かしても、元の画素や線の位置は変えない。
+    #[serde(default)]
+    pub offset: Size,
     pub group: Option<Group>,
 }
 impl Part {
@@ -77,6 +80,7 @@ impl Part {
             max: [LIMIT; 2],
             hug: [false; 2],
             detached: false,
+            offset: [0.; 2],
             group: None,
         }
     }
@@ -153,7 +157,7 @@ struct Pass<'a> {
     plan: Plan,
 }
 
-fn pin(p: &Part, a: usize, span: f64) -> Pin {
+pub fn pin(p: &Part, a: usize, span: f64) -> Pin {
     let start = p.base.at[a];
     let end = span - start - p.base.size[a];
     match p.pins[a] {
@@ -263,6 +267,8 @@ impl Pass<'_> {
             }
             let mut at = p.base.at;
             for i in 0..2 {
+                ensure(p.offset[i].is_finite() && p.offset[i].abs() <= LIMIT)?;
+                at[i] += p.offset[i];
                 let delta = inner[i] - base[i];
                 match pin(p, i, base[i]) {
                     Pin::Center => at[i] += (delta + p.base.size[i] - size[i]) / 2.,
@@ -335,6 +341,22 @@ pub(crate) fn same(a: &Project, b: &Project) -> bool {
     a.extra.get(KEY) == b.extra.get(KEY)
 }
 impl Project {
+    /// 編集中の寸法と並びを描画する写し。保存用の作品には触れない。
+    pub fn layout_view(&self, size: (u32, u32), layout: &Layout) -> Checked<Project> {
+        ensure(self.revision < u64::MAX && valid([size.0 as f64, size.1 as f64]))?;
+        let mut view = self.clone();
+        view.width = size.0;
+        view.height = size.1;
+        if !layout.parts.is_empty() {
+            view.extra.insert(
+                KEY.into(),
+                serde_json::to_value(layout).map_err(|_| INVALID)?,
+            );
+        }
+        view.touch(None);
+        Ok(view)
+    }
+
     pub fn screen_layout(&self) -> Checked<Option<Layout>> {
         let Some(raw) = self.extra.get(KEY) else {
             return Ok(None);
@@ -350,6 +372,22 @@ impl Project {
     }
 }
 impl Editor {
+    pub fn resize_screen(&mut self, size: (u32, u32), layout: &Layout) -> Checked<()> {
+        ensure(self.active.is_none() && self.project.revision < u64::MAX)?;
+        layout.solve([size.0 as f64, size.1 as f64], &BTreeMap::new())?;
+        let next = self.project.layout_view(size, layout)?;
+        if next.layers.iter().any(|layer| {
+            layer.tiles().keys().any(|&k| {
+                k as u32 >= size.0.div_ceil(SIDE) || (k >> 32) >= u64::from(size.1.div_ceil(SIDE))
+            })
+        }) {
+            return Err("手描きの部分がはみ出します。端の線を内側に移してください。");
+        }
+        next.validate()?;
+        self.commit(next);
+        Ok(())
+    }
+
     pub fn set_screen_layout(&mut self, layout: Option<&Layout>) -> Checked<()> {
         ensure(self.active.is_none() && self.project.revision < u64::MAX)?;
         let mut next = self.project.clone();

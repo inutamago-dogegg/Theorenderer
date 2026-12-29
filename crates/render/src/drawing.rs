@@ -64,7 +64,9 @@ pub(super) fn drawing(input: &Input, steps: &mut Vec<Step>) -> Result<()> {
     if let Some(l) = input.layer
         && attached(input.project, l)
     {
-        let mut key = if let Some(size) = l.dot_size(input.project.size()) {
+        let mut key = if let Some(size) = l.dot_size(input.project.size())
+            && !geo::moving(l)
+        {
             format!("{size:?}{:?}", l.values.get("filter")).into_bytes()
         } else {
             let mut key = input.frame.render_stamp().to_le_bytes().to_vec();
