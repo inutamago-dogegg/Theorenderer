@@ -1,4 +1,4 @@
-struct Params { w:u32,h:u32,stride:u32,kind:u32,strength:f32,time:f32,masked:u32,pad:u32,origin:vec2u,end:vec2u }
+struct Params { w:u32,h:u32,stride:u32,kind:u32,strength:f32,time:f32,masked:u32,pad:u32,origin:vec2u,end:vec2u,grade:vec4f,temperature:f32 }
 @group(0) @binding(0) var<uniform> p:Params;
 @group(0) @binding(1) var<storage,read> src:array<u32>;
 @group(0) @binding(2) var<storage,read_write> dst:array<u32>;
@@ -39,6 +39,16 @@ fn main(@builtin(global_invocation_id) local:vec3u){
  let grad=vec2f(lum(pixel(q+dx).rgb)-lum(pixel(q-dx).rgb),lum(pixel(q+dy).rgb)-lum(pixel(q-dy).rgb));
  let edge=smoothstep(.02,.35,length(grad));
  switch p.kind {
+ case 30u:{
+   if v.a==0. {dst[indexAt(q)]=src[indexAt(q)];return;}
+   let axis=vec3f(.577350269);
+   let angle=radians(p.grade.z);
+   let base=vec3f((c.r+c.g+c.b)/3.);
+   let rotated=base+(c-base)*cos(angle)+cross(axis,c)*sin(angle);
+   let vivid=mix(vec3f(lum(rotated)),rotated,1.+p.grade.w*.01);
+   let toned=(vivid-.5)*(1.+p.grade.y*.01)+.5+p.grade.x*.01;
+   b=toned+vec3f(1.,0.,-1.)*(p.temperature*.003);
+ }
  case 1u:{b=c*select(select(.72,.87,l>.1),1.14,l>.58);}
  case 2u:{b=mix(c,vec3f(.65,.87,1),edge);}
  case 3u:{b=c/max(.15,max(c.r,max(c.g,c.b)))*.86;}

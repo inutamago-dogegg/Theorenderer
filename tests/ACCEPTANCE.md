@@ -283,3 +283,12 @@ one_stroke_does_not_rewrite_the_whole_work は、一筆の控えと変えない�
 ### 117　同じ会話で次の線だけを直す
 
 「AIに頼む」の form.rs が今の選択から送る絵と依頼を作る。ask.rs が返事の会話番号を保持し、送信時の依頼で案を作る。外部からの読み取りは outside/read.rs と outside/picture.rs。continue_with_the_new_layer_from_blank_to_export で画像、変更先、比較、取り消し、再開、書き出しを確かめる。未実行。
+
+## 133　色を調整
+
+絵全体、レイヤー、物で同じ五つの値を使う。設定は core の fields/nodes.rs、操作は app の ui/scene/effects.rs、描画は render の effects.rs と effects.wgsl。
+
+- adjust_layer_color_from_blank_to_png は白紙に朱色の線を描き、追加直後の画素、鮮やかさを下げた白黒の線、一回の取り消し、やり直して保存した作品を開いた後のPNGを照合する。
+- keyed_hue_and_calculated_brightness_preserve_transparency_and_clip_at_white_and_black は絵全体の色相をキーで赤から緑に変え、計算で明るさを両端に動かし、透明部分と不透明度を照合する。
+
+いずれも未実行。物の境界、色温度とコントラストの見え方、狭い幅での操作も未確認。
