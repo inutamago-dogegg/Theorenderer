@@ -192,6 +192,14 @@ pub(super) fn applies(p: &Project, id: Item, name: &str) -> bool {
     let Some(l) = p.layers().iter().find(|l| l.uid() == id) else {
         return true;
     };
+    if l.is_gradient() {
+        return matches!(
+            name,
+            "visible" | "opacity" | "blend" | "gradient_start" | "gradient_end" | "gradient_circle"
+        ) || theo_core::gradient::STOPS.iter().any(|&(on, color, pos)| {
+            (name == color || name == pos) && l.values.get(on) == Some(&Value::Bool(true))
+        });
+    }
     if panels::active(l) {
         return matches!(name, "visible" | "opacity" | "blend")
             || (matches!(name, "rotation" | "position.x" | "position.y")
@@ -1210,7 +1218,7 @@ impl Doc {
             }
             return;
         }
-        if self.state.sparks.drag.is_some() {
+        if self.state.drawing.gradient_drag.is_some() || self.state.sparks.drag.is_some() {
             // 面の判定を含めてキャンバス側で一度だけ確定する。
             return;
         }

@@ -2802,3 +2802,67 @@ fn draw_on_blank_attach_to_ball_release_undo_and_export() {
         .unwrap();
     assert!(png.into_raw() == expected);
 }
+
+#[test]
+fn gradient_sky_reopens_and_exports_the_keyed_colors() {
+    use theo_core::{Key as Point, Op};
+    let mut h = ready();
+    h.state_mut()
+        .doc
+        .as_mut()
+        .unwrap()
+        .editor
+        .workspace()
+        .brush
+        .color = [18, 36, 116];
+    click(&mut h, "グラデーション");
+    drag(&mut h, vec2(0., -40.), vec2(0., 40.));
+    let d = doc(&h);
+    let project = d.editor.project();
+    assert_eq!(project.layers().len(), 2, "{}", d.error);
+    let layer = &project.layers()[d.selected_index()];
+    let id = layer.uid();
+    let end = layer.values["gradient_end"].clone();
+    drag(&mut h, vec2(0., 40.), vec2(22., 30.));
+    assert_ne!(
+        doc(&h).editor.project().layer(id).unwrap().values["gradient_end"],
+        end
+    );
+    ctrl(&mut h, Key::Z);
+    assert_eq!(
+        doc(&h).editor.project().layer(id).unwrap().values["gradient_end"],
+        end
+    );
+    click(&mut h, "色の帯");
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let mid = id.at("gradient_pos2");
+    assert!(
+        d.editor
+            .project()
+            .read_value(&mid)
+            .unwrap()
+            .number()
+            .unwrap()
+            > 40.
+    );
+    let color = id.at("gradient_color1");
+    let key = |t: f64, v| Op::PutKey(Point::new(0, color.clone(), t.into(), Value::Color(v)));
+    d.apply_ops(vec![key(0., [1., 0.25, 0., 1.]), key(1., [0., 1., 0., 1.])]);
+    let renderer = render::Renderer::new().unwrap();
+    let expected = renderer.frame(d.editor.project(), 0.).unwrap();
+    save_for_reopen(&mut h);
+    let saved = storage::open(&doc(&h).path).unwrap();
+    let export = |time| {
+        image::load_from_memory(&render::png(&saved, time).unwrap())
+            .unwrap()
+            .into_rgba8()
+    };
+    let sky = export(0.);
+    assert!(sky.as_raw() == &expected);
+    let top = sky.get_pixel(160, 0);
+    assert!(top[2] > 100 && top[0] < 30);
+    let low = sky.get_pixel(160, 199);
+    assert!(low[0] > 240 && low[2] < 10);
+    let later = export(1.);
+    assert!(later.get_pixel(160, 199)[1] > 240 && later.get_pixel(160, 199)[0] < 10);
+}

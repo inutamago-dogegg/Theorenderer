@@ -297,3 +297,10 @@ one_stroke_does_not_rewrite_the_whole_work は、一筆の控えと変えない�
 
 - 133　named_marks_return_to_the_frame_without_changing_export で白紙に絵を置き、無名と名前付きの印を往復し、保存後に開いた絵と書き出したPNGを元の画素と照合する。手動では旗の移動、改名、削除ごとに一度で取り消せること、キーと帯の吸着、別キャンバスとの独立、複製先の印を確認する。
 - 134　sheet_grid_and_reading_order で白紙に置いた画像を二行二列に分け、各コマの色と順を確認する。拡大して保存し、開き直した元画像と書き出したコマを照合する。横か縦が割り切れなければ確定できないことも確認する。
+
+## 133　空の色を時間に合わせて変える
+
+- gradient_sky_reopens_and_exports_the_keyed_colors で白紙に引き、端を動かして取り消し、途中の色を足す。終点の色にキーを置き、保存前の描画と開き直したPNG、別の時刻の色を照合する。
+- transparent_edge_keeps_ink_and_fades_smoothly_inside_selection で透明側の色にじみ、隣接画素の差、円の半径、囲みの外を調べる。
+- clipped_gradient_multiplies_only_the_unmasked_ink で下の絵の外、マスクの内側、乗算した部分を照合する。
+- 実装は core の gradient と region、app の drawing/gradient、render の placement。試験と画面確認は未実施。

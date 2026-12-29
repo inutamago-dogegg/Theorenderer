@@ -98,6 +98,9 @@ impl Project {
                 }
             }
             self.validate_values(id, &l.values)?;
+            if l.is_gradient() {
+                ensure(crate::gradient::Gradient::read(|k| l.values.get(k)).is_some())?;
+            }
         }
         for (&id, variant) in &self.variants {
             ensure(

@@ -386,7 +386,7 @@ impl Doc {
             let i = self.selected_index();
             let l = &self.editor.project().layers()[i];
             let raster = l.content == Content::Raster;
-            let can_mask = raster || matches!(l.content, Content::Vector(_));
+            let can_mask = raster || l.is_gradient() || matches!(l.content, Content::Vector(_));
             let masked = l.mask.is_some();
             let off = l.values.get("mask_off") == Some(&Value::Bool(true));
             let id = l.uid();
@@ -594,7 +594,7 @@ impl Doc {
         let p = self.editor.project();
         let i = self.selected_index();
         let l = &p.layers()[i];
-        let paint = matches!(l.content, Content::Raster | Content::Vector(_));
+        let paint = l.is_gradient() || matches!(l.content, Content::Raster | Content::Vector(_));
         match action {
             LayerAction::Folder => true,
             LayerAction::Clip => {
@@ -605,7 +605,8 @@ impl Doc {
                             .rev()
                             .find(|b| b.stage == l.stage && b.parent == l.parent)
                             .is_some_and(|b| {
-                                matches!(b.content, Content::Raster | Content::Vector(_))
+                                b.is_gradient()
+                                    || matches!(b.content, Content::Raster | Content::Vector(_))
                             }))
             }
             LayerAction::Mask => {
@@ -698,7 +699,8 @@ impl Doc {
             if layer.content == Content::Raster {
                 out.selected("選択内に描く", "選択範囲", |d| d.tool(Key::B));
             }
-            if matches!(layer.content, Content::Raster | Content::Vector(_)) {
+            if layer.is_gradient() || matches!(layer.content, Content::Raster | Content::Vector(_))
+            {
                 for (restore, name) in [(false, "選択内を隠す"), (true, "隠した所を戻す")]
                 {
                     if restore && layer.mask.is_none() {
@@ -755,10 +757,12 @@ impl Doc {
         let l = &p.layers()[i];
         let id = l.uid();
         let mut ops = vec![];
-        if !matches!(
-            l.content,
-            Content::Raster | Content::Vector(_) | Content::Folder
-        ) {
+        if !l.is_gradient()
+            && !matches!(
+                l.content,
+                Content::Raster | Content::Vector(_) | Content::Folder
+            )
+        {
             return ops;
         }
         if l.content != Content::Folder {
@@ -771,7 +775,9 @@ impl Doc {
                 .iter()
                 .rev()
                 .find(|b| b.stage == l.stage && b.parent == l.parent);
-            let below = below.filter(|b| matches!(b.content, Content::Raster | Content::Vector(_)));
+            let below = below.filter(|b| {
+                b.is_gradient() || matches!(b.content, Content::Raster | Content::Vector(_))
+            });
             if let Some(b) = below
                 && pick("下のレイヤーとまとめる", Mix::Button)
             {
@@ -847,10 +853,12 @@ impl Doc {
         let p = self.editor.project();
         let i = self.selected_index();
         let l = &p.layers()[i];
-        if !matches!(
-            l.content,
-            Content::Raster | Content::Vector(_) | Content::Folder
-        ) {
+        if !l.is_gradient()
+            && !matches!(
+                l.content,
+                Content::Raster | Content::Vector(_) | Content::Folder
+            )
+        {
             return;
         }
         let label = MODES.iter().find(|m| m.0 == l.blend).unwrap().1;

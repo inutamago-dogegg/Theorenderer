@@ -337,3 +337,13 @@
 | 画像を等分できる数を選んでください。 | 分けられないとき、ボタンに乗せて数を直す理由を知る。 |
 
 [Blender](https://docs.blender.org/manual/en/latest/animation/markers.html) は現在のコマでMを一度押すと印が付き、名前は印の横に出る。ここではタイムラインに追加と前後への移動を並べ、各1クリック。追加後に続けて名前を打てる。[Godot](https://docs.godotengine.org/en/stable/tutorials/2d/2d_sprite_animation.html) はシートの追加、画像の選択、分割の指定、コマの選択、追加と進む。ここでは画像を置いた後から右クリック、項目選択、確定の3クリックと必要な数の入力で全コマを使う。手数は公式手順と設計から数えた。
+
+## 空の色や光の広がりを直す
+
+|表示・読み上げ|必要なとき|
+|---|---|
+|グラデーション、形、直線、円|上から下へ塗るか、中心から広げるか選ぶ。|
+|色の帯、色1〜8、位置1〜8、不透明度|帯の印と動かす色の対応を見分け、境目や透け方を直す。|
+|始点、終点、X、Y|絵の上の両端を数値で合わせ、別々に動かす。|
+
+[GIMP](https://docs.gimp.org/3.0/en/gimp-tool-gradient.html)は画面上の線と両端、[Photoshop](https://helpx.adobe.com/photoshop/desktop/adjust-color/color-effects-techniques/apply-gradient-fill.html)は色の帯と作成後のプロパティを使う。現在の色で引くまでを道具の選択1回とドラッグ1回で数えた。Photoshopでプリセットを選び直す場合は帯と候補を押す2回が加わる。ここでは描画色から透明へ直接引き、途中の色は設定の帯で足す。変更前は専用の道具がなく、変更後の手数は設計上の値。実画面の点検は未実施。

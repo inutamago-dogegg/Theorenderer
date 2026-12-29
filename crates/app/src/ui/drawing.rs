@@ -1,4 +1,5 @@
 mod brushes;
+mod gradient;
 mod lettering;
 pub(super) use lettering::place_photo_asset;
 mod region;
@@ -49,6 +50,13 @@ pub(super) fn register(r: &mut Registry) {
         ("eraser", "消しゴム", Key::E, "eraser", |d| {
             d.tool(Key::E)
         }),
+        (
+            "gradient",
+            "グラデーション",
+            Key::G,
+            "gradient",
+            |d| d.draw_tool("gradient"),
+        ),
         ("grid", "ドット", Key::P, "ドット", |d| {
             d.draw_tool("grid")
         }),
@@ -96,6 +104,9 @@ use theo_core::{
 };
 #[derive(Default)]
 pub(super) struct State {
+    pub(super) gradient_drag: Option<(XY, Option<usize>)>,
+    gradient_stop: usize,
+    pub(super) drag_stop: Option<usize>,
     one_frame: bool,
     edit_cel: Option<u64>,
     pub(super) also_selected: Vec<(u64, u64)>,
@@ -574,6 +585,7 @@ impl Doc {
     pub(super) fn editing_line(&self) -> bool {
         let layer = &self.editor.project().layers()[self.selected_index()];
         !self.state.drawing.mode.is_empty()
+            && self.state.drawing.mode != "gradient"
             && self.state.drawing.selected.is_some_and(|(l, n)| {
                 l == layer.id
                     && vector(layer).is_some_and(|lines| lines.iter().any(|item| item.id == n))
@@ -596,6 +608,13 @@ impl Doc {
             return true;
         }
         let layer = &self.displayed().layers()[self.displayed_index()];
+        if layer.is_gradient() {
+            let id = layer.uid();
+            ScrollArea::vertical()
+                .id_salt("gradient")
+                .show(ui, |ui| self.gradient_settings(ui, id));
+            return true;
+        }
         if matches!(layer.content, Content::Image | Content::Text) {
             self.letter_settings(ui);
             return true;

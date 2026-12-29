@@ -356,6 +356,8 @@ references_shelf_song_keeps_unfinished_words_when_switching_songs では、別�
 
 動きの節目とコマの境目は[項目133、134](ACCEPTANCE.md#動きの節目とコマの境目)で別に確認する。64×48の絵を使い、時間の印がPNGに入らず、拡大したコマに隣の色が混じらないことを見る。実行は未確認。
 
+グラデーションの試験（未実行）。`gradient_sky_reopens_and_exports_the_keyed_colors` で320×200の白紙に紺から透明へ引く。途中に色を足し、終点を0秒で橙、1秒で緑にする。保存前の0秒の絵と開き直したPNGが全画素で一致し、1秒の下端が緑になることを確かめる。
+
 設定と作品は target 内の一時フォルダを使う。画面は1280×800、絵は320×180。長い記録用試験は `cargo test --locked -p theorenderer walk_three_pictures -- --ignored` で一度に流す。外部のAIには接続しない。
 
 1. 水辺の灯りと反射を別の層に描き、不透明度を変える。

@@ -388,10 +388,11 @@ impl Composite {
         let layers: Vec<_> = p.layers_in(stage).collect();
         for run in layers
             .split(|l| {
-                !matches!(
-                    l.content,
-                    Content::Raster | Content::Vector(_) | Content::Folder
-                )
+                !l.is_gradient()
+                    && !matches!(
+                        l.content,
+                        Content::Raster | Content::Vector(_) | Content::Folder
+                    )
             })
             .flat_map(|run| run.chunk_by(|a, b| !separate(a) && !separate(b)))
         {
@@ -419,6 +420,11 @@ impl Composite {
                     for l in [Some(l), mask].into_iter().flatten() {
                         if let std::collections::btree_map::Entry::Vacant(slot) = inputs.entry(l.id)
                         {
+                            if l.is_gradient() {
+                                let pixels = crate::gradient::Gradient::pixels(l, f, p.size());
+                                slot.insert(Part::tiles_from_pixels(p.size(), pixels).into());
+                                continue;
+                            }
                             if let Some(pixels) = projected(l)? {
                                 slot.insert(Part::tiles_from_pixels(p.size(), pixels).into());
                                 continue;
