@@ -119,6 +119,8 @@ impl Gradient {
         let [lo, hi] = match area {
             Some(area) => match area.bounds() {
                 Some([a, b]) => {
+                    // 縁は隣の画素まで滲む。
+                    let (a, b) = (a.map(|v| v - 1.), b.map(|v| v + 1.));
                     let at = [a, b, [a[0], b[1]], [b[0], a[1]]].map(|p| pose.screen(p));
                     [f64::min as fn(f64, f64) -> f64, f64::max].map(|pick| {
                         [0, 1].map(|i| at[1..].iter().fold(at[0][i], |v, p| pick(v, p[i])))
@@ -163,11 +165,10 @@ impl Gradient {
             return [0; 4];
         }
         let cover = match area {
-            Some(mask) if px >= 0. && py >= 0. => mask.at(px as u32, py as u32),
-            Some(_) => 0,
-            None => 255,
+            Some(mask) => mask.smooth([px, py]),
+            None => 255.,
         };
-        if cover == 0 {
+        if cover == 0. {
             return [0; 4];
         }
         let [[x, y], [u, v]] = self.ends;
@@ -180,7 +181,7 @@ impl Gradient {
             (a * dx + b * dy) * inv
         };
         let mut c = self.band[(t.clamp(0., 1.) * BAND as f64 + 0.5) as usize];
-        c[3] *= cover as f32 / 255.;
+        c[3] *= (cover / 255.) as f32;
         // 隣り合う画素に量子化の誤差を散らす。時刻で変えない。
         let rest = |v: f64| v - v as i64 as f64;
         let noise = rest(52.9829189 * rest(0.06711056 * col as f64 + 0.00583715 * row as f64));

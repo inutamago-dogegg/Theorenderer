@@ -116,7 +116,13 @@ impl Watch {
 }
 
 pub(in crate::ui::references) fn draw_bar(d: &mut Doc, ui: &Ui) {
-    let foreground = d.screen_id() == "references" && d.state.references.background.is_none();
+    let beside = d
+        .state
+        .references
+        .beside
+        .is_some_and(|n| n + 1 >= ui.ctx().cumulative_frame_nr());
+    let foreground =
+        (d.screen_id() == "references" || beside) && d.state.references.background.is_none();
     let blocked = d.painting || d.state.owner.is_some() || ui.ctx().text_edit_focused();
     let s = &mut d.state.references;
     let (l, id) = match &mut s.background {

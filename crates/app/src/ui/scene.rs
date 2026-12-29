@@ -916,7 +916,7 @@ pub(super) fn add_menu(d: &mut Doc, ui: &mut Ui) {
     #[cfg(feature = "replay")]
     super::replay::mark("追加", &button);
 }
-pub(super) fn drawing_effects(d: &mut Doc, ui: &mut Ui) -> bool {
+pub(super) fn effect_switch(d: &mut Doc, ui: &mut Ui) {
     if ui.choice(d.state.scene.drawing_effects, "効果").clicked() {
         d.state.scene.drawing_effects ^= true;
         if d.state.scene.drawing_effects {
@@ -925,6 +925,8 @@ pub(super) fn drawing_effects(d: &mut Doc, ui: &mut Ui) -> bool {
             d.cancel_preview();
         }
     }
+}
+pub(super) fn drawing_effects(d: &mut Doc, ui: &mut Ui) -> bool {
     if !d.state.scene.drawing_effects {
         return false;
     }

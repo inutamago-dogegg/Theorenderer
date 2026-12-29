@@ -1647,34 +1647,15 @@ impl Studio {
         if !d.jobs.is_empty() {
             Panel::bottom("jobs").show(ui, |ui| d.job_list(ui));
         }
+        let show_error = !save_error
+            && !d.error.is_empty()
+            && d.hidden.is_none()
+            && self.dialog != Some(Dialog::Blocked);
         if d.outside.arrived.is_some()
             || d.outside.connected()
             || !d.solo
             || !d.error.is_empty() && d.hidden.is_none()
         {
-            let show_error = !save_error
-                && !d.error.is_empty()
-                && d.hidden.is_none()
-                && self.dialog != Some(Dialog::Blocked);
-            let shelf_error = show_error && d.screen_id() == "references";
-            let warning = Color32::from_rgb(255, 155, 123);
-            if shelf_error {
-                // 復元ボタンの幅にかかわらず、再保存の手順まで読めるようにする。
-                let font = TextStyle::Body.resolve(ui.style());
-                let width = (ui.available_width() - 20.).max(1.);
-                let message = ui.painter().layout(d.error.clone(), font, warning, width);
-                Panel::bottom("reference-save-error")
-                    .exact_size(message.size().y + 8.)
-                    .resizable(false)
-                    .frame(
-                        Frame::new()
-                            .fill(DARK)
-                            .inner_margin(Margin::symmetric(10, 4)),
-                    )
-                    .show(ui, |ui| {
-                        ui.label(message);
-                    });
-            }
             d.sheet_window(ui.ctx());
             Panel::bottom("status")
                 .exact_size(30.)
@@ -1701,13 +1682,7 @@ impl Studio {
                         }
                         ui.label(d.view_scale());
                         ui.separator();
-                        if shelf_error {
-                            return;
-                        }
-                        if show_error {
-                            ui.add(Label::new(RichText::new(&d.error).color(warning)).truncate())
-                                .on_hover_text(&d.error);
-                        } else if d.restored {
+                        if d.restored {
                             let undo = bindings::label(ui.ctx(), "undo");
                             ui.label(if undo.is_empty() {
                                 "元に戻す操作で続きに戻れます".into()
@@ -1729,9 +1704,22 @@ impl Studio {
                 });
         }
         compare::consult(d, ui, &self.config);
-        CentralPanel::default()
+        let body = CentralPanel::default()
             .frame(Frame::new().fill(PANEL))
-            .show(ui, |ui| d.body(ui));
+            .show(ui, |ui| d.body(ui))
+            .response
+            .rect;
+        if show_error {
+            // 失敗は、目を向けている絵や資料の上端で知らせる。並びは動かさない。
+            let area = if matches!(d.screen_id(), "canvas" | "scene") && d.rect.is_positive() {
+                d.rect
+            } else {
+                body
+            };
+            if notice(ui.ctx(), area, &d.error) {
+                d.error.clear();
+            }
+        }
         if let Some(id) = d.hidden
             && self.dialog.is_none()
         {
@@ -1869,6 +1857,35 @@ impl Studio {
         });
     }
 }
+/// 失敗の知らせ。閉じる印を押したら真を返す。
+fn notice(ctx: &Context, area: Rect, message: &str) -> bool {
+    Area::new(Id::unique("notice"))
+        .order(Order::Foreground)
+        .movable(false)
+        .fade_in(false)
+        .pivot(Align2::CENTER_TOP)
+        .fixed_pos(area.center_top() + vec2(0., 10.))
+        .constrain_to(area)
+        .show(ctx, |ui| {
+            Frame::popup(ui.style())
+                .stroke(Stroke::new(2., RED))
+                .show(ui, |ui| {
+                    ui.horizontal_top(|ui| {
+                        let width = (area.width() - 80.).clamp(80., 460.);
+                        ui.allocate_ui(vec2(width, 0.), |ui| {
+                            ui.add(Label::new(message).wrap());
+                        });
+                        let close = ui.button("×");
+                        ctx.accesskit_node_builder(close.id, |n| n.set_label("知らせを閉じる"));
+                        close.clicked()
+                    })
+                    .inner
+                })
+                .inner
+        })
+        .inner
+}
+
 fn primary(ui: &mut Ui, name: &str) -> Response {
     let r = ui.add(widgets::primary_button(name));
     #[cfg(feature = "replay")]

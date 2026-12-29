@@ -512,6 +512,15 @@ pub(super) fn results(d: &mut Doc, s: &mut State, ui: &mut Ui) {
         trial::choices(d, ui, out, tab, &mut study.msg);
     }
 }
+#[cfg(any(test, feature = "replay"))]
+impl State {
+    pub(in crate::ui) fn has_changes(&self) -> bool {
+        self.study
+            .output
+            .as_ref()
+            .is_some_and(|o| !o.left.changes.is_empty())
+    }
+}
 #[cfg(test)]
 impl State {
     pub(in crate::ui) fn study_color(&self) -> String {
@@ -527,12 +536,6 @@ impl State {
             .palette[0];
         let [r, g, b] = c.rgb.map(inspect::srgb);
         format!("#{r:02X}{g:02X}{b:02X}")
-    }
-    pub(in crate::ui) fn has_changes(&self) -> bool {
-        self.study
-            .output
-            .as_ref()
-            .is_some_and(|o| !o.left.changes.is_empty())
     }
     pub(in crate::ui) fn traced(&self) -> bool {
         !self.study.trace_ids.is_empty()

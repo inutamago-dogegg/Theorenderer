@@ -75,7 +75,10 @@ impl Registry {
         }
         let kind = item.kind();
         if kind == Some(Kind::Song) {
-            d.visit("references");
+            // 描いている絵を隠さず、右の欄で聴けるようにする。
+            if *target != Target::Screen("references") {
+                d.show_pane(references::tab());
+            }
             references::receive_song(d, item, pos);
             return true;
         }

@@ -390,6 +390,8 @@ impl State {
 pub(super) struct State {
     song: song::Listening,
     background: Option<song::Background>,
+    /// 右の欄で曲を開いている最後のコマ。
+    beside: Option<u64>,
     song_lengths: std::collections::BTreeMap<String, f64>,
     shelf_drafts: std::collections::BTreeMap<String, Draft>,
     rename: Option<(KeyId, String, bool)>,
@@ -713,10 +715,35 @@ fn side(d: &mut Doc, ui: &mut Ui) {
     let has_preview = has_preview(d);
     let mut s = std::mem::take(&mut d.state.references);
     Frame::new().inner_margin(6).show(ui, |ui| {
-        if ui.button("大きく見る").clicked() {
-            d.visit("references")
-        }
-        if has_preview {
+        let song = s
+            .current
+            .filter(|_| s.reading.is_none())
+            .and_then(|id| d.editor.project().item(id).ok())
+            .filter(|i| storage::clips::song::clip(i).is_some())
+            .cloned();
+        ui.allocate_ui_with_layout(
+            vec2(ui.available_width(), 24.),
+            Layout::right_to_left(Align::Center),
+            |ui| {
+                if ui.button("大きく見る").clicked() {
+                    d.visit("references")
+                }
+                if let Some(item) = &song {
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.add(Label::new(RichText::new(text(item, "name")).strong()).truncate())
+                    });
+                }
+            },
+        );
+        if let Some(item) = song {
+            // 曲の操作と言葉を先に見せ、残りの高さを一覧に使う。
+            let high = (ui.available_height() - 64.).max(96.);
+            ui.allocate_ui(vec2(ui.available_width(), high), |ui| {
+                song::show(d, &mut s, Some(&item), ui)
+            });
+            s.beside = Some(ui.ctx().cumulative_frame_nr());
+            ui.separator();
+        } else if has_preview {
             let (area, hit) = ui.allocate_exact_size(
                 vec2(
                     ui.available_width(),
@@ -1295,7 +1322,10 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
             if !selected {
                 s.select(i.id);
             }
-            d.visit("references")
+            // 右の欄では選んだ資料がその場に出る。絵の画面は変えない。
+            if expanded || selected {
+                d.visit("references")
+            }
         }
         if let Some(id) = clip
             && visible_clips.contains_key(id.as_str())
@@ -1443,7 +1473,9 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                 }
                 if open.clicked() {
                     s.recall(d.editor.project(), n);
-                    d.visit("references")
+                    if expanded || song.is_none() {
+                        d.visit("references")
+                    }
                 }
                 if !reason.is_empty() {
                     ui.label(reason.as_str());

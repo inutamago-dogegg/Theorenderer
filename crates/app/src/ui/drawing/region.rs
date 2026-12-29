@@ -62,29 +62,59 @@ fn polygon(size: (u32, u32), path: &[XY]) -> Region {
     contours(size, &[path])
 }
 
+// 縁の点は、囲みが覆う広さだけ薄く取る。縦は一行を4本に分け、横は長さで量る。
 fn contours(size: (u32, u32), paths: &[&[XY]]) -> Region {
-    let mut crossings = Vec::new();
-    let mut next = 0;
+    const LINES: usize = 4;
+    let (w, h) = (size.0 as usize, size.1 as usize);
+    let mut crossings = vec![Vec::new(); h * LINES];
+    for (&[a, b], &[c, d]) in paths
+        .iter()
+        .flat_map(|path| path.iter().zip(path.iter().cycle().skip(1)))
+    {
+        // 線の高さは、行の中を等しく分けた真ん中。
+        let first = |y: f64| {
+            (y * LINES as f64 - 0.5)
+                .ceil()
+                .clamp(0., (h * LINES) as f64) as usize
+        };
+        let (top, bottom) = (first(b.min(d)), first(b.max(d)));
+        for (i, line) in crossings[top..bottom].iter_mut().enumerate() {
+            let y = ((top + i) as f64 + 0.5) / LINES as f64;
+            line.push(((c - a) * (y - b) / (d - b) + a).clamp(0., w as f64));
+        }
+    }
+    let mut row = vec![0.; w];
     Region::make(size, |x, y| {
         if x == 0 {
-            crossings.clear();
-            next = 0;
-            let y = y as f64 + 0.5;
-            for (&[a, b], &[c, d]) in paths
-                .iter()
-                .flat_map(|path| path.iter().zip(path.iter().cycle().skip(1)))
-            {
-                if (b > y) != (d > y) {
-                    crossings.push((c - a) * (y - b) / (d - b) + a);
+            row.fill(0.);
+            for line in &mut crossings[y as usize * LINES..][..LINES] {
+                line.sort_unstable_by(f64::total_cmp);
+                for pair in line.as_chunks::<2>().0 {
+                    let (from, to) = (pair[0], pair[1]);
+                    for (i, v) in row[from as usize..(to.ceil() as usize)]
+                        .iter_mut()
+                        .enumerate()
+                    {
+                        let left = (from as usize + i) as f64;
+                        *v += to.min(left + 1.) - from.max(left);
+                    }
                 }
             }
-            crossings.sort_unstable_by(f64::total_cmp);
         }
-        while crossings.get(next).is_some_and(|&v| v <= x as f64 + 0.5) {
-            next += 1;
-        }
-        if next % 2 == 1 { 255 } else { 0 }
+        (row[x as usize] / LINES as f64 * 255.).round() as u8
     })
+}
+fn ellipse(size: (u32, u32), a: XY, b: XY) -> Region {
+    let path: Vec<XY> = (0..720)
+        .map(|i| {
+            let (sin, cos) = (f64::from(i) * std::f64::consts::PI / 360.).sin_cos();
+            [
+                (a[0] + b[0] + (b[0] - a[0]) * cos) / 2.,
+                (a[1] + b[1] + (b[1] - a[1]) * sin) / 2.,
+            ]
+        })
+        .collect();
+    polygon(size, &path)
 }
 const WARPS: [&str; 6] = ["移す", "大きさ", "回す", "傾ける", "遠近変形", "曲げる"];
 impl Doc {
@@ -189,6 +219,8 @@ impl Doc {
                 return;
             }
             polygon(p.size(), &path)
+        } else if a.shape == "楕円" {
+            ellipse(p.size(), start, end)
         } else {
             Region::make(p.size(), |x, y| {
                 let pt = [x as f64 + 0.5, y as f64 + 0.5];
@@ -200,7 +232,6 @@ impl Doc {
                         .into_iter()
                         .zip(color)
                         .all(|(v, c)| v.abs_diff(c) <= a.tolerance),
-                    "楕円" => u * u + v * v <= 1.,
                     _ => u.abs() <= 1. && v.abs() <= 1.,
                 };
                 if yes { 255 } else { 0 }

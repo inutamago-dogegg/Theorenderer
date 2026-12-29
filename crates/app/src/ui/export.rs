@@ -555,6 +555,14 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                 }) {
                     state.progress(ui);
                 }
+                // 今の設定と絵で書き出した動画は、名前のすぐ下で動かして見せる。
+                let film = state
+                    .options
+                    .and_then(|opt| Some((state.job.as_ref()?.film(p, opt)?.to_owned(), opt)));
+                if let Some((path, opt)) = &film {
+                    state.picture.show(ui, p, d.revision, *opt, Some(path));
+                    ui.separator();
+                }
                 ui.vertical(|ui| {
                     let opt = state.options.get_or_insert_with(|| Options::new(p));
                     row(ui, "種類", |ui| {
@@ -751,14 +759,15 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                         }
                     }
                 });
-                if let Some(opt) = state.options
+                if film.is_some() {
+                } else if let Some(opt) = state.options
                     && (opt.kind != Kind::Still
                         || opt.size != p.size()
                         || opt.white != p.white
                         || d.screen_id() != "canvas"
                         || d.state.compare.view.mode().active())
                 {
-                    state.picture.show(ui, p, d.revision, opt);
+                    state.picture.show(ui, p, d.revision, opt, None);
                 } else {
                     state.picture = Default::default();
                 }

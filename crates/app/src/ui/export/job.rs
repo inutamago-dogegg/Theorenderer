@@ -21,6 +21,20 @@ pub(super) struct Job {
     progress: Arc<Progress>,
     handle: Option<thread::JoinHandle<io::Result<Option<PathBuf>>>>,
 }
+impl Job {
+    /// 今の絵と設定のまま書き出し終えた動画。
+    pub fn film(&self, p: &Project, opt: Options) -> Option<&Path> {
+        let plan = &self.plan;
+        let same = self.movie
+            && plan.opt == opt
+            && plan.p.revision == p.revision
+            && plan.p.selected_stage() == p.selected_stage();
+        match &self.result {
+            Some(Ok(Some(path))) if same => Some(path),
+            _ => None,
+        }
+    }
+}
 struct Plan {
     p: Project,
     opt: Options,

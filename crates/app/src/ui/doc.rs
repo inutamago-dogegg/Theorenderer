@@ -199,6 +199,8 @@ pub(super) struct Doc {
     pub(super) follow_image: Rect,
     follow_drag: Option<(u64, [f64; 2], Pos2)>,
     pub(super) reveal: bool,
+    shown_panes: Vec<Tab>,
+    pane_change: Option<panes::Change>,
     pub(super) renaming: bool,
     focus_name: bool,
     pub(super) composing: bool,
@@ -310,6 +312,8 @@ impl Doc {
             follow_image: Rect::NOTHING,
             follow_drag: None,
             reveal: false,
+            shown_panes: vec![],
+            pane_change: None,
             renaming: false,
             focus_name: false,
             composing: false,
@@ -941,6 +945,10 @@ impl Doc {
                 let height = split.rect.height().max(1.);
                 let settings = if self.state.motion.open { 262. } else { 0. };
                 ((height - layers).max(settings) / height).clamp(0.25, 0.68)
+            } else if self.screen_id() == "canvas" && self.state.motion.open {
+                // 時間を開くと右の列が低くなる。動かす項目を先に見せ、レイヤーは四行残す。
+                let height = split.rect.height().max(1.);
+                (1. - 212. / height).clamp(0.49, 0.62)
             } else {
                 0.49
             };
@@ -970,6 +978,7 @@ impl Doc {
         self.settings_hidden = !dock.iter_leaves().any(|(_, leaf)| {
             !leaf.collapsed && leaf.tabs.get(leaf.active.0) == Some(&Tab::Settings)
         });
+        self.shown_panes = dock.iter_all_tabs().map(|(_, t)| t.clone()).collect();
         self.pending_panes = Some(Vec::new());
         if let Some((canvas, _)) = dock.main_surface().find_tab(&Tab::Canvas) {
             let node = &mut dock.main_surface_mut()[canvas];
@@ -993,6 +1002,10 @@ impl Doc {
         self.dock = dock;
         for tab in self.pending_panes.take().unwrap_or_default() {
             self.show_pane(tab);
+            ui.ctx().request_repaint();
+        }
+        if self.pane_change.is_some() {
+            self.change_panes();
             ui.ctx().request_repaint();
         }
         nodes::open_pending(self);
@@ -1739,11 +1752,20 @@ impl Doc {
             scene::settings(self, ui);
             return;
         }
-        if self.state.scene.layer_mode.is_some()
-            && let Some(ids) = scene::pivot::layers(self)
-        {
-            scene::pivot::switch(self, ui, &ids);
-        }
+        // 回す点の選び方と効果は一行に収め、下の項目に場所を残す。
+        let pivots = self
+            .state
+            .scene
+            .layer_mode
+            .and_then(|_| scene::pivot::layers(self));
+        ui.horizontal_wrapped(|ui| {
+            if let Some(ids) = pivots {
+                scene::pivot::switch(self, ui, &ids);
+            }
+            if self.screen_id() == "canvas" {
+                scene::effect_switch(self, ui);
+            }
+        });
         if self.screen_id() == "canvas" && scene::drawing_effects(self, ui) {
             return;
         }
@@ -1756,7 +1778,12 @@ impl Doc {
             // 時間を開いて設定欄が低いときも、見えている高さの中央に項目を送る。
             ScrollArea::vertical()
                 .min_scrolled_height(0.)
-                .show(ui, |ui| self.field_rows(ui));
+                .show(ui, |ui| {
+                    ui.spacing_mut().interact_size.y = 24.;
+                    ui.spacing_mut().button_padding.y = 1.;
+                    ui.spacing_mut().item_spacing.y = 2.;
+                    self.field_rows(ui)
+                });
             return;
         }
         if self.screen_id() == "canvas" && self.fit_target().is_some() {

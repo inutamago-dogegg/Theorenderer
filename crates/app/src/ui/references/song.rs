@@ -341,10 +341,11 @@ impl Listening {
     }
 
     fn waveform(&mut self, ui: &mut Ui, len: f64, rate: f64, at: f64) {
+        let beside = ui.available_width() < 300.;
         let (rect, hit) = ui.allocate_exact_size(
             vec2(
                 ui.available_width(),
-                (ui.available_height() * 0.43).clamp(88., 280.),
+                (ui.available_height() * 0.43).clamp(if beside { 48. } else { 88. }, 280.),
             ),
             Sense::click_and_drag(),
         );
@@ -707,7 +708,12 @@ pub(super) fn show(d: &mut Doc, s: &mut State, current: Option<&Item>, ui: &mut 
     ScrollArea::vertical()
         .id_salt(("song", item.id))
         .show(ui, |ui| {
-            ui.add(Label::new(RichText::new(text(&item, "name")).heading().strong()).truncate());
+            // 右の欄では、題を上の行に出している。
+            if d.screen_id() == "references" {
+                ui.add(
+                    Label::new(RichText::new(text(&item, "name")).heading().strong()).truncate(),
+                );
+            }
             l.controls(ui, &notes, &mut recall);
             if !l.error.is_empty() {
                 ui.add(Label::new(&l.error).wrap());

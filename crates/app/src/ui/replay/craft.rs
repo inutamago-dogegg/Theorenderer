@@ -53,6 +53,14 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
         Check("囲んだ所だけ移る", |d| {
             ready(d) && painted(d, 800, 640) && !painted(d, 800, 340) && painted(d, 1100, 340)
         }),
+        // 同じ囲みのまま、傾けて遠近も付ける。
+        Tap("傾ける"),
+        Line((-200, 100), (-160, 100)),
+        Tap("遠近変形"),
+        Line((-160, 100), (-130, 100)),
+        Shot("warp"),
+        Press(Key::Enter),
+        Check("形を変える", |d| ready(d) && !d.previewing()),
         Tap("AIに囲んでもらう"),
         Shot("enclose"),
         Tap("「AIに囲んでもらう」を閉じる"),
@@ -124,7 +132,27 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
         Bring("mp4"),
         Check("動画の資料", |d| d.state.references.picture_ready()),
         Tap("動きを測る"),
+        Check("動きを測り終える", |d| {
+            d.state.references.has_changes()
+        }),
         Shot("pace"),
+        // 絵の画面へ曲を落とし、一か所を繰り返し聴きながら言葉を残して描く。
+        Press(Key::Num2),
+        Bring("波.wav"),
+        Check("曲の波形", |d| d.jobs.is_empty()),
+        Shot("song"),
+        Slide("曲の波形", 200.),
+        Shot("song-range"),
+        Tap("浮かんだ画"),
+        Text("波が光る"),
+        Tap("残す"),
+        Check("浮かんだ画を残す", |d| {
+            d.editor
+                .project()
+                .items(Kind::Note)
+                .any(|n| matches!(n.values.get("memo"), Some(Value::Text(t)) if t == "波が光る"))
+        }),
+        Shot("song-note"),
         Close,
     ]);
 }
