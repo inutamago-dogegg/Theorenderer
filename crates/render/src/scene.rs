@@ -697,6 +697,7 @@ pub(super) fn feature(input: &crate::Input, steps: &mut Vec<crate::Step>) -> Res
         let mut key = f.render_stamp().to_le_bytes().to_vec();
 
         key.extend(f.time.seconds().to_le_bytes());
+        surface::material::stamp(input, &mut key)?;
         steps.push(crate::Step {
             name: "scene",
             key,
@@ -781,10 +782,12 @@ fn draw(input: &crate::Input, g: &mut crate::Gpu, target: &wgpu::Texture) -> Res
             }
         }
     }
+    let queue = g.queue.clone();
     let painter = g.store(|gpu| Painter::prepare(gpu.device, gpu.queue));
     #[cfg(feature = "replay")]
     crate::brush::scene_ready(start);
     let output = painter.draw(&scene, w, h)?;
+    surface::material::apply(input, &scene, painter, &output, &queue)?;
     let mut masks = Vec::new();
     for id in input
         .project

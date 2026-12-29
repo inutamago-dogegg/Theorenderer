@@ -142,6 +142,7 @@
 | 130 | 動画を渡す | 出来る | 書き出し | [動画の再読込](../crates/media/src/encode.rs) |
 | 131 | 大きな絵を動かしながら見る | 一部。差分を描き直す。大きな作品の[再生計測](tasks/play-speed.md)は環境別の確認が残る | 再生 | 未確認 |
 | 132 | 各OSで単体で絵を作る | 一部。配布版ごとの起動と操作の確認範囲は[今の状態](../README.md#今の状態)を参照 | 作品一覧 | [OS別](../tests/ACCEPTANCE.md) |
+| 133 | 立体の一部だけを光らせ、つやや凹凸を描く | 出来る。筆跡を面に付け、レイヤーごとに隠して比べる | [立体に描く](Theorenderer-Guide.md#立体の一部に光やつやを描く) | [painted_materials_follow_the_ball_and_survive_png_export](../crates/app/src/ui/tests/drawing.rs) |
 
 ## 層の形から後ろの絵を変える
 

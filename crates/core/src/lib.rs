@@ -522,6 +522,8 @@ pub enum Edit {
     ChangeKey(u64, f64, f64),
 }
 struct Stroke {
+    surface_start: bool,
+    scalar: bool,
     from_vector: bool,
     path: Vec<([f32; 2], f32)>,
     raw: Option<([f32; 2], f32)>,

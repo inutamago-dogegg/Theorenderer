@@ -329,7 +329,13 @@ impl Painter {
         let view = |t: Texture| t.create_view(&Default::default());
         let rt = TextureUsages::RENDER_ATTACHMENT;
         let sampled = TextureUsages::TEXTURE_BINDING;
-        let output = self.texture(w, h, COLOR, 1, rt | sampled | TextureUsages::COPY_SRC);
+        let output = self.texture(
+            w,
+            h,
+            COLOR,
+            1,
+            rt | sampled | TextureUsages::COPY_SRC | TextureUsages::COPY_DST,
+        );
         let resolve = output.create_view(&Default::default());
 
         let (data, maps) = s.lighting()?;
@@ -651,6 +657,10 @@ impl Painter {
     }
     fn pixels(&self, s: &Scene, w: u32, h: u32) -> Result<Vec<u8>> {
         let t = self.draw(s, w, h)?;
+        self.read(&t, s.clear_sky)
+    }
+    pub(super) fn read(&self, t: &Texture, clear_sky: bool) -> Result<Vec<u8>> {
+        let (w, h) = (t.size().width, t.size().height);
         let row = (w * 4).next_multiple_of(256);
         let size = row as u64 * h as u64;
         if size > self.d.limits().max_buffer_size {
@@ -688,7 +698,7 @@ impl Painter {
         for line in bytes.chunks_exact(row as usize) {
             pixels.extend_from_slice(&line[..w as usize * 4])
         }
-        if s.clear_sky {
+        if clear_sky {
             // 作業視点も完成画面と同じく、線形光の乗算済みの縁を戻す。
             for [red, green, blue, a] in pixels.as_chunks_mut::<4>().0 {
                 if *a == 0 || *a == 255 {

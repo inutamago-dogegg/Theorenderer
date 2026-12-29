@@ -172,6 +172,14 @@ impl View {
 // 選んだ層の絵が変わる項目だけを出す。名前や重ね方は層の一覧で直す。
 pub(super) fn applies(p: &Project, id: Item, name: &str) -> bool {
     use theo_core::Content;
+    if name == "channel" {
+        return id.0 == Kind::Paint
+            && p.item(id).is_ok_and(|i| {
+                i.values.contains_key("view")
+                    && !i.values.contains_key("pin")
+                    && !i.values.contains_key("faceLines")
+            });
+    }
     if name == "size" && id.0 == Kind::Object {
         return p
             .item(id)

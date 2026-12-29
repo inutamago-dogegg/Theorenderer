@@ -283,3 +283,7 @@ one_stroke_does_not_rewrite_the_whole_work は、一筆の控えと変えない�
 ### 117　同じ会話で次の線だけを直す
 
 「AIに頼む」の form.rs が今の選択から送る絵と依頼を作る。ask.rs が返事の会話番号を保持し、送信時の依頼で案を作る。外部からの読み取りは outside/read.rs と outside/picture.rs。continue_with_the_new_layer_from_blank_to_export で画像、変更先、比較、取り消し、再開、書き出しを確かめる。未実行。
+
+## 133　立体の一部だけを光らせ、つやや凹凸を描く
+
+[立体に描く](../crates/app/src/ui/drawing/parts.rs)で描く先を選び、[面への投影と陰影](../crates/render/src/scene/surface/material.rs)を通した絵を比べる。[painted_materials_follow_the_ball_and_survive_png_export](../crates/app/src/ui/tests/drawing.rs) は白紙に球を置き、つやの追加と取り消し、つや消し、溝と隆起、発光の表示と非表示を画素で比べる。球を右へ移して光の位置を確かめ、保存して開き直した作品のPNGを移動後の絵と照合する。試験、実画面の収まり、描画速度は未確認。
