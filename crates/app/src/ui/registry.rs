@@ -656,10 +656,7 @@ impl Doc {
             widgets::setting(ui, row.field.label, |ui, title| {
                 let axis = matches!(row.field.kind, Kind::Object | Kind::Light | Kind::Camera)
                     && scene::axis(row.field.name).is_some();
-                if row.ids.len() == 1
-                    && row.field.wire
-                    && matches!(row.value, Value::Number(_) | Value::Color(_))
-                {
+                if row.field.wire && matches!(row.value, Value::Number(_) | Value::Color(_)) {
                     title.context_menu(|ui| nodes::drive(self, ui, row));
                 }
                 let label = title.id;
@@ -932,10 +929,7 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     } else {
         r
     };
-    if row.ids.len() == 1
-        && row.field.wire
-        && matches!(row.value, Value::Number(_) | Value::Color(_))
-    {
+    if row.field.wire && matches!(row.value, Value::Number(_) | Value::Color(_)) {
         r.context_menu(|ui| nodes::drive(doc, ui, row));
     }
     *dragging |= r.dragged() || r.has_focus();
