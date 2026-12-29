@@ -77,18 +77,19 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
                 "m"
             };
             ui.label(label);
-            let r = ui.add(
+            let r = ui.add(crate::ui::widgets::number(
+                label,
                 DragValue::new(&mut v)
                     .speed(if unit == "px" { 1. } else { 0.02 })
                     .suffix(unit)
                     .range(if base == 1. { 0.01..=100. } else { -1e6..=1e6 }),
-            );
+            ));
             ui.ctx()
                 .accesskit_node_builder(r.id, |n| n.set_label(format!("動き全体の{label}")));
             if r.changed() {
                 d.preview_ops(vec![Op::Set(id.at(key), Value::Number(v))]);
             }
-            if v != base && ui.small_button(format!("{label}を戻す")).clicked() {
+            if v != base && ui.button(format!("{label}を戻す")).clicked() {
                 d.apply_ops(vec![Op::Set(id.at(key), Value::Number(base))]);
             }
         }
@@ -98,9 +99,15 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
         ui.checkbox(&mut m.ghosts, "前後の残像");
         if m.ghosts {
             ui.label("片側");
-            ui.add(DragValue::new(&mut m.count).range(1..=16).suffix("枚"));
+            ui.add(crate::ui::widgets::number(
+                "枚数",
+                DragValue::new(&mut m.count).range(1..=16).suffix("枚"),
+            ));
             ui.label("間隔");
-            ui.add(DragValue::new(&mut m.step).range(1..=120).suffix("コマ"));
+            ui.add(crate::ui::widgets::number(
+                "間隔",
+                DragValue::new(&mut m.step).range(1..=120).suffix("コマ"),
+            ));
             ui.label("薄れ方");
             ui.add(Slider::new(&mut m.fade, 0.0..=1.0).show_value(false));
             ui.colored_label(BLUE, "前");

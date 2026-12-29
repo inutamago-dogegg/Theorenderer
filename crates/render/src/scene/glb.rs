@@ -6,6 +6,7 @@ use gltf::{
 };
 use std::panic::{AssertUnwindSafe, catch_unwind};
 mod compressed;
+pub mod mix;
 mod morph;
 #[derive(Clone, Default)]
 pub struct ModelInfo {
@@ -95,7 +96,7 @@ impl Model {
         let mut out = Self::default();
         if !matches!(
             catch_unwind(AssertUnwindSafe(
-                || out.load(bytes, clip, time, source, morph)
+                || out.load(bytes, clip, time, source, morph, None)
             )),
             Ok(Some(()))
         ) {
@@ -176,6 +177,7 @@ impl Model {
         time: f32,
         source: &mut Option<Arc<Source>>,
         morph: bool,
+        mix: Option<(&theo_core::motion_mix::Mix, &Frame)>,
     ) -> Option<()> {
         if source.is_none() {
             *source = Some(Arc::new(self.prepare(bytes)?))
@@ -193,9 +195,18 @@ impl Model {
             .nodes()
             .map(|n| Mat4::from_cols_array_2d(&n.transform().matrix()))
             .collect();
+        if let Some((mix, frame)) = mix {
+            mix::apply(source, mix, frame, &mut local, &mut self.warnings)?;
+        }
         let mut mixes = HashMap::new();
         if let Some(animation) = file.animations().nth(clip) {
             for ch in animation.channels() {
+                if mix.is_some()
+                    && (!morph
+                        || ch.target().property() != gltf::animation::Property::MorphTargetWeights)
+                {
+                    continue;
+                }
                 let result = catch_unwind(AssertUnwindSafe(|| {
                     let r = ch.reader(data);
                     let times: Vec<_> = r.read_inputs()?.collect();

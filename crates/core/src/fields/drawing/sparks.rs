@@ -13,6 +13,14 @@ pub(super) fn register(m: &mut Fields) {
         ],
     );
     for (name, label, unit, initial, min, max) in [
+        (
+            "spark_start",
+            "出始め",
+            "秒",
+            0.,
+            -10000000000.,
+            10000000000.,
+        ),
         ("spark_angle", "向き", "度", -90., -360., 360.),
         ("spark_spread", "広がり", "度", 70., 0., 360.),
         ("spark_speed", "速さ", "px/秒", 160., 0., 4096.),

@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 mod effects;
 mod look;
 mod motion;
@@ -744,7 +745,7 @@ pub(super) fn add_menu(d: &mut Doc, ui: &mut Ui) {
     super::replay::mark("追加", &button);
 }
 pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
-    ui.spacing_mut().interact_size.y = 21.;
+    ui.spacing_mut().interact_size.y = 24.;
     ui.spacing_mut().button_padding.y = 1.;
     ui.spacing_mut().item_spacing.y = 2.;
     ui.horizontal_wrapped(|ui| {
@@ -754,7 +755,7 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
             .iter()
             .enumerate()
         {
-            ui.selectable_value(&mut d.state.scene.panel, i, *title);
+            ui.choose(&mut d.state.scene.panel, i, *title);
         }
     });
     ui.separator();
@@ -826,8 +827,7 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                     let p = d.displayed();
                     let stage = p.selected_stage();
                     let active = p.item(stage).ok().and_then(|i| i.link("camera")) == Some(*id);
-                    if ui.selectable_label(active, "このカメラで撮る").clicked() && !active
-                    {
+                    if ui.choice(active, "このカメラで撮る").clicked() && !active {
                         d.apply_ops(vec![Op::Set(stage.at("camera"), Value::Ref(Some(*id)))])
                     }
                 }
@@ -1694,8 +1694,8 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
 }
 pub(super) fn view_switch(d: &mut Doc, ui: &mut Ui) {
     let mut side = d.state.scene.side;
-    ui.selectable_value(&mut side, false, "完成画面");
-    ui.selectable_value(&mut side, true, "シーン");
+    ui.choose(&mut side, false, "完成画面");
+    ui.choose(&mut side, true, "シーン");
     set_view(d, side);
 }
 pub(super) fn set_view(d: &mut Doc, side: bool) {
@@ -3756,7 +3756,7 @@ mod tests {
                 .unwrap()
         };
         let pose = bounds(d);
-        h.get_by_label("作品を止める").click();
+        h.get_by_label("停止").click();
         h.step();
         wait(&mut h, |s| !s.doc.as_ref().unwrap().state.playing);
         assert_eq!(bounds(h.state().doc.as_ref().unwrap()), pose);
@@ -3770,7 +3770,7 @@ mod tests {
         let p = h.state().doc.as_ref().unwrap().displayed();
         let start = p.item(id).unwrap().values["motionStart"].number().unwrap();
         assert!((stopped - start - held).abs() < 1e-6);
-        h.get_by_label("作品を止める").click();
+        h.get_by_label("停止").click();
         h.step();
         assert_eq!(
             h.state()

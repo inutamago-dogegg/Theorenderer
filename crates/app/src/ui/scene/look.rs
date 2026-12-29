@@ -87,7 +87,10 @@ pub(super) fn fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj], keys: &[&str]) {
                     ui.horizontal_wrapped(|ui| {
                         let label = ui.label("透明度");
                         let r = ui
-                            .add(DragValue::new(&mut a).speed(0.01).range(0.0..=1.))
+                            .add(crate::ui::widgets::number(
+                                "透明度",
+                                DragValue::new(&mut a).speed(0.01).range(0.0..=1.),
+                            ))
                             .labelled_by(label.id);
                         if row.different[3] {
                             ui.weak("混在");
@@ -159,10 +162,7 @@ pub(super) fn fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj], keys: &[&str]) {
                         ui.weak("混在");
                     }
                     for &(v, label) in options {
-                        if ui
-                            .selectable_label(!row.mixed && current == v, label)
-                            .clicked()
-                        {
+                        if ui.choice(!row.mixed && current == v, label).clicked() {
                             set(d, ids, key, Choice(v.into()))
                         }
                     }

@@ -44,7 +44,7 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui, below: boo
             },
             |ui| {
                 for (free, label) in [(false, "四角で囲む"), (true, "自由に囲む")] {
-                    if ui.selectable_value(&mut s.free, free, label).clicked() {
+                    if ui.choose(&mut s.free, free, label).clicked() {
                         ui.close();
                     }
                 }

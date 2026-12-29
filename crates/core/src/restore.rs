@@ -68,6 +68,11 @@ impl Project {
         }
         for item in w.items.values() {
             refs.extend(item.values.values().flat_map(Value::refs));
+            if item.id.0 == Object
+                && let Some(mix) = motion_mix::read(item)?
+            {
+                refs.extend(mix.0.iter().filter_map(|c| c.source));
+            }
         }
         w.assets.clear();
         while let Some(id) = refs.pop() {

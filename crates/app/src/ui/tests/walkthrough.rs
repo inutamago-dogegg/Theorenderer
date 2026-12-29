@@ -579,9 +579,10 @@ fn mixed_selection_cancel_and_order() {
         .next()
         .unwrap()
         .id;
+    h.run_steps(3);
     h.get_by_label(&format!("案 {}", variant.1))
         .click_secondary();
-    h.step();
+    h.run_steps(2);
     click(&mut h, "捨てる");
     assert!(doc(&h).editor.project().variant(variant).is_err());
     click(&mut h, "作品に戻る");

@@ -33,7 +33,7 @@ impl Draft {
             ui.label(format!("入力 x = {input:.3}"));
             ui.horizontal_wrapped(|ui| {
                 for (i, (name, _)) in EXAMPLES.iter().enumerate() {
-                    ui.selectable_value(&mut self.selected, i, *name);
+                    ui.choose(&mut self.selected, i, *name);
                 }
             });
             let i = self.selected;
