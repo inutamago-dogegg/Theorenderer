@@ -46,7 +46,7 @@
 |「文字を重ねる」「文字を直す」で窓や作品を閉じる|drawing/cels.rs 27–43,290–309,408–421。文字、色、大きさ、位置を作品の作業状態に残す。同じ層で同じ欄を開くと再開できる。Escape は取消。doc.rs 509–518 で下書きの保存失敗時は閉じない|drawing.rs の reopening_a_caption_draft_does_not_place_it_until_requested|
 |作品名の変更に失敗して同じ作品を再編集|作品ごとに失敗した名前を保持。成功時に外す|p0.rs の new_title_roundtrip（別窓のロック）|
 |数値を打って Enter 前に欄を隠す|共通の数値欄は読めた値を元の対象で仮表示し、離脱時に一度反映。Escape は取消|base.rs の hiding_a_number_before_enter_keeps_the_typed_percentage|
-|時間を閉じる、道筋の点を離す前に移る|動かしたキーと点を元の層に反映。節目と姿勢の入力名は作業状態に残す|motion.rs の hiding_the_timeline_mid_move_keeps_the_key_and_unplaced_names、motion/path.rs の leaving_during_a_path_drag_keeps_the_point_on_the_original_layer|
+|時間を閉じる、道筋の点を離す前に移る|動かしたキーと点を元の層に反映。キーとポーズの入力名は作業状態に残す|motion.rs の hiding_the_timeline_mid_move_keeps_the_key_and_unplaced_names、motion/path.rs の leaving_during_a_path_drag_keeps_the_point_on_the_original_layer|
 |書き出し範囲を引いたまま閉じる|その範囲だけを反映。Escape は取消|export.rs の closing_export_keeps_the_last_range_but_escape_discards_it|
 |囲んだ所を移して画面を替える|既存の変形確定を通す。直接操作は最後の有効な位置を反映してつかんだ状態を解除。試し表示は除外|drawing.rs の leaving_a_moved_region_keeps_the_visible_pixels_until_undo、道筋の試験|
 |資料を替えて開き直す|資料別の言葉、囲み、書きかけの控えと棚の下書きを作品の作業状態に残す|references.rs の unfinished_outline_and_words_reopen_on_their_own_reference|

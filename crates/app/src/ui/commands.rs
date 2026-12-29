@@ -282,7 +282,7 @@ impl Studio {
             add(Title, "作品名を変更", "", "名前を変える 改名 rename");
             add(
                 Outside,
-                "いつものAIソフトをつなぐ",
+                "外部AIの接続設定",
                 "",
                 "外部からの操作 接続 CLI MCP",
             );
