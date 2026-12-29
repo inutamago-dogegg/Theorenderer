@@ -3,6 +3,7 @@ use std::io;
 use theo_media::{Cancel, Sequence, Video};
 pub(super) type Job = thread::JoinHandle<io::Result<Loaded>>;
 pub(super) enum Loaded {
+    Song(io::Result<song::Addition>, Progress),
     Paths(Vec<PathBuf>),
     Pasted(Vec<Op>, String),
     Assets(Vec<Op>, String, Progress),
@@ -18,12 +19,44 @@ pub(super) enum Loaded {
 pub(super) fn visibility(id: String, show: bool) -> Job {
     thread::spawn(move || Ok(Loaded::Visibility(storage::clips::visibility(&id, show))))
 }
+pub(super) fn restore_song(p: Project, s: &mut State, id: KeyId) {
+    load_song(p, s, None, Some(id));
+}
+
+fn load_song(p: Project, s: &mut State, path: Option<PathBuf>, missing: Option<KeyId>) {
+    let progress = Progress::start(&mut s.imports);
+    progress.0.3.store(true, Relaxed);
+    s.pending.push_back(thread::spawn(move || {
+        let Some(path) = path.or_else(|| rfd::FileDialog::new().pick_file()) else {
+            return Ok(Loaded::None);
+        };
+        let result = song::prepare(p, |editor| {
+            storage::clips::song::import_with_status(editor, &path, missing, |n, total| {
+                progress.step(n as usize, total as usize)
+            })
+        });
+        Ok(Loaded::Song(result, progress))
+    }));
+}
 fn import(d: &mut Doc, path: PathBuf) {
     let gif = path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("gif"));
     let input = Input::File(path.clone());
     match input.kind() {
+        Some(incoming::Kind::Song) => {
+            // 複数曲を一度に落としても、一つ前の追加後に次の資料番号を取る。
+            if !d.state.references.pending.is_empty() {
+                d.state.references.queue.push_back(path);
+                return;
+            }
+            load_song(
+                d.editor.project().clone(),
+                &mut d.state.references,
+                Some(path),
+                None,
+            );
+        }
         Some(incoming::Kind::Image | incoming::Kind::Video) => {
             let ty = if matches!(input.kind(), Some(incoming::Kind::Video)) {
                 "video"
@@ -54,7 +87,7 @@ fn import(d: &mut Doc, path: PathBuf) {
         Some(incoming::Kind::Folder) => receive(d, input, Pos2::ZERO),
         _ => {
             d.state.references.message =
-                "開けない形式です。画像か動画を選んでください。記録は残っています。".into()
+                "開けない形式です。画像、動画、曲を選んでください。記録は残っています。".into()
         }
     }
 }
@@ -233,6 +266,7 @@ pub(super) struct Progress(
         std::sync::atomic::AtomicBool,
         std::sync::atomic::AtomicUsize,
         std::sync::atomic::AtomicUsize,
+        std::sync::atomic::AtomicBool,
     )>,
 );
 use std::sync::atomic::Ordering::Relaxed;
@@ -279,15 +313,29 @@ fn assets(progress: &Progress, paths: Vec<PathBuf>, source: String) -> io::Resul
 }
 pub(super) fn add(_d: &Doc, s: &mut State, ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
-        if let Some(job) = s.imports.iter().find(|v| v.0.2.load(Relaxed) > 1) {
+        if let Some(job) = s
+            .imports
+            .iter()
+            .find(|v| v.0.3.load(Relaxed) || v.0.2.load(Relaxed) > 1)
+        {
             let (n, total) = (job.0.1.load(Relaxed), job.0.2.load(Relaxed));
-            if ui.button(format!("{n} / {total} 枚　中止")).clicked() {
+            let label = if job.0.3.load(Relaxed) {
+                "曲の取り込みを中止".to_string()
+            } else {
+                format!("{n} / {total} 枚　中止")
+            };
+            if ui.button(label).clicked() {
                 job.cancel();
-                s.message = "取り込みをやめました。作品と棚はそのままです".into();
+                s.message = if job.0.3.load(Relaxed) {
+                    "作品への追加をやめました"
+                } else {
+                    "取り込みをやめました。作品と棚はそのままです"
+                }
+                .into();
             }
         }
-        ui.menu_button("画像や動画を追加", |ui| {
-            for (j, label) in ["画像や動画を選ぶ", "フォルダから選ぶ", "連番画像を選ぶ"]
+        ui.menu_button("資料を追加", |ui| {
+            for (j, label) in ["画像・動画・曲を選ぶ", "フォルダから選ぶ", "連番画像を選ぶ"]
                 .iter()
                 .enumerate()
             {
@@ -344,6 +392,25 @@ pub(super) fn poll(d: &mut Doc, ui: &Ui) {
 
     match s_job(&mut d.state.references) {
         Some(Loaded::None) => (),
+        Some(Loaded::Song(result, _)) => match result {
+            Ok(add) if add.fits(d.editor.project()) => {
+                let id = add.item.id;
+                if !add.ops.is_empty() { d.apply_ops(add.ops); }
+                if d.editor.project().item(id).is_ok() {
+                    d.state.references.select(id);
+                    let s=&mut d.state.references;
+                    s.shelf=None;
+                    s.listing=None;
+                    if add.restored || s.song.needs_retry() {
+                        s.song.retry();
+                    }
+                }
+            }
+            Ok(_) => d.state.references.message = "資料が変わりました".into(),
+            Err(e) if e.kind()==io::ErrorKind::WouldBlock => d.state.references.message="ほかの窓で取り込み中です".into(),
+            Err(e) if e.kind()==io::ErrorKind::InvalidInput => d.state.references.message="同じ原本か確認できません".into(),
+            Err(_) => d.state.references.message = "曲を追加できません".into(),
+        },
         Some(Loaded::Visibility(ok)) => {
             let s = &mut d.state.references;
             s.shelf = None;
@@ -434,7 +501,9 @@ fn s_job(s: &mut State) -> Option<Loaded> {
     let result = s.pending.pop_front()?.join();
     // 最後の受け取り後は poll が止まる。結果が持つ分もここで一覧から外す。
     s.imports.retain(|job| {
-        if let Ok(Ok(Loaded::Assets(_, _, done) | Loaded::Shared(_, _, _, done))) = &result
+        if let Ok(Ok(
+            Loaded::Song(_, done) | Loaded::Assets(_, _, done) | Loaded::Shared(_, _, _, done),
+        )) = &result
             && std::sync::Arc::ptr_eq(&job.0, &done.0)
         {
             return false;
@@ -442,7 +511,9 @@ fn s_job(s: &mut State) -> Option<Loaded> {
         std::sync::Arc::strong_count(&job.0) > 1
     });
     match result.ok()? {
-        Ok(Loaded::Assets(_, _, job) | Loaded::Shared(_, _, _, job)) if job.0.0.load(Relaxed) => {
+        Ok(Loaded::Song(_, job) | Loaded::Assets(_, _, job) | Loaded::Shared(_, _, _, job))
+            if job.0.0.load(Relaxed) =>
+        {
             Some(Loaded::None)
         }
         Ok(v) => Some(v),

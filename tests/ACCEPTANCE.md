@@ -6,7 +6,7 @@
 
 |瞬間|作る人ができること|通す試験|まだ確かめていないこと|
 |---|---|---|---|
-|惹かれる|絵、動画、連番を残し、好きな所に言葉を付け、後で探せる|references_roundtrip、references_follow_interest_png、references_gallery_png、references_movie、references_sequence|曲を聴いて残す(未実装)|
+|惹かれる|絵、動画、連番を残し、好きな所に言葉を付け、後で探せる|references_roundtrip、references_follow_interest_png、references_gallery_png、references_movie、references_sequence|曲の区間と記録の再開（未検証）|
 |置いてみる|線、写真、文字、3Dの物を一枚に混ぜる|one_picture_roundtrip、drawing_photo_and_title、placement_workflow|本物のペンの筆圧、日本語の変換、OSからのドロップ|
 |眺める|作品を大きく、白黒や左右逆で見直す|view_flow、zoom_pan_layout_commands_ime|画面の色の見え方|
 |変えてみる|つかんで動かし、効果や光を試し、必ず戻れる|scene_screen、drawing_workflow、drawing_cancel_and_edit|大きな作品で、筆や物が遅れずについてくるか|
@@ -168,11 +168,21 @@ near_yellows で青だけが1違う2色を交互に描き、Alt で取った色�
 
 ## 絵を描きながら資料の曲を聴き直す
 
-`crates/song` の `repeat_only_selected_samples` で区間外の標本が混ざらないこと、`heard_clock_seek_stop_and_reconnect` で先読み中の位置と停止、`worker_reopens_at_last_heard_frame` で出力を失っても続きが残ることを調べる。画面には未接続。未実行。
+`crates/song` の `repeat_only_selected_samples` で区間外の標本が混ざらないこと、`heard_clock_seek_stop_and_reconnect` で先読み中の位置と停止、`worker_reopens_at_last_heard_frame` で出力を失っても続きが残ることを調べる。資料画面に接続。実機での聴取は未検証。
 
 ## 線を残して球を置く（D86）
 
 scene.rs で新しい3Dの層を線の後ろに入れる。draw_over_new_ball_and_continue で球の前に線が残り、Bで同じ層に描き足せるか、one_picture_roundtrip で並べ替えずに保存して再開できるかを調べる。未実行。
+
+### D88　曲から浮かんだ画を残す
+
+資料の画面で自作波を読み、範囲と言葉を残す。references_song_replay_range_png で取り消し、やり直し、保存、再開後の無音と記録を押したときの再生範囲、狭い画面を確認する。references_song_unsupported_and_missing_keep_words で未対応の形式での秒数入力、原本がないときの表示、同じ曲を戻した後の記録を確認する。出力は Player::silent を使う。実行、画像、実機の聴取は未検証。
+
+保存側は `interrupted_song_can_be_added_without_disturbing_another_copy` で別の窓の写しと旧版の作業場所を守り、ロック解放後にすぐ追加できることを調べる。`only_identical_audio_restores_the_original_and_keeps_the_interval` で同じ大きさの別の音を拒み、同じ音でだけ原本が戻り、題・並び順・範囲・言葉が残ることを調べる。未実行。
+
+### D88　鳴らしたまま描く
+
+資料の曲の一行（app の references/song/bar.rs）を無音の Player::silent で調べる。references_song_draw_and_listen_png は途中から鳴らして線を描き、先頭への移動、停止、再開、Space、閉じるを操作し、出力位置、線、選択、倍率、位置、取り消しを確認する。references_song_bar_narrow_png は曲名と各ボタンの収まりと波形への戻りを、references_song_stops_when_switching_projects は前の作品の出力停止を確認する。実行、画像、実機での聴取と筆の遅れは未検証。
 
 ## 白紙から書き出した絵を見直す
 

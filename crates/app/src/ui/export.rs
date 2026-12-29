@@ -112,17 +112,19 @@ impl Options {
     fn count(&self) -> io::Result<u32> {
         let (w, h) = self.size;
         if w == 0 || h == 0 || w.max(h) > 8192 || self.fps == 0 || self.fps > 120 {
-            return Err(io::Error::other("大きさと毎秒の枚数を確認してください。"));
+            return Err(io::Error::other("幅・高さは1～8192、毎秒1～120枚です。"));
         }
         if self.kind == Kind::Still {
             return Ok(1);
         }
         if self.kind == Kind::Movie && (!w.is_multiple_of(2) || !h.is_multiple_of(2)) {
-            return Err(io::Error::other("動画は幅と高さを偶数にしてください。"));
+            return Err(io::Error::other("動画の幅と高さを偶数にしてください。"));
         }
         let n = ((self.end - self.start) * self.fps as f64 - 1e-9).ceil();
         if !(1.0..=u32::MAX as f64).contains(&n) {
-            return Err(io::Error::other("終わりを始まりより後にしてください。"));
+            return Err(io::Error::other(
+                "終わりの時刻を始まりより後にしてください。",
+            ));
         }
         Ok(n as u32)
     }
@@ -169,29 +171,22 @@ impl PanelState {
                     job.cancel()
                 }
             }
-            Some(Ok(())) => {
-                ui.label(if job.movie {
-                    "動画と連番を保存しました。"
-                } else {
-                    "書き出しました。"
-                });
-            }
+            Some(Ok(())) => {}
             Some(Err(e)) => {
                 ui.label(if e.kind() == io::ErrorKind::Interrupted {
                     e.to_string()
                 } else {
                     format!(
-                        "書き出しが止まりました。前のファイルは残っています。{}",
+                        "書き出しが止まりました。{}",
                         match e.kind() {
                             io::ErrorKind::AlreadyExists =>
-                                "同じ名前のファイルがあります。別の場所に移して再開してください。"
-                                    .into(),
+                                "同名のファイルを別の場所に移してください。".into(),
                             io::ErrorKind::InvalidData => e.to_string(),
                             _ => reason(e),
                         }
                     )
                 });
-                ui.label("書き出しを始めたときの絵と設定で続けます。作品を閉じるか、新しく書き出すと再開できなくなります。");
+                ui.label("開始時の絵と設定で再開　作品を閉じるか、次の書き出しを始めるまで");
                 if ui.button("続きから書き出す").clicked() {
                     job.resume()
                 }
@@ -302,7 +297,9 @@ pub(super) fn show(d: &mut Doc, ctx: &Context) -> bool {
                                 .suffix(" 秒"),
                         );
                         dragging |= response.dragged();
-                        ui.ctx().accesskit_node_builder(response.id, |n| n.set_label("書き出しの始まり"));
+                        ui.ctx().accesskit_node_builder(response.id, |n| {
+                            n.set_label("書き出しの始まり")
+                        });
                         ui.label("終わり");
                         let response = ui.add(
                             DragValue::new(&mut opt.end)
@@ -312,22 +309,33 @@ pub(super) fn show(d: &mut Doc, ctx: &Context) -> bool {
                                 .suffix(" 秒"),
                         );
                         dragging |= response.dragged();
-                        ui.ctx().accesskit_node_builder(response.id, |n| n.set_label("書き出しの終わり"));
-                        ui.add(DragValue::new(&mut opt.fps).range(1..=120).suffix(" 枚/秒"));
+                        ui.ctx().accesskit_node_builder(response.id, |n| {
+                            n.set_label("書き出しの終わり")
+                        });
+                        let fps =
+                            ui.add(DragValue::new(&mut opt.fps).range(1..=120).suffix(" 枚/秒"));
+                        ui.ctx()
+                            .accesskit_node_builder(fps.id, |n| n.set_label("1秒あたりの枚数"));
                     });
                     if missing {
-                        ui.label("資料の長さを読めません。動画の写しを確認してください。");
+                        ui.label("資料の長さを読み取れません。");
                     }
                     if saved.is_some() && opt.end + 1e-9 < end {
                         ui.horizontal_wrapped(|ui| {
-                            ui.strong(format!("作品は{}秒まであります", (end * 1000.).round() / 1000.));
+                            ui.strong(format!(
+                                "作品は{}秒まであります",
+                                (end * 1000.).round() / 1000.
+                            ));
                             if ui.button("作品の終わりに合わせる").clicked() {
                                 opt.end = end;
                             }
                         });
                     }
                     if before != [opt.start, opt.end] {
-                        change = Some((Op::Set(addr.clone(), Value::Vec2([opt.start, opt.end])), dragging));
+                        change = Some((
+                            Op::Set(addr.clone(), Value::Vec2([opt.start, opt.end])),
+                            dragging,
+                        ));
                     }
                     if let Ok(n) = opt.count() {
                         ui.label(format!("終わりの時刻を含めず {n} 枚"));
@@ -335,15 +343,19 @@ pub(super) fn show(d: &mut Doc, ctx: &Context) -> bool {
                 }
                 ui.horizontal_wrapped(|ui| {
                     ui.label("大きさ");
-                    ui.add(DragValue::new(&mut opt.size.0).range(1..=8192));
+                    let width = ui.add(DragValue::new(&mut opt.size.0).range(1..=8192));
+                    ui.ctx()
+                        .accesskit_node_builder(width.id, |n| n.set_label("書き出しの幅"));
                     ui.label("×");
-                    ui.add(DragValue::new(&mut opt.size.1).range(1..=8192));
+                    let height = ui.add(DragValue::new(&mut opt.size.1).range(1..=8192));
+                    ui.ctx()
+                        .accesskit_node_builder(height.id, |n| n.set_label("書き出しの高さ"));
                     if ui.button("原寸").clicked() {
                         opt.size = p.size()
                     }
                 });
                 if opt.kind == Kind::Movie {
-                    ui.label("動画の背景は白です。透明を残すには連番を選んでください。");
+                    ui.label("動画の背景　白");
                     if ui.button("透過連番に切り替える").clicked() {
                         opt.kind = Kind::Sequence;
                         opt.white = false;
@@ -356,7 +368,11 @@ pub(super) fn show(d: &mut Doc, ctx: &Context) -> bool {
                     });
                 }
                 ui.separator();
-                ui.strong(if state.job.is_some() { "次の保存先" } else { "保存先" });
+                ui.strong(if state.job.is_some() {
+                    "次の保存先"
+                } else {
+                    "保存先"
+                });
                 ui.add(Label::new(display_location(&state.location)).wrap());
                 if ui.button("保存先を変える…").clicked() {
                     state.picker.start(Purpose::Open, state.location.clone())
@@ -394,79 +410,75 @@ pub(super) fn show(d: &mut Doc, ctx: &Context) -> bool {
                 }
             });
             ui.separator();
-            ui.add_enabled_ui(
-                !d.saving() && !d.waiting() && d.jobs.is_empty(),
-                |ui| {
-                    if ui.button("素材ごと別の場所にコピー…").clicked() {
-                        copy = true
-                    }
-                    ui.collapsing("使っていない素材を片付ける", |ui| {
-                        for (restore, label) in
-                            [(false, "使っていない素材を見る"), (true, "退避した素材を見る")]
-                        {
-                            if ui.button(label).clicked() {
-                                match d.editor.loose_assets(&d.path, restore) {
-                                    Ok(files) => {
-                                        state.preview = AssetPreview::default();
-                                        state.loose = Some((restore, files));
-                                        state.notice.clear()
-                                    }
-                                    Err(e) => state.notice = reason(&e),
-                                }
-                            }
-                        }
-                        if let Some((restore, files)) = &state.loose {
-                            if files.is_empty() {
-                                ui.label(if *restore {
-                                    "退避した素材はありません。"
-                                } else {
-                                    "使っていない素材はありません。"
-                                });
-                            } else {
-                                for (name, len) in files {
-                                    let folder = if *restore {
-                                        "退避した素材"
-                                    } else {
-                                        "assets"
-                                    };
-                                    let path = d.path.join(folder).join(name);
-                                    if ui
-                                        .button(format!(
-                                            "{}…　{len} バイト　中身を見る",
-                                            &name[..12]
-                                        ))
-                                        .on_hover_text(name.as_str())
-                                        .clicked()
-                                    {
-                                        state.preview.start(path.clone());
-                                    }
-                                    state.preview.show(ui, &path);
-                                }
-                                let count = files.len();
-                                let label = if *restore {
-                                    format!("{count} 件すべてを元に戻す")
-                                } else {
-                                    format!("{count} 件すべてを「退避した素材」に移す")
-                                };
-                                if ui.button(label).clicked() {
-                                    state.notice = match d
-                                        .editor
-                                        .move_loose_assets(&d.path, *restore, files)
-                                    {
-                                        Ok(()) => "移動しました。".into(),
-                                        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                                            "移動先に同じ名前の素材があります。上書きせずに止めました。移動先を確認してください。".into()
-                                        }
-                                        Err(e) => reason(&e),
-                                    };
-                                    state.loose = None;
+            ui.add_enabled_ui(!d.saving() && !d.waiting() && d.jobs.is_empty(), |ui| {
+                if ui.button("素材ごと別の場所にコピー…").clicked() {
+                    copy = true
+                }
+                ui.collapsing("使っていない素材を片付ける", |ui| {
+                    for (restore, label) in [
+                        (false, "使っていない素材を見る"),
+                        (true, "退避した素材を見る"),
+                    ] {
+                        if ui.button(label).clicked() {
+                            match d.editor.loose_assets(&d.path, restore) {
+                                Ok(files) => {
                                     state.preview = AssetPreview::default();
+                                    state.loose = Some((restore, files));
+                                    state.notice.clear()
                                 }
+                                Err(e) => state.notice = reason(&e),
                             }
                         }
-                    });
-                },
-            );
+                    }
+                    if let Some((restore, files)) = &state.loose {
+                        if files.is_empty() {
+                            ui.add_enabled(
+                                false,
+                                Button::new(if *restore {
+                                    "元に戻す　0件"
+                                } else {
+                                    "退避する　0件"
+                                }),
+                            );
+                            return;
+                        }
+                        for (name, len) in files {
+                            let folder = if *restore {
+                                "退避した素材"
+                            } else {
+                                "assets"
+                            };
+                            let path = d.path.join(folder).join(name);
+                            if ui
+                                .button(format!("{}…　{len} バイト　中身を見る", &name[..12]))
+                                .on_hover_text(name.as_str())
+                                .clicked()
+                            {
+                                state.preview.start(path.clone());
+                            }
+                            state.preview.show(ui, &path);
+                        }
+                        let count = files.len();
+                        let label = if *restore {
+                            format!("{count} 件すべてを元に戻す")
+                        } else {
+                            format!("{count} 件すべてを「退避した素材」に移す")
+                        };
+                        if ui.button(label).clicked() {
+                            state.notice =
+                                match d.editor.move_loose_assets(&d.path, *restore, files) {
+                                    Ok(()) => "移動しました。".into(),
+                                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                                        "移動先に同名の素材があります。".into()
+                                    }
+                                    Err(e) => reason(&e),
+                                };
+                            state.loose = None;
+                            state.preview = AssetPreview::default();
+                        }
+                    }
+                });
+            });
             if !state.notice.is_empty() {
                 ui.label(&state.notice);
             }
@@ -524,7 +536,7 @@ impl AssetPreview {
             ui.spinner();
             ui.ctx().request_repaint_after(Duration::from_millis(120));
         } else {
-            ui.label("この素材はここで表示できません。");
+            ui.label("素材のプレビューを開けません。");
         }
         ui.add(Label::new(display_location(path)).wrap());
     }
@@ -539,7 +551,7 @@ impl PanelState {
         job.result = interrupted.then(|| {
             Err(io::Error::new(
                 io::ErrorKind::Interrupted,
-                "取りやめました。完成したコマは残っています。",
+                "完成したコマは保存先にあります。",
             ))
         });
     }

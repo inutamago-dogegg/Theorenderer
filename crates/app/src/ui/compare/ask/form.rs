@@ -2,7 +2,7 @@ use super::*;
 use eframe::egui;
 
 mod sheet;
-const PREVIEW_FAILED: &str = "絵を作れませんでした。依頼文は残っています。文だけでも頼めます。";
+const PREVIEW_FAILED: &str = "絵の準備に失敗しました。";
 type Shot = (Vec<u8>, ColorImage, String);
 #[derive(Default)]
 pub(super) struct Preview {
@@ -167,7 +167,7 @@ impl Preview {
             *self = Self::default();
         }
         if !allowed {
-            ui.weak("外した内容が写る可能性があるので、文だけ送ります。");
+            ui.weak("送る内容　文のみ");
             return;
         }
         let mut just_loaded = false;
@@ -254,7 +254,7 @@ impl Preview {
                     } else if let Some(objects) = objects {
                         let times = sheet::times(&p, &objects);
                         if times.len() < 2 {
-                            Err("並べるには別々の時刻にキーが必要です。今の絵だけでも頼めます。")
+                            Err("節目を並べるには、異なる時刻のキーが必要です。")
                         } else {
                             sheet::render_sheet(&p, &times).ok_or(PREVIEW_FAILED)
                         }
@@ -362,12 +362,12 @@ impl Ask {
             }
         }
         for (n, why) in &self.report.rejected {
-            ui.label(format!("{}番目は使えません。{why}", n + 1));
+            ui.label(format!("{}番目の変更　{why}", n + 1));
         }
         for code in &self.report.review {
             ui.group(|ui| {
                 ui.label(format!(
-                    "{} のコード（未使用）",
+                    "{} のコード（確認用）",
                     name(d.editor.project(), code.target)
                 ));
                 ui.monospace(&code.code);
@@ -378,8 +378,7 @@ impl Ask {
         }
         if !self.report.conflicts.is_empty() {
             self.conflicts(d, ui);
-            if self.pending.is_some() && ui.button("本編を変えずに依頼に戻る").clicked()
-            {
+            if self.pending.is_some() && ui.button("変更を見送る").clicked() {
                 self.pending = None;
                 self.report = Default::default();
                 self.message.clear();
@@ -388,11 +387,13 @@ impl Ask {
         }
         if self.pending.is_some() {
             ui.label("返事を貼り付ける");
-            ui.add(
+            let answer = ui.add(
                 TextEdit::multiline(&mut self.answer)
                     .desired_width(f32::INFINITY)
                     .desired_rows(4),
             );
+            ui.ctx()
+                .accesskit_node_builder(answer.id, |n| n.set_label("AIからの返事"));
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .add_enabled(
@@ -423,7 +424,7 @@ impl Ask {
                 self.saved = None;
                 self.review(d);
             } else {
-                self.message="頼んだときと舞台か内容が違います。返事は残っています。今の絵でもう一度頼んでください。".into();
+                self.message = "舞台か内容が変わりました。今の絵でもう一度頼んでください。".into();
             }
             return;
         }
@@ -511,6 +512,63 @@ impl Ask {
         #[cfg(feature = "replay")]
         crate::ui::replay::mark("依頼文", &input);
         input.labelled_by(label.id);
+        let mut notes = p
+            .items(Kind::Note)
+            .filter_map(|note| {
+                let Value::Text(memo) = note.values.get("memo")? else {
+                    return None;
+                };
+                (!memo.trim().is_empty()).then_some((note.id, memo))
+            })
+            .peekable();
+        if notes.peek().is_some() {
+            ui.group(|ui| {
+                ui.strong("資料");
+                ScrollArea::vertical()
+                    .id_salt("reference_words")
+                    .max_height(ui.available_height().clamp(100., 180.))
+                    .show(ui, |ui| {
+                        for (id, memo) in notes {
+                            let mut selected =
+                                self.notes.iter().any(|(i, s)| *i == id && s == memo);
+                            if ui
+                                .push_id(id, |ui| ui.checkbox(&mut selected, memo.as_str()))
+                                .inner
+                                .changed()
+                            {
+                                self.notes.retain(|(i, _)| *i != id);
+                                if selected {
+                                    self.notes.push((id, memo.clone()));
+                                }
+                            }
+                        }
+                    });
+            });
+        }
+        if !self.notes.is_empty() {
+            ui.strong("送る言葉");
+            self.notes.retain(|(_, memo)| {
+                ui.horizontal_top(|ui| {
+                    let (rect, remove) = ui.allocate_exact_size(vec2(24., 24.), Sense::click());
+                    remove
+                        .widget_info(|| WidgetInfo::labeled(Role::Button, true, "この言葉を外す"));
+                    let v = ui.style().interact(&remove);
+                    ui.painter().rect_filled(rect, 4., v.bg_fill);
+                    for dy in [-5., 5.] {
+                        ui.painter().line_segment(
+                            [rect.center() - vec2(5., dy), rect.center() + vec2(5., dy)],
+                            v.fg_stroke,
+                        );
+                    }
+                    ui.add(Label::new(memo.as_str()).wrap());
+                    !remove
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text("この言葉を外す")
+                        .clicked()
+                })
+                .inner
+            });
+        }
         if ui
             .button(if self.options {
                 "送るものを閉じる"
@@ -531,13 +589,13 @@ impl Ask {
                 ui.radio_value(&mut self.automatic, true, "自動で本編に採る");
             });
         } else if self.automatic {
-            ui.strong("返事を自動で本編に採ります");
+            ui.strong("採用先　本編（自動）");
         }
         if !self.whole
             && (selection.is_empty() || (d.screen_id() == "scene" && d.state.selection.is_empty()))
         {
             self.picture = Default::default();
-            ui.label("変えたい物を選んでください。");
+            ui.label("変えたい物を選ぶ");
             return;
         }
         let mut scope = if self.whole {
@@ -579,7 +637,7 @@ impl Ask {
             };
             let Ok(draft) = ai::Draft::new(p, stage, &scope, grant, String::new()) else {
                 self.picture = Default::default();
-                ui.label("この舞台で変えたい物を選び直してください。");
+                ui.label("この舞台で変えたい物を選び直す");
                 return;
             };
             self.draft = Some(CachedDraft {
@@ -662,10 +720,6 @@ impl Ask {
             self.omitted.is_empty() && self.hidden.is_empty(),
             (&scope, &draft.included),
         );
-        if draft.included.is_subset(&self.omitted) {
-            ui.label("送る物を一つ以上選んでください。");
-            return;
-        }
         if self.options {
             ui.horizontal_wrapped(|ui| {
                 ui.radio_value(&mut self.mode, 0, "今回だけ");
@@ -676,9 +730,9 @@ impl Ask {
             });
         }
         if self.mode == 2 {
-            ui.weak("前の会話で送った内容も使います。");
+            ui.weak("送る内容　前の会話を含む");
         }
-        if self.words.trim().is_empty() {
+        if self.words.trim().is_empty() || draft.included.is_subset(&self.omitted) {
             ui.add_enabled(false, Button::new("Codex に頼む"));
             if self.options {
                 ui.add_enabled(false, Button::new("普段の会話に渡す文をコピー"));
@@ -704,11 +758,11 @@ impl Ask {
                     depicts: draft.included.clone(),
                 });
             }
-            draft.prepare()
+            draft.prepare_with_notes(&self.notes)
         };
         let mut prepared = None;
         let mut prepare = Some(request);
-        if self.options {
+        if self.options || !self.notes.is_empty() {
             ui.collapsing("送る文を読む", |ui| {
                 let result = prepare.take().unwrap()();
                 if let Ok(r) = &result {
@@ -752,7 +806,7 @@ impl Ask {
             self.target = target;
             ui.ctx().copy_text(prompt);
             self.pending.as_mut().unwrap().automatic = false;
-            self.message = "文をコピーしました。絵は含みません。".into();
+            self.message = "文だけをコピーしました。".into();
         }
     }
     fn conflicts(&mut self, d: &mut Doc, ui: &mut Ui) {

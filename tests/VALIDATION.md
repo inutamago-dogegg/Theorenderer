@@ -258,6 +258,16 @@ AIに送る絵を選ぶときは、`reference_attachment_requires_confirmation_a
 
 draw_over_new_ball_and_continue は320×200の白紙に赤い線を引き、球を置いた中央とBで描き足した部分の画素を調べる。加筆を取り消し、次の一回で球と3Dの層が消えて元の層が選ばれることを確認する。ball_behind_clipped_ink_keeps_the_group_and_brush_target は球の追加を取り消してやり直した後も、3Dの層からBで組の中の切り抜いた線に戻る。ball_stays_in_front_of_solid_paint は全面を塗った紙の前に球を置く。glb_drop_and_reopen では取り込んだ立体も一度で戻す。いずれも未実行。
 
+### D88　曲から浮かんだ画を残す
+
+資料の画面で自作波を読み、範囲と言葉を残す。references_song_replay_range_png で取り消し、やり直し、保存、再開後の無音と記録を押したときの再生範囲、狭い画面を確認する。references_song_unsupported_and_missing_keep_words で未対応の形式での秒数入力、原本がないときの表示、同じ曲を戻した後の記録を確認する。出力は Player::silent を使う。Linuxで通し、広い画面と狭い画面の画像を見た。実機での聴取は未検証。
+
+保存側は `interrupted_song_can_be_added_without_disturbing_another_copy` で別の窓の写しと旧版の作業場所を守り、ロック解放後にすぐ追加できることを調べる。`only_identical_audio_restores_the_original_and_keeps_the_interval` で同じ大きさの別の音を拒み、同じ音でだけ原本が戻り、題・並び順・範囲・言葉が残ることを調べる。Linuxで通した。
+
+### D88　鳴らしたまま描く
+
+references_shelf_song_keeps_unfinished_words_when_switching_songs では、別の曲を見て戻った後、止めた位置から再開し、書きかけの言葉を残せることを調べる。資料の曲の一行（app の references/song/bar.rs）を無音の Player::silent で調べる。references_song_draw_and_listen_png は途中から鳴らして線を描き、先頭への移動、停止、再開、Space、閉じるを操作し、出力位置、線、選択、倍率、位置、取り消しを確認する。references_song_bar_narrow_png は曲名と各ボタンの収まりと波形への戻りを、references_song_stops_when_switching_projects は前の作品の出力停止を確認する。Linuxで通し、画像も見た。実機での聴取と筆の遅れは未検証。
+
 ## 白紙から書き出した絵を見直す
 
 設定と作品は target 内の一時フォルダを使う。画面は1280×800、絵は320×180。長い記録用試験は `cargo test --locked -p theorenderer walk_three_pictures -- --ignored` で一度に流す。外部のAIには接続しない。

@@ -25,6 +25,8 @@ struct Job {
 
 #[derive(Serialize, Deserialize)]
 struct Sent {
+    #[serde(default)]
+    notes: Vec<(Object, String)>,
     stage: Object,
     words: String,
     ids: BTreeSet<Object>,
@@ -50,7 +52,7 @@ impl Sent {
         )
         .ok()?;
         draft.excluded_fields = self.hidden.clone();
-        let r = draft.prepare().ok()?;
+        let r = draft.prepare_with_notes(&self.notes).ok()?;
         (r.prompt() == self.prompt).then_some(r)
     }
 }
@@ -61,6 +63,7 @@ struct Pending {
 }
 #[derive(Default)]
 pub(in crate::ui) struct Ask {
+    notes: Vec<(Object, String)>,
     pub(in crate::ui) open: bool,
     pub(in crate::ui) words: String,
     pub(in crate::ui) camera: Option<(Vec2, f32, Vec2)>,
@@ -160,6 +163,7 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
         a.open &= open;
         if !a.open {
             a.picture = Default::default();
+            a.notes.clear();
         }
     }
     if !a.open {
@@ -168,6 +172,10 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
     d.state.compare.ask = a;
 }
 impl Ask {
+    #[cfg(test)]
+    pub(in crate::ui) fn stopped_with(&self, message: &str) -> bool {
+        self.job.is_none() && self.pending.is_none() && self.message == message
+    }
     #[cfg(test)]
     pub(in crate::ui) fn confirmed_picture(&self) -> Option<bool> {
         self.picture.confirmed()
@@ -189,7 +197,7 @@ impl Ask {
                 self.choices.clear();
                 self.mode = 0;
                 self.answer = answer.text;
-                self.message = "保存した返事です。".into();
+                self.message.clear();
                 self.saved = fs::read(path.with_extension("sent"))
                     .ok()
                     .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -210,6 +218,7 @@ impl Ask {
         ));
         let ids: BTreeSet<_> = r.marks().values().copied().collect();
         let sent = Sent {
+            notes: self.notes.clone(),
             stage,
             words: self.picture.request_words(&self.words),
             hidden: self
@@ -231,6 +240,7 @@ impl Ask {
             return false;
         }
         self.follow_up = false;
+        self.notes.clear();
         self.options = false;
         self.latest = None;
         self.message.clear();
@@ -321,7 +331,7 @@ impl Ask {
                                 Ok(Event::Done(Err(e))) => e,
                                 _ => ai::Failure::Cancelled,
                             };
-                            self.message = format!("{} 依頼文は残っています。", e.message());
+                            self.message = e.message().into();
                             if self.answer.is_empty() {
                                 self.pending = None;
                             } else {
@@ -346,14 +356,13 @@ impl Ask {
             .and_then(|reply| p.request.propose(&mut d.editor, &reply, &self.choices));
         match result {
             Err(e) => {
-                self.message =
-                    format!("{e} 本編はそのままです。返事を直してもう一度試してください。");
+                self.message = e.to_string();
                 return;
             }
             Ok(r) => self.report = r,
         }
         if !self.report.conflicts.is_empty() {
-            self.message = "待つ間に変えた所があります。どちらを残しますか？".into();
+            self.message = "待つ間に変えた所があります。どちらを採りますか？".into();
             return;
         }
         if let Some(id) = self.report.variant {
@@ -369,20 +378,20 @@ impl Ask {
             d.state.compare.active = Some(id);
             d.state.compare.picks.clear();
             d.state.compare.focus = None;
-            self.message = "案が届きました。本編はそのままです。".into();
+            self.message.clear();
             if p.automatic {
                 let selected = self.report.usable.iter().map(|i| *i as u64 + 1).collect();
                 d.keep_before_ai([id]);
                 match d.editor.accept_together(&BTreeMap::from([(id, selected)])) {
                     Ok(()) => {
                         d.changed();
-                        self.message = "使える変更を本編に採りました。元に戻せます。".into();
+                        self.message = "本編に自動で採用".into();
                     }
-                    Err(e) => self.message = format!("{e} 案に残しました。"),
+                    Err(e) => self.message = format!("{e} 「案を比べる」に保存"),
                 }
             }
         } else {
-            self.message = "本編はそのままです。変更できる所はありません。".into();
+            self.message = "案にできる変更が見つかりません。".into();
         }
         self.pending = None;
     }

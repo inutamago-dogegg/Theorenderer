@@ -784,7 +784,13 @@ fn one_picture_roundtrip() {
     click(&mut h, "節目にする");
     h.set_size(vec2(860., 600.));
     h.step();
-    h.get_by_label("下の帯で名前を引くと、後の動きも移ります。");
+    let button = h.get_by_label("再生位置へ移す").rect();
+    assert!(
+        button.left() >= 0.
+            && button.right() <= 860.
+            && button.top() >= 0.
+            && button.bottom() <= 600.
+    );
     h.set_size(vec2(1280., 800.));
     h.step();
     settle(
