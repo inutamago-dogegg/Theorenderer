@@ -1231,6 +1231,7 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
         }
         calculations::drop_on(d, ui, &r, id);
         r.context_menu(|ui| {
+            effect_menu(d, ui);
             if let Some(node) = calculations::source(d, &[id]) {
                 calculations::menu(d, ui, node);
             }
@@ -2198,9 +2199,12 @@ fn interact(
             calculations::drop_on(d, ui, &resp, id);
         }
     }
-    if let Some(node) = calculations::source(d, &d.state.selection) {
-        resp.context_menu(|ui| calculations::menu(d, ui, node));
-    }
+    resp.context_menu(|ui| {
+        if let Some(node) = calculations::source(d, &d.state.selection) {
+            calculations::menu(d, ui, node);
+        }
+        effect_menu(d, ui);
+    });
     let start = ui.input(|i| i.pointer.press_origin()).unwrap_or(q);
     let mods = ui.input(|i| i.modifiers);
     let ids = roots(d);
@@ -3235,7 +3239,7 @@ mod tests {
         wait(&mut h, |s| {
             s.doc.as_ref().unwrap().export.label() == "書き出し完了"
         });
-        let image = image::open(project_path.join("書き出し/作品-001/000000.png"))
+        let image = image::open(crate::ui::tests::exported_still(&project_path))
             .unwrap()
             .into_rgba8();
         assert!(image.into_raw() == expected);
@@ -3928,7 +3932,7 @@ mod tests {
             let mut h = sphere_at(vec2(width, 800.));
             for (tab, item, file) in [
                 ("配置", "物の名前", "place"),
-                ("材質", "この物だけ別の色", "material"),
+                ("材質", "この物だけ色を分ける", "material"),
                 ("光と空", "夕方", "light"),
                 ("効果", "輪郭光", "effects"),
             ] {
@@ -4003,8 +4007,8 @@ mod tests {
         let ball = Obj(Kind::Object, 1);
         h.get_by_label("材質").click();
         h.step();
-        show(&mut h, "この物だけ別の色", 1280.);
-        h.get_by_label("この物だけ別の色").click();
+        show(&mut h, "この物だけ色を分ける", 1280.);
+        h.get_by_label("この物だけ色を分ける").click();
         h.step();
         assert!(
             h.state()
@@ -4018,7 +4022,7 @@ mod tests {
         show(&mut h, "共有の色に戻す", 1280.);
         h.get_by_label("共有の色に戻す").click();
         h.step();
-        show(&mut h, "この物だけ別の色", 1280.);
+        show(&mut h, "この物だけ色を分ける", 1280.);
         let d = h.state().doc.as_ref().unwrap();
         assert!(
             d.displayed()
@@ -4188,7 +4192,7 @@ mod tests {
     fn scene_layer_order() {
         let _guard = scene_gpu_guard();
         let mut h = sphere(1280.);
-        h.get_by_label("新しい層の種類").click();
+        h.get_by_label("追加するレイヤーを選ぶ").click();
         h.step();
         show(&mut h, "レイヤーを追加", 1280.);
         h.get_by_label("レイヤーを追加").click();
@@ -4279,7 +4283,7 @@ mod tests {
         let mut h = sphere(820.);
         for (tab, button) in [
             ("光と空", "夕方"),
-            ("材質", "この物だけ別の色"),
+            ("材質", "この物だけ色を分ける"),
             ("撮影", "平行投影"),
             ("効果", "輪郭光"),
         ] {

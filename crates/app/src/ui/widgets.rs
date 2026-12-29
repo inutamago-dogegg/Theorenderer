@@ -2,7 +2,7 @@ use super::*;
 use eframe::egui::{
     class::HasClasses as _,
     theme::{DefaultStyle, StyleProvider},
-    widget_style::{ButtonStyle, StyleArgs, WidgetState},
+    widget_style::{ButtonStyle, CheckboxStyle, StyleArgs, WidgetState},
 };
 
 pub(super) struct Controls;
@@ -309,6 +309,19 @@ impl StyleProvider<ButtonStyle> for Controls {
     }
 }
 
+// 切の時も押せる枠が見えるよう、チェック欄だけに縁を付ける。
+impl StyleProvider<CheckboxStyle> for Controls {
+    fn style(&mut self, args: &StyleArgs<'_>) -> CheckboxStyle {
+        let mut check: CheckboxStyle = DefaultStyle.style(args);
+        let v = &args.style.visuals;
+        check.checkbox_frame.fill = v.extreme_bg_color;
+        if args.state != WidgetState::Active {
+            check.checkbox_frame.stroke = Stroke::new(1., v.widgets.noninteractive.fg_stroke.color);
+        }
+        check
+    }
+}
+
 pub(super) fn theme(v: &mut Visuals) {
     let dark = v.dark_mode;
     let gray = |light, night| Color32::from_gray(if dark { night } else { light });
@@ -319,6 +332,8 @@ pub(super) fn theme(v: &mut Visuals) {
     v.weak_text_color = Some(gray(66, 205));
     v.widgets.noninteractive.fg_stroke.color = gray(54, 222);
     v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    // スライダーの溝とラジオの丸。地に沈まない濃さにする。
+    v.widgets.inactive.bg_fill = gray(170, 96);
     v.widgets.inactive.bg_stroke = Stroke::NONE;
     v.widgets.hovered.weak_bg_fill = gray(182, 82);
     v.widgets.active.weak_bg_fill = gray(177, 82);
@@ -432,13 +447,17 @@ pub(super) fn slider<T: emath::Numeric>(
 ) -> Response {
     setting(ui, name, |ui, label| {
         let speed = (range.end().to_f64() - range.start().to_f64()) / 200.;
-        let number = ui.add(number(
-            name,
-            DragValue::new(value)
+        let number = ui.add(number(name, {
+            let drag = DragValue::new(value)
                 .range(range.clone())
                 .speed(speed)
-                .suffix(suffix),
-        ));
+                .suffix(suffix);
+            if suffix == "%" {
+                drag.max_decimals(0)
+            } else {
+                drag
+            }
+        }));
         // 折り返しの行では、数値の右に残った幅だけを使い、欄を広げない。
         ui.spacing_mut().slider_width =
             (ui.available_size_before_wrap().x - ui.spacing().item_spacing.x).clamp(24., 110.);
@@ -472,28 +491,25 @@ pub(super) trait Choices {
 
 impl Choices for Ui {
     fn choice<'a>(&mut self, selected: bool, text: impl IntoAtoms<'a>) -> Response {
-        let r = self.add(Button::selectable(selected, text).corner_radius(0));
-        let border = Stroke::new(1., self.visuals().weak_text_color());
-        let rect = r.rect;
-        // 同じ行の直前の選択肢とだけ枠をつなぐ。折り返したら新しい枠にする。
+        // 枠だけを広げず、隣り合う選択肢の間隔を配置前に詰める。
         let key = self.unique_id().with("choice-row");
         let pass = self.ctx().cumulative_pass_nr();
-        let previous = self.data_mut(|d| {
-            let last = d.get_temp::<(u64, Rect)>(key);
-            d.insert_temp(key, (pass, rect));
-            last
-        });
-        let mut outline = rect;
-        if let Some((last, prev)) = previous
+        if self.layout().is_horizontal()
+            && let Some((last, prev)) = self.data(|d| d.get_temp::<(u64, Rect)>(key))
             && last == pass
-            && (prev.top() - rect.top()).abs() < 0.5
-            && (prev.bottom() - rect.bottom()).abs() < 0.5
-            && (0.0..=self.spacing().item_spacing.x + 0.5).contains(&(rect.left() - prev.right()))
+            && self.cursor().top() < prev.bottom()
         {
-            outline.min.x = prev.right() - 1.;
+            let gap = self.cursor().left() - prev.right();
+            if gap > 0. && gap <= self.spacing().item_spacing.x + 0.5 {
+                self.add_space(-gap);
+            }
         }
+        let r = self.add(Button::selectable(selected, text).corner_radius(0));
+        let rect = r.rect;
+        self.data_mut(|d| d.insert_temp(key, (pass, rect)));
+        let border = Stroke::new(1., self.visuals().weak_text_color());
         self.painter()
-            .rect_stroke(outline, 0, border, StrokeKind::Inside);
+            .rect_stroke(rect, 0, border, StrokeKind::Inside);
         if r.has_focus() {
             let ink = if selected {
                 Color32::WHITE

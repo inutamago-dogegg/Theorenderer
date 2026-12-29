@@ -202,8 +202,8 @@ impl Doc {
                 }
             }
         });
-        widgets::setting(ui, "出る所", |ui, _| {
-            for (v, name) in [(1, "点"), (2, "線"), (3, "囲み")] {
+        widgets::setting(ui, "粒の発生位置", |ui, _| {
+            for (v, name) in [(1, "一点"), (2, "線上"), (3, "範囲内")] {
                 if ui.choice(shape == v, name).clicked() {
                     self.state.sparks.shape = Some((id, v));
                 }

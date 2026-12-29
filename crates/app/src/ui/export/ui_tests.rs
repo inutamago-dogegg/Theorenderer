@@ -36,7 +36,8 @@ fn current_picture_and_transparent_sequence() {
     stroke(&mut h);
     let picture = doc(&h).editor.project().clone();
     click(&mut h, "書き出す");
-    h.get_by_label("時刻");
+    assert!(h.query_by_label("時刻").is_none());
+    assert!(h.query_by_label("コマ数").is_none());
     assert!(!doc(&h).export.picture_ready());
     let other = if picture.white { "透明" } else { "白" };
     click(&mut h, other);
@@ -48,7 +49,9 @@ fn current_picture_and_transparent_sequence() {
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().export.label() == "書き出し完了"
     });
-    let png = dir.join("書き出し/作品-001/000000.png");
+    let png = dir
+        .join("書き出し/作品-001")
+        .join(format!("{}.png", picture.name));
     let rgba = image::open(png).unwrap().into_rgba8().into_raw();
     let expected = render::Renderer::new()
         .unwrap()
@@ -120,7 +123,7 @@ fn current_picture_and_transparent_sequence() {
             .is_some_and(|d| d.path == coast && !d.waiting() && d.jobs.is_empty())
     });
     ctrl(&mut h, Key::K);
-    scroll_click(&mut h, "使っていない素材を片付ける");
+    scroll_click(&mut h, "未使用の素材を「退避した素材」に移す");
     scroll_click(&mut h, "使っていない素材を見る");
     capture(&mut h, "素材の片付け.png");
     click(&mut h, "書き出す");
@@ -168,7 +171,7 @@ fn painted_window_from_blank_to_png() {
         });
         if wide {
             stroke(&mut h);
-            click(&mut h, "新しい層の種類");
+            click(&mut h, "追加するレイヤーを選ぶ");
             click(&mut h, "レイヤーを追加");
             stroke(&mut h);
         }
@@ -200,7 +203,7 @@ fn painted_window_from_blank_to_png() {
         wait(&mut h, |s| {
             s.doc.as_ref().unwrap().export.label() == "書き出し完了"
         });
-        let png = image::open(dir.join("書き出し/作品-001/000000.png"))
+        let png = image::open(crate::ui::tests::exported_still(&dir))
             .unwrap()
             .into_rgba8()
             .into_raw();

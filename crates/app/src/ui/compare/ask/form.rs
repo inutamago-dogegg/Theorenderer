@@ -271,7 +271,7 @@ impl Preview {
                 ui.add_enabled(pixels.is_some(), Button::new("今の資料を確認する"))
                     .clicked()
             } else {
-                ui.button("今の絵を確認する").clicked()
+                ui.button("送る絵を確認").clicked()
             };
             let motion = ui.button("キーの絵を確認する").clicked();
             if single || motion {
@@ -492,7 +492,7 @@ impl Ask {
             return;
         }
         if self.pending.is_some() {
-            ui.label("返事を貼り付ける");
+            ui.label("AIの返事を貼り付ける");
             let answer = ui.add(
                 TextEdit::multiline(&mut self.answer)
                     .desired_width(f32::INFINITY)
@@ -504,13 +504,13 @@ impl Ask {
                 if ui
                     .add_enabled(
                         !self.answer.trim().is_empty(),
-                        Button::new("返事を案にする"),
+                        Button::new("返事から案を作る"),
                     )
                     .clicked()
                 {
                     self.use_reply(d);
                 }
-                if ui.button("依頼に戻る").clicked() {
+                if ui.button("依頼文を編集").clicked() {
                     self.leave_reply(false);
                 }
             });

@@ -179,7 +179,7 @@ impl Doc {
                 if let Some(l) = item.link("layer").and_then(|id| p.layer(id).ok())
                     && (!l.visible || l.fixed)
                 {
-                    return Err("線の層を表示し、固定を外してください。".into());
+                    return Err("線のレイヤーを表示し、固定を外してください。".into());
                 }
                 item
             } else {

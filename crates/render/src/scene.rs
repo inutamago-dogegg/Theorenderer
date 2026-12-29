@@ -690,6 +690,21 @@ fn draw(input: &crate::Input, g: &mut crate::Gpu, target: &wgpu::Texture) -> Res
     }
     let (w, h) = input.project.size();
     let mut scene = Scene::from_frame(input.frame, w, h, &files.bytes)?;
+    for (owner, part) in &mut scene.parts {
+        for id in std::iter::successors(Some(*owner), |o| scene.parents.get(o).copied()) {
+            for (usage, k, strength) in crate::effects::settings(input.project, input.frame, id) {
+                if k >= crate::effects::PAINT {
+                    part.image = Some(Arc::new(crate::hand::material(
+                        input,
+                        g,
+                        usage,
+                        strength,
+                        part.image.as_deref(),
+                    )?));
+                }
+            }
+        }
+    }
     let painter = g.store(|gpu| Painter::prepare(gpu.device, gpu.queue));
     let output = painter.draw(&scene, w, h)?;
     let mut masks = Vec::new();

@@ -17,7 +17,6 @@ struct Job {
     stop: Arc<AtomicBool>,
     media_cancel: theo_media::Cancel,
     handle: thread::JoinHandle<Answer>,
-    started: std::time::Instant,
 }
 impl Drop for Study {
     fn drop(&mut self) {
@@ -197,7 +196,7 @@ impl Study {
         if self.job.as_ref().is_some_and(|j| j.handle.is_finished()) {
             let job = self.job.take().unwrap();
             match job.handle.join().unwrap_or(Err(
-                "測定が中断しました。囲みは残っています。範囲を小さくして測り直してください。",
+                "測定が中断しました。範囲を小さくして測り直してください。",
             )) {
                 Ok(o) => {
                     self.output = Some(o);
@@ -208,13 +207,11 @@ impl Study {
                 }
             }
         }
-        if let Some(started) = self.job.as_ref().map(|j| j.started) {
+        if self.job.is_some() {
             ui.horizontal_wrapped(|ui| {
-                ui.spinner();
-                ui.label(format!(
-                    "絵を調べています　{:.1} 秒",
-                    started.elapsed().as_secs_f32()
-                ));
+                ui.spinner()
+                    .accessible_name("資料を測定中")
+                    .on_hover_text("資料を測定中");
                 if ui.button("取りやめる").clicked() {
                     self.clear()
                 }
@@ -294,12 +291,12 @@ pub(super) fn actions(s: &mut State, ui: &mut Ui) {
     } else {
         ui.menu_button(
             if s.study.part {
-                "囲んだ所"
+                "選択範囲"
             } else {
-                "全体"
+                "資料全体"
             },
             |ui| {
-                for (value, label) in [(false, "全体"), (true, "囲んだ所")] {
+                for (value, label) in [(false, "資料全体"), (true, "選択範囲")] {
                     if ui.choose(&mut s.study.part, value, label).changed() {
                         s.study.clear();
                         ui.close();
@@ -313,9 +310,9 @@ pub(super) fn actions(s: &mut State, ui: &mut Ui) {
             .button(if s.compare == 1 {
                 "資料を測る"
             } else {
-                "測る"
+                "絵を測る"
             })
-            .on_hover_text("配色や光、構図を調べて、今の作品で試す")
+            .on_hover_text("配色や光、構図を調べて、作品で試す")
             .clicked()
         {
             s.study.next_mode = Some(5);
@@ -425,7 +422,6 @@ pub(super) fn controls(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
                 media_cancel,
                 stop,
                 handle,
-                started: std::time::Instant::now(),
             });
         }
     }
@@ -449,7 +445,7 @@ pub(super) fn results(d: &mut Doc, s: &mut State, ui: &mut Ui) {
     }
     if study.tab != 4 {
         ui.horizontal_wrapped(|ui| {
-            for (j, l) in ["配色を見る", "光を見る", "構図を見る", "質感を見る"]
+            for (j, l) in ["配色と面積", "明るさの分布", "構図ガイド", "輪郭と粒"]
                 .iter()
                 .enumerate()
             {
@@ -459,8 +455,7 @@ pub(super) fn results(d: &mut Doc, s: &mut State, ui: &mut Ui) {
                 trial::choices(d, ui, out, study.tab, &mut study.msg);
             }
             if study.tab == 2 {
-                for (j, label) in ["三分割", "対角線", "差の大きい所"].iter().enumerate()
-                {
+                for (j, label) in ["三分割", "対角線", "目立つ部分"].iter().enumerate() {
                     if ui.toggle_value(&mut out.left.guides[j], *label).changed()
                         && let Some(right) = &mut out.right
                     {

@@ -122,7 +122,7 @@ fn draw(path: &str, name: &str) {
         }
         left = right
     }
-    let dir = "../../docs/images/references";
+    let dir = "../../target/screens/references";
     std::fs::create_dir_all(dir).unwrap();
     out.save(format!("{dir}/{name}.png")).unwrap();
     let mut masks = RgbImage::new(2 * w, 2 * h);
@@ -179,6 +179,4 @@ fn draw(path: &str, name: &str) {
 #[ignore = "確認用 PNG を書き出す"]
 fn overlays() {
     draw("../../mocks/Coast.png", "coast");
-    draw("../../docs/images/p0/work-100.png", "work");
-    draw("../../docs/images/p0/reopened.png", "reopened");
 }
