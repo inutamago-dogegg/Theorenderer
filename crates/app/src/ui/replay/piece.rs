@@ -49,6 +49,7 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
                 }
             }
             "撮る" => steps.push(Shot(rest)),
+            "落とす" => steps.push(Bring(rest)),
             "待つ" => steps.push(Check("描き終わり", |d| ready(d) && d.jobs.is_empty())),
             "書き出しを待つ" => steps.push(Check("動画を書き出す", |d| {
                 d.export.label() == "書き出し完了"

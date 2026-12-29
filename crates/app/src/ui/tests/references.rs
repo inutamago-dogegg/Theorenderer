@@ -3060,13 +3060,37 @@ fn song_dropped_on_the_picture_plays_beside_it() {
     });
     assert_eq!(doc(&h).screen_id(), "canvas");
     assert_eq!(doc(&h).rect, before);
+    h.run_steps(3);
     click(&mut h, "曲の波形");
     let player = doc(&h).state.references.song_output();
     wait(&mut h, |_| player.status().playing);
+    // 範囲を選び、「残す」までを送らずに見て押せる。
+    let wave = h.get_by_label("曲の波形").rect();
+    h.drag_at(wave.lerp_inside(vec2(0.3, 0.5)));
+    h.step();
+    h.hover_at(wave.lerp_inside(vec2(0.7, 0.5)));
+    h.step();
+    h.drop_at(wave.lerp_inside(vec2(0.7, 0.5)));
+    h.run_steps(3);
+    let keep = h.get_by_label("残す").rect();
+    let add = h.get_by_label("資料を追加").rect();
+    assert!(add.top() > keep.bottom(), "{keep:?} {add:?}");
     // 聴いたまま描ける。
     stroke(&mut h);
     assert!(player.status().playing);
     assert!(doc(&h).editor.project().sample(160, 100).is_some());
+    // レイヤーへ戻ると、設定の高さも戻る。
+    let low = h.get_by_label("レイヤー").rect().top();
+    // 欄の名前は、押した場所と離した場所で選ばれる。
+    let tab = h.get_by_label("レイヤー").rect().center();
+    h.hover_at(tab);
+    h.step();
+    h.drag_at(tab);
+    h.step();
+    h.drop_at(tab);
+    h.run_steps(5);
+    assert!(h.query_by_label("資料を追加").is_none());
+    assert!(h.get_by_label("レイヤー").rect().top() > low + 20.);
 }
 #[test]
 fn references_song_keys_save_adjusted_range_without_words() {

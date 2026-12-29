@@ -47,15 +47,15 @@ pub(super) fn import(d: &mut Doc, path: PathBuf, anchor: Id) {
     let (tx, ready) = std::sync::mpsc::channel();
     let root = d.path.clone();
     d.enqueue(
-        "SVGの配置",
+        &format!("「{}」の取り込み", incoming::file_name(&path)),
         Some(jobs::Import::Svg(anchor, ready)),
         move |progress| {
             use std::io::Read;
             let mut bytes = Vec::new();
-            let file = std::fs::File::open(&path).map_err(|_| "SVGを開けません。")?;
+            let file = std::fs::File::open(&path).map_err(|_| "ファイルを読めません。場所を確認してください。")?;
             file.take(media::MAX_BYTES + 1)
                 .read_to_end(&mut bytes)
-                .map_err(|_| "SVGを開けません。")?;
+                .map_err(|_| "ファイルを読めません。場所を確認してください。")?;
             let pic = media::read(bytes.as_slice(), font())?;
             let outlines = pic.outlined_text()?;
             if pic.shapes.is_err() && pic.draw(pic.size.0, pic.size.1).is_none() {

@@ -652,12 +652,13 @@ impl Doc {
                 if self.warping() {
                     ui.horizontal_wrapped(|ui| {
                         if ui
-                            .button(bindings::hint(ui.ctx(), "決定 ", "confirm-warp"))
+                            .button("決定")
+                            .on_hover_text(bindings::hint(ui.ctx(), "決定 ", "confirm-warp"))
                             .clicked()
                         {
                             self.decide_warp()
                         }
-                        if ui.button("戻す Esc").clicked() {
+                        if ui.button("取り消し").on_hover_text("取り消し Esc").clicked() {
                             self.cancel_region()
                         }
                     });

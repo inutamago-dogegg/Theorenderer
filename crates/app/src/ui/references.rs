@@ -391,6 +391,7 @@ pub(super) struct State {
     song: song::Listening,
     background: Option<song::Background>,
     /// 右の欄で曲を開いている最後のコマ。
+    opening: Option<std::time::Instant>,
     beside: Option<u64>,
     song_lengths: std::collections::BTreeMap<String, f64>,
     shelf_drafts: std::collections::BTreeMap<String, Draft>,
@@ -654,13 +655,31 @@ impl Draft {
     }
 }
 pub(super) fn has_preview(d: &Doc) -> bool {
-    d.state.references.reading.is_some()
+    let s = &d.state.references;
+    // 曲には見せる絵が無い。離れても下の帯で聴ける。
+    s.reading.is_some()
         || d.editor
             .project()
             .items(K::Reference)
-            .any(|i| !storage::clips::song::hidden(i))
+            .filter(|i| !storage::clips::song::hidden(i))
+            .min_by_key(|i| (Some(i.id) != s.current, order(i)))
+            .is_some_and(|i| storage::clips::song::clip(i).is_none())
 }
 
+impl State {
+    /// 取り込めたら、または待たせる時は、右の欄を開く。
+    pub(super) fn open_beside(&mut self) {
+        self.opening = Some(std::time::Instant::now());
+    }
+    /// 右の欄で曲を聴ける状態か。
+    pub(super) fn song_beside(&self, p: &Project) -> bool {
+        self.reading.is_none()
+            && self
+                .current
+                .and_then(|id| p.item(id).ok())
+                .is_some_and(|i| storage::clips::song::clip(i).is_some())
+    }
+}
 pub(super) fn floating(d: &mut Doc, ui: &mut Ui, area: Rect) {
     let mut s = std::mem::take(&mut d.state.references);
     preview(d, &mut s, ui, area);

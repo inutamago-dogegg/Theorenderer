@@ -45,6 +45,47 @@ impl Input {
         })
     }
 }
+pub(super) fn file_name(path: &std::path::Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+/// 取り込めないファイルの名前と、読めない理由と、次にできること。
+pub(super) fn refused(
+    path: &std::path::Path,
+    kind: Option<Kind>,
+    e: Option<&std::io::Error>,
+) -> String {
+    use std::io::ErrorKind::*;
+    let name = file_name(path);
+    match e.map(std::io::Error::kind) {
+        Some(NotFound) => {
+            return format!("「{name}」が見つかりません。ファイルの場所を確認してください。");
+        }
+        Some(PermissionDenied) => {
+            return format!("「{name}」を開く許可がありません。ファイルの権限を確認してください。");
+        }
+        Some(StorageFull) => {
+            return format!("空き容量が足りず、「{name}」を取り込めません。空きを増やしてください。");
+        }
+        _ => {}
+    }
+    let next = match kind {
+        Some(Kind::Image) => "PNGかJPEGで保存し直してください。",
+        Some(Kind::Video) => "MP4(H.264)に変換してください。",
+        Some(Kind::Song) => "WAVかMP3に変換してください。",
+        Some(Kind::Folder) => {
+            return format!("フォルダ「{name}」を取り込めません。中の画像か動画を選んでください。");
+        }
+        _ => {
+            return format!(
+                "「{name}」は開けない形式です。画像、動画、曲、立体(GLB)を選んでください。"
+            );
+        }
+    };
+    format!("「{name}」の中身を読めません。{next}")
+}
 #[derive(PartialEq)]
 pub enum Target {
     Screen(&'static str),
@@ -74,10 +115,18 @@ impl Registry {
             return false;
         }
         let kind = item.kind();
-        if kind == Some(Kind::Song) {
-            // 描いている絵を隠さず、右の欄で聴けるようにする。
+        let drawn = matches!(target, Target::Screen("canvas" | "scene"));
+        if let Input::File(path) = &item
+            && kind.is_none()
+            && (drawn || *target == Target::Pane(references::tab()))
+        {
+            d.error = refused(path, None, None);
+            return true;
+        }
+        if kind == Some(Kind::Song) || kind == Some(Kind::Video) && drawn {
+            // 描いている絵を隠さず、右の欄で聴いたり見たりできるようにする。
             if *target != Target::Screen("references") {
-                d.show_pane(references::tab());
+                d.state.references.open_beside();
             }
             references::receive_song(d, item, pos);
             return true;

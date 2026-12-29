@@ -9,6 +9,7 @@ pub(super) fn material(name: &str) -> Vec<u8> {
         "歩く.glb" => samples::rig_glb(false, true),
         "花.png" => samples::sheet(),
         "夕方の空.png" => evening_sky(),
+        "壊れた夜.mov" => b"broken".to_vec(),
         "波.wav" => samples::tone(),
         _ => motion::material(name),
     }

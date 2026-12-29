@@ -93,12 +93,13 @@ impl Doc {
             ready,
         };
         let root = self.path.clone();
-        self.enqueue("PSD", Some(action), move |progress| {
+        let title = format!("「{}」の取り込み", incoming::file_name(&path));
+        self.enqueue(&title.clone(), Some(action), move |progress| {
             let doc =
                 theo_core::psd::read(path.clone(), progress.stop.clone()).map_err(str::to_owned)?;
             let prepared = doc
                 .prepare(path, &root, render::lettering::encode, |v| {
-                    progress.report("PSD", Some(v))
+                    progress.report(&title, Some(v))
                 })
                 .map_err(|e| e.to_string())?;
             tx.send(prepared).map_err(|_| "中止".to_owned())?;
@@ -250,7 +251,7 @@ impl Doc {
                         if let Ok(pic) = ready.try_recv() {
                             drawing::place_svg(self, *anchor, ops, pic);
                         } else {
-                            self.error = "SVGを開けません。".into()
+                            self.error = format!("{name}に失敗しました。SVGを保存し直してください。")
                         }
                         ctx.request_repaint();
                         continue;
@@ -264,7 +265,7 @@ impl Doc {
                     {
                         let result = ready
                             .try_recv()
-                            .map_err(|_| "PSD を開けません。")
+                            .map_err(|_| "PSDを保存し直してください。")
                             .and_then(|data| data.apply(&mut self.editor, *stage, *anchor, *group));
                         match result {
                             Ok(()) => {
@@ -289,8 +290,9 @@ impl Doc {
                                 if let Ok(Some(dim)) = dimensions.try_recv() {
                                     drawing::place_photo_asset(self, anchor, ops, id, dim, None);
                                 } else {
-                                    self.error =
-                                        "写真を開けません。PNGかJPEGを選んでください。".into();
+                                    self.error = format!(
+                                        "{name}に失敗しました。PNGかJPEGで保存し直してください。"
+                                    );
                                 }
                                 ctx.request_repaint();
                                 continue;
@@ -339,6 +341,10 @@ impl Doc {
                         }
                         Err(e) => self.error = format!("「{name}」の反映に失敗しました。{e}"),
                     }
+                }
+                // 取り込みの名前には、もうファイル名の括弧が付いている。
+                Err(e) if name.starts_with('「') => {
+                    self.error = format!("{name}に失敗しました。{e}")
                 }
                 Err(e) => self.error = format!("「{name}」に失敗しました。{e}"),
             }
