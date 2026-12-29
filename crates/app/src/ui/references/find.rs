@@ -393,8 +393,8 @@ impl Search {
                 if opposite {
                     let source = p.item(a.link("reference")?).ok()?;
                     match (preference(source), preference(i)) {
-                        ("好き", "苦手") => why.push("好き ↔ 苦手"),
-                        ("苦手", "好き") => why.push("苦手 ↔ 好き"),
+                        ("好き", "苦手") => why.push("好みは逆（好きと苦手）"),
+                        ("苦手", "好き") => why.push("好みは逆（苦手と好き）"),
                         _ => return None,
                     }
                 }

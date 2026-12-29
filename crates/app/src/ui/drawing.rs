@@ -435,7 +435,7 @@ impl Doc {
             self.new_paint_layer(false);
             ui.close();
         }
-        if ui.button("光を重ねる（加算）").clicked() {
+        if ui.button("加算のレイヤーを追加").clicked() {
             self.new_paint_layer(true);
             ui.close();
         }
@@ -444,7 +444,7 @@ impl Doc {
             .button(if is_vec {
                 "＋ 筆で描く"
             } else {
-                "＋ 線や形を描く"
+                "＋ 線と形のレイヤー"
             })
             .clicked()
         {
@@ -541,6 +541,14 @@ impl Doc {
                 l == layer.id
                     && vector(layer).is_some_and(|lines| lines.iter().any(|item| item.id == n))
             })
+    }
+    pub(super) fn selected_face_settings(&mut self, ui: &mut Ui) -> bool {
+        self.state
+            .drawing
+            .surface
+            .object
+            .is_some_and(|id| self.state.selection.as_slice() == [id])
+            && self.face_properties(ui)
     }
     pub(super) fn drawing_properties(&mut self, ui: &mut Ui) -> bool {
         if self.face_properties(ui) {

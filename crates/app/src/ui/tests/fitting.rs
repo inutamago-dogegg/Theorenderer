@@ -127,6 +127,10 @@ fn portrait_reveals_a_long_title_before_exporting_the_corrected_picture() {
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().export.label() == "書き出し完了"
     });
-    let bytes = fs::read(dir.join("書き出し/作品-001/000000.png")).unwrap();
+    let bytes = fs::read(
+        dir.join("書き出し/作品-001")
+            .join(format!("{}.png", doc(&h).editor.project().name)),
+    )
+    .unwrap();
     assert_eq!(&bytes[16..24], &[0, 0, 1, 64, 0, 0, 0, 180]);
 }

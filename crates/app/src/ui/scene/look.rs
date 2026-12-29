@@ -439,6 +439,22 @@ fn transparency(out: &mut commands::Choices, targets: Vec<Obj>, group: &str) {
     );
 }
 pub(super) fn materials(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
+    super::super::calculations::paint_menu(d, ui, ids);
+    for &owner in ids {
+        let p = d.editor.project();
+        let paints: Vec<_> = render::effects::stack(p, owner)
+            .into_iter()
+            .filter_map(|i| {
+                let def = p.item(i.link("effect")?).ok()?;
+                (render::effects::kind(p, i)? >= render::effects::PAINT)
+                    .then(|| (i.id, name(def).to_owned()))
+            })
+            .collect();
+        for (id, title) in paints {
+            ui.label(title);
+            super::effects::paint_fields(d, ui, &[id]);
+        }
+    }
     if ids.is_empty() || ids.iter().any(|id| id.0 != Kind::Object) {
         ui.label("色を変える物を選ぶ");
         return;
@@ -488,7 +504,7 @@ pub(super) fn materials(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
         }
         if complete
             && ui
-                .small_button(users.len().to_string())
+                .button(format!("{}個で共有", users.len()))
                 .accessible_name(format!("この材質を使う物 {}個", users.len()))
                 .on_hover_text(
                     users
@@ -529,9 +545,9 @@ pub(super) fn materials(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
             .collect();
         if ui
             .button(if ids.len() == 1 {
-                "この物だけ別の色"
+                "この物だけ色を分ける"
             } else {
-                "選んだ物だけ別の色"
+                "選んだ物の色を個別に設定"
             })
             .clicked()
         {
