@@ -204,7 +204,7 @@ fn run(
                 break;
             }
             Some(Event::Failed(e)) => {
-                let words = e.words(false, None);
+                let words = e.words(None);
                 result.message = words.what + words.next.as_deref().unwrap_or_default();
                 break;
             }
