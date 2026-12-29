@@ -208,7 +208,7 @@ fn individual(d: &mut Doc, ui: &mut Ui, f: &Stage, id: Obj, poses: &[CopyPose], 
         .map(|x| x as f32);
     ui.horizontal(|ui| {
         ui.label("色");
-        if ui.color_edit_button_rgba_unmultiplied(&mut rgb).changed() {
+        if crate::ui::widgets::swatch(ui, "一字の色", &mut rgb).changed() {
             fix.color = Some(rgb.map(f64::from));
         }
         if s.fixes.contains_key(&key) && ui.button("直しを外す").clicked() {
@@ -286,7 +286,7 @@ pub(super) fn controls(
             }
             if tint && let Some(Value::Color(c)) = value(f, node, "textColor") {
                 let mut rgb = c.map(|x| x as f32);
-                if ui.color_edit_button_rgba_unmultiplied(&mut rgb).changed() {
+                if crate::ui::widgets::swatch(ui, "動き始めの色", &mut rgb).changed() {
                     d.apply_ops(vec![Op::Set(
                         node.at("textColor"),
                         Value::Color(rgb.map(f64::from)),

@@ -830,7 +830,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
                         let mut rgba = c.map(|n| n as f32);
                         let changed = ui
                             .scope_builder(UiBuilder::new().max_rect(slot), |ui| {
-                                ui.color_edit_button_rgba_unmultiplied(&mut rgba).changed()
+                                crate::ui::widgets::swatch(ui, name, &mut rgba).changed()
                             })
                             .inner;
                         *c = rgba.map(f64::from);

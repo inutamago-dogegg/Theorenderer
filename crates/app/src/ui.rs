@@ -616,6 +616,10 @@ impl Studio {
         if let Some(d) = &mut self.doc {
             d.composing = blocked;
         }
+        if !blocked && widgets::color_open(ctx) {
+            widgets::color_input(ctx);
+            return;
+        }
         if self.dialog == Some(Dialog::Commands) && self.bindings.waiting() {
             self.bindings.capture(ctx, blocked);
             return;
@@ -894,7 +898,13 @@ impl Studio {
             })
         });
         if self.doc.is_some() {
+            if let Some(d) = &mut self.doc {
+                widgets::before_color(&ctx, d);
+            }
             self.work(ui);
+            if let Some(d) = &mut self.doc {
+                widgets::after_color(&ctx, d);
+            }
             if let Some(d) = &mut self.doc {
                 d.finish_sample(self.gpu.as_ref(), &ctx);
                 d.finish_field_drag(&ctx)
@@ -922,6 +932,7 @@ impl Studio {
             }
         }
         if let Some(d) = &mut self.doc
+            && d.color_group.is_none()
             && (d.needs_write || d.painting)
             && !d.waiting()
             && !self.after_save

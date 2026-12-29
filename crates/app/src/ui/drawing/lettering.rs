@@ -162,12 +162,8 @@ fn fill(ui: &mut Ui, v: &mut Values, k: &str, label: &str) {
     };
     ui.horizontal(|ui| {
         ui.label(label);
-        let button = ui.color_edit_button_srgb(&mut rgb);
-        if k == "color" {
-            ui.ctx()
-                .accesskit_node_builder(button.id, |n| n.set_label("塗りの色"));
-        }
-        if button.changed() {
+        let name = if k == "color" { "塗りの色" } else { label };
+        if crate::ui::widgets::swatch(ui, name, &mut rgb).changed() {
             let [r, g, b] = rgb.map(|n| n as f64 / 255.);
             v.insert(k.into(), Value::Color([r, g, b, 1.]));
         }
@@ -871,7 +867,9 @@ impl Doc {
                 if let Some((l, _)) = &mut state.pending {
                     l.values = v;
                 }
-                state.focus = !self.composing && state.range.is_none();
+                state.focus = !self.composing
+                    && state.range.is_none()
+                    && !crate::ui::widgets::color_open(ui.ctx());
                 self.refresh_letters();
             }
             return;
@@ -1175,7 +1173,9 @@ impl Doc {
             if !cancel
                 && (mode == "文字" || arranging)
                 && (state.pending.is_some() || layer.id == id)
-                && (output.response.has_focus() || (state.pending.is_some() && draft.is_empty()))
+                && (output.response.has_focus()
+                    || (state.pending.is_some()
+                        && (draft.is_empty() || crate::ui::widgets::color_open(ui.ctx()))))
                 && !finish
                 && !save
             {

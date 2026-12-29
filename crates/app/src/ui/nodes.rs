@@ -541,6 +541,7 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
             |id| matches!(ops.as_slice(), [Op::Set(a, V::Text(_))] if *a == id.at("source")),
         );
         if applying.is_none()
+            && !crate::ui::widgets::color_open(ui.ctx())
             && ui.input(|i| i.pointer.primary_down())
             && ops
                 .iter()

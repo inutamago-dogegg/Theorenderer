@@ -131,7 +131,7 @@ pub(super) fn edit(
                 let mut rgb = c.map(|x| x as f32);
                 ui.horizontal(|ui| {
                     ui.add_sized([84., 21.], eframe::egui::Label::new("全体の色"));
-                    if ui.color_edit_button_rgba_unmultiplied(&mut rgb).changed() {
+                    if crate::ui::widgets::swatch(ui, "全体の色", &mut rgb).changed() {
                         set(d, id, "color", Value::Color(rgb.map(f64::from)))
                     }
                 });
@@ -215,7 +215,7 @@ pub(super) fn edit(
             .map(|v| v as f32);
         ui.horizontal(|ui| {
             ui.add_sized([84., 21.], eframe::egui::Label::new("色"));
-            if ui.color_edit_button_rgba_unmultiplied(&mut rgb).changed() {
+            if crate::ui::widgets::swatch(ui, "色", &mut rgb).changed() {
                 change("color", Value::Color(rgb.map(f64::from)), false)
             }
         });

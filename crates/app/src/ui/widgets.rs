@@ -7,6 +7,289 @@ use eframe::egui::{
 
 pub(super) struct Controls;
 
+// 色の値は呼び出し側の形式を保ち、表示するときだけ sRGB にする。
+pub(super) trait Channel: Copy {
+    fn byte(self, alpha: bool) -> u8;
+    fn from_byte(v: u8, alpha: bool) -> Self;
+}
+impl Channel for u8 {
+    fn byte(self, _: bool) -> u8 {
+        self
+    }
+    fn from_byte(v: u8, _: bool) -> Self {
+        v
+    }
+}
+impl Channel for f32 {
+    fn byte(self, alpha: bool) -> u8 {
+        if alpha {
+            (self * 255.).round() as u8
+        } else {
+            ecolor::gamma_u8_from_linear_f32(self)
+        }
+    }
+    fn from_byte(v: u8, alpha: bool) -> Self {
+        if alpha {
+            v as f32 / 255.
+        } else {
+            ecolor::linear_f32_from_gamma_u8(v)
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Picker {
+    owner: Id,
+    rect: Rect,
+    anchor: Rect,
+    original: [u8; 4],
+    rgb: [u8; 3],
+    alpha: u8,
+    hue: f32,
+    hex: String,
+    cancel: bool,
+    seen: u64,
+}
+fn picker_id() -> Id {
+    Id::unique("swatch-picker")
+}
+fn picker(ctx: &Context) -> Option<Picker> {
+    ctx.data(|d| d.get_temp(picker_id()))
+}
+pub(super) fn color_open(ctx: &Context) -> bool {
+    picker(ctx).is_some()
+}
+fn dismiss(ctx: &Context) {
+    ctx.data_mut(|d| d.remove::<Picker>(picker_id()));
+    ctx.request_repaint();
+}
+pub(super) fn color_input(ctx: &Context) {
+    let Some(mut p) = picker(ctx) else { return };
+    let (esc, enter, outside) = ctx.input_mut(|i| {
+        (
+            i.consume_key(Modifiers::NONE, Key::Escape),
+            i.consume_key(Modifiers::NONE, Key::Enter),
+            i.pointer.any_pressed()
+                && i.pointer
+                    .interact_pos()
+                    .is_some_and(|pos| !p.rect.contains(pos) && !p.anchor.contains(pos)),
+        )
+    });
+    if esc {
+        ctx.stop_dragging();
+        p.cancel = true;
+        ctx.data_mut(|d| d.insert_temp(picker_id(), p));
+    } else if enter || outside {
+        dismiss(ctx);
+    }
+}
+pub(super) fn before_color(ctx: &Context, d: &mut Doc) {
+    if !color_open(ctx)
+        && let Some(group) = d.color_group.take()
+    {
+        group.finish(&mut d.editor, false);
+    }
+}
+pub(super) fn after_color(ctx: &Context, d: &mut Doc) {
+    if let Some(p) = picker(ctx) {
+        if !p.cancel && p.seen == ctx.cumulative_pass_nr() {
+            let editor = &mut d.editor;
+            let group = d
+                .color_group
+                .get_or_insert_with(|| theo_core::EditGroup::begin(editor));
+            group.compact(editor);
+            return;
+        }
+        dismiss(ctx);
+        if let Some(group) = d.color_group.take()
+            && group.finish(&mut d.editor, p.cancel)
+        {
+            d.changed();
+        }
+    } else {
+        before_color(ctx, d);
+    }
+}
+
+fn parse_hex(text: &str, alpha: Option<u8>) -> Option<[u8; 4]> {
+    let s = text.strip_prefix('#').unwrap_or(text);
+    if !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let n = u32::from_str_radix(s, 16).ok()?;
+    match s.len() {
+        6 => Some(((n << 8) | u32::from(alpha.unwrap_or(255))).to_be_bytes()),
+        8 if alpha.is_some() => Some(n.to_be_bytes()),
+        _ => None,
+    }
+}
+fn hex_value([r, g, b]: [u8; 3], alpha: Option<u8>) -> String {
+    let mut s = format!("{r:02X}{g:02X}{b:02X}");
+    if let Some(a) = alpha {
+        s.push_str(&format!("{a:02X}"));
+    }
+    s
+}
+
+impl Picker {
+    fn show(&mut self, ctx: &Context, alpha: bool) {
+        let screen = ctx.content_rect().shrink(3.);
+        let a = self.anchor;
+        let mut bounds = screen;
+        let right = screen.right() - a.right();
+        let left = a.left() - screen.left();
+        if right.max(left) >= 238.
+            || (screen.bottom() - a.bottom()).max(a.top() - screen.top()) < 190.
+        {
+            if right >= left {
+                bounds.min.x = a.right() + 3.;
+            } else {
+                bounds.max.x = a.left() - 3.;
+            }
+        } else if screen.bottom() - a.bottom() >= a.top() - screen.top() {
+            bounds.min.y = a.bottom() + 3.;
+        } else {
+            bounds.max.y = a.top() - 3.;
+        }
+        let size = vec2(
+            bounds.width().clamp(60., 232.),
+            bounds.height().clamp(64., 320.),
+        );
+        let x = if bounds.right() <= a.left() {
+            bounds.right() - size.x
+        } else if bounds.left() >= a.right() {
+            bounds.left()
+        } else {
+            a.left()
+        };
+        let pos = pos2(
+            x.clamp(bounds.left(), (bounds.right() - size.x).max(bounds.left())),
+            a.top()
+                .clamp(bounds.top(), (bounds.bottom() - size.y).max(bounds.top())),
+        );
+        let out = Area::new(self.owner.with("picker"))
+            .order(Order::Foreground)
+            .fixed_pos(pos)
+            .default_size(size)
+            .constrain_to(bounds)
+            .show(ctx, |ui| {
+                Frame::popup(ui.style()).show(ui, |ui| {
+                    let width = size.x - 20.;
+                    ui.set_width(width);
+                    ScrollArea::both()
+                        .max_height(size.y - 20.)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.set_width(width.max(158.));
+                            ui.set_max_height(size.y - 20.);
+                            let old = (self.rgb, self.alpha);
+                            drawing::wheel_rgb(ui, &mut self.rgb, &mut self.hue);
+                            if alpha {
+                                ui.horizontal(|ui| {
+                                    ui.label("不透明度");
+                                    ui.add(number("不透明度", DragValue::new(&mut self.alpha)));
+                                });
+                            }
+                            if old != (self.rgb, self.alpha) {
+                                self.hex = hex_value(self.rgb, alpha.then_some(self.alpha));
+                            }
+                            ui.horizontal(|ui| {
+                                let label = ui.label("#");
+                                let field = ui
+                                    .add_sized([110., 24.], TextEdit::singleline(&mut self.hex))
+                                    .labelled_by(label.id);
+                                ui.ctx().accesskit_node_builder(field.id, |n| {
+                                    n.set_label(String::from("色番号"))
+                                });
+                                if field.changed()
+                                    && let Some([r, g, b, a]) =
+                                        parse_hex(&self.hex, alpha.then_some(self.alpha))
+                                {
+                                    self.rgb = [r, g, b];
+                                    self.alpha = a;
+                                }
+                            });
+                        });
+                });
+            });
+        self.rect = out.response.rect;
+    }
+}
+pub(super) fn swatch<T: Channel, const N: usize>(
+    ui: &mut Ui,
+    name: &str,
+    color: &mut [T; N],
+) -> Response {
+    let mut bytes = [255; 4];
+    for (i, v) in color.iter().enumerate() {
+        bytes[i] = v.byte(i == 3);
+    }
+    let [r, g, b, a] = bytes;
+    let mut button = ui.add_sized(
+        [36., 24.],
+        Button::new("").stroke(ui.visuals().widgets.inactive.fg_stroke),
+    );
+    let sample = button.rect.shrink(3.);
+    if a < 255 {
+        ui.painter()
+            .rect_filled(sample, 2., Color32::from_gray(200));
+        ui.painter().rect_filled(
+            Rect::from_min_max(sample.min, pos2(sample.center().x, sample.bottom())),
+            2.,
+            Color32::from_gray(85),
+        );
+    }
+    ui.painter()
+        .rect_filled(sample, 2., Color32::from_rgba_unmultiplied(r, g, b, a));
+    button.widget_info(|| WidgetInfo::labeled(Role::Button, button.enabled(), name));
+    let ctx = ui.ctx();
+    let mut current = picker(ctx);
+    if button.clicked() {
+        if current.as_ref().is_some_and(|p| p.owner == button.id) {
+            dismiss(ctx);
+            return button;
+        }
+        current = Some(Picker {
+            owner: button.id,
+            rect: button.rect,
+            anchor: button.rect,
+            original: bytes,
+            rgb: [r, g, b],
+            alpha: a,
+            hue: 0.,
+            hex: hex_value([r, g, b], (N == 4).then_some(a)),
+            cancel: false,
+            seen: 0,
+        });
+    }
+    if let Some(mut p) = current
+        && p.owner == button.id
+    {
+        p.seen = ctx.cumulative_pass_nr();
+        p.anchor = button.rect;
+        let old = (p.rgb, p.alpha);
+        if !p.cancel {
+            p.show(ctx, N == 4);
+        }
+        if p.cancel || old != (p.rgb, p.alpha) {
+            let [r, g, b] = p.rgb;
+            let next = if p.cancel {
+                p.original
+            } else {
+                [r, g, b, p.alpha]
+            };
+            for (i, v) in color.iter_mut().enumerate() {
+                if next[i] != bytes[i] {
+                    *v = T::from_byte(next[i], i == 3);
+                    button.mark_changed();
+                }
+            }
+        }
+        ctx.data_mut(|d| d.insert_temp(picker_id(), p));
+    }
+    button
+}
+
 // スライダーに内蔵された数の欄も同じ地にする。
 impl StyleProvider<ButtonStyle> for Controls {
     fn style(&mut self, args: &StyleArgs<'_>) -> ButtonStyle {
@@ -270,4 +553,132 @@ fn distinguish_values_actions_and_choices_on_both_surfaces() {
     let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/ui");
     fs::create_dir_all(&out).unwrap();
     h.render().unwrap().save(out.join("controls.png")).unwrap();
+}
+
+#[cfg(test)]
+mod swatch_tests {
+    use super::*;
+    use egui_kittest::{Harness, kittest::Queryable};
+    #[test]
+    fn hex_preserves_opacity_and_rejects_invalid_paste() {
+        assert_eq!(parse_hex("#3821af", Some(11)), Some([56, 33, 175, 11]));
+        assert_eq!(parse_hex("3821af80", Some(11)), Some([56, 33, 175, 128]));
+        assert_eq!(parse_hex("3821af80", None), None);
+        for bad in [
+            "+12345",
+            "12345",
+            "12345g",
+            "１２３",
+            "123456789",
+            "##123456",
+        ] {
+            assert_eq!(parse_hex(bad, Some(0)), None);
+        }
+    }
+
+    // 各見本で使う形式ごとに、絵の色を試して戻すところまで通す。
+    fn exercise<T: Channel + 'static, const N: usize>(name: &'static str) {
+        let project = Project::new("色の試験".into(), 64, 48).unwrap();
+        let initial = project.workspace.brush.color;
+        let doc = Doc::new(crate::ui::tests::root(), project, false);
+        let mut h = Harness::builder()
+            .with_size(vec2(420., 360.))
+            .with_context_setup(crate::ui::style)
+            .build_ui_state(
+                move |ui, d: &mut Doc| {
+                    let ctx = ui.ctx().clone();
+                    color_input(&ctx);
+                    before_color(&ctx, d);
+                    let rgb = d.editor.project().workspace.brush.color;
+                    let mut value: [T; N] = std::array::from_fn(|i| {
+                        T::from_byte(rgb.get(i).copied().unwrap_or(255), i == 3)
+                    });
+                    if swatch(ui, name, &mut value).changed() {
+                        let mut next = d.editor.project().clone();
+                        next.workspace.brush.color = std::array::from_fn(|i| value[i].byte(false));
+                        d.editor.restore(next);
+                    }
+                    after_color(&ctx, d);
+                },
+                doc,
+            );
+        for key in [Key::Escape, Key::Enter] {
+            h.get_by_label(name).click();
+            h.run();
+            assert!(h.query_by_label("Click to copy color values").is_none());
+            assert_eq!(h.query_all_by_label("不透明度").next().is_some(), N == 4);
+            let ring = h.get_by_label("色相環").rect();
+            assert!(!ring.intersects(h.get_by_label(name).rect()));
+            for offset in [-0.15, 0.15] {
+                let at = ring.center() + vec2(offset * ring.width(), 0.);
+                h.hover_at(at);
+                h.step();
+                h.drag_at(at);
+                h.step();
+                h.hover_at(at + vec2(0., 8.));
+                h.step();
+                assert_ne!(h.state().editor.project().workspace.brush.color, initial);
+                h.drop_at(at + vec2(0., 8.));
+                h.run();
+            }
+            h.key_press(key);
+            h.run();
+            assert!(h.query_by_label("色相環").is_none());
+            if key == Key::Enter {
+                assert_ne!(h.state().editor.project().workspace.brush.color, initial);
+                h.state_mut().editor.undo();
+            }
+            assert_eq!(h.state().editor.project().workspace.brush.color, initial);
+            assert!(!h.state().editor.can_undo());
+        }
+    }
+    #[test]
+    fn narrow_window_switches_from_stroke_to_fill_and_closes_outside() {
+        let mut h = Harness::builder()
+            .with_size(vec2(332., 282.))
+            .with_context_setup(crate::ui::style)
+            .build_ui_state(
+                |ui, d: &mut Doc| {
+                    let ctx = ui.ctx().clone();
+                    color_input(&ctx);
+                    before_color(&ctx, d);
+                    ui.vertical(|ui| {
+                        swatch(ui, "線", &mut d.editor.workspace().brush.color);
+                        let mut fill = [255u8; 4];
+                        swatch(ui, "塗り", &mut fill);
+                    });
+                    let _ = ui.button("外");
+                    after_color(&ctx, d);
+                },
+                Doc::new(
+                    crate::ui::tests::root(),
+                    Project::new("色".into(), 64, 48).unwrap(),
+                    false,
+                ),
+            );
+        h.get_by_label("線").click();
+        h.run();
+        let ring = h.get_by_label("色相環").rect();
+        assert!(Rect::from_min_size(Pos2::ZERO, vec2(332., 282.)).contains_rect(ring));
+        assert!(!ring.intersects(h.get_by_label("線").rect()));
+        let old = h.state().editor.project().workspace.brush.color;
+        h.get_by_label("色相環").click();
+        h.run();
+        let chosen = h.state().editor.project().workspace.brush.color;
+        assert_ne!(old, chosen);
+        h.get_by_label("塗り").click();
+        h.run();
+        assert!(h.query_all_by_label("不透明度").next().is_some());
+        assert_eq!(chosen, h.state().editor.project().workspace.brush.color);
+        h.get_by_label("外").click();
+        h.run();
+        assert!(h.query_by_label("色相環").is_none());
+    }
+    #[test]
+    fn swatches_preview_cancel_and_undo() {
+        exercise::<u8, 4>("線の色");
+        exercise::<u8, 3>("文字の色");
+        exercise::<f32, 3>("見た目");
+        exercise::<f32, 4>("全体の色");
+    }
 }

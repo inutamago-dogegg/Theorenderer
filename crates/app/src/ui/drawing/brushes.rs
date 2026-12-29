@@ -690,8 +690,12 @@ impl Doc {
 }
 
 pub(in crate::ui) fn wheel(ui: &mut Ui, ws: &mut theo_core::Workspace, hue: &mut f32) {
-    use eframe::egui::ecolor::{hsv_from_rgb, rgb_from_hsv};
     let rgb = &mut ws.brush.color;
+    wheel_rgb(ui, rgb, hue);
+    palette(ui, ws);
+}
+pub(in crate::ui) fn wheel_rgb(ui: &mut Ui, rgb: &mut [u8; 3], hue: &mut f32) {
+    use eframe::egui::ecolor::{hsv_from_rgb, rgb_from_hsv};
     let (h, mut sat, mut value) = hsv_from_rgb(rgb.map(|v| v as f32 / 255.));
     if sat > 0. && value > 0. {
         *hue = h;
@@ -768,6 +772,9 @@ pub(in crate::ui) fn wheel(ui: &mut Ui, ws: &mut theo_core::Workspace, hue: &mut
             );
         }
     });
+}
+fn palette(ui: &mut Ui, ws: &mut theo_core::Workspace) {
+    let rgb = &mut ws.brush.color;
     if ui
         .add_enabled(!ws.palette.contains(rgb), Button::new("作品の色に追加"))
         .clicked()
