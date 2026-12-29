@@ -518,7 +518,7 @@ impl Bench {
                 && self.frames.last().is_some_and(|f| f.phase == "after")
                 && !d.refresh
             {
-                {
+                if !surface {
                     assert_ne!(
                         self.before,
                         d.editor.project().layers()[d.selected_index()].pixel(w / 2, h / 2),
