@@ -794,7 +794,7 @@ fn references_search_png() {
         .references
         .pose_shelf(Err(std::io::ErrorKind::PermissionDenied.into()));
     h.run_steps(15);
-    h.get_by_label("資料棚を開けません。「Theo Clips」を読み取れるか確認してください。");
+    h.get_by_label("資料棚を開けません");
     capture(&mut h, "shelf-unavailable");
 }
 #[test]

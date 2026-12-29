@@ -139,6 +139,9 @@ pub(super) struct State {
     reading: Option<external::Reading>,
     checked: f64,
     study: study::Study,
+    opacity: Option<u8>,
+    hide_overlay: bool,
+    flash: Option<(KeyId, f64)>,
     current: Option<KeyId>,
     queue: VecDeque<PathBuf>,
     video: Option<media::Player>,
@@ -375,7 +378,7 @@ fn full(d: &mut Doc, ui: &mut Ui) {
             ui.label(&s.message);
         }
         if s.link.is_some() && !s.song_open() {
-            ui.label("つなぎ先の記録を選ぶか、新しい場所を残してください。");
+            ui.strong("つなぎ先");
         }
         if width > 650. {
             ui.horizontal_top(|ui| {
@@ -433,7 +436,7 @@ fn detail(d: &mut Doc, s: &mut State, ui: &mut Ui) {
         .or(items.first())
     else {
         s.put_aside();
-        ui.label("画像、動画、曲をここにドロップしてください。");
+
         return;
     };
     if Some(i.id) != s.current {
@@ -445,7 +448,7 @@ fn detail(d: &mut Doc, s: &mut State, ui: &mut Ui) {
     }
     if storage::clips::missing(i) {
         ui.label("この資料はこのパソコンにありません");
-        ui.label("作品の絵はそのままです。資料を保存したパソコンで開いてください。");
+
         return;
     }
     ScrollArea::vertical().id_salt("detail").show(ui, |ui| {
@@ -465,7 +468,39 @@ fn detail(d: &mut Doc, s: &mut State, ui: &mut Ui) {
                     ui.add(Label::new(message).wrap());
                 });
         }
-        board::show(d, s, i, ui);
+        if ui.available_width() >= 610. {
+            ui.horizontal_top(|ui| {
+                let size = vec2(ui.available_width() - 262., ui.available_height());
+                ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
+                    board::show(d, s, i, ui)
+                });
+                ui.separator();
+                ui.vertical(|ui| notes(d, s, i, ui));
+            });
+        } else {
+            board::show(d, s, i, ui);
+            notes(d, s, i, ui);
+        }
+    });
+}
+fn notes(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
+    ui.vertical(|ui| {
+        if let Some((id, until)) = s.flash {
+            let remaining = until - ui.input(|i| i.time);
+            if remaining > 0. {
+                if let Ok(n) = d.editor.project().item(id) {
+                    ui.colored_label(
+                        Color32::from_gray((160. + remaining.min(1.) * 95.) as u8),
+                        text(n, "category"),
+                    );
+                    ui.ctx().request_repaint();
+                }
+            } else {
+                s.flash = None;
+            }
+        }
+        study::results(d, s, ui);
+        let before = (s.draft.memo.clone(), s.draft.category);
         if !s.writing {
             return;
         }
@@ -484,7 +519,7 @@ fn detail(d: &mut Doc, s: &mut State, ui: &mut Ui) {
                         .id_salt(("words", i.id))
                         .desired_rows(2)
                         .desired_width(f32::INFINITY)
-                        .hint_text("何に惹かれた？　言葉はあとからでも"),
+                        .hint_text("言葉（任意）"),
                 );
             });
         ui.horizontal_wrapped(|ui| {
@@ -499,6 +534,41 @@ fn detail(d: &mut Doc, s: &mut State, ui: &mut Ui) {
                 board::swatch(d, ui, color)
             }
         });
+        if before != (s.draft.memo.clone(), s.draft.category)
+            && let Some(id) = s.draft.source
+            && d.editor
+                .project()
+                .item(id)
+                .is_ok_and(|n| n.link("reference") == Some(i.id))
+            && s.link.is_none()
+        {
+            d.apply_ops(vec![
+                Op::Set(id.at("memo"), V::Text(s.draft.memo.clone())),
+                Op::Set(
+                    id.at("category"),
+                    V::Text(CATEGORIES[s.draft.category].into()),
+                ),
+            ]);
+            s.study.note_changed(d.revision);
+        }
+    });
+    if let Some(id) = s.draft.source.or_else(|| {
+        d.editor
+            .project()
+            .items(K::Note)
+            .find(|n| n.link("reference") == Some(i.id))
+            .map(|n| n.id)
+    }) {
+        related(ui, s, id);
+    }
+}
+fn related(ui: &mut Ui, s: &mut State, id: KeyId) {
+    ui.horizontal_wrapped(|ui| {
+        for (label, opposite) in [("似た資料", false), ("反対の資料", true)] {
+            if ui.small_button(label).clicked() {
+                s.search.start(id, opposite);
+            }
+        }
     });
 }
 fn source(d: &mut Doc, i: &Item, ui: &mut Ui) {
@@ -650,7 +720,7 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
             .as_ref()
             .is_some_and(|l| l.as_ref().is_ok_and(|l| !l.items.is_empty()))
     {
-        ui.label("ここに画像、動画、曲をドロップ");
+        ui.weak("資料");
     }
     let p = d.editor.project();
     let shelf = s.shelf.as_ref().and_then(|v| v.as_ref().ok());
@@ -928,6 +998,7 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                     .inner;
                 #[cfg(feature = "replay")]
                 replay::mark("記録を開く", &open);
+                open.context_menu(|ui| related(ui, s, n.id));
                 if open.clicked() {
                     s.recall(d.editor.project(), n);
                     d.visit("references")
@@ -1224,7 +1295,14 @@ fn shared(
         return true;
     }
     let Some(Ok(list)) = &s.shelf else {
-        ui.label("資料棚を開けません。「Theo Clips」を読み取れるか確認してください。");
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(RED, "資料棚を開けません");
+            if ui.button("読み直す").clicked() {
+                s.shelf = None;
+                s.listing = None;
+                ui.ctx().request_repaint();
+            }
+        });
         return true;
     };
     if !list.unreadable.is_empty() {

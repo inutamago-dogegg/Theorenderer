@@ -119,6 +119,8 @@ pub(super) struct Pictures {
     pub(super) zoom: f32,
     pub(super) pan: Vec2,
     wipe: bool,
+    pub(super) flip: bool,
+    pub(super) original_only: bool,
     pub(super) split: f32,
     pub(super) drag: Option<(Vec2, f32)>,
     previous: Option<(f32, Vec2, f32, bool)>,
@@ -132,6 +134,7 @@ impl Pictures {
     }
     pub(super) fn side_by_side(&mut self) {
         self.wipe = false;
+        self.flip = false;
     }
 
     pub(super) fn review(&mut self, active: bool) {
@@ -153,7 +156,13 @@ impl Pictures {
         }
         for (wipe, label) in [(false, "左右に並べる"), (true, "境目を動かす")] {
             let text = choice_text(self.wipe == wipe, label);
-            ui.selectable_value(&mut self.wipe, wipe, text);
+            if ui
+                .selectable_label(!self.flip && self.wipe == wipe, text)
+                .clicked()
+            {
+                self.flip = false;
+                self.wipe = wipe;
+            }
         }
         if small {
             return;
@@ -215,7 +224,12 @@ impl Pictures {
         let painter = ui.painter_at(area);
         painter.rect_filled(area, 3., DARK);
         let half = area.width() / 2.;
-        let width = if self.wipe { area.width() } else { half };
+        let flip = !past && self.flip;
+        let width = if self.wipe || flip {
+            area.width()
+        } else {
+            half
+        };
         view.pointer(ui, response.hovered());
         if response.hovered() && !mode.small() {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
@@ -267,6 +281,8 @@ impl Pictures {
                 Align2::CENTER_CENTER,
                 if self.frames.pending.is_some() {
                     "絵を描いています…"
+                } else if !past {
+                    "絵を表示できません。別の案を選んでください。"
                 } else {
                     "絵を表示できません。"
                 },
@@ -292,7 +308,11 @@ impl Pictures {
         for (i, texture) in pair.into_iter().enumerate() {
             let size = if i == 0 { size } else { other };
             let mut clip = area;
-            if i == 0 {
+            if flip {
+                if (i == 0) != self.original_only {
+                    continue;
+                }
+            } else if i == 0 {
                 clip.max.x = boundary
             } else {
                 clip.min.x = boundary
@@ -353,6 +373,13 @@ impl Pictures {
             }
             let band = Rect::from_min_size(clip.min, vec2(clip.width(), 26.));
             paint.rect_filled(band, 0., DARK);
+            if i == 1
+                && let Source::Item(key) = id
+                && p.variant(key)
+                    .is_ok_and(|v| v.history.is_empty() && v.batch.origin == Origin::Screen)
+            {
+                paint.hline(band.x_range(), band.bottom() - 1., (1., RED));
+            }
             paint.text(
                 band.center(),
                 Align2::CENTER_CENTER,
@@ -364,6 +391,9 @@ impl Pictures {
                 }),
                 WHITE,
             );
+        }
+        if flip {
+            return;
         }
         painter.vline(
             boundary,
