@@ -49,6 +49,26 @@ fn compare_restore_and_undo() {
     assert!(h.query_by_label("今日 12時00分 保存した時").is_none());
 }
 
+/// 押し間違えてすぐCtrl+Zを押した人の、描いた物には触らない。
+#[test]
+fn undo_while_restoring_only_stops_the_restore() {
+    let mut h = select_saved();
+    let (saved, receipt) = std::sync::mpsc::channel();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.wait_for_reference_save(receipt);
+    click(&mut h, "この形に戻す");
+    assert!(doc(&h).past.waiting());
+    ctrl(&mut h, Key::Z);
+    assert!(!doc(&h).past.waiting());
+    saved.send(Ok(())).unwrap();
+    wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
+    h.run_steps(5);
+    assert_eq!(doc(&h).editor.project().layers()[0].opacity, 100);
+    // 次のCtrl+Zは、いつも通り一つ前の操作を取り消す。
+    ctrl(&mut h, Key::Z);
+    assert_eq!(doc(&h).editor.project().layers()[0].opacity, 255);
+}
+
 #[test]
 fn failed_keep_preserves_picture() {
     let mut h = select_saved();

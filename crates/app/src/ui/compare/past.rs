@@ -143,6 +143,10 @@ impl History {
     pub(in crate::ui) fn waiting(&self) -> bool {
         self.restore.is_some()
     }
+    /// 戻す途中なら取りやめる。残し終えた直前の形はそのまま残る。
+    pub(in crate::ui) fn cancel(&mut self) -> bool {
+        self.restore.take().is_some()
+    }
     pub(in crate::ui) fn keeping(&self) -> bool {
         !self.keeps.is_empty()
     }
