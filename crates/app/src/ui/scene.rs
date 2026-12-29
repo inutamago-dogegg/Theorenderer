@@ -629,6 +629,8 @@ pub struct State {
     // 新しい3Dの層と、筆に戻る先。切り抜きの土台とは限らない。
     pub(super) resume_drawing: Option<(u64, u64)>,
     scope: usize,
+    drawing_effects: bool,
+    copied_effects: Vec<effects::Copied>,
     warning: Option<Obj>,
     highlight: Vec<Obj>,
     folded: std::collections::BTreeSet<Obj>,
@@ -740,6 +742,27 @@ pub(super) fn add_menu(d: &mut Doc, ui: &mut Ui) {
         .show(|ui| menu(d, ui, None));
     #[cfg(feature = "replay")]
     super::replay::mark("追加", &button);
+}
+pub(super) fn drawing_effects(d: &mut Doc, ui: &mut Ui) -> bool {
+    if ui.choice(d.state.scene.drawing_effects, "効果").clicked() {
+        d.state.scene.drawing_effects ^= true;
+        if d.state.scene.drawing_effects {
+            d.state.scene.scope = 1;
+        } else if d.state.scene.audition.take().is_some() {
+            d.cancel_preview();
+        }
+    }
+    if !d.state.scene.drawing_effects {
+        return false;
+    }
+    ScrollArea::vertical()
+        .id_salt("drawing.effects")
+        .min_scrolled_height(0.)
+        .show(ui, |ui| effects::panel(d, ui, vec![]));
+    true
+}
+pub(super) fn effect_menu(d: &mut Doc, ui: &mut Ui) {
+    effects::clipboard(d, ui);
 }
 pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
     ui.spacing_mut().interact_size.y = 24.;

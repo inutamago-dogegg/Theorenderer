@@ -322,16 +322,28 @@ impl Composite {
         stage: Id,
         f: &Frame,
     ) -> Checked<BTreeMap<u64, Option<Layer>>> {
+        self.update_separate(p, stage, f, |_| false)
+    }
+    pub fn update_separate(
+        &mut self,
+        p: &Project,
+        stage: Id,
+        f: &Frame,
+        separate: impl Fn(&Layer) -> bool,
+    ) -> Checked<BTreeMap<u64, Option<Layer>>> {
         let mut out = BTreeMap::new();
         let mut parts = std::mem::take(&mut self.parts);
         let mut runs = std::mem::take(&mut self.runs);
         let layers: Vec<_> = p.layers_in(stage).collect();
-        for run in layers.split(|l| {
-            !matches!(
-                l.content,
-                Content::Raster | Content::Vector(_) | Content::Folder
-            )
-        }) {
+        for run in layers
+            .split(|l| {
+                !matches!(
+                    l.content,
+                    Content::Raster | Content::Vector(_) | Content::Folder
+                )
+            })
+            .flat_map(|run| run.chunk_by(|a, b| !separate(a) && !separate(b)))
+        {
             if !run
                 .iter()
                 .any(|l| l.mask.is_some() || l.clip || l.blend != Blend::Normal)
@@ -373,7 +385,7 @@ impl Composite {
             }
             let Some(l) = first else { continue };
             let old = runs.remove(&l.id);
-            let white = p.white && run[0].id == layers[0].id;
+            let white = p.white && run[0].id == layers[0].id && !separate(run[0]);
             let run = Run::new(p.size(), white, steps, inputs, old, self.only);
             let mut flat = Layer::screen(l.id, stage, l.name.clone(), Content::Raster);
             flat.tiles = run.flat.clone();

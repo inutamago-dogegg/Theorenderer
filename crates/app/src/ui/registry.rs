@@ -610,6 +610,7 @@ impl Doc {
                             _ if self.state.motion.open && row.field.unit == "m" => 0.1,
                             (Kind::Layer, "spark_life" | "spark_drag") => 0.01,
                             (Kind::Sky, "fog") => 0.001,
+                            (Kind::EffectUse, "strength") => 0.01,
                             (Kind::Material | Kind::Binding | Kind::Sky | Kind::Light, _) => 0.01,
                             _ => 1.,
                         };
@@ -794,12 +795,21 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     dragging: &mut bool,
 ) -> bool {
     let opacity = row.field.kind == Kind::Layer && row.field.name == "opacity";
+    let strength = row.field.kind == Kind::EffectUse && row.field.name == "strength";
     let original = x.to_f64();
     let mut drag = DragValue::new(x)
         .speed(speed)
-        .suffix(if opacity { "%" } else { row.field.unit })
+        .suffix(if opacity || strength {
+            "%"
+        } else {
+            row.field.unit
+        })
         .update_while_editing(false);
-    if opacity {
+    if strength {
+        drag = drag
+            .range(0.0..=1.)
+            .custom_formatter(|v, _| format!("{:.0}", v * 100.));
+    } else if opacity {
         drag = drag.custom_formatter(|v, _| format!("{:.0}", v * 100. / 255.));
     }
     if let Some((a, b)) = row
@@ -819,7 +829,7 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     }
     // 先頭と同じ値を明示的に入力した場合も、残りの選択に反映する。
     let parsed = std::cell::Cell::new(false);
-    let mut response = if mixed || opacity {
+    let mut response = if mixed || opacity || strength {
         ui.add(crate::ui::widgets::number(
             row.field.label,
             drag.custom_parser(|s| {
@@ -832,7 +842,9 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
                     .ok()
                     .filter(|n| n.is_finite())?;
                 parsed.set(mixed);
-                Some(if !opacity {
+                Some(if strength {
+                    n / 100.
+                } else if !opacity {
                     n
                 } else if !mixed && n == (original * 100. / 255.).round() {
                     original
