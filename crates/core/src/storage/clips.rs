@@ -303,6 +303,7 @@ pub fn caption<'a>(kind: &str, notes: impl Iterator<Item = &'a Item>) -> String 
         "sequence" => "連番",
         "video" => "動画",
         "gif" => "GIF",
+        "web" => "公式ページ",
         _ => "画像",
     }
     .to_owned();
@@ -351,12 +352,19 @@ pub fn preview_source(id: &str) -> Result<(PathBuf, String)> {
 }
 
 pub fn clip_id(p: &Project, r: &Item) -> Option<String> {
+    if let Some(key) = web_identity(r) {
+        return Some(p.world.clips.0.lock().ok()?.get(&(r.id, key))?.clip.clone());
+    }
     if let Some(id) = song::clip(r) {
         return Some(id.to_owned());
     }
     let file = p.asset_file(r.link("asset")?).ok()?;
     let guard = p.world.clips.0.lock().ok()?;
     Some(guard.get(&(r.id, file.hash.clone()))?.clip.clone())
+}
+fn web_identity(r: &Item) -> Option<String> {
+    matches!(r.values.get("type"), Some(Value::Choice(t)) if t == "web")
+        .then(|| format!("web:{}", label(r, "source")))
 }
 
 pub fn visibility(id: &str, show: bool) -> Result<()> {
@@ -760,6 +768,7 @@ fn project_inner(p: &Project, live: bool, retry_busy: bool, readonly: bool) -> R
         let identity = (
             r.id,
             file.map(|f| f.hash.clone())
+                .or_else(|| web_identity(r))
                 .unwrap_or_else(|| song::identity(r)),
         );
         let previous = p.world.clips.0.lock().unwrap().get(&identity).cloned();
@@ -1172,7 +1181,10 @@ fn restore_one(world: &mut World, id: Id, link: &Json) -> Result<()> {
                 fps = rate(old);
             }
         }
-        if song::clip(r).is_some() {
+        if let Some(key) = web_identity(r) {
+            require(links.is_empty())?;
+            hash = key;
+        } else if song::clip(r).is_some() {
             require(song::clip(r) == Some(clip) && links.is_empty())?;
             hash = song::identity(r);
         }

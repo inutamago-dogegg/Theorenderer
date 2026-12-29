@@ -183,6 +183,8 @@ impl Project {
                     ensure(
                         i.link("asset").is_some()
                             || crate::storage::clips::missing(i)
+                            || (matches!(i.values.get("type"), Some(Value::Choice(t)) if t == "web")
+                                && matches!(i.values.get("source"), Some(Value::Text(url)) if url.starts_with("https://")))
                             || matches!(i.values.get("path"),Some(Value::Text(p)) if !p.trim().is_empty())
                             || matches!(i.values.get("frames"),Some(Value::List(ids)) if !ids.is_empty()),
                     )?;

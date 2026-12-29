@@ -252,6 +252,7 @@ fn join_words(sent: &str, next: &str) -> String {
 pub(in crate::ui) struct Ask {
     steps: Option<steps::Steps>,
     asking_steps: bool,
+    pub(in crate::ui) research: references::research::Search,
     unsent: Unsent,
     notes: Vec<(Object, String)>,
     pub(in crate::ui) open: bool,
@@ -392,6 +393,18 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
         }
     }
     a.poll(d, ui.ctx());
+    a.research.poll(ui.ctx());
+    if !a.open && a.research.busy() {
+        Panel::bottom("research_progress").show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                a.research.progress(ui);
+                if ui.button("依頼を見る").clicked() {
+                    a.open = true;
+                    a.research.open = true;
+                }
+            });
+        });
+    }
     if !a.open && a.job.is_some() {
         Panel::bottom("answer_progress").show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -428,9 +441,12 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
             .frame(Frame::new().fill(PANEL))
             .show(ui.ctx(), |ui| {
                 ui.set_min_height(area.height());
-                crate::ui::widgets::overlay_content(ui, "別の案を頼む", false, |ui| {
-                    a.form(d, ui)
-                })
+                let title = if a.research.open {
+                    "別分野の例を探す"
+                } else {
+                    "別の案を頼む"
+                };
+                crate::ui::widgets::overlay_content(ui, title, false, |ui| a.form(d, ui))
             });
         a.open &= open;
         if !a.open {

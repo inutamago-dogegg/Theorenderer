@@ -248,3 +248,7 @@ one_stroke_does_not_rewrite_the_whole_work は、一筆の控えと変えない�
 ### 文書の写真
 
 画面の試験は写真を target/screens に書く。`node tests/doc-images.mjs` は、文書が示す写真だけを docs/images に写し、どの文書にも出ない写真を知らせる。
+
+## 別分野の例を探す（112）
+
+[依頼と選択](../crates/app/src/ui/references/research.rs)と[白紙から書き出す試験](../crates/app/src/ui/tests/research.rs)。明示した検索だけを偽の接続先で受け、描画を続け、一件を追加して取り消し、保存後に棚と返事を開き直す。未実行。

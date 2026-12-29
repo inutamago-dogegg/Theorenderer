@@ -434,6 +434,22 @@ impl Ask {
     }
     pub(super) fn form(&mut self, d: &mut Doc, ui: &mut Ui) {
         ui.set_width(ui.available_width().max(220.));
+        if self.research.open {
+            self.research.show(d, ui, &self.folder);
+            return;
+        }
+        if self.job.is_none() && self.pending.is_none() && ui.button("別分野の例を探す").clicked()
+        {
+            let selection = d
+                .selection()
+                .into_iter()
+                .filter(|id| !self.omitted.contains(id))
+                .map(|id| name(d.editor.project(), id))
+                .collect::<Vec<_>>()
+                .join("、");
+            self.research.enter(&self.folder, &self.words, &selection);
+            return;
+        }
         if let Some(rx) = &self.pending_image {
             if matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)) {
                 ui.ctx().request_repaint_after(Duration::from_millis(100));

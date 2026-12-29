@@ -339,6 +339,7 @@ impl Search {
             [
                 "name",
                 "author",
+                "insight",
                 "source",
                 "version",
                 "preference",
