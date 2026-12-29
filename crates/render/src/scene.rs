@@ -11,6 +11,8 @@ mod glb;
 mod gpu;
 mod lighting;
 mod modeling;
+mod preview;
+pub use preview::{PreviewScene, with_preview};
 pub mod procedural;
 mod shape;
 pub mod surface;
@@ -508,6 +510,7 @@ impl Scene {
             }
         }
         modeling::finish(&mut s, f)?;
+        preview::remember(f, &s);
         Ok(s)
     }
     /// 物体の位置・回転・倍率だけを編集したとき、親から受け継いだ変換も更新する。

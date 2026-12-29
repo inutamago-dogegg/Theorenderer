@@ -128,6 +128,10 @@ pub(super) struct Doc {
     pub(super) writer: Writer,
     pub(super) past: compare::past::History,
     pending: VecDeque<(Mode, u64, Receipt, Option<Project>)>,
+    pub(super) shape_write: Option<(Mode, Option<PathBuf>)>,
+    checked_shape: Option<u64>,
+    pub(super) shape_failed: Option<u64>,
+    pub(super) check_shapes: bool,
     pub(super) revision: u64,
     pub needs_write: bool,
     opened: theo_core::Workspace,
@@ -255,6 +259,10 @@ impl Doc {
             fitting: Default::default(),
             error: String::new(),
             pending: VecDeque::new(),
+            shape_write: None,
+            checked_shape: None,
+            shape_failed: None,
+            check_shapes: false,
             past: Default::default(),
             revision: 0,
             needs_write: false,
@@ -532,15 +540,43 @@ impl Doc {
         };
         self.queue(mode, copy);
     }
+    // 表示用の三角形は保存しない。確定した寸法で計算できてから元の形と手順を残す。
+    pub(super) fn shape_result(&mut self, stamp: u64, success: bool) {
+        if stamp != self.editor.project().render_stamp()
+            || (self.shape_write.is_none() && !super::has_combination(self.editor.project()))
+        {
+            return;
+        }
+        if success && self.error.contains("形の足し引きを止めました") {
+            self.error.clear();
+        }
+        self.shape_failed = (!success).then_some(stamp);
+        self.checked_shape = success.then_some(stamp);
+        if let Some((mode, copy)) = self.shape_write.take()
+            && success
+        {
+            self.queue(mode, copy);
+        }
+    }
     fn queue(&mut self, mode: Mode, copy: Option<PathBuf>) {
-        let p = self.editor.project();
+        let project = self.editor.project();
+        if self.check_shapes
+            && matches!(mode, Mode::Save | Mode::Recovery)
+            && self.checked_shape != Some(project.render_stamp())
+            && super::has_combination(project)
+        {
+            let (old, target) = self.shape_write.take().unwrap_or((mode, None));
+            self.shape_write = Some((if old == Mode::Save { old } else { mode }, copy.or(target)));
+            self.refresh = true;
+            return;
+        }
         let undo = if mode == Mode::Recovery {
             self.editor.before_restore()
         } else {
             None
         };
         let receipt = self.writer.enqueue(
-            p,
+            project,
             mode,
             undo,
             copy.map(|path| (path, self.checkpoint.clone())),
@@ -549,7 +585,7 @@ impl Doc {
             mode,
             self.revision,
             receipt,
-            matches!(mode, Mode::Create | Mode::Save).then(|| p.clone()),
+            matches!(mode, Mode::Create | Mode::Save).then(|| project.clone()),
         ));
         self.needs_write = false;
         self.failed = false;
@@ -558,7 +594,7 @@ impl Doc {
         }
     }
     pub fn waiting(&self) -> bool {
-        !self.pending.is_empty() || self.past.waiting()
+        self.shape_write.is_some() || !self.pending.is_empty() || self.past.waiting()
     }
     // 保存の返事の後も、前の形を残し終わるまでは作品を閉じない。
     pub(super) fn keeping(&self) -> bool {
@@ -729,7 +765,8 @@ impl Doc {
         "作品を保存時の状態に戻す".to_string()
     }
     pub fn saving(&self) -> bool {
-        self.pending.iter().any(|p| p.0 == Mode::Save)
+        matches!(self.shape_write, Some((Mode::Save, _)))
+            || self.pending.iter().any(|p| p.0 == Mode::Save)
     }
     pub fn tool(&mut self, key: Key) {
         self.finish_field_change();
