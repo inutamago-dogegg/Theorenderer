@@ -197,7 +197,7 @@ fn look_ops(
         }
         if !lookup(&a).is_ok_and(|f| f.key) {
             if current != *value {
-                return Err("この形はコマごとに替えられません。別の姿勢を選んでください。");
+                return Err("この形はコマごとに替えられません。別のポーズを選んでください。");
             }
             continue;
         }
@@ -293,7 +293,7 @@ fn poses(d: &mut Doc, ui: &mut Ui) {
             Ok(Value::Text(s)) if !s.is_empty() => match serde_json::from_str(&s) {
                 Ok(saved) => saved,
                 Err(_) => {
-                    ui.label("姿勢を読み取れません。");
+                    ui.label("ポーズを読み取れません。");
                     return;
                 }
             },
@@ -309,20 +309,23 @@ fn poses(d: &mut Doc, ui: &mut Ui) {
             ui.add(
                 TextEdit::singleline(name)
                     .desired_width(72.)
-                    .hint_text("姿勢名"),
+                    .hint_text("ポーズ名"),
             )
-            .accessible_name("姿勢名");
-            ui.button("姿勢を残す").clicked()
+            .accessible_name("ポーズ名");
+            ui.button("ポーズを残す").clicked()
         })
         .inner;
     if save {
-        let label = if name.trim().is_empty() {
-            if poses.is_empty() { "閉" } else { "開" }
-        } else {
-            name.trim()
+        let free = (1..)
+            .map(|n| format!("ポーズ{n}"))
+            .find(|n| books.iter().all(|(_, book)| !book.contains_key(n)))
+            .expect("番号は尽きない");
+        let label = match name.trim() {
+            "" => free.as_str(),
+            typed => typed,
         };
         if books.iter().any(|(_, book)| book.contains_key(label)) {
-            d.error = "同じ名前の姿勢があります。別の名前を付けてください。".into();
+            d.error = "同じ名前のポーズがあります。別の名前を付けてください。".into();
             return;
         }
         let mut ops = Vec::new();
@@ -384,7 +387,7 @@ fn poses(d: &mut Doc, ui: &mut Ui) {
     if books.len() > 1 {
         return;
     }
-    if pose(d).is_some() && ui.button("元の姿勢に戻す").clicked() {
+    if pose(d).is_some() && ui.button("元のポーズに戻す").clicked() {
         d.state.motion.pose = None;
         d.refresh = true;
     }
@@ -479,12 +482,12 @@ pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
     if let [id] = d.selection()[..]
         && matches!(id.0, Kind::Object | Kind::Layer)
     {
-        out.edit("姿勢を残す", "姿勢の名前", |d, ui, _| {
+        out.edit("ポーズを残す", "ポーズの名前", |d, ui, _| {
             poses(d, ui)
         });
     }
     if d.state.motion.pose.is_some() && pose(d).is_some() {
-        out.selected("元の姿勢に戻す", "姿勢", end_pose);
+        out.selected("元のポーズに戻す", "ポーズ", end_pose);
     }
     let keys = selected(d);
     let [key] = keys.as_slice() else { return };

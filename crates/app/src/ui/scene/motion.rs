@@ -54,7 +54,7 @@ pub(super) fn choices(d: &Doc, out: &mut commands::Choices, id: Obj) {
         return;
     }
     let elapsed = if hold >= 0. { hold } else { now - start }.clamp(0., end);
-    out.edit("姿勢", "pose", move |d, ui, focus| {
+    out.edit("ポーズ", "pose", move |d, ui, focus| {
         let mut t = d
             .displayed()
             .item(id)
@@ -63,7 +63,7 @@ pub(super) fn choices(d: &Doc, out: &mut commands::Choices, id: Obj) {
             .and_then(|v| v.number().ok())
             .filter(|&v| v >= 0.)
             .unwrap_or(elapsed);
-        ui.label("姿勢");
+        ui.label("ポーズ");
         let r = ui.add(
             DragValue::new(&mut t)
                 .range(0.0..=end)
@@ -78,7 +78,7 @@ pub(super) fn choices(d: &Doc, out: &mut commands::Choices, id: Obj) {
         }
     });
     if elapsed < end && hold < 0. {
-        out.selected("この姿勢で止める", "pause", move |d| {
+        out.selected("このポーズで止める", "pause", move |d| {
             apply(
                 d,
                 vec![Op::Set(id.at("motionHold"), Value::Number(elapsed))],
@@ -224,7 +224,7 @@ fn controls(
     }
     ui.horizontal_wrapped(|ui| {
         if elapsed < end && hold < 0. {
-            if ui.button("この姿勢で止める").clicked() {
+            if ui.button("このポーズで止める").clicked() {
                 ops = vec![set("motionHold", elapsed)]
             }
         } else if elapsed < end && ui.button("ここから動かす").clicked() {
@@ -234,7 +234,7 @@ fn controls(
             ops = vec![set("motionStart", now), set("motionHold", -1.)];
         }
     });
-    ui.label(format!("姿勢　{elapsed:.2} / {end:.2} 秒"));
+    ui.label(format!("ポーズ　{elapsed:.2} / {end:.2} 秒"));
     ops
 }
 
@@ -264,7 +264,7 @@ mod tests {
                     (-1., 0.75, 0.),
                 );
             h.run_steps(3);
-            h.get_by_label("この姿勢で止める").click();
+            h.get_by_label("このポーズで止める").click();
             h.run_steps(3);
             assert_eq!(h.state().0, 0.75);
             h.state_mut().1 = 2.;
