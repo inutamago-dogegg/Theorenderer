@@ -254,3 +254,7 @@ one_stroke_does_not_rewrite_the_whole_work は、一筆の控えと変えない�
 ## 箱の一面を伸ばす（97）
 
 [面の選択と押し出し](../crates/render/src/scene/modeling.rs)と[絵の上の操作](../crates/app/src/ui/nodes/direct.rs)を、[白紙からの試験](../crates/app/src/ui/tests/nodes.rs)で確かめる。押す前に示した面を選び、長さを一度で元に戻せること、保存して開いた絵と案、計算の箱を写して貼った絵、書き出した絵が一致することを調べる。未実行。
+
+### ペンと日本語入力
+
+- ペンの強弱と日本語変換中の操作は `ui/replay/input.rs` で確認する。筆の測定と同じ版で6欄の入力を確認し、試験窓を前面に出せない場合は理由を区別する。`brush-series.test.mjs` で95%点と最大の読み分け、`pen_keeps_a_corner_between_two_redraws` で描画間の折れ点を確認する。いずれも未実行。

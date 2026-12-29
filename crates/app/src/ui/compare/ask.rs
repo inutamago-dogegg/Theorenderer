@@ -553,6 +553,8 @@ impl Ask {
         }
     }
     fn begin(&mut self, r: ai::Request, stage: Object) -> bool {
+        #[cfg(feature = "replay")]
+        crate::ui::replay::reject_ime_action("依頼の送信");
         let archive = self.folder.join(format!(
             "{}.reply",
             SystemTime::now()
