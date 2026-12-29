@@ -95,7 +95,9 @@ fn caption() -> Option<(HWND, POINT)> {
                 let mut rect = RECT::default();
                 let mut origin = POINT::default();
                 GetWindowRect(w, &mut rect).ok()?;
-                ClientToScreen(w, &mut origin).ok()?;
+                if !ClientToScreen(w, &mut origin).as_bool() {
+                    return None;
+                }
                 let pt = POINT {
                     x: (rect.left + rect.right) / 2,
                     y: (rect.top + origin.y) / 2,
