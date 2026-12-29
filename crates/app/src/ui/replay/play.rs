@@ -285,6 +285,8 @@ impl Bench {
             "frames": frames
         });
         fs::write(root.join("play.json"), report.to_string()).unwrap();
+        // 測る作品は保存していない。残すと、閉じる時に保存を聞く画面で止まる。
+        s.doc = None;
         true
     }
 }
