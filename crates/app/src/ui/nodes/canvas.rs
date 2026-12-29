@@ -660,6 +660,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
             ui.colored_label(ui.visuals().error_fg_color, &s.message);
         }
     });
+    s.probe.strip(ui, ch, f, &nodes, &wires);
     let rect = ui.available_rect_before_wrap();
     if rect.width() < 20. || rect.height() < 20. {
         s.action = None;
@@ -793,6 +794,13 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
             s.socket = Some(point)
         }
     }
+    #[cfg(test)]
+    {
+        s.first_output = nodes
+            .first()
+            .and_then(|i| ports.get(&i.id.at("out")))
+            .map(|v| v.0);
+    }
     for (mut name, (r, ids)) in groups {
         let mut r = r.expand(10. * z);
         r.min.y -= 26. * z;
@@ -812,6 +820,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
     }
     let mut insert = None;
     let mut wire_hit = None;
+    let mut wire_source = None;
     for (b, (wire, a)) in &wires {
         if let (Some(&(u, _, c)), Some(&(v, _, _))) = (ports.get(a), ports.get(b))
             && rect.intersects(Rect::from_two_pos(u, v).expand(30.))
@@ -825,7 +834,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
                     tint(c)
                 },
             );
-            if over && bg.clicked() && path.logical_bounding_rect().expand(6.).contains(pointer) {
+            if over && path.logical_bounding_rect().expand(6.).contains(pointer) {
                 let mut prev = u;
                 for j in 1..=32 {
                     let next = path.sample(j as f32 / 32.);
@@ -833,6 +842,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
                     let t = ((pointer - prev).dot(d) / d.length_sq().max(0.001)).clamp(0., 1.);
                     if (prev + d * t).distance(pointer) <= 6. {
                         wire_hit = Some(*wire);
+                        wire_source = Some(a.clone());
                         break;
                     }
                     prev = next;
@@ -983,6 +993,14 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
             })
         }
     }
+    let inspecting = s.probe.show(
+        ui,
+        ch,
+        f,
+        rect,
+        over && s.drag.is_none(),
+        near.as_ref().map(|port| port.addr.clone()).or(wire_source),
+    );
     if bg.secondary_clicked()
         && let Some(id) = hit
         && !s.selected.contains(&id)
@@ -1006,7 +1024,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
             i.key_down(Key::Space),
         )
     });
-    if over && (pressed || pan) {
+    if over && !inspecting && (pressed || pan) {
         if pressed && !space {
             s.selected_wire = None;
         }
@@ -1040,7 +1058,10 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
             Drag::Box(start) => {
                 let r = Rect::from_two_pos(*start, pointer);
                 p.rect_stroke(r, 2., Stroke::new(1., BLUE), StrokeKind::Inside);
-                if !down && let Some(wire) = wire_hit {
+                if !down
+                    && bg.clicked()
+                    && let Some(wire) = wire_hit
+                {
                     s.selected.clear();
                     s.selected_wire = Some(wire);
                 } else if !down {

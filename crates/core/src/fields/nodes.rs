@@ -145,6 +145,8 @@ pub(super) fn fields(m: &mut Fields) {
             },
             field(Node, "previousBake", "前の動き", Type::Points),
             text(Node, "note", "注釈"),
+            text(Node, "watchedPorts", "留めた口"),
+            flag(Wire, "watchedInput", "入力を留める", false),
             text(Node, "shelfControls", "棚の設定"),
             num(Node, "clock", "時間", "秒", 0.),
             num(Node, "offset", "中心", "", 0.),
