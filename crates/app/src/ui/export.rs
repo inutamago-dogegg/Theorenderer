@@ -207,13 +207,14 @@ impl PanelState {
                         RED,
                         match e.kind() {
                             io::ErrorKind::AlreadyExists => {
-                                "同名のファイルがあり、書き出せません".into()
+                                "同名のファイルを別の場所に移してください。".into()
                             }
                             io::ErrorKind::InvalidData => e.to_string(),
                             _ => format!("書き出せません。{}", reason(e)),
                         },
                     );
                 }
+                ui.label("開始時の絵と設定で再開　作品を閉じるか、次の書き出しを始めるまで");
                 if ui.button("続きから書き出す").clicked() {
                     self.began = Some(std::time::Instant::now());
                     job.resume()

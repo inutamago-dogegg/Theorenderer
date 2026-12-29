@@ -482,7 +482,7 @@ impl Studio {
             let b = ui.add_sized([button, 30.], Button::new(&action).frame(true));
             #[cfg(feature = "replay")]
             replay::mark(&action, &b);
-            if b.clicked() || submit {
+            if b.clicked() || (submit && !self.name.trim().is_empty()) {
                 self.form.submit = true;
             }
             if ui
