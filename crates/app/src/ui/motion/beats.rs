@@ -88,8 +88,18 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
                 if let Some(v) = amount {
                     let r = ui.add(crate::ui::widgets::number(
                         format!("{label}の強さ"),
-                        DragValue::new(v).speed(0.02).prefix("強さ "),
+                        DragValue::new(v).speed(0.02).fixed_decimals(2),
                     ));
+                    let mid = r.rect.center_bottom() - vec2(0., 2.);
+                    let span = (r.rect.width() - 4.) * 0.5;
+                    let offset = (*v / (1. + v.abs())) as f32 * span;
+                    let g = ui.painter();
+                    g.line_segment(
+                        [mid - vec2(span, 0.), mid + vec2(span, 0.)],
+                        Stroke::new(1., Color32::GRAY),
+                    );
+                    g.line_segment([mid, mid + vec2(offset, 0.)], Stroke::new(3., DARK));
+                    g.line_segment([mid, mid - vec2(0., 4.)], Stroke::new(1., DARK));
                     preview |= r.dragged();
                 }
             }
@@ -101,7 +111,10 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
                 .iter()
                 .find(|(at, _)| (*at - dt).abs() < 1e-7)
                 .map_or(0., |x| x.1);
-            ui.label("このコマだけ");
+            ui.label(format!(
+                "このコマの加算値（{}）",
+                tracks::name(p, &key.addr())
+            ));
             let r = ui.add(crate::ui::widgets::number(
                 "このコマの手直し",
                 DragValue::new(&mut v).speed(0.02),
@@ -160,12 +173,18 @@ fn poses(d: &mut Doc, ui: &mut Ui) {
     };
     ui.separator();
     let name = &mut d.state.motion.pose_name;
-    ui.add(
-        TextEdit::singleline(name)
-            .desired_width(72.)
-            .hint_text("開、閉"),
-    );
-    if ui.button("姿勢を残す").clicked() {
+    let save = ui
+        .scope(|ui| {
+            ui.add(
+                TextEdit::singleline(name)
+                    .desired_width(72.)
+                    .hint_text("姿勢名"),
+            )
+            .accessible_name("姿勢名");
+            ui.button("姿勢を残す").clicked()
+        })
+        .inner;
+    if save {
         let label = if name.trim().is_empty() {
             if poses.is_empty() { "閉" } else { "開" }
         } else {
@@ -208,7 +227,7 @@ fn poses(d: &mut Doc, ui: &mut Ui) {
         return;
     }
 
-    if pose(d).is_some() && ui.button("試写を終える").clicked() {
+    if pose(d).is_some() && ui.button("元の姿勢に戻す").clicked() {
         d.state.motion.pose = None;
         d.refresh = true;
     }
@@ -266,7 +285,7 @@ fn poses(d: &mut Doc, ui: &mut Ui) {
     }
 }
 
-const ACCENTS: [&str; 4] = ["揺れて収まる", "溜め", "行き過ぎ", "後を追う"];
+const ACCENTS: [&str; 4] = ["揺れて収まる", "予備動作", "オーバーシュート", "遅れて追従"];
 fn toggle_amount(v: &mut Option<f64>) {
     *v = if v.is_some() { None } else { Some(1.) };
 }

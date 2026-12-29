@@ -297,166 +297,210 @@ impl Editor {
         } else {
             0.
         };
+        // この線分で触れる範囲を、タイルの行ごとに求める。
+        let rows: Vec<_> = ((b.min(y) - r) as u32..((b.max(y) + r).ceil() as u32).min(h))
+            .map(|j| {
+                // この走査行から筆半径以内の線分だけを調べる。
+                let (left, right) = if dy.abs() < f32::EPSILON {
+                    (a.min(x), a.max(x))
+                } else {
+                    let near = |v: f32| a + dx * ((j as f32 + 0.5 - b + v) / dy).clamp(0., 1.);
+                    let (lo, hi) = (near(-r), near(r));
+                    (lo.min(hi), lo.max(hi))
+                };
+                (j, (left - r) as u32..((right + r).ceil() as u32).min(w))
+            })
+            .collect();
+        let mut work = Vec::new();
+        for band in rows.chunk_by(|a, b| a.0 / SIDE == b.0 / SIDE) {
+            let left = band.iter().map(|r| r.1.start).min().unwrap() / SIDE;
+            let right = band.iter().map(|r| r.1.end).max().unwrap().div_ceil(SIDE);
+            for tx in left..right {
+                let k = u64::from(band[0].0 / SIDE) << 32 | u64::from(tx);
+                work.push((k, tx * SIDE, band, s.coverage.remove(&k)));
+            }
+        }
+        // 一筆の中で、これより濃く重なる所はない。
+        let full = if m.rim > 0. { 255 } else { s.brush.opacity };
+        let selection = &self.selection;
+        let (project_w, project_h) = (p.width, p.height);
+        let area = &*tiles;
+        let stroke = &*s;
         // 線分からの距離で塗り、一筆の中では被覆率の最大値だけを使う。
-        for j in (b.min(y) - r) as u32..((b.max(y) + r).ceil() as u32).min(h) {
-            // この走査行から筆半径以内の線分だけを調べる。
-            let (left, right) = if dy.abs() < f32::EPSILON {
-                (a.min(x), a.max(x))
-            } else {
-                let near = |v: f32| a + dx * ((j as f32 + 0.5 - b + v) / dy).clamp(0., 1.);
-                let (lo, hi) = (near(-r), near(r));
-                (lo.min(hi), lo.max(hi))
-            };
-            for i in (left - r) as u32..((right + r).ceil() as u32).min(w) {
-                let u = i as f32 + 0.5 - a;
-                let v = j as f32 + 0.5 - b;
-                if u * u + v * v < skip_inner {
-                    continue;
-                }
-                let t =
-                    ((u * dx + v * dy) / (dx * dx + dy * dy).max(f32::MIN_POSITIVE)).clamp(0., 1.);
-                let radius = 0.5 + s.brush.diameter * 0.5 * (prev + (s.pressure - prev) * t);
-                let alpha = if let Some(g) = s.grid {
-                    let cu = snap(i as f32) - a;
-                    let cv = snap(j as f32) - b;
-                    let step = if dx.abs() >= dy.abs() && dx != 0. {
-                        cu / dx
-                    } else if dy != 0. {
-                        cv / dy
-                    } else {
-                        0.
-                    };
-                    if !(0.0..=1.).contains(&step)
-                        || (dx * step / g).round() * g != cu
-                        || (dy * step / g).round() * g != cv
-                    {
+        // 混色も描く前の絵だけを読むので、タイルごとに分けて計算できる。
+        let done = priority::spread(work, 6, |(k, side, band, mut covered)| {
+            let s = stroke;
+            let old = area.get(&k);
+            let original = s.before.get(&k).or(old);
+            let mut painted: Option<Vec<Pixel>> = None;
+            for (j, columns) in band {
+                let j = *j;
+                for i in columns.start.max(side)..columns.end.min(side + SIDE) {
+                    let n = ((j % SIDE) * SIDE + i - side) as usize;
+                    if covered.as_ref().is_some_and(|c: &Vec<u8>| c[n] >= full) {
                         continue;
                     }
-                    s.brush.opacity
-                } else {
-                    let x = u - t * dx;
-                    let y = v - t * dy;
-                    let power = prev + (weight - prev) * t;
-                    if power <= 0. {
+                    let u = i as f32 + 0.5 - a;
+                    let v = j as f32 + 0.5 - b;
+                    if u * u + v * v < skip_inner {
                         continue;
                     }
-                    let dist = if m.square || m.tip.len() == 1024 {
-                        x.abs().max(y.abs())
-                    } else {
-                        (x * x + y * y).sqrt()
-                    };
-                    let mut edge = radius;
-                    if m.bleed > 0. {
-                        edge += m.bleed * (radius - 0.5) * noise(i / 3, j / 3);
-                    }
-                    let mut mask =
-                        ((edge - dist) / (1. + m.softness * (radius - 0.5))).clamp(0., 1.);
-                    if m.grain > 0. {
-                        mask *= 1. - m.grain * noise(i, j);
-                    }
-                    if m.tip.len() == 1024 {
-                        let index = |v: f32| ((v / radius + 1.) * 16.).clamp(0., 31.) as usize;
-                        mask *= m.tip[index(y) * 32 + index(x)] as f32 / 255.;
-                    }
-                    (mask * s.brush.opacity as f32 * if m.density { power.min(1.) } else { 1. })
-                        .round() as u8
-                };
-                let alpha = self.selection.as_ref().map_or(alpha, |area| {
-                    let center = |n: u32, pixels: u32, canvas: u32| {
-                        ((u64::from(n) * 2 + 1) * u64::from(canvas) / (2 * u64::from(pixels)))
-                            as u32
-                    };
-                    let mask = area.at(center(i, w, canvas_w), center(j, h, canvas_h));
-                    (u16::from(alpha) * u16::from(mask) / 255) as u8
-                });
-                if alpha == 0 {
-                    continue;
-                }
-                let (k, n) = offset(i, j);
-                let cover = s.coverage.entry(k).or_insert_with(|| vec![0; 4096]);
-                let depth = if m.rim > 0. {
-                    let d = ((u - t * dx).powi(2) + (v - t * dy).powi(2)).sqrt();
-                    (255. * (1. - d / (radius * (1. + m.bleed))).clamp(0., 1.))
-                        .round()
-                        .max(1.) as u8
-                } else {
-                    alpha
-                };
-                if depth <= cover[n] {
-                    continue;
-                }
-                cover[n] = depth;
-                let original = s
-                    .before
-                    .get(&k)
-                    .or_else(|| tiles.get(&k))
-                    .map_or([0; 4], |t| t[n]);
-                let alpha = if m.rim > 0. {
-                    let inside =
-                        (radius - ((u - t * dx).powi(2) + (v - t * dy).powi(2)).sqrt()) / radius;
-                    (alpha as f32 * (1. - m.rim * (inside * 4.).clamp(0., 1.)))
-                        .round()
-                        .max(1.) as u8
-                } else {
-                    alpha
-                };
-                let mut pixel = paint(original, &s.brush, alpha);
-                if m.mix > 0. || m.blur > 0. {
-                    let mut sum = [0u32; 4];
-                    let span = (radius * 0.35).max(1.) as u32;
-                    for (x, y) in [
-                        (i.saturating_sub(span), j),
-                        (i.saturating_add(span).min(p.width - 1), j),
-                        (i, j.saturating_sub(span)),
-                        (i, j.saturating_add(span).min(p.height - 1)),
-                        (i, j),
-                    ] {
-                        let (key, index) = offset(x, y);
-                        if let Some(tile) = s.before.get(&key).or_else(|| tiles.get(&key)) {
-                            let c = tile[index];
-                            for n in 0..3 {
-                                sum[n] += u32::from(c[n]) * u32::from(c[3]);
-                            }
-                            sum[3] += u32::from(c[3]);
-                        }
-                    }
-                    let amount = alpha as f32 / 255.;
-                    let retained = original[3] as f32 * (1. - amount);
-                    let incoming = sum[3] as f32 * amount / 5.;
-                    let blurred_alpha = retained + incoming;
-                    for n in 0..3 {
-                        let avg = if sum[3] > 0 {
-                            sum[n] as f32 / sum[3] as f32
+                    let t = ((u * dx + v * dy) / (dx * dx + dy * dy).max(f32::MIN_POSITIVE))
+                        .clamp(0., 1.);
+                    let radius = 0.5 + s.brush.diameter * 0.5 * (prev + (s.pressure - prev) * t);
+                    let alpha = if let Some(g) = s.grid {
+                        let cu = snap(i as f32) - a;
+                        let cv = snap(j as f32) - b;
+                        let step = if dx.abs() >= dy.abs() && dx != 0. {
+                            cu / dx
+                        } else if dy != 0. {
+                            cv / dy
                         } else {
                             0.
                         };
-                        let ink = pixel[n] as f32;
-                        let mixed =
-                            ink + (avg - ink) * m.mix * amount * (sum[3] as f32 / 255.).min(1.);
-                        let blurred = (original[n] as f32 * retained + avg * incoming)
-                            / blurred_alpha.max(f32::EPSILON);
-                        pixel[n] = (mixed + (blurred - mixed) * m.blur).round() as u8;
-                    }
-                    pixel[3] = (pixel[3] as f32 + (blurred_alpha - pixel[3] as f32) * m.blur)
-                        .round() as u8;
-                    if pixel[3] == 0 {
-                        pixel = [0; 4];
-                    }
-                }
-                if protect {
-                    if original[3] == 0 || s.brush.erase {
+                        if !(0.0..=1.).contains(&step)
+                            || (dx * step / g).round() * g != cu
+                            || (dy * step / g).round() * g != cv
+                        {
+                            continue;
+                        }
+                        s.brush.opacity
+                    } else {
+                        let x = u - t * dx;
+                        let y = v - t * dy;
+                        let power = prev + (weight - prev) * t;
+                        if power <= 0. {
+                            continue;
+                        }
+                        let dist = if m.square || m.tip.len() == 1024 {
+                            x.abs().max(y.abs())
+                        } else {
+                            (x * x + y * y).sqrt()
+                        };
+                        let mut edge = radius;
+                        if m.bleed > 0. {
+                            edge += m.bleed * (radius - 0.5) * noise(i / 3, j / 3);
+                        }
+                        let mut mask =
+                            ((edge - dist) / (1. + m.softness * (radius - 0.5))).clamp(0., 1.);
+                        if m.grain > 0. {
+                            mask *= 1. - m.grain * noise(i, j);
+                        }
+                        if m.tip.len() == 1024 {
+                            let index = |v: f32| ((v / radius + 1.) * 16.).clamp(0., 31.) as usize;
+                            mask *= m.tip[index(y) * 32 + index(x)] as f32 / 255.;
+                        }
+                        (mask * s.brush.opacity as f32 * if m.density { power.min(1.) } else { 1. })
+                            .round() as u8
+                    };
+                    let alpha = selection.as_ref().map_or(alpha, |area| {
+                        let center = |n: u32, pixels: u32, canvas: u32| {
+                            ((u64::from(n) * 2 + 1) * u64::from(canvas) / (2 * u64::from(pixels)))
+                                as u32
+                        };
+                        let mask = area.at(center(i, w, canvas_w), center(j, h, canvas_h));
+                        (u16::from(alpha) * u16::from(mask) / 255) as u8
+                    });
+                    if alpha == 0 {
                         continue;
                     }
-                    pixel[3] = original[3];
+                    let cover = covered.get_or_insert_with(|| vec![0; 4096]);
+
+                    let depth = if m.rim > 0. {
+                        let d = ((u - t * dx).powi(2) + (v - t * dy).powi(2)).sqrt();
+                        (255. * (1. - d / (radius * (1. + m.bleed))).clamp(0., 1.))
+                            .round()
+                            .max(1.) as u8
+                    } else {
+                        alpha
+                    };
+                    if depth <= cover[n] {
+                        continue;
+                    }
+                    cover[n] = depth;
+                    let original = original.map_or([0; 4], |t| t[n]);
+                    let alpha = if m.rim > 0. {
+                        let inside = (radius
+                            - ((u - t * dx).powi(2) + (v - t * dy).powi(2)).sqrt())
+                            / radius;
+                        (alpha as f32 * (1. - m.rim * (inside * 4.).clamp(0., 1.)))
+                            .round()
+                            .max(1.) as u8
+                    } else {
+                        alpha
+                    };
+                    let mut pixel = paint(original, &s.brush, alpha);
+                    if m.mix > 0. || m.blur > 0. {
+                        let mut sum = [0u32; 4];
+                        let span = (radius * 0.35).max(1.) as u32;
+                        for (x, y) in [
+                            (i.saturating_sub(span), j),
+                            (i.saturating_add(span).min(project_w - 1), j),
+                            (i, j.saturating_sub(span)),
+                            (i, j.saturating_add(span).min(project_h - 1)),
+                            (i, j),
+                        ] {
+                            let (key, index) = offset(x, y);
+                            if let Some(tile) = s.before.get(&key).or_else(|| area.get(&key)) {
+                                let c = tile[index];
+                                for n in 0..3 {
+                                    sum[n] += u32::from(c[n]) * u32::from(c[3]);
+                                }
+                                sum[3] += u32::from(c[3]);
+                            }
+                        }
+                        let amount = alpha as f32 / 255.;
+                        let retained = original[3] as f32 * (1. - amount);
+                        let incoming = sum[3] as f32 * amount / 5.;
+                        let blurred_alpha = retained + incoming;
+                        for n in 0..3 {
+                            let avg = if sum[3] > 0 {
+                                sum[n] as f32 / sum[3] as f32
+                            } else {
+                                0.
+                            };
+                            let ink = pixel[n] as f32;
+                            let mixed =
+                                ink + (avg - ink) * m.mix * amount * (sum[3] as f32 / 255.).min(1.);
+                            let blurred = (original[n] as f32 * retained + avg * incoming)
+                                / blurred_alpha.max(f32::EPSILON);
+                            pixel[n] = (mixed + (blurred - mixed) * m.blur).round() as u8;
+                        }
+                        pixel[3] = (pixel[3] as f32 + (blurred_alpha - pixel[3] as f32) * m.blur)
+                            .round() as u8;
+                        if pixel[3] == 0 {
+                            pixel = [0; 4];
+                        }
+                    }
+                    if protect {
+                        if original[3] == 0 || s.brush.erase {
+                            continue;
+                        }
+                        pixel[3] = original[3];
+                    }
+                    let now = match &painted {
+                        Some(t) => t[n],
+                        None => old.map_or([0; 4], |t| t[n]),
+                    };
+                    if now == pixel {
+                        continue;
+                    }
+                    painted.get_or_insert_with(|| {
+                        old.map_or_else(|| vec![[0; 4]; 4096], |t| t.to_vec())
+                    })[n] = pixel;
                 }
-                if tiles.get(&k).map_or([0; 4], |t| t[n]) == pixel {
-                    continue;
-                }
-                let tile = tiles
+            }
+            (k, covered, painted)
+        });
+        for (k, covered, painted) in done {
+            if let Some(c) = covered {
+                s.coverage.insert(k, c);
+            }
+            if let Some(t) = painted {
+                let old = tiles.insert(k, Arc::new(t));
+                s.before
                     .entry(k)
-                    .or_insert_with(|| Arc::new(vec![[0; 4]; 4096]));
-                s.before.entry(k).or_insert_with(|| tile.clone());
-                Arc::make_mut(tile)[n] = pixel;
+                    .or_insert_with(|| old.unwrap_or_else(|| Arc::new(vec![[0; 4]; 4096])));
             }
         }
     }
