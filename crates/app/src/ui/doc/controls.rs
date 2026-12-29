@@ -18,7 +18,8 @@ impl Doc {
     pub(super) fn controls(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing.x = ui.spacing().item_spacing.x.min(5.);
         if self.editing_line() && self.state.drawing.mode != "囲む" {
-            if ui.button("次の線の色と太さ").clicked() {
+            self.line_controls(ui);
+            if ui.button("選択を解除").clicked() {
                 self.state.drawing.selected = None;
                 self.show_pane(Tab::Settings);
             }
@@ -33,6 +34,7 @@ impl Doc {
             return;
         }
         ui.separator();
+        self.face_controls(ui);
         if !self.editor.project().workspace.brush.erase {
             self.brush_menu(ui);
             let brush = &self.editor.project().workspace.brush;
@@ -68,7 +70,7 @@ impl Doc {
             let diameter = ui.label(name);
             let size = tool_slider(
                 ui,
-                Slider::new(&mut b.diameter, 1.0..=500.0)
+                Slider::new(&mut b.diameter, 1.0..=500.)
                     .logarithmic(true)
                     .suffix(" px"),
             )

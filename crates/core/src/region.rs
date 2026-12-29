@@ -369,7 +369,27 @@ impl Composite {
                         if let std::collections::btree_map::Entry::Vacant(slot) = inputs.entry(l.id)
                         {
                             let part = Part::new(l, p.size(), parts.remove(&l.id));
-                            slot.insert(part.tiles.clone());
+                            if l.values.contains_key("pivot.rotation") {
+                                let pose = drawing::pose(p, l, Some(f));
+                                let (w, h) = p.size();
+                                let mut transformed = Tiles::new();
+                                for y in 0..h {
+                                    for x in 0..w {
+                                        let [u, v] = pose.local([x as f64 + 0.5, y as f64 + 0.5]);
+                                        if u >= 0. && v >= 0. && u < w as f64 && v < h as f64 {
+                                            let (key, i) = offset(u as u32, v as u32);
+                                            if let Some(tile) = part.tiles.get(&key)
+                                                && tile[i][3] != 0
+                                            {
+                                                put(&mut transformed, None, x, y, tile[i]);
+                                            }
+                                        }
+                                    }
+                                }
+                                slot.insert(transformed);
+                            } else {
+                                slot.insert(part.tiles.clone());
+                            }
                             self.parts.insert(l.id, part);
                         }
                     }

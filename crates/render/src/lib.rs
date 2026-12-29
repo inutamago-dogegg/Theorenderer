@@ -403,10 +403,10 @@ impl Renderer {
                 theo_core::evaluate(project, stage, time, &mut evaluation).map_err(Error::other)?
             }
         };
-        let generated = sparks::prepare(project, stage, frame, draft)?;
-        let project = generated.as_ref().unwrap_or(project);
         let arranged = project.arranged_screen(frame).map_err(Error::other)?;
         let (project, frame) = arranged.as_ref().map_or((project, frame), |(p, f)| (p, f));
+        let generated = sparks::prepare(project, stage, frame, draft)?;
+        let project = generated.as_ref().unwrap_or(project);
         let mut images = self.images.take();
         let context = (
             frame.project.clone(),
@@ -695,7 +695,12 @@ impl Renderer {
                                 Some(theo_core::Value::Number(v)) => *v as f32,
                                 _ => 1.,
                             });
-                        if trs == [0., 0., 1., 1.] {
+                        if trs == [0., 0., 1., 1.]
+                            || (replacement.is_some()
+                                && project.layer(l.uid()).is_ok_and(|original| {
+                                    original.values.contains_key("pivot.rotation")
+                                }))
+                        {
                             vec![]
                         } else {
                             trs.into_iter().flat_map(f32::to_le_bytes).collect()

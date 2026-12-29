@@ -123,7 +123,8 @@ fn ask_landscape(hide_layer: bool) {
     });
     let previous = doc(&h).selection();
     let before = doc(&h).editor.project().layers().len();
-    click(&mut h, "Close window");
+    h.run_steps(5);
+    click(&mut h, "「別の案を頼む」を閉じる");
     assert!(!doc(&h).state.compare.ask.open);
     click(&mut h, "新しい層の種類");
     click(&mut h, "レイヤーを追加");

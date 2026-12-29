@@ -1,3 +1,4 @@
+use super::widgets::Choices as _;
 use super::*;
 use theo_core::{
     Content, Id as Item, Kind, Op, Value,
@@ -197,7 +198,7 @@ impl Doc {
         ui.horizontal_wrapped(|ui| {
             ui.label("消え方");
             for (v, name) in [(false, "薄くなる"), (true, "縮む")] {
-                if ui.selectable_label(shrink == v, name).clicked() && shrink != v {
+                if ui.choice(shrink == v, name).clicked() && shrink != v {
                     self.apply_ops(vec![Op::Set(id.at("spark_shrink"), Value::Bool(v))]);
                 }
             }
@@ -205,7 +206,7 @@ impl Doc {
         ui.horizontal_wrapped(|ui| {
             ui.label("出る所");
             for (v, name) in [(1, "点"), (2, "線"), (3, "囲み")] {
-                if ui.selectable_label(shape == v, name).clicked() {
+                if ui.choice(shape == v, name).clicked() {
                     self.state.sparks.shape = Some((id, v));
                 }
             }
@@ -216,8 +217,8 @@ impl Doc {
             let mut next = (line, stamp);
             ui.horizontal_wrapped(|ui| {
                 ui.label("粒の形");
-                ui.selectable_value(&mut next, (false, None), "丸");
-                ui.selectable_value(&mut next, (true, None), "筋");
+                ui.choose(&mut next, (false, None), "丸");
+                ui.choose(&mut next, (true, None), "筋");
                 let layers = self.editor.project().layers();
                 let name = layers
                     .iter()
@@ -233,7 +234,7 @@ impl Doc {
                                     Content::Raster | Content::Vector(_) | Content::Shape
                                 )
                         }) {
-                            ui.selectable_value(&mut next, (false, Some(l.uid())), &l.name);
+                            ui.choose(&mut next, (false, Some(l.uid())), &l.name);
                         }
                     });
             });

@@ -231,6 +231,7 @@ pub(super) struct State {
     word_session: u64,
     #[cfg(test)]
     pub(super) picture_rect: Option<Rect>,
+    pub(super) side_rect: Option<Rect>,
     retry_note: bool,
     failed_notes: std::collections::BTreeSet<KeyId>,
     current: Option<KeyId>,
@@ -259,7 +260,7 @@ pub(super) struct State {
     drag: Option<Draft>,
     last: f64,
 }
-#[derive(Default, Clone, PartialEq)]
+#[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 struct Draft {
     source: Option<KeyId>,
     points: Vec<[f64; 2]>,
@@ -338,6 +339,35 @@ impl State {
             } else {
                 self.draft = Draft::default();
             }
+        }
+    }
+    pub(super) fn save_drafts(&self, layout: &mut serde_json::Value) {
+        let mut drafts = self.drafts.clone();
+        if let Some(id) = self.current {
+            let mut draft = self.draft.clone();
+            if let Some(words) = &self.composing {
+                draft.memo.clone_from(words);
+            }
+            drafts.insert(id, (draft, self.free, self.at));
+        }
+        drafts.retain(|_, (draft, _, _)| *draft != Draft::default());
+        if !drafts.is_empty() || !self.unfinished.is_empty() || !self.shelf_drafts.is_empty() {
+            layout["referenceDrafts"] = serde_json::json!((
+                drafts,
+                &self.unfinished,
+                &self.shelf_drafts,
+                &self.failed_notes
+            ));
+        }
+    }
+    pub(super) fn load_drafts(&mut self, layout: &serde_json::Value) {
+        if let Ok(saved) = serde_json::from_value(layout["referenceDrafts"].clone()) {
+            (
+                self.drafts,
+                self.unfinished,
+                self.shelf_drafts,
+                self.failed_notes,
+            ) = saved;
         }
     }
     fn cancel_composition(&mut self) {
@@ -442,46 +472,85 @@ impl Draft {
         draft
     }
 }
-fn side(d: &mut Doc, ui: &mut Ui) {
-    let mut s = std::mem::take(&mut d.state.references);
+pub(super) fn has_preview(d: &Doc) -> bool {
+    d.state.references.reading.is_some()
+        || d.editor
+            .project()
+            .items(K::Reference)
+            .any(|i| !storage::clips::song::hidden(i))
+}
 
+pub(super) fn floating(d: &mut Doc, ui: &mut Ui, area: Rect) {
+    let mut s = std::mem::take(&mut d.state.references);
+    preview(d, &mut s, ui, area);
+    d.state.references = s;
+}
+
+fn preview(d: &Doc, s: &mut State, ui: &mut Ui, area: Rect) {
+    let items = d
+        .editor
+        .project()
+        .items(K::Reference)
+        .filter(|i| !storage::clips::song::hidden(i));
+    let title = if let Some(reading) = &s.reading {
+        reading.title()
+    } else if let Some(i) = items.min_by_key(|i| (Some(i.id) != s.current, order(i))) {
+        if Some(i.id) != s.current {
+            s.select(i.id);
+        }
+        s.play = false;
+        if storage::clips::song::clip(i).is_none() {
+            media::update(d, s, i, ui);
+            if let Some(pic) = &s.frame {
+                let size = pic.texture.resolution_vec2();
+                let scale = (area.width() / size.x).min(area.height() / size.y);
+                let rect = Rect::from_center_size(area.center(), size * scale);
+                ui.painter().image(
+                    pic.texture.id(),
+                    rect,
+                    Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                    Color32::WHITE,
+                );
+                s.side_rect = Some(rect.intersect(ui.clip_rect()));
+                return;
+            }
+        }
+        text(i, "name")
+    } else {
+        return;
+    };
+    s.side_rect = Some(area.intersect(ui.clip_rect()));
+    ui.scope_builder(
+        UiBuilder::new()
+            .max_rect(area)
+            .layout(Layout::centered_and_justified(Direction::LeftToRight)),
+        |ui| {
+            ui.add(Label::new(title).truncate().sense(Sense::hover()));
+        },
+    );
+}
+
+fn side(d: &mut Doc, ui: &mut Ui) {
+    let has_preview = has_preview(d);
+    let mut s = std::mem::take(&mut d.state.references);
     Frame::new().inner_margin(6).show(ui, |ui| {
+        if ui.button("大きく見る").clicked() {
+            d.visit("references")
+        }
+        if has_preview {
+            let (area, hit) = ui.allocate_exact_size(
+                vec2(
+                    ui.available_width(),
+                    (ui.available_height() - 36.).clamp(36., 124.),
+                ),
+                Sense::click(),
+            );
+            preview(d, &mut s, ui, area);
+            if hit.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                d.visit("references");
+            }
+        }
         ScrollArea::vertical().show(ui, |ui| {
-            if ui.button("大きく見る").clicked() {
-                d.visit("references")
-            }
-            let items = refs(d);
-            if s.reading.is_none()
-                && let Some(i) = items
-                    .iter()
-                    .find(|i| Some(i.id) == s.current)
-                    .or(items.first())
-            {
-                if Some(i.id) != s.current {
-                    s.select(i.id)
-                }
-                s.play = false;
-                if storage::clips::song::clip(i).is_none() {
-                    media::update(d, &mut s, i, ui);
-                    if !s.search.comparing() {
-                        let (area, hit) = ui
-                            .allocate_exact_size(vec2(ui.available_width(), 124.), Sense::click());
-                        if let Some(pic) = &s.frame {
-                            let size = pic.texture.resolution_vec2();
-                            let scale = (area.width() / size.x).min(area.height() / size.y);
-                            ui.painter().image(
-                                pic.texture.id(),
-                                Rect::from_center_size(area.center(), size * scale),
-                                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-                                Color32::WHITE,
-                            );
-                            if hit.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                                d.visit("references");
-                            }
-                        }
-                    }
-                }
-            }
             library(d, &mut s, ui, false, true);
         });
     });
@@ -673,10 +742,7 @@ fn notes(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
                 }
             });
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(!s.draft.points.is_empty(), Button::new("囲みを外す"))
-                .clicked()
-            {
+            if !s.draft.points.is_empty() && ui.button("囲みを外す").clicked() {
                 s.draft.points.clear();
                 s.draft.color = None;
             }
@@ -732,7 +798,7 @@ fn notes(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
 fn related(ui: &mut Ui, s: &mut State, id: KeyId) {
     ui.horizontal_wrapped(|ui| {
         for (label, opposite) in [("似た資料", false), ("反対の資料", true)] {
-            let button = ui.small_button(label);
+            let button = ui.button(label);
             #[cfg(feature = "replay")]
             replay::mark(label, &button);
             if button.clicked() {
@@ -922,6 +988,7 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
 }
 
 fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: &[Item]) {
+    super::calculations::rows(d, ui, |name| s.search.shelf_match(name, false));
     let p = d.editor.project();
     let notes: Vec<_> = p
         .items(K::Note)
@@ -1162,13 +1229,9 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                             ui.colored_label(Color32::from_rgb(r, g, b), "■");
                         }
                         ui.add(
-                            Button::new(RichText::new(label).size(if expanded {
-                                15.
-                            } else {
-                                13.
-                            }))
-                            .selected(s.draft.source == Some(n.id))
-                            .wrap(),
+                            Button::new(label)
+                                .selected(s.draft.source == Some(n.id))
+                                .wrap(),
                         )
                     })
                     .inner;
@@ -1652,4 +1715,24 @@ fn remove_note(d: &mut Doc, s: &mut State, n: &Item) {
         s.writing = false;
         s.composing = None;
     }
+}
+
+#[test]
+fn unfinished_outline_and_words_reopen_on_their_own_reference() {
+    let mut state = State::default();
+    let id = KeyId(K::Reference, 1);
+    state.select(id);
+    state.draft.memo = "左の光".into();
+    state.draft.points = vec![[0.1, 0.2], [0.4, 0.6]];
+    state.select(KeyId(K::Reference, 2));
+    state.draft.memo = "波".into();
+    let mut layout = serde_json::json!({});
+    state.save_drafts(&mut layout);
+    let mut reopened = State::default();
+    reopened.load_drafts(&layout);
+    reopened.select(id);
+    assert_eq!(reopened.draft.memo, "左の光");
+    assert_eq!(reopened.draft.points, [[0.1, 0.2], [0.4, 0.6]]);
+    reopened.select(KeyId(K::Reference, 2));
+    assert_eq!(reopened.draft.memo, "波");
 }

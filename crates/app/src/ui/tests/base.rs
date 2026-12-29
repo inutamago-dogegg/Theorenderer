@@ -587,3 +587,28 @@ fn registered_drop_assets_while_editing() {
     contents.sort();
     assert_eq!(contents, ["abc", "abc", "def"]);
 }
+
+#[test]
+fn hiding_a_number_before_enter_keeps_the_typed_percentage() {
+    let mut r = Registry::default();
+    r.section(theo_core::Kind::Layer, "見た目", &["opacity"]);
+    let d = ready().state_mut().doc.take().unwrap();
+    let mut h = Harness::builder().with_context_setup(style).build_ui_state(
+        move |ui, d: &mut Doc| {
+            if d.screen_id() == "canvas" {
+                d.show_fields(ui, &r);
+            }
+            d.finish_field_drag(ui.ctx());
+        },
+        d,
+    );
+    h.get_by_label("不透明度").click();
+    h.run();
+    h.event(Event::Text("40".into()));
+    h.step();
+    let d = h.state_mut();
+    d.visit("compare");
+    assert_eq!(d.editor.project().layers()[0].opacity, 102);
+    d.history(true);
+    assert_eq!(d.editor.project().layers()[0].opacity, 255);
+}

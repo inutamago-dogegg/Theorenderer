@@ -116,6 +116,13 @@ impl Doc {
         }
         let pos = pos.unwrap_or(rect.center());
         let files = ui.input(|i| i.raw.dropped_files.clone());
+        if target == Target::Screen("canvas")
+            && !files.is_empty()
+            && self.drop_sequence(files.iter().map(|f| f.path().to_owned()).collect())
+        {
+            ui.input_mut(|i| i.raw.dropped_files.clear());
+            return;
+        }
         let mut handled = vec![];
         for f in files {
             let p = f.path().to_owned();

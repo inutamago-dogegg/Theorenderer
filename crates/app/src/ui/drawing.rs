@@ -13,7 +13,9 @@ use crate::ui::widgets::Choices as _;
 pub(super) use brushes::wheel;
 mod canal;
 mod cels;
+pub(super) mod face;
 mod parts;
+mod sequence;
 pub(super) fn register(r: &mut Registry) {
     r.sample(registry::Sample {
         name: "潮見の水路",
@@ -92,6 +94,8 @@ use theo_core::{
 };
 #[derive(Default)]
 pub(super) struct State {
+    pub surface: face::Surface,
+    sheet: Option<sequence::Sheet>,
     caption: Option<cels::Caption>,
     caption_drafts: Vec<cels::Caption>,
     area: region::Area,
@@ -122,6 +126,14 @@ fn group(l: &Layer) -> Option<&Value> {
         .get("drawing_group")
         .filter(|v| matches!(v,Value::Text(s) if !s.is_empty()))
 }
+fn line_width(ui: &mut Ui, width: &mut f64) -> bool {
+    ui.add(crate::ui::widgets::number(
+        "線幅",
+        DragValue::new(width).prefix("線幅 ").range(0.0..=300.),
+    ))
+    .changed()
+}
+
 fn vector(l: &Layer) -> Option<&Vec<Line>> {
     if let Content::Vector(v) = &l.content {
         Some(v)
@@ -185,9 +197,11 @@ impl Doc {
         let zoom = image.width() * scale / p.size().0 as f32;
         let clip = image.intersect(painter.clip_rect());
         if p.layers().iter().any(theo_core::sparks::enabled)
+            || p.screen_layout().ok().flatten().is_some()
             || p.layers().iter().any(geo::moving)
             || p.items(Kind::Paint).next().is_some()
             || self.previewing()
+            || self.editing_letters()
             || zoom <= 1.001
             || self.painting
             || !clip.is_positive()
@@ -292,6 +306,16 @@ impl Doc {
                 .values
                 .insert("layer".into(), Value::Ref(Some(copy_id)));
             ops.push(Op::Create(paint));
+        }
+        if source.values.contains_key("pivot.x") || source.values.contains_key("pivot.rotation") {
+            for name in ["position.x", "position.y", "rotation", "scale.x", "scale.y"] {
+                for k in p.keys(&source.uid().at(name)) {
+                    let mut key = k.clone();
+                    key.id = 0;
+                    key.target = copy_id;
+                    ops.push(Op::PutKey(key));
+                }
+            }
         }
         self.apply_ops(ops)
     }
@@ -442,6 +466,9 @@ impl Doc {
         }
     }
     pub(super) fn layer_actions(&mut self, ui: &mut Ui) {
+        if self.sequence_menu(ui) {
+            return;
+        }
         crate::ui::scene::effect_menu(self, ui);
         let i = self.selected_index();
         let layer = &self.editor.project().layers()[i];
@@ -506,7 +533,11 @@ impl Doc {
             })
     }
     pub(super) fn drawing_properties(&mut self, ui: &mut Ui) -> bool {
+        if self.face_properties(ui) {
+            return true;
+        }
         if self.entering_title() {
+            self.letter_settings(ui);
             return true;
         }
         let layer = &self.displayed().layers()[self.selected_index()];
@@ -538,6 +569,37 @@ impl Doc {
         }
         false
     }
+    pub(super) fn line_controls(&mut self, ui: &mut Ui) {
+        let Some((_, id)) = self.state.drawing.selected else {
+            return;
+        };
+        let layer = &self.editor.project().layers()[self.selected_index()];
+        let Some(lines) = vector(layer) else { return };
+        let Some(n) = lines.iter().position(|l| l.id == id) else {
+            return;
+        };
+        let line = &lines[n];
+        if line.style.cut || line.style.unite || line.points.is_empty() {
+            return;
+        }
+        ui.label("線");
+        let mut color = line.ink.color;
+        let ink = ui.color_edit_button_srgba_unmultiplied(&mut color);
+        ink.widget_info(|| WidgetInfo::labeled(Role::Button, true, "線の色"));
+        let mut width = line.points[0].width;
+        let resized = line_width(ui, &mut width);
+        if resized || color != line.ink.color {
+            let mut next = lines.clone();
+            next[n].ink.color = color;
+            if resized {
+                for point in &mut next[n].points {
+                    point.width = width;
+                }
+            }
+            self.save_lines(next);
+        }
+    }
+
     fn shape_settings(&mut self, ui: &mut Ui, id: u64) {
         let Some((layer_id, line_id)) = self.state.drawing.selected else {
             return;
@@ -638,18 +700,12 @@ impl Doc {
         if !l.style.cut && !l.style.unite {
             ui.horizontal_wrapped(|ui| {
                 let mut width = l.points[0].width;
-                if ui
-                    .add(crate::ui::widgets::number(
-                        "線幅",
-                        DragValue::new(&mut width).prefix("線幅 ").range(0.0..=300.),
-                    ))
-                    .changed()
-                {
+                if line_width(ui, &mut width) {
                     for pt in &mut l.points {
                         pt.width = width
                     }
                 }
-                ui.checkbox(&mut l.style.square, "四角い筆で描く");
+                ui.checkbox(&mut l.style.square, "四角い筆先");
                 if l.closed {
                     let mut fill = l.fill.is_some();
                     let filled = ui.checkbox(&mut fill, "塗り");
@@ -669,14 +725,14 @@ impl Doc {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(label);
                     ui.color_edit_button_srgba_unmultiplied(c);
-                    if ui.button("描画色に").clicked() {
+                    if ui.button("描画色を使う").clicked() {
                         c[..3].copy_from_slice(&brush)
                     }
                     if ui
                         .add(
                             TextEdit::singleline(name)
-                                .desired_width(70.)
-                                .hint_text("色の名前"),
+                                .desired_width(96.)
+                                .hint_text("共有する色名"),
                         )
                         .changed()
                         && let Some(v) = palette.get(name)
@@ -1053,6 +1109,6 @@ impl Doc {
 
 impl State {
     pub(super) fn window_open(&self) -> bool {
-        self.show_brushes || self.caption.is_some()
+        self.show_brushes || self.caption.is_some() || self.sheet.is_some()
     }
 }
