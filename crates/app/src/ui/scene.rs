@@ -3534,7 +3534,7 @@ mod tests {
                 .unwrap()
         };
         let pose = bounds(d);
-        h.get_by_label("作品を止める").click();
+        h.get_by_label("停止").click();
         h.step();
         wait(&mut h, |s| !s.doc.as_ref().unwrap().state.playing);
         assert_eq!(bounds(h.state().doc.as_ref().unwrap()), pose);
@@ -3548,7 +3548,7 @@ mod tests {
         let p = h.state().doc.as_ref().unwrap().displayed();
         let start = p.item(id).unwrap().values["motionStart"].number().unwrap();
         assert!((stopped - start - held).abs() < 1e-6);
-        h.get_by_label("作品を止める").click();
+        h.get_by_label("停止").click();
         h.step();
         assert_eq!(
             h.state()
