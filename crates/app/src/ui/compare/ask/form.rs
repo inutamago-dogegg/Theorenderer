@@ -7,6 +7,7 @@ const PREVIEW_FAILED: &str = "絵の準備に失敗しました。";
 type Shot = (Vec<u8>, ColorImage, Vec<f64>);
 #[derive(Default)]
 pub(super) struct Preview {
+    pub(super) steps: bool,
     key: Option<(u64, Object, f64, BTreeSet<Object>)>,
     loading: Option<Receiver<Result<Shot, &'static str>>>,
     ready: Option<(Vec<u8>, TextureHandle, Vec<f64>)>,
@@ -136,6 +137,9 @@ impl Preview {
     }
 
     pub(super) fn request_words(&self, words: &str) -> String {
+        if self.steps {
+            return join_words(steps::INSTRUCTIONS, words);
+        }
         if self.attach
             && let Some((_, _, frames)) = &self.ready
             && !frames.is_empty()
@@ -162,7 +166,7 @@ impl Preview {
         let stage = p.selected_stage();
         let (scope, included) = targets;
         let pixels = references.and_then(|s| s.preview_pixels(p));
-        if !allowed
+        if (!allowed && self.reference.is_none())
             || self
                 .reference
                 .as_ref()
@@ -173,7 +177,7 @@ impl Preview {
         {
             *self = Self::default();
         }
-        if !allowed {
+        if !allowed && references.is_none() {
             return;
         }
         let mut just_loaded = false;
@@ -253,6 +257,11 @@ impl Preview {
                     "選んだ物の周りも含め、この絵を送る"
                 },
             );
+            if self.reference.is_some() && self.attach {
+                ui.checkbox(&mut self.steps, "作り方を一段ずつ聞く");
+            } else {
+                self.steps = false;
+            }
             let remove = ui.button("絵を外す");
             if just_loaded && remove.rect.bottom() > ui.clip_rect().bottom() {
                 ui.scroll_to_rect(preview.rect.union(remove.rect), Some(egui::Align::Center));
@@ -273,7 +282,7 @@ impl Preview {
             } else {
                 ui.button("送る絵を確認").clicked()
             };
-            let motion = ui.button("キーの絵を確認する").clicked();
+            let motion = allowed && ui.button("キーの絵を確認する").clicked();
             if single || motion {
                 self.motion = motion;
                 let objects = motion.then(|| included.clone());
@@ -517,6 +526,9 @@ impl Ask {
             });
             return;
         }
+        if self.steps.is_some() && !self.follow_up {
+            self.show_steps(d, ui);
+        }
         if self.saved.is_some() && ui.button("保存した返事を案にする").clicked() {
             self.saved_reply(d);
             return;
@@ -687,6 +699,7 @@ impl Ask {
             }
         }
         let by_key = self.words_input(ui);
+        let steps = self.picture.steps;
         let missing =
             selection.is_empty() || (d.screen_id() == "scene" && d.state.selection.is_empty());
         let unavailable = !self.whole
@@ -702,7 +715,7 @@ impl Ask {
         }
         let enabled = !unavailable
             && (self.whole || !missing)
-            && !self.words.trim().is_empty()
+            && (!self.words.trim().is_empty() || steps)
             && !d.composing
             && self
                 .draft
@@ -786,12 +799,14 @@ impl Ask {
                     ui.radio_value(&mut self.whole, v, name);
                 }
             });
-            ui.horizontal_wrapped(|ui| {
-                for (v, name) in super::ADOPTION {
-                    ui.radio_value(&mut self.automatic, v, name);
-                }
-            });
-        } else if self.automatic {
+            if !self.picture.steps {
+                ui.horizontal_wrapped(|ui| {
+                    for (v, name) in super::ADOPTION {
+                        ui.radio_value(&mut self.automatic, v, name);
+                    }
+                });
+            }
+        } else if self.automatic && !self.picture.steps {
             ui.strong("採用先　本編（自動）");
         }
         if !self.whole && missing {
@@ -827,14 +842,14 @@ impl Ask {
             c.revision != d.revision
                 || c.stage != stage
                 || c.scope != scope
-                || c.automatic != self.automatic
+                || c.automatic != (self.automatic && !steps)
         }) {
             let fixed = p.fixed();
             let grant = Grant {
                 origin: Origin::Ai,
                 scope: None,
                 fixed: fixed.clone(),
-                direct: self.automatic,
+                direct: self.automatic && !steps,
             };
             let Ok(draft) = ai::Draft::new(p, stage, &scope, grant, String::new()) else {
                 self.picture = Default::default();
@@ -845,7 +860,7 @@ impl Ask {
                 revision: d.revision,
                 stage,
                 scope: scope.clone(),
-                automatic: self.automatic,
+                automatic: self.automatic && !steps,
                 fixed,
                 draft,
             });
@@ -921,6 +936,10 @@ impl Ask {
             self.omitted.is_empty() && self.hidden.is_empty(),
             (&scope, &draft.included),
         );
+        // 確認した一枚が切り替わったコマで、別の依頼として送らない。
+        if send && steps != self.picture.steps {
+            return;
+        }
         if self.options {
             ui.horizontal_wrapped(|ui| {
                 ui.label("会話");
@@ -934,7 +953,9 @@ impl Ask {
         if self.mode == 2 {
             ui.weak("送る内容　前の会話を含む");
         }
-        if self.words.trim().is_empty() || draft.included.is_subset(&self.omitted) {
+        if (self.words.trim().is_empty() && !self.picture.steps)
+            || draft.included.is_subset(&self.omitted)
+        {
             if self.options {
                 ui.add_enabled(false, Button::new("依頼文をコピー"));
             }
@@ -957,6 +978,11 @@ impl Ask {
             if self.picture.attach
                 && let Some((png, _, _)) = &self.picture.ready
             {
+                if self.picture.reference.is_some() {
+                    return draft
+                        .prepare_with_notes(&self.notes)
+                        .map(|r| r.with_reference_frame(png.clone()));
+                }
                 draft.pictures.push(ai::Picture {
                     png: png.clone(),
                     depicts: draft.included.clone(),
@@ -966,7 +992,7 @@ impl Ask {
         };
         let mut prepared = None;
         let mut prepare = Some(request);
-        if self.options || !self.notes.is_empty() {
+        if self.options || !self.notes.is_empty() || self.picture.steps {
             ui.collapsing("送る文を読む", |ui| {
                 let result = prepare.take().unwrap()();
                 if let Ok(r) = &result {
@@ -976,7 +1002,9 @@ impl Ask {
             });
         }
 
-        let copy = (self.options || self.manual_fallback) && ui.button("依頼文をコピー").clicked();
+        let copy = !self.picture.steps
+            && (self.options || self.manual_fallback)
+            && ui.button("依頼文をコピー").clicked();
         if !send && !copy && prepared.is_none() {
             return;
         }
@@ -998,8 +1026,12 @@ impl Ask {
                     self.send(provider);
                 }
             } else {
-                self.manual_fallback = true;
-                self.message = trouble(&ai::Failure::Missing);
+                self.manual_fallback = !self.picture.steps;
+                self.message = if self.picture.steps {
+                    ai::Failure::Missing.message().into()
+                } else {
+                    trouble(&ai::Failure::Missing)
+                };
             }
         } else if copy {
             let request = request.without_images();

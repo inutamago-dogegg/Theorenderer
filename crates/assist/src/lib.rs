@@ -383,6 +383,12 @@ impl Draft {
     }
 }
 impl Request {
+    /// 確認した資料の一コマ。作品の項目を隠しても、資料には作品の絵が混ざらない。
+    pub fn with_reference_frame(mut self, png: Vec<u8>) -> Self {
+        self.images = vec![png];
+        self
+    }
+
     pub fn without_images(mut self) -> Self {
         self.images.clear();
         self

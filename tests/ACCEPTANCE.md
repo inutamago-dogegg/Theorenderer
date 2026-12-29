@@ -137,6 +137,8 @@ near_yellows で青だけが1違う2色を交互に描き、Altで取った色�
 
 ## F6　送る物を選び、返事の一部を残す
 
+- 116　reference_steps_skip_to_shadow_compare_undo_reopen_and_export_png は白紙に描き、偽の返事の中段を案で比較し、採用、取り消し、やり直し、再開、頼み直す文の確認、書き出しまでを調べる。broken_steps_keep_only_the_requested_change_available は壊れた返事、外した項目と範囲外の変更を調べる。いずれも未実行。
+
 - 45・118　送らない名前や絵が残らないかを filtered_data、hidden_name_and_picture、hidden_material_does_not_leak_through_assignment、許可の上限を narrowed_grant_and_omitted_field で調べる。
 - 6・7・119　fake_process は代役のプロセスで会話の続きと取りやめを調べる。失敗後の再依頼は retry_and_paste_after_service_failure、中止までに届いた変更の保持は stopping_keeps_finished_changes_as_an_idea で調べる。
 - 44・46・120〜123　手付けキーと固定は additions_keys_locks、光と効果は light_effect_wire_and_manual_key、競合と部分採用は partial_and_conflict、画面で一項目だけ採る操作は take_only_opacity_from_two_changes で調べる。
