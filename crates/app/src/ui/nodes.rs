@@ -264,7 +264,7 @@ const SPECS: &[Spec] = &[
     Spec(
         "spring",
         "ばね",
-        "目標に向かって揺れる",
+        "目標を行き過ぎて揺れ戻る",
         &["input", "offset"],
     ),
     Spec("flow", "流れ", "速さを毎コマ足す", &["input", "offset"]),
@@ -893,7 +893,7 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
             let move_y = if is_text {
                 "文字全体を上下に動かす"
             } else if generator.is_some() {
-                "列の高さを動かす"
+                "列全体を上下に動かす"
             } else if id.0 == Kind::Object {
                 "立体を上下に動かす"
             } else {
@@ -1031,7 +1031,7 @@ pub(super) fn height(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
     if let Some(ops) = CollapsingHeader::new(if wire.is_some() {
         "高さの動き"
     } else {
-        "高さの波を選ぶ"
+        "上下動の波形を選ぶ"
     })
     .default_open(wire.is_some() || !corrections.is_empty())
     .show(ui, |ui| {

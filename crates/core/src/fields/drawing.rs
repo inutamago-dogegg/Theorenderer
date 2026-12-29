@@ -18,7 +18,7 @@ pub(super) fn fields(m: &mut Fields) {
             link(Layer, "parent", "フォルダ", Layer),
             link(Layer, "mask", "マスク", Layer),
             flag(Layer, "mask_off", "マスクを無効にする", false),
-            flag(Layer, "clip", "下の層で切る", false),
+            flag(Layer, "clip", "下のレイヤーでクリッピング", false),
             flag(Layer, "protect_alpha", "透明部分を保護", false),
             link(Layer, "follow", "追従先", Object),
             field(Layer, "followPoint", "物の上の点", Type::Vec3),

@@ -233,7 +233,7 @@ fn compare_flow() {
     h.run_steps(3);
     drain(&h);
     let accept = h.get_by_label("すべて採用").rect();
-    let heading = h.get_by_label("変えた所").rect();
+    let heading = h.get_by_label("変更点").rect();
     assert!(Rect::from_min_size(Pos2::ZERO, vec2(1280., 800.)).contains_rect(accept));
     assert!(!heading.intersects(accept));
     h.render().unwrap().save(shots.join("side.png")).unwrap();
@@ -284,7 +284,7 @@ fn compare_flow() {
     assert!(doc(&h).state.compare.split() > 0.55);
     drain(&h);
     let accept = h.get_by_label("すべて採用").rect();
-    let heading = h.get_by_label("変えた所").rect();
+    let heading = h.get_by_label("変更点").rect();
     assert!(Rect::from_min_size(Pos2::ZERO, vec2(860., 600.)).contains_rect(accept));
     assert!(!heading.intersects(accept));
     h.render().unwrap().save(shots.join("wipe.png")).unwrap();

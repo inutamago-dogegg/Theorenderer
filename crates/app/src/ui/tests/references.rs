@@ -421,7 +421,7 @@ fn references_roundtrip() {
     assert!(matches!(n.values.get("region"),Some(Value::Points(v)) if v.len()==2));
     assert_eq!(
         storage::clips::caption("image", std::iter::once(n)),
-        "囲みあり　画像・光"
+        "画像　光"
     );
     let id = n.id;
     click(&mut h, "ここからつなぐ");
@@ -524,7 +524,7 @@ pub(super) fn opposite_pair(h: &mut H) {
     }
     assert!(h.query_by_label("光　灯台").is_some());
     assert!(
-        h.query_by_label("色が近い・明るさが近い・好き ↔ 苦手")
+        h.query_by_label("色が近い・明るさが近い・好みは逆（好きと苦手）")
             .is_some()
     );
 }
@@ -818,7 +818,7 @@ fn references_search_png() {
     wait(&mut h, |a| {
         a.doc.as_ref().unwrap().state.references.loaded()
     });
-    click(&mut h, "測る");
+    click(&mut h, "絵を測る");
     wait(&mut h, |app| {
         app.doc.as_ref().unwrap().state.references.measured()
     });
@@ -927,10 +927,10 @@ fn references_png() {
             .unwrap();
     };
     for (label, name) in [
-        ("構図を見る", "study"),
-        ("配色を見る", "palette"),
-        ("光を見る", "light"),
-        ("質感を見る", "texture"),
+        ("構図ガイド", "study"),
+        ("配色と面積", "palette"),
+        ("明るさの分布", "light"),
+        ("輪郭と粒", "texture"),
     ] {
         click(&mut h, label);
         for (size, width) in [("wide", 1280.), ("narrow", 620.)] {
@@ -940,7 +940,7 @@ fn references_png() {
     }
     h.set_size(vec2(1280., 800.));
     h.run_steps(6);
-    click(&mut h, "構図を見る");
+    click(&mut h, "構図ガイド");
     let point = pos2(1000., 330.);
     h.hover_at(point);
     h.step();
@@ -955,7 +955,7 @@ fn references_png() {
     capture(&mut h, "trace-narrow");
     h.set_size(vec2(1280., 800.));
     h.run_steps(6);
-    click(&mut h, "今の作品で試す");
+    click(&mut h, "作品で試す");
     capture(&mut h, "trial");
     key(&mut h, Key::Escape);
     if doc(&h).screen_id() != "references" {
@@ -975,26 +975,26 @@ fn references_png() {
         });
         capture(&mut h, name);
     }
-    click(&mut h, "測る");
+    click(&mut h, "絵を測る");
     wait(&mut h, |a| {
         a.doc.as_ref().unwrap().state.references.measured()
     });
     h.run_steps(10);
-    click(&mut h, "数字を見る");
+    click(&mut h, "測定値の詳細");
     h.run_steps(18);
     capture(&mut h, "numbers");
     assert!(h.get_by_label_contains("1　#").rect().top() > h.get_by_label("配色").rect().bottom());
     h.set_size(vec2(620., 800.));
     h.run_steps(6);
     if h.query_by_label_contains("1　#").is_none() {
-        scroll_click(&mut h, "数字を見る");
+        scroll_click(&mut h, "測定値の詳細");
         h.run_steps(18);
     }
     capture(&mut h, "numbers-narrow");
     for index in 1..=3 {
         let label = format!("{index}　#");
         let row = h.get_by_label_contains(label.as_str()).rect();
-        assert!(row.top() > h.get_by_label("数字を見る").rect().bottom());
+        assert!(row.top() > h.get_by_label("測定値の詳細").rect().bottom());
         assert!(row.top() > h.get_by_label("配色").rect().bottom());
     }
     assert!(h.get_by_label_contains("1　#").rect().top() > h.get_by_label("配色").rect().bottom());
@@ -1064,11 +1064,11 @@ fn references_measure_and_save() {
     paste_art(&mut h, image);
     view(&mut h, "白黒");
     view(&mut h, "元の絵");
-    click(&mut h, "測る");
+    click(&mut h, "絵を測る");
     wait(&mut h, |a| {
         a.doc.as_ref().unwrap().state.references.measured()
     });
-    click(&mut h, "光を見る");
+    click(&mut h, "明るさの分布");
     click(&mut h, "測った値を残す");
     // 別の保存先に写す前に、元の作品の書き込みを終える。
     h.state_mut().doc.as_mut().unwrap().write(Mode::Save);
@@ -1155,13 +1155,13 @@ fn references_try_one_color() {
     wait(&mut h, |a| {
         a.doc.as_ref().unwrap().state.references.loaded()
     });
-    click(&mut h, "測る");
+    click(&mut h, "絵を測る");
     wait(&mut h, |a| {
         a.doc.as_ref().unwrap().state.references.measured()
     });
     let color = doc(&h).state.references.study_color();
-    click(&mut h, "今の作品で試す");
-    click(&mut h, &format!("空 夕方　天頂を {color} に"));
+    click(&mut h, "作品で試す");
+    click(&mut h, &format!("空 夕方　空の上部を {color} に"));
     assert_eq!(doc(&h).screen_id(), "compare");
     // 別の保存先に写す前に、元の作品の書き込みを終える。
     h.state_mut().doc.as_mut().unwrap().write(Mode::Save);
@@ -1231,7 +1231,7 @@ fn references_saved_work() {
         item.values["name"],
         Value::Text(format!("{}　0.000 秒", p.name))
     );
-    click(&mut h, "測る");
+    click(&mut h, "絵を測る");
     wait(&mut h, |app| {
         app.doc.as_ref().unwrap().state.references.measured()
     });
@@ -1735,9 +1735,9 @@ fn references_follow_interest_png() {
             h.set_size(vec2(width, height));
             h.step();
         }
-        click(&mut h, "全体");
-        click(&mut h, "囲んだ所");
-        click(&mut h, "測る");
+        click(&mut h, "資料全体");
+        click(&mut h, "選択範囲");
+        click(&mut h, "絵を測る");
         wait(&mut h, |app| {
             app.doc.as_ref().unwrap().state.references.measured()
         });
@@ -1745,9 +1745,9 @@ fn references_follow_interest_png() {
         assert!(doc(&h).error.is_empty(), "{}", doc(&h).error);
         shot(&mut h, "4-palette");
         let color = doc(&h).state.references.study_color();
-        click(&mut h, "今の作品で試す");
+        click(&mut h, "作品で試す");
         shot(&mut h, "4-target");
-        click(&mut h, &format!("空 夕方　天頂を {color} に"));
+        click(&mut h, &format!("空 夕方　空の上部を {color} に"));
         assert_eq!(doc(&h).screen_id(), "compare");
         let p = doc(&h).editor.project();
         assert_eq!(p.read_value(&sky.at("top")).unwrap(), before);

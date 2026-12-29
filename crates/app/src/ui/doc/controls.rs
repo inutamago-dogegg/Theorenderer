@@ -17,6 +17,27 @@ impl Doc {
     }
     pub(super) fn controls(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing.x = ui.spacing().item_spacing.x.min(5.);
+        let object_selected = self
+            .state
+            .selection
+            .iter()
+            .any(|id| id.0 != theo_core::Kind::Layer);
+        if object_selected {
+            if self.screen_id() == "nodes"
+                || !self
+                    .state
+                    .drawing
+                    .surface
+                    .object
+                    .is_some_and(|id| self.state.selection.as_slice() == [id])
+            {
+                return;
+            }
+            self.face_controls(ui);
+            if !self.state.drawing.surface.enabled {
+                return;
+            }
+        }
         if self.editing_line() && self.state.drawing.mode != "囲む" {
             self.line_controls(ui);
             if ui.button("選択を解除").clicked() {
@@ -34,7 +55,9 @@ impl Doc {
             return;
         }
         ui.separator();
-        self.face_controls(ui);
+        if !object_selected {
+            self.face_controls(ui);
+        }
         if !self.editor.project().workspace.brush.erase {
             self.brush_menu(ui);
             let brush = &self.editor.project().workspace.brush;

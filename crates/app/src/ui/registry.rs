@@ -857,12 +857,13 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     dragging: &mut bool,
 ) -> bool {
     let opacity = row.field.kind == Kind::Layer && row.field.name == "opacity";
+    let ratio = row.field.kind == Kind::Material && row.field.unit == "比率";
     let strength = row.field.kind == Kind::EffectUse && row.field.name == "strength";
     let original = x.to_f64();
     let compact = width < 46. && scene::axis(row.field.name).is_some();
     let mut drag = DragValue::new(x)
         .speed(speed)
-        .suffix(if opacity || strength {
+        .suffix(if opacity || ratio || strength {
             "%"
         } else if compact {
             ""
@@ -874,6 +875,12 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
         drag = drag
             .range(0.0..=1.)
             .custom_formatter(|v, _| format!("{:.0}", v * 100.));
+    } else if ratio {
+        drag = drag.custom_formatter(|v, _| format!("{:.0}", v * 100.));
+    } else if row.field.name == "fog" {
+        drag = drag
+            .suffix(" /m")
+            .custom_formatter(|v, _| format!("{v:.3}"));
     } else if opacity {
         drag = drag.custom_formatter(|v, _| format!("{:.0}", v * 100. / 255.));
     }
@@ -894,7 +901,7 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     }
     // 先頭と同じ値を明示的に入力した場合も、残りの選択に反映する。
     let parsed = std::cell::Cell::new(false);
-    if mixed || opacity || strength {
+    if mixed || opacity || ratio || strength {
         drag = drag.custom_parser(|s| {
             let n = s
                 .trim()
@@ -905,7 +912,13 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
                 .ok()
                 .filter(|n| n.is_finite())?;
             parsed.set(mixed);
-            Some(if strength {
+            Some(if ratio {
+                if !mixed && n == (original * 100.).round() {
+                    original
+                } else {
+                    n / 100.
+                }
+            } else if strength {
                 n / 100.
             } else if !opacity {
                 n

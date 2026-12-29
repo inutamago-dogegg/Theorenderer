@@ -137,14 +137,14 @@ fn guide(d: &mut Doc, ui: &mut Ui, f: &Stage, node: Obj) {
     if path.is_none() {
         field(d, ui, f, node, "spacing", "間隔 px");
         if matches!(value(f,node,"layout"),Some(Value::Choice(v)) if v=="curve") {
-            field(d, ui, f, node, "bend", "曲がり °");
+            field(d, ui, f, node, "bend", "隣との角度 °");
         }
     }
     let mut follow = value(f, node, "followPath") == Some(&Value::Bool(true));
     if ui.checkbox(&mut follow, "線に沿って傾ける").changed() {
         d.apply_ops(vec![Op::Set(node.at("followPath"), Value::Bool(follow))]);
     }
-    field(d, ui, f, node, "turn", "向き °");
+    field(d, ui, f, node, "turn", "回転角 °");
 }
 
 fn settings(d: &Doc, id: Obj) -> Option<Settings> {
@@ -213,7 +213,7 @@ fn individual(d: &mut Doc, ui: &mut Ui, f: &Stage, id: Obj, poses: &[CopyPose], 
         if crate::ui::widgets::swatch(ui, "一字の色", &mut rgb).changed() {
             fix.color = Some(rgb.map(f64::from));
         }
-        if s.fixes.contains_key(&key) && ui.button("直しを外す").clicked() {
+        if s.fixes.contains_key(&key) && ui.button("この一つの変更を戻す").clicked() {
             fix = Default::default();
         }
     });

@@ -162,6 +162,7 @@ fn number(ui: &mut Ui, v: &mut Values, (k, label, default, range): NumberField) 
         let r = ui.add(crate::ui::widgets::number(
             label,
             DragValue::new(&mut n)
+                .max_decimals(if k == "saturation" { 2 } else { 1 })
                 .speed(if k == "saturation" { 0.01 } else { 0.5 })
                 .range(range),
         ));
@@ -438,7 +439,10 @@ fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
     ] {
         let mut n = num(&part, k, 0.);
         crate::ui::widgets::setting(ui, label, |ui, _| {
-            let mut drag = DragValue::new(&mut n).speed(0.5).range(limits);
+            let mut drag = DragValue::new(&mut n)
+                .max_decimals(1)
+                .speed(0.5)
+                .range(limits);
             if mixed.contains(k) {
                 drag = drag.custom_formatter(|_, _| "—".into());
             }

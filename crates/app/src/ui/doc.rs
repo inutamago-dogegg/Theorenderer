@@ -1535,6 +1535,17 @@ impl Doc {
         self.paint_settings(ui);
     }
     fn paint_settings(&mut self, ui: &mut Ui) {
+        if self
+            .state
+            .selection
+            .iter()
+            .any(|id| id.0 != theo_core::Kind::Layer)
+        {
+            if !self.selected_face_settings(ui) {
+                self.field_rows(ui);
+            }
+            return;
+        }
         if self.region_settings(ui) || self.drawing_properties(ui) {
             return;
         }

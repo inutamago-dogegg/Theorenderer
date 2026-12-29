@@ -704,6 +704,11 @@ mod arrangement {
                 .click();
             h.run_steps(4);
             assert_eq!(doc(&h).selection(), vec![id]);
+            // 文字から街灯に戻ると、文字や筆の設定が残らない。
+            for label in ["文字を打ち替える", "書体", "筆を選ぶ", "ブラシの太さ"]
+            {
+                assert!(h.query_all_by_label(label).next().is_none(), "{label}");
+            }
             press(&mut h, "先頭に追加");
             assert_eq!(copies(&h)[1].color, edited[5].color);
             ctrl(&mut h, Key::S);
@@ -717,7 +722,7 @@ mod arrangement {
                 .unwrap()
                 .save(out.join(format!("mixed-{width}.png")))
                 .unwrap();
-            press(&mut h, "列の高さを動かす");
+            press(&mut h, "列全体を上下に動かす");
             let (button, kind) = if width > 1000. {
                 ("ばねで揺らす", "spring")
             } else {
@@ -748,14 +753,14 @@ mod arrangement {
             wait(&mut h, |s| count(s) == 181);
             click(&mut h, "終わりへ");
             assert_eq!(doc(&h).editor.project().workspace.time, 3.);
-            click(&mut h, "中ほどへ");
+            click(&mut h, "90コマ目へ");
             assert_eq!(doc(&h).editor.project().workspace.time, 1.5);
             drain(&h);
             h.render()
                 .unwrap()
                 .save(out.join(format!("motion-{width}.png")))
                 .unwrap();
-            click(&mut h, "ここから直す");
+            click(&mut h, "今のコマから固定解除");
             assert_eq!(count(h.state()), 90);
             click(&mut h, "向きを反転");
             h.run_steps(4);
@@ -1091,13 +1096,13 @@ fn join_picture() {
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().state.references.loaded()
     });
-    click(&mut h, "測る");
+    click(&mut h, "絵を測る");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().state.references.measured()
     });
     let color = doc(&h).state.references.study_color();
-    click(&mut h, "今の作品で試す");
-    click(&mut h, &format!("空 夕方　天頂を {color} に"));
+    click(&mut h, "作品で試す");
+    click(&mut h, &format!("空 夕方　空の上部を {color} に"));
     assert_eq!(doc(&h).screen_id(), "compare");
     wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
     let p = doc(&h).editor.project();
@@ -1253,7 +1258,7 @@ fn join_picture() {
     let layer = doc(&h).selection()[0];
     let y = layer.at("position.y");
     let base = doc(&h).displayed().read_value(&y).unwrap();
-    scroll_click(&mut h, "列の高さを動かす");
+    scroll_click(&mut h, "列全体を上下に動かす");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().state.nodes.socket.is_some()
     });
