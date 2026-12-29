@@ -16,7 +16,7 @@ enum Event {
     Progress(ai::Progress),
     Done(Result<ai::Answer, ai::Failure>),
 }
-pub(in crate::ui) struct Job {
+struct Job {
     events: Receiver<Event>,
     cancel: Arc<AtomicBool>,
     start: Instant,
@@ -56,7 +56,7 @@ impl Sent {
         (r.prompt() == self.prompt).then_some(r)
     }
 }
-pub(in crate::ui) struct Pending {
+struct Pending {
     request: Arc<ai::Request>,
     automatic: bool,
     archive: PathBuf,
@@ -82,10 +82,10 @@ pub(in crate::ui) struct Ask {
     thread: Option<String>,
     #[cfg(not(test))]
     connection: Option<ai::Connection>,
-    pub(in crate::ui) job: Option<Job>,
-    pub(in crate::ui) pending: Option<Pending>,
+    job: Option<Job>,
+    pending: Option<Pending>,
     pub(in crate::ui) answer: String,
-    pub(in crate::ui) message: String,
+    message: String,
     report: ai::Report,
     choices: BTreeMap<usize, ai::Choice>,
     reviewed: u64,
