@@ -103,21 +103,29 @@ impl Doc {
             self.show_pane(doc::Tab::Settings);
         }
     }
+    fn surface_channel(&self) -> Option<&'static str> {
+        let pen = &self.state.drawing;
+        if pen.mode == "surface" {
+            return Some(pen.channel);
+        }
+        let p = self.editor.project();
+        (pen.mode.is_empty() && !p.workspace.brush.erase)
+            .then(|| channel(p))
+            .flatten()
+    }
+    /// つやとへこみは筆の色を使わない。
+    pub(in crate::ui) fn painting_height(&self) -> bool {
+        self.screen_id() == "canvas"
+            && matches!(self.surface_channel(), Some("roughness" | "normal"))
+    }
     pub(in crate::ui) fn material_settings(&mut self, ui: &mut Ui) {
         if self.screen_id() != "canvas" {
             return;
         }
-        let pen = &mut self.state.drawing;
-        let current = if pen.mode == "surface" {
-            pen.channel
-        } else if pen.mode.is_empty()
-            && !self.editor.project().workspace.brush.erase
-            && let Some(c) = channel(self.editor.project())
-        {
-            c
-        } else {
+        let Some(current) = self.surface_channel() else {
             return;
         };
+        let pen = &mut self.state.drawing;
         let mut next = current;
         crate::ui::widgets::setting(ui, "描く先", |ui, _| {
             ui.spacing_mut().item_spacing.x = 0.;

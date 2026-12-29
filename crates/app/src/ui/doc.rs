@@ -1705,7 +1705,9 @@ impl Doc {
             return;
         }
         self.field_rows(ui);
-        self.color_settings(ui);
+        if !self.painting_height() {
+            self.color_settings(ui);
+        }
     }
     fn color_settings(&mut self, ui: &mut Ui) {
         let compact = ui.available_height() < 230.;

@@ -18,7 +18,10 @@ pub struct Gradient {
     pub ends: [XY; 2],
     pub circle: bool,
     pub stops: Vec<(usize, f64, [f64; 4])>,
+    /// 画面の色に直した帯。画素ごとの重い計算を避ける。
+    band: Vec<[f32; 4]>,
 }
+const BAND: usize = 4096;
 impl Gradient {
     pub fn read<'a>(get: impl Fn(&str) -> Option<&'a Value>) -> Option<Self> {
         let point = |k: &str| match get(k)? {
@@ -35,11 +38,38 @@ impl Gradient {
             }
         }
         stops.sort_by(|a, b| a.1.total_cmp(&b.1));
-        (stops.len() >= 2).then_some(Self {
-            ends: [point("gradient_start")?, point("gradient_end")?],
-            circle: get("gradient_circle") == Some(&Value::Bool(true)),
+        if stops.len() < 2 {
+            return None;
+        }
+        Some(Self::new(
+            [point("gradient_start")?, point("gradient_end")?],
+            get("gradient_circle") == Some(&Value::Bool(true)),
             stops,
-        })
+        ))
+    }
+    fn new(ends: [XY; 2], circle: bool, stops: Vec<(usize, f64, [f64; 4])>) -> Self {
+        let mut g = Self {
+            ends,
+            circle,
+            stops,
+            band: vec![],
+        };
+        g.band = (0..=BAND)
+            .map(|i| {
+                let mut c = g.sample(i as f64 / BAND as f64);
+                for channel in &mut c[..3] {
+                    *channel = if *channel >= 1. {
+                        1.
+                    } else if *channel <= 0.0031308 {
+                        12.92 * *channel
+                    } else {
+                        1.055 * channel.powf(1. / 2.4) - 0.055
+                    };
+                }
+                c.map(|v| (v * 255.) as f32)
+            })
+            .collect();
+        g
     }
     pub fn sample(&self, t: f64) -> [f64; 4] {
         let mut prev = self.stops[0];
@@ -72,9 +102,19 @@ impl Gradient {
         pixels
     }
     fn paint(&self, pixels: &mut [crate::Pixel], width: u32, area: Option<&crate::region::Region>) {
-        for (i, p) in pixels.iter_mut().enumerate() {
-            *p = self.pixel(i as u32 % width, i as u32 / width, area);
-        }
+        let width = width.max(1) as usize;
+        let rows = pixels.len().div_ceil(width);
+        let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let band = rows.div_ceil(workers).max(1);
+        std::thread::scope(|s| {
+            for (n, part) in pixels.chunks_mut(band * width).enumerate() {
+                s.spawn(move || {
+                    for (i, p) in part.iter_mut().enumerate() {
+                        *p = self.pixel((i % width) as u32, (n * band + i / width) as u32, area);
+                    }
+                });
+            }
+        });
     }
     pub fn pixel(&self, col: u32, row: u32, area: Option<&crate::region::Region>) -> crate::Pixel {
         let [[x, y], [u, v]] = self.ends;
@@ -86,23 +126,14 @@ impl Gradient {
         } else {
             (a * dx + b * dy) * inv
         };
-        let mut c = self.sample(t);
+        let mut c = self.band[(t.clamp(0., 1.) * BAND as f64).round() as usize];
         if let Some(mask) = area {
-            c[3] *= mask.at(col, row) as f64 / 255.;
+            c[3] *= mask.at(col, row) as f32 / 255.;
         }
         // 隣り合う画素に量子化の誤差を散らす。時刻で変えない。
         let noise =
             (52.9829189 * (0.06711056 * col as f64 + 0.00583715 * row as f64).fract()).fract();
-        for channel in &mut c[..3] {
-            *channel = if *channel >= 1. {
-                1.
-            } else if *channel <= 0.0031308 {
-                12.92 * *channel
-            } else {
-                1.055 * channel.powf(1. / 2.4) - 0.055
-            };
-        }
-        c.map(|v| (v * 255. + noise) as u8)
+        c.map(|v| (f64::from(v) + noise) as u8)
     }
 }
 
@@ -147,11 +178,11 @@ mod tests {
 
     #[test]
     fn transparent_edge_keeps_ink_and_fades_smoothly_inside_selection() {
-        let mut g = Gradient {
-            ends: [[0.5, 0.5], [1024.5, 0.5]],
-            circle: false,
-            stops: vec![(0, 0., [1., 0., 0., 1.]), (1, 1., [0., 0., 1., 0.])],
-        };
+        let mut g = Gradient::new(
+            [[0.5, 0.5], [1024.5, 0.5]],
+            false,
+            vec![(0, 0., [1., 0., 0., 1.]), (1, 1., [0., 0., 1., 0.])],
+        );
         let mut pixels = vec![[0; 4]; 1025];
         g.paint(&mut pixels, 1025, None);
         assert!(pixels.windows(2).all(|p| p[0][3].abs_diff(p[1][3]) <= 2));

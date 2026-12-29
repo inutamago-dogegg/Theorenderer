@@ -746,6 +746,26 @@ impl Doc {
                         dragging |= rail.dragged();
                         rail.changed() || edited
                     }
+                    Value::Number(x)
+                        if row.field.kind == Kind::EffectUse
+                            && render::effects::ADJUST_FIELDS.contains(&row.field.name)
+                            && row.field.range.is_some() =>
+                    {
+                        let edited =
+                            number(ui, x, row, row.mixed, 1., (label, self, 60.), &mut dragging);
+                        let (low, high) = row.field.range.unwrap();
+                        ui.spacing_mut().slider_width =
+                            (ui.available_size_before_wrap().x - 34.).clamp(36., 110.);
+                        let mut shown = *x;
+                        let rail = ui
+                            .add(Slider::new(&mut shown, low..=high).show_value(false))
+                            .labelled_by(label);
+                        if rail.changed() {
+                            *x = shown;
+                        }
+                        dragging |= rail.dragged();
+                        rail.changed() || edited
+                    }
                     Value::Number(x) => {
                         let speed = match (row.field.kind, row.field.name) {
                             _ if self.state.motion.open && row.field.unit == "m" => 0.1,
@@ -828,6 +848,10 @@ impl Doc {
                     _ => {
                         let labels = ["X", "Y", "Z", ""];
                         for (i, x) in parts(&mut value).iter_mut().enumerate() {
+                            // 狭い設定欄では、文字と数値を離さず次の段へ送る。
+                            if i > 0 && ui.available_size_before_wrap().x < 92. {
+                                ui.end_row();
+                            }
                             let axis = ui.label(labels[i]).id;
                             if ui
                                 .push_id(i, |ui| {
