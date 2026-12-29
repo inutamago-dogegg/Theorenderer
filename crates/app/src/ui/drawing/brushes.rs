@@ -146,7 +146,7 @@ impl Shelf {
                 Some(saved) => shelf.saved = saved,
                 None => {
                     shelf.blocked = true;
-                    shelf.warning="筆の一覧を開けません。登録は残っています。設定フォルダーを確認してください。".into();
+                    shelf.warning = "筆の一覧を開けません。".into();
                 }
             },
         }
@@ -158,7 +158,7 @@ impl Shelf {
         }
         let disk = Self::load(self.file.clone());
         if disk.blocked || disk.saved != self.saved {
-            self.warning = "筆の一覧が変わったため保存できません。調整は残っています。作品を開き直してから登録してください。".into();
+            self.warning = "筆の一覧が変わりました。作品を開き直して登録してください。".into();
             return;
         }
         let mut saved = self.saved.clone();
@@ -173,7 +173,7 @@ impl Shelf {
             self.name.clear();
             self.warning.clear();
         } else {
-            self.warning="筆を保存できません。調整は残っています。保存先の空きと書き込み権限を確認してください。".into();
+            self.warning = "筆の保存に失敗しました。".into();
         }
     }
     fn preview(&mut self, ui: &mut Ui, key: &str, b: &Brush) {
@@ -343,8 +343,9 @@ impl Doc {
                     b.media.tip = tip;
                     shelf.warning.clear();
                 }
-                Ok(None) => shelf.warning =
-                    "先端に使える形を読み取れません。今の筆は残っています。別のPNGを選んでください。".into(),
+                Ok(None) => {
+                    shelf.warning = "先端の形を読み取れません。別のPNGを選んでください。".into()
+                }
                 Err(std::sync::mpsc::TryRecvError::Empty) => shelf.tip = Some(rx),
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
             }

@@ -719,9 +719,7 @@ impl Studio {
                 if ui.button(s.name).clicked() {
                     ui.close();
                     if let Err(e) = self.copy_sample(s) {
-                        self.error = format!(
-                            "見本を開けません。{e}。元の見本は残っています。もう一度お試しください。"
-                        );
+                        self.error = format!("見本を開けません。{e}");
                     }
                 }
             }

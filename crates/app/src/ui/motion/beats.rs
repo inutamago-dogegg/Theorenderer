@@ -9,7 +9,6 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
         poses(d, ui);
     });
     let [key] = keys.as_slice() else {
-        ui.label("下のキーを一つ選ぶと、節目を付けたり、揺れを足したりできます。");
         return;
     };
     let shown = timeline(d)
@@ -62,7 +61,6 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
             if ui.button("再生位置へ移す").clicked() {
                 shift = Some(p.workspace.time - t);
             }
-            ui.label("下の帯で名前を引くと、後の動きも移ります。");
         }
         if ac.after.is_some() && ui.button("結び付きを外す").clicked() {
             ac.after = None
@@ -170,7 +168,7 @@ fn poses(d: &mut Doc, ui: &mut Ui) {
         Ok(Value::Text(s)) if !s.is_empty() => match serde_json::from_str(&s) {
             Ok(saved) => saved,
             Err(_) => {
-                ui.label("姿勢を読み取れません。記録は残っています。前の版を確認してください。");
+                ui.label("姿勢を読み取れません。");
                 return;
             }
         },
@@ -190,7 +188,7 @@ fn poses(d: &mut Doc, ui: &mut Ui) {
             name.trim()
         };
         if poses.contains_key(label) {
-            d.error = "同じ名前の姿勢が残っています。別の名前を付けてください。".into();
+            d.error = "同じ名前の姿勢があります。別の名前を付けてください。".into();
             return;
         }
         let mut values = vec![];

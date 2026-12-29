@@ -267,10 +267,8 @@ impl Pictures {
                 Align2::CENTER_CENTER,
                 if self.frames.pending.is_some() {
                     "絵を描いています…"
-                } else if !past {
-                    "絵を表示できません。本編と案は残っています。"
                 } else {
-                    "絵を表示できません。今の絵はそのままです。"
+                    "絵を表示できません。"
                 },
                 FontId::proportional(15.),
                 WHITE,

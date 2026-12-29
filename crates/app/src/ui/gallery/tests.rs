@@ -60,7 +60,8 @@ fn move_and_retry() {
     assert!(!path.exists());
     fs::write(&path, b"keep").unwrap();
     app.restore_work();
-    assert!(app.error.contains("もう一度"));
+    assert!(!app.error.is_empty());
+    assert!(app.gallery.removed.as_ref().unwrap().restore.is_some());
     assert_eq!(fs::read(&path).unwrap(), b"keep");
     fs::remove_file(&path).unwrap();
     app.restore_work();
@@ -161,11 +162,11 @@ fn reasons() {
     ] {
         assert_eq!(
             move_error("春", e),
-            format!("「春」をごみ箱に移せません。{why}作品は残っています。")
+            format!("「春」をごみ箱に移せません。{why}")
         );
     }
     assert_eq!(
         move_error("春", io::Error::from(io::ErrorKind::WouldBlock).into()),
-        "「春」は別のウィンドウで開いています。閉じてからごみ箱に移動してください。"
+        "「春」を別のウィンドウで閉じてからごみ箱に移動してください。"
     );
 }

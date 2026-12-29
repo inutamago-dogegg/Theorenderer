@@ -400,14 +400,6 @@ impl Doc {
                 if a.shape == "近い色" {
                     ui.add(Slider::new(&mut a.tolerance, 0..=255).text("色の差"));
                 }
-                if a.shape == "多角形" {
-                    let key = bindings::label(ui.ctx(), "close-polygon");
-                    if key.is_empty() {
-                        ui.label("最初の点を押して閉じる");
-                    } else {
-                        ui.label(format!("点を打って {key} で閉じる"));
-                    }
-                }
                 ui.horizontal_wrapped(|ui| {
                     for op in ["新しく", "足す", "引く", "重なり"] {
                         if selected || !matches!(op, "引く" | "重なり") {
@@ -418,7 +410,7 @@ impl Doc {
                 if self.editor.selection.is_some() {
                     ui.separator();
                     if self.state.drawing.area.outline.is_empty() {
-                        ui.label("範囲が空です。囲み直すか、選択解除してください。");
+                        ui.label("選択範囲を囲み直してください。");
                     } else {
                         ui.horizontal_wrapped(|ui| {
                             if raster && ui.button("中に描く").clicked() {
@@ -498,12 +490,6 @@ impl Doc {
                     }
                 });
                 if self.warping() {
-                    ui.label(match self.state.drawing.area.action {
-                        "曲げる" => "赤い点をドラッグ",
-                        "回す" => "中心を囲むようにドラッグ",
-                        "遠近" | "斜め" => "左右にドラッグ",
-                        _ => "絵の上をドラッグ",
-                    });
                     ui.horizontal_wrapped(|ui| {
                         if ui
                             .button(bindings::hint(ui.ctx(), "決定 ", "confirm-warp"))

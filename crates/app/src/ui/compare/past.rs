@@ -3,7 +3,7 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use storage::past::{Entry, Past, Reason};
 
 const READING: &str = "前の形を読んでいます…";
-const BROKEN: &str = "この前の形は読めません。今の絵はそのままです。";
+const BROKEN: &str = "この形を読み込めません。";
 type Prepared = Result<(Box<Project>, Vec<(Object, String)>), &'static str>;
 enum Work {
     List,
@@ -226,7 +226,7 @@ impl History {
             match result {
                 Ok(()) => self.restore = Some(Restore::Apply(n, prepared)),
                 Err(e) => {
-                    d.error = format!("戻す直前の形を残せないため、戻しませんでした。{e}");
+                    d.error = format!("戻す直前の形の保存に失敗しました。{e}");
                 }
             }
         }
@@ -277,7 +277,11 @@ impl History {
                         .map(|(_, s)| s.as_str())
                         .collect();
                     if !names.is_empty() {
-                        self.message.push_str(&format!("{}件の{label}は、置いてあった場面が前の形にないので、戻す直前の形に残しました。{} ",names.len(),names.join("、")));
+                        self.message.push_str(&format!(
+                            "{label}{}件　「戻す前」に保存　{} ",
+                            names.len(),
+                            names.join("、")
+                        ));
                     }
                 }
             }
@@ -351,9 +355,7 @@ impl History {
         let busy = self.restore.is_some();
         let idle = self.worker.as_ref().is_none_or(|w| !w.busy);
         if let Some(entries) = &self.entries {
-            if entries.is_empty() {
-                ui.label("まだ前の形はありません。描き進めると、ここに残ります。");
-            } else {
+            if !entries.is_empty() {
                 ScrollArea::horizontal().show_viewport(ui, |ui, rect| {
                     let stride = 190.;
                     ui.set_min_size(vec2(stride * entries.len() as f32, 130.));
@@ -413,14 +415,13 @@ impl History {
                     }
                 });
             }
-            ui.label(RichText::new(format!(
-                "前の形が使っている容量　{:.1} MB　自動で残した形は、1日たつと1時間に1つ、1週間たつと1日に1つになります。",
-                self.size as f64 / 1_000_000.
-            )).size(12.));
+            ui.label(
+                RichText::new(format!("前の形　{:.1} MB", self.size as f64 / 1_000_000.)).size(12.),
+            );
         } else if self.refresh || !idle {
             ui.label(READING);
         } else {
-            ui.label("前の形の一覧を読めません。今の絵はそのままです。");
+            ui.label("前の形の一覧を読み込めません。");
         }
         if let Some((id, label)) = chosen {
             self.selected = Some(id);
@@ -497,8 +498,6 @@ impl History {
             }
         } else if self.selected.is_some() {
             ui.label(READING);
-        } else if self.entries.as_ref().is_some_and(|v| !v.is_empty()) {
-            ui.label("見たい形を選ぶと、今の絵と並びます。");
         }
     }
 }

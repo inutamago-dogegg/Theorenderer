@@ -121,8 +121,6 @@ impl View {
                     }
                 }
                 ui.separator();
-                ui.label("キーを長押しで一時表示");
-                ui.label("絵の上で右ボタンを押す間だけ切替");
                 if ui.button("元の表示に戻す　Esc").clicked() {
                     self.reset();
                     ui.close();
@@ -243,8 +241,7 @@ impl Doc {
         );
         let texture = frames.first(mode);
         if frames.failed() {
-            self.error =
-                "見え方を変えられません。作品は残っています。Escで元の表示に戻せます。".into()
+            self.error = "表示の切り替えに失敗しました。Escで元の表示へ。".into()
         }
         self.state.compare.view.canvas = frames;
         texture.or(self.texture)
