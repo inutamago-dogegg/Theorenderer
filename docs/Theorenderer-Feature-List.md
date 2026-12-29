@@ -94,7 +94,7 @@
 | 82 | 立体の前後に絵を重ねる | 出来る | 描画道具・レイヤー | [描画](../crates/app/src/ui/tests/drawing.rs) |
 | 83 | 縦の題字を組み、選んだ語だけ整える | 出来る。部分ごとに書体や色を変え、ふりがなを付けられる | 文字・縦書き・範囲選択 | [vertical_title_keeps_the_selected_word_through_insertion_move_and_export](../crates/app/src/ui/tests/drawing.rs) |
 | 84 | PSDの層を動かし、原画の修正を取り込む | 出来る。位置とキーを残して読み直せる。[一枚にまとめる場合と色の制限](Theorenderer-Drawing.md#別のソフトで描いた絵を層ごとに動かす)がある | 画像を配置・層の右クリック「読み直す」 | [drop_move_reload_and_export_psd](../crates/app/src/ui/tests/psd.rs) |
-| 85 | 画面表示を組み立てる | 一部。帯と円の目盛り、数字、角を保つ枠、並べる枠を置き、値や絵を変える。組の並びと画面比率を試せる。操作と書き出しは確認待ち。 | 追加・画面表示、設定・作品の大きさ | [blank_to_export_with_a_keyed_meter](../crates/app/src/ui/tests/panels.rs)、[portrait_reveals_a_long_title_before_exporting_the_corrected_picture](../crates/app/src/ui/tests/fitting.rs) |
+| 85 | 画面表示を組み立てる | 一部。棒と円のゲージ、数字、枠、横に並ぶ枠を置き、値や絵を変える。組の並びと画面比率を試せる。操作と書き出しは確認待ち。 | 追加・画面表示、設定・作品の大きさ | [blank_to_export_with_a_keyed_meter](../crates/app/src/ui/tests/panels.rs)、[portrait_reveals_a_long_title_before_exporting_the_corrected_picture](../crates/app/src/ui/tests/fitting.rs) |
 | 86 | 絵や文字を立体に追従させる | 出来る。絵、文字、目印を物の上の点に付け、画面を向く、視点を向く、板から選べる。物の後ろに隠すこともできる | 層の行の右クリック・選択 | [draw_on_blank_attach_to_ball_release_undo_and_export](../crates/app/src/ui/tests/drawing.rs) |
 | 87 | 状態や登場物を入れ替えて試写する | 一部。案を切り替えて見比べられる。状態と登場物を組み替える試写は残る。 | レイヤー | [描画](../crates/app/src/ui/tests/drawing.rs) |
 | 88 | 時間の範囲と速さを決める | 出来る | 時間の帯 | [動き](../crates/app/src/ui/tests/motion.rs) |

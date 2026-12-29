@@ -435,14 +435,15 @@ impl Ask {
         if !self.target.is_empty() && (self.job.is_some() || self.latest.is_some()) {
             ui.strong(format!("送った対象　{}", self.target));
         }
-        if let Some(path) = &self.latest
-            && let Some(texture) = thumbnail(ui, &mut self.thumbnails, path)
-        {
-            let preview = ui.add(
-                Image::new(texture)
-                    .max_width(ui.available_width())
-                    .max_height(140.),
-            );
+        if let Some(path) = &self.latest {
+            // 絵が届く前から場所を取り、押そうとしたボタンを動かさない。
+            let (w, h) = d.editor.project().size();
+            let size = vec2(w as f32, h as f32);
+            let size = size * (ui.available_width() / size.x).min(140. / size.y).min(1.);
+            let (rect, preview) = ui.allocate_exact_size(size, Sense::hover());
+            if let Some(texture) = thumbnail(ui, &mut self.thumbnails, path) {
+                Image::new(texture).paint_at(ui, rect);
+            }
             #[cfg(feature = "replay")]
             crate::ui::replay::mark("返事の絵", &preview);
             let _ = preview;

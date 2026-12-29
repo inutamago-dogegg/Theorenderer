@@ -3,11 +3,11 @@ use super::*;
 use theo_core::{Content, Id as LayerId, Item, Kind, Layer, Op, Value};
 
 const PARTS: [(&str, &str); 5] = [
-    ("bar", "帯の目盛り"),
-    ("ring", "円の目盛り"),
+    ("bar", "棒ゲージ"),
+    ("ring", "円ゲージ"),
     ("number", "数字"),
-    ("frame", "角を保つ枠"),
-    ("row", "並べる枠"),
+    ("frame", "枠"),
+    ("row", "横に並ぶ枠"),
 ];
 fn kind(l: &Layer) -> &str {
     match l.values.get("panel_kind") {
@@ -281,7 +281,7 @@ impl Copy {
 
 impl Doc {
     pub(super) fn panel_menu(&mut self, ui: &mut Ui) {
-        ui.menu_button("画面表示", |ui| {
+        ui.menu_button("画面の部品", |ui| {
             for (kind, name) in PARTS {
                 if ui.button(name).clicked() {
                     let p = self.editor.project();
@@ -417,7 +417,7 @@ impl Doc {
                 let (a, b, first, second) = if kind(l) == "frame" {
                     ("ends", "sides", "上下の辺", "左右の辺")
                 } else {
-                    ("track", "fill", "枠", "満ちる部分")
+                    ("track", "fill", "枠", "中身")
                 };
                 let mut ops = Copy::take(p, l).paste(p, index + 1);
                 for (target, role, name) in [(id, a, first), (p.next_id(Kind::Layer), b, second)] {
@@ -479,7 +479,7 @@ mod tests {
     #[test]
     fn pasted_meter_follows_the_same_keys_then_can_be_edited_separately() {
         let mut e = Editor::new(Project::new("残り".into(), 160, 90).unwrap());
-        let meter = make(e.project(), "bar", "帯の目盛り").remove(0);
+        let meter = make(e.project(), "bar", "棒ゲージ").remove(0);
         let a = meter.uid().at("panel_value");
         e.manual(vec![
             Op::Layer(Box::new(meter), 1),

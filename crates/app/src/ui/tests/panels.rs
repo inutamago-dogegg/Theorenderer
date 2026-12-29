@@ -1,8 +1,8 @@
 use super::*;
 
 fn add(h: &mut H, name: &str) {
-    click(h, "新しい層の種類");
-    click(h, "画面表示");
+    click(h, "追加するレイヤーを選ぶ");
+    click(h, "画面の部品");
     click(h, name);
 }
 
@@ -31,9 +31,12 @@ fn blank_to_export_with_a_keyed_meter() {
         );
     h.state_mut().open(dir.clone());
     wait(&mut h, |s| s.doc.as_ref().is_some_and(|d| !d.refresh));
-    add(&mut h, "帯の目盛り");
+    add(&mut h, "棒ゲージ");
     let meter = doc(&h).editor.project().layers().last().unwrap().uid();
-    let at = h.get_by_label("値をここから記録").rect().left_center() - vec2(24., 0.);
+    let at = h
+        .get_by_role_and_label(accesskit::Role::SpinButton, "値")
+        .rect()
+        .center();
     let start = at - doc(&h).rect.center();
     drawing::drag(&mut h, start, start - vec2(20., 0.));
     let value = doc(&h)
@@ -86,9 +89,7 @@ fn blank_to_export_with_a_keyed_meter() {
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().export.label() == "書き出し完了"
     });
-    let image = image::open(dir.join("書き出し/作品-001/000000.png"))
-        .unwrap()
-        .into_rgba8();
+    let image = image::open(exported_still(&dir)).unwrap().into_rgba8();
     assert_ne!(image.get_pixel(100, 90), image.get_pixel(215, 90));
     assert_eq!(
         image.into_raw(),

@@ -803,7 +803,7 @@ pub(super) fn activate(d: &mut Doc, mode: usize) {
     }
 }
 pub(super) fn add_menu(d: &mut Doc, ui: &mut Ui) {
-    let button = ui.button("追加").on_hover_text("立体・画面表示を追加");
+    let button = ui.button("追加").on_hover_text("立体・画面の部品を追加");
     Popup::menu(&button)
         .id(Id::unique("scene-add"))
         .show(|ui| menu(d, ui, None));

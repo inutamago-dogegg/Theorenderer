@@ -136,6 +136,8 @@ pub fn run() -> eframe::Result {
             }
             let settings = outside::config();
             theo_core::storage::clips::configure(settings.clone());
+            // 片付けられなくても作品は作れる。次に開いた時にもう一度試す。
+            let _ = theo_core::storage::clips::tidy_cache();
             let projects = env::var_os("THEORENDERER_PROJECTS")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| {
