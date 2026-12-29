@@ -1,5 +1,6 @@
 //! 描いた視点と現在の視点の両方で手前の面だけを使う。UVは参照しない。
 use super::*;
+pub mod lines;
 use theo_core::{Item, Pixel, Project};
 pub fn scene(p: &Project, f: &Frame) -> Result<Scene> {
     use std::io::Read;
@@ -149,6 +150,9 @@ pub fn project(input: &crate::Input, item: &Item, src: &[Pixel]) -> Result<Vec<P
     let Some(id) = item.link("object") else {
         return Ok(out);
     };
+    if item.values.contains_key("faceLines") {
+        return lines::draw(input, item, id, out);
+    }
     let Some(old) = saved(item) else {
         return Ok(out);
     };

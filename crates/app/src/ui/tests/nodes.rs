@@ -14,7 +14,7 @@ fn height_menu(h: &mut H) {
     let bounds = h.ctx.content_rect();
     reveal(h, "高さ", bounds);
     h.get_by_label("高さ").click_secondary();
-    h.step();
+    h.run_steps(4);
 }
 
 #[test]
@@ -336,7 +336,10 @@ fn nodes_function_and_fade() {
         h.run_steps(4);
         let first = h.state().editor.project().layers()[0].name.clone();
         for label in ["値", "効果", "見出し", &format!("層　{first}")] {
-            h.get_by_label(label).click();
+            h.query_all_by_label(label)
+                .find(|n| n.accesskit_node().role() != eframe::egui::accesskit::Role::SpinButton)
+                .unwrap()
+                .click();
             h.run_steps(5);
         }
         assert_eq!(
@@ -1534,7 +1537,7 @@ fn join_layer_list() {
         .id
         .at("input");
     let old = doc(&h).editor.project().read_value(&input).unwrap();
-    let start = h.get_by_label("振れ幅").rect().right_center() + vec2(22., 0.);
+    let start = h.get_by_label("振れ幅").rect().center();
     p0::drag(&mut h, start, start + vec2(32., 0.));
     let before = doc(&h).editor.project().clone();
     assert_ne!(before.read_value(&input).unwrap(), old);

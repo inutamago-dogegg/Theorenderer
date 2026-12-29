@@ -59,9 +59,9 @@ pub(super) fn fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj], keys: &[&str]) {
         ui.push_id((ids, key), |ui| match &row.value {
             Color(c) => {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(row.field.label);
+                    ui.add(Label::new(row.field.label).sense(Sense::click()))
+                        .context_menu(|ui| crate::ui::nodes::drive(d, ui, row));
                     let mut rgb = [c[0] as f32, c[1] as f32, c[2] as f32];
-                    crate::ui::nodes::drive(d, ui, row);
                     if ui.color_edit_button_rgb(&mut rgb).changed() {
                         let ops: Vec<Op> = ids
                             .iter()
@@ -97,8 +97,13 @@ pub(super) fn fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj], keys: &[&str]) {
                 if matches!(ids[0].0, Kind::Material | Kind::Binding) {
                     let mut a = 1. - c[3];
                     ui.horizontal_wrapped(|ui| {
-                        ui.label("透明度");
-                        let r = ui.add(DragValue::new(&mut a).speed(0.01).range(0.0..=1.));
+                        let label = ui.label("透明度");
+                        let r = ui
+                            .add(crate::ui::widgets::number(
+                                "透明度",
+                                DragValue::new(&mut a).speed(0.01).range(0.0..=1.),
+                            ))
+                            .labelled_by(label.id);
                         if row.different[3] {
                             ui.weak("混在");
                         }
@@ -152,10 +157,7 @@ pub(super) fn fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj], keys: &[&str]) {
                         ui.weak("混在");
                     }
                     for &(v, label) in options {
-                        if ui
-                            .selectable_label(!row.mixed && current == v, label)
-                            .clicked()
-                        {
+                        if ui.choice(!row.mixed && current == v, label).clicked() {
                             set(d, ids, key, Choice(v.into()))
                         }
                     }
@@ -717,11 +719,25 @@ fn paint_sample(d: &Doc, ui: &mut Ui, id: Obj, ops: &[Op], rect: Rect) {
 }
 
 pub(super) fn tile(d: &Doc, ui: &mut Ui, id: Obj, ops: &[Op], title: &str) -> Response {
+    let width = if id.0 == Kind::Sky {
+        ((ui.max_rect().intersect(ui.clip_rect()).width() - 2. * ui.spacing().item_spacing.x - 8.)
+            / 3.)
+            .floor()
+            .clamp(32., 66.)
+    } else {
+        66.
+    };
+    // 入れ子にした枠は自分では折り返さないので、欄からはみ出す前に次の段へ送る。
+    if ui.available_size_before_wrap().x < width {
+        ui.end_row();
+    }
     ui.push_id((id, d.state.scene.scope), |ui| {
-        let (rect, r) = ui.allocate_exact_size(vec2(66., 52.), Sense::click());
+        let (rect, r) = ui.allocate_exact_size(vec2(width, 52.), Sense::click());
         r.widget_info(|| WidgetInfo::labeled(Role::Button, true, title));
         if ui.is_rect_visible(rect) {
-            let image = Rect::from_min_size(rect.min + vec2(8., 1.), vec2(50., 29.));
+            let w = (width - 4.).min(50.);
+            let image =
+                Rect::from_center_size(rect.center_top() + vec2(0., 15.5), vec2(w, w * 0.58));
             paint_sample(d, ui, id, ops, image);
             ui.painter().text(
                 rect.center_bottom() - vec2(0., 11.),

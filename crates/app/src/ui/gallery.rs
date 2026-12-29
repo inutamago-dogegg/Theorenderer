@@ -1,6 +1,7 @@
 #[cfg(test)]
 pub(super) mod tests;
 use super::*;
+use crate::ui::widgets::Choices as _;
 use std::{io, path::Path, thread};
 use works::{Entry, MoveIssue, MoveJob};
 
@@ -361,7 +362,7 @@ impl Studio {
                     // 印も押せる所も、行の端から端まで。
                     ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
                         for (n, &label) in items.iter().enumerate() {
-                            let b = ui.selectable_label(n == m.choice, label);
+                            let b = ui.choice(n == m.choice, label);
                             if n == m.choice {
                                 b.request_focus()
                             }
@@ -498,8 +499,10 @@ impl Studio {
     }
     /// 見出しと一覧の間のすき間に、知らせと「元に戻す」を出す。出ても消えても絵は動かない。
     pub(super) fn notice_row(&mut self, ui: &mut Ui, margin: f32) {
+        // 知らせが出ても消えても、下の絵の位置を変えない。
         const HEIGHT: f32 = 31.;
         let mut area = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), HEIGHT));
+        ui.add_space(HEIGHT);
         area = area.shrink2(vec2(margin, 0.));
         let removed = self.gallery.removed.as_ref();
         let (color, text) = if !self.error.is_empty()
@@ -520,7 +523,6 @@ impl Studio {
         } else {
             return;
         };
-        ui.add_space(HEIGHT);
         let mut row = ui.new_child(
             UiBuilder::new()
                 .max_rect(area)

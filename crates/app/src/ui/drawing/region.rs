@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 use theo_core::{
     Blend,
     region::{Region, Warp},
@@ -395,7 +396,7 @@ impl Doc {
                         if shape == "近い色" && !raster {
                             continue;
                         }
-                        if ui.selectable_value(&mut a.shape, shape, shape).changed() {
+                        if ui.choose(&mut a.shape, shape, shape).changed() {
                             a.path.clear();
                         }
                     }
@@ -406,7 +407,7 @@ impl Doc {
                 ui.horizontal_wrapped(|ui| {
                     for op in COMBINE {
                         if selected || !matches!(op, "引く" | "重なり") {
-                            ui.selectable_value(&mut a.combine, op, op);
+                            ui.choose(&mut a.combine, op, op);
                         }
                     }
                 });
@@ -475,7 +476,7 @@ impl Doc {
                 ui.horizontal_wrapped(|ui| {
                     for action in WARPS {
                         if ui
-                            .selectable_label(
+                            .choice(
                                 self.warping() && self.state.drawing.area.action == action,
                                 action,
                             )

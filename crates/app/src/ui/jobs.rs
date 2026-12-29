@@ -27,6 +27,12 @@ impl Progress {
 type ImportAction = Box<dyn FnOnce(&mut Doc, incoming::Input, Pos2) + Send>;
 pub(super) enum Import {
     Model,
+    Psd {
+        anchor: theo_core::Id,
+        stage: theo_core::Id,
+        group: Option<u64>,
+        ready: mpsc::Receiver<theo_core::psd::Prepared>,
+    },
     Place(ImportAction, Pos2),
     Assign(Vec<theo_core::Addr>),
 }
@@ -58,7 +64,33 @@ impl Doc {
         run: impl FnOnce(&mut Doc, incoming::Input, Pos2) + Send + 'static,
         pos: Pos2,
     ) {
+        if kind == "image" && incoming::is_psd(&path) {
+            self.import_psd(path, None);
+            return;
+        }
         self.import_checked(path, kind, Import::Place(Box::new(run), pos), |_| Ok(()))
+    }
+    pub(super) fn import_psd(&mut self, path: PathBuf, group: Option<u64>) {
+        let layer = &self.editor.project().layers()[self.selected_index()];
+        let (tx, ready) = mpsc::channel();
+        let action = Import::Psd {
+            anchor: layer.uid(),
+            stage: layer.stage,
+            group,
+            ready,
+        };
+        let root = self.path.clone();
+        self.enqueue("PSD", Some(action), move |progress| {
+            let doc =
+                theo_core::psd::read(path.clone(), progress.stop.clone()).map_err(str::to_owned)?;
+            let prepared = doc
+                .prepare(path, &root, render::lettering::encode, |v| {
+                    progress.report("PSD", Some(v))
+                })
+                .map_err(|e| e.to_string())?;
+            tx.send(prepared).map_err(|_| "中止".to_owned())?;
+            Ok(Vec::new())
+        });
     }
     pub(super) fn import_checked(
         &mut self,
@@ -133,7 +165,11 @@ impl Doc {
             return;
         }
         ctx.request_repaint_after(Duration::from_millis(100));
-        if self.previewing() || self.painting || self.state.owner.is_some() {
+        if self.previewing()
+            || self.painting
+            || self.state.drawing.drag.is_some()
+            || self.state.owner.is_some()
+        {
             return;
         }
         for i in (0..self.jobs.len()).rev() {
@@ -152,6 +188,28 @@ impl Doc {
                     self.error = format!("「{name}」の反映に失敗しました。別の作品を開いています。")
                 }
                 Ok(mut ops) => {
+                    if let Some(Import::Psd {
+                        anchor,
+                        stage,
+                        group,
+                        ready,
+                    }) = &job.import
+                    {
+                        let result = ready
+                            .try_recv()
+                            .map_err(|_| "PSD を開けません。")
+                            .and_then(|data| data.apply(&mut self.editor, *stage, *anchor, *group));
+                        match result {
+                            Ok(()) => {
+                                self.changed();
+                                if group.is_none() {
+                                    self.draw_tool("選択");
+                                }
+                            }
+                            Err(e) => self.error = e.into(),
+                        }
+                        continue;
+                    }
                     // 同時に始めた取り込みでも、確定の順に未使用の番号を割り当てる。
                     let imported = if let (Some(action), [Op::Imported(item, _)]) =
                         (job.import.take(), ops.as_mut_slice())
@@ -159,6 +217,7 @@ impl Doc {
                         item.id = self.editor.project().next_id(theo_core::Kind::Asset);
                         let id = item.id;
                         match action {
+                            Import::Psd { .. } => unreachable!(),
                             Import::Model => {
                                 scene::place_model(self, ops);
                                 continue;
@@ -197,6 +256,17 @@ impl Doc {
         for job in &self.jobs {
             let (name, fraction) = job.progress.status.lock().unwrap().clone();
             ui.horizontal(|ui| {
+                if matches!(&job.import, Some(Import::Psd { .. })) {
+                    ui.add(
+                        ProgressBar::new(fraction.unwrap_or(0.15))
+                            .desired_width(140.)
+                            .animate(true),
+                    );
+                    if ui.button("中止").clicked() {
+                        job.progress.stop.store(true, Ordering::Relaxed);
+                    }
+                    return;
+                }
                 ui.label(format!("{name}　{}秒", job.start.elapsed().as_secs()));
                 if let Some(v) = fraction {
                     ui.add(ProgressBar::new(v).desired_width(110.).show_percentage());

@@ -17,7 +17,7 @@ enum Event {
     Done(Result<ai::Answer, ai::Failure>),
 }
 const SCOPES: [(bool, &str); 2] = [(false, "選んだ所"), (true, "舞台全体")];
-const ADOPTION: [(bool, &str); 2] = [(false, "確かめてから採る"), (true, "自動で本編に採る")];
+const ADOPTION: [(bool, &str); 2] = [(false, "確かめてから採用"), (true, "自動で本編に採用")];
 const THREADS: [&str; 3] = ["今回だけ", "新しい会話", "前の続き"];
 const OPTIONS: &str = "送るものを選ぶ";
 pub(super) fn choices_for(d: &Doc, out: &mut commands::Choices) {
@@ -479,7 +479,7 @@ impl Ask {
             Ok(r) => self.report = r,
         }
         if !self.report.conflicts.is_empty() {
-            self.message = "待つ間に変えた所があります。どちらを採りますか？".into();
+            self.message = "待つ間に変えた所があります。どちらを採用しますか？".into();
             return;
         }
         if let Some(id) = self.report.variant {
@@ -502,7 +502,7 @@ impl Ask {
                 match d.editor.accept_together(&BTreeMap::from([(id, selected)])) {
                     Ok(()) => {
                         d.changed();
-                        self.message = "本編に自動で採用".into();
+                        self.message = "自動で本編に採用".into();
                     }
                     Err(e) => self.message = e.to_string(),
                 }

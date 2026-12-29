@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 use std::io;
 mod job;
 mod picture;
@@ -234,7 +235,7 @@ impl PanelState {
         match self.job.as_ref().map(|j| &j.result) {
             Some(None) => "書き出し中",
             Some(Some(Err(_))) => "書き出し中断",
-            Some(Some(Ok(()))) => "書き出し完了",
+            Some(Some(Ok(_))) => "書き出し完了",
             None => "書き出す",
         }
     }
@@ -262,7 +263,7 @@ impl PanelState {
                 });
                 return;
             }
-            Some(Ok(())) => {
+            Some(Ok(saved)) => {
                 let file = if job.movie {
                     "作品.mp4"
                 } else {
@@ -274,21 +275,28 @@ impl PanelState {
                         Label::new(file).truncate(),
                     )
                     .on_hover_text(file);
-                    for (action, path) in [
-                        ("見る", job.dir.join(file)),
-                        ("フォルダを開く", job.dir.clone()),
-                    ] {
-                        if ui.button(action).clicked() {
-                            let cmd = if cfg!(windows) {
-                                "explorer.exe"
-                            } else if cfg!(target_os = "macos") {
-                                "open"
-                            } else {
-                                "xdg-open"
-                            };
-                            if let Err(e) = std::process::Command::new(cmd).arg(path).spawn() {
-                                self.output_error = format!("保存先を開けません。{}", reason(&e));
-                            }
+                    if ui.button("見る").clicked() {
+                        let path = saved.clone().unwrap_or_else(|| job.dir.join(file));
+                        const FAILURE: &str =
+                            "ファイルを開けません。既定のアプリを確認してください。";
+                        self.output_error = if !path.is_file() {
+                            "書き出したファイルが見つかりません。".into()
+                        } else if crate::launch::launch(&path, FAILURE).is_err() {
+                            FAILURE.into()
+                        } else {
+                            String::new()
+                        };
+                    }
+                    if ui.button("フォルダを開く").clicked() {
+                        let cmd = if cfg!(windows) {
+                            "explorer.exe"
+                        } else if cfg!(target_os = "macos") {
+                            "open"
+                        } else {
+                            "xdg-open"
+                        };
+                        if let Err(e) = std::process::Command::new(cmd).arg(&job.dir).spawn() {
+                            self.output_error = format!("保存先を開けません。{}", reason(&e));
                         }
                     }
                 });
@@ -431,14 +439,13 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
         state.media.known.retain(|_, len| len.is_some());
         return;
     }
-    let panel_width = (ctx.content_rect().right() - d.rect.right() - 26.).clamp(170., 298.);
+    let panel_width = (ctx.content_rect().right() - d.rect.right() - 26.).clamp(140., 298.);
     if !state.settings_open() {
         state.picture = Default::default();
         Area::new(Id::unique("export-progress"))
             .anchor(Align2::RIGHT_TOP, vec2(-2., 48.))
             .show(ctx, |ui| {
                 Frame::window(ui.style()).show(ui, |ui| {
-                    flat_controls(ui);
                     ui.set_width(panel_width);
                     state.progress(ui);
                 });
@@ -476,7 +483,6 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
         ))
         .vscroll(true)
         .show(ctx, |ui| {
-            flat_controls(ui);
             ui.set_width(panel_width);
             ui.spacing_mut().item_spacing.x = 3.;
             ui.spacing_mut().interact_size.x = 30.;
@@ -490,7 +496,7 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                     ui.label("種類");
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         for (kind, label, _) in FORMATS {
-                            ui.selectable_value(&mut opt.kind, kind, label);
+                            ui.choose(&mut opt.kind, kind, label);
                         }
                     });
                 });
@@ -512,51 +518,47 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                     let before = [opt.start, opt.end];
                     let mut dragging = false;
                     row(ui, "始まり", |ui| {
-                        let response = ui.add(
+                        let response = ui.add(widgets::number(
+                            "書き出しの始まり",
                             DragValue::new(&mut opt.start)
                                 .speed(0.01)
                                 .clamp_existing_to_range(false)
                                 .range(0.0..=86400.)
                                 .suffix(" 秒"),
-                        );
+                        ));
                         dragging |= response.dragged();
                         if state.requested == Some("start") {
                             response.request_focus();
                             state.requested = None;
                         }
-                        ui.ctx().accesskit_node_builder(response.id, |n| {
-                            n.set_label("書き出しの始まり")
-                        });
                     });
                     row(ui, "終わり", |ui| {
-                        let response = ui.add(
+                        let response = ui.add(widgets::number(
+                            "書き出しの終わり",
                             DragValue::new(&mut opt.end)
                                 .speed(0.01)
                                 .clamp_existing_to_range(false)
                                 .range(0.0..=86400.)
                                 .suffix(" 秒"),
-                        );
+                        ));
                         dragging |= response.dragged();
                         if state.requested == Some("end") {
                             response.request_focus();
                             state.requested = None;
                         }
-                        ui.ctx().accesskit_node_builder(response.id, |n| {
-                            n.set_label("書き出しの終わり")
-                        });
                     });
                     row(ui, "範囲", |ui| {
                         if let Ok(n) = opt.count() {
-                            ui.label(n.to_string());
+                            ui.label(format!("{n} 枚"));
                         }
-                        let fps =
-                            ui.add(DragValue::new(&mut opt.fps).range(1..=120).suffix(" 枚/秒"));
+                        let fps = ui.add(widgets::number(
+                            "1秒あたりの枚数",
+                            DragValue::new(&mut opt.fps).range(1..=120).suffix(" 枚/秒"),
+                        ));
                         if state.requested == Some("fps") {
                             fps.request_focus();
                             state.requested = None;
                         }
-                        ui.ctx()
-                            .accesskit_node_builder(fps.id, |n| n.set_label("1秒あたりの枚数"));
                     });
                     if missing {
                         ui.label("資料の長さを読み取れません。");
@@ -583,28 +585,30 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                     if ui.button("原寸").clicked() {
                         opt.size = p.size();
                     }
-                    let height = ui.add(DragValue::new(&mut opt.size.1).range(1..=8192));
+                    let height = ui.add(widgets::number(
+                        "書き出しの高さ",
+                        DragValue::new(&mut opt.size.1).range(1..=8192),
+                    ));
                     if state.requested == Some("size.1") {
                         height.request_focus();
                         state.requested = None;
                     }
-                    ui.ctx()
-                        .accesskit_node_builder(height.id, |n| n.set_label("書き出しの高さ"));
                     ui.label("×");
-                    let width = ui.add(DragValue::new(&mut opt.size.0).range(1..=8192));
+                    let width = ui.add(widgets::number(
+                        "書き出しの幅",
+                        DragValue::new(&mut opt.size.0).range(1..=8192),
+                    ));
                     if state.requested == Some("size.0") {
                         width.request_focus();
                         state.requested = None;
                     }
-                    ui.ctx()
-                        .accesskit_node_builder(width.id, |n| n.set_label("書き出しの幅"));
                 });
                 row(ui, "背景", |ui| {
                     let movie = opt.kind == Kind::Movie;
                     let mut white = movie || opt.white;
-                    ui.selectable_value(&mut white, true, "白");
+                    ui.choose(&mut white, true, "白");
                     ui.add_enabled_ui(!movie, |ui| {
-                        ui.selectable_value(&mut white, false, "透明");
+                        ui.choose(&mut white, false, "透明");
                     });
                     if !movie {
                         opt.white = white;
@@ -652,7 +656,7 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                         if ui
                             .horizontal(|ui| {
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    dark_button(ui, "書き出す").clicked()
+                                    primary(ui, "書き出す").clicked()
                                 })
                                 .inner
                             })

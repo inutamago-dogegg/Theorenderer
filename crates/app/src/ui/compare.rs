@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 use std::collections::{BTreeMap, BTreeSet};
 use theo_core::{Addr, Grant, Id as Object, Item, Kind, Op, Origin, Value, fields};
 mod ask;
@@ -7,15 +8,6 @@ mod pictures;
 pub(super) use ask::{ask_frame, consult};
 mod view;
 type Picks = BTreeMap<Object, BTreeSet<u64>>;
-
-fn choice_text(selected: bool, label: impl Into<String>) -> RichText {
-    let text = RichText::new(label);
-    if selected {
-        text.color(Color32::WHITE)
-    } else {
-        text
-    }
-}
 
 #[derive(Default)]
 pub(super) struct State {
@@ -53,6 +45,20 @@ pub(super) fn register(r: &mut Registry) {
         screen: Some("compare"),
         key: None,
         run: |d| d.state.compare.overlay(),
+    });
+    r.command(registry::Command {
+        id: "compare.pair",
+        name: "左右に並べる",
+        screen: Some("compare"),
+        key: None,
+        run: |d| d.state.compare.pictures.side_by_side(),
+    });
+    r.command(registry::Command {
+        id: "compare.wipe",
+        name: "境目を動かす",
+        screen: Some("compare"),
+        key: None,
+        run: |d| d.state.compare.pictures.boundary(),
     });
     r.command(registry::Command {
         id: "compare.ask",
@@ -226,15 +232,12 @@ impl State {
         if self.active.is_some() {
             self.pictures.review(self.view.reviewing());
             self.pictures.controls(ui, self.view.mode().small());
-            if ui
-                .selectable_label(self.pictures.flip, "重ねて切り替え")
-                .clicked()
-            {
+            if ui.choice(self.pictures.flip, "重ねて切り替え").clicked() {
                 self.overlay();
             }
             if self.pictures.flip {
-                ui.selectable_value(&mut self.pictures.original_only, true, "本編");
-                ui.selectable_value(&mut self.pictures.original_only, false, "案");
+                ui.choose(&mut self.pictures.original_only, true, "本編");
+                ui.choose(&mut self.pictures.original_only, false, "案");
             }
         }
     }
@@ -287,7 +290,7 @@ impl State {
                             title += &format!("  ({})", set.len())
                         }
                         let selected = self.active == Some(id);
-                        let tab = ui.selectable_label(selected, choice_text(selected, title));
+                        let tab = ui.choice(selected, title);
                         let menu_id = Popup::default_response_id(&tab);
                         if selected && std::mem::take(&mut self.menu_requested) {
                             tab.scroll_to_me(None);
@@ -325,9 +328,9 @@ impl State {
                                 self.copy_variant(d, &p, id);
                                 ui.close();
                             }
-                            let discard = ui.button(DISCARD);
+                            let discard = ui.button("捨てる");
                             #[cfg(feature = "replay")]
-                            replay::mark("案を捨てる", &discard);
+                            replay::mark("捨てる", &discard);
                             if discard.clicked() {
                                 d.apply_ops(vec![Op::Remove(id)]);
                             }
@@ -399,13 +402,14 @@ impl State {
                 }
                 let mut time = d.editor.project().workspace.time;
                 if ui
-                    .add(
+                    .add(crate::ui::widgets::number(
+                        "時刻",
                         DragValue::new(&mut time)
                             .range(0.0..=86400.)
                             .speed(0.01)
                             .fixed_decimals(2)
                             .suffix(" 秒"),
-                    )
+                    ))
                     .changed()
                 {
                     motion::seek(d, time);
@@ -499,7 +503,7 @@ impl State {
                         .filter(|x| x.stage.is_none() || x.stage == Some(stage))
                         .map(|x| x.id),
                     ) {
-                        if ui.selectable_value(&mut target, x, name(p, x)).clicked() {
+                        if ui.choose(&mut target, x, name(p, x)).clicked() {
                             d.select([x]);
                         }
                     }
@@ -580,12 +584,10 @@ fn control(ui: &mut Ui, f: &fields::Field, v: &mut Value, title: &str) -> bool {
         Value::Bool(x) => ui.checkbox(x, title).changed(),
         Value::Number(x) if f.name == "opacity" && f.kind == Kind::Layer => {
             let mut percent = (*x * 100. / 255.).round();
-            let slider = ui.add(
-                Slider::new(&mut percent, 0.0..=100.)
-                    .integer()
-                    .suffix("%")
-                    .text(title),
-            );
+            let label = ui.label(title);
+            let slider = ui
+                .add(Slider::new(&mut percent, 0.0..=100.).integer().suffix("%"))
+                .labelled_by(label.id);
             #[cfg(feature = "replay")]
             replay::mark("案の濃さ", &slider);
             let changed = slider.changed();
@@ -600,7 +602,9 @@ fn control(ui: &mut Ui, f: &fields::Field, v: &mut Value, title: &str) -> bool {
             if let Some((a, b)) = f.range {
                 drag = drag.range(a..=b)
             }
-            ui.add(drag).labelled_by(label.id).changed()
+            ui.add(crate::ui::widgets::number(title, drag))
+                .labelled_by(label.id)
+                .changed()
         }
         Value::Color(x) => {
             ui.label(title);
@@ -624,10 +628,7 @@ fn control(ui: &mut Ui, f: &fields::Field, v: &mut Value, title: &str) -> bool {
                 ("Screen", "スクリーン"),
             ] {
                 let selected = x == key;
-                if ui
-                    .selectable_label(selected, choice_text(selected, text))
-                    .clicked()
-                {
+                if ui.choice(selected, text).clicked() {
                     *x = key.into();
                     changed = true
                 }
@@ -642,7 +643,12 @@ fn axes(ui: &mut Ui, title: &str, x: &mut [f64]) -> bool {
     ui.label(title);
     let mut changed = false;
     for (n, axis) in x.iter_mut().zip(["X", "Y", "Z"]) {
-        changed |= ui.add(DragValue::new(n).prefix(axis).speed(0.05)).changed();
+        changed |= ui
+            .add(crate::ui::widgets::number(
+                format!("{title} {axis}"),
+                DragValue::new(n).prefix(axis).speed(0.05),
+            ))
+            .changed();
     }
     changed
 }
@@ -778,14 +784,14 @@ impl State {
         ui.horizontal_wrapped(|ui| {
             ui.strong("変えた所");
             if ui
-                .add_enabled(!self.picks.is_empty(), Button::new("選んだ所を採る"))
+                .add_enabled(!self.picks.is_empty(), Button::new("選択した変更を採用"))
                 .clicked()
             {
                 take = Some(self.picks.clone())
             }
-            let accept = ui.add_enabled(!all.is_empty(), Button::new("この案を全部採る"));
+            let accept = ui.add_enabled(!all.is_empty(), Button::new("すべて採用"));
             #[cfg(feature = "replay")]
-            crate::ui::replay::mark("この案を全部採る", &accept);
+            crate::ui::replay::mark("すべて採用", &accept);
             if accept.clicked() {
                 take = Some(Picks::from([(id, all.clone())]))
             }
@@ -882,7 +888,7 @@ impl State {
                                 && !row.operations.is_empty();
                             let response = if row.operations.is_empty() {
                                 let selected = self.focus.as_ref() == Some(a);
-                                ui.selectable_label(selected, choice_text(selected, &caption))
+                                ui.choice(selected, caption.as_str())
                             } else {
                                 ui.checkbox(&mut checked, caption.as_str())
                             };

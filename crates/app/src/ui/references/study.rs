@@ -138,6 +138,12 @@ impl Study {
             stamp.1 = revision;
         }
     }
+    pub(super) fn view(&mut self, mode: usize) {
+        self.next_mode = Some(mode);
+        if mode == 5 {
+            self.tab = 0;
+        }
+    }
     pub(super) fn enclosed(&mut self) {
         self.clear();
         self.part = true;
@@ -294,10 +300,7 @@ pub(super) fn actions(s: &mut State, ui: &mut Ui) {
             },
             |ui| {
                 for (value, label) in [(false, "全体"), (true, "囲んだ所")] {
-                    if ui
-                        .selectable_value(&mut s.study.part, value, label)
-                        .changed()
-                    {
+                    if ui.choose(&mut s.study.part, value, label).changed() {
                         s.study.clear();
                         ui.close();
                     }
@@ -327,7 +330,7 @@ pub(super) fn actions(s: &mut State, ui: &mut Ui) {
     }
     ui.menu_button("見方を変える", |ui| {
         for (j, label) in VIEWS.iter().enumerate() {
-            if ui.selectable_value(&mut s.compare, j, *label).clicked() {
+            if ui.choose(&mut s.compare, j, *label).clicked() {
                 ui.close();
             }
         }
@@ -336,7 +339,7 @@ pub(super) fn actions(s: &mut State, ui: &mut Ui) {
             if mode == 4 && f.duration == 0. {
                 continue;
             }
-            if ui.selectable_label(s.study.mode == mode, label).clicked() {
+            if ui.choice(s.study.mode == mode, label).clicked() {
                 s.study.next_mode = Some(mode);
                 ui.close();
             }
@@ -374,12 +377,13 @@ pub(super) fn controls(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
             ui.label("作品の時刻");
             let mut t = d.editor.project().workspace.time;
             if ui
-                .add(
+                .add(crate::ui::widgets::number(
+                    "作品の時刻",
                     DragValue::new(&mut t)
                         .speed(0.01)
                         .range(0.0..=86400.)
                         .suffix(" 秒"),
-                )
+                ))
                 .changed()
             {
                 d.editor.workspace().time = t;
@@ -398,7 +402,6 @@ pub(super) fn controls(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
                 pair = true;
                 study.tab = 4;
             }
-            ui.label("右の絵をクリックして作り方をたどる");
         });
     }
     if let Some(mode) = start {
@@ -426,12 +429,7 @@ pub(super) fn controls(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
             });
         }
     }
-    if study.mirrored() {
-        ui.weak("左右反転中です。色を拾うときや囲むときは元の絵に戻してください。");
-    }
-    if study.mode == 4 {
-        ui.weak("明るい所は次のコマとの差です。カメラの動きも含みます。");
-    }
+
     if !study.msg.is_empty() {
         ui.label(&study.msg);
     }
@@ -451,14 +449,11 @@ pub(super) fn results(d: &mut Doc, s: &mut State, ui: &mut Ui) {
     }
     if study.tab != 4 {
         ui.horizontal_wrapped(|ui| {
-            if s.writing {
-                ui.visuals_mut().selection.bg_fill = Color32::from_gray(88);
-            }
             for (j, l) in ["配色を見る", "光を見る", "構図を見る", "質感を見る"]
                 .iter()
                 .enumerate()
             {
-                ui.selectable_value(&mut study.tab, j, *l);
+                ui.choose(&mut study.tab, j, *l);
             }
             if study.tab != 3 && (study.tab == 0 || out.right.is_some()) {
                 trial::choices(d, ui, out, study.tab, &mut study.msg);

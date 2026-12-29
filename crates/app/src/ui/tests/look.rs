@@ -167,7 +167,7 @@ fn look_export_a_picture() {
     assert!(!dest.is_dir());
     both(&mut h, "export-error");
     fs::remove_file(&dest).unwrap();
-    click(&mut h, "書き出す");
+    scroll_click(&mut h, "書き出す");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().export.label() == "書き出し完了"
     });
@@ -184,11 +184,73 @@ fn look_export_a_picture() {
     both(&mut h, "progress");
 }
 
-fn picture() -> H {
+#[test]
+fn look_coast_object_and_light() {
     let base = root();
-    let path = base.join("赤い帆");
+    let path = base.join("海辺と天窓");
+    let project = render::scene::coast::coast("海辺と天窓".into()).unwrap();
+    let sun = project.items(theo_core::Kind::Object)
+        .find(|i| matches!(i.values.get("name"), Some(theo_core::Value::Text(name)) if name == "朱色の太陽"))
+        .unwrap().id;
     storage::Writer::new(path.clone())
-        .submit(&harbor("赤い帆", 0), Mode::Create)
+        .submit(&project, Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let state = p0::screen_state();
+    let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state.clone());
+    let mut app = Studio::new(base.join("config"), base, Some(state));
+    app.capture_location = true;
+    app.open(path);
+    let d = app.doc.as_mut().unwrap();
+    d.state.screen = Some("scene");
+    d.select([sun]);
+    let mut h = Harness::builder()
+        .renderer(gpu)
+        .with_theme(Theme::Light)
+        .with_context_setup(style)
+        .with_size(vec2(1280., 800.))
+        .build_ui_state(studio_ui, app);
+    h.step();
+    idle(&mut h);
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/scene");
+    fs::create_dir_all(&out).unwrap();
+    for (tab, stem) in [("配置", "coast"), ("光と空", "light"), ("材質", "surface")] {
+        h.get_by_label(tab).click();
+        h.step();
+        for (size, suffix) in [(vec2(1280., 800.), "1280"), (vec2(860., 600.), "820")] {
+            h.set_size(size);
+            h.hover_at(pos2(4., 4.));
+            h.step();
+            wait(&mut h, |s| {
+                s.doc
+                    .as_ref()
+                    .is_some_and(|d| d.rect.is_positive() && !d.previewing())
+            });
+            assert!(doc(&h).error.is_empty(), "{}", doc(&h).error);
+            let _ = h.run_ok();
+            assert!(
+                Rect::from_min_size(Pos2::ZERO, size).contains_rect(h.get_by_label(tab).rect())
+            );
+            assert_eq!(doc(&h).selection(), [sun]);
+            drain(&h);
+            h.render()
+                .unwrap()
+                .save(out.join(format!("{stem}-{suffix}.png")))
+                .unwrap();
+        }
+    }
+}
+
+fn picture() -> H {
+    picture_for(harbor("赤い帆", 0))
+}
+
+fn picture_for(project: Project) -> H {
+    let base = root();
+    let path = base.join(&project.name);
+    storage::Writer::new(path.clone())
+        .submit(&project, Mode::Create)
         .recv()
         .unwrap()
         .unwrap();
@@ -282,4 +344,48 @@ fn look_repair_unusable_reply() {
     h.get_by_label("AIからの返事");
     h.get_by_label("返事を貼り付ける").scroll_to_me();
     both(&mut h, "reply-error");
+}
+
+#[test]
+fn look_sparks_from_blank_to_png() {
+    let mut h = picture_for(Project::new("飛沫".into(), 320, 200).unwrap());
+    command(&mut h, "火の粉");
+    wait(&mut h, |s| {
+        s.doc
+            .as_ref()
+            .is_some_and(|d| d.spark_selected() && !d.refresh)
+    });
+    let value = |h: &H, key: &str| {
+        let d = doc(h);
+        d.editor.project().layers()[d.selected_index()].values[key]
+            .number()
+            .unwrap()
+    };
+    let center = doc(&h).rect.center();
+    p0::drag(&mut h, center - vec2(0., 55.), center + vec2(46., -45.));
+    assert!((value(&h, "spark_angle") + 45.).abs() < 3.);
+    ctrl(&mut h, Key::Z);
+    assert_eq!(value(&h, "spark_angle"), -90.);
+    assert_eq!(value(&h, "spark_speed"), 160.);
+    p0::drag(&mut h, center - vec2(0., 55.), center + vec2(46., -45.));
+    let at = h
+        .query_all_by_label("毎秒の数")
+        .map(|n| n.rect())
+        .max_by(|a, b| a.left().total_cmp(&b.left()))
+        .unwrap()
+        .center();
+    p0::drag(&mut h, at, at + vec2(28., 0.));
+    assert!(value(&h, "spark_rate") > 80.);
+    let first = render::png(doc(&h).editor.project(), 0.).unwrap();
+    crate::ui::motion::seek(h.state_mut().doc.as_mut().unwrap(), 0.2);
+    wait(&mut h, |s| s.doc.as_ref().is_some_and(|d| !d.refresh));
+    both(&mut h, "sparks");
+    let p = doc(&h).editor.project();
+    let bytes = render::png(p, p.workspace.time).unwrap();
+    assert_ne!(first, bytes);
+    fs::write(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/look/sparks.png"),
+        bytes,
+    )
+    .unwrap();
 }

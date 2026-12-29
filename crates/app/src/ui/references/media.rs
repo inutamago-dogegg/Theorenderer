@@ -13,7 +13,6 @@ pub(super) enum Loaded {
     Mismatch,
     Work(Vec<Op>, String),
     WorkError,
-    Shelf(io::Result<()>),
     Visibility(io::Result<()>),
     None,
 }
@@ -395,17 +394,7 @@ pub(super) fn poll(d: &mut Doc, ui: &Ui) {
 
     match s_job(&mut d.state.references) {
         Some(Loaded::None) => (),
-Some(Loaded::Shelf(result))=>{
-let s=&mut d.state.references;
-if result.is_ok(){
-s.shelf=None;
-s.listing=None;
-s.other.clear();
-s.thumbs=Default::default();
-s.message="終了するまで選んだ資料棚を使います".into();
-}else{s.message="選んだ資料棚を開けません".into();}
-ui.ctx().request_repaint();
-},
+
         Some(Loaded::Song(result, _)) => match result {
             Ok(add) if add.fits(d.editor.project()) => {
                 let id = add.item.id;
@@ -575,7 +564,7 @@ pub(super) fn original(d: &Doc, s: &mut State, i: &Item, ui: &mut Ui) {
             n.to_string_lossy()
                 .ends_with(|ch: char| ch.is_ascii_digit())
         })
-        && ui.small_button("連番として追加").clicked()
+        && ui.button("連番として追加").clicked()
     {
         let progress = Progress::start(&mut s.imports);
         s.pending.push_back(sequence(progress, p.into()));
@@ -584,7 +573,7 @@ pub(super) fn original(d: &Doc, s: &mut State, i: &Item, ui: &mut Ui) {
         ui.label("原本が見つかりません。写しと記録は残っています。");
     }
 
-    if ui.small_button("原本を選び直す").on_hover_text(p).clicked() {
+    if ui.button("原本を選び直す").on_hover_text(p).clicked() {
         let id = i.id;
         let sequence = text(i, "type") == "sequence";
         let ids = if sequence {

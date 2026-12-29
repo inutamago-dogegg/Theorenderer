@@ -9,6 +9,7 @@ pub(super) enum LayerAction {
 }
 
 use super::*;
+use crate::ui::widgets::Choices as _;
 pub(super) use brushes::wheel;
 mod canal;
 mod cels;
@@ -92,6 +93,7 @@ use theo_core::{
 #[derive(Default)]
 pub(super) struct State {
     caption: Option<cels::Caption>,
+    caption_drafts: Vec<cels::Caption>,
     area: region::Area,
     sample_at: Option<(u32, u32)>,
     lettering: lettering::State,
@@ -182,7 +184,8 @@ impl Doc {
         let p = self.editor.project();
         let zoom = image.width() * scale / p.size().0 as f32;
         let clip = image.intersect(painter.clip_rect());
-        if p.layers().iter().any(geo::moving)
+        if p.layers().iter().any(theo_core::sparks::enabled)
+            || p.layers().iter().any(geo::moving)
             || p.items(Kind::Paint).next().is_some()
             || self.previewing()
             || zoom <= 1.001
@@ -233,7 +236,7 @@ impl Doc {
 }
 
 impl Doc {
-    fn draw_tool(&mut self, mode: &'static str) {
+    pub(super) fn draw_tool(&mut self, mode: &'static str) {
         self.tool(Key::B);
         self.state.drawing.mode = mode;
     }
@@ -419,6 +422,7 @@ impl Doc {
             self.add_drawing_layer(!is_vec);
             ui.close();
         }
+        self.spark_menu(ui);
         self.place_photo_button(ui);
         self.part_add(ui);
         self.cel_add(ui);
@@ -441,6 +445,18 @@ impl Doc {
         let layer = &self.editor.project().layers()[self.selected_index()];
         let id = layer.uid();
         let raster = layer.content == Content::Raster;
+        if let Some(source) = layer
+            .extra
+            .get("psdSource")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            && let Some(group) = layer.extra.get("psdGroup").and_then(|v| v.as_u64())
+        {
+            let path = PathBuf::from(source);
+            out.selected("読み直す", "PSD 再読込", move |d| {
+                d.import_psd(path, Some(group))
+            });
+        }
         if raster || vector(layer).is_some() {
             out.selected(
                 "複製",
@@ -513,7 +529,7 @@ impl Doc {
                     (Erase::Crossing, "交点まで"),
                     (Erase::Touch, "なぞった所"),
                 ] {
-                    ui.selectable_value(&mut self.state.drawing.erase, m, label);
+                    ui.choose(&mut self.state.drawing.erase, m, label);
                 }
             });
             return true;
@@ -759,15 +775,19 @@ impl Doc {
         ui.horizontal_wrapped(|ui| {
             for (i, label) in ["幅 ", "高さ "].into_iter().enumerate() {
                 if size[i] > 0. {
-                    ui.add(
+                    ui.add(crate::ui::widgets::number(
+                        label,
                         DragValue::new(&mut new_size[i])
                             .prefix(label)
                             .range(0.1..=65536.),
-                    );
+                    ));
                 }
             }
             if let Some(r) = &mut l.style.rectangle {
-                ui.add(DragValue::new(r).prefix("角丸 ").range(0.0..=65536.));
+                ui.add(crate::ui::widgets::number(
+                    "角丸",
+                    DragValue::new(r).prefix("角丸 ").range(0.0..=65536.),
+                ));
             }
         });
         let rounded = lines[n].style.rectangle != l.style.rectangle;
@@ -776,7 +796,10 @@ impl Doc {
             ui.horizontal_wrapped(|ui| {
                 let mut width = l.points[0].width;
                 if ui
-                    .add(DragValue::new(&mut width).prefix("線幅 ").range(0.0..=300.))
+                    .add(crate::ui::widgets::number(
+                        "線幅",
+                        DragValue::new(&mut width).prefix("線幅 ").range(0.0..=300.),
+                    ))
                     .changed()
                 {
                     for pt in &mut l.points {
@@ -1069,7 +1092,7 @@ impl Doc {
             return true;
         };
         if layer.id != d.layer {
-            state.drag = None;
+            self.finish_vector();
             return true;
         }
         let delta = geo::sub(xy, d.last);
@@ -1143,21 +1166,45 @@ impl Doc {
             ));
         }
         if !down {
-            let d = state.drag.take().unwrap();
-            if matches!(d.action, Action::Draw) && !mode.is_empty() && d.start == xy {
-                return true;
-            }
-            let selected = matches!(d.action, Action::Draw).then(|| d.lines.last().unwrap().id);
-            if lines.is_some() {
-                self.save_lines(d.lines)
-            } else {
-                self.new_vector(d.lines)
-            }
-            if let Some(id) = selected {
-                self.state.drawing.selected = Some((self.editor.project().workspace.selected, id))
-            }
+            self.finish_vector();
         }
         true
+    }
+
+    pub(super) fn finish_vector(&mut self) {
+        let Some(d) = self.state.drawing.drag.take() else {
+            return;
+        };
+        if matches!(d.action, Action::Draw)
+            && !self.state.drawing.mode.is_empty()
+            && d.start == d.last
+        {
+            return;
+        }
+        let Some(layer) = self
+            .editor
+            .project()
+            .layers()
+            .iter()
+            .find(|l| l.id == d.layer)
+        else {
+            return;
+        };
+        let existing = vector(layer).is_some();
+        let previous = self.editor.project().workspace.selected;
+        self.editor.workspace().selected = d.layer;
+        let selected = matches!(d.action, Action::Draw).then(|| d.lines.last().unwrap().id);
+        if existing {
+            self.save_lines(d.lines)
+        } else {
+            self.new_vector(d.lines)
+        }
+        if let Some(id) = selected {
+            self.state.drawing.selected = Some((self.editor.project().workspace.selected, id))
+        }
+        if previous != d.layer {
+            self.editor.workspace().selected = previous;
+        }
     }
 }
 

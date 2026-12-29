@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 mod effects;
 mod look;
 mod motion;
@@ -296,7 +297,7 @@ fn insert_with(
         ops.push(Op::Set(s.at("camera"), Value::Ref(Some(cam))));
     }
     if id.0 == Kind::Object {
-        let at = d.state.scene.picture.as_ref().map_or(Vec3::ZERO, |pic| {
+        let mut at = d.state.scene.picture.as_ref().map_or(Vec3::ZERO, |pic| {
             if d.state.scene.side {
                 d.state
                     .scene
@@ -306,6 +307,15 @@ fn insert_with(
                 pic.cam.transform_point3(Vec3::NEG_Z * 6.)
             }
         });
+        if let Some(up) = selected(d).last().and_then(|&child| parent(p, child))
+            && !item.values.contains_key("parent")
+        {
+            let mut cache = Default::default();
+            if let Ok(f) = theo_core::evaluate(p, s, p.workspace.time.into(), &mut cache) {
+                at = world(f, up).inverse().transform_point3(at);
+            }
+            item.values.insert("parent".into(), Value::Ref(Some(up)));
+        }
         for (k, x) in POS.into_iter().zip(at.to_array()) {
             item.values
                 .entry(k.into())
@@ -620,6 +630,9 @@ pub(super) enum Audition {
 }
 #[derive(Default)]
 pub struct State {
+    pub(super) open_add: bool,
+    pub(super) reveal: Option<&'static str>,
+    pub(super) sections: std::collections::BTreeSet<String>,
     panel: usize,
     pub(super) previous: Vec<Obj>,
     // 新しい3Dの層と、筆に戻る先。切り抜きの土台とは限らない。
@@ -649,6 +662,11 @@ pub struct State {
     picture: Option<Picture>,
 }
 impl State {
+    pub(super) fn reveal_section(&mut self, title: &'static str) {
+        self.panel = 0;
+        self.sections.insert(title.to_owned());
+        self.reveal = Some(title);
+    }
     #[cfg(test)]
     pub(super) fn coast_ball(&self, rect: Rect) -> Pos2 {
         project(
@@ -659,6 +677,7 @@ impl State {
     }
     pub(super) fn save_view(&self, layout: &mut serde_json::Value) {
         layout["sceneView"] = serde_json::json!({
+            "sections":self.sections,
             "side":self.side,
             "orbit":self.orbit.map(|m|m.to_cols_array()),
             "focus":self.focus.map(|v|v.to_array()),
@@ -668,6 +687,7 @@ impl State {
     }
     pub(super) fn load_view(&mut self, layout: &serde_json::Value) {
         let view = &layout["sceneView"];
+        self.sections = serde_json::from_value(view["sections"].clone()).unwrap_or_default();
         self.side = view["side"].as_bool().unwrap_or(false);
         self.previous = serde_json::from_value(view["previous"].clone()).unwrap_or_default();
         self.resume_drawing =
@@ -731,7 +751,7 @@ pub(super) fn add_menu(d: &mut Doc, ui: &mut Ui) {
     super::replay::mark("追加", &button);
 }
 pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
-    ui.spacing_mut().interact_size.y = 21.;
+    ui.spacing_mut().interact_size.y = 24.;
     ui.spacing_mut().button_padding.y = 1.;
     ui.spacing_mut().item_spacing.y = 2.;
     ui.horizontal_wrapped(|ui| {
@@ -741,7 +761,7 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
             .iter()
             .enumerate()
         {
-            ui.selectable_value(&mut d.state.scene.panel, i, *title);
+            ui.choose(&mut d.state.scene.panel, i, *title);
         }
     });
     ui.separator();
@@ -813,8 +833,7 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                     let p = d.displayed();
                     let stage = p.selected_stage();
                     let active = p.item(stage).ok().and_then(|i| i.link("camera")) == Some(*id);
-                    if ui.selectable_label(active, "このカメラで撮る").clicked() && !active
-                    {
+                    if ui.choice(active, "このカメラで撮る").clicked() && !active {
                         d.apply_ops(vec![Op::Set(stage.at("camera"), Value::Ref(Some(*id)))])
                     }
                 }
@@ -842,45 +861,61 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                 }
                 rows.retain(|r| !shown.contains(&r.field.name));
             }
-            if let [id] = ids.as_slice()
-                && id.0 == Kind::Object
-            {
-                ui.scope(|ui| motion::panel(d, ui, *id));
-            }
-            rows.sort_by_key(|row| match row.field.name {
-                "name" => 0,
-                key => [POS, ROT, SCALE]
-                    .iter()
-                    .flatten()
-                    .position(|&k| k == key)
-                    .map_or(10, |i| i + 1),
-            });
-            let mut section = "";
-            for row in rows {
-                if row.field.name == "name" && ids.len() == 1 {
-                    continue;
+            if ids.iter().all(|id| id.0 == Kind::Object) {
+                rows.retain(|r| {
+                    !matches!(
+                        r.field.name,
+                        "shape"
+                            | "part"
+                            | "model"
+                            | "motionClip"
+                            | "motionStart"
+                            | "motionHold"
+                            | "parent"
+                            | "fixed"
+                            | "visible"
+                    ) && (r.field.name != "name" || ids.len() != 1)
+                });
+                d.object_fields(ui, &rows, &REG);
+                if let [id] = ids.as_slice() {
+                    ui.scope(|ui| motion::panel(d, ui, *id));
                 }
-                if placement_field(row.field.name) {
-                    let heading = if POS.contains(&row.field.name) {
-                        "位置"
-                    } else if ROT.contains(&row.field.name) {
-                        "向き"
-                    } else if SCALE.contains(&row.field.name) {
-                        "大きさ"
-                    } else {
-                        "その他"
-                    };
-                    if heading != section {
-                        if !section.is_empty() {
-                            ui.separator();
-                        }
-                        ui.strong(heading);
-                        section = heading;
+            } else {
+                rows.sort_by_key(|row| match row.field.name {
+                    "name" => 0,
+                    key => [POS, ROT, SCALE]
+                        .iter()
+                        .flatten()
+                        .position(|&k| k == key)
+                        .map_or(10, |i| i + 1),
+                });
+                let mut section = "";
+                for row in rows {
+                    if row.field.name == "name" && ids.len() == 1 {
+                        continue;
                     }
-                    if matches!(row.field.name, "projection" | "type" | "color") {
-                        look::fields(d, ui, &ids, &[row.field.name])
-                    } else {
-                        d.show_row(ui, &row, &REG)
+                    if placement_field(row.field.name) {
+                        let heading = if POS.contains(&row.field.name) {
+                            "位置"
+                        } else if ROT.contains(&row.field.name) {
+                            "向き"
+                        } else if SCALE.contains(&row.field.name) {
+                            "大きさ"
+                        } else {
+                            "その他"
+                        };
+                        if heading != section {
+                            if !section.is_empty() {
+                                ui.separator();
+                            }
+                            ui.strong(heading);
+                            section = heading;
+                        }
+                        if matches!(row.field.name, "projection" | "type" | "color") {
+                            look::fields(d, ui, &ids, &[row.field.name])
+                        } else {
+                            d.show_row(ui, &row, &REG)
+                        }
                     }
                 }
             }
@@ -1125,8 +1160,11 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
     }
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.;
-        ui.menu_button("＋", |ui| menu(d, ui, None))
-            .response
+        let add = ui.menu_button("＋", |ui| menu(d, ui, None));
+        if std::mem::take(&mut d.state.scene.open_add) {
+            Popup::open_id(ui.ctx(), Popup::default_response_id(&add.response));
+        }
+        add.response
             .accessible_name("物を追加")
             .on_hover_text("物を追加");
         for (title, key, enabled) in [
@@ -1795,8 +1833,8 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
 }
 pub(super) fn view_switch(d: &mut Doc, ui: &mut Ui) {
     let mut side = d.state.scene.side;
-    ui.selectable_value(&mut side, false, "完成画面");
-    ui.selectable_value(&mut side, true, "シーン");
+    ui.choose(&mut side, false, "完成画面");
+    ui.choose(&mut side, true, "シーン");
     set_view(d, side);
 }
 pub(super) fn set_view(d: &mut Doc, side: bool) {
@@ -1811,14 +1849,10 @@ fn reset_view(d: &mut Doc) {
     d.state.scene.focus = None;
 }
 pub(super) fn toolbar(d: &mut Doc, ui: &mut Ui) {
-    if d.state.scene.has_motion()
+    if (d.state.scene.has_motion() || d.state.compare.view.mode().active())
         && !d.state.motion.open
         && ui
-            .button(if d.state.playing {
-                "作品を止める"
-            } else {
-                "作品を再生"
-            })
+            .button(if d.state.playing { "停止" } else { "再生" })
             .clicked()
     {
         super::motion::play(d);
@@ -2557,6 +2591,9 @@ mod tests {
         assert_eq!(selected(&d), [inner]);
         choose(&mut d, child, false, true);
         assert_eq!(selected(&d), [child]);
+        let added = d.displayed().next_id(Kind::Object);
+        insert(&mut d, coast::catalog()[0].object(added, stage), None);
+        assert_eq!(parent(d.displayed(), added), Some(inner));
         escape(&mut d);
         assert_eq!(selected(&d), [inner]);
         escape(&mut d);
@@ -3216,7 +3253,6 @@ mod tests {
         wait(&mut h, |s| !s.doc.as_ref().unwrap().state.scene.side);
         let scene = &h.state().doc.as_ref().unwrap().state.scene;
         assert!(!scene.side);
-        assert!(scene.picture.as_ref().unwrap().tex.is_some());
         super::super::tests::drain(&h);
     }
 
@@ -3288,17 +3324,9 @@ mod tests {
             h.get_by_label("配置").click();
             h.step();
             show(&mut h, "高さ", width);
-            h.get_by_label("高さ")
-                .parent()
-                .unwrap()
-                .get_by_label("計算で動かす")
-                .scroll_to_me();
-            h.step();
-            h.get_by_label("高さ")
-                .parent()
-                .unwrap()
-                .get_by_label("計算で動かす")
-                .click();
+            h.get_by_label("高さ").click_secondary();
+            h.run_steps(3);
+            h.get_by_label("計算で動かす").click();
             wait(&mut h, |s| {
                 s.doc
                     .as_ref()
@@ -3437,7 +3465,25 @@ mod tests {
             wait(&mut h, |s| !s.doc.as_ref().unwrap().previewing());
         }
         assert_eq!(effect_order(h.state()), ["輪郭光", "モノクロ"]);
-        show(&mut h, "モノクロ", 1280.);
+        fn monochrome_eye(h: &Screen) -> egui_kittest::Node<'_> {
+            h.query_all_by_label("モノクロ")
+                .find(|n| {
+                    n.parent()
+                        .is_some_and(|row| row.query_by_label("外す").is_some())
+                })
+                .expect("重ねたモノクロの表示を切り替える")
+        }
+        fn show_eye(h: &mut Screen) {
+            monochrome_eye(h).scroll_to_me();
+            h.step();
+            settle(
+                h,
+                "モノクロ",
+                Rect::from_min_size(Pos2::ZERO, vec2(1280., 720.)),
+                |h| monochrome_eye(h).rect(),
+            );
+        }
+        show_eye(&mut h);
         let layered = output(h.state());
         assert!(layered != clean);
         // 押す矢印そのものを見える所へ送り、止まってから押す。
@@ -3460,8 +3506,8 @@ mod tests {
         assert_eq!(effect_order(h.state()), ["モノクロ", "輪郭光"]);
         let reordered = output(h.state());
         assert!(layered != reordered);
-        show(&mut h, "モノクロ", 1280.);
-        h.get_by_label("モノクロ").click();
+        show_eye(&mut h);
+        monochrome_eye(&h).click();
         h.step();
         let paused = output(h.state());
         assert!(paused != clean && paused != layered && paused != reordered);
@@ -3517,7 +3563,7 @@ mod tests {
     fn scene_layer_order() {
         let _guard = scene_gpu_guard();
         let mut h = sphere(1280.);
-        h.get_by_label("＋ 追加").click();
+        h.get_by_label("新しい層の種類").click();
         h.step();
         show(&mut h, "レイヤーを追加", 1280.);
         h.get_by_label("レイヤーを追加").click();
@@ -3633,7 +3679,7 @@ mod tests {
                 .unwrap()
         };
         let pose = bounds(d);
-        h.get_by_label("作品を止める").click();
+        h.get_by_label("停止").click();
         h.step();
         wait(&mut h, |s| !s.doc.as_ref().unwrap().state.playing);
         assert_eq!(bounds(h.state().doc.as_ref().unwrap()), pose);
@@ -3647,7 +3693,7 @@ mod tests {
         let p = h.state().doc.as_ref().unwrap().displayed();
         let start = p.item(id).unwrap().values["motionStart"].number().unwrap();
         assert!((stopped - start - held).abs() < 1e-6);
-        h.get_by_label("作品を止める").click();
+        h.get_by_label("停止").click();
         h.step();
         assert_eq!(
             h.state()

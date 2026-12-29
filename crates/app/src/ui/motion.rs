@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 use registry::Row;
 use theo_core::{Addr, Curve, Key as Point, Kind, Op, Time, Value, fields::lookup};
 mod path;
@@ -482,7 +483,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
         .frame(Frame::new().fill(PAPER).inner_margin(6))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(4., 3.);
-            ui.spacing_mut().interact_size.y = 23.;
+            ui.spacing_mut().interact_size.y = 24.;
             ui.spacing_mut().button_padding = vec2(6., 2.);
             ui.horizontal(|ui| {
                 for (name, binding, key) in [
@@ -560,14 +561,15 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
                 let f = fps(p);
                 let mut t = p.workspace.time;
                 if ui
-                    .add(
+                    .add(crate::ui::widgets::number(
+                        "現在の時刻",
                         DragValue::new(&mut t)
                             .speed(1. / f)
                             .fixed_decimals(3)
                             .suffix(" 秒")
                             .clamp_existing_to_range(false)
                             .range(0.0..=duration(p)),
-                    )
+                    ))
                     .changed()
                 {
                     seek(d, t)
@@ -615,8 +617,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
         });
 }
 fn motion_toggle(ui: &mut Ui, active: &mut bool, label: &str) -> bool {
-    let text = RichText::new(label).color(if *active { WHITE } else { DARK });
-    ui.toggle_value(active, text).clicked()
+    ui.toggle_value(active, label).clicked()
 }
 
 fn settings(d: &mut Doc, ui: &mut Ui) {
@@ -632,13 +633,14 @@ fn settings(d: &mut Doc, ui: &mut Ui) {
                     ui,
                     &mut len,
                     |ui, value| {
-                        let response = ui.add(
+                        let response = ui.add(crate::ui::widgets::number(
+                            "長さ",
                             DragValue::new(value)
                                 .clamp_existing_to_range(false)
                                 .range(0.01..=86400.)
                                 .speed(0.1)
                                 .suffix(" 秒"),
-                        );
+                        ));
                         if d.state.motion.requested == Some("duration") {
                             response.request_focus();
                             d.state.motion.requested = None;
@@ -659,12 +661,13 @@ fn settings(d: &mut Doc, ui: &mut Ui) {
                     ui,
                     &mut f,
                     |ui, value| {
-                        let response = ui.add(
+                        let response = ui.add(crate::ui::widgets::number(
+                            "1秒あたりの枚数",
                             DragValue::new(value)
                                 .clamp_existing_to_range(false)
                                 .range(1.0..=240.)
                                 .suffix(" fps"),
-                        );
+                        ));
                         if d.state.motion.requested == Some("fps") {
                             response.request_focus();
                             d.state.motion.requested = None;
@@ -687,24 +690,26 @@ fn settings(d: &mut Doc, ui: &mut Ui) {
         let mut range = d.state.motion.range.unwrap_or([0., len]);
         ui.checkbox(&mut enabled, "区間を繰り返す");
         ui.add_enabled_ui(enabled, |ui| {
-            let r = ui.add(
+            let r = ui.add(crate::ui::widgets::number(
+                "再生の開始",
                 DragValue::new(&mut range[0])
                     .range(0.0..=(len - 0.001))
                     .speed(1. / f)
                     .suffix(" 秒"),
-            );
+            ));
             if d.state.motion.requested == Some("from") {
                 r.request_focus();
                 d.state.motion.requested = None;
             }
             ui.label("から");
             let start = range[0];
-            let r = ui.add(
+            let r = ui.add(crate::ui::widgets::number(
+                "再生の終了",
                 DragValue::new(&mut range[1])
                     .range(start + 0.001..=len)
                     .speed(1. / f)
                     .suffix(" 秒"),
-            );
+            ));
             if d.state.motion.requested == Some("to") {
                 r.request_focus();
                 d.state.motion.requested = None;
@@ -779,10 +784,7 @@ pub(super) fn target(d: &mut Doc, ui: &mut Ui) {
         })
         .show_ui(ui, |ui| {
             for id in ids {
-                if ui
-                    .selectable_label(current.contains(&id), title(id))
-                    .clicked()
-                {
+                if ui.choice(current.contains(&id), title(id)).clicked() {
                     next = Some(id)
                 }
             }
@@ -894,12 +896,12 @@ pub(super) fn image(d: &Doc, ui: &mut Ui, current: &mut Option<theo_core::Id>) -
     let response = ComboBox::from_id_salt("image")
         .selected_text(current.map_or_else(|| "なし".into(), name))
         .show_ui(ui, |ui| {
-            ui.selectable_value(current, None, "なし");
+            ui.choose(current, None, "なし");
             for item in p
                 .items(Kind::Asset)
                 .filter(|a| matches!(a.values.get("type"),Some(Value::Choice(t)) if t=="image"))
             {
-                ui.selectable_value(current, Some(item.id), name(item.id));
+                ui.choose(current, Some(item.id), name(item.id));
             }
         });
     ui.ctx()

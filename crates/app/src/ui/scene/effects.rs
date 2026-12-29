@@ -204,7 +204,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
     let layer = p.layers_in(stage).find(|l| l.id == p.workspace.selected);
     ui.horizontal_wrapped(|ui| {
         for (i, name) in SCOPES.into_iter().enumerate() {
-            ui.selectable_value(&mut d.state.scene.scope, i, name);
+            ui.choose(&mut d.state.scene.scope, i, name);
         }
     });
     let owners = match d.state.scene.scope {

@@ -11,6 +11,7 @@ fn extended_cel_ends_on_the_next_frame_boundary() {
     assert_eq!(frame_end(2. / 30., 3, 30.), 5. / 30.);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Caption {
     target: u64,
     edit: bool,
@@ -18,7 +19,27 @@ pub(super) struct Caption {
     size: f32,
     color: [u8; 3],
     center: [u32; 2],
+    #[serde(skip)]
     focus: bool,
+}
+
+impl super::State {
+    pub(in crate::ui) fn load_captions(&mut self, layout: &serde_json::Value) {
+        self.caption_drafts =
+            serde_json::from_value(layout["captionDrafts"].clone()).unwrap_or_default();
+    }
+
+    pub(in crate::ui) fn save_captions(&self, layout: &mut serde_json::Value) {
+        let drafts: Vec<_> = self
+            .caption_drafts
+            .iter()
+            .chain(&self.caption)
+            .filter(|c| !c.text.is_empty())
+            .collect();
+        if !drafts.is_empty() {
+            layout["captionDrafts"] = serde_json::json!(drafts);
+        }
+    }
 }
 
 impl Caption {
@@ -225,11 +246,12 @@ impl Doc {
             });
             ui.separator();
             if ui
-                .add(
+                .add(crate::ui::widgets::number(
+                    "コマ番号",
                     DragValue::new(&mut number)
                         .range(1..=u32::MAX as u64)
                         .suffix("コマ"),
-                )
+                ))
                 .changed()
             {
                 jump = Some((number - 1) as f64 / fps);
@@ -321,11 +343,12 @@ impl Doc {
                 if let Some(end) = end {
                     let mut length = ((end - t) * fps).round().max(1.) as u32;
                     if ui
-                        .add(
+                        .add(crate::ui::widgets::number(
+                            "表示するコマ数",
                             DragValue::new(&mut length)
                                 .range(1..=u32::MAX)
                                 .suffix("コマ表示"),
-                        )
+                        ))
                         .changed()
                     {
                         self.apply_ops(vec![Op::Set(
@@ -355,6 +378,17 @@ impl Doc {
         let p = self.editor.project();
         let l = &p.layers()[self.selected_index()];
         let (w, h) = p.size();
+        let state = &mut self.state.drawing;
+        if let Some(index) = state
+            .caption_drafts
+            .iter()
+            .position(|c| c.target == l.id && c.edit == edit)
+        {
+            let mut draft = state.caption_drafts.remove(index);
+            draft.focus = true;
+            state.caption = Some(draft);
+            return;
+        }
         let number = |name: &str, default: f64| {
             if edit {
                 l.values
@@ -427,19 +461,24 @@ impl Doc {
                 ui.horizontal(|ui| {
                     ui.color_edit_button_srgb(&mut c.color);
                     ui.label("文字の大きさ");
-                    ui.add(DragValue::new(&mut c.size).range(1.0..=512.).suffix(" px"));
+                    ui.add(crate::ui::widgets::number(
+                        "文字の大きさ",
+                        DragValue::new(&mut c.size).range(1.0..=512.).suffix(" px"),
+                    ));
                 });
                 ui.horizontal(|ui| {
-                    ui.add(
+                    ui.add(crate::ui::widgets::number(
+                        "左右",
                         DragValue::new(&mut c.center[0])
                             .range(0..=w)
                             .prefix("左右 "),
-                    );
-                    ui.add(
+                    ));
+                    ui.add(crate::ui::widgets::number(
+                        "上下",
                         DragValue::new(&mut c.center[1])
                             .range(0..=h)
                             .prefix("上下 "),
-                    );
+                    ));
                 });
                 apply = ui
                     .add_enabled(
@@ -452,7 +491,13 @@ impl Doc {
                     )
                     .clicked();
             });
-        if !open || ctx.input(|i| i.key_pressed(Key::Escape)) {
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            return;
+        }
+        if !open {
+            if !c.text.is_empty() {
+                self.state.drawing.caption_drafts.push(c);
+            }
             return;
         }
         if !apply {
