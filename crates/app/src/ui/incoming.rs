@@ -67,7 +67,9 @@ pub(super) fn refused(
             return format!("「{name}」を開く許可がありません。ファイルの権限を確認してください。");
         }
         Some(StorageFull) => {
-            return format!("空き容量が足りず、「{name}」を取り込めません。空きを増やしてください。");
+            return format!(
+                "空き容量が足りず、「{name}」を取り込めません。空きを増やしてください。"
+            );
         }
         _ => {}
     }

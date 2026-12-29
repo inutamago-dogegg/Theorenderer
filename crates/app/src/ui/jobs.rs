@@ -251,7 +251,8 @@ impl Doc {
                         if let Ok(pic) = ready.try_recv() {
                             drawing::place_svg(self, *anchor, ops, pic);
                         } else {
-                            self.error = format!("{name}に失敗しました。SVGを保存し直してください。")
+                            self.error =
+                                format!("{name}に失敗しました。SVGを保存し直してください。")
                         }
                         ctx.request_repaint();
                         continue;

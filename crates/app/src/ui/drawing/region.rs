@@ -658,7 +658,11 @@ impl Doc {
                         {
                             self.decide_warp()
                         }
-                        if ui.button("取り消し").on_hover_text("取り消し Esc").clicked() {
+                        if ui
+                            .button("取り消し")
+                            .on_hover_text("取り消し Esc")
+                            .clicked()
+                        {
                             self.cancel_region()
                         }
                     });

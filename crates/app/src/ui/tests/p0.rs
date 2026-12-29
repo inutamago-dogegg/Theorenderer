@@ -2015,7 +2015,14 @@ fn failure_shows_over_the_picture_without_moving_it() {
         click(&mut h, "知らせを閉じる");
         assert!(doc(&h).error.is_empty());
     }
-    assert_eq!(doc(&h).editor.project().items(theo_core::Kind::Reference).count(), 0);
+    assert_eq!(
+        doc(&h)
+            .editor
+            .project()
+            .items(theo_core::Kind::Reference)
+            .count(),
+        0
+    );
 }
 #[test]
 fn audit_commands() {

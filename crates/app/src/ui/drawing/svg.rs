@@ -52,7 +52,8 @@ pub(super) fn import(d: &mut Doc, path: PathBuf, anchor: Id) {
         move |progress| {
             use std::io::Read;
             let mut bytes = Vec::new();
-            let file = std::fs::File::open(&path).map_err(|_| "ファイルを読めません。場所を確認してください。")?;
+            let file = std::fs::File::open(&path)
+                .map_err(|_| "ファイルを読めません。場所を確認してください。")?;
             file.take(media::MAX_BYTES + 1)
                 .read_to_end(&mut bytes)
                 .map_err(|_| "ファイルを読めません。場所を確認してください。")?;
