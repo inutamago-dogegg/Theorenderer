@@ -140,7 +140,7 @@ fn number(ui: &mut Ui, v: &mut Values, (k, label, default, range): NumberField) 
         let r = ui.add(crate::ui::widgets::number(
             label,
             DragValue::new(&mut n)
-                    .max_decimals(if k == "saturation" { 2 } else { 1 })
+                .max_decimals(if k == "saturation" { 2 } else { 1 })
                 .speed(if k == "saturation" { 0.01 } else { 0.5 })
                 .range(range),
         ));
