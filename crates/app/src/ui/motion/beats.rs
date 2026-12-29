@@ -112,7 +112,7 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
                 .find(|(at, _)| (*at - dt).abs() < 1e-7)
                 .map_or(0., |x| x.1);
             ui.label(format!(
-                "このコマだけ足す（{}）",
+                "{}をこのコマだけずらす",
                 tracks::name(p, &key.addr())
             ));
             let r = ui.add(crate::ui::widgets::number(

@@ -428,7 +428,7 @@ impl State {
                                 self.copy_variant(d, &p, id);
                                 ui.close();
                             }
-                            let discard = ui.add(Button::new("捨てる").frame(false));
+                            let discard = ui.add(Button::new("捨てる"));
                             #[cfg(feature = "replay")]
                             replay::mark("捨てる", &discard);
                             if discard.clicked() {

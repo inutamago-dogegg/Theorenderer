@@ -358,10 +358,7 @@ fn crash_and_recover() {
     h.state_mut().open(dir.clone());
     h.run_steps(5);
     assert_eq!(h.state().dialog, None);
-    let name = doc(&h).editor.project().name.clone();
-    click(&mut h, &name);
-    click(&mut h, "前の形");
-    h.get_by_label(&doc(&h).restore_label());
+    h.get_by_label("未保存");
     assert_eq!(doc(&h).editor.project().layers()[0].pixel(160, 100)[3], 255);
     assert_eq!(storage::open(&dir).unwrap(), p);
 }
@@ -2055,13 +2052,10 @@ fn audit_names_and_status() {
     assert_eq!(label, "作品を保存時の状態に戻す");
     stroke(&mut h);
     assert!(h.query_by_label(&label).is_none());
-    click(&mut h, "試験");
-    click(&mut h, "前の形");
-    h.get_by_label(&label);
     idle(&mut h);
     assert!(doc(&h).status.is_empty());
     h.state_mut().doc.as_mut().unwrap().clock = Some(Instant::now());
-    click(&mut h, &label);
+    command(&mut h, &label);
     idle(&mut h);
     h.get_by_label(shortcut!("", "Zで続きに戻れます"));
     ctrl(&mut h, Key::Z);

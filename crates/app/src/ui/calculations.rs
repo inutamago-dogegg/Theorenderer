@@ -410,7 +410,7 @@ pub(super) fn paint_menu(d: &mut Doc, ui: &mut Ui, owners: &[Obj]) {
     {
         return;
     }
-    ui.menu_button("残した式", |ui| {
+    ui.menu_button("残した式を使う", |ui| {
         let state = &mut d.state.calculations;
         if (!state.loaded || state.generation != CHANGES.load(Ordering::Relaxed))
             && let Err(e) = state.load()

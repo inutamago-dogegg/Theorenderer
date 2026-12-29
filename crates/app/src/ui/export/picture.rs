@@ -41,6 +41,22 @@ fn worker() -> mpsc::Sender<FrameRequest> {
     send
 }
 
+// 透けた所は、キャンバスと同じ市松で見せる。
+fn transparent(painter: &Painter, area: Rect) {
+    const CELL: f32 = 8.;
+    painter.rect_filled(area, 0, Color32::WHITE);
+    for y in 0..(area.height() / CELL).ceil() as usize {
+        for x in (y % 2..(area.width() / CELL).ceil() as usize).step_by(2) {
+            let min = area.min + vec2(x as f32, y as f32) * CELL;
+            painter.rect_filled(
+                Rect::from_min_size(min, Vec2::splat(CELL)),
+                0,
+                Color32::from_gray(204),
+            );
+        }
+    }
+}
+
 impl Picture {
     pub(super) fn show(&mut self, ui: &mut Ui, p: &Project, revision: u64, mut opt: Options) {
         if opt.kind == Kind::Still {
@@ -106,9 +122,13 @@ impl Picture {
         if let Some(texture) = &self.texture {
             let size = texture.resolution_vec2();
             let scale = (rect.width() / size.x).min(rect.height() / size.y);
+            let image = Rect::from_center_size(rect.center(), size * scale);
+            if !opt.white {
+                transparent(&ui.painter().with_clip_rect(image), image);
+            }
             ui.painter().image(
                 texture.id(),
-                Rect::from_center_size(rect.center(), size * scale),
+                image,
                 Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
                 Color32::WHITE,
             );

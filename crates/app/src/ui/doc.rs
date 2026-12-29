@@ -80,6 +80,37 @@ fn name_splitters(ui: &Ui, dock: &DockState<Tab>) {
         });
     }
 }
+const TOOL_CELL: f32 = 32.;
+fn tool_count() -> usize {
+    REG.tools.len() + 3
+}
+// 道具を一つも隠さずに並べられる、いちばん少ない列の数。
+fn tool_columns(height: f32) -> usize {
+    tool_count().div_ceil(((height + 4.) / 28.).max(1.) as usize)
+}
+// 時間を開くなどして低くなった間だけ、道具の欄を列の数に合わせて広げる。
+fn widen_tools(dock: &mut DockState<Tab>) -> Option<(NodeIndex, f32, f32)> {
+    let tree = dock.main_surface_mut();
+    let (node, _) = tree.find_tab(&Tab::Tools)?;
+    let area = tree[node].rect()?;
+    let parent = node.parent()?;
+    let egui_dock::Node::Horizontal(split) = &mut tree[parent] else {
+        return None;
+    };
+    // 見出しと内側の余白を除く。
+    let columns = tool_columns(area.height() - 34.);
+    let need = columns as f32 * TOOL_CELL + 12.;
+    let total = split.rect.width();
+    let old = split.fraction;
+    // 前の回に広げた幅でなく、本人の配置の幅と比べる。
+    let width = total * if node.is_left() { old } else { 1. - old };
+    if columns < 2 || !total.is_finite() || total <= need || width >= need {
+        return None;
+    }
+    let part = need / total;
+    split.fraction = if node.is_left() { part } else { 1. - part };
+    Some((parent, old, split.fraction))
+}
 fn initial() -> DockState<Tab> {
     let mut dock = DockState::new(vec![Tab::Canvas]);
     let tree = dock.main_surface_mut();
@@ -884,10 +915,10 @@ impl Doc {
                     .max(ui.text_style_height(&TextStyle::Button))
                     .ceil();
                 let layers = 6. * 28. + 2. * (line + 2.).max(22.) + 56.;
-                // 時間を開いたときも位置、向き、大きさを一緒に見る。
+                // 時間を開いたときも位置、向き、大きさと、次の見出しまで見る。
                 let height = split.rect.height().max(1.);
-                let settings = if self.state.motion.open { 204. } else { 0. };
-                ((height - layers).max(settings) / height).clamp(0.25, 0.61)
+                let settings = if self.state.motion.open { 262. } else { 0. };
+                ((height - layers).max(settings) / height).clamp(0.25, 0.68)
             } else {
                 0.49
             };
@@ -895,6 +926,7 @@ impl Doc {
         }
         self.remember_panes(&dock);
         let split = self.prepare_beside(&mut dock, ui);
+        let tools = widen_tools(&mut dock);
         style.separator.extra = 68.;
         style.separator.extra_interact_width = 8.;
         style.separator.width = 6.;
@@ -929,6 +961,12 @@ impl Doc {
             .show_leaf_collapse_buttons(false)
             .show_inside(ui, self);
         name_splitters(ui, &dock);
+        if let Some((node, old, wide)) = tools
+            && let egui_dock::Node::Horizontal(split) = &mut dock.main_surface_mut()[node]
+            && split.fraction == wide
+        {
+            split.fraction = old;
+        }
         self.finish_beside(&mut dock, ui, split);
         self.dock = dock;
         for tab in self.pending_panes.take().unwrap_or_default() {
@@ -993,16 +1031,6 @@ impl Doc {
                     .clicked()
                 {
                     self.past.fit();
-                }
-                if self.dirty {
-                    let response =
-                        ui.add_enabled(!self.waiting(), Button::new(self.restore_label()));
-                    #[cfg(feature = "replay")]
-                    replay::mark("restore", &response);
-                    if response.clicked() {
-                        self.restore();
-                        self.visit("canvas");
-                    }
                 }
                 return;
             }
@@ -1981,8 +2009,11 @@ impl Doc {
             ui.set_min_width(ui.available_width().floor());
             ui.spacing_mut().item_spacing.y = 4.;
             ui.set_min_height(ui.available_height().floor());
-            let total = REG.tools.len() + 3;
-            let columns = (((ui.available_width() + 4.) / 44.).floor() as usize).clamp(1, total);
+            let total = tool_count();
+            let width = ui.available_width() + 4.;
+            let columns = ((width / 44.).floor() as usize)
+                .max(tool_columns(ui.available_height()).min((width / TOOL_CELL) as usize))
+                .clamp(1, total);
             let count = total.div_ceil(columns) as f32;
             let gap = ui.spacing().item_spacing.y;
             let row = ((ui.available_height() + gap) / count - gap)

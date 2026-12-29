@@ -1645,7 +1645,7 @@ impl Studio {
                     };
                     ui.colored_label(RED, format!("保存できません　{reason}"));
                     if ui
-                        .add_enabled(!d.waiting(), Button::new("もう一度"))
+                        .add_enabled(!d.waiting(), Button::new("もう一度保存"))
                         .clicked()
                     {
                         d.write(failed_mode.unwrap_or(Mode::Save));

@@ -311,6 +311,10 @@ impl StyleProvider<ButtonStyle> for Controls {
             if args.state == WidgetState::Hovered {
                 layout.frame.stroke = Stroke::new(1., v.widgets.inactive.fg_stroke.color);
             }
+        } else if layout.frame.fill == BUTTON {
+            // 縁のぶんだけ内側を詰め、押しても文字が動かないようにする。
+            layout.frame.stroke = Stroke::new(1., BUTTON_EDGE);
+            layout.frame.inner_margin = layout.frame.inner_margin - Margin::same(1);
         }
         button
     }
@@ -338,7 +342,8 @@ pub(super) fn theme(v: &mut Visuals) {
     v.disabled_alpha = 0.60;
     v.weak_text_color = Some(gray(66, 205));
     v.widgets.noninteractive.fg_stroke.color = gray(54, 222);
-    v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    // 押せる文字には明るい地を敷き、ただの文字と見分ける。暗い帯はメニューの並びなので敷かない。
+    v.widgets.inactive.weak_bg_fill = if dark { Color32::TRANSPARENT } else { BUTTON };
     // スライダーの溝とラジオの丸。地に沈まない濃さにする。
     v.widgets.inactive.bg_fill = gray(170, 96);
     v.widgets.inactive.bg_stroke = Stroke::NONE;
@@ -400,6 +405,18 @@ pub(super) fn overlay_content(
     });
 }
 
+// 入り切りする文字。切の時もほかの押せる文字と同じ地を敷く。
+pub(super) fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
+    let mut r = ui.add(Button::selectable(*on, label).frame_when_inactive(true));
+    if r.clicked() {
+        *on = !*on;
+        r.mark_changed();
+    }
+    r
+}
+
+const BUTTON: Color32 = Color32::from_rgb(228, 225, 218);
+const BUTTON_EDGE: Color32 = Color32::from_rgb(168, 164, 154);
 const PRIMARY: Color32 = Color32::from_gray(68);
 
 pub(super) fn primary_button(name: &str) -> Button<'_> {

@@ -128,7 +128,7 @@ impl View {
             },
         );
         if self.mode().active() {
-            ui.toggle_value(&mut self.panels, "編集欄");
+            crate::ui::widgets::switch(ui, &mut self.panels, "編集欄");
         } else if !self.reviewing() {
             self.panels = false;
         }

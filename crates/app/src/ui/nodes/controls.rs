@@ -247,8 +247,7 @@ pub(super) fn edit(
             }
             if !matches!(layout, "grid" | "surface") {
                 let mut follow = value(f, node, "followPath") == Some(&Value::Bool(true));
-                if crate::ui::widgets::toggle(ui, "向きを道に沿わせる", &mut follow).changed()
-                {
+                if crate::ui::widgets::toggle(ui, "道に沿わせる", &mut follow).changed() {
                     set(d, node, "followPath", Value::Bool(follow))
                 }
             }
