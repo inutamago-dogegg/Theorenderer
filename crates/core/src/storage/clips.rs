@@ -3,6 +3,7 @@ use serde_json::{Value as Json, json};
 use std::{collections::BTreeSet, io::Read, sync::OnceLock};
 use theocore::shelf::{self, Shelf, stream};
 
+pub mod calculations;
 mod merge;
 pub mod song;
 
