@@ -285,6 +285,7 @@ pub(super) fn triangle_glb() -> Vec<u8> {
     glb
 }
 
+mod walk;
 mod walkthrough;
 
 #[test]

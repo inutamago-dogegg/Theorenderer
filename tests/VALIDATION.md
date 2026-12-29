@@ -257,3 +257,13 @@ AIに送る絵を選ぶときは、`reference_attachment_requires_confirmation_a
 ## 線を残して球を置く（D86）
 
 draw_over_new_ball_and_continue は320×200の白紙に赤い線を引き、球を置いた中央とBで描き足した部分の画素を調べる。加筆を取り消し、次の一回で球と3Dの層が消えて元の層が選ばれることを確認する。ball_behind_clipped_ink_keeps_the_group_and_brush_target は球の追加を取り消してやり直した後も、3Dの層からBで組の中の切り抜いた線に戻る。ball_stays_in_front_of_solid_paint は全面を塗った紙の前に球を置く。glb_drop_and_reopen では取り込んだ立体も一度で戻す。いずれも未実行。
+
+## 白紙から書き出した絵を見直す
+
+設定と作品は target 内の一時フォルダを使う。画面は1280×800、絵は320×180。長い記録用試験は `cargo test --locked -p theorenderer walk_three_pictures -- --ignored` で一度に流す。外部のAIには接続しない。
+
+1. 水辺の灯りと反射を別の層に描き、不透明度を変える。
+2. 球に環を描き重ね、撮影用カメラの高さを変える。
+3. 自作の夕景に添えた言葉で別案を頼む。偽の返事から波の濃さだけを採り、表示を保つ。
+
+動画は先頭と179コマ目（0始まり）を復号し、それぞれ対応する絵の方に近いことをRGBの差で判定する。一枚絵は波が表示されて不透明度60%の作品とPNGの全画素を照合する。画面は target/walk/1～3、操作と前の画面から変化した画素の外接矩形は target/walk/steps.tsv に残す。開始は0手。文字列の一括入力は1回、画像貼り付けはキー2回相当として数える。未実行。

@@ -240,3 +240,9 @@ Theorenone の「中心となる作曲手順」に合わせ、何を試すかと
 他のTheoツールで変えた共通キーは利用者ごとの設定フォルダの `Theo/keys.json` から読み、窓に戻ったときに更新する。Theorenderer固有の項目は `tools.theorenderer`。設定が壊れていれば既定で使える。キーを変更する画面はない。
 
 既存作品の保存は[Krita](https://docs.krita.org/en/reference_manual/main_menu/file_menu.html)と[Blender](https://docs.blender.org/manual/en/latest/interface/keymap/blender_default.html)と同じくCtrl+Sの一操作。新規作成画面を開く操作と全体表示は、従来のボタン一回に加え、キー一組でも行える。実画面での手順と表示は未検証。
+
+### D69　動かす前に撮影用のカメラを見分ける
+
+配置で選んだカメラが書き出しに使われるときは「このカメラで撮る」を選択表示にする。押し直しても同じ指定を重ねない。別のカメラを選んだだけでは出力の構図を変えない。
+
+[Blender](https://docs.blender.org/manual/en/3.6/editors/3dview/navigate/camera_view.html) は塗った三角で使用中のカメラを示す。[After Effects](https://helpx.adobe.com/se/after-effects/desktop/work-with-layers/camera-layer/cameras-lights-points-interest.html) はアクティブカメラの構図を表示する。ここでは切り替える場所で見分けられるようにした。確認だけの押し直しは1手から0手、最短は変更前後とも0手。画面での判別は未検証。
