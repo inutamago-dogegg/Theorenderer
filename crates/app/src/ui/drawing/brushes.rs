@@ -178,13 +178,17 @@ impl Shelf {
         }
     }
     fn preview(&mut self, ui: &mut Ui, key: &str, b: &Brush) {
+        let (r, _) = ui.allocate_exact_size(vec2(128., 40.), Sense::hover());
+        if !ui.is_rect_visible(r) {
+            return;
+        }
         if self.samples.get(key).is_none_or(|(old, _)| old != b) {
             let tex = ui
                 .ctx()
                 .load_texture("試し描き", sample(b), TextureOptions::LINEAR);
             self.samples.insert(key.into(), (b.clone(), tex));
         }
-        let (r, _) = ui.allocate_exact_size(vec2(128., 40.), Sense::hover());
+
         let bg = if b.color.iter().map(|v| u16::from(*v)).sum::<u16>() > 540 {
             50
         } else {

@@ -295,6 +295,11 @@ fn layout(
         _ => 0.,
     };
     let all = cells(v, s);
+    // 改行には読みを割り当てない。折り返した行でも同じ基準で読みを分ける。
+    let mut printed = vec![0usize];
+    for cell in &all {
+        printed.push(printed.last().unwrap() + usize::from(!cell.value.contains('\n')));
+    }
     let mut cross = 0.;
     for mut line in all.split(|c| c.value.contains('\n')) {
         loop {
@@ -358,8 +363,9 @@ fn layout(
                             continue;
                         }
                         let n = characters(ruby).count();
-                        let part =
-                            |i: usize| (first.index + i - span.range.start) * n / span.range.len();
+                        let start = printed[span.range.start];
+                        let total = printed[span.range.end] - start;
+                        let part = |i: usize| (printed[first.index + i] - start) * n / total;
                         let count = part(b) - part(a);
                         if count == 0 {
                             continue;
@@ -403,6 +409,33 @@ fn layout(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn vertical_ruby_across_a_break_prints_every_syllable() {
+        use theo_core::typography::{Span, Style};
+        let mut v = sample("雨\n雲");
+        v.insert("vertical".into(), Value::Bool(true));
+        v.insert("position.x".into(), Value::Number(120.));
+        v.insert("position.y".into(), Value::Number(20.));
+        let mut s = Settings::read(&v).unwrap();
+        let ruby = |range, reading: &str| Span {
+            range,
+            style: Style {
+                ruby: Some(reading.into()),
+                ..Default::default()
+            },
+        };
+        let mut print = |spans| {
+            s.spans = spans;
+            v.insert("typesetting".into(), s.value().unwrap());
+            let mut out = image::RgbaImage::new(256, 160);
+            super::super::letters(&mut out, &v);
+            out
+        };
+        let separate = print(vec![ruby(0..1, "あま"), ruby(2..3, "ぐも")]);
+        assert_ne!(separate, print(vec![]));
+        assert_eq!(print(vec![ruby(0..3, "あまぐも")]), separate);
+    }
+
     fn sample(body: &str) -> Values {
         Values::from([
             ("text".into(), Value::Text(body.into())),
