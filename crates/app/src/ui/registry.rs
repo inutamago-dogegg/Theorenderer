@@ -208,6 +208,9 @@ pub(super) fn applies(p: &Project, id: Item, name: &str) -> bool {
             (name == color || name == pos) && l.values.get(on) == Some(&Value::Bool(true))
         });
     }
+    if matches!(name, "mirror_x" | "mirror_y") {
+        return matches!(l.content, Content::Text | Content::Image);
+    }
     if panels::active(l) {
         return matches!(name, "visible" | "opacity" | "blend")
             || (matches!(name, "rotation" | "position.x" | "position.y")

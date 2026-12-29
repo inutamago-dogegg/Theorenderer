@@ -308,3 +308,11 @@ one_stroke_does_not_rewrite_the_whole_work は、一筆の控えと変えない�
 ## 133　立体の一部だけを光らせ、つやや凹凸を描く
 
 [立体に描く](../crates/app/src/ui/drawing/parts.rs)で描く先を選び、[面への投影と陰影](../crates/render/src/scene/surface/material.rs)を通した絵を比べる。[painted_materials_follow_the_ball_and_survive_png_export](../crates/app/src/ui/tests/drawing.rs) は白紙に球を置き、つやの追加と取り消し、つや消し、溝と隆起、発光の表示と非表示を画素で比べる。球を右へ移して光の位置を確かめ、保存して開き直した作品のPNGを移動後の絵と照合する。試験、実画面の収まり、描画速度は未確認。
+
+## 位置と構図（133、134）
+
+- 133　ui/arrange.rs と drawing の移動・範囲操作。centered_mark_faces_the_other_way_in_saved_png で白紙に描いた赤い線を中央にそろえ、左右を反転し、保存後に開き直したPNGの左右と元の画素を照合する。
+- 134　ui/arrange.rs と doc.rs の表示。guides_reopen_over_the_picture_and_stay_out_of_png で白紙に線を描き、三分割・余白・升目を重ね、再開時の位置と表示前後のPNGを照合する。
+- the_six_pixel_reach_follows_zoom_and_visible_thirds は倍率を変えたときの6 pxの境界、unequal_cards_leave_equal_gaps_and_undo_together は幅の違う札の間と一回の取り消しを確かめる。
+- reflection_at_a_rotation_key_keeps_the_visible_center は回転キーでの反転軸、flipping_the_enclosed_ink_leaves_the_outside_mark_and_undo_restores_the_outline は囲みの外の画素と取り消し後の囲みを照合する。
+- いずれも未実行。明暗の違う絵、狭い画面、全画面、操作感は実画面での確認待ち。

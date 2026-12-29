@@ -56,6 +56,8 @@ pub(super) fn fields(m: &mut Fields) {
             text(Layer, "name", "名前"),
             flag(Layer, "visible", "表示", true).animated(),
             flag(Layer, "fixed", "固定", false),
+            flag(Layer, "mirror_x", "左右を反転", false).animated(),
+            flag(Layer, "mirror_y", "上下を反転", false).animated(),
             flag(Layer, "holdLast", "最後の絵で止める", true),
             num(Layer, "opacity", "不透明度", "0〜255（表示は%）", 255.).range(0., 255.),
             field(

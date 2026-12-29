@@ -363,6 +363,7 @@ fn ctrl(h: &mut H, key: Key) {
     h.run_steps(4)
 }
 
+mod arrangement;
 mod base;
 mod calculation_shelf;
 mod clicks;

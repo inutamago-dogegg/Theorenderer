@@ -360,3 +360,15 @@
 | 立体のつや、立体の光、立体のへこみ | 非表示にする加筆や続きを描く行を見分ける。 |
 
 [Procreate](https://help.procreate.com/procreate/handbook/5.2/3d-painting/layers)はレイヤーの中に色、粗さ、金属度を並べ、粗さは白黒で描く。[Blender](https://docs.blender.org/manual/id/3.3/sculpt_paint/texture_paint/tool_settings/texture_slots.html)は材質の画像を一覧に出す。どちらも一覧から描く先を選ぶのは1回。ここでも設定から1回で選び、白黒の意味は方向を選ぶボタンに置き換える。従来の色は追加メニューから2クリックと一筆のまま。ほかの描く先は3クリックと一筆。方向を逆にするときはさらに1クリック。公式説明とコードから数えた手順で、実画面は未確認。
+
+## 絵の位置と向きを決める（133、134、写真点検待ち）
+
+| 表示 | 必要な場面 |
+|---|---|
+| 左にそろえる、左右の中央にそろえる、右にそろえる、上にそろえる、上下の中央にそろえる、下にそろえる | 題字を置く辺と中央の向きを選ぶ |
+| 左右に等間隔、上下に等間隔 | 三枚以上の札の間をどちらにそろえるか選ぶ |
+| 左右を反転、上下を反転 | 絵を裏返す向きを選ぶ |
+| 三分割、中央、画面の端の余白、升目 | 重ねる線と、今出ている線を見分ける |
+| 升目の大きさ、px | 一升を何画素にするか決める |
+
+[Photoshop](https://helpx.adobe.com/photoshop/desktop/create-manage-layers/create-layer-compositions/align-content-of-layers-and-groups.html)は選択後にレイヤーメニューの整列から方向を選ぶ3段階。[GIMP](https://docs.gimp.org/3.0/en/gimp-view-show-grid.html)は表示メニューにグリッドの切り替えを置く2段階。従来はどちらも直接選べなかった。ここではレイヤーの右クリックから方向、または「表示を変える」から線を選ぶ各2操作。絵の上には線だけを重ねる。実画面での手数は未確認。

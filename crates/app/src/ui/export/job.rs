@@ -278,7 +278,11 @@ impl Plan {
 }
 
 // 半透明の輪郭に透明画素の色が混ざらないよう、補間の間だけαを掛ける。
-pub(super) fn resize(bytes: Vec<u8>, from: (u32, u32), to: (u32, u32)) -> io::Result<Vec<u8>> {
+pub(in crate::ui) fn resize(
+    bytes: Vec<u8>,
+    from: (u32, u32),
+    to: (u32, u32),
+) -> io::Result<Vec<u8>> {
     if from == to {
         return Ok(bytes);
     }

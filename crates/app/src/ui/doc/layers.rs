@@ -287,7 +287,7 @@ impl Doc {
                     d.reveal = false;
                 }
                 let painter = ui.painter_at(rect);
-                if selected && objects.is_empty() {
+                if (selected || d.selection().contains(&l.uid())) && objects.is_empty() {
                     painter.rect_filled(rect, 0, Color32::from_rgb(255, 229, 202));
                     painter.rect_filled(Rect::from_min_size(rect.min, vec2(3., row_h)), 0, RED);
                 }
@@ -659,7 +659,21 @@ impl Doc {
                 if self.hidden.take().is_some() {
                     self.error.clear();
                 }
-                self.select([theo_core::Id(theo_core::Kind::Layer, id)]);
+                let item = theo_core::Id(theo_core::Kind::Layer, id);
+                if ui.input(|i| i.modifiers.shift || i.modifiers.command)
+                    && !ui.input(|i| i.pointer.secondary_clicked())
+                {
+                    let mut ids = self.selection();
+                    ids.retain(|x| x.0 == theo_core::Kind::Layer);
+                    if ids.contains(&item) && ids.len() > 1 {
+                        ids.retain(|x| *x != item)
+                    } else {
+                        ids.insert(0, item)
+                    }
+                    self.select(ids);
+                } else {
+                    self.select([item]);
+                }
                 self.state.groups.clear();
                 self.reveal = true;
                 if matches!(self.screen_id(), "canvas" | "scene") {

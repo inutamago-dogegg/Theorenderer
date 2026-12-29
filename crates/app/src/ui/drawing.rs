@@ -126,6 +126,7 @@ pub(super) struct State {
     detail: Option<Detail>,
     pub mode: &'static str,
     pub drag: Option<Drag>,
+    pub(super) moving: Option<(u64, Vec2, arrange::Snap)>,
     pub(super) selected: Option<(u64, u64)>,
     erase: Erase,
 }
@@ -135,6 +136,8 @@ pub(super) struct Drag {
     last: XY,
     lines: Vec<Line>,
     action: Action,
+    snap: Option<arrange::Snap>,
+    toggle: Option<(u64, u64)>,
 }
 enum Action {
     Draw,
@@ -523,6 +526,7 @@ impl Doc {
         }
     }
     pub(super) fn layer_choices(&self, out: &mut commands::Choices) {
+        arrange::choices(self, out);
         let layer = &self.editor.project().layers()[self.selected_index()];
         let id = layer.uid();
         let raster = layer.content == Content::Raster;
@@ -1115,6 +1119,33 @@ impl Doc {
             self.add_layer();
             return false;
         }
+        if self.state.drawing.mode == "選択"
+            && matches!(layer.content, Content::Raster | Content::Shape)
+            && !map.attached()
+            && !layer.fixed
+            && layer.visible
+            && self.editor.selection.is_none()
+        {
+            let zoom = image.width() / project.size().0 as f32;
+            let pointer = (pos - image.min) / zoom;
+            if pressed
+                && let Some(snap) =
+                    arrange::Snap::new(project, layer, self.state.compare.view.guides, None)
+                && snap.rect.contains(pointer.to_pos2())
+            {
+                self.state.drawing.moving = Some((layer.id, pointer, snap));
+            }
+            if let Some((id, start, snap)) = &self.state.drawing.moving
+                && *id == layer.id
+            {
+                let delta = snap.offset(painter, image, zoom, pointer - *start);
+                if !down {
+                    self.state.drawing.moving = None;
+                }
+                arrange::drag(self, index, delta, down);
+            }
+            return true;
+        }
         let brush = &project.workspace.brush;
         let lines = vector(layer);
         let state = &mut self.state.drawing;
@@ -1228,6 +1259,7 @@ impl Doc {
                 return true;
             }
             let mut list = lines.cloned().unwrap_or_default();
+            let mut toggle = None;
             let action = if brush.erase {
                 Action::Erase
             } else if mode == "選択" {
@@ -1246,20 +1278,11 @@ impl Doc {
                     .input(|i| i.modifiers.ctrl || i.modifiers.command)
                     && let Some(target) = target
                 {
-                    let key = (layer.id, target.id);
-                    if state.selected == Some(key) {
-                        state.selected = state.also_selected.pop();
-                    } else if state.also_selected.contains(&key) {
-                        state.also_selected.retain(|k| *k != key);
-                    } else if let Some(old) = state.selected.replace(key)
-                        && old.0 == layer.id
-                    {
-                        state.also_selected.push(old);
-                    }
-                    return true;
+                    toggle = Some((layer.id, target.id));
+                } else {
+                    state.also_selected.clear();
+                    state.selected = target.map(|l| (layer.id, l.id));
                 }
-                state.also_selected.clear();
-                state.selected = target.map(|l| (layer.id, l.id));
                 if target.is_none() {
                     return true;
                 }
@@ -1297,7 +1320,23 @@ impl Doc {
                 list.push(line);
                 Action::Draw
             };
+            let snap = if matches!(action, Action::Move(None)) && !map.attached() {
+                list.iter()
+                    .find(|line| Some((layer.id, line.id)) == toggle.or(state.selected))
+                    .and_then(|line| {
+                        arrange::Snap::new(
+                            project,
+                            layer,
+                            self.state.compare.view.guides,
+                            Some(arrange::shape(line, pose)),
+                        )
+                    })
+            } else {
+                None
+            };
             state.drag = Some(Drag {
+                snap,
+                toggle,
                 layer: layer.id,
                 start: xy,
                 last: xy,
@@ -1312,6 +1351,38 @@ impl Doc {
             self.finish_vector();
             return true;
         }
+        if let Some(key) = d.toggle {
+            if xy == d.start {
+                if !down {
+                    if state.selected == Some(key) {
+                        state.selected = state.also_selected.pop()
+                    } else if state.also_selected.contains(&key) {
+                        state.also_selected.retain(|k| *k != key)
+                    } else if let Some(old) = state.selected.replace(key)
+                        && old.0 == layer.id
+                    {
+                        state.also_selected.push(old)
+                    }
+                    state.drag = None;
+                }
+                return true;
+            }
+            state.selected = Some(key);
+            state.also_selected.clear();
+            d.toggle = None;
+        }
+        let xy = if let Some(snap) = &d.snap {
+            let start = pose.screen(d.start);
+            let delta = Vec2::from(geo::sub(pose.screen(xy), start).map(|v| v as f32));
+            let offset = snap.offset(painter, image, zoom, delta);
+            if offset == delta {
+                xy
+            } else {
+                pose.local(geo::add(start, <[f32; 2]>::from(offset).map(f64::from)))
+            }
+        } else {
+            xy
+        };
         let delta = geo::sub(xy, d.last);
         let mut preview = None;
         match d.action {

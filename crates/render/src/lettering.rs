@@ -77,6 +77,37 @@ fn select_frame(v: &mut Values, time: f64) {
     }
 }
 
+pub fn ink_bounds(image: &image::RgbaImage) -> Option<[u32; 4]> {
+    let (mut left, mut top) = image.dimensions();
+    let (mut right, mut bottom) = (0, 0);
+    for (x, y, c) in image.enumerate_pixels() {
+        if c[3] != 0 {
+            left = left.min(x);
+            top = top.min(y);
+            right = right.max(x + 1);
+            bottom = bottom.max(y + 1);
+        }
+    }
+    (left < right).then_some([left, top, right, bottom])
+}
+
+// 文字とコマは、描き終えた形の中心で映す。
+fn reflect(out: &mut image::RgbaImage, v: &Values) {
+    let horizontal = flag(v, "mirror_x");
+    let vertical = flag(v, "mirror_y");
+    if (horizontal || vertical)
+        && let Some([x, y, u, b]) = ink_bounds(out)
+    {
+        let mut area = image::imageops::crop(out, x, y, u - x, b - y);
+        if horizontal {
+            image::imageops::flip_horizontal_in_place(&mut *area)
+        }
+        if vertical {
+            image::imageops::flip_vertical_in_place(&mut *area)
+        }
+    }
+}
+
 pub fn frame_pixels(
     layer: &theo_core::Layer,
     project: &theo_core::Project,
@@ -90,10 +121,18 @@ pub fn frame_pixels(
         frame,
         layer: Some(layer),
     });
+    if layer.content == Content::Text {
+        let (w, h) = project.size();
+        let mut out = image::RgbaImage::new(w, h);
+        letters(&mut out, &v);
+        reflect(&mut out, &v);
+        return Some(out);
+    }
     if panels::enabled(&v) {
         let (w, h) = project.size();
         let mut out = image::RgbaImage::new(w, h);
         panels::paint(&mut out, project, &v);
+        reflect(&mut out, &v);
         return Some(out);
     }
     let file = project.asset_file(v.get("image")?.id()?).ok()?;
@@ -177,6 +216,7 @@ pub(crate) fn paint(input: &Input, g: &mut Gpu, texture: &wgpu::Texture) -> crat
         } else {
             letters(&mut out, &v);
         }
+        reflect(&mut out, &v);
     } else if let Some(layer) = input.layer
         && let Some(pixels) = &layer.stage_pixels
         && let Some(s) = layer.stage_source()
@@ -187,17 +227,37 @@ pub(crate) fn paint(input: &Input, g: &mut Gpu, texture: &wgpu::Texture) -> crat
         photo(&mut out, &src, &v);
     } else if panels::enabled(&v) {
         panels::paint(&mut out, input.project, &v);
+        reflect(&mut out, &v);
     } else if let Some(file) = asset(input, &v) {
-        let cache = g.store(|_| (String::new(), image::RgbaImage::default()));
+        let cache = g.store(|_| {
+            (
+                String::new(),
+                image::RgbaImage::default(),
+                Cut::default(),
+                Reduced::default(),
+            )
+        });
         if cache.0 != file.sha256() {
             let img = reader(file).and_then(|r| r.decode().ok()).ok_or_else(|| {
                 std::io::Error::other(
                     "写真を読み込めません。作品の配置は残っています。元の画像を確認してください。",
                 )
             })?;
-            *cache = (file.sha256().into(), img.into_rgba8());
+            *cache = (
+                file.sha256().into(),
+                img.into_rgba8(),
+                Cut::default(),
+                Reduced::default(),
+            );
         }
-        photo(&mut out, &cache.1, &v);
+        // 動かしている間は大きさが変わらないので、縮めた絵を使い回す。
+        let size = cache.1.dimensions().into();
+        let cut = cut(&v, size);
+        if cache.2 != cut {
+            cache.3 = reduce(&cache.1, cut);
+            cache.2 = cut;
+        }
+        place(&mut out, &cache.3, size, &v);
     }
     let warped = crate::scene::surface::follow::warp(input, out.as_raw().as_chunks::<4>().0)?;
     g.queue.write_texture(
@@ -256,97 +316,140 @@ fn sample(src: &image::RgbaImage, x: f64, y: f64) -> image::Rgba<u8> {
         }),
     )
 }
-fn shrink(src: &image::RgbaImage, halve: [bool; 2]) -> image::RgbaImage {
-    let (w, h) = src.dimensions();
-    let step = halve.map(|x| if x { 2 } else { 1 });
-    image::RgbaImage::from_fn(w.div_ceil(step[0]), h.div_ceil(step[1]), |x, y| {
-        average((0..step[1]).flat_map(|b| {
-            (0..step[0]).filter_map(move |a| {
-                Some((
-                    *src.get_pixel_checked(x * step[0] + a, y * step[1] + b)?,
-                    1.,
-                ))
-            })
-        }))
-    })
+/// 置く大きさに合わせて縮めた、使う範囲だけの絵。
+#[derive(Default)]
+struct Reduced {
+    image: image::RgbaImage,
+    start: [f64; 2],
+    step: [f64; 2],
+}
+/// 切り出す範囲と、一画素にまとめる縦横の数。
+type Cut = ([u32; 2], [u32; 2], [u32; 2]);
+fn picked(v: &Values) -> [[f64; 2]; 2] {
+    match v.get("crop") {
+        Some(Value::Points(p)) if p.len() == 2 => [p[0], p[1]],
+        _ => [[0., 0.], [1., 1.]],
+    }
+}
+/// 動く絵のコマは、一覧の中で占める分だけを一枚として置く。
+fn placed(v: &Values, size: [u32; 2]) -> [f64; 2] {
+    let w = num(v, "width", size[0] as f64).clamp(1., 65536.);
+    let h = num(v, "height", size[1] as f64).clamp(1., 65536.);
+    match v.get("frame_size") {
+        Some(Value::Vec2([mw, mh])) => [
+            w * size[0] as f64 / mw.max(1.),
+            h * size[1] as f64 / mh.max(1.),
+        ],
+        _ => [w, h],
+    }
+}
+fn cut(v: &Values, size: [u32; 2]) -> Cut {
+    let rect = picked(v);
+    let to = placed(v, size);
+    let start = [0, 1].map(|k| ((rect[0][k] * size[k] as f64).floor() as u32).min(size[k] - 1));
+    let end =
+        [0, 1].map(|k| ((rect[1][k] * size[k] as f64).ceil() as u32).clamp(start[k] + 1, size[k]));
+    // 大きな写真を小さく置く時は、間の画素を捨てずに平均する。
+    let step = [0, 1].map(|k| {
+        let ratio = (rect[1][k] - rect[0][k]) * size[k] as f64 / to[k];
+        1 << (ratio.max(1.).log2() as u32).min(15)
+    });
+    (start, end, step)
+}
+fn reduce(src: &image::RgbaImage, (start, end, step): Cut) -> Reduced {
+    let [w, h] = [0, 1].map(|k| (end[k] - start[k]).div_ceil(step[k]));
+    let mut image = image::RgbaImage::new(w, h);
+    rows(&mut image, 0, |x, y, out| {
+        let [x, y] = [start[0] + x * step[0], start[1] + y * step[1]];
+        *out = if step == [1, 1] {
+            *src.get_pixel(x, y)
+        } else {
+            average((y..(y + step[1]).min(end[1])).flat_map(|j| {
+                (x..(x + step[0]).min(end[0])).map(move |i| (*src.get_pixel(i, j), 1.))
+            }))
+        };
+    });
+    Reduced {
+        image,
+        start: start.map(f64::from),
+        step: step.map(f64::from),
+    }
+}
+/// 行を分けて、使える全部の芯で塗る。
+fn rows(
+    out: &mut image::RgbaImage,
+    top: usize,
+    paint: impl Fn(u32, u32, &mut image::Rgba<u8>) + Sync,
+) {
+    let width = out.width() as usize * 4;
+    let count = (out.height() as usize).saturating_sub(top);
+    if count == 0 || width == 0 {
+        return;
+    }
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let band = count.div_ceil(workers);
+    let paint = &paint;
+    let pixels: &mut [u8] = out;
+    std::thread::scope(|s| {
+        for (i, part) in pixels[top * width..].chunks_mut(band * width).enumerate() {
+            s.spawn(move || {
+                for (j, line) in part.chunks_exact_mut(width).enumerate() {
+                    let y = (top + i * band + j) as u32;
+                    for (x, p) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                        let mut pixel = image::Rgba(*p);
+                        paint(x as u32, y, &mut pixel);
+                        *p = pixel.0;
+                    }
+                }
+            });
+        }
+    });
 }
 fn photo(out: &mut image::RgbaImage, src: &image::RgbaImage, v: &Values) {
+    let size = src.dimensions().into();
+    place(out, &reduce(src, cut(v, size)), size, v);
+}
+fn place(out: &mut image::RgbaImage, src: &Reduced, size: [u32; 2], v: &Values) {
     let [x, y] = origin(v, out.dimensions());
-    let w = num(v, "width", src.width() as f64).clamp(1., 65536.);
-    let h = num(v, "height", src.height() as f64).clamp(1., 65536.);
+    let (cx, cy) = (
+        x + num(v, "width", size[0] as f64).clamp(1., 65536.) / 2.,
+        y + num(v, "height", size[1] as f64).clamp(1., 65536.) / 2.,
+    );
+    let [w, h] = placed(v, size);
     let (s, c) = num(v, "rotation", 0.).to_radians().sin_cos();
-    let (cx, cy) = (x + w / 2., y + h / 2.);
-    let (w, h) = match v.get("frame_size") {
-        Some(Value::Vec2([mw, mh])) => (
-            w * src.width() as f64 / mw.max(1.),
-            h * src.height() as f64 / mh.max(1.),
-        ),
-        _ => (w, h),
-    };
     let (rx, ry) = (
         (w * c.abs() + h * s.abs()) / 2.,
         (w * s.abs() + h * c.abs()) / 2.,
     );
-    let mut rect = [[0., 0.], [1., 1.]];
-    if let Some(Value::Points(p)) = v.get("crop")
-        && p.len() == 2
-    {
-        rect.copy_from_slice(p);
-    }
-    // 使う範囲だけを切り出し、並んだ隣の絵を混ぜない。
-    let size = [src.width(), src.height()];
-    let start = [0, 1].map(|k| ((rect[0][k] * size[k] as f64).floor() as u32).min(size[k] - 1));
-    let end =
-        [0, 1].map(|k| ((rect[1][k] * size[k] as f64).ceil() as u32).clamp(start[k] + 1, size[k]));
-    let mut lo = [0, 1].map(|k| rect[0][k] * size[k] as f64 - start[k] as f64);
-    let mut span = [0, 1].map(|k| (rect[1][k] - rect[0][k]) * size[k] as f64);
-    let mut src = if start == [0, 0] && end == size {
-        std::borrow::Cow::Borrowed(src)
-    } else {
-        std::borrow::Cow::Owned(
-            image::imageops::crop_imm(
-                src,
-                start[0],
-                start[1],
-                end[0] - start[0],
-                end[1] - start[1],
-            )
-            .to_image(),
-        )
-    };
-    // 大きな写真を小さく置く時は、間の画素を捨てずに半分ずつ縮める。
-    loop {
-        let halve = [span[0] >= w * 2., span[1] >= h * 2.];
-        if halve == [false; 2] {
-            break;
-        }
-        src = std::borrow::Cow::Owned(shrink(&src, halve));
-        for k in 0..2 {
-            if halve[k] {
-                lo[k] /= 2.;
-                span[k] /= 2.;
-            }
-        }
-    }
+    let rect = picked(v);
+    let mirror = ["mirror_x", "mirror_y"].map(|k| flag(v, k));
     let light = num(v, "lightness", 0.);
     let sat = num(v, "saturation", 1.);
-    for j in (cy - ry).floor() as u32..out.height().min((cy + ry).ceil() as u32) {
-        for i in (cx - rx).floor() as u32..out.width().min((cx + rx).ceil() as u32) {
-            let (dx, dy) = (i as f64 + 0.5 - cx, j as f64 + 0.5 - cy);
-            let u = (dx * c + dy * s) / w + 0.5;
-            let t = (dy * c - dx * s) / h + 0.5;
-            if !(0.0..1.).contains(&u) || !(0.0..1.).contains(&t) {
-                continue;
-            }
-            let at = |k: usize, f: f64| lo[k] + f * span[k] - 0.5;
-            let mut p = sample(&src, at(0, u), at(1, t));
+    let [across, down] = [(cx, rx), (cy, ry)]
+        .map(|(mid, half)| (mid - half).floor() as u32..(mid + half).ceil() as u32);
+    rows(out, down.start as usize, |i, j, dst| {
+        if !across.contains(&i) || !down.contains(&j) {
+            return;
+        }
+        let (dx, dy) = (i as f64 + 0.5 - cx, j as f64 + 0.5 - cy);
+        let f = [(dx * c + dy * s) / w + 0.5, (dy * c - dx * s) / h + 0.5];
+        if !f.iter().all(|f| (0.0..1.).contains(f)) {
+            return;
+        }
+        let [x, y] = [0, 1].map(|k| {
+            let f = if mirror[k] { 1. - f[k] } else { f[k] };
+            let at = (rect[0][k] + f * (rect[1][k] - rect[0][k])) * size[k] as f64;
+            (at - src.start[k]) / src.step[k] - 0.5
+        });
+        let mut p = sample(&src.image, x, y);
+        if light != 0. || sat != 1. {
             let gray = 0.2126 * p[0] as f64 + 0.7152 * p[1] as f64 + 0.0722 * p[2] as f64;
             for a in &mut p.0[..3] {
                 *a = (gray + (*a as f64 - gray) * sat + light).round() as u8;
             }
-            out.put_pixel(i, j, p);
         }
-    }
+        *dst = p;
+    });
 }
 struct Face {
     path: PathBuf,

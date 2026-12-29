@@ -308,8 +308,8 @@ impl Doc {
             let scale = (800. / image.width() as f64)
                 .min(480. / image.height() as f64)
                 .min(1.);
-            let size = [image.width(), image.height()]
-                .map(|n| ((n as f64 * scale).round() as u32).max(1));
+            let size =
+                [image.width(), image.height()].map(|n| ((n as f64 * scale).round() as u32).max(1));
             let thumb = match crate::ui::export::resize(
                 image.as_raw().clone(),
                 image.dimensions(),
@@ -323,10 +323,7 @@ impl Doc {
             };
             let texture = ui.ctx().load_texture(
                 "sheet",
-                ColorImage::from_rgba_unmultiplied(
-                    size.map(|n| n as usize),
-                    &thumb,
-                ),
+                ColorImage::from_rgba_unmultiplied(size.map(|n| n as usize), &thumb),
                 TextureOptions::LINEAR,
             );
             self.state.drawing.sheet = Some(Sheet {
