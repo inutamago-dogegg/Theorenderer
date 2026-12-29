@@ -190,7 +190,7 @@ impl Walk<'_> {
         self.animate(true);
     }
     fn animate(&mut self, camera: bool) {
-        self.press("動きを付ける", "時間");
+        self.press("動きを付ける", "タイムライン");
         self.press(
             "始点を決める",
             if camera {
