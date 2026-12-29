@@ -1,4 +1,5 @@
 use super::*;
+pub mod range;
 
 // 作品の表示速度と独立した固定刻み。位置と速度を一緒に残す。
 pub const HZ: f64 = 60.;
@@ -17,6 +18,7 @@ pub(super) struct History {
     pub(super) stamp: u64,
     pub(super) frames: Map<Id, Vec<[f64; 2]>>,
     active: Set<Id>,
+    progress: Option<(Id, std::sync::Arc<std::sync::atomic::AtomicUsize>)>,
     cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 impl History {
@@ -81,6 +83,9 @@ impl History {
 pub(super) fn sample(w: &mut Work<'_>, id: Id) -> Checked<f64> {
     let at = tick(w.time.seconds()).min(LIMIT);
     let i = w.p.item(id)?;
+    if let Some(x) = range::position(w.p, i, at)? {
+        return Ok(x);
+    }
     let past = saved(i, "bake");
     if let Some(pair) = past.get(at) {
         return Ok(pair[0]);
@@ -122,6 +127,8 @@ fn advance(
         transforms: Map::new(),
         layers: vec![],
         assets: vec![],
+        motion_mixes: Map::new(),
+        motion_files: Map::new(),
     };
     let mut counts = Counts::default();
     let todo = Set::new();
@@ -160,7 +167,12 @@ fn advance(
             x += v / HZ;
         }
         ensure(x.is_finite() && v.is_finite())?;
-        frames.push([x, v])
+        frames.push([x, v]);
+        if let Some((target, done)) = &w.history.progress
+            && *target == id
+        {
+            done.store(k + 1, Ordering::Relaxed);
+        }
     }
     Ok(())
 }

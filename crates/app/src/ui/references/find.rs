@@ -128,7 +128,7 @@ fn choices(ui: &mut Ui, name: &str, current: &mut &'static str, values: &[&'stat
         ui.label(name);
         for &v in values {
             let response = if name == "好み" {
-                ui.selectable_label(
+                ui.choice(
                     *current == v,
                     match v {
                         "好き" => "★",
@@ -201,12 +201,7 @@ impl Search {
             ui.label("ツール");
             for name in tools {
                 if ui
-                    .add(
-                        Button::new(name.as_str())
-                            .selected(self.tool.as_ref() == Some(&name))
-                            .frame(true)
-                            .wrap(),
-                    )
+                    .choice(self.tool.as_ref() == Some(&name), name.as_str())
                     .clicked()
                 {
                     self.tool = Some(name);
@@ -249,19 +244,9 @@ impl Search {
                 field.request_focus();
             }
             let filter = ui.menu_button("絞る", |ui| {
-                choices(
-                    ui,
-                    "色",
-                    &mut self.hue,
-                    &["赤", "橙", "黄", "緑", "水色", "青", "紫", "無彩色"],
-                );
-                choices(ui, "明るさ", &mut self.light, &["暗い", "中間", "明るい"]);
-                choices(
-                    ui,
-                    "好み",
-                    &mut self.preference,
-                    &["好き", "苦手", "未入力"],
-                );
+                choices(ui, "色", &mut self.hue, HUES);
+                choices(ui, "明るさ", &mut self.light, LIGHTS);
+                choices(ui, "好み", &mut self.preference, LIKES);
             });
             if std::mem::take(&mut self.filter_requested) {
                 Popup::open_id(ui.ctx(), Popup::default_response_id(&filter.response));
@@ -280,16 +265,16 @@ impl Search {
                     .and_then(|k| p.item(k).ok())
                     .map_or("", |i| text(i, "name"));
                 let kind = if opposite {
-                    "好みが反対の例"
+                    "反対の資料"
                 } else {
-                    "似た例"
+                    "似た資料"
                 };
                 ui.strong(format!(
                     "{kind}　{name}・{}　{}",
                     text(n, "category"),
                     text(n, "memo")
                 ));
-                if ui.small_button("元の記録を見る").clicked() {
+                if ui.button("元の記録を見る").clicked() {
                     return Some(id);
                 }
                 if opposite
@@ -416,6 +401,30 @@ impl Search {
                 Some((n, why.join("・")))
             })
             .collect()
+    }
+}
+
+const HUES: &[&str] = &["赤", "橙", "黄", "緑", "水色", "青", "紫", "無彩色"];
+const LIGHTS: &[&str] = &["暗い", "中間", "明るい"];
+const LIKES: &[&str] = &["好き", "苦手", "未入力"];
+
+pub(super) fn search_choices(out: &mut commands::Choices) {
+    for (group, values) in [("色", HUES), ("明るさ", LIGHTS), ("好み", LIKES)] {
+        for &value in values {
+            out.run(
+                &format!("資料を絞る　{group}　{value}"),
+                "filter",
+                move |d| {
+                    let search = &mut d.state.references.search;
+                    let field = match group {
+                        "色" => &mut search.hue,
+                        "明るさ" => &mut search.light,
+                        _ => &mut search.preference,
+                    };
+                    *field = if *field == value { "" } else { value };
+                },
+            );
+        }
     }
 }
 

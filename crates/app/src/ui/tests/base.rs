@@ -461,6 +461,35 @@ fn registered_live_field_drag() {
     }
 }
 #[test]
+fn leaving_a_field_keeps_the_last_opacity_and_allows_undo() {
+    use theo_core::{Op, Value};
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let id = d.editor.project().layers()[0].uid();
+    d.preview_ops(vec![Op::Set(id.at("opacity"), Value::Number(90.))]);
+    d.visit("compare");
+    assert_eq!(d.editor.project().layers()[0].opacity, 90);
+    d.history(true);
+    assert_eq!(d.editor.project().layers()[0].opacity, 255);
+}
+
+#[test]
+fn closing_during_a_field_drag_resumes_with_the_visible_opacity() {
+    use theo_core::{Op, Value};
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let path = d.path.clone();
+    let id = d.editor.project().layers()[0].uid();
+    d.preview_ops(vec![Op::Set(id.at("opacity"), Value::Number(82.))]);
+    d.flush(None);
+    wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
+    assert_eq!(
+        storage::resume(&path).unwrap().project.layers()[0].opacity,
+        82
+    );
+}
+
+#[test]
 fn registered_preview_components() {
     use theo_core::{Op, Value};
     let mut h = ready();
@@ -557,4 +586,29 @@ fn registered_drop_assets_while_editing() {
     }
     contents.sort();
     assert_eq!(contents, ["abc", "abc", "def"]);
+}
+
+#[test]
+fn hiding_a_number_before_enter_keeps_the_typed_percentage() {
+    let mut r = Registry::default();
+    r.section(theo_core::Kind::Layer, "見た目", &["opacity"]);
+    let d = ready().state_mut().doc.take().unwrap();
+    let mut h = Harness::builder().with_context_setup(style).build_ui_state(
+        move |ui, d: &mut Doc| {
+            if d.screen_id() == "canvas" {
+                d.show_fields(ui, &r);
+            }
+            d.finish_field_drag(ui.ctx());
+        },
+        d,
+    );
+    h.get_by_label("不透明度").click();
+    h.run();
+    h.event(Event::Text("40".into()));
+    h.step();
+    let d = h.state_mut();
+    d.visit("compare");
+    assert_eq!(d.editor.project().layers()[0].opacity, 102);
+    d.history(true);
+    assert_eq!(d.editor.project().layers()[0].opacity, 255);
 }

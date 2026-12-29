@@ -1,5 +1,7 @@
 use super::*;
+mod sparks;
 pub(super) fn fields(m: &mut Fields) {
+    sparks::register(m);
     add(
         m,
         [
@@ -26,6 +28,7 @@ pub(super) fn fields(m: &mut Fields) {
                 .animated(),
             flag(Layer, "spill", "はみ出し可", false),
             field(Paint, "view", "描いた向き", Type::Points),
+            field(Paint, "faceLines", "面に描いた線", Type::Points),
             field(Paint, "origin", "描き始め", Type::Vec2),
             field(Paint, "placed", "付け直した位置", Type::Vec2),
             field(Paint, "pin", "目印の位置", Type::Vec3),
@@ -33,7 +36,12 @@ pub(super) fn fields(m: &mut Fields) {
             field(Layer, "grid", "変形", Type::Grid),
             field(Layer, "palette", "配色", Type::Palette),
             field(Layer, "frames", "連番", Type::Frames),
+            num(Layer, "frame_rate", "速さ", "倍", 1.),
+            num(Layer, "frame_offset", "開始位置", "秒", 0.),
+            field(Layer, "frame_size", "コマの大きさ", Type::Vec2),
+            field(Layer, "frame_cuts", "取り出したコマ", Type::Points),
             text(Layer, "text", "文字").animated(),
+            text(Layer, "typesetting", "文字組み"),
             text(Layer, "font", "書体"),
             text(Layer, "align", "揃え方"),
             text(Layer, "ruby", "ふりがな"),
@@ -46,6 +54,7 @@ pub(super) fn fields(m: &mut Fields) {
             field(Layer, "pin_base", "配置時の画面", Type::Vec2),
             field(Layer, "pin", "留める位置", Type::Vec2),
             num(Layer, "leading", "行間", "px", 6.),
+            num(Layer, "shift", "上下のずらし", "px", 0.),
             num(Layer, "tracking", "字間", "px", 0.),
             num(Layer, "lightness", "明るさ", "", 0.),
             num(Layer, "saturation", "鮮やかさ", "倍", 1.),

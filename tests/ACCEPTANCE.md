@@ -1,4 +1,6 @@
-# P0 受け入れ項目
+# 作品を作る操作と試験の範囲
+
+[機能一覧](../docs/Theorenderer-Feature-List.md)から各操作に関係する試験を探せる。以下の冒頭はP0の範囲。
 
 ## 作る人ができることと、確かめる試験
 
@@ -195,7 +197,29 @@ scene.rs で新しい3Dの層を線の後ろに入れる。draw_over_new_ball_an
 ## 自動試験で確かめていない範囲
 
 - R2・R3・R11　OSのフォルダ選択、実際のペンの筆圧、日本語変換、OSからのドロップ。入力イベントを渡す試験では機器やOSとの受け渡しを確認できない。
+
 - D65　任意の点を支点に選び、複数の物をその点の周りで回す操作。
+
 - D88　実際の出力機器で聞こえる区間の境目と、聴きながら描いたときの筆の遅れ。無音の再生試験では判断できない。
+
 - F6　実際のAIに依頼し、返った案の一部を採って戻すまで。代役による試験と分ける。
+
 - F7　実機の表示色と再生の滑らかさ。画素の一致や処理時間の測定とは分ける。
+
+100　揺れの一部を保存し、元を変えて途中に戻り、固定を外して取り消す。crates/core/src/eval/dynamics/range.rs と range/tests.rs。
+
+### 資料の言葉と囲み（未実行）
+
+資料の絵と入力欄は references/board.rs と references.rs で扱う。references_follow_interest_png で欄を閉じた後の言葉、references_write_beside_region_at_860 で入力位置と変換、references_png で囲みを直した後の件数を確認する。
+
+## 仕様の参照を確かめる
+
+リポジトリの先頭で `node tools/check-docs.mjs` と `node tests/check-spec.mjs` を実行する。後者は機能番号、判断の所在、文書内の相対リンクと画像、見出しを調べる。
+
+100　揺れの一部を保存し、元を変えて途中に戻り、固定を外して取り消す。crates/core/src/eval/dynamics/range.rs と range/tests.rs。画面の試験で確かめる。
+
+物の線を直す。drawing/face.rs と surface/lines.rs。moving_cloth_draw_erase_undo_reopen_and_export で、時刻を移してから点を動かし、部分消去を取り消して保存し、開き直した線の位置を比べる。 未実行。
+
+## GLBの動きを重ねる
+
+walk_crossfade_and_wave_export は自作の腰と手の骨で、歩きからのつなぎ、上段への移動、強さの変更と取り消し、同じ時刻のPNG書き出しを照合する。画面は1280×800と860×600で target/motion-mix に保存する。未実行。

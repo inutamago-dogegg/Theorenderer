@@ -138,6 +138,12 @@ impl Study {
             stamp.1 = revision;
         }
     }
+    pub(super) fn view(&mut self, mode: usize) {
+        self.next_mode = Some(mode);
+        if mode == 5 {
+            self.tab = 0;
+        }
+    }
     pub(super) fn enclosed(&mut self) {
         self.clear();
         self.part = true;
@@ -217,6 +223,67 @@ impl Study {
         }
     }
 }
+fn modes() -> [(usize, &'static str); 7] {
+    [
+        (0, "元の絵"),
+        (1, "白黒"),
+        (2, "大きな形"),
+        (3, "色だけ"),
+        (4, "動きだけ"),
+        (6, "三段階"),
+        (7, "左右反転"),
+    ]
+}
+const VIEWS: [&str; 3] = ["資料だけ", "左右に並べる", "作品に重ねる"];
+pub(super) fn search_choices(s: &State, out: &mut commands::Choices) {
+    for (i, name) in VIEWS.into_iter().enumerate() {
+        out.selected(name, "資料 見方を変える", move |d| {
+            d.state.references.compare = i
+        });
+    }
+    for (mode, label) in modes() {
+        if mode == 4 && !s.frame.as_ref().is_some_and(|f| f.duration > 0.) {
+            continue;
+        }
+        out.selected(
+            &format!("資料　{label}"),
+            "見方を変える",
+            move |d| d.state.references.study.next_mode = Some(mode),
+        );
+    }
+    if s.draft.points.len() >= 2 {
+        for (part, label) in [(false, "全体"), (true, "囲んだ所")] {
+            out.selected(&format!("測る範囲　{label}"), "資料", move |d| {
+                let study = &mut d.state.references.study;
+                if study.part != part {
+                    study.part = part;
+                    study.clear();
+                }
+            });
+        }
+    }
+    if s.study.job.is_some() {
+        return;
+    }
+    if !s.study.showing_results() {
+        out.selected("資料を測る", "分析 測定", |d| {
+            let study = &mut d.state.references.study;
+            study.next_mode = Some(5);
+            study.tab = 0;
+        });
+    } else {
+        out.selected("測定を閉じる", "資料", |d| {
+            d.state.references.study.clear()
+        });
+    }
+    if s.frame.as_ref().is_some_and(|f| f.duration > 0.) {
+        out.selected("動きを測る", "資料", |d| {
+            let study = &mut d.state.references.study;
+            study.next_mode = Some(5);
+            study.tab = 4;
+        });
+    }
+}
 pub(super) fn actions(s: &mut State, ui: &mut Ui) {
     let Some(f) = &s.frame else { return };
     if s.draft.points.len() < 2 {
@@ -233,10 +300,7 @@ pub(super) fn actions(s: &mut State, ui: &mut Ui) {
             },
             |ui| {
                 for (value, label) in [(false, "全体"), (true, "囲んだ所")] {
-                    if ui
-                        .selectable_value(&mut s.study.part, value, label)
-                        .changed()
-                    {
+                    if ui.choose(&mut s.study.part, value, label).changed() {
                         s.study.clear();
                         ui.close();
                     }
@@ -265,28 +329,17 @@ pub(super) fn actions(s: &mut State, ui: &mut Ui) {
         s.study.tab = 4;
     }
     ui.menu_button("見方を変える", |ui| {
-        for (j, label) in ["資料だけ", "左右に並べる", "作品に重ねる"]
-            .iter()
-            .enumerate()
-        {
-            if ui.selectable_value(&mut s.compare, j, *label).clicked() {
+        for (j, label) in VIEWS.iter().enumerate() {
+            if ui.choose(&mut s.compare, j, *label).clicked() {
                 ui.close();
             }
         }
         ui.separator();
-        for (mode, label) in [
-            (0, "元の絵"),
-            (1, "白黒"),
-            (2, "大きな形"),
-            (3, "色だけ"),
-            (4, "動きだけ"),
-            (6, "三段階"),
-            (7, "左右反転"),
-        ] {
+        for (mode, label) in modes() {
             if mode == 4 && f.duration == 0. {
                 continue;
             }
-            if ui.selectable_label(s.study.mode == mode, label).clicked() {
+            if ui.choice(s.study.mode == mode, label).clicked() {
                 s.study.next_mode = Some(mode);
                 ui.close();
             }
@@ -324,12 +377,13 @@ pub(super) fn controls(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
             ui.label("作品の時刻");
             let mut t = d.editor.project().workspace.time;
             if ui
-                .add(
+                .add(crate::ui::widgets::number(
+                    "作品の時刻",
                     DragValue::new(&mut t)
                         .speed(0.01)
                         .range(0.0..=86400.)
                         .suffix(" 秒"),
-                )
+                ))
                 .changed()
             {
                 d.editor.workspace().time = t;
@@ -348,7 +402,6 @@ pub(super) fn controls(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
                 pair = true;
                 study.tab = 4;
             }
-            ui.label("右の絵をクリックして作り方をたどる");
         });
     }
     if let Some(mode) = start {
@@ -376,12 +429,7 @@ pub(super) fn controls(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
             });
         }
     }
-    if study.mirrored() {
-        ui.weak("左右反転中です。色を拾うときや囲むときは元の絵に戻してください。");
-    }
-    if study.mode == 4 {
-        ui.weak("明るい所は次のコマとの差です。カメラの動きも含みます。");
-    }
+
     if !study.msg.is_empty() {
         ui.label(&study.msg);
     }
@@ -401,14 +449,11 @@ pub(super) fn results(d: &mut Doc, s: &mut State, ui: &mut Ui) {
     }
     if study.tab != 4 {
         ui.horizontal_wrapped(|ui| {
-            if s.writing {
-                ui.visuals_mut().selection.bg_fill = Color32::from_gray(88);
-            }
             for (j, l) in ["配色を見る", "光を見る", "構図を見る", "質感を見る"]
                 .iter()
                 .enumerate()
             {
-                ui.selectable_value(&mut study.tab, j, *l);
+                ui.choose(&mut study.tab, j, *l);
             }
             if study.tab != 3 && (study.tab == 0 || out.right.is_some()) {
                 trial::choices(d, ui, out, study.tab, &mut study.msg);

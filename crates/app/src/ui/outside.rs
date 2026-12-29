@@ -225,6 +225,11 @@ fn private(path: &Path) -> windows::core::Result<fs::File> {
 }
 
 impl Panel {
+    pub(super) fn disconnect(&mut self) {
+        self.session = None;
+        self.allow = false;
+        self.notice.clear();
+    }
     pub(super) fn connected(&self) -> bool {
         self.session.is_some()
     }
@@ -237,7 +242,7 @@ pub(super) fn show(d: &mut Doc, ctx: &egui::Context, dir: &Path) {
     let p = d.editor.project();
     let mut open = true;
     let width = (ctx.content_rect().width() - 48.).clamp(100., 360.);
-    let window = egui::Window::new("いつものAIソフトをつなぐ")
+    let window = egui::Window::new("外部AIの接続設定")
         .open(&mut open)
         .collapsible(false)
         // 中身の大きさに合わせ、題の帯の幅と下の空きをそろえる。
@@ -267,11 +272,10 @@ pub(super) fn show(d: &mut Doc, ctx: &egui::Context, dir: &Path) {
                     });
                     ui.label(s.last.borrow().as_deref().unwrap_or("まだ読まれていません"));
                     if ui.button("切断").clicked() {
-                        panel.session = None;
-                        panel.allow = false;
-                        panel.notice.clear();
+                        panel.disconnect();
                     }
                 } else {
+                    ui.label("許可範囲");
                     ui.radio_value(&mut panel.whole, false, "選んだ物だけ");
                     ui.radio_value(&mut panel.whole, true, "作品全体");
                     ui.checkbox(&mut panel.allow, "案を置くことも許す");
@@ -330,10 +334,8 @@ struct Reader<'a> {
     revision: u64,
     last: &'a RefCell<Option<String>>,
 }
-// 状態欄は暗いので、白い文字には暗い地を付ける。
 pub(super) fn status(text: &str) -> egui::Button<'_> {
-    egui::Button::new(egui::RichText::new(text).color(super::WHITE))
-        .fill(egui::Color32::from_gray(76))
+    egui::Button::new(text)
 }
 pub(super) fn arrival(d: &mut Doc, ui: &mut egui::Ui) {
     if let Some(id) = d.outside.arrived {
@@ -427,9 +429,7 @@ impl Tool for Reader<'_> {
     fn message(error: &Error) -> String {
         match error {
             // 作品を開いていても、つないでいなければここへ来る。
-            Error::AppRequired => {
-                "アプリで作品を開き、「いつものAIソフトをつなぐ」でつないでください"
-            }
+            Error::AppRequired => "アプリで作品を開き、「外部AIの接続設定」でつないでください",
             Error::Invalid { .. } => "入力を確認してください",
             Error::Unknown { .. } => "操作がありません",
             Error::Stale { .. } => "作品が変更されています",

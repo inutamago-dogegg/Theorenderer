@@ -13,6 +13,7 @@ pub(crate) struct Stamp {
     pub serial: u64,
     pub rewire: bool,
     pub old_motion: Option<Motion>,
+    pub audition: Option<(Id, f64)>,
     previous: u64,
     dirty: Option<Vec<Addr>>,
 }
@@ -25,6 +26,7 @@ impl Default for Stamp {
             dirty: None,
             rewire: false,
             old_motion: None,
+            audition: None,
         }
     }
 }
@@ -75,7 +77,7 @@ pub struct Counts {
     pub transforms: Map<Id, u32>,
     pub hits: usize,
 }
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Frame {
     stamp: Stamp,
     pub project: String,
@@ -86,8 +88,23 @@ pub struct Frame {
     pub transforms: Map<Id, Matrix>,
     pub layers: Vec<Id>,
     pub assets: Vec<Id>,
+    pub motion_mixes: Map<Id, motion_mix::Mix>,
+    pub motion_files: Map<Id, AssetFile>,
 }
 impl Frame {
+    /// 一覧の試し再生だけに別の時計を使う。作品のキーやほかの物は動かさない。
+    pub fn motion_time(&self, mix: &motion_mix::Mix) -> f64 {
+        if let Some((id, seconds)) = self.stamp.audition
+            && self
+                .motion_mixes
+                .get(&id)
+                .is_some_and(|m| std::ptr::eq(m, mix))
+        {
+            return seconds;
+        }
+        self.time.seconds()
+    }
+
     /// 編集を取り消して別の変更をした場合も区別する、プロセス内だけの識別子。
     pub fn render_stamp(&self) -> u64 {
         self.stamp.serial
@@ -198,6 +215,8 @@ pub fn evaluate<'a>(p: &Project, stage: Id, t: Time, cache: &'a mut Cache) -> Ch
         transforms: Map::new(),
         layers: vec![],
         assets: vec![],
+        motion_mixes: Map::new(),
+        motion_files: Map::new(),
     };
     let mut objects = Set::new();
     let todo = if full {
@@ -207,6 +226,15 @@ pub fn evaluate<'a>(p: &Project, stage: Id, t: Time, cache: &'a mut Cache) -> Ch
         }) {
             if i.id.0 == Kind::Object {
                 objects.insert(i.id);
+                if let Some(mix) = motion_mix::read(i)? {
+                    for src in mix.0.iter().filter_map(|c| c.source) {
+                        empty
+                            .motion_files
+                            .entry(src)
+                            .or_insert(p.asset_file(src)?.clone());
+                    }
+                    empty.motion_mixes.insert(i.id, mix);
+                }
             }
             if i.id.0 == Kind::Asset {
                 empty.assets.push(i.id)

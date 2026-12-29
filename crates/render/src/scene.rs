@@ -15,6 +15,7 @@ mod shape;
 pub mod surface;
 #[cfg(test)]
 mod tests;
+pub use glb::mix::{BoneMatch, inspect_motion};
 pub use glb::{Model, ModelInfo};
 pub fn valid_image(bytes: &[u8]) -> bool {
     glb::decode(bytes).is_some()
@@ -320,17 +321,26 @@ impl Scene {
                     } else {
                         (f.time.seconds() as f32 - num(id, "motionStart", 0.)).max(0.)
                     };
-                    let model = models
-                        .entry((asset, clip, time.to_bits()))
-                        .or_insert_with(|| {
-                            let model = Model::cached(
-                                assets.get(&asset).map_or(&[][..], Vec::as_slice),
-                                clip,
-                                time,
-                            );
-                            s.warnings.extend(model.warnings.clone());
-                            model
-                        });
+                    let morph = get(id, "useMorph") == Some(&Value::Bool(true));
+                    let bytes = assets.get(&asset).map_or(&[][..], Vec::as_slice);
+                    let mixed;
+                    let model = if let Some(mix) = f.motion_mixes.get(&id) {
+                        mixed = Model::mixed(bytes, mix, f, clip, time, morph)?;
+                        s.warnings.extend(mixed.warnings.clone());
+                        &mixed
+                    } else {
+                        models
+                            .entry((asset, clip, time.to_bits(), morph))
+                            .or_insert_with(|| {
+                                let model = if morph {
+                                    Model::morphed(bytes, clip, time)
+                                } else {
+                                    Model::cached(bytes, clip, time)
+                                };
+                                s.warnings.extend(model.warnings.clone());
+                                model
+                            })
+                    };
                     s.motions.insert(
                         id,
                         ModelInfo {
@@ -480,6 +490,35 @@ impl Scene {
         self.pick_point(x, y, skip).map(|(id, _)| id)
     }
     fn pick_point(&self, x: f32, y: f32, skip: &[Id]) -> Option<(Id, Vec3)> {
+        self.hit(x, y, skip, false)
+    }
+    pub fn pivot_at(&self, x: f32, y: f32, pixels: glam::Vec2) -> Option<Vec3> {
+        let m = self.view_projection();
+        let cursor = glam::Vec2::new(x, y);
+        let mut best = (7., f32::INFINITY);
+        let mut snapped = None;
+        let mut consider = |v: Vec3| {
+            let p = m.project_point3(v);
+            if !(0.0..=1.0).contains(&p.z) {
+                return;
+            }
+            let uv = glam::Vec2::new(1. + p.x, 1. - p.y) * 0.5;
+            let score = (((uv - cursor) * pixels).length(), p.z);
+            if score < best {
+                best = score;
+                snapped = Some(v);
+            }
+        };
+        for (_, part) in &self.parts {
+            consider(
+                part.world
+                    .transform_point3((part.bounds.0 + part.bounds.1) * 0.5),
+            );
+            part.points().for_each(&mut consider);
+        }
+        snapped.or_else(|| self.hit(x, y, &[], true).map(|(_, v)| v))
+    }
+    fn hit(&self, x: f32, y: f32, skip: &[Id], world: bool) -> Option<(Id, Vec3)> {
         if !(0.0..=1.).contains(&x) || !(0.0..=1.).contains(&y) {
             return None;
         }
@@ -530,7 +569,15 @@ impl Scene {
                 let t = c.dot(q.cross(b)) / det;
                 if u >= 0. && v >= 0. && u + v <= 1. && t >= 0. && t < best {
                     best = t;
-                    hit = Some((*id, p.local.transform_point3(a + b * u + c * v)))
+                    let point = a + b * u + c * v;
+                    hit = Some((
+                        *id,
+                        if world {
+                            point
+                        } else {
+                            p.local.transform_point3(point)
+                        },
+                    ))
                 }
             }
         }

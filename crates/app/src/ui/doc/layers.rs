@@ -22,7 +22,7 @@ pub(in crate::ui) fn icon(ui: &mut Ui, kind: Icon, label: &str, enabled: bool) -
                 kind,
                 Icon::New | Icon::Folder | Icon::Clip | Icon::Mask | Icon::Duplicate | Icon::Trash
             ) {
-                (ui.max_rect().width() / 8. - 1.).clamp(15., 27.)
+                ((ui.max_rect().width() - 58.) / 6.).clamp(15., 27.)
             } else {
                 27.
             },
@@ -181,7 +181,7 @@ impl Doc {
         let objects = scene::selected(self);
         let compact = !objects.is_empty() || ui.available_height() < 290.;
         if compact {
-            ui.spacing_mut().interact_size.y = 22.;
+            ui.spacing_mut().interact_size.y = 24.;
             ui.spacing_mut().button_padding.y = 1.;
         }
         ui.spacing_mut().item_spacing.y = if compact { 1. } else { 3. };
@@ -207,8 +207,14 @@ impl Doc {
             .horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.;
                 self.layer_mix(ui);
-                ui.label(RichText::new("不透明度").size(11.))
-                    .accessible_name("レイヤーの不透明度");
+                let title = ui
+                    .add(Label::new(RichText::new("不透明度").size(11.)).sense(Sense::click()))
+                    .on_hover_text("計算で動かす");
+                ui.ctx()
+                    .accesskit_node_builder(title.id, |n| n.set_value("レイヤーの不透明度"));
+                if title.clicked() {
+                    nodes::open_target(self, opacity.clone());
+                }
                 ui.spacing_mut().slider_width = (ui.available_width() - 45.).clamp(16., 160.);
                 percent_slider(ui, &mut alpha, None, "レイヤーの不透明度")
             })
@@ -249,11 +255,16 @@ impl Doc {
             let mut commit = false;
             let mut rename = None;
             let mut context = None;
+            let mut drop_target = None;
             let mut boundaries = vec![top];
             let mut shown = false;
             for i in (0..n).rev() {
                 let p = self.editor.project();
                 let l = &p.layers()[i];
+                if drawing::face::backing(p, l) {
+                    boundaries.push(ui.cursor().top());
+                    continue;
+                }
                 let scene_layer = !shown
                     && l.stage == p.selected_stage()
                     && l.content == theo_core::Content::Scene3D;
@@ -333,7 +344,11 @@ impl Doc {
                 };
                 painter.rect_filled(thumb, 1, Color32::WHITE);
                 if matches!(l.content, theo_core::Content::Scene3D) {
-                    let c = thumb.center();
+                    let c = if scene_layer {
+                        scene_marks(thumb).1.center()
+                    } else {
+                        thumb.center()
+                    };
                     let top = c - vec2(0., 9.);
                     let left = c - vec2(8., 4.);
                     let right = c + vec2(8., -4.);
@@ -377,9 +392,18 @@ impl Doc {
                     Stroke::new(1., Color32::from_gray(146)),
                     StrokeKind::Inside,
                 );
+                let mark = if l.extra.contains_key("psdMissing") {
+                    Some("元のファイルにない層")
+                } else {
+                    l.extra
+                        .get("psdMark")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                };
+                let badge = pos2(rect.right() - 9., rect.center().y);
                 let name_rect = Rect::from_min_max(
                     pos2(thumb.right() + 4., rect.top() + 4.),
-                    rect.max - vec2(4., 4.),
+                    rect.max - vec2(if mark.is_some() { 17. } else { 4. }, 4.),
                 );
                 if selected && self.renaming {
                     let response = ui.place(
@@ -413,6 +437,9 @@ impl Doc {
                             replay::mark("row", &hit);
                         }
                     }
+                    if hit.contains_pointer() {
+                        drop_target = Some((hit.clone(), l.id));
+                    }
                     if hit.secondary_clicked() || (selected && context.is_none()) {
                         context = Some(hit.clone());
                     }
@@ -438,7 +465,26 @@ impl Doc {
                             DARK,
                         );
                     }
-                    hit.on_hover_text(&l.name);
+                    if let Some(label) = mark {
+                        painter.circle_filled(badge, 5., Color32::from_rgb(161, 89, 20));
+                        painter.text(
+                            badge,
+                            Align2::CENTER_CENTER,
+                            "!",
+                            FontId::proportional(9.),
+                            Color32::WHITE,
+                        );
+                        if ui
+                            .input(|i| i.pointer.hover_pos())
+                            .is_some_and(|p| p.distance(badge) <= 8.)
+                        {
+                            hit.on_hover_text(label);
+                        } else {
+                            hit.on_hover_text(&l.name);
+                        }
+                    } else {
+                        hit.on_hover_text(&l.name);
+                    }
                 }
                 if scene_layer {
                     shown = true;
@@ -461,7 +507,7 @@ impl Doc {
                         }
                     }
                     ui.data_mut(|m| m.insert_temp(key, folded));
-                    let c = thumb.center() - vec2(13., 0.);
+                    let c = scene_marks(thumb).0.center();
                     let points = if folded {
                         [vec2(-2., -4.), vec2(2., 0.), vec2(-2., 4.)]
                     } else {
@@ -557,10 +603,14 @@ impl Doc {
                     .then_some("scene");
                 }
             }
+            if let Some((hit, id)) = drop_target {
+                calculations::drop_on(self, ui, &hit, theo_core::Id(theo_core::Kind::Layer, id));
+            }
             if let Some(hit) = context {
                 hit.context_menu(|ui| self.layer_actions(ui));
             }
             if let Some(name) = rename {
+                self.rename_target = self.editor.project().workspace.selected;
                 self.rename = name;
                 self.renaming = true;
                 self.focus_name = true;
@@ -596,7 +646,7 @@ impl Doc {
                 }
             }
             self.layer_shortcuts(ui);
-            let more = ui.small_button("…").on_hover_text("選んだレイヤーの操作");
+            let more = ui.button("…").on_hover_text("選んだレイヤーの操作");
             Popup::menu(&more)
                 .id(Id::unique("layer-more"))
                 .show(|ui| self.layer_actions(ui));
@@ -606,6 +656,22 @@ impl Doc {
             self.layer_rows_rect = _rows.inner_rect;
         }
     }
+}
+
+fn scene_marks(thumb: Rect) -> (Rect, Rect) {
+    let left = thumb.left_center();
+    (
+        Rect::from_center_size(left + vec2(7., 0.), Vec2::splat(10.)),
+        Rect::from_center_size(left + vec2(24., 0.), vec2(18., 22.)),
+    )
+}
+
+#[test]
+fn scene_arrow_and_cube_are_separate_inside_thumbnail() {
+    let thumb = Rect::from_min_size(Pos2::ZERO, vec2(36., 24.));
+    let (arrow, cube) = scene_marks(thumb);
+    assert!(thumb.contains_rect(arrow) && thumb.contains_rect(cube));
+    assert!(arrow.right() < cube.left());
 }
 
 fn layer_label(name: &str, narrow: bool) -> &str {

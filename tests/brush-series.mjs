@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {observations,stats} from './brush-report.mjs';
 
-export const names=Array.from({length:20},(_,i)=>i===19?'mask':i===18?'batch8':
+export const names=Array.from({length:21},(_,i)=>i===20?'surface':i===19?'mask':i===18?'batch8':
  [ ['4k-8','4k-1','1080-8'][Math.floor(i/6)],i%6>=3?'actual':'fit',[12,200,500][i%3] ].join('-'));
 
 const labels={interval:'コマ間隔',threadCpu:'コマ CPU',wake:'入力から筆処理開始',wakeCpu:'開始まで CPU',

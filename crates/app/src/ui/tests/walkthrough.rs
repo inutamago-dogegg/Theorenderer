@@ -59,12 +59,12 @@ fn run_picture(work: Option<(&str, &str)>) {
             Ok("night") => format!(
                 "{}{}",
                 include_str!("../../../../../tests/night.txt"),
-                "click 案を比べる\nclick 別の案を作る\nopacity 58\nshot 07\nclick 案を捨てる\nclick 作品に戻る\nctrl S\nopen\nshot 08"
+                "click 案を比べる\nclick 別の案を作る\nopacity 58\nshot 07\nclick 捨てる\nclick 作品に戻る\nctrl S\nopen\nshot 08"
             ),
             Ok("birds") => format!(
                 "{}{}",
                 include_str!("../../../../../tests/birds.txt"),
-                "click 案を比べる\nclick 別の案を作る\nopacity 58\nshot 11\nclick 案を捨てる\nclick 作品に戻る\nctrl S\nopen\nshot 12"
+                "click 案を比べる\nclick 別の案を作る\nopacity 58\nshot 11\nclick 捨てる\nclick 作品に戻る\nctrl S\nopen\nshot 12"
             ),
             Ok("narrow") => "sample 天窓海岸\nshot 15".to_string(),
             _ => "sample 天窓海岸\nshot 14".to_string(),
@@ -109,6 +109,18 @@ fn run_picture(work: Option<(&str, &str)>) {
                 click(&mut h, &format!("「{value}」を作成"));
                 wait(&mut h, |s| s.doc.is_some());
                 println!("PATH {}", doc(&h).path.display());
+            }
+            "click" if value == "捨てる" => {
+                let id = doc(&h)
+                    .editor
+                    .project()
+                    .items(theo_core::Kind::Variant)
+                    .next()
+                    .unwrap()
+                    .id;
+                h.get_by_label(&format!("案 {}", id.1)).click_secondary();
+                h.step();
+                click(&mut h, value);
             }
             "click" => click(&mut h, value),
             "key" => key(&mut h, Key::from_name(value).unwrap()),
@@ -560,7 +572,19 @@ fn mixed_selection_cancel_and_order() {
     let ws = doc(&h).displayed().workspace.clone();
     click(&mut h, "案を比べる");
     click(&mut h, "別の案を作る");
-    click(&mut h, "案を捨てる");
+    let variant = doc(&h)
+        .editor
+        .project()
+        .items(theo_core::Kind::Variant)
+        .next()
+        .unwrap()
+        .id;
+    h.run_steps(3);
+    h.get_by_label(&format!("案 {}", variant.1))
+        .click_secondary();
+    h.run_steps(2);
+    click(&mut h, "捨てる");
+    assert!(doc(&h).editor.project().variant(variant).is_err());
     click(&mut h, "作品に戻る");
     assert_eq!(doc(&h).selection(), initial);
     assert_eq!(doc(&h).screen_id(), "scene");
@@ -737,7 +761,7 @@ fn one_picture_roundtrip() {
     assert_eq!(ball.0, Kind::Object);
     assert!(doc(&h).error.is_empty(), "{}", doc(&h).error);
     let height = ball.at("position.y");
-    click(&mut h, "時間");
+    click(&mut h, "タイムライン");
     click(&mut h, "高さをここから記録");
     for dx in [14., -10.] {
         for _ in 0..15 {
@@ -780,7 +804,7 @@ fn one_picture_roundtrip() {
         h.get_by_label("保持").rect().bottom() + 36.,
     );
     motion::drag(&mut h, middle, middle);
-    click(&mut h, "節目と姿勢");
+    click(&mut h, "キーとポーズ");
     click(&mut h, "節目にする");
     h.set_size(vec2(860., 600.));
     h.step();
@@ -810,7 +834,7 @@ fn one_picture_roundtrip() {
     h.get_by_label("キーの編集に戻る");
     assert_eq!(heights(&h), original);
     assert!(doc(&h).editor.project().keys(&height)[1].accent.is_some());
-    click(&mut h, "時間を閉じる");
+    click(&mut h, "タイムラインを閉じる");
     key(&mut h, Key::B);
     let drawn = doc(&h).editor.project().clone();
     let line_index = doc(&h).selected_index();
@@ -876,7 +900,7 @@ fn one_picture_roundtrip() {
     assert_eq!(doc(&h).editor.project().motion_keys(), drawn.motion_keys());
     click(&mut h, "書き出す");
     click(&mut h, "動画");
-    h.get_by_label("186");
+    h.get_by_label("186 枚");
     click(&mut h, "書き出す");
     let start = Instant::now();
     while doc(&h).export.label() == "書き出し中" {
@@ -926,32 +950,30 @@ fn one_picture_roundtrip() {
     );
     assert!(!folder.join("000186.png").exists());
     let renderer = &h.state().gpu.as_ref().unwrap().renderer;
-    let darkest = |id| {
+    let light = |id| {
         let overlay = before.variant(id).unwrap().overlay().unwrap();
         let pixels = renderer.frame(&overlay, times[1]).unwrap();
         pixels
             .as_chunks::<4>()
             .0
             .iter()
-            .map(|p| p[0])
-            .min()
-            .unwrap()
+            .map(|p| u64::from(p[0]))
+            .sum::<u64>()
     };
     let ai = before
         .items(Kind::Variant)
         .find(|v| v.id != manual)
         .unwrap()
         .id;
-    // 白紙と白い球だけなら、線を薄くしても最暗部は変わらない。
+    // 球の陰は変わらないので、絵全体の明るさで線の濃さの順を比べる。
     let ink = pictures[1]
         .as_chunks::<4>()
         .0
         .iter()
-        .map(|p| p[0])
-        .min()
-        .unwrap();
-    let faint = darkest(ai);
-    assert!(ink < faint && faint < darkest(manual));
+        .map(|p| u64::from(p[0]))
+        .sum::<u64>();
+    let faint = light(ai);
+    assert!(ink < faint && faint < light(manual));
     let (w, height_px) = before.size();
     for (i, t) in times.into_iter().enumerate() {
         let decoded = theo_media::frame_at(&movie, t, &Default::default()).unwrap();
@@ -997,14 +1019,14 @@ fn one_picture_roundtrip() {
     click(&mut h, "連番");
     h.get_by_label("作品は6.2秒まであります");
     h.set_size(vec2(860., 600.));
-    h.step();
+    h.run_steps(4);
     click(&mut h, "作品の終わりに合わせる");
     assert_eq!(
         doc(&h).editor.project().read_value(&range).unwrap(),
         Value::Vec2([start, 186. / 30.])
     );
     let count = ((6.2 - start) * 30. - 1e-9).ceil() as u32;
-    h.get_by_label(&count.to_string());
+    h.get_by_label(&format!("{count} 枚"));
 }
 
 pub(super) fn rgb_error(decoded: &image::RgbaImage, picture: &[u8]) -> u64 {

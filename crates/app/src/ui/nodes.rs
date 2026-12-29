@@ -1,7 +1,11 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 use std::collections::{BTreeMap as Map, BTreeSet as Set};
 use theo_core::{Addr, Id as KeyId, Item, Kind as K, Op, Value as V, fields::lookup};
 mod controls;
+mod letters;
+pub(super) use letters::delay_band;
+pub(super) use letters::delay_node;
 mod direct;
 use theo_core::{
     Content, Id as Obj, Kind, Layer, Value,
@@ -22,6 +26,26 @@ pub(super) fn register(r: &mut Registry) {
         build: gate::build,
     });
     r.row_action("nodes.drive", drive);
+    r.command(registry::Command {
+        id: "nodes.shelf",
+        name: "棚に入れる",
+        screen: None,
+        key: None,
+        run: |d| {
+            if let Some(id) = d
+                .state
+                .nodes
+                .selected
+                .first()
+                .copied()
+                .filter(|_| d.state.nodes.rect.is_some())
+            {
+                calculations::save(d, id);
+            } else if let Some(id) = calculations::source(d, &d.selection()) {
+                calculations::save(d, id);
+            }
+        },
+    });
     r.pane(tab(), "計算で動かす", draw);
 }
 pub(super) fn drive(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
@@ -71,13 +95,21 @@ pub(super) fn button(d: &mut Doc, ui: &mut Ui, a: Addr) {
         .items(K::Wire)
         .any(|w| w.address("to") == Ok(&a));
     let open = if linked {
-        ui.small_button("↗")
-            .accessible_name("計算を見る")
-            .on_hover_text("計算を見る")
+        ui.button("計算を見る")
     } else {
-        ui.small_button("計算で動かす")
+        ui.button("計算で動かす")
     };
     if linked {
+        let source = d
+            .editor
+            .project()
+            .items(K::Wire)
+            .find(|w| w.address("to") == Ok(&a))
+            .and_then(|w| w.address("from").ok())
+            .map(|a| a.0);
+        if let Some(id) = source {
+            calculations::menu(d, ui, id);
+        }
         let mut edits = vec![];
         let p = d.displayed();
         for correction in p
@@ -136,6 +168,7 @@ pub(super) fn open_pending(d: &mut Doc) {
     if !std::mem::take(&mut d.state.nodes.drawn) {
         d.state.nodes.rect = None;
         d.state.nodes.action = None;
+        d.state.nodes.quick_add = None;
         d.state.nodes.checking = None;
         d.state.nodes.baking = None;
         d.state.nodes.cancel_drag();
@@ -167,11 +200,13 @@ pub(super) struct State {
     zoom: f32,
     fit: bool,
     selected: Set<KeyId>,
+    save: Option<KeyId>,
     selected_wire: Option<KeyId>,
     clip: Vec<Item>,
     drag: Option<Drag>,
     before_drag: Option<(Set<KeyId>, Vec2)>,
     search: Option<Search>,
+    quick_add: Option<&'static Spec>,
     pub(super) cache: theo_core::Cache,
     message: String,
     #[cfg(test)]
@@ -433,11 +468,16 @@ impl<'a> Changes<'a> {
 fn draw(d: &mut Doc, ui: &mut Ui) {
     // 再生と配線の操作が折り返しても、下に値を読む場所を残す。
     ui.spacing_mut().item_spacing = vec2(5., 3.);
-    ui.spacing_mut().interact_size.y = 22.;
+    ui.spacing_mut().interact_size.y = 24.;
     ui.spacing_mut().button_padding.y = 2.;
     let mut s = std::mem::take(&mut d.state.nodes);
     s.drawn = true;
     let mut playing = d.state.playing;
+    let show_play = !d.state.motion.open
+        && !d.state.compare.view.mode().active()
+        && d.screen_id() != "compare"
+        && !(d.screen_id() == "scene" && d.state.scene.has_motion())
+        && !playing;
     let p = d.displayed();
     let stage = p.selected_stage();
     if ui.input(|i| i.key_pressed(Key::Escape) || !i.focused) {
@@ -477,7 +517,14 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
         purpose::bar(ui, &mut s, &mut changes, frame);
         changes.purpose = s.purpose;
         if !purpose::editor(ui, &mut s, &mut changes, frame) {
-            seek = dynamics::bar(ui, &mut s, &mut changes, frame.render_stamp(), &mut playing);
+            seek = dynamics::bar(
+                ui,
+                &mut s,
+                &mut changes,
+                frame.render_stamp(),
+                &mut playing,
+                show_play,
+            );
             canvas::show(ui, &mut s, &mut changes, frame);
         }
     } else {
@@ -524,6 +571,9 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
         d.editor.workspace().time = t;
         d.refresh = true;
         ui.ctx().request_repaint();
+    }
+    if let Some(id) = s.save.take() {
+        calculations::save(d, id);
     }
     d.state.nodes = s;
 }
@@ -612,8 +662,12 @@ fn create(d: &mut Doc, name: &str) {
     ] {
         l.values.insert(key.into(), v);
     }
+    let mut rule = pattern(node, stage, "curve", width / 8.);
+    if name == "文字" {
+        rule = letters::rule(rule, size);
+    }
     d.apply_ops(vec![
-        Op::Create(pattern(node, stage, "curve", width / 8.)),
+        Op::Create(rule),
         Op::Layer(Box::new(l), p.layers().len()),
     ]);
     if d.editor.project().layer(id).is_ok() {
@@ -625,6 +679,40 @@ fn action(ui: &mut Ui, label: &str) -> bool {
     #[cfg(feature = "replay")]
     replay::mark(label, &response);
     response.clicked()
+}
+const SOURCES: [&str; 3] = ["街灯", "図形", "文字"];
+pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
+    let state = &d.state.nodes;
+    if state.rect.is_some() && state.editing.is_none() && d.screen_id() != "references" {
+        let p = d.displayed();
+        for spec in SPECS {
+            if !canvas::available(spec, p, state) {
+                continue;
+            }
+            out.run(
+                &format!("計算を追加　{}", spec.1),
+                &format!("{} {}", spec.0, spec.2),
+                move |d| d.state.nodes.quick_add = Some(spec),
+            );
+        }
+        canvas::choices(state, p, out);
+    }
+    if d.screen_id() != "nodes" && state.rect.is_none() {
+        return;
+    }
+    for (i, name) in purpose::PURPOSES.into_iter().enumerate() {
+        out.run(&format!("計算　{name}"), purpose::KEYS[i], move |d| {
+            d.state.nodes.switch(i)
+        });
+    }
+    if d.screen_id() != "nodes" {
+        return;
+    }
+    for name in SOURCES {
+        out.run(&format!("{name}を追加"), "並べる", move |d| {
+            create(d, name)
+        });
+    }
 }
 fn sources(d: &mut Doc, ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
@@ -656,13 +744,13 @@ fn sources(d: &mut Doc, ui: &mut Ui) {
                 .width(148.)
                 .show_ui(ui, |ui| {
                     for (id, name) in list {
-                        if ui.selectable_label(Some(id) == selected, name).clicked() {
+                        if ui.choice(Some(id) == selected, name).clicked() {
                             d.select([id]);
                         }
                     }
                 });
         }
-        for name in ["街灯", "図形", "文字"] {
+        for name in SOURCES {
             let add = ui.button(format!("{name}を追加"));
             #[cfg(feature = "replay")]
             replay::mark(name, &add);
@@ -674,11 +762,11 @@ fn sources(d: &mut Doc, ui: &mut Ui) {
 }
 
 fn arrangement(d: &mut Doc, ui: &mut Ui) {
-    let height = ui.available_height();
+    let width = ui.available_width();
     let mut focus = None;
-    let panel = Panel::bottom("placement")
-        .default_size(height * 0.36)
-        .size_range((height * 0.36).min(210.)..=(height * 0.7).max(90.))
+    let panel = Panel::right("placement-settings")
+        .default_size(248.)
+        .size_range(180. ..=(width * 0.45).max(180.))
         .resizable(true);
     panel.show(ui, |ui| {
         ScrollArea::vertical().show(ui, |ui| {
@@ -721,14 +809,22 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
             }
             let key = ui.make_persistent_id((&p.project_id, id));
             if let Some(node) = placement::generator(f, id) {
-                let poses = placement::poses(f, node);
+                let letters = p.layer(id).is_ok_and(|l| l.content == Content::Text)
+                    && placement::text_unit(f,node).is_some();
+                let poses = if letters {
+                    render::lettering::letter_positions(p,f,id)
+                } else { placement::poses(f, node) };
                 let mut slot = ui
                     .data(|data| data.get_temp::<i64>(key))
-                    .unwrap_or(poses[0].slot);
+                    .unwrap_or_else(|| poses.first().map_or(0, |p| p.slot));
                 if !poses.iter().any(|v| v.slot == slot) {
-                    slot = poses[0].slot
+                    slot = poses.first().map_or(0, |p| p.slot)
                 }
-                controls::edit(d, ui, f, id, node, &poses, &mut slot);
+                if letters {
+                    letters::controls(d,ui,f,id,node,&poses,&mut slot);
+                } else {
+                    controls::edit(d, ui, f, id, node, &poses, &mut slot);
+                }
                 ui.data_mut(|data| data.insert_temp(key, slot));
                 focus = Some(direct::Selection {
                     key,
@@ -740,7 +836,9 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
             } else {
                 ui.horizontal_wrapped(|ui| {
                     ui.label("並べ方");
-                    for (label, layout) in controls::LAYOUTS {
+                    let is_text = d.displayed().layer(id).is_ok_and(|l| l.content == Content::Text);
+                    let layouts = if is_text { &letters::LAYOUTS[..] } else { &controls::LAYOUTS[..] };
+                    for &(label, layout) in layouts {
                         if ui.button(label).clicked() {
                             let p = d.editor.project();
                             let node = p.next_id(Kind::Node);
@@ -749,8 +847,12 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
                             } else {
                                 1.
                             };
+                            let mut rule = pattern(node, p.selected_stage(), layout, step);
+                            if is_text {
+                                rule = letters::rule(rule, number(f,id,"size"));
+                            }
                             d.apply_ops(vec![
-                                Op::Create(pattern(node, p.selected_stage(), layout, step)),
+                                Op::Create(rule),
                                 Op::Set(id.at("pattern"), Value::Ref(Some(node))),
                             ]);
                         }
@@ -775,7 +877,9 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
             Color32::WHITE,
         );
     }
-    if let Some(selection) = focus {
+    if let Some(selection) = focus
+        && !letters::input(d, ui, &selection, &response, image)
+    {
         selection.interact(d, ui, &response, image)
     }
 }
@@ -838,6 +942,9 @@ pub(super) fn height(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
             .iter()
             .any(|id| p.read_value(&id.at("enabled")) == Ok(Value::Bool(true)));
         if let Some((_, node)) = wire
+            && !p
+                .item(node)
+                .is_ok_and(|i| i.values.contains_key("shelfControls"))
             && p.read_value(&node.at("op")) == Ok(Value::Choice("wave".into()))
         {
             for (key, label) in [
@@ -847,12 +954,14 @@ pub(super) fn height(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
             ] {
                 if let Ok(Value::Number(mut v)) = p.read_value(&node.at(key)) {
                     ui.horizontal(|ui| {
-                        ui.label(label);
+                        let caption = ui.label(label);
                         let mut control = DragValue::new(&mut v).speed(0.05);
                         if key == "period" {
                             control = control.range(0.01..=86400.);
                         }
-                        let response = ui.add(control);
+                        let response = ui
+                            .add(widgets::number(label, control))
+                            .labelled_by(caption.id);
                         if key == "phase" {
                             let key = response.id.with("height");
                             let height = ui.clip_rect().height().round();
@@ -922,7 +1031,7 @@ pub(super) fn height(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
         {
             let active = wire.is_some_and(|(_, id)| id == n.id);
             if ui
-                .selectable_label(active, format!("波 {} で上下させる", i + 1))
+                .choice(active, format!("波 {} で上下させる", i + 1))
                 .clicked()
                 && !active
             {

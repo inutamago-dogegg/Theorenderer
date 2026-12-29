@@ -1,19 +1,26 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 use registry::Row;
 use theo_core::{Addr, Curve, Key as Point, Kind, Op, Time, Value, fields::lookup};
+pub(super) mod bands;
 mod path;
 pub(super) use path::layer_point;
 mod beats;
+pub(super) mod fixed;
 mod tracks;
 pub(super) use tracks::picture_end;
 use tracks::*;
 pub(super) use tracks::{add_motion, additions};
 #[derive(Default)]
 pub struct State {
+    fixed: fixed::State,
+    bands: bands::State,
     pub open: bool,
     auto: bool,
     #[cfg(test)]
     pub(super) beat_label: Option<Pos2>,
+    #[cfg(test)]
+    pub(super) exposure: Option<Rect>,
     beats: bool,
     beat_name: String,
     pose_name: String,
@@ -28,6 +35,7 @@ pub struct State {
     graph: usize,
     drag: Option<Drag>,
     options: bool,
+    requested: Option<&'static str>,
     view: path::View,
 }
 struct PosePreview {
@@ -39,6 +47,12 @@ struct PosePreview {
 }
 
 pub(super) fn pose(d: &Doc) -> Option<&Project> {
+    if let Some(p) = fixed::preview(d) {
+        return Some(p);
+    }
+    if let Some(p) = bands::preview(d) {
+        return Some(p);
+    }
     let m = &d.state.motion;
     let preview = m.pose.as_ref()?;
     let current = d.editor.project();
@@ -67,6 +81,10 @@ pub(super) fn register(r: &mut Registry) {
     })
 }
 pub(super) fn save(d: &Doc, l: &mut serde_json::Value) {
+    let m = &d.state.motion;
+    if !m.beat_name.is_empty() || !m.pose_name.is_empty() {
+        l["motionNames"] = serde_json::json!((&m.beat_name, &m.pose_name));
+    }
     l["motionView"] = serde_json::json!(d.state.motion.view);
     if let Some(range) = d.state.motion.range {
         l["repeat"] = serde_json::json!(range)
@@ -83,6 +101,7 @@ pub(super) fn duration(p: &Project) -> f64 {
 }
 pub(super) fn seek(d: &mut Doc, time: f64) {
     d.editor.workspace().time = time.max(0.);
+    fixed::sync_time(d);
     d.state.motion.anchor = None;
     d.refresh = true;
 }
@@ -144,6 +163,9 @@ pub(super) fn keyboard(d: &mut Doc, id: &str) {
     }
 }
 pub(super) fn tick(d: &mut Doc, ui: &Ui) {
+    fixed::sync_time(d);
+    fixed::poll(d, ui);
+    bands::tick(d, ui);
     if d.state.motion.pose.is_some() && pose(d).is_none() {
         d.state.motion.pose = None;
         d.refresh = true;
@@ -177,19 +199,133 @@ pub(super) fn tick(d: &mut Doc, ui: &Ui) {
     let next = a + frame / f;
     if t != next {
         d.editor.workspace().time = next;
+        fixed::sync_time(d);
         d.refresh = true
     }
     ui.ctx()
         .request_repaint_after(Duration::from_secs_f64((1. / f).min(1.)));
 }
+const GRAPHS: [&str; 3] = ["キー", "値", "速さ"];
+fn graph(m: &mut State, i: usize) {
+    m.graph = i;
+    m.options = false;
+    m.beats = false;
+    m.view.open = false;
+}
+fn auto(m: &mut State) {
+    m.auto = !m.auto;
+    m.open = true;
+}
+pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
+    if d.state.motion.open {
+        path::choices(d, out);
+        beats::choices(d, out);
+        let (lo, hi) = bounds(d.editor.project(), &selected(d));
+        let len = duration(d.editor.project());
+        if lo < hi && hi < len {
+            out.selected(
+                "選んだキーを繰り返す",
+                "loop 選択範囲",
+                move |d| {
+                    let f = fps(d.editor.project());
+                    d.state.motion.range = Some([lo, (hi + 1. / f).min(len)]);
+                    d.state.motion.anchor = None;
+                    seek(d, lo);
+                },
+            );
+        }
+        out.run("時間軸　全体", "timeline fit", |d| {
+            d.state.motion.zoom = 1.;
+            d.state.motion.offset = 0.;
+        });
+        out.edit("時間軸を拡大", "timeline zoom", |d, ui, focus| {
+            ui.label("時間軸を拡大");
+            let r = ui.add(
+                DragValue::new(&mut d.state.motion.zoom)
+                    .range(1.0..=64.)
+                    .update_while_editing(false),
+            );
+            if focus {
+                r.request_focus()
+            }
+        });
+        if d.state.motion.beats {
+            out.run("キーの編集に戻る", "キーとポーズ 節目", |d| {
+                d.state.motion.beats = false
+            });
+        }
+    }
+    if d.state.motion.open && d.state.motion.selected_keys() {
+        tracks::curve_choices(d, out);
+    }
+    out.run(
+        if d.state.motion.open {
+            "時間を閉じる"
+        } else {
+            "時間"
+        },
+        "タイムライン timeline",
+        |d| d.state.motion.open = !d.state.motion.open,
+    );
+    out.run("自動記録", "auto key オートキー", |d| {
+        auto(&mut d.state.motion)
+    });
+    for (i, name) in GRAPHS.into_iter().enumerate() {
+        out.run(&format!("時間　{name}"), "グラフ graph", move |d| {
+            let m = &mut d.state.motion;
+            m.open = true;
+            graph(m, i);
+        });
+    }
+    out.run("区間を繰り返す", "loop ループ", |d| {
+        let len = duration(d.editor.project());
+        let m = &mut d.state.motion;
+        m.range = if m.range.is_some() {
+            None
+        } else {
+            Some([0., len])
+        };
+        m.anchor = None;
+        m.open = true;
+        graph(m, 0);
+        m.options = true;
+    });
+    for (name, key) in [
+        ("長さと繰り返し", ""),
+        ("長さ", "duration"),
+        ("1秒あたりの枚数", "fps"),
+        ("移動経路", "path"),
+        ("キーとポーズ", "beats"),
+        ("繰り返しの始まり", "from"),
+        ("繰り返しの終わり", "to"),
+    ] {
+        if matches!(key, "from" | "to") && d.state.motion.range.is_none() {
+            continue;
+        }
+        out.run(&format!("時間　{name}"), key, move |d| {
+            let m = &mut d.state.motion;
+            m.open = true;
+            graph(m, 0);
+            m.view.open = key == "path";
+            m.beats = key == "beats";
+            m.options = !m.view.open && !m.beats;
+            m.requested = matches!(key, "duration" | "fps" | "from" | "to").then_some(key);
+        });
+    }
+}
 fn record_button(m: &mut State, ui: &mut Ui, color: Color32) {
-    let record = ui.allocate_response(vec2(24., 23.), Sense::click());
+    let record = ui.allocate_response(vec2(24., 24.), Sense::click());
     record.widget_info(|| WidgetInfo::labeled(Role::Button, true, "自動記録"));
     ui.painter()
         .circle_filled(record.rect.center(), 5.5, if m.auto { RED } else { color });
     if record.on_hover_text("自動記録").clicked() {
-        m.auto = !m.auto;
-        m.open = true;
+        auto(m);
+    }
+}
+fn close_timeline(d: &mut Doc) {
+    d.state.motion.drag = None;
+    if !d.warping() && !d.previewing_range() {
+        d.finish_field_change();
     }
 }
 pub(super) fn toggle(d: &mut Doc, ui: &mut Ui) {
@@ -198,9 +334,9 @@ pub(super) fn toggle(d: &mut Doc, ui: &mut Ui) {
         .add(
             Button::new(
                 RichText::new(if m.open {
-                    "時間を閉じる"
+                    "タイムラインを閉じる"
                 } else {
-                    "時間"
+                    "タイムライン"
                 })
                 .color(WHITE),
             )
@@ -209,10 +345,11 @@ pub(super) fn toggle(d: &mut Doc, ui: &mut Ui) {
         .clicked()
     {
         m.open = !m.open;
+        if !m.open {
+            close_timeline(d);
+        }
     }
-    if !m.open {
-        record_button(m, ui, WHITE);
-    }
+    let m = &mut d.state.motion;
     if m.auto {
         ui.colored_label(Color32::LIGHT_RED, "自動記録中");
     }
@@ -351,7 +488,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
         ui.painter().text(
             ui.max_rect().left_top() + vec2(8., 8.),
             Align2::LEFT_TOP,
-            "● 自動記録中",
+            "自動記録中",
             FontId::proportional(14.),
             RED,
         );
@@ -368,13 +505,24 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
     } else {
         168.
     };
+    let height = if d.state.motion.graph == 0 && bands::prepare(d).is_some() {
+        height + 48.
+    } else {
+        height
+    };
+    let delay = nodes::delay_node(d);
+    let height = if delay.is_some() {
+        height + 27.
+    } else {
+        height
+    };
     Panel::bottom("motion")
         .resizable(false)
         .exact_size(height)
         .frame(Frame::new().fill(PAPER).inner_margin(6))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(4., 3.);
-            ui.spacing_mut().interact_size.y = 23.;
+            ui.spacing_mut().interact_size.y = 24.;
             ui.spacing_mut().button_padding = vec2(6., 2.);
             ui.horizontal(|ui| {
                 for (name, binding, key) in [
@@ -386,7 +534,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
                     ("次のキー", "next-key", Some(Key::K)),
                     ("終わり", "end", Some(Key::End)),
                 ] {
-                    let hit = ui.allocate_response(vec2(24., 23.), Sense::click());
+                    let hit = ui.allocate_response(vec2(24., 24.), Sense::click());
                     let c = hit.rect.center();
                     let painter = ui.painter();
                     if hit.hovered() {
@@ -452,19 +600,33 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
                 let f = fps(p);
                 let mut t = p.workspace.time;
                 if ui
-                    .add(
+                    .add(crate::ui::widgets::number(
+                        "現在の時刻",
                         DragValue::new(&mut t)
                             .speed(1. / f)
                             .fixed_decimals(3)
                             .suffix(" 秒")
                             .clamp_existing_to_range(false)
                             .range(0.0..=duration(p)),
-                    )
+                    ))
                     .changed()
                 {
                     seek(d, t)
                 }
-                ui.label(format!("{} コマ", (t * f).round() as i64));
+                let mut frame = (t * f).round() as i64;
+                let last = (duration(d.editor.project()) * f - 1e-9).ceil().max(1.) as i64 - 1;
+                if ui
+                    .add(crate::ui::widgets::number(
+                        "現在のコマ",
+                        DragValue::new(&mut frame)
+                            .range(0..=last)
+                            .clamp_existing_to_range(false)
+                            .suffix(" コマ"),
+                    ))
+                    .changed()
+                {
+                    seek(d, frame as f64 / f);
+                }
                 ui.separator();
                 record_button(&mut d.state.motion, ui, DARK);
                 if motion_toggle(ui, &mut d.state.motion.options, "長さと繰り返し") {
@@ -472,7 +634,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
                     d.state.motion.beats = false;
                     d.state.motion.graph = 0;
                 }
-                if motion_toggle(ui, &mut d.state.motion.view.open, "道筋") {
+                if motion_toggle(ui, &mut d.state.motion.view.open, "移動経路") {
                     d.state.motion.options = false;
                     d.state.motion.beats = false;
                     d.state.motion.graph = 0;
@@ -481,7 +643,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.;
                     let m = &mut d.state.motion;
-                    for (i, name) in ["キー", "値", "速さ"].into_iter().enumerate() {
+                    for (i, name) in GRAPHS.into_iter().enumerate() {
                         let active = m.graph == i;
                         let text = RichText::new(name).color(if active { WHITE } else { DARK });
                         let button = Button::new(text)
@@ -489,15 +651,17 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
                             .stroke(Stroke::NONE)
                             .fill(if active { DARK } else { PANEL });
                         if ui.add_sized(vec2(42., 23.), button).clicked() {
-                            m.graph = i;
-                            m.options = false;
-                            m.beats = false;
-                            m.view.open = false;
+                            graph(m, i);
                         }
                     }
                 });
             });
-            if d.state.motion.beats {
+            if let Some(node) = delay {
+                nodes::delay_band(d, ui, node);
+            }
+            if d.state.motion.fixed.editing() {
+                fixed::tools(d, ui)
+            } else if d.state.motion.beats {
                 beats::tools(d, ui)
             } else if d.state.motion.view.open {
                 path::tools(d, ui)
@@ -510,8 +674,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
         });
 }
 fn motion_toggle(ui: &mut Ui, active: &mut bool, label: &str) -> bool {
-    let text = RichText::new(label).color(if *active { WHITE } else { DARK });
-    ui.toggle_value(active, text).clicked()
+    ui.toggle_value(active, label).clicked()
 }
 
 fn settings(d: &mut Doc, ui: &mut Ui) {
@@ -527,13 +690,19 @@ fn settings(d: &mut Doc, ui: &mut Ui) {
                     ui,
                     &mut len,
                     |ui, value| {
-                        ui.add(
+                        let response = ui.add(crate::ui::widgets::number(
+                            "長さ",
                             DragValue::new(value)
                                 .clamp_existing_to_range(false)
                                 .range(0.01..=86400.)
                                 .speed(0.1)
                                 .suffix(" 秒"),
-                        )
+                        ));
+                        if d.state.motion.requested == Some("duration") {
+                            response.request_focus();
+                            d.state.motion.requested = None;
+                        }
+                        response
                     },
                     false,
                 )
@@ -549,12 +718,18 @@ fn settings(d: &mut Doc, ui: &mut Ui) {
                     ui,
                     &mut f,
                     |ui, value| {
-                        ui.add(
+                        let response = ui.add(crate::ui::widgets::number(
+                            "1秒あたりの枚数",
                             DragValue::new(value)
                                 .clamp_existing_to_range(false)
                                 .range(1.0..=240.)
                                 .suffix(" fps"),
-                        )
+                        ));
+                        if d.state.motion.requested == Some("fps") {
+                            response.request_focus();
+                            d.state.motion.requested = None;
+                        }
+                        response
                     },
                     false,
                 )
@@ -572,24 +747,34 @@ fn settings(d: &mut Doc, ui: &mut Ui) {
         let mut range = d.state.motion.range.unwrap_or([0., len]);
         ui.checkbox(&mut enabled, "区間を繰り返す");
         ui.add_enabled_ui(enabled, |ui| {
-            ui.add(
+            let r = ui.add(crate::ui::widgets::number(
+                "再生の開始",
                 DragValue::new(&mut range[0])
                     .range(0.0..=(len - 0.001))
                     .speed(1. / f)
                     .suffix(" 秒"),
-            );
+            ));
+            if d.state.motion.requested == Some("from") {
+                r.request_focus();
+                d.state.motion.requested = None;
+            }
             ui.label("から");
             let start = range[0];
-            ui.add(
+            let r = ui.add(crate::ui::widgets::number(
+                "再生の終了",
                 DragValue::new(&mut range[1])
                     .range(start + 0.001..=len)
                     .speed(1. / f)
                     .suffix(" 秒"),
-            );
+            ));
+            if d.state.motion.requested == Some("to") {
+                r.request_focus();
+                d.state.motion.requested = None;
+            }
         });
         let (lo, hi) = bounds(d.editor.project(), &selected(d));
         if ui
-            .add_enabled(lo < hi && hi < len, Button::new("選んだキーを繰り返す"))
+            .add_enabled(lo < hi && hi < len, Button::new("選択区間をループ再生"))
             .on_hover_text("最初のキーから最後のキーのコマまで")
             .clicked()
         {
@@ -656,10 +841,7 @@ pub(super) fn target(d: &mut Doc, ui: &mut Ui) {
         })
         .show_ui(ui, |ui| {
             for id in ids {
-                if ui
-                    .selectable_label(current.contains(&id), title(id))
-                    .clicked()
-                {
+                if ui.choice(current.contains(&id), title(id)).clicked() {
                     next = Some(id)
                 }
             }
@@ -771,12 +953,12 @@ pub(super) fn image(d: &Doc, ui: &mut Ui, current: &mut Option<theo_core::Id>) -
     let response = ComboBox::from_id_salt("image")
         .selected_text(current.map_or_else(|| "なし".into(), name))
         .show_ui(ui, |ui| {
-            ui.selectable_value(current, None, "なし");
+            ui.choose(current, None, "なし");
             for item in p
                 .items(Kind::Asset)
                 .filter(|a| matches!(a.values.get("type"),Some(Value::Choice(t)) if t=="image"))
             {
-                ui.selectable_value(current, Some(item.id), name(item.id));
+                ui.choose(current, Some(item.id), name(item.id));
             }
         });
     ui.ctx()
@@ -848,4 +1030,30 @@ pub(super) fn edit_values(d: &mut Doc, ops: Vec<Op>, auto: bool) -> Option<Vec<O
         }
     }
     Some(result)
+}
+
+#[test]
+fn hiding_the_timeline_mid_move_keeps_the_key_and_unplaced_names() {
+    let p = Project::new("光".into(), 64, 64).unwrap();
+    let addr = p.layers()[0].uid().at("opacity");
+    let mut d = Doc::new(crate::ui::tests::root().join("光"), p, false);
+    d.apply_ops(vec![Op::PutKey(Point::new(
+        0,
+        addr.clone(),
+        0.0.into(),
+        Value::Number(80.),
+    ))]);
+    let keys = d.editor.project().keys(&addr).to_vec();
+    tracks::transform(&mut d, keys, 1., None, false, true, false);
+    d.state.motion.beat_name = "沈む".into();
+    d.state.motion.pose_name = "伸び".into();
+    close_timeline(&mut d);
+    assert_eq!(d.editor.project().keys(&addr)[0].time.seconds(), 1.);
+    let mut layout = serde_json::json!({});
+    save(&d, &mut layout);
+    let m = State::load(&layout);
+    assert_eq!(m.beat_name, "沈む");
+    assert_eq!(m.pose_name, "伸び");
+    d.history(true);
+    assert_eq!(d.editor.project().keys(&addr)[0].time.seconds(), 0.);
 }

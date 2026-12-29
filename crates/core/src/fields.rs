@@ -55,6 +55,35 @@ static ALL: LazyLock<Fields> = LazyLock::new(|| {
     ] {
         add(&mut m)
     }
+    for kind in [Kind::Object, Kind::Layer] {
+        add(
+            &mut m,
+            [
+                field(
+                    kind,
+                    "pivot.mode",
+                    "支点",
+                    Type::Choice(&["center", "each", "placed"]),
+                )
+                .default_value(Value::Choice("center".into())),
+                field(kind, "pivot.x", "支点 X", Type::Number),
+                field(kind, "pivot.y", "支点 Y", Type::Number),
+            ],
+        );
+    }
+    add(
+        &mut m,
+        [field(Kind::Object, "pivot.z", "支点 Z", Type::Number)],
+    );
+    add(
+        &mut m,
+        [field(
+            Kind::Layer,
+            "pivot.rotation",
+            "回転の基準",
+            Type::Number,
+        )],
+    );
     m
 });
 fn field(k: Kind, n: &'static str, l: &'static str, t: Type) -> Field {

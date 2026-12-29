@@ -20,12 +20,15 @@ use theo_core::{
     Edit, Editor, Project,
     storage::{self, Mode},
 };
+mod elsewhere;
 mod export;
 mod incoming;
 mod jobs;
 mod registry;
+mod widgets;
 use registry::{REG, Registry};
 mod bindings;
+mod calculations;
 mod commands;
 mod compare;
 mod creation;
@@ -33,6 +36,7 @@ mod gallery;
 use theocore::works;
 mod doc;
 mod drawing;
+mod fitting;
 mod folder;
 mod fonts;
 mod motion;
@@ -41,6 +45,7 @@ pub(crate) mod outside;
 mod preview;
 mod references;
 mod scene;
+mod sparks;
 mod title;
 use doc::Doc;
 use folder::{Picker, Purpose};
@@ -149,34 +154,20 @@ pub fn run() -> eframe::Result {
         }),
     )
 }
-fn flat_controls(ui: &mut Ui) {
-    ui.visuals_mut().button_frame = false;
-}
 fn style(ctx: &Context) {
+    ctx.replace_widget_theme::<widget_style::ButtonStyle>(widgets::Controls);
     ctx.set_fonts(fonts::system());
+    ctx.add_glyph_rasterizer(fonts::copy_mark());
     ctx.set_theme(Theme::Light);
     let mut v = Visuals::light();
     v.panel_fill = PANEL;
     v.window_fill = PAPER;
-    v.extreme_bg_color = PAPER;
-    v.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(39, 39, 37);
-    v.selection.bg_fill = Color32::from_gray(92);
+    widgets::theme(&mut v);
     v.slider_trailing_fill = true;
-    v.selection.stroke = Stroke::new(1., Color32::WHITE);
-    v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
-    v.widgets.inactive.bg_stroke = Stroke::NONE;
     ctx.set_visuals(v);
     ctx.global_style_mut(|s| {
         s.spacing.window_margin = Margin::same(8);
         s.visuals.window_corner_radius = CornerRadius::same(2);
-        for w in [
-            &mut s.visuals.widgets.inactive,
-            &mut s.visuals.widgets.active,
-            &mut s.visuals.widgets.hovered,
-            &mut s.visuals.widgets.open,
-        ] {
-            w.corner_radius = CornerRadius::same(2);
-        }
         for ty in [TextStyle::Body, TextStyle::Button] {
             s.text_styles.insert(ty, FontId::proportional(12.));
         }
@@ -346,6 +337,7 @@ struct Studio {
     quit: bool,
     ime: bool,
     ime_commit: Option<f64>,
+    close_after_focus: bool,
     search: String,
     command: String,
     choice: usize,
@@ -361,6 +353,7 @@ struct Studio {
     height: u32,
     white: bool,
     error: String,
+    elsewhere: Option<elsewhere::Pending>,
     creating: Option<Doc>,
     focus: bool,
 }
@@ -371,6 +364,7 @@ impl eframe::App for Studio {
             self.capture_location = true;
         }
         self.show(ui);
+        self.poll_elsewhere(ui.ctx());
         #[cfg(feature = "replay")]
         if let Some(mut r) = self.replay.take() {
             r.tick(self, ui.ctx());
@@ -434,6 +428,7 @@ impl Studio {
             quit: false,
             ime: false,
             ime_commit: None,
+            close_after_focus: false,
             search: String::new(),
             command: String::new(),
             choice: 0,
@@ -449,11 +444,13 @@ impl Studio {
             height: 1080,
             white: true,
             error,
+            elsewhere: None,
             creating: None,
             focus: false,
         }
     }
     fn enter(&mut self, mut doc: Doc) {
+        self.elsewhere = None;
         doc.load_brushes(&self.config);
         self.dialog = None;
         self.error.clear();
@@ -469,6 +466,7 @@ impl Studio {
         self.doc = Some(doc);
     }
     fn open(&mut self, path: PathBuf) {
+        self.elsewhere = None;
         let path = if path.ends_with("project.json") {
             path.parent().unwrap().to_owned()
         } else {
@@ -479,7 +477,6 @@ impl Studio {
         }
         match storage::Writer::open(path.clone()) {
             Err(e) => {
-                self.dialog = Some(Dialog::Open);
                 let name = self
                     .recent
                     .iter()
@@ -491,9 +488,11 @@ impl Studio {
                             .to_string_lossy()
                             .into_owned()
                     });
-                self.error = if e.kind() == std::io::ErrorKind::WouldBlock {
-                    format!("「{name}」は別のウィンドウで開いています。閉じてから開いてください。")
-                } else if e.kind() == std::io::ErrorKind::NotFound
+                if e.kind() == std::io::ErrorKind::WouldBlock {
+                    return self.open_elsewhere(path, name);
+                }
+                self.dialog = Some(Dialog::Open);
+                self.error = if e.kind() == std::io::ErrorKind::NotFound
                     && !path.join("project.json").exists()
                 {
                     self.missing = Some((path, name.clone()));
@@ -532,6 +531,7 @@ impl Studio {
         }
     }
     fn create(&mut self) -> Result<(), String> {
+        self.elsewhere = None;
         let name = &self.name;
         let path = self.location.join(creation::folder_name(name));
         let mut p = Project::new(name.into(), self.width, self.height)?;
@@ -792,7 +792,22 @@ impl Studio {
         if self.picker.busy() {
             ctx.request_repaint_after(Duration::from_millis(20));
         }
-        if ctx.input(|i| i.viewport().close_requested())
+        // 終了と同時に届いた文字は、欄が受け取ってから保存する。
+        let finishing = std::mem::take(&mut self.close_after_focus);
+        let close_after_input = (finishing || ctx.input(|i| i.viewport().close_requested()))
+            && (self.title.editing.is_some() || self.doc.is_some())
+            && !self.after_save
+            && !self.picker.busy()
+            && !self.title.busy();
+        if close_after_input {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            if finishing {
+                // 数の欄はフォーカスを失った回に文字列を数値に変える。
+                ctx.memory_mut(|m| m.stop_text_input());
+            }
+        }
+        if !close_after_input
+            && ctx.input(|i| i.viewport().close_requested())
             && (self.title.editing.is_some() || self.title.busy())
         {
             self.title.commit = self.title.editing.is_some();
@@ -805,7 +820,8 @@ impl Studio {
             self.title.closing = false;
             self.leave(Exit::Quit);
         }
-        if ctx.input(|i| i.viewport().close_requested())
+        if !close_after_input
+            && ctx.input(|i| i.viewport().close_requested())
             && !self.title.busy()
             && !self.quit
             && (self.doc.is_some() || self.creating.is_some())
@@ -904,14 +920,30 @@ impl Studio {
         if let Some(dialog) = self.dialog {
             self.modal(&ctx, dialog)
         }
+        if close_after_input {
+            if self.title.editing.is_some() || self.title.busy() {
+                self.title.commit = self.title.editing.is_some();
+                self.title.closing = true;
+                ctx.request_repaint();
+            } else if !finishing && ctx.memory(|m| m.focused().is_some()) {
+                self.close_after_focus = true;
+                ctx.request_repaint();
+            } else {
+                self.leave(Exit::Quit);
+                ctx.request_repaint();
+            }
+        }
         if let Some(d) = &mut self.doc
-            && d.needs_write
-            && !d.painting
+            && (d.needs_write || d.painting)
             && !d.waiting()
             && !self.after_save
             && self.dialog != Some(Dialog::Blocked)
         {
-            d.write(Mode::Recovery)
+            if d.painting {
+                d.recover_stroke(&ctx);
+            } else {
+                d.write(Mode::Recovery)
+            }
         }
         if self.picker.busy()
             || self.creating.is_some()
@@ -938,7 +970,6 @@ impl Studio {
                     .inner_margin(Margin::symmetric(30, 4)),
             )
             .show(ui, |ui| {
-                flat_controls(ui);
                 let margin = ((ui.available_width() - Self::GRID_WIDTH) * 0.5).max(0.);
                 let columns = if self.recent.len() >= 6 { 4 } else { 3 };
                 let grid = ui.available_width().min(Self::GRID_WIDTH);
@@ -989,7 +1020,8 @@ impl Studio {
                     }
                 }
                 ui.spacing_mut().item_spacing = vec2(Self::CARD_GAP, 6.);
-                let row_height = (width * 9. / 16. + 64.)
+                let row_height = (width * 9. / 16. + 72.)
+                    .ceil()
                     .max((ui.available_height() / 3. - ui.spacing().item_spacing.y).min(240.));
                 let mut scroll = ScrollArea::vertical();
                 if self.gallery.focus.is_some() {
@@ -1013,7 +1045,7 @@ impl Studio {
                                         let w = width;
                                         let new = ui
                                             .add_sized(
-                                                [w, row_height - 6.],
+                                                [w, row_height],
                                                 Button::new(RichText::new("新しい作品").size(19.))
                                                     .fill(PAPER)
                                                     .stroke(Stroke::NONE),
@@ -1024,6 +1056,8 @@ impl Studio {
                                         create = new.clicked();
                                         continue;
                                     };
+                                    // 枠を含む外寸を「新しい作品」とそろえる。
+                                    let width = width - 2.;
                                     let busy = self.gallery.busy(&r.path);
                                     let mut button = None;
                                     let card = Frame::new()
@@ -1034,6 +1068,7 @@ impl Studio {
                                         .show(ui, |ui| {
                                             ui.vertical(|ui| {
                                                 ui.set_width(width);
+                                                ui.set_min_height(row_height - 2.);
                                                 if busy.is_some() {
                                                     ui.disable();
                                                 }
@@ -1124,18 +1159,15 @@ impl Studio {
                                                                     vec2(width, row_height),
                                                                 ),
                                                             );
-                                                            let b = ui.add(
-                                                                Button::new(
-                                                                    RichText::new("…").color(
-                                                                        if visible {
-                                                                            DARK
-                                                                        } else {
-                                                                            Color32::TRANSPARENT
-                                                                        },
-                                                                    ),
-                                                                )
-                                                                .frame(false),
-                                                            );
+                                                            let b = ui.add(Button::new(
+                                                                RichText::new("…").color(
+                                                                    if visible {
+                                                                        DARK
+                                                                    } else {
+                                                                        Color32::TRANSPARENT
+                                                                    },
+                                                                ),
+                                                            ));
                                                             if b.has_focus() {
                                                                 ui.painter().text(
                                                                     b.rect.center(),
@@ -1168,6 +1200,13 @@ impl Studio {
                                     {
                                         self.gallery.card(ui, &card.response, &b, r);
                                     }
+                                    #[cfg(test)]
+                                    ui.ctx().data_mut(|data| {
+                                        data.insert_temp(
+                                            Id::unique(("recent-card", &r.name)),
+                                            card.response.rect,
+                                        )
+                                    });
                                     card.response.on_hover_text(format!(
                                         "{}\n{}",
                                         r.name,
@@ -1209,17 +1248,22 @@ impl Studio {
             d.state.scene.prepare(&g.renderer);
         }
         d.view_refresh(ui);
+        d.spark_refresh(ui.ctx());
         if d.refresh {
             #[cfg(all(feature = "replay", not(feature = "brush-plain")))]
             let _composition = replay::brush::timer(1);
             let mut texture = d.texture;
             let p = d.displayed();
-            let preview = d.opacity.map(|v| p.preview_opacity(v));
+            let trial = d.fitting.view(p);
+            let p = trial.as_ref().unwrap_or(p);
+            let preview = d
+                .spark_trial()
+                .or_else(|| d.opacity.map(|v| p.preview_opacity(v)));
             let mut retry = false;
             if let Some(g) = &self.gpu {
                 match g.image(
                     preview.as_ref().unwrap_or(p),
-                    d.screen_id() == "scene" && d.previewing(),
+                    (d.screen_id() == "scene" && d.previewing()) || d.state.sparks.draft,
                     &mut texture,
                 ) {
                     Ok(false) => {
@@ -1309,8 +1353,17 @@ impl Studio {
                     });
                 }
                 if d.dirty {
-                    ui.label(RichText::new("●").color(WHITE).size(9.))
-                        .on_hover_text("未保存");
+                    let dot = ui
+                        .add(
+                            Label::new(RichText::new("●").color(WHITE).size(9.))
+                                .sense(Sense::click()),
+                        )
+                        .on_hover_text("未保存　右クリックで保存した時点に戻す");
+                    ui.ctx()
+                        .accesskit_node_builder(dot.id, |n| n.set_value("未保存"));
+                    if dot.secondary_clicked() && !d.waiting() {
+                        d.restore();
+                    }
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let search = ui.allocate_response(vec2(28., 26.), Sense::click());
@@ -1369,7 +1422,6 @@ impl Studio {
             && d.screen_id() != "references";
         if save_error {
             Panel::top("save-failure").resizable(false).show(ui, |ui| {
-                flat_controls(ui);
                 ui.horizontal_wrapped(|ui| {
                     let reason = d
                         .error
@@ -1429,18 +1481,24 @@ impl Studio {
                         ui.label(message);
                     });
             }
+            d.sheet_window(ui.ctx());
             Panel::bottom("status")
                 .exact_size(30.)
                 .resizable(false)
                 .frame(Frame::new().fill(DARK))
                 .show(ui, |ui| {
                     ui.horizontal_centered(|ui| {
-                        ui.spacing_mut().interact_size.y = 23.;
+                        ui.spacing_mut().interact_size.y = 24.;
                         ui.add_space(10.);
-                        ui.visuals_mut().override_text_color = Some(WHITE);
+                        widgets::dark(ui);
                         outside::arrival(d, ui);
-                        if d.outside.connected() {
-                            ui.label("接続中");
+                        if d.outside.connected()
+                            && ui
+                                .add(outside::status("接続中"))
+                                .on_hover_text("切断")
+                                .clicked()
+                        {
+                            d.outside.open = true;
                         }
                         if d.screen_id() != "references" {
                             motion::toggle(d, ui);
@@ -1605,17 +1663,13 @@ impl Studio {
     }
 }
 fn primary(ui: &mut Ui, name: &str) -> Response {
-    let r = ui.add(
-        Button::new(RichText::new(name).color(Color32::WHITE))
-            .fill(Color32::from_gray(76))
-            .stroke(Stroke::new(1., DARK)),
-    );
+    let r = ui.add(widgets::primary_button(name));
     #[cfg(feature = "replay")]
     replay::mark(name, &r);
     r
 }
 fn dark_button(ui: &mut Ui, name: &str) -> Response {
-    let r = ui.add(Button::new(RichText::new(name).color(WHITE)).stroke(Stroke::NONE));
+    let r = ui.button(name);
     #[cfg(feature = "replay")]
     replay::mark(name, &r);
     r
@@ -1631,7 +1685,7 @@ fn header(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
         )
         .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
-                ui.visuals_mut().override_text_color = Some(WHITE);
+                widgets::dark(ui);
                 content(ui)
             });
         });

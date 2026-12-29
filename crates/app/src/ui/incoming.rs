@@ -17,6 +17,11 @@ pub enum Input {
     Image(Arc<ColorImage>),
     Text(String),
 }
+pub(super) fn is_psd(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s.eq_ignore_ascii_case("psd") || s.eq_ignore_ascii_case("psb"))
+}
 impl Input {
     pub fn kind(&self) -> Option<Kind> {
         Some(match self {
@@ -27,7 +32,7 @@ impl Input {
             Self::File(p) => match p.extension()?.to_str()?.to_ascii_lowercase().as_str() {
                 "glb" => Kind::Glb,
                 "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "exr" | "tiff" | "tif"
-                | "avif" => Kind::Image,
+                | "avif" | "psd" | "psb" => Kind::Image,
                 "mp4" | "webm" | "mov" | "avi" | "mkv" | "m4v" => Kind::Video,
                 "wav" | "mp3" | "flac" | "ogg" | "opus" | "m4a" => Kind::Song,
                 "txt" => Kind::Text,
@@ -49,6 +54,12 @@ pub struct Receiver {
 }
 impl Registry {
     pub fn route(&self, d: &mut Doc, target: &Target, item: Input, pos: Pos2) -> bool {
+        if let Input::File(path) = &item
+            && is_psd(path)
+            && *target != Target::Screen("canvas")
+        {
+            return false;
+        }
         let kind = item.kind();
         if kind == Some(Kind::Song) {
             d.visit("references");
@@ -105,6 +116,13 @@ impl Doc {
         }
         let pos = pos.unwrap_or(rect.center());
         let files = ui.input(|i| i.raw.dropped_files.clone());
+        if target == Target::Screen("canvas")
+            && !files.is_empty()
+            && self.drop_sequence(files.iter().map(|f| f.path().to_owned()).collect())
+        {
+            ui.input_mut(|i| i.raw.dropped_files.clear());
+            return;
+        }
         let mut handled = vec![];
         for f in files {
             let p = f.path().to_owned();
@@ -229,7 +247,7 @@ pub fn clipboard(
 }
 
 #[derive(Debug)]
-struct Pasted(PathBuf);
+pub(super) struct Pasted(pub(super) PathBuf);
 impl DroppedFile for Pasted {
     fn path(&self) -> &std::path::Path {
         &self.0

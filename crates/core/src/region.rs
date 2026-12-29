@@ -329,16 +329,28 @@ impl Composite {
         stage: Id,
         f: &Frame,
     ) -> Checked<BTreeMap<u64, Option<Layer>>> {
+        self.update_separate(p, stage, f, |_| false)
+    }
+    pub fn update_separate(
+        &mut self,
+        p: &Project,
+        stage: Id,
+        f: &Frame,
+        separate: impl Fn(&Layer) -> bool,
+    ) -> Checked<BTreeMap<u64, Option<Layer>>> {
         let mut out = BTreeMap::new();
         let mut parts = std::mem::take(&mut self.parts);
         let mut runs = std::mem::take(&mut self.runs);
         let layers: Vec<_> = p.layers_in(stage).collect();
-        for run in layers.split(|l| {
-            !matches!(
-                l.content,
-                Content::Raster | Content::Vector(_) | Content::Folder
-            )
-        }) {
+        for run in layers
+            .split(|l| {
+                !matches!(
+                    l.content,
+                    Content::Raster | Content::Vector(_) | Content::Folder
+                )
+            })
+            .flat_map(|run| run.chunk_by(|a, b| !separate(a) && !separate(b)))
+        {
             if !run
                 .iter()
                 .any(|l| l.mask.is_some() || l.clip || l.blend != Blend::Normal)
@@ -364,7 +376,27 @@ impl Composite {
                         if let std::collections::btree_map::Entry::Vacant(slot) = inputs.entry(l.id)
                         {
                             let part = Part::new(l, p.size(), parts.remove(&l.id));
-                            slot.insert(part.tiles.clone());
+                            if l.values.contains_key("pivot.rotation") {
+                                let pose = drawing::pose(p, l, Some(f));
+                                let (w, h) = p.size();
+                                let mut transformed = Tiles::new();
+                                for y in 0..h {
+                                    for x in 0..w {
+                                        let [u, v] = pose.local([x as f64 + 0.5, y as f64 + 0.5]);
+                                        if u >= 0. && v >= 0. && u < w as f64 && v < h as f64 {
+                                            let (key, i) = offset(u as u32, v as u32);
+                                            if let Some(tile) = part.tiles.get(&key)
+                                                && tile[i][3] != 0
+                                            {
+                                                put(&mut transformed, None, x, y, tile[i]);
+                                            }
+                                        }
+                                    }
+                                }
+                                slot.insert(transformed);
+                            } else {
+                                slot.insert(part.tiles.clone());
+                            }
                             self.parts.insert(l.id, part);
                         }
                     }
@@ -380,7 +412,7 @@ impl Composite {
             }
             let Some(l) = first else { continue };
             let old = runs.remove(&l.id);
-            let white = p.white && run[0].id == layers[0].id;
+            let white = p.white && run[0].id == layers[0].id && !separate(run[0]);
             let run = Run::new(
                 p.size(),
                 white,
@@ -519,12 +551,25 @@ impl Run {
                         .iter()
                         .all(|s| s.parent == run.steps[i].parent && s.mask != Some(focus))
             });
-        for k in keys {
+        let mut room = 2048usize.saturating_sub(run.backing.len());
+        let work: Vec<_> = keys
+            .into_iter()
+            .map(|k| {
+                let cached = run.backing.contains_key(&k);
+                let kept = cached || room > 0;
+                if !cached {
+                    room = room.saturating_sub(1);
+                }
+                (k, cached, kept)
+            })
+            .collect();
+        // タイルどうしは互いを読まないので、分けて重ねる。
+        let done = crate::priority::spread(work, 8, |(k, cached, kept)| {
+            let mut fresh = None;
             let tile = if let Some(i) = split
                 && only.is_none()
-                && (run.backing.contains_key(&k) || run.backing.len() < 2048)
+                && kept
             {
-                let cached = run.backing.contains_key(&k);
                 if !cached {
                     let below = run.stack(k, &keep, 0..i, None, None);
                     // Only flatten an opaque normal cover. Combining translucent layers
@@ -547,9 +592,9 @@ impl Run {
                                     .is_some_and(|t| t.iter().all(|p| p[3] == 255))
                         })
                         .map(|(j, _)| run.stack(k, &keep, j..run.steps.len(), None, None));
-                    run.backing.insert(k, Backing { below, above });
+                    fresh = Some(Backing { below, above });
                 }
-                let b = &run.backing[&k];
+                let b = fresh.as_ref().unwrap_or_else(|| &run.backing[&k]);
                 let pixels = if let Some(top) = &b.above {
                     top.clone()
                 } else {
@@ -565,6 +610,12 @@ impl Run {
             } else {
                 Self::visible(run.stack(k, &keep, 0..run.steps.len(), None, None))
             };
+            (k, fresh, tile)
+        });
+        for (k, fresh, tile) in done {
+            if let Some(b) = fresh {
+                run.backing.insert(k, b);
+            }
             match tile {
                 None => {
                     run.flat.remove(&k);

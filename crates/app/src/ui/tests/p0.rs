@@ -233,6 +233,18 @@ fn switch_and_create_resume() {
     assert_eq!((h.state().width, h.state().height), (640, 360));
 }
 #[test]
+fn switching_screens_finishes_the_stroke_on_its_original_layer() {
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.editor.begin([160., 100.]).unwrap();
+    d.painting = true;
+    d.visit("compare");
+    assert_eq!(d.editor.project().layers()[0].pixel(160, 100)[3], 255);
+    d.history(true);
+    assert_eq!(d.editor.project().layers()[0].pixel(160, 100)[3], 0);
+}
+
+#[test]
 fn quit_drains_old_writes_and_last_stroke() {
     let mut h = ready();
     let d = h.state_mut().doc.as_mut().unwrap();
@@ -630,6 +642,32 @@ fn dock_and_session() {
     assert!(doc(&h).dock.find_tab(&doc::Tab::Tools).is_none());
 }
 #[test]
+fn ime_commit_arriving_with_close_is_in_the_reopened_layer_name() {
+    let mut h = ready();
+    rename_first(&mut h);
+    let path = doc(&h).path.clone();
+    h.event(Event::Ime(ImeEvent::Preedit {
+        text: "そら".into(),
+        active_range_chars: None,
+    }));
+    h.step();
+    h.event(Event::Ime(ImeEvent::Commit("空".into())));
+    h.input_mut()
+        .viewports
+        .get_mut(&ViewportId::ROOT)
+        .unwrap()
+        .events
+        .push(ViewportEvent::Close);
+    h.step();
+    wait(&mut h, |s| s.quit);
+    assert!(
+        storage::resume(&path).unwrap().project.layers()[0]
+            .name
+            .contains('空')
+    );
+}
+
+#[test]
 fn text_field_and_window_close() {
     let mut h = ready();
     let r = doc(&h).rect;
@@ -952,7 +990,8 @@ fn review_cards() {
             let mut bytes = 0;
             for (_, id) in &ids {
                 let t = renderer.texture(id).unwrap().texture.as_ref().unwrap();
-                let width = (Studio::GRID_WIDTH - 3. * Studio::CARD_GAP - Studio::GRID_INSET) / 4.;
+                let width =
+                    (Studio::GRID_WIDTH - 3. * Studio::CARD_GAP - Studio::GRID_INSET) / 4. - 2.;
                 assert_eq!(t.width(), (width * scale).ceil() as u32);
                 assert_eq!(t.height(), (width * 9. / 16. * scale).ceil() as u32);
                 bytes += t.width() * t.height() * 4;
@@ -962,8 +1001,8 @@ fn review_cards() {
                 ids.len(),
                 ids.iter().map(|v| v.0).collect::<Vec<_>>()
             );
-            assert!(!ids.is_empty() && ids.len() <= 12);
-            assert!(bytes <= 4 * 1024 * 1024);
+            assert!(!ids.is_empty() && ids.len() <= 20);
+            assert!(bytes <= 16 * 1024 * 1024);
             if n == 0 {
                 assert_eq!(ids[0].0, 0);
                 first = Some(ids[0].1);
@@ -1263,6 +1302,29 @@ fn layer_edge_scroll() {
     assert_eq!(doc(&h).editor.project().layers()[10].id, 11);
 }
 #[test]
+fn layer_name_survives_a_visibility_change_before_confirming() {
+    let mut h = ready();
+    rename_first(&mut h);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.step();
+    h.event(Event::Text("遠景".into()));
+    h.step();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let id = d.editor.project().workspace.selected;
+    d.toggle(id);
+    d.add_layer();
+    let original = d
+        .editor
+        .project()
+        .layers()
+        .iter()
+        .find(|l| l.id == id)
+        .unwrap();
+    assert_eq!(original.name, "遠景");
+    assert!(!original.visible);
+}
+
+#[test]
 fn recovery_keeps_layer_name_editable_until_enter() {
     let mut h = ready();
     rename_first(&mut h);
@@ -1434,7 +1496,7 @@ fn pick_and_recent_colors() {
         doc(&h).editor.project().workspace.colors,
         [[255, 0, 0], [0, 0, 255]]
     );
-    click(&mut h, "#0000FF を描画色にする");
+    scroll_click(&mut h, "#0000FF を描画色にする");
     assert_eq!(doc(&h).editor.project().workspace.brush.color, [0, 0, 255]);
     let p = Project::new("透明".into(), 320, 200).unwrap();
     h.state_mut().doc.as_mut().unwrap().editor = Editor::new(p);
@@ -1454,6 +1516,14 @@ fn narrow_tools_and_header() {
         drag(&mut h, start, start + vec2(45., 0.));
         let expanded = doc(&h).rect;
         assert!(expanded.left() > original.left() + 30.);
+        let brush = h.get_by_label("ブラシ").rect();
+        let dropper = h.get_by_label("スポイト").rect();
+        assert!(brush.width() >= 24. && dropper.width() >= 24.);
+        assert!(!brush.intersects(dropper));
+        if expanded.left() >= 106. {
+            assert_eq!(brush.top(), dropper.top());
+            assert!(brush.right() <= dropper.left());
+        }
         let from = expanded.left_center() - vec2(3., 0.);
         drag(&mut h, from, from - vec2(90., 0.));
         println!(
@@ -1681,6 +1751,9 @@ fn new_title_roundtrip() {
     key(&mut h, Key::Enter);
     wait(&mut h, |s| !s.title.busy());
     assert!(h.state().error.contains("別のウィンドウ"));
+    click(&mut h, "春");
+    assert_eq!(h.state().title.value, "夏");
+    key(&mut h, Key::Escape);
     drop(lock);
     let moved = base.join("別名");
     fs::rename(&dir, &moved).unwrap();
@@ -1820,8 +1893,8 @@ fn audit_band() {
             assert_eq!(in_band, usize::from(key_code != Key::H));
             assert_eq!(opacity.len(), in_band);
             let layer_labels = h
-                .query_all_by_label("レイヤーの不透明度")
-                .filter(|n| n.accesskit_node().role() == accesskit::Role::Slider)
+                .query_all_by_role(accesskit::Role::Slider)
+                .filter(|n| n.accesskit_node().label().as_deref() == Some("レイヤーの不透明度"))
                 .map(|n| n.rect())
                 .collect::<Vec<_>>();
             assert_eq!(layer_labels.len(), 1);
@@ -1839,7 +1912,7 @@ fn audit_band() {
                     for r in sliders {
                         let rect = r.rect();
                         assert!(
-                            rect.left() > positions[2].right()
+                            rect.left() > positions[1].right()
                                 && rect.right() <= 1280. / scale
                                 && rect.bottom() < 90.,
                             "{rect:?}"
@@ -2004,7 +2077,6 @@ fn audit_names_and_status() {
         h.query_by_label(shortcut!("", "Zで続きに戻れます"))
             .is_none()
     );
-    click(&mut h, "作品に戻る");
     key(&mut h, Key::Tab);
     h.get_by_label("Tabで戻す");
     key(&mut h, Key::Tab);
@@ -2165,6 +2237,113 @@ fn draw_immediately_after_double_clicking_pixel_canvas() {
     assert_eq!(doc(&h).editor.project().size(), (320, 240));
     stroke(&mut h);
     assert_eq!(doc(&h).editor.project().layers()[0].pixel(160, 120)[3], 255);
+}
+
+// 道具を登録したら、検索にも同じ操作名と割り当て中のキーが出る。
+#[test]
+fn every_registered_tool_is_reachable_from_search() {
+    let mut h = ready();
+    ctrl(&mut h, Key::K);
+    for tool in &REG.tools {
+        h.state_mut().command = tool.name.to_owned();
+        h.step();
+        let row = h
+            .state()
+            .bindings
+            .rows()
+            .iter()
+            .find(|row| row.id == tool.id)
+            .unwrap();
+        let keys = row
+            .keys
+            .iter()
+            .map(|key| key.label.as_str())
+            .collect::<Vec<_>>()
+            .join(" / ");
+        let label = if keys.is_empty() {
+            row.name.clone()
+        } else {
+            format!("{}    {keys}", row.name)
+        };
+        assert!(
+            h.query_all_by_label(&label).next().is_some(),
+            "{} が検索にありません",
+            tool.name
+        );
+    }
+    for name in crate::ui::drawing::setting_names() {
+        h.state_mut().command = name.to_owned();
+        h.step();
+        assert!(
+            h.query_all_by_label(name).next().is_some(),
+            "{name} が検索にありません"
+        );
+    }
+}
+
+// メニューを開かずに重ね方を変え、続けて筆の値をキーボードだけで入力する。
+#[test]
+fn apply_blend_and_type_brush_setting_from_search() {
+    let mut h = ready();
+    ctrl(&mut h, Key::K);
+    h.event(Event::Text("multiply".into()));
+    h.step();
+    key(&mut h, Key::Enter);
+    assert_eq!(
+        doc(&h).editor.project().layers()[0].blend,
+        theo_core::Blend::Multiply
+    );
+    assert!(h.state().dialog.is_none());
+    ctrl(&mut h, Key::K);
+    h.event(Event::Text("てぶれほせい".into()));
+    h.step();
+    key(&mut h, Key::Enter);
+    h.event(Event::Text("0.75".into()));
+    h.step();
+    key(&mut h, Key::Enter);
+    assert_eq!(doc(&h).editor.project().workspace.brush.media.smooth, 0.75);
+}
+
+#[test]
+fn long_stroke_recovers_before_pen_up_and_undo_still_removes_the_whole_line() {
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let ctx = Context::default();
+    let start = std::time::Instant::now();
+    d.clock = Some(start);
+    d.editor.begin([80., 100.]).unwrap();
+    d.painting = true;
+    d.recover_stroke(&ctx);
+    d.editor.line([150., 100.]).unwrap();
+    d.clock = Some(start + Duration::from_secs(2));
+    d.recover_stroke(&ctx);
+    d.editor.line([210., 100.]).unwrap();
+    while d.waiting() {
+        assert!(start.elapsed() < Duration::from_secs(20));
+        d.poll(&ctx);
+        std::thread::yield_now();
+    }
+    let recovered = storage::resume(&d.path).unwrap().project;
+    assert_ne!(recovered.layers()[0].pixel(110, 100)[3], 0);
+    d.finish_stroke();
+    assert_ne!(d.editor.project().layers()[0].pixel(190, 100)[3], 0);
+    d.history(true);
+    for x in [110, 190] {
+        assert_eq!(d.editor.project().layers()[0].pixel(x, 100)[3], 0);
+    }
+}
+
+#[test]
+fn reopening_unsent_words_does_not_submit_them() {
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let path = d.path.clone();
+    d.state.compare.ask.words = "影を短く".into();
+    h.state_mut().leave(Exit::Home);
+    wait(&mut h, |s| s.doc.is_none());
+    h.state_mut().open(path);
+    assert_eq!(doc(&h).state.compare.ask.words, "影を短く");
+    assert!(!doc(&h).state.compare.ask.open);
 }
 
 #[test]

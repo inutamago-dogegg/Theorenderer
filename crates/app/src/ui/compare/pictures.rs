@@ -132,6 +132,10 @@ impl Pictures {
     pub(super) fn paired(&self) -> bool {
         self.frames.pending.is_none() && self.frames.textures.as_ref().is_some_and(|t| t.len() == 2)
     }
+    pub(super) fn boundary(&mut self) {
+        self.wipe = true;
+        self.flip = false;
+    }
     pub(super) fn side_by_side(&mut self) {
         self.wipe = false;
         self.flip = false;
@@ -155,11 +159,7 @@ impl Pictures {
             self.split = 0.5
         }
         for (wipe, label) in [(false, "左右に並べる"), (true, "境目を動かす")] {
-            let text = choice_text(self.wipe == wipe, label);
-            if ui
-                .selectable_label(!self.flip && self.wipe == wipe, text)
-                .clicked()
-            {
+            if ui.choice(!self.flip && self.wipe == wipe, label).clicked() {
                 self.flip = false;
                 self.wipe = wipe;
             }
@@ -175,13 +175,14 @@ impl Pictures {
             self.zoom = 1.;
             self.pan = Vec2::ZERO;
         }
-        ui.add(
+        ui.add(crate::ui::widgets::number(
+            "拡大率",
             DragValue::new(&mut self.zoom)
                 .range(0.1..=40.)
                 .speed(0.01)
                 .fixed_decimals(2)
                 .suffix(" 倍"),
-        );
+        ));
     }
     #[allow(clippy::too_many_arguments)]
     pub(super) fn show(
@@ -210,9 +211,10 @@ impl Pictures {
                 if past || mode.active() && !view.panels {
                     ui.available_height()
                 } else {
-                    (ui.available_height() * 0.66)
-                        .min(ui.available_height() - 144.)
-                        .max(96.)
+                    let editable = matches!(id, Source::Item(key) if p.variant(key)
+                        .is_ok_and(|v| v.history.is_empty() && v.batch.origin == Origin::Screen));
+                    let row = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+                    (ui.available_height() - row * if editable { 4.5 } else { 3.5 } - 10.).max(96.)
                 },
             ),
             Sense::drag(),
@@ -381,7 +383,7 @@ impl Pictures {
                 && p.variant(key)
                     .is_ok_and(|v| v.history.is_empty() && v.batch.origin == Origin::Screen)
             {
-                paint.hline(band.x_range(), band.bottom() - 1., (1., RED));
+                paint.rect_stroke(clip, 0., Stroke::new(1., RED), StrokeKind::Inside);
             }
             paint.text(
                 band.center(),
@@ -394,13 +396,25 @@ impl Pictures {
         if flip {
             return;
         }
+        if self.wipe {
+            painter.vline(
+                boundary,
+                divider.y_range(),
+                Stroke::new(4., Color32::from_gray(32)),
+            );
+        }
         painter.vline(
             boundary,
             divider.y_range(),
-            Stroke::new(2., if self.wipe { RED } else { PANEL }),
+            Stroke::new(2., if self.wipe { Color32::WHITE } else { PANEL }),
         );
         if self.wipe {
-            painter.circle_filled(pos2(boundary, area.center().y), 6., RED);
+            painter.circle(
+                pos2(boundary, area.center().y),
+                6.,
+                Color32::WHITE,
+                Stroke::new(1., Color32::from_gray(32)),
+            );
         }
     }
 }

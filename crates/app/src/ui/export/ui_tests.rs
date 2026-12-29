@@ -36,7 +36,13 @@ fn current_picture_and_transparent_sequence() {
     stroke(&mut h);
     let picture = doc(&h).editor.project().clone();
     click(&mut h, "書き出す");
+    h.get_by_label("時刻");
+    assert!(!doc(&h).export.picture_ready());
+    let other = if picture.white { "透明" } else { "白" };
+    click(&mut h, other);
     wait(&mut h, |s| s.doc.as_ref().unwrap().export.picture_ready());
+    click(&mut h, if picture.white { "白" } else { "透明" });
+    assert!(!doc(&h).export.picture_ready());
     capture(&mut h, "書き出し画面.png");
     click(&mut h, "書き出す");
     wait(&mut h, |s| {
@@ -58,7 +64,7 @@ fn current_picture_and_transparent_sequence() {
     capture(&mut h, "動画.png");
     click(&mut h, "連番");
     click(&mut h, "透明");
-    h.get_by_label("180");
+    h.get_by_label("180 枚");
     capture(&mut h, "透過連番.png");
     let at = h.get_by_label("書き出しの終わり").rect().center();
     motion::drag(&mut h, at, at - vec2(100., 0.));
@@ -67,8 +73,8 @@ fn current_picture_and_transparent_sequence() {
     capture(&mut h, "範囲.png");
     h.set_size(vec2(860., 600.));
     capture(&mut h, "範囲-狭い幅.png");
-    click(&mut h, "作品の終わりに合わせる");
-    h.get_by_label("180");
+    scroll_click(&mut h, "作品の終わりに合わせる");
+    h.get_by_label("180 枚");
     assert!(h.query_by_label(warning).is_none());
     ctrl(&mut h, Key::Z);
     h.get_by_label(warning);
@@ -79,12 +85,12 @@ fn current_picture_and_transparent_sequence() {
             .read_value(&project.selected_stage().at("exportRange"))
             .is_err()
     );
-    h.get_by_label("180");
+    h.get_by_label("180 枚");
     ctrl(&mut h, Key::Y);
     h.get_by_label(warning);
     h.set_size(vec2(1280., 800.));
     h.run_steps(5);
-    click(&mut h, "作品の終わりに合わせる");
+    scroll_click(&mut h, "作品の終わりに合わせる");
     h.state_mut()
         .doc
         .as_mut()
@@ -121,4 +127,88 @@ fn current_picture_and_transparent_sequence() {
     scroll_click(&mut h, "動画");
     h.set_size(vec2(820., 600.));
     capture(&mut h, "動画-820.png");
+}
+
+#[test]
+fn painted_window_from_blank_to_png() {
+    let path = root();
+    let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/effects");
+    fs::create_dir_all(&shots).unwrap();
+    for size in [vec2(1280., 800.), vec2(860., 600.)] {
+        let state = egui_kittest::wgpu::create_render_state(
+            setup(),
+            egui_wgpu::RendererOptions::PREDICTABLE,
+        );
+        let wide = size.x == 1280.;
+        let dir = path.join(if wide { "窓" } else { "小窓" });
+        let mut p = Project::new("窓".into(), 320, 200).unwrap();
+        p.white = true;
+        storage::Writer::new(dir.clone())
+            .submit(&p, Mode::Create)
+            .recv()
+            .unwrap()
+            .unwrap();
+        let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state.clone());
+        let mut h = Harness::builder()
+            .renderer(gpu)
+            .with_size(size)
+            .with_theme(Theme::Light)
+            .with_context_setup(style)
+            .build_ui_state(
+                studio_ui,
+                Studio::new(
+                    path.join("config"),
+                    path.join("projects"),
+                    Some(state.clone()),
+                ),
+            );
+        h.state_mut().open(dir.clone());
+        wait(&mut h, |s| {
+            s.doc.as_ref().is_some_and(|d| d.rect.width() > 0.)
+        });
+        if wide {
+            stroke(&mut h);
+            click(&mut h, "新しい層の種類");
+            click(&mut h, "レイヤーを追加");
+            stroke(&mut h);
+        }
+        let bounds = Rect::from_min_size(Pos2::ZERO, size);
+        reveal(&mut h, "効果", bounds);
+        click(&mut h, "効果");
+        reveal(&mut h, "後ろをぼかす", bounds);
+        h.get_by_label("後ろをぼかす").click();
+        h.step();
+        h.hover_at(pos2(4., 4.));
+        wait(&mut h, |s| {
+            let d = s.doc.as_ref().unwrap();
+            let p = d.editor.project();
+            !d.previewing()
+                && !render::effects::stack(p, p.layers().last().unwrap().uid()).is_empty()
+        });
+        reveal(&mut h, "強さ", bounds);
+        drain(&h);
+        h.render()
+            .unwrap()
+            .save(shots.join(if wide { "wide.png" } else { "narrow.png" }))
+            .unwrap();
+        if !wide {
+            continue;
+        }
+        let picture = doc(&h).editor.project().clone();
+        click(&mut h, "書き出す");
+        click(&mut h, "書き出す");
+        wait(&mut h, |s| {
+            s.doc.as_ref().unwrap().export.label() == "書き出し完了"
+        });
+        let png = image::open(dir.join("書き出し/作品-001/000000.png"))
+            .unwrap()
+            .into_rgba8()
+            .into_raw();
+        assert!(
+            png == render::Renderer::new()
+                .unwrap()
+                .frame(&picture, 0.)
+                .unwrap()
+        );
+    }
 }

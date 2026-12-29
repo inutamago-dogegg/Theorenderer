@@ -6,6 +6,8 @@ use gltf::{
 };
 use std::panic::{AssertUnwindSafe, catch_unwind};
 mod compressed;
+pub mod mix;
+mod morph;
 #[derive(Clone, Default)]
 pub struct ModelInfo {
     pub clips: Vec<(String, f32)>,
@@ -36,16 +38,20 @@ struct Source {
 
 impl Model {
     pub(super) fn cached(bytes: &[u8], clip: usize, time: f32) -> Self {
+        Self::cached_pose(bytes, clip, time, false)
+    }
+    fn cached_pose(bytes: &[u8], clip: usize, time: f32, morph: bool) -> Self {
         use sha2::{Digest, Sha256};
-        type Entry = ([u8; 32], usize, u32, Model, Option<Arc<Source>>);
+        type Entry = ([u8; 32], usize, u32, Model, Option<Arc<Source>>, bool);
         thread_local! {
          static LAST: std::cell::RefCell<Option<Entry>> = const { std::cell::RefCell::new(None) };
         }
         let key: [u8; 32] = Sha256::digest(bytes).into();
         LAST.with(|slot| {
-            if let Some((hash, index, t, model, _)) = &*slot.borrow()
+            if let Some((hash, index, t, model, _, mixed)) = &*slot.borrow()
                 && *hash == key
                 && *index == clip
+                && *mixed == morph
                 && (*t == time.to_bits() || model.clips.is_empty())
             {
                 return model.clone();
@@ -55,8 +61,15 @@ impl Model {
                 .as_ref()
                 .filter(|e| e.0 == key)
                 .and_then(|e| e.4.clone());
-            let model = Self::sample(bytes, clip, time, &mut source);
-            slot.replace(Some((key, clip, time.to_bits(), model.clone(), source)));
+            let model = Self::sample(bytes, clip, time, &mut source, morph);
+            slot.replace(Some((
+                key,
+                clip,
+                time.to_bits(),
+                model.clone(),
+                source,
+                morph,
+            )));
             model
         })
     }
@@ -68,12 +81,23 @@ impl Model {
     }
     /// clip は0から始まる。時刻は秒で、範囲外は端の姿勢を保つ。
     pub fn read(bytes: &[u8], clip: usize, time: f32) -> Self {
-        Self::sample(bytes, clip, time, &mut None)
+        Self::sample(bytes, clip, time, &mut None, false)
     }
-    fn sample(bytes: &[u8], clip: usize, time: f32, source: &mut Option<Arc<Source>>) -> Self {
+    pub(super) fn morphed(bytes: &[u8], clip: usize, time: f32) -> Self {
+        Self::cached_pose(bytes, clip, time, true)
+    }
+    fn sample(
+        bytes: &[u8],
+        clip: usize,
+        time: f32,
+        source: &mut Option<Arc<Source>>,
+        morph: bool,
+    ) -> Self {
         let mut out = Self::default();
         if !matches!(
-            catch_unwind(AssertUnwindSafe(|| out.load(bytes, clip, time, source))),
+            catch_unwind(AssertUnwindSafe(
+                || out.load(bytes, clip, time, source, morph, None)
+            )),
             Ok(Some(()))
         ) {
             out.warnings.push("GLB を読み取れませんでした".into())
@@ -152,6 +176,8 @@ impl Model {
         clip: usize,
         time: f32,
         source: &mut Option<Arc<Source>>,
+        morph: bool,
+        mix: Option<(&theo_core::motion_mix::Mix, &Frame)>,
     ) -> Option<()> {
         if source.is_none() {
             *source = Some(Arc::new(self.prepare(bytes)?))
@@ -169,8 +195,18 @@ impl Model {
             .nodes()
             .map(|n| Mat4::from_cols_array_2d(&n.transform().matrix()))
             .collect();
+        if let Some((mix, frame)) = mix {
+            mix::apply(source, mix, frame, &mut local, &mut self.warnings)?;
+        }
+        let mut mixes = HashMap::new();
         if let Some(animation) = file.animations().nth(clip) {
             for ch in animation.channels() {
+                if mix.is_some()
+                    && (!morph
+                        || ch.target().property() != gltf::animation::Property::MorphTargetWeights)
+                {
+                    continue;
+                }
                 let result = catch_unwind(AssertUnwindSafe(|| {
                     let r = ch.reader(data);
                     let times: Vec<_> = r.read_inputs()?.collect();
@@ -202,6 +238,11 @@ impl Model {
                             let v: Vec<_> = v.into_f32().collect();
                             rotation = Quat::from_array(*v.get(lo)?)
                                 .slerp(Quat::from_array(*v.get(hi)?), t)
+                        }
+                        ReadOutputs::MorphTargetWeights(v) if morph => {
+                            let weights = morph::sample(v.into_f32(), times.len(), lo, hi, t)?;
+                            mixes.insert(ch.target().node().index(), weights);
+                            return Some(());
                         }
                         _ => return None,
                     }
@@ -249,6 +290,15 @@ impl Model {
                         .map(Vec3::from)
                         .collect();
                     let mut transform = m;
+                    if morph {
+                        let weights = mixes
+                            .get(&node.index())
+                            .map(Vec::as_slice)
+                            .or_else(|| node.weights())
+                            .or_else(|| mesh.weights())
+                            .unwrap_or_default();
+                        morph::apply(reader.read_morph_targets(), weights, &mut pos, &mut normals)?;
+                    }
                     if let Some(skin) = node.skin() {
                         let bind: Vec<_> = skin
                             .reader(data)

@@ -1,8 +1,13 @@
 pub mod drawing;
+pub mod layout;
+pub mod motion_mix;
 pub mod placement;
 pub mod priority;
+pub mod psd;
 pub mod region;
+pub mod sparks;
 mod stroke;
+pub mod typography;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
 pub use stroke::Media;
@@ -319,6 +324,7 @@ impl Project {
     }
     pub fn same_art(&self, other: &Self) -> bool {
         self.layers == other.layers
+            && layout::same(self, other)
             && self.variants == other.variants
             && self.motion == other.motion
             && self.world == other.world

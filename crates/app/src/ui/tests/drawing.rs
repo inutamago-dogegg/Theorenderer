@@ -20,6 +20,33 @@ fn count(h: &H) -> usize {
     lines.len()
 }
 #[test]
+fn toolbar_changes_selected_outline_without_changing_next_brush() {
+    let mut h = ready();
+    key(&mut h, Key::O);
+    drag(&mut h, vec2(-24., -24.), vec2(24., 24.));
+    let width = |h: &H| {
+        let Content::Vector(lines) = &doc(h).editor.project().layers()[0].content else {
+            panic!()
+        };
+        lines[0].points[0].width
+    };
+    let before = width(&h);
+    let brush = doc(&h).editor.project().workspace.brush.diameter;
+    let color = h.get_by_label("線の色").rect();
+    let field = h
+        .query_all_by_label("線幅")
+        .map(|n| n.rect())
+        .find(|r| r.y_range().contains(color.center().y))
+        .unwrap();
+    assert!(color.right() <= field.left());
+    assert!(field.right() <= h.get_by_label("選択を解除").rect().left());
+    let start = field.center() - doc(&h).rect.center();
+    drag(&mut h, start, start + vec2(15., 0.));
+    assert!(width(&h) > before);
+    assert_eq!(doc(&h).editor.project().workspace.brush.diameter, brush);
+}
+
+#[test]
 fn first_circle_uses_the_only_row_and_undo_restores_the_blank() {
     let mut h = ready();
     let blank = doc(&h).editor.project().layers().to_vec();
@@ -51,9 +78,75 @@ fn drawing_above_an_animated_blank_keeps_its_key() {
 }
 
 #[test]
+fn leaving_mid_rectangle_keeps_the_shape_and_one_undo_removes_it() {
+    let mut h = ready();
+    key(&mut h, Key::R);
+    let c = doc(&h).rect.center();
+    h.hover_at(c);
+    h.step();
+    h.drag_at(c);
+    h.step();
+    h.hover_at(c + vec2(40., 40.));
+    h.step();
+    h.state_mut().doc.as_mut().unwrap().visit("compare");
+    assert_eq!(count(&h), 1);
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.history(true);
+    assert_eq!(d.editor.project().layers().len(), 1);
+}
+
+#[test]
+fn reopening_a_caption_draft_does_not_place_it_until_requested() {
+    let mut h = ready();
+    let path = doc(&h).path.clone();
+    click(&mut h, "新しい層の種類");
+    click(&mut h, "文字を重ねる");
+    h.event(Event::Text("夕空".into()));
+    h.step();
+    h.state_mut().leave(Exit::Quit);
+    wait(&mut h, |s| s.quit);
+    drop(h);
+    let mut h = harness(path.parent().unwrap());
+    h.state_mut().open(path);
+    h.step();
+    assert_eq!(doc(&h).editor.project().layers().len(), 1);
+    click(&mut h, "新しい層の種類");
+    click(&mut h, "文字を重ねる");
+    click(&mut h, "文字を置く");
+    assert_eq!(
+        doc(&h).editor.project().layers()[1].values["text"],
+        Value::Text("夕空".into())
+    );
+}
+
+#[test]
+fn a_finished_job_does_not_replace_a_line_being_drawn() {
+    use theo_core::Op;
+    let mut h = ready();
+    stroke(&mut h);
+    key(&mut h, Key::L);
+    let c = doc(&h).rect.center();
+    h.hover_at(c);
+    h.step();
+    h.drag_at(c);
+    h.step();
+    h.hover_at(c + vec2(55., 0.));
+    h.step();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let id = d.editor.project().layers()[0].uid();
+    d.start_job("名前を変更", move |_| {
+        Ok(vec![Op::Set(id.at("name"), Value::Text("背景".into()))])
+    });
+    h.drop_at(c + vec2(55., 0.));
+    wait(&mut h, |s| s.doc.as_ref().unwrap().jobs.is_empty());
+    assert_eq!(doc(&h).editor.project().layers()[0].name, "背景");
+    assert_eq!(count(&h), 1);
+}
+
+#[test]
 fn brush_on_an_empty_vector_row_undoes_in_one_step() {
     let mut h = ready();
-    click(&mut h, "＋ 追加");
+    click(&mut h, "新しい層の種類");
     click(&mut h, "＋ 線や形を描く");
     let blank = doc(&h).editor.project().layers().to_vec();
     assert_eq!(count(&h), 0);
@@ -400,7 +493,7 @@ fn drawing_images() {
     }
 }
 
-fn save_for_reopen(h: &mut H) {
+pub(super) fn save_for_reopen(h: &mut H) {
     h.state_mut().doc.as_mut().unwrap().write(Mode::Save);
     idle(h);
     let d = doc(h);
@@ -1145,6 +1238,300 @@ fn drawing_brush_edges() {
 }
 
 #[test]
+fn backspace_between_repeated_letters_preserves_the_last_letters_style() {
+    let mut h = ready();
+    key(&mut h, Key::T);
+    drag(&mut h, Vec2::ZERO, Vec2::ZERO);
+    h.event(Event::Text("日日日".into()));
+    h.step();
+    h.key_press_modifiers(Modifiers::SHIFT, Key::ArrowLeft);
+    h.step();
+    ctrl(&mut h, Key::Enter);
+    h.query_all_by_label("大きさ")
+        .last()
+        .unwrap()
+        .scroll_to_me();
+    let _ = h.run_ok();
+    h.query_all_by_label("大きさ").last().unwrap().click();
+    h.step();
+    h.event(Event::Text("36".into()));
+    h.step();
+    key(&mut h, Key::Enter);
+    scroll_click(&mut h, "文字を打ち替える");
+    key(&mut h, Key::ArrowLeft);
+    key(&mut h, Key::Backspace);
+    ctrl(&mut h, Key::Enter);
+    let d = doc(&h);
+    let layer = &d.editor.project().layers()[d.selected_index()];
+    let settings = theo_core::typography::Settings::read(&layer.values).unwrap();
+    assert_eq!(settings.text(), "日日");
+    assert!(
+        settings
+            .spans
+            .iter()
+            .any(|s| s.range == (1..2) && s.style.size == Some(36.))
+    );
+}
+
+#[test]
+fn vertical_title_keeps_the_selected_word_through_insertion_move_and_export() {
+    use theo_core::typography::{Latin, Settings};
+
+    fn selected(h: &H) {
+        assert_eq!(doc(h).selected_letters(), Some([1., 3.]));
+    }
+    fn settings(h: &H) -> Settings {
+        selected(h);
+        let s = Settings::read(&doc(h).editor.project().layers()[0].values).unwrap();
+        assert_eq!(s.text(), "の海辺");
+        assert!(s.spans.iter().all(|s| s.range == (1..3)));
+        s
+    }
+    fn press(h: &mut H, label: &str) {
+        // 値の前に同名の見出しがある。
+        h.query_all_by_label(label).last().unwrap().scroll_to_me();
+        let _ = h.run_ok();
+        h.query_all_by_label(label).last().unwrap().click();
+        h.step();
+        selected(h);
+    }
+    fn enter(h: &mut H, label: &str, value: &str) {
+        press(h, label);
+        h.event(Event::Text(value.into()));
+        h.step();
+        key(h, Key::Enter);
+        selected(h);
+    }
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/typography");
+    fs::create_dir_all(&dir).unwrap();
+
+    for (name, size) in [("normal", vec2(1280., 800.)), ("narrow", vec2(860., 600.))] {
+        let path = root();
+        let state = p0::screen_state();
+        let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state.clone());
+        let mut app = Studio::new(path.join("config"), path.clone(), Some(state));
+        let mut project = Project::new("海辺の朝".into(), 480, 480).unwrap();
+        project.workspace.brush.color = [28, 44, 62];
+        project.white = true;
+        let folder = path.join("海辺の朝");
+        storage::Writer::new(folder.clone())
+            .submit(&project, Mode::Create)
+            .recv()
+            .unwrap()
+            .unwrap();
+        app.open(folder.clone());
+        let mut h = Harness::builder()
+            .renderer(gpu)
+            .with_theme(Theme::Light)
+            .with_context_setup(style)
+            .with_size(size)
+            .build_ui_state(drawing_screen, app);
+        wait(&mut h, |s| {
+            s.doc.as_ref().is_some_and(|d| d.rect.is_positive())
+        });
+        key(&mut h, Key::T);
+        let point = doc(&h).rect.center() - vec2(20., 82.);
+        h.hover_at(point);
+        h.step();
+        h.drag_at(point);
+        h.step();
+        h.drop_at(point);
+        wait(&mut h, |s| s.doc.as_ref().unwrap().editing_letters());
+        click(&mut h, "縦書き");
+        h.event(Event::Ime(ImeEvent::Preedit {
+            text: "のうみべ".into(),
+            active_range_chars: Some(1..4),
+        }));
+        wait(&mut h, |s| {
+            s.doc
+                .as_ref()
+                .unwrap()
+                .displayed()
+                .layers()
+                .iter()
+                .any(|l| l.values.get("text") == Some(&Value::Text("のうみべ".into())))
+        });
+        let p = doc(&h).displayed();
+        let cells = render::lettering::letter_boxes(&p.layers()[0].values, p.size());
+        assert!(cells[1][1] > cells[0][1] && cells[1][0] == cells[0][0]);
+        assert_ne!(doc(&h).editor.project().layers()[0].content, Content::Text);
+        h.hover_at(pos2(12., 10.));
+        h.step();
+        drain(&h);
+        h.render()
+            .unwrap()
+            .save(dir.join(format!("ime-{name}.png")))
+            .unwrap();
+        if name == "narrow" {
+            let pair = h.get_by_label("縦中横");
+            assert!(Rect::from_min_size(Pos2::ZERO, size).contains_rect(pair.rect()));
+            pair.click();
+            h.run_steps(3);
+            let s = Settings::read(&doc(&h).displayed().layers()[0].values).unwrap();
+            assert_eq!(s.latin, Latin::Pair);
+            assert_eq!(s.text(), "のうみべ");
+            assert!(doc(&h).editing_letters());
+            h.event(Event::Ime(ImeEvent::Commit("の海辺".into())));
+            h.step();
+            assert_eq!(
+                doc(&h).displayed().layers()[0].values["text"],
+                Value::Text("の海辺".into())
+            );
+            continue;
+        }
+        h.event(Event::Ime(ImeEvent::Commit("の海辺".into())));
+        wait(&mut h, |s| {
+            s.doc.as_ref().unwrap().displayed().layers()[0]
+                .values
+                .get("text")
+                == Some(&Value::Text("の海辺".into()))
+        });
+        for _ in 0..2 {
+            h.key_press_modifiers(Modifiers::SHIFT, Key::ArrowUp);
+            h.step();
+        }
+        ctrl(&mut h, Key::Enter);
+        selected(&h);
+        press(&mut h, "横書き");
+        assert_eq!(
+            doc(&h).editor.project().layers()[0].values["vertical"],
+            Value::Bool(false)
+        );
+        press(&mut h, "縦書き");
+        assert_eq!(
+            doc(&h).editor.project().layers()[0].values["vertical"],
+            Value::Bool(true)
+        );
+        for (label, direction) in [
+            ("寝かせる", Latin::Sideways),
+            ("縦中横", Latin::Pair),
+            ("立てる", Latin::Upright),
+        ] {
+            press(&mut h, label);
+            assert_eq!(settings(&h).latin, direction);
+        }
+        let font = render::lettering::fonts()
+            .find(|name| *name != render::lettering::fallback() && !name.ends_with(".ttc"))
+            .expect("別の書体");
+        press(&mut h, "文字の書体");
+        h.step();
+        press(&mut h, font);
+        assert!(
+            settings(&h)
+                .spans
+                .iter()
+                .any(|s| s.style.font.as_deref() == Some(font))
+        );
+        press(&mut h, "太字");
+        assert!(
+            settings(&h)
+                .spans
+                .iter()
+                .any(|s| s.style.bold == Some(true))
+        );
+        enter(&mut h, "字間", "6");
+        assert!(
+            settings(&h)
+                .spans
+                .iter()
+                .any(|s| s.style.tracking == Some(6.))
+        );
+        press(&mut h, "ふりがなの入力");
+        h.event(Event::Ime(ImeEvent::Preedit {
+            text: "うみべ".into(),
+            active_range_chars: Some(0..3),
+        }));
+        h.step();
+        h.event(Event::Ime(ImeEvent::Commit("うみべ".into())));
+        h.step();
+        assert!(
+            settings(&h)
+                .spans
+                .iter()
+                .any(|s| s.style.ruby.as_deref() == Some("うみべ"))
+        );
+        press(&mut h, "全体と同じに戻す");
+        assert!(settings(&h).spans.is_empty());
+        enter(&mut h, "大きさ", "72");
+        assert!(settings(&h).spans.iter().any(|s| s.style.size == Some(72.)));
+        press(&mut h, "塗りの色");
+        h.step();
+        enter(&mut h, "R", "217");
+        assert!(
+            settings(&h)
+                .spans
+                .iter()
+                .any(|s| s.style.color == Some([217, 44, 62, 255]))
+        );
+        if h.query_by_label("R").is_some() {
+            h.get_by_label("塗りの色").click();
+            h.step();
+        }
+        selected(&h);
+        scroll_click(&mut h, "文字を打ち替える");
+        key(&mut h, Key::Home);
+        h.event(Event::Text("夏".into()));
+        h.step();
+        ctrl(&mut h, Key::Enter);
+        let l = &doc(&h).editor.project().layers()[0];
+        let settings = Settings::read(&l.values).unwrap();
+        assert_eq!(settings.text(), "夏の海辺");
+        assert!(
+            settings
+                .spans
+                .iter()
+                .any(|s| s.range == (2..4) && s.style.size == Some(72.))
+        );
+        let before = render::lettering::origin(&l.values, (480, 480));
+        key(&mut h, Key::V);
+        drag(&mut h, Vec2::ZERO, vec2(18., 0.));
+        let d = doc(&h);
+        let layer = &d.editor.project().layers()[0];
+        let after = render::lettering::origin(&layer.values, (480, 480));
+        assert!(after[0] > before[0]);
+        let cells = render::lettering::letter_boxes(&layer.values, (480, 480));
+        let root = d.path.clone();
+        click(&mut h, "書き出す");
+        click(&mut h, "書き出す");
+        wait(&mut h, |s| {
+            s.doc.as_ref().unwrap().export.label() == "書き出し完了"
+        });
+        let png = image::open(root.join("書き出し/作品-001/000000.png"))
+            .unwrap()
+            .into_rgba8();
+        for (i, [x, y, w, h]) in cells.into_iter().enumerate() {
+            let red = png.enumerate_pixels().any(|(a, b, c)| {
+                (x..x + w).contains(&(a as f32))
+                    && (y..y + h).contains(&(b as f32))
+                    && c[0] > 150
+                    && c[1] < 80
+                    && c[3] > 100
+            });
+            assert_eq!(red, i >= 2);
+        }
+        let ws = &doc(&h).editor.project().workspace;
+        let scale = ws.zoom / h.ctx.pixels_per_point();
+        let image = Rect::from_center_size(
+            doc(&h).rect.center() + Vec2::from(ws.pan),
+            Vec2::splat(480. * scale),
+        );
+        let layer = &doc(&h).editor.project().layers()[0];
+        let bounds = render::lettering::letter_boxes(&layer.values, (480, 480))
+            .into_iter()
+            .map(|[x, y, w, h]| {
+                Rect::from_min_size(image.min + vec2(x, y) * scale, vec2(w, h) * scale)
+            })
+            .fold(Rect::NOTHING, Rect::union);
+        let edge = bounds.center_bottom();
+        p0::drag(&mut h, edge, edge - vec2(0., 100. * scale));
+        let layer = &doc(&h).editor.project().layers()[0];
+        assert!(Settings::read(&layer.values).unwrap().wrap > 0);
+        let wrapped = render::lettering::letter_boxes(&layer.values, (480, 480));
+        assert!(wrapped[3][0] < wrapped[0][0]);
+    }
+}
+
+#[test]
 fn drawing_photo_and_title() {
     let dir = env::var_os("THEO_DRAW_IMAGES")
         .map(PathBuf::from)
@@ -1355,6 +1742,9 @@ fn drawing_region_reference_compare_and_export() {
     key(&mut h, Key::Escape);
     assert_eq!(doc(&h).screen_id(), "canvas");
     assert_eq!(doc(&h).selection(), selected);
+    // 移した所は、画面を移っても残り、一度で戻せる。
+    assert_ne!(doc(&h).editor.project().layers()[0], original);
+    ctrl(&mut h, Key::Z);
     assert_eq!(doc(&h).editor.project().layers()[0], original);
     click(&mut h, "移す");
     drag(&mut h, Vec2::ZERO, vec2(0., 38.));
@@ -1365,6 +1755,8 @@ fn drawing_region_reference_compare_and_export() {
     assert!(!doc(&h).previewing());
     click(&mut h, "作品に戻る");
     assert_eq!(doc(&h).selection(), selected);
+    assert_ne!(doc(&h).editor.project().layers()[0], original);
+    ctrl(&mut h, Key::Z);
     assert_eq!(doc(&h).editor.project().layers()[0], original);
     click(&mut h, "移す");
     drag(&mut h, Vec2::ZERO, vec2(0., 38.));
@@ -1384,9 +1776,11 @@ fn drawing_region_reference_compare_and_export() {
     click(&mut h, "案を比べる");
     click(&mut h, "別の案を作る");
     click(&mut h, "表示");
-    h.get_by_label("レイヤー1　隠す");
+    h.get_by_label("レイヤー1　非表示にする");
     assert_eq!(doc(&h).editor.project().layers()[0], original);
-    click(&mut h, "案を捨てる");
+    h.get_by_label("案 1").click_secondary();
+    h.run_steps(3);
+    click(&mut h, "捨てる");
     click(&mut h, "作品に戻る");
     assert_eq!(doc(&h).selection(), selected);
     ctrl(&mut h, Key::S);
@@ -1626,5 +2020,227 @@ fn drawing_clip_blend_group_reopen() {
     assert_eq!(
         storage::open(&d.path).unwrap().layers(),
         d.editor.project().layers()
+    );
+}
+
+#[test]
+fn leaving_a_moved_region_keeps_the_visible_pixels_until_undo() {
+    let mut h = ready();
+    drag(&mut h, vec2(-12., 0.), vec2(12., 0.));
+    let before = doc(&h).editor.project().layers()[0].clone();
+    key(&mut h, Key::Q);
+    drag(&mut h, vec2(-30., -20.), vec2(30., 20.));
+    click(&mut h, "移す");
+    drag(&mut h, Vec2::ZERO, vec2(0., 38.));
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let moved = d.displayed().layers()[0].clone();
+    assert_ne!(before, moved);
+    d.visit("compare");
+    assert_eq!(d.editor.project().layers()[0], moved);
+    d.history(true);
+    assert_eq!(d.editor.project().layers()[0], before);
+}
+
+#[test]
+fn moving_cloth_draw_erase_undo_reopen_and_export() {
+    use theo_core::{Kind, Op};
+    mod model {
+        include!("../../../../render/src/scene/surface/lines/cloth.rs");
+        pub fn bytes() -> Vec<u8> {
+            cloth()
+        }
+    }
+    let path = root();
+    let dir = path.join("布");
+    let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/surface-lines");
+    fs::create_dir_all(&shots).unwrap();
+    let p = Project::new("布".into(), 320, 200).unwrap();
+    storage::Writer::new(dir.clone())
+        .submit(&p, Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let state = p0::screen_state();
+    let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state.clone());
+    let mut h = Harness::builder()
+        .renderer(gpu)
+        .with_size(vec2(1280., 800.))
+        .with_theme(Theme::Light)
+        .with_context_setup(style)
+        .build_ui_state(
+            studio_ui,
+            Studio::new(path.join("config"), path.join("projects"), Some(state)),
+        );
+    h.state_mut().open(dir.clone());
+    wait(&mut h, |s| s.doc.is_some());
+    let file = path.join("布.glb");
+    fs::write(&file, model::bytes()).unwrap();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    assert!(REG.route(
+        d,
+        &incoming::Target::Screen("scene"),
+        incoming::Input::File(file),
+        Pos2::ZERO
+    ));
+    wait(&mut h, |s| {
+        s.doc.as_ref().is_some_and(|d| {
+            d.editor
+                .project()
+                .items(Kind::Object)
+                .any(|i| i.link("model").is_some())
+        })
+    });
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let p = d.editor.project();
+    let obj = p
+        .items(Kind::Object)
+        .find(|i| i.link("model").is_some())
+        .unwrap();
+    assert_eq!(obj.values.get("useMorph"), Some(&Value::Bool(true)));
+    let id = obj.id;
+    let camera = p.item(p.selected_stage()).unwrap().link("camera").unwrap();
+    d.apply_ops(vec![Op::Set(camera.at("position.z"), Value::Number(3.))]);
+    d.editor.workspace().brush.color = [220, 42, 24];
+    d.editor.workspace().brush.diameter = 4.;
+    d.select([id]);
+    key(&mut h, Key::B);
+    click(&mut h, "物に描く");
+    let ink = |p: &Project| {
+        let items: Vec<_> = p
+            .items(Kind::Paint)
+            .filter(|i| i.link("object") == Some(id))
+            .collect();
+        assert_eq!(items.len(), 1);
+        items[0].values["faceLines"].clone()
+    };
+    drag(&mut h, vec2(-16., 0.), Vec2::ZERO);
+    let first = ink(doc(&h).editor.project());
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.editor.workspace().time = 0.5;
+    d.refresh = true;
+    h.step();
+    let outline = |p: &Project| {
+        let mut cache = theo_core::Cache::default();
+        let frame = theo_core::evaluate(p, p.selected_stage(), p.workspace.time.into(), &mut cache)
+            .unwrap();
+        let pose = render::scene::surface::lines::Pose::new(p, frame, id).unwrap();
+        let item = p
+            .items(Kind::Paint)
+            .find(|i| i.link("object") == Some(id))
+            .unwrap();
+        pose.outline(item, 0).unwrap()
+    };
+    let original = outline(doc(&h).editor.project());
+    let zoom = doc(&h).editor.project().workspace.zoom;
+    let start = (Vec2::from(original[0]) - vec2(160., 100.)) * zoom;
+    key(&mut h, Key::V);
+    drag(&mut h, start, start);
+    drag(&mut h, start, start + vec2(0., 6. * zoom));
+    let edited = outline(doc(&h).editor.project());
+    assert!((edited[0][1] - original[0][1] - 6.).abs() < 0.2);
+    assert_eq!(edited.last(), original.last());
+    assert_eq!(doc(&h).editor.project().workspace.time, 0.5);
+    key(&mut h, Key::B);
+    drag(&mut h, vec2(0., 12.), vec2(16., 12.));
+    let both = ink(doc(&h).editor.project());
+    assert_ne!(first, both);
+    key(&mut h, Key::E);
+    click(&mut h, "なぞった所");
+    let diameter = doc(&h).editor.project().workspace.brush.diameter;
+    h.state_mut()
+        .doc
+        .as_mut()
+        .unwrap()
+        .editor
+        .workspace()
+        .brush
+        .diameter = 2.;
+    let end = start + vec2(0., 6. * zoom);
+    drag(&mut h, end, end + vec2(0., zoom));
+    let cut = outline(doc(&h).editor.project());
+    assert!(cut.len() < edited.len());
+    assert_eq!(cut.last(), edited.last());
+    ctrl(&mut h, Key::Z);
+    assert_eq!(ink(doc(&h).editor.project()), both);
+    h.state_mut()
+        .doc
+        .as_mut()
+        .unwrap()
+        .editor
+        .workspace()
+        .brush
+        .diameter = diameter;
+    drag(&mut h, vec2(0., 12.), vec2(16., 12.));
+    assert_ne!(ink(doc(&h).editor.project()), both);
+    ctrl(&mut h, Key::Z);
+    assert_eq!(ink(doc(&h).editor.project()), both);
+    key(&mut h, Key::B);
+    idle(&mut h);
+    for (name, size) in [("wide", vec2(1280., 800.)), ("narrow", vec2(860., 600.))] {
+        h.set_size(size);
+        h.step();
+        let toggle = h.get_by_label("物に描く").rect();
+        assert!(Rect::from_min_size(Pos2::ZERO, size).contains_rect(toggle));
+        let center = doc(&h).rect.center();
+        h.hover_at(center);
+        h.step();
+        drain(&h);
+        h.render()
+            .unwrap()
+            .save(shots.join(format!("{name}.png")))
+            .unwrap();
+    }
+    click(&mut h, "絵に描く");
+    click(&mut h, "物に描く");
+    h.state_mut().doc.as_mut().unwrap().write(Mode::Save);
+    idle(&mut h);
+    drop(h);
+    let saved = storage::open(&dir).unwrap();
+    assert_eq!(ink(&saved), both);
+    assert_eq!(outline(&saved), edited);
+    let state = p0::screen_state();
+    let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state.clone());
+    let mut h = Harness::builder()
+        .renderer(gpu)
+        .with_size(vec2(1280., 800.))
+        .with_theme(Theme::Light)
+        .with_context_setup(style)
+        .build_ui_state(
+            studio_ui,
+            Studio::new(path.join("config"), path.join("projects"), Some(state)),
+        );
+    h.state_mut().open(dir.clone());
+    wait(&mut h, |s| s.doc.is_some());
+    let picture = doc(&h).editor.project().clone();
+    click(&mut h, "書き出す");
+    click(&mut h, "書き出す");
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().export.label() == "書き出し完了"
+    });
+    let out = dir.join("書き出し/作品-001");
+    let png = fs::read_dir(out)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|ext| ext == "png"))
+        .unwrap();
+    let pixels = image::open(png).unwrap().into_rgba8().into_raw();
+    assert!(
+        pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|&[r, g, b, _]| r > 180 && g < 80 && b < 80)
+    );
+    assert!(
+        pixels
+            == render::Renderer::new()
+                .unwrap()
+                .frame_at(
+                    &picture,
+                    picture.selected_stage(),
+                    picture.workspace.time.into()
+                )
+                .unwrap()
     );
 }

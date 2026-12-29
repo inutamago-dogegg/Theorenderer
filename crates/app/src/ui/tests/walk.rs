@@ -190,7 +190,7 @@ impl Walk<'_> {
         self.animate(true);
     }
     fn animate(&mut self, camera: bool) {
-        self.press("動きを付ける", "時間");
+        self.press("動きを付ける", "タイムライン");
         self.press(
             "始点を決める",
             if camera {
@@ -228,7 +228,7 @@ impl Walk<'_> {
         self.press("光を記録する", "光");
         self.text_area("資料の言葉");
         self.input("反射の形を残す", "夕方の光が水面で細く途切れる");
-        self.press("後で見返す", "ここを残す");
+
         let note = doc(&self.h)
             .editor
             .project()
@@ -318,8 +318,8 @@ impl Walk<'_> {
             s.doc.as_ref().unwrap().state.compare.ready()
         });
         self.shot("二案を見比べる", "本編と並べる", 1, 0);
-        self.press("波の濃さだけ選ぶ", "レイヤー1　不透明度　100% → 60%");
-        self.press("波を消さずに薄くする", "選んだ所を採る");
+        self.press("波の濃さだけ選ぶ", "レイヤー1　不透明度 60%");
+        self.press("波を消さずに薄くする", "選択した変更を採用");
         self.press("絵を見直す", "作品に戻る");
     }
     fn text_area(&mut self, label: &str) {
@@ -332,13 +332,9 @@ impl Walk<'_> {
     fn export(&mut self, still: bool) {
         self.press("仕上がりを残す", "書き出す");
         if !still {
-            self.press("動画にする", "動画（MP4）");
+            self.press("動画にする", "動画");
         }
-        let label = if still {
-            "一枚を書き出す"
-        } else {
-            "動画を書き出す"
-        };
+        let label = "書き出す";
         click(&mut self.h, label);
         let start = Instant::now();
         while doc(&self.h).export.label() == "書き出し中" {

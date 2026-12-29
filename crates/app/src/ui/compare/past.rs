@@ -114,14 +114,27 @@ fn receipt(rx: &storage::Receipt) -> Option<std::io::Result<()>> {
     }
 }
 impl Doc {
-    pub(in crate::ui) fn keep_before_ai(&mut self, ids: impl IntoIterator<Item = Object>) {
+    pub(in crate::ui) fn adopt(
+        &mut self,
+        choices: &BTreeMap<Object, std::collections::BTreeSet<u64>>,
+    ) -> Result<(), String> {
         let p = self.editor.project();
-        if ids
-            .into_iter()
-            .any(|id| p.variant(id).is_ok_and(|v| v.batch.origin == Origin::Ai))
+        let reason = if choices
+            .keys()
+            .any(|&id| p.variant(id).is_ok_and(|v| v.batch.origin == Origin::Ai))
         {
-            self.past.keeps.push(self.writer.keep(p, Reason::BeforeAi));
-        }
+            Reason::BeforeAi
+        } else {
+            Reason::Branch
+        };
+        self.writer
+            .keep(p, reason)
+            .recv()
+            .map_err(|_| "記録が中断されました。".to_owned())?
+            .map_err(|e| format!("前の形を残せませんでした。{e}"))?;
+        self.editor
+            .accept_together(choices)
+            .map_err(|e| e.to_string())
     }
     pub(in crate::ui) fn poll_past(&mut self, ctx: &Context) {
         let mut h = std::mem::take(&mut self.past);
@@ -315,6 +328,7 @@ fn mark(reason: Option<&Reason>) -> &'static str {
         Some(Reason::Opened) => "開いた時",
         Some(Reason::BeforeRestore) => "戻す前",
         Some(Reason::Restored) => "戻した後",
+        Some(Reason::Branch) => "採用前",
         Some(Reason::BeforeAi) => "AIの前",
         _ => "",
     }
@@ -368,16 +382,6 @@ impl History {
         let mut card = None;
         let mut chosen = None;
         let busy = self.restore.is_some();
-        if d.dirty {
-            let label = d.restore_label();
-            let response = ui.add_enabled(!d.waiting() && !busy, Button::new(label));
-            #[cfg(feature = "replay")]
-            crate::ui::replay::mark("restore", &response);
-            if response.clicked() {
-                d.restore()
-            }
-        }
-
         let idle = self.worker.as_ref().is_none_or(|w| !w.busy);
         if let Some(entries) = &self.entries {
             if let Some(latest) = entries.first() {

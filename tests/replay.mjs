@@ -59,7 +59,7 @@ if(brush){
 if(!fs.readFileSync(exe).includes('THEORENDERER_REPLAY'))throw Error('replay feature missing');
 const start=Date.now();
 if(brush){
- const ids=requested.length?[...new Set(requested.map(n=>names.indexOf(n)))]:short?[1,4,3,2,19]:names.map((_,i)=>i);
+ const ids=requested.length?[...new Set(requested.map(n=>names.indexOf(n)))]:short?[1,4,3,2,19,20]:names.map((_,i)=>i);
  const failed=await series(root,ids,async id=>{
   const dir=path.join(root,names[id]);
   fs.mkdirSync(path.join(dir,'projects'),{recursive:true});
