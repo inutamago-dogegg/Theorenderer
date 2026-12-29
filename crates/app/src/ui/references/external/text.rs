@@ -1,6 +1,6 @@
 use super::*;
 use encoding_rs::{Encoding, SHIFT_JIS, UTF_8};
-use std::io::Read;
+use std::{io::Read, time::Instant};
 
 const LIMIT: usize = 8 * 1024 * 1024;
 
