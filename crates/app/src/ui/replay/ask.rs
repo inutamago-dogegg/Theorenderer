@@ -131,6 +131,38 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
             true
         }),
         Click("作品に戻る"),
+        // 資料の一枚から作り方を聞き、試せる手順で案を作る。
+        Press(Key::Num2),
+        Bring("夕方の空.png"),
+        Check("資料の絵", |d| d.state.references.picture_ready()),
+        Tap("AIに頼む"),
+        Tap("今の資料の絵を添える"),
+        Check("資料の絵を添える", |d| {
+            d.state.compare.ask.confirmed_picture() == Some(true)
+        }),
+        Tap("作り方を手順ごとに聞く"),
+        Shot("steps-ask"),
+        Tap("Codex に頼む"),
+        Check("作り方の返事", |d| {
+            let (waiting, message) = d.state.compare.ask.replay_state();
+            assert!(
+                waiting || message.is_empty(),
+                "手順になりませんでした {message}"
+            );
+            d.state.compare.ask.steps_ready()
+        }),
+        Shot("steps"),
+        Tap("この手順で案を作る"),
+        Check("手順の案", |d| {
+            d.editor.project().items(Kind::Variant).count() > 0
+        }),
+        Tap("現在の作品と並べる"),
+        Check("手順の案を並べる", |d| {
+            d.state.screen == Some("compare") && (d.state.playing || d.state.compare.ready())
+        }),
+        Shot("steps-pair"),
+        Tap("すべて採用"),
+        Click("作品に戻る"),
         Press(Key::S),
         Check("保存", |d| ready(d) && !d.dirty),
         Shot("done"),

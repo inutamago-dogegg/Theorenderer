@@ -43,6 +43,33 @@ impl Region {
             self.data[(y * self.w + x) as usize]
         }
     }
+    /// 画素の間の点は、隣の四つから滑らかに読む。
+    pub fn smooth(&self, [x, y]: XY) -> f64 {
+        let (x, y) = (x - 0.5, y - 0.5);
+        let (left, top) = (x.floor(), y.floor());
+        let (u, v) = (x - left, y - top);
+        let at = |x: f64, y: f64| {
+            if x < 0. || y < 0. {
+                0.
+            } else {
+                f64::from(self.at(x as u32, y as u32))
+            }
+        };
+        let line = |y: f64| {
+            let a = at(left, y);
+            if u == 0. {
+                a
+            } else {
+                a + (at(left + 1., y) - a) * u
+            }
+        };
+        let a = line(top);
+        if v == 0. {
+            a
+        } else {
+            a + (line(top + 1.) - a) * v
+        }
+    }
     pub fn combine(&mut self, other: &Self, mode: &str) {
         for (a, &b) in self.data.iter_mut().zip(&other.data) {
             *a = match mode {

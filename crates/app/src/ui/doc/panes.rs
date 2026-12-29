@@ -5,6 +5,11 @@ impl Tab {
         format!("{}を表示", self.name())
     }
 }
+// 欄の描画中に選んだ変更は、描画を終えてから配置へ入れる。
+pub(super) enum Change {
+    Hide(Tab),
+    Reset,
+}
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Place {
     tab: Tab,
@@ -20,6 +25,22 @@ enum Side {
     Below,
 }
 impl Doc {
+    pub(super) fn change_panes(&mut self) {
+        match self.pane_change.take() {
+            Some(Change::Hide(t)) => {
+                if let Some(path) = self.dock.find_tab(&t) {
+                    self.dock.remove_tab(path);
+                }
+            }
+            Some(Change::Reset) => {
+                self.dock = initial();
+                self.auto_height = 0.49;
+                self.beside = Default::default();
+                self.places.clear();
+            }
+            None => (),
+        }
+    }
     pub(super) fn remember_panes(&mut self, dock: &DockState<Tab>) {
         let tree = dock.main_surface();
         for tab in dock

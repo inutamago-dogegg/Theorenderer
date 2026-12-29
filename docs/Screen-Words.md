@@ -427,3 +427,11 @@
 一つだけ選んでいる時は「各原点」を出さない。「共通の中心」と同じ結果になる。
 
 [Photoshop](https://helpx.adobe.com/photoshop/using/filling-stroking-selections-layers-paths.html)の塗りつぶしは、色の近さを決めて一度押す。[After Effects](https://helpx.adobe.com/after-effects/using/layer-properties.html)はレイヤーごとに回す中心の点を持ち、点を動かすと位置の値も合わせて変わる。
+
+## 欄の出し入れと失敗の知らせ
+
+| 表示 | 必要な場面 |
+|---|---|
+| 画面の並び | 使わない欄をしまって絵を広げる、閉じた欄をまた出す |
+| 最初の並びに戻す | 動かした欄の置き場所が分からなくなった時に、一度で戻す |
+| 知らせを閉じる(閉じる印の読み上げ) | 失敗の理由を読み終えて、絵の続きに戻る |

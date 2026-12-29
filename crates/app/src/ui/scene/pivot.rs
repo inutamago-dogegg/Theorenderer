@@ -53,7 +53,7 @@ pub(super) fn choices(d: &Doc, out: &mut commands::Choices, ids: &[Obj]) {
 pub(in crate::ui) fn switch(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
     let current = mode(d.displayed(), ids);
     let saved = ids.iter().all(|&id| local(d.displayed(), id).is_some());
-    ui.horizontal_wrapped(|ui| {
+    ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.;
         ui.spacing_mut().button_padding.x = 4.;
         for (name, label) in MODES {

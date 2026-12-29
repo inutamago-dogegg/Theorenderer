@@ -5,13 +5,22 @@ fn swatch(rgb: [u8; 3]) -> Color32 {
 
 impl Doc {
     pub(super) fn pane_menu(&mut self, ui: &mut Ui) {
-        ui.menu_button("パネル", |ui| {
+        ui.menu_button("画面の並び", |ui| {
             for t in Tab::panes() {
-                let label = t.show_label();
-                if ui.button(label).clicked() {
-                    self.show_pane(t);
+                let mut shown = self.shown_panes.contains(&t);
+                if ui.checkbox(&mut shown, t.name()).clicked() {
+                    if shown {
+                        self.show_pane(t);
+                    } else {
+                        self.pane_change = Some(panes::Change::Hide(t));
+                    }
                     ui.close();
                 }
+            }
+            ui.separator();
+            if ui.button("最初の並びに戻す").clicked() {
+                self.pane_change = Some(panes::Change::Reset);
+                ui.close();
             }
         });
     }

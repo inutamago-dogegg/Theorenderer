@@ -776,10 +776,19 @@ impl Painter {
         }
         Ok(pixels)
     }
-    pub(super) fn read_area(&self, t: &Texture, [l, top, r, b]: [u32; 4]) -> Result<Vec<u8>> {
+    pub(super) fn read_area(&self, t: &Texture, area: [u32; 4]) -> Result<Vec<u8>> {
+        Ok(self.read_areas(&[t], area)?.swap_remove(0))
+    }
+    /// 何枚もの同じ範囲を一度に読む。GPUを待つのは一回で済む。
+    pub(super) fn read_areas(
+        &self,
+        list: &[&Texture],
+        [l, top, r, b]: [u32; 4],
+    ) -> Result<Vec<Vec<u8>>> {
         let (w, h) = (r - l, b - top);
         let row = (w * 4).next_multiple_of(256);
-        let size = row as u64 * h as u64;
+        let one = u64::from(row) * u64::from(h);
+        let size = one * list.len() as u64;
         if size > self.d.limits().max_buffer_size {
             return Err(Error::other("画像が大きすぎます"));
         }
@@ -790,24 +799,27 @@ impl Painter {
             mapped_at_creation: false,
         });
         let mut enc = self.d.create_command_encoder(&Default::default());
-        enc.copy_texture_to_buffer(
-            TexelCopyTextureInfo {
-                origin: Origin3d { x: l, y: top, z: 0 },
-                ..t.as_image_copy()
-            },
-            TexelCopyBufferInfo {
-                buffer: &read,
-                layout: TexelCopyBufferLayout {
-                    bytes_per_row: Some(row),
-                    ..Default::default()
+        for (t, offset) in list.iter().zip((0..).step_by(one as usize)) {
+            enc.copy_texture_to_buffer(
+                TexelCopyTextureInfo {
+                    origin: Origin3d { x: l, y: top, z: 0 },
+                    ..t.as_image_copy()
                 },
-            },
-            Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
-        );
+                TexelCopyBufferInfo {
+                    buffer: &read,
+                    layout: TexelCopyBufferLayout {
+                        offset,
+                        bytes_per_row: Some(row),
+                        ..Default::default()
+                    },
+                },
+                Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
         self.q.submit([enc.finish()]);
         let (tx, rx) = std::sync::mpsc::channel();
         read.slice(..).map_async(MapMode::Read, move |r| {
@@ -818,10 +830,15 @@ impl Painter {
             .map_err(Error::other)?;
         rx.recv().map_err(Error::other)?.map_err(Error::other)?;
         let bytes = read.slice(..).get_mapped_range().map_err(Error::other)?;
-        let mut pixels = Vec::with_capacity(w as usize * h as usize * 4);
-        for line in bytes.chunks_exact(row as usize) {
-            pixels.extend_from_slice(&line[..w as usize * 4])
-        }
-        Ok(pixels)
+        Ok(bytes
+            .chunks_exact(one as usize)
+            .map(|image| {
+                image
+                    .chunks_exact(row as usize)
+                    .flat_map(|line| &line[..w as usize * 4])
+                    .copied()
+                    .collect()
+            })
+            .collect())
     }
 }

@@ -5,6 +5,14 @@ use theo_core::{Content, Id as Target, Item, Key as Point, Kind, Layer, Op, Valu
 const SECONDS: f64 = 10.;
 
 fn scene(dir: PathBuf, condition: &str) -> Doc {
+    if condition == "work" {
+        let p = theo_core::storage::open(&dir).unwrap();
+        let mut d = Doc::new(dir, p, false);
+        d.editor.workspace().time = 0.;
+        d.fit();
+        d.refresh = true;
+        return d;
+    }
     let layers = condition == "layers";
     let copies = condition == "copies";
     let p = if layers {
@@ -114,6 +122,7 @@ pub(super) struct Bench {
     setup: Instant,
     start: Option<Instant>,
     fps: f64,
+    seconds: f64,
     clock: Duration,
     image: Option<(f64, Duration, Duration)>,
     pending: Option<Sample>,
@@ -148,6 +157,7 @@ impl Bench {
             setup: Instant::now(),
             start: None,
             fps: 0.,
+            seconds: SECONDS,
             clock: Duration::ZERO,
             image: None,
             pending: None,
@@ -191,7 +201,7 @@ impl Bench {
             && let Some(mut f) = self.pending.take()
             && f.index > 0
             && self.shown.last().is_none_or(|old| old.index < f.index)
-            && at.duration_since(self.start.unwrap()).as_secs_f64() <= SECONDS
+            && at.duration_since(self.start.unwrap()).as_secs_f64() <= self.seconds
         {
             f.at = at;
             f.present = present;
@@ -224,12 +234,15 @@ impl Bench {
                 return false;
             }
             self.fps = super::super::motion::fps(d.editor.project());
+            // 折り返すとコマの番号が戻るので、短い作品は終わりの手前で止める。
+            let end = super::super::motion::duration(d.editor.project());
+            self.seconds = SECONDS.min(end - 1. / self.fps);
             super::super::motion::play(d);
             c.request_repaint();
             self.start = Some(Instant::now());
             return false;
         };
-        if start.elapsed().as_secs_f64() < SECONDS {
+        if start.elapsed().as_secs_f64() < self.seconds {
             return false;
         }
         if !self.finished {
@@ -246,7 +259,7 @@ impl Bench {
             .state
             .device
             .poll(wgpu::PollType::Poll);
-        if start.elapsed().as_secs_f64() < SECONDS + 2.
+        if start.elapsed().as_secs_f64() < self.seconds + 2.
             && self
                 .shown
                 .iter()
@@ -277,7 +290,7 @@ impl Bench {
             })
             .collect();
         // 0秒の絵は準備中に提示済み。両端を除いた作品のコマを数える。
-        let expected = (SECONDS * self.fps).ceil() as u64 - 1;
+        let expected = (self.seconds * self.fps).ceil() as u64 - 1;
         let report = json!({
             "setup": ms(start.duration_since(self.setup)),
             "fps": self.fps,
