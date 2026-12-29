@@ -181,7 +181,7 @@ impl Doc {
         let objects = scene::selected(self);
         let compact = !objects.is_empty() || ui.available_height() < 290.;
         if compact {
-            ui.spacing_mut().interact_size.y = 22.;
+            ui.spacing_mut().interact_size.y = 24.;
             ui.spacing_mut().button_padding.y = 1.;
         }
         ui.spacing_mut().item_spacing.y = if compact { 1. } else { 3. };
@@ -597,7 +597,7 @@ impl Doc {
                 }
             }
             self.layer_shortcuts(ui);
-            let more = ui.small_button("…").on_hover_text("選んだレイヤーの操作");
+            let more = ui.button("…").on_hover_text("選んだレイヤーの操作");
             Popup::menu(&more)
                 .id(Id::unique("layer-more"))
                 .show(|ui| self.layer_actions(ui));

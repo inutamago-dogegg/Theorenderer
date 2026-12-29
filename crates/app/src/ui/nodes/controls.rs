@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 use theo_core::{Frame as Stage, placement::CopyPose};
 
 pub(super) const LAYOUTS: [(&str, &str); 3] =
@@ -45,7 +46,7 @@ fn field(d: &mut Doc, ui: &mut Ui, f: &Stage, id: Obj, k: &str, label: &str) {
     if integer {
         drag = drag.fixed_decimals(0)
     }
-    let r = ui.add(drag);
+    let r = ui.add(crate::ui::widgets::number(label, drag));
     if r.changed() && !ui.input(|i| i.key_pressed(Key::Escape)) {
         let op = Op::Set(a, Value::Number(if integer { x.round() } else { x }));
         change(d, vec![op], r.dragged())
@@ -71,7 +72,7 @@ pub(super) fn edit(
     let start = poses[0].slot;
     ui.horizontal_wrapped(|ui| {
         for (label, kind) in LAYOUTS {
-            if ui.selectable_label(layout == kind, label).clicked() {
+            if ui.choice(layout == kind, label).clicked() {
                 set(d, node, "layout", Value::Choice(kind.into()))
             }
         }
@@ -136,11 +137,12 @@ pub(super) fn edit(
         ui.strong("一つだけ直す");
         let mut index = *slot - start + 1;
         if ui
-            .add(
+            .add(crate::ui::widgets::number(
+                "順番",
                 DragValue::new(&mut index)
                     .range(1..=count as i64)
                     .suffix(" 番目"),
-            )
+            ))
             .changed()
         {
             *slot = start + index - 1
@@ -177,11 +179,12 @@ pub(super) fn edit(
                 continue;
             }
             let mut x = old.map_or(0., |i| number(f, i, key));
-            let r = ui.add(
+            let r = ui.add(crate::ui::widgets::number(
+                label,
                 DragValue::new(&mut x)
                     .speed(if id.0 == Kind::Layer { 1. } else { 0.01 })
                     .prefix(format!("{label} ")),
-            );
+            ));
             if r.changed() && !ui.input(|i| i.key_pressed(Key::Escape)) {
                 change(key, Value::Number(x), r.dragged())
             }
@@ -249,7 +252,7 @@ pub(super) fn edit(
         ui.horizontal_wrapped(|ui| {
             for (label, s) in [("四角", "rect"), ("丸", "circle")] {
                 if ui
-                    .selectable_label(
+                    .choice(
                         matches!(value(f,id,"shape"),Some(Value::Text(t)) if t==s),
                         label,
                     )
@@ -276,7 +279,7 @@ fn forms(d: &mut Doc, ui: &mut Ui, f: &Stage, node: Obj) {
             ("分岐", "branch"),
         ] {
             if ui
-                .selectable_label(form == k || (form.is_empty() && k == "original"), label)
+                .choice(form == k || (form.is_empty() && k == "original"), label)
                 .clicked()
             {
                 set(d, node, "form", Value::Choice(k.into()))
@@ -297,8 +300,8 @@ fn forms(d: &mut Doc, ui: &mut Ui, f: &Stage, node: Obj) {
                 let key = ui.make_persistent_id("faces");
                 let mut face = ui.data(|m| m.get_temp::<bool>(key)).unwrap_or(false);
                 ui.horizontal_wrapped(|ui| {
-                    ui.selectable_value(&mut face, false, "点の位置");
-                    ui.selectable_value(&mut face, true, "面の向き");
+                    ui.choose(&mut face, false, "点の位置");
+                    ui.choose(&mut face, true, "面の向き");
                     ui.label("左右　高さ　奥行き");
                 });
                 ui.data_mut(|m| m.insert_temp(key, face));

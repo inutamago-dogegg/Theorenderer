@@ -25,6 +25,7 @@ mod export;
 mod incoming;
 mod jobs;
 mod registry;
+mod widgets;
 use registry::{REG, Registry};
 mod bindings;
 mod commands;
@@ -138,34 +139,19 @@ pub fn run() -> eframe::Result {
         }),
     )
 }
-fn flat_controls(ui: &mut Ui) {
-    ui.visuals_mut().button_frame = false;
-}
 fn style(ctx: &Context) {
+    ctx.replace_widget_theme::<widget_style::ButtonStyle>(widgets::Controls);
     ctx.set_fonts(fonts::system());
     ctx.set_theme(Theme::Light);
     let mut v = Visuals::light();
     v.panel_fill = PANEL;
     v.window_fill = PAPER;
-    v.extreme_bg_color = PAPER;
-    v.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(39, 39, 37);
-    v.selection.bg_fill = Color32::from_gray(92);
+    widgets::theme(&mut v);
     v.slider_trailing_fill = true;
-    v.selection.stroke = Stroke::new(1., Color32::WHITE);
-    v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
-    v.widgets.inactive.bg_stroke = Stroke::NONE;
     ctx.set_visuals(v);
     ctx.global_style_mut(|s| {
         s.spacing.window_margin = Margin::same(8);
         s.visuals.window_corner_radius = CornerRadius::same(2);
-        for w in [
-            &mut s.visuals.widgets.inactive,
-            &mut s.visuals.widgets.active,
-            &mut s.visuals.widgets.hovered,
-            &mut s.visuals.widgets.open,
-        ] {
-            w.corner_radius = CornerRadius::same(2);
-        }
         for ty in [TextStyle::Body, TextStyle::Button] {
             s.text_styles.insert(ty, FontId::proportional(12.));
         }
@@ -965,7 +951,6 @@ impl Studio {
                     .inner_margin(Margin::symmetric(30, 4)),
             )
             .show(ui, |ui| {
-                flat_controls(ui);
                 let margin = ((ui.available_width() - Self::GRID_WIDTH) * 0.5).max(0.);
                 let columns = if self.recent.len() >= 6 { 4 } else { 3 };
                 let grid = ui.available_width().min(Self::GRID_WIDTH);
@@ -1151,18 +1136,15 @@ impl Studio {
                                                                     vec2(width, row_height),
                                                                 ),
                                                             );
-                                                            let b = ui.add(
-                                                                Button::new(
-                                                                    RichText::new("…").color(
-                                                                        if visible {
-                                                                            DARK
-                                                                        } else {
-                                                                            Color32::TRANSPARENT
-                                                                        },
-                                                                    ),
-                                                                )
-                                                                .frame(false),
-                                                            );
+                                                            let b = ui.add(Button::new(
+                                                                RichText::new("…").color(
+                                                                    if visible {
+                                                                        DARK
+                                                                    } else {
+                                                                        Color32::TRANSPARENT
+                                                                    },
+                                                                ),
+                                                            ));
                                                             if b.has_focus() {
                                                                 ui.painter().text(
                                                                     b.rect.center(),
@@ -1393,7 +1375,6 @@ impl Studio {
             && d.screen_id() != "references";
         if save_error {
             Panel::top("save-failure").resizable(false).show(ui, |ui| {
-                flat_controls(ui);
                 ui.horizontal_wrapped(|ui| {
                     let reason = d
                         .error
@@ -1459,9 +1440,9 @@ impl Studio {
                 .frame(Frame::new().fill(DARK))
                 .show(ui, |ui| {
                     ui.horizontal_centered(|ui| {
-                        ui.spacing_mut().interact_size.y = 23.;
+                        ui.spacing_mut().interact_size.y = 24.;
                         ui.add_space(10.);
-                        ui.visuals_mut().override_text_color = Some(WHITE);
+                        widgets::dark(ui);
                         outside::arrival(d, ui);
                         if d.outside.connected() {
                             ui.label("接続中");
@@ -1629,17 +1610,13 @@ impl Studio {
     }
 }
 fn primary(ui: &mut Ui, name: &str) -> Response {
-    let r = ui.add(
-        Button::new(RichText::new(name).color(Color32::WHITE))
-            .fill(Color32::from_gray(76))
-            .stroke(Stroke::new(1., DARK)),
-    );
+    let r = ui.add(widgets::primary_button(name));
     #[cfg(feature = "replay")]
     replay::mark(name, &r);
     r
 }
 fn dark_button(ui: &mut Ui, name: &str) -> Response {
-    let r = ui.add(Button::new(RichText::new(name).color(WHITE)).stroke(Stroke::NONE));
+    let r = ui.button(name);
     #[cfg(feature = "replay")]
     replay::mark(name, &r);
     r
@@ -1655,7 +1632,7 @@ fn header(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
         )
         .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
-                ui.visuals_mut().override_text_color = Some(WHITE);
+                widgets::dark(ui);
                 content(ui)
             });
         });

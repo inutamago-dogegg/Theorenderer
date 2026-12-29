@@ -1218,7 +1218,7 @@ impl Doc {
             ui.spacing_mut().item_spacing.y = 2.;
             ui.horizontal(|ui| {
                 ui.strong("色");
-                if ui.small_button("×").on_hover_text("色を閉じる").clicked() {
+                if ui.button("×").on_hover_text("色を閉じる").clicked() {
                     self.color_open = false;
                 }
             });
@@ -1256,7 +1256,7 @@ impl Doc {
         let compact = ui.available_height() < 230.;
         if compact {
             ui.spacing_mut().item_spacing.y = 2.;
-            ui.spacing_mut().interact_size.y = 22.;
+            ui.spacing_mut().interact_size.y = 24.;
             ui.spacing_mut().button_padding.y = 1.;
         }
         {
@@ -1519,7 +1519,8 @@ impl Doc {
     }
     fn tools(&mut self, ui: &mut Ui) {
         Frame::new().fill(DARK).inner_margin(5).show(ui, |ui| {
-            ui.spacing_mut().interact_size.x = 0.;
+            crate::ui::widgets::dark(ui);
+            ui.spacing_mut().interact_size.x = 24.;
             ui.spacing_mut().button_padding.x = 0.;
             ui.set_min_width(ui.available_width().floor());
             ui.spacing_mut().item_spacing.y = 4.;

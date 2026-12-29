@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 use std::collections::{BTreeMap as Map, BTreeSet as Set};
 use theo_core::{Addr, Id as KeyId, Item, Kind as K, Op, Value as V, fields::lookup};
 mod controls;
@@ -431,7 +432,7 @@ impl<'a> Changes<'a> {
 fn draw(d: &mut Doc, ui: &mut Ui) {
     // 再生と配線の操作が折り返しても、下に値を読む場所を残す。
     ui.spacing_mut().item_spacing = vec2(5., 3.);
-    ui.spacing_mut().interact_size.y = 22.;
+    ui.spacing_mut().interact_size.y = 24.;
     ui.spacing_mut().button_padding.y = 2.;
     let mut s = std::mem::take(&mut d.state.nodes);
     s.drawn = true;
@@ -654,7 +655,7 @@ fn sources(d: &mut Doc, ui: &mut Ui) {
                 .width(148.)
                 .show_ui(ui, |ui| {
                     for (id, name) in list {
-                        if ui.selectable_label(Some(id) == selected, name).clicked() {
+                        if ui.choice(Some(id) == selected, name).clicked() {
                             d.select([id]);
                         }
                     }
@@ -845,12 +846,14 @@ pub(super) fn height(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
             ] {
                 if let Ok(Value::Number(mut v)) = p.read_value(&node.at(key)) {
                     ui.horizontal(|ui| {
-                        let label = ui.label(label);
+                        let caption = ui.label(label);
                         let mut control = DragValue::new(&mut v).speed(0.05);
                         if key == "period" {
                             control = control.range(0.01..=86400.);
                         }
-                        let response = ui.add(control).labelled_by(label.id);
+                        let response = ui
+                            .add(widgets::number(label, control))
+                            .labelled_by(caption.id);
                         if key == "phase" {
                             let key = response.id.with("height");
                             let height = ui.clip_rect().height().round();
@@ -920,7 +923,7 @@ pub(super) fn height(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
         {
             let active = wire.is_some_and(|(_, id)| id == n.id);
             if ui
-                .selectable_label(active, format!("波 {} で上下させる", i + 1))
+                .choice(active, format!("波 {} で上下させる", i + 1))
                 .clicked()
                 && !active
             {

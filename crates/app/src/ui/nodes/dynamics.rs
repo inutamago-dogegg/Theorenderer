@@ -61,12 +61,13 @@ pub(super) fn bar(
                 seek = Some(0.)
             }
             if ui
-                .add(
+                .add(crate::ui::widgets::number(
+                    "時刻",
                     DragValue::new(&mut t)
                         .speed(0.01)
                         .range(0.0..=86400.)
                         .suffix(" 秒"),
-                )
+                ))
                 .changed()
             {
                 seek = Some(t)
@@ -97,12 +98,13 @@ pub(super) fn bar(
             seek = Some(0.)
         }
         if ui
-            .add(
+            .add(crate::ui::widgets::number(
+                "今のコマ",
                 DragValue::new(&mut at)
                     .range(0..=LIMIT)
                     .prefix("今 ")
                     .suffix(" コマ"),
-            )
+            ))
             .changed()
         {
             seek = Some(at as f64 / HZ)
@@ -131,12 +133,13 @@ pub(super) fn bar(
                 ch.ops.extend(ops)
             }
         }
-        ui.add(
+        ui.add(crate::ui::widgets::number(
+            "終わりのコマ",
             DragValue::new(&mut end)
                 .range(past.len().saturating_sub(1).clamp(1, LIMIT)..=LIMIT)
                 .prefix("終わり ")
                 .suffix(" コマ"),
-        );
+        ));
         ui.data_mut(|d| d.insert_temp(key, end));
         if end >= past.len() && action(ui, "動きを固定") {
             let p = ch.p.clone();

@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 use render::scene::surface;
 use theo_core::{Id as Obj, Item};
 
@@ -26,10 +27,7 @@ impl Doc {
         }
         if scene {
             for (mode, label) in [("surface", "立体に描く"), ("pin", "目印を置く")] {
-                if ui
-                    .selectable_label(self.state.drawing.mode == mode, label)
-                    .clicked()
-                {
+                if ui.choice(self.state.drawing.mode == mode, label).clicked() {
                     self.start_part_drawing(mode);
                     ui.close();
                 }
@@ -76,7 +74,7 @@ impl Doc {
                     } else {
                         RichText::new(name.as_str())
                     };
-                    if ui.selectable_label(*obj == target, label).clicked() {
+                    if ui.choice(*obj == target, label).clicked() {
                         self.editor.workspace().selected = obj.1;
                         self.reveal = true
                     }

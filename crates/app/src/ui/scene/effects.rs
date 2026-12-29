@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 use Value::{Bool, Number, Ref, Text};
 use eframe::egui::{Button, DragValue};
 use render::effects::{NAMES, kind, stack};
@@ -77,9 +78,9 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
     let stage = p.selected_stage();
     let layer = p.layers_in(stage).find(|l| l.id == p.workspace.selected);
     ui.horizontal_wrapped(|ui| {
-        ui.selectable_value(&mut d.state.scene.scope, 0, "絵全体");
-        ui.selectable_value(&mut d.state.scene.scope, 1, "層");
-        ui.selectable_value(&mut d.state.scene.scope, 2, "物");
+        ui.choose(&mut d.state.scene.scope, 0, "絵全体");
+        ui.choose(&mut d.state.scene.scope, 1, "層");
+        ui.choose(&mut d.state.scene.scope, 2, "物");
     });
     let owners = match d.state.scene.scope {
         1 => {

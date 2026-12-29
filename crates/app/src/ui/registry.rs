@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 use doc::Tab;
 use theo_core::{
     Id as Item, Kind, Op, Source, Time, Value,
@@ -584,7 +585,7 @@ impl Doc {
                                 .selected_text(if row.mixed { "—" } else { s.as_str() })
                                 .show_ui(ui, |ui| {
                                     for &o in options {
-                                        if ui.selectable_label(!row.mixed && s == o, o).clicked() {
+                                        if ui.choice(!row.mixed && s == o, o).clicked() {
                                             *s = o.into();
                                             chosen = true;
                                         }
@@ -721,31 +722,34 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     // 先頭と同じ値を明示的に入力した場合も、残りの選択に反映する。
     let parsed = std::cell::Cell::new(false);
     let mut response = if mixed || opacity {
-        ui.add(drag.custom_parser(|s| {
-            let n = s
-                .trim()
-                .trim_end_matches('%')
-                .trim()
-                .replace('−', "-")
-                .parse::<f64>()
-                .ok()
-                .filter(|n| n.is_finite())?;
-            parsed.set(mixed);
-            Some(if !opacity {
-                n
-            } else if !mixed && n == (original * 100. / 255.).round() {
-                original
-            } else {
-                n * 255. / 100.
-            })
-        }))
+        ui.add(crate::ui::widgets::number(
+            row.field.label,
+            drag.custom_parser(|s| {
+                let n = s
+                    .trim()
+                    .trim_end_matches('%')
+                    .trim()
+                    .replace('−', "-")
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|n| n.is_finite())?;
+                parsed.set(mixed);
+                Some(if !opacity {
+                    n
+                } else if !mixed && n == (original * 100. / 255.).round() {
+                    original
+                } else {
+                    n * 255. / 100.
+                })
+            }),
+        ))
     } else {
         if matches!(row.field.kind, Kind::Object | Kind::Light | Kind::Camera)
             && scene::axis(row.field.name).is_some()
         {
-            ui.add_sized([width, 21.], drag)
+            ui.add_sized([width, 21.], widgets::number(row.field.label, drag))
         } else {
-            ui.add(drag)
+            ui.add(widgets::number(row.field.label, drag))
         }
     };
     if parsed.get() {
@@ -861,7 +865,7 @@ impl Doc {
             };
             let active = self.screen_id() == id;
             let screen = if active {
-                ui.selectable_label(true, name)
+                ui.choice(true, name)
             } else {
                 dark_button(ui, name)
             };
