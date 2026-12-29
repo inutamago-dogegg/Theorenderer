@@ -58,8 +58,9 @@ pub(super) fn field(d: &mut Doc, ui: &mut Ui, f: &Stage, id: Obj, k: &str, label
                 .to_owned()
         });
     }
+    let (label, unit) = crate::ui::widgets::unit(label);
     let r = crate::ui::widgets::setting(ui, label, |ui, _| {
-        ui.add(crate::ui::widgets::number(label, drag))
+        ui.add(crate::ui::widgets::number(label, drag.suffix(unit)))
     });
     if matches!(k, "length" | "thickness" | "sides" | "branches") {
         r.context_menu(|ui| super::button(d, ui, a.clone()));
@@ -567,6 +568,7 @@ fn individual(
         } else {
             label
         };
+        let (label, unit) = crate::ui::widgets::unit(label);
         let initial = if matches!(key, "copyScale" | "copyAlpha") {
             100.
         } else {
@@ -583,13 +585,20 @@ fn individual(
                 _ if id.0 == Kind::Layer => 1.,
                 _ => 0.01,
             };
-            let mut drag = DragValue::new(&mut x).speed(speed);
+            let mut drag =
+                DragValue::new(&mut x)
+                    .speed(speed)
+                    .suffix(if mixed { "" } else { unit });
             if let Some((lo, hi)) = lookup(&candidate.at(key)).unwrap().range {
                 drag = drag.range(lo..=hi);
             }
             if matches!(key, "shiftX" | "shiftY" | "lift") {
                 drag = drag
-                    .suffix(if id.0 == Kind::Layer { " px" } else { " m" })
+                    .suffix(match id.0 {
+                        _ if mixed => "",
+                        Kind::Layer => " px",
+                        _ => " m",
+                    })
                     .custom_formatter(|v, _| {
                         format!("{:.2}", if v.abs() < 0.005 { 0. } else { v })
                     });
@@ -639,17 +648,6 @@ fn individual(
             change("color", Value::Color(rgb.map(f64::from)), false)
         }
     });
-    let red = eframe::egui::Button::new("")
-        .min_size(eframe::egui::vec2(28., 24.))
-        .fill(eframe::egui::Color32::from_rgb(235, 18, 5));
-    if ui
-        .add(red)
-        .accessible_name("朱色")
-        .on_hover_text("朱色")
-        .clicked()
-    {
-        change("color", Value::Color([0.92, 0.07, 0.018, 1.]), false)
-    }
     if let Some(key) = calculate {
         let fix = candidate;
         if key == "color" && old.is_none_or(|i| value(f, i, "tinted") != Some(&Value::Bool(true))) {

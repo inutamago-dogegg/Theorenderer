@@ -619,7 +619,7 @@ mod arrangement {
             h.drop_at(point);
             h.step();
             let alpha = |h: &H| {
-                let field = h.get_by_role_and_label(accesskit::Role::SpinButton, "濃さ %");
+                let field = h.get_by_role_and_label(accesskit::Role::SpinButton, "濃さ");
                 field.scroll_to_me();
                 field.rect().center()
             };
@@ -700,8 +700,8 @@ mod arrangement {
 
             key(&mut h, Key::O);
             super::super::drawing::drag(&mut h, vec2(-40., -30.), vec2(40., 30.));
-            reveal(&mut h, "並べる", bounds);
-            click(&mut h, "並べる");
+            reveal(&mut h, "並べて複製", bounds);
+            click(&mut h, "並べて複製");
             let id = doc(&h).selection()[0];
             let points = |h: &H| {
                 let p = doc(h).displayed();
@@ -720,8 +720,14 @@ mod arrangement {
             };
             let area = Rect::from_two_pos(at(0), at(1)).expand(10.);
             super::super::motion::drag(&mut h, area.min, area.max);
-            reveal(&mut h, "濃さ %", bounds);
-            let field = h.get_by_label("濃さ %").rect().center();
+            let alpha = |h: &H| {
+                let field = h.get_by_role_and_label(accesskit::Role::SpinButton, "濃さ");
+                field.scroll_to_me();
+                field.rect().center()
+            };
+            alpha(&h);
+            h.run_steps(15);
+            let field = alpha(&h);
             assert!(bounds.contains(field));
             let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/placement");
             fs::create_dir_all(&out).unwrap();
@@ -755,9 +761,7 @@ mod arrangement {
                 s.doc.as_ref().unwrap().export.label() != "書き出し中"
             });
             assert_eq!(doc(&h).export.label(), "書き出し完了");
-            let png = image::open(dir.join("書き出し/作品-001/000000.png"))
-                .unwrap()
-                .into_rgba8();
+            let png = image::open(exported_still(&dir)).unwrap().into_rgba8();
 
             assert_eq!(
                 png.into_raw(),
@@ -841,7 +845,15 @@ mod arrangement {
             h.drop_at(point + vec2(20., -14.));
             h.run_steps(4);
             assert_ne!(initial[5].offset, copies(&h)[5].offset);
-            press(&mut h, "朱色");
+            h.get_by_role_and_label(accesskit::Role::Button, "色")
+                .scroll_to_me();
+            h.run_steps(12);
+            h.get_by_role_and_label(accesskit::Role::Button, "色")
+                .click();
+            h.run_steps(4);
+            h.query_all_by_label("色相環").last().unwrap().click();
+            h.run_steps(4);
+            key(&mut h, Key::Enter);
             let edited = copies(&h);
             assert_eq!(initial[..5], edited[..5]);
             assert!(edited[5].color.is_some());

@@ -328,6 +328,7 @@ impl Probe {
             .id_salt("watched-ports")
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
+                    ui.add_space(8.);
                     for a in pins {
                         ui.push_id(&a, |ui| {
                             ui.vertical(|ui| {
