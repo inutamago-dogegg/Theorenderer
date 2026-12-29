@@ -521,6 +521,9 @@ fn zoom(d: &mut Doc, ui: &mut Ui) {
         m.zoom = 1.;
         m.offset = 0.;
     }
+    if m.graph == 0 && ui.button("印を付ける").clicked() {
+        markers::begin(d);
+    }
 }
 pub(super) fn name(p: &Project, a: &Addr) -> String {
     let title = match p.read_value(&a.0.at("name")) {
@@ -754,13 +757,15 @@ fn exposure(d: &mut Doc, ui: &mut Ui) {
 }
 
 pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
-    let p = d.editor.project();
-    let total = track_length(p).max(duration(timeline(d)));
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.), Sense::hover());
-    let w = (rect.width() - 187.).max(1.);
-    let zoom = d.state.motion.zoom.max(1.);
-    let origin = rect.left() + 175. - d.state.motion.offset.clamp(0., w * (zoom - 1.));
-    markers::row(d, ui, rect, origin, w * zoom / total as f32, total);
+    if markers::shown(d) {
+        let p = d.editor.project();
+        let total = track_length(p).max(duration(timeline(d)));
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.), Sense::hover());
+        let w = (rect.width() - 187.).max(1.);
+        let zoom = d.state.motion.zoom.max(1.);
+        let origin = rect.left() + 175. - d.state.motion.offset.clamp(0., w * (zoom - 1.));
+        markers::row(d, ui, rect, origin, w * zoom / total as f32, total);
+    }
     exposure(d, ui);
     let model = bands::prepare(d);
     let available = if points(d.editor.project()).next().is_none() {

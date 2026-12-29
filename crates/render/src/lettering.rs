@@ -213,6 +213,63 @@ pub(crate) fn paint(input: &Input, g: &mut Gpu, texture: &wgpu::Texture) -> crat
     );
     Ok(())
 }
+/// 透明な画素の色を混ぜずに平均する。
+fn average(pixels: impl Iterator<Item = (image::Rgba<u8>, f32)>) -> image::Rgba<u8> {
+    let mut sum = [0f32; 4];
+    let mut total = 0.;
+    for (p, weight) in pixels {
+        let alpha = f32::from(p[3]) * weight;
+        for k in 0..3 {
+            sum[k] += f32::from(p[k]) * alpha;
+        }
+        sum[3] += alpha;
+        total += weight;
+    }
+    if sum[3] <= 0. {
+        return image::Rgba([0; 4]);
+    }
+    let [r, g, b] = [0, 1, 2].map(|k| (sum[k] / sum[3]).round() as u8);
+    image::Rgba([r, g, b, (sum[3] / total).round() as u8])
+}
+fn sample(src: &image::RgbaImage, x: f64, y: f64) -> image::Rgba<u8> {
+    let (w, h) = src.dimensions();
+    // 等倍で置いた絵は、計算の端数を落として元の画素をそのまま返す。
+    let x = (x * 256.).round().clamp(0., f64::from(w - 1) * 256.) / 256.;
+    let y = (y * 256.).round().clamp(0., f64::from(h - 1) * 256.) / 256.;
+    let (i, j) = (x as u32, y as u32);
+    let (fx, fy) = (x.fract() as f32, y.fract() as f32);
+    if fx == 0. && fy == 0. {
+        return *src.get_pixel(i, j);
+    }
+    average(
+        [
+            (0, 0, (1. - fx) * (1. - fy)),
+            (1, 0, fx * (1. - fy)),
+            (0, 1, (1. - fx) * fy),
+            (1, 1, fx * fy),
+        ]
+        .into_iter()
+        .filter(|&(_, _, weight)| weight > 0.)
+        .map(|(a, b, weight)| {
+            let at = ((i + a).min(w - 1), (j + b).min(h - 1));
+            (*src.get_pixel(at.0, at.1), weight)
+        }),
+    )
+}
+fn shrink(src: &image::RgbaImage, halve: [bool; 2]) -> image::RgbaImage {
+    let (w, h) = src.dimensions();
+    let step = halve.map(|x| if x { 2 } else { 1 });
+    image::RgbaImage::from_fn(w.div_ceil(step[0]), h.div_ceil(step[1]), |x, y| {
+        average((0..step[1]).flat_map(|b| {
+            (0..step[0]).filter_map(move |a| {
+                Some((
+                    *src.get_pixel_checked(x * step[0] + a, y * step[1] + b)?,
+                    1.,
+                ))
+            })
+        }))
+    })
+}
 fn photo(out: &mut image::RgbaImage, src: &image::RgbaImage, v: &Values) {
     let [x, y] = origin(v, out.dimensions());
     let w = num(v, "width", src.width() as f64).clamp(1., 65536.);
@@ -236,6 +293,41 @@ fn photo(out: &mut image::RgbaImage, src: &image::RgbaImage, v: &Values) {
     {
         rect.copy_from_slice(p);
     }
+    // 使う範囲だけを切り出し、並んだ隣の絵を混ぜない。
+    let size = [src.width(), src.height()];
+    let start = [0, 1].map(|k| ((rect[0][k] * size[k] as f64).floor() as u32).min(size[k] - 1));
+    let end =
+        [0, 1].map(|k| ((rect[1][k] * size[k] as f64).ceil() as u32).clamp(start[k] + 1, size[k]));
+    let mut lo = [0, 1].map(|k| rect[0][k] * size[k] as f64 - start[k] as f64);
+    let mut span = [0, 1].map(|k| (rect[1][k] - rect[0][k]) * size[k] as f64);
+    let mut src = if start == [0, 0] && end == size {
+        std::borrow::Cow::Borrowed(src)
+    } else {
+        std::borrow::Cow::Owned(
+            image::imageops::crop_imm(
+                src,
+                start[0],
+                start[1],
+                end[0] - start[0],
+                end[1] - start[1],
+            )
+            .to_image(),
+        )
+    };
+    // 大きな写真を小さく置く時は、間の画素を捨てずに半分ずつ縮める。
+    loop {
+        let halve = [span[0] >= w * 2., span[1] >= h * 2.];
+        if halve == [false; 2] {
+            break;
+        }
+        src = std::borrow::Cow::Owned(shrink(&src, halve));
+        for k in 0..2 {
+            if halve[k] {
+                lo[k] /= 2.;
+                span[k] /= 2.;
+            }
+        }
+    }
     let light = num(v, "lightness", 0.);
     let sat = num(v, "saturation", 1.);
     for j in (cy - ry).floor() as u32..out.height().min((cy + ry).ceil() as u32) {
@@ -246,21 +338,13 @@ fn photo(out: &mut image::RgbaImage, src: &image::RgbaImage, v: &Values) {
             if !(0.0..1.).contains(&u) || !(0.0..1.).contains(&t) {
                 continue;
             }
-            let at = |k: usize, f: f64, n: u32| {
-                ((rect[0][k] + f * (rect[1][k] - rect[0][k])) * n as f64 - 0.5)
-                    .clamp(0., (n - 1) as f64) as f32
-            };
-            if let Some(mut p) = image::imageops::interpolate_bilinear(
-                src,
-                at(0, u, src.width()),
-                at(1, t, src.height()),
-            ) {
-                let gray = 0.2126 * p[0] as f64 + 0.7152 * p[1] as f64 + 0.0722 * p[2] as f64;
-                for a in &mut p.0[..3] {
-                    *a = (gray + (*a as f64 - gray) * sat + light).round() as u8;
-                }
-                out.put_pixel(i, j, p);
+            let at = |k: usize, f: f64| lo[k] + f * span[k] - 0.5;
+            let mut p = sample(&src, at(0, u), at(1, t));
+            let gray = 0.2126 * p[0] as f64 + 0.7152 * p[1] as f64 + 0.0722 * p[2] as f64;
+            for a in &mut p.0[..3] {
+                *a = (gray + (*a as f64 - gray) * sat + light).round() as u8;
             }
+            out.put_pixel(i, j, p);
         }
     }
 }
@@ -729,4 +813,35 @@ mod tests {
         assert_eq!(out.get_pixel(0, 0).0, [210, 30, 20, 255]);
         assert_eq!(src.get_pixel(1, 0)[0], 200);
     }
+}
+
+#[test]
+fn placed_picture_keeps_edge_colour_and_every_pixel_when_scaled() {
+    let place = |src: &image::RgbaImage, w: f64, h: f64| {
+        let mut out = image::RgbaImage::new(64, 64);
+        let v = Values::from([
+            ("width".to_string(), Value::Number(w)),
+            ("height".to_string(), Value::Number(h)),
+            ("position.x".to_string(), Value::Number(0.)),
+            ("position.y".to_string(), Value::Number(0.)),
+        ]);
+        photo(&mut out, src, &v);
+        out
+    };
+    // 透明な地に置いた赤い点を広げても、縁が黒くならない。
+    let mut dot = image::RgbaImage::new(8, 8);
+    dot.put_pixel(4, 4, image::Rgba([200, 40, 20, 255]));
+    let big = place(&dot, 64., 64.);
+    assert!(big.pixels().any(|p| (1..255).contains(&p[3])));
+    assert!(big.pixels().all(|p| p[3] == 0 || p.0[..3] == [200, 40, 20]));
+    // 縦縞を小さく置いても、縞の片方だけにならない。
+    let stripes = image::RgbaImage::from_fn(512, 512, |x, _| {
+        image::Rgba([if x % 8 == 0 { 240 } else { 0 }, 0, 0, 255])
+    });
+    let small = place(&stripes, 64., 64.);
+    assert!(
+        small
+            .pixels()
+            .all(|p| p[0].abs_diff(30) <= 2 && p[3] == 255)
+    );
 }

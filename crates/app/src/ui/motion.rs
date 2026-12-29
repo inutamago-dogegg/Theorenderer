@@ -551,9 +551,14 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
     } else {
         height
     };
+    let height = if d.state.motion.graph == 0 && markers::shown(d) {
+        height + 27.
+    } else {
+        height
+    };
     Panel::bottom("motion")
         .resizable(false)
-        .exact_size(height + 27.)
+        .exact_size(height)
         .frame(Frame::new().fill(PAPER).inner_margin(6))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(4., 3.);

@@ -47,6 +47,28 @@ pub(super) fn finish(d: &mut Doc) {
     }
 }
 
+/// 旗の行は、印があるか名前を打っている間だけ場所を取る。
+pub(super) fn shown(d: &Doc) -> bool {
+    d.state.motion.marker.is_some() || !read(d.editor.project()).is_empty()
+}
+
+/// 今の時刻に印を付け、続けて名前を打てるようにする。
+pub(super) fn begin(d: &mut Doc) {
+    finish(d);
+    let p = d.editor.project();
+    let at = p.workspace.time;
+    let name = read(p)
+        .into_iter()
+        .find(|m| m.0 == at)
+        .map_or_else(String::new, |m| m.1);
+    d.state.motion.marker = Some(Edit {
+        stage: p.selected_stage(),
+        at,
+        name,
+        focus: true,
+    });
+}
+
 pub(super) fn row(d: &mut Doc, ui: &mut Ui, rect: Rect, origin: f32, px: f32, total: f64) {
     let p = d.editor.project();
     let stage = p.selected_stage();
@@ -81,43 +103,21 @@ pub(super) fn row(d: &mut Doc, ui: &mut Ui, rect: Rect, origin: f32, px: f32, to
             *edit = None;
         }
     } else {
-        for (offset, label, dir) in [
-            (0., "前の印", -1),
-            (48., "印を付ける", 0),
-            (120., "次の印", 1),
-        ] {
+        for (offset, label, dir) in [(0., "前の印", -1), (50., "次の印", 1)] {
             let dest = if dir < 0 {
                 marks.iter().rev().find(|m| m.0 < now)
             } else {
                 marks.iter().find(|m| m.0 > now)
             };
-            let area = Rect::from_min_size(
-                controls.min + vec2(offset, 0.),
-                vec2(if dir == 0 { 70. } else { 46. }, 24.),
-            );
+            let area = Rect::from_min_size(controls.min + vec2(offset, 0.), vec2(46., 24.));
             let mut child = ui.new_child(UiBuilder::new().max_rect(area));
             child.spacing_mut().button_padding.x = 2.;
-            if dir != 0 && dest.is_none() {
+            if dest.is_none() {
                 child.disable();
             }
             let hit = child.put(area, Button::new(RichText::new(label).size(12.)));
             if hit.clicked() {
-                if dir == 0 {
-                    let name = marks
-                        .iter()
-                        .find(|m| m.0 == now)
-                        .map(|m| m.1.clone())
-                        .unwrap_or_default();
-                    *edit = Some(Edit {
-                        stage,
-                        at: now,
-                        name,
-                        focus: true,
-                    });
-                    ui.ctx().request_repaint();
-                } else {
-                    jump = dest.map(|m| m.0);
-                }
+                jump = dest.map(|m| m.0);
             }
         }
     }

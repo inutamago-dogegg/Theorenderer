@@ -561,6 +561,7 @@ fn sheet_grid_and_reading_order() {
     let renderer = render::Renderer::new().unwrap();
     let expected = renderer.frame(&saved, 2. / f).unwrap();
     assert_eq!(expected[(24 * 64 + 32) * 4], 140);
+    // 拡大した縁にも、透明な所の黒や隣のコマの色が混じらない。
     assert!(
         expected
             .as_chunks::<4>()
