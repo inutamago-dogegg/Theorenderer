@@ -78,11 +78,13 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
         Check("囲んだ所だけ移る", |d| {
             ready(d) && painted(d, 800, 640) && !painted(d, 800, 340) && painted(d, 1100, 340)
         }),
-        // 同じ囲みのまま、傾けて遠近も付ける。
+        // 同じ囲みのまま、傾け、遠近を付け、曲げる。
         Tap("傾ける"),
         Line((-200, 100), (-160, 100)),
         Tap("遠近変形"),
         Line((-160, 100), (-130, 100)),
+        Tap("曲げる"),
+        Line((-160, 100), (-160, 160)),
         Shot("warp"),
         Press(Key::Enter),
         Check("形を変える", |d| ready(d) && !d.previewing()),
