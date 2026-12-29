@@ -33,7 +33,7 @@
 | 23 | 線を一本ずつ消す | 出来る | 筆・消しゴム | [描画](../crates/app/src/ui/tests/drawing.rs) |
 | 24 | 線の一部を消す | 出来る | 筆・消しゴム | [描画](../crates/app/src/ui/tests/drawing.rs) |
 | 25 | 下地を傷めず隠す | 出来る | 筆・消しゴム | [描画](../crates/app/src/ui/tests/drawing.rs) |
-| 26 | 動く部品に描き足す | 出来る。曲がる面にも線が付いて動く。描いた線の点を後から動かすのは残る。 | レイヤー・加筆 | [描画](../crates/app/src/ui/tests/drawing.rs) |
+| 26 | 動く部品に描き足す | 出来る。曲がる面にも線が付いて動き、描いた線の点も直せる | レイヤー・加筆 | [描画](../crates/app/src/ui/tests/drawing.rs) |
 | 27 | よく使う筆を呼び戻す | 出来る | 筆・色 | [描画](../crates/app/src/ui/tests/drawing.rs) |
 | 28 | 色を選び絵から拾う | 出来る | 筆・色 | [描画](../crates/app/src/ui/tests/drawing.rs) |
 | 29 | 図形を置き直す | 出来る | 描画道具・レイヤー | [描画](../crates/app/src/ui/tests/drawing.rs) |
@@ -100,7 +100,7 @@
 | 90 | 光や色、表示にも動きを付ける | 出来る | 時間の帯 | [動き](../crates/app/src/ui/tests/motion.rs) |
 | 91 | 止まる瞬間をまとめてずらす | 出来る | 時間の帯 | [動き](../crates/app/src/ui/tests/motion.rs) |
 | 92 | 揺れと追従を残して手直しする | 一部。波による変化とキーを使える。追従を保ったまま補正する全手順は未確認。 | 時間の帯 | [動き](../crates/app/src/ui/tests/motion.rs) |
-| 93 | 外で作った動きを重ねる | 一部。GLBの動きを選んで再生・停止できる。複数の動きの合成は残る。 | 時間の帯 | [動き](../crates/app/src/ui/tests/motion.rs) |
+| 93 | 外で作った動きを重ねる | 出来る | 時間の帯 | [動き](../crates/app/src/ui/tests/motion.rs) |
 | 94 | 飛沫や火花を散らす | 出来る | 追加・設定 | [時刻移動と出力](../crates/render/src/sparks.rs) |
 | 95 | 用途を変えて同じ操作で組む | 出来る | 計算と配線 | [配線](../crates/app/src/ui/tests/nodes.rs) |
 | 96 | 同じ規則で形や文字を並べる | 一部。形を規則的に並べられる。文字列の配置は残る。 | 計算 | [配線](../crates/app/src/ui/tests/nodes.rs) |

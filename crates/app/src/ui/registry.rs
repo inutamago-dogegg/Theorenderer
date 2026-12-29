@@ -885,6 +885,7 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     if parsed.get() {
         response.mark_changed()
     }
+    commands::focus_field(&response);
     let r = response.labelled_by(label);
     if row.ids.len() == 1
         && row.field.wire
@@ -920,6 +921,7 @@ pub(super) fn draft<T: Clone + Send + Sync + 'static + Default>(
         v = x.clone();
     }
     let r = draw(ui, &mut v);
+    commands::focus_field(&r);
     dirty |= r.changed();
     cancelled |= ui.input(|i| i.key_pressed(Key::Escape));
     let active = r.dragged() || r.has_focus();

@@ -131,7 +131,73 @@ fn show(d: &mut Doc, ui: &mut Ui) {
     Frame::new().inner_margin(10).show(ui, |ui| s.draw(d, ui));
     d.state.compare = s;
 }
+const PIN: &str = "印を付ける";
+const COPY: &str = "写しを作る";
+pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
+    if matches!(d.screen_id(), "canvas" | "scene" | "compare" | "references") {
+        ask::choices_for(d, out);
+    }
+    if d.screen_id() != "compare" {
+        return;
+    }
+    let Some(id) = d.state.compare.current(d.editor.project()) else {
+        return;
+    };
+    let p = d.editor.project();
+    if p.variant(id).is_err() {
+        return;
+    }
+    let pin = pinned(p, id);
+    out.selected(
+        if pin { "印を外す" } else { PIN },
+        "案の印 先頭に固定 ピン pin",
+        move |d| d.apply_ops(vec![Op::Set(id.at("pinned"), Value::Bool(!pin))]),
+    );
+    out.selected(COPY, "案 複製 copy", move |d| {
+        let p = d.editor.project().clone();
+        let mut state = std::mem::take(&mut d.state.compare);
+        state.copy_variant(d, &p, id);
+        d.state.compare = state;
+    });
+    out.edit(
+        "案の名前",
+        "案の名前を変更 rename",
+        move |d, ui, focus| {
+            let mut title = match d.editor.project().read_value(&id.at("name")) {
+                Ok(Value::Text(t)) => t,
+                _ => String::new(),
+            };
+            ui.label("案の名前");
+            let r = ui.text_edit_singleline(&mut title);
+            if focus {
+                creation::select(&r, title.chars().count())
+            }
+            if r.changed() {
+                d.apply_ops(vec![Op::Set(id.at("name"), Value::Text(title))]);
+            }
+        },
+    );
+}
 impl State {
+    fn copy_variant(&mut self, d: &mut Doc, p: &Project, id: Object) {
+        let Ok(variant) = p.variant(id) else { return };
+        let copy = p.next_id(Kind::Variant);
+        let meta = Item::new(copy, Some(p.selected_stage()))
+            .with("name", Value::Text(format!("{}の写し", name(p, id))));
+        let ops = variant.batch.ops.iter().map(|(_, op)| op.clone()).collect();
+        match d
+            .editor
+            .propose(meta, p.batch(Origin::Screen, ops), &Grant::manual())
+        {
+            Ok(()) => {
+                self.active = Some(copy);
+                self.focus = None;
+                d.changed();
+            }
+            Err(e) => d.error = e.into(),
+        }
+    }
+
     pub(super) fn current(&self, p: &Project) -> Option<Object> {
         self.active.filter(|&id| {
             p.item(id)
@@ -301,26 +367,8 @@ impl State {
                             if ui.checkbox(&mut pin, "先頭に固定").changed() {
                                 d.apply_ops(vec![Op::Set(id.at("pinned"), Value::Bool(pin))]);
                             }
-                            if ui.button("写しを作る").clicked()
-                                && let Ok(variant) = p.variant(id)
-                            {
-                                let copy = p.next_id(Kind::Variant);
-                                let meta = Item::new(copy, Some(stage))
-                                    .with("name", Value::Text(format!("{}の写し", name(&p, id))));
-                                let ops =
-                                    variant.batch.ops.iter().map(|(_, op)| op.clone()).collect();
-                                match d.editor.propose(
-                                    meta,
-                                    p.batch(Origin::Screen, ops),
-                                    &Grant::manual(),
-                                ) {
-                                    Ok(()) => {
-                                        self.active = Some(copy);
-                                        self.focus = None;
-                                        d.changed();
-                                    }
-                                    Err(e) => d.error = e.into(),
-                                }
+                            if ui.button(COPY).clicked() {
+                                self.copy_variant(d, &p, id);
                                 ui.close();
                             }
                             let discard = ui.button("捨てる");

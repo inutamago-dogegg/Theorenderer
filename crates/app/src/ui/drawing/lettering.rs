@@ -113,26 +113,38 @@ pub(super) fn place(d: &mut Doc, input: incoming::Input, _: Pos2) {
         _ => {}
     }
 }
-fn number(
-    ui: &mut Ui,
-    v: &mut Values,
-    k: &str,
-    label: &str,
-    default: f64,
-    range: std::ops::RangeInclusive<f64>,
-) {
+const SWITCHES: [(&str, &str); 3] = [("bold", "太字"), ("vertical", "縦書き"), ("shadow", "影")];
+type NumberField = (
+    &'static str,
+    &'static str,
+    f64,
+    std::ops::RangeInclusive<f64>,
+);
+const NUMBERS: [NumberField; 11] = [
+    ("size", "大きさ", 58., 2.0..=2048.),
+    ("leading", "行間", 6., -100.0..=500.),
+    ("tracking", "字間", 0., -100.0..=500.),
+    ("stroke", "縁取り", 0., 0.0..=32.),
+    ("width", "幅", 1., 1.0..=65536.),
+    ("height", "高さ", 1., 1.0..=65536.),
+    ("rotation", "回転（度）", 0., -360.0..=360.),
+    ("lightness", "明るさ", 0., -255.0..=255.),
+    ("saturation", "鮮やかさ", 1., 0.0..=3.),
+    ("position.x", "左右", 0., -65536.0..=65536.),
+    ("position.y", "上下", 0., -65536.0..=65536.),
+];
+fn number(ui: &mut Ui, v: &mut Values, (k, label, default, range): NumberField) {
     let mut n = num(v, k, default);
     ui.horizontal(|ui| {
         ui.label(label);
-        if ui
-            .add(crate::ui::widgets::number(
-                label,
-                DragValue::new(&mut n)
-                    .speed(if k == "saturation" { 0.01 } else { 0.5 })
-                    .range(range),
-            ))
-            .changed()
-        {
+        let r = ui.add(crate::ui::widgets::number(
+            label,
+            DragValue::new(&mut n)
+                .speed(if k == "saturation" { 0.01 } else { 0.5 })
+                .range(range),
+        ));
+        commands::focus_field(&r);
+        if r.changed() {
             v.insert(k.into(), Value::Number(n));
         }
     });
@@ -185,6 +197,13 @@ fn text_choices(v: &Values) -> (String, String) {
     (font, align)
 }
 
+fn alignment(v: &Values) -> [&'static str; 3] {
+    if v.get("vertical") == Some(&Value::Bool(true)) {
+        ["上揃え", "中央", "下揃え"]
+    } else {
+        ["左揃え", "中央", "右揃え"]
+    }
+}
 use std::ops::Range;
 use theo_core::typography::{Latin, Settings, Span, Style as LetterStyle, characters};
 
@@ -458,27 +477,23 @@ fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 3.;
         ui.spacing_mut().button_padding.x = 4.;
-        let labels = if v.get("vertical") == Some(&Value::Bool(true)) {
-            ["上揃え", "中央", "下揃え"]
-        } else {
-            ["左揃え", "中央", "右揃え"]
-        };
+        let labels = alignment(v);
         for (label, caption) in ["先頭", "中央", "末尾"].into_iter().zip(labels) {
             if ui.choose(&mut align, label.into(), caption).changed() {
                 v.insert("align".into(), Value::Text(align.clone()));
             }
         }
     });
-    number(ui, v, "leading", "行間", 6., -100.0..=500.);
-    number(ui, v, "stroke", "縁取り", 0., 0.0..=32.);
+    number(ui, v, NUMBERS[1].clone());
+    number(ui, v, NUMBERS[3].clone());
     fill(ui, v, "outline", "縁の色");
 }
 fn format_photo(ui: &mut Ui, v: &mut Values) {
-    number(ui, v, "width", "幅", 1., 1.0..=65536.);
-    number(ui, v, "height", "高さ", 1., 1.0..=65536.);
-    number(ui, v, "rotation", "回転（度）", 0., -360.0..=360.);
-    number(ui, v, "lightness", "明るさ", 0., -255.0..=255.);
-    number(ui, v, "saturation", "鮮やかさ", 1., 0.0..=3.);
+    number(ui, v, NUMBERS[4].clone());
+    number(ui, v, NUMBERS[5].clone());
+    number(ui, v, NUMBERS[6].clone());
+    number(ui, v, NUMBERS[7].clone());
+    number(ui, v, NUMBERS[8].clone());
     ui.label("切り抜き（％）");
     let mut rect = match v.get("crop") {
         Some(Value::Points(p)) if p.len() == 2 => p.clone(),
@@ -659,6 +674,94 @@ impl Doc {
             self.import_file(path, "image", place, Pos2::ZERO);
         }
     }
+    pub(in crate::ui) fn letter_choices(&self, out: &mut commands::Choices) {
+        let l = &self.editor.project().layers()[self.selected_index()];
+        if l.fixed || !matches!(l.content, Content::Text | Content::Image) {
+            return;
+        }
+        let id = l.uid();
+        let text = l.content == Content::Text;
+        let group = if text { "文字" } else { "画像" };
+        for field in NUMBERS {
+            let (key, label, _, _) = field;
+            if !key.starts_with("position.")
+                && text != matches!(key, "size" | "tracking" | "leading" | "stroke")
+            {
+                continue;
+            }
+            out.edit(&format!("{group}の{label}"), key, move |d, ui, focus| {
+                let Ok(l) = d.editor.project().layer(id) else {
+                    return;
+                };
+                let mut v = l.values.clone();
+                if focus {
+                    ui.data_mut(|data| {
+                        data.insert_temp(eframe::egui::Id::unique("search-field-focus"), true)
+                    });
+                }
+                number(ui, &mut v, field.clone());
+                if let Some(value) = v.get(key)
+                    && l.values.get(key) != Some(value)
+                {
+                    d.apply_ops(vec![Op::Set(id.at(key), value.clone())]);
+                }
+            });
+        }
+        if text {
+            for font in art::fonts() {
+                let name = font.to_owned();
+                out.selected(
+                    &format!("書体　{}", face_label(font)),
+                    "font",
+                    move |d| d.apply_ops(vec![Op::Set(id.at("font"), Value::Text(name))]),
+                );
+            }
+            for (key, label) in ["先頭", "中央", "末尾"]
+                .into_iter()
+                .zip(alignment(&l.values))
+            {
+                out.selected(&format!("文字　{label}"), "align", move |d| {
+                    d.apply_ops(vec![Op::Set(id.at("align"), Value::Text(key.into()))])
+                });
+            }
+            for (key, label) in SWITCHES {
+                let enabled = l.values.get(key) == Some(&Value::Bool(true));
+                out.selected(label, key, move |d| {
+                    d.apply_ops(vec![Op::Set(id.at(key), Value::Bool(!enabled))])
+                });
+            }
+            out.edit("ふりがな", "ruby ルビ", move |d, ui, focus| {
+                let Ok(l) = d.editor.project().layer(id) else {
+                    return;
+                };
+                let mut ruby = string(&l.values, "ruby");
+                ui.label("ふりがな");
+                let r = ui.text_edit_singleline(&mut ruby);
+                if focus {
+                    creation::select(&r, ruby.chars().count());
+                }
+                if r.changed() {
+                    d.apply_ops(vec![Op::Set(id.at("ruby"), Value::Text(ruby))]);
+                }
+            });
+            out.selected("文字を打ち替える", "text", move |d| {
+                let Ok(l) = d.editor.project().layer(id) else {
+                    return;
+                };
+                let value = string(&l.values, "text");
+                d.draw_tool("文字");
+                d.state.drawing.lettering.edit = Some((id.1, value));
+                d.state.drawing.lettering.focus = true;
+            });
+        } else {
+            out.selected("切り抜きを戻す", "crop reset", move |d| {
+                d.apply_ops(vec![Op::Set(
+                    id.at("crop"),
+                    Value::Points(vec![[0., 0.], [1., 1.]]),
+                )])
+            });
+        }
+    }
     pub(super) fn letter_settings(&mut self, ui: &mut Ui) {
         let p = self.editor.project();
         let pending = self.state.drawing.lettering.pending.as_ref();
@@ -710,8 +813,8 @@ impl Doc {
                 if pending.is_some() {
                     return;
                 }
-                number(ui, &mut v, "position.x", "左右", 0., -65536.0..=65536.);
-                number(ui, &mut v, "position.y", "上下", 0., -65536.0..=65536.);
+                number(ui, &mut v, NUMBERS[9].clone());
+                number(ui, &mut v, NUMBERS[10].clone());
                 if layer.parent.is_some() {
                     return;
                 }

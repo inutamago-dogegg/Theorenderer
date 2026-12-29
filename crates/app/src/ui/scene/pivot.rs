@@ -31,17 +31,32 @@ pub(super) fn placed(p: &Project, f: &theo_core::Frame, ids: &[Obj]) -> Option<V
     })?;
     Some(sum / ids.len().max(1) as f32)
 }
+const MODES: [(&str, &str); 3] = [
+    ("center", "共通の中心"),
+    ("each", "各原点"),
+    ("placed", "置いた支点"),
+];
+pub(super) fn choices(d: &Doc, out: &mut commands::Choices, ids: &[Obj]) {
+    let current = mode(d.displayed(), ids);
+    for (name, label) in MODES {
+        if name == current
+            || name == "placed" && !ids.iter().all(|&id| local(d.displayed(), id).is_some())
+        {
+            continue;
+        }
+        let ids = ids.to_vec();
+        out.selected(label, "回す 大きさ 軸 支点 pivot", move |d| {
+            d.apply_ops(ids.iter().map(|&id| set_mode(id, name)).collect())
+        });
+    }
+}
 pub(in crate::ui) fn switch(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
     let current = mode(d.displayed(), ids);
     let saved = ids.iter().all(|&id| local(d.displayed(), id).is_some());
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 0.;
         ui.spacing_mut().button_padding.x = 4.;
-        for (name, label) in [
-            ("center", "共通の中心"),
-            ("each", "各原点"),
-            ("placed", "置いた支点"),
-        ] {
+        for (name, label) in MODES {
             if ui
                 .add_enabled(
                     name != "placed" || saved,

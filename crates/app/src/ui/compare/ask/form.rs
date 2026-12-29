@@ -535,7 +535,7 @@ impl Ask {
         let options_name = if self.options {
             "送るものを閉じる"
         } else {
-            "送るものを選ぶ"
+            super::OPTIONS
         };
         ui.horizontal(|ui| {
             let more = ui.button("…").accessible_name(options_name);
@@ -641,12 +641,14 @@ impl Ask {
                 d.outside.open = true;
             }
             ui.horizontal_wrapped(|ui| {
-                ui.radio_value(&mut self.whole, false, "選んだ所");
-                ui.radio_value(&mut self.whole, true, "舞台全体");
+                for (v, name) in super::SCOPES {
+                    ui.radio_value(&mut self.whole, v, name);
+                }
             });
             ui.horizontal_wrapped(|ui| {
-                ui.radio_value(&mut self.automatic, false, "確かめてから採用");
-                ui.radio_value(&mut self.automatic, true, "自動で本編に採用");
+                for (v, name) in super::ADOPTION {
+                    ui.radio_value(&mut self.automatic, v, name);
+                }
             });
         } else if self.automatic {
             ui.strong("採用先　本編（自動）");
@@ -780,10 +782,10 @@ impl Ask {
         );
         if self.options {
             ui.horizontal_wrapped(|ui| {
-                ui.radio_value(&mut self.mode, 0, "今回だけ");
-                ui.radio_value(&mut self.mode, 1, "新しい会話");
+                ui.radio_value(&mut self.mode, 0, super::THREADS[0]);
+                ui.radio_value(&mut self.mode, 1, super::THREADS[1]);
                 if self.thread.is_some() {
-                    ui.radio_value(&mut self.mode, 2, "前の続き");
+                    ui.radio_value(&mut self.mode, 2, super::THREADS[2]);
                 }
             });
         }

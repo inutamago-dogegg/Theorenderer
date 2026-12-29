@@ -3,6 +3,7 @@ use Value::{Bool, Number, Ref, Text};
 use eframe::egui::{Button, DragValue};
 use render::effects::{NAMES, kind, stack};
 
+const SCOPES: [&str; 3] = ["絵全体", "層", "物"];
 const GROUPS: [(&str, &[usize]); 5] = [
     ("光", &[21, 13, 2, 18]),
     ("色", &[4, 15, 14, 1, 3, 19]),
@@ -71,15 +72,140 @@ pub(super) fn reorder(p: &Project, owners: &[Obj], k: usize, delta: isize) -> Ve
     }
     ops
 }
+fn remove_effect(p: &Project, ids: &[Obj]) -> Vec<Op> {
+    let mut action = vec![];
+    for &id in ids {
+        for field in theo_core::fields::fields_for(id.0) {
+            action.extend(p.keys(&id.at(field.name)).iter().map(|k| Op::DropKey(k.id)));
+        }
+        action.push(Op::Remove(id));
+    }
+    action
+}
+fn strength_ops(ids: &[Obj], v: f64) -> Vec<Op> {
+    ids.iter()
+        .map(|i| Op::Set(i.at("strength"), Number(v / 100.)))
+        .collect()
+}
+pub(super) fn choices(d: &Doc, out: &mut commands::Choices, mut objects: Vec<Obj>) {
+    let p = d.editor.project();
+    let stage = p.selected_stage();
+    objects.retain(|id| id.0 == Kind::Object);
+    for (i, name) in SCOPES.into_iter().enumerate() {
+        out.run(&format!("効果　{name}"), "scope", move |d| {
+            d.state.scene.scope = i;
+            d.state.scene.panel = 4;
+        });
+    }
+    let (scope, owners) = match d.state.scene.scope {
+        1 => (
+            "層",
+            p.layers_in(stage)
+                .filter(|l| l.id == p.workspace.selected)
+                .map(|l| l.uid())
+                .collect::<Vec<_>>(),
+        ),
+        2 => ("物", objects),
+        _ => ("絵全体", vec![stage]),
+    };
+    if owners.is_empty() {
+        return;
+    }
+    for (group, keys) in GROUPS {
+        for &k in keys {
+            let label = format!("{scope}の効果　{}", NAMES[k]);
+            let ids: Vec<_> = owners
+                .iter()
+                .flat_map(|&id| stack(p, id))
+                .filter(|i| kind(p, i) == Some(k))
+                .map(|i| i.id)
+                .collect();
+            if ids.len() < owners.len() {
+                let targets = owners.clone();
+                out.run(&format!("{label}を追加"), group, move |d| {
+                    let ops = add(d.editor.project(), &targets, k);
+                    finish(d, ops, None, None);
+                });
+            }
+            if ids.is_empty() {
+                continue;
+            }
+            let targets = ids.clone();
+            let on = ids.iter().all(|&id| {
+                p.item(id)
+                    .is_ok_and(|i| i.values.get("enabled") != Some(&Bool(false)))
+            });
+            out.selected(
+                &format!("{label}を{}", if on { "隠す" } else { "表示" }),
+                group,
+                move |d| {
+                    finish(
+                        d,
+                        targets
+                            .iter()
+                            .map(|id| Op::Set(id.at("enabled"), Bool(!on)))
+                            .collect(),
+                        None,
+                        None,
+                    );
+                },
+            );
+            for (delta, name) in [(-1, "先にかける"), (1, "後にかける")] {
+                if !reorder(p, &owners, k, delta).is_empty() {
+                    let targets = owners.clone();
+                    out.selected(&format!("{label}を{name}"), group, move |d| {
+                        let ops = reorder(d.editor.project(), &targets, k, delta);
+                        finish(d, ops, None, None);
+                    });
+                }
+            }
+            let targets = ids.clone();
+            out.selected(&format!("{label}を外す"), group, move |d| {
+                let ops = remove_effect(d.editor.project(), &targets);
+                finish(d, ops, None, None);
+            });
+            let name = format!("{label}の強さ");
+            out.edit(
+                &name,
+                "strength intensity つよさ",
+                move |d, ui, focus| {
+                    let p = d.editor.project();
+                    let mut value = p
+                        .item(ids[0])
+                        .ok()
+                        .and_then(|i| i.values.get("strength"))
+                        .and_then(|v| v.number().ok())
+                        .unwrap_or(1.)
+                        * 100.;
+                    ui.label(&label);
+                    let r = ui
+                        .add(
+                            DragValue::new(&mut value)
+                                .range(0.0..=100.)
+                                .suffix("%")
+                                .update_while_editing(false),
+                        )
+                        .accessible_name("強さ");
+                    if focus {
+                        r.request_focus()
+                    }
+                    if r.changed() {
+                        finish(d, strength_ops(&ids, value), None, None);
+                    }
+                },
+            );
+        }
+    }
+}
 pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
     objects.retain(|o| o.0 == Kind::Object);
     let p = d.editor.project();
     let stage = p.selected_stage();
     let layer = p.layers_in(stage).find(|l| l.id == p.workspace.selected);
     ui.horizontal_wrapped(|ui| {
-        ui.choose(&mut d.state.scene.scope, 0, "絵全体");
-        ui.choose(&mut d.state.scene.scope, 1, "層");
-        ui.choose(&mut d.state.scene.scope, 2, "物");
+        for (i, name) in SCOPES.into_iter().enumerate() {
+            ui.choose(&mut d.state.scene.scope, i, name);
+        }
     });
     let owners = match d.state.scene.scope {
         1 => {
@@ -194,10 +320,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
                 }
                 let r = ui.add(field).accessible_name("強さ");
                 if r.changed() {
-                    let ops = ids
-                        .iter()
-                        .map(|i| Op::Set(i.at("strength"), Number(v / 100.)))
-                        .collect();
+                    let ops = strength_ops(&ids, v);
                     if r.dragged() {
                         drag = Some(ops);
                     } else {
@@ -224,14 +347,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
                     .on_hover_text("外す")
                     .clicked()
                 {
-                    for &id in &ids {
-                        for field in theo_core::fields::fields_for(id.0) {
-                            action.extend(
-                                p.keys(&id.at(field.name)).iter().map(|k| Op::DropKey(k.id)),
-                            );
-                        }
-                        action.push(Op::Remove(id));
-                    }
+                    action = remove_effect(p, &ids);
                 }
             });
             if ids.len() != owners.len() {
