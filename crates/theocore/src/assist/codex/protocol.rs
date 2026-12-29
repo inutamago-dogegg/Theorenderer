@@ -435,7 +435,15 @@ impl<'a> Session<'a> {
         if prepare {
             return Ok(());
         }
-        let mut params = json!({"config":self.server.plan.config,"cwd":self.server.folder.0,"sandbox":"read-only","approvalPolicy":"never","developerInstructions":s.instructions[r.research as usize]});
+        // 使う人の設定にある道具は、起こすと待たせるので、会話を始める前に全部止める。
+        // つないだままの間に設定が変わることもあるので、会話ごとに名前を読み直す。
+        let read = self.rpc(
+            8,
+            "config/read",
+            json!({"includeLayers":false,"cwd":self.server.folder.0}),
+        )?;
+        let config = compat::overrides(&read).ok_or(Failure::Isolation { sent: false })?;
+        let mut params = json!({"config":config,"cwd":self.server.folder.0,"sandbox":"read-only","approvalPolicy":"never","developerInstructions":s.instructions[r.research as usize]});
         if let Some(model) = &s.model {
             params["model"] = json!(model)
         }
