@@ -2124,7 +2124,7 @@ mod tests {
         insert(&mut d, ball, None);
         let r = render::Renderer::new().unwrap();
         let before = r.frame(d.displayed(), 0.).unwrap();
-        assert!(before.chunks_exact(4).any(|px| px != &before[..4]));
+        assert!(before.as_chunks::<4>().0.iter().any(|px| px != &before[..4]));
         storage::Writer::new(d.path.clone())
             .submit(d.editor.project(), Mode::Create)
             .recv()
