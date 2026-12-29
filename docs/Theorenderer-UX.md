@@ -74,7 +74,7 @@ UI配色を作品や描画用の色見本へ強制しない。キャンバス外
 
 ### 見た目と文の決まり
 
-線や閉じた形の一部だけを細くしたいときは、「並べる」で点を押し、「大きさ」を引く。並べた物と同じく、複数なら空いた所から囲むか、Shiftを押しながら足す。異なる値はドラッグで差を保ち、入力でそろえる。数の名前を変えても計算のつながりは保つ。
+線や閉じた形の一部だけを細くしたいときは、「並べる」で点を押し、「大きさ」を引く。並べた物と同じく、複数なら空いた所から囲むか、Shiftを押しながら足す。異なる値はドラッグで差を保ち、入力でそろえる。「計算で動かす」で値の名前を変えても計算のつながりは保つ。
 
 点が見える所から、[Blender](https://docs.blender.org/manual/en/3.0/interface/selecting.html)のボックス選択もこの画面も、単独ならクリック1回、囲むならドラッグ1回。[Houdini](https://www.sidefx.com/docs/houdini/nodes/sop/attribcreate.html)の対象、名前、値のうち、対象は絵の選択で示す。数をもう一つ作る操作は「数を追加」1回。公式説明と実装から数えた手順で、実画面は未確認。
 
@@ -239,7 +239,9 @@ D68　絵の上の帯で、[キャンバスの追加、切り替え、重ね合�
 
 重なりを見ながら変えたい物を探す。立方体を押して3Dレイヤーを開くと、物がその直下に並ぶ。一覧で物を選ぶと、不透明度と「…」の対象はその物を含む3Dレイヤーになる。設定欄で物の名前を変えられる。Escで名前の変更を取り消しても、物の選択は残る。別のレイヤーを3Dレイヤーの行の下半分に落とすと、中の物の下に入る。Shiftで複数選び、右クリックの「組にする」か行末の「＋」でまとめる。組は「−」で解く。レイヤーをドラッグすると、中の物も一緒に移る。
 
-列を見ながら直せるように、「並べて複製」の右に「並べ方」「一つだけ直す」「形」を置き、数値の名前と値を二列でそろえる。3Dの物は位置・回転・大きさを先に出し、色、形の細部、姿勢、その他の開閉を作品ごとに覚える。色は見本から数値を開く。物の追加・組・複製・削除は一覧の下にまとめる。組の中を選んで物を足すと、選んだ物と同じ組に入る。
+立体を一つ直すときは、右の「形」で寸法、面の押し出し、形の足し引きを扱う。「並べて複製」は並べ方を示し、絵の上で複製を選んだ時だけ「一つだけ直す」を出す。複製や点ごとの値は「計算で動かす」で扱う。3Dの物は位置・回転・大きさを先に出し、色、ポーズ、その他の開閉を作品ごとに覚える。色は見本から数値を開く。物の追加・組・複製・削除は一覧の下にまとめる。組の中を選んで物を足すと、選んだ物と同じ組に入る。
+
+立体を選び、通常の道具が見える状態から、対象の面や相手を指定できるまでを公式手順で比べた。Onshape は Part Studio の [Extrude](https://cad.onshape.com/help/Content/PartStudio/extrude.htm)、[Boolean](https://cad.onshape.com/help/Content/PartStudio/boolean.htm)、[Fillet](https://cad.onshape.com/help/Content/PartStudio/fillet.htm) が見えていれば各1クリック。Fusion は Solid の [Create → Extrude](https://help.autodesk.com/view/fusion360/ENU/?contextId=SLD-EXTRUDE)、Modify の [Combine](https://help.autodesk.com/view/fusion360/ENU/?contextId=MODEL-COMBINE-CMD) と [Fillet](https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-FILLET-SOLID.htm) がメニュー経由で各2クリック。Shapr3D は Tools から [Extrude](https://support.shapr3d.com/hc/en-us/articles/7874453786908-Tools-menu-Extrude-tool)、[Union](https://support.shapr3d.com/hc/en-us/articles/7874427955996-Tools-menu-Union-tool)、[Fillet](https://support.shapr3d.com/hc/en-us/articles/31608086220188-Tools-menu-Fillet-tool) へ各2クリック。ここでは設定の「形」で相手の一覧と箱の丸みが見え、もう1回「面を押し出す」を押すと絵で面を選べる。操作回数は実測前。
 
 物の高さを波で動かしながら資料と比べるときは、2キーで資料を開き、棚の画像を選んで「見方を変える」から「左右に並べる」を選ぶ。Escで3D画面に戻ると、選んだ物と波の接続は残る。棚から画像を加えてもレイヤーの順番は変わらない。
 

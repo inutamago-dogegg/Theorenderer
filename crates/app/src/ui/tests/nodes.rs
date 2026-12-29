@@ -494,25 +494,38 @@ mod arrangement {
         click(&mut h, "「作品1」を作成");
         wait(&mut h, |s| s.doc.is_some());
         let bounds = Rect::from_min_size(Pos2::ZERO, vec2(1280., 800.));
-        for name in ["並べて複製", "街灯を追加", "元の形", "面を押し出す"] {
-            reveal(&mut h, name, bounds);
-            click(&mut h, name);
-        }
+        command(&mut h, "箱を追加");
         let id = doc(&h).selection()[0];
-        let f = frame(doc(&h).displayed());
-        let node = placement::generator(&f, id).unwrap();
+        assert_eq!(doc(&h).screen_id(), "scene");
+        click(&mut h, "形");
+        for word in ["押し出し", "合わせる", "抜く", "角の丸み"] {
+            ctrl(&mut h, Key::K);
+            h.event(Event::Text(word.into()));
+            h.run_steps(3);
+            click(&mut h, "立体の形");
+            assert_eq!(doc(&h).screen_id(), "scene");
+        }
+        click(&mut h, "面を押し出す");
+        key(&mut h, Key::Escape);
+        assert_eq!(doc(&h).selection(), vec![id]);
+        assert!(placement::generator(&frame(doc(&h).displayed()), id).is_none());
+        click(&mut h, "面を押し出す");
         let ready = |s: &Studio| {
             let d = s.doc.as_ref().unwrap();
             d.state
-                .nodes
-                .face_scene
-                .as_ref()
-                .is_some_and(|((stamp, _), _)| *stamp == frame(d.displayed()).render_stamp())
+                .scene
+                .current_scene(frame(d.displayed()).render_stamp())
+                .is_some()
         };
         wait(&mut h, ready);
-        let scene = &doc(&h).state.nodes.face_scene.as_ref().unwrap().1;
-        let r = doc(&h).rect;
-        let image = vec2(320., 180.) * (r.width() / 320.).min(r.height() / 180.);
+        let d = doc(&h);
+        let scene = d
+            .state
+            .scene
+            .current_scene(frame(d.displayed()).render_stamp())
+            .unwrap();
+        let r = d.rect;
+        let image = r.size();
         let point = scene
             .projected_triangles(id)
             .filter_map(|[a, b, c]| {
@@ -540,6 +553,7 @@ mod arrangement {
         h.step();
         h.drop_at(point);
         h.step();
+        let node = placement::generator(&frame(doc(&h).displayed()), id).unwrap();
         wait(&mut h, |s| {
             ready(s)
                 && matches!(placement::value(&frame(s.doc.as_ref().unwrap().displayed()),node,"pickedFaces"),Some(Value::Text(v)) if !v.is_empty())
@@ -554,6 +568,14 @@ mod arrangement {
             wanted
                 .split_whitespace()
                 .collect::<std::collections::BTreeSet<_>>()
+        );
+        let tip = h.get_by_label("押し出しの取っ手").rect().center();
+        super::super::motion::drag(&mut h, tip, tip - vec2(0., 16.));
+        assert!(placement::number(&frame(doc(&h).displayed()), node, "faceDepth") > 0.);
+        ctrl(&mut h, Key::Z);
+        assert_eq!(
+            placement::number(&frame(doc(&h).displayed()), node, "faceDepth"),
+            0.
         );
         let label = "押し出す長さ";
         reveal(&mut h, label, bounds);
@@ -571,7 +593,7 @@ mod arrangement {
         for (width, height) in [(1280., 800.), (860., 600.)] {
             let size = vec2(width, height);
             h.set_size(size);
-            h.step();
+            h.run_steps(4);
             let bounds = Rect::from_min_size(Pos2::ZERO, size);
             reveal(&mut h, label, bounds);
             wait(&mut h, |s| ready(s) && !s.doc.as_ref().unwrap().refresh);
@@ -588,7 +610,9 @@ mod arrangement {
                 .unwrap();
         }
         h.set_size(vec2(1280., 800.));
-        h.step();
+        h.run_steps(4);
+        key(&mut h, Key::Escape);
+        assert_eq!(doc(&h).selection(), vec![id]);
         ctrl(&mut h, Key::S);
         idle(&mut h);
         let dir = doc(&h).path.clone();
@@ -989,7 +1013,7 @@ mod arrangement {
             let node = placement::generator(&frame(doc(&h).displayed()), id).unwrap();
             let copies = |h: &H| placement::poses(&frame(doc(h).displayed()), node);
             let initial = copies(&h);
-            press(&mut h, "最後を選ぶ");
+            assert!(h.query_all_by_label("一つだけ直す").next().is_none());
             let f = frame(doc(&h).displayed());
             let m = render::scene::projection_for(&f, id, 640, 400).unwrap();
             let [x, z, y] = initial[5].offset.map(|v| v as f32);
@@ -1043,12 +1067,22 @@ mod arrangement {
                 .save(out.join(format!("street-{width}.png")))
                 .unwrap();
             press(&mut h, "末尾を減らす");
+            let [x, z, y] = copies(&h)[0].offset.map(|v| v as f32);
+            let q = m.project_point3(glam::Vec3::new(x, y, z));
+            let first = rect.center() + vec2(q.x, -q.y) * size * 0.5;
+            h.hover_at(first);
+            h.step();
+            h.drag_at(first);
+            h.step();
+            h.drop_at(first);
+            h.run_steps(3);
             assert!(copies(&h).iter().all(|p| p.color.is_none()));
             press(&mut h, "選んだものに付け直す");
             assert_eq!(copies(&h)[0].color, edited[5].color);
             ctrl(&mut h, Key::Z);
             assert!(copies(&h).iter().all(|p| p.color.is_none()));
             press(&mut h, "選んだものに付け直す");
+            command(&mut h, "立体の形");
             press(&mut h, "分岐");
             assert_eq!(
                 placement::value(&frame(doc(&h).displayed()), node, "form"),
@@ -1056,6 +1090,7 @@ mod arrangement {
             );
             press(&mut h, "点と面を確かめる");
             press(&mut h, "面の向き");
+            press(&mut h, "並べて複製");
             for (button, layout) in [("図形を追加", "格子"), ("文字を追加", "円")] {
                 press(&mut h, button);
                 press(&mut h, layout);

@@ -412,6 +412,10 @@ impl Scene {
                     }
                     model.parts.clone()
                 }
+                (_, "box") if num(id, "cornerRadius", 0.) > 0. => vec![Part {
+                    mesh: Arc::new(shape::rounded_box(num(id, "cornerRadius", 0.) * 0.01)),
+                    ..Default::default()
+                }],
                 _ => vec![Part {
                     mesh: SHAPES.get(name).cloned().unwrap_or_default(),
                     ..Default::default()

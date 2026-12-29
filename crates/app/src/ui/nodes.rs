@@ -6,6 +6,34 @@ use theo_core::{
     fields::{lookup, wire_scale},
 };
 mod controls;
+pub(super) use controls::shape_settings;
+pub(super) use direct::face_input;
+
+pub(super) fn end_faces(d: &mut Doc) {
+    d.state.nodes.faces = None;
+    if d.state.nodes.face_drag.take().is_some() {
+        d.cancel_preview();
+    }
+}
+
+fn shape_change(d: &mut Doc, f: &theo_core::Frame, id: Obj, k: &str, v: Value) {
+    if let Some(node) = placement::generator(f, id) {
+        controls::change(d, vec![Op::Set(node.at(k), v)], false);
+    } else {
+        let node = d.editor.project().next_id(Kind::Node);
+        let ops = shape_ops(f, id, node, vec![Op::Set(node.at(k), v)]);
+        d.apply_ops(ops);
+    }
+}
+
+fn shape_ops(f: &theo_core::Frame, id: Obj, node: Obj, mut ops: Vec<Op>) -> Vec<Op> {
+    if placement::generator(f, id).is_none() {
+        let rule = pattern(node, f.stage, "grid", 1.).with("copies", Value::Number(1.));
+        ops.insert(0, Op::Create(rule));
+        ops.push(Op::Set(id.at("pattern"), Value::Ref(Some(node))));
+    }
+    ops
+}
 mod letters;
 #[cfg(test)]
 mod settings_tests;
@@ -212,8 +240,8 @@ type FaceJob = std::thread::JoinHandle<((u64, u64), std::io::Result<render::scen
 #[derive(Default)]
 pub(super) struct State {
     probe: inspect::Probe,
-    faces: Option<Obj>,
-    pub(in crate::ui) face_scene: Option<((u64, u64), render::scene::Scene)>,
+    pub(super) faces: Option<Obj>,
+    face_scene: Option<((u64, u64), render::scene::Scene)>,
     face_job: Option<FaceJob>,
     face_error: Option<(u64, u64)>,
     face_drag: Option<(Obj, Pos2, f64)>,
@@ -517,7 +545,69 @@ impl<'a> Changes<'a> {
         ids.into_values().collect()
     }
 }
+fn copy_values(d: &mut Doc, ui: &mut Ui) {
+    let Some(id) = d.selection().first().copied() else {
+        return;
+    };
+    let p = d.displayed();
+    if p.fixed().contains(&id) || p.stage_of(id).ok().flatten() != Some(p.selected_stage()) {
+        return;
+    }
+    if !p
+        .read_value(&id.at("pattern"))
+        .ok()
+        .is_some_and(|v| v.id().is_some())
+        && !p
+            .layer(id)
+            .is_ok_and(|l| matches!(l.content, Content::Vector(_)))
+    {
+        return;
+    }
+    let mut cache = theo_core::Cache::default();
+    let Ok(f) = theo_core::evaluate(p, p.selected_stage(), p.workspace.time.into(), &mut cache)
+    else {
+        return;
+    };
+    let (node, poses, label) = if let Some(node) = placement::generator(f, id) {
+        if placement::text_unit(f, node).is_some() {
+            return;
+        }
+        (
+            node,
+            render::scene::arranged_poses(f, id, node),
+            "複製ごとの値",
+        )
+    } else if let Ok(layer) = p.layer(id)
+        && matches!(layer.content, Content::Vector(_))
+    {
+        (id, placement::point_poses(f, layer), "点ごとの値")
+    } else {
+        return;
+    };
+    let Some(first) = poses.first() else { return };
+    let key = Id::unique(("placement-slot", &p.project_id, id));
+    let mut slot = ui
+        .data(|m| {
+            m.get_temp::<i64>(key.with("values"))
+                .or_else(|| m.get_temp::<i64>(key))
+        })
+        .filter(|s| poses.iter().any(|p| p.slot == *s))
+        .unwrap_or(first.slot);
+    ui.push_id((id, node), |ui| {
+        ui.collapsing(label, |ui| {
+            ScrollArea::vertical().max_height(144.).show(ui, |ui| {
+                let before = slot;
+                controls::individual(d, ui, f, id, node, &poses, (&mut slot, true));
+                if before != slot {
+                    ui.data_mut(|m| m.insert_temp(key.with("values"), slot));
+                }
+            });
+        });
+    });
+}
+
 fn draw(d: &mut Doc, ui: &mut Ui) {
+    copy_values(d, ui);
     // 再生と配線の操作が折り返しても、下に値を読む場所を残す。
     ui.spacing_mut().item_spacing = vec2(5., 3.);
     ui.spacing_mut().interact_size.y = 24.;
@@ -741,7 +831,7 @@ fn action(ui: &mut Ui, label: &str) -> bool {
     response.clicked()
 }
 const SOURCES: [&str; 3] = ["街灯", "図形", "文字"];
-pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
+pub(super) fn choices(d: &Doc, out: &mut commands::Choices, ctx: &Context) {
     let state = &d.state.nodes;
     if state.rect.is_some() && state.editing.is_none() && d.screen_id() != "references" {
         let p = d.displayed();
@@ -757,6 +847,9 @@ pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
         }
         canvas::choices(state, p, out);
     }
+    if d.screen_id() == "nodes" {
+        scene::shape_choice(d, out);
+    }
     if d.screen_id() != "nodes" && state.rect.is_none() {
         return;
     }
@@ -768,7 +861,7 @@ pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
     if d.screen_id() != "nodes" {
         return;
     }
-    placement_choices(d, out);
+    placement_choices(d, out, ctx);
     for name in SOURCES {
         out.run(&format!("{name}を追加"), "並べる", move |d| {
             create(d, name)
@@ -829,7 +922,7 @@ fn sources(d: &mut Doc, ui: &mut Ui) {
     });
 }
 
-fn placement_choices(d: &Doc, out: &mut commands::Choices) {
+fn placement_choices(d: &Doc, out: &mut commands::Choices, ctx: &Context) {
     let Some(id) = d.selection().first().copied() else {
         return;
     };
@@ -851,9 +944,7 @@ fn placement_choices(d: &Doc, out: &mut commands::Choices) {
         return;
     }
     let key = Id::unique(("placement-slot", &p.project_id, id));
-    let shape = if id.0 == Kind::Object {
-        "面を押し出す 押し出す長さ 合わせる 抜く 重なりだけ残す 元の形 街灯 管 押し出し 回転 分岐 描いた線 輪郭 線から面を作る"
-    } else if p.layer(id).is_ok_and(|l| l.content == Content::Text) {
+    let shape = if p.layer(id).is_ok_and(|l| l.content == Content::Text) {
         "文字 文字サイズ"
     } else {
         "図形 四角 丸 幅 高さ"
@@ -861,14 +952,24 @@ fn placement_choices(d: &Doc, out: &mut commands::Choices) {
     for (label, words) in [
         ("並べた物の形", shape),
         (
+            "一つだけ直す",
+            "何番目 最後を選ぶ 位置 左右 上下 高さ 奥行き 向き 色 大きさ 濃さ 時間のずれ 計算 直しを外す 選んだものに付け直す",
+        ),
+        (
             "並べ方",
             "数 間隔 向き ばらつき 曲がり 列数 曲線 格子 円 面にばらまく 道に沿う 先頭に追加 末尾を減らす",
         ),
-        (
-            "一つだけ直す",
-            "何番目 最後を選ぶ 位置 左右 上下 高さ 奥行き 向き 色 大きさ 濃さ 時間のずれ 数の名前 計算 直しを外す 選んだものに付け直す",
-        ),
     ] {
+        if label == "一つだけ直す"
+            && !ctx
+                .data(|m| m.get_temp::<i64>(key))
+                .is_some_and(|slot| poses.iter().any(|v| v.slot == slot))
+        {
+            continue;
+        }
+        if label == "並べた物の形" && id.0 == Kind::Object {
+            continue;
+        }
         out.edit(label, words, move |d, ui, _| {
             if d.selection().first() != Some(&id) {
                 return;
@@ -902,12 +1003,33 @@ fn edit_placement(
     poses: &[theo_core::placement::CopyPose],
     (key, section): (Id, Option<&str>),
 ) -> i64 {
-    let mut slot = ui
+    let picked = ui
         .data(|data| data.get_temp::<i64>(key))
-        .filter(|slot| poses.iter().any(|v| v.slot == *slot))
-        .unwrap_or(poses[0].slot);
-    controls::edit(d, ui, f, id, node, poses, (&mut slot, section));
-    ui.data_mut(|data| data.insert_temp(key, slot));
+        .filter(|slot| poses.iter().any(|v| v.slot == *slot));
+    let mut slot = picked.unwrap_or(poses[0].slot);
+    if section != Some("一つだけ直す") {
+        controls::edit(
+            d,
+            ui,
+            f,
+            id,
+            node,
+            poses,
+            (&mut slot, section.or(Some("並べ方"))),
+        );
+        if section.is_none() && id.0 == Kind::Layer {
+            controls::edit(d, ui, f, id, node, poses, (&mut slot, Some("並べた物の形")));
+        }
+    }
+    if picked.is_some() && (section.is_none() || section == Some("一つだけ直す")) {
+        controls::edit(d, ui, f, id, node, poses, (&mut slot, Some("一つだけ直す")));
+        ui.data_mut(|data| data.insert_temp(key, slot));
+    } else if picked.is_none() {
+        ui.data_mut(|data| {
+            data.remove::<i64>(key);
+            data.remove::<Set<i64>>(key.with("group"));
+        });
+    }
     slot
 }
 fn arrangement(d: &mut Doc, ui: &mut Ui) {
@@ -1008,20 +1130,6 @@ let generator = placement::generator(f, id);
                 ui.horizontal_wrapped(|ui| {
                     ui.label("並べ方");
                     let layouts = if is_text { &letters::LAYOUTS[..] } else { &controls::LAYOUTS[..] };
-                    if id.0 == Kind::Object {
-                        let push = ui.button("面を押し出す").clicked();
-                        let other = d.displayed().items(Kind::Object).any(|o| {
-                            o.id != id && o.stage == Some(f.stage)
-                                && matches!(value(f,o.id,"shape"),Some(Value::Choice(s)) if s != "group")
-                        });
-                        if push || (other && ui.button("形の足し引き").clicked()) {
-                            let p = d.editor.project();
-                            let node = p.next_id(Kind::Node);
-                            let rule = pattern(node,p.selected_stage(),"grid",1.).with("copies", Value::Number(1.));
-                            d.apply_ops(vec![Op::Create(rule), Op::Set(id.at("pattern"),Value::Ref(Some(node)))]);
-                            d.state.nodes.faces = push.then_some(node);
-                        }
-                    }
                     for &(label, layout) in layouts {
                         if ui.button(label).clicked() {
                             let p = d.editor.project();

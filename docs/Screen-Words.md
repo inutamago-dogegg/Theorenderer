@@ -185,8 +185,8 @@
 | 回転 °、大きさ %、濃さ %、時間のずれ 秒 | 選んだ物だけの傾き、倍率、透け方、動き始めを調整する。 | [Blender の属性](https://docs.blender.org/manual/en/3.6/modeling/geometry_nodes/attribute/store_named_attribute.html)では対象と値を同じ箱で選ぶ。 |
 | 点、○個を選択、異なる値 | 形の一部を直す前に、選んだ範囲と値の違いを見分ける。 | [Blender の選択](https://docs.blender.org/manual/en/3.0/interface/selecting.html)では点をクリックし、範囲をドラッグする。 |
 | 数を追加、この数を削除、数1 | 同じ点に別の数を持たせ、不要になった数だけ外す。 | [Houdini の Attribute Create](https://www.sidefx.com/docs/houdini/nodes/sop/attribcreate.html)では対象ごとに数を追加し、名前と値を並べる。 |
-| 数の名前、名前を付けた数、計算で動かす | 同じ数を別の計算でも使い、どの物の数かを番目と名前で見分ける。 | [Houdini の Attribute Create](https://www.sidefx.com/docs/houdini/nodes/sop/attribcreate.html)ではグループ、名前、値を指定する。 |
-| 線を選び直す、線から面を作る、面、輪郭を押し出す、輪郭の半径 m、長さ | 面にする線を選び、平らなまま使うか厚みを付けるかを選ぶ。 | [Blender の押し出し](https://docs.blender.org/manual/en/3.1/modeling/geometry_nodes/mesh/extrude_mesh.html)では面と押し出す距離を指定する。 |
+| 複製ごとの値、点ごとの値、値の名前、値、計算で動かす | 同じ数を別の計算でも使い、どの物の数かを番目と名前で見分ける。 | [Houdini の Attribute Create](https://www.sidefx.com/docs/houdini/nodes/sop/attribcreate.html)ではグループ、名前、値を指定する。 |
+| 線を選び直す、線から面を作る、面、輪郭を押し出す、輪郭の半径 m、半径 m、長さ m | 面にする線を選び、平らなまま使うか厚みを付けるかを選ぶ。 | [Blender の押し出し](https://docs.blender.org/manual/en/3.1/modeling/geometry_nodes/mesh/extrude_mesh.html)では面と押し出す距離を指定する。 |
 | 線がありません、線から面を作れません。交差のない閉じた線を選んでください、線から面を作れません。輪郭を選び直してください | 選べる線がないときと、選んだ線から面が作れなくなったときに区別する。 | 対象を選ぶ欄で止まった操作を示す。 |
 
 名前と値の両方の欄が見えた時点から、Blender、Houdini、ここではそれぞれ欄を押す2回と入力2回を想定する。対象を選ぶ手順は別に数える。並べる画面で絵の上の一つを押し、濃さを引くときはクリック1回とドラッグ1回。閉じた線を選んで押し出すときは「線から面を作る」、線の名前、「輪郭を押し出す」の3回。初期値から距離を変える操作はどちらも数値欄でのドラッグ1回。いずれも欄送りを除いた手順上の比較。実画面の写真と操作は未確認。
@@ -233,7 +233,9 @@
 
 |表示|絵を見て決めること|公式の説明と操作の比較|
 |---|---|---|
-|面を押し出す、押し出す長さ m|押す前に薄い赤になる範囲を見て、選んだ面をどこまで伸ばすか決める。選んだ面は赤。|[SketchUp](https://help.sketchup.com/en/sketchup/pushing-and-pulling-shapes-3d)は道具と面を押すと面に色が付き、移動後にもう一度押して決める。[Blender](https://docs.blender.org/manual/en/latest/modeling/meshes/editing/face/extrude_faces.html)は面選択から1クリック、E、移動、確定の1クリック。隣り合う面は外周だけに壁を作る。|
+|形、立体の形、角の丸み %、幅 m、高さ m、奥行き m、細部の量|一つの立体の輪郭を整える。箱は一辺に対する丸みの半径を指定する。|[Fusion のフィレット](https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-FILLET-SOLID.htm)は修正から辺を丸める。|
+|並べ方、一つだけ直す|列の間隔と、絵で選んだ一つの位置や色を分けて直す。|絵での選択に応じて対象を示す。|
+|面を押し出す、押し出しの取っ手、押し出す長さ m|押す前に薄い赤になる範囲を見て、選んだ面をどこまで伸ばすか決める。選んだ面は赤。|[SketchUp](https://help.sketchup.com/en/sketchup/pushing-and-pulling-shapes-3d)は道具と面を押すと面に色が付き、移動後にもう一度押して決める。[Blender](https://docs.blender.org/manual/en/latest/modeling/meshes/editing/face/extrude_faces.html)は面選択から1クリック、E、移動、確定の1クリック。隣り合う面は外周だけに壁を作る。|
 |「面を押し出す」（箱…）で選んだ面が見つかりません。面を選び直してください。|元の形を変えた後、どの箱で面を選び直せばよいか分かる。|選び直す必要がある時だけ表示する。|
 |形の足し引き、相手の形、合わせる、抜く、重なりだけ残す、別々に戻す|一方を動かして穴や外形を比べ、二つに戻す。|[Blender](https://docs.blender.org/manual/en/5.0/modeling/modifiers/generate/booleans.html)は演算と相手をモディファイアーに表示。両方とも欄が開いていれば相手の一覧、名前、演算の3クリックを想定。|
 |上面、立体全体、大きさのばらつき %、種|上だけに置くか側面にも置くかを決め、数を保って配置を変える。|[Blender](https://docs.blender.org/manual/en/3.1/modeling/geometry_nodes/point/distribute_points_on_faces.html)は面に点を置く箱に密度と種、出力に向きがある。こちらは数を指定し、立体全体では向きを面に合わせる。種の変更は両方とも数値を1回引く想定。|

@@ -111,9 +111,7 @@ impl Selection {
             matches!(value(f,n,"layout"),Some(Value::Choice(s)) if s=="surface")
                 && value(f, n, "wholeSurface") == Some(&Value::Bool(true))
         };
-        if let Some(node) =
-            placement::generator(f, id).filter(|n| Some(*n) == d.state.nodes.faces || whole(*n))
-        {
+        if placement::generator(f, id).is_some_and(whole) {
             let stamp = (f.render_stamp(), f.time.seconds().to_bits());
             if d.state
                 .nodes
@@ -155,118 +153,7 @@ impl Selection {
                 return;
             };
 
-            if Some(node) != d.state.nodes.faces {
-                centers = Some((scene.view_projection(), scene.copy_centers(id)));
-            } else {
-                let painter = ui.painter_at(image);
-                let project = |v| {
-                    let p = scene.view_projection().project_point3(v);
-                    image.center() + vec2(p.x, -p.y) * image.size() * 0.5
-                };
-                let mut knob = None;
-                let q = ui.input(|i| i.pointer.interact_pos()).unwrap_or(image.min);
-                let start = ui.input(|i| i.pointer.press_origin()).unwrap_or(q);
-                let uv = (q - image.min) / image.size();
-                let hover = if current
-                    && (response.hovered() || response.clicked())
-                    && d.state.nodes.face_drag.is_none()
-                {
-                    scene.pick_face(id, uv.x, uv.y)
-                } else {
-                    None
-                };
-                let mut fill = Mesh::default();
-                let mut paint_triangle = |points: [Pos2; 3], color: Color32| {
-                    if points.iter().all(|p| p.is_finite()) {
-                        let base = fill.vertices.len() as u32;
-                        for p in points {
-                            fill.colored_vertex(p, color);
-                        }
-                        fill.add_triangle(base, base + 1, base + 2);
-                    }
-                };
-                if let Some((_, tris)) = &hover {
-                    for &tri in tris {
-                        paint_triangle(tri.map(project), RED.gamma_multiply(0.18));
-                    }
-                }
-                let missing = scene.missing_face(node);
-                if current && let Some(message) = &missing {
-                    d.error = message.clone();
-                }
-                for tri in scene.face_triangles(f, id, node) {
-                    let points = tri.map(project);
-                    let center = project((tri[0] + tri[1] + tri[2]) / 3.);
-                    paint_triangle(points, RED.gamma_multiply(0.36));
-                    if image.contains(center) && knob.is_none() {
-                        knob = Some(center);
-                    }
-                }
-                if !fill.vertices.is_empty() {
-                    painter.add(Shape::mesh(fill));
-                }
-                if let Some(center) = knob {
-                    let tip = center - vec2(0., 30.);
-                    painter.line_segment([center, tip], Stroke::new(2., RED));
-                    painter.circle_filled(tip, 6., RED);
-                    let mark = ui.interact(
-                        Rect::from_center_size(tip, vec2(18., 18.)),
-                        key.with("depth"),
-                        Sense::hover(),
-                    );
-                    ui.ctx()
-                        .accesskit_node_builder(mark.id, |n| n.set_label("面を押し出す"));
-                    mark.on_hover_text("面を押し出す");
-                    if current && response.drag_started() && start.distance(tip) < 12. {
-                        d.state.nodes.face_drag = Some((node, start, number(f, node, "faceDepth")));
-                    }
-                }
-                if ui.input(|i| i.key_pressed(Key::Escape)) {
-                    if d.state.nodes.face_drag.take().is_some() {
-                        d.cancel_preview()
-                    } else {
-                        d.state.nodes.faces = None
-                    }
-                } else if let Some((n, from, base)) = d.state.nodes.face_drag
-                    && n == node
-                {
-                    if response.dragged() || response.drag_stopped() {
-                        controls::change(
-                            d,
-                            vec![Op::Set(
-                                node.at("faceDepth"),
-                                Value::Number(
-                                    (base + f64::from(from.y - q.y) * 0.01).clamp(-10000., 10000.),
-                                ),
-                            )],
-                            true,
-                        );
-                    }
-                    if response.drag_stopped() {
-                        d.state.nodes.face_drag = None;
-                        d.commit_preview();
-                    }
-                } else if response.clicked()
-                    && let Some((face, _)) = hover
-                {
-                    let old = match value(f, node, "pickedFaces") {
-                        Some(Value::Text(old))
-                            if missing.is_none() && ui.input(|i| i.modifiers.shift) =>
-                        {
-                            old.as_str()
-                        }
-                        _ => "",
-                    };
-                    if missing.as_ref() == Some(&d.error) {
-                        d.error.clear();
-                    }
-                    d.apply_ops(vec![Op::Set(
-                        node.at("pickedFaces"),
-                        Value::Text(toggle_face(old, &face)),
-                    )]);
-                }
-                return;
-            }
+            centers = Some((scene.view_projection(), scene.copy_centers(id)));
         }
         let projection = render::scene::projection_for(f, id, w, h);
         let node = placement::generator(f, id).unwrap_or(id);
@@ -276,7 +163,9 @@ impl Selection {
         let mut selected = ui
             .data(|m| m.get_temp::<Set<i64>>(group))
             .unwrap_or_default();
-        selected.insert(self.slot);
+        if !multi || ui.data(|m| m.get_temp::<i64>(key).is_some()) {
+            selected.insert(self.slot);
+        }
         let shift = ui.input(|i| i.modifiers.shift);
         let area_id = key.with("area");
         if response.drag_started() || ui.input(|i| i.key_pressed(Key::Escape)) {
@@ -376,11 +265,18 @@ impl Selection {
                     selected.extend(inside);
                     ui.data_mut(|m| {
                         m.insert_temp(group, selected);
+                        m.remove::<i64>(key.with("values"));
                         m.insert_temp(key, slot);
                     });
                 }
             }
             return;
+        }
+        if multi && hit.is_none() && response.clicked() {
+            ui.data_mut(|m| {
+                m.remove::<i64>(key);
+                m.remove::<Set<i64>>(group);
+            });
         }
         if multi
             && hit.is_none()
@@ -390,7 +286,7 @@ impl Selection {
             ui.data_mut(|m| m.insert_temp(area_id, a));
         }
         if let Some((slot, pos)) = hit {
-            painter.circle_stroke(pos, 6., Stroke::new(1.5, RED));
+            painter.circle_stroke(pos, 6., Stroke::new(1.5, RED.gamma_multiply(0.45)));
             ui.ctx().set_cursor_icon(CursorIcon::Grab);
             if response.clicked() || response.drag_started_by(PointerButton::Primary) {
                 if !multi || !(shift || response.drag_started() && selected.contains(&slot)) {
@@ -398,6 +294,7 @@ impl Selection {
                 }
                 selected.insert(slot);
                 ui.data_mut(|data| {
+                    data.remove::<i64>(key.with("values"));
                     data.insert_temp(key, slot);
                     data.insert_temp(group, selected.clone());
                 });
@@ -464,6 +361,123 @@ impl Selection {
     }
 }
 
+pub(in crate::ui) fn face_input(
+    d: &mut Doc,
+    ui: &Ui,
+    response: &Response,
+    scene: &render::scene::Scene,
+    f: &Stage,
+    id: Obj,
+) {
+    let image = response.rect;
+    let key = response.id;
+    let node =
+        placement::generator(f, id).unwrap_or_else(|| d.editor.project().next_id(Kind::Node));
+    let painter = ui.painter_at(image);
+    let project = |v| {
+        let p = scene.view_projection().project_point3(v);
+        image.center() + vec2(p.x, -p.y) * image.size() * 0.5
+    };
+    let mut knob = None;
+    let q = ui.input(|i| i.pointer.interact_pos()).unwrap_or(image.min);
+    let start = ui.input(|i| i.pointer.press_origin()).unwrap_or(q);
+    let uv = (q - image.min) / image.size();
+    let hover = if (response.hovered() || response.clicked()) && d.state.nodes.face_drag.is_none() {
+        scene.pick_face(id, uv.x, uv.y)
+    } else {
+        None
+    };
+    let mut fill = Mesh::default();
+    let mut paint_triangle = |points: [Pos2; 3], color: Color32| {
+        if points.iter().all(|p| p.is_finite()) {
+            let base = fill.vertices.len() as u32;
+            for p in points {
+                fill.colored_vertex(p, color);
+            }
+            fill.add_triangle(base, base + 1, base + 2);
+        }
+    };
+    if let Some((_, tris)) = &hover {
+        for &tri in tris {
+            paint_triangle(tri.map(project), RED.gamma_multiply(0.18));
+        }
+    }
+    let missing = scene.missing_face(node);
+    if let Some(message) = &missing {
+        d.error = message.clone();
+    }
+    for tri in scene.face_triangles(f, id, node) {
+        let points = tri.map(project);
+        let center = project((tri[0] + tri[1] + tri[2]) / 3.);
+        paint_triangle(points, RED.gamma_multiply(0.36));
+        if image.contains(center) && knob.is_none() {
+            knob = Some(center);
+        }
+    }
+    if !fill.vertices.is_empty() {
+        painter.add(Shape::mesh(fill));
+    }
+    if let Some(center) = knob {
+        let tip = center
+            + vec2(
+                0.,
+                if center.y - 40. < ui.clip_rect().top() {
+                    30.
+                } else {
+                    -30.
+                },
+            );
+        painter.line_segment([center, tip], Stroke::new(2., RED));
+        painter.circle_filled(tip, 6., RED);
+        let mark = ui.interact(
+            Rect::from_center_size(tip, vec2(18., 18.)),
+            key.with("depth"),
+            Sense::hover(),
+        );
+        mark.widget_info(|| WidgetInfo::labeled(Role::Slider, true, "押し出しの取っ手"));
+        mark.on_hover_text("押し出しの取っ手");
+        if response.drag_started_by(PointerButton::Primary) && start.distance(tip) < 12. {
+            d.state.nodes.face_drag = Some((node, start, number(f, node, "faceDepth")));
+        }
+    }
+    if let Some((n, from, base)) = d.state.nodes.face_drag
+        && n == node
+    {
+        if response.dragged() || response.drag_stopped() {
+            controls::change(
+                d,
+                vec![Op::Set(
+                    node.at("faceDepth"),
+                    Value::Number((base + f64::from(from.y - q.y) * 0.01).clamp(-10000., 10000.)),
+                )],
+                true,
+            );
+        }
+        if response.drag_stopped() {
+            d.state.nodes.face_drag = None;
+            d.commit_preview();
+        }
+    } else if response.clicked()
+        && let Some((face, _)) = hover
+    {
+        let old = match value(f, node, "pickedFaces") {
+            Some(Value::Text(old)) if missing.is_none() && ui.input(|i| i.modifiers.shift) => {
+                old.as_str()
+            }
+            _ => "",
+        };
+        if missing.as_ref() == Some(&d.error) {
+            d.error.clear();
+        }
+        shape_change(
+            d,
+            f,
+            id,
+            "pickedFaces",
+            Value::Text(toggle_face(old, &face)),
+        );
+    }
+}
 fn toggle_face(old: &str, face: &str) -> String {
     // 以前の作品には部品番号と三角形番号だけが入っている。
     fn key(s: &str) -> (&str, &str) {

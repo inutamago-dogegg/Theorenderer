@@ -730,6 +730,11 @@ pub struct State {
     picture: Option<Picture>,
 }
 impl State {
+    #[cfg(test)]
+    pub(in crate::ui) fn current_scene(&self, stamp: u64) -> Option<&Scene> {
+        let pic = self.picture.as_ref().filter(|p| p.stamp.0 == stamp)?;
+        Some(if self.side { &pic.side } else { &pic.scene })
+    }
     pub(super) fn reveal_section(&mut self, title: &'static str) {
         self.panel = 0;
         self.sections.insert(title.to_owned());
@@ -870,6 +875,16 @@ pub(super) fn transform_rows(d: &mut Doc, ui: &mut Ui, rows: &mut Vec<registry::
     rows.retain(|r| !shown.contains(&r.field.name));
 }
 
+fn shape_object(d: &Doc) -> Option<Obj> {
+    let ids = d.selection();
+    let [id] = ids.as_slice() else { return None };
+    let p = d.displayed();
+    (id.0 == Kind::Object
+        && !p.fixed().contains(id)
+        && matches!(p.item(*id).ok()?.values.get("shape"), Some(Value::Choice(s)) if s != "group"))
+    .then_some(*id)
+}
+
 pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
     ui.spacing_mut().interact_size.y = 24.;
     ui.spacing_mut().button_padding.y = 1.;
@@ -877,11 +892,24 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 1.;
         ui.spacing_mut().button_padding.x = TAB_PAD;
-        for (i, title) in ["配置", "材質", "光と空", "撮影", "効果"]
-            .iter()
-            .enumerate()
-        {
-            ui.choose(&mut d.state.scene.panel, i, *title);
+        let shape = shape_object(d);
+        if shape.is_none() && d.state.scene.panel == 5 {
+            d.state.scene.panel = 0;
+        }
+        for (i, title) in [
+            (0, "配置"),
+            (5, "形"),
+            (1, "材質"),
+            (2, "光と空"),
+            (3, "撮影"),
+            (4, "効果"),
+        ] {
+            if i != 5 || shape.is_some() {
+                ui.choose(&mut d.state.scene.panel, i, title);
+            }
+        }
+        if d.state.scene.panel != 5 || d.state.nodes.faces != shape {
+            nodes::end_faces(d);
         }
     });
     ui.separator();
@@ -910,6 +938,12 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
         .show(ui, |ui| {
             if d.state.scene.panel == 0 {
                 calculations::settings(d, ui);
+            }
+            if d.state.scene.panel == 5 {
+                if let Some(id) = shape_object(d) {
+                    nodes::shape_settings(d, ui, id);
+                }
+                return;
             }
             if d.state.scene.panel == 4 {
                 effects::panel(d, ui, ids);
@@ -1438,6 +1472,23 @@ fn pick_glb(d: &mut Doc, old: Option<Obj>) {
         );
     });
 }
+pub(super) fn shape_choice(d: &Doc, out: &mut commands::Choices) {
+    if let Some(id) = shape_object(d) {
+        let mut words =
+            String::from("押し出し 面を押し出す 形の足し引き 合わせる 抜く 重なりだけ残す 寸法");
+        for (key, label) in [("cornerRadius", " 角の丸み"), ("detail", " 細部の量")] {
+            if registry::applies(d.displayed(), id, key) {
+                words.push_str(label);
+            }
+        }
+        out.selected("立体の形", &words, |d| {
+            d.settings_hidden = false;
+            d.show_pane(doc::Tab::Settings);
+            d.state.screen = Some("scene");
+            d.state.scene.panel = 5;
+        });
+    }
+}
 pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
     if d.state.scene.file.is_none() {
         out.run(GLB, "3d model import モデル", |d| pick_glb(d, None));
@@ -1451,6 +1502,7 @@ pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
     }
 
     let ids = selected(d);
+    shape_choice(d, out);
     for (label, shape) in SHAPES {
         out.run(
             &format!("{label}を追加"),
@@ -2206,6 +2258,15 @@ fn interact(
     } else {
         (&pic.scene, pic.cam)
     };
+    if d.state.scene.panel == 5
+        && let Some(id) = d.state.nodes.faces
+        && shape_object(d) == Some(id)
+    {
+        if pic.stamp.0 == f.render_stamp() && pic.stamp.1 == d.displayed().workspace.time {
+            nodes::face_input(d, ui, &resp, scene, f, id);
+        }
+        return;
+    }
     let m = scene.view_projection();
     let q = ui.input(|i| i.pointer.interact_pos()).unwrap_or(r.min);
     if resp.contains_pointer() && d.state.calculations.dragging() {

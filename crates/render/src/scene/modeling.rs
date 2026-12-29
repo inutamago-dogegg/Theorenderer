@@ -616,6 +616,25 @@ mod tests {
         Scene::from_frame(f, 160, 90, &HashMap::new()).unwrap()
     }
     #[test]
+    fn round_a_box_keep_its_flat_face_and_undo_once() {
+        let mut e = pair();
+        let original = picture(&e).pick_face(A, 0.5, 0.5).unwrap().1;
+        e.manual(vec![Op::Set(A.at("cornerRadius"), Value::Number(20.))])
+            .unwrap();
+        let rounded = picture(&e);
+        let (_, flat) = rounded.pick_face(A, 0.5, 0.5).unwrap();
+        assert!(
+            flat.iter()
+                .flatten()
+                .all(|v| v.z == 0.5 && v.x.abs() <= 0.301 && v.y.abs() <= 0.301)
+        );
+        let part = &rounded.parts.iter().find(|(i, _)| *i == A).unwrap().1;
+        assert!(part.mesh.iter().all(|v| pos(*v).length() < 0.73));
+        e.undo();
+        assert_eq!(picture(&e).pick_face(A, 0.5, 0.5).unwrap().1, original);
+    }
+
+    #[test]
     fn one_click_selects_the_whole_box_side_and_the_cylinder_lid() {
         let scene = picture(&pair());
         let (keys, preview) = scene.pick_face(A, 0.5, 0.5).unwrap();

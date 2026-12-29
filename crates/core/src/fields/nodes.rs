@@ -134,8 +134,8 @@ pub(super) fn fields(m: &mut Fields) {
             num(Node, "copyScale", "大きさ", "%", 100.).range(0., 1000.),
             num(Node, "copyAlpha", "濃さ", "%", 100.).range(0., 100.),
             num(Node, "copyDelay", "時間のずれ", "秒", 0.).range(-3600., 3600.),
-            text(Node, "copyName", "数の名前"),
-            num(Node, "copyValue", "名前を付けた数", "", 0.),
+            text(Node, "copyName", "値の名前"),
+            num(Node, "copyValue", "複製ごとの値", "", 0.),
             num(Node, "shiftY", "奥行き", "", 0.),
             num(Node, "lift", "高さ", "", 0.),
             field(
