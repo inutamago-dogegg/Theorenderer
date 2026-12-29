@@ -1113,8 +1113,8 @@ fn end_matches_the_last_exported_frame() {
     key(&mut h, Key::ArrowLeft);
     assert_eq!(doc(&h).displayed().workspace.time, 1.);
     click(&mut h, "書き出す");
-    for format in ["動画（MP4）", "連番（PNG）"] {
+    for format in ["動画", "連番"] {
         click(&mut h, format);
-        h.get_by_label("終わりの時刻を含めず 31 枚");
+        h.get_by_label("31");
     }
 }

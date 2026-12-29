@@ -165,7 +165,7 @@ impl View {
 impl Doc {
     pub(super) fn visit(&mut self, id: &'static str) {
         if id == "past" {
-            self.past.refresh = true;
+            self.past.open();
         }
         self.cancel_mark();
         self.cancel_region();

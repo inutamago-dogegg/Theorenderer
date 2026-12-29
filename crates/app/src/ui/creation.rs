@@ -305,7 +305,7 @@ impl Studio {
             ui.painter()
                 .rect_stroke(r.rect, 2, Stroke::new(2., RED), StrokeKind::Inside);
         }
-        let submit = submit
+        let mut submit = submit
             && (r.has_focus()
                 || r.lost_focus()
                 || self.focus
@@ -441,6 +441,9 @@ impl Studio {
                 let number = ui
                     .add_sized([61., 28.], DragValue::new(v).range(1..=99999))
                     .labelled_by(l.id);
+                if number.has_focus() || number.lost_focus() {
+                    submit = false;
+                }
                 if number.has_focus() {
                     ui.painter().rect_stroke(
                         number.rect,

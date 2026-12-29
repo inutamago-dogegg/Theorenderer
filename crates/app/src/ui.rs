@@ -892,6 +892,9 @@ impl Studio {
             ctx.request_repaint_after(Duration::from_millis(20))
         }
     }
+    const GRID_WIDTH: f32 = 1072.;
+    const CARD_GAP: f32 = 16.;
+    const GRID_INSET: f32 = 8.;
     fn home(&mut self, ui: &mut Ui) {
         preview::Load::poll(&mut self.load, &mut self.recent, ui.ctx());
         header(ui, |ui| {
@@ -903,14 +906,15 @@ impl Studio {
             .frame(
                 Frame::new()
                     .fill(Color32::from_rgb(189, 186, 178))
-                    .inner_margin(Margin::symmetric(30, 10)),
+                    .inner_margin(Margin::symmetric(30, 4)),
             )
             .show(ui, |ui| {
                 flat_controls(ui);
-                let margin = ((ui.available_width() - 1072.) * 0.5).max(0.);
+                let margin = ((ui.available_width() - Self::GRID_WIDTH) * 0.5).max(0.);
                 let columns = if self.recent.len() >= 6 { 4 } else { 3 };
-                let grid = ui.available_width().min(1072.);
-                let width = (grid - 16. * (columns - 1) as f32 - 8.) / columns as f32;
+                let grid = ui.available_width().min(Self::GRID_WIDTH);
+                let width = (grid - Self::CARD_GAP * (columns - 1) as f32 - Self::GRID_INSET)
+                    / columns as f32;
                 ui.horizontal(|ui| {
                     ui.add_space(margin);
                     ui.allocate_ui_with_layout(
@@ -942,15 +946,10 @@ impl Studio {
                         .any(|r| r.name.to_lowercase().contains(&self.search.to_lowercase()))
                 {
                     ui.label(format!("「{}」に一致する作品はありません", self.search));
-                } else if self.recent.is_empty() && !self.list_error {
-                    ui.horizontal(|ui| {
-                        ui.add_space(margin);
-                        ui.label("最近開いた作品はありません");
-                    });
                 }
                 let mut open = None;
                 let query = self.search.to_lowercase();
-                let empty = self.recent.is_empty();
+
                 let mut cards = vec![None];
                 let mut create = false;
                 for r in &mut self.recent {
@@ -960,8 +959,9 @@ impl Studio {
                         r.preview = None;
                     }
                 }
-                ui.spacing_mut().item_spacing = vec2(16., 10.);
-                let row_height = width * 9. / 16. + 64.;
+                ui.spacing_mut().item_spacing = vec2(Self::CARD_GAP, 6.);
+                let row_height = (width * 9. / 16. + 64.)
+                    .max((ui.available_height() / 3. - ui.spacing().item_spacing.y).min(240.));
                 let mut scroll = ScrollArea::vertical();
                 if self.gallery.focus.is_some() {
                     scroll = scroll.vertical_scroll_offset(0.);
@@ -981,7 +981,7 @@ impl Studio {
                                 ui.add_space(margin);
                                 for r in row {
                                     let Some(r) = r else {
-                                        let w = if empty { grid - 8. } else { width };
+                                        let w = width;
                                         let new = ui
                                             .add_sized(
                                                 [w, row_height - 6.],
@@ -1207,9 +1207,7 @@ impl Studio {
         let mut home = false;
         let mut new = false;
         outside::show(d, ui.ctx(), &self.config);
-        if export::show(d, ui.ctx(), &self.config) {
-            self.picker.start(Purpose::Copy, self.projects.clone());
-        }
+        export::show(d, ui.ctx(), &self.config);
         let mut open = false;
         if !d.solo {
             header(ui, |ui| {
@@ -1312,18 +1310,23 @@ impl Studio {
             Panel::top("save-failure").resizable(false).show(ui, |ui| {
                 flat_controls(ui);
                 ui.horizontal_wrapped(|ui| {
-                    let recovery = failed_mode == Some(Mode::Recovery);
-                    ui.colored_label(
-                        RED,
-                        if recovery {
-                            "続きを自動保存できません"
-                        } else {
-                            "作品を保存できません"
-                        },
-                    )
-                    .on_hover_text(&d.error);
+                    let reason = d
+                        .error
+                        .split('。')
+                        .find(|part| {
+                            !part.is_empty()
+                                && !part.contains("保存できません")
+                                && !part.contains("自動保存も失敗")
+                        })
+                        .unwrap_or(&d.error);
+                    let reason = if reason.contains("使用中") {
+                        "ほかの窓が使用中"
+                    } else {
+                        reason
+                    };
+                    ui.colored_label(RED, format!("保存できません　{reason}"));
                     if ui
-                        .add_enabled(!d.waiting(), Button::new("保存を再試行"))
+                        .add_enabled(!d.waiting(), Button::new("もう一度"))
                         .clicked()
                     {
                         d.write(failed_mode.unwrap_or(Mode::Save));
@@ -1389,19 +1392,6 @@ impl Studio {
                         }
                         ui.label(d.view_scale());
                         ui.separator();
-                        if d.dirty && d.screen_id() != "past" {
-                            let label = d.restore_label();
-                            let response = ui.add_enabled(
-                                !d.waiting(),
-                                Button::new(RichText::new(label).color(WHITE))
-                                    .fill(Color32::from_gray(66)),
-                            );
-                            #[cfg(feature = "replay")]
-                            replay::mark("restore", &response);
-                            if response.clicked() {
-                                d.restore()
-                            }
-                        }
                         if shelf_error {
                             return;
                         }
@@ -1471,15 +1461,14 @@ impl Studio {
                     return;
                 }
                 Dialog::Open => {
-                    ui.heading("作品フォルダを開く");
-                    let label = self
-                        .missing
-                        .as_ref()
-                        .map(|(_, name)| {
-                            format!("「{}」の場所を指定し直す", fitted(ui, name, 220., 13.))
-                        })
-                        .unwrap_or_else(|| "作品フォルダを選ぶ".into());
-                    if primary(ui, &label).clicked() {
+                    let label = if let Some((_, name)) = &self.missing {
+                        ui.heading(format!("「{name}」が見つかりません"));
+                        "場所を選ぶ"
+                    } else {
+                        ui.heading("作品フォルダを開く");
+                        "作品フォルダを選ぶ"
+                    };
+                    if primary(ui, label).clicked() {
                         self.pick_open()
                     }
                 }
@@ -1533,7 +1522,11 @@ impl Studio {
                 }
                 Dialog::Commands => self.commands(ui),
             }
-            if !self.error.is_empty() {
+            if !self.error.is_empty()
+                && !(kind == Dialog::Open
+                    && self.missing.is_some()
+                    && self.error.contains("が見つかりません"))
+            {
                 ui.colored_label(RED, &self.error);
             }
             if self.dialog == Some(kind)

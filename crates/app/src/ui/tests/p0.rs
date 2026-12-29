@@ -34,7 +34,7 @@ fn management_create_and_missing() {
     h.run_steps(4);
     assert!(h.state().error.contains("見つかりません"));
     h.state_mut().picker.answers.push_back(Some(new.clone()));
-    click(&mut h, "「あさ」の場所を指定し直す");
+    click(&mut h, "場所を選ぶ");
     assert_eq!(h.state().recent.len(), 1);
     assert_eq!(doc(&h).path, new);
 }
@@ -256,6 +256,7 @@ fn restore_undo_even_after_exit_and_corrupt_fallback() {
     stroke(&mut h);
     idle(&mut h);
     assert_eq!(pixel(&h), 0);
+    click(&mut h, "前の形");
     let label = doc(&h).restore_label();
     click(&mut h, &label);
     assert_eq!(pixel(&h), 255);
@@ -331,6 +332,7 @@ fn crash_and_recover() {
     h.state_mut().open(dir.clone());
     h.run_steps(5);
     assert_eq!(h.state().dialog, None);
+    click(&mut h, "前の形");
     h.get_by_label(&doc(&h).restore_label());
     assert_eq!(doc(&h).editor.project().layers()[0].pixel(160, 100)[3], 255);
     assert_eq!(storage::open(&dir).unwrap(), p);
@@ -490,7 +492,8 @@ fn shots() {
             }
             if name == "empty" {
                 let heading = h.get_by_label("最近開いた作品").rect().left();
-                let empty = h.get_by_label("最近開いた作品はありません").rect().left();
+                assert!(h.query_by_label("最近開いた作品はありません").is_none());
+                let empty = h.get_by_label("新しい作品").rect().left();
                 assert_eq!(heading, empty);
                 println!("scale={scale} heading={heading} empty={empty}");
             }
@@ -933,8 +936,9 @@ fn review_cards() {
             let mut bytes = 0;
             for (_, id) in &ids {
                 let t = renderer.texture(id).unwrap().texture.as_ref().unwrap();
-                assert_eq!(t.width(), (254. * scale) as u32);
-                assert_eq!(t.height(), (142.875 * scale).ceil() as u32);
+                let width = (Studio::GRID_WIDTH - 3. * Studio::CARD_GAP - Studio::GRID_INSET) / 4.;
+                assert_eq!(t.width(), (width * scale).ceil() as u32);
+                assert_eq!(t.height(), (width * 9. / 16. * scale).ceil() as u32);
                 bytes += t.width() * t.height() * 4;
             }
             println!(
@@ -942,7 +946,8 @@ fn review_cards() {
                 ids.len(),
                 ids.iter().map(|v| v.0).collect::<Vec<_>>()
             );
-            assert!(!ids.is_empty() && ids.len() <= 20);
+            assert!(!ids.is_empty() && ids.len() <= 12);
+            assert!(bytes <= 4 * 1024 * 1024);
             if n == 0 {
                 assert_eq!(ids[0].0, 0);
                 first = Some(ids[0].1);
@@ -1479,6 +1484,25 @@ fn new_enter_and_number() {
     assert!(doc(&h).editor.can_undo());
 }
 #[test]
+fn enter_confirms_width_without_creating_project() {
+    let base = root();
+    let mut h = harness(&base);
+    form(&mut h);
+    for _ in 0..8 {
+        key(&mut h, Key::Tab);
+    }
+    assert!(h.query_all_by_label("幅（px）").any(|n| n.is_focused()));
+    enter_text(&mut h, "320");
+    key(&mut h, Key::Enter);
+    assert_eq!(h.state().width, 320);
+    assert_eq!(h.state().dialog, Some(Dialog::New));
+    assert!(h.state().creating.is_none() && h.state().doc.is_none());
+    click(&mut h, "「作品1」を作成");
+    wait(&mut h, |s| s.doc.is_some());
+    assert_eq!(doc(&h).editor.project().size().0, 320);
+}
+
+#[test]
 fn new_locations() {
     let base = root();
     let mut h = harness(&base);
@@ -1938,6 +1962,7 @@ fn audit_names_and_status() {
     let label = doc(&h).restore_label();
     assert!(label.contains(&date()[..10]));
     stroke(&mut h);
+    click(&mut h, "前の形");
     h.get_by_label(&label);
     idle(&mut h);
     assert!(doc(&h).status.is_empty());
@@ -1950,6 +1975,7 @@ fn audit_names_and_status() {
         h.query_by_label(shortcut!("", "Zで続きに戻れます"))
             .is_none()
     );
+    click(&mut h, "作品に戻る");
     key(&mut h, Key::Tab);
     h.get_by_label("Tabで戻す");
     key(&mut h, Key::Tab);

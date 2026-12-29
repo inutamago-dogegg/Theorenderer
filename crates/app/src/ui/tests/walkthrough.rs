@@ -875,9 +875,9 @@ fn one_picture_roundtrip() {
     assert_eq!(doc(&h).editor.project().layers(), drawn.layers());
     assert_eq!(doc(&h).editor.project().motion_keys(), drawn.motion_keys());
     click(&mut h, "書き出す");
-    click(&mut h, "動画（MP4）");
-    h.get_by_label("終わりの時刻を含めず 186 枚");
-    click(&mut h, "動画を書き出す");
+    click(&mut h, "動画");
+    h.get_by_label("186");
+    click(&mut h, "書き出す");
     let start = Instant::now();
     while doc(&h).export.label() == "書き出し中" {
         assert!(start.elapsed() < Duration::from_secs(600));
@@ -994,7 +994,7 @@ fn one_picture_roundtrip() {
         assert!(frame(&h, t) == picture, "{t}秒の絵が変わった");
     }
     click(&mut h, "書き出す");
-    click(&mut h, "連番（PNG）");
+    click(&mut h, "連番");
     h.get_by_label("作品は6.2秒まであります");
     h.set_size(vec2(860., 600.));
     h.step();
@@ -1004,7 +1004,7 @@ fn one_picture_roundtrip() {
         Value::Vec2([start, 186. / 30.])
     );
     let count = ((6.2 - start) * 30. - 1e-9).ceil() as u32;
-    h.get_by_label(&format!("終わりの時刻を含めず {count} 枚"));
+    h.get_by_label(&count.to_string());
 }
 
 pub(super) fn rgb_error(decoded: &image::RgbaImage, picture: &[u8]) -> u64 {
