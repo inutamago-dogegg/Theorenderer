@@ -142,6 +142,12 @@ fn insert(d: &mut Doc, item: Item, replace: Option<Obj>) {
 pub(super) fn insert_generated(d: &mut Doc, item: Item, ops: Vec<Op>) {
     insert_with(d, item, None, ops, false)
 }
+#[cfg(feature = "replay")]
+pub(super) fn brush_trial(d: &mut Doc) {
+    primitive(d, "箱", "box", None);
+    d.activate(REG.tools.iter().find(|t| t.key == Key::B).unwrap());
+    d.state.drawing.surface.enabled = true;
+}
 fn primitive(d: &mut Doc, label: &str, shape: &str, replace: Option<Obj>) {
     let p = d.editor.project();
     let item = Item::new(p.next_id(Kind::Object), Some(p.selected_stage()))
@@ -236,6 +242,36 @@ fn behind_drawing(p: &Project, mut index: usize) -> Option<usize> {
     }
 }
 
+fn rebind_lines(p: &Project, id: Obj, ops: &mut Vec<Op>) -> Result<(), String> {
+    use render::scene::surface;
+    let mut paints = p
+        .items(Kind::Paint)
+        .filter(|i| i.link("object") == Some(id) && i.values.contains_key("faceLines"))
+        .peekable();
+    if paints.peek().is_none() {
+        return Ok(());
+    }
+    let pose = |project: &Project| -> Result<Scene, String> {
+        let mut cache = theo_core::Cache::default();
+        let f = theo_core::evaluate(
+            project,
+            project.selected_stage(),
+            p.workspace.time.into(),
+            &mut cache,
+        )?;
+        surface::scene(project, f).map_err(|e| e.to_string())
+    };
+    let mut after = theo_core::Editor::new(p.clone());
+    after.manual(ops.clone())?;
+    let before = pose(p)?;
+    let next = pose(after.project())?;
+    for item in paints {
+        let (op, _) =
+            surface::lines::rebind(item, &before, &next, 0.01).map_err(|e| e.to_string())?;
+        ops.push(op);
+    }
+    Ok(())
+}
 fn insert_with(
     d: &mut Doc,
     mut item: Item,
@@ -271,6 +307,13 @@ fn insert_with(
                     },
                 ))
             }
+        }
+        if item.link("model").is_some() {
+            ops.push(Op::Set(old.at("useMorph"), Value::Bool(true)));
+        }
+        if let Err(e) = rebind_lines(p, old, &mut ops) {
+            d.error = e;
+            return;
         }
         apply(d, ops, vec![old]);
         return;
@@ -404,6 +447,7 @@ fn model_object(p: &Project, asset: Obj, title: &str) -> Item {
     Item::new(p.next_id(Kind::Object), Some(p.selected_stage()))
         .with("name", Value::Text(title.into()))
         .with("shape", Value::Choice("glb".into()))
+        .with("useMorph", Value::Bool(true))
         .with("model", Value::Ref(Some(asset)))
 }
 fn place_asset(d: &mut Doc, input: incoming::Input, old: Option<Obj>) {
@@ -719,8 +763,11 @@ pub(super) fn escape(d: &mut Doc) {
 }
 const NEED_OBJECT: &str = "動かす物を追加";
 
+pub(super) fn end_drag(d: &mut Doc) {
+    d.state.scene.drag = None;
+}
 pub(super) fn activate(d: &mut Doc, mode: usize) {
-    d.cancel_mark();
+    d.finish_field_change();
     d.state.drawing.drag = None;
     d.state.scene.mode = mode;
     if d.displayed()
@@ -788,6 +835,9 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
             eframe::egui::containers::scroll_area::ScrollBarVisibility::AlwaysVisible,
         )
         .show(ui, |ui| {
+            if d.state.scene.panel == 0 {
+                calculations::settings(d, ui);
+            }
             if d.state.scene.panel == 4 {
                 effects::panel(d, ui, ids);
                 return;
@@ -949,6 +999,24 @@ pub(super) fn needs_reveal(d: &Doc) -> bool {
     d.state.scene.scroll || selected(d).last().copied() != d.state.scene.listed_object
 }
 
+fn object_columns(row: Rect, depth: usize) -> (Rect, Rect) {
+    let indent = (depth.min(5) as f32 * 12.).min((row.width() - 148.).max(0.));
+    let center = row.left_center() + vec2(78. + indent, 0.);
+    let toggle = Rect::from_center_size(center, Vec2::splat(24.));
+    let name = Rect::from_min_max(pos2(center.x + 22., row.top()), row.max);
+    (toggle, name)
+}
+
+#[test]
+fn object_names_follow_the_layer_thumbnail_and_leave_room_to_unfold() {
+    let row = Rect::from_min_size(Pos2::ZERO, vec2(220., 30.));
+    let (toggle, name) = object_columns(row, 0);
+    let (nested, child) = object_columns(row.translate(vec2(0., 30.)), 1);
+    assert_eq!(name.left(), 60. + 36. + 4.);
+    assert!(toggle.right() <= name.left() && nested.right() <= child.left());
+    assert!(name.left() < child.left() && row.right() >= child.right());
+}
+
 pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
     let ids = roots(d);
     let can_group = !ids.is_empty() && ids.iter().all(|x| x.0 == Kind::Object);
@@ -1051,11 +1119,12 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
                 }
             }
         }
-        let x = 75. + (path.len() - 1).min(5) as f32 * 9.;
+        // 目と鍵の右から親の縮小図一つ分を取り、組と物で同じ名前の列を使う。
+        let (toggle_rect, name_rect) = object_columns(rect, path.len() - 1);
         if parents.contains(&id) {
             let folded = d.state.scene.folded.contains(&id);
             let toggle = ui.place(
-                Rect::from_center_size(at + vec2(x, 0.), vec2(22., 22.)),
+                toggle_rect,
                 Button::new(if folded { "▶" } else { "▼" }).frame(false),
             );
             let label = format!("{}を{}", title, if folded { "開く" } else { "畳む" });
@@ -1087,7 +1156,7 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
             }
             right -= 25.;
         }
-        let text_at = at + vec2(x + 18., 0.);
+        let text_at = name_rect.left_center();
         painter.text(
             text_at,
             Align2::LEFT_CENTER,
@@ -1096,7 +1165,10 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
             DARK,
         );
         let r = ui.interact(
-            Rect::from_min_max(rect.min + vec2(x + 12., 0.), pos2(right, rect.bottom())),
+            Rect::from_min_max(
+                pos2(toggle_rect.right(), rect.top()),
+                pos2(right, rect.bottom()),
+            ),
             ui.scope_id().with(("object", id)),
             Sense::click(),
         );
@@ -1122,7 +1194,11 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
             d.state.screen = Some("scene");
             d.select(vec![id]);
         }
+        calculations::drop_on(d, ui, &r, id);
         r.context_menu(|ui| {
+            if let Some(node) = calculations::source(d, &[id]) {
+                calculations::menu(d, ui, node);
+            }
             let mut draft = title.clone();
             if registry::draft(
                 ui,
@@ -1157,6 +1233,9 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
             }
         });
         r.on_hover_text(title);
+        if !d.state.scene.folded.contains(&id) {
+            d.face_row(ui, id);
+        }
     }
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.;
@@ -2032,10 +2111,28 @@ fn interact(
     };
     let m = scene.view_projection();
     let q = ui.input(|i| i.pointer.interact_pos()).unwrap_or(r.min);
+    if resp.contains_pointer() && d.state.calculations.dragging() {
+        let uv = (q - r.min) / r.size();
+        if let Some(id) = scene.pick(uv.x, uv.y) {
+            calculations::drop_on(d, ui, &resp, id);
+        }
+    }
+    if let Some(node) = calculations::source(d, &d.state.selection) {
+        resp.context_menu(|ui| calculations::menu(d, ui, node));
+    }
     let start = ui.input(|i| i.pointer.press_origin()).unwrap_or(q);
     let mods = ui.input(|i| i.modifiers);
     let ids = roots(d);
     let c = center(f, &ids);
+    if let Some(id) = d.state.calculations.invalid.filter(|id| ids.contains(id)) {
+        ui.painter().text(
+            project(m, r, center(f, &[id])),
+            Align2::CENTER_CENTER,
+            "×",
+            FontId::proportional(24.),
+            RED,
+        );
+    }
     let eye = cam.w_axis.truncate();
     let focus = d
         .state

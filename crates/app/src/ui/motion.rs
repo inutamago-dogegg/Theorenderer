@@ -5,12 +5,14 @@ use theo_core::{Addr, Curve, Key as Point, Kind, Op, Time, Value, fields::lookup
 mod path;
 pub(super) use path::layer_point;
 mod beats;
+pub(super) mod fixed;
 mod tracks;
 pub(super) use tracks::picture_end;
 use tracks::*;
 pub(super) use tracks::{add_motion, additions};
 #[derive(Default)]
 pub struct State {
+    fixed: fixed::State,
     pub open: bool,
     auto: bool,
     #[cfg(test)]
@@ -41,6 +43,9 @@ struct PosePreview {
 }
 
 pub(super) fn pose(d: &Doc) -> Option<&Project> {
+    if let Some(p) = fixed::preview(d) {
+        return Some(p);
+    }
     let m = &d.state.motion;
     let preview = m.pose.as_ref()?;
     let current = d.editor.project();
@@ -69,6 +74,10 @@ pub(super) fn register(r: &mut Registry) {
     })
 }
 pub(super) fn save(d: &Doc, l: &mut serde_json::Value) {
+    let m = &d.state.motion;
+    if !m.beat_name.is_empty() || !m.pose_name.is_empty() {
+        l["motionNames"] = serde_json::json!((&m.beat_name, &m.pose_name));
+    }
     l["motionView"] = serde_json::json!(d.state.motion.view);
     if let Some(range) = d.state.motion.range {
         l["repeat"] = serde_json::json!(range)
@@ -85,6 +94,7 @@ pub(super) fn duration(p: &Project) -> f64 {
 }
 pub(super) fn seek(d: &mut Doc, time: f64) {
     d.editor.workspace().time = time.max(0.);
+    fixed::sync_time(d);
     d.state.motion.anchor = None;
     d.refresh = true;
 }
@@ -146,6 +156,8 @@ pub(super) fn keyboard(d: &mut Doc, id: &str) {
     }
 }
 pub(super) fn tick(d: &mut Doc, ui: &Ui) {
+    fixed::sync_time(d);
+    fixed::poll(d, ui);
     if d.state.motion.pose.is_some() && pose(d).is_none() {
         d.state.motion.pose = None;
         d.refresh = true;
@@ -179,6 +191,7 @@ pub(super) fn tick(d: &mut Doc, ui: &Ui) {
     let next = a + frame / f;
     if t != next {
         d.editor.workspace().time = next;
+        fixed::sync_time(d);
         d.refresh = true
     }
     ui.ctx()
@@ -293,12 +306,18 @@ pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
     }
 }
 fn record_button(m: &mut State, ui: &mut Ui, color: Color32) {
-    let record = ui.allocate_response(vec2(24., 23.), Sense::click());
+    let record = ui.allocate_response(vec2(24., 24.), Sense::click());
     record.widget_info(|| WidgetInfo::labeled(Role::Button, true, "自動記録"));
     ui.painter()
         .circle_filled(record.rect.center(), 5.5, if m.auto { RED } else { color });
     if record.on_hover_text("自動記録").clicked() {
         auto(m);
+    }
+}
+fn close_timeline(d: &mut Doc) {
+    d.state.motion.drag = None;
+    if !d.warping() && !d.previewing_range() {
+        d.finish_field_change();
     }
 }
 pub(super) fn toggle(d: &mut Doc, ui: &mut Ui) {
@@ -318,7 +337,11 @@ pub(super) fn toggle(d: &mut Doc, ui: &mut Ui) {
         .clicked()
     {
         m.open = !m.open;
+        if !m.open {
+            close_timeline(d);
+        }
     }
+    let m = &mut d.state.motion;
     if !m.open {
         record_button(m, ui, WHITE);
     }
@@ -495,7 +518,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
                     ("次のキー", "next-key", Some(Key::K)),
                     ("終わり", "end", Some(Key::End)),
                 ] {
-                    let hit = ui.allocate_response(vec2(24., 23.), Sense::click());
+                    let hit = ui.allocate_response(vec2(24., 24.), Sense::click());
                     let c = hit.rect.center();
                     let painter = ui.painter();
                     if hit.hovered() {
@@ -574,7 +597,20 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
                 {
                     seek(d, t)
                 }
-                ui.label(format!("{} コマ", (t * f).round() as i64));
+                let mut frame = (t * f).round() as i64;
+                let last = (duration(d.editor.project()) * f - 1e-9).ceil().max(1.) as i64 - 1;
+                if ui
+                    .add(crate::ui::widgets::number(
+                        "現在のコマ",
+                        DragValue::new(&mut frame)
+                            .range(0..=last)
+                            .clamp_existing_to_range(false)
+                            .suffix(" コマ"),
+                    ))
+                    .changed()
+                {
+                    seek(d, frame as f64 / f);
+                }
                 ui.separator();
                 record_button(&mut d.state.motion, ui, DARK);
                 if motion_toggle(ui, &mut d.state.motion.options, "長さと繰り返し") {
@@ -604,7 +640,9 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
                     }
                 });
             });
-            if d.state.motion.beats {
+            if d.state.motion.fixed.editing() {
+                fixed::tools(d, ui)
+            } else if d.state.motion.beats {
                 beats::tools(d, ui)
             } else if d.state.motion.view.open {
                 path::tools(d, ui)
@@ -973,4 +1011,30 @@ pub(super) fn edit_values(d: &mut Doc, ops: Vec<Op>, auto: bool) -> Option<Vec<O
         }
     }
     Some(result)
+}
+
+#[test]
+fn hiding_the_timeline_mid_move_keeps_the_key_and_unplaced_names() {
+    let p = Project::new("光".into(), 64, 64).unwrap();
+    let addr = p.layers()[0].uid().at("opacity");
+    let mut d = Doc::new(crate::ui::tests::root().join("光"), p, false);
+    d.apply_ops(vec![Op::PutKey(Point::new(
+        0,
+        addr.clone(),
+        0.0.into(),
+        Value::Number(80.),
+    ))]);
+    let keys = d.editor.project().keys(&addr).to_vec();
+    tracks::transform(&mut d, keys, 1., None, false, true, false);
+    d.state.motion.beat_name = "沈む".into();
+    d.state.motion.pose_name = "伸び".into();
+    close_timeline(&mut d);
+    assert_eq!(d.editor.project().keys(&addr)[0].time.seconds(), 1.);
+    let mut layout = serde_json::json!({});
+    save(&d, &mut layout);
+    let m = State::load(&layout);
+    assert_eq!(m.beat_name, "沈む");
+    assert_eq!(m.pose_name, "伸び");
+    d.history(true);
+    assert_eq!(d.editor.project().keys(&addr)[0].time.seconds(), 0.);
 }

@@ -30,7 +30,7 @@ pub(super) fn theme(v: &mut Visuals) {
     let ink = gray(25, 252);
     v.override_text_color = None;
     v.button_frame = true;
-    v.disabled_alpha = 0.90;
+    v.disabled_alpha = 0.60;
     v.weak_text_color = Some(gray(66, 205));
     v.widgets.noninteractive.fg_stroke.color = gray(54, 222);
     v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
@@ -58,6 +58,26 @@ pub(super) fn dark(ui: &mut Ui) {
     let mut v = Visuals::dark();
     theme(&mut v);
     *ui.visuals_mut() = v;
+}
+
+// 設定やレイヤーと同じ地、文字、左右の余白。中身だけをスクロールする。
+pub(super) fn overlay_pane(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        ui.add_space(TAB_PAD);
+        ui.label(title);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let name = format!("「{title}」を閉じる");
+            let close = ui.add_sized([24., 24.], Button::new("×"));
+            close.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+            if close.on_hover_text(name).clicked() {
+                ui.close_kind(UiKind::Window);
+            }
+        });
+    });
+    ui.separator();
+    ScrollArea::vertical().show(ui, |ui| {
+        Frame::new().inner_margin(8).show(ui, body);
+    });
 }
 
 const PRIMARY: Color32 = Color32::from_gray(68);
@@ -158,6 +178,10 @@ fn distinguish_values_actions_and_choices_on_both_surfaces() {
     use egui_kittest::{Harness, kittest::Queryable};
 
     fn readable(fg: Color32, bg: Color32) {
+        contrast(fg, bg, 4.5);
+    }
+    // 押せない物は、読めて、押せる物より薄い。
+    fn contrast(fg: Color32, bg: Color32, least: f32) {
         fn luminance(c: Color32) -> f32 {
             let [r, g, b, _] = Rgba::from(c).to_array();
             0.2126 * r + 0.7152 * g + 0.0722 * b
@@ -165,7 +189,7 @@ fn distinguish_values_actions_and_choices_on_both_surfaces() {
         let a = luminance(fg);
         let b = luminance(bg);
         assert!(
-            (a.max(b) + 0.05) / (a.min(b) + 0.05) >= 4.5,
+            (a.max(b) + 0.05) / (a.min(b) + 0.05) >= least,
             "{fg:?} / {bg:?}"
         );
     }
@@ -201,11 +225,9 @@ fn distinguish_values_actions_and_choices_on_both_surfaces() {
                         );
                         readable(v.selection.stroke.color, v.selection.bg_fill);
                         readable(Color32::WHITE, PRIMARY);
-                        readable(
-                            PRIMARY.lerp_to_gamma(Color32::WHITE, v.disabled_alpha),
-                            surface.lerp_to_gamma(PRIMARY, v.disabled_alpha),
-                        );
-                        readable(surface.lerp_to_gamma(ink, v.disabled_alpha), surface);
+                        let off = surface.lerp_to_gamma(PRIMARY, v.disabled_alpha);
+                        contrast(off.lerp_to_gamma(Color32::WHITE, v.disabled_alpha), off, 2.);
+                        contrast(surface.lerp_to_gamma(ink, v.disabled_alpha), surface, 3.);
                         ui.set_min_width(440.);
                         ui.horizontal(|ui| {
                             ui.label("並べ方");

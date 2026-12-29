@@ -252,6 +252,18 @@ fn search(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame, origin: P
                     q.index = 0
                 }
                 let query = q.text.to_lowercase();
+                if q.start.is_none()
+                    && !query.is_empty()
+                    && "棚に入れる".contains(&query)
+                    && let Some(&id) = s.selected.first()
+                {
+                    if ui.choice(true, "棚に入れる").clicked()
+                        || ui.input(|i| i.key_pressed(Key::Enter))
+                    {
+                        s.save = Some(id);
+                    }
+                    return;
+                }
                 let list: Vec<_> = SPECS
                     .iter()
                     .filter(|sp| {
@@ -307,6 +319,10 @@ fn search(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame, origin: P
                 });
             });
         });
+    if s.save.is_some() {
+        s.search = None;
+        return;
+    }
     if let Some(sp) = picked {
         let q = s.search.take().unwrap();
         insert_spec(s, ch, f, origin, q, sp);
@@ -881,6 +897,20 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
                 color,
             })
         }
+    }
+    if bg.secondary_clicked()
+        && let Some(id) = hit
+        && !s.selected.contains(&id)
+    {
+        s.selected = Set::from([id]);
+    }
+    if let Some(&id) = s.selected.first() {
+        bg.context_menu(|ui| {
+            if ui.button("棚に入れる").clicked() {
+                s.save = Some(id);
+                ui.close();
+            }
+        });
     }
     let (pressed, down, pan, space) = ui.input(|i| {
         (

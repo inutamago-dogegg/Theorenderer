@@ -23,6 +23,26 @@ pub(super) fn register(r: &mut Registry) {
         build: gate::build,
     });
     r.row_action("nodes.drive", drive);
+    r.command(registry::Command {
+        id: "nodes.shelf",
+        name: "棚に入れる",
+        screen: None,
+        key: None,
+        run: |d| {
+            if let Some(id) = d
+                .state
+                .nodes
+                .selected
+                .first()
+                .copied()
+                .filter(|_| d.state.nodes.rect.is_some())
+            {
+                calculations::save(d, id);
+            } else if let Some(id) = calculations::source(d, &d.selection()) {
+                calculations::save(d, id);
+            }
+        },
+    });
     r.pane(tab(), "計算で動かす", draw);
 }
 pub(super) fn drive(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
@@ -77,6 +97,16 @@ pub(super) fn button(d: &mut Doc, ui: &mut Ui, a: Addr) {
         ui.button("計算で動かす")
     };
     if linked {
+        let source = d
+            .editor
+            .project()
+            .items(K::Wire)
+            .find(|w| w.address("to") == Ok(&a))
+            .and_then(|w| w.address("from").ok())
+            .map(|a| a.0);
+        if let Some(id) = source {
+            calculations::menu(d, ui, id);
+        }
         let mut edits = vec![];
         let p = d.displayed();
         for correction in p
@@ -167,6 +197,7 @@ pub(super) struct State {
     zoom: f32,
     fit: bool,
     selected: Set<KeyId>,
+    save: Option<KeyId>,
     selected_wire: Option<KeyId>,
     clip: Vec<Item>,
     drag: Option<Drag>,
@@ -538,6 +569,9 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
         d.refresh = true;
         ui.ctx().request_repaint();
     }
+    if let Some(id) = s.save.take() {
+        calculations::save(d, id);
+    }
     d.state.nodes = s;
 }
 
@@ -885,6 +919,9 @@ pub(super) fn height(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
             .iter()
             .any(|id| p.read_value(&id.at("enabled")) == Ok(Value::Bool(true)));
         if let Some((_, node)) = wire
+            && !p
+                .item(node)
+                .is_ok_and(|i| i.values.contains_key("shelfControls"))
             && p.read_value(&node.at("op")) == Ok(Value::Choice("wave".into()))
         {
             for (key, label) in [

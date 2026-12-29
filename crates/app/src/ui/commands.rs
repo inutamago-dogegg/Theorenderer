@@ -13,6 +13,7 @@ enum Action {
     Past,
     Ask,
     Outside,
+    Disconnect,
     Folder,
     CopyProject,
     DuplicateProject,
@@ -44,6 +45,7 @@ enum Action {
     Toggle,
     Move(bool),
     AddMotion(theo_core::Id, &'static str),
+    Freeze(theo_core::Id),
 }
 impl Studio {
     fn key_button(&mut self, ui: &mut Ui, id: &str, idx: usize, f2: bool) {
@@ -253,6 +255,13 @@ impl Studio {
                 "動きを追加",
             );
         }
+        if !query.is_empty()
+            && let Some(d) = &self.doc
+        {
+            for (id, label) in motion::fixed::targets(d.editor.project()) {
+                add(Freeze(id), &format!("固定　{label}"), "", "動きを固定");
+            }
+        }
         if let Some(d) = &self.doc {
             add(Export, "書き出す", "", "保存先 書き出し export かきだし");
             add(Title, "作品名を変更", "", "名前を変える 改名 rename");
@@ -260,8 +269,11 @@ impl Studio {
                 Outside,
                 "いつものAIソフトをつなぐ",
                 "",
-                "外部からの操作 接続 切断 CLI MCP",
+                "外部からの操作 接続 CLI MCP",
             );
+            if d.outside.connected() {
+                add(Disconnect, "外のAIとの接続を切る", "", "切断 接続を切る");
+            }
             add(Folder, "フォルダを表示", "", "場所");
             add(CopyProject, "別の場所にコピーを保存", "", "別名");
             if !d.waiting() {
@@ -277,9 +289,24 @@ impl Studio {
                 }
             }
             if matches!(d.screen_id(), "canvas" | "scene") {
-                add(Menu("layer-types"), "新しい層の種類", "", "追加 新しい層");
-                add(Menu("layer-more"), "選んだレイヤーの操作", "", "右クリック");
-                add(Menu("scene-add"), "立体を追加", "", "3D");
+                add(
+                    Menu("layer-types"),
+                    "新しい層の種類",
+                    "",
+                    "追加 ドット絵 文字を重ねる このコマだけ描く 立体に描く 目印を置く 錆を描く 番号を描く",
+                );
+                add(
+                    Menu("layer-more"),
+                    "選んだレイヤーの操作",
+                    "",
+                    "一緒に直す複製 切り離す このレイヤーの案を頼む",
+                );
+                add(
+                    Menu("scene-add"),
+                    "立体を追加",
+                    "",
+                    "3D 球 箱 平面 円柱 円錐 輪 光 カメラ GLB",
+                );
                 add(Light, "光を重ねる（加算）", "", "新しい層 光だけ");
                 add(Vector, "線や形を描く層を追加", "", "ベクター");
                 add(Color, "色を選ぶ", "", "色相環 色番号 パレット");
@@ -368,13 +395,14 @@ impl Studio {
             }
             for (index, row) in self.bindings.rows().iter().enumerate() {
                 let id = row.id.as_str();
-                if matches!(id, "compare.menu" | "compare.overlay")
-                    && !d.state.compare.has_variant()
+                if id == "compare.discard" && d.state.compare.current(d.editor.project()).is_none()
+                    || matches!(id, "compare.menu" | "compare.overlay")
+                        && !d.state.compare.has_variant()
                     || id == "references.rename"
                         && !d.state.references.can_rename(d.editor.project())
                     || matches!(id, "new" | "commands" | "solo" | "fit")
                     || id == "paste" && !graph && !scopes.contains(&"clipboard")
-                    || graph && !d.state.nodes.available(id)
+                    || graph && !id.starts_with("compare.") && !d.state.nodes.available(id)
                     || !graph
                         && (id == "duplicate" || id == "delete" && !scopes.contains(&"points"))
                         && scene::selected(d).is_empty()
@@ -396,7 +424,8 @@ impl Studio {
                     "{id} {} {}",
                     row.words.join(" "),
                     match id {
-                        "compare.menu" => "捨てる 印を付ける 写しを作る 案の名前を変更",
+                        "compare.discard" => "案を削除",
+                        "compare.menu" => "捨てる 先頭に固定 写しを作る 案の名前を変更",
                         "references.add" => "画像・動画・曲を選ぶ",
                         "undo" => "取消 戻る もとにもどす undo",
                         "redo" => "やり直し",
@@ -632,7 +661,7 @@ impl Studio {
                     Bound(index, graph) => d.run_key(&self.bindings.rows()[index].id, graph),
                     Restore => d.restore(),
                     PlacePhoto => d.place_photo(),
-
+                    Disconnect => d.outside.disconnect(),
                     Outside => d.outside.open = true,
                     Ask => d.state.compare.ask.open = true,
                     CopyProject => self.picker.start(Purpose::Copy, self.projects.clone()),
@@ -685,6 +714,7 @@ impl Studio {
                     Toggle => d.toggle(d.editor.project().workspace.selected),
                     Move(up) => d.move_selected(up),
                     AddMotion(id, field) => motion::add_motion(d, id.at(field)),
+                    Freeze(id) => motion::fixed::start(d, id),
                     _ => unreachable!(),
                 }
             }

@@ -2,8 +2,8 @@ use super::*;
 use serde_json::json;
 use std::{cell::Cell, sync::OnceLock};
 
-const CONDITIONS: usize = 20;
-const SHORT: [usize; 5] = [1, 4, 3, 2, 19];
+const CONDITIONS: usize = 21;
+const SHORT: [usize; 6] = [1, 4, 3, 2, 19, 20];
 const PLAIN: bool = cfg!(feature = "brush-plain");
 
 #[cfg(windows)]
@@ -195,7 +195,9 @@ impl Bench {
     fn condition(&self) -> (u32, u32, usize, u32, bool, usize) {
         let n = self.index();
         let (w, h, layers) = [(3840, 2160, 8), (3840, 2160, 1), (1920, 1080, 8)][(n / 6).min(2)];
-        if n == 19 {
+        if n == 20 {
+            (1920, 1080, 2, 12, false, 1)
+        } else if n == 19 {
             (3840, 2160, 8, 200, false, 1)
         } else if n == 18 {
             (3840, 2160, 8, 200, false, 8)
@@ -375,6 +377,7 @@ impl Bench {
         };
         let (w, h, layers, diameter, actual, batch) = self.condition();
         let masked = self.index() == 19;
+        let surface = self.index() == 20;
         let repeat = self.trial / CONDITIONS;
         if self.stage == Stage::Setup {
             if s.creating.is_some() || s.after_save {
@@ -382,12 +385,17 @@ impl Bench {
             }
             if s.doc.is_none() {
                 assert!(s.error.is_empty(), "{}", s.error);
-                let p = if masked {
+                let p = if surface {
+                    Project::new("面に描く".into(), w, h).unwrap()
+                } else if masked {
                     Project::masked_brush_scene(w, h)
                 } else {
                     Project::brush_scene(w, h, layers)
                 };
                 let mut d = Doc::new(s.projects.join(format!("waves-{}", self.trial)), p, false);
+                if surface {
+                    super::super::scene::brush_trial(&mut d);
+                }
                 d.fit();
                 d.write(Mode::Create);
                 s.creating = Some(d);
@@ -457,7 +465,7 @@ impl Bench {
             let frames: Vec<_> = self.frames.iter().map(|f| f.json(start)).collect();
             let mut output = json!({
                 "width":w,"height":h,"layers":layers,"diameter":diameter,"actual":actual,
-                "zoom":self.zoom,"batch":batch,"repeat":repeat+1,"masked":masked,"condition":self.index(),"frames":frames
+                "zoom":self.zoom,"batch":batch,"repeat":repeat+1,"masked":masked,"surface":surface,"condition":self.index(),"frames":frames
             });
             if !PLAIN {
                 output["refreshMilliHz"] = json!(RATE.get());
@@ -507,6 +515,9 @@ impl Bench {
                         d.editor.project().layers()[d.selected_index()].pixel(w / 2, h / 2),
                         "線が作品に入りませんでした"
                     );
+                }
+                if surface {
+                    assert!(d.editor.project().items(theo_core::Kind::Paint).any(|i|matches!(i.values.get("faceLines"),Some(theo_core::Value::Points(v)) if !v.is_empty())));
                 }
                 // このコマの表示時刻は次の入力で回収する。
                 self.stage = Stage::Last;

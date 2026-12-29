@@ -11,7 +11,9 @@ impl Doc {
         let layer = &p.layers()[self.selected_index()];
         let base = geo::base(p, layer);
         if self.can_reattach() {
-            out.selected(REATTACH, "reattach", |d| d.start_part_drawing("reattach"));
+            out.selected(REATTACH, "立体に描いた絵 reattach", |d| {
+                d.start_part_drawing("reattach")
+            });
         }
         if p.layers_in(layer.stage)
             .any(|l| l.content == Content::Scene3D)
@@ -76,7 +78,7 @@ impl Doc {
     }
 
     fn start_part_drawing(&mut self, mode: &'static str) {
-        self.cancel_mark();
+        self.finish_field_change();
         self.state.screen = Some("canvas");
         self.draw_tool(mode);
     }

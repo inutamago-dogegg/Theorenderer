@@ -211,9 +211,10 @@ impl Pictures {
                 if past || mode.active() && !view.panels {
                     ui.available_height()
                 } else {
-                    (ui.available_height() * 0.66)
-                        .min(ui.available_height() - 144.)
-                        .max(96.)
+                    let editable = matches!(id, Source::Item(key) if p.variant(key)
+                        .is_ok_and(|v| v.history.is_empty() && v.batch.origin == Origin::Screen));
+                    let row = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+                    (ui.available_height() - row * if editable { 4.5 } else { 3.5 } - 10.).max(96.)
                 },
             ),
             Sense::drag(),
@@ -382,7 +383,7 @@ impl Pictures {
                 && p.variant(key)
                     .is_ok_and(|v| v.history.is_empty() && v.batch.origin == Origin::Screen)
             {
-                paint.hline(band.x_range(), band.bottom() - 1., (1., RED));
+                paint.rect_stroke(clip, 0., Stroke::new(1., RED), StrokeKind::Inside);
             }
             paint.text(
                 band.center(),

@@ -118,6 +118,14 @@ impl Doc {
             self.cancel_preview();
         }
     }
+    /// 直前に移した所を取り消す時は、囲みも元の場所へ戻す。
+    pub(in crate::ui) fn moved_from(&self) -> Option<Region> {
+        let t = self.state.drawing.area.previous.as_ref()?;
+        (t.revision == self.editor.project().revision).then(|| t.area.clone())
+    }
+    pub(in crate::ui) fn return_area(&mut self, area: Region) {
+        self.set_area(Some(area));
+    }
     fn check_area_size(&mut self) {
         if self
             .editor
@@ -211,7 +219,7 @@ impl Doc {
             moved: None,
         });
     }
-    fn decide_warp(&mut self) {
+    pub(in crate::ui) fn decide_warp(&mut self) {
         if !self.previewing() {
             self.cancel_region();
             return;
