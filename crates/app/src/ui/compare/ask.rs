@@ -173,6 +173,10 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
 }
 impl Ask {
     #[cfg(test)]
+    pub(in crate::ui) fn stopped_with(&self, message: &str) -> bool {
+        self.job.is_none() && self.pending.is_none() && self.message == message
+    }
+    #[cfg(test)]
     pub(in crate::ui) fn confirmed_picture(&self) -> Option<bool> {
         self.picture.confirmed()
     }

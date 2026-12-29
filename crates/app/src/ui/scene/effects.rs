@@ -210,11 +210,9 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
         });
         ui.separator();
     }
-    if d.state.scene.side {
-        if ui.button("完成画面で効果を見る").clicked() {
-            d.state.scene.side = false;
-            d.state.scene.last = None;
-        }
+    if d.state.scene.side && ui.button("完成画面で効果を見る").clicked() {
+        d.state.scene.side = false;
+        d.state.scene.last = None;
     }
     for (title, group) in GROUPS {
         let choices = group

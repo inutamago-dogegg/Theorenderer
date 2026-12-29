@@ -527,7 +527,10 @@ impl Doc {
                         e.to_string()
                     } else if *mode == Mode::Recovery && self.error.contains("を保存できません")
                     {
-                        format!("「{title}」の保存と自動保存に失敗しました。{}", reason(&e))
+                        format!(
+                            "「{title}」を保存できません。自動保存も失敗しています。{}",
+                            reason(&e)
+                        )
                     } else {
                         format!(
                             "{what}。{}",
