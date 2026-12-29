@@ -265,6 +265,14 @@ impl State {
                         }
                         let selected = self.active == Some(id);
                         let tab = ui.choice(selected, title);
+                        if selected {
+                            ui.painter().rect_stroke(
+                                tab.rect,
+                                3,
+                                Stroke::new(1.5, ui.visuals().text_color()),
+                                StrokeKind::Inside,
+                            );
+                        }
                         let menu_id = Popup::default_response_id(&tab);
                         let rename = selected && std::mem::take(&mut self.menu_requested);
                         if rename {
@@ -323,7 +331,7 @@ impl State {
                                 }
                                 ui.close();
                             }
-                            let discard = ui.button("捨てる");
+                            let discard = ui.add(Button::new("捨てる").frame(false));
                             #[cfg(feature = "replay")]
                             replay::mark("捨てる", &discard);
                             if discard.clicked() {
@@ -764,7 +772,7 @@ impl State {
             };
             let accept = ui.add_enabled(
                 selected || !all.is_empty(),
-                crate::ui::widgets::primary_button(label),
+                crate::ui::widgets::primary_button(label).min_size(vec2(96., 28.)),
             );
             #[cfg(feature = "replay")]
             crate::ui::replay::mark(label, &accept);

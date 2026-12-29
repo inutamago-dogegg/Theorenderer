@@ -585,6 +585,7 @@ impl Doc {
         let mut color = line.ink.color;
         let ink = ui.color_edit_button_srgba_unmultiplied(&mut color);
         ink.widget_info(|| WidgetInfo::labeled(Role::Button, true, "線の色"));
+        ink.on_hover_text("線の色");
         let mut width = line.points[0].width;
         let resized = line_width(ui, &mut width);
         if resized || color != line.ink.color {
@@ -698,12 +699,6 @@ impl Doc {
         }
         if !l.style.cut && !l.style.unite {
             ui.horizontal_wrapped(|ui| {
-                let mut width = l.points[0].width;
-                if line_width(ui, &mut width) {
-                    for pt in &mut l.points {
-                        pt.width = width
-                    }
-                }
                 ui.checkbox(&mut l.style.square, "四角い筆先");
                 if l.closed {
                     let mut fill = l.fill.is_some();
@@ -723,7 +718,9 @@ impl Doc {
             let color = |ui: &mut Ui, label: &str, c: &mut [u8; 4], name: &mut String| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(label);
-                    ui.color_edit_button_srgba_unmultiplied(c);
+                    if label == "塗り" {
+                        ui.color_edit_button_srgba_unmultiplied(c);
+                    }
                     if ui.button("描画色を使う").clicked() {
                         c[..3].copy_from_slice(&brush)
                     }

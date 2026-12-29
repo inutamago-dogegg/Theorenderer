@@ -96,6 +96,18 @@ fn ask_landscape(hide_layer: bool) {
             h.set_size(vec2(width, height));
             h.run_steps(8);
             assert!(doc(h).state.compare.ask.open);
+            if name == "ask" {
+                let header = h.get_by_label("送るものを選ぶ").rect();
+                let input = h.get_by_label("どう変えてみたい？").rect();
+                let send = h.get_by_label("Codex に頼む").rect();
+                let window = Rect::from_min_size(Pos2::ZERO, vec2(width, height));
+                assert!(
+                    [header, input, send]
+                        .iter()
+                        .all(|r| window.contains_rect(*r))
+                );
+                assert!(header.bottom() <= input.top() && input.bottom() <= send.top());
+            }
             let name = format!("{name}{}", if hide_layer { "-two-edits" } else { "" });
             let file = shots.join(format!("{name}{suffix}.png"));
             drain(h);
@@ -413,6 +425,37 @@ fn retry_and_paste_after_service_failure() {
     scroll_click(&mut h, "返事を案にする");
     h.get_by_label("本編と並べる");
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 255);
+}
+
+#[test]
+fn narrow_request_can_remove_one_of_many_layers_from_the_count() {
+    use theo_core::{Content, FIRST, Id, Kind, Layer, Op};
+    let mut h = ready();
+    h.set_size(vec2(860., 600.));
+    let d = h.state_mut().doc.as_mut().unwrap();
+    for (index, title) in ["遠くの海に映る光", "手前の波に映る光", "砂浜に落ちる影"]
+        .into_iter()
+        .enumerate()
+    {
+        let layer = Layer::screen(
+            index as u64 + 2,
+            FIRST,
+            title.into(),
+            Content::Vector(Vec::new()),
+        );
+        d.apply_ops(vec![Op::Layer(Box::new(layer), index + 1)]);
+    }
+    d.select((1..=4).map(|n| Id(Kind::Layer, n)));
+    click(&mut h, "AIに頼む");
+    let title = h.get_by_label("送るものを選ぶ").rect();
+    let count = h.get_by_label("ほか3つ").rect();
+    assert!(title.right() <= count.left() && count.right() <= 860.);
+    assert!(title.y_range().contains(count.center().y));
+    click(&mut h, "ほか3つ");
+    scroll_click(&mut h, "砂浜に落ちる影");
+    scroll_click(&mut h, "送るものを閉じる");
+    h.get_by_label("ほか2つ");
+    assert_eq!(doc(&h).selection().len(), 4);
 }
 
 #[test]

@@ -538,12 +538,79 @@ impl Ask {
             "送るものを選ぶ"
         };
         ui.horizontal(|ui| {
-            let more = ui.button("…").accessible_name(options_name);
-            if more.on_hover_text(options_name).clicked() {
+            let more = ui.button("送る物").accessible_name(options_name);
+            let mut toggle = more.on_hover_text(options_name).clicked();
+            let included = self
+                .draft
+                .as_ref()
+                .filter(|c| {
+                    c.revision == d.revision
+                        && c.stage == p.selected_stage()
+                        && if self.whole {
+                            c.scope.is_empty()
+                        } else {
+                            !selection.is_empty()
+                                && selection.is_subset(&c.scope)
+                                && c.scope
+                                    .difference(&selection)
+                                    .all(|id| id.0 == Kind::Binding)
+                        }
+                })
+                .map_or(&selection, |c| &c.draft.included);
+            let items: Vec<_> = included
+                .iter()
+                .filter(|id| !self.omitted.contains(*id))
+                .map(|&id| name(p, id))
+                .collect();
+            let mut summary = items.join("、");
+            let use_target =
+                (self.whole && self.omitted.is_empty()) || (!self.whole && selection.is_empty());
+            if use_target {
+                summary = target.to_owned();
+            }
+            let font = TextStyle::Body.resolve(ui.style());
+            let compact = items.len() > 1
+                && !use_target
+                && ui
+                    .painter()
+                    .layout_no_wrap(summary.clone(), font, ui.visuals().text_color())
+                    .size()
+                    .x
+                    > ui.available_width();
+            if compact {
+                let count = format!("ほか{}つ", items.len() - 1);
+                let font = TextStyle::Button.resolve(ui.style());
+                let width = ui.available_width()
+                    - (ui
+                        .painter()
+                        .layout_no_wrap(count.clone(), font, ui.visuals().text_color())
+                        .size()
+                        .x
+                        + 2. * ui.spacing().button_padding.x
+                        + ui.spacing().item_spacing.x
+                        + 4.);
+                let caption = items[0].as_str();
+                toggle |= ui
+                    .add_sized(
+                        [width.max(1.), 22.],
+                        Label::new(caption).truncate().sense(Sense::click()),
+                    )
+                    .on_hover_text(caption)
+                    .clicked();
+                toggle |= ui.button(count).on_hover_text(options_name).clicked();
+            } else {
+                toggle |= ui
+                    .add(
+                        Label::new(summary.as_str())
+                            .truncate()
+                            .sense(Sense::click()),
+                    )
+                    .on_hover_text(summary.as_str())
+                    .clicked();
+            }
+            if toggle {
                 self.options = !self.options;
             }
-            ui.add(Label::new(RichText::new(target).strong()).truncate())
-                .on_hover_text(target);
         });
         // 資料や確認済みの添付画像と、作品の表示用テクスチャを混ぜない。
         if d.screen_id() == "canvas"

@@ -887,7 +887,7 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
             ui.spacing_mut().item_spacing.x = 4.;
             ui.spacing_mut().button_padding.x = 3.;
             let mut rows = d.rows();
-            if d.state.motion.open && ui.available_width() >= 216. {
+            {
                 let mut shown = Vec::new();
                 for (title, names) in [("位置", POS), ("回転", ROT), ("大きさ", SCALE)] {
                     let axes = names.map(|name| {
@@ -895,7 +895,13 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                             .find(|r| r.field.name == name && matches!(r.value, Value::Number(_)))
                     });
                     if let [Some(x), Some(y), Some(z)] = axes {
-                        d.transform_row(ui, title, [x, y, z]);
+                        ui.scope(|ui| {
+                            ui.spacing_mut().interact_size = vec2(12., 21.);
+                            if ui.available_width() < 258. {
+                                ui.style_mut().override_font_id = Some(FontId::proportional(12.));
+                            }
+                            d.transform_row(ui, title, [x, y, z]);
+                        });
                         shown.extend(names);
                     }
                 }
@@ -3598,6 +3604,64 @@ mod tests {
         times.sort_by(f64::total_cmp);
         println!("coast egui 1920x1080 ms {times:?}");
         super::super::tests::drain(&h);
+    }
+
+    #[test]
+    fn placement_axes_fit_with_and_without_time() {
+        let _guard = scene_gpu_guard();
+        let out = root();
+        let mut h = sphere_at(vec2(1280., 800.));
+        h.get_by_label("配置").click();
+        h.step();
+        for open in [false, true] {
+            if open {
+                h.get_by_label("時間").click();
+                h.step();
+            }
+            for size in [vec2(1280., 800.), vec2(860., 600.)] {
+                h.set_size(size);
+                h.hover_at(Pos2::ZERO);
+                h.step();
+                let bounds = Rect::from_min_size(Pos2::ZERO, size);
+                super::super::tests::settle(&mut h, "高さ", bounds, |h| {
+                    h.get_by_label("高さ").rect()
+                });
+                let d = h.state_mut().doc.as_mut().unwrap();
+                assert_eq!(d.state.motion.open, open);
+                d.saved_at = "2026/01/01 09:00".into();
+                h.step();
+                let clip = h
+                    .state()
+                    .doc
+                    .as_ref()
+                    .unwrap()
+                    .height_record_clip
+                    .intersect(bounds);
+                let mut bottom = clip.top();
+                for labels in [
+                    ["左右", "高さ", "奥行き"],
+                    ["回転 X", "回転 Y", "回転 Z"],
+                    ["倍率 X", "倍率 Y", "倍率 Z"],
+                ] {
+                    let [x, y, z] = labels.map(|label| h.get_by_label(label).rect());
+                    let row = x.union(y).union(z);
+                    assert!(
+                        clip.contains_rect(row) && bottom <= row.top(),
+                        "{labels:?} {row:?} {clip:?}"
+                    );
+                    assert!(x.right() <= y.left() && y.right() <= z.left());
+                    assert!(
+                        x.y_range().contains(y.center().y) && z.y_range().contains(y.center().y)
+                    );
+                    bottom = row.bottom();
+                }
+                super::super::tests::drain(&h);
+                h.render()
+                    .unwrap()
+                    .save(out.join(format!("axes-{}-{open}.png", size.x)))
+                    .unwrap();
+            }
+        }
     }
 
     #[test]
