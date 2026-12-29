@@ -19,6 +19,13 @@ pub(super) fn change(d: &mut Doc, ops: Vec<Op>, dragging: bool) {
         d.apply_ops(ops)
     }
 }
+pub(super) fn text_size(d: &mut Doc, ui: &mut Ui, f: &Stage, id: Obj) {
+    if d.solo || d.settings_hidden || d.color_open || d.state.motion.open {
+        field(d, ui, f, id, "size", "大きさ");
+    } else if d.selected_letters().is_some_and(|[a, b]| a < b) {
+        field(d, ui, f, id, "size", "全文の大きさ");
+    }
+}
 pub(super) fn field(d: &mut Doc, ui: &mut Ui, f: &Stage, id: Obj, k: &str, label: &str) {
     let a = id.at(k);
     let spec = theo_core::fields::lookup(&a).unwrap();
@@ -45,7 +52,10 @@ pub(super) fn field(d: &mut Doc, ui: &mut Ui, f: &Stage, id: Obj, k: &str, label
     }
     let r = ui
         .horizontal(|ui| {
-            ui.add_sized([84., 21.], eframe::egui::Label::new(label));
+            ui.allocate_ui(vec2(84., 21.), |ui| {
+                ui.set_min_width(84.);
+                ui.label(label);
+            });
             ui.add(crate::ui::widgets::number(label, drag))
         })
         .inner;
@@ -130,7 +140,10 @@ pub(super) fn edit(
             if let Some(Value::Color(c)) = value(f, id, "color") {
                 let mut rgb = c.map(|x| x as f32);
                 ui.horizontal(|ui| {
-                    ui.add_sized([84., 21.], eframe::egui::Label::new("全体の色"));
+                    ui.allocate_ui(vec2(84., 21.), |ui| {
+                        ui.set_min_width(84.);
+                        ui.label("全体の色");
+                    });
                     if ui.color_edit_button_rgba_unmultiplied(&mut rgb).changed() {
                         set(d, id, "color", Value::Color(rgb.map(f64::from)))
                     }
@@ -146,7 +159,10 @@ pub(super) fn edit(
         ui.strong("一つだけ直す");
         let mut index = *slot - start + 1;
         ui.horizontal(|ui| {
-            ui.add_sized([84., 21.], eframe::egui::Label::new("何番目"));
+            ui.allocate_ui(vec2(84., 21.), |ui| {
+                ui.set_min_width(84.);
+                ui.label("何番目");
+            });
             if ui
                 .add(crate::ui::widgets::number(
                     "何番目",
@@ -193,7 +209,10 @@ pub(super) fn edit(
             let mut x = old.map_or(0., |i| number(f, i, key));
             let r = ui
                 .horizontal(|ui| {
-                    ui.add_sized([84., 21.], eframe::egui::Label::new(label));
+                    ui.allocate_ui(vec2(84., 21.), |ui| {
+                        ui.set_min_width(84.);
+                        ui.label(label);
+                    });
                     ui.add(crate::ui::widgets::number(
                         label,
                         DragValue::new(&mut x).speed(if id.0 == Kind::Layer { 1. } else { 0.01 }),
@@ -214,7 +233,10 @@ pub(super) fn edit(
             })
             .map(|v| v as f32);
         ui.horizontal(|ui| {
-            ui.add_sized([84., 21.], eframe::egui::Label::new("色"));
+            ui.allocate_ui(vec2(84., 21.), |ui| {
+                ui.set_min_width(84.);
+                ui.label("色");
+            });
             if ui.color_edit_button_rgba_unmultiplied(&mut rgb).changed() {
                 change("color", Value::Color(rgb.map(f64::from)), false)
             }
@@ -262,7 +284,7 @@ pub(super) fn edit(
             if ui.button("一字ずつ").clicked() {
                 set(d, node, "textUnit", Value::Choice("letter".into()));
             }
-            field(d, ui, f, id, "size", "文字サイズ");
+            text_size(d, ui, f, id);
         });
     } else {
         ui.horizontal_wrapped(|ui| {

@@ -251,7 +251,7 @@ pub(super) fn controls(
         ],
     );
     guide(d, ui, f, node);
-    field(d, ui, f, id, "size", "文字サイズ");
+    controls::text_size(d, ui, f, id);
     ui.separator();
     ui.label("始まる順");
     choices(

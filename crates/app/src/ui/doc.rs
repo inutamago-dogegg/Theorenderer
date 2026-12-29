@@ -141,6 +141,7 @@ pub(super) struct Doc {
     last_scale: Option<f32>,
     other: (f32, u8),
     places: Vec<panes::Place>,
+    pub(super) settings_hidden: bool,
     pending_panes: Option<Vec<Tab>>,
     pub saved_at: String,
     pub restored: bool,
@@ -211,6 +212,7 @@ impl Doc {
             beside: serde_json::from_value(layout["beside"].clone()).unwrap_or_default(),
             last_scale: None,
             places: serde_json::from_value(layout["places"].clone()).unwrap_or_default(),
+            settings_hidden: false,
             pending_panes: None,
             other: serde_json::from_value(layout["other"].clone()).unwrap_or((12., 255)),
             writer,
@@ -862,6 +864,9 @@ impl Doc {
         style.tab.hline_below_active_tab_name = true;
         style.main_surface_border_rounding = CornerRadius::ZERO;
         let initial_fit = self.fit && !self.layout_ready;
+        self.settings_hidden = !dock.iter_leaves().any(|(_, leaf)| {
+            !leaf.collapsed && leaf.tabs.get(leaf.active.0) == Some(&Tab::Settings)
+        });
         self.pending_panes = Some(Vec::new());
         if let Some((canvas, _)) = dock.main_surface().find_tab(&Tab::Canvas) {
             let node = &mut dock.main_surface_mut()[canvas];
@@ -1410,7 +1415,22 @@ impl Doc {
             self.color_settings(ui);
             return;
         }
-        if self.spark_selected() {
+        let arranging = self.screen_id() == "nodes";
+        if arranging
+            && self
+                .selection()
+                .first()
+                .is_some_and(|id| id.0 == theo_core::Kind::Object)
+        {
+            ScrollArea::vertical().show(ui, |ui| self.field_rows(ui));
+            return;
+        }
+        if self.spark_selected()
+            || (arranging
+                && theo_core::sparks::enabled(
+                    &self.editor.project().layers()[self.selected_index()],
+                ))
+        {
             ScrollArea::vertical()
                 .min_scrolled_height(0.)
                 .show(ui, |ui| self.spark_settings(ui));
