@@ -57,6 +57,7 @@ fn moving_grid_keeps_the_picture_without_rechecking_each_copy() {
     let mut e = Editor::new(Project::new("並べた箱".into(), 128, 96).unwrap());
     let object = Id(Kind::Object, 1);
     let cam = Id(Kind::Camera, 1);
+    let sky = Id(Kind::Sky, 1);
     e.manual(vec![
         Op::Create(
             rule()
@@ -71,6 +72,11 @@ fn moving_grid_keeps_the_picture_without_rechecking_each_copy() {
                 .with("rotation.x", Value::Number(-90.)),
         ),
         Op::Set(FIRST.at("camera"), Value::Ref(Some(cam))),
+        // 白い背景と見分けられる明るさにする。
+        Op::Create(
+            Item::new(sky, Some(FIRST)).with("ambient", Value::Color([0.24, 0.32, 0.42, 1.])),
+        ),
+        Op::Set(FIRST.at("sky"), Value::Ref(Some(sky))),
         Op::Create(
             Item::new(object, Some(FIRST))
                 .with("shape", Value::Choice("box".into()))
