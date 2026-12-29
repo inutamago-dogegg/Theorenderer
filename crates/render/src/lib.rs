@@ -536,7 +536,20 @@ impl Renderer {
         } else {
             self.merged
                 .borrow_mut()
-                .update(project, stage, frame)
+                .update_with(project, stage, frame, |l| {
+                    if scene::surface::follow::owner(project, l).is_none() {
+                        return Ok(None);
+                    }
+                    let input = Input {
+                        draft,
+                        project,
+                        frame,
+                        layer: Some(l),
+                    };
+                    let pixels = drawing::compose(&input, l).map_err(|_| "絵を読み込めません。")?;
+                    scene::surface::follow::warp(&input, &pixels)
+                        .map_err(|_| "立体を読み込めません。")
+                })
                 .map_err(Error::other)?
         };
         #[cfg(feature = "replay")]

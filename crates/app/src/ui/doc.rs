@@ -147,6 +147,8 @@ pub(super) struct Doc {
     pub attempted: Pos2,
     reset_requested: bool,
     drag_layer: Option<usize>,
+    follow_image: Rect,
+    follow_drag: Option<(u64, [f64; 2], Pos2)>,
     pub(super) reveal: bool,
     pub(super) renaming: bool,
     focus_name: bool,
@@ -237,6 +239,8 @@ impl Doc {
             hex: String::new(),
             reset_requested: false,
             drag_layer: None,
+            follow_image: Rect::NOTHING,
+            follow_drag: None,
             reveal: false,
             renaming: false,
             focus_name: false,
@@ -669,6 +673,10 @@ impl Doc {
             self.brush_cancelled = true;
         }
         self.drag_layer = None;
+        self.follow_drag = None;
+        if self.state.drawing.mode == "follow" {
+            self.state.drawing.mode = "選択";
+        }
         self.renaming = false;
         self.cancelled = true;
         self.opacity = None;
@@ -1035,7 +1043,49 @@ impl Doc {
         {
             compare::ask_frame(&painter, image.intersect(rect));
         }
+        self.follow_image = image;
         let source = mode.point(image, pos);
+        if !mode.active() && !self.hand && !self.panning && !asking {
+            if pressed
+                && inside
+                && image.contains(pos)
+                && !self.editing_letters()
+                && self.state.drawing.mode == "選択"
+                && self.screen_id() == "canvas"
+                && !ui.input(|i| i.modifiers.alt || i.modifiers.shift)
+            {
+                let p = self.editor.project();
+                let l = &p.layers()[self.selected_index()];
+                let xy = self.follow_xy(image, pos);
+                if !l.fixed
+                    && p.items(theo_core::Kind::Object)
+                        .any(|i| i.stage == Some(l.stage))
+                    && render::scene::surface::follow::hit(p, l, xy)
+                {
+                    self.follow_drag = Some((l.id, xy, pos));
+                }
+            }
+            if let Some((id, grab, start)) = self.follow_drag {
+                if down {
+                    painter.line_segment(
+                        [start, pos],
+                        Stroke::new(1.5, ui.visuals().selection.stroke.color),
+                    );
+                    painter.circle_stroke(pos, 5., ui.visuals().selection.stroke);
+                } else {
+                    self.follow_drag = None;
+                    if ui.input(|i| i.pointer.primary_released())
+                        && image.contains(pos)
+                        && rect.contains(pos)
+                        && start.distance(pos) > 3.
+                        && let Err(e) = self.follow_at(id, self.follow_xy(image, pos), Some(grab))
+                    {
+                        self.error = e;
+                    }
+                }
+                return;
+            }
+        }
         if self.spark_selected() {
             if !mode.active() && !self.hand && !asking {
                 self.spark_canvas(
@@ -1244,6 +1294,7 @@ impl Doc {
                 .show(ui, |ui| self.spark_settings(ui));
             return;
         }
+        self.follow_settings(ui);
         self.part_settings(ui);
         self.cel_settings(ui);
         if self.screen_id() == "past"

@@ -55,9 +55,14 @@ pub(crate) fn register(input: &Input, steps: &mut Vec<Step>) {
         if l.content == Content::Image && hash.is_empty() {
             return;
         }
+        let mut key = format!("{:?}{v:?}{hash}", l.content).into_bytes();
+        if crate::scene::surface::follow::owner(input.project, l).is_some() {
+            key.extend(input.frame.render_stamp().to_le_bytes());
+            key.extend(input.frame.time.seconds().to_le_bytes());
+        }
         steps.push(Step {
             name: "lettering",
-            key: format!("{:?}{v:?}{hash}", l.content).into_bytes(),
+            key,
             pass: Pass::Draw(paint),
         });
     }
@@ -103,9 +108,12 @@ fn paint(input: &Input, g: &mut Gpu, texture: &wgpu::Texture) -> crate::Result<(
         }
         photo(&mut out, &cache.1, &v);
     }
+    let warped = crate::scene::surface::follow::warp(input, out.as_raw().as_chunks::<4>().0)?;
     g.queue.write_texture(
         texture.as_image_copy(),
-        out.as_raw(),
+        warped
+            .as_deref()
+            .map_or(out.as_raw().as_slice(), |p| p.as_flattened()),
         wgpu::TexelCopyBufferLayout {
             bytes_per_row: Some(w * 4),
             ..Default::default()

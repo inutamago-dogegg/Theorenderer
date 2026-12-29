@@ -1,5 +1,6 @@
 //! 描いた視点と現在の視点の両方で手前の面だけを使う。UVは参照しない。
 use super::*;
+pub mod follow;
 pub mod lines;
 use theo_core::{Item, Pixel, Project};
 pub fn scene(p: &Project, f: &Frame) -> Result<Scene> {

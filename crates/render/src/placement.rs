@@ -154,6 +154,7 @@ fn draw(input: &Input, g: &mut Gpu, target: &Texture) -> Result<()> {
             }
         }
     }
+    let pixels = scene::surface::follow::warp(input, &pixels)?.unwrap_or(pixels);
     g.queue.write_texture(
         target.as_image_copy(),
         pixels.as_flattened(),

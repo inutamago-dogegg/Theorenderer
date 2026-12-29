@@ -2,7 +2,9 @@ use super::*;
 use theo_core::{Content, drawing::Canvas};
 use theo_core::{Kind, Layer, Pixel, Value, drawing as geo};
 pub(super) fn attached(p: &Project, l: &Layer) -> bool {
-    l.dot_size(p.size()).is_some()
+    (matches!(l.content, Content::Raster | Content::Vector(_))
+        && scene::surface::follow::owner(p, l).is_some())
+        || l.dot_size(p.size()).is_some()
         || geo::moving(l)
         || p.items(Kind::Paint)
             .any(|i| i.link("layer") == Some(l.uid()) && i.values.contains_key("view"))
@@ -26,7 +28,7 @@ fn source(l: &Layer, w: u32, h: u32) -> Vec<Pixel> {
     }
     a
 }
-fn compose(input: &Input, l: &Layer) -> Result<Vec<Pixel>> {
+pub(super) fn compose(input: &Input, l: &Layer) -> Result<Vec<Pixel>> {
     let p = input.project;
     let (w, h) = p.size();
     let src = source(l, w, h);
@@ -64,7 +66,9 @@ pub(super) fn drawing(input: &Input, steps: &mut Vec<Step>) -> Result<()> {
     if let Some(l) = input.layer
         && attached(input.project, l)
     {
-        let mut key = if let Some(size) = l.dot_size(input.project.size()) {
+        let mut key = if let Some(size) = l.dot_size(input.project.size())
+            && scene::surface::follow::owner(input.project, l).is_none()
+        {
             format!("{size:?}{:?}", l.values.get("filter")).into_bytes()
         } else {
             let mut key = input.frame.render_stamp().to_le_bytes().to_vec();
@@ -103,6 +107,7 @@ fn paint(input: &Input, g: &mut Gpu, texture: &Texture) -> Result<()> {
         && attached(input.project, l)
     {
         let pixels = compose(input, l)?;
+        let pixels = scene::surface::follow::warp(input, &pixels)?.unwrap_or(pixels);
         g.queue.write_texture(
             texture.as_image_copy(),
             pixels.as_flattened(),

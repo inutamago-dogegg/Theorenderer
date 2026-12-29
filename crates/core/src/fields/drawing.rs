@@ -21,6 +21,18 @@ pub(super) fn fields(m: &mut Fields) {
             flag(Layer, "clip", "下の層で切る", false),
             flag(Layer, "protect_alpha", "透明部分を保護", false),
             link(Layer, "follow", "追従先", Object),
+            field(Layer, "followPoint", "物の上の点", Type::Vec3),
+            field(Layer, "followView", "付けた時の視点", Type::Points),
+            field(Layer, "followOrigin", "絵の支点", Type::Vec2),
+            field(
+                Layer,
+                "followFacing",
+                "向き",
+                Type::Choice(&["screen", "camera", "board"]),
+            ),
+            flag(Layer, "followHide", "物の後ろに隠れる", false),
+            flag(Layer, "followEdge", "端に止まる", false),
+            field(Layer, "followRest", "外した位置", Type::Points),
             link(Layer, "part_layer", "描く部品", Layer),
             text(Layer, "mechanism", "動く部品"),
             num(Layer, "opening", "開度", "%", 0.)
