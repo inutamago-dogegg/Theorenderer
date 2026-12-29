@@ -416,6 +416,16 @@ impl Part {
         Self { source, tiles }
     }
 }
+#[cfg(feature = "replay")]
+thread_local! {
+    static REBUILT: std::cell::RefCell<Option<Vec<u64>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(feature = "replay")]
+pub fn trace_tiles(active: bool) -> Vec<u64> {
+    REBUILT.replace(active.then(Vec::new)).unwrap_or_default()
+}
+
 impl Run {
     fn new(
         size: (u32, u32),
@@ -444,10 +454,26 @@ impl Run {
                 .flat_map(|y| (0..size.0.div_ceil(SIDE) as u64).map(move |x| y << 32 | x))
                 .collect()
         };
+        #[cfg(feature = "replay")]
+        REBUILT.with_borrow_mut(|trace| {
+            if let Some(trace) = trace {
+                trace.extend_from_slice(&keys);
+            }
+        });
         // 濃さを変えた時などの全面の重ね直しは、手分けする。
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
         let share = keys.len().div_ceil(threads).max(32);
-        let compose = |keys: &[u64]| -> Vec<_> { keys.iter().map(|&k| (k, run.tile(k))).collect() };
+        // 直上の同じ親の層が切り抜く時だけ、濃さを残す。全タイルで共通。
+        let mut keep = Vec::new();
+        if run.steps.iter().any(|s| s.clip) {
+            keep.resize(run.steps.len(), false);
+            let mut next = BTreeMap::new();
+            for (i, s) in run.steps.iter().enumerate().rev() {
+                keep[i] = next.insert(s.parent, s.clip).unwrap_or(false);
+            }
+        }
+        let compose =
+            |keys: &[u64]| -> Vec<_> { keys.iter().map(|&k| (k, run.tile(k, &keep))).collect() };
         let done = if keys.len() <= share {
             compose(&keys)
         } else {
@@ -488,32 +514,50 @@ impl Run {
         keys.into_iter().collect()
     }
     // タイル一枚を下から重ねる。何も残らなければNone。
-    fn tile(&self, k: u64) -> Option<Vec<Pixel>> {
+    fn tile(&self, k: u64, keep: &[bool]) -> Option<Vec<Pixel>> {
         let columns = (self.size.0 - k as u32 * SIDE).min(SIDE);
         let rows = (self.size.1 - (k >> 32) as u32 * SIDE).min(SIDE);
-        let inside: Vec<usize> = (0..rows)
-            .flat_map(|y| (0..columns).map(move |x| (y * SIDE + x) as usize))
-            .collect();
+        let inside = (0..rows).flat_map(|y| (0..columns).map(move |x| (y * SIDE + x) as usize));
+        let get = |id: u64| self.inputs.get(&id).and_then(|t| t.get(&k));
+        // 別の親の切り抜きが下層を参照し得る時は、途中から始めない。
+        let cover = keep
+            .is_empty()
+            .then(|| {
+                self.steps.iter().rposition(|s| {
+                    s.opacity == 255
+                        && s.mask.is_none()
+                        && s.blend == Blend::Normal
+                        && get(s.layer).is_some_and(|t| inside.clone().all(|i| t[i][3] == 255))
+                })
+            })
+            .flatten();
         let mut result = vec![[0; 4]; (SIDE * SIDE) as usize];
-        if self.white {
-            for &i in &inside {
+        if let Some(index) = cover {
+            let pixels = get(self.steps[index].layer).unwrap();
+            for i in inside.clone() {
+                result[i] = pixels[i];
+            }
+        } else if self.white {
+            for i in inside.clone() {
                 result[i] = [255; 4];
             }
         }
         // 切り抜きは、同じまとまりのすぐ下の層に残った濃さに従う。
-        let mut previous: BTreeMap<_, Option<Vec<u8>>> = BTreeMap::new();
-        for s in &self.steps {
-            let below = previous.entry(s.parent).or_default();
-            let cut = below.take();
-            let get = |id: u64| self.inputs.get(&id).and_then(|t| t.get(&k));
+        let mut previous: BTreeMap<_, Vec<u8>> = BTreeMap::new();
+        let start = cover.map_or(0, |i| i + 1);
+        for (index, s) in self.steps.iter().enumerate().skip(start) {
+            let cut = previous.remove(&s.parent);
             let mask = s.mask.map(get);
             let Some(pixels) = get(s.layer) else { continue };
             if s.opacity == 0 || mask == Some(None) || (s.clip && cut.is_none()) {
                 continue;
             }
-            let mut alpha = vec![0; result.len()];
-            for &i in &inside {
+            let mut alpha = (keep.get(index) == Some(&true)).then(|| vec![0; result.len()]);
+            for i in inside.clone() {
                 let mut src = pixels[i];
+                if src[3] == 0 {
+                    continue;
+                }
                 if let Some(Some(m)) = mask {
                     src[3] = mul(src[3], m[i][3]);
                 }
@@ -521,11 +565,15 @@ impl Run {
                     src[3] = mul(src[3], cut.as_ref().map_or(0, |c| c[i]));
                 }
                 if src[3] != 0 {
-                    alpha[i] = mul(src[3], s.opacity);
+                    if let Some(a) = &mut alpha {
+                        a[i] = mul(src[3], s.opacity);
+                    }
                     result[i] = over(result[i], src, s.opacity, s.blend);
                 }
             }
-            *below = Some(alpha);
+            if let Some(a) = alpha {
+                previous.insert(s.parent, a);
+            }
         }
         let mut left = false;
         for c in &mut result {

@@ -2,6 +2,8 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct Search {
+    pub(super) focus: bool,
+    pub(super) filter_requested: bool,
     words: String,
     tool: Option<String>,
     hue: &'static str,
@@ -243,6 +245,9 @@ impl Search {
             );
             ui.ctx()
                 .accesskit_node_builder(field.id, |n| n.set_label("資料を探す"));
+            if std::mem::take(&mut self.focus) {
+                field.request_focus();
+            }
             let filter = ui.menu_button("絞る", |ui| {
                 choices(
                     ui,
@@ -258,6 +263,10 @@ impl Search {
                     &["好き", "苦手", "未入力"],
                 );
             });
+            if std::mem::take(&mut self.filter_requested) {
+                Popup::open_id(ui.ctx(), Popup::default_response_id(&filter.response));
+                ui.ctx().request_repaint();
+            }
             ui.ctx().accesskit_node_builder(filter.response.id, |n| {
                 n.set_label("色・明るさ・好みで絞る")
             });
@@ -271,9 +280,9 @@ impl Search {
                     .and_then(|k| p.item(k).ok())
                     .map_or("", |i| text(i, "name"));
                 let kind = if opposite {
-                    "好みが反対の例"
+                    "反対の資料"
                 } else {
-                    "似た例"
+                    "似た資料"
                 };
                 ui.strong(format!(
                     "{kind}　{name}・{}　{}",
@@ -430,6 +439,7 @@ mod tests {
             light: "暗い",
             preference: "未入力",
             anchor: None,
+            ..Search::default()
         };
         let mut sample = Sample::new(&n);
         assert!(Search::default().matches(&i, None));

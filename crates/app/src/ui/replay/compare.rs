@@ -51,7 +51,7 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
         AskSize(960, 600),
         Shot("ask-pair-narrow"),
         AskSize(1280, 800),
-        Click("この案を全部採る"),
+        Click("すべて採用"),
         Check("採用", |d| d.editor.project().layers()[0].opacity == 153),
         Press(Key::Z),
         Check("一度で戻す", |d| {
@@ -75,7 +75,7 @@ impl theo_assist::Provider for Reply {
     ) -> Result<theo_assist::Answer, theo_assist::Failure> {
         assert!(request.prompt().contains("線を薄くして"));
         notify(theo_assist::Progress {
-            activity: "返事を作っています",
+            activity: "返事を書いています",
             elapsed: Duration::ZERO,
             part: None,
             received: Some("線の濃さを調整中".into()),

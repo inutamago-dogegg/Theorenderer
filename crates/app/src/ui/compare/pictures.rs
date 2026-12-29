@@ -132,6 +132,10 @@ impl Pictures {
     pub(super) fn paired(&self) -> bool {
         self.frames.pending.is_none() && self.frames.textures.as_ref().is_some_and(|t| t.len() == 2)
     }
+    pub(super) fn boundary(&mut self) {
+        self.wipe = true;
+        self.flip = false;
+    }
     pub(super) fn side_by_side(&mut self) {
         self.wipe = false;
         self.flip = false;
@@ -222,7 +226,7 @@ impl Pictures {
             self.rect = Some(area);
         }
         let painter = ui.painter_at(area);
-        painter.rect_filled(area, 3., DARK);
+        painter.rect_filled(area, 3., SURROUND);
         let half = area.width() / 2.;
         let flip = !past && self.flip;
         let width = if self.wipe || flip {
@@ -371,6 +375,9 @@ impl Pictures {
                     );
                 }
             }
+            if past {
+                continue;
+            }
             let band = Rect::from_min_size(clip.min, vec2(clip.width(), 26.));
             paint.rect_filled(band, 0., DARK);
             if i == 1
@@ -384,24 +391,32 @@ impl Pictures {
                 band.center(),
                 Align2::CENTER_CENTER,
                 &labels[i],
-                FontId::proportional(if !past {
-                    15.
-                } else {
-                    (clip.width() / labels[i].chars().count() as f32).min(15.)
-                }),
+                FontId::proportional(15.),
                 WHITE,
             );
         }
         if flip {
             return;
         }
+        if self.wipe {
+            painter.vline(
+                boundary,
+                divider.y_range(),
+                Stroke::new(4., Color32::from_gray(32)),
+            );
+        }
         painter.vline(
             boundary,
             divider.y_range(),
-            Stroke::new(2., if self.wipe { RED } else { PANEL }),
+            Stroke::new(2., if self.wipe { Color32::WHITE } else { PANEL }),
         );
         if self.wipe {
-            painter.circle_filled(pos2(boundary, area.center().y), 6., RED);
+            painter.circle(
+                pos2(boundary, area.center().y),
+                6.,
+                Color32::WHITE,
+                Stroke::new(1., Color32::from_gray(32)),
+            );
         }
     }
 }

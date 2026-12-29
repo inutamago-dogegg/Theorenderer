@@ -1,5 +1,7 @@
 use super::*;
+mod sparks;
 pub(super) fn fields(m: &mut Fields) {
+    sparks::register(m);
     add(
         m,
         [
@@ -34,6 +36,7 @@ pub(super) fn fields(m: &mut Fields) {
             field(Layer, "palette", "配色", Type::Palette),
             field(Layer, "frames", "連番", Type::Frames),
             text(Layer, "text", "文字").animated(),
+            text(Layer, "typesetting", "文字組み"),
             text(Layer, "font", "書体"),
             text(Layer, "align", "揃え方"),
             text(Layer, "ruby", "ふりがな"),

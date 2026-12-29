@@ -144,19 +144,36 @@ fn look_export_a_picture() {
     let dest = doc(&h).path.join("書き出し");
     click(&mut h, "書き出す");
     both(&mut h, "still");
-    click(&mut h, "動画（MP4）");
+    click(&mut h, "動画");
     both(&mut h, "movie");
-    click(&mut h, "今の一枚（PNG）");
+    // 時間の開閉にかかわらず絵を隠さず、右端の操作まで押せる。
+    for size in [vec2(1280., 800.), vec2(860., 600.)] {
+        h.set_size(size);
+        for open in [true, false] {
+            h.state_mut().doc.as_mut().unwrap().state.motion.open = open;
+            let _ = h.run_ok();
+            let d = doc(&h);
+            let window = d.export.bounds.unwrap();
+            assert!(window.left() >= d.rect.right(), "{window:?} {:?}", d.rect);
+            assert!(window.right() <= size.x && window.bottom() <= size.y);
+            for name in ["保存先を変更", "書き出す"] {
+                assert!(window.contains_rect(h.get_by_label(name).rect()));
+            }
+        }
+    }
+    click(&mut h, "一枚");
     fs::write(&dest, []).unwrap();
-    click(&mut h, "一枚を書き出す");
+    click(&mut h, "書き出す");
     assert!(!dest.is_dir());
     both(&mut h, "export-error");
     fs::remove_file(&dest).unwrap();
-    click(&mut h, "一枚を書き出す");
+    scroll_click(&mut h, "書き出す");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().export.label() == "書き出し完了"
     });
     assert!(dest.join("作品-001/000000.png").is_file());
+    h.get_by_label("見る");
+    h.get_by_label("フォルダを開く");
     both(&mut h, "done");
     h.state_mut()
         .doc
@@ -259,6 +276,7 @@ fn both(h: &mut H, name: &str) {
 #[test]
 fn look_compare_with_saved_picture() {
     let mut h = picture();
+    click(&mut h, "赤い帆");
     click(&mut h, "前の形");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().past.labels() == Some(vec![])
@@ -269,9 +287,8 @@ fn look_compare_with_saved_picture() {
     });
     h.state_mut().doc.as_mut().unwrap().edit(Edit::Opacity(145));
     idle(&mut h);
-    both(&mut h, "past");
-    click(&mut h, "今日 12時00分 保存した時");
     wait(&mut h, |s| s.doc.as_ref().unwrap().past.paired());
+    h.get_by_label("この形に戻す");
     both(&mut h, "past-view");
 }
 
@@ -305,7 +322,7 @@ fn look_find_commands_and_recover_from_errors() {
     wait(&mut h, |s| s.doc.as_ref().unwrap().failed);
     both(&mut h, "save-error");
     drop(lock);
-    click(&mut h, "保存を再試行");
+    click(&mut h, "もう一度");
     idle(&mut h);
     assert_eq!(storage::open(&path).unwrap(), *doc(&h).editor.project());
 }

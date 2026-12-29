@@ -1,3 +1,5 @@
+#[cfg(feature = "replay")]
+pub mod brush;
 mod drawing;
 pub mod effects;
 #[cfg(test)]
@@ -13,6 +15,7 @@ pub use order::wait_in_tests;
 mod passes;
 mod placement;
 pub mod scene;
+mod sparks;
 #[cfg(test)]
 mod t16;
 pub use passes::{Draw, Effect, Feature, Gpu, Input, Pass, Step};
@@ -123,7 +126,7 @@ impl Renderer {
         });
         let buffer = |ty| BindingType::Buffer {
             ty,
-            has_dynamic_offset: false,
+            has_dynamic_offset: ty == BufferBindingType::Uniform,
             min_binding_size: None,
         };
         let entry = |binding, ty| BindGroupLayoutEntry {
@@ -399,6 +402,8 @@ impl Renderer {
                 theo_core::evaluate(project, stage, time, &mut evaluation).map_err(Error::other)?
             }
         };
+        let generated = sparks::prepare(project, stage, frame)?;
+        let project = generated.as_ref().unwrap_or(project);
         let mut images = self.images.take();
         let context = (
             frame.project.clone(),
@@ -443,14 +448,11 @@ impl Renderer {
                 view_formats: &[],
             }),
         };
-        let dispatch = |enc: &mut CommandEncoder,
-                        result: &Buffer,
-                        source: &Texture,
-                        opacity: u8,
-                        mode: u8,
-                        tile: Option<u64>,
-                        transform: &[u8]| {
-            let view = source.create_view(&Default::default());
+        #[cfg(feature = "replay")]
+        let measuring = brush::start(screen);
+        #[cfg(feature = "replay")]
+        let dispatches = std::cell::Cell::new(0);
+        let parameters = |opacity: u8, mode: u8, transform: &[u8]| {
             let mut params = [0; 32];
             if transform.len() == 16 {
                 params[16..].copy_from_slice(transform)
@@ -461,25 +463,26 @@ impl Renderer {
             params[0] = opacity;
             params[4] = mode;
             params[8..12].copy_from_slice(&stride.to_le_bytes());
-            let (w, h) = if let Some(k) = tile {
-                let origin = (k as u32 * SIDE) | (((k >> 32) as u32 * SIDE) << 16);
-                params[12..16].copy_from_slice(&origin.to_le_bytes());
-                (SIDE, SIDE)
-            } else {
-                (width, height)
-            };
+            params
+        };
+        let bind = |bytes: &[u8], source: &Texture, result: &Buffer| {
+            let view = source.create_view(&Default::default());
             let constants = d.create_buffer_init(&util::BufferInitDescriptor {
                 label: None,
-                contents: &params,
+                contents: bytes,
                 usage: BufferUsages::UNIFORM,
             });
-            let group = d.create_bind_group(&BindGroupDescriptor {
+            d.create_bind_group(&BindGroupDescriptor {
                 label: None,
                 layout: &self.layout,
                 entries: &[
                     BindGroupEntry {
                         binding: 0,
-                        resource: constants.as_entire_binding(),
+                        resource: BindingResource::Buffer(BufferBinding {
+                            buffer: &constants,
+                            offset: 0,
+                            size: BufferSize::new(32),
+                        }),
                     },
                     BindGroupEntry {
                         binding: 1,
@@ -490,13 +493,23 @@ impl Renderer {
                         resource: result.as_entire_binding(),
                     },
                 ],
-            });
-            {
-                let mut pass = enc.begin_compute_pass(&Default::default());
-                pass.set_pipeline(&self.pipeline);
-                pass.set_bind_group(0, &group, &[]);
-                pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
+            })
+        };
+        let dispatch = |enc: &mut CommandEncoder,
+                        result: &Buffer,
+                        source: &Texture,
+                        opacity: u8,
+                        mode: u8,
+                        transform: &[u8]| {
+            let group = bind(&parameters(opacity, mode, transform), source, result);
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &group, &[0]);
+            #[cfg(feature = "replay")]
+            if measuring.is_some() {
+                dispatches.set(dispatches.get() + 1);
             }
+            pass.dispatch_workgroups(width.div_ceil(8), height.div_ceil(8), 1);
         };
 
         let first = project.layers()[0].id;
@@ -507,6 +520,13 @@ impl Renderer {
         let mut changed = std::collections::BTreeSet::new();
         let mut reuse = images.steps.len();
         let mut filtered = false;
+        #[cfg(feature = "replay")]
+        let mut work = measuring.map(|_| {
+            theo_core::region::trace_tiles(true);
+            brush::Work::default()
+        });
+        #[cfg(feature = "replay")]
+        let start = measuring.map(|_| std::time::Instant::now());
         // 選んだ物だけの絵は、作品全体の重ね置きに混ぜない。
         let merged = if selection.is_some() {
             Default::default()
@@ -516,6 +536,12 @@ impl Renderer {
                 .update(project, stage, frame)
                 .map_err(Error::other)?
         };
+        #[cfg(feature = "replay")]
+        let region = start.map(|t| t.elapsed());
+        #[cfg(feature = "replay")]
+        if let Some(metrics) = &mut work {
+            metrics.rebuilt = theo_core::region::trace_tiles(false);
+        }
         for layer in project.layers_in(stage).map(Some).chain([None]) {
             if let Some((_, ids)) = selection
                 && !layer.is_some_and(|l| ids.contains(&l.uid()))
@@ -555,6 +581,8 @@ impl Renderer {
                     let y = ((k >> 32) as u32) * SIDE;
                     let mut dest = c.texture.as_image_copy();
                     dest.origin = Origin3d { x, y, z: 0 };
+                    #[cfg(feature = "replay")]
+                    let writing = start.map(|_| std::time::Instant::now());
                     q.write_texture(
                         dest,
                         bytes,
@@ -568,6 +596,11 @@ impl Renderer {
                             depth_or_array_layers: 1,
                         },
                     );
+                    #[cfg(feature = "replay")]
+                    if let (Some(metrics), Some(at)) = (&mut work, writing) {
+                        metrics.write += at.elapsed();
+                        metrics.uploads += 1;
+                    }
                 };
                 c.tiles.retain(|k, _| {
                     if l.tiles().contains_key(k) {
@@ -676,10 +709,20 @@ impl Renderer {
                 .take_while(|(a, b)| a == b)
                 .count(),
         );
+        #[cfg(feature = "replay")]
+        if let Some(metrics) = &mut work {
+            metrics.changed.extend(changed.iter().copied());
+        }
+        #[cfg(feature = "replay")]
+        let branch;
         let result = if reuse == steps.len()
             && reuse == images.steps.len()
             && let Some(out) = images.output.take()
         {
+            #[cfg(feature = "replay")]
+            {
+                branch = "reuse";
+            }
             out
         } else if !filtered
             && !changed.is_empty()
@@ -689,32 +732,45 @@ impl Renderer {
             && let Some(out) = images.output.take()
         {
             // 層順・濃さ・追加描画が同じなら、消したタイルも含めてその範囲だけを重ね直す。
-            for tile in changed {
-                dispatch(
-                    &mut enc,
-                    &out,
-                    &base,
-                    0,
-                    if project.white { 1 } else { 3 },
-                    Some(tile),
-                    &[],
-                );
-                for (step, (texture, _, _)) in steps.iter().zip(&commands) {
-                    if let Some(tex) = texture {
-                        dispatch(
-                            &mut enc,
-                            &out,
-                            tex,
-                            step.opacity,
-                            if step.name == "scene" { 4 } else { 0 },
-                            Some(tile),
-                            &[],
-                        );
-                    }
+            #[cfg(feature = "replay")]
+            {
+                branch = "tiles";
+            }
+            // 各位置は独立。背景から層順に、同じ入力のまま位置だけを切り替える。
+            let pitch = limits.min_uniform_buffer_offset_alignment.max(32) as usize;
+            let mut bytes = vec![0; pitch * changed.len()];
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.pipeline);
+            let mut layer = |source: &Texture, opacity, mode| {
+                let mut params = parameters(opacity, mode, &[]);
+                for (slot, &k) in bytes.chunks_exact_mut(pitch).zip(&changed) {
+                    let origin = (k as u32 * SIDE) | (((k >> 32) as u32 * SIDE) << 16);
+                    params[12..16].copy_from_slice(&origin.to_le_bytes());
+                    slot[..32].copy_from_slice(&params);
+                }
+                let group = bind(&bytes, source, &out);
+                for i in 0..changed.len() {
+                    pass.set_bind_group(0, &group, &[(i * pitch) as u32]);
+                    pass.dispatch_workgroups(SIDE.div_ceil(8), SIDE.div_ceil(8), 1);
+                }
+                #[cfg(feature = "replay")]
+                if measuring.is_some() {
+                    dispatches.set(dispatches.get() + changed.len());
+                }
+            };
+            layer(&base, 0, if project.white { 1 } else { 3 });
+            for (step, (texture, _, _)) in steps.iter().zip(&commands) {
+                if let Some(tex) = texture {
+                    layer(tex, step.opacity, if step.name == "scene" { 4 } else { 0 });
                 }
             }
+            drop(pass);
             out
         } else {
+            #[cfg(feature = "replay")]
+            {
+                branch = "full";
+            }
             let result = allocate();
             images.effects.retain(|&i, _| i < reuse);
             let start = if let Some((&i, previous)) = images.effects.iter().max_by_key(|(i, _)| **i)
@@ -724,7 +780,7 @@ impl Renderer {
             } else {
                 enc.clear_buffer(&result, 0, None);
                 if project.white {
-                    dispatch(&mut enc, &result, &base, 0, 1, None, &[]);
+                    dispatch(&mut enc, &result, &base, 0, 1, &[]);
                 }
                 0
             };
@@ -762,7 +818,6 @@ impl Renderer {
                         &tex,
                         steps[i].opacity,
                         if steps[i].name == "scene" { 4 } else { 0 },
-                        None,
                         if steps[i].name.is_empty() {
                             &steps[i].key
                         } else {
@@ -806,7 +861,7 @@ impl Renderer {
             nodes::copy_frame(&mut enc, &result, &tex, stride);
             let faded = allocate();
             enc.clear_buffer(&faded, 0, None);
-            dispatch(&mut enc, &faded, &tex, alpha, 0, None, &[]);
+            dispatch(&mut enc, &faded, &tex, alpha, 0, &[]);
             faded
         } else {
             result
@@ -814,12 +869,30 @@ impl Renderer {
         let result = if screen {
             let out = allocate();
             enc.copy_buffer_to_buffer(&result, 0, &out, 0, size);
-            dispatch(&mut enc, &out, &base, 0, 2, None, &[]);
+            dispatch(&mut enc, &out, &base, 0, 2, &[]);
             out
         } else {
             result
         };
-        q.submit([enc.finish()]);
+        let commands = enc.finish();
+        #[cfg(feature = "replay")]
+        let submitted = start.map(|_| std::time::Instant::now());
+        q.submit([commands]);
+        #[cfg(feature = "replay")]
+        if let (Some(start), Some(region), Some(submitted), Some(mut work)) =
+            (start, region, submitted, work)
+        {
+            work.submit = submitted.elapsed();
+            work.dispatches = dispatches.get();
+            brush::record(
+                q,
+                submitted,
+                region,
+                submitted.duration_since(start) - region + work.submit,
+                work,
+                branch,
+            );
+        }
         Ok(result)
     }
 }
@@ -947,6 +1020,57 @@ mod tests {
                 assert_eq!(e.project().sample(n as u32 % 200, n as u32 / 200), expected);
             }
         }
+    }
+    #[test]
+    fn screen_stroke_and_undo_equal_full_at_edges() {
+        let r = Renderer::new().unwrap();
+        let mut e = Editor::new(Project::new("線".into(), 131, 99).unwrap());
+        e.edit(Edit::Add("上".into())).unwrap();
+        let read = |p: &Project, time: f64, draft| {
+            let tex = r
+                .screen_quality(p, p.selected_stage(), time.into(), draft)
+                .unwrap();
+            let pitch = tex.width().next_multiple_of(64) * 4;
+            let buf = r.device.create_buffer(&BufferDescriptor {
+                label: None,
+                size: u64::from(pitch) * u64::from(tex.height()),
+                usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let mut enc = r.device.create_command_encoder(&Default::default());
+            enc.copy_texture_to_buffer(
+                tex.as_image_copy(),
+                TexelCopyBufferInfo {
+                    buffer: &buf,
+                    layout: TexelCopyBufferLayout {
+                        bytes_per_row: Some(pitch),
+                        ..Default::default()
+                    },
+                },
+                tex.size(),
+            );
+            r.queue.submit([enc.finish()]);
+            buf.slice(..).map_async(MapMode::Read, |s| s.unwrap());
+            r.device.poll(PollType::wait_indefinitely()).unwrap();
+            let bytes = buf.slice(..).get_mapped_range().unwrap();
+            bytes
+                .chunks_exact(pitch as usize)
+                .flat_map(|row| row[..tex.width() as usize * 4].iter().copied())
+                .collect::<Vec<_>>()
+        };
+        let before = read(e.project(), 0., false);
+        e.workspace().brush.color = [70, 130, 180];
+        e.begin([2., 3.]).unwrap();
+        e.line([130., 98.]).unwrap();
+        e.finish(false);
+        for (time, draft) in [(0., false), (1., true), (1., false)] {
+            let stroke = read(e.project(), time, draft);
+            assert_ne!(stroke, before);
+            r.release_images();
+            assert_eq!(stroke, read(e.project(), time, draft));
+        }
+        e.undo();
+        assert_eq!(before, read(e.project(), 0., false));
     }
     #[test]
     fn screen_and_png_background() {

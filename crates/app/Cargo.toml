@@ -4,7 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
-replay = ["theo-core/replay"]
+brush-plain = ["replay"]
+replay = ["windows/Win32_System_Threading", "theo-core/replay", "render/replay"]
 
 [dependencies]
 theocore = { path = "../theocore", features = ["keys", "bridge"] }
@@ -23,6 +24,7 @@ theo-core = { path = "../core" }
 render = { path = "../render" }
 eframe = { version = "=0.38.1", default-features = false, features = ["wgpu_no_default_features","clipboard","accesskit"] }
 egui_dock = { version = "0.23", features = ["serde"] }
+encoding_rs = "0.8"
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 

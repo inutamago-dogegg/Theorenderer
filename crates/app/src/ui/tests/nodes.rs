@@ -10,6 +10,13 @@ fn nodes_registered_in_studio() {
     assert!(reg.samples.iter().any(|s| s.name == "水門"));
 }
 
+fn height_menu(h: &mut H) {
+    let bounds = h.ctx.content_rect();
+    reveal(h, "高さ", bounds);
+    h.get_by_label("高さ").click_secondary();
+    h.run_steps(4);
+}
+
 #[test]
 fn nodes_height() {
     for size in [vec2(1280., 800.), vec2(900., 650.)] {
@@ -37,24 +44,12 @@ fn nodes_height() {
             .with_size(size)
             .build_ui_state(studio_ui, app);
         h.run_steps(6);
-        // 設定が折り返されても、高さと同じ行のボタンを押す。
-        let button = |h: &H| {
-            let row = h.get_by_label("高さ").parent().unwrap();
-            row.get_by_label("計算で動かす").rect()
-        };
-        h.get_by_label("高さ")
-            .parent()
-            .unwrap()
-            .get_by_label("計算で動かす")
-            .scroll_to_me();
-        h.step();
         let bounds = Rect::from_min_size(Pos2::ZERO, size);
-        settle(&mut h, "計算で動かす", bounds, button);
-        h.get_by_label("高さ")
-            .parent()
-            .unwrap()
-            .get_by_label("計算で動かす")
-            .click();
+        height_menu(&mut h);
+        settle(&mut h, "計算で動かす", bounds, |h| {
+            h.get_by_label("計算で動かす").rect()
+        });
+        click(&mut h, "計算で動かす");
         wait(&mut h, |s| {
             s.doc.as_ref().unwrap().state.nodes.socket.is_some()
         });
@@ -820,7 +815,7 @@ fn join_picture() {
     click(&mut h, "全体を表示");
     h.run_steps(6);
     assert!(doc(&h).editor.project().workspace.zoom > 1.);
-    click(&mut h, "＋ 追加");
+    click(&mut h, "新しい層の種類");
     click(&mut h, "立体に描く");
     assert_eq!(doc(&h).screen_id(), "canvas");
     assert_eq!(doc(&h).state.drawing.mode, "surface");
@@ -903,6 +898,15 @@ fn join_picture() {
     ]);
     timeline::seek(d, 0.5);
     click(&mut h, "時間");
+    // 時間を見ながら、配置の三つの値を送らずに選べる。
+    let clip = doc(&h).height_record_clip;
+    for title in ["位置", "回転", "大きさ"] {
+        assert!(
+            h.query_all_by_label(title)
+                .any(|n| clip.contains_rect(n.rect())),
+            "{title} {clip:?}"
+        );
+    }
     key(&mut h, Key::Space);
     assert!(doc(&h).state.playing);
     wait(&mut h, |s| {
@@ -915,9 +919,9 @@ fn join_picture() {
     click(&mut h, "全体を表示");
     assert!(doc(&h).editor.project().workspace.zoom > 1.);
     click(&mut h, "時間を閉じる");
+    h.render().unwrap().save("/tmp/jp.png").unwrap();
+    height_menu(&mut h);
     click(&mut h, "高さを波で動かす");
-    h.step();
-    click(&mut h, "新しい波をつなぐ");
     let d = h.state_mut().doc.as_mut().unwrap();
     assert_eq!(height(d).1, "計算");
     let ops = timeline::transform(d, vec![Op::Set(a.clone(), Value::Number(0.35))]).unwrap();
@@ -957,17 +961,18 @@ fn join_picture() {
     assert_eq!(h.ctx.content_rect().size(), vec2(960., 600.));
     click(&mut h, "全体を表示");
     let row = h.get_by_label("浮標を隠す").rect();
-    assert!(row.top() >= h.get_by_label("付け直す").rect().bottom());
+    assert!(row.top() >= doc(&h).layer_rows_rect.top());
     assert!(row.bottom() <= h.get_by_label("時間").rect().top());
     assert!(h.get_by_label("ずれ（度）").rect().bottom() < boundary(&h));
     click(&mut h, "…");
+    h.get_by_label("付け直す");
     let action = "このレイヤーの案を頼む";
     assert!(h.query_by_label(action).is_some());
     key(&mut h, Key::Escape);
     h.run_steps(5);
     assert!(h.query_by_label(action).is_none());
     assert!(h.get_by_label("振れ幅").rect().bottom() < boundary(&h));
-    assert!(h.get_by_label("＋ 追加").rect().top() > boundary(&h));
+    assert!(h.get_by_label("新しい層の種類").rect().top() > boundary(&h));
     h.set_size(vec2(1280., 800.));
     h.run_steps(5);
     key(&mut h, Key::Num2);
@@ -1270,7 +1275,8 @@ fn nodes_layer_opacity_preview_and_return() {
     d.history(true);
     assert_eq!(read(d), Value::Number(100.));
     h.run_steps(6);
-    h.query_all_by_label("計算を見る").next().unwrap().click();
+    click(&mut h, "…");
+    click(&mut h, "計算を見る");
     h.run_steps(6);
     click(&mut h, "線を外す");
     let d = h.state_mut().doc.as_mut().unwrap();
@@ -1448,9 +1454,8 @@ fn join_layer_list() {
     h.run_steps(4);
     assert_eq!(doc(&h).selection(), [target]);
     assert_eq!(doc(&h).editor.project().workspace.selected, 11);
+    height_menu(&mut h);
     click(&mut h, "高さを波で動かす");
-    h.run_steps(10);
-    scroll_click(&mut h, "新しい波をつなぐ");
     assert_eq!(height(h.state_mut().doc.as_mut().unwrap()).1, "計算");
     for (width, height) in [(1280, 800), (960, 600)] {
         h.set_size(vec2(width as f32, height as f32));
@@ -1464,7 +1469,6 @@ fn join_layer_list() {
             .unwrap()
             .rect()
             .bottom();
-        // 不透明度と一覧の間には「計算で動かす」がある。行の表示範囲を直接測る。
         let rows = doc(&h).layer_rows_rect;
         let top = rows.top();
         let bottom = rows.bottom();
@@ -1513,7 +1517,8 @@ fn join_layer_list() {
         assert_eq!(image.dimensions(), (width, height));
         image.save(out.join(format!("layers-{width}.png"))).unwrap();
     }
-    scroll_click(&mut h, "波で動かすのをやめる");
+    height_menu(&mut h);
+    click(&mut h, "波で動かすのをやめる");
     assert!(doc(&h).editor.project().items(Kind::Wire).next().is_none());
     ctrl(&mut h, Key::Z);
     assert_eq!(height(h.state_mut().doc.as_mut().unwrap()).1, "計算");
@@ -1530,7 +1535,7 @@ fn join_layer_list() {
         .id
         .at("input");
     let old = doc(&h).editor.project().read_value(&input).unwrap();
-    let start = h.get_by_label("振れ幅").rect().right_center() + vec2(22., 0.);
+    let start = h.get_by_label("振れ幅").rect().center();
     p0::drag(&mut h, start, start + vec2(32., 0.));
     let before = doc(&h).editor.project().clone();
     assert_ne!(before.read_value(&input).unwrap(), old);

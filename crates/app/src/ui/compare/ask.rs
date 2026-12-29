@@ -67,6 +67,7 @@ struct Pending {
 pub(in crate::ui) struct Ask {
     notes: Vec<(Object, String)>,
     pub(in crate::ui) open: bool,
+    input_focused: bool,
     pub(in crate::ui) words: String,
     pub(in crate::ui) camera: Option<(Vec2, f32, Vec2)>,
     target: String,
@@ -121,13 +122,17 @@ fn copy_has_its_own_answers() {
     let other = theo_core::storage::open(&copy).unwrap();
     assert_ne!(archive_dir(&config, &p), archive_dir(&config, &other));
 }
-/// 失敗した訳。利用枠は、分かる時だけ戻る時刻を添える。
+/// 失敗した訳。上限は、分かる時だけ戻る時刻を添える。
 fn trouble(e: &ai::Failure) -> String {
     if let ai::Failure::Quota(Some(at)) = e
         && let Some(t) = UNIX_EPOCH.checked_add(Duration::from_secs(*at))
     {
         let when = past::date_label(local_parts(t).0, local_parts(SystemTime::now()).0);
-        return format!("利用枠を使い切りました。{when}以降にもう一度頼んでください。");
+        return format!(
+            "{}再開予定　{}",
+            e.message(),
+            when.strip_prefix("今日 ").unwrap_or(&when)
+        );
     }
     e.message().into()
 }
@@ -137,6 +142,15 @@ fn archive_dir(config: &Path, p: &Project) -> PathBuf {
     p.project_id.hash(&mut h);
     config.join("answers").join(format!("{:016x}", h.finish()))
 }
+pub(in crate::ui) fn ask_frame(painter: &Painter, rect: Rect) {
+    let frame = rect.shrink(2.);
+    if frame.is_positive() {
+        for (width, color) in [(3., Color32::BLACK), (1., Color32::WHITE)] {
+            painter.rect_stroke(frame, 0, Stroke::new(width, color), StrokeKind::Middle);
+        }
+    }
+}
+
 pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
     let mut a = std::mem::take(&mut d.state.compare.ask);
     if a.folder.as_os_str().is_empty() {
@@ -166,13 +180,22 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
     }
     if a.open {
         let mut open = true;
-        let width = (ui.available_width() * 0.29).clamp(268., 360.);
-        let area = Panel::right("ask_space")
-            .exact_size(width)
-            .resizable(false)
-            .frame(Frame::NONE)
-            .show(ui, |ui| ui.max_rect())
-            .inner;
+        let mut area = ui.available_rect_before_wrap();
+        if matches!(d.screen_id(), "references" | "compare" | "past") {
+            // 右に編集欄のない画面では、資料や比較の操作を覆わない。
+            area = Panel::right("ask_space")
+                .exact_size((area.width() * 0.29).clamp(268., 360.))
+                .resizable(false)
+                .frame(Frame::NONE)
+                .show(ui, |ui| ui.max_rect())
+                .inner;
+        } else {
+            let width = (area.right() - d.rect.right())
+                .clamp(240., 360.)
+                .min(area.width());
+            area.set_left(area.right() - width);
+        }
+
         Window::new("別の案を頼む")
             .open(&mut open)
             .fixed_rect(area)
@@ -188,6 +211,7 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
     }
     if !a.open {
         a.camera = None;
+        a.input_focused = false;
     }
     d.state.compare.ask = a;
 }
@@ -371,17 +395,13 @@ impl Ask {
                                 && e != ai::Failure::Malformed
                             {
                                 // 途中まででも、書き終わった変更は比べて選べる案にする。
-                                let why = if e == ai::Failure::Cancelled {
-                                    String::new()
-                                } else {
-                                    trouble(&e) + " "
-                                };
+                                let why = trouble(&e);
                                 self.answer = whole;
                                 self.pending.as_mut().unwrap().automatic = false;
                                 self.review(d);
                                 if self.report.variant.is_some() {
                                     self.message =
-                                        format!("{why}届いた変更{n}つを「案を比べる」に保存");
+                                        format!("{why}　届いた変更{n}つを「案を比べる」に保存");
                                 }
                             } else if self.answer.is_empty() || e == ai::Failure::Cancelled {
                                 self.answer.clear();
@@ -408,13 +428,16 @@ impl Ask {
             .and_then(|reply| p.request.propose(&mut d.editor, &reply, &self.choices));
         match result {
             Err(e) => {
-                self.message = e.to_string();
+                self.message = format!(
+                    "返事を読めません\n{}",
+                    e.split(['。', '\n']).next().unwrap_or_default()
+                );
                 return;
             }
             Ok(r) => self.report = r,
         }
         if !self.report.conflicts.is_empty() {
-            self.message = "待つ間に変えた所があります。どちらを採りますか？".into();
+            self.message = "待つ間に変えた所があります。どちらを採用しますか？".into();
             return;
         }
         if let Some(id) = self.report.variant {
@@ -437,11 +460,17 @@ impl Ask {
                 match d.editor.accept_together(&BTreeMap::from([(id, selected)])) {
                     Ok(()) => {
                         d.changed();
-                        self.message = "本編に自動で採用".into();
+                        self.message = "自動で本編に採用".into();
                     }
-                    Err(e) => self.message = format!("{e} 「案を比べる」に保存"),
+                    Err(e) => self.message = e.to_string(),
                 }
             }
+        } else if let Some((_, why)) = self.report.rejected.first() {
+            self.message = format!(
+                "返事を読めません\n{}",
+                why.split(['。', '\n']).next().unwrap_or_default()
+            );
+            self.report.rejected.clear();
         } else {
             self.message = "案にできる変更が見つかりません。".into();
         }

@@ -6,6 +6,10 @@ pub(in crate::ui) enum Icon {
     Lock(bool),
     Fit,
     Full,
+    New,
+    Folder,
+    Clip,
+    Mask,
     Duplicate,
     Trash,
     Undo,
@@ -13,7 +17,17 @@ pub(in crate::ui) enum Icon {
 }
 pub(in crate::ui) fn icon(ui: &mut Ui, kind: Icon, label: &str, enabled: bool) -> Response {
     let (r, res) = ui.allocate_exact_size(
-        vec2(27., 26.),
+        vec2(
+            if matches!(
+                kind,
+                Icon::New | Icon::Folder | Icon::Clip | Icon::Mask | Icon::Duplicate | Icon::Trash
+            ) {
+                (ui.max_rect().width() / 8. - 1.).clamp(15., 27.)
+            } else {
+                27.
+            },
+            26.,
+        ),
         if enabled {
             Sense::click()
         } else {
@@ -90,6 +104,41 @@ pub(in crate::ui) fn icon(ui: &mut Ui, kind: Icon, label: &str, enabled: bool) -
                 );
             }
         }
+        Icon::New => {
+            line(&[
+                (-7., -8.),
+                (3., -8.),
+                (7., -4.),
+                (7., 8.),
+                (-7., 8.),
+                (-7., -8.),
+            ]);
+            line(&[(-4., 1.), (4., 1.)]);
+            line(&[(0., -3.), (0., 5.)]);
+        }
+        Icon::Folder => line(&[
+            (-8., -6.),
+            (-2., -6.),
+            (0., -3.),
+            (8., -3.),
+            (8., 7.),
+            (-8., 7.),
+            (-8., -6.),
+        ]),
+        Icon::Clip => {
+            line(&[(6., -7.), (6., 1.), (-4., 1.), (0., -3.)]);
+            line(&[(-4., 1.), (0., 5.)]);
+            line(&[(-8., 8.), (8., 8.)]);
+        }
+        Icon::Mask => {
+            painter.rect_stroke(
+                Rect::from_center_size(c, vec2(17., 14.)),
+                1,
+                pen,
+                StrokeKind::Inside,
+            );
+            painter.circle_filled(c, 4., color);
+        }
         Icon::Duplicate => {
             line(&[(-4., 4.), (-8., 4.), (-8., -8.), (4., -8.), (4., -4.)]);
             line(&[(-3., -3.), (8., -3.), (8., 9.), (-3., 9.), (-3., -3.)]);
@@ -158,7 +207,9 @@ impl Doc {
             .horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.;
                 self.layer_mix(ui);
-                ui.spacing_mut().slider_width = (ui.available_width() - 55.).clamp(32., 160.);
+                ui.label(RichText::new("不透明度").size(11.))
+                    .accessible_name("レイヤーの不透明度");
+                ui.spacing_mut().slider_width = (ui.available_width() - 45.).clamp(16., 160.);
                 percent_slider(ui, &mut alpha, None, "レイヤーの不透明度")
             })
             .inner;
@@ -176,7 +227,6 @@ impl Doc {
             self.cancelled = false;
             self.commit_opacity();
         }
-        nodes::button(self, ui, opacity);
         ui.spacing_mut().item_spacing.y = 0.;
         ui.spacing_mut().scroll.dormant_handle_opacity = 0.85;
         ui.spacing_mut().scroll.floating_width = 4.;
@@ -188,6 +238,7 @@ impl Doc {
             .auto_shrink([false, false])
             .min_scrolled_height(0.)
             .max_height(height);
+        let viewport = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height));
         let _rows = rows.show(ui, |ui| {
             let n = self.editor.project().layers().len();
             let top = ui.cursor().top();
@@ -282,7 +333,7 @@ impl Doc {
                 };
                 painter.rect_filled(thumb, 1, Color32::WHITE);
                 if matches!(l.content, theo_core::Content::Scene3D) {
-                    let c = thumb.center() + vec2(6., 0.);
+                    let c = thumb.center();
                     let top = c - vec2(0., 9.);
                     let left = c - vec2(8., 4.);
                     let right = c + vec2(8., -4.);
@@ -296,8 +347,19 @@ impl Doc {
                         painter.line_segment([c, corner], edge);
                     }
                 } else if let Some(image) = self.thumbs.images.get(&l.id) {
-                    // 透明な所に中間色を敷き、白い光も黒い線も見分けられるようにする。
-                    painter.rect_filled(thumb, 1, Color32::from_gray(112));
+                    for y in 0..(thumb.height() / 4.).ceil() as i32 {
+                        for x in 0..(thumb.width() / 4.).ceil() as i32 {
+                            let cell = Rect::from_min_size(
+                                thumb.min + vec2(x as f32, y as f32) * 4.,
+                                Vec2::splat(4.),
+                            );
+                            painter.rect_filled(
+                                cell.intersect(thumb),
+                                0,
+                                Color32::from_gray(if (x + y) % 2 == 0 { 154 } else { 213 }),
+                            );
+                        }
+                    }
                     painter.image(
                         image.id(),
                         thumb,
@@ -351,7 +413,7 @@ impl Doc {
                             replay::mark("row", &hit);
                         }
                     }
-                    if selected {
+                    if hit.secondary_clicked() || (selected && context.is_none()) {
                         context = Some(hit.clone());
                     }
                     if (hit.double_clicked() || hit.triple_clicked())
@@ -361,7 +423,7 @@ impl Doc {
                     {
                         select = Some(l.id);
                         rename = Some(l.name.clone());
-                    } else if hit.clicked() {
+                    } else if hit.clicked() || hit.secondary_clicked() {
                         select = Some(l.id);
                     }
                     if hit.drag_started() {
@@ -399,7 +461,7 @@ impl Doc {
                         }
                     }
                     ui.data_mut(|m| m.insert_temp(key, folded));
-                    let c = thumb.center() - vec2(11., 0.);
+                    let c = thumb.center() - vec2(13., 0.);
                     let points = if folded {
                         [vec2(-2., -4.), vec2(2., 0.), vec2(-2., 4.)]
                     } else {
@@ -423,7 +485,7 @@ impl Doc {
                 && src < n
                 && let Some(pos) = ui.input(|i| i.pointer.interact_pos())
             {
-                let clip = ui.clip_rect();
+                let clip = ui.clip_rect().intersect(viewport);
                 if clip.height() < 3. {
                     self.drag_layer = None;
                     return;
@@ -443,16 +505,17 @@ impl Doc {
                 ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
                 if ui.input(|i| i.pointer.primary_released()) {
                     self.drag_layer = None;
-                    if clip.expand(4.).contains(pos) && pos.y <= boundaries[n] + 4. && src != dest {
+                    if clip.expand(4.).contains(pos) && src != dest {
                         select = Some(self.editor.project().layers()[src].id);
                         edit = Some(Edit::Move(dest));
                     }
                 } else if !ui.input(|i| i.pointer.primary_down()) {
                     self.drag_layer = None;
                 } else {
-                    let dy = if pos.y < clip.top() + 19. {
+                    let edge = row_h.min(clip.height() * 0.5);
+                    let dy = if pos.y < clip.top() + edge {
                         10.
-                    } else if pos.y > clip.bottom() - 19. {
+                    } else if pos.y > clip.bottom() - edge {
                         -10.
                     } else {
                         0.
@@ -467,9 +530,6 @@ impl Doc {
                 }
             }
 
-            if let Some(hit) = context {
-                hit.context_menu(|ui| self.layer_actions(ui));
-            }
             if let Some((id, fixed)) = lock {
                 self.apply_ops(vec![theo_core::Op::Set(
                     id.at("fixed"),
@@ -497,7 +557,11 @@ impl Doc {
                     .then_some("scene");
                 }
             }
+            if let Some(hit) = context {
+                hit.context_menu(|ui| self.layer_actions(ui));
+            }
             if let Some(name) = rename {
+                self.rename_target = self.editor.project().workspace.selected;
                 self.rename = name;
                 self.renaming = true;
                 self.focus_name = true;
@@ -508,41 +572,35 @@ impl Doc {
             }
         });
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.;
-            let object = self.screen_id() == "scene" && !scene::selected(self).is_empty();
-            let add = ui.menu_button("＋ 追加", |ui| {
-                if object {
-                    scene::object_menu(self, ui);
-                }
-                self.layer_add_menu(ui);
-            });
-            if std::mem::take(&mut self.state.scene.open_add) {
-                Popup::open_id(ui.ctx(), Popup::default_response_id(&add.response));
+            ui.spacing_mut().item_spacing.x = 1.;
+            ui.spacing_mut().button_padding.x = 1.;
+            if icon(ui, Icon::New, "新しい層", true).clicked() {
+                self.new_paint_layer(false);
             }
+            let add = ui
+                .small_button("▼")
+                .accessible_name("新しい層の種類")
+                .on_hover_text("新しい層の種類");
             #[cfg(feature = "replay")]
-            replay::mark("layer-add-menu", &add.response);
-            add.response.on_hover_text(if object {
-                "物やレイヤーを追加"
-            } else {
-                "レイヤーを追加"
-            });
-            ui.menu_button("…", |ui| {
-                if object {
-                    self.reattach_button(ui);
-                    self.layer_shortcuts(ui);
-                }
-                self.layer_actions(ui)
-            })
-            .response
-            .on_hover_text("選んだレイヤーの操作");
-            if object {
-                scene::object_actions(self, ui);
-            } else {
-                self.reattach_button(ui);
-                if ui.available_width() >= 58. {
-                    self.layer_shortcuts(ui);
+            replay::mark("layer-add-menu", &add);
+            Popup::menu(&add)
+                .id(Id::unique("layer-types"))
+                .show(|ui| self.layer_add_menu(ui));
+            for (kind, action) in [
+                (Icon::Folder, drawing::LayerAction::Folder),
+                (Icon::Clip, drawing::LayerAction::Clip),
+                (Icon::Mask, drawing::LayerAction::Mask),
+            ] {
+                let enabled = self.layer_enabled(action);
+                if icon(ui, kind, self.layer_action_name(action), enabled).clicked() && enabled {
+                    self.run_layer_action(action);
                 }
             }
+            self.layer_shortcuts(ui);
+            let more = ui.small_button("…").on_hover_text("選んだレイヤーの操作");
+            Popup::menu(&more)
+                .id(Id::unique("layer-more"))
+                .show(|ui| self.layer_actions(ui));
         });
         #[cfg(test)]
         {

@@ -498,10 +498,11 @@ impl Studio {
     }
     /// 見出しと一覧の間のすき間に、知らせと「元に戻す」を出す。出ても消えても絵は動かない。
     pub(super) fn notice_row(&mut self, ui: &mut Ui, margin: f32) {
+        // 知らせが出ても消えても、下の絵の位置を変えない。
         const HEIGHT: f32 = 31.;
         let mut area = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), HEIGHT));
-        area = area.shrink2(vec2(margin, 0.));
         ui.add_space(HEIGHT);
+        area = area.shrink2(vec2(margin, 0.));
         let removed = self.gallery.removed.as_ref();
         let (color, text) = if !self.error.is_empty()
             && self.dialog.is_none()

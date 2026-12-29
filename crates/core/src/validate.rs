@@ -273,6 +273,9 @@ impl Project {
         Ok(())
     }
     fn validate_values(&self, id: Id, vs: &Map<String, Value>) -> Checked<()> {
+        if matches!(vs.get("typesetting"), Some(Value::Text(s)) if !s.is_empty()) {
+            crate::typography::Settings::read(vs)?;
+        }
         for (n, v) in vs {
             lookup(&id.at(n))?.check(v)?;
             if n == "pattern"
