@@ -77,7 +77,10 @@ fn setup() -> egui_wgpu::WgpuSetup {
     }
     setup.device_descriptor = Arc::new(|_| render::device_descriptor());
     #[cfg(all(feature = "replay", not(feature = "brush-plain")))]
-    if std::env::var("REPLAY_PHASE").as_deref() == Ok("brush") {
+    if matches!(
+        std::env::var("REPLAY_PHASE").as_deref(),
+        Ok("brush" | "play")
+    ) {
         setup.device_descriptor = Arc::new(|adapter| {
             let mut desc = render::device_descriptor();
             let flags =
@@ -1401,7 +1404,13 @@ impl Studio {
     }
     fn work(&mut self, ui: &mut Ui) {
         let d = self.doc.as_mut().unwrap();
+        #[cfg(feature = "replay")]
+        let start = self.replay.as_ref().and_then(replay::Run::play_start);
         motion::tick(d, ui);
+        #[cfg(feature = "replay")]
+        if let Some(start) = start {
+            self.replay.as_mut().unwrap().play_clock(start.elapsed());
+        }
         if let Some(g) = &self.gpu {
             d.state.nodes.update_probes(g, ui.ctx());
         }
@@ -1434,6 +1443,12 @@ impl Studio {
                 } else {
                     shown.render_stamp()
                 };
+                #[cfg(feature = "replay")]
+                let timing = self
+                    .replay
+                    .as_ref()
+                    .and_then(replay::Run::play_image_start)
+                    .map(|start| (p.workspace.time, start));
                 let image = if checking {
                     g.shapes
                         .borrow_mut()
@@ -1461,6 +1476,13 @@ impl Studio {
                         ui.ctx().request_repaint();
                     }
                     Ok(_) => {
+                        #[cfg(feature = "replay")]
+                        if let Some((time, start)) = timing {
+                            self.replay
+                                .as_mut()
+                                .unwrap()
+                                .play_image(time, start.elapsed());
+                        }
                         if let Some(worker) = g.shapes.borrow_mut().as_mut()
                             && let Some(scene) = worker.ready.take()
                         {

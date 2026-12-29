@@ -13,7 +13,7 @@ const GROUPS: [(&str, &[usize]); 6] = [
     ("動き", &[8, 6, 7, 16, 5, 20]),
     ("映り込みと陰", &[9, 11, 12, 10]),
 ];
-pub(super) fn add(p: &Project, owners: &[Obj], k: usize) -> Vec<Op> {
+pub(in crate::ui) fn add(p: &Project, owners: &[Obj], k: usize) -> Vec<Op> {
     let mut ops = vec![];
     let t = Text((if k == 29 { "fade" } else { NAMES[k] }).into());
     let def = p

@@ -145,7 +145,30 @@ impl Cache {
         self.frame.as_ref()
     }
 }
+#[cfg(feature = "replay")]
+thread_local! {
+    static EVALUATION: std::cell::Cell<Option<std::time::Duration>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(feature = "replay")]
+pub fn measure_values(active: bool) -> std::time::Duration {
+    EVALUATION
+        .replace(active.then_some(std::time::Duration::ZERO))
+        .unwrap_or_default()
+}
+
 pub fn evaluate<'a>(p: &Project, stage: Id, t: Time, cache: &'a mut Cache) -> Checked<&'a Frame> {
+    #[cfg(feature = "replay")]
+    if let Some(total) = EVALUATION.take() {
+        let start = std::time::Instant::now();
+        let result = evaluate_frame(p, stage, t, cache);
+        EVALUATION.set(Some(total + start.elapsed()));
+        return result;
+    }
+    evaluate_frame(p, stage, t, cache)
+}
+
+fn evaluate_frame<'a>(p: &Project, stage: Id, t: Time, cache: &'a mut Cache) -> Checked<&'a Frame> {
     ensure(t.valid() && stage.0 == Kind::Stage)?;
     p.item(stage)?;
     cache.counts = Counts::default();
@@ -201,7 +224,10 @@ pub fn evaluate<'a>(p: &Project, stage: Id, t: Time, cache: &'a mut Cache) -> Ch
     };
     let plan = new_plan.as_ref().unwrap_or(&cache.plan);
     if !full && !cache.frame.as_ref().unwrap().time.compare(t).is_eq() {
-        changed.extend(plan.timed.iter().chain(cache.plan.timed.iter()).cloned())
+        changed.extend(plan.timed.iter().cloned());
+        if new_plan.is_some() {
+            changed.extend(cache.plan.timed.iter().cloned());
+        }
     }
     if !full && changed.is_empty() {
         if let Some(plan) = new_plan {

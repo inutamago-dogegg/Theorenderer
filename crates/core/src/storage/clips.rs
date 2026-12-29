@@ -363,8 +363,9 @@ pub fn clip_id(p: &Project, r: &Item) -> Option<String> {
     Some(guard.get(&(r.id, file.hash.clone()))?.clip.clone())
 }
 fn web_identity(r: &Item) -> Option<String> {
-    matches!(r.values.get("type"), Some(Value::Choice(t)) if t == "web")
-        .then(|| format!("web:{}", label(r, "source")))
+    (r.link("asset").is_none()
+        && matches!(r.values.get("type"), Some(Value::Choice(t)) if t == "web"))
+    .then(|| format!("web:{}", label(r, "source")))
 }
 
 pub fn visibility(id: &str, show: bool) -> Result<()> {
