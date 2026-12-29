@@ -167,7 +167,6 @@ impl Preview {
             *self = Self::default();
         }
         if !allowed {
-            ui.weak("送る内容　文のみ");
             return;
         }
         let mut just_loaded = false;
@@ -337,10 +336,9 @@ impl Ask {
         }
         if self.job.is_some() {
             ui.horizontal_wrapped(|ui| self.progress(ui));
-            ui.strong("頼んだこと");
             ui.label(&self.words);
             if !self.answer.is_empty() {
-                ui.strong("届いた返事");
+                ui.separator();
                 ui.label(&self.answer);
             }
             return;
@@ -494,12 +492,7 @@ impl Ask {
         } else {
             &names
         };
-        ui.strong(target);
-        let label = ui.label(if self.thread.is_some() && self.mode == 2 {
-            "もう少しどうしたい？"
-        } else {
-            "どう変えてみたい？"
-        });
+        let label = ui.strong(target);
         let input = ui.add(
             TextEdit::multiline(&mut self.words)
                 .hint_text(format!("例　{target}を夕方の光に合わせて"))
@@ -804,7 +797,7 @@ impl Ask {
             self.target = target;
             ui.ctx().copy_text(prompt);
             self.pending.as_mut().unwrap().automatic = false;
-            self.message = "文だけをコピーしました。".into();
+            self.message = "コピーしました。".into();
         }
     }
     fn conflicts(&mut self, d: &mut Doc, ui: &mut Ui) {

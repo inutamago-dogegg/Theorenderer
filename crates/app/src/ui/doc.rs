@@ -503,11 +503,7 @@ impl Doc {
                     if matches!(mode, Mode::Save | Mode::Create) {
                         self.saved_at = stamp(&self.path);
                     }
-                    self.status = if *mode == Mode::Save {
-                        format!("最終保存　{}", self.saved_at)
-                    } else {
-                        String::new()
-                    };
+                    self.status.clear();
                 }
                 Err(e) => {
                     let title = &self.editor.project().name;
@@ -579,11 +575,7 @@ impl Doc {
         }
     }
     pub fn restore_label(&self) -> String {
-        if self.saved_at.is_empty() {
-            "保存した時点に戻す".to_string()
-        } else {
-            format!("{} の状態に戻す", self.saved_at)
-        }
+        "保存した時点に戻す".to_string()
     }
     pub fn saving(&self) -> bool {
         self.pending.iter().any(|p| p.0 == Mode::Save)
