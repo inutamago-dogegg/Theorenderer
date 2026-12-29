@@ -276,3 +276,7 @@ one_stroke_does_not_rewrite_the_whole_work は、一筆の控えと変えない�
 ### 117　同じ会話で次の線だけを直す
 
 「AIに頼む」の form.rs が今の選択から送る絵と依頼を作る。ask.rs が返事の会話番号を保持し、送信時の依頼で案を作る。外部からの読み取りは outside/read.rs と outside/picture.rs。continue_with_the_new_layer_from_blank_to_export で画像、変更先、比較、取り消し、再開、書き出しを確かめる。未実行。
+
+### 131　並べた箱を動かす
+
+crates/render/src/scene/gpu/instances.rs で共通の移動量を送る。moving_a_thousand_boxes_costs_the_same_upload_as_one_row で転送量と描画回数、colored_edited_and_transparent_boxes_keep_their_pixels_and_shadows で個別編集、色、透け、影を一個ずつ描いた場合と照合する。いずれも未実行。

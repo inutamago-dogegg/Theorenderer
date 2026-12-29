@@ -1,5 +1,5 @@
 use super::*;
-use theo_core::placement::{number, value};
+use theo_core::placement::{CopyPose, number, value};
 
 #[derive(Default)]
 pub struct Geometry {
@@ -139,6 +139,61 @@ pub fn geometry(f: &Frame, node: Id) -> Option<Geometry> {
     Some(g)
 }
 
+pub(super) struct Layout {
+    poses: Arc<Vec<CopyPose>>,
+    transforms: Option<Arc<Vec<Mat4>>>,
+}
+
+// 直近の格子一つ（最大1万個）。個別の補正や面の形に依存する配置は毎回評価する。
+#[derive(Default)]
+pub(super) struct Grid {
+    key: Vec<(theo_core::Addr, Value)>,
+    poses: Arc<Vec<CopyPose>>,
+    transforms: Arc<Vec<Mat4>>,
+}
+
+fn placement(delta: Mat4, pose: &CopyPose) -> Mat4 {
+    let [x, z, y] = pose.offset.map(|v| v as f32);
+    delta
+        * Mat4::from_translation(Vec3::new(x, y, z))
+        * Mat4::from_rotation_y(-pose.angle as f32)
+        * Mat4::from_scale(Vec3::splat(pose.scale as f32))
+}
+
+impl Grid {
+    pub(super) fn layout(&mut self, f: &Frame, id: Id, node: Id) -> Layout {
+        if !matches!(value(f,node,"layout"),Some(Value::Choice(v)) if v=="grid")
+            || !f.copy_transforms.is_empty()
+            || !theo_core::placement::fixes(f, node).is_empty()
+        {
+            return Layout {
+                poses: Arc::new(arranged_poses(f, id, node)),
+                transforms: None,
+            };
+        }
+        let key: Vec<_> = f
+            .values
+            .iter()
+            .filter(|(a, _)| a.0 == node)
+            .map(|(a, v)| (a.clone(), v.value.clone()))
+            .collect();
+        if self.key != key {
+            self.key = key;
+            self.poses = Arc::new(arranged_poses(f, id, node));
+            self.transforms = Arc::new(
+                self.poses
+                    .iter()
+                    .map(|p| placement(Mat4::IDENTITY, p))
+                    .collect(),
+            );
+        }
+        Layout {
+            poses: self.poses.clone(),
+            transforms: Some(self.transforms.clone()),
+        }
+    }
+}
+
 pub(super) fn place(
     scene: &mut Scene,
     id: Id,
@@ -146,28 +201,27 @@ pub(super) fn place(
     frame: &Frame,
     p: Part,
     emission: f32,
-    poses: Option<&[theo_core::placement::CopyPose]>,
+    poses: Option<&Layout>,
 ) {
     let Some(poses) = poses else {
         scene.parts.push((id, p));
         return;
     };
-    for pose in poses {
+    for (index, pose) in poses.poses.iter().enumerate() {
         if pose.scale <= 0. || pose.alpha <= 0. {
             continue;
         }
         let mut part = p.clone();
         part.slot = pose.slot;
-        let [x, z, y] = pose.offset.map(|v| v as f32);
-        let delta = frame
-            .copy_transforms
-            .get(&(id, pose.slot))
-            .map_or(Mat4::IDENTITY, |rows| world.inverse() * matrix(*rows));
-        part.local = delta
-            * Mat4::from_translation(Vec3::new(x, y, z))
-            * Mat4::from_rotation_y(-pose.angle as f32)
-            * Mat4::from_scale(Vec3::splat(pose.scale as f32))
-            * p.local;
+        part.local = if let Some(transforms) = &poses.transforms {
+            transforms[index]
+        } else {
+            let delta = frame
+                .copy_transforms
+                .get(&(id, pose.slot))
+                .map_or(Mat4::IDENTITY, |rows| world.inverse() * matrix(*rows));
+            placement(delta, pose)
+        } * p.local;
         part.world = world * part.local;
         if let Some(c) = pose.color {
             part.color = Vec4::from_array(c.map(|x| x as f32));

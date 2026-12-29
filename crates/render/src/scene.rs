@@ -223,6 +223,24 @@ impl Scene {
         assets: &HashMap<Id, Vec<u8>>,
         settings: &HashMap<theo_core::Addr, Value>,
     ) -> Result<Self> {
+        Self::build(
+            f,
+            width,
+            height,
+            assets,
+            settings,
+            &mut procedural::Grid::default(),
+        )
+    }
+
+    fn build(
+        f: &Frame,
+        width: u32,
+        height: u32,
+        assets: &HashMap<Id, Vec<u8>>,
+        settings: &HashMap<theo_core::Addr, Value>,
+        grid: &mut procedural::Grid,
+    ) -> Result<Self> {
         let get = |id: Id, key: &str| {
             let addr = id.at(key);
             settings
@@ -341,7 +359,7 @@ impl Scene {
                 s.window = Some((id, color(id, "dark"), color(id, "bright")));
             }
             let node = theo_core::placement::generator(f, id);
-            let poses = node.map(|n| arranged_poses(f, id, n));
+            let poses = node.map(|n| grid.layout(f, id, n));
             let generated = node.and_then(|n| procedural::geometry(f, n));
             let parts = match (generated, name) {
                 (Some(g), _) => vec![Part {
@@ -502,7 +520,7 @@ impl Scene {
                         f,
                         p,
                         bindings.get(&id).map_or(0., |&b| num(b, "emission", 0.)),
-                        poses.as_deref(),
+                        poses.as_ref(),
                     )
                 }
             }
@@ -726,6 +744,7 @@ fn draw(input: &crate::Input, g: &mut crate::Gpu, target: &wgpu::Texture) -> Res
     use std::io::Read;
     #[derive(Default)]
     struct Files {
+        grid: procedural::Grid,
         hash: HashMap<Id, String>,
         bytes: HashMap<Id, Vec<u8>>,
     }
@@ -750,7 +769,14 @@ fn draw(input: &crate::Input, g: &mut crate::Gpu, target: &wgpu::Texture) -> Res
         }
     }
     let (w, h) = input.project.size();
-    let mut scene = Scene::from_frame(input.frame, w, h, &files.bytes)?;
+    let mut scene = Scene::build(
+        input.frame,
+        w,
+        h,
+        &files.bytes,
+        &HashMap::new(),
+        &mut files.grid,
+    )?;
     if let Some(message) = scene.missing_faces.values().next() {
         return Err(Error::other(message.clone()));
     }

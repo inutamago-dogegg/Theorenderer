@@ -10,7 +10,11 @@ type Picture = Option<Arc<image::RgbaImage>>;
 struct Cache {
     meshes: Vec<(Arc<Vec<Vertex>>, Buffer)>,
     images: Vec<(Picture, usize, TextureView)>,
-    instances: Vec<(Vec<f32>, Buffer)>,
+    instances: Vec<Instances>,
+    #[cfg(test)]
+    counts: (usize, usize),
+    #[cfg(test)]
+    separate: bool,
     targets: Option<((u32, u32, u32), [Texture; 3])>,
 }
 fn upload(d: &Device, q: &Queue, pic: &Picture, slot: usize) -> TextureView {
@@ -123,7 +127,11 @@ macro_rules! shader {
         module
     }};
 }
+mod instances;
+use instances::Instances;
+
 pub struct Painter {
+    translate: std::sync::OnceLock<ComputePipeline>,
     cpu: bool,
     cache: std::sync::Mutex<Cache>,
     compare: Sampler,
@@ -138,6 +146,14 @@ pub struct Painter {
     blend: RenderPipeline,
 }
 impl Painter {
+    #[cfg(test)]
+    pub(super) fn separate_copies(&self) {
+        self.cache.lock().unwrap().separate = true;
+    }
+    #[cfg(test)]
+    pub(super) fn copy_counts(&self) -> (usize, usize) {
+        self.cache.lock().unwrap().counts
+    }
     pub fn new(renderer: &crate::Renderer) -> Self {
         Self::prepare(&renderer.device, &renderer.queue)
     }
@@ -197,7 +213,7 @@ impl Painter {
                 attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2],
             },
             VertexBufferLayout {
-                array_stride: 176,
+                array_stride: instances::STRIDE,
                 step_mode: VertexStepMode::Instance,
                 attributes: &vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4,6=>Float32x4,7=>Float32x4,8=>Float32x4,9=>Float32x4,10=>Float32x4,11=>Float32x4,12=>Float32x4,13=>Float32x4],
             },
@@ -263,6 +279,7 @@ impl Painter {
             })
         };
         Self {
+            translate: Default::default(),
             cache: Default::default(),
             sampler: d.create_sampler(&SamplerDescriptor {
                 address_mode_u: AddressMode::Repeat,
@@ -335,6 +352,10 @@ impl Painter {
         let (data, maps) = s.lighting()?;
         let layers = maps.len().max(1) as u32;
         let mut cache = self.cache.lock().unwrap();
+        #[cfg(test)]
+        {
+            cache.counts = (0, 0);
+        }
         let size = (w, h, layers);
         if cache.targets.as_ref().is_none_or(|t| t.0 != size) {
             let shadow = d.create_texture(&TextureDescriptor {
@@ -409,35 +430,41 @@ impl Painter {
         };
         let z = |p: &Part| s.view.transform_point3(p.world.w_axis.truncate()).z;
         // 同じ深さの面は作品内での初出順を守る。アドレスは同じ形の判定だけに使う。
-        let mut rank = HashMap::new();
-        for (index, entry) in order.iter().enumerate() {
-            rank.entry(key(entry)).or_insert(index);
+        if !order.first().is_some_and(|first| {
+            !first.0.transparent()
+                && order
+                    .iter()
+                    .all(|entry| !entry.0.transparent() && key(entry) == key(first))
+        }) {
+            let mut rank = HashMap::new();
+            for (index, entry) in order.iter().enumerate() {
+                rank.entry(key(entry)).or_insert(index);
+            }
+            order.sort_by(|a, b| {
+                a.0.transparent().cmp(&b.0.transparent()).then_with(|| {
+                    if a.0.transparent() {
+                        z(a.0).total_cmp(&z(b.0))
+                    } else {
+                        rank[&key(a)].cmp(&rank[&key(b)])
+                    }
+                })
+            });
         }
-        order.sort_by(|a, b| {
-            a.0.transparent().cmp(&b.0.transparent()).then_with(|| {
-                if a.0.transparent() {
-                    z(a.0).total_cmp(&z(b.0))
-                } else {
-                    rank[&key(a)].cmp(&rank[&key(b)])
-                }
-            })
-        });
         let mut batches = vec![];
+        let (limit, compute) = instances::limits(d);
+        #[cfg(test)]
+        let limit = if cache.separate { 1 } else { limit };
+        // 直近の描画だけ。最大65536個、256組まで。
+        let mut retained = 0;
+        let mut enc = d.create_command_encoder(&Default::default());
+        #[cfg(feature = "replay")]
+        let stamp =
+            crate::brush::scene_start().and_then(|_| crate::brush::Stamp::begin(d, &mut enc));
         let mut plain: Option<BindGroup> = None;
         for group in
             order.chunk_by(|a, b| key(a) == key(b) && a.0.transparent() == b.0.transparent())
         {
             let (p, mask) = group[0];
-            let mut instances = Vec::new();
-            for (part, _) in group {
-                instances.extend(part.world.to_cols_array());
-                instances.extend(&part.world.inverse().transpose().to_cols_array()[..12]);
-                instances.extend(part.color.to_array());
-                instances.extend(part.surface.to_array());
-                instances.extend(part.uv.to_array());
-                instances.extend(part.glow.extend(part.flat as u8 as f32).to_array());
-            }
-
             let untextured = p.image.is_none() && p.maps.iter().all(Option::is_none);
             let bind = if let Some(b) = plain.as_ref().filter(|_| untextured) {
                 b.clone()
@@ -511,38 +538,42 @@ impl Painter {
                 cache.meshes.push((p.mesh.clone(), v.clone()));
                 v
             };
-            let idx = batches.len();
-            if idx == cache.instances.len() || cache.instances[idx].0.len() != instances.len() {
-                cache.instances.truncate(idx);
-                let b = buffer(
-                    bytemuck::cast_slice(&instances),
-                    BufferUsages::VERTEX | BufferUsages::COPY_DST,
-                );
-                cache.instances.push((instances, b));
-            } else {
-                let (old, b) = &mut cache.instances[idx];
-                for (j, (a, c)) in old
-                    .as_chunks_mut::<44>()
-                    .0
-                    .iter_mut()
-                    .zip(instances.as_chunks::<44>().0)
-                    .enumerate()
-                {
-                    if a != c {
-                        q.write_buffer(b, j as u64 * 176, bytemuck::cast_slice(c));
-                        a.copy_from_slice(c);
+            for chunk in group.chunks(limit) {
+                let idx = batches.len();
+                let mut temporary;
+                retained += chunk.len();
+                let block = if retained <= 65536 && idx < 256 {
+                    if idx == cache.instances.len() {
+                        cache
+                            .instances
+                            .push(Instances::new(d, chunk.len(), compute));
                     }
+                    let old = &mut cache.instances[idx];
+                    if old.rows.len() != chunk.len() {
+                        *old = Instances::new(d, chunk.len(), compute);
+                    }
+                    old
+                } else {
+                    cache.instances.truncate(idx);
+                    temporary = Instances::new(d, chunk.len(), compute);
+                    &mut temporary
+                };
+                let _written = block.update(self, &mut enc, chunk);
+
+                batches.push((
+                    verts.clone(),
+                    block.buffer.clone(),
+                    bind.clone(),
+                    p.mesh.len() as u32,
+                    chunk.len() as u32,
+                    p.transparent(),
+                    mask,
+                ));
+                #[cfg(test)]
+                {
+                    cache.counts.1 += _written;
                 }
             }
-            batches.push((
-                verts,
-                cache.instances[idx].1.clone(),
-                bind,
-                p.mesh.len() as u32,
-                group.len() as u32,
-                p.transparent(),
-                mask,
-            ));
         }
         cache.instances.truncate(batches.len());
         cache
@@ -554,10 +585,6 @@ impl Painter {
                     .iter()
                     .any(|(_, p)| &p.image == pic || p.maps.contains(pic))
         });
-        let mut enc = d.create_command_encoder(&Default::default());
-        #[cfg(feature = "replay")]
-        let stamp =
-            crate::brush::scene_start().and_then(|_| crate::brush::Stamp::begin(d, &mut enc));
         let colors = [Some(RenderPassColorAttachment {
             view: &ms,
             depth_slice: None,
@@ -627,6 +654,10 @@ impl Painter {
                 pass.set_vertex_buffer(0, verts.slice(..));
                 pass.set_vertex_buffer(1, instances.slice(..));
                 pass.draw(0..*count, 0..*n);
+                #[cfg(test)]
+                {
+                    cache.counts.0 += 1;
+                }
             }
         }
         #[cfg(feature = "replay")]
@@ -634,6 +665,9 @@ impl Painter {
             t.end(d, &mut enc);
         }
         q.submit([enc.finish()]);
+        for block in &mut cache.instances {
+            block.pending = false;
+        }
         #[cfg(feature = "replay")]
         {
             if let Some(t) = &stamp {

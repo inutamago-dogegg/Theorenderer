@@ -542,3 +542,102 @@ fn spirv() {
         assert_eq!(module.entry_points[0].name, entry);
     }
 }
+
+fn box_grid(count: usize) -> Scene {
+    let mut s = coast();
+    s.parts.clear();
+    s.window = None;
+    s.view = Mat4::look_at_rh(
+        glam::Vec3::new(0., 50., 0.),
+        glam::Vec3::ZERO,
+        -glam::Vec3::Z,
+    );
+    s.projection = Mat4::orthographic_rh(-24., 24., -15., 15., 0.1, 100.);
+    let mesh = Arc::new(shape::primitive("box"));
+    let bounds = extent(&mesh);
+    for j in 0..count {
+        let local = Mat4::from_translation(glam::Vec3::new((j % 40) as f32, 0., (j / 40) as f32))
+            * Mat4::from_scale(glam::Vec3::splat(0.65));
+        s.parts.push((
+            Id(Kind::Object, 1),
+            Part {
+                mesh: mesh.clone(),
+                bounds,
+                slot: j as i64,
+                local,
+                world: Mat4::from_translation(glam::Vec3::new(-22.5, 0., -12.)) * local,
+                color: Vec4::new(0.9, 0.03, 0.01, 1.),
+                ..Default::default()
+            },
+        ));
+    }
+    s
+}
+
+#[test]
+fn moving_a_thousand_boxes_costs_the_same_upload_as_one_row() {
+    let renderer = crate::Renderer::new().unwrap();
+    let painter = Painter::new(&renderer);
+    for count in [40, 1000] {
+        let mut s = box_grid(count);
+        s.lights.clear();
+        let before = painter.rgba(&s, 192, 120).unwrap();
+        assert_eq!(painter.copy_counts().1, count * 176 + 16);
+        for (_, p) in &mut s.parts {
+            p.world.w_axis.x += 0.375;
+        }
+        let moved = painter.rgba(&s, 192, 120).unwrap();
+        assert!(before != moved);
+        // カメラの奥行きと本描画。複製の転送は共通の移動量だけ。
+        assert_eq!(painter.copy_counts(), (2, 16));
+        assert!(moved == painter.rgba(&s, 192, 120).unwrap());
+        assert_eq!(painter.copy_counts(), (2, 0));
+    }
+}
+
+#[test]
+fn colored_edited_and_transparent_boxes_keep_their_pixels_and_shadows() {
+    let renderer = crate::Renderer::new().unwrap();
+    let painter = Painter::new(&renderer);
+    let single = Painter::new(&renderer);
+    single.separate_copies();
+    let mut s = box_grid(5);
+    s.projection = Mat4::orthographic_rh(-4., 4., -3., 3., 0.1, 100.);
+    for (j, (_, p)) in s.parts.iter_mut().enumerate() {
+        let pos = glam::Vec3::new(j.min(3) as f32 * 1.4, if j == 4 { 2. } else { 1. }, 0.);
+        p.local = Mat4::from_translation(pos);
+        p.world = Mat4::from_translation(glam::Vec3::new(-2., 0., 0.)) * p.local;
+        if j % 2 == 1 {
+            p.color = Vec4::new(0.01, 0.3, 0.9, 1.);
+        }
+        if j >= 3 {
+            p.color.w = 0.5;
+        }
+    }
+    let mut floor = s.parts[0].1.clone();
+    floor.mesh = Arc::new((*floor.mesh).clone());
+    floor.world = Mat4::from_scale(glam::Vec3::new(7., 0.1, 5.));
+    floor.color = Vec4::splat(1.);
+    s.parts.push((Id(Kind::Object, 2), floor));
+    let compare = |s: &Scene| {
+        let pixels = painter.rgba(s, 128, 96).unwrap();
+        assert!(pixels == single.rgba(s, 128, 96).unwrap());
+        assert!(
+            pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| p[0] > p[2].saturating_add(40))
+        );
+        pixels
+    };
+    let original = compare(&s);
+    s.parts[1].1.world.w_axis.z += 1.25;
+    let edited = compare(&s);
+    assert!(original != edited);
+    s.shadow = false;
+    let both = compare(&s);
+    assert!(edited != both);
+    s.parts.remove(4);
+    assert!(compare(&s) != both);
+}
