@@ -59,8 +59,17 @@ pub(super) fn landscape() -> Project {
 }
 #[test]
 fn search_opens_the_active_idea_menu_without_discarding_it() {
+    check_idea_menu_search("捨てる");
+}
+
+#[test]
+fn search_for_rename_opens_the_active_idea_menu() {
+    check_idea_menu_search("案の名前を変更");
+}
+
+fn check_idea_menu_search(term: &str) {
     let mut h = ready();
-    for query in ["案を比べる", "別の案を作る", "捨てる"] {
+    for query in ["案を比べる", "別の案を作る", term] {
         ctrl(&mut h, Key::K);
         h.event(Event::Text(query.into()));
         wait(&mut h, |s| s.command == query);

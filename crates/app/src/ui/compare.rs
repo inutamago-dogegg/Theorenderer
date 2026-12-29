@@ -74,6 +74,13 @@ pub(super) fn register(r: &mut Registry) {
         key: None,
         run: |d| d.state.compare.menu_requested = true,
     });
+    r.command(registry::Command {
+        id: "compare.discard",
+        name: "案を捨てる",
+        screen: Some("compare"),
+        key: Some(KeyboardShortcut::new(Modifiers::NONE, Key::Delete)),
+        run: discard,
+    });
     r.screen("past", "前の形", past::show);
 }
 pub(super) fn name(p: &Project, id: Object) -> String {
@@ -109,7 +116,14 @@ pub(super) fn name(p: &Project, id: Object) -> String {
         ),
     }
 }
-fn pinned(p: &Project, id: Object) -> bool {
+fn discard(d: &mut Doc) {
+    if let Some(id) = d.state.compare.current(d.editor.project())
+        && !d.state.compare.dragging()
+    {
+        d.apply_ops(vec![Op::Remove(id)]);
+    }
+}
+pub(super) fn pinned(p: &Project, id: Object) -> bool {
     p.read_value(&id.at("pinned")) == Ok(Value::Bool(true))
 }
 fn show(d: &mut Doc, ui: &mut Ui) {
@@ -118,6 +132,12 @@ fn show(d: &mut Doc, ui: &mut Ui) {
     d.state.compare = s;
 }
 impl State {
+    pub(super) fn current(&self, p: &Project) -> Option<Object> {
+        self.active.filter(|&id| {
+            p.item(id)
+                .is_ok_and(|v| v.stage == Some(p.selected_stage()))
+        })
+    }
     pub(super) fn has_variant(&self) -> bool {
         self.active.is_some()
     }
@@ -224,7 +244,8 @@ impl State {
                         let selected = self.active == Some(id);
                         let tab = ui.choice(selected, title);
                         let menu_id = Popup::default_response_id(&tab);
-                        if selected && std::mem::take(&mut self.menu_requested) {
+                        let rename = selected && std::mem::take(&mut self.menu_requested);
+                        if rename {
                             tab.scroll_to_me(None);
                             Popup::open_id(ui.ctx(), menu_id);
                         }
@@ -240,16 +261,18 @@ impl State {
                                 _ => String::new(),
                             };
                             let label = ui.label("案の名前");
-                            if ui
+                            let field = ui
                                 .add(
                                     TextEdit::singleline(&mut title)
                                         .hint_text(format!("案 {}", id.1))
                                         .desired_width(136.)
                                         .id_salt(id),
                                 )
-                                .labelled_by(label.id)
-                                .changed()
-                            {
+                                .labelled_by(label.id);
+                            if rename {
+                                field.request_focus();
+                            }
+                            if field.changed() {
                                 d.apply_ops(vec![Op::Set(id.at("name"), Value::Text(title))]);
                             }
                             let mut pin = pinned(&p, id);

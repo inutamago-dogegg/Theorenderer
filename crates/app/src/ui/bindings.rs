@@ -522,6 +522,14 @@ impl Studio {
                 .collect::<Vec<_>>()
         });
         for (id, press) in actions {
+            if id == "compare.discard"
+                && (text
+                    || matches!(press, Some((_, true)))
+                    || scopes.contains(&"points")
+                    || scopes.contains(&"graph"))
+            {
+                continue;
+            }
             if id.starts_with("song-") {
                 if text {
                     continue;

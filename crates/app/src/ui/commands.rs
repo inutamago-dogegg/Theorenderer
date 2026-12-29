@@ -13,6 +13,9 @@ enum Action {
     Past,
     Ask,
     Outside,
+    Disconnect,
+    Reattach,
+    Pin,
     Folder,
     CopyProject,
     DuplicateProject,
@@ -219,8 +222,11 @@ impl Studio {
                 Outside,
                 "いつものAIソフトをつなぐ",
                 "",
-                "外部からの操作 接続 切断 CLI MCP",
+                "外部からの操作 接続 CLI MCP",
             );
+            if d.outside.connected() {
+                add(Disconnect, "外のAIとの接続を切る", "", "切断 接続を切る");
+            }
             add(Folder, "フォルダを表示", "", "場所");
             add(CopyProject, "別の場所にコピーを保存", "", "別名");
             if !d.waiting() {
@@ -242,11 +248,14 @@ impl Studio {
                     "",
                     "追加 ドット絵 文字を重ねる このコマだけ描く 立体に描く 目印を置く 錆を描く 番号を描く",
                 );
+                if d.can_reattach() {
+                    add(Reattach, "付け直す", "", "立体に描いた絵");
+                }
                 add(
                     Menu("layer-more"),
                     "選んだレイヤーの操作",
                     "",
-                    "一緒に直す複製 切り離す 付け直す このレイヤーの案を頼む",
+                    "一緒に直す複製 切り離す このレイヤーの案を頼む",
                 );
                 add(
                     Menu("scene-add"),
@@ -337,6 +346,20 @@ impl Studio {
             }
             add(PlacePhoto, "画像を配置", "", "写真 PSD PSB");
             add(Past, "前の形", "", "履歴 戻す");
+            if d.screen_id() == "compare"
+                && let Some(id) = d.state.compare.current(d.editor.project())
+            {
+                add(
+                    Pin,
+                    if compare::pinned(d.editor.project(), id) {
+                        "印を外す"
+                    } else {
+                        "印を付ける"
+                    },
+                    "",
+                    "案の印",
+                );
+            }
             add(Compare, "案を比べる", "", "見比べ 変えた所");
             let mut scopes = d.scopes(&ctx);
             // 検索結果にマウスを移しても、開いた場所の操作を選ぶ。
@@ -347,11 +370,12 @@ impl Studio {
             }
             for (index, row) in self.bindings.rows().iter().enumerate() {
                 let id = row.id.as_str();
-                if matches!(id, "compare.menu" | "compare.overlay")
-                    && !d.state.compare.has_variant()
+                if id == "compare.discard" && d.state.compare.current(d.editor.project()).is_none()
+                    || matches!(id, "compare.menu" | "compare.overlay")
+                        && !d.state.compare.has_variant()
                     || matches!(id, "new" | "commands" | "solo" | "fit")
                     || id == "paste" && !graph && !scopes.contains(&"clipboard")
-                    || graph && !d.state.nodes.available(id)
+                    || graph && !id.starts_with("compare.") && !d.state.nodes.available(id)
                     || !graph
                         && (id == "duplicate" || id == "delete" && !scopes.contains(&"points"))
                         && scene::selected(d).is_empty()
@@ -373,7 +397,8 @@ impl Studio {
                     "{id} {} {}",
                     row.words.join(" "),
                     match id {
-                        "compare.menu" => "捨てる 印を付ける 写しを作る 案の名前を変更",
+                        "compare.discard" => "案を削除",
+                        "compare.menu" => "捨てる 写しを作る 案の名前を変更",
                         "references.add" => "画像・動画・曲を選ぶ",
                         "undo" => "取消 戻る",
                         "redo" => "やり直し",
@@ -573,6 +598,17 @@ impl Studio {
                     Restore => d.restore(),
                     PlacePhoto => d.place_photo(),
                     CopyLayer => d.duplicate_drawing(false),
+                    Pin => {
+                        if let Some(id) = d.state.compare.current(d.editor.project()) {
+                            let pin = !compare::pinned(d.editor.project(), id);
+                            d.apply_ops(vec![theo_core::Op::Set(
+                                id.at("pinned"),
+                                theo_core::Value::Bool(pin),
+                            )]);
+                        }
+                    }
+                    Disconnect => d.outside.disconnect(),
+                    Reattach => d.start_part_drawing("reattach"),
                     Outside => d.outside.open = true,
                     Ask => d.state.compare.ask.open = true,
                     CopyProject => self.picker.start(Purpose::Copy, self.projects.clone()),
