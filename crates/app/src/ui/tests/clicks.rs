@@ -48,7 +48,7 @@ fn restore_with_one_right_click_and_undo() {
     ctrl(&mut h, Key::Z);
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 100);
     idle(&mut h);
-    search(&mut h, "保存した時点に戻す");
+    search(&mut h, "作品を保存時の状態に戻す");
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 255);
 }
 

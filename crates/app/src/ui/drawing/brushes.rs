@@ -142,7 +142,7 @@ struct Setting {
 }
 const SETTINGS: [Setting; 13] = [
     Setting {
-        name: "筆圧の強弱",
+        name: "太さの筆圧感度",
         words: "pressure ひつあつ",
         range: -1.0..=1.,
         value: |b| &mut b.media.curve,
@@ -222,14 +222,12 @@ const SETTINGS: [Setting; 13] = [
 ];
 type Switch = (&'static str, &'static str, fn(&mut Brush) -> &mut bool);
 const SWITCHES: [Switch; 2] = [
-    ("筆圧を使わない", "ひつあつ pressure", |b| {
+    ("筆圧を有効にする", "ひつあつ pressure", |b| {
         &mut b.media.ignore_pressure
     }),
-    (
-        "力に合わせて濃さも変える",
-        "density 筆圧",
-        |b| &mut b.media.density,
-    ),
+    ("筆圧で濃さも変える", "density 筆圧", |b| {
+        &mut b.media.density
+    }),
 ];
 impl Doc {
     pub(in crate::ui) fn brush_choices(&self, out: &mut commands::Choices, ctx: &Context) {
@@ -554,21 +552,35 @@ impl Shelf {
     fn panel(&mut self, ui: &mut Ui, b: &mut Brush) -> bool {
         let mut picked = false;
         ui.collapsing("筆を調整", |ui| {
-            for (name, _, value) in SWITCHES {
-                crate::ui::widgets::toggle(ui, name, value(b));
+            let mut pressure = !b.media.ignore_pressure;
+            if crate::ui::widgets::toggle(ui, SWITCHES[0].0, &mut pressure).changed() {
+                b.media.ignore_pressure = !pressure;
             }
+            ui.add_enabled_ui(pressure, |ui| {
+                crate::ui::widgets::toggle(ui, SWITCHES[1].0, &mut b.media.density)
+            });
             for setting in SETTINGS {
-                crate::ui::widgets::slider(
-                    ui,
-                    setting.name,
-                    (setting.value)(b),
-                    setting.range.clone(),
-                    if setting.range.end() == &120. {
-                        " px"
-                    } else {
-                        ""
-                    },
-                );
+                let value = (setting.value)(b);
+                if setting.range == (0.0..=1.) {
+                    let mut percent = *value * 100.;
+                    if crate::ui::widgets::slider(ui, setting.name, &mut percent, 0.0..=100., "%")
+                        .changed()
+                    {
+                        *value = percent / 100.;
+                    }
+                } else {
+                    let length = setting.range.end() == &120.;
+                    ui.add_enabled_ui(length || pressure, |ui| {
+                        let suffix = if length { " px" } else { "" };
+                        crate::ui::widgets::slider(
+                            ui,
+                            setting.name,
+                            value,
+                            setting.range.clone(),
+                            suffix,
+                        );
+                    });
+                }
             }
             let m = &mut b.media;
             ui.horizontal(|ui| {
@@ -830,7 +842,7 @@ mod tests {
         crate::ui::tests::aligned_numbers(
             &h,
             &[
-                "筆圧の強弱",
+                "太さの筆圧感度",
                 "入り",
                 "抜き",
                 "手ぶれ補正",

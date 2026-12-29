@@ -142,6 +142,7 @@ pub(super) struct Doc {
     last_scale: Option<f32>,
     other: (f32, u8),
     places: Vec<panes::Place>,
+    pub(super) settings_hidden: bool,
     pending_panes: Option<Vec<Tab>>,
     pub saved_at: String,
     pub restored: bool,
@@ -214,6 +215,7 @@ impl Doc {
             beside: serde_json::from_value(layout["beside"].clone()).unwrap_or_default(),
             last_scale: None,
             places: serde_json::from_value(layout["places"].clone()).unwrap_or_default(),
+            settings_hidden: false,
             pending_panes: None,
             other: serde_json::from_value(layout["other"].clone()).unwrap_or((12., 255)),
             writer,
@@ -694,7 +696,7 @@ impl Doc {
         }
     }
     pub fn restore_label(&self) -> String {
-        "保存した時点に戻す".to_string()
+        "作品を保存時の状態に戻す".to_string()
     }
     pub fn saving(&self) -> bool {
         self.pending.iter().any(|p| p.0 == Mode::Save)
@@ -872,6 +874,9 @@ impl Doc {
         style.tab.hline_below_active_tab_name = true;
         style.main_surface_border_rounding = CornerRadius::ZERO;
         let initial_fit = self.fit && !self.layout_ready;
+        self.settings_hidden = !dock.iter_leaves().any(|(_, leaf)| {
+            !leaf.collapsed && leaf.tabs.get(leaf.active.0) == Some(&Tab::Settings)
+        });
         self.pending_panes = Some(Vec::new());
         if let Some((canvas, _)) = dock.main_surface().find_tab(&Tab::Canvas) {
             let node = &mut dock.main_surface_mut()[canvas];
@@ -990,6 +995,7 @@ impl Doc {
     }
     fn canvas(&mut self, ui: &mut Ui) {
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+        response.context_menu(|ui| scene::effect_menu(self, ui));
         self.rect = rect;
         let temporary = self.fitting.size();
         let (w, h) = temporary.unwrap_or_else(|| self.editor.project().size());
@@ -1462,7 +1468,22 @@ impl Doc {
             self.color_settings(ui);
             return;
         }
-        if self.spark_selected() {
+        let arranging = self.screen_id() == "nodes";
+        if arranging
+            && self
+                .selection()
+                .first()
+                .is_some_and(|id| id.0 == theo_core::Kind::Object)
+        {
+            ScrollArea::vertical().show(ui, |ui| self.field_rows(ui));
+            return;
+        }
+        if self.spark_selected()
+            || (arranging
+                && theo_core::sparks::enabled(
+                    &self.editor.project().layers()[self.selected_index()],
+                ))
+        {
             ScrollArea::vertical()
                 .min_scrolled_height(0.)
                 .show(ui, |ui| self.spark_settings(ui));
@@ -1514,6 +1535,17 @@ impl Doc {
         self.paint_settings(ui);
     }
     fn paint_settings(&mut self, ui: &mut Ui) {
+        if self
+            .state
+            .selection
+            .iter()
+            .any(|id| id.0 != theo_core::Kind::Layer)
+        {
+            if !self.selected_face_settings(ui) {
+                self.field_rows(ui);
+            }
+            return;
+        }
         if self.region_settings(ui) || self.drawing_properties(ui) {
             return;
         }
@@ -1732,6 +1764,33 @@ pub(super) fn register(r: &mut Registry) {
     });
 }
 impl Doc {
+    fn canvas_size_button(&mut self, ui: &mut Ui) {
+        let (w, h) = self.editor.project().size();
+        if w == h || self.fitting.trial() {
+            return;
+        }
+        let label = if w > h {
+            "作品を縦長にする"
+        } else {
+            "作品を横長にする"
+        };
+        let button = ui
+            .button("縦横を交換")
+            .accessible_name(label)
+            .on_hover_text(label);
+        if button.clicked() {
+            self.swap_axes();
+        }
+    }
+    pub(super) fn swap_axes(&mut self) {
+        match self.editor.swap_canvas_axes() {
+            Ok(()) => {
+                self.fit();
+                self.changed();
+            }
+            Err(e) => self.error = e.into(),
+        }
+    }
     fn view_actions(&mut self, ui: &mut Ui) {
         let full = bindings::hint(ui.ctx(), "全画面 ", "solo");
         if icon(ui, Icon::Full, "全画面", true)
@@ -1764,17 +1823,10 @@ impl Doc {
                 ui.spacing_mut().item_spacing.x = 3.;
                 ui.spacing_mut().button_padding.x = TAB_PAD;
                 ui.add_space(TAB_PAD);
-                let has_scene = self.screen_id() == "scene"
-                    && self
-                        .displayed()
-                        .layers_in(self.displayed().selected_stage())
-                        .any(|l| l.content == theo_core::Content::Scene3D);
-                if has_scene && ui.available_width() > 360. {
-                    ui.label("作品");
-                }
                 let scene = self.screen_id() == "scene";
                 if !scene && !self.state.compare.view.mode().active() {
                     self.fit_menu(ui);
+                    self.canvas_size_button(ui);
                 }
                 if scene {
                     scene::view_switch(self, ui);
@@ -1785,7 +1837,10 @@ impl Doc {
                     {
                         scene::add_menu(self, ui);
                     } else if ui.available_width() < 290. {
-                        ui.menu_button("…", |ui| self.view_actions(ui));
+                        ui.menu_button("…", |ui| self.view_actions(ui))
+                            .response
+                            .accessible_name("表示と追加")
+                            .on_hover_text("表示と追加");
                     } else {
                         self.view_actions(ui);
                     }

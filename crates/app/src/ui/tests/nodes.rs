@@ -184,7 +184,7 @@ fn nodes_500() {
 #[test]
 fn nodes_function_and_fade() {
     use theo_core::{Content, Id, Layer, Op};
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/nodes");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/nodes");
     fs::create_dir_all(&dir).unwrap();
     for (name, size) in [("normal", vec2(1200., 410.)), ("narrow", vec2(510., 340.))] {
         let mut e = Editor::new(Project::new("題字".into(), 320, 180).unwrap());
@@ -335,7 +335,7 @@ fn nodes_function_and_fade() {
         }
         h.run_steps(4);
         let first = h.state().editor.project().layers()[0].name.clone();
-        for label in ["値", "効果", "見出し", &format!("層　{first}")] {
+        for label in ["値", "効果", "見出し", &format!("レイヤー　{first}")] {
             h.query_all_by_label(label)
                 .find(|n| n.accesskit_node().role() != eframe::egui::accesskit::Role::SpinButton)
                 .unwrap()
@@ -495,7 +495,7 @@ mod arrangement {
             click(&mut h, "「作品1」を作成");
             wait(&mut h, |s| s.doc.is_some());
             let bounds = Rect::from_min_size(Pos2::ZERO, vec2(width, height));
-            for name in ["並べる", "文字を追加", "文字を打ち替える"] {
+            for name in ["並べて複製", "文字を追加", "文字を打ち替える"] {
                 reveal(&mut h, name, bounds);
                 click(&mut h, name);
             }
@@ -558,7 +558,7 @@ mod arrangement {
                 s.doc.as_ref().unwrap().export.label() != "書き出し中"
             });
             assert_eq!(doc(&h).export.label(), "書き出し完了");
-            let png = image::open(dir.join("書き出し/作品-001/000000.png"))
+            let png = image::open(crate::ui::tests::exported_still(&dir))
                 .unwrap()
                 .into_rgba8();
             assert!(png.pixels().any(|p| p[2] > p[0] && p[3] > 0));
@@ -604,7 +604,7 @@ mod arrangement {
                 .unwrap();
             h.state_mut().open(dir.clone());
             wait(&mut h, |s| s.doc.is_some());
-            press(&mut h, "並べる");
+            press(&mut h, "並べて複製");
             press(&mut h, "街灯を追加");
             assert_eq!(doc(&h).screen_id(), "nodes");
             let id = doc(&h).selection()[0];
@@ -650,7 +650,7 @@ mod arrangement {
             assert_ne!(initial[5].offset, edited[5].offset);
             press(&mut h, "先頭に追加");
             assert_eq!(copies(&h)[1..], edited);
-            let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/nodes");
+            let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/nodes");
             fs::create_dir_all(&out).unwrap();
             drain(&h);
             h.render()
@@ -704,6 +704,11 @@ mod arrangement {
                 .click();
             h.run_steps(4);
             assert_eq!(doc(&h).selection(), vec![id]);
+            // 文字から街灯に戻ると、文字や筆の設定が残らない。
+            for label in ["文字を打ち替える", "書体", "筆を選ぶ", "ブラシの太さ"]
+            {
+                assert!(h.query_all_by_label(label).next().is_none(), "{label}");
+            }
             press(&mut h, "先頭に追加");
             assert_eq!(copies(&h)[1].color, edited[5].color);
             ctrl(&mut h, Key::S);
@@ -717,7 +722,7 @@ mod arrangement {
                 .unwrap()
                 .save(out.join(format!("mixed-{width}.png")))
                 .unwrap();
-            press(&mut h, "列の高さを動かす");
+            press(&mut h, "列全体を上下に動かす");
             let (button, kind) = if width > 1000. {
                 ("ばねで揺らす", "spring")
             } else {
@@ -748,14 +753,14 @@ mod arrangement {
             wait(&mut h, |s| count(s) == 181);
             click(&mut h, "終わりへ");
             assert_eq!(doc(&h).editor.project().workspace.time, 3.);
-            click(&mut h, "中ほどへ");
+            click(&mut h, "90コマ目へ");
             assert_eq!(doc(&h).editor.project().workspace.time, 1.5);
             drain(&h);
             h.render()
                 .unwrap()
                 .save(out.join(format!("motion-{width}.png")))
                 .unwrap();
-            click(&mut h, "ここから直す");
+            click(&mut h, "今のコマから固定解除");
             assert_eq!(count(h.state()), 90);
             click(&mut h, "向きを反転");
             h.run_steps(4);
@@ -922,7 +927,7 @@ fn join_picture() {
     click(&mut h, "全体を表示");
     h.run_steps(6);
     assert!(doc(&h).editor.project().workspace.zoom > 1.);
-    click(&mut h, "新しい層の種類");
+    click(&mut h, "追加するレイヤーを選ぶ");
     click(&mut h, "立体に描く");
     assert_eq!(doc(&h).screen_id(), "canvas");
     assert_eq!(doc(&h).state.drawing.mode, "surface");
@@ -1073,7 +1078,7 @@ fn join_picture() {
     h.get_by_label("ずれ（度）").scroll_to_me();
     let _ = h.run_ok();
     assert!(h.get_by_label("ずれ（度）").rect().bottom() < boundary(&h));
-    click(&mut h, "…");
+    click(&mut h, "選択したレイヤーを編集");
     h.get_by_label("付け直す");
     let action = "このレイヤーの案を頼む";
     assert!(h.query_by_label(action).is_some());
@@ -1081,7 +1086,7 @@ fn join_picture() {
     h.run_steps(5);
     assert!(h.query_by_label(action).is_none());
     assert!(h.get_by_label("振れ幅").rect().bottom() < boundary(&h));
-    assert!(h.get_by_label("新しい層の種類").rect().top() > boundary(&h));
+    assert!(h.get_by_label("追加するレイヤーを選ぶ").rect().top() > boundary(&h));
     h.set_size(vec2(1280., 800.));
     h.run_steps(5);
     key(&mut h, Key::Num2);
@@ -1091,13 +1096,13 @@ fn join_picture() {
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().state.references.loaded()
     });
-    click(&mut h, "測る");
+    click(&mut h, "絵を測る");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().state.references.measured()
     });
     let color = doc(&h).state.references.study_color();
-    click(&mut h, "今の作品で試す");
-    click(&mut h, &format!("空 夕方　天頂を {color} に"));
+    click(&mut h, "作品で試す");
+    click(&mut h, &format!("空 夕方　空の上部を {color} に"));
     assert_eq!(doc(&h).screen_id(), "compare");
     wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
     let p = doc(&h).editor.project();
@@ -1247,13 +1252,13 @@ fn join_picture() {
         reveal(h, label, Rect::from_min_size(Pos2::ZERO, vec2(1280., 800.)));
         click(h, label);
     };
-    scroll_click(&mut h, "並べる");
+    scroll_click(&mut h, "並べて複製");
     scroll_click(&mut h, "図形を追加");
     scroll_click(&mut h, "格子");
     let layer = doc(&h).selection()[0];
     let y = layer.at("position.y");
     let base = doc(&h).displayed().read_value(&y).unwrap();
-    scroll_click(&mut h, "列の高さを動かす");
+    scroll_click(&mut h, "列全体を上下に動かす");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().state.nodes.socket.is_some()
     });
@@ -1384,7 +1389,7 @@ fn nodes_layer_opacity_preview_and_return() {
     d.history(true);
     assert_eq!(read(d), Value::Number(100.));
     h.run_steps(6);
-    click(&mut h, "…");
+    click(&mut h, "選択したレイヤーを編集");
     click(&mut h, "計算を見る");
     h.run_steps(6);
     click(&mut h, "線を外す");

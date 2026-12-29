@@ -252,7 +252,7 @@ impl Doc {
                     "コマ番号",
                     DragValue::new(&mut number)
                         .range(1..=u32::MAX as u64)
-                        .suffix("コマ"),
+                        .suffix("コマ目"),
                 ))
                 .changed()
             {
@@ -337,7 +337,7 @@ impl Doc {
                 }
             }
             {
-                if ui.button("描いたコマへ").clicked() {
+                if ui.button("絵の先頭コマに戻る").clicked() {
                     jump = Some(t)
                 }
                 if let Some(end) = end {
@@ -347,7 +347,8 @@ impl Doc {
                             "表示するコマ数",
                             DragValue::new(&mut length)
                                 .range(1..=u32::MAX)
-                                .suffix("コマ表示"),
+                                .prefix("表示 ")
+                                .suffix("コマ分"),
                         ))
                         .changed()
                     {
@@ -483,23 +484,19 @@ impl Doc {
                 });
                 ui.horizontal(|ui| {
                     ui.add(crate::ui::widgets::number(
-                        "左右",
-                        DragValue::new(&mut c.center[0])
-                            .range(0..=w)
-                            .prefix("左右 "),
+                        "位置 X",
+                        DragValue::new(&mut c.center[0]).range(0..=w).prefix("X "),
                     ));
                     ui.add(crate::ui::widgets::number(
-                        "上下",
-                        DragValue::new(&mut c.center[1])
-                            .range(0..=h)
-                            .prefix("上下 "),
+                        "位置 Y",
+                        DragValue::new(&mut c.center[1]).range(0..=h).prefix("Y "),
                     ));
                 });
                 apply = ui
                     .add_enabled(
                         !c.text.trim().is_empty(),
                         Button::new(if edit {
-                            "変更する"
+                            "文字を更新"
                         } else {
                             "文字を置く"
                         }),
@@ -567,7 +564,7 @@ impl Doc {
     }
 }
 
-const FILTERS: [(bool, &str); 2] = [(false, "くっきり"), (true, "なめらか")];
+const FILTERS: [(bool, &str); 2] = [(false, "ピクセルを保持"), (true, "色を補間")];
 const CAPTION: &str = "文字を重ねる";
 const FRAME: &str = "このコマだけ描く";
 fn grids(w: u32, h: u32) -> impl Iterator<Item = (u32, u32)> {

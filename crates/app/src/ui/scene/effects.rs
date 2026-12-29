@@ -3,7 +3,7 @@ use Value::{Bool, Number, Ref, Text};
 use eframe::egui::{Button, DragValue};
 use render::effects::{NAMES, kind, stack};
 
-const SCOPES: [&str; 3] = ["絵全体", "層", "物"];
+const SCOPES: [&str; 3] = ["絵全体", "レイヤー", "物"];
 const GROUPS: [(&str, &[usize]); 6] = [
     ("後ろに掛ける", &[26, 27, 28]),
     ("光", &[21, 13, 2, 18]),
@@ -76,17 +76,16 @@ pub(super) fn reorder(p: &Project, owners: &[Obj], k: usize, delta: isize) -> Ve
 fn remove_effect(p: &Project, ids: &[Obj]) -> Vec<Op> {
     let mut action = vec![];
     for &id in ids {
-        for field in theo_core::fields::fields_for(id.0) {
-            action.extend(p.keys(&id.at(field.name)).iter().map(|k| Op::DropKey(k.id)));
+        for target in effect_links(p, id).map(|i| i.id).chain([id]) {
+            for field in theo_core::fields::fields_for(target.0) {
+                action.extend(
+                    p.keys(&target.at(field.name))
+                        .iter()
+                        .map(|k| Op::DropKey(k.id)),
+                );
+            }
+            action.push(Op::Remove(target));
         }
-        for (k, field) in [(Kind::Correction, "target"), (Kind::Wire, "to")] {
-            action.extend(
-                p.items(k)
-                    .filter(|i| i.address(field).is_ok_and(|a| a.0 == id))
-                    .map(|i| Op::Remove(i.id)),
-            );
-        }
-        action.push(Op::Remove(id));
     }
     action
 }
@@ -107,7 +106,7 @@ pub(super) fn choices(d: &Doc, out: &mut commands::Choices, mut objects: Vec<Obj
     }
     let (scope, owners) = match d.state.scene.scope {
         1 => (
-            "層",
+            "レイヤー",
             p.layers_in(stage)
                 .filter(|l| l.id == p.workspace.selected)
                 .map(|l| l.uid())
@@ -210,78 +209,102 @@ pub(super) struct Copied {
     keys: Vec<theo_core::Key>,
     links: Vec<Item>,
 }
+fn effect_links(p: &Project, id: Obj) -> impl Iterator<Item = &Item> {
+    [(Kind::Wire, "to"), (Kind::Correction, "target")]
+        .into_iter()
+        .flat_map(move |(k, field)| {
+            p.items(k)
+                .filter(move |link| link.address(field).is_ok_and(|a| a.0 == id))
+        })
+}
 fn copy_stack(p: &Project, owner: Obj) -> Vec<Copied> {
     stack(p, owner)
         .into_iter()
-        .map(|i| Copied {
-            usage: i.clone(),
-            keys: p
+        .map(|i| {
+            let links: Vec<_> = effect_links(p, i.id).cloned().collect();
+            let keys = p
                 .motion_keys()
                 .iter()
-                .filter(|key| key.target == i.id)
+                .filter(|key| key.target == i.id || links.iter().any(|l| l.id == key.target))
                 .cloned()
-                .collect(),
-            links: [(Kind::Wire, "to"), (Kind::Correction, "target")]
-                .into_iter()
-                .flat_map(|(k, field)| {
-                    p.items(k)
-                        .filter(move |link| link.address(field).is_ok_and(|a| a.0 == i.id))
-                })
-                .cloned()
-                .collect(),
+                .collect();
+            Copied {
+                usage: i.clone(),
+                keys,
+                links,
+            }
         })
         .collect()
 }
-fn paste_stack(p: &Project, owner: Obj, copied: &[Copied]) -> Vec<Op> {
+fn paste_stack(p: &Project, owners: &[Obj], copied: &[Copied]) -> Vec<Op> {
     let mut ops = vec![];
-    let mut id = p.next_id(Kind::EffectUse);
+    let mut usage = p.next_id(Kind::EffectUse);
     let mut wire = p.next_id(Kind::Wire);
     let mut correction = p.next_id(Kind::Correction);
-    let existing = stack(p, owner);
-    let mut order = existing.last().map_or(0, |e| e.order.saturating_add(1));
-    for c in copied {
-        let Some(k) = kind(p, &c.usage) else { continue };
-        if c.usage.stage != Some(p.selected_stage()) || !render::effects::supports(owner, k) {
-            continue;
-        }
-        if existing.iter().any(|e| kind(p, e) == Some(k)) {
-            continue;
-        }
-        let mut item = c.usage.clone();
-        item.id = id;
-        item.order = order;
-        item.stage = Some(p.selected_stage());
-        item.values.insert("layer".into(), Ref(Some(owner)));
-        ops.push(Op::Create(item));
-        for key in &c.keys {
-            let mut key = key.clone();
-            key.target = id;
-            key.id = 0;
-            ops.push(Op::PutKey(key));
-        }
-        for link in &c.links {
-            let mut link = link.clone();
-            let (next, field) = if link.id.0 == Kind::Wire {
-                (&mut wire, "to")
-            } else {
-                (&mut correction, "target")
-            };
-            link.id = *next;
-            next.1 += 1;
-            link.stage = Some(p.selected_stage());
-            if let Some(Value::Address(a)) = link.values.get_mut(field) {
-                a.0 = id;
+    for &owner in owners {
+        let existing = stack(p, owner);
+        let mut order = existing.last().map_or(0, |e| e.order.saturating_add(1));
+        for c in copied {
+            let Some(k) = kind(p, &c.usage) else { continue };
+            if c.usage.stage != Some(p.selected_stage()) || !render::effects::supports(owner, k) {
+                continue;
             }
-            ops.push(Op::Create(link));
+            let mut item = c.usage.clone();
+            if let Some(old) = existing.iter().find(|e| kind(p, e) == Some(k)) {
+                ops.extend(remove_effect(p, &[old.id]));
+                item.order = old.order;
+            } else {
+                item.order = order;
+                order = order.saturating_add(1);
+            }
+            // 消した番号は使い直せないので、置き換える時も新しい番号を付ける。
+            let id = usage;
+            item.id = id;
+            usage.1 += 1;
+            item.values.remove("layer");
+            item.values.remove("object");
+            let field = if owner.0 == Kind::Layer {
+                "layer"
+            } else {
+                "object"
+            };
+            item.values.insert(field.into(), Ref(Some(owner)));
+            ops.push(Op::Create(item));
+            let mut targets = HashMap::from([(c.usage.id, id)]);
+            for link in &c.links {
+                let mut link = link.clone();
+                let (next, field) = if link.id.0 == Kind::Wire {
+                    (&mut wire, "to")
+                } else {
+                    (&mut correction, "target")
+                };
+                targets.insert(link.id, *next);
+                link.id = *next;
+                next.1 += 1;
+                link.stage = Some(p.selected_stage());
+                if let Some(Value::Address(a)) = link.values.get_mut(field) {
+                    a.0 = id;
+                }
+                ops.push(Op::Create(link));
+            }
+            for key in &c.keys {
+                let mut key = key.clone();
+                key.target = targets[&key.target];
+                key.id = 0;
+                ops.push(Op::PutKey(key));
+            }
         }
-        id.1 += 1;
-        order = order.saturating_add(1);
     }
     ops
 }
 pub(super) fn clipboard(d: &mut Doc, ui: &mut Ui) {
     let p = d.editor.project();
-    let owner = p.layers()[d.selected_index()].uid();
+    let owners: Vec<_> = d
+        .selection()
+        .into_iter()
+        .filter(|id| matches!(id.0, Kind::Layer | Kind::Object))
+        .collect();
+    let Some(&owner) = owners.first() else { return };
     if ui
         .add_enabled(!stack(p, owner).is_empty(), Button::new("効果を写す"))
         .clicked()
@@ -289,13 +312,44 @@ pub(super) fn clipboard(d: &mut Doc, ui: &mut Ui) {
         d.state.scene.copied_effects = copy_stack(p, owner);
         ui.close();
     }
-    let ops = paste_stack(p, owner, &d.state.scene.copied_effects);
-    if ui
-        .add_enabled(!ops.is_empty(), Button::new("効果を貼る"))
-        .clicked()
-    {
-        d.apply_ops(ops);
+    let copied = &d.state.scene.copied_effects;
+    let enabled = copied.iter().any(|c| {
+        c.usage.stage == Some(p.selected_stage())
+            && kind(p, &c.usage)
+                .is_some_and(|k| owners.iter().any(|&o| render::effects::supports(o, k)))
+    });
+    if ui.add_enabled(enabled, Button::new("効果を貼る")).clicked() {
+        let ops = paste_stack(p, &owners, copied);
+        finish(d, ops, None, None);
         ui.close();
+    }
+}
+pub(super) fn paint_fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
+    let p = d.editor.project();
+    let Some(Text(source)) = ids
+        .first()
+        .and_then(|&id| p.item(id).ok())
+        .and_then(|i| i.link("effect"))
+        .and_then(|id| p.item(id).ok())
+        .and_then(|i| i.values.get("source"))
+    else {
+        return;
+    };
+    let uses = |key: &str| {
+        source
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .any(|token| token == key)
+    };
+    let (number, color, point) = (uses("x"), uses("paintColor"), uses("paintPoint"));
+    for row in d.rows_for(ids.to_vec()) {
+        if match row.field.name {
+            "paintX" => number,
+            "color" => color,
+            "paintU" | "paintV" => point,
+            _ => false,
+        } {
+            ui.push_id((ids, row.field.name), |ui| d.show_row(ui, &row, &REG));
+        }
     }
 }
 pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
@@ -359,6 +413,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
             }
         }
     }
+    super::super::calculations::paint_menu(d, ui, &owners);
     let mut action = vec![];
     let mut hover = None;
 
@@ -373,6 +428,14 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
             .filter(|i| kind(p, i) == Some(k))
             .collect::<Vec<_>>();
         let ids = uses.iter().map(|i| i.id).collect::<Vec<_>>();
+        let title = NAMES
+            .get(k)
+            .copied()
+            .or_else(|| {
+                let def = p.item(uses.first()?.link("effect")?).ok()?;
+                Some(name(def))
+            })
+            .unwrap_or("式");
         ui.push_id(k, |ui| {
             let enabled = |i: &&Item| i.values.get("enabled") != Some(&Bool(false));
             let on = uses.iter().all(enabled);
@@ -381,7 +444,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
                 ui.spacing_mut().item_spacing.x = 2.;
                 ui.spacing_mut().button_padding.x = 1.;
                 let offset = crate::ui::widgets::name_width(ui) + 4.;
-                let eye = doc::layers::icon(ui, doc::layers::Icon::Eye(on), NAMES[k], true);
+                let eye = doc::layers::icon(ui, doc::layers::Icon::Eye(on), title, true);
                 let toggle = if partial {
                     "一部だけ表示"
                 } else if on {
@@ -394,7 +457,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
                 let name = ui
                     .allocate_ui_with_layout(vec2(width, 23.), Layout::top_down(Align::Min), |ui| {
                         ui.set_width(width);
-                        ui.add(Label::new(NAMES[k]).wrap().sense(Sense::click_and_drag()))
+                        ui.add(Label::new(title).wrap().sense(Sense::click_and_drag()))
                     })
                     .inner;
                 rows.push((k, name.rect.center().y));
@@ -439,6 +502,9 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
             }
         });
         look::fields(d, ui, &ids, &["strength"]);
+        if k >= render::effects::PAINT {
+            paint_fields(d, ui, &ids);
+        }
         ui.separator();
     }
     let p = d.editor.project();
@@ -539,11 +605,101 @@ fn paste_preserves_animated_strength_and_undo_leaves_source() {
     ))])
     .unwrap();
     let copied = copy_stack(e.project(), src);
-    e.manual(paste_stack(e.project(), dst, &copied)).unwrap();
+    e.manual(paste_stack(e.project(), &[dst], &copied)).unwrap();
     let b = stack(e.project(), dst)[0].id.at("strength");
     assert_eq!(e.project().keys(&b)[0].value, Number(0.25));
     assert_ne!(e.project().keys(&b)[0].id, e.project().keys(&a)[0].id);
     e.undo();
     assert!(stack(e.project(), dst).is_empty());
     assert_eq!(e.project().keys(&a)[0].value, Number(0.25));
+}
+
+#[test]
+fn paste_replaces_animation_and_calculation_on_selected_objects_in_one_undo() {
+    let mut e = theo_core::Editor::new(Project::new("光".into(), 64, 32).unwrap());
+    let stage = e.project().selected_stage();
+    let [src, first, second] = [1, 2, 3].map(|n| Obj(Kind::Object, n));
+    e.manual(
+        [src, first, second]
+            .map(|id| Op::Create(Item::new(id, Some(stage))))
+            .to_vec(),
+    )
+    .unwrap();
+    e.manual(add(e.project(), &[src, first], 15)).unwrap();
+    e.manual(add(e.project(), &[first], 19)).unwrap();
+    let source = stack(e.project(), src)[0].id;
+    let old = stack(e.project(), first)[0].id;
+    let kept = stack(e.project(), first)[1].id;
+    let node = e.project().next_id(Kind::Node);
+    let wire = e.project().next_id(Kind::Wire);
+    let correction = e.project().next_id(Kind::Correction);
+    let old_correction = Obj(Kind::Correction, correction.1 + 1);
+    let old_wire = Obj(Kind::Wire, wire.1 + 1);
+    let key = |id: Obj, field: &str, time: f64, value| {
+        Op::PutKey(theo_core::Key::new(
+            0,
+            id.at(field),
+            time.into(),
+            Number(value),
+        ))
+    };
+    e.manual(vec![
+        Op::Set(source.at("strength"), Number(0.4)),
+        key(source, "strength", 0.5, 0.25),
+        key(old, "strength", 0., 0.75),
+        Op::Create(
+            Item::new(node, Some(stage))
+                .with("op", Value::Choice("constant".into()))
+                .with("input", Number(0.6)),
+        ),
+        Op::Create(
+            Item::new(wire, Some(stage))
+                .with("from", Value::Address(node.at("out")))
+                .with("to", Value::Address(source.at("strength"))),
+        ),
+        Op::Create(
+            Item::new(correction, Some(stage))
+                .with("target", Value::Address(source.at("strength")))
+                .with("delta", Number(0.)),
+        ),
+        key(correction, "delta", 0.5, 0.1),
+        Op::Create(
+            Item::new(old_wire, Some(stage))
+                .with("from", Value::Address(node.at("out")))
+                .with("to", Value::Address(old.at("strength"))),
+        ),
+        Op::Create(
+            Item::new(old_correction, Some(stage))
+                .with("target", Value::Address(old.at("strength")))
+                .with("delta", Number(0.)),
+        ),
+        key(old_correction, "delta", 0., 0.2),
+    ])
+    .unwrap();
+    let copied = copy_stack(e.project(), src);
+    e.manual(paste_stack(e.project(), &[first, second], &copied))
+        .unwrap();
+    let p = e.project();
+    assert_eq!(stack(p, first).len(), 2);
+    assert_eq!(stack(p, first)[1].id, kept);
+    assert_eq!(stack(p, second).len(), 1);
+    for owner in [first, second] {
+        let effect = stack(p, owner)[0];
+        assert_eq!(effect.values.get("strength"), Some(&Number(0.4)));
+        let keys = p.keys(&effect.id.at("strength"));
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].value, Number(0.25));
+        let mut links = effect_links(p, effect.id);
+        assert_eq!(links.next().unwrap().address("from"), Ok(&node.at("out")));
+        let delta = links.next().unwrap().id.at("delta");
+        assert_eq!(p.keys(&delta)[0].value, Number(0.1));
+        assert!(links.next().is_none());
+    }
+    e.undo();
+    let p = e.project();
+    assert!(stack(p, second).is_empty());
+    assert_eq!(p.keys(&old.at("strength"))[0].value, Number(0.75));
+    assert_eq!(p.items(Kind::Wire).count(), 2);
+    assert_eq!(p.items(Kind::Correction).count(), 2);
+    assert_eq!(p.keys(&old_correction.at("delta"))[0].value, Number(0.2));
 }

@@ -1,6 +1,6 @@
 use super::*;
 const LIMIT: usize = 128;
-const BAD: &str = "返事の項目が合いません。送った内容に合わせて直してください。";
+const BAD: &str = "返事から案を作れません。";
 const ACTIONS: &[&str] = &[
     "set",
     "add",

@@ -421,7 +421,7 @@ fn references_roundtrip() {
     assert!(matches!(n.values.get("region"),Some(Value::Points(v)) if v.len()==2));
     assert_eq!(
         storage::clips::caption("image", std::iter::once(n)),
-        "囲みあり　画像・光"
+        "画像　光"
     );
     let id = n.id;
     click(&mut h, "ここからつなぐ");
@@ -469,7 +469,7 @@ fn references_roundtrip() {
     h.step();
     h.drop_at(pos);
     h.run_steps(3);
-    click(&mut h, "描画色に");
+    click(&mut h, "この色で描く");
     assert_ne!(doc(&h).editor.project().workspace.brush.color, [0, 0, 0]);
     key(&mut h, Key::Escape);
     assert_eq!(doc(&h).screen_id(), "canvas");
@@ -524,7 +524,7 @@ pub(super) fn opposite_pair(h: &mut H) {
     }
     assert!(h.query_by_label("光　灯台").is_some());
     assert!(
-        h.query_by_label("色が近い・明るさが近い・好き ↔ 苦手")
+        h.query_by_label("色が近い・明るさが近い・好みは逆（好きと苦手）")
             .is_some()
     );
 }
@@ -706,7 +706,7 @@ fn references_two_windows_png() {
 
 #[test]
 fn references_attachment_png() {
-    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/references");
     fs::create_dir_all(&out).unwrap();
     let mut h = picture_harness();
     h.set_size(vec2(860., 600.));
@@ -800,7 +800,7 @@ fn references_save_notices_png() {
 #[test]
 fn references_search_png() {
     let mut h = picture_harness();
-    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/references");
     fs::create_dir_all(&out).unwrap();
     let capture = |h: &mut H, name: &str| {
         h.hover_at(pos2(2., 2.));
@@ -818,7 +818,7 @@ fn references_search_png() {
     wait(&mut h, |a| {
         a.doc.as_ref().unwrap().state.references.loaded()
     });
-    click(&mut h, "測る");
+    click(&mut h, "絵を測る");
     wait(&mut h, |app| {
         app.doc.as_ref().unwrap().state.references.measured()
     });
@@ -896,7 +896,7 @@ fn references_png() {
         doc(&h).editor.project().item(first.id).unwrap().values["region"],
         first.values["region"]
     );
-    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/references");
     fs::create_dir_all(&out).unwrap();
     for (name, width) in [("wide", 1280.), ("narrow", 620.)] {
         assert!(h.state().dialog.is_none());
@@ -927,10 +927,10 @@ fn references_png() {
             .unwrap();
     };
     for (label, name) in [
-        ("構図を見る", "study"),
-        ("配色を見る", "palette"),
-        ("光を見る", "light"),
-        ("質感を見る", "texture"),
+        ("構図ガイド", "study"),
+        ("配色と面積", "palette"),
+        ("明るさの分布", "light"),
+        ("輪郭と粒", "texture"),
     ] {
         click(&mut h, label);
         for (size, width) in [("wide", 1280.), ("narrow", 620.)] {
@@ -940,7 +940,7 @@ fn references_png() {
     }
     h.set_size(vec2(1280., 800.));
     h.run_steps(6);
-    click(&mut h, "構図を見る");
+    click(&mut h, "構図ガイド");
     let point = pos2(1000., 330.);
     h.hover_at(point);
     h.step();
@@ -955,7 +955,7 @@ fn references_png() {
     capture(&mut h, "trace-narrow");
     h.set_size(vec2(1280., 800.));
     h.run_steps(6);
-    click(&mut h, "今の作品で試す");
+    click(&mut h, "作品で試す");
     capture(&mut h, "trial");
     key(&mut h, Key::Escape);
     if doc(&h).screen_id() != "references" {
@@ -975,26 +975,26 @@ fn references_png() {
         });
         capture(&mut h, name);
     }
-    click(&mut h, "測る");
+    click(&mut h, "絵を測る");
     wait(&mut h, |a| {
         a.doc.as_ref().unwrap().state.references.measured()
     });
     h.run_steps(10);
-    click(&mut h, "数字を見る");
+    click(&mut h, "測定値の詳細");
     h.run_steps(18);
     capture(&mut h, "numbers");
     assert!(h.get_by_label_contains("1　#").rect().top() > h.get_by_label("配色").rect().bottom());
     h.set_size(vec2(620., 800.));
     h.run_steps(6);
     if h.query_by_label_contains("1　#").is_none() {
-        scroll_click(&mut h, "数字を見る");
+        scroll_click(&mut h, "測定値の詳細");
         h.run_steps(18);
     }
     capture(&mut h, "numbers-narrow");
     for index in 1..=3 {
         let label = format!("{index}　#");
         let row = h.get_by_label_contains(label.as_str()).rect();
-        assert!(row.top() > h.get_by_label("数字を見る").rect().bottom());
+        assert!(row.top() > h.get_by_label("測定値の詳細").rect().bottom());
         assert!(row.top() > h.get_by_label("配色").rect().bottom());
     }
     assert!(h.get_by_label_contains("1　#").rect().top() > h.get_by_label("配色").rect().bottom());
@@ -1064,11 +1064,11 @@ fn references_measure_and_save() {
     paste_art(&mut h, image);
     view(&mut h, "白黒");
     view(&mut h, "元の絵");
-    click(&mut h, "測る");
+    click(&mut h, "絵を測る");
     wait(&mut h, |a| {
         a.doc.as_ref().unwrap().state.references.measured()
     });
-    click(&mut h, "光を見る");
+    click(&mut h, "明るさの分布");
     click(&mut h, "測った値を残す");
     // 別の保存先に写す前に、元の作品の書き込みを終える。
     h.state_mut().doc.as_mut().unwrap().write(Mode::Save);
@@ -1155,13 +1155,13 @@ fn references_try_one_color() {
     wait(&mut h, |a| {
         a.doc.as_ref().unwrap().state.references.loaded()
     });
-    click(&mut h, "測る");
+    click(&mut h, "絵を測る");
     wait(&mut h, |a| {
         a.doc.as_ref().unwrap().state.references.measured()
     });
     let color = doc(&h).state.references.study_color();
-    click(&mut h, "今の作品で試す");
-    click(&mut h, &format!("空 夕方　天頂を {color} に"));
+    click(&mut h, "作品で試す");
+    click(&mut h, &format!("空 夕方　空の上部を {color} に"));
     assert_eq!(doc(&h).screen_id(), "compare");
     // 別の保存先に写す前に、元の作品の書き込みを終える。
     h.state_mut().doc.as_mut().unwrap().write(Mode::Save);
@@ -1231,7 +1231,7 @@ fn references_saved_work() {
         item.values["name"],
         Value::Text(format!("{}　0.000 秒", p.name))
     );
-    click(&mut h, "測る");
+    click(&mut h, "絵を測る");
     wait(&mut h, |app| {
         app.doc.as_ref().unwrap().state.references.measured()
     });
@@ -1614,7 +1614,7 @@ fn references_close_during_paste() {
 }
 
 fn compare_layout(h: &mut H, size: &str) {
-    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/references");
     h.hover_at(pos2(2., 2.));
     h.run_steps(8);
     let old = image::open(out.join(format!("before-{size}.png")))
@@ -1632,7 +1632,7 @@ fn compare_layout(h: &mut H, size: &str) {
 
 #[test]
 fn references_follow_interest_png() {
-    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/references");
     for (size, width, height) in [("wide", 1280., 800.), ("narrow", 860., 600.)] {
         // 一時棚は画像の内容で資料を識別する。測定範囲外の一点で他の試験と各幅を分ける。
         let mut image = art();
@@ -1735,9 +1735,9 @@ fn references_follow_interest_png() {
             h.set_size(vec2(width, height));
             h.step();
         }
-        click(&mut h, "全体");
-        click(&mut h, "囲んだ所");
-        click(&mut h, "測る");
+        click(&mut h, "資料全体");
+        click(&mut h, "選択範囲");
+        click(&mut h, "絵を測る");
         wait(&mut h, |app| {
             app.doc.as_ref().unwrap().state.references.measured()
         });
@@ -1745,9 +1745,9 @@ fn references_follow_interest_png() {
         assert!(doc(&h).error.is_empty(), "{}", doc(&h).error);
         shot(&mut h, "4-palette");
         let color = doc(&h).state.references.study_color();
-        click(&mut h, "今の作品で試す");
+        click(&mut h, "作品で試す");
         shot(&mut h, "4-target");
-        click(&mut h, &format!("空 夕方　天頂を {color} に"));
+        click(&mut h, &format!("空 夕方　空の上部を {color} に"));
         assert_eq!(doc(&h).screen_id(), "compare");
         let p = doc(&h).editor.project();
         assert_eq!(p.read_value(&sky.at("top")).unwrap(), before);
@@ -1982,7 +1982,7 @@ fn references_gallery_png() {
     );
     assert!(rows[0].1.starts_with("緑・横長"));
     assert!(!rows[99].1.contains("緑・横長"));
-    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/references");
     fs::create_dir_all(&out).unwrap();
     for (label, width, index) in [
         ("wide", 1280., 21usize),
@@ -3166,12 +3166,12 @@ fn references_three_cels_sampling_and_export_png() {
             click(&mut h, "次のコマ");
             visible(&h);
         }
-        click(&mut h, "新しい層の種類");
+        click(&mut h, "追加するレイヤーを選ぶ");
         visible(&h);
         click(&mut h, "このコマだけ描く");
         assert_eq!(doc(&h).editor.project().layers().len(), n + 2);
         let r = visible(&h);
-        assert!(r.bottom() < h.get_by_label("新しい層の種類").rect().top());
+        assert!(r.bottom() < h.get_by_label("追加するレイヤーを選ぶ").rect().top());
     }
     click(&mut h, "色を選ぶ");
     visible(&h);
@@ -3207,7 +3207,7 @@ fn references_three_cels_sampling_and_export_png() {
         d.export.label() == "書き出し完了"
     });
     visible(&h);
-    let png = image::open(doc(&h).path.join("書き出し/作品-001/000000.png"))
+    let png = image::open(exported_still(&doc(&h).path))
         .unwrap()
         .into_rgba8();
     assert!(png.into_raw() == expected);
@@ -3228,7 +3228,7 @@ fn references_short_window_keeps_layers_reachable_png() {
     let r = picture(&h);
     assert_eq!(canvas, doc(&h).rect);
     assert!(canvas.contains_rect(r) && !r.contains(canvas.center()));
-    assert!(h.get_by_label("新しい層の種類").rect().left() >= canvas.right());
+    assert!(h.get_by_label("追加するレイヤーを選ぶ").rect().left() >= canvas.right());
     h.hover_at(pos2(10., 10.));
     h.step();
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/reference-beside");
@@ -3246,6 +3246,6 @@ fn references_short_window_keeps_layers_reachable_png() {
     let color = doc(&h).editor.project().workspace.brush.color;
     drawing::drag(&mut h, Vec2::ZERO, vec2(24., 0.));
     assert_eq!(doc(&h).editor.project().workspace.brush.color, color);
-    click(&mut h, "新しい層の種類");
+    click(&mut h, "追加するレイヤーを選ぶ");
     h.get_by_label("このコマだけ描く");
 }

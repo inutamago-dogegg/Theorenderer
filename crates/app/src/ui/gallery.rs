@@ -177,7 +177,12 @@ pub(super) fn actions(missing: bool) -> &'static [&'static str] {
     if missing {
         &["場所を選び直す", "一覧から外す"]
     } else {
-        &["名前を変える", "複製", "フォルダを表示", "ごみ箱に移動"]
+        &[
+            "名前を変える",
+            "同じ場所に作品を複製",
+            "作品の場所を表示",
+            "ごみ箱に移動",
+        ]
     }
 }
 impl Gallery {
@@ -392,9 +397,9 @@ impl Studio {
         let path = entry.path.clone();
         match action {
             "名前を変える" => self.title.begin(path, entry.name),
-            "フォルダを表示" => {
+            "作品の場所を表示" => {
                 if let Err(e) = reveal(&path) {
-                    self.error = format!("フォルダを表示できません。{}", reason(&e));
+                    self.error = format!("作品の場所を表示できません。{}", reason(&e));
                     self.gallery.failure = Some((path, self.error.clone()));
                 }
             }
@@ -406,7 +411,7 @@ impl Studio {
             "一覧から外す" => {
                 self.remove_card(&path);
             }
-            "複製" => {
+            "同じ場所に作品を複製" => {
                 let name = entry.name.clone();
                 match thread::Builder::new().spawn(move || storage::duplicate(&path, &name)) {
                     Ok(handle) => self.gallery.jobs.push(Pending {
@@ -447,7 +452,7 @@ impl Studio {
                             self.register(path, name, None);
                         }
                         Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                            self.error = locked(&entry.name, "複製");
+                            self.error = locked(&entry.name, "同じ場所に作品を複製");
                             self.gallery.failure = Some((entry.path, self.error.clone()));
                         }
                         Err(e) => {

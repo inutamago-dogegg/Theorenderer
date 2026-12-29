@@ -127,7 +127,7 @@ impl Side {
             ui.label(e);
         }
         if !self.changes.is_empty() {
-            ui.label(format!("変化した面積　0 ～ {scale:.2}%"));
+            ui.label(format!("変わった部分の割合　0 ～ {scale:.2}%"));
             let (r, res) = ui.allocate_exact_size(vec2(ui.available_width(), 48.), Sense::click());
             let first = self.changes.first()?.0[0];
             let last = self.changes.last()?.0[1];
@@ -151,7 +151,7 @@ impl Side {
             }
 
             ui.push_id(label, |ui| {
-                ui.collapsing("数字を見る", |ui| {
+                ui.collapsing("測定値の詳細", |ui| {
                     ui.label("長辺384 px以内、最大48枚。色か不透明度が8/255以上変わった所");
                     for &([a, b], area) in &self.changes {
                         if ui
@@ -200,6 +200,41 @@ impl Side {
                         }
                     }
                 });
+                if let Ok(edges) = &v.boundaries {
+                    for e in edges.iter().take(5) {
+                        ui.horizontal(|ui| {
+                            let [a, b] = e.pair.map(|i| {
+                                let [r, g, b] = v.palette[i].rgb.map(srgb);
+                                Color32::from_rgb(r, g, b)
+                            });
+                            let (pair, _) = ui.allocate_exact_size(vec2(44., 20.), Sense::hover());
+                            let mut left = pair;
+                            left.max.x = pair.center().x;
+                            ui.painter().rect_filled(pair, 0., b);
+                            ui.painter().rect_filled(left, 0., a);
+                            ui.label("近い");
+                            let (track, response) = ui.allocate_exact_size(
+                                vec2((ui.available_width() - 42.).max(12.), 12.),
+                                Sense::hover(),
+                            );
+                            let x = track.left() + track.width() * e.delta.clamp(0., 1.);
+                            ui.painter().hline(
+                                track.x_range(),
+                                track.center().y,
+                                (2., ui.visuals().text_color()),
+                            );
+                            ui.painter().circle_filled(
+                                pos2(x, track.center().y),
+                                4.,
+                                ui.visuals().text_color(),
+                            );
+                            let label =
+                                format!("色 {} と色 {} の違い", e.pair[0] + 1, e.pair[1] + 1);
+                            response.accessible_name(label.clone()).on_hover_text(label);
+                            ui.label("遠い");
+                        });
+                    }
+                }
                 let pressed = ui.input(|i| i.pointer.primary_down()) && self.pressing;
                 if !pressed && self.pressing {
                     self.mask = None;
@@ -229,7 +264,7 @@ impl Side {
             _ => {}
         }
         ui.push_id((label, tab), |ui| {
-            ui.collapsing("数字を見る", |ui| match tab {
+            ui.collapsing("測定値の詳細", |ui| match tab {
                 0 => {
                     let numbers = ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = vec2(14., 2.);
@@ -247,9 +282,9 @@ impl Side {
                     });
                     *palette_bottom = (*palette_bottom).max(numbers.response.rect.bottom());
                     if let Ok(h) = v.hue {
-                        histogram(ui, "色相ごとの面積（有彩色）", &h, 30., "°");
+                        histogram(ui, "色相別の面積（無彩色を除く）", &h, 30., "°");
                     }
-                    histogram(ui, "鮮やかさごとの面積", &v.chroma, 0.04, "");
+                    histogram(ui, "彩度別の面積", &v.chroma, 0.04, "");
                     if let Ok(edges) = &v.boundaries {
                         for e in edges.iter().take(5) {
                             ui.label(format!(
@@ -380,7 +415,7 @@ fn curve(ui: &mut Ui, m: &a::Motion) -> Option<f64> {
     if m.start.is_err() {
         ui.label("動きを検出できません。別の区間を選んでください。");
     }
-    ui.collapsing("数字を見る", |ui| {
+    ui.collapsing("測定値の詳細", |ui| {
         ui.label(format!("{first:.3} ～ {last:.3} 秒　最高 {max:.1} px/秒"));
         if let Ok(t) = m.period {
             ui.label(format!("繰り返し {t:.3} 秒"));
