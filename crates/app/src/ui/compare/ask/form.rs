@@ -548,9 +548,9 @@ impl Ask {
         if let Some(id) = self.report.variant
             && d.editor.project().variant(id).is_ok()
         {
-            let compare = primary(ui, "本編と並べる");
+            let compare = primary(ui, "現在の作品と並べる");
             #[cfg(feature = "replay")]
-            crate::ui::replay::mark("本編と並べる", &compare);
+            crate::ui::replay::mark("現在の作品と並べる", &compare);
             if compare.clicked() {
                 d.state.compare.active = Some(id);
                 d.state.compare.pictures.side_by_side();
@@ -890,7 +890,7 @@ impl Ask {
                 });
             }
         } else if self.automatic && !self.picture.steps {
-            ui.strong("採用先　本編（自動）");
+            ui.strong("採用先　現在の作品（自動）");
         }
         if !self.whole && missing {
             self.picture = Default::default();

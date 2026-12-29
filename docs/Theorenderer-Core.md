@@ -236,7 +236,7 @@ Change = Batch(previous) | Paint(layer, tiles, revision) | Restore(previous)
 
 - 機能内に `#[derive(Default)] pub(super) struct State` を置き、`registry::View` に `pub scene: scene::State,` のように一行足す。作品ごとに `doc.state.scene` で参照する。保存する内容は作品側に置く。
 - `section(対象の種類, "配置", &["position.x", "position.y"])` で節を作る。順序は節の登録順。未指定の行は末尾。画面は `screen("references", "資料", draw)` で登録する。
-- `receiver` は画面か欄と入力の種類を組にする。GLB、画像、動画のファイルは裏で作品に写し、成功したときだけ `Input::Asset(id)` と元の画面座標を渡す。内容は `Project::asset_file(id)` で読む。フォルダとテキストファイルはパスで、貼り付け画像と文字はそのまま渡す。文字欄への貼り付けを優先する。
+- `receiver` は画面か欄と入力の種類をグループにする。GLB、画像、動画のファイルは裏で作品に写し、成功したときだけ `Input::Asset(id)` と元の画面座標を渡す。内容は `Project::asset_file(id)` で読む。フォルダとテキストファイルはパスで、貼り付け画像と文字はそのまま渡す。文字欄への貼り付けを優先する。
 - `sample` は渡された作品名で毎回新しい作品を作る関数を受け取る。同名なら連番にする。見本を選ぶまで作品は作らない。
 - `start_job` に渡す処理は `report` に作業名と分かる場合だけ割合を渡し、`cancelled` を途中で確認する。作品に直接書き込まず編集列を返す。同じ作品の現在の状態で列全体を検証し、一回の編集で反映する。対象が消えた場合などは一部だけ反映せず、理由と次の操作を伝える。閉じる際は編集に戻るか、処理を取りやめて閉じるか選ぶ。
 

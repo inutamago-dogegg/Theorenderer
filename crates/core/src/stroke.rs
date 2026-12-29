@@ -102,7 +102,7 @@ impl Editor {
         let weight = brush.media.weight(pressure, 0., 0.);
         if !brush.diameter.is_finite() || brush.diameter <= 0. || !at.iter().all(|v| v.is_finite())
         {
-            return Err("ブラシの太さか描画位置を確認してください。");
+            return Err("筆の太さか描画位置を確認してください。");
         }
         if from_vector {
             self.project.layers[layer].content = Content::Raster;

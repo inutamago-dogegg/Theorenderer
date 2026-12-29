@@ -31,9 +31,9 @@ pub(super) fn register(r: &mut Registry) {
     for (id, name, key, aliases, activate) in [
         (
             "brush",
-            "ブラシ",
+            "筆",
             Key::B,
-            "筆 brush",
+            "ブラシ brush",
             (|d: &mut Doc| d.tool(Key::B)) as registry::Run,
         ),
         (

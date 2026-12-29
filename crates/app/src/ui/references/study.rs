@@ -234,7 +234,7 @@ fn modes() -> [(usize, &'static str); 7] {
 const VIEWS: [&str; 3] = ["資料だけ", "左右に並べる", "作品に重ねる"];
 pub(super) fn search_choices(s: &State, out: &mut commands::Choices) {
     for (i, name) in VIEWS.into_iter().enumerate() {
-        out.selected(name, "資料 見方を変える", move |d| {
+        out.selected(name, "資料 表示を変える", move |d| {
             d.state.references.compare = i
         });
     }
@@ -244,7 +244,7 @@ pub(super) fn search_choices(s: &State, out: &mut commands::Choices) {
         }
         out.selected(
             &format!("資料　{label}"),
-            "見方を変える",
+            "表示を変える",
             move |d| d.state.references.study.next_mode = Some(mode),
         );
     }
@@ -325,7 +325,7 @@ pub(super) fn actions(s: &mut State, ui: &mut Ui) {
         s.study.next_mode = Some(5);
         s.study.tab = 4;
     }
-    ui.menu_button("見方を変える", |ui| {
+    ui.menu_button("表示を変える", |ui| {
         for (j, label) in VIEWS.iter().enumerate() {
             if ui.choose(&mut s.compare, j, *label).clicked() {
                 ui.close();
@@ -445,7 +445,7 @@ pub(super) fn results(d: &mut Doc, s: &mut State, ui: &mut Ui) {
     }
     if study.tab != 4 {
         ui.horizontal_wrapped(|ui| {
-            for (j, l) in ["配色と面積", "明るさの分布", "構図ガイド", "輪郭と粒"]
+            for (j, l) in ["配色と面積", "明るさの分布", "構図ガイド", "輪郭と質感"]
                 .iter()
                 .enumerate()
             {

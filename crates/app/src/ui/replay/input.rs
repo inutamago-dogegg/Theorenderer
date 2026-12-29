@@ -58,7 +58,7 @@ pub(super) fn steps(v: &mut Vec<Step>) {
                 Check("資料", |d| d.screen_id() == "references"),
                 PasteReference,
                 Check("貼り付け", |d| d.state.references.picture_ready()),
-                Click("言葉を添える"),
+                Click("メモを書く"),
                 Click("資料の言葉"),
             ],
         ),

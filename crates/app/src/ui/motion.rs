@@ -629,7 +629,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
                         "現在の時刻",
                         DragValue::new(&mut t)
                             .speed(1. / f)
-                            .fixed_decimals(3)
+                            .fixed_decimals(2)
                             .suffix(" 秒")
                             .clamp_existing_to_range(false)
                             .range(0.0..=duration(p)),

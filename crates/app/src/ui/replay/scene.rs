@@ -41,7 +41,7 @@ pub(super) fn picture(steps: &mut Vec<Step>, script: &'static str) {
         Shot("before-pair"),
         Click("別の案を作る"),
         Click("案の濃さ"),
-        Check("本編と薄い案", |d| {
+        Check("現在の作品と薄い案", |d| {
             let p = d.displayed();
             d.state.compare.ready()
                 && p.items(theo_core::Kind::Variant)
@@ -51,7 +51,7 @@ pub(super) fn picture(steps: &mut Vec<Step>, script: &'static str) {
         Click("捨てる"),
         Shot("discarded"),
         Click("作品に戻る"),
-        Check("本編を残す", |d| {
+        Check("現在の作品を残す", |d| {
             d.screen_id() == "canvas"
                 && d.displayed()
                     .items(theo_core::Kind::Variant)

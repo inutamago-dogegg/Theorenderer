@@ -1451,8 +1451,7 @@ mod arrangement {
             h.run_steps(4);
             assert_eq!(doc(&h).selection(), vec![id]);
             // 文字から街灯に戻ると、文字や筆の設定が残らない。
-            for label in ["文字を打ち替える", "書体", "筆を選ぶ", "ブラシの太さ"]
-            {
+            for label in ["文字を打ち替える", "書体", "筆を選ぶ", "筆の太さ"] {
                 assert!(h.query_all_by_label(label).next().is_none(), "{label}");
             }
             press(&mut h, "先頭に追加");
@@ -1468,7 +1467,7 @@ mod arrangement {
                 .unwrap()
                 .save(out.join(format!("mixed-{width}.png")))
                 .unwrap();
-            press(&mut h, "列全体を上下に動かす");
+            press(&mut h, "列全体を上下に揺らす");
             let (button, kind) = if width > 1000. {
                 ("ばねで揺らす", "spring")
             } else {
@@ -2004,7 +2003,7 @@ fn join_picture() {
     let layer = doc(&h).selection()[0];
     let y = layer.at("position.y");
     let base = doc(&h).displayed().read_value(&y).unwrap();
-    scroll_click(&mut h, "列全体を上下に動かす");
+    scroll_click(&mut h, "列全体を上下に揺らす");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().state.nodes.socket.is_some()
     });

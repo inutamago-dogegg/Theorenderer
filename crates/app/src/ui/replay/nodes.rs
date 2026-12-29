@@ -13,7 +13,7 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
                     && matches!(i.values.get("name"), Some(theo_core::Value::Text(name)) if name == "街灯")
             })
         }),
-        Click("列全体を上下に動かす"),
+        Click("列全体を上下に揺らす"),
         Click("ばねで揺らす"),
         Click("動きを固定"),
         Check("揺れを固定", |d| {

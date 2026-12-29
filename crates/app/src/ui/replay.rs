@@ -38,7 +38,7 @@ pub(super) fn click_position(c: &Context, name: &str, doc: Option<&Doc>) -> Opti
         if doc?.editor.project().workspace.brush.erase {
             "消しゴムの太さ"
         } else {
-            "ブラシの太さ"
+            "筆の太さ"
         }
     } else {
         name
@@ -48,7 +48,7 @@ pub(super) fn click_position(c: &Context, name: &str, doc: Option<&Doc>) -> Opti
         "tools-tab" => r.right_center() - vec2(10., 0.),
         "案の濃さ" => r.left_center() + vec2(57., 0.),
         "diameter" => r.right_center() - vec2(18., 0.),
-        "ブラシの太さ" => r.left_center() + vec2(55., 0.),
+        "筆の太さ" => r.left_center() + vec2(55., 0.),
         _ => r.center(),
     })
 }

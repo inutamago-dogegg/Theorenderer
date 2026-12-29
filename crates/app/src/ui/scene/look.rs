@@ -504,7 +504,7 @@ pub(super) fn materials(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
         }
         if complete
             && ui
-                .button(format!("{}個で共有", users.len()))
+                .button(format!("{}個で使用中", users.len()))
                 .accessible_name(format!("この材質を使う物 {}個", users.len()))
                 .on_hover_text(
                     users

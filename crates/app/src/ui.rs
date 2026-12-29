@@ -1159,7 +1159,9 @@ impl Studio {
                             ui.ctx()
                                 .accesskit_node_builder(search.id, |n| n.set_label("作品名で検索"));
                             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                                ui.heading(RichText::new("最近開いた作品").size(19.).strong());
+                                if !self.recent.is_empty() {
+                                    ui.heading(RichText::new("最近開いた作品").size(19.).strong());
+                                }
                             });
                         },
                     );

@@ -280,7 +280,11 @@ fn narrow_layer_actions_fit_one_row() {
     let mut h = ready();
     h.set_size(vec2(1280., 800.) / 1.5);
     h.run_steps(5);
-    assert!(h.get_by_label("重ね方・組　通常").rect().is_positive());
+    assert!(
+        h.get_by_label("重ね方・グループ　通常")
+            .rect()
+            .is_positive()
+    );
     click(&mut h, "追加するレイヤーを選ぶ");
     assert!(h.get_by_label("画像を配置").rect().is_positive());
     h.key_press(Key::Escape);
@@ -498,7 +502,7 @@ fn drawing_images() {
             .brush
             .media
             .ignore_pressure;
-        click(&mut h, "筆圧を有効にする");
+        click(&mut h, "筆圧を使う");
         assert_ne!(
             doc(&h)
                 .editor
@@ -509,7 +513,7 @@ fn drawing_images() {
                 .ignore_pressure,
             pressure
         );
-        click(&mut h, "筆圧を有効にする");
+        click(&mut h, "筆圧を使う");
         assert_eq!(
             doc(&h)
                 .editor
@@ -2039,7 +2043,7 @@ fn drawing_feather_and_bend_images() {
         scroll_click(&mut h, "マスクを無効にする");
         click(&mut h, "選択したレイヤーを編集");
         click(&mut h, "複製");
-        scroll_click(&mut h, "重ね方・組　通常");
+        scroll_click(&mut h, "重ね方・グループ　通常");
         h.run_steps(8);
         assert!(h.query_by_label("乗算").is_some());
         h.render()
@@ -2058,13 +2062,13 @@ fn drawing_clip_blend_group_reopen() {
     assert_eq!(doc(&h).editor.project().layers().len(), 2);
     click(&mut h, "下のレイヤーで切り抜く");
     assert!(doc(&h).editor.project().layers()[1].clip);
-    scroll_click(&mut h, "重ね方・組　通常");
+    scroll_click(&mut h, "重ね方・グループ　通常");
     click(&mut h, "乗算");
     assert_eq!(
         doc(&h).editor.project().layers()[1].blend,
         theo_core::Blend::Multiply
     );
-    scroll_click(&mut h, "重ね方・組　乗算");
+    scroll_click(&mut h, "重ね方・グループ　乗算");
     click(&mut h, "下のレイヤーとまとめる");
     let p = doc(&h).editor.project();
     let folder = p

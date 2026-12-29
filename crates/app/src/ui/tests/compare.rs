@@ -412,7 +412,7 @@ fn view_flow() {
     let before = doc(&h).editor.project().workspace.clone();
     let rev = doc(&h).revision;
     let export = render::png(doc(&h).editor.project(), 0.).unwrap();
-    click(&mut h, "絵を見直す");
+    click(&mut h, "表示を変える");
     drain(&h);
     h.render()
         .unwrap()

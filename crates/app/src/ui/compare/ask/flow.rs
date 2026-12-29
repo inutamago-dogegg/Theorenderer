@@ -169,7 +169,7 @@ fn ask_landscape(hide_layer: bool) {
     });
     assert!(h.query_by_label("Codex に頼む").is_none());
     assert_eq!(doc(&h).selection(), added);
-    h.get_by_label("本編と並べる");
+    h.get_by_label("現在の作品と並べる");
     capture(&mut h, "ask-reply");
     click(&mut h, "保存した返事");
     h.run_steps(12);
@@ -181,7 +181,7 @@ fn ask_landscape(hide_layer: bool) {
         h.get_by_label("Codex に頼む");
         capture(&mut h, "ask-next");
     }
-    click(&mut h, "本編と並べる");
+    click(&mut h, "現在の作品と並べる");
     let extra = if hide_layer { "-two-edits" } else { "" };
     if hide_layer {
         let hide = h.get_by_label("レイヤー1　非表示にする").rect();
@@ -448,7 +448,7 @@ fn retry_and_paste_after_service_failure() {
             .into();
     h.run_steps(4);
     scroll_click(&mut h, "返事から案を作る");
-    h.get_by_label("本編と並べる");
+    h.get_by_label("現在の作品と並べる");
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 255);
 }
 
@@ -499,7 +499,7 @@ fn automatic_reply_can_be_undone() {
     ask.fake = Some(Box::new(Fake(rx, true)));
     click(&mut h, "AIに頼む");
     scroll_click(&mut h, "送る物を選ぶ");
-    click(&mut h, "自動で本編に採用");
+    click(&mut h, "自動で現在の作品に採用");
     scroll_click(&mut h, "Codex に頼む");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().state.compare.ask.answer == "途中"
@@ -566,7 +566,7 @@ fn stopping_keeps_finished_changes_as_an_idea() {
             == 1
     });
     h.run_steps(3);
-    h.get_by_label("本編と並べる");
+    h.get_by_label("現在の作品と並べる");
     // 作品には触らず、案として選べる。
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 255);
 }
@@ -657,7 +657,7 @@ fn ask_for_point(range: Option<[f64; 2]>) {
         r#"{"edits":[{"op":"set","target":"m1","field":"pixels","value":[[160,100,0,0,255,255],[0,0,255,0,0,255]],"seconds":null}]}"#.into();
     h.step();
     scroll_click(&mut h, "返事から案を作る");
-    click(&mut h, "本編と並べる");
+    click(&mut h, "現在の作品と並べる");
     wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
     h.get_by_label("範囲外を除外");
     click(&mut h, "すべて採用");
@@ -890,7 +890,7 @@ fn continue_with_the_new_layer_from_blank_to_export() {
             .history_thumbnail_ready()
     });
     assert_eq!(doc(&h).editor.project().layer(second).unwrap().opacity, 255);
-    click(&mut h, "本編と並べる");
+    click(&mut h, "現在の作品と並べる");
     wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
     click(&mut h, "レイヤー2　不透明度 60%");
     click(&mut h, "選択した変更を採用");

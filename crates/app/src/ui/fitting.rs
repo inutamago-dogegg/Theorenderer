@@ -379,10 +379,10 @@ impl Doc {
     }
     pub(super) fn fit_menu(&mut self, ui: &mut Ui) {
         let (w, h) = self.editor.project().size();
-        let label = self
-            .fitting
-            .size()
-            .map_or_else(|| "比率".to_owned(), |(x, y)| format!("比率 {x} × {y}"));
+        let label = self.fitting.size().map_or_else(
+            || "画面の比率".to_owned(),
+            |(x, y)| format!("画面の比率 {x} × {y}"),
+        );
         ui.menu_button(label, |ui| {
             ui.label("試す");
             for (name, a, b) in [("21:9", 21u32, 9u32), ("4:3", 4, 3), ("縦長", 9, 16)] {

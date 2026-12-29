@@ -40,7 +40,7 @@ impl Draft {
                     ui.choose(&mut self.selected, i, *name);
                 }
                 if self.shelf.is_some() {
-                    ui.choose(&mut self.selected, 3, "棚の式");
+                    ui.choose(&mut self.selected, 3, "残した式");
                 }
                 ui.menu_button("式を開く", |ui| {
                     use theo_core::storage::clips::calculations::Library;

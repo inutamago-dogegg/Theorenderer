@@ -519,11 +519,7 @@ fn shots() {
                 assert_eq!(h.state().location, path);
             }
             if name == "empty" {
-                let heading = h.get_by_label("最近開いた作品").rect().left();
-                assert!(h.query_by_label("最近開いた作品はありません").is_none());
-                let empty = h.get_by_label("新しい作品").rect().left();
-                assert_eq!(heading, empty);
-                println!("scale={scale} heading={heading} empty={empty}");
+                assert!(h.query_by_label("最近開いた作品").is_none());
             }
             drain(&h);
             let image = h.render().unwrap();
@@ -544,8 +540,7 @@ fn shots() {
                 assert!(best >= 4.5, "見本 {scale}: {bg:?} {best}");
             }
             if name == "work" {
-                for label in ["ブラシの太さ", "ブラシの不透明度", "レイヤーの不透明度"]
-                {
+                for label in ["筆の太さ", "筆の不透明度", "レイヤーの不透明度"] {
                     let r = h
                         .query_all_by_role(accesskit::Role::Slider)
                         .find(|n| n.accesskit_node().label().as_deref() == Some(label))
@@ -561,13 +556,13 @@ fn shots() {
                     };
                     let bg = pixel(20., -8.);
                     let fill = pixel(20., 0.);
-                    if label == "ブラシの太さ" {
+                    if label == "筆の太さ" {
                         assert!(r.width() > 120., "レールの測定位置が範囲外: {r:?}");
                     }
                     let rail = pixel(120., 0.);
                     println!("{label} {scale}: {r:?} {bg:?} {fill:?} {rail:?}");
                     assert!(contrast(bg, fill) >= 3.);
-                    if label == "ブラシの太さ" {
+                    if label == "筆の太さ" {
                         assert!(contrast(bg, rail) >= 3.);
                         assert!(contrast(rail, fill) >= 3.);
                     }
@@ -1116,7 +1111,7 @@ fn review_cancel_noop_tools() {
     drag(&mut h, left, right);
     assert!(!doc(&h).editor.can_undo());
     let size = h
-        .query_all_by_label("ブラシの太さ")
+        .query_all_by_label("筆の太さ")
         .find(|n| n.rect().width() >= 99.)
         .unwrap()
         .rect();
@@ -1516,7 +1511,7 @@ fn narrow_tools_and_header() {
         drag(&mut h, start, start + vec2(45., 0.));
         let expanded = doc(&h).rect;
         assert!(expanded.left() > original.left() + 30.);
-        let brush = h.get_by_label("ブラシ").rect();
+        let brush = h.get_by_label("筆").rect();
         let dropper = h.get_by_label("スポイト").rect();
         assert!(brush.width() >= 24. && dropper.width() >= 24.);
         assert!(!brush.intersects(dropper));
@@ -1881,11 +1876,8 @@ fn audit_band() {
             .map(|s| h.get_by_label(s).rect())
         };
         let positions = fixed(&h);
-        for (key_code, name) in [
-            (Key::B, "ブラシ"),
-            (Key::E, "消しゴム"),
-            (Key::H, "表示を移動"),
-        ] {
+        for (key_code, name) in [(Key::B, "筆"), (Key::E, "消しゴム"), (Key::H, "表示を移動")]
+        {
             key(&mut h, key_code);
             assert_eq!(positions, fixed(&h));
             let opacity: Vec<_> = h.query_all_by_label("不透明度").map(|n| n.rect()).collect();
@@ -1901,7 +1893,7 @@ fn audit_band() {
             assert!(layer_labels[0].top() >= 90.);
             assert!(h.query_by_label("制作").is_none());
             assert_eq!(h.query_by_label("色を選ぶ").is_some(), key_code == Key::B);
-            for tool in ["ブラシ", "消しゴム"] {
+            for tool in ["筆", "消しゴム"] {
                 for prop in ["太さ", "不透明度"] {
                     let label = format!("{tool}の{prop}");
                     let sliders = h
@@ -2161,7 +2153,7 @@ fn diameter_input_target() {
 #[test]
 fn escape_restores_brush_sliders_until_release() {
     let mut h = ready();
-    for label in ["ブラシの太さ", "ブラシの不透明度"] {
+    for label in ["筆の太さ", "筆の不透明度"] {
         let rect = h
             .query_all_by_role(accesskit::Role::Slider)
             .find(|n| n.accesskit_node().label().as_deref() == Some(label))
@@ -2300,7 +2292,7 @@ fn common_words_find_the_intended_action_in_the_first_three() {
     ctrl(&mut h, Key::K);
     for (word, want) in [
         ("線", "直線"),
-        ("太さ", "ブラシの太さ"),
+        ("太さ", "筆の太さ"),
         ("色", "色を選ぶ"),
         ("消す", "消しゴム"),
         ("戻す", "戻す"),

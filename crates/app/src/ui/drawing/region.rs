@@ -776,7 +776,7 @@ impl Doc {
                 && pick("下のレイヤーとまとめる", Mix::Button)
             {
                 let folder = p.next_id(Kind::Layer);
-                let mut f = Layer::screen(folder.1, l.stage, "組".into(), Content::Folder);
+                let mut f = Layer::screen(folder.1, l.stage, "グループ".into(), Content::Folder);
                 f.parent = l.parent;
                 ops.push(Op::Layer(Box::new(f), i + 1));
                 for target in [id, b.uid()] {
@@ -790,11 +790,11 @@ impl Doc {
                 }
             }
             if let Some(parent) = l.parent {
-                if pick("組から外す", Mix::Button) {
+                if pick("グループから外す", Mix::Button) {
                     ops.push(Op::Set(id.at("parent"), Value::Ref(None)))
                 }
                 if let Ok(f) = p.layer(parent) {
-                    pick(&format!("組　{}", f.name), Mix::Label);
+                    pick(&format!("グループ　{}", f.name), Mix::Label);
                 }
             }
             for f in p.layers().iter().filter(|f| {
@@ -808,7 +808,7 @@ impl Doc {
             for member in p.layers().iter().filter(|b| b.parent == Some(id)) {
                 pick(&member.name, Mix::Label);
             }
-            if pick("組を解く", Mix::Button) {
+            if pick("グループを解除", Mix::Button) {
                 for b in p.layers().iter().filter(|b| b.parent == Some(id)) {
                     ops.push(Op::Set(b.uid().at("parent"), Value::Ref(l.parent)))
                 }
@@ -824,17 +824,21 @@ impl Doc {
             if !matches!(style, Mix::Label) {
                 let target = index;
                 index += 1;
-                out.selected(name, "重ね方 組 フォルダ blend", move |d| {
-                    let mut n = 0;
-                    let ops = d.mix_options(|_, style| {
-                        if matches!(style, Mix::Label) {
-                            return false;
-                        }
-                        n += 1;
-                        n == target + 1
-                    });
-                    d.apply_ops(ops);
-                });
+                out.selected(
+                    name,
+                    "重ね方 組 グループ フォルダ blend",
+                    move |d| {
+                        let mut n = 0;
+                        let ops = d.mix_options(|_, style| {
+                            if matches!(style, Mix::Label) {
+                                return false;
+                            }
+                            n += 1;
+                            n == target + 1
+                        });
+                        d.apply_ops(ops);
+                    },
+                );
             }
             false
         });
@@ -853,8 +857,8 @@ impl Doc {
         let mut ops = vec![];
         let mix = ui
             .button(label)
-            .accessible_name(format!("重ね方・組　{label}"))
-            .on_hover_text("重ね方・組");
+            .accessible_name(format!("重ね方・グループ　{label}"))
+            .on_hover_text("重ね方・グループ");
         Popup::menu(&mix).id(Id::unique("layer-mix")).show(|ui| {
             ops = self.mix_options(|name, style| match style {
                 Mix::Mode(on) => ui.selectable_label(on, name).clicked(),

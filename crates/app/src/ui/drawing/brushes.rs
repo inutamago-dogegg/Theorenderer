@@ -222,10 +222,10 @@ const SETTINGS: [Setting; 13] = [
 ];
 type Switch = (&'static str, &'static str, fn(&mut Brush) -> &mut bool);
 const SWITCHES: [Switch; 2] = [
-    ("筆圧を有効にする", "ひつあつ pressure", |b| {
+    ("筆圧を使う", "ひつあつ pressure", |b| {
         &mut b.media.ignore_pressure
     }),
-    ("筆圧で濃さも変える", "density 筆圧", |b| {
+    ("筆圧で濃淡", "density 筆圧", |b| {
         &mut b.media.density
     }),
 ];
@@ -357,7 +357,7 @@ impl Doc {
                 if erase {
                     "消しゴムの太さ"
                 } else {
-                    "ブラシの太さ"
+                    "筆の太さ"
                 },
                 "筆 ふとさ size diameter",
                 |d, ui, focus| {
@@ -365,7 +365,7 @@ impl Doc {
                     ui.label(if b.erase {
                         "消しゴムの太さ"
                     } else {
-                        "ブラシの太さ"
+                        "筆の太さ"
                     });
                     let r = ui.add(
                         DragValue::new(&mut b.diameter)
@@ -383,7 +383,7 @@ impl Doc {
             if erase {
                 "消しゴムの不透明度"
             } else {
-                "ブラシの不透明度"
+                "筆の不透明度"
             },
             "筆 opacity",
             |d, ui, focus| {
@@ -391,7 +391,7 @@ impl Doc {
                 ui.label(if b.erase {
                     "消しゴムの不透明度"
                 } else {
-                    "ブラシの不透明度"
+                    "筆の不透明度"
                 });
                 let mut percent = (f64::from(b.opacity) * 100. / 255.).round();
                 let r = ui.add(
