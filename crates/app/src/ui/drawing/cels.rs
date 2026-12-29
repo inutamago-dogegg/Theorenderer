@@ -107,9 +107,127 @@ impl Doc {
         true
     }
 
+    fn add_grid(&mut self, x: u32, y: u32) {
+        let i = self.selected_index();
+        let p = self.editor.project();
+        let mut l = Layer::screen(
+            p.next_id(Kind::Layer).1,
+            p.selected_stage(),
+            format!("ドット絵 {x}×{y}"),
+            Content::Raster,
+        );
+        l.values
+            .insert("resolution".into(), Value::Vec2([x as f64, y as f64]));
+        let id = l.id;
+        self.apply_ops(vec![Op::Layer(Box::new(l), i + 1)]);
+        if self.editor.project().workspace.selected == id {
+            self.draw_tool("grid");
+            self.reveal = true;
+        }
+    }
+    fn add_frame(&mut self, frame: u64, fps: f64, number: u64) -> bool {
+        let i = self.selected_index();
+        let p = self.editor.project();
+        let mut l = Layer::screen(
+            p.next_id(Kind::Layer).1,
+            p.selected_stage(),
+            format!("{}コマ目の絵", number),
+            Content::Raster,
+        );
+        l.values
+            .insert("start".into(), Value::Time((frame as f64 / fps).into()));
+        l.values.insert(
+            "end".into(),
+            Value::Time(((frame as f64 + 1.) / fps).into()),
+        );
+        let id = l.id;
+        self.apply_ops(vec![Op::Layer(Box::new(l), i + 1)]);
+        if self.editor.project().workspace.selected == id {
+            self.tool(Key::B);
+            self.reveal = true;
+
+            true
+        } else {
+            false
+        }
+    }
+    pub(in crate::ui) fn cel_choices(&self, out: &mut commands::Choices) {
+        let p = self.editor.project();
+        let (w, h) = p.size();
+        let layer = &p.layers()[self.selected_index()];
+        let uid = layer.uid();
+        if layer.dot_size(p.size()).is_some() {
+            for (smooth, label) in FILTERS {
+                out.selected(label, "ドット絵 filter", move |d| {
+                    d.apply_ops(vec![Op::Set(
+                        uid.at("filter"),
+                        Value::Text(if smooth { "linear" } else { "nearest" }.into()),
+                    )])
+                });
+            }
+        }
+        if layer.content == Content::Raster && layer.values.contains_key("text") {
+            out.selected("文字を直す", "字幕 caption", |d| {
+                d.open_caption(true)
+            });
+        }
+        if let Some(Value::Time(t)) = layer.values.get("start") {
+            let t = t.seconds();
+            out.selected("描いたコマへ", "cel", move |d| {
+                d.state.playing = false;
+                crate::ui::motion::seek(d, t);
+                if d.error == Layer::OUTSIDE_CEL {
+                    d.error.clear();
+                }
+                d.refresh = true;
+            });
+            if layer.values.contains_key("end") {
+                out.edit("コマ表示", "cel 表示期間", move |d, ui, focus| {
+                    let p = d.editor.project();
+                    let fps = p.fps.map_or(30., |t| t.seconds());
+                    let Ok(layer) = p.layer(uid) else { return };
+                    let Some(Value::Time(end)) = layer.values.get("end") else {
+                        return;
+                    };
+                    let mut length = ((end.seconds() - t) * fps).round().max(1.) as u32;
+                    let r = ui.add(
+                        DragValue::new(&mut length)
+                            .range(1..=u32::MAX)
+                            .suffix("コマ表示")
+                            .update_while_editing(false),
+                    );
+                    if focus {
+                        r.request_focus()
+                    }
+                    if r.changed() {
+                        d.apply_ops(vec![Op::Set(
+                            uid.at("end"),
+                            Value::Time(frame_end(t, length, fps).into()),
+                        )]);
+                    }
+                });
+            }
+        }
+        for (x, y) in grids(w, h) {
+            out.run(
+                &format!("ドット絵　{x} × {y} px"),
+                "pixel art",
+                move |d| d.add_grid(x, y),
+            );
+        }
+        out.run(CAPTION, "字幕 caption", |d| d.open_caption(false));
+        out.run(FRAME, "frame セル", |d| {
+            let p = d.editor.project();
+            let fps = p.fps.map_or(30., |t| t.seconds());
+            let frame = (p.workspace.time * fps + 1e-8).floor().max(0.) as u64;
+            if d.add_frame(frame, fps, frame.saturating_add(1)) {
+                d.state.playing = false;
+                crate::ui::motion::seek(d, frame as f64 / fps);
+            }
+        });
+    }
     pub(super) fn cel_add(&mut self, ui: &mut Ui) {
         let p = self.editor.project();
-        let i = self.selected_index();
         let (w, h) = p.size();
         let fps = p.fps.map_or(30., |t| t.seconds());
         let frame = (p.workspace.time * fps + 1e-8).floor().max(0.) as u64;
@@ -119,29 +237,9 @@ impl Doc {
         ui.spacing_mut().item_spacing.x = 4.;
         ui.vertical(|ui| {
             ui.menu_button("ドット絵", |ui| {
-                let mut previous = (w, h);
-                for factor in [2, 4, 5, 6, 8, 12, 16] {
-                    let (x, y) = (w.div_ceil(factor), h.div_ceil(factor));
-                    if previous == (x, y) {
-                        continue;
-                    }
-                    previous = (x, y);
+                for (x, y) in grids(w, h) {
                     if ui.button(format!("{x} × {y} px")).clicked() {
-                        let p = self.editor.project();
-                        let mut l = Layer::screen(
-                            p.next_id(Kind::Layer).1,
-                            p.selected_stage(),
-                            format!("ドット絵 {x}×{y}"),
-                            Content::Raster,
-                        );
-                        l.values
-                            .insert("resolution".into(), Value::Vec2([x as f64, y as f64]));
-                        let id = l.id;
-                        self.apply_ops(vec![Op::Layer(Box::new(l), i + 1)]);
-                        if self.editor.project().workspace.selected == id {
-                            self.draw_tool("grid");
-                            self.reveal = true;
-                        }
+                        self.add_grid(x, y);
                         ui.close();
                     }
                 }
@@ -159,32 +257,13 @@ impl Doc {
                 jump = Some((number - 1) as f64 / fps);
             }
             ui.horizontal(|ui| {
-                if ui.button("文字を重ねる").clicked() {
+                if ui.button(CAPTION).clicked() {
                     self.open_caption(false);
                     ui.close();
                 }
-                if ui.button("このコマだけ描く").clicked() {
-                    let p = self.editor.project();
-                    let mut l = Layer::screen(
-                        p.next_id(Kind::Layer).1,
-                        p.selected_stage(),
-                        format!("{}コマ目の絵", number),
-                        Content::Raster,
-                    );
-                    l.values
-                        .insert("start".into(), Value::Time((frame as f64 / fps).into()));
-                    l.values.insert(
-                        "end".into(),
-                        Value::Time(((frame as f64 + 1.) / fps).into()),
-                    );
-                    let id = l.id;
-                    self.apply_ops(vec![Op::Layer(Box::new(l), i + 1)]);
-                    if self.editor.project().workspace.selected == id {
-                        self.tool(Key::B);
-                        self.reveal = true;
-                        jump = Some(frame as f64 / fps);
-                        ui.close();
-                    }
+                if ui.button(FRAME).clicked() && self.add_frame(frame, fps, number) {
+                    jump = Some(frame as f64 / fps);
+                    ui.close();
                 }
             });
         });
@@ -211,8 +290,8 @@ impl Doc {
                 ui.label(format!("{x} × {y} px"));
             });
             ui.horizontal_wrapped(|ui| {
-                for (smooth, label) in [(false, "くっきり"), (true, "なめらか")] {
-                    if ui.choice(linear == smooth, label).clicked() && linear != smooth {
+                for (smooth, label) in FILTERS {
+                    if ui.selectable_label(linear == smooth, label).clicked() && linear != smooth {
                         self.apply_ops(vec![Op::Set(
                             uid.at("filter"),
                             Value::Text(if smooth { "linear" } else { "nearest" }.into()),
@@ -469,4 +548,19 @@ impl Doc {
             self.tool(Key::B);
         }
     }
+}
+
+const FILTERS: [(bool, &str); 2] = [(false, "くっきり"), (true, "なめらか")];
+const CAPTION: &str = "文字を重ねる";
+const FRAME: &str = "このコマだけ描く";
+fn grids(w: u32, h: u32) -> impl Iterator<Item = (u32, u32)> {
+    let mut previous = (w, h);
+    [2, 4, 5, 6, 8, 12, 16]
+        .into_iter()
+        .filter_map(move |factor| {
+            let size = (w.div_ceil(factor), h.div_ceil(factor));
+            let changed = size != previous;
+            previous = size;
+            changed.then_some(size)
+        })
 }

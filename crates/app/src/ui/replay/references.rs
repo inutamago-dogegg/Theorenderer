@@ -14,11 +14,11 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
         Check("貼り付け直後は記録なし", |d| {
             d.editor.project().items(theo_core::Kind::Note).count() == 0
         }),
-        Click("全体を記録"),
+        Click("全体を残す"),
         Check("最初の記録", |d| {
             d.editor.project().items(theo_core::Kind::Note).count() == 1
         }),
-        Click("全体を記録"),
+        Click("全体を残す"),
         Check("二つ目の記録", |d| {
             d.editor.project().items(theo_core::Kind::Note).count() == 2
         }),

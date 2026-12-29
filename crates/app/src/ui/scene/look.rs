@@ -1,5 +1,5 @@
 use super::*;
-use Value::{Choice, Color, Number, Ref, Text};
+use Value::{Bool, Choice, Color, Number, Ref, Text};
 
 pub(super) fn set(d: &mut Doc, ids: &[Obj], key: &str, v: Value) {
     d.apply_ops(
@@ -38,6 +38,18 @@ pub(super) fn assign(p: &Project, ids: &[Obj], mat: Option<Obj>) -> Vec<Op> {
     ops
 }
 
+fn choose_image(d: &mut Doc, ids: &[Obj], key: &'static str) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    d.state.scene.image = Some((ids.to_vec(), key));
+    d.state.scene.file = Some(rx);
+    std::thread::spawn(move || {
+        let _ = tx.send(
+            rfd::FileDialog::new()
+                .add_filter("画像", &["png", "jpg", "jpeg"])
+                .pick_file(),
+        );
+    });
+}
 pub(super) fn fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj], keys: &[&str]) {
     let rows = d.rows_for(ids.to_vec());
     for &key in keys {
@@ -131,16 +143,7 @@ pub(super) fn fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj], keys: &[&str]) {
                         .add_enabled(d.state.scene.file.is_none(), Button::new(title).wrap())
                         .clicked()
                     {
-                        let (tx, rx) = std::sync::mpsc::channel();
-                        d.state.scene.image = Some((ids.to_vec(), row.field.name));
-                        d.state.scene.file = Some(rx);
-                        std::thread::spawn(move || {
-                            let _ = tx.send(
-                                rfd::FileDialog::new()
-                                    .add_filter("画像", &["png", "jpg", "jpeg"])
-                                    .pick_file(),
-                            );
-                        });
+                        choose_image(d, ids, row.field.name);
                     }
                     if (img.is_some() || row.mixed) && ui.button("外す").clicked() {
                         set(d, ids, key, Ref(None))
@@ -148,15 +151,7 @@ pub(super) fn fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj], keys: &[&str]) {
                 });
             }
             Choice(current) => {
-                let options: &[(&str, &str)] = match key {
-                    "type" => &[
-                        ("directional", "平行光"),
-                        ("point", "点光源"),
-                        ("spot", "スポット"),
-                    ],
-                    "projection" => &[("perspective", "透視"), ("orthographic", "平行投影")],
-                    _ => &[("smooth", "滑らかな陰影"), ("flat", "面ごとの陰影")],
-                };
+                let options = options(key);
                 ui.horizontal_wrapped(|ui| {
                     if row.mixed {
                         ui.weak("混在");
@@ -173,6 +168,288 @@ pub(super) fn fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj], keys: &[&str]) {
     }
 }
 
+const PRESETS: [&str; 3] = ["朝", "昼", "夕方"];
+const SKY: &[&str] = &["top", "horizon", "ambient", "brightness", "fog"];
+const LIGHT_FIELDS: &[&str] = &[
+    "type",
+    "visible",
+    "color",
+    "intensity",
+    "shadow",
+    "softness",
+];
+const LIGHT_POSITION: &[&str] = &["position.x", "position.y", "position.z", "range"];
+const LIGHT_ROTATION: &[&str] = &["rotation.x", "rotation.y"];
+const ADD_SKY: &str = "空と霧を追加";
+fn camera_fields(c: &Item) -> [&'static str; 10] {
+    [
+        "projection",
+        if c.values.get("projection") == Some(&Choice("orthographic".into())) {
+            "width"
+        } else {
+            "fov"
+        },
+        "position.x",
+        "position.y",
+        "position.z",
+        "rotation.x",
+        "rotation.y",
+        "rotation.z",
+        "near",
+        "far",
+    ]
+}
+fn add_sky(d: &mut Doc) {
+    let p = d.displayed();
+    let stage = p.selected_stage();
+    let id = p.next_id(Kind::Sky);
+    d.apply_ops(vec![
+        Op::Create(Item::new(id, Some(stage)).with("name", Text("空".into()))),
+        Op::Set(stage.at("sky"), Ref(Some(id))),
+    ]);
+}
+fn options(key: &str) -> &'static [(&'static str, &'static str)] {
+    match key {
+        "type" => &[
+            ("directional", "平行光"),
+            ("point", "点光源"),
+            ("spot", "スポット"),
+        ],
+        "projection" => &[("perspective", "透視"), ("orthographic", "平行投影")],
+        _ => &[("smooth", "滑らか"), ("flat", "面ごと")],
+    }
+}
+fn pick(out: &mut commands::Choices, ids: &[Obj], key: &'static str, group: &str) {
+    for &(value, label) in options(key) {
+        let targets = ids.to_vec();
+        out.selected(&format!("{group}　{label}"), value, move |d| {
+            set(d, &targets, key, Choice(value.into()))
+        });
+    }
+}
+const SURFACE: &[&str] = &["color", "roughness", "metallic", "emission", "shading"];
+const MAPS: &[&str] = &[
+    "image",
+    "normalImage",
+    "metallicRoughnessImage",
+    "emissiveImage",
+    "occlusionImage",
+    "repeat.x",
+    "repeat.y",
+    "offset.x",
+    "offset.y",
+];
+const NEW_MATERIAL: &str = "新しい材質";
+pub(super) fn choices(d: &Doc, out: &mut commands::Choices, ids: &[Obj]) {
+    let p = d.displayed();
+    let stage = p.selected_stage();
+    if let Ok(s) = p.item(stage)
+        && let Some(camera) = s.link("camera")
+    {
+        for (i, label) in PRESETS.into_iter().enumerate() {
+            out.run(&format!("光と空　{label}"), "light sky", move |d| {
+                let ops = preset(d.editor.project(), i);
+                effects::finish(d, ops, None, None);
+            });
+        }
+        if let Some(id) = s.link("sky") {
+            for &key in SKY {
+                out.field(vec![id], key, "空と霧");
+            }
+        } else {
+            out.run(ADD_SKY, "sky fog", add_sky);
+        }
+        let clear = s.values.get("clearSky") == Some(&Bool(true));
+        out.run("空を透明にする", "sky alpha", move |d| {
+            set(d, &[stage], "clearSky", Bool(!clear))
+        });
+        for l in p.items(Kind::Light).filter(|l| l.stage == Some(stage)) {
+            let group = format!("光　{}", name(l));
+            let kind = l.values.get("type");
+            for key in LIGHT_FIELDS
+                .iter()
+                .copied()
+                .chain(
+                    LIGHT_POSITION
+                        .iter()
+                        .copied()
+                        .filter(|_| kind != Some(&Choice("directional".into()))),
+                )
+                .chain(
+                    LIGHT_ROTATION
+                        .iter()
+                        .copied()
+                        .filter(|_| kind != Some(&Choice("point".into()))),
+                )
+                .chain((kind == Some(&Choice("spot".into()))).then_some("angle"))
+            {
+                if key == "type" {
+                    pick(out, &[l.id], key, &group);
+                } else {
+                    out.field(vec![l.id], key, &group);
+                }
+            }
+        }
+        if let Ok(c) = p.item(camera) {
+            pick(out, &[camera], "projection", "撮影");
+            for key in camera_fields(c).into_iter().skip(1) {
+                out.field(vec![camera], key, "撮影");
+            }
+        }
+    }
+    if ids.is_empty()
+        || ids.iter().any(|id| {
+            id.0 != Kind::Object
+                || !p
+                    .item(*id)
+                    .is_ok_and(|o| matches!(o.values.get("shape"),Some(Choice(v)) if v!="group"))
+        })
+    {
+        return;
+    }
+    let targets = ids.to_vec();
+    out.selected(NEW_MATERIAL, "material", move |d| {
+        d.apply_ops(assign(d.displayed(), &targets, None))
+    });
+    for m in p.items(Kind::Material) {
+        let targets = ids.to_vec();
+        let id = m.id;
+        out.selected(&format!("材質　{}", name(m)), "material", move |d| {
+            d.apply_ops(assign(d.displayed(), &targets, Some(id)))
+        });
+    }
+    let mut mats: Vec<_> = ids
+        .iter()
+        .filter_map(|&id| binding(p, id)?.link("material"))
+        .collect();
+    if mats.len() != ids.len() {
+        return;
+    }
+    mats.sort();
+    mats.dedup();
+    if mats.len() == 1 {
+        out.field(mats.clone(), "name", "材質");
+    }
+    let (own, shared): (Vec<_>, Vec<_>) = ids
+        .iter()
+        .filter_map(|&id| binding(p, id))
+        .partition(|b| b.values.contains_key("color"));
+    if !shared.is_empty() {
+        let links = shared.iter().map(|b| b.id).collect();
+        out.selected(
+            if ids.len() == 1 {
+                "この物だけ別の色"
+            } else {
+                "選んだ物だけ別の色"
+            },
+            "個別の色",
+            move |d| individual_color(d, links),
+        );
+    }
+    if !own.is_empty() {
+        let targets: Vec<_> = own.iter().map(|b| b.id).collect();
+        out.field(targets.clone(), "color", "個別");
+        transparency(out, targets.clone(), "個別の色");
+        out.selected("共有の色に戻す", "材質", move |d| {
+            d.apply_ops(targets.iter().map(|id| Op::Clear(id.at("color"))).collect())
+        });
+    }
+    transparency(out, mats.clone(), "材質");
+    let users: std::collections::BTreeSet<_> = p
+        .items(Kind::Binding)
+        .filter(|b| {
+            b.link("material").is_some_and(|m| mats.contains(&m))
+                && b.values.get("detached") != Some(&Bool(true))
+        })
+        .filter_map(|b| b.link("object"))
+        .collect();
+    out.selected(
+        &format!("この材質を使う物 {}個", users.len()),
+        "共有",
+        move |d| {
+            d.state.scene.panel = 1;
+            d.state.scene.highlight = if d.state.scene.highlight.is_empty() {
+                users.into_iter().collect()
+            } else {
+                vec![]
+            };
+        },
+    );
+    for &key in SURFACE.iter().chain(MAPS) {
+        let Some(f) = theo_core::fields::fields_for(Kind::Material).find(|f| f.name == key) else {
+            continue;
+        };
+        let targets = mats.clone();
+        if matches!(f.ty, theo_core::fields::Type::Choice(_)) {
+            pick(out, &targets, key, "材質");
+        } else if matches!(f.ty, theo_core::fields::Type::Ref(_)) {
+            if targets
+                .iter()
+                .any(|id| matches!(p.read_value(&id.at(key)), Ok(Ref(Some(_)))))
+            {
+                let maps = targets.clone();
+                out.selected(&format!("材質の{}を外す", f.label), key, move |d| {
+                    set(d, &maps, key, Ref(None))
+                });
+            }
+            if d.state.scene.file.is_none() {
+                out.selected(&format!("材質の{}を選ぶ", f.label), key, move |d| {
+                    choose_image(d, &targets, key)
+                });
+            }
+        } else {
+            out.field(targets, key, "材質");
+        }
+    }
+}
+fn individual_color(d: &mut Doc, links: Vec<Obj>) {
+    if let Some(row) = d
+        .rows_for(links.clone())
+        .iter()
+        .find(|r| r.field.name == "color")
+    {
+        d.apply_ops(
+            links
+                .iter()
+                .zip(&row.values)
+                .map(|(id, v)| Op::Set(id.at("color"), v.clone()))
+                .collect(),
+        )
+    }
+}
+fn transparency(out: &mut commands::Choices, targets: Vec<Obj>, group: &str) {
+    out.edit(
+        &format!("{group}の透明度"),
+        "alpha transparency",
+        move |d, ui, focus| {
+            let Some(row) = d
+                .rows_for(targets.clone())
+                .into_iter()
+                .find(|r| r.field.name == "color")
+            else {
+                return;
+            };
+            let Color(c) = &row.value else { return };
+            let mut amount = 1. - c[3];
+            ui.label("透明度");
+            let r = ui.add(
+                DragValue::new(&mut amount)
+                    .speed(0.01)
+                    .range(0.0..=1.)
+                    .update_while_editing(false),
+            );
+            if focus {
+                r.request_focus()
+            }
+            if r.changed() {
+                let ops = row.component_ops(3, 1. - amount);
+                if !nodes::correct(d, &ops, false) {
+                    d.apply_ops(ops);
+                }
+            }
+        },
+    );
+}
 pub(super) fn materials(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
     if ids.is_empty() || ids.iter().any(|id| id.0 != Kind::Object) {
         ui.label("色を変える物を選ぶ");
@@ -240,7 +517,7 @@ pub(super) fn materials(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
                 vec![]
             };
         }
-        if ui.button("新しい材質").clicked() {
+        if ui.button(NEW_MATERIAL).clicked() {
             d.apply_ops(assign(&p, ids, None))
         }
     });
@@ -269,18 +546,8 @@ pub(super) fn materials(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
                 "選んだ物の色を個別に設定"
             })
             .clicked()
-            && let Some(row) = d
-                .rows_for(links.clone())
-                .iter()
-                .find(|r| r.field.name == "color")
         {
-            d.apply_ops(
-                links
-                    .iter()
-                    .zip(&row.values)
-                    .map(|(id, v)| Op::Set(id.at("color"), v.clone()))
-                    .collect(),
-            )
+            individual_color(d, links);
         }
     }
     if count > 0 {
@@ -296,30 +563,8 @@ pub(super) fn materials(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
     if mats.len() == 1 {
         fields(d, ui, &mats, &["name"])
     }
-    fields(
-        d,
-        ui,
-        &mats,
-        &["color", "roughness", "metallic", "emission", "shading"],
-    );
-    ui.collapsing("画像と繰り返し", |ui| {
-        fields(
-            d,
-            ui,
-            &mats,
-            &[
-                "image",
-                "normalImage",
-                "metallicRoughnessImage",
-                "emissiveImage",
-                "occlusionImage",
-                "repeat.x",
-                "repeat.y",
-                "offset.x",
-                "offset.y",
-            ],
-        )
-    });
+    fields(d, ui, &mats, SURFACE);
+    ui.collapsing("画像と繰り返し", |ui| fields(d, ui, &mats, MAPS));
 }
 
 fn sunlight(p: &Project) -> Option<Obj> {
@@ -531,7 +776,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, ids: Vec<Obj>) {
             let mut action = vec![];
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.;
-                for (i, title) in ["朝", "昼", "夕方"].iter().enumerate() {
+                for (i, title) in PRESETS.iter().enumerate() {
                     let ops = preset(d.editor.project(), i);
                     let r = tile(d, ui, Obj(Kind::Sky, i as u64), &ops, title);
                     if r.clicked() {
@@ -546,18 +791,9 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, ids: Vec<Obj>) {
                 ui.separator();
                 ui.strong("空と霧");
                 if let Some(sky) = s.link("sky") {
-                    fields(
-                        d,
-                        ui,
-                        &[sky],
-                        &["top", "horizon", "ambient", "brightness", "fog"],
-                    );
-                } else if ui.button("空と霧を追加").clicked() {
-                    let id = p.next_id(Kind::Sky);
-                    d.apply_ops(vec![
-                        Op::Create(Item::new(id, Some(stage)).with("name", Text("空".into()))),
-                        Op::Set(stage.at("sky"), Ref(Some(id))),
-                    ]);
+                    fields(d, ui, &[sky], SKY);
+                } else if ui.button(ADD_SKY).clicked() {
+                    add_sky(d);
                 }
                 let mut clear = s.values.get("clearSky") == Some(&Value::Bool(true));
                 if ui.checkbox(&mut clear, "空を透明にする").changed() {
@@ -567,30 +803,13 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, ids: Vec<Obj>) {
             for l in p.items(Kind::Light).filter(|l| l.stage == Some(stage)) {
                 ui.separator();
                 ui.strong(name(l));
-                fields(
-                    d,
-                    ui,
-                    &[l.id],
-                    &[
-                        "type",
-                        "visible",
-                        "color",
-                        "intensity",
-                        "shadow",
-                        "softness",
-                    ],
-                );
+                fields(d, ui, &[l.id], LIGHT_FIELDS);
                 let kind = l.values.get("type");
                 if kind != Some(&Choice("directional".into())) {
-                    fields(
-                        d,
-                        ui,
-                        &[l.id],
-                        &["position.x", "position.y", "position.z", "range"],
-                    )
+                    fields(d, ui, &[l.id], LIGHT_POSITION)
                 }
                 if kind != Some(&Choice("point".into())) {
-                    fields(d, ui, &[l.id], &["rotation.x", "rotation.y"])
+                    fields(d, ui, &[l.id], LIGHT_ROTATION)
                 }
                 if kind == Some(&Choice("spot".into())) {
                     fields(d, ui, &[l.id], &["angle"])
@@ -600,29 +819,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, ids: Vec<Obj>) {
         _ => {
             if let Some(cam) = s.link("camera") {
                 ui.strong(name(p.item(cam).unwrap()));
-                fields(
-                    d,
-                    ui,
-                    &[cam],
-                    &[
-                        "projection",
-                        if p.item(cam).unwrap().values.get("projection")
-                            == Some(&Choice("orthographic".into()))
-                        {
-                            "width"
-                        } else {
-                            "fov"
-                        },
-                        "position.x",
-                        "position.y",
-                        "position.z",
-                        "rotation.x",
-                        "rotation.y",
-                        "rotation.z",
-                        "near",
-                        "far",
-                    ],
-                );
+                fields(d, ui, &[cam], &camera_fields(p.item(cam).unwrap()));
             } else {
                 ui.label("カメラを追加");
             }

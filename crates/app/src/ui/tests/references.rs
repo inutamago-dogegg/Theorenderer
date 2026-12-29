@@ -187,7 +187,7 @@ fn references_revise_same_note() {
     let mut h = ready();
     key(&mut h, Key::Num2);
     pasted(&mut h);
-    click(&mut h, "全体を記録");
+    click(&mut h, "全体を残す");
     let d = h.state_mut().doc.as_mut().unwrap();
     let p = d.editor.project();
     let note = p.items(Kind::Note).next().unwrap().clone();
@@ -424,7 +424,7 @@ fn references_roundtrip() {
         "画像　光"
     );
     let id = n.id;
-    click(&mut h, "関連する記録を選ぶ");
+    click(&mut h, "ここからつなぐ");
     click(&mut h, "四角で囲む");
     click(&mut h, "自由に囲む");
     h.hover_at(a);
@@ -515,7 +515,7 @@ pub(super) fn opposite_pair(h: &mut H) {
     h.run_steps(8);
     // 資料の読み込みで欄が動く間は、押す所が定まるまで待つ。
     for _ in 0..20 {
-        click(h, "好みが逆の資料");
+        click(h, "反対の資料");
         h.run_steps(8);
         if h.query_by_label("光　灯台").is_some() {
             break;
@@ -549,7 +549,7 @@ fn references_opposite_after_reopen() {
     });
     view(&mut h, "作品に重ねる");
     click(&mut h, "すべての資料に戻る");
-    h.get_by_label("記録　光");
+    h.get_by_label("選択中　光");
     assert_eq!(
         h.get_by_role(accesskit::Role::MultilineTextInput)
             .accesskit_node()
@@ -638,7 +638,7 @@ fn references_two_windows_png() {
     let mut left = picture_harness_with(image);
     click(&mut left, "言葉を添える");
     click(&mut left, "光");
-    click(&mut left, "全体を記録");
+    click(&mut left, "全体を残す");
     ctrl(&mut left, Key::S);
     idle(&mut left);
     let mut right = picture_window(doc(&left).editor.project());
@@ -862,7 +862,7 @@ fn references_png() {
     let mut h = picture_harness();
     click(&mut h, "言葉を添える");
     click(&mut h, "光");
-    click(&mut h, "全体を記録");
+    click(&mut h, "全体を残す");
     let picture = doc(&h).state.references.picture_rect.unwrap();
     let a = picture.center() - vec2(50., 34.);
     let b = picture.center() + vec2(64., 54.);
@@ -964,9 +964,9 @@ fn references_png() {
     view(&mut h, "資料だけ");
     for (label, name) in [
         ("白黒", "gray"),
-        ("ぼかし", "blur"),
-        ("明暗を除く", "color"),
-        ("明暗を3段階に", "tones"),
+        ("大きな形", "blur"),
+        ("色だけ", "color"),
+        ("三段階", "tones"),
         ("左右反転", "mirror"),
     ] {
         view(&mut h, label);
@@ -1262,10 +1262,10 @@ fn references_sequence() {
     assert_eq!(check(), Some(dir.join("海1.png")));
     fs::copy(dir.join("海3.png"), dir.join("海2.png")).unwrap();
     assert_eq!(check(), None);
-    click(&mut h, "区間の始点");
+    click(&mut h, "ここから");
     click(&mut h, "次のコマ");
     at(&mut h, 1. / 24.);
-    click(&mut h, "区間の終点");
+    click(&mut h, "ここまで");
     click(&mut h, "言葉を添える");
     click(&mut h, "動き");
     click(&mut h, "動きを測る");
@@ -1288,7 +1288,7 @@ fn references_sequence() {
     assert_eq!(n.values.get("end"), Some(&Value::Time((1. / 24.).into())));
     click(&mut h, "次のコマ");
     at(&mut h, 2. / 24.);
-    click(&mut h, "記録　動き　0.000 秒");
+    click(&mut h, "選択中　動き　0.000 秒");
     at(&mut h, 0.);
 }
 #[test]
@@ -1334,7 +1334,7 @@ fn references_movie() {
     add_path(&mut h, &path);
     click(&mut h, "次のコマ");
     at(&mut h, 0.1);
-    click(&mut h, "このコマだけ");
+    click(&mut h, "この瞬間");
     click(&mut h, "次のコマ");
     at(&mut h, 0.2);
     click(&mut h, "時間を残す");
@@ -1385,7 +1385,7 @@ fn references_movie() {
     fs::write(&other, vec![0; file.bytes() as usize]).unwrap();
     assert!(!file.matches_original(&other).unwrap());
     h.run_steps(3);
-    click(&mut h, "記録　配色　0.100 秒");
+    click(&mut h, "選択中　配色　0.100 秒");
     at(&mut h, 0.1);
     click(&mut h, "次のコマ");
     at(&mut h, 0.2);
@@ -1488,13 +1488,13 @@ fn references_folder() {
         };
         name.clone()
     };
-    click(&mut h, "全体を記録");
-    click(&mut h, "関連する記録を選ぶ");
+    click(&mut h, "全体を残す");
+    click(&mut h, "ここからつなぐ");
     click(&mut h, &name);
     wait(&mut h, |app| {
         app.doc.as_ref().unwrap().state.references.loaded()
     });
-    click(&mut h, "全体を記録");
+    click(&mut h, "全体を残す");
     let notes: Vec<_> = doc(&h).editor.project().items(Kind::Note).collect();
     assert_eq!(notes.len(), 2);
     assert_ne!(notes[0].link("reference"), notes[1].link("reference"));
@@ -1659,7 +1659,7 @@ fn references_follow_interest_png() {
             h.step();
             click(&mut h, "資料と記録を探す");
         }
-        scroll_click(&mut h, "記録　光");
+        scroll_click(&mut h, "選択中　光");
         wait(&mut h, |app| {
             app.doc.as_ref().unwrap().state.references.loaded()
         });
@@ -3071,4 +3071,114 @@ fn references_song_overlapping_marks_recall_each_range_and_keep_inline_edit() {
             a.doc.as_ref().unwrap().state.references.song_loop() == Some(start..800)
         });
     }
+}
+
+#[test]
+fn references_three_cels_sampling_and_export_png() {
+    let mut p = Project::new("夕暮れ".into(), 320, 200).unwrap();
+    p.white = true;
+    let mut h = picture_window(&p);
+    pasted(&mut h);
+    key(&mut h, Key::Escape);
+    let canvas = doc(&h).rect;
+    let visible = |h: &H| {
+        let r = doc(h).state.references.side_rect.expect("資料の絵");
+        assert!(r.width() > 80. && r.height() > 40., "{r:?}");
+        assert_eq!(doc(h).rect, canvas);
+        assert!(r.left() >= canvas.right());
+        r
+    };
+    click(&mut h, "資料");
+    visible(&h);
+    click(&mut h, "レイヤー");
+    key(&mut h, Key::B);
+    drawing::drag(&mut h, vec2(-70., 50.), vec2(70., 50.));
+    visible(&h);
+    for n in 0..3 {
+        if n > 0 {
+            click(&mut h, "次のコマ");
+            visible(&h);
+        }
+        click(&mut h, "新しい層の種類");
+        visible(&h);
+        click(&mut h, "このコマだけ描く");
+        assert_eq!(doc(&h).editor.project().layers().len(), n + 2);
+        let r = visible(&h);
+        assert!(r.bottom() < h.get_by_label("新しい層の種類").rect().top());
+    }
+    click(&mut h, "色を選ぶ");
+    visible(&h);
+    key(&mut h, Key::I);
+    drawing::drag(&mut h, Vec2::ZERO, Vec2::ZERO);
+    assert_eq!(doc(&h).editor.project().workspace.brush.color, [255; 3]);
+    key(&mut h, Key::I);
+    drawing::drag(&mut h, vec2(0., 50.), vec2(0., 50.));
+    assert_eq!(doc(&h).editor.project().workspace.brush.color, [0; 3]);
+    visible(&h);
+    key(&mut h, Key::B);
+    drawing::drag(&mut h, vec2(-48., 0.), vec2(48., 0.));
+    let p = doc(&h).editor.project();
+    assert!(!p.layers()[3].tiles().is_empty());
+    let expected = render::Renderer::new()
+        .unwrap()
+        .frame_at(p, p.selected_stage(), p.workspace.time.into())
+        .unwrap();
+    visible(&h);
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/reference-beside");
+    fs::create_dir_all(&dir).unwrap();
+    h.hover_at(pos2(10., 10.));
+    h.step();
+    drain(&h);
+    h.render().unwrap().save(dir.join("1280x800.png")).unwrap();
+    click(&mut h, "書き出す");
+    assert!(!doc(&h).export.bounds.unwrap().intersects(visible(&h)));
+    click(&mut h, "書き出す");
+    visible(&h);
+    wait(&mut h, |s| {
+        let d = s.doc.as_ref().unwrap();
+        assert!(d.state.references.side_rect.is_some());
+        d.export.label() == "書き出し完了"
+    });
+    visible(&h);
+    let png = image::open(doc(&h).path.join("書き出し/作品-001/000000.png"))
+        .unwrap()
+        .into_rgba8();
+    assert!(png.into_raw() == expected);
+}
+
+#[test]
+fn references_short_window_keeps_layers_reachable_png() {
+    let mut p = Project::new("夕暮れ".into(), 320, 200).unwrap();
+    p.white = true;
+    let mut h = picture_window(&p);
+    h.set_size(vec2(860., 600.));
+    pasted(&mut h);
+    key(&mut h, Key::Escape);
+    let canvas = doc(&h).rect;
+    click(&mut h, "資料");
+    click(&mut h, "レイヤー");
+    let picture = |h: &H| doc(h).state.references.side_rect.unwrap();
+    let r = picture(&h);
+    assert_eq!(canvas, doc(&h).rect);
+    assert!(canvas.contains_rect(r) && !r.contains(canvas.center()));
+    assert!(h.get_by_label("新しい層の種類").rect().left() >= canvas.right());
+    h.hover_at(pos2(10., 10.));
+    h.step();
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/reference-beside");
+    fs::create_dir_all(&dir).unwrap();
+    drain(&h);
+    h.render().unwrap().save(dir.join("860x600.png")).unwrap();
+    let corner = r.right_bottom() - canvas.center() - vec2(2., 2.);
+    drawing::drag(&mut h, corner, corner + vec2(32., 24.));
+    assert!(picture(&h).width() > r.width());
+    let start = picture(&h).center() - canvas.center();
+    drawing::drag(&mut h, start, Vec2::ZERO);
+    assert!(picture(&h).contains(canvas.center()));
+    assert!(doc(&h).editor.project().layers()[0].tiles().is_empty());
+    key(&mut h, Key::I);
+    let color = doc(&h).editor.project().workspace.brush.color;
+    drawing::drag(&mut h, Vec2::ZERO, vec2(24., 0.));
+    assert_eq!(doc(&h).editor.project().workspace.brush.color, color);
+    click(&mut h, "新しい層の種類");
+    h.get_by_label("このコマだけ描く");
 }

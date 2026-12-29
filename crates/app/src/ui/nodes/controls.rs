@@ -19,7 +19,7 @@ pub(super) fn change(d: &mut Doc, ops: Vec<Op>, dragging: bool) {
         d.apply_ops(ops)
     }
 }
-fn field(d: &mut Doc, ui: &mut Ui, f: &Stage, id: Obj, k: &str, label: &str) {
+pub(super) fn field(d: &mut Doc, ui: &mut Ui, f: &Stage, id: Obj, k: &str, label: &str) {
     let a = id.at(k);
     let spec = theo_core::fields::lookup(&a).unwrap();
     let mut x = number(f, id, k);
@@ -289,14 +289,11 @@ pub(super) fn edit(
         .is_ok_and(|l| l.content == Content::Text)
     {
         ui.vertical(|ui| {
-            if let Some(Value::Text(t)) = value(f, id, "text") {
-                let mut text = t.clone();
-                if ui
-                    .add(TextEdit::singleline(&mut text).desired_width(140.))
-                    .changed()
-                {
-                    set(d, id, "text", Value::Text(text))
-                }
+            if ui.button("文字を打ち替える").clicked() {
+                d.edit_arranged_text(id);
+            }
+            if ui.button("一字ずつ").clicked() {
+                set(d, node, "textUnit", Value::Choice("letter".into()));
             }
             field(d, ui, f, id, "size", "文字サイズ");
         });

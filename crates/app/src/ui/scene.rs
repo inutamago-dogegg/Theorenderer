@@ -489,6 +489,15 @@ fn local_ops(id: Obj, m: Mat4) -> Vec<Op> {
     }
     ops
 }
+pub(super) fn can_group(d: &Doc, split: bool) -> bool {
+    let ids = roots(d);
+    !ids.is_empty()
+        && ids.iter().all(|id| id.0 == Kind::Object)
+        && (!split
+            || d.displayed()
+                .items(Kind::Object)
+                .any(|item| item.link("parent").is_some_and(|id| ids.contains(&id))))
+}
 pub(super) fn group(d: &mut Doc, split: bool) {
     let p = d.editor.project();
     let ids = roots(d);
@@ -674,6 +683,8 @@ pub struct State {
     // 新しい3Dの層と、筆に戻る先。切り抜きの土台とは限らない。
     pub(super) resume_drawing: Option<(u64, u64)>,
     scope: usize,
+    drawing_effects: bool,
+    copied_effects: Vec<effects::Copied>,
     warning: Option<Obj>,
     highlight: Vec<Obj>,
     folded: std::collections::BTreeSet<Obj>,
@@ -791,6 +802,27 @@ pub(super) fn add_menu(d: &mut Doc, ui: &mut Ui) {
         .show(|ui| menu(d, ui, None));
     #[cfg(feature = "replay")]
     super::replay::mark("追加", &button);
+}
+pub(super) fn drawing_effects(d: &mut Doc, ui: &mut Ui) -> bool {
+    if ui.choice(d.state.scene.drawing_effects, "効果").clicked() {
+        d.state.scene.drawing_effects ^= true;
+        if d.state.scene.drawing_effects {
+            d.state.scene.scope = 1;
+        } else if d.state.scene.audition.take().is_some() {
+            d.cancel_preview();
+        }
+    }
+    if !d.state.scene.drawing_effects {
+        return false;
+    }
+    ScrollArea::vertical()
+        .id_salt("drawing.effects")
+        .min_scrolled_height(0.)
+        .show(ui, |ui| effects::panel(d, ui, vec![]));
+    true
+}
+pub(super) fn effect_menu(d: &mut Doc, ui: &mut Ui) {
+    effects::clipboard(d, ui);
 }
 pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
     ui.spacing_mut().interact_size.y = 24.;
@@ -939,21 +971,7 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                     if row.field.name == "name" && ids.len() == 1 {
                         continue;
                     }
-                    if !matches!(
-                        row.field.name,
-                        "shape"
-                            | "part"
-                            | "model"
-                            | "motionClip"
-                            | "motionStart"
-                            | "motionHold"
-                            | "parent"
-                            | "fixed"
-                            | "visible"
-                            | "dark"
-                            | "bright"
-                            | "duotone"
-                    ) {
+                    if placement_field(row.field.name) {
                         let heading = if POS.contains(&row.field.name) {
                             "位置"
                         } else if ROT.contains(&row.field.name) {
@@ -1320,13 +1338,174 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
         }
     });
 }
+fn placement_field(key: &str) -> bool {
+    !matches!(
+        key,
+        "shape"
+            | "part"
+            | "model"
+            | "motionClip"
+            | "motionStart"
+            | "motionHold"
+            | "parent"
+            | "fixed"
+            | "visible"
+            | "dark"
+            | "bright"
+            | "duotone"
+    )
+}
+const LIGHT: &str = "光";
+const CAMERA: &str = "カメラ";
+fn add_light(d: &mut Doc) {
+    let p = d.editor.project();
+    let s = p.selected_stage();
+    let light = p.next_id(Kind::Light);
+    insert(
+        d,
+        Item::new(light, Some(s))
+            .with("name", Value::Text("光".into()))
+            .with("type", Value::Choice("point".into()))
+            .with("position.y", Value::Number(2.)),
+        None,
+    );
+}
+fn add_camera(d: &mut Doc) {
+    let p = d.editor.project();
+    let item = camera(p.next_id(Kind::Camera), p.selected_stage());
+    insert(d, item, None);
+}
+const GLB: &str = "GLBを選ぶ…";
+fn pick_glb(d: &mut Doc, old: Option<Obj>) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    d.state.scene.file = Some(rx);
+    d.state.scene.replacing = old;
+    std::thread::spawn(move || {
+        let _ = tx.send(
+            rfd::FileDialog::new()
+                .add_filter("GLB", &["glb"])
+                .pick_file(),
+        );
+    });
+}
+pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
+    if d.state.scene.file.is_none() {
+        out.run(GLB, "3d model import モデル", |d| pick_glb(d, None));
+    }
+    for (i, v) in coast::catalog().iter().enumerate() {
+        out.run(&format!("{}を追加", v.name), v.category, move |d| {
+            let p = d.editor.project();
+            let item = coast::catalog()[i].object(p.next_id(Kind::Object), p.selected_stage());
+            insert(d, item, None);
+        });
+    }
+
+    let ids = selected(d);
+    for (label, shape) in SHAPES {
+        out.run(
+            &format!("{label}を追加"),
+            &format!("立体 mesh add {shape}"),
+            move |d| primitive(d, label, shape, None),
+        );
+        if let [id] = ids.as_slice()
+            && id.0 == Kind::Object
+        {
+            let id = *id;
+            out.selected(&format!("{label}に差し替える"), shape, move |d| {
+                primitive(d, label, shape, Some(id))
+            });
+        }
+    }
+    out.run(&format!("{LIGHT}を追加"), "light 光源", add_light);
+    out.run(&format!("{CAMERA}を追加"), "camera", add_camera);
+    if d.screen_id() != "scene" {
+        return;
+    }
+    if d.state.scene.side {
+        out.run("視点を戻す", "reset view", reset_view);
+        out.run("完成画面で効果を見る", "effects", |d| {
+            set_view(d, false)
+        });
+    }
+    if !d.state.groups.is_empty() {
+        out.run("組の外へ", "group", escape);
+    }
+    if !ids.is_empty() && matches!(d.state.scene.mode, 1 | 2) {
+        pivot::choices(d, out, &ids);
+    }
+    if !ids.is_empty() {
+        out.selected("選んだ物の案を頼む", "AI", |d| {
+            d.state.compare.ask.open = true
+        });
+    }
+    if let [id] = ids.as_slice()
+        && id.0 == Kind::Camera
+    {
+        let id = *id;
+        let stage = d.displayed().selected_stage();
+        if d.displayed()
+            .item(stage)
+            .ok()
+            .and_then(|i| i.link("camera"))
+            != Some(id)
+        {
+            out.selected("このカメラで撮る", "active camera", move |d| {
+                d.apply_ops(vec![Op::Set(stage.at("camera"), Value::Ref(Some(id)))])
+            });
+        }
+    }
+    if let Some(first) = ids.first() {
+        for field in theo_core::fields::fields_for(first.0) {
+            use theo_core::fields::Type;
+            if placement_field(field.name)
+                && matches!(
+                    field.ty,
+                    Type::Number
+                        | Type::Int
+                        | Type::Text
+                        | Type::Choice(_)
+                        | Type::Bool
+                        | Type::Color
+                        | Type::Vec2
+                        | Type::Vec3
+                )
+                && ids
+                    .iter()
+                    .all(|id| d.displayed().read_value(&id.at(field.name)).is_ok())
+            {
+                out.field(ids.clone(), field.name, "配置");
+            }
+        }
+    }
+    if let [id] = ids.as_slice()
+        && id.0 == Kind::Object
+    {
+        motion::choices(d, out, *id);
+        let id = *id;
+        out.selected("GLBに差し替える", "model", move |d| {
+            pick_glb(d, Some(id))
+        });
+        for v in coast::catalog() {
+            out.selected(
+                &format!("{}に差し替える", v.name),
+                v.category,
+                move |d| {
+                    let p = d.editor.project();
+                    let item = v.object(p.next_id(Kind::Object), p.selected_stage());
+                    insert(d, item, Some(id));
+                },
+            );
+        }
+    }
+    look::choices(d, out, &ids);
+    effects::choices(d, out, ids);
+}
 fn menu(d: &mut Doc, ui: &mut Ui, old: Option<Obj>) {
     ui.set_width(268.);
     let p = d.editor.project();
     let s = p.selected_stage();
     let id = p.next_id(Kind::Object);
-    let light = p.next_id(Kind::Light);
-    let cam = p.next_id(Kind::Camera);
+
     ui.horizontal_wrapped(|ui| {
         for (label, shape) in SHAPES {
             let button = ui.button(label);
@@ -1338,33 +1517,17 @@ fn menu(d: &mut Doc, ui: &mut Ui, old: Option<Obj>) {
             }
         }
         if old.is_none() {
-            if ui.button("光").clicked() {
-                insert(
-                    d,
-                    Item::new(light, Some(s))
-                        .with("name", Value::Text("光".into()))
-                        .with("type", Value::Choice("point".into()))
-                        .with("position.y", Value::Number(2.)),
-                    None,
-                );
+            if ui.button(LIGHT).clicked() {
+                add_light(d);
                 ui.close()
             }
-            if ui.button("カメラ").clicked() {
-                insert(d, camera(cam, s), None);
+            if ui.button(CAMERA).clicked() {
+                add_camera(d);
                 ui.close()
             }
         }
-        if ui.button("GLBを選ぶ…").clicked() {
-            let (tx, rx) = std::sync::mpsc::channel();
-            d.state.scene.file = Some(rx);
-            d.state.scene.replacing = old;
-            std::thread::spawn(move || {
-                let _ = tx.send(
-                    rfd::FileDialog::new()
-                        .add_filter("GLB", &["glb"])
-                        .pick_file(),
-                );
-            });
+        if ui.button(GLB).clicked() {
+            pick_glb(d, old);
             ui.close()
         }
     });
@@ -1784,6 +1947,11 @@ pub(super) fn set_view(d: &mut Doc, side: bool) {
         d.state.scene.last = None;
     }
 }
+fn reset_view(d: &mut Doc) {
+    d.state.scene.orbit = None;
+    d.state.scene.last = None;
+    d.state.scene.focus = None;
+}
 pub(super) fn toolbar(d: &mut Doc, ui: &mut Ui) {
     if (d.state.scene.has_motion() || d.state.compare.view.mode().active())
         && !d.state.motion.open
@@ -1795,9 +1963,7 @@ pub(super) fn toolbar(d: &mut Doc, ui: &mut Ui) {
     }
 
     if d.state.scene.side && ui.button("視点を戻す").clicked() {
-        d.state.scene.orbit = None;
-        d.state.scene.last = None;
-        d.state.scene.focus = None
+        reset_view(d);
     }
     if !d.state.groups.is_empty() && ui.button("組の外へ").clicked() {
         escape(d)
@@ -2257,6 +2423,39 @@ mod tests {
             .join(format!("{}-{n}", p.project_id));
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         Doc::new(path, p, false)
+    }
+
+    #[test]
+    fn numeric_rotation_of_two_objects_uses_the_displayed_pivot() {
+        let mut d = doc(Project::new("両翼".into(), 64, 64).unwrap());
+        let mut ids = vec![];
+        for x in [-1., 1.] {
+            primitive(&mut d, "球", "sphere", None);
+            let id = selected(&d)[0];
+            ids.push(id);
+            d.apply_ops(vec![
+                Op::Set(id.at("position.x"), Value::Number(x)),
+                Op::Set(id.at("position.y"), Value::Number(0.)),
+                pivot::set_mode(id, "placed"),
+                Op::Set(id.at("pivot.x"), Value::Number(0.)),
+                Op::Set(id.at("pivot.y"), Value::Number(0.)),
+                Op::Set(id.at("pivot.z"), Value::Number(0.)),
+            ]);
+        }
+        d.select(ids.iter().copied());
+        let ops: Vec<_> = ids
+            .iter()
+            .map(|id| Op::Set(id.at("rotation.z"), Value::Number(90.)))
+            .collect();
+        let change = pivot::numeric(&d, &ids, &ops).unwrap();
+        d.apply_ops(change);
+        let p = d.displayed();
+        let mut cache = Default::default();
+        let f = theo_core::evaluate(p, p.selected_stage(), 0.0.into(), &mut cache).unwrap();
+        for (id, y) in ids.into_iter().zip([-1., 1.]) {
+            let pos = world(f, id).w_axis;
+            assert!(pos.x.abs() < 0.001 && (pos.y - y).abs() < 0.001);
+        }
     }
 
     #[test]
@@ -2872,7 +3071,123 @@ mod tests {
         assert!(fresh == reopened, "保存した絵と再描画が違う");
         assert!(after == reopened, "編集直後と再読込が違う");
     }
+    #[test]
+    fn walk_crossfade_and_wave_export() {
+        use super::super::tests::drain;
+        use theo_core::motion_mix::read;
+        let _guard = scene_gpu_guard();
+        let mut h = sphere_at(vec2(1280., 800.));
+        let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/motion-mix");
+        fs::create_dir_all(&out).unwrap();
+        let file = root().join("人形.glb");
+        fs::write(&file, rig_glb(false, true)).unwrap();
+        let d = h.state_mut().doc.as_mut().unwrap();
+        d.state.scene.panel = 0;
+        d.apply_ops(vec![Op::Set(
+            Obj(Kind::Object, 1).at("position.x"),
+            Value::Number(-5.),
+        )]);
+        imported(d, incoming::Input::File(file), Pos2::ZERO);
+        wait(&mut h, |s| s.doc.as_ref().unwrap().jobs.is_empty());
+        show(&mut h, "歩く", 1280.);
+        h.get_by_label("歩く").click();
+        h.step();
+        let d = h.state_mut().doc.as_mut().unwrap();
+        d.state.playing = false;
+        let id = selected(d)[0];
+        let project_path = d.path.clone();
+        crate::ui::motion::seek(d, 2.);
+        show(&mut h, "手を振る", 1280.);
+        let band =
+            |h: &Screen, title: &str| h.get_by_label(format!("動きの帯　{title}").as_str()).rect();
+        let drag = |h: &mut Screen, a: Pos2, b: Pos2| {
+            h.hover_at(a);
+            h.step();
+            h.drag_at(a);
+            h.step();
+            h.hover_at(a + (b - a) * 0.5);
+            h.step();
+            h.hover_at(b);
+            h.step();
+            h.drop_at(b);
+            h.step();
+        };
+        let walk = band(&h, "歩く");
+        let hand = h.get_by_label("手を振る").rect().center();
+        drag(&mut h, hand, walk.center());
+        let mix = |s: &Studio| {
+            read(s.doc.as_ref().unwrap().editor.project().item(id).unwrap())
+                .unwrap()
+                .unwrap()
+        };
+        wait(&mut h, |s| {
+            read(s.doc.as_ref().unwrap().editor.project().item(id).unwrap())
+                .unwrap()
+                .is_some()
+        });
+        let joined = mix(h.state());
+        assert!(joined.0[1].blend && (joined.0[1].start - 2.).abs() < 0.05);
+        crate::ui::motion::seek(h.state_mut().doc.as_mut().unwrap(), 3.);
+        h.step();
+        let transition = output(h.state());
+        let hand = band(&h, "手を振る").center();
+        drag(&mut h, hand, hand - vec2(0., 24.));
+        wait(&mut h, |s| mix(s).0[1].overlay.is_some());
+        assert_eq!(mix(h.state()).0[1].overlay.unwrap().1, 1.);
+        let full = output(h.state());
+        assert!(transition != full);
+        let r = band(&h, "手を振る");
+        let line = pos2(r.center().x, r.top() + 3.);
+        drag(&mut h, line, line + vec2(0., 8.));
+        wait(&mut h, |s| mix(s).0[1].overlay.unwrap().1 < 1.);
+        assert!((mix(h.state()).0[1].overlay.unwrap().1 - 0.5).abs() < 0.01);
+        let half = output(h.state());
+        assert!(half != full);
+        h.state_mut().doc.as_mut().unwrap().history(true);
+        assert_eq!(mix(h.state()).0[1].overlay.unwrap().1, 1.);
+        h.state_mut().doc.as_mut().unwrap().history(false);
+        assert!(output(h.state()) == half);
+        // 同じ時刻のつなぎと上段を一枚に収める。
+        show(&mut h, "歩く", 1280.);
+        let from = h.get_by_label("歩く").rect().center();
+        drag(&mut h, from, walk.center());
+        wait(&mut h, |s| mix(s).0.len() == 3);
+        h.hover_at(Pos2::ZERO);
+        h.step();
+        let expected = output(h.state());
+        for size in [vec2(1280., 800.), vec2(860., 600.)] {
+            h.set_size(size);
+            h.step();
+            let label = "動きの帯　手を振る";
+            settle(&mut h, label, Rect::from_min_size(Pos2::ZERO, size), |h| {
+                h.get_by_label(label).rect()
+            });
+            assert!(!h.get_by_label(label).accesskit_node().is_disabled());
+            drain(&h);
+            h.render()
+                .unwrap()
+                .save(out.join(format!("bands-{}.png", size.x)))
+                .unwrap();
+        }
+        h.set_size(vec2(1280., 800.));
+        h.step();
+        h.get_by_label("書き出す").click();
+        h.step();
+        wait(&mut h, |s| s.doc.as_ref().unwrap().export.picture_ready());
+        h.get_by_label("書き出す").click();
+        h.step();
+        wait(&mut h, |s| {
+            s.doc.as_ref().unwrap().export.label() == "書き出し完了"
+        });
+        let image = image::open(project_path.join("書き出し/作品-001/000000.png"))
+            .unwrap()
+            .into_rgba8();
+        assert!(image.into_raw() == expected);
+    }
     fn moving_glb(with_extension: bool) -> Vec<u8> {
+        rig_glb(with_extension, false)
+    }
+    fn rig_glb(with_extension: bool, walk: bool) -> Vec<u8> {
         let mut data: Vec<u8> = [0., 0., 0., 1., 0., 0., 0., 1., 0.]
             .into_iter()
             .flat_map(f32::to_le_bytes)
@@ -2913,8 +3228,23 @@ mod tests {
             json["materials"] = serde_json::json!([{"extensions":{"KHR_materials_unlit":{}}}]);
             json["meshes"][0]["primitives"][0]["material"] = serde_json::json!(0);
         }
-        for (i, title) in ["横へ", "上へ"].into_iter().enumerate() {
+        let titles = if walk {
+            ["歩く", "手を振る"]
+        } else {
+            ["横へ", "上へ"]
+        };
+        for (i, title) in titles.into_iter().enumerate() {
             json["animations"].as_array_mut().unwrap().push(serde_json::json!({"name":title,"samplers":[{"input":3,"output":4+i}],"channels":[{"sampler":0,"target":{"node":1,"path":"translation"}}]}));
+        }
+        if walk {
+            json["nodes"][1] = serde_json::json!({"name":"腰","children":[2]});
+            json["nodes"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({"name":"手"}));
+            json["skins"][0]["joints"] = serde_json::json!([1, 2]);
+            data[44] = 1;
+            json["animations"][1]["channels"][0]["target"]["node"] = serde_json::json!(2);
         }
         let mut json = serde_json::to_vec(&json).unwrap();
         json.resize(json.len().next_multiple_of(4), 32);
@@ -3824,8 +4154,32 @@ mod tests {
                 .and_then(|v| v.number().ok())
                 .is_some_and(|start| p.workspace.time > start)
         });
-        h.get_by_label("この姿勢で止める").click();
-        h.step();
+        // 描画が遅い機械では、欄を送る間に再生が終わることがある。
+        let stopped = |h: &Screen| {
+            let d = h.state().doc.as_ref().unwrap();
+            d.displayed()
+                .item(selected(d)[0])
+                .unwrap()
+                .values
+                .get("motionHold")
+                .and_then(|v| v.number().ok())
+                .is_some_and(|held| held > 0.)
+        };
+        for _ in 0..20 {
+            let name = ["この姿勢で止める", "最初から動かす"]
+                .into_iter()
+                .find(|name| h.query_by_label(name).is_some())
+                .unwrap();
+            h.get_by_label(name).scroll_to_me();
+            h.run_steps(3);
+            if let Some(button) = h.query_by_label(name) {
+                button.click();
+            }
+            h.run_steps(2);
+            if stopped(&h) {
+                break;
+            }
+        }
         wait(&mut h, |s| {
             let d = s.doc.as_ref().unwrap();
             let p = d.displayed();

@@ -37,9 +37,28 @@ pub struct Span {
     pub style: Style,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LetterFix {
+    pub offset: [f64; 2],
+    pub scale: f64,
+    pub color: Option<[f64; 4]>,
+}
+impl Default for LetterFix {
+    fn default() -> Self {
+        Self {
+            offset: [0.; 2],
+            scale: 1.,
+            color: None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fixes: BTreeMap<usize, LetterFix>,
     source: String,
     pub latin: Latin,
     pub wrap: u32,
@@ -59,7 +78,19 @@ impl Settings {
             return Err(INVALID);
         }
         let len = characters(&self.source).count();
-        if len > 4096 {
+        if len > 4096
+            || self.fixes.iter().any(|(&i, fix)| {
+                i >= len
+                    || !(0.01..=10.).contains(&fix.scale)
+                    || fix
+                        .offset
+                        .iter()
+                        .any(|x| !(-100000.0..=100000.).contains(x))
+                    || fix
+                        .color
+                        .is_some_and(|c| c.iter().any(|x| !(0.0..=1.).contains(x)))
+            })
+        {
             return Err(INVALID);
         }
         for Span { range, style: s } in &self.spans {
@@ -201,6 +232,27 @@ impl Settings {
             return self.rebase(next);
         }
         let (a, b) = (old - suffix, new - suffix);
+        if !self.fixes.is_empty() {
+            let before: Vec<_> = characters(&self.source).collect();
+            let after: Vec<_> = characters(next).collect();
+            let mut available = BTreeMap::<&str, std::collections::VecDeque<usize>>::new();
+            for (i, &ch) in after.iter().enumerate().take(b).skip(prefix) {
+                available.entry(ch).or_default().push_back(i);
+            }
+            let mut fixes = std::mem::take(&mut self.fixes);
+            for (i, ch) in before.iter().enumerate() {
+                let dest = if i < prefix {
+                    Some(i)
+                } else if i >= a {
+                    Some(i - a + b)
+                } else {
+                    available.get_mut(*ch).and_then(|q| q.pop_front())
+                };
+                if let (Some(j), Some(fix)) = (dest, fixes.remove(&i)) {
+                    self.fixes.insert(j, fix);
+                }
+            }
+        }
         self.spans.retain_mut(|span| {
             let r = &mut span.range;
             if r.end <= prefix {
@@ -232,6 +284,23 @@ pub(crate) fn update(v: &mut Values, next: &str) -> Checked<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rewriting_both_ends_keeps_the_surviving_letters_adjustment() {
+        let mut s = super::Settings {
+            source: "朝の空へ".into(),
+            ..Default::default()
+        };
+        let fix = super::LetterFix {
+            offset: [12., -5.],
+            scale: 1.4,
+            color: Some([1., 0., 0., 1.]),
+        };
+        s.fixes.insert(2, fix.clone());
+        s.rebase("夕空から").unwrap();
+        assert_eq!(s.fixes.get(&1), Some(&fix));
+        s.replace(1..2, "海").unwrap();
+        assert!(s.fixes.is_empty());
+    }
     use super::*;
     #[test]
     fn emphasis_follows_kana_and_family_through_edits() {

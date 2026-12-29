@@ -79,13 +79,10 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
     });
     if matches!(k.value, Value::Number(_)) {
         ui.horizontal_wrapped(|ui| {
-            for (i, label) in ["揺れて収まる", "溜め", "行き過ぎ", "後を追う"]
-                .iter()
-                .enumerate()
-            {
+            for (i, label) in ACCENTS.iter().enumerate() {
                 let amount = &mut ac.amounts[i];
                 if ui.choice(amount.is_some(), *label).clicked() {
-                    *amount = if amount.is_some() { None } else { Some(1.) };
+                    toggle_amount(amount);
                     ac.muted = false;
                 }
                 if let Some(v) = amount {
@@ -110,21 +107,11 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
                 DragValue::new(&mut v).speed(0.02),
             ));
             if r.changed() {
-                ac.fixes.retain(|(at, _)| (*at - dt).abs() >= 1e-7);
-                if v != 0. {
-                    ac.fixes.push((dt, v))
-                }
-                ac.muted = false;
+                fix(ac, dt, v);
                 preview |= r.dragged();
             }
             if (!ac.fixes.is_empty() || ac.amounts.iter().any(Option::is_some))
-                && ui
-                    .button(if ac.muted {
-                        "補正を戻す"
-                    } else {
-                        "補正を外す"
-                    })
-                    .clicked()
+                && ui.button(mute_label(ac.muted)).clicked()
             {
                 ac.muted = !ac.muted;
             }
@@ -276,5 +263,175 @@ fn poses(d: &mut Doc, ui: &mut Ui) {
             }
             return;
         }
+    }
+}
+
+const ACCENTS: [&str; 4] = ["揺れて収まる", "溜め", "行き過ぎ", "後を追う"];
+fn toggle_amount(v: &mut Option<f64>) {
+    *v = if v.is_some() { None } else { Some(1.) };
+}
+fn mute_label(muted: bool) -> &'static str {
+    if muted {
+        "補正を戻す"
+    } else {
+        "補正を外す"
+    }
+}
+fn fix(ac: &mut theo_core::Accent, dt: f64, v: f64) {
+    ac.fixes.retain(|(at, _)| (*at - dt).abs() >= 1e-7);
+    if v != 0. {
+        ac.fixes.push((dt, v))
+    }
+    ac.muted = false;
+}
+fn change(d: &mut Doc, edit: impl FnOnce(&mut theo_core::Accent)) {
+    let keys = selected(d);
+    let [key] = keys.as_slice() else { return };
+    let mut k = key.clone();
+    edit(k.accent.get_or_insert_with(Default::default));
+    if &k != key {
+        d.apply_ops(vec![Op::PutKey(k)])
+    }
+}
+pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
+    let keys = selected(d);
+    let [key] = keys.as_slice() else { return };
+    let p = d.editor.project();
+    let t = key_time(p, key);
+    let ac = key.accent.as_deref().cloned().unwrap_or_default();
+    if ac.name.is_empty() {
+        out.edit(
+            "節目にする",
+            "節目の名前 marker",
+            |d, ui, focus| {
+                let name = &mut d.state.motion.beat_name;
+                if focus && name.is_empty() {
+                    *name = "止まる".into();
+                }
+                let r = ui.text_edit_singleline(name);
+                if focus {
+                    r.request_focus()
+                }
+                if !name.trim().is_empty()
+                    && (ui.button("節目にする").clicked()
+                        || r.lost_focus() && ui.input(|i| i.key_pressed(eframe::egui::Key::Enter)))
+                {
+                    let name = name.trim().to_owned();
+                    change(d, |a| a.name = name);
+                }
+            },
+        );
+    } else {
+        out.selected("再生位置へ移す", "節目 playhead", move |d| {
+            let delta = d.editor.project().workspace.time - t;
+            let keys = selected(d);
+            tracks::transform(d, keys, delta, None, false, false, false);
+        });
+        out.edit("節目のコマ", "frame", |d, ui, focus| {
+            let keys = selected(d);
+            let [key] = keys.as_slice() else { return };
+            let p = d.editor.project();
+            let t = key_time(p, key);
+            let f = fps(p);
+            let mut frame = (t * f).round();
+            let r = ui.add(
+                DragValue::new(&mut frame)
+                    .range(0.0..=f64::INFINITY)
+                    .suffix(" コマ")
+                    .update_while_editing(false),
+            );
+            if focus {
+                r.request_focus()
+            }
+            if r.changed() {
+                tracks::transform(d, keys, frame / f - t, None, false, false, false);
+            }
+        });
+    }
+    if ac.after.is_some() {
+        out.selected("結び付きを外す", "節目", |d| {
+            change(d, |a| a.after = None)
+        });
+    }
+    for other in points(p).filter(|x| x.id != key.id) {
+        if let Some(b) = &other.accent
+            && !b.name.is_empty()
+        {
+            let id = other.id;
+            out.selected(&format!("{} に合わせる", b.name), "節目", move |d| {
+                change(d, |a| a.after = Some(id))
+            });
+        }
+    }
+    if !matches!(key.value, Value::Number(_)) {
+        return;
+    }
+    for (i, label) in ACCENTS.into_iter().enumerate() {
+        out.selected(label, "節目 補正", move |d| {
+            change(d, |a| {
+                toggle_amount(&mut a.amounts[i]);
+                a.muted = false;
+            })
+        });
+        if ac.amounts[i].is_some() {
+            out.edit(
+                &format!("{label}の強さ"),
+                "節目",
+                move |d, ui, focus| {
+                    let Some(mut v) = selected(d)
+                        .first()
+                        .and_then(|k| k.accent.as_ref()?.amounts[i])
+                    else {
+                        return;
+                    };
+                    let r = ui.add(
+                        DragValue::new(&mut v)
+                            .speed(0.02)
+                            .prefix("強さ ")
+                            .update_while_editing(false),
+                    );
+                    if focus {
+                        r.request_focus()
+                    }
+                    if r.changed() {
+                        change(d, |a| a.amounts[i] = Some(v))
+                    }
+                },
+            );
+        }
+    }
+    let dt = (p.workspace.time - t) * p.motion_factor(key.target, "motion.speed");
+    out.edit(
+        "このコマの手直し",
+        "節目 補正",
+        move |d, ui, focus| {
+            let mut v = selected(d)
+                .first()
+                .and_then(|k| {
+                    k.accent
+                        .as_ref()?
+                        .fixes
+                        .iter()
+                        .find(|(at, _)| (*at - dt).abs() < 1e-7)
+                        .map(|x| x.1)
+                })
+                .unwrap_or(0.);
+            let r = ui.add(
+                DragValue::new(&mut v)
+                    .speed(0.02)
+                    .update_while_editing(false),
+            );
+            if focus {
+                r.request_focus()
+            }
+            if r.changed() {
+                change(d, |a| fix(a, dt, v))
+            }
+        },
+    );
+    if !ac.fixes.is_empty() || ac.amounts.iter().any(Option::is_some) {
+        out.selected(mute_label(ac.muted), "節目", |d| {
+            change(d, |a| a.muted = !a.muted)
+        });
     }
 }
