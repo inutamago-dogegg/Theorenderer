@@ -51,7 +51,9 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
             "撮る" => steps.push(Shot(rest)),
             "待つ" => steps.push(Check("描き終わり", |d| ready(d) && d.jobs.is_empty())),
             "書き出しを待つ" => steps.push(Check("動画を書き出す", |d| {
-                d.export.label() == "書き出し完了" && craft::exported(&d.path, "mp4").is_some()
+                d.export.label() == "書き出し完了"
+                    && craft::exported(&d.path, "mp4").is_some()
+                    && d.export.film_ready()
             })),
             _ => panic!("{line}"),
         }

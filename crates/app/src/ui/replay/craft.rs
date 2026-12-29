@@ -151,6 +151,8 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
         Check("動画を書き出す", |d| {
             d.export.label() == "書き出し完了" && exported(&d.path, "mp4").is_some()
         }),
+        Check("できた動画を見せる", |d| d.export.film_ready()),
+        Shot("film"),
         Tap("「書き出し」を閉じる"),
         // 書き出した動画を資料にして、動きを測る。
         Press(Key::Num2),

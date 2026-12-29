@@ -838,6 +838,12 @@ impl AssetPreview {
     }
 }
 
+#[cfg(feature = "replay")]
+impl PanelState {
+    pub(super) fn film_ready(&self) -> bool {
+        self.picture.film_ready()
+    }
+}
 #[cfg(test)]
 impl PanelState {
     pub(super) fn picture_ready(&self) -> bool {
