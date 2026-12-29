@@ -119,3 +119,93 @@ fn draw_ten_thousand() {
     )
     .unwrap();
 }
+
+#[test]
+fn a_concave_outline_keeps_the_notch_and_both_caps_when_extruded() {
+    let mut e = Editor::new(Project::new("切り欠き".into(), 160, 90).unwrap());
+    let outline = vec![[0., 0.], [2., 0.], [2., 1.], [1., 1.], [1., 2.], [0., 2.]];
+    e.manual(vec![Op::Create(
+        rule()
+            .with("form", Value::Choice("solid".into()))
+            .with("outlinePoints", Value::Points(outline))
+            .with("length", Value::Number(2.))
+            .with("thickness", Value::Number(1.)),
+    )])
+    .unwrap();
+    let mut cache = Cache::default();
+    let frame = evaluate(e.project(), FIRST, 0.0.into(), &mut cache).unwrap();
+    assert!(frame.broken_outlines.contains(&NODE));
+    let g = geometry(frame, NODE).unwrap();
+    let mut cap_area = [0.; 2];
+    for (i, face) in g.faces.iter().enumerate() {
+        let [a, b, c] = face.map(|j| g.points[j]);
+        let normal = g.normal(i);
+        assert!(normal.is_normalized());
+        if normal.y.abs() > 0.99 {
+            let top = usize::from(normal.y > 0.);
+            assert_eq!(a.y, top as f32 * 2.);
+            cap_area[top] += (b - a).cross(c - a).length() * 0.5;
+        }
+    }
+    assert_eq!(cap_area, [3., 3.]);
+}
+
+#[test]
+fn scattered_objects_stay_inside_the_moved_notched_top_when_more_are_added() {
+    let mut e = Editor::new(Project::new("中庭".into(), 160, 90).unwrap());
+    let floor = Id(Kind::Object, 1);
+    let plant = Id(Kind::Object, 2);
+    let spread = Id(Kind::Node, 2);
+    let shape = |id, node| {
+        Item::new(id, Some(FIRST))
+            .with("shape", Value::Choice("cylinder".into()))
+            .with("pattern", Value::Ref(Some(node)))
+    };
+    e.manual(vec![
+        Op::Create(
+            rule()
+                .with("copies", Value::Number(1.))
+                .with("form", Value::Choice("solid".into()))
+                .with(
+                    "outlinePoints",
+                    Value::Points(vec![
+                        [0., 0.],
+                        [2., 0.],
+                        [2., 1.],
+                        [1., 1.],
+                        [1., 2.],
+                        [0., 2.],
+                    ]),
+                )
+                .with("length", Value::Number(2.))
+                .with("thickness", Value::Number(1.)),
+        ),
+        Op::Create(shape(floor, NODE).with("position.x", Value::Number(3.))),
+        Op::Create(
+            Item::new(spread, Some(FIRST))
+                .with("op", Value::Choice("array".into()))
+                .with("layout", Value::Choice("surface".into()))
+                .with("scatterFace", Value::Ref(Some(floor))),
+        ),
+        Op::Create(shape(plant, spread)),
+    ])
+    .unwrap();
+    let positions = |p: &Project| {
+        let mut cache = Cache::default();
+        let frame = evaluate(p, FIRST, 0.0.into(), &mut cache).unwrap();
+        crate::scene::arranged_poses(frame, plant, spread)
+    };
+    let first = positions(e.project());
+    e.manual(vec![Op::Set(spread.at("copies"), Value::Number(128.))])
+        .unwrap();
+    let more = positions(e.project());
+    assert_eq!(first, more[..first.len()]);
+    assert!(more.iter().any(|p| p.offset[0] > 3.));
+    assert!(more.iter().any(|p| p.offset[1] > 0.));
+    for pose in more {
+        let [x, z, y] = pose.offset;
+        assert_eq!(y, 2.);
+        assert!((2.0..=4.0).contains(&x) && z.abs() <= 1.);
+        assert!(x <= 3. || z <= 0.);
+    }
+}

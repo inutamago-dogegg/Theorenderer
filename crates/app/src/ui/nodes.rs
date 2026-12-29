@@ -154,6 +154,9 @@ pub(super) fn button(d: &mut Doc, ui: &mut Ui, a: Addr) {
 pub(super) fn open_target(d: &mut Doc, a: Addr) {
     let p = d.editor.project();
     let purpose = purpose::of_target(p, &a);
+    if a.0.0 == K::Node {
+        d.state.screen = Some("canvas");
+    }
     d.state.nodes.switch(purpose);
     d.state.nodes.editing = None;
     if let Some(node) = p
@@ -786,14 +789,14 @@ fn placement_choices(d: &Doc, out: &mut commands::Choices) {
     let Some(node) = placement::generator(f, id) else {
         return;
     };
-    let poses = placement::poses(f, node);
+    let poses = render::scene::arranged_poses(f, id, node);
     // 一字ずつ並べた文字は、並べる画面の専用の欄で直す。
     if poses.is_empty() || placement::text_unit(f, node).is_some() {
         return;
     }
     let key = Id::unique(("placement-slot", &p.project_id, id));
     let shape = if id.0 == Kind::Object {
-        "元の形 街灯 管 押し出し 回転 分岐"
+        "元の形 街灯 管 押し出し 回転 分岐 描いた線 輪郭 線から面を作る"
     } else if p.layer(id).is_ok_and(|l| l.content == Content::Text) {
         "文字 文字サイズ"
     } else {
@@ -803,11 +806,11 @@ fn placement_choices(d: &Doc, out: &mut commands::Choices) {
         ("並べた物の形", shape),
         (
             "並べ方",
-            "数 間隔 向き ばらつき 曲がり 列数 曲線 格子 円 道に沿う 先頭に追加 末尾を減らす",
+            "数 間隔 向き ばらつき 曲がり 列数 曲線 格子 円 面にばらまく 道に沿う 先頭に追加 末尾を減らす",
         ),
         (
             "一つだけ直す",
-            "何番目 最後を選ぶ 位置 左右 上下 高さ 奥行き 色 朱色 直しを外す 選んだものに付け直す",
+            "何番目 最後を選ぶ 位置 左右 上下 高さ 奥行き 向き 色 朱色 大きさ 濃さ 時間のずれ 数の名前 計算 直しを外す 選んだものに付け直す",
         ),
     ] {
         out.edit(label, words, move |d, ui, _| {
@@ -824,7 +827,7 @@ fn placement_choices(d: &Doc, out: &mut commands::Choices) {
             if placement::generator(f, id) != Some(node) {
                 return;
             }
-            let poses = placement::poses(f, node);
+            let poses = render::scene::arranged_poses(f, id, node);
             if poses.is_empty() {
                 return;
             }
@@ -913,7 +916,7 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
                 let letters = is_text && placement::text_unit(f,node).is_some();
                 let poses = if letters {
                     render::lettering::letter_positions(p,f,id)
-                } else { placement::poses(f, node) };
+                } else { render::scene::arranged_poses(f, id, node) };
                 let slot = if letters {
                     let mut slot = ui
                         .data(|data| data.get_temp::<i64>(key))

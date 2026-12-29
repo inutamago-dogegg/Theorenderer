@@ -61,6 +61,9 @@ pub(super) fn field(d: &mut Doc, ui: &mut Ui, f: &Stage, id: Obj, k: &str, label
     let r = crate::ui::widgets::setting(ui, label, |ui, _| {
         ui.add(crate::ui::widgets::number(label, drag))
     });
+    if matches!(k, "length" | "thickness" | "sides" | "branches") {
+        r.context_menu(|ui| super::button(d, ui, a.clone()));
+    }
     if r.changed() && !ui.input(|i| i.key_pressed(Key::Escape)) {
         let op = Op::Set(a, Value::Number(if integer { x.round() } else { x }));
         change(d, vec![op], r.dragged())
@@ -91,10 +94,65 @@ pub(super) fn edit(
             ui.horizontal_wrapped(|ui| {
                 for (label, kind) in LAYOUTS {
                     if ui.choice(layout == kind, label).clicked() {
-                        set(d, node, "layout", Value::Choice(kind.into()))
+                        if layout == "surface" {
+                            d.apply_ops(vec![
+                                Op::Set(node.at("scatterFace"), Value::Ref(None)),
+                                Op::Set(node.at("layout"), Value::Choice(kind.into())),
+                            ]);
+                        } else {
+                            set(d, node, "layout", Value::Choice(kind.into()))
+                        }
                     }
                 }
             });
+            if id.0 == Kind::Object {
+                let faces: Vec<_> = d
+                    .displayed()
+                    .items(Kind::Object)
+                    .filter(|o| o.stage == Some(f.stage) && o.id != id)
+                    .filter_map(|o| {
+                        let source = placement::generator(f, o.id)?;
+                        if !f.outlines.contains_key(&source)
+                            || source == node
+                            || choice(f, source, "layout") == "surface"
+                        {
+                            return None;
+                        }
+                        let Some(Value::Text(name)) = value(f, o.id, "name") else {
+                            return None;
+                        };
+                        Some((o.id, name))
+                    })
+                    .collect();
+                if !faces.is_empty() || layout == "surface" {
+                    let selected = value(f, node, "scatterFace").and_then(Value::id);
+                    let current = faces.iter().find(|(source, _)| Some(*source) == selected);
+                    let label = if layout == "surface" {
+                        current.map_or("面を選び直す", |(_, name)| name.as_str())
+                    } else {
+                        "面にばらまく"
+                    };
+                    ComboBox::from_id_salt(("scatter", node))
+                        .selected_text(label)
+                        .show_ui(ui, |ui| {
+                            for &(source, name) in &faces {
+                                if ui
+                                    .choice(
+                                        layout == "surface" && Some(source) == selected,
+                                        name.as_str(),
+                                    )
+                                    .clicked()
+                                {
+                                    d.apply_ops(vec![
+                                        Op::Set(node.at("scatterFace"), Value::Ref(Some(source))),
+                                        Op::Set(node.at("layout"), Value::Choice("surface".into())),
+                                    ]);
+                                    ui.close();
+                                }
+                            }
+                        });
+                }
+            }
             field(d, ui, f, node, "copies", "数");
             ui.horizontal_wrapped(|ui| {
                 if count < 10000 && ui.button("先頭に追加").clicked() {
@@ -111,18 +169,20 @@ pub(super) fn edit(
                     set(d, node, "copies", Value::Number((count - 1) as f64))
                 }
             });
-            field(
-                d,
-                ui,
-                f,
-                node,
-                "spacing",
-                if id.0 == Kind::Object {
-                    "間隔 m"
-                } else {
-                    "間隔 px"
-                },
-            );
+            if layout != "surface" {
+                field(
+                    d,
+                    ui,
+                    f,
+                    node,
+                    "spacing",
+                    if id.0 == Kind::Object {
+                        "間隔 m"
+                    } else {
+                        "間隔 px"
+                    },
+                );
+            }
             if layout == "curve" {
                 field(d, ui, f, node, "bend", "隣との角度 °")
             }
@@ -130,13 +190,15 @@ pub(super) fn edit(
                 field(d, ui, f, node, "columns", "列数")
             }
             field(d, ui, f, node, "turn", "回転角 °");
-            let spread = if id.0 == Kind::Object {
-                "位置のずれ m"
-            } else {
-                "位置のずれ px"
-            };
-            field(d, ui, f, node, "spread", spread);
-            if layout != "grid" {
+            if layout != "surface" {
+                let spread = if id.0 == Kind::Object {
+                    "位置のずれ m"
+                } else {
+                    "位置のずれ px"
+                };
+                field(d, ui, f, node, "spread", spread);
+            }
+            if !matches!(layout, "grid" | "surface") {
                 let mut follow = value(f, node, "followPath") == Some(&Value::Bool(true));
                 if crate::ui::widgets::toggle(ui, "向きを道に沿わせる", &mut follow).changed()
                 {
@@ -183,6 +245,12 @@ pub(super) fn edit(
                 *slot = start + count as i64 - 1
             }
             let old = fixes.get(slot).copied();
+            let candidate = old.unwrap_or_else(|| d.editor.project().next_id(Kind::Node));
+            let mut calculate = None;
+            let mut name = match old.and_then(|i| value(f, i, "copyName")) {
+                Some(Value::Text(s)) => s.clone(),
+                _ => String::new(),
+            };
             let mut change = |key: &str, v: Value, drag: bool| {
                 let mut changes = vec![(key, v)];
                 if key == "color" {
@@ -206,25 +274,66 @@ pub(super) fn edit(
                     },
                 ),
                 ("lift", "高さ"),
+                ("copyTurn", "回転 °"),
+                ("copyScale", "大きさ %"),
+                ("copyAlpha", "濃さ %"),
+                ("copyDelay", "時間のずれ 秒"),
+                ("copyValue", "名前を付けた数"),
             ] {
                 if key == "lift" && id.0 == Kind::Layer {
                     continue;
                 }
-                let mut x = old.map_or(0., |i| number(f, i, key));
+                if key == "copyValue" {
+                    ui.push_id((node, *slot), |ui| {
+                        let r = crate::ui::widgets::setting(ui, "数の名前", |ui, label| {
+                            ui.add(eframe::egui::TextEdit::singleline(&mut name).desired_width(90.))
+                                .labelled_by(label.id)
+                        });
+                        if r.changed() {
+                            change("copyName", Value::Text(name.clone()), false);
+                        }
+                    });
+                }
+                let label = if key == "copyValue" && !name.trim().is_empty() {
+                    name.as_str()
+                } else {
+                    label
+                };
+                let initial = if matches!(key, "copyScale" | "copyAlpha") {
+                    100.
+                } else {
+                    0.
+                };
+                let mut x = old.map_or(initial, |i| number(f, i, key));
                 let r = crate::ui::widgets::setting(ui, label, |ui, _| {
-                    ui.add(crate::ui::widgets::number(
-                        label,
-                        DragValue::new(&mut x)
-                            .speed(if id.0 == Kind::Layer { 1. } else { 0.01 })
+                    let speed = match key {
+                        "copyDelay" | "copyValue" => 0.01,
+                        "copyScale" | "copyAlpha" | "copyTurn" => 1.,
+                        _ if id.0 == Kind::Layer => 1.,
+                        _ => 0.01,
+                    };
+                    let mut drag = DragValue::new(&mut x).speed(speed);
+                    if let Some((lo, hi)) = lookup(&node.at(key)).unwrap().range {
+                        drag = drag.range(lo..=hi);
+                    }
+                    if matches!(key, "shiftX" | "shiftY" | "lift") {
+                        drag = drag
                             .suffix(if id.0 == Kind::Layer { " px" } else { " m" })
                             .custom_formatter(|v, _| {
                                 format!("{:.2}", if v.abs() < 0.005 { 0. } else { v })
-                            }),
-                    ))
+                            });
+                    }
+                    ui.add(crate::ui::widgets::number(label, drag))
                 });
                 if r.changed() && !ui.input(|i| i.key_pressed(Key::Escape)) {
                     change(key, Value::Number(x), r.dragged())
                 }
+                r.context_menu(|ui| {
+                    if ui.button("計算で動かす").clicked() {
+                        calculate = Some(key);
+                        ui.close();
+                    }
+                });
             }
             let pose = &poses[(*slot - start) as usize];
             let mut rgb = pose
@@ -238,7 +347,14 @@ pub(super) fn edit(
                 })
                 .map(|v| v as f32);
             crate::ui::widgets::setting(ui, "色", |ui, _| {
-                if crate::ui::widgets::swatch(ui, "色", &mut rgb).changed() {
+                let swatch = crate::ui::widgets::swatch(ui, "色", &mut rgb);
+                swatch.context_menu(|ui| {
+                    if ui.button("計算で動かす").clicked() {
+                        calculate = Some("color");
+                        ui.close();
+                    }
+                });
+                if swatch.changed() {
                     change("color", Value::Color(rgb.map(f64::from)), false)
                 }
             });
@@ -253,10 +369,24 @@ pub(super) fn edit(
             {
                 change("color", Value::Color([0.92, 0.07, 0.018, 1.]), false)
             }
+            if let Some(key) = calculate {
+                let fix = candidate;
+                if key == "color" && pose.color.is_none() {
+                    change("color", Value::Color(rgb.map(f64::from)), false);
+                } else if old.is_none() {
+                    d.apply_ops(direct::adjustment(d, f, node, *slot, vec![]));
+                }
+                super::open_target(d, fix.at(key));
+            }
             if let Some(i) = old
                 && ui.button("この一つの変更を戻す").clicked()
             {
-                d.apply_ops(vec![Op::Remove(i)])
+                let mut ops: Vec<_> = edges(d.editor.project())
+                    .filter(|(_, from, to)| from.0 == i || to.0 == i)
+                    .map(|(wire, _, _)| Op::Remove(wire))
+                    .collect();
+                ops.push(Op::Remove(i));
+                d.apply_ops(ops)
             }
         });
         for (&missing, &fix) in &fixes {
@@ -336,10 +466,102 @@ fn forms(d: &mut Doc, ui: &mut Ui, f: &Stage, node: Obj) {
             }
         }
     });
+    let outline = matches!(form, "face" | "solid");
+    let mut picked = None;
+    let mut invalid = false;
+    let selection = value(f, node, "outlineLayer").and_then(Value::id);
+    let line = value(f, node, "outlineLine");
+    let selected_line = selection.and_then(|id| {
+        let layer = d.displayed().layer(id).ok()?;
+        let Content::Vector(lines) = &layer.content else {
+            return None;
+        };
+        let Some(Value::Text(key)) = line else {
+            return None;
+        };
+        let stroke = key.parse::<u64>().ok()?;
+        let index = lines.iter().position(|l| l.id == stroke)?;
+        Some(format!("{}　{}本目", layer.name, index + 1))
+    });
+    let label = if outline {
+        selected_line.as_deref().unwrap_or("線を選び直す")
+    } else {
+        "線から面を作る"
+    };
+    ComboBox::from_id_salt(("outline", node))
+        .selected_text(label)
+        .show_ui(ui, |ui| {
+            let mut found = false;
+            for layer in d.displayed().layers_in(f.stage) {
+                let Content::Vector(lines) = &layer.content else {
+                    continue;
+                };
+                for (index, stroke) in lines.iter().enumerate() {
+                    found = true;
+                    let key = Value::Text(stroke.id.to_string());
+                    let active = outline && selection == Some(layer.uid()) && line == Some(&key);
+                    if ui
+                        .choice(active, format!("{}　{}本目", layer.name, index + 1))
+                        .clicked()
+                    {
+                        if let Some(shape) = placement::Outline::from_line(stroke) {
+                            picked = Some((layer.uid(), key, shape.points));
+                        } else {
+                            invalid = true;
+                        }
+                        ui.close();
+                    }
+                }
+            }
+            if !found {
+                ui.label("線がありません");
+            }
+        });
+    if invalid {
+        d.error = "線から面を作れません。交差のない閉じた線を選んでください".into();
+    }
+    if let Some((layer, key, points)) = picked {
+        d.apply_ops(vec![
+            Op::Set(node.at("outlineLayer"), Value::Ref(Some(layer))),
+            Op::Set(node.at("outlineLine"), key),
+            Op::Set(node.at("outlinePoints"), Value::Points(points)),
+            Op::Set(
+                node.at("form"),
+                Value::Choice(if form == "solid" { "solid" } else { "face" }.into()),
+            ),
+        ]);
+    }
+    if outline {
+        if f.broken_outlines.contains(&node) {
+            ui.label("線から面を作れません。輪郭を選び直してください");
+        }
+        ui.horizontal_wrapped(|ui| {
+            for (k, title) in [("face", "面"), ("solid", "輪郭を押し出す")] {
+                if ui.choice(form == k, title).clicked() {
+                    set(d, node, "form", Value::Choice(k.into()));
+                }
+            }
+        });
+    }
     if !matches!(form, "" | "original") {
-        field(d, ui, f, node, "length", "長さ");
-        field(d, ui, f, node, "thickness", "半径");
-        field(d, ui, f, node, "sides", "断面の辺");
+        if form != "face" {
+            field(d, ui, f, node, "length", "長さ");
+        }
+        field(
+            d,
+            ui,
+            f,
+            node,
+            "thickness",
+            if outline {
+                "輪郭の半径 m"
+            } else {
+                "半径"
+            },
+        );
+        if !outline {
+            field(d, ui, f, node, "sides", "断面の辺");
+        }
         if form == "branch" {
             field(d, ui, f, node, "branches", "枝の数")
         }

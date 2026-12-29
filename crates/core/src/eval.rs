@@ -86,6 +86,10 @@ pub struct Frame {
     pub time: Time,
     pub values: Map<Addr, Resolved>,
     pub transforms: Map<Id, Matrix>,
+    pub outlines: Map<Id, crate::placement::Outline>,
+    pub broken_outlines: Set<Id>,
+    pub copy_transforms: Map<(Id, i64), Matrix>,
+    pub copy_layers: Map<(Id, i64), [f64; 5]>,
     pub layers: Vec<Id>,
     pub assets: Vec<Id>,
     pub motion_mixes: Map<Id, motion_mix::Mix>,
@@ -213,6 +217,10 @@ pub fn evaluate<'a>(p: &Project, stage: Id, t: Time, cache: &'a mut Cache) -> Ch
         time: t,
         values: Map::new(),
         transforms: Map::new(),
+        outlines: Map::new(),
+        broken_outlines: Set::new(),
+        copy_transforms: Map::new(),
+        copy_layers: Map::new(),
         layers: vec![],
         assets: vec![],
         motion_mixes: Map::new(),
@@ -345,6 +353,83 @@ pub fn evaluate<'a>(p: &Project, stage: Id, t: Time, cache: &'a mut Cache) -> Ch
     frame.revision = p.revision;
     frame.stamp = p.stamp.clone();
     frame.time = t;
+    frame.broken_outlines.clear();
+    frame.outlines.clear();
+    frame.copy_transforms.clear();
+    frame.copy_layers.clear();
+    let mut delays = Map::<Id, Vec<(i64, f64)>>::new();
+    for item in p.items(Kind::Node).filter(|i| i.stage == Some(stage)) {
+        if matches!(item.values.get("form"), Some(Value::Choice(form)) if matches!(form.as_str(), "face" | "solid"))
+        {
+            let current = crate::placement::Outline::linked(p, item);
+            if let Some(outline) = current {
+                frame.outlines.insert(item.id, outline);
+            } else {
+                frame.broken_outlines.insert(item.id);
+                if let Some(Value::Points(points)) = item.values.get("outlinePoints")
+                    && points.len() <= 256
+                    && let Some(saved) = crate::placement::Outline::new(points.clone())
+                {
+                    frame.outlines.insert(item.id, saved);
+                }
+            }
+        }
+        if let Some(Value::Element(owner, key)) = item.values.get("element")
+            && let Ok(slot) = key.parse::<i64>()
+        {
+            let delay = crate::placement::number(frame, item.id, "copyDelay");
+            if delay != 0. {
+                delays.entry(*owner).or_default().push((slot, delay));
+            }
+        }
+    }
+    if !delays.is_empty() {
+        let all = frame.values.keys().cloned().collect();
+        let sources = frame
+            .transforms
+            .keys()
+            .chain(&frame.layers)
+            .copied()
+            .collect::<Vec<_>>();
+        for source in sources {
+            let Some(node) = crate::placement::generator(frame, source) else {
+                continue;
+            };
+            let Some(group) = delays.get(&node) else {
+                continue;
+            };
+            for &(slot, delay) in group {
+                let mut delayed = Work {
+                    history: &mut cache.history,
+                    p,
+                    plan: &cache.plan,
+                    time: (t.seconds() - delay).max(0.).into(),
+                    prior: frame,
+                    todo: &all,
+                    values: Map::new(),
+                    visiting: Set::new(),
+                    counts: &mut cache.counts,
+                };
+                if source.0 == Kind::Object {
+                    let transform =
+                        delayed.matrix(source, &Set::from([source]), &mut Map::new())?;
+                    frame.copy_transforms.insert((source, slot), transform);
+                } else {
+                    let mut values = [0.; 5];
+                    for (v, field) in values.iter_mut().zip([
+                        "position.x",
+                        "position.y",
+                        "rotation",
+                        "scale.x",
+                        "scale.y",
+                    ]) {
+                        *v = delayed.get(&source.at(field))?.number()?;
+                    }
+                    frame.copy_layers.insert((source, slot), values);
+                }
+            }
+        }
+    }
     cache.stamp = p.stamp.serial;
     Ok(frame)
 }
