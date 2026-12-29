@@ -439,6 +439,22 @@ fn transparency(out: &mut commands::Choices, targets: Vec<Obj>, group: &str) {
     );
 }
 pub(super) fn materials(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
+    super::super::calculations::paint_menu(d, ui, ids);
+    for &owner in ids {
+        let p = d.editor.project();
+        let paints: Vec<_> = render::effects::stack(p, owner)
+            .into_iter()
+            .filter_map(|i| {
+                let def = p.item(i.link("effect")?).ok()?;
+                (render::effects::kind(p, i)? >= render::effects::PAINT)
+                    .then(|| (i.id, name(def).to_owned()))
+            })
+            .collect();
+        for (id, title) in paints {
+            ui.label(title);
+            super::effects::paint_fields(d, ui, &[id]);
+        }
+    }
     if ids.is_empty() || ids.iter().any(|id| id.0 != Kind::Object) {
         ui.label("色を変える物を選ぶ");
         return;

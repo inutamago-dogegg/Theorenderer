@@ -29,6 +29,8 @@ pub struct Group {
     version: u32,
     pub name: String,
     pub controls: Vec<Control>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    paint: Option<(String, f64)>,
     items: Vec<Item>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     keys: Vec<crate::Key>,
@@ -56,6 +58,93 @@ fn remap(item: &mut Item, ids: &BTreeMap<Id, Id>) -> Result<(), String> {
 }
 
 impl Group {
+    pub fn paint(name: String, source: String, x: f64) -> Result<Self, String> {
+        let group = Self {
+            version: VERSION,
+            name,
+            paint: Some((source, x)),
+            controls: vec![],
+            items: vec![],
+            keys: vec![],
+            frames: vec![],
+            sample: V::Number(x),
+        };
+        group.check()?;
+        Ok(group)
+    }
+    pub fn function(&self) -> Option<(&str, f64)> {
+        self.paint.as_ref().map(|(s, x)| (s.as_str(), *x))
+    }
+
+    fn place_paint(
+        &self,
+        editor: &mut Editor,
+        targets: &[Id],
+        source: &str,
+        x: f64,
+    ) -> Result<Vec<Id>, String> {
+        let p = editor.project();
+        let stage = p.selected_stage();
+        if targets.is_empty() {
+            return Err("掛ける先を選んでください。".into());
+        }
+        let def = p.next_id(K::Effect);
+        let mut ops = vec![Op::Create(
+            Item::new(def, None)
+                .with("type", V::Text("paint".into()))
+                .with("name", V::Text(self.name.clone()))
+                .with("source", V::Text(source.into())),
+        )];
+        let mut id = p.next_id(K::EffectUse);
+        let mut ids = vec![];
+        for &target in targets {
+            let mut usage = Item::new(id, Some(stage))
+                .with("effect", V::Ref(Some(def)))
+                .with(
+                    "phase",
+                    V::Choice(
+                        if target.0 == K::Object {
+                            "surface"
+                        } else {
+                            "image"
+                        }
+                        .into(),
+                    ),
+                )
+                .with("paintX", V::Number(x))
+                .with("color", V::Color([1.; 4]))
+                .with("paintU", V::Number(0.5))
+                .with("paintV", V::Number(0.5))
+                .with("strength", V::Number(1.))
+                .with("enabled", V::Bool(true));
+            match target.0 {
+                K::Object | K::Layer if p.stage_of(target)? == Some(stage) => {
+                    usage = usage.with(
+                        if target.0 == K::Object {
+                            "object"
+                        } else {
+                            "layer"
+                        },
+                        V::Ref(Some(target)),
+                    );
+                }
+                K::Stage if target == stage => (),
+                _ => return Err("物か層か絵全体を選んでください。".into()),
+            }
+            usage.order = p
+                .items(K::EffectUse)
+                .filter(|i| i.link("object").or(i.link("layer")).or(i.stage) == Some(target))
+                .map(|i| i.order)
+                .max()
+                .map_or(0, |n| n.saturating_add(1));
+            ops.push(Op::Create(usage));
+            ids.push(id);
+            id.1 += 1;
+        }
+        editor.manual(ops)?;
+        Ok(ids)
+    }
+
     pub fn capture_motion(p: &Project, start: Id) -> Result<Self, String> {
         Self::capture_inner(p, start, p.workspace.time.into(), vec![], true)
     }
@@ -177,6 +266,7 @@ impl Group {
             .value
             .clone();
         let mut group = Self {
+            paint: None,
             version: VERSION,
             name,
             controls,
@@ -278,6 +368,20 @@ impl Group {
         {
             return Err(BAD.into());
         }
+        if let Some((source, x)) = self.function() {
+            return if source.trim().is_empty()
+                || source.len() > 65536
+                || !(x as f32).is_finite()
+                || !self.items.is_empty()
+                || !self.controls.is_empty()
+                || !self.keys.is_empty()
+                || !self.frames.is_empty()
+            {
+                Err(BAD.into())
+            } else {
+                Ok(())
+            };
+        }
         let ids: BTreeSet<_> = self.items.iter().map(|i| i.id).collect();
         let count = |k| ids.iter().filter(|id| id.0 == k).count();
         if ids.len() != self.items.len()
@@ -375,6 +479,9 @@ impl Group {
         values: &[f64],
     ) -> Result<Vec<Id>, String> {
         self.check()?;
+        if let Some((source, x)) = self.function() {
+            return self.place_paint(editor, targets, source, x);
+        }
         let p = editor.project();
         let stage = p.selected_stage();
         let mut ids = BTreeMap::new();

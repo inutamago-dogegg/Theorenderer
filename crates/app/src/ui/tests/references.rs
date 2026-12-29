@@ -3207,7 +3207,7 @@ fn references_three_cels_sampling_and_export_png() {
         d.export.label() == "書き出し完了"
     });
     visible(&h);
-    let png = image::open(doc(&h).path.join("書き出し/作品-001/000000.png"))
+    let png = image::open(exported_still(&doc(&h).path))
         .unwrap()
         .into_rgba8();
     assert!(png.into_raw() == expected);
