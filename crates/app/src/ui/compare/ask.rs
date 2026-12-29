@@ -380,6 +380,18 @@ pub(in crate::ui) fn ask_frame(painter: &Painter, rect: Rect) {
     }
 }
 
+impl Doc {
+    pub(in crate::ui) fn ask_ai(&mut self) {
+        let picking = self.screen_id() == "references";
+        let ask = &mut self.state.compare.ask;
+        // 資料を見ながら開く時は、前の案ではなく、その資料について頼みに来ている。
+        if picking && !ask.open && ask.job.is_none() && ask.steps.is_none() {
+            ask.next_request();
+        }
+        ask.open = true;
+    }
+}
+
 pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
     let mut a = std::mem::take(&mut d.state.compare.ask);
     if a.folder.as_os_str().is_empty() {

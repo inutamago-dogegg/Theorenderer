@@ -153,7 +153,10 @@ fn depth(
         let a = meet(bounds(&f.corners, size), area);
         a[0] < a[2] && a[1] < a[3]
     });
-    let bands = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    // 狭い範囲では、スレッドを作る方が塗るより長く掛かる。
+    let bands = std::thread::available_parallelism()
+        .map_or(1, |n| n.get().min(8))
+        .min(pixels.len() / 32768 + 1);
     let height = rows.div_ceil(bands);
     std::thread::scope(|scope| {
         for (i, band) in pixels.chunks_mut(width * height).enumerate() {
