@@ -15,6 +15,8 @@ pub struct State {
     auto: bool,
     #[cfg(test)]
     pub(super) beat_label: Option<Pos2>,
+    #[cfg(test)]
+    pub(super) exposure: Option<Rect>,
     beats: bool,
     beat_name: String,
     pose_name: String,

@@ -189,7 +189,9 @@ pub(in crate::ui) fn picture_end(p: &Project) -> f64 {
         if let Some(Value::Time(t)) = layer.values.get("start") {
             last = last.max(t.seconds());
         }
-        if let Some(Value::Frames(frames)) = layer.values.get("frames") {
+        if let Some(Value::Frames(frames)) = layer.values.get("frames")
+            && !layer.values.contains_key("frame_size")
+        {
             let start = match layer.values.get("start") {
                 Some(Value::Time(t)) => t.seconds(),
                 _ => 0.,
@@ -514,7 +516,194 @@ fn start(d: &mut Doc, available: &[Row], a: Addr) {
         }
     }
 }
+
+fn track_length(p: &Project) -> f64 {
+    let end = duration(p).max(points(p).map(|k| key_time(p, k)).fold(0., f64::max));
+    p.layers_in(p.selected_stage())
+        .filter(|l| l.values.contains_key("frame_size"))
+        .filter_map(|l| match l.values.get("end") {
+            Some(Value::Time(t)) => Some(t.seconds()),
+            _ => None,
+        })
+        .fold(end, f64::max)
+}
+// 表示期間を持つ手描きの絵と連番を同じ目盛りに合わせる。
+fn exposure(d: &mut Doc, ui: &mut Ui) {
+    let p = d.editor.project();
+    let layer = &p.layers()[d.selected_index()];
+    let (Some(Value::Time(a)), Some(Value::Time(b))) =
+        (layer.values.get("start"), layer.values.get("end"))
+    else {
+        return;
+    };
+    let (start, end) = (a.seconds(), b.seconds());
+    let rate = layer
+        .values
+        .get("frame_rate")
+        .and_then(|v| v.number().ok())
+        .unwrap_or(1.);
+    let offset = layer
+        .values
+        .get("frame_offset")
+        .and_then(|v| v.number().ok())
+        .unwrap_or(0.);
+    let cycle = match layer.values.get("frames") {
+        Some(Value::Frames(fs)) => fs.iter().map(|(_, t)| t.seconds()).sum::<f64>(),
+        _ => 0.,
+    };
+    let uid = layer.uid();
+    let f = fps(p);
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.), Sense::hover());
+    let left = r.left() + 175.;
+    let px =
+        (r.right() - left - 12.).max(1.) * d.state.motion.zoom.max(1.) / track_length(p) as f32;
+    let origin = left - d.state.motion.offset;
+    let x = |t: f64| origin + t as f32 * px;
+    let g = ui.painter_at(r);
+    let name_end = if cycle > 0. { left - 102. } else { left - 8. };
+    g.with_clip_rect(r.intersect(Rect::from_min_max(r.min, pos2(name_end, r.bottom()))))
+        .text(
+            r.left_center(),
+            Align2::LEFT_CENTER,
+            &layer.name,
+            FontId::proportional(13.),
+            DARK,
+        );
+    let body = r.intersect(Rect::from_min_max(pos2(left - 8., r.top()), r.max));
+    let g = g.with_clip_rect(body);
+    let mut ops = vec![];
+    let mut lo = start;
+    let mut hi = end;
+    let mut slip = offset;
+    if cycle > 0. {
+        let mut first = (offset * f + 1e-8).floor() as u64 + 1;
+        let count = (cycle * f).round().max(1.) as u64;
+        let area = Rect::from_center_size(pos2(left - 55., r.center().y), vec2(92., 24.));
+        if ui
+            .place(
+                area,
+                crate::ui::widgets::number(
+                    "開始コマ",
+                    DragValue::new(&mut first).range(1..=count).suffix("コマ目"),
+                ),
+            )
+            .changed()
+        {
+            ops.push(Op::Set(
+                uid.at("frame_offset"),
+                Value::Number((first - 1) as f64 / f),
+            ));
+        }
+    }
+    for right in [false, true] {
+        let at = x(if right { end } else { start });
+        let center = if right {
+            at.max(x(start) + 12.)
+        } else {
+            at.min(x(end) - 12.)
+        };
+        let hit =
+            Rect::from_center_size(pos2(center, r.center().y), vec2(24., 26.)).intersect(body);
+        let response = ui
+            .interact(hit, ui.id().with((uid.1, right)), Sense::drag())
+            .on_hover_cursor(CursorIcon::ResizeHorizontal);
+        let cancel = response.id.with("cancel");
+        if response.drag_started() {
+            let alt = ui.input(|i| i.modifiers.alt);
+            ui.data_mut(|s| {
+                s.insert_temp(cancel, false);
+                s.insert_temp(response.id.with("stretch"), alt);
+            });
+        }
+        if response.dragged() || response.drag_stopped() {
+            if ui.input(|i| i.key_pressed(Key::Escape)) {
+                ui.data_mut(|s| s.insert_temp(cancel, true));
+            }
+            if ui.data(|s| s.get_temp::<bool>(cancel).unwrap_or(false)) {
+                continue;
+            }
+            let dx = ui
+                .input(|i| {
+                    i.pointer
+                        .interact_pos()
+                        .zip(i.pointer.press_origin())
+                        .map(|(a, b)| a.x - b.x)
+                })
+                .or_else(|| response.total_drag_delta().map(|v| v.x));
+            let delta_id = response.id.with("delta");
+            if let Some(dx) = dx {
+                ui.data_mut(|s| s.insert_temp(delta_id, dx));
+            }
+            let delta = (ui.data(|s| s.get_temp::<f32>(delta_id).unwrap_or(0.)) as f64 / px as f64
+                * f)
+                .round()
+                / f;
+            if right {
+                hi = (end + delta).max(start + 1. / f)
+            } else {
+                lo = (start + delta).clamp(0., (end - 1. / f).max(0.))
+            }
+            let stretch = cycle > 0.
+                && ui.data(|s| {
+                    s.get_temp::<bool>(response.id.with("stretch"))
+                        .unwrap_or(false)
+                });
+            if !stretch && cycle > 0. {
+                slip = (offset + (lo - start) * rate).rem_euclid(cycle)
+            }
+            if response.drag_stopped() && (lo != start || hi != end) {
+                ops.push(Op::Set(
+                    uid.at(if right { "end" } else { "start" }),
+                    Value::Time((if right { hi } else { lo }).into()),
+                ));
+                if stretch {
+                    ops.push(Op::Set(
+                        uid.at("frame_rate"),
+                        Value::Number(rate * (end - start) / (hi - lo)),
+                    ))
+                } else if slip != offset {
+                    ops.push(Op::Set(uid.at("frame_offset"), Value::Number(slip)))
+                }
+            }
+        }
+    }
+    let band = Rect::from_min_max(
+        pos2(x(lo), r.top() + 2.),
+        pos2(x(hi).max(x(lo) + 2.), r.bottom() - 2.),
+    );
+    #[cfg(test)]
+    {
+        d.state.motion.exposure = Some(band);
+    }
+    g.rect_filled(band, 3, DARK);
+    for edge in [band.left() + 2., band.right() - 2.] {
+        g.vline(edge, band.shrink(4.).y_range(), Stroke::new(1., WHITE));
+    }
+    if cycle > 0. && rate > 0. {
+        let period = cycle / rate;
+        if period * px as f64 >= 5. {
+            let first = lo + (cycle - slip) / rate;
+            let skip = (((body.left() - x(first)) / px) as f64 / period)
+                .ceil()
+                .max(0.);
+            let mut at = first + skip * period;
+            while at < hi - 1e-9 && x(at) < body.right() {
+                g.vline(x(at), band.shrink(3.).y_range(), Stroke::new(1., PANEL));
+                if at + period <= at {
+                    break;
+                }
+                at += period;
+            }
+        }
+    }
+    g.vline(x(p.workspace.time), r.y_range(), Stroke::new(1., RED));
+    if !ops.is_empty() {
+        d.apply_ops(ops)
+    }
+}
+
 pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
+    exposure(d, ui);
     let available = if points(d.editor.project()).next().is_none() {
         d.rows()
     } else {
@@ -542,7 +731,7 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
             }
         }
     }
-    let original = duration(p).max(points(p).map(|k| key_time(p, k)).fold(0., f64::max));
+    let original = track_length(p);
     let total = original.max(duration(timeline(d)));
     let f = fps(p);
     let m = &mut d.state.motion;
