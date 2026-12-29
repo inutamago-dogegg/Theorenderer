@@ -316,3 +316,7 @@ one_stroke_does_not_rewrite_the_whole_work は、一筆の控えと変えない�
 - the_six_pixel_reach_follows_zoom_and_visible_thirds は倍率を変えたときの6 pxの境界、unequal_cards_leave_equal_gaps_and_undo_together は幅の違う札の間と一回の取り消しを確かめる。
 - reflection_at_a_rotation_key_keeps_the_visible_center は回転キーでの反転軸、flipping_the_enclosed_ink_leaves_the_outside_mark_and_undo_restores_the_outline は囲みの外の画素と取り消し後の囲みを照合する。
 - いずれも未実行。明暗の違う絵、狭い画面、全画面、操作感は実画面での確認待ち。
+
+## 140　言葉で指定した物の内側だけ塗り替える
+
+[依頼と候補](../crates/app/src/ui/compare/ask/contours.rs)と[囲み](../crates/app/src/ui/drawing/region.rs)を使う。[画面試験](../crates/app/src/ui/compare/ask/flow.rs)の recolor_only_the_chosen_ring_from_blank_to_export は白紙から描き、送るPNGを補助表示のない絵と照合する。偽の返事から番号と絵で候補を切り替え、確定、取り消し、やり直し、塗り替え、保存、再開後のPNGで穴と外の色を確かめる。最大4候補、合計2048点。時刻を変えると確定できず、中止直前の返事は開き直しても候補にならないことを調べる。壊れた返事、点不足、上限超過、絵の外の点は小さな試験で扱う。ビルド、試験、実接続、写真の点検は未実施。

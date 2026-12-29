@@ -48,6 +48,17 @@ impl Reply {
     }
 }
 pub type Proposal = (Item, Batch, Grant);
+/// 囲みでは書きかけの返事や説明文から一部分だけを拾わない。
+pub fn parse_contours(text: &str) -> Checked<Reply> {
+    if text.len() > 131_072 {
+        return Err(BAD);
+    }
+    let e: Envelope = serde_json::from_str(text).map_err(|_| BAD)?;
+    if e.edits.is_empty() || e.edits.len() > LIMIT {
+        return Err(BAD);
+    }
+    Ok(Reply(e.edits))
+}
 pub fn parse(text: &str) -> Checked<Reply> {
     if text.len() > 2_000_000 {
         return Err(BAD);

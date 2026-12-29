@@ -449,6 +449,16 @@ fn fake_process() {
     assert_eq!(reopen(&legacy).unwrap().text, "続き");
 
     c.conversation = Conversation::Once;
+    mode("contour");
+    let contour = Request::contours(editor().project(), "三角", vec![1, 2]).unwrap();
+    let reply = c
+        .run(&contour, &path("contour"), &cancel, &mut |_| {})
+        .unwrap();
+    assert_eq!(reopen(&path("contour")).unwrap(), reply);
+    assert_eq!(
+        parse_contours(&reply.text).unwrap().into_edits()[0]["value"],
+        json!([[1, 1], [14, 1], [1, 14]])
+    );
     mode("wrapped");
     assert!(run(&c, "wrapped").unwrap().thread.is_none());
     mode("cut");

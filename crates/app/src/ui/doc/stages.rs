@@ -313,7 +313,8 @@ impl Doc {
         self.state.groups.clear();
         self.face_target(None);
         self.state.selection = self.editor.project().stage_selection();
-        self.editor.selection = None;
+        self.editor.clear_stage_selection();
+        self.refresh_area();
         self.fit = false;
         self.reveal = true;
         let open = self.state.motion.open;

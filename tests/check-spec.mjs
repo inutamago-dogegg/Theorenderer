@@ -41,7 +41,7 @@ for (let n = 1; n <= 88; n++) {
 for (const id of refs) if (!owners.has(id)) errors.push(id + " の判断がありません");
 const list = read("docs/Theorenderer-Feature-List.md");
 const ids = [...list.matchAll(/^\| (\d+) \| [^|\n]+ \| (?:出来る|一部|まだ)[^|\n]* \| [^|\n]+ \| [^|\n]+ \|$/gm)];
-if (!ids.length || ids.some((m,i) => Number(m[1]) !== i+1) ||
+if (ids.length < 140 || ids.some((m,i) => Number(m[1]) !== i+1) ||
     list.match(/^\|/gm)?.length !== ids.length + 2) errors.push("機能一覧の番号、列、表の数を確認してください");
 const open = [...list.matchAll(/^\| (\d+) \| [^|\n]+ \| (?:一部|まだ)/gm)].map(m => m[1]).sort();
 const left = [...read("docs/Theorenderer-Remaining.md").matchAll(/^\| (\d+) \|/gm)].map(m => m[1]).sort();
