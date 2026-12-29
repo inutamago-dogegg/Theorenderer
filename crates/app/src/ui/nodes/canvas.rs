@@ -1011,7 +1011,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
         if individual(a) && title.chars().count() > 11 {
             let short: String = title.chars().take(10).collect();
             label(&p, at + vec2(12., 16.) * z, format!("{short}…"), z);
-            ui.interact(r, ui.id().with(("element-name", a)), Sense::hover())
+            ui.interact(r, ui.scope_id().with(("element-name", a)), Sense::hover())
                 .on_hover_text(title);
         } else {
             label(&p, at + vec2(12., 16.) * z, title, z);

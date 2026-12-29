@@ -132,7 +132,7 @@ pub(super) fn edit(
                     } else {
                         "面にばらまく"
                     };
-                    ComboBox::from_id_salt(("scatter", node))
+                    let choice = ComboBox::from_id_salt(("scatter", node))
                         .selected_text(label)
                         .show_ui(ui, |ui| {
                             for &(source, name) in &faces {
@@ -151,6 +151,9 @@ pub(super) fn edit(
                                 }
                             }
                         });
+                    ui.ctx().accesskit_node_builder(choice.response.id, |n| {
+                        n.set_label("面にばらまく")
+                    });
                 }
             }
             field(d, ui, f, node, "copies", "数");
@@ -488,7 +491,7 @@ fn forms(d: &mut Doc, ui: &mut Ui, f: &Stage, node: Obj) {
     } else {
         "線から面を作る"
     };
-    ComboBox::from_id_salt(("outline", node))
+    let choice = ComboBox::from_id_salt(("outline", node))
         .selected_text(label)
         .show_ui(ui, |ui| {
             let mut found = false;
@@ -517,6 +520,8 @@ fn forms(d: &mut Doc, ui: &mut Ui, f: &Stage, node: Obj) {
                 ui.label("線がありません");
             }
         });
+    ui.ctx()
+        .accesskit_node_builder(choice.response.id, |n| n.set_label("線から面を作る"));
     if invalid {
         d.error = "線から面を作れません。交差のない閉じた線を選んでください".into();
     }

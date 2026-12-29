@@ -87,7 +87,61 @@ pub(super) fn settle(h: &mut H, label: &str, bounds: Rect, rect: impl Fn(&H) -> 
     }
     panic!("{label} が表示範囲に収まらないか、移動中です {last:?}");
 }
+// 試験の作品は落ちた時に見るため残し、一時間より前の回の分は次の回が消す。
+fn sweep() {
+    let target = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
+    let profile = env::current_exe().ok().and_then(|exe| {
+        let mut dir = exe.parent()?;
+        while dir.parent()?.file_name()? != "target" {
+            dir = dir.parent()?;
+        }
+        Some(dir.to_owned())
+    });
+    for dir in [Some(target.join("tmp")), Some(target), profile]
+        .into_iter()
+        .flatten()
+    {
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            let ours = name.to_str().is_some_and(|name| {
+                [
+                    "ui-",
+                    "test-clips-",
+                    "placement-",
+                    "motion-spring-",
+                    "motion-flow-",
+                    "range-",
+                    "psd-render-",
+                    "psd-flat-",
+                    "coast-project-",
+                    "assist-private-project-",
+                    "assist-saved-",
+                    "assist-cli-",
+                    "writes-",
+                ]
+                .iter()
+                .filter_map(|prefix| name.strip_prefix(prefix))
+                .any(|run| {
+                    run.split('-')
+                        .next()
+                        .is_some_and(|pid| pid.parse::<u32>().is_ok())
+                })
+            });
+            let old = entry
+                .metadata()
+                .ok()
+                .filter(|m| m.is_dir())
+                .and_then(|m| m.modified().ok()?.elapsed().ok())
+                .is_some_and(|age| age > Duration::from_secs(3600));
+            if ours && old {
+                let _ = fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+}
 pub(super) fn root() -> PathBuf {
+    static SWEEP: std::sync::Once = std::sync::Once::new();
+    SWEEP.call_once(sweep);
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/tmp")
         .join(format!(

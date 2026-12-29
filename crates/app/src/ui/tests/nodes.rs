@@ -599,7 +599,7 @@ mod arrangement {
             click(&mut h, "「作品1」を作成");
             wait(&mut h, |s| s.doc.is_some());
             let bounds = Rect::from_min_size(Pos2::ZERO, vec2(width, height));
-            for name in ["並べる", "図形を追加"] {
+            for name in ["並べて複製", "図形を追加"] {
                 reveal(&mut h, name, bounds);
                 click(&mut h, name);
             }
@@ -618,8 +618,14 @@ mod arrangement {
             h.step();
             h.drop_at(point);
             h.step();
-            reveal(&mut h, "濃さ %", bounds);
-            let at = h.get_by_label("濃さ %").rect().center();
+            let alpha = |h: &H| {
+                let field = h.get_by_role_and_label(accesskit::Role::SpinButton, "濃さ %");
+                field.scroll_to_me();
+                field.rect().center()
+            };
+            alpha(&h);
+            h.run_steps(15);
+            let at = alpha(&h);
             assert!(bounds.contains(at));
             super::super::motion::drag(&mut h, at, at - vec2(32., 0.));
             let after = poses(&h);
@@ -651,9 +657,7 @@ mod arrangement {
                 s.doc.as_ref().unwrap().export.label() != "書き出し中"
             });
             assert_eq!(doc(&h).export.label(), "書き出し完了");
-            let png = image::open(dir.join("書き出し/作品-001/000000.png"))
-                .unwrap()
-                .into_rgba8();
+            let png = image::open(exported_still(&dir)).unwrap().into_rgba8();
             assert_ne!(png.get_pixel(48, 54), png.get_pixel(88, 54));
             assert_eq!(
                 png.into_raw(),
@@ -1838,7 +1842,7 @@ fn nodes_inspect_from_blank_to_export() {
         link(Target(Kind::Wire, wire.1 + 1), end.at("out"), opacity),
     ]);
     h.step();
-    click(&mut h, "…");
+    click(&mut h, "選択したレイヤーを編集");
     click(&mut h, "計算を見る");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().state.nodes.first_output.is_some()
@@ -1896,9 +1900,7 @@ fn nodes_inspect_from_blank_to_export() {
         s.doc.as_ref().unwrap().export.label() != "書き出し中"
     });
     assert_eq!(doc(&h).export.label(), "書き出し完了");
-    let png = image::open(dir.join("書き出し/作品-001/000000.png"))
-        .unwrap()
-        .into_rgba8();
+    let png = image::open(exported_still(&dir)).unwrap().into_rgba8();
     assert_eq!(png.into_raw(), expected);
     click(&mut h, "作品に戻る");
     assert!(h.query_by_label("作品に戻る").is_none());

@@ -235,7 +235,7 @@ fn crossing_the_line_keeps_the_last_valid_face_and_repair_resumes_updates() {
         (f.outlines[&RULE].clone(), f.broken_outlines.contains(&RULE))
     };
     let first = face(e.project());
-    e.manual(vec![Op::Lines(id, vec![line([12., 20.])])])
+    e.manual(vec![Op::Lines(id, vec![line([10., 20.])])])
         .unwrap();
     let valid = face(e.project());
     assert_ne!(first.0, valid.0);
