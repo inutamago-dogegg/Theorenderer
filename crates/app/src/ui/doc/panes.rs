@@ -139,6 +139,7 @@ impl Doc {
             }
         }
         if let Some(path) = self.dock.find_tab(&t) {
+            self.beside.request(&t);
             let _ = self.dock.set_active_tab(path);
         }
     }
