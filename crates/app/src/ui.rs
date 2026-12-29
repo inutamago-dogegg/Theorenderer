@@ -580,6 +580,9 @@ impl Studio {
     }
     fn finish_leave(&mut self) {
         if let Some(mut d) = self.doc.take() {
+            if let Some(g) = &self.gpu {
+                d.state.nodes.release_probes(g);
+            }
             creation::Last::keep_brush(&self.config, &d.editor.project().workspace.brush);
             if let (Some(g), Some(id)) = (&self.gpu, d.texture.take()) {
                 g.renderer.release_images();
@@ -1253,6 +1256,9 @@ impl Studio {
     fn work(&mut self, ui: &mut Ui) {
         let d = self.doc.as_mut().unwrap();
         motion::tick(d, ui);
+        if let Some(g) = &self.gpu {
+            d.state.nodes.update_probes(g, ui.ctx());
+        }
         if d.screen_id() == "scene"
             && let Some(g) = &self.gpu
         {

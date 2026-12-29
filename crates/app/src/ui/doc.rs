@@ -1753,6 +1753,12 @@ impl Doc {
         scene::add_menu(self, ui);
     }
     fn screen(&mut self, ui: &mut Ui) {
+        if matches!(self.screen_id(), "canvas" | "scene")
+            && !self.state.compare.view.mode().active()
+            && self.state.nodes.show_probe(ui)
+        {
+            return;
+        }
         if !self.solo && matches!(self.screen_id(), "canvas" | "scene") {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.;

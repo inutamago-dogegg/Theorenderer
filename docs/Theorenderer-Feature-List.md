@@ -110,7 +110,7 @@
 | 98 | 要素ごとに属性を変える | 一部。並べた物の位置や向きを計算できる。任意の属性の指定は残る。 | 計算 | [配線](../crates/app/src/ui/tests/nodes.rs) |
 | 99 | 生成した一本だけ直す | 出来る | 配置の計算 | [配線](../crates/app/src/ui/tests/nodes.rs) |
 | 100 | 揺れの一部を固定して直す | 出来る。元の値を変えても区間内を保ち、キーに変えて直せる | 時間欄・帯の右クリック | [freeze_spring_edit_one_key_and_export](../crates/app/src/ui/tests/motion.rs) |
-| 101 | 処理の途中を調べる | 一部。式の入力と結果を見られる。配線の途中を自由に調べる操作は残る。 | 計算 | [配線](../crates/app/src/ui/tests/nodes.rs) |
+| 101 | 処理の途中を調べる | 一部。配線と口で今の値を読み、複数を留められる。同じ型の出力先があるときは途中の絵を拡大できる。 | 計算 | [配線](../crates/app/src/ui/tests/nodes.rs) |
 | 102 | 別の作品に同じ動きを付ける | 出来る。計算とキーを棚に残し、別の物で試して速さを直せる | 棚に入れる・資料の棚 | [change_swing_speed_in_another_picture_and_export](../crates/app/src/ui/tests/calculation_shelf.rs) |
 | 103 | 自分の関数を組み込む | 一部。式を作品に反映できる。手書きのHLSLは[試し描き](Theorenderer-Hand-HLSL.md)まで。 | 数式ノード → 今の絵で HLSL を試す | [配線](../crates/app/src/ui/tests/nodes.rs) |
 | 104 | 自作の式を材質や効果として保存する | まだ。手書きの関数は[試し描き](Theorenderer-Hand-HLSL.md)まで | なし | 未確認 |

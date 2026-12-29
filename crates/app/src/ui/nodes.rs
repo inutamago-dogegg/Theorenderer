@@ -15,6 +15,7 @@ mod canvas;
 mod dynamics;
 mod gate;
 mod hand;
+mod inspect;
 mod purpose;
 pub(super) fn tab() -> doc::Tab {
     doc::Tab::Extra("nodes.graph".into())
@@ -166,6 +167,7 @@ pub(super) fn open_target(d: &mut Doc, a: Addr) {
 }
 pub(super) fn open_pending(d: &mut Doc) {
     if !std::mem::take(&mut d.state.nodes.drawn) {
+        d.state.nodes.probe.close();
         d.state.nodes.rect = None;
         d.state.nodes.action = None;
         d.state.nodes.quick_add = None;
@@ -184,6 +186,7 @@ pub(super) fn open_pending(d: &mut Doc) {
 }
 #[derive(Default)]
 pub(super) struct State {
+    probe: inspect::Probe,
     pub(super) action: Option<(String, Pos2)>,
     rect: Option<Rect>,
     purpose: usize,
@@ -211,6 +214,8 @@ pub(super) struct State {
     message: String,
     #[cfg(test)]
     pub(super) socket: Option<Pos2>,
+    #[cfg(test)]
+    pub(super) first_output: Option<Pos2>,
 }
 enum Drag {
     Link(Port),
@@ -529,7 +534,14 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
         }
     } else {
         playing = false;
-        ui.label("この時刻の計算に失敗しました。");
+        if let Some(a) = &cache.counts.failed_at {
+            ui.colored_label(
+                ui.visuals().error_fg_color,
+                format!("{}で計算が止まりました", inspect::name(p, a)),
+            );
+        } else {
+            ui.label("この時刻の計算に失敗しました。");
+        }
         if action(ui, "先頭へ") {
             seek = Some(0.)
         }

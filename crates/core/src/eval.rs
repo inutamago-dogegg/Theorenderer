@@ -72,6 +72,7 @@ pub struct Resolved {
 }
 #[derive(Default, Debug, PartialEq)]
 pub struct Counts {
+    pub failed_at: Option<Addr>,
     pub computed: Map<Addr, u32>,
     pub interpolated: Map<Addr, u32>,
     pub transforms: Map<Id, u32>,
@@ -240,6 +241,9 @@ pub fn evaluate<'a>(p: &Project, stage: Id, t: Time, cache: &'a mut Cache) -> Ch
                 empty.assets.push(i.id)
             }
             for f in fields_for(i.id.0) {
+                if matches!(f.name, "watchedPorts" | "watchedInput") {
+                    continue;
+                }
                 if f.initial.is_some() || i.values.contains_key(f.name) {
                     all.insert(i.id.at(f.name));
                 }
@@ -271,7 +275,9 @@ pub fn evaluate<'a>(p: &Project, stage: Id, t: Time, cache: &'a mut Cache) -> Ch
         };
         all.extend(plan.expand(roots));
         all.retain(|a| {
-            !a.1.starts_with('$') && p.stage_of(a.0).is_ok_and(|s| s.is_none_or(|s| s == stage))
+            !matches!(a.1.as_str(), "watchedPorts" | "watchedInput")
+                && !a.1.starts_with('$')
+                && p.stage_of(a.0).is_ok_and(|s| s.is_none_or(|s| s == stage))
         });
         let mut next: Vec<_> = all
             .iter()
@@ -375,7 +381,9 @@ impl Work<'_> {
             return Err(CYCLE);
         }
         *self.counts.computed.entry(a.clone()).or_default() += 1;
-        let r = self.resolve(a)?;
+        let r = self.resolve(a).inspect_err(|_| {
+            self.counts.failed_at.get_or_insert_with(|| a.clone());
+        })?;
         let out = r.value.clone();
         self.values.insert(a.clone(), r);
         self.visiting.remove(a);

@@ -1685,3 +1685,122 @@ fn join_layer_list() {
             .any(|w| w.address("to") == Ok(&target.at("position.y")))
     );
 }
+
+#[test]
+fn nodes_inspect_from_blank_to_export() {
+    let path = root();
+    let state = p0::screen_state();
+    let mut h = Harness::builder()
+        .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+            state.clone(),
+        ))
+        .with_size(vec2(1280., 800.))
+        .with_theme(Theme::Light)
+        .with_context_setup(style)
+        .build_ui_state(
+            studio_ui,
+            Studio::new(path.join("config"), path.join("projects"), Some(state)),
+        );
+    h.state_mut().capture_location = true;
+    h.step();
+    click(&mut h, "新しい作品");
+    wait(&mut h, |s| s.form.pending.is_none());
+    h.state_mut().width = 240;
+    h.state_mut().height = 144;
+    click(&mut h, "「作品1」を作成");
+    wait(&mut h, |s| s.doc.is_some());
+    drawing::drag(&mut h, vec2(-45., -18.), vec2(45., 18.));
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let p = d.editor.project();
+    let opacity = p.layers()[d.selected_index()].uid().at("opacity");
+    let start = p.next_id(Kind::Node);
+    let end = Target(Kind::Node, start.1 + 1);
+    let wire = p.next_id(Kind::Wire);
+    let link = |id, from, to| {
+        Op::Create(
+            Item::new(id, Some(FIRST))
+                .with("from", Value::Address(from))
+                .with("to", Value::Address(to)),
+        )
+    };
+    d.apply_ops(vec![
+        Op::Create(
+            Item::new(start, Some(FIRST))
+                .with("op", Value::Choice("constant".into()))
+                .with("input", Value::Number(192.))
+                .with("x", Value::Number(-240.)),
+        ),
+        Op::Create(
+            Item::new(end, Some(FIRST))
+                .with("op", Value::Choice("multiply".into()))
+                .with("other", Value::Number(0.5)),
+        ),
+        link(wire, start.at("out"), end.at("input")),
+        link(Target(Kind::Wire, wire.1 + 1), end.at("out"), opacity),
+    ]);
+    h.step();
+    click(&mut h, "…");
+    click(&mut h, "計算を見る");
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().state.nodes.first_output.is_some()
+    });
+    let point = doc(&h).state.nodes.first_output.unwrap();
+    h.hover_at(point);
+    h.step();
+    h.get_by_label("192");
+    click(&mut h, "留める");
+    h.hover_at(pos2(10., 10.));
+    h.step();
+    click(&mut h, "外す");
+    ctrl(&mut h, Key::Z);
+    h.get_by_label("外す");
+    ctrl(&mut h, Key::S);
+    idle(&mut h);
+    let dir = doc(&h).path.clone();
+    let saved = storage::open(&dir).unwrap();
+    assert_eq!(
+        saved.read_value(&start.at("watchedPorts")).unwrap(),
+        Value::Text("out".into())
+    );
+    let expected = h
+        .state()
+        .gpu
+        .as_ref()
+        .unwrap()
+        .renderer
+        .frame(&saved, 0.)
+        .unwrap();
+    click(&mut h, "大きく見る");
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/node-inspection");
+    fs::create_dir_all(&out).unwrap();
+    for (w, hgt) in [(1280, 800), (860, 600)] {
+        let size = vec2(w as f32, hgt as f32);
+        h.set_size(size);
+        h.step();
+        let bounds = Rect::from_min_size(Pos2::ZERO, size);
+        for label in ["作品に戻る", "外す"] {
+            settle(&mut h, label, bounds, |h| h.get_by_label(label).rect());
+            assert!(bounds.contains_rect(h.get_by_label(label).rect()));
+        }
+        drain(&h);
+        let image = h.render().unwrap();
+        assert_eq!(image.dimensions(), (w, hgt));
+        image
+            .save(out.join(format!("inspect-{w}x{hgt}.png")))
+            .unwrap();
+    }
+    h.set_size(vec2(1280., 800.));
+    h.step();
+    click(&mut h, "書き出す");
+    click(&mut h, "書き出す");
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().export.label() != "書き出し中"
+    });
+    assert_eq!(doc(&h).export.label(), "書き出し完了");
+    let png = image::open(dir.join("書き出し/作品-001/000000.png"))
+        .unwrap()
+        .into_rgba8();
+    assert_eq!(png.into_raw(), expected);
+    click(&mut h, "作品に戻る");
+    assert!(h.query_by_label("作品に戻る").is_none());
+}
