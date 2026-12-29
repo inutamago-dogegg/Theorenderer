@@ -206,8 +206,6 @@ scene.rs で新しい3Dの層を線の後ろに入れる。draw_over_new_ball_an
 
 - F7　実機の表示色と再生の滑らかさ。画素の一致や処理時間の測定とは分ける。
 
-100　揺れの一部を保存し、元を変えて途中に戻り、固定を外して取り消す。crates/core/src/eval/dynamics/range.rs と range/tests.rs。
-
 ### 資料の言葉と囲み（未実行）
 
 資料の絵と入力欄は references/board.rs と references.rs で扱う。references_follow_interest_png で欄を閉じた後の言葉、references_write_beside_region_at_860 で入力位置と変換、references_png で囲みを直した後の件数を確認する。
@@ -216,9 +214,18 @@ scene.rs で新しい3Dの層を線の後ろに入れる。draw_over_new_ball_an
 
 リポジトリの先頭で `node tools/check-docs.mjs` と `node tests/check-spec.mjs` を実行する。後者は機能番号、判断の所在、文書内の相対リンクと画像、見出しを調べる。
 
-100　揺れの一部を保存し、元を変えて途中に戻り、固定を外して取り消す。crates/core/src/eval/dynamics/range.rs と range/tests.rs。画面の試験で確かめる。
+## 作品を直して出力する（実行結果は未確認）
 
-物の線を直す。drawing/face.rs と surface/lines.rs。moving_cloth_draw_erase_undo_reopen_and_export で、時刻を移してから点を動かし、部分消去を取り消して保存し、開き直した線の位置を比べる。 未実行。
+[機能一覧](../docs/Theorenderer-Feature-List.md)の試験欄から各試験を開ける。
+
+- 100　seek_saved_range_after_changing_input_and_undo_release は保存した区間の内外と固定解除の取り消し、freeze_spring_edit_one_key_and_export はキーに直した後の出力を調べる。
+- 84　PSDを読み直して位置、キー、消えた層の印と連番の先頭画像を照合する。
+- 94　look_sparks_from_blank_to_png は白紙からの配置、sparks_seek_and_export は時刻移動と出力を調べる。
+- 102　棚で試している間は元の作品に線を増やさないことを calculation_shelf_screens で調べる。速さを変えた後の描画とPNGの寸法は別に調べる。
+- 44　手直し後に案を採り、開き直して採用前に戻せるかを調べる。
+- 83　語を選び、文字の挿入と移動の後も部分の書式が残るかを調べる。
+- 31　透明な連番の欠番、時間の変更、一コマの加筆、保存と出力を調べる。
+- 26　物の線を直す。drawing/face.rs と surface/lines.rs。moving_cloth_draw_erase_undo_reopen_and_export で、時刻を移してから点を動かし、部分消去を取り消して保存し、開き直した線の位置を比べる。 未実行。
 
 ## GLBの動きを重ねる
 
