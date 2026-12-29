@@ -286,12 +286,37 @@ pub(in crate::ui) fn save_by_typing(source: &str) -> String {
             },
             Example::default(),
         );
-    h.get_by_role(Role::MultilineTextInput).click();
-    h.step();
-    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
-    h.step();
-    h.event(Event::Paste(source.into()));
-    h.step();
+    // 書く、間違える、直すの順に進める。間違えた間も、前に描けた絵を見ていられる。
+    let mut last = None;
+    for (code, good) in [
+        (source, true),
+        ("float4 paint(float2 uv) {\n return missing;\n}", false),
+        (source, true),
+    ] {
+        h.get_by_role(Role::MultilineTextInput).click();
+        h.step();
+        h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        h.step();
+        h.event(Event::Paste(code.into()));
+        h.step();
+        let start = std::time::Instant::now();
+        while h.state().changed || h.state().task.is_some() || h.state().pending.is_some() {
+            assert!(start.elapsed() < std::time::Duration::from_secs(20));
+            h.step();
+        }
+        h.step();
+        let now = h.state().picture.as_ref().map(TextureHandle::id);
+        if good {
+            assert!(h.state().error.is_empty(), "{}", h.state().error);
+            assert!(now.is_some() && now != last);
+            assert!(h.query_by_label("前の試し描き").is_none());
+        } else {
+            h.get_by_label_contains("2行目。");
+            h.get_by_label("前の試し描き");
+            assert_eq!(now, last);
+        }
+        last = now;
+    }
     h.get_by_role(Role::TextInput).click();
     h.step();
     h.event(Event::Text("三色".into()));
