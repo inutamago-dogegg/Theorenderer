@@ -30,6 +30,7 @@ pub(super) struct State {
     picks: Picks,
     pictures: pictures::Pictures,
     focus: Option<Addr>,
+    hovered: Option<Addr>,
 }
 pub(super) fn register(r: &mut Registry) {
     r.screen("compare", "案を比べる", show);
@@ -100,6 +101,18 @@ impl State {
         if self.active.is_some() {
             self.pictures.review(self.view.reviewing());
             self.pictures.controls(ui, self.view.mode().small());
+            if ui
+                .selectable_label(self.pictures.flip, "重ねて切り替え")
+                .clicked()
+            {
+                self.pictures.side_by_side();
+                self.pictures.flip = true;
+                self.pictures.original_only = false;
+            }
+            if self.pictures.flip {
+                ui.selectable_value(&mut self.pictures.original_only, true, "本編");
+                ui.selectable_value(&mut self.pictures.original_only, false, "案");
+            }
         }
     }
     fn draw(&mut self, d: &mut Doc, ui: &mut Ui) {
@@ -140,24 +153,6 @@ impl State {
             if ui.button("AIに頼む").clicked() {
                 self.ask.open = true;
             }
-            let create = ui.button("別の案を作る");
-            #[cfg(feature = "replay")]
-            replay::mark("別の案を作る", &create);
-            if create.clicked() {
-                let id = p.next_id(Kind::Variant);
-                let meta = Item::new(id, Some(stage));
-                match d
-                    .editor
-                    .propose(meta, p.batch(Origin::Screen, vec![]), &Grant::manual())
-                {
-                    Ok(()) => {
-                        d.changed();
-                        self.active = Some(id);
-                        self.focus = None;
-                    }
-                    Err(e) => d.error = e.into(),
-                }
-            }
             ScrollArea::horizontal().id_salt("variants").show(ui, |ui| {
                 ui.horizontal(|ui| {
                     for &id in &ids {
@@ -169,12 +164,82 @@ impl State {
                             title += &format!("  ({})", set.len())
                         }
                         let selected = self.active == Some(id);
-                        if ui
-                            .selectable_label(selected, choice_text(selected, title))
-                            .clicked()
-                        {
+                        let tab = ui.selectable_label(selected, choice_text(selected, title));
+                        tab.context_menu(|ui| {
+                            let mut title = match p.read_value(&id.at("name")) {
+                                Ok(Value::Text(t)) => t,
+                                _ => String::new(),
+                            };
+                            let label = ui.label("案の名前");
+                            if ui
+                                .add(
+                                    TextEdit::singleline(&mut title)
+                                        .hint_text(format!("案 {}", id.1))
+                                        .desired_width(136.)
+                                        .id_salt(id),
+                                )
+                                .labelled_by(label.id)
+                                .changed()
+                            {
+                                d.apply_ops(vec![Op::Set(id.at("name"), Value::Text(title))]);
+                            }
+                            let mut pin = pinned(&p, id);
+                            if ui.checkbox(&mut pin, "印を付ける").changed() {
+                                d.apply_ops(vec![Op::Set(id.at("pinned"), Value::Bool(pin))]);
+                            }
+                            if ui.button("写しを作る").clicked()
+                                && let Ok(variant) = p.variant(id)
+                            {
+                                let copy = p.next_id(Kind::Variant);
+                                let meta = Item::new(copy, Some(stage))
+                                    .with("name", Value::Text(format!("{}の写し", name(&p, id))));
+                                let ops =
+                                    variant.batch.ops.iter().map(|(_, op)| op.clone()).collect();
+                                match d.editor.propose(
+                                    meta,
+                                    p.batch(Origin::Screen, ops),
+                                    &Grant::manual(),
+                                ) {
+                                    Ok(()) => {
+                                        self.active = Some(copy);
+                                        self.focus = None;
+                                        d.changed();
+                                    }
+                                    Err(e) => d.error = e.into(),
+                                }
+                                ui.close();
+                            }
+                            let discard = ui.button("案を捨てる");
+                            #[cfg(feature = "replay")]
+                            replay::mark("案を捨てる", &discard);
+                            if discard.clicked() {
+                                d.apply_ops(vec![Op::Remove(id)]);
+                            }
+                        });
+                        if tab.clicked() {
                             self.active = Some(id);
                             self.focus = None;
+                        }
+                    }
+                    let create = ui.button("＋").on_hover_text("別の案を作る");
+                    ui.ctx()
+                        .accesskit_node_builder(create.id, |n| n.set_label("別の案を作る"));
+                    #[cfg(feature = "replay")]
+                    replay::mark("別の案を作る", &create);
+                    if create.clicked() {
+                        let id = p.next_id(Kind::Variant);
+                        let meta = Item::new(id, Some(stage));
+                        match d.editor.propose(
+                            meta,
+                            p.batch(Origin::Screen, vec![]),
+                            &Grant::manual(),
+                        ) {
+                            Ok(()) => {
+                                d.changed();
+                                self.active = Some(id);
+                                self.focus = None;
+                            }
+                            Err(e) => d.error = e.into(),
                         }
                     }
                 })
@@ -211,7 +276,7 @@ impl State {
             self.overlay = v.overlay().ok().map(|right| (id, revision, right));
         }
         let Some((_, _, right)) = &self.overlay else {
-            ui.label("案を表示できません。");
+            ui.label("案を表示できません。別の案を選んでください。");
             return;
         };
         let right = right.clone();
@@ -222,34 +287,6 @@ impl State {
             } else {
                 "案を表示中"
             });
-            let mut title = match p.read_value(&id.at("name")) {
-                Ok(Value::Text(t)) => t,
-                _ => String::new(),
-            };
-            let label = ui.label("案の名前");
-            if ui
-                .add(
-                    TextEdit::singleline(&mut title)
-                        .hint_text(format!("案 {}", id.1))
-                        .desired_width(136.)
-                        .id_salt(id),
-                )
-                .labelled_by(label.id)
-                .changed()
-            {
-                d.apply_ops(vec![Op::Set(id.at("name"), Value::Text(title))]);
-            }
-            let mut pin = pinned(&p, id);
-            if ui.checkbox(&mut pin, "印を付ける").changed() {
-                d.apply_ops(vec![Op::Set(id.at("pinned"), Value::Bool(pin))]);
-            }
-            let discard = ui.button("案を捨てる");
-            #[cfg(feature = "replay")]
-            replay::mark("案を捨てる", &discard);
-            if discard.clicked() {
-                d.apply_ops(vec![Op::Remove(id)]);
-            }
-            ui.separator();
             if !d.state.motion.open {
                 if ui
                     .button(if d.state.playing { "停止" } else { "再生" })
@@ -294,6 +331,7 @@ impl State {
                 });
             }
         }
+        let hovered = self.hovered.take();
         self.pictures.show(
             ui,
             (
@@ -309,7 +347,7 @@ impl State {
                 d.editor.project().workspace.time,
             ),
             ["本編".into(), name(&p, id)],
-            self.focus.as_ref(),
+            hovered.as_ref().or(self.focus.as_ref()),
             &mut self.view,
         );
         if self.view.mode().active() && !self.view.panels {
@@ -522,6 +560,12 @@ fn describe_sky_color_like_the_reference_palette() {
     );
 }
 
+fn color_chip(value: &str) -> Option<Color32> {
+    let hex = value.strip_prefix('#')?.get(..6)?;
+    let [r, g, b] = [0, 2, 4].map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok());
+    Some(Color32::from_rgb(r?, g?, b?))
+}
+
 fn describe(x: Option<&serde_json::Value>, a: &Addr) -> String {
     let Some(x) = x else { return "なし".into() };
     if a.1.starts_with("$tile.") {
@@ -575,7 +619,7 @@ fn describe(x: Option<&serde_json::Value>, a: &Addr) -> String {
 impl State {
     fn changes(&mut self, d: &mut Doc, ui: &mut Ui, p: &Project, right: &Project, id: Object) {
         let Some((_, _, rows)) = &self.rows else {
-            ui.label("差を読み取れません。");
+            ui.label("差を読み取れません。別の案を選んでください。");
             return;
         };
         let all = &self.operations;
@@ -668,16 +712,66 @@ impl State {
                         .get(&id)
                         .is_some_and(|set| row.operations.is_subset(set))
                         && !row.operations.is_empty();
-                    let clicked = if row.operations.is_empty() {
-                        let selected = self.focus.as_ref() == Some(a);
-                        ui.selectable_label(selected, choice_text(selected, text.as_str()))
-                            .on_hover_text(text)
-                            .clicked()
-                    } else {
-                        ui.checkbox(&mut checked, text.as_str())
-                            .on_hover_text(text)
-                            .changed()
-                    };
+                    let response = ui.horizontal(|ui| {
+                        let before = describe(row.before.as_ref(), &value_addr);
+                        let after = describe(row.after.as_ref(), &value_addr);
+                        let colors = if fields::lookup(&value_addr)
+                            .is_ok_and(|f| matches!(f.ty, fields::Type::Color))
+                        {
+                            [before.as_str(), after.as_str()].map(color_chip)
+                        } else {
+                            [None, None]
+                        };
+                        let label = if colors.iter().all(Option::is_some) {
+                            &title
+                        } else {
+                            &text
+                        };
+                        if value_addr.1 == "visible" {
+                            for (index, value) in [&before, &after].into_iter().enumerate() {
+                                if index == 1 {
+                                    ui.label("→");
+                                }
+                                let (r, _) = ui.allocate_exact_size(vec2(18., 16.), Sense::hover());
+                                let c = r.center();
+                                let stroke = Stroke::new(1.3, ui.visuals().text_color());
+                                ui.painter().add(Shape::closed_line(
+                                    vec![
+                                        c - vec2(8., 0.),
+                                        c - vec2(0., 5.),
+                                        c + vec2(8., 0.),
+                                        c + vec2(0., 5.),
+                                    ],
+                                    stroke,
+                                ));
+                                ui.painter().circle_filled(c, 2., stroke.color);
+                                if value == "オフ" {
+                                    ui.painter()
+                                        .line_segment([r.left_bottom(), r.right_top()], stroke);
+                                }
+                            }
+                        }
+                        let response = if row.operations.is_empty() {
+                            let selected = self.focus.as_ref() == Some(a);
+                            ui.selectable_label(selected, choice_text(selected, label.as_str()))
+                        } else {
+                            ui.checkbox(&mut checked, label.as_str())
+                        };
+                        if let [Some(old), Some(new)] = colors {
+                            for (index, color) in [old, new].into_iter().enumerate() {
+                                if index == 1 {
+                                    ui.label("→");
+                                }
+                                let (r, _) = ui.allocate_exact_size(vec2(24., 14.), Sense::hover());
+                                ui.painter().rect_filled(r, 2., color);
+                            }
+                        }
+                        response
+                    });
+                    if response.response.hovered() {
+                        self.hovered = Some(a.clone());
+                    }
+                    let clicked = response.inner.on_hover_text(text).clicked();
                     if clicked {
                         self.focus = if self.focus.as_ref() == Some(a) {
                             None

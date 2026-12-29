@@ -4,6 +4,10 @@ use super::*;
 pub(in crate::ui) enum Icon {
     Eye(bool),
     Lock(bool),
+    Fit,
+    Full,
+    Duplicate,
+    Trash,
     Undo,
     Redo,
 }
@@ -71,6 +75,33 @@ pub(in crate::ui) fn icon(ui: &mut Ui, kind: Icon, label: &str, enabled: bool) -
                 line(&[(-8., 7.), (8., -7.)]);
             }
         }
+        Icon::Fit | Icon::Full => {
+            for x in [-1., 1.] {
+                for y in [-1., 1.] {
+                    line(&[(4. * x, 8. * y), (9. * x, 8. * y), (9. * x, 3. * y)]);
+                }
+            }
+            if matches!(kind, Icon::Fit) {
+                painter.rect_stroke(
+                    Rect::from_center_size(c, vec2(11., 8.)),
+                    0,
+                    pen,
+                    StrokeKind::Inside,
+                );
+            }
+        }
+        Icon::Duplicate => {
+            line(&[(-4., 4.), (-8., 4.), (-8., -8.), (4., -8.), (4., -4.)]);
+            line(&[(-3., -3.), (8., -3.), (8., 9.), (-3., 9.), (-3., -3.)]);
+        }
+        Icon::Trash => {
+            line(&[(-8., -5.), (8., -5.)]);
+            line(&[(-3., -5.), (-3., -8.), (3., -8.), (3., -5.)]);
+            line(&[(-6., -5.), (-5., 8.), (5., 8.), (6., -5.)]);
+            for x in [-2., 2.] {
+                line(&[(x, -2.), (x, 5.)]);
+            }
+        }
         Icon::Undo | Icon::Redo => {
             let k = if matches!(kind, Icon::Undo) { 1. } else { -1. };
             line(&[
@@ -105,17 +136,6 @@ impl Doc {
             ui.spacing_mut().button_padding.y = 1.;
         }
         ui.spacing_mut().item_spacing.y = if compact { 1. } else { 3. };
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.;
-            let add = ui.menu_button("＋ 追加", |ui| self.layer_add_menu(ui));
-            #[cfg(feature = "replay")]
-            replay::mark("layer-add-menu", &add.response);
-            add.response.on_hover_text("レイヤーを追加");
-            ui.menu_button("…", |ui| self.layer_actions(ui))
-                .response
-                .on_hover_text("選んだレイヤーの操作");
-            self.reattach_button(ui);
-        });
         let i = self.selected_index();
         let l = &self.editor.project().layers()[i];
         let opacity = l.uid().at("opacity");
@@ -134,16 +154,10 @@ impl Doc {
         {
             alpha = value.round() as u8;
         }
-        let name = &self.editor.project().layers()[i].name;
-        if objects.is_empty() {
-            ui.label("レイヤーの不透明度").on_hover_text(name);
-        }
         let changed = ui
             .horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.;
-                if !objects.is_empty() {
-                    ui.label("層の不透明度").on_hover_text(name);
-                }
+                self.layer_mix(ui);
                 ui.spacing_mut().slider_width = (ui.available_width() - 55.).clamp(32., 160.);
                 percent_slider(ui, &mut alpha, None, "レイヤーの不透明度")
             })
@@ -166,11 +180,14 @@ impl Doc {
         ui.spacing_mut().item_spacing.y = 0.;
         ui.spacing_mut().scroll.dormant_handle_opacity = 0.85;
         ui.spacing_mut().scroll.floating_width = 4.;
-        let row_h = if compact { 28. } else { 37. };
-        let mut rows = ScrollArea::vertical().id_salt("rows").animated(false);
-        if !objects.is_empty() && ui.available_height() >= row_h {
-            rows = rows.max_height((ui.available_height() / row_h).floor() * row_h);
-        }
+        let row_h = 28.;
+        let height = (ui.available_height() - 28.).max(1.);
+        let rows = ScrollArea::vertical()
+            .id_salt("rows")
+            .animated(false)
+            .auto_shrink([false, false])
+            .min_scrolled_height(0.)
+            .max_height(height);
         let _rows = rows.show(ui, |ui| {
             let n = self.editor.project().layers().len();
             let top = ui.cursor().top();
@@ -488,6 +505,20 @@ impl Doc {
             }
             if let Some(action) = edit {
                 self.edit(action);
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.;
+            let add = ui.menu_button("＋ 追加", |ui| self.layer_add_menu(ui));
+            #[cfg(feature = "replay")]
+            replay::mark("layer-add-menu", &add.response);
+            add.response.on_hover_text("レイヤーを追加");
+            ui.menu_button("…", |ui| self.layer_actions(ui))
+                .response
+                .on_hover_text("選んだレイヤーの操作");
+            self.reattach_button(ui);
+            if ui.available_width() >= 58. {
+                self.layer_shortcuts(ui);
             }
         });
         #[cfg(test)]

@@ -75,7 +75,7 @@ pub(in crate::ui) struct Ask {
     pending_image: Option<Receiver<()>>,
     options: bool,
     follow_up: bool,
-    whole: bool,
+    pub(in crate::ui) whole: bool,
     include_material: bool,
     automatic: bool,
     omitted: BTreeSet<Object>,
@@ -121,13 +121,17 @@ fn copy_has_its_own_answers() {
     let other = theo_core::storage::open(&copy).unwrap();
     assert_ne!(archive_dir(&config, &p), archive_dir(&config, &other));
 }
-/// 失敗した訳。利用枠は、分かる時だけ戻る時刻を添える。
+/// 失敗した訳。上限は、分かる時だけ戻る時刻を添える。
 fn trouble(e: &ai::Failure) -> String {
     if let ai::Failure::Quota(Some(at)) = e
         && let Some(t) = UNIX_EPOCH.checked_add(Duration::from_secs(*at))
     {
         let when = past::date_label(local_parts(t).0, local_parts(SystemTime::now()).0);
-        return format!("利用枠を使い切りました。{when}以降にもう一度頼んでください。");
+        return format!(
+            "{}再開予定　{}",
+            e.message(),
+            when.strip_prefix("今日 ").unwrap_or(&when)
+        );
     }
     e.message().into()
 }
@@ -371,17 +375,13 @@ impl Ask {
                                 && e != ai::Failure::Malformed
                             {
                                 // 途中まででも、書き終わった変更は比べて選べる案にする。
-                                let why = if e == ai::Failure::Cancelled {
-                                    String::new()
-                                } else {
-                                    trouble(&e) + " "
-                                };
+                                let why = trouble(&e);
                                 self.answer = whole;
                                 self.pending.as_mut().unwrap().automatic = false;
                                 self.review(d);
                                 if self.report.variant.is_some() {
                                     self.message =
-                                        format!("{why}届いた変更{n}つを「案を比べる」に保存");
+                                        format!("{why}　届いた変更{n}つを「案を比べる」に保存");
                                 }
                             } else if self.answer.is_empty() || e == ai::Failure::Cancelled {
                                 self.answer.clear();

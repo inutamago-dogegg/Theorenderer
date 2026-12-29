@@ -135,6 +135,9 @@ pub fn run() -> eframe::Result {
         }),
     )
 }
+fn flat_controls(ui: &mut Ui) {
+    ui.visuals_mut().button_frame = false;
+}
 fn style(ctx: &Context) {
     ctx.set_fonts(fonts::system());
     ctx.set_theme(Theme::Light);
@@ -143,10 +146,11 @@ fn style(ctx: &Context) {
     v.window_fill = PAPER;
     v.extreme_bg_color = PAPER;
     v.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(39, 39, 37);
-    v.selection.bg_fill = RED;
+    v.selection.bg_fill = Color32::from_gray(92);
+    v.slider_trailing_fill = false;
     v.selection.stroke = Stroke::new(1., Color32::WHITE);
-    v.widgets.inactive.weak_bg_fill = PAPER;
-    v.widgets.inactive.bg_stroke = Stroke::new(1., Color32::from_rgb(147, 144, 136));
+    v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    v.widgets.inactive.bg_stroke = Stroke::NONE;
     ctx.set_visuals(v);
     ctx.global_style_mut(|s| {
         s.spacing.window_margin = Margin::same(8);
@@ -160,11 +164,11 @@ fn style(ctx: &Context) {
             w.corner_radius = CornerRadius::same(2);
         }
         for ty in [TextStyle::Body, TextStyle::Button] {
-            s.text_styles.insert(ty, FontId::proportional(12.5));
+            s.text_styles.insert(ty, FontId::proportional(12.));
         }
-        s.spacing.interact_size = vec2(36., 27.);
-        s.spacing.button_padding = vec2(8., 4.);
-        s.spacing.item_spacing = vec2(7., 6.);
+        s.spacing.interact_size = vec2(32., 24.);
+        s.spacing.button_padding = vec2(6., 3.);
+        s.spacing.item_spacing = vec2(5., 4.);
     });
 }
 #[derive(Serialize, Deserialize, Clone)]
@@ -365,7 +369,9 @@ impl eframe::App for Studio {
             && !self.front_window(ctx)
             && !self.ime
             && !input.events.iter().any(|e| matches!(e, Event::Ime(_)));
-        incoming::clipboard(ctx, input, work, &self.bindings, self.doc.as_ref());
+        if self.dialog != Some(Dialog::Commands) || !self.bindings.waiting() {
+            incoming::clipboard(ctx, input, work, &self.bindings, self.doc.as_ref());
+        }
         #[cfg(feature = "replay")]
         if let Some(r) = &mut self.replay {
             r.input(input)
@@ -592,6 +598,10 @@ impl Studio {
         }
         if let Some(d) = &mut self.doc {
             d.composing = blocked;
+        }
+        if self.dialog == Some(Dialog::Commands) && self.bindings.waiting() {
+            self.bindings.capture(ctx, blocked);
+            return;
         }
         if blocked {
             ctx.input_mut(|i| {
@@ -893,28 +903,22 @@ impl Studio {
             .frame(
                 Frame::new()
                     .fill(Color32::from_rgb(189, 186, 178))
-                    .inner_margin(30),
+                    .inner_margin(Margin::symmetric(30, 10)),
             )
             .show(ui, |ui| {
-                ui.add_space(68.);
+                flat_controls(ui);
                 let margin = ((ui.available_width() - 1072.) * 0.5).max(0.);
-                let width = (ui.available_width().min(1072.) - 40.) / 3.;
+                let columns = if self.recent.len() >= 6 { 4 } else { 3 };
+                let grid = ui.available_width().min(1072.);
+                let width = (grid - 16. * (columns - 1) as f32 - 8.) / columns as f32;
                 ui.horizontal(|ui| {
                     ui.add_space(margin);
                     ui.allocate_ui_with_layout(
-                        vec2(width * 3. + 40., 32.),
+                        vec2(grid, 32.),
                         Layout::right_to_left(Align::Center),
                         |ui| {
                             if ui.button("作品フォルダを開く").clicked() {
                                 self.pick_open()
-                            }
-                            let new = ui
-                                .button("新しい作品")
-                                .on_hover_text(bindings::label(ui.ctx(), "new"));
-                            #[cfg(feature = "replay")]
-                            replay::mark("新しい作品", &new);
-                            if new.clicked() {
-                                self.new_dialog()
                             }
                             let search = ui.add_sized(
                                 [158., 32.],
@@ -946,24 +950,26 @@ impl Studio {
                 }
                 let mut open = None;
                 let query = self.search.to_lowercase();
-                let mut cards = Vec::new();
+                let empty = self.recent.is_empty();
+                let mut cards = vec![None];
+                let mut create = false;
                 for r in &mut self.recent {
                     if r.name.to_lowercase().contains(&query) {
-                        cards.push(r)
+                        cards.push(Some(r))
                     } else {
                         r.preview = None;
                     }
                 }
-                ui.spacing_mut().item_spacing = vec2(16., 20.);
-                let row_height = width * 9. / 16. + 90.;
+                ui.spacing_mut().item_spacing = vec2(16., 10.);
+                let row_height = width * 9. / 16. + 64.;
                 let mut scroll = ScrollArea::vertical();
                 if self.gallery.focus.is_some() {
                     scroll = scroll.vertical_scroll_offset(0.);
                 }
-                scroll.show_rows(ui, row_height, cards.len().div_ceil(3), |ui, rows| {
-                    for (i, row) in cards.chunks_mut(3).enumerate() {
+                scroll.show_rows(ui, row_height, cards.len().div_ceil(columns), |ui, rows| {
+                    for (i, row) in cards.chunks_mut(columns).enumerate() {
                         if !rows.contains(&i) {
-                            for r in row {
+                            for r in row.iter_mut().flatten() {
                                 r.preview = None;
                             }
                             continue;
@@ -974,6 +980,21 @@ impl Studio {
                             |ui| {
                                 ui.add_space(margin);
                                 for r in row {
+                                    let Some(r) = r else {
+                                        let w = if empty { grid - 8. } else { width };
+                                        let new = ui
+                                            .add_sized(
+                                                [w, row_height - 6.],
+                                                Button::new(RichText::new("新しい作品").size(19.))
+                                                    .fill(PAPER)
+                                                    .stroke(Stroke::NONE),
+                                            )
+                                            .on_hover_text(bindings::label(ui.ctx(), "new"));
+                                        #[cfg(feature = "replay")]
+                                        replay::mark("新しい作品", &new);
+                                        create = new.clicked();
+                                        continue;
+                                    };
                                     let busy = self.gallery.busy(&r.path);
                                     let mut button = None;
                                     let card = Frame::new()
@@ -987,7 +1008,7 @@ impl Studio {
                                                 if busy.is_some() {
                                                     ui.disable();
                                                 }
-                                                ui.spacing_mut().item_spacing = vec2(7., 9.);
+                                                ui.spacing_mut().item_spacing = vec2(7., 2.);
                                                 let (rect, image) = ui.allocate_exact_size(
                                                     vec2(width, width * 9. / 16.),
                                                     Sense::click(),
@@ -1035,23 +1056,68 @@ impl Studio {
                                                 });
                                                 ui.horizontal(|ui| {
                                                     ui.add_space(12.);
-                                                    let text = busy.unwrap_or(&r.opened);
+                                                    let failure =
+                                                        self.gallery.failure.as_ref().filter(
+                                                            |(path, msg)| {
+                                                                *path == r.path
+                                                                    && !msg.is_empty()
+                                                                    && msg == &self.error
+                                                            },
+                                                        );
+                                                    let text = if let Some((_, msg)) = failure {
+                                                        RichText::new(msg).color(RED)
+                                                    } else {
+                                                        RichText::new(busy.unwrap_or(&r.opened))
+                                                    };
                                                     ui.allocate_ui_with_layout(
                                                         vec2(width - 76., 26.),
                                                         Layout::left_to_right(Align::Center),
                                                         |ui| ui.add(Label::new(text).truncate()),
                                                     )
                                                     .inner
-                                                    .on_hover_text(format!(
-                                                        "{}\n{}",
-                                                        r.name,
-                                                        r.path.display()
+                                                    .on_hover_text(failure.map_or_else(
+                                                        || {
+                                                            format!(
+                                                                "{}\n{}",
+                                                                r.name,
+                                                                r.path.display()
+                                                            )
+                                                        },
+                                                        |(_, msg)| msg.clone(),
                                                     ));
                                                     ui.with_layout(
                                                         Layout::right_to_left(Align::Center),
                                                         |ui| {
                                                             ui.add_space(6.);
-                                                            let b = ui.button("…");
+                                                            let visible = ui.rect_contains_pointer(
+                                                                Rect::from_min_size(
+                                                                    rect.min,
+                                                                    vec2(width, row_height),
+                                                                ),
+                                                            );
+                                                            let b = ui.add(
+                                                                Button::new(
+                                                                    RichText::new("…").color(
+                                                                        if visible {
+                                                                            DARK
+                                                                        } else {
+                                                                            Color32::TRANSPARENT
+                                                                        },
+                                                                    ),
+                                                                )
+                                                                .frame(false),
+                                                            );
+                                                            if b.has_focus() {
+                                                                ui.painter().text(
+                                                                    b.rect.center(),
+                                                                    Align2::CENTER_CENTER,
+                                                                    "…",
+                                                                    FontId::proportional(16.),
+                                                                    DARK,
+                                                                );
+                                                            }
+                                                            let b =
+                                                                b.on_hover_text("作品のメニュー");
                                                             ui.ctx().accesskit_node_builder(
                                                                 b.id,
                                                                 |n| {
@@ -1065,7 +1131,7 @@ impl Studio {
                                                         },
                                                     );
                                                 });
-                                                ui.add_space(6.);
+                                                ui.add_space(4.);
                                             });
                                         });
                                     if let Some(b) = button
@@ -1086,6 +1152,9 @@ impl Studio {
                 // 絞り込みで出ていなくても、並びを上に留め続けない。
                 self.gallery.focus = None;
                 self.gallery_menu(ui);
+                if create {
+                    self.new_dialog();
+                }
                 if let Some(path) = open {
                     self.open(path)
                 }
@@ -1138,7 +1207,7 @@ impl Studio {
         let mut home = false;
         let mut new = false;
         outside::show(d, ui.ctx(), &self.config);
-        if export::show(d, ui.ctx()) {
+        if export::show(d, ui.ctx(), &self.config) {
             self.picker.start(Purpose::Copy, self.projects.clone());
         }
         let mut open = false;
@@ -1155,57 +1224,71 @@ impl Studio {
                 if dark_button(ui, "‹ 作品一覧").clicked() {
                     home = true
                 }
-                if ui.available_width() > 970. {
-                    brand(ui);
-                }
-                ui.separator();
-                d.switch_screen(ui, &REG);
-                let save_label = bindings::hint(ui.ctx(), "保存   ", "save");
-                let search_label = bindings::hint(ui.ctx(), "操作を検索   ", "commands");
-                let compact = ui.available_width() < 640.;
-                let w = (ui.available_width() - if compact { 320. } else { 590. }).clamp(50., 320.);
+                let w = (ui.available_width() - 510.).clamp(64., 270.);
                 self.title
                     .field(ui, &d.path, &d.editor.project().name, w, false);
+                if let Some(title) = self.title.header.take() {
+                    Popup::menu(&title).show(|ui| {
+                        if ui
+                            .button("新しい作品")
+                            .on_hover_text(bindings::label(ui.ctx(), "new"))
+                            .clicked()
+                        {
+                            new = true;
+                        }
+                        if ui.button("作品フォルダを開く").clicked() {
+                            open = true;
+                        }
+                        if ui
+                            .button(bindings::hint(ui.ctx(), "保存   ", "save"))
+                            .clicked()
+                        {
+                            d.write(Mode::Save);
+                        }
+                        if ui.button("別の場所にコピーを保存").clicked() {
+                            self.picker.start(Purpose::Copy, self.projects.clone());
+                        }
+                        if ui.button("フォルダを表示").clicked()
+                            && let Err(e) = gallery::reveal(&d.path)
+                        {
+                            d.error = reason(&e);
+                        }
+                        if ui.button("前の形").clicked() {
+                            d.visit("past");
+                        }
+                    });
+                }
+                if d.dirty {
+                    ui.label(RichText::new("●").color(WHITE).size(9.))
+                        .on_hover_text("未保存");
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if primary(ui, if compact { "保存" } else { &save_label }).clicked() {
-                        d.write(Mode::Save)
-                    }
-                    if dark_button(ui, d.export.label()).clicked() {
-                        d.export.open = true;
-                    }
-                    if dark_button(
-                        ui,
-                        if compact {
-                            "開く"
-                        } else {
-                            "作品フォルダを開く"
-                        },
-                    )
-                    .clicked()
-                    {
-                        open = true
-                    }
-                    if dark_button(ui, if compact { "新規" } else { "新しい作品" })
-                        .on_hover_text(bindings::label(ui.ctx(), "new"))
-                        .clicked()
-                    {
-                        new = true
-                    }
-                    if dark_button(
-                        ui,
-                        if compact {
-                            "操作を検索"
-                        } else {
-                            &search_label
-                        },
-                    )
-                    .clicked()
-                    {
+                    let search = ui.allocate_response(vec2(28., 26.), Sense::click());
+                    let c = search.rect.center();
+                    let stroke = Stroke::new(1.6, WHITE);
+                    ui.painter().circle_stroke(c - vec2(2., 2.), 6., stroke);
+                    ui.painter()
+                        .line_segment([c + vec2(2., 2.), c + vec2(8., 8.)], stroke);
+                    let hint = bindings::hint(ui.ctx(), "操作を検索   ", "commands");
+                    ui.ctx()
+                        .accesskit_node_builder(search.id, |n| n.set_label(hint.clone()));
+                    #[cfg(feature = "replay")]
+                    replay::mark(&hint, &search);
+                    if search.on_hover_text(hint).clicked() {
                         self.graph_commands = None;
                         self.dialog = Some(Dialog::Commands);
                         self.command.clear();
                         self.focus = true;
                     }
+                    if dark_button(ui, d.export.label()).clicked() {
+                        d.export.open = true;
+                    }
+                    if !matches!(d.screen_id(), "compare" | "past" | "references")
+                        && dark_button(ui, "AIに頼む").clicked()
+                    {
+                        d.state.compare.ask.open = true;
+                    }
+                    d.switch_screen(ui, &REG);
                 });
             });
             if d.screen_id() != "references" {
@@ -1215,6 +1298,38 @@ impl Studio {
                     .frame(Frame::new().fill(Color32::from_rgb(228, 225, 218)))
                     .show(ui, |ui| d.toolbar(ui));
             }
+        }
+        let failed_mode = d
+            .save_failure
+            .as_ref()
+            .filter(|(_, message)| message == &d.error)
+            .map(|(mode, _)| *mode);
+        let save_error = failed_mode.is_some()
+            && !d.error.is_empty()
+            && self.dialog != Some(Dialog::Blocked)
+            && d.screen_id() != "references";
+        if save_error {
+            Panel::top("save-failure").resizable(false).show(ui, |ui| {
+                flat_controls(ui);
+                ui.horizontal_wrapped(|ui| {
+                    let recovery = failed_mode == Some(Mode::Recovery);
+                    ui.colored_label(
+                        RED,
+                        if recovery {
+                            "続きを自動保存できません"
+                        } else {
+                            "作品を保存できません"
+                        },
+                    )
+                    .on_hover_text(&d.error);
+                    if ui
+                        .add_enabled(!d.waiting(), Button::new("保存を再試行"))
+                        .clicked()
+                    {
+                        d.write(failed_mode.unwrap_or(Mode::Save));
+                    }
+                });
+            });
         }
         if d.screen_id() != "references" {
             motion::panel(d, ui);
@@ -1227,8 +1342,10 @@ impl Studio {
             || !d.solo
             || !d.error.is_empty() && d.hidden.is_none()
         {
-            let show_error =
-                !d.error.is_empty() && d.hidden.is_none() && self.dialog != Some(Dialog::Blocked);
+            let show_error = !save_error
+                && !d.error.is_empty()
+                && d.hidden.is_none()
+                && self.dialog != Some(Dialog::Blocked);
             let shelf_error = show_error && d.screen_id() == "references";
             let warning = Color32::from_rgb(255, 155, 123);
             if shelf_error {
@@ -1259,12 +1376,16 @@ impl Studio {
                         ui.visuals_mut().override_text_color = Some(WHITE);
                         outside::arrival(d, ui);
                         if d.outside.connected()
-                            && ui.add(outside::status("外部とつながっています")).clicked()
+                            && ui
+                                .add(outside::status("接続中"))
+                                .on_hover_text("いつものAIソフトをつなぐ")
+                                .clicked()
                         {
                             d.outside.open = true;
                         }
                         if d.screen_id() != "references" {
                             motion::toggle(d, ui);
+                            d.cel_time(ui);
                         }
                         ui.label(d.view_scale());
                         ui.separator();
@@ -1294,12 +1415,6 @@ impl Studio {
                             } else {
                                 format!("{undo}で続きに戻れます")
                             });
-                        } else if d.saving() {
-                            ui.label("保存中…");
-                        } else if d.waiting() {
-                            ui.label(
-                                RichText::new("続きを自動保存中…").color(Color32::from_gray(184)),
-                            );
                         } else if !d.status.is_empty() {
                             ui.label(&d.status);
                         } else {
@@ -1344,7 +1459,11 @@ impl Studio {
             if self.picker.busy() {
                 ui.disable()
             }
-            ui.set_width(410.);
+            ui.set_width(if kind == Dialog::Commands {
+                (ctx.content_rect().width() - 40.).clamp(1., 410.)
+            } else {
+                410.
+            });
             ui.add_space(6.);
             match kind {
                 Dialog::New => {
@@ -1435,17 +1554,17 @@ impl Studio {
     }
 }
 fn primary(ui: &mut Ui, name: &str) -> Response {
-    let r = ui.add(Button::new(RichText::new(name).color(Color32::WHITE)).fill(RED));
+    let r = ui.add(
+        Button::new(RichText::new(name).color(Color32::WHITE))
+            .fill(Color32::from_gray(76))
+            .stroke(Stroke::new(1., DARK)),
+    );
     #[cfg(feature = "replay")]
     replay::mark(name, &r);
     r
 }
 fn dark_button(ui: &mut Ui, name: &str) -> Response {
-    let r = ui.add(
-        Button::new(RichText::new(name).color(WHITE))
-            .fill(Color32::from_rgb(66, 66, 63))
-            .stroke(Stroke::new(1., Color32::from_rgb(35, 35, 34))),
-    );
+    let r = ui.add(Button::new(RichText::new(name).color(WHITE)).stroke(Stroke::NONE));
     #[cfg(feature = "replay")]
     replay::mark(name, &r);
     r

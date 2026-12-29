@@ -24,6 +24,7 @@ theo-core = { path = "../core" }
 render = { path = "../render" }
 eframe = { version = "=0.38.1", default-features = false, features = ["wgpu_no_default_features","clipboard","accesskit"] }
 egui_dock = { version = "0.23", features = ["serde"] }
+encoding_rs = "0.8"
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 

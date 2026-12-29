@@ -2,6 +2,7 @@ use super::*;
 use std::sync::mpsc;
 #[derive(Default)]
 pub(super) struct Title {
+    pub header: Option<Response>,
     pub editing: Option<PathBuf>,
     pub value: String,
     focus: bool,
@@ -71,10 +72,13 @@ impl Title {
             if !card {
                 replay::mark("project-title", &r);
             }
+            if !card {
+                self.header = Some(r.clone());
+            }
             if card && r.clicked() && !path.join("project.json").is_file() {
                 return true;
             }
-            if r.double_clicked() || r.triple_clicked() {
+            if (card && r.clicked()) || r.double_clicked() || r.triple_clicked() {
                 self.begin(path.clone(), name.into());
             }
         }
@@ -115,6 +119,7 @@ impl Studio {
                         .clone();
                     let (tx, rx) = mpsc::channel();
                     self.error.clear();
+                    self.gallery.failure = Some((path.clone(), String::new()));
                     self.title.pending = Some(rx);
                     std::thread::spawn(move || {
                         let result = (|| {
@@ -165,6 +170,8 @@ impl Studio {
                         .unwrap_err();
                     if let Some(d) = &mut self.doc {
                         d.error = self.error.clone();
+                    } else if let Some((_, msg)) = &mut self.gallery.failure {
+                        msg.clone_from(&self.error);
                     }
                     self.title.pending = None;
                 }

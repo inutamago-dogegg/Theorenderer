@@ -315,8 +315,8 @@ fn client(dir: &Path, mode: &str, session: Option<&Session>, reader: &mut Reader
 }
 #[test]
 fn connection_lifetime() {
-    let dir = env::temp_dir().join(random().unwrap());
-    fs::create_dir(&dir).unwrap();
+    let dir = crate::ui::tests::root().join(random().unwrap());
+    fs::create_dir_all(&dir).unwrap();
     let mut editor = Editor::new(Project::new("小さな絵".into(), 16, 16).unwrap());
     editor.begin([2., 2.]).unwrap();
     let p = &editor.project().clone();
@@ -404,6 +404,6 @@ fn names_as_on_screen() {
     assert_eq!(compare::name(p, material), "材質 1");
     assert_eq!(
         <Reader<'_> as Tool>::message(&Error::AppRequired),
-        "アプリで作品を開き、「外部からの操作」でつないでください"
+        "アプリで作品を開き、「いつものAIソフトをつなぐ」でつないでください"
     );
 }

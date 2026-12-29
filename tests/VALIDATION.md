@@ -297,3 +297,15 @@ draw_over_new_ball_and_continue は320×200の白紙に赤い線を引き、球�
 ### D88　鳴らしたまま描く
 
 references_shelf_song_keeps_unfinished_words_when_switching_songs では、別の曲を見て戻った後、止めた位置から再開し、書きかけの言葉を残せることを調べる。資料の曲の一行（app の references/song/bar.rs）を無音の Player::silent で調べる。references_song_draw_and_listen_png は途中から鳴らして線を描き、先頭への移動、停止、再開、Space、閉じるを操作し、出力位置、線、選択、倍率、位置、取り消しを確認する。references_song_bar_narrow_png は曲名と各ボタンの収まりと波形への戻りを、references_song_stops_when_switching_projects は前の作品の出力停止を確認する。Linuxで通し、画像も見た。実機での聴取と筆の遅れは未検証。
+
+## 白紙から書き出した絵を見直す
+
+設定と作品は target 内の一時フォルダを使う。画面は1280×800、絵は320×180。長い記録用試験は `cargo test --locked -p theorenderer walk_three_pictures -- --ignored` で一度に流す。外部のAIには接続しない。
+
+1. 水辺の灯りと反射を別の層に描き、不透明度を変える。
+2. 球に環を描き重ね、撮影用カメラの高さを変える。
+3. 自作の夕景に添えた言葉で別案を頼む。偽の返事から波の濃さだけを採り、表示を保つ。
+
+動画は先頭と179コマ目（0始まり）を復号し、それぞれ対応する絵の方に近いことをRGBの差で判定する。一枚絵は波が表示されて不透明度60%の作品とPNGの全画素を照合する。画面は target/walk/1～3、操作と前の画面から変化した画素の外接矩形は target/walk/steps.tsv に残す。開始は0手。文字列の一括入力は1回、画像貼り付けはキー2回相当として数える。未実行。
+
+scene_inspect_panels は自作の球を使い、1280×800 と 820×800 で配置・材質・光・効果と高さの計算欄の操作先を確認し、描画待ちの後に target/scene-panels に保存する。実行と画像の点検は未実施。

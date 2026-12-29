@@ -75,7 +75,7 @@ impl theo_assist::Provider for Reply {
     ) -> Result<theo_assist::Answer, theo_assist::Failure> {
         assert!(request.prompt().contains("線を薄くして"));
         notify(theo_assist::Progress {
-            activity: "返事を作っています",
+            activity: "返事を書いています",
             elapsed: Duration::ZERO,
             part: None,
             received: Some("線の濃さを調整中".into()),
