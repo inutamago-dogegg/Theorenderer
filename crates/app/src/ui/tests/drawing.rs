@@ -1954,10 +1954,57 @@ fn moving_cloth_draw_erase_undo_reopen_and_export() {
     d.editor.workspace().time = 0.5;
     d.refresh = true;
     h.step();
+    let outline = |p: &Project| {
+        let mut cache = theo_core::Cache::default();
+        let frame = theo_core::evaluate(p, p.selected_stage(), p.workspace.time.into(), &mut cache)
+            .unwrap();
+        let pose = render::scene::surface::lines::Pose::new(p, frame, id).unwrap();
+        let item = p
+            .items(Kind::Paint)
+            .find(|i| i.link("object") == Some(id))
+            .unwrap();
+        pose.outline(item, 0).unwrap()
+    };
+    let original = outline(doc(&h).editor.project());
+    let zoom = doc(&h).editor.project().workspace.zoom;
+    let start = (Vec2::from(original[0]) - vec2(160., 100.)) * zoom;
+    key(&mut h, Key::V);
+    drag(&mut h, start, start);
+    drag(&mut h, start, start + vec2(0., 6. * zoom));
+    let edited = outline(doc(&h).editor.project());
+    assert!((edited[0][1] - original[0][1] - 6.).abs() < 0.2);
+    assert_eq!(edited.last(), original.last());
+    assert_eq!(doc(&h).editor.project().workspace.time, 0.5);
+    key(&mut h, Key::B);
     drag(&mut h, vec2(0., 12.), vec2(16., 12.));
     let both = ink(doc(&h).editor.project());
     assert_ne!(first, both);
     key(&mut h, Key::E);
+    click(&mut h, "なぞった所");
+    let diameter = doc(&h).editor.project().workspace.brush.diameter;
+    h.state_mut()
+        .doc
+        .as_mut()
+        .unwrap()
+        .editor
+        .workspace()
+        .brush
+        .diameter = 2.;
+    let end = start + vec2(0., 6. * zoom);
+    drag(&mut h, end, end + vec2(0., zoom));
+    let cut = outline(doc(&h).editor.project());
+    assert!(cut.len() < edited.len());
+    assert_eq!(cut.last(), edited.last());
+    ctrl(&mut h, Key::Z);
+    assert_eq!(ink(doc(&h).editor.project()), both);
+    h.state_mut()
+        .doc
+        .as_mut()
+        .unwrap()
+        .editor
+        .workspace()
+        .brush
+        .diameter = diameter;
     drag(&mut h, vec2(0., 12.), vec2(16., 12.));
     assert_ne!(ink(doc(&h).editor.project()), both);
     ctrl(&mut h, Key::Z);
@@ -1985,6 +2032,7 @@ fn moving_cloth_draw_erase_undo_reopen_and_export() {
     drop(h);
     let saved = storage::open(&dir).unwrap();
     assert_eq!(ink(&saved), both);
+    assert_eq!(outline(&saved), edited);
     let state = p0::screen_state();
     let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state.clone());
     let mut h = Harness::builder()
