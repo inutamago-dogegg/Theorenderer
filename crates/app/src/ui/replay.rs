@@ -128,6 +128,7 @@ mod motion;
 mod nodes;
 mod p0;
 mod references;
+pub(super) mod research;
 mod scene;
 
 fn new_work(steps: &mut Vec<Step>) {
@@ -159,6 +160,7 @@ impl Run {
             "drawing" => drawing::steps(&mut steps),
             "motion" => motion::steps(&mut steps),
             "nodes" => nodes::steps(&mut steps),
+            "research" => research::steps(&mut steps),
             "references" => references::steps(&mut steps),
             "compare" => compare::steps(&mut steps),
             _ => steps = p0::steps(&phase, steps),
@@ -346,7 +348,7 @@ impl Run {
         if self.is_input_probe() && !self.ensure_front() {
             return;
         }
-        if self.start.elapsed() > Duration::from_secs(60) {
+        if self.phase != "research" && self.start.elapsed() > Duration::from_secs(60) {
             panic!(
                 "timeout {step:?} {} {:?}",
                 s.error,
@@ -557,7 +559,9 @@ impl Run {
                 // 画面を切り替えた直後は、パネルの配置が次の描画で変わる。
                 // 今の中心に移動し、ボタン自身が反応してから押す。
                 // 追加メニューも初回のサイズ計測後に表示位置が変わる。
-                if self.phase == "nodes" || matches!(name, "layer-add-menu" | "add") {
+                if matches!(self.phase.as_str(), "nodes" | "research")
+                    || matches!(name, "layer-add-menu" | "add")
+                {
                     let hovered =
                         c.data_mut(|d| d.remove_temp::<bool>(Id::unique(("replay-hover", name))));
                     if hovered != Some(true) || c.pointer_hover_pos() != Some(a) {

@@ -5,6 +5,7 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {brushBuild} from './brush-hook.mjs';
 import {series,names} from './brush-series.mjs';
+import {research,photoPath} from './replay-research.mjs';
 process.chdir(fileURLToPath(new URL('..',import.meta.url)));
 
 const features=['p0','scene','drawing','motion','nodes','references','compare'];
@@ -12,12 +13,14 @@ const args=process.argv.slice(2);
 const name=args[0]?.toLowerCase();
 const selected=/^f[1-6]$/.test(name)?features[Number(name[1])]:name;
 const brush=selected==='brush';
+const live=selected==='research';
+const photo=live?photoPath(args.slice(1)):null;
 const requested=args.slice(1).filter(a=>names.includes(a));
 if(brush&&args[1]==='list'){console.log(names.join('\n'));process.exit(0)}
 const mode=args.slice(1).filter(a=>!names.includes(a)).join(' ');
 const short=mode.startsWith('short');
 const plain=mode.endsWith('plain');
-if((brush?!['','build','plain','short','short plain','short poll'].includes(mode):args.length>1) || (args.length && !brush && selected!=='input' && !features.includes(selected))){
+if(!live&&((brush?!['','build','plain','short','short plain','short poll'].includes(mode):args.length>1) || (args.length && !brush && selected!=='input' && !features.includes(selected)))){
  throw Error('機能を一つ指定してください。'+features.join(', ')+', input, brush または F1〜F6');
 }
 if(selected==='input' && process.platform!=='win32') throw Error('入力試験には Windows が必要です');
@@ -28,12 +31,12 @@ const exe=path.join(root,'theorenderer.exe');
 const buildDir=path.resolve('target/replay/build');
 let start;
 try {
- if(!measured) console.log(root);
+ if(!measured&&!live) console.log(root);
  fs.mkdirSync(buildDir,{recursive:true});
- const optLevel=compile(plain);
+ const optLevel=compile(!live&&plain);
  if(mode!=='build') await replay(optLevel);
 }finally{
- if(measured) fs.rmSync(root,{recursive:true,force:true,maxRetries:5});
+ if(measured||live) fs.rmSync(root,{recursive:true,force:true,maxRetries:5});
 }
 
 function compile(bare){
@@ -59,6 +62,7 @@ async function replay(optLevel){
  if(mode==='short poll') buildEnv.BRUSH_POLL='1';
  if(!fs.readFileSync(exe).includes('THEORENDERER_REPLAY'))throw Error('replay feature missing');
  start=Date.now();
+ if(live) return research(exe,root,environment(root),photo);
  if(brush){
   const ids=requested.length?[...new Set(requested.map(n=>names.indexOf(n)))]:short?[1,4,3,2,19,20]:names.map((_,i)=>i);
   const failed=await series(root,ids,async id=>{
