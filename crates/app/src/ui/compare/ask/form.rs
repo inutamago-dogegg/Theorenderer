@@ -833,13 +833,9 @@ impl Ask {
         }
         for c in &self.report.conflicts {
             let a = &c.address;
-            let value = |v: &Value| describe(serde_json::to_value(v).ok().as_ref(), a);
+            let value = |v: &Value| proposed_text(a, v);
             ui.group(|ui| {
-                ui.strong(format!(
-                    "{}　{}",
-                    name(d.editor.project(), a.0),
-                    fields::lookup(a).map_or("変更", |f| f.label)
-                ));
+                ui.strong(name(d.editor.project(), a.0));
                 if let Some(t) = c.time {
                     ui.label(format!("{:.2} 秒", t.seconds()));
                 }

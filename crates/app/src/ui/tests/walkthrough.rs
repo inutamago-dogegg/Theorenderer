@@ -870,7 +870,7 @@ fn one_picture_roundtrip() {
     });
     click(&mut h, "本編と並べる");
     wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
-    h.get_by_label("レイヤー1　不透明度　100% → 60%");
+    h.get_by_label("レイヤー1　不透明度 60%");
     click(&mut h, "作品に戻る");
     assert_eq!(doc(&h).editor.project().layers(), drawn.layers());
     assert_eq!(doc(&h).editor.project().motion_keys(), drawn.motion_keys());

@@ -27,6 +27,7 @@ pub(super) struct State {
     operations: BTreeSet<u64>,
     overlay: Option<(Object, u64, Project)>,
     active: Option<Object>,
+    menu_requested: bool,
     picks: Picks,
     pictures: pictures::Pictures,
     focus: Option<Addr>,
@@ -34,6 +35,39 @@ pub(super) struct State {
 }
 pub(super) fn register(r: &mut Registry) {
     r.screen("compare", "案を比べる", show);
+    r.command(registry::Command {
+        id: "compare.new",
+        name: "別の案を作る",
+        screen: Some("compare"),
+        key: None,
+        run: |d| {
+            let p = d.editor.project().clone();
+            let mut state = std::mem::take(&mut d.state.compare);
+            state.create_variant(d, &p);
+            d.state.compare = state;
+        },
+    });
+    r.command(registry::Command {
+        id: "compare.overlay",
+        name: "重ねて切り替え",
+        screen: Some("compare"),
+        key: None,
+        run: |d| d.state.compare.overlay(),
+    });
+    r.command(registry::Command {
+        id: "compare.ask",
+        name: "AIに頼む",
+        screen: Some("compare"),
+        key: None,
+        run: |d| d.state.compare.ask.open = true,
+    });
+    r.command(registry::Command {
+        id: "compare.menu",
+        name: "案の名前・印・写し・削除",
+        screen: Some("compare"),
+        key: None,
+        run: |d| d.state.compare.menu_requested = true,
+    });
     r.screen("past", "前の形", past::show);
 }
 pub(super) fn name(p: &Project, id: Object) -> String {
@@ -78,6 +112,9 @@ fn show(d: &mut Doc, ui: &mut Ui) {
     d.state.compare = s;
 }
 impl State {
+    pub(super) fn has_variant(&self) -> bool {
+        self.active.is_some()
+    }
     pub(super) fn dragging(&self) -> bool {
         self.drag.is_some() || self.pictures.drag.is_some()
     }
@@ -97,6 +134,26 @@ impl State {
             self.pictures.zoom
         }
     }
+    fn create_variant(&mut self, d: &mut Doc, p: &Project) {
+        let id = p.next_id(Kind::Variant);
+        let meta = Item::new(id, Some(p.selected_stage()));
+        match d
+            .editor
+            .propose(meta, p.batch(Origin::Screen, vec![]), &Grant::manual())
+        {
+            Ok(()) => {
+                d.changed();
+                self.active = Some(id);
+                self.focus = None;
+            }
+            Err(e) => d.error = e.into(),
+        }
+    }
+    fn overlay(&mut self) {
+        self.pictures.side_by_side();
+        self.pictures.flip = true;
+        self.pictures.original_only = false;
+    }
     pub(super) fn toolbar(&mut self, ui: &mut Ui) {
         if self.active.is_some() {
             self.pictures.review(self.view.reviewing());
@@ -105,9 +162,7 @@ impl State {
                 .selectable_label(self.pictures.flip, "重ねて切り替え")
                 .clicked()
             {
-                self.pictures.side_by_side();
-                self.pictures.flip = true;
-                self.pictures.original_only = false;
+                self.overlay();
             }
             if self.pictures.flip {
                 ui.selectable_value(&mut self.pictures.original_only, true, "本編");
@@ -165,7 +220,18 @@ impl State {
                         }
                         let selected = self.active == Some(id);
                         let tab = ui.selectable_label(selected, choice_text(selected, title));
-                        tab.context_menu(|ui| {
+                        let menu_id = Popup::default_response_id(&tab);
+                        if selected && std::mem::take(&mut self.menu_requested) {
+                            tab.scroll_to_me(None);
+                            Popup::open_id(ui.ctx(), menu_id);
+                        }
+                        let mut menu = Popup::context_menu(&tab);
+                        if Popup::is_id_open(ui.ctx(), menu_id)
+                            && Popup::position_of_id(ui.ctx(), menu_id).is_none()
+                        {
+                            menu = menu.at_position(tab.rect.left_bottom());
+                        }
+                        menu.show(|ui| {
                             let mut title = match p.read_value(&id.at("name")) {
                                 Ok(Value::Text(t)) => t,
                                 _ => String::new(),
@@ -227,20 +293,7 @@ impl State {
                     #[cfg(feature = "replay")]
                     replay::mark("別の案を作る", &create);
                     if create.clicked() {
-                        let id = p.next_id(Kind::Variant);
-                        let meta = Item::new(id, Some(stage));
-                        match d.editor.propose(
-                            meta,
-                            p.batch(Origin::Screen, vec![]),
-                            &Grant::manual(),
-                        ) {
-                            Ok(()) => {
-                                d.changed();
-                                self.active = Some(id);
-                                self.focus = None;
-                            }
-                            Err(e) => d.error = e.into(),
-                        }
+                        self.create_variant(d, &p);
                     }
                 })
             });
@@ -560,6 +613,45 @@ fn describe_sky_color_like_the_reference_palette() {
     );
 }
 
+fn number(value: &str) -> bool {
+    value.trim_end_matches('%').parse::<f64>().is_ok()
+}
+pub(super) fn proposed_text(a: &Addr, v: &Value) -> String {
+    let text = describe(serde_json::to_value(v).ok().as_ref(), a);
+    change_text(
+        a,
+        fields::lookup(a).map_or("変更", |f| f.label),
+        &text,
+        false,
+    )
+}
+fn change_text(a: &Addr, title: &str, after: &str, removed: bool) -> String {
+    match a.1.as_str() {
+        "$exists" => if removed { "削除" } else { "追加" }.into(),
+        "$order" => format!("重なり順 {after}"),
+        "$content" => "内容を変更".into(),
+        s if s.starts_with("$tile.") => if removed {
+            "描画を消す"
+        } else {
+            "描画を変更"
+        }
+        .into(),
+        _ if removed => format!("{title}を削除"),
+        "visible" if after == "オフ" || after == "オン" => {
+            let action = if after == "オン" {
+                "表示する"
+            } else {
+                "隠す"
+            };
+            if title == "表示" {
+                action.into()
+            } else {
+                format!("{title} {action}")
+            }
+        }
+        _ => format!("{title} {after}"),
+    }
+}
 fn color_chip(value: &str) -> Option<Color32> {
     let hex = value.strip_prefix('#')?.get(..6)?;
     let [r, g, b] = [0, 2, 4].map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok());
@@ -658,141 +750,137 @@ impl State {
             .interact_size
             .y
             .max(ui.text_style_height(&TextStyle::Button));
-        ScrollArea::vertical().id_salt(("changes", id)).show_rows(
+        let groups: Vec<_> = rows.chunk_by(|a, b| a.address.0 == b.address.0).collect();
+        ScrollArea::both().id_salt(("changes", id)).show_rows(
             ui,
             height,
-            rows.len(),
+            groups.len(),
             |ui, range| {
-                ui.style_mut().wrap_mode = Some(TextWrapMode::Truncate);
-                for row in &rows[range] {
-                    let a = &row.address;
-                    let label = fields::lookup(a)
-                        .map(|f| f.label)
-                        .unwrap_or(match a.1.as_str() {
-                            "$order" => "重なり順",
-                            "$exists" => "有無",
-                            "$content" => "内容",
-                            s if s.starts_with("$key.") => "キー",
-                            _ => "描画",
-                        });
-                    let obj = if right.read_value(&a.0.at("name")).is_ok() {
-                        right
-                    } else {
-                        p
-                    };
-                    let mut title = format!("{}　{}", name(obj, a.0), label);
-                    let key = row
-                        .after
-                        .as_ref()
-                        .or(row.before.as_ref())
-                        .and_then(|x| serde_json::from_value::<theo_core::Key>(x.clone()).ok());
-                    if row
-                        .before
-                        .as_ref()
-                        .and_then(|x| serde_json::from_value::<theo_core::Key>(x.clone()).ok())
-                        .is_some_and(|k| k.manual)
-                    {
-                        title += "　手で付けたキー";
-                    }
-                    if let Some(k) = &key {
-                        title += &format!(
-                            "　{} {:.2} 秒",
-                            fields::lookup(&k.addr()).map_or("", |f| f.label),
-                            k.time.seconds()
-                        )
-                    }
-                    let value_addr = key.as_ref().map(|k| k.addr()).unwrap_or_else(|| a.clone());
-                    let text = format!(
-                        "{title}　{} → {}",
-                        describe(row.before.as_ref(), &value_addr),
-                        describe(row.after.as_ref(), &value_addr)
+                ui.style_mut().wrap_mode = Some(TextWrapMode::Extend);
+                for group in &groups[range] {
+                    let target = group[0].address.0;
+                    let object = name(
+                        if right.read_value(&target.at("name")).is_ok() {
+                            right
+                        } else {
+                            p
+                        },
+                        target,
                     );
-                    let mut checked = self
-                        .picks
-                        .get(&id)
-                        .is_some_and(|set| row.operations.is_subset(set))
-                        && !row.operations.is_empty();
-                    let response = ui.horizontal(|ui| {
-                        let before = describe(row.before.as_ref(), &value_addr);
-                        let after = describe(row.after.as_ref(), &value_addr);
-                        let colors = if fields::lookup(&value_addr)
-                            .is_ok_and(|f| matches!(f.ty, fields::Type::Color))
-                        {
-                            [before.as_str(), after.as_str()].map(color_chip)
-                        } else {
-                            [None, None]
-                        };
-                        let label = if colors.iter().all(Option::is_some) {
-                            &title
-                        } else {
-                            &text
-                        };
-                        if value_addr.1 == "visible" {
-                            for (index, value) in [&before, &after].into_iter().enumerate() {
-                                if index == 1 {
-                                    ui.label("→");
-                                }
-                                let (r, _) = ui.allocate_exact_size(vec2(18., 16.), Sense::hover());
-                                let c = r.center();
-                                let stroke = Stroke::new(1.3, ui.visuals().text_color());
-                                ui.painter().add(Shape::closed_line(
-                                    vec![
-                                        c - vec2(8., 0.),
-                                        c - vec2(0., 5.),
-                                        c + vec2(8., 0.),
-                                        c + vec2(0., 5.),
-                                    ],
-                                    stroke,
-                                ));
-                                ui.painter().circle_filled(c, 2., stroke.color);
-                                if value == "オフ" {
-                                    ui.painter()
-                                        .line_segment([r.left_bottom(), r.right_top()], stroke);
-                                }
+                    ui.horizontal(|ui| {
+                        ui.strong(&object);
+                        for row in *group {
+                            let a = &row.address;
+                            let label =
+                                fields::lookup(a)
+                                    .map(|f| f.label)
+                                    .unwrap_or(match a.1.as_str() {
+                                        "$order" => "重なり順",
+                                        "$exists" => "有無",
+                                        "$content" => "内容",
+                                        s if s.starts_with("$key.") => "キー",
+                                        _ => "描画",
+                                    });
+                            let mut title = label.to_owned();
+                            let key = row.after.as_ref().or(row.before.as_ref()).and_then(|x| {
+                                serde_json::from_value::<theo_core::Key>(x.clone()).ok()
+                            });
+                            if row
+                                .before
+                                .as_ref()
+                                .and_then(|x| {
+                                    serde_json::from_value::<theo_core::Key>(x.clone()).ok()
+                                })
+                                .is_some_and(|k| k.manual)
+                            {
+                                title += "　手で付けたキー";
                             }
-                        }
-                        let response = if row.operations.is_empty() {
-                            let selected = self.focus.as_ref() == Some(a);
-                            ui.selectable_label(selected, choice_text(selected, label.as_str()))
-                        } else {
-                            ui.checkbox(&mut checked, label.as_str())
-                        };
-                        if let [Some(old), Some(new)] = colors {
-                            for (index, color) in [old, new].into_iter().enumerate() {
-                                if index == 1 {
-                                    ui.label("→");
-                                }
-                                let (r, _) = ui.allocate_exact_size(vec2(24., 14.), Sense::hover());
+                            if let Some(k) = &key {
+                                title += &format!(
+                                    "　{} {:.2} 秒",
+                                    fields::lookup(&k.addr()).map_or("", |f| f.label),
+                                    k.time.seconds()
+                                )
+                            }
+                            let value_addr =
+                                key.as_ref().map(|k| k.addr()).unwrap_or_else(|| a.clone());
+                            let before = describe(row.before.as_ref(), &value_addr);
+                            let after = describe(row.after.as_ref(), &value_addr);
+                            let text =
+                                change_text(&value_addr, &title, &after, row.after.is_none());
+                            let chip = fields::lookup(&value_addr)
+                                .ok()
+                                .filter(|f| matches!(f.ty, fields::Type::Color))
+                                .and_then(|_| color_chip(&after));
+                            let caption = if chip.is_some() {
+                                title.clone()
+                            } else {
+                                text.clone()
+                            };
+                            let previous = ((a.1 == "$order"
+                                || fields::lookup(&value_addr).is_ok_and(|f| {
+                                    matches!(f.ty, fields::Type::Number | fields::Type::Int)
+                                }))
+                                && number(&before)
+                                && number(&after)
+                                && before != after)
+                                .then_some(before);
+                            let mut checked = self
+                                .picks
+                                .get(&id)
+                                .is_some_and(|set| row.operations.is_subset(set))
+                                && !row.operations.is_empty();
+                            let response = if row.operations.is_empty() {
+                                let selected = self.focus.as_ref() == Some(a);
+                                ui.selectable_label(selected, choice_text(selected, &caption))
+                            } else {
+                                ui.checkbox(&mut checked, caption.as_str())
+                            };
+                            ui.ctx().accesskit_node_builder(response.id, |n| {
+                                n.set_label(format!("{object}　{text}"))
+                            });
+                            let response = if let Some(color) = chip {
+                                let (r, hit) =
+                                    ui.allocate_exact_size(vec2(24., 14.), Sense::click());
                                 ui.painter().rect_filled(r, 2., color);
+                                if hit.clicked() && !row.operations.is_empty() {
+                                    checked = !checked;
+                                }
+                                response.union(hit)
+                            } else {
+                                response
+                            }
+                            .on_hover_text(format!("{object}　{text}"));
+                            if let Some(old) = previous {
+                                ui.weak(RichText::new(format!("（元は{old}）")).small());
+                            }
+                            if response.hovered() {
+                                self.hovered = Some(a.clone());
+                            }
+                            let clicked = response.clicked();
+                            if clicked {
+                                self.focus = if self.focus.as_ref() == Some(a) {
+                                    None
+                                } else {
+                                    Some(a.clone())
+                                };
+                                d.select([a.0]);
+                                if let Some(k) = key {
+                                    d.state.playing = false;
+                                    motion::seek(d, k.time.seconds())
+                                }
+                                let set = self.picks.entry(id).or_default();
+                                if checked {
+                                    set.extend(&row.operations)
+                                } else {
+                                    set.retain(|n| !row.operations.contains(n))
+                                }
+                                if set.is_empty() {
+                                    self.picks.remove(&id);
+                                }
                             }
                         }
-                        response
                     });
-                    if response.response.hovered() {
-                        self.hovered = Some(a.clone());
-                    }
-                    let clicked = response.inner.on_hover_text(text).clicked();
-                    if clicked {
-                        self.focus = if self.focus.as_ref() == Some(a) {
-                            None
-                        } else {
-                            Some(a.clone())
-                        };
-                        d.select([a.0]);
-                        if let Some(k) = key {
-                            d.state.playing = false;
-                            motion::seek(d, k.time.seconds())
-                        }
-                        let set = self.picks.entry(id).or_default();
-                        if checked {
-                            set.extend(&row.operations)
-                        } else {
-                            set.retain(|n| !row.operations.contains(n))
-                        }
-                        if set.is_empty() {
-                            self.picks.remove(&id);
-                        }
-                    }
                 }
             },
         );

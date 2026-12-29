@@ -110,6 +110,7 @@ fn propose_once_and_undo() {
         assert_eq!(base, r.base());
         let diff = r.compare(&json!({"variant":id})).unwrap();
         assert_eq!(diff["changes"][0]["can_accept"], true);
+        assert_eq!(diff["changes"][0]["fields"][0]["label"], "不透明度 60%");
         assert_eq!(
             diff["changes"][0]["fields"][0]["proposed"],
             json!(Value::Number(153.))

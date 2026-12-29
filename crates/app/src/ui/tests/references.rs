@@ -2485,7 +2485,7 @@ fn references_song_replay_range_png() {
             .history_thumbnail_ready()
     });
     click(&mut h, "本編と並べる");
-    click(&mut h, "レイヤー1　不透明度　100% → 60%");
+    click(&mut h, "レイヤー1　不透明度 60%");
     wait(&mut h, |a| a.doc.as_ref().unwrap().state.compare.ready());
     click(&mut h, "選んだ所を採る");
     let layer = &doc(&h).editor.project().layers()[0];

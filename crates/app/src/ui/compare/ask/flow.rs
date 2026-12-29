@@ -145,11 +145,18 @@ fn ask_landscape(hide_layer: bool) {
     }
     click(&mut h, "本編と並べる");
     let extra = if hide_layer { "-two-edits" } else { "" };
-    click(&mut h, "レイヤー1　不透明度　100% → 60%");
+    if hide_layer {
+        let hide = h.get_by_label("レイヤー1　隠す").rect();
+        let opacity = h.get_by_label("レイヤー1　不透明度 60%").rect();
+        assert!(hide.y_range().intersects(opacity.y_range()) && !hide.intersects(opacity));
+        h.get_by_label("（元は100%）");
+    }
+    click(&mut h, "レイヤー1　不透明度 60%");
     wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
     for (width, height, suffix) in [(860., 600., "-narrow"), (1280., 800., "")] {
         h.set_size(vec2(width, height));
         h.run_steps(8);
+        drain(&h);
         h.render()
             .unwrap()
             .save(shots.join(format!("ask-selected{extra}{suffix}.png")))
@@ -163,6 +170,7 @@ fn ask_landscape(hide_layer: bool) {
         for (width, height, suffix) in [(860., 600., "-narrow"), (1280., 800., "")] {
             h.set_size(vec2(width, height));
             h.run_steps(8);
+            drain(&h);
             h.render()
                 .unwrap()
                 .save(shots.join(format!("ask-applied{suffix}.png")))
@@ -312,6 +320,7 @@ fn motion_sheet_after_reopen() {
     for (w, height, suffix) in [(860., 600., "-narrow"), (1280., 800., "")] {
         h.set_size(vec2(w, height));
         h.run_steps(8);
+        drain(&h);
         h.render()
             .unwrap()
             .save(shots.join(format!("ask-motion{suffix}.png")))

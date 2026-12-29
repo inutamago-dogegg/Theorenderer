@@ -112,6 +112,21 @@ fn problem(e: shelf::Error) -> Error {
         _ => Error::other("資料棚を読み書きできません。保存先を確認してください"),
     }
 }
+static CHOSEN_SHELF: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
+pub fn can_choose_shelf() -> bool {
+    test_root().is_none()
+        && std::env::var_os("THEORENDERER_SHELF").is_none()
+        && std::env::var_os("THEORENDERER_REPLAY").is_none()
+}
+pub fn choose_shelf(path: PathBuf) -> Result<()> {
+    require(can_choose_shelf() && path.is_absolute() && path.is_dir())?;
+    Shelf::open(&path, TOOL)
+        .map_err(problem)?
+        .list()
+        .map_err(problem)?;
+    *CHOSEN_SHELF.write().unwrap() = Some(path);
+    Ok(())
+}
 fn location() -> Result<PathBuf> {
     if let Some(dir) = test_root() {
         return Ok(dir.join("clips"));
@@ -122,6 +137,9 @@ fn location() -> Result<PathBuf> {
         return Ok(path);
     }
     require(std::env::var_os("THEORENDERER_REPLAY").is_none())?;
+    if let Some(path) = CHOSEN_SHELF.read().unwrap().as_ref() {
+        return Ok(path.clone());
+    }
     shelf::default_dir().map_err(problem)
 }
 pub fn open_shelf() -> Result<Shelf> {
