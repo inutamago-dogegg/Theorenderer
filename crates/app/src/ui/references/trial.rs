@@ -8,7 +8,7 @@ fn name(p: &Project, id: KeyId) -> String {
         K::Binding => "割り当て",
         K::Material => "材質",
         K::Sky => "空",
-        K::Light => "舞台の光",
+        K::Light => "キャンバスの光",
         K::EffectUse => "効果",
         K::Key => "キー",
         _ => "設定",

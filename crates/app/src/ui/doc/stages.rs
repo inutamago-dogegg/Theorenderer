@@ -1,12 +1,16 @@
 use super::*;
-use theo_core::{Id as StageId, Kind};
+use theo_core::Id as StageId;
 
 pub(super) struct Form {
     stage: StageId,
     name: String,
     size: (u32, u32),
     seconds: f64,
+    rename: bool,
+    focus: bool,
+    drag: Option<StageId>,
 }
+
 impl Form {
     fn current(p: &Project) -> Self {
         let stage = p.selected_stage();
@@ -15,187 +19,247 @@ impl Form {
             name: p.stage_name(stage),
             size: p.size(),
             seconds: p.stage_duration(stage),
+            rename: false,
+            focus: false,
+            drag: None,
         }
+    }
+
+    fn numbers(&mut self, ui: &mut Ui) -> (bool, bool) {
+        let mut changed = false;
+        let mut dragging = false;
+        let mut number = |ui: &mut Ui, label: &str, value: DragValue<'_>| {
+            let r = ui
+                .add(widgets::number(
+                    label,
+                    value
+                        .clamp_existing_to_range(false)
+                        .update_while_editing(false),
+                ))
+                .on_hover_text(label);
+            changed |= r.changed() || r.drag_stopped();
+            dragging |= r.dragged();
+        };
+        number(
+            ui,
+            "キャンバスの幅",
+            DragValue::new(&mut self.size.0).range(1..=8192),
+        );
+        ui.label("×");
+        number(
+            ui,
+            "キャンバスの高さ",
+            DragValue::new(&mut self.size.1)
+                .range(1..=8192)
+                .suffix(" px"),
+        );
+        number(
+            ui,
+            "キャンバスの長さ",
+            DragValue::new(&mut self.seconds)
+                .speed(0.1)
+                .range(0.01..=86400.)
+                .max_decimals(2)
+                .suffix(" 秒"),
+        );
+        (changed, dragging)
     }
 }
 
 #[derive(Clone, Copy)]
 enum Action {
     Switch(StageId),
-    Add(bool),
+    Add(Option<StageId>),
     Save,
-    Move(bool),
-    Delete,
+    Move(StageId, StageId),
+    Delete(StageId),
     Place(StageId, bool),
 }
 
-impl Doc {
-    pub(super) fn open_stages(&mut self) {
-        self.stage_form = Some(Form::current(self.editor.project()));
+fn menu(ui: &mut Ui, p: &Project, id: StageId, action: &mut Option<Action>) {
+    if ui.button("複製").clicked() {
+        *action = Some(Action::Add(Some(id)));
+        ui.close();
     }
+    if ui.button("削除").clicked() {
+        *action = Some(Action::Delete(id));
+        ui.close();
+    }
+    if id != p.selected_stage() && p.can_place_stage(p.selected_stage(), id) {
+        ui.menu_button("レイヤーとして置く", |ui| {
+            ui.label("終わった後");
+            for (hold, label) in [(true, "最後の絵で止める"), (false, "消す")] {
+                if ui.button(label).clicked() {
+                    *action = Some(Action::Place(id, hold));
+                    ui.close();
+                }
+            }
+        });
+    }
+}
+
+impl Doc {
     pub(super) fn stage_menu(&mut self, ui: &mut Ui) {
         let p = self.editor.project();
-        if p.items(Kind::Stage).nth(1).is_none() {
-            return;
-        }
-        let current = p.selected_stage();
-        let label = p.stage_name(current);
-        let mut action = None;
-        ui.menu_button(label.chars().take(10).collect::<String>(), |ui| {
-            ScrollArea::vertical().max_height(240.).show(ui, |ui| {
-                for id in p.stage_ids() {
-                    if ui
-                        .selectable_label(id == current, p.stage_name(id))
-                        .clicked()
-                        && id != current
-                    {
-                        action = Some(Action::Switch(id));
-                        ui.close();
-                    }
-                }
-            });
-            if ui.button("舞台の管理").clicked() {
-                ui.close();
-                action = Some(Action::Switch(current));
-            }
-        })
-        .response
-        .accessible_name("舞台を切り替える")
-        .on_hover_text(label);
-        if let Some(Action::Switch(id)) = action {
-            if id == current {
-                self.open_stages()
-            } else {
-                self.stage_action(Action::Switch(id));
-            }
-        }
-    }
-    pub(super) fn stage_window(&mut self, ctx: &Context) {
-        let Some(mut form) = self.stage_form.take() else {
-            return;
-        };
-        let p = self.editor.project();
-        if form.stage != p.selected_stage() {
-            form = Form::current(p);
-        }
         let ids = p.stage_ids();
-        let mut open = true;
+        let current = p.selected_stage();
+        let mut f = self
+            .stage_form
+            .take()
+            .filter(|f| f.stage == current)
+            .unwrap_or_else(|| Form::current(p));
+        let escape = ui.input(|i| i.key_pressed(Key::Escape));
         let mut action = None;
-        Window::new("舞台の管理")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(366.)
-            .default_pos(ctx.content_rect().center_top() + vec2(-183., 96.))
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    if ui.button("舞台を追加").clicked() {
-                        action = Some(Action::Add(false));
-                    }
-                    if ui.button("舞台を複製").clicked() {
-                        action = Some(Action::Add(true));
-                    }
-                    if ui
-                        .add_enabled(ids.len() > 1, Button::new("舞台を削除"))
-                        .clicked()
-                    {
-                        action = Some(Action::Delete);
-                    }
-                });
-                ui.separator();
-                ScrollArea::vertical().max_height(166.).show(ui, |ui| {
-                    for &id in &ids {
-                        ui.push_id(id, |ui| {
-                            ui.horizontal(|ui| {
-                                let name = p.stage_name(id);
-                                if ui
-                                    .add_sized(
-                                        [164., 24.],
-                                        Button::selectable(id == form.stage, name.as_str())
-                                            .truncate(),
-                                    )
-                                    .on_hover_text(name.as_str())
-                                    .clicked()
-                                    && id != form.stage
-                                {
-                                    action = Some(Action::Switch(id));
-                                }
-                                if id == form.stage {
-                                    if ui
-                                        .add_enabled(ids.first() != Some(&id), Button::new("上へ"))
-                                        .clicked()
-                                    {
-                                        action = Some(Action::Move(true));
-                                    }
-                                    if ui
-                                        .add_enabled(ids.last() != Some(&id), Button::new("下へ"))
-                                        .clicked()
-                                    {
-                                        action = Some(Action::Move(false));
-                                    }
-                                } else if p.can_place_stage(form.stage, id) {
-                                    ui.menu_button("レイヤーとして置く", |ui| {
-                                        ui.label("終わった後");
-                                        for (hold, label) in
-                                            [(true, "最後の絵で止める"), (false, "消す")]
-                                        {
-                                            if ui.button(label).clicked() {
-                                                action = Some(Action::Place(id, hold));
-                                                ui.close();
-                                            }
-                                        }
-                                    })
-                                    .response
-                                    .accessible_name(format!("{name}をレイヤーとして置く"));
-                                }
-                            });
-                        });
-                    }
-                });
-                ui.separator();
-                widgets::setting(ui, "名前", |ui, _| {
-                    ui.add(TextEdit::singleline(&mut form.name).desired_width(214.))
-                        .accessible_name("舞台の名前");
-                });
-                widgets::setting(ui, "大きさ", |ui, _| {
-                    ui.add(widgets::number(
-                        "舞台の幅",
-                        DragValue::new(&mut form.size.0)
-                            .range(1..=8192)
-                            .suffix(" px"),
-                    ));
-                    ui.label("×");
-                    ui.add(widgets::number(
-                        "舞台の高さ",
-                        DragValue::new(&mut form.size.1)
-                            .range(1..=8192)
-                            .suffix(" px"),
-                    ));
-                });
-                widgets::setting(ui, "長さ", |ui, _| {
-                    ui.add(widgets::number(
-                        "舞台の長さ",
-                        DragValue::new(&mut form.seconds)
-                            .speed(0.1)
-                            .range(0.01..=86400.)
-                            .suffix(" 秒"),
-                    ));
-                });
-                let now = Form::current(p);
-                let changed =
-                    (&form.name, form.size, form.seconds) != (&now.name, now.size, now.seconds);
-                if ui
-                    .add_enabled(changed, widgets::primary_button("舞台に反映"))
-                    .clicked()
-                {
-                    action = Some(Action::Save);
+        let mut save = false;
+        let mut dragging = false;
+        let mut rename = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.;
+            ui.spacing_mut().button_padding.x = 3.;
+            ui.spacing_mut().interact_size.x = 30.;
+            let narrow = ids.len() > 1 && ui.available_width() < 440.;
+            let room = (ui.available_width() - if narrow { 34. } else { 225. }).max(0.);
+            if ids.len() > 1 {
+                let overflow = room < ids.len() as f32 * 86.;
+                let space = if overflow {
+                    (room - 28.).max(44.)
+                } else {
+                    room
+                };
+                let count = ((space / 86.) as usize).clamp(1, ids.len());
+                let width = (space / count as f32 - 3.).min(138.);
+                let index = ids.iter().position(|id| *id == current).unwrap_or_default();
+                // クリックしたタブは、続けて同じ場所で名前を変えられるよう動かさない。
+                let start = self.stage_start.clamp(
+                    (index + 1).saturating_sub(count),
+                    index.min(ids.len() - count),
+                );
+                self.stage_start = start;
+                let mut target = None;
+                for &id in &ids[start..start + count] {
+                    ui.push_id(id, |ui| {
+                        let active = id == current;
+                        if active && f.rename {
+                            let r = ui
+                                .add_sized(
+                                    [width, 23.],
+                                    TextEdit::singleline(&mut f.name).desired_width(width),
+                                )
+                                .accessible_name("キャンバスの名前");
+                            if f.focus {
+                                r.request_focus();
+                                f.focus = false;
+                            } else if r.lost_focus() || escape {
+                                f.rename = false;
+                                save = !escape && f.name.trim() != p.stage_name(current);
+                            }
+                            return;
+                        }
+                        let name = p.stage_name(id);
+                        let button = Button::selectable(active, &name)
+                            .truncate()
+                            .sense(Sense::click_and_drag());
+                        let r = ui.add_sized([width, 23.], button).on_hover_text(&name);
+                        if r.double_clicked() {
+                            rename = true;
+                        }
+                        if r.clicked() && !active {
+                            action = Some(Action::Switch(id));
+                        }
+                        if r.drag_started_by(PointerButton::Primary) {
+                            f.drag = Some(id);
+                        }
+                        if r.contains_pointer() {
+                            target = Some(id);
+                            if let Some(from) = f.drag
+                                && from != id
+                            {
+                                ui.painter().rect_stroke(
+                                    r.rect,
+                                    2,
+                                    Stroke::new(1., RED),
+                                    StrokeKind::Inside,
+                                );
+                            }
+                        }
+                        r.context_menu(|ui| menu(ui, p, id, &mut action));
+                    });
                 }
-            });
-        if open {
-            self.stage_form = Some(form);
+                if escape {
+                    f.drag = None;
+                }
+                if ui.input(|i| i.pointer.primary_released())
+                    && let (Some(from), Some(to)) = (f.drag.take(), target)
+                    && from != to
+                {
+                    action = Some(Action::Move(from, to));
+                }
+                if overflow {
+                    ui.menu_button("…", |ui| {
+                        ScrollArea::vertical().max_height(240.).show(ui, |ui| {
+                            for &id in &ids {
+                                let name = p.stage_name(id);
+                                let r = ui
+                                    .add_sized(
+                                        [180., 23.],
+                                        Button::selectable(id == current, name.as_str()).truncate(),
+                                    )
+                                    .on_hover_text(&name);
+                                if r.clicked() {
+                                    if id != current {
+                                        action = Some(Action::Switch(id));
+                                    }
+                                    ui.close();
+                                }
+                                r.context_menu(|ui| menu(ui, p, id, &mut action));
+                            }
+                        });
+                    })
+                    .response
+                    .accessible_name("キャンバス一覧")
+                    .on_hover_text("キャンバス一覧");
+                }
+            }
+            if ui
+                .button("＋")
+                .accessible_name("キャンバスを追加")
+                .on_hover_text("キャンバスを追加")
+                .clicked()
+            {
+                action = Some(Action::Add(None));
+            }
+            ui.allocate_ui_with_layout(
+                vec2(190., 23.),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    let (changed, held) = ui
+                        .push_id(("canvas-size", current), |ui| f.numbers(ui))
+                        .inner;
+                    dragging = held;
+                    save |= changed
+                        && !held
+                        && (f.size != p.size() || f.seconds != p.stage_duration(current));
+                },
+            );
+        });
+        if escape && dragging {
+            ui.ctx().stop_dragging();
+        }
+        if save && !escape {
+            self.stage_form = Some(f);
+            self.stage_action(Action::Save);
+            self.stage_form = None;
+        } else if !escape && (f.rename || dragging || f.drag.is_some()) {
+            self.stage_form = Some(f);
         }
         if let Some(a) = action {
             self.stage_action(a);
+        }
+        if rename {
+            let mut f = Form::current(self.editor.project());
+            f.rename = true;
+            f.focus = true;
+            self.stage_form = Some(f);
         }
     }
     fn stage_action(&mut self, action: Action) {
@@ -203,13 +267,23 @@ impl Doc {
         self.finish_letters();
         self.finish_input();
         self.cancel_preview();
+        if let Action::Add(Some(id)) | Action::Delete(id) = action
+            && id != self.editor.project().selected_stage()
+        {
+            let old = self.editor.project().selected_stage();
+            if let Err(e) = self.editor.switch_stage(id, self.state.selection.clone()) {
+                self.error = e.into();
+                return;
+            }
+            self.stage_changed(old);
+        }
         let selected = self.state.selection.clone();
         let before = self.editor.project().selected_stage();
         let result = match action {
             Action::Switch(id) => self.editor.switch_stage(id, selected).map(|_| ()),
-            Action::Add(copy) => self.editor.add_stage(copy, selected).map(|_| ()),
-            Action::Move(up) => self.editor.move_stage(up),
-            Action::Delete => self.editor.delete_stage(),
+            Action::Add(copy) => self.editor.add_stage(copy.is_some(), selected).map(|_| ()),
+            Action::Move(from, to) => self.editor.move_stage_to(from, to),
+            Action::Delete(_) => self.editor.delete_stage(),
             Action::Save => {
                 let Some(f) = &self.stage_form else { return };
                 self.editor.configure_stage(&f.name, f.size, f.seconds)
@@ -226,18 +300,14 @@ impl Doc {
             self.state.selection.clear();
             self.reveal = true;
         }
-        if self.stage_form.is_some() {
-            self.open_stages();
-        }
         if matches!(action, Action::Save) {
             self.export.stage_changed();
-        }
-        if matches!(action, Action::Save | Action::Place(..)) {
-            self.stage_form = None;
         }
         self.changed();
     }
     pub(super) fn stage_changed(&mut self, before: StageId) {
+        self.stage_form = None;
+        self.fitting.cancel();
         self.state.playing = false;
         self.state.compare.leave_stage();
         self.state.groups.clear();

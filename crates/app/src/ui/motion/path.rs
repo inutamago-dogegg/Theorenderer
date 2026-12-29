@@ -272,6 +272,24 @@ fn grips(p: &Project, id: Target, r: Rect, ts: &[Time], xy: Axes) -> Vec<Grip> {
             handle: None,
         })
         .collect();
+    let now: Time = (p.workspace.time * p.motion_factor(id, "motion.speed")).into();
+    if xy.iter().any(|field| {
+        p.keys(&id.at(field)).iter().any(|k| {
+            k.accent
+                .as_ref()
+                .is_some_and(|ac| !ac.muted && (ac.amounts[0].is_some() || ac.amounts[3].is_some()))
+        })
+    }) && !ts.contains(&now)
+    {
+        v.insert(
+            0,
+            Grip {
+                pos: at(now),
+                time: now,
+                handle: None,
+            },
+        );
+    }
     for pair in ts.windows(2) {
         let (a, b) = (pair[0], pair[1]);
         let parts = [0, 1].map(|i| segment(p, id, a, b, xy[i]));
@@ -341,6 +359,15 @@ pub(super) fn input(d: &mut Doc, r: Rect, event: Gesture) {
             // Keep the next segment fixed when this axis had no key at the join.
             anchors.retain(|t| *t == end);
         } else {
+            if let Some(key) = p.retouch(
+                &addr,
+                g.time,
+                number(p, &addr, g.time) + diff,
+                6. * p.motion_factor(id, "motion.speed") / fps(p),
+            ) {
+                ops.push(Op::PutKey(key));
+                continue;
+            }
             let mut key = segment(p, id, g.time, g.time, k).0;
             key.value = Value::Number(number(p, &addr, g.time) + diff);
             ops.push(Op::PutKey(key));
@@ -500,7 +527,12 @@ pub(super) fn paint(d: &Doc, g: &Painter, r: Rect, ghosts: bool) {
             );
             g.circle(grip.pos, 4., WHITE, Stroke::new(1.6, GOLD));
         } else {
-            g.circle(grip.pos, 5., BLUE, Stroke::new(1.5, WHITE));
+            let color = if (grip.time.seconds() - p.workspace.time * speed).abs() < 1e-7 {
+                RED
+            } else {
+                BLUE
+            };
+            g.circle(grip.pos, 5., color, Stroke::new(1.5, WHITE));
         }
     }
 }

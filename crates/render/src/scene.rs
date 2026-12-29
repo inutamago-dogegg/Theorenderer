@@ -1,4 +1,4 @@
-//! 評価した舞台を描き、同じ三角形で選択する。右手系、上はY、カメラの前は-Z。
+//! 評価したキャンバスを描き、同じ三角形で選択する。右手系、上はY、カメラの前は-Z。
 use glam::{EulerRot, Mat4, Quat, Vec3, Vec4};
 use std::{
     collections::HashMap,
@@ -134,7 +134,8 @@ fn camera_matrices(
             ["rotation.x", "rotation.y", "rotation.z"].map(|k| num(id, k, 0.).to_radians());
         Quat::from_euler(EulerRot::ZYX, z, y, x)
     };
-    let cam = link(f.stage, "camera").ok_or_else(|| Error::other("舞台にカメラがありません"))?;
+    let cam =
+        link(f.stage, "camera").ok_or_else(|| Error::other("キャンバスにカメラがありません"))?;
     let eye = Vec3::from_array(["position.x", "position.y", "position.z"].map(|k| num(cam, k, 0.)));
     let near = num(cam, "near", 0.01);
     let far = num(cam, "far", 1000.);
@@ -411,6 +412,10 @@ impl Scene {
                     }
                     model.parts.clone()
                 }
+                (_, "box") if num(id, "cornerRadius", 0.) > 0. => vec![Part {
+                    mesh: Arc::new(shape::rounded_box(num(id, "cornerRadius", 0.) * 0.01)),
+                    ..Default::default()
+                }],
                 _ => vec![Part {
                     mesh: SHAPES.get(name).cloned().unwrap_or_default(),
                     ..Default::default()
@@ -511,7 +516,7 @@ impl Scene {
         if frame.values.iter().any(|(a, v)| {
             matches!(a.1.as_str(), "operand" | "scatterFace") && v.value.id().is_some()
         }) {
-            return Err(Error::other("舞台を再評価してください"));
+            return Err(Error::other("キャンバスを再評価してください"));
         }
         let transform =
             |(id, p): &(Id, Part)| frame.transforms.get(id).map(|rows| matrix(*rows) * p.local);
@@ -520,7 +525,7 @@ impl Scene {
             .iter()
             .all(|part| transform(part).is_some_and(|m| m.inverse().is_finite()))
         {
-            return Err(Error::other("舞台を再評価してください"));
+            return Err(Error::other("キャンバスを再評価してください"));
         }
         for part in &mut self.parts {
             part.1.world = transform(part).unwrap();

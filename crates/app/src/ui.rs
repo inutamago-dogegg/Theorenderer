@@ -48,6 +48,7 @@ mod references;
 mod scene;
 mod sparks;
 mod title;
+mod transfer;
 use doc::Doc;
 use folder::{Picker, Purpose};
 const SURROUND: Color32 = Color32::from_gray(103);

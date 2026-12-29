@@ -183,7 +183,7 @@ pub(crate) fn paint(input: &Input, g: &mut Gpu, texture: &wgpu::Texture) -> crat
     {
         let (sw, sh) = input.project.stage_size(s);
         let src = image::RgbaImage::from_raw(sw, sh, pixels.as_ref().clone())
-            .ok_or_else(|| std::io::Error::other("舞台の大きさを確認してください。"))?;
+            .ok_or_else(|| std::io::Error::other("キャンバスの大きさを確認してください。"))?;
         photo(&mut out, &src, &v);
     } else if panels::enabled(&v) {
         panels::paint(&mut out, input.project, &v);

@@ -126,8 +126,16 @@ fn solid_does_not_keep_the_previous_text_settings() {
     create(&mut d, "街灯");
     check_selection(
         d,
-        "元の形",
-        &["横書き", "一字ずつ", "文字を打ち替える", "粒の形"],
+        "並べ方",
+        &[
+            "元の形",
+            "面を押し出す",
+            "一つだけ直す",
+            "横書き",
+            "一字ずつ",
+            "文字を打ち替える",
+            "粒の形",
+        ],
     );
 }
 
@@ -173,4 +181,57 @@ fn particles_keep_their_own_settings_while_arranging() {
         "消え方",
         &["列全体を上下に動かす", "横書き", "一字ずつ", "格子"],
     );
+}
+
+#[test]
+fn only_boxes_offer_rounding_and_a_light_has_no_shape_tab() {
+    let mut d = document();
+    let p = d.editor.project();
+    let stage = p.selected_stage();
+    let box_id = p.next_id(Kind::Object);
+    let lamp = p.next_id(Kind::Light);
+    d.apply_ops(vec![
+        Op::Create(Item::new(box_id, Some(stage)).with("shape", Value::Choice("box".into()))),
+        Op::Create(Item::new(lamp, Some(stage)).with("type", Value::Choice("point".into()))),
+    ]);
+    d.select([box_id]);
+    d.state.screen = Some("scene");
+    let mut h = Harness::builder()
+        .with_size(vec2(300., 500.))
+        .with_context_setup(style)
+        .build_ui_state(|ui, d| scene::settings(d, ui), d);
+    h.get_by_label("形").click();
+    h.run_steps(3);
+    h.get_by_label("面を押し出す");
+    assert!(h.query_all_by_label("角の丸み").next().is_some());
+    h.state_mut().select([lamp]);
+    h.run_steps(3);
+    for name in ["形", "角の丸み", "面を押し出す"] {
+        assert!(h.query_all_by_label(name).next().is_none(), "{name}");
+    }
+}
+
+#[test]
+fn a_saved_copy_value_can_be_found_by_name_in_calculations() {
+    let mut d = document();
+    create(&mut d, "図形");
+    let id = d.selection()[0];
+    let p = d.editor.project();
+    let rule = p.layer(id).unwrap().values["pattern"].id().unwrap();
+    let fix = p.next_id(Kind::Node);
+    d.apply_ops(vec![Op::Create(
+        Item::new(fix, Some(p.selected_stage()))
+            .with("op", Value::Choice("adjust".into()))
+            .with("element", Value::Element(rule, "0".into()))
+            .with("copyName", Value::Text("灯りの強さ".into()))
+            .with("copyValue", Value::Number(12.)),
+    )]);
+    let mut h = Harness::builder()
+        .with_size(vec2(400., 320.))
+        .with_context_setup(style)
+        .build_ui_state(|ui, d| copy_values(d, ui), d);
+    h.get_by_label("複製ごとの値").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(accesskit::Role::SpinButton, "灯りの強さ");
+    assert!(h.query_all_by_label("濃さ").next().is_none());
 }

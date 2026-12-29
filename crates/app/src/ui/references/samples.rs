@@ -2,7 +2,7 @@ use super::*;
 use image::imageops;
 type ResultOf<T> = Result<T, &'static str>;
 const READ: &str = "コマを読み込めません。原本と区間を確認してください。";
-const WORK: &str = "作品の絵を作れません。制作画面で舞台と素材を確認してください。";
+const WORK: &str = "作品の絵を作れません。制作画面でキャンバスと素材を確認してください。";
 const RANGE: &str = "この範囲では測れません。透明な所を避けて、広く囲み直してください。";
 pub(super) struct Input {
     src: Arc<RgbaImage>,

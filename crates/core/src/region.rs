@@ -264,6 +264,22 @@ fn mul(a: u8, b: u8) -> u8 {
 }
 pub fn over(dst: Pixel, src: Pixel, opacity: u8, mode: Blend) -> Pixel {
     let a = src[3] as u32 * opacity as u32;
+    // よくある二つは、同じ答えを割り算なしで出す。筆の重ね直しはほとんどここを通る。
+    if mode == Blend::Normal && a == 65025 {
+        return src;
+    }
+    if mode == Blend::Normal && dst[3] == 255 {
+        let mix = |s: u8, d: u8| ((s as u32 * a + d as u32 * (65025 - a) + 32512) / 65025) as u8;
+        return [
+            mix(src[0], dst[0]),
+            mix(src[1], dst[1]),
+            mix(src[2], dst[2]),
+            255,
+        ];
+    }
+    over_any(dst, src, a, mode)
+}
+fn over_any(dst: Pixel, src: Pixel, a: u32, mode: Blend) -> Pixel {
     let back = dst[3] as u32 * (65025 - a);
     let total = a * 255 + back;
     if total == 0 {
@@ -291,7 +307,14 @@ pub fn over(dst: Pixel, src: Pixel, opacity: u8, mode: Blend) -> Pixel {
 // 一枚の層を、重ねる時に使うタイルにした物。線と粗い点の絵は、元が変わった時だけ描き直す。
 struct Part {
     source: Source,
-    tiles: Tiles,
+    tiles: Arc<Tiles>,
+}
+// 描いていないレイヤーを、一コマごとに写し直さないために見分ける。
+fn same_tiles(a: &Tiles, b: &Tiles) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b)
+            .all(|((i, a), (j, b))| i == j && Arc::ptr_eq(a, b))
 }
 #[derive(PartialEq)]
 enum Source {
@@ -318,7 +341,7 @@ struct Run {
     size: (u32, u32),
     white: bool,
     steps: Vec<Step>,
-    inputs: BTreeMap<u64, Tiles>,
+    inputs: BTreeMap<u64, Arc<Tiles>>,
     flat: Tiles,
     focus: u64,
     backing: BTreeMap<u64, Backing>,
@@ -394,7 +417,7 @@ impl Composite {
                         if let std::collections::btree_map::Entry::Vacant(slot) = inputs.entry(l.id)
                         {
                             if let Some(pixels) = projected(l)? {
-                                slot.insert(Part::tiles_from_pixels(p.size(), pixels));
+                                slot.insert(Part::tiles_from_pixels(p.size(), pixels).into());
                                 continue;
                             }
                             let part = Part::new(
@@ -420,7 +443,7 @@ impl Composite {
                                         }
                                     }
                                 }
-                                slot.insert(transformed);
+                                slot.insert(transformed.into());
                             } else {
                                 slot.insert(part.tiles.clone());
                             }
@@ -466,9 +489,16 @@ impl Part {
                 ["resolution", "filter"].map(|k| l.values.get(k).cloned()),
             ),
             _ => {
-                return Self {
-                    source: Source::Plain,
-                    tiles: l.tiles.clone(),
+                return match old {
+                    Some(old)
+                        if old.source == Source::Plain && same_tiles(&old.tiles, &l.tiles) =>
+                    {
+                        old
+                    }
+                    _ => Self {
+                        source: Source::Plain,
+                        tiles: l.tiles.clone().into(),
+                    },
                 };
             }
         };
@@ -483,7 +513,7 @@ impl Part {
         };
         Self {
             source,
-            tiles: Self::tiles_from_pixels(size, pixels),
+            tiles: Self::tiles_from_pixels(size, pixels).into(),
         }
     }
     fn tiles_from_pixels(size: (u32, u32), pixels: Vec<Pixel>) -> Tiles {
@@ -511,7 +541,7 @@ impl Run {
         size: (u32, u32),
         white: bool,
         steps: Vec<Step>,
-        inputs: BTreeMap<u64, Tiles>,
+        inputs: BTreeMap<u64, Arc<Tiles>>,
         old: Option<Self>,
         only: Option<u64>,
         focus: u64,
@@ -665,7 +695,10 @@ impl Run {
         let mut keys = std::collections::BTreeSet::new();
         let none = Tiles::new();
         for (id, new) in &self.inputs {
-            let old = old.inputs.get(id).unwrap_or(&none);
+            let old = old.inputs.get(id).map_or(&none, |t| &**t);
+            if std::ptr::eq(old, &**new) {
+                continue;
+            }
             let same = |a: &Tiles, k, t| a.get(k).is_some_and(|o| Arc::ptr_eq(o, t));
             keys.extend(new.iter().filter(|(k, t)| !same(old, k, t)).map(|t| *t.0));
             keys.extend(old.keys().filter(|k| !new.contains_key(k)));
@@ -994,6 +1027,23 @@ mod tests {
                     .iter()
                     .filter(|(k, t)| before.get(k).is_some_and(|o| Arc::ptr_eq(o, t)));
                 assert_eq!(kept.count(), before.len() - 1);
+            }
+        }
+    }
+    #[test]
+    fn quick_blend_keeps_every_colour() {
+        for alpha in 0..=255u8 {
+            for opacity in [1, 128, 254, 255] {
+                for v in (0..=255u8).step_by(5) {
+                    for back in [255, 90] {
+                        let (src, dst) = ([v, 255 - v, 7, alpha], [255 - v, v / 2, v, back]);
+                        let a = alpha as u32 * opacity as u32;
+                        assert_eq!(
+                            over(dst, src, opacity, Blend::Normal),
+                            over_any(dst, src, a, Blend::Normal)
+                        );
+                    }
+                }
             }
         }
     }

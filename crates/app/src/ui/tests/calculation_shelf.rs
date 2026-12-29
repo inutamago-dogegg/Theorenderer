@@ -243,3 +243,125 @@ fn paint_shelf_screens() {
     }
     lib.remove(&key).unwrap();
 }
+
+#[test]
+#[ignore = "白紙から棚の式を掛け、絵全体の写し貼りの画面と書き出しを確認する"]
+fn whole_picture_shelf_to_png() {
+    let lib = Library::open().unwrap();
+    let key = lib
+        .save(
+            &Group::paint(
+                "朱色の光".into(),
+                "float4 paint(float2 uv) { return float4(0.75, 0.25, 0.125, 1); }".into(),
+                0.,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let name = lib.read(&key).unwrap().name;
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/paint-stack");
+    fs::create_dir_all(&out).unwrap();
+    for (suffix, size) in [("wide", vec2(1280., 800.)), ("narrow", vec2(860., 600.))] {
+        let path = root();
+        let folder = path.join("灯");
+        let p = Project::new("灯".into(), 128, 96).unwrap();
+        storage::Writer::new(folder.clone())
+            .submit(&p, Mode::Create)
+            .recv()
+            .unwrap()
+            .unwrap();
+        let state = p0::screen_state();
+        let mut app = Studio::new(
+            path.join("config"),
+            path.join("projects"),
+            Some(state.clone()),
+        );
+        app.open(folder.clone());
+        let mut h = Harness::builder()
+            .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+                state,
+            ))
+            .with_size(size)
+            .with_theme(Theme::Light)
+            .with_context_setup(style)
+            .build_ui_state(studio_ui, app);
+        wait(&mut h, |s| {
+            s.doc.as_ref().is_some_and(|d| d.rect.is_positive())
+        });
+        let bounds = Rect::from_min_size(Pos2::ZERO, size);
+        for label in ["効果", "絵全体"] {
+            reveal(&mut h, label, bounds);
+            h.get_by_label(label).click();
+            h.step();
+        }
+        reveal(&mut h, "効果を写す", bounds);
+        for label in ["棚の式", "効果を写す", "効果を貼る"] {
+            assert!(bounds.contains_rect(h.get_by_label(label).rect()));
+        }
+        drain(&h);
+        h.render()
+            .unwrap()
+            .save(out.join(format!("{suffix}.png")))
+            .unwrap();
+        if suffix == "narrow" {
+            continue;
+        }
+        h.get_by_label("棚の式").click();
+        h.step();
+        reveal(&mut h, &name, bounds);
+        h.get_by_label(&name).click();
+        wait(&mut h, |s| {
+            s.doc
+                .as_ref()
+                .unwrap()
+                .editor
+                .project()
+                .items(K::EffectUse)
+                .count()
+                == 1
+        });
+        h.get_by_label("効果を写す").click();
+        h.step();
+        let other = path.join("別の絵");
+        storage::Writer::new(other.clone())
+            .submit(
+                &Project::new("別の絵".into(), 128, 96).unwrap(),
+                Mode::Create,
+            )
+            .recv()
+            .unwrap()
+            .unwrap();
+        idle(&mut h);
+        h.state_mut().open(other.clone());
+        wait(&mut h, |s| {
+            s.doc
+                .as_ref()
+                .is_some_and(|d| d.path == other && d.rect.is_positive())
+        });
+        for label in ["効果", "絵全体", "効果を貼る"] {
+            reveal(&mut h, label, bounds);
+            h.get_by_label(label).click();
+            h.step();
+        }
+        wait(&mut h, |s| {
+            s.doc
+                .as_ref()
+                .unwrap()
+                .editor
+                .project()
+                .items(K::EffectUse)
+                .count()
+                == 1
+        });
+        drawing::save_for_reopen(&mut h);
+        click(&mut h, "書き出す");
+        click(&mut h, "書き出す");
+        wait(&mut h, |s| {
+            s.doc.as_ref().unwrap().export.label() == "書き出し完了"
+        });
+        let png = image::open(exported_still(&other)).unwrap().into_rgba8();
+        assert_eq!(png.get_pixel(20, 20).0, [191, 64, 32, 255]);
+        drain(&h);
+    }
+    lib.remove(&key).unwrap();
+}

@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::transfer::{Inputs, effect_links, remap};
 use Value::{Bool, Number, Ref, Text};
 use eframe::egui::{Button, DragValue};
 use render::effects::{NAMES, kind, stack};
@@ -204,18 +205,11 @@ pub(super) fn choices(d: &Doc, out: &mut commands::Choices, mut objects: Vec<Obj
         }
     }
 }
-pub(super) struct Copied {
+struct Copied {
+    kind: usize,
     usage: Item,
     keys: Vec<theo_core::Key>,
     links: Vec<Item>,
-}
-fn effect_links(p: &Project, id: Obj) -> impl Iterator<Item = &Item> {
-    [(Kind::Wire, "to"), (Kind::Correction, "target")]
-        .into_iter()
-        .flat_map(move |(k, field)| {
-            p.items(k)
-                .filter(move |link| link.address(field).is_ok_and(|a| a.0 == id))
-        })
 }
 fn copy_stack(p: &Project, owner: Obj) -> Vec<Copied> {
     stack(p, owner)
@@ -229,6 +223,7 @@ fn copy_stack(p: &Project, owner: Obj) -> Vec<Copied> {
                 .cloned()
                 .collect();
             Copied {
+                kind: kind(p, i).unwrap_or(usize::MAX),
                 usage: i.clone(),
                 keys,
                 links,
@@ -236,21 +231,38 @@ fn copy_stack(p: &Project, owner: Obj) -> Vec<Copied> {
         })
         .collect()
 }
-fn paste_stack(p: &Project, owners: &[Obj], copied: &[Copied]) -> Vec<Op> {
+#[cfg(test)]
+mod transfer_tests;
+
+fn paste_stack(p: &Project, owners: &[Obj], copied: &[Copied], inputs: Option<&Inputs>) -> Vec<Op> {
     let mut ops = vec![];
+    let mut ids = HashMap::new();
+    if let Some(inputs) = inputs {
+        if !inputs.fits(p, owners) || owners.is_empty() {
+            return vec![];
+        }
+        inputs.bind_points(&mut ids, owners[0]);
+        inputs.place(p, &mut ids, &mut ops);
+    }
     let mut usage = p.next_id(Kind::EffectUse);
     let mut wire = p.next_id(Kind::Wire);
+    wire.1 += ids.keys().filter(|id| id.0 == Kind::Wire).count() as u64;
     let mut correction = p.next_id(Kind::Correction);
+    correction.1 += ids.keys().filter(|id| id.0 == Kind::Correction).count() as u64;
     for &owner in owners {
         let existing = stack(p, owner);
         let mut order = existing.last().map_or(0, |e| e.order.saturating_add(1));
         for c in copied {
-            let Some(k) = kind(p, &c.usage) else { continue };
-            if c.usage.stage != Some(p.selected_stage()) || !render::effects::supports(owner, k) {
+            let k = c.kind;
+            if k == usize::MAX || !render::effects::supports(owner, k) {
                 continue;
             }
             let mut item = c.usage.clone();
-            if let Some(old) = existing.iter().find(|e| kind(p, e) == Some(k)) {
+            item.stage = Some(p.selected_stage());
+            remap(&mut item, &ids);
+            if (inputs.is_none() || k < render::effects::PAINT)
+                && let Some(old) = existing.iter().find(|e| kind(p, e) == Some(k))
+            {
                 ops.extend(remove_effect(p, &[old.id]));
                 item.order = old.order;
             } else {
@@ -268,11 +280,23 @@ fn paste_stack(p: &Project, owners: &[Obj], copied: &[Copied]) -> Vec<Op> {
             } else {
                 "object"
             };
-            item.values.insert(field.into(), Ref(Some(owner)));
+            if owner.0 != Kind::Stage {
+                item.values.insert(field.into(), Ref(Some(owner)));
+            }
+            if k >= render::effects::PAINT {
+                let phase = if owner.0 == Kind::Object {
+                    "surface"
+                } else {
+                    "image"
+                };
+                item.values
+                    .insert("phase".into(), Value::Choice(phase.into()));
+            }
             ops.push(Op::Create(item));
             let mut targets = HashMap::from([(c.usage.id, id)]);
             for link in &c.links {
                 let mut link = link.clone();
+                remap(&mut link, &ids);
                 let (next, field) = if link.id.0 == Kind::Wire {
                     (&mut wire, "to")
                 } else {
@@ -298,32 +322,70 @@ fn paste_stack(p: &Project, owners: &[Obj], copied: &[Copied]) -> Vec<Op> {
     ops
 }
 pub(super) fn clipboard(d: &mut Doc, ui: &mut Ui) {
-    let p = d.editor.project();
     let owners: Vec<_> = d
         .selection()
         .into_iter()
         .filter(|id| matches!(id.0, Kind::Layer | Kind::Object))
         .collect();
+    stack_menu(d, ui, &owners);
+}
+
+fn stack_menu(d: &mut Doc, ui: &mut Ui, owners: &[Obj]) {
     let Some(&owner) = owners.first() else { return };
+    let p = d.editor.project();
+    let key = eframe::egui::Id::unique("effect-stack");
     if ui
         .add_enabled(!stack(p, owner).is_empty(), Button::new("効果を写す"))
         .clicked()
     {
-        d.state.scene.copied_effects = copy_stack(p, owner);
-        ui.close();
+        let copied = copy_stack(p, owner);
+        let inputs = Inputs::capture(
+            p,
+            copied
+                .iter()
+                .flat_map(|c| std::iter::once(&c.usage).chain(&c.links)),
+            &[],
+        );
+        let clip = std::sync::Arc::new((p.project_id.clone(), copied, inputs));
+        ui.ctx().data_mut(|data| data.insert_temp(key, clip));
+        if owner.0 != Kind::Stage {
+            ui.close();
+        }
     }
-    let copied = &d.state.scene.copied_effects;
-    let enabled = copied.iter().any(|c| {
-        c.usage.stage == Some(p.selected_stage())
-            && kind(p, &c.usage)
-                .is_some_and(|k| owners.iter().any(|&o| render::effects::supports(o, k)))
+    type Clip = std::sync::Arc<(String, Vec<Copied>, Inputs)>;
+    let clip = ui.ctx().data(|data| data.get_temp::<Clip>(key));
+    let available = clip.as_deref().filter(|(project_id, copied, inputs)| {
+        let fixed = p.fixed();
+        let local = project_id == &p.project_id
+            && copied
+                .iter()
+                .all(|c| c.usage.stage == Some(p.selected_stage()));
+        !copied.is_empty()
+            && owners.iter().all(|o| !fixed.contains(o))
+            && (local || inputs.fits(p, owners))
+            && copied.iter().all(|c| {
+                c.kind != usize::MAX && owners.iter().all(|&o| render::effects::supports(o, c.kind))
+            })
     });
-    if ui.add_enabled(enabled, Button::new("効果を貼る")).clicked() {
-        let ops = paste_stack(p, &owners, copied);
+    if ui
+        .add_enabled(available.is_some(), Button::new("効果を貼る"))
+        .clicked()
+        && let Some((project_id, copied, inputs)) = available
+    {
+        let foreign =
+            project_id != &p.project_id || copied[0].usage.stage != Some(p.selected_stage());
+        if foreign && let Err(e) = inputs.check_paint() {
+            d.error = e;
+            return;
+        }
+        let ops = paste_stack(p, owners, copied, foreign.then_some(inputs));
         finish(d, ops, None, None);
-        ui.close();
+        if owner.0 != Kind::Stage {
+            ui.close();
+        }
     }
 }
+
 pub(super) fn paint_fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
     let p = d.editor.project();
     let Some(Text(source)) = ids
@@ -414,6 +476,9 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
         }
     }
     super::super::calculations::paint_menu(d, ui, &owners);
+    if owners == [stage] {
+        ui.horizontal_wrapped(|ui| stack_menu(d, ui, &owners));
+    }
     let mut action = vec![];
     let mut hover = None;
 
@@ -605,7 +670,8 @@ fn paste_preserves_animated_strength_and_undo_leaves_source() {
     ))])
     .unwrap();
     let copied = copy_stack(e.project(), src);
-    e.manual(paste_stack(e.project(), &[dst], &copied)).unwrap();
+    e.manual(paste_stack(e.project(), &[dst], &copied, None))
+        .unwrap();
     let b = stack(e.project(), dst)[0].id.at("strength");
     assert_eq!(e.project().keys(&b)[0].value, Number(0.25));
     assert_ne!(e.project().keys(&b)[0].id, e.project().keys(&a)[0].id);
@@ -677,7 +743,7 @@ fn paste_replaces_animation_and_calculation_on_selected_objects_in_one_undo() {
     ])
     .unwrap();
     let copied = copy_stack(e.project(), src);
-    e.manual(paste_stack(e.project(), &[first, second], &copied))
+    e.manual(paste_stack(e.project(), &[first, second], &copied, None))
         .unwrap();
     let p = e.project();
     assert_eq!(stack(p, first).len(), 2);

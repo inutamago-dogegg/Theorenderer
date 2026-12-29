@@ -1631,3 +1631,153 @@ fn switch_shape_on_a_frame_keep_the_path_and_export() {
         check_motion_variant(&mut h, 0.5);
     }
 }
+
+#[test]
+fn retouch_ball_on_path_then_reopen_and_export() {
+    let root = root();
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/retouch");
+    fs::create_dir_all(&out).unwrap();
+    for (w, height) in [(1280., 800.), (860., 600.)] {
+        let state = p0::screen_state();
+        let mut app = Studio::new(
+            root.join(format!("config{w}")),
+            root.clone(),
+            Some(state.clone()),
+        );
+        let dir = root.join(format!("球{w}"));
+        let mut d = Doc::new(
+            dir.clone(),
+            Project::new("球".into(), 160, 100).unwrap(),
+            false,
+        );
+        let id = Target(Kind::Object, 1);
+        let stage = d.editor.project().selected_stage();
+        ball_scene(&mut d, id, stage);
+        let y = id.at("position.y");
+        let mut point = theo_core::Key::new(0, y.clone(), 0.0.into(), Value::Number(0.));
+        point.accent = Some(Box::new(theo_core::Accent {
+            amounts: [Some(3.), None, None, Some(1.)],
+            ..Default::default()
+        }));
+        d.editor.manual(vec![Op::PutKey(point)]).unwrap();
+        let t = 0.3;
+        if w < 1000. {
+            let point = d.editor.project().retouch(&y, t.into(), 1., 0.2).unwrap();
+            d.editor.manual(vec![Op::PutKey(point)]).unwrap();
+        }
+        storage::Writer::new(dir.clone())
+            .submit(d.editor.project(), Mode::Create)
+            .recv()
+            .unwrap()
+            .unwrap();
+        app.open(dir);
+        app.doc.as_mut().unwrap().select([id]);
+        let mut h = Harness::builder()
+            .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+                state.clone(),
+            ))
+            .with_theme(Theme::Light)
+            .with_context_setup(style)
+            .with_size(vec2(w, height))
+            .build_ui_state(studio_ui, app);
+        h.run_steps(3);
+        click(&mut h, "タイムライン");
+        click(&mut h, "移動経路");
+        crate::ui::motion::seek(h.state_mut().doc.as_mut().unwrap(), t);
+        h.step();
+        let value = |h: &H| {
+            doc(h)
+                .editor
+                .project()
+                .animated_at(&y, t.into())
+                .unwrap()
+                .number()
+                .unwrap()
+        };
+        if w > 1000. {
+            let initial = value(&h);
+            let rect = doc(&h).rect;
+            // 8 m離れたカメラの画角は45度。
+            let unit = rect.height() / (16. * 22.5_f32.to_radians().tan());
+            let at = rect.center() - vec2(0., initial as f32 * unit);
+            drag(&mut h, at, at - vec2(0., unit));
+            assert!((value(&h) - initial - 1.).abs() < 0.01, "{}", doc(&h).error);
+        }
+        let mark = h.get_by_label("手直し").rect();
+        assert!(mark.left() >= 0. && mark.right() <= w && mark.bottom() <= height);
+        crate::ui::motion::seek(h.state_mut().doc.as_mut().unwrap(), 0.);
+        h.step();
+        click(&mut h, "手直し");
+        assert!((doc(&h).editor.project().workspace.time - t).abs() < 1e-7);
+        h.state_mut().doc.as_mut().unwrap().saved_at = "2026/01/01 09:00".into();
+        h.hover_at(pos2(1., 1.));
+        h.step();
+        drain(&h);
+        h.render()
+            .unwrap()
+            .save(out.join(format!("retouch-{w}.png")))
+            .unwrap();
+        if w < 1000. {
+            continue;
+        }
+        let span = |h: &H| {
+            doc(h).editor.project().keys(&y)[0]
+                .accent
+                .as_ref()
+                .unwrap()
+                .spans[0]
+        };
+        let original = span(&h);
+        let edge = h
+            .get_all_by_label("つなぐ長さ")
+            .map(|node| node.rect().center())
+            .find(|at| at.x > mark.center().x)
+            .unwrap();
+        drag(&mut h, edge, edge + vec2(24., 0.));
+        assert!(span(&h).1 > original.1);
+        ctrl(&mut h, Key::Z);
+        assert_eq!(span(&h), original);
+        drag(&mut h, mark.center(), mark.center() + vec2(40., 0.));
+        assert!(span(&h).0 > original.0);
+        ctrl(&mut h, Key::Z);
+        assert_eq!(span(&h), original);
+        click(&mut h, "手直し");
+        let renderer = render::Renderer::new().unwrap();
+        let p = doc(&h).editor.project();
+        let expected = renderer.frame(p, t).unwrap();
+        for frame in 0..=9 {
+            let picture = renderer.frame(p, f64::from(frame) / 30.).unwrap();
+            if frame == 9 {
+                assert!(picture == expected);
+            }
+        }
+        ctrl(&mut h, Key::C);
+        key(&mut h, Key::ArrowRight);
+        ctrl(&mut h, Key::V);
+        let count = |h: &H| {
+            doc(h).editor.project().keys(&y)[0]
+                .accent
+                .as_ref()
+                .unwrap()
+                .fixes
+                .len()
+        };
+        assert_eq!(count(&h), 2);
+        key(&mut h, Key::Delete);
+        assert_eq!(count(&h), 1);
+        ctrl(&mut h, Key::Z);
+        assert_eq!(count(&h), 2);
+        ctrl(&mut h, Key::Y);
+        assert_eq!(count(&h), 1);
+        drawing::save_for_reopen(&mut h);
+        let saved = storage::open(&doc(&h).path).unwrap();
+        let png = render::png(&saved, t).unwrap();
+        assert!(
+            image::load_from_memory(&png)
+                .unwrap()
+                .into_rgba8()
+                .into_raw()
+                == expected
+        );
+    }
+}

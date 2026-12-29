@@ -61,9 +61,15 @@ impl Variant {
             let count = needed.len();
             let mut refs = Set::new();
             let mut addresses = Set::new();
+            // 位置は先行する移動の後の番号。途中だけを採って別のレイヤーを動かさない。
+            let mut follows_move = false;
+            let mut follows_layer = false;
             for (k, op) in self.batch.ops.iter().rev() {
                 let id = op.target(&self.base)?;
-                let depends = refs.contains(&id)
+                let depends = (self.batch.origin == Origin::Ai
+                    && ((follows_move && matches!(op, Op::Move(Id(Kind::Layer, _), ..)))
+                        || (follows_layer && matches!(op, Op::Layer(..)))))
+                    || refs.contains(&id)
                     || match op {
                         Op::Set(a, _) | Op::Clear(a) => addresses.contains(a),
                         _ => false,
@@ -89,9 +95,23 @@ impl Variant {
                         addresses.insert(key.addr());
                         refs.extend(key.value.refs());
                     }
-                    Op::Move(_, parent, _) => refs.extend(parent),
+                    Op::Move(_, parent, _) => {
+                        follows_move |= id.0 == Kind::Layer;
+                        refs.extend(parent);
+                    }
                     Op::Layer(l, _) => {
+                        follows_layer = true;
                         refs.insert(l.stage);
+                        if matches!(l.values.get("panel_kind"),Some(Value::Text(kind)) if kind=="row")
+                        {
+                            for (n, child) in &self.batch.ops {
+                                if matches!(child,Op::Layer(layer,_) if layer.parent == Some(id))
+                                    && !self.accepted(*n)
+                                {
+                                    needed.insert(*n);
+                                }
+                            }
+                        }
                         refs.extend(l.parent);
                         refs.extend(l.mask);
                         refs.extend(l.values.values().flat_map(Value::refs));
@@ -172,7 +192,21 @@ impl Variant {
                 current.item(id).is_ok() || i.values.values().flat_map(Value::refs).any(changed)
             }
             Op::Layer(l, _) => current.layer(l.uid()).is_ok(),
-            Op::Move(_, parent, _) => changed(id) || parent.is_some_and(changed),
+            Op::Move(_, parent, _) => {
+                changed(id)
+                    || parent.is_some_and(changed)
+                    || (id.0 == Kind::Layer
+                        && self.batch.origin == Origin::Ai
+                        && current
+                            .layers()
+                            .iter()
+                            .map(|l| (l.uid(), l.parent, l.fixed, l.clip))
+                            .ne(self
+                                .base
+                                .layers()
+                                .iter()
+                                .map(|l| (l.uid(), l.parent, l.fixed, l.clip))))
+            }
             Op::Remove(_) => changed(id),
         };
         Ok(conflict)

@@ -17,7 +17,7 @@ enum Event {
     Progress(ai::Progress),
     Done(Result<ai::Answer, ai::Failure>),
 }
-const SCOPES: [(bool, &str); 2] = [(false, "選んだ物"), (true, "舞台全体")];
+const SCOPES: [(bool, &str); 2] = [(false, "選んだ物"), (true, "キャンバス全体")];
 const ADOPTION: [(bool, &str); 2] = [(false, "確かめてから採用"), (true, "自動で本編に採用")];
 const THREADS: [&str; 3] = ["一回限り", "新しく始める", "前の続き"];
 const OPTIONS: &str = "送る物を選ぶ";

@@ -90,7 +90,7 @@ history の Files は文字列名から文字列への表（theocore/shared.rs:2
 
 **素材(動画、GLBなど)は写さず、今の `assets/` を指す。** 掃除は `assets` を消さない(parts.rs の collect)。消えるのは書き出しの画面の「使っていない素材を見る」から「退避した素材」へ移す時だけなので、`Editor::loose_assets` の使用中の表に履歴の分を足す。写すと、大きな動画が二重になる。
 
-1. 作品直下に専用の history と history-data を置く案。世代名やパック名を使わない。検証済みの Project から、作品ID、形式、舞台、動き、案とその元絵を含む文字部品、位置から照合値・長さ・種類への対応表を作る。素材は照合値だけを記す。世代番号や表示倍率だけで別時点にしない。資料の棚やパソコンの場所には頼らない。原会話、接続鍵、端末固有の配置は除く。
+1. 作品直下に専用の history と history-data を置く案。世代名やパック名を使わない。検証済みの Project から、作品ID、形式、キャンバス、動き、案とその元絵を含む文字部品、位置から照合値・長さ・種類への対応表を作る。素材は照合値だけを記す。世代番号や表示倍率だけで別時点にしない。資料の棚やパソコンの場所には頼らない。原会話、接続鍵、端末固有の配置は除く。
 2. Writer と直列に、実体を一時書き込み、照合して公開してから時点を記録。通常保存の成否と履歴の成否を別に知らせる。通常保存の掃除より前に必要な実体を確保する。履歴作成に失敗したら「作品は保存しました。前の形は残せませんでした」。戻す前の控えを作れない時は交換を中止。
 3. 間引き後、全枝の残存時点・復元処理中・閲覧中の参照を同じ排他区間で集める。欠損、未知形式、読み取り失敗が一つでもあれば削除しない。専用領域の管理対象で未参照と確認できた実体だけを消す。今の「複製」は作品のフォルダを丸ごと写すので、何もしないと履歴も写る(storage/duplicate.rs)。履歴を写さず複製した時の絵から始める案と、写す案がある(第5節)。
 
@@ -102,7 +102,7 @@ history の Files は文字列名から文字列への表（theocore/shared.rs:2
 
 一覧は History::reader と Reader::list。選ぶだけなら Reader::read から別の Project を組み立て、全参照・内容・形式を検査する。欠けた時点には「この時点は読めません」。今の絵を代用しない。閉じれば元の選択・再生位置・未保存状態のまま。
 
-**左右に並べる画面は使い回せる。** Pictures::update は二つの Project と時刻を受け、Pictures::show に同じ倍率と位置で渡せる（compare/pictures.rs:66–100,119,163、compare.rs:284–293）。今の案IDと版を使う描画の識別子に時点IDと現作品版を含め、選び直す前の応答は捨てる。同じ舞台・時刻がない場合は差を示し、別の舞台を同じものとして並べない。案の操作番号を必要とする compare.rs:267–280 と changes は共用しない。
+**左右に並べる画面は使い回せる。** Pictures::update は二つの Project と時刻を受け、Pictures::show に同じ倍率と位置で渡せる（compare/pictures.rs:66–100,119,163、compare.rs:284–293）。今の案IDと版を使う描画の識別子に時点IDと現作品版を含め、選び直す前の応答は捨てる。同じキャンバス・時刻がない場合は差を示し、別のキャンバスを同じものとして並べない。案の操作番号を必要とする compare.rs:267–280 と changes は共用しない。
 
 「作品をこの版に戻す」で現在版を再照合し、History::prepare → 発行済みIDの上限を引き継いだ復元候補を新しい続きとして Prepared::state と一緒に公開 → Editor::restore で一度交換 → Prepared::done。公開までは編集を止め、失敗なら交換しない。公開後の中断は次の open で状態を照合して完了し、二重に戻さない。過去の世代番号や作品版は再利用しない。Ctrl+S までは保存版を維持する。
 
@@ -163,13 +163,13 @@ history の Files は文字列名から文字列への表（theocore/shared.rs:2
 
 **変更の言葉は、アプリの中のAIと同じにする。** crates/assist の Request は、範囲、固定、待つ間に手で変えた所との衝突を調べてから propose する(reply.rs の Request::propose)。外からの依頼も同じ入口へ渡せば、検査が二つに分かれない。下の Op は中で使う形で、外へそのままは見せない。今の Request は画面の依頼文を前提に作るので、文なしで作れる入口が要る。
 
-各行を Tool::operations の Operation にし、日本語の説明、入力の JSON Schema、Kind、undoable、destructive を一度定義する。変更は共通で base、request、mode、calls を受ける。base は接続世代と作品版に結び付け、時刻・舞台・選択IDは依頼時のものを保持。Addr は種類付きIDと固定項目名（model.rs:64）。型・単位・範囲は fields_for、lookup、Field::check、現在値は Project::read_value から得る。
+各行を Tool::operations の Operation にし、日本語の説明、入力の JSON Schema、Kind、undoable、destructive を一度定義する。変更は共通で base、request、mode、calls を受ける。base は接続世代と作品版に結び付け、時刻・キャンバス・選択IDは依頼時のものを保持。Addr は種類付きIDと固定項目名（model.rs:64）。型・単位・範囲は fields_for、lookup、Field::check、現在値は Project::read_value から得る。
 
 |名前|種別|入力|戻せるか|返す物|
 |---|---|---|---|---|
-|inspect_selection|読取|今の選択、または許可済みID|対象外|base、舞台、時刻、選択ID、固定、許可内の依存先|
+|inspect_selection|読取|今の選択、または許可済みID|対象外|base、キャンバス、時刻、選択ID、固定、許可内の依存先|
 |read_fields|読取|IDまたは Addr の列|対象外|住所、値、型、単位、範囲、キーを置けるか|
-|render_preview（今の絵を一枚見る）|読取|base、舞台、時刻、省略時は今のコマ、希望長辺|対象外|画像、実寸、版、描画時刻、表示範囲|
+|render_preview（今の絵を一枚見る）|読取|base、キャンバス、時刻、省略時は今のコマ、希望長辺|対象外|画像、実寸、版、描画時刻、表示範囲|
 |compare_variants|読取|案ID、base、時刻|対象外|許可内の差、操作番号、依存、競合、試写の可否|
 |create_variant|変更|案名、対象、試作上限、Op 列|一回|案ID、元の版、確認待ち。常に案だけ|
 |apply_changes|変更|対象、番号付き Op 列。値は Set(Addr,値)・Clear、動きは PutKey・DropKey 等|一回|確認待ちの案IDまたは許可済み反映の新版、変更行|
