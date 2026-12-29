@@ -122,7 +122,10 @@ jobs:
       - name: Clippy
         if: ${{ !cancelled() && !startsWith(matrix.os, 'windows-') }}
         shell: bash
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | tee target/clippy.log
+        run: |
+          cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | tee target/clippy.log
+          # 実際の窓を動かす道具は、ふだんの組み立てに入らない。
+          cargo clippy -p theorenderer --features replay --locked -- -D warnings 2>&1 | tee -a target/clippy.log
       - name: 全試験と固定作品の出力
         if: ${{ !cancelled() }}
         env:

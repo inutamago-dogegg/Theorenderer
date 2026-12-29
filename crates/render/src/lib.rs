@@ -51,21 +51,6 @@ pub fn is_warp(adapter: &Adapter) -> bool {
         && info.device_type == DeviceType::Cpu
         && info.name == "Microsoft Basic Render Driver"
 }
-#[derive(Clone, Copy)]
-enum Target {
-    Pixels,
-    Buffer,
-    Screen(Option<u64>),
-}
-
-struct DisplayImage {
-    slot: Option<u64>,
-    alpha: u8,
-    pixels: Buffer,
-    texture: Texture,
-    copied: u64,
-}
-
 struct Cached {
     texture: Texture,
     tiles: Tiles,
@@ -214,7 +199,7 @@ impl Renderer {
         Some(self.pixels(project, project.selected_stage(), time.into()))
     }
     fn pixels(&self, project: &Project, stage: Id, time: Time) -> Result<Vec<u8>> {
-        let result = self.compose(project, stage, time, Target::Pixels, false, None)?;
+        let result = self.compose(project, stage, time, false, false, None)?;
         self.read_pixels(&result)
     }
     /// 選択用の描画結果を通常の画面のキャッシュに戻さない。
@@ -273,14 +258,7 @@ impl Renderer {
                 .value = Value::Bool(true);
         }
         let _turn = order::background(self.cpu);
-        let result = self.compose(
-            &p,
-            stage,
-            time,
-            Target::Pixels,
-            false,
-            Some((&frame, &layers)),
-        )?;
+        let result = self.compose(&p, stage, time, false, false, Some((&frame, &layers)))?;
         self.read_pixels(&result)
     }
     fn read_pixels(&self, result: &Buffer) -> Result<Vec<u8>> {
@@ -316,7 +294,7 @@ impl Renderer {
             project,
             project.selected_stage(),
             time.into(),
-            Target::Buffer,
+            true,
             false,
             None,
         )
@@ -335,7 +313,7 @@ impl Renderer {
         draft: bool,
     ) -> Result<Texture> {
         let _turn = order::background(self.cpu);
-        self.texture(project, stage, time, draft, None)
+        self.texture(project, stage, time, draft)
     }
     pub fn try_screen(&self, project: &Project, draft: bool) -> Option<Result<Texture>> {
         let _turn = order::screen(self.cpu)?;
@@ -344,62 +322,48 @@ impl Renderer {
             project.selected_stage(),
             project.workspace.time.into(),
             draft,
-            None,
         ))
     }
-    /// 新しい表示先には専用の絵を作り、登録後に画面の番号を受け取る。
-    pub fn bind_screen(&self, texture: &Texture, slot: u64) {
-        if let Some(display) = &mut self.images.borrow_mut().display
-            && display.slot.is_none()
-            && &display.texture == texture
-        {
-            display.slot = Some(slot);
-        }
-    }
-
-    /// 同じ番号の画面だけを更新する。初回は None で作り、bind_screen で登録する。
-    pub fn try_screen_for(
-        &self,
-        project: &Project,
-        draft: bool,
-        slot: Option<u64>,
-    ) -> Option<Result<Texture>> {
-        let _turn = order::screen(self.cpu)?;
-        if slot.is_none() {
-            self.images.borrow_mut().display = None;
-        }
-        Some(self.texture(
-            project,
-            project.selected_stage(),
-            project.workspace.time.into(),
-            draft,
-            slot,
-        ))
-    }
-    fn texture(
-        &self,
-        project: &Project,
-        stage: Id,
-        time: Time,
-        draft: bool,
-        slot: Option<u64>,
-    ) -> Result<Texture> {
-        self.compose(project, stage, time, Target::Screen(slot), draft, None)?;
-        Ok(self
-            .images
-            .borrow()
-            .display
-            .as_ref()
-            .unwrap()
-            .texture
-            .clone())
+    fn texture(&self, project: &Project, stage: Id, time: Time, draft: bool) -> Result<Texture> {
+        let result = self.compose(project, stage, time, true, draft, None)?;
+        let (width, height) = project.stage_size(stage);
+        let tex = self.device.create_texture(&TextureDescriptor {
+            label: None,
+            size: Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8Unorm,
+            usage: TextureUsages::TEXTURE_BINDING
+                | TextureUsages::COPY_DST
+                | TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_buffer_to_texture(
+            TexelCopyBufferInfo {
+                buffer: &result,
+                layout: TexelCopyBufferLayout {
+                    bytes_per_row: Some(width.next_multiple_of(64) * 4),
+                    ..Default::default()
+                },
+            },
+            tex.as_image_copy(),
+            tex.size(),
+        );
+        self.queue.submit([enc.finish()]);
+        Ok(tex)
     }
     fn compose(
         &self,
         project: &Project,
         stage: Id,
         time: Time,
-        target: Target,
+        screen: bool,
         draft: bool,
         selection: Option<(&theo_core::Frame, &[Id])>,
     ) -> Result<Buffer> {
@@ -407,7 +371,7 @@ impl Renderer {
             .layers_in(stage)
             .any(|l| l.visible && l.stage_source().is_some())
         {
-            return self.compose_flat(project, stage, time, target, draft, selection);
+            return self.compose_flat(project, stage, time, screen, draft, selection);
         }
         // 同じキャンバスでも、途中のキャンバスが止まった時刻ごとに別の絵になる。
         let mut pictures = std::collections::BTreeMap::new();
@@ -444,9 +408,9 @@ impl Renderer {
                 p.set_stage_pixels(layer, std::sync::Arc::clone(image));
             }
             if id == stage {
-                return self.compose_flat(&p, id, at, target, draft, selection);
+                return self.compose_flat(&p, id, at, screen, draft, selection);
             }
-            let result = self.compose_flat(&p, id, at, Target::Pixels, draft, None)?;
+            let result = self.compose_flat(&p, id, at, false, draft, None)?;
             pictures.insert(key, std::sync::Arc::new(self.read_pixels(&result)?));
         }
         Err(Error::other("キャンバスを確認してください。"))
@@ -457,7 +421,7 @@ impl Renderer {
         project: &Project,
         stage: Id,
         time: Time,
-        target: Target,
+        screen: bool,
         draft: bool,
         selection: Option<(&theo_core::Frame, &[Id])>,
     ) -> Result<Buffer> {
@@ -474,7 +438,6 @@ impl Renderer {
         let (width, height) = project.stage_size(stage);
         let d = &self.device;
         let q = &self.queue;
-        let screen = !matches!(target, Target::Pixels);
         let stride = if screen {
             width
                 .checked_next_multiple_of(64)
@@ -724,7 +687,7 @@ impl Renderer {
                         &isolated,
                         stage,
                         time,
-                        Target::Pixels,
+                        false,
                         draft,
                         Some((frame, &ids)),
                     )?;
@@ -933,15 +896,18 @@ impl Renderer {
         if let Some(metrics) = &mut work {
             metrics.changed.extend(changed.iter().copied());
         }
+        #[cfg(feature = "replay")]
         let branch;
         let result = if reuse == steps.len()
             && reuse == images.steps.len()
             && let Some(out) = images.output.take()
         {
-            branch = "reuse";
+            #[cfg(feature = "replay")]
+            {
+                branch = "reuse";
+            }
             out
         } else if !filtered
-            && local_change
             && !changed.is_empty()
             && steps.iter().all(|s| s.key.is_empty())
             && steps == images.steps
@@ -949,7 +915,10 @@ impl Renderer {
             && let Some(out) = images.output.take()
         {
             // 層順・濃さ・追加描画が同じなら、消したタイルも含めてその範囲だけを重ね直す。
-            branch = "tiles";
+            #[cfg(feature = "replay")]
+            {
+                branch = "tiles";
+            }
             // 各位置は独立。背景から層順に、同じ入力のまま位置だけを切り替える。
             let pitch = limits.min_uniform_buffer_offset_alignment.max(32) as usize;
             let mut bytes = vec![0; pitch * changed.len()];
@@ -981,7 +950,10 @@ impl Renderer {
             drop(pass);
             out
         } else {
-            branch = "full";
+            #[cfg(feature = "replay")]
+            {
+                branch = "full";
+            }
             let result = allocate();
             let partial = local_change
                 && windows > 0
@@ -1113,18 +1085,14 @@ impl Renderer {
         images.steps = steps;
         images.sources = sources;
         images.output = Some(result.clone());
-
+        self.images.replace(images);
         // 合成した一枚にだけ掛ける。再利用する元の絵には書き込まない。
         let alpha = if selection.is_some_and(|(_, ids)| ids.contains(&stage)) {
             255
         } else {
             (project.fade_alpha(frame, None) * 255.).round() as u8
         };
-        let previous = images.display.take().filter(|old| {
-            matches!(target, Target::Screen(slot) if slot == old.slot) && old.alpha == alpha
-        });
-        let unchanged = branch == "reuse" && previous.is_some();
-        let result = if alpha < 255 && !unchanged {
+        let result = if alpha < 255 {
             let tex = create().texture;
             nodes::copy_frame(&mut enc, &result, &tex, stride);
             let faded = allocate();
@@ -1134,104 +1102,14 @@ impl Renderer {
         } else {
             result
         };
-        let result = match target {
-            Target::Pixels => result,
-            Target::Buffer => {
-                // 呼び出し元が後から読むバッファは次のコマと共有しない。
-                let out = allocate();
-                enc.copy_buffer_to_buffer(&result, 0, &out, 0, size);
-                dispatch(&mut enc, &out, &base, 0, 2, &[]);
-                out
-            }
-            Target::Screen(slot) => {
-                // 比較用の写しは固定する。同じ表示先の更新は同じキューで順に行う。
-                let partial =
-                    branch == "tiles" && slot.is_some() && previous.is_some() && alpha == 255;
-                let mut display = previous
-                    .filter(|_| unchanged || partial)
-                    .unwrap_or_else(|| DisplayImage {
-                        slot,
-                        alpha,
-                        pixels: allocate(),
-                        texture: self.device.create_texture(&TextureDescriptor {
-                            label: None,
-                            size: Extent3d {
-                                width,
-                                height,
-                                depth_or_array_layers: 1,
-                            },
-                            mip_level_count: 1,
-                            sample_count: 1,
-                            dimension: TextureDimension::D2,
-                            format: TextureFormat::Rgba8Unorm,
-                            usage: TextureUsages::TEXTURE_BINDING
-                                | TextureUsages::COPY_DST
-                                | TextureUsages::COPY_SRC,
-                            view_formats: &[],
-                        }),
-                        copied: 0,
-                    });
-                display.copied = 0;
-                let out = &display.pixels;
-                let transfer = |enc: &mut CommandEncoder, x, y, w, h| {
-                    let mut dst = display.texture.as_image_copy();
-                    dst.origin = Origin3d { x, y, z: 0 };
-                    enc.copy_buffer_to_texture(
-                        TexelCopyBufferInfo {
-                            buffer: out,
-                            layout: TexelCopyBufferLayout {
-                                offset: (u64::from(y) * u64::from(stride) + u64::from(x)) * 4,
-                                bytes_per_row: Some(stride * 4),
-                                ..Default::default()
-                            },
-                        },
-                        dst,
-                        Extent3d {
-                            width: w,
-                            height: h,
-                            depth_or_array_layers: 1,
-                        },
-                    );
-                    u64::from(w) * u64::from(h) * 4
-                };
-                if partial {
-                    for &tile in &changed {
-                        let x = tile as u32 * SIDE;
-                        let y = (tile >> 32) as u32 * SIDE;
-                        let w = SIDE.min(width - x);
-                        let h = SIDE.min(height - y);
-                        for row in y..y + h {
-                            let offset = (u64::from(row) * u64::from(stride) + u64::from(x)) * 4;
-                            let bytes = u64::from(w) * 4;
-                            enc.copy_buffer_to_buffer(&result, offset, out, offset, bytes);
-                            display.copied += bytes;
-                        }
-                        let mut params = parameters(0, 2, &[]);
-                        params[12..16].copy_from_slice(&(x | (y << 16)).to_le_bytes());
-                        let group = bind(&params, &base, out);
-                        let mut pass = enc.begin_compute_pass(&Default::default());
-                        pass.set_pipeline(&self.pipeline);
-                        pass.set_bind_group(0, &group, &[0]);
-                        pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
-                        #[cfg(feature = "replay")]
-                        if measuring.is_some() {
-                            dispatches.set(dispatches.get() + 1);
-                        }
-                        drop(pass);
-                        display.copied += transfer(&mut enc, x, y, w, h);
-                    }
-                } else if !unchanged {
-                    enc.copy_buffer_to_buffer(&result, 0, out, 0, size);
-                    dispatch(&mut enc, out, &base, 0, 2, &[]);
-                    display.copied += transfer(&mut enc, 0, 0, width, height);
-                    display.copied += size;
-                }
-                let pixels = display.pixels.clone();
-                images.display = Some(display);
-                pixels
-            }
+        let result = if screen {
+            let out = allocate();
+            enc.copy_buffer_to_buffer(&result, 0, &out, 0, size);
+            dispatch(&mut enc, &out, &base, 0, 2, &[]);
+            out
+        } else {
+            result
         };
-        self.images.replace(images);
         #[cfg(feature = "replay")]
         if let Some(stamp) = work.as_ref().and_then(|w| w.timestamp.as_ref()) {
             stamp.end(d, &mut enc);
@@ -1390,131 +1268,6 @@ mod tests {
             }
         }
     }
-    fn read_texture(r: &Renderer, tex: &Texture) -> Vec<u8> {
-        let pitch = tex.width().next_multiple_of(64) * 4;
-        let buf = r.device.create_buffer(&BufferDescriptor {
-            label: None,
-            size: u64::from(pitch) * u64::from(tex.height()),
-            usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut enc = r.device.create_command_encoder(&Default::default());
-        enc.copy_texture_to_buffer(
-            tex.as_image_copy(),
-            TexelCopyBufferInfo {
-                buffer: &buf,
-                layout: TexelCopyBufferLayout {
-                    bytes_per_row: Some(pitch),
-                    ..Default::default()
-                },
-            },
-            tex.size(),
-        );
-        r.queue.submit([enc.finish()]);
-        buf.slice(..).map_async(MapMode::Read, |s| s.unwrap());
-        r.device.poll(PollType::wait_indefinitely()).unwrap();
-        let bytes = buf.slice(..).get_mapped_range().unwrap();
-        bytes
-            .chunks_exact(pitch as usize)
-            .flat_map(|row| row[..tex.width() as usize * 4].iter().copied())
-            .collect::<Vec<_>>()
-    }
-
-    #[test]
-    fn live_strokes_copy_only_changed_tiles_and_keep_other_view_intact() {
-        let r = Renderer::new().unwrap();
-        let reference = Renderer::init(r.device.clone(), r.queue.clone());
-        let mut e = Editor::new(Project::new("筆".into(), 173, 103).unwrap());
-        e.workspace().brush.color = [215, 31, 99];
-        e.workspace().brush.opacity = 113;
-        let show = |p: &Project, slot| {
-            r.texture(p, p.selected_stage(), 0.0.into(), false, Some(slot))
-                .unwrap()
-        };
-        let copied = || r.images.borrow().display.as_ref().unwrap().copied;
-        // 従来の全画面の変換結果から行末の余白を外す。
-        let full = |p: &Project| {
-            reference.release_images();
-            let (w, _) = p.size();
-            let buf = reference.submit(p, 0.).unwrap();
-            reference
-                .read_pixels(&buf)
-                .unwrap()
-                .chunks_exact(w.next_multiple_of(64) as usize * 4)
-                .flat_map(|row| row[..w as usize * 4].iter().copied())
-                .collect::<Vec<_>>()
-        };
-        let first = r.screen(e.project(), 0.).unwrap();
-        r.bind_screen(&first, 1);
-        let before = read_texture(&r, &first);
-        assert_eq!(before, full(e.project()));
-        show(e.project(), 1);
-        assert_eq!(copied(), 0);
-        e.begin([32., 32.]).unwrap();
-        e.finish(false);
-        let a = show(e.project(), 1);
-        assert_eq!(copied(), 2 * 64 * 64 * 4);
-        let painted = read_texture(&r, &a);
-        assert_ne!(painted, before);
-        assert_eq!(painted, full(e.project()));
-        // もう一方を表示した後も、先の絵を読み戻せる。
-        show(e.project(), 2);
-        e.begin([151., 83.]).unwrap();
-        e.finish(false);
-        show(e.project(), 2);
-        assert_eq!(copied(), 2 * (173 - 128) * (103 - 64) * 4);
-        e.begin([94., 32.]).unwrap();
-        e.finish(false);
-        let b = show(e.project(), 2);
-        assert_eq!(copied(), 2 * 64 * 64 * 4);
-        let pixels = read_texture(&r, &b);
-        let expected = full(e.project());
-        assert_eq!(pixels, expected);
-        assert_eq!(read_texture(&r, &a), painted);
-        let small = |bytes| {
-            let image = image::RgbaImage::from_raw(173, 103, bytes).unwrap();
-            image::imageops::resize(&image, 67, 40, image::imageops::FilterType::Triangle)
-        };
-        assert_eq!(small(pixels), small(expected));
-        e.undo();
-        assert_eq!(read_texture(&r, &show(e.project(), 2)), full(e.project()));
-        let raw = r.frame(e.project(), 0.).unwrap();
-        let mut decoded = vec![0; raw.len()];
-        png::Decoder::new(std::io::Cursor::new(png(e.project(), 0.).unwrap()))
-            .read_info()
-            .unwrap()
-            .next_frame(&mut decoded)
-            .unwrap();
-        assert_eq!(decoded, raw);
-    }
-
-    #[test]
-    fn replacing_layers_and_resizing_does_not_leave_old_screen_pixels() {
-        let r = Renderer::new().unwrap();
-        let mut e = Editor::new(Project::new("描き直し".into(), 101, 79).unwrap());
-        let show = |p: &Project| {
-            let tex = r
-                .texture(p, p.selected_stage(), 0.0.into(), true, Some(1))
-                .unwrap();
-            read_texture(&r, &tex)
-        };
-        let blank = show(e.project());
-        e.edit(Edit::Add("色".into())).unwrap();
-        e.begin([35., 40.]).unwrap();
-        e.finish(false);
-        assert_ne!(show(e.project()), blank);
-        e.edit(Edit::Delete).unwrap();
-        assert_eq!(show(e.project()), blank);
-        e.undo();
-        let restored = show(e.project());
-        assert_ne!(restored, blank);
-        let smaller = Project::new("小".into(), 73, 41).unwrap();
-        assert_eq!(show(&smaller), r.frame(&smaller, 0.).unwrap());
-        assert_eq!(show(e.project()), restored);
-        r.release_images();
-        assert_eq!(show(e.project()), restored);
-    }
-
     #[test]
     fn screen_stroke_and_undo_equal_full_at_edges() {
         let r = Renderer::new().unwrap();
@@ -1524,7 +1277,33 @@ mod tests {
             let tex = r
                 .screen_quality(p, p.selected_stage(), time.into(), draft)
                 .unwrap();
-            read_texture(&r, &tex)
+            let pitch = tex.width().next_multiple_of(64) * 4;
+            let buf = r.device.create_buffer(&BufferDescriptor {
+                label: None,
+                size: u64::from(pitch) * u64::from(tex.height()),
+                usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let mut enc = r.device.create_command_encoder(&Default::default());
+            enc.copy_texture_to_buffer(
+                tex.as_image_copy(),
+                TexelCopyBufferInfo {
+                    buffer: &buf,
+                    layout: TexelCopyBufferLayout {
+                        bytes_per_row: Some(pitch),
+                        ..Default::default()
+                    },
+                },
+                tex.size(),
+            );
+            r.queue.submit([enc.finish()]);
+            buf.slice(..).map_async(MapMode::Read, |s| s.unwrap());
+            r.device.poll(PollType::wait_indefinitely()).unwrap();
+            let bytes = buf.slice(..).get_mapped_range().unwrap();
+            bytes
+                .chunks_exact(pitch as usize)
+                .flat_map(|row| row[..tex.width() as usize * 4].iter().copied())
+                .collect::<Vec<_>>()
         };
         let before = read(e.project(), 0., false);
         e.workspace().brush.color = [70, 130, 180];

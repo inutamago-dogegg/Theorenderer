@@ -413,11 +413,7 @@ impl Gpu {
             if let Some(worker) = self.shapes.borrow_mut().as_mut() {
                 worker.cancel();
             }
-            let slot = match *id {
-                Some(TextureId::User(id)) => Some(id),
-                _ => None,
-            };
-            self.renderer.try_screen_for(p, draft, slot).transpose()?
+            self.renderer.try_screen(p, draft).transpose()?
         };
         let Some(tex) = texture else { return Ok(false) };
         let view = tex.create_view(&Default::default());
@@ -435,12 +431,7 @@ impl Gpu {
                 *id,
             )
         } else {
-            let registered =
-                r.register_native_texture_with_sampler_options(&self.state.device, &view, f);
-            if !modeling && let TextureId::User(slot) = registered {
-                self.renderer.bind_screen(&tex, slot);
-            }
-            *id = Some(registered);
+            *id = Some(r.register_native_texture_with_sampler_options(&self.state.device, &view, f))
         }
         Ok(true)
     }
