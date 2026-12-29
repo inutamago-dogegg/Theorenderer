@@ -354,6 +354,8 @@ references_shelf_song_keeps_unfinished_words_when_switching_songs では、別�
 
 色を抑えた線を保存後も同じ色で書き出せるかは、別の短い画面試験 `adjust_layer_color_from_blank_to_png` で調べる。160×100の透明な絵に朱色で描き、レイヤーの鮮やかさを下げる。保存前の全画素と、開き直して書き出したPNGの全画素が一致することを確かめる。未実行。
 
+動きの節目とコマの境目は[項目133、134](ACCEPTANCE.md#動きの節目とコマの境目)で別に確認する。64×48の絵を使い、時間の印がPNGに入らず、拡大したコマに隣の色が混じらないことを見る。実行は未確認。
+
 設定と作品は target 内の一時フォルダを使う。画面は1280×800、絵は320×180。長い記録用試験は `cargo test --locked -p theorenderer walk_three_pictures -- --ignored` で一度に流す。外部のAIには接続しない。
 
 1. 水辺の灯りと反射を別の層に描き、不透明度を変える。

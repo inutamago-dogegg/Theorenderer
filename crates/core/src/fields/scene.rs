@@ -77,6 +77,7 @@ pub(super) fn fields(m: &mut Fields) {
             link(Stage, "sky", "空", Sky),
             field(Stage, "exportRange", "書き出す範囲", Type::Vec2),
             field(Stage, "duration", "長さ", Type::Time),
+            text(Stage, "markers", "時間の印"),
             link(Object, "parent", "親", Object),
             flag(Object, "visible", "表示", true).animated(),
             flag(Object, "fixed", "固定", false),

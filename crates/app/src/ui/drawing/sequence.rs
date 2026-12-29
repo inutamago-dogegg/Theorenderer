@@ -29,6 +29,14 @@ struct Reel {
     size: (u32, u32),
 }
 const FAILED: &str = "連番を開けません。PNGと番号を確認してください。";
+fn even_grid(img: &image::RgbaImage, [cols, rows]: [u32; 2]) -> bool {
+    cols > 0
+        && rows > 0
+        && (cols > 1 || rows > 1)
+        && img.width().is_multiple_of(cols)
+        && img.height().is_multiple_of(rows)
+}
+
 fn prepare(
     source: Source,
     root: &Path,
@@ -99,17 +107,17 @@ fn prepare(
         }
         Source::Sheet(img, [cols, rows]) => {
             static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let edge = |i: u32, n: u32, w: u32| (i as u64 * w as u64 / n as u64) as u32;
+            if !even_grid(&img, [cols, rows]) {
+                return Err("画像を等分できる数を選んでください。".into());
+            }
+            let (w, h) = (img.width() / cols, img.height() / rows);
             for j in 0..rows {
                 for i in 0..cols {
                     if progress.cancelled() {
                         return Err("中止".into());
                     }
                     let n = j as u64 * cols as u64 + i as u64;
-                    let x = edge(i, cols, img.width());
-                    let y = edge(j, rows, img.height());
-                    let w = edge(i + 1, cols, img.width()) - x;
-                    let h = edge(j + 1, rows, img.height()) - y;
+                    let (x, y) = (i * w, j * h);
                     let cell = image::imageops::crop_imm(&img, x, y, w, h).to_image();
                     let path = root.join(format!(
                         ".cell-{}-{}.png",
@@ -212,7 +220,10 @@ impl Doc {
                     }
                 }
                 for (k, v) in layer.values {
-                    if !matches!(k.as_str(), "pin" | "pin_base" | "position.x" | "position.y") {
+                    if !matches!(
+                        k.as_str(),
+                        "image" | "pin" | "pin_base" | "position.x" | "position.y"
+                    ) {
                         ops.push(Op::Set(anchor.at(&k), v));
                     }
                 }
@@ -249,10 +260,12 @@ fn guess(img: &image::RgbaImage) -> [u32; 2] {
         let n = ink.len();
         let runs = ink.split(|b| !*b).filter(|s| !s.is_empty()).count();
         for count in (2..=runs).rev() {
-            if (1..count).all(|k| {
-                let at = k * n / count;
-                !ink[at] || !ink[at - 1]
-            }) && (0..count).all(|k| ink[k * n / count..(k + 1) * n / count].contains(&true))
+            if n.is_multiple_of(count)
+                && (1..count).all(|k| {
+                    let at = k * n / count;
+                    !ink[at] || !ink[at - 1]
+                })
+                && (0..count).all(|k| ink[k * n / count..(k + 1) * n / count].contains(&true))
             {
                 return count as u32;
             }
@@ -332,7 +345,11 @@ impl Doc {
                         ui.add(widgets::number(label, DragValue::new(value).range(1..=max)));
                     }
                     split = ui
-                        .add_enabled(s.grid != [1, 1], widgets::primary_button("分ける"))
+                        .add_enabled(
+                            even_grid(&s.image, s.grid),
+                            widgets::primary_button("分ける"),
+                        )
+                        .on_disabled_hover_text("画像を等分できる数を選んでください。")
                         .clicked();
                 });
                 let size = vec2(s.image.width() as f32, s.image.height() as f32);
@@ -429,4 +446,14 @@ impl Doc {
             self.reveal = true;
         }
     }
+}
+
+#[test]
+fn sheet_requires_equal_cells_in_both_directions() {
+    let img = image::RgbaImage::new(12, 10);
+    assert!(even_grid(&img, [3, 2]));
+    assert!(even_grid(&img, [4, 1]));
+    assert!(!even_grid(&img, [5, 2]));
+    assert!(!even_grid(&img, [3, 3]));
+    assert!(!even_grid(&img, [1, 1]));
 }
