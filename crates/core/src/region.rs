@@ -306,6 +306,9 @@ fn over_any(dst: Pixel, src: Pixel, a: u32, mode: Blend) -> Pixel {
 
 // 一枚の層を、重ねる時に使うタイルにした物。線と粗い点の絵は、元が変わった時だけ描き直す。
 struct Part {
+    size: (u32, u32),
+    // 直近の一組だけを Run の inputs と共有。入力が変わるか不要になると Part ごと捨てる。
+    turned: Option<(drawing::Pose, Arc<Tiles>)>,
     source: Source,
     tiles: Arc<Tiles>,
 }
@@ -420,7 +423,7 @@ impl Composite {
                                 slot.insert(Part::tiles_from_pixels(p.size(), pixels).into());
                                 continue;
                             }
-                            let part = Part::new(
+                            let mut part = Part::new(
                                 l,
                                 p.size(),
                                 drawing::frame_number(p, f.time.seconds()),
@@ -428,23 +431,9 @@ impl Composite {
                             );
                             if l.values.contains_key("pivot.rotation") {
                                 let pose = drawing::pose(p, l, Some(f));
-                                let (w, h) = p.size();
-                                let mut transformed = Tiles::new();
-                                for y in 0..h {
-                                    for x in 0..w {
-                                        let [u, v] = pose.local([x as f64 + 0.5, y as f64 + 0.5]);
-                                        if u >= 0. && v >= 0. && u < w as f64 && v < h as f64 {
-                                            let (key, i) = offset(u as u32, v as u32);
-                                            if let Some(tile) = part.tiles.get(&key)
-                                                && tile[i][3] != 0
-                                            {
-                                                put(&mut transformed, None, x, y, tile[i]);
-                                            }
-                                        }
-                                    }
-                                }
-                                slot.insert(transformed.into());
+                                slot.insert(part.turn(pose, self.only));
                             } else {
+                                part.turned = None;
                                 slot.insert(part.tiles.clone());
                             }
                             self.parts.insert(l.id, part);
@@ -480,8 +469,30 @@ impl Composite {
         Ok(out)
     }
 }
+#[cfg(test)]
+thread_local! {
+    static TURNED_TILES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn tile_origin(key: u64) -> [u32; 2] {
+    [key as u32 * SIDE, (key >> 32) as u32 * SIDE]
+}
+
+fn mapped_bounds([x, y]: XY, [u, v]: XY, map: impl Fn(XY) -> XY) -> [XY; 2] {
+    let mut lo = map([x, y]);
+    let mut hi = lo;
+    for p in [[x, v], [u, y], [u, v]].map(map) {
+        for i in 0..2 {
+            lo[i] = lo[i].min(p[i]);
+            hi[i] = hi[i].max(p[i]);
+        }
+    }
+    [lo, hi]
+}
+
 impl Part {
     fn new(l: &Layer, size: (u32, u32), frame: u64, old: Option<Self>) -> Self {
+        let old = old.filter(|part| part.size == size);
         let source = match &l.content {
             Content::Vector(lines) => Source::Lines(drawing::at_frame(lines, frame).into_owned()),
             _ if l.dot_size(size).is_some() => Source::Dots(
@@ -496,6 +507,8 @@ impl Part {
                         old
                     }
                     _ => Self {
+                        size,
+                        turned: None,
                         source: Source::Plain,
                         tiles: l.tiles.clone().into(),
                     },
@@ -513,8 +526,86 @@ impl Part {
         };
         Self {
             source,
+            size,
+            turned: None,
             tiles: Self::tiles_from_pixels(size, pixels).into(),
         }
+    }
+    // only は Composite::around で決まり、その Composite の間は変わらない。
+    fn turn(&mut self, pose: drawing::Pose, only: Option<u64>) -> Arc<Tiles> {
+        if let Some((last, tiles)) = &self.turned
+            && *last == pose
+        {
+            return tiles.clone();
+        }
+        let (w, h) = self.size;
+        let mut keys = std::collections::BTreeSet::new();
+        for (&key, tile) in self.tiles.iter() {
+            let [x, y] = tile_origin(key);
+            if x >= w || y >= h || tile.iter().all(|p| p[3] == 0) {
+                continue;
+            }
+            // 最近傍の画素中心から両側に半画素。絵の端で切ってから四隅を移す。
+            let lo = [x as f64, y as f64];
+            let hi = [(x + SIDE).min(w) as f64, (y + SIDE).min(h) as f64];
+            let [min, max] = mapped_bounds(lo, hi, |p| pose.screen(p));
+            let range = |i: usize, limit: u32| {
+                let mut start = min[i] as u32 / SIDE;
+                let mut end = (max[i] as u32).saturating_add(1).min(limit).div_ceil(SIDE);
+                if let Some(k) = only {
+                    let index = tile_origin(k)[i] / SIDE;
+                    start = start.max(index);
+                    end = end.min(index + 1);
+                }
+                start..end
+            };
+            for row in range(1, h) {
+                for col in range(0, w) {
+                    let (x, y) = (col * SIDE, row * SIDE);
+                    let k = offset(x, y).0;
+                    if keys.contains(&k) {
+                        continue;
+                    }
+                    // 外接枠の隅を除くため、元の二軸でも画素中心の範囲を調べる。
+                    let [a, b] = mapped_bounds(
+                        [x as f64 + 0.5, y as f64 + 0.5],
+                        [
+                            (x + SIDE).min(w) as f64 - 0.5,
+                            (y + SIDE).min(h) as f64 - 0.5,
+                        ],
+                        |p| pose.local(p),
+                    );
+                    if (0..2).all(|i| b[i] >= lo[i] && a[i] < hi[i]) {
+                        keys.insert(k);
+                    }
+                }
+            }
+        }
+        #[cfg(test)]
+        TURNED_TILES.set(TURNED_TILES.get() + keys.len());
+        let done = crate::priority::spread(keys.into_iter().collect(), 8, |k| {
+            let [left, top] = tile_origin(k);
+            let mut pixels = None;
+            for y in top..(top + SIDE).min(h) {
+                for x in left..(left + SIDE).min(w) {
+                    let [u, v] = pose.local([x as f64 + 0.5, y as f64 + 0.5]);
+                    if u >= 0. && v >= 0. && u < w as f64 && v < h as f64 {
+                        let (key, i) = offset(u as u32, v as u32);
+                        if let Some(tile) = self.tiles.get(&key)
+                            && tile[i][3] != 0
+                        {
+                            let out =
+                                pixels.get_or_insert_with(|| vec![[0; 4]; (SIDE * SIDE) as usize]);
+                            out[offset(x, y).1] = tile[i];
+                        }
+                    }
+                }
+            }
+            pixels.map(|p| (k, Arc::new(p)))
+        });
+        let tiles = Arc::new(done.into_iter().flatten().collect::<Tiles>());
+        self.turned = Some((pose, tiles.clone()));
+        tiles
     }
     fn tiles_from_pixels(size: (u32, u32), pixels: Vec<Pixel>) -> Tiles {
         let mut tiles = Tiles::new();
@@ -813,6 +904,131 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // 旧版と同じく全画素を逆変換し、同じ重ね方で最後の絵まで照合する。
+    fn check_turn(p: &Project, look: &mut Composite) -> Tiles {
+        let stage = p.selected_stage();
+        let mut cache = Cache::default();
+        let f = evaluate(p, stage, 0_f64.into(), &mut cache).unwrap();
+        let actual = look.update(p, stage, f).unwrap();
+        let (w, h) = p.size();
+        let full = |l: &Layer| {
+            if !l.values.contains_key("pivot.rotation") {
+                return Ok(None);
+            }
+            let pose = drawing::pose(p, l, Some(f));
+            let mut pixels = vec![[0; 4]; (w * h) as usize];
+            for y in 0..h {
+                for x in 0..w {
+                    let [u, v] = pose.local([x as f64 + 0.5, y as f64 + 0.5]);
+                    if u >= 0. && v >= 0. && u < w as f64 && v < h as f64 {
+                        let (key, i) = offset(u as u32, v as u32);
+                        if let Some(tile) = l.tiles.get(&key)
+                            && tile[i][3] != 0
+                        {
+                            pixels[(y * w + x) as usize] = tile[i];
+                        }
+                    }
+                }
+            }
+            Ok(Some(pixels))
+        };
+        let expected = Composite::default()
+            .update_with(p, stage, f, full, |_| false)
+            .unwrap();
+        let flat = actual.into_values().flatten().next().unwrap().tiles;
+        assert_eq!(flat, expected.into_values().flatten().next().unwrap().tiles);
+        flat
+    }
+
+    #[test]
+    fn rotated_ink_matches_full_canvas_through_mask_clip_paint_and_undo() {
+        let mut e = Editor::new(Project::new("窓".into(), 197, 143).unwrap());
+        e.workspace().brush.diameter = 220.;
+        e.workspace().brush.color = [64, 145, 190];
+        e.begin([98., 71.]).unwrap();
+        e.finish(false);
+        e.edit(Edit::Add("光".into())).unwrap();
+        e.workspace().brush.diameter = 12.;
+        e.workspace().brush.color = [240, 80, 15];
+        e.begin([0., 0.]).unwrap();
+        e.line([196., 142.]).unwrap();
+        e.finish(false);
+        let top = e.project().layers()[1].uid();
+        let area = Region::make((197, 143), |x, _| if x < 95 { 120 } else { 0 });
+        e.manual(area.mask_ops(e.project(), 1, false)).unwrap();
+        let mask = e.project().layers()[1].mask.unwrap();
+        e.manual(vec![
+            Op::Set(top.at("clip"), Value::Bool(true)),
+            Op::Set(top.at("blend"), Value::Choice("Multiply".into())),
+            Op::Set(top.at("opacity"), Value::Number(143.)),
+            Op::Set(top.at("pivot.rotation"), Value::Number(12.)),
+            Op::Set(mask.at("pivot.rotation"), Value::Number(3.)),
+        ])
+        .unwrap();
+        let mut look = Composite::default();
+        for [angle, sx, sy, dx, dy] in [
+            [12., 1., 1., 0., 0.],
+            [102., -1., 1., 0.5, -0.5],
+            [-19., 1.7, -0.6, 32., -15.],
+            [192., 0.4, 0.7, -23., 4.],
+            [47., 1., 1., 0., 0.],
+        ] {
+            e.manual(
+                [
+                    ("rotation", angle),
+                    ("scale.x", sx),
+                    ("scale.y", sy),
+                    ("position.x", dx),
+                    ("position.y", dy),
+                ]
+                .into_iter()
+                .map(|(k, v)| Op::Set(top.at(k), Value::Number(v)))
+                .collect(),
+            )
+            .unwrap();
+            check_turn(e.project(), &mut look);
+        }
+        let before = check_turn(e.project(), &mut look);
+        e.workspace().selected = top.1;
+        e.begin([120., 53.]).unwrap();
+        e.finish(false);
+        assert_ne!(check_turn(e.project(), &mut look), before);
+        e.undo();
+        assert_eq!(check_turn(e.project(), &mut look), before);
+        assert_eq!(check_turn(&reopen(e.project()), &mut look), before);
+    }
+
+    #[test]
+    fn small_rotated_mark_skips_empty_tiles_and_stationary_frames() {
+        let mut e = Editor::new(Project::new("灯".into(), 1024, 768).unwrap());
+        e.workspace().brush.diameter = 6.;
+        e.begin([350., 350.]).unwrap();
+        e.finish(false);
+        let id = e.project().layers()[0].uid();
+        e.manual(vec![
+            Op::Set(id.at("blend"), Value::Choice("Screen".into())),
+            Op::Set(id.at("pivot.rotation"), Value::Number(0.)),
+            Op::Set(id.at("rotation"), Value::Number(27.)),
+        ])
+        .unwrap();
+        let p = e.project();
+        let stage = p.selected_stage();
+        let mut look = Composite::default();
+        let mut cache = Cache::default();
+        TURNED_TILES.set(0);
+        for time in [0., 0.1, 0.2] {
+            let f = evaluate(p, stage, time.into(), &mut cache).unwrap();
+            look.update(p, stage, f).unwrap();
+            let count = TURNED_TILES.replace(0);
+            if time == 0. {
+                // 一枚の正方形は回しても縦横それぞれ最大三枚に掛かる。
+                assert!((1..=9).contains(&count));
+            } else {
+                assert_eq!(count, 0);
+            }
+        }
+    }
     #[test]
     fn half_pixel_move_preserves_ink_color() {
         let mut layer = Layer::screen(1, FIRST, "灯".into(), Content::Raster);
@@ -873,6 +1089,17 @@ mod tests {
         let before = e.project().layers()[0].pixel(8, 8);
         let r = Region::make((32, 16), |x, _| if x < 16 { 255 } else { 0 });
         e.manual(r.mask_ops(e.project(), 0, false)).unwrap();
+        let p = reopen(e.project());
+        let l = &p.layers()[0];
+        assert_eq!(l.pixel(8, 8), before);
+        let m = l.mask.unwrap();
+        assert_eq!(p.layer(m).unwrap().pixel(8, 8)[3], 0);
+        assert_eq!(p.layer(m).unwrap().pixel(20, 8)[3], 255);
+        let mut e = Editor::new(p);
+        e.manual(r.mask_ops(e.project(), 0, true)).unwrap();
+        assert_eq!(e.project().layer(m).unwrap().pixel(8, 8)[3], 255);
+    }
+    fn reopen(project: &Project) -> Project {
         let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../target/tmp")
             .join(format!(
@@ -886,20 +1113,12 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let writer = storage::Writer::new(path.clone());
         writer
-            .submit(e.project(), storage::Mode::Create)
+            .submit(project, storage::Mode::Create)
             .recv()
             .unwrap()
             .unwrap();
         drop(writer);
-        let p = storage::open(&path).unwrap();
-        let l = &p.layers()[0];
-        assert_eq!(l.pixel(8, 8), before);
-        let m = l.mask.unwrap();
-        assert_eq!(p.layer(m).unwrap().pixel(8, 8)[3], 0);
-        assert_eq!(p.layer(m).unwrap().pixel(20, 8)[3], 255);
-        let mut e = Editor::new(p);
-        e.manual(r.mask_ops(e.project(), 0, true)).unwrap();
-        assert_eq!(e.project().layer(m).unwrap().pixel(8, 8)[3], 255);
+        storage::open(&path).unwrap()
     }
     #[test]
     fn clip_follows_mask_and_switch() {
