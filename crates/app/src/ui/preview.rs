@@ -65,7 +65,9 @@ impl Load {
                 let image = storage::resume(&path).ok().map(|p| {
                     let p = &p.project;
                     if p.layers_in(p.selected_stage()).any(|l| {
-                        l.content == theo_core::Content::Scene3D || l.stage_source().is_some()
+                        l.content == theo_core::Content::Scene3D
+                            || l.is_gradient()
+                            || l.stage_source().is_some()
                     }) && let Some((device, queue)) = handles
                         && let Some(card) =
                             scene_card(&render::Renderer::init(device, queue), p, size)
@@ -127,6 +129,13 @@ fn reduce<'a>(
     for (l, alpha) in layers {
         let opacity = alpha as f32 / 65025.;
         let expanded = match &l.content {
+            _ if l.is_gradient() => {
+                theo_core::gradient::Gradient::read(|k| l.values.get(k)).map(|g| {
+                    (0..w * h)
+                        .map(|i| g.pixel(i % w, i / w, l.gradient_area.as_deref()))
+                        .collect::<Vec<_>>()
+                })
+            }
             theo_core::Content::Vector(lines) => Some(theo_core::drawing::raster(
                 &theo_core::drawing::at_frame(lines, frame),
                 w,
@@ -246,10 +255,13 @@ impl LayerImages {
         let stage = p.selected_stage();
         for layer in p.layers().iter().rev().filter(|l| l.stage == stage) {
             let tiles = layer.tiles();
-            let unchanged = if matches!(&layer.content, theo_core::Content::Vector(_))
+            let unchanged = if layer.is_gradient()
+                || matches!(&layer.content, theo_core::Content::Vector(_))
                 || layer.dot_size(p.size()).is_some()
             {
-                let stamp = if let theo_core::Content::Vector(lines) = &layer.content {
+                let stamp = if layer.is_gradient() {
+                    format!("{:?}", layer.values).into_bytes()
+                } else if let theo_core::Content::Vector(lines) = &layer.content {
                     theo_core::drawing::stamp(lines)
                 } else {
                     format!(

@@ -88,6 +88,14 @@ fn draw(input: &Input, g: &mut Gpu, target: &Texture) -> Result<()> {
     }
     let n = |k| number(f, id, k);
     let (w, h) = input.project.size();
+    if l.is_gradient() {
+        return upload(
+            input,
+            g,
+            target,
+            theo_core::gradient::Gradient::pixels(l, f, (w, h)),
+        );
+    }
     let mut pixels = vec![[0u8; 4]; w as usize * h as usize];
     let mask = if l.content == Content::Text {
         let text = match value(f, id, "text") {
@@ -185,6 +193,10 @@ fn draw(input: &Input, g: &mut Gpu, target: &Texture) -> Result<()> {
             }
         }
     }
+    upload(input, g, target, pixels)
+}
+fn upload(input: &Input, g: &mut Gpu, target: &Texture, pixels: Vec<[u8; 4]>) -> Result<()> {
+    let w = input.project.size().0;
     let pixels = scene::surface::follow::warp(input, &pixels)?.unwrap_or(pixels);
     g.queue.write_texture(
         target.as_image_copy(),

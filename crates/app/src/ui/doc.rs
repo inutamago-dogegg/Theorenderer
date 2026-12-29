@@ -771,6 +771,7 @@ impl Doc {
         self.state.scene.layer_mode = None;
         self.cancel_region();
         self.finish_stroke();
+        self.state.drawing.gradient_drag = None;
         self.state.drawing.mode = "";
         self.state.tool = None;
         self.hand = key == Key::H;
@@ -807,6 +808,8 @@ impl Doc {
         }
         self.cancel_region();
         self.state.drawing.surface.cancel();
+        self.state.drawing.gradient_drag = None;
+        self.state.drawing.drag_stop = None;
         self.state.drawing.drag = None;
         self.cancel_preview();
         self.cancel_mark();
@@ -1252,6 +1255,20 @@ impl Doc {
                 }
                 return;
             }
+        }
+        if !self.hand && self.state.drawing.mode == "gradient" {
+            if asking {
+                return;
+            }
+            self.gradient_input(
+                ui,
+                &painter,
+                image,
+                pos,
+                inside && pressed && !self.panning && image.contains(pos),
+                down,
+            );
+            return;
         }
         if self.spark_selected() {
             if !mode.active() && !self.hand && !asking {
@@ -2126,6 +2143,22 @@ impl Doc {
                             }
                         } else {
                             match key {
+                                Key::G => {
+                                    for i in 0..18 {
+                                        let x = c.x + (i as f32 - 8.5) * scale;
+                                        painter.line_segment(
+                                            [pos2(x, c.y - 7. * scale), pos2(x, c.y + 7. * scale)],
+                                            Stroke::new(1.2, Color32::from_gray(255 - i * 13)),
+                                        );
+                                    }
+                                    line(&[
+                                        (-10., -8.),
+                                        (10., -8.),
+                                        (10., 8.),
+                                        (-10., 8.),
+                                        (-10., -8.),
+                                    ]);
+                                }
                                 Key::T => {
                                     line(&[(-8., -6.), (-8., -9.), (8., -9.), (8., -6.)]);
                                     line(&[(0., -9.), (0., 9.)]);

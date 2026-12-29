@@ -348,7 +348,11 @@ Windowsでは各工程の経過時間から同じ工程のCPU時間を引いて�
 
 references_shelf_song_keeps_unfinished_words_when_switching_songs では、別の曲を見て戻った後、止めた位置から再開し、書きかけの言葉を残せることを調べる。資料の曲の一行（app の references/song/bar.rs）を無音の Player::silent で調べる。references_song_draw_and_listen_png は途中から鳴らして線を描き、先頭への移動、停止、再開、Space、閉じるを操作し、出力位置、線、選択、倍率、位置、取り消しを確認する。references_song_bar_narrow_png は曲名と各ボタンの収まりと波形への戻りを、references_song_stops_when_switching_projects は前の作品の出力停止を確認する。Linuxで通し、画像も見た。実機での聴取と筆の遅れは未検証。
 
+<a id="白紙から書き出した表示を変える"></a>
+
 ## 白紙から書き出した絵を見直す
+
+グラデーションの試験（未実行）。`gradient_sky_reopens_and_exports_the_keyed_colors` で320×200の白紙に紺から透明へ引く。途中に色を足し、終点を0秒で橙、1秒で緑にする。保存前の0秒の絵と開き直したPNGが全画素で一致し、1秒の下端が緑になることを確かめる。
 
 設定と作品は target 内の一時フォルダを使う。画面は1280×800、絵は320×180。長い記録用試験は `cargo test --locked -p theorenderer walk_three_pictures -- --ignored` で一度に流す。外部のAIには接続しない。
 

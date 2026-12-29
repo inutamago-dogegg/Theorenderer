@@ -5,6 +5,41 @@ pub(super) fn fields(m: &mut Fields) {
     add(
         m,
         [
+            field(Layer, "gradient_circle", "円", Type::Bool),
+            field(Layer, "gradient_start", "始点", Type::Vec2).animated(),
+            field(Layer, "gradient_end", "終点", Type::Vec2).animated(),
+        ],
+    );
+    for (i, (enabled, color, pos)) in crate::gradient::STOPS.into_iter().enumerate() {
+        let mut position = field(
+            Layer,
+            pos,
+            [
+                "位置1", "位置2", "位置3", "位置4", "位置5", "位置6", "位置7", "位置8",
+            ][i],
+            Type::Number,
+        )
+        .range(0., 100.)
+        .animated();
+        position.unit = "%";
+        add(
+            m,
+            [
+                field(Layer, enabled, "色を使う", Type::Bool),
+                field(
+                    Layer,
+                    color,
+                    ["色1", "色2", "色3", "色4", "色5", "色6", "色7", "色8"][i],
+                    Type::Color,
+                )
+                .animated(),
+                position,
+            ],
+        );
+    }
+    add(
+        m,
+        [
             field(Layer, "panel_kind", "画面の部品", Type::Text),
             field(Layer, "panel_part", "部分", Type::Text),
             field(Layer, "panel_value", "値", Type::Number).animated(),

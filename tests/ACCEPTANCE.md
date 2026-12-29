@@ -283,3 +283,10 @@ one_stroke_does_not_rewrite_the_whole_work は、一筆の控えと変えない�
 ### 117　同じ会話で次の線だけを直す
 
 「AIに頼む」の form.rs が今の選択から送る絵と依頼を作る。ask.rs が返事の会話番号を保持し、送信時の依頼で案を作る。外部からの読み取りは outside/read.rs と outside/picture.rs。continue_with_the_new_layer_from_blank_to_export で画像、変更先、比較、取り消し、再開、書き出しを確かめる。未実行。
+
+## 133　空の色を時間に合わせて変える
+
+- gradient_sky_reopens_and_exports_the_keyed_colors で白紙に引き、端を動かして取り消し、途中の色を足す。終点の色にキーを置き、保存前の描画と開き直したPNG、別の時刻の色を照合する。
+- transparent_edge_keeps_ink_and_fades_smoothly_inside_selection で透明側の色にじみ、隣接画素の差、円の半径、囲みの外を調べる。
+- clipped_gradient_multiplies_only_the_unmasked_ink で下の絵の外、マスクの内側、乗算した部分を照合する。
+- 実装は core の gradient と region、app の drawing/gradient、render の placement。試験と画面確認は未実施。
