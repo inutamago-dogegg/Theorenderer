@@ -10,9 +10,11 @@ use ::windows::Win32::{
         Input::{Ime::*, KeyboardAndMouse::*, Pointer::*},
         WindowsAndMessaging::{
             GW_HWNDNEXT, GetClassNameW, GetForegroundWindow, GetTopWindow, GetWindow,
-            GetWindowRect, GetWindowThreadProcessId, HTCAPTION, IsWindowVisible, PEN_FLAG_BARREL,
-            PEN_FLAG_ERASER, PEN_FLAG_INVERTED, PEN_MASK_PRESSURE, PT_PEN, PT_TOUCH, PostMessageW,
-            SendMessageW, WM_KEYDOWN, WM_KEYUP, WM_NCHITTEST, WindowFromPoint,
+            GetWindowRect, GetWindowThreadProcessId, HTCAPTION, HWND_NOTOPMOST, HWND_TOPMOST,
+            IsWindowVisible, PEN_FLAG_BARREL, PEN_FLAG_ERASER, PEN_FLAG_INVERTED,
+            PEN_MASK_PRESSURE, PT_PEN, PT_TOUCH, PostMessageW, SWP_NOACTIVATE, SWP_NOMOVE,
+            SWP_NOSIZE, SendMessageW, SetWindowPos, WM_KEYDOWN, WM_KEYUP, WM_NCHITTEST,
+            WindowFromPoint,
         },
     },
 };
@@ -120,6 +122,21 @@ fn caption() -> Option<(HWND, POINT)> {
     }
 }
 
+fn above(w: HWND, on: bool) {
+    let place = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
+    let _ = unsafe {
+        SetWindowPos(
+            w,
+            Some(place),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        )
+    };
+}
+
 // マウスを動かさず、題の帯だけを一度押す。
 fn tap_caption(w: HWND, pt: POINT) -> Option<Device> {
     unsafe {
@@ -159,6 +176,7 @@ pub(super) struct Gate {
     pub(super) started: bool,
     attempts: u32,
     tap: Option<Device>,
+    above: Option<HWND>,
 }
 
 impl Run {
@@ -179,6 +197,9 @@ impl Run {
                 self.gate.waiting = None;
                 self.gate.attempts = 0;
                 self.gate.tap = None;
+                if let Some(w) = self.gate.above.take() {
+                    above(w, false);
+                }
                 self.start = Instant::now();
                 self.input_time("前に出た");
                 fs::write(self.path("step"), "試験窓が前面").unwrap();
@@ -202,7 +223,15 @@ impl Run {
             && let Some((w, pt)) = caption()
         {
             self.gate.attempts += 1;
+            // 題の帯がほかの窓に隠れていると押せない。前に出るまで、試験窓だけを一番上に置く。
+            above(w, true);
+            self.gate.above = Some(w);
             self.gate.tap = tap_caption(w, pt);
+            self.input_time(if self.gate.tap.is_some() {
+                "題の帯を押した"
+            } else {
+                "題の帯を押せない"
+            });
         }
         false
     }
