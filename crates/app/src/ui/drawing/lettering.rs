@@ -970,7 +970,13 @@ impl Doc {
                     .zip(&new_chars)
                     .take_while(|(a, b)| a == b)
                     .count()
-                    .min(anchor.min(head));
+                    .min(anchor.min(head))
+                    .min(
+                        output
+                            .cursor_range
+                            .as_ref()
+                            .map_or(new_chars.len(), |c| index_at(&draft, c.primary.index.0)),
+                    );
                 let suffix = old_chars[prefix..]
                     .iter()
                     .rev()
