@@ -143,6 +143,15 @@ impl Drop for Unsent {
     }
 }
 
+fn join_words(sent: &str, next: &str) -> String {
+    let gap = if sent.is_empty() || next.is_empty() {
+        ""
+    } else {
+        "\n"
+    };
+    format!("{sent}{gap}{next}")
+}
+
 #[derive(Default)]
 pub(in crate::ui) struct Ask {
     unsent: Unsent,
@@ -222,8 +231,14 @@ fn copy_has_its_own_answers() {
     reopened.words = "波も".into();
     reopened.put_back(sent);
     assert_eq!(reopened.words, "春の光を\n波も");
+    // 返事を待つ間に落ちても、送った文が残る。届けば消える。
     reopened.take_sent();
     drop(reopened);
+    let mut waiting = open(folder.clone());
+    assert_eq!(waiting.words, "春の光を\n波も");
+    waiting.take_sent();
+    waiting.answered();
+    drop(waiting);
     assert!(open(folder).words.is_empty());
 }
 /// 失敗した訳。上限は、分かる時だけ戻る時刻を添える。
@@ -461,21 +476,31 @@ impl Ask {
         }
     }
 
+    /// 控えは返事が届くまで消さない。待つ間に落ちても、送った文から続けられる。
     fn take_sent(&mut self) -> String {
-        self.unsent.changed("");
+        self.unsent.changed(&self.words);
         self.unsent.flush();
         std::mem::take(&mut self.words)
     }
 
-    /// 返事が来なかった文を欄に戻す。待つ間に書いた次の文も残す。
-    fn put_back(&mut self, mut sent: String) {
-        if !self.words.is_empty() {
-            sent.push('\n');
-            sent.push_str(&self.words);
-        }
-        self.words = sent;
+    fn keep_words(&mut self) {
+        let waiting = self
+            .job
+            .as_ref()
+            .filter(|j| !j.cancel.load(Ordering::Acquire))
+            .map_or("", |j| &j.sent);
+        self.unsent.changed(&join_words(waiting, &self.words));
+    }
+
+    fn answered(&mut self) {
         self.unsent.changed(&self.words);
         self.unsent.flush();
+    }
+
+    /// 返事が来なかった文を欄に戻す。待つ間に書いた次の文も残す。
+    fn put_back(&mut self, sent: String) {
+        self.words = join_words(&sent, &self.words);
+        self.answered();
     }
 
     fn send(&mut self, provider: Box<dyn Provider + Send>) {
@@ -559,6 +584,7 @@ impl Ask {
                     }
                     match done {
                         Ok(Event::Done(Ok(a))) if !cancelled => {
+                            self.answered();
                             if self.mode != 0 && a.thread.is_some() {
                                 self.thread = a.thread;
                                 self.mode = 2;

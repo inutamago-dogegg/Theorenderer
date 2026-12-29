@@ -347,7 +347,7 @@ impl Ask {
             input.request_focus();
         }
         if input.changed() && !self.unsent.composing {
-            self.unsent.changed(&self.words);
+            self.keep_words();
         }
     }
 
