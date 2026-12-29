@@ -2,13 +2,13 @@ use super::*;
 use egui::{Color32, FontId, text::Fonts};
 use theo_core::{
     Content, Value,
-    placement::{generator, number, poses, value},
+    placement::{CopyPose, generator, number, poses, value},
 };
 
 pub(super) fn feature(input: &Input, steps: &mut Vec<Step>) -> Result<()> {
     if let Some(l) = input.layer
         && matches!(l.content, Content::Shape | Content::Text)
-        && generator(input.frame, l.uid()).is_some()
+        && (l.content == Content::Shape || generator(input.frame, l.uid()).is_some())
     {
         let mut key = input.frame.render_stamp().to_le_bytes().to_vec();
         key.extend(input.frame.time.seconds().to_le_bytes());
@@ -114,7 +114,22 @@ fn draw(input: &Input, g: &mut Gpu, target: &Texture) -> Result<()> {
     };
     let (ox, oy, rot) = (n("position.x"), n("position.y"), n("rotation").to_radians());
     let (sx, sy) = (n("scale.x"), n("scale.y"));
-    for pose in poses(f, generator(f, id).unwrap()) {
+    // 並べる規則のない図形は、一つだけをその場に描く。
+    let places = generator(f, id).map_or_else(
+        || {
+            vec![CopyPose {
+                slot: 0,
+                offset: [0.; 3],
+                angle: 0.,
+                scale: 1.,
+                alpha: 1.,
+                delay: 0.,
+                color: None,
+            }]
+        },
+        |node| poses(f, node),
+    );
+    for pose in places {
         let [ox, oy, rot, sx, sy] = f
             .copy_layers
             .get(&(id, pose.slot))
@@ -310,6 +325,27 @@ mod tests {
         )])
         .unwrap();
         assert_eq!(visible(e.project(), 1.), [false, false, true]);
+    }
+    #[test]
+    fn a_shape_without_an_arrangement_is_drawn_once() {
+        let mut e = Editor::new(Project::new("図形".into(), 32, 32).unwrap());
+        let mut layer = Layer::screen(2, FIRST, "四角".into(), Content::Shape);
+        for (k, v) in [
+            ("position.x", 16.),
+            ("position.y", 16.),
+            ("width", 8.),
+            ("height", 8.),
+        ] {
+            layer.values.insert(k.into(), Value::Number(v));
+        }
+        layer
+            .values
+            .insert("color".into(), Value::Color([0., 0., 1., 1.]));
+        e.manual(vec![Op::Layer(Box::new(layer), 1)]).unwrap();
+        let picture = Renderer::new().unwrap().frame(e.project(), 0.).unwrap();
+        let at = |x: usize, y: usize| &picture[(y * 32 + x) * 4..][..4];
+        assert_eq!(at(16, 16), [0, 0, 255, 255]);
+        assert_eq!(at(4, 4)[3], 0);
     }
     #[test]
     fn shapes_and_text_reach_export() {

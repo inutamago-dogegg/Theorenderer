@@ -100,7 +100,7 @@ pub fn base<'a>(p: &'a Project, l: &'a Layer) -> &'a Layer {
         .and_then(|id| p.layer(id).ok())
         .unwrap_or(l)
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Pose {
     center: XY,
     scale: XY,
