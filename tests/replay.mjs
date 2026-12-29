@@ -53,7 +53,7 @@ function compile(bare){
  // Cargo に渡す場所を、実行ごとに変わる保存先から切り離す。
  const env={...process.env,TEMP:buildDir,TMP:buildDir,APPDATA:buildDir,LOCALAPPDATA:buildDir};
  const output=execFileSync('cargo',['build','--release','--offline','--locked','--features',bare?'brush-plain':'replay',
-  '--message-format=json-render-diagnostics',...(measured&&!bare?brushBuild(buildDir):[])],
+  '--message-format=json-render-diagnostics',...((measured||process.platform==='win32')&&!bare?brushBuild(buildDir):[])], // Windowsでは設定をそろえ、組み立てを一度で済ませる。
   {env,stdio:['ignore','pipe','inherit'],encoding:'utf8',maxBuffer:32*1024*1024,windowsHide:true,
    ...(walk?{timeout:Math.max(1,Math.floor(deadline-performance.now()))}:{})});
  const artifact=output.trim().split('\n').map(line=>JSON.parse(line))
