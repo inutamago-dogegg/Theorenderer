@@ -207,12 +207,12 @@ impl Doc {
             .horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.;
                 self.layer_mix(ui);
-                if ui
+                let title = ui
                     .add(Label::new(RichText::new("不透明度").size(11.)).sense(Sense::click()))
-                    .accessible_name("レイヤーの不透明度")
-                    .on_hover_text("計算で動かす")
-                    .clicked()
-                {
+                    .on_hover_text("計算で動かす");
+                ui.ctx()
+                    .accesskit_node_builder(title.id, |n| n.set_value("レイヤーの不透明度"));
+                if title.clicked() {
                     nodes::open_target(self, opacity.clone());
                 }
                 ui.spacing_mut().slider_width = (ui.available_width() - 45.).clamp(16., 160.);

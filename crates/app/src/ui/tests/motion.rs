@@ -8,11 +8,11 @@ fn freeze_spring_edit_one_key_and_export() {
     let path = root();
     let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/motion-fixed");
     fs::create_dir_all(&out).unwrap();
-    let state = p0::screen_state();
     let id = Target(Kind::Node, 1);
     let ball = Target(Kind::Object, 1);
     let addr = id.at("fixedValue");
     for (w, height) in [(1280., 800.), (860., 600.)] {
+        let state = p0::screen_state();
         let mut app = Studio::new(
             path.join(format!("config{w}")),
             path.clone(),
@@ -61,7 +61,7 @@ fn freeze_spring_edit_one_key_and_export() {
         h.step();
         let menu = |h: &mut H| {
             h.get_by_label("揺れ 1").click_secondary();
-            h.step();
+            h.run_steps(3);
         };
         menu(&mut h);
         click(&mut h, "固定");

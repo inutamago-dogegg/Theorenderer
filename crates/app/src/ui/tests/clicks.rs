@@ -100,7 +100,7 @@ fn open_layer_calculation_in_one_click() {
     h.state_mut().open(dir);
     wait(&mut h, |s| s.doc.is_some());
     h.query_all_by_label("レイヤーの不透明度")
-        .find(|n| n.accesskit_node().role() != accesskit::Role::Slider)
+        .find(|n| n.accesskit_node().role() == accesskit::Role::Label)
         .unwrap()
         .click();
     wait(&mut h, |s| {
@@ -114,7 +114,7 @@ fn open_layer_calculation_in_one_click() {
         let bounds = Rect::from_min_size(Pos2::ZERO, size);
         settle(&mut h, "レイヤーの不透明度", bounds, |h| {
             h.query_all_by_label("レイヤーの不透明度")
-                .find(|n| n.accesskit_node().role() == accesskit::Role::Slider)
+                .find(|n| n.accesskit_node().role() != accesskit::Role::Label)
                 .unwrap()
                 .rect()
         });

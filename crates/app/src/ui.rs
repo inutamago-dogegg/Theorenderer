@@ -1324,8 +1324,9 @@ impl Studio {
                             Label::new(RichText::new("●").color(WHITE).size(9.))
                                 .sense(Sense::click()),
                         )
-                        .accessible_name("未保存")
                         .on_hover_text("未保存　右クリックで保存した時点に戻す");
+                    ui.ctx()
+                        .accesskit_node_builder(dot.id, |n| n.set_value("未保存"));
                     if dot.secondary_clicked() && !d.waiting() {
                         d.restore();
                     }
