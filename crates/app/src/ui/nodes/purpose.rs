@@ -1,5 +1,6 @@
 use super::*;
 use theo_core::{Content, Frame, formula};
+pub(super) const PURPOSES: [&str; 4] = ["値", "形", "材質", "効果"];
 pub(super) const KEYS: [&str; 4] = ["motion", "geometry", "material", "composite"];
 #[derive(Default)]
 pub(super) struct View {
@@ -64,8 +65,8 @@ fn choose(s: &mut State, p: &Project, a: Addr) {
 pub(super) fn bar(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) {
     let p = ch.p;
     ui.horizontal_wrapped(|ui| {
-        for (k, name) in ["値", "形", "材質", "効果"].into_iter().enumerate() {
-            if ui.choice(s.purpose == k, name).clicked() {
+        for (k, name) in PURPOSES.into_iter().enumerate() {
+            if ui.selectable_label(s.purpose == k, name).clicked() {
                 s.switch(k)
             }
         }

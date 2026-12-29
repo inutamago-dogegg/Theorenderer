@@ -36,6 +36,7 @@ mod gallery;
 use theocore::works;
 mod doc;
 mod drawing;
+mod fitting;
 mod folder;
 mod fonts;
 mod motion;
@@ -144,6 +145,7 @@ pub fn run() -> eframe::Result {
 fn style(ctx: &Context) {
     ctx.replace_widget_theme::<widget_style::ButtonStyle>(widgets::Controls);
     ctx.set_fonts(fonts::system());
+    ctx.add_glyph_rasterizer(fonts::copy_mark());
     ctx.set_theme(Theme::Light);
     let mut v = Visuals::light();
     v.panel_fill = PANEL;
@@ -1240,6 +1242,8 @@ impl Studio {
             let _composition = replay::brush::timer(1);
             let mut texture = d.texture;
             let p = d.displayed();
+            let trial = d.fitting.view(p);
+            let p = trial.as_ref().unwrap_or(p);
             let preview = d
                 .spark_trial()
                 .or_else(|| d.opacity.map(|v| p.preview_opacity(v)));
@@ -1462,6 +1466,7 @@ impl Studio {
                         ui.label(message);
                     });
             }
+            d.sheet_window(ui.ctx());
             Panel::bottom("status")
                 .exact_size(30.)
                 .resizable(false)

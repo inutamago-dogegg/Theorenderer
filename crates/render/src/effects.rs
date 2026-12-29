@@ -1,7 +1,7 @@
 use crate::*;
 use theo_core::{Frame, Item, Kind, Value};
 
-pub const NAMES: [&str; 26] = [
+pub const NAMES: [&str; 30] = [
     "",
     "トゥーン",
     "フレネル",
@@ -28,13 +28,27 @@ pub const NAMES: [&str; 26] = [
     "青写真",
     "ぼかし",
     "フィルム粒子",
+    "後ろをぼかす",
+    "後ろをゆがめる",
+    "後ろを二色にする",
+    "薄くする",
 ];
+pub fn supports(owner: Id, k: usize) -> bool {
+    match k {
+        26..=28 => owner.0 == Kind::Layer,
+        29 => owner.0 != Kind::Object,
+        _ => (1..=25).contains(&k),
+    }
+}
 pub fn kind(p: &Project, i: &Item) -> Option<usize> {
     let def = p.item(i.link("effect")?).ok()?;
     let Value::Text(t) = def.values.get("type")? else {
         return None;
     };
-    NAMES.iter().position(|n| *n == t).filter(|n| *n > 0)
+    if t == "fade" {
+        return Some(29);
+    }
+    NAMES[..29].iter().position(|n| *n == t).filter(|n| *n > 0)
 }
 pub fn stack(p: &Project, owner: Id) -> Vec<&Item> {
     let mut v = p
@@ -44,7 +58,7 @@ pub fn stack(p: &Project, owner: Id) -> Vec<&Item> {
     v.sort_by_key(|i| (i.order, i.id));
     v
 }
-fn settings(p: &Project, f: &Frame, owner: Id) -> Vec<(Id, usize, f32)> {
+pub(super) fn settings(p: &Project, f: &Frame, owner: Id) -> Vec<(Id, usize, f32)> {
     stack(p, owner)
         .into_iter()
         .filter_map(|i| {
@@ -61,12 +75,41 @@ fn settings(p: &Project, f: &Frame, owner: Id) -> Vec<(Id, usize, f32)> {
             if a == 0. || get("enabled") == Some(&Value::Bool(false)) {
                 return None;
             }
-            Some((i.id, kind(p, i)?, a as f32))
+            let k = kind(p, i)?;
+            // 薄くする処理は従来どおり層の不透明度と最後の合成で一度だけ行う。
+            (k != 29 && supports(owner, k)).then_some((i.id, k, a as f32))
         })
         .collect()
 }
 pub(crate) fn active(p: &Project, f: &Frame, owner: Id) -> bool {
     !settings(p, f, owner).is_empty()
+}
+pub(super) fn window(p: &Project, f: &Frame, owner: Id) -> bool {
+    settings(p, f, owner).iter().any(|s| s.1 >= 26)
+}
+
+pub(super) struct Window<'a> {
+    pub mask: &'a Buffer,
+    pub previous: Option<&'a Buffer>,
+    pub bounds: [u32; 4],
+    pub last: Id,
+}
+pub(super) fn backdrop(
+    i: &Input,
+    g: &mut Gpu,
+    src: &Buffer,
+    id: Id,
+    window: Window<'_>,
+) -> Result<Buffer> {
+    process_region(
+        i,
+        g,
+        src.clone(),
+        g.stride,
+        id,
+        Some(window.mask),
+        Some(window),
+    )
 }
 #[derive(Debug, Default)]
 pub struct Trace {
@@ -192,10 +235,21 @@ pub(super) fn objects(
 fn process(
     i: &Input,
     g: &mut Gpu,
+    src: Buffer,
+    stride: u32,
+    id: Id,
+    mask: Option<&Buffer>,
+) -> Result<Buffer> {
+    process_region(i, g, src, stride, id, mask, None)
+}
+fn process_region(
+    i: &Input,
+    g: &mut Gpu,
     mut src: Buffer,
     stride: u32,
     id: Id,
     mask: Option<&Buffer>,
+    window: Option<Window<'_>>,
 ) -> Result<Buffer> {
     struct Pipeline(ComputePipeline);
     let pipe = g
@@ -215,7 +269,14 @@ fn process(
         .0
         .clone();
     let (w, h) = i.project.size();
-    for (current, k, a) in settings(i.project, i.frame, id) {
+    let list = settings(i.project, i.frame, id);
+    let local = list.iter().all(|s| (26..=28).contains(&s.1));
+    let mut halo = list.len() as u32 * 9;
+    for (current, k, a) in list {
+        halo -= 9;
+        if window.is_none() && k >= 26 {
+            continue;
+        }
         let mut history = Vec::new();
         if k == 8 {
             let draft = i.draft;
@@ -287,6 +348,25 @@ fn process(
                 .get(n)
                 .map_or((mask.unwrap_or(&src), a), |(b, v)| (b, *v));
             let dst = scratch(g, src.size());
+            let mut bounds = [0, 0, w, h];
+            if let Some(region) = &window
+                && local
+                && let Some(old) = region.previous
+            {
+                // 中間の絵は次の効果が読む縁まで作り、最後の絵だけ前回の外側を保つ。
+                if current == region.last {
+                    g.encoder.copy_buffer_to_buffer(old, 0, &dst, 0, dst.size());
+                    bounds = region.bounds;
+                } else {
+                    let [x, y, r, b] = region.bounds;
+                    bounds = [
+                        x.saturating_sub(halo),
+                        y.saturating_sub(halo),
+                        (r + halo).min(w),
+                        (b + halo).min(h),
+                    ];
+                }
+            }
             let data = [
                 w,
                 h,
@@ -294,19 +374,33 @@ fn process(
                 k as u32,
                 amount.to_bits(),
                 (i.frame.time.seconds() as f32).to_bits(),
-                mask.is_some() as u32,
+                if window.is_some() {
+                    2
+                } else {
+                    mask.is_some() as u32
+                },
                 0,
+                bounds[0],
+                bounds[1],
+                bounds[2],
+                bounds[3],
             ];
             let params = g.device.create_buffer_init(&util::BufferInitDescriptor {
                 label: None,
                 contents: bytemuck::cast_slice(&data),
                 usage: BufferUsages::UNIFORM,
             });
-            let entries = [&params, &src, &dst, aux];
+            let entries = [
+                &params,
+                &src,
+                &dst,
+                aux,
+                window.as_ref().map_or(&src, |region| region.mask),
+            ];
             let group = g.device.create_bind_group(&BindGroupDescriptor {
                 label: None,
                 layout: &pipe.get_bind_group_layout(0),
-                entries: &std::array::from_fn::<_, 4, _>(|n| BindGroupEntry {
+                entries: &std::array::from_fn::<_, 5, _>(|n| BindGroupEntry {
                     binding: n as u32,
                     resource: entries[n].as_entire_binding(),
                 }),
@@ -315,7 +409,11 @@ fn process(
                 let mut pass = g.encoder.begin_compute_pass(&Default::default());
                 pass.set_pipeline(&pipe);
                 pass.set_bind_group(0, &group, &[]);
-                pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
+                pass.dispatch_workgroups(
+                    (bounds[2] - bounds[0]).div_ceil(8),
+                    (bounds[3] - bounds[1]).div_ceil(8),
+                    1,
+                );
             }
             src = dst;
         }
@@ -366,4 +464,49 @@ fn blur_spreads_alpha_without_darkening_white() {
         assert_eq!(&pixels[x * 4..x * 4 + 3], &[255; 3]);
         assert!((1..255).contains(&pixels[x * 4 + 3]));
     }
+}
+
+#[test]
+fn painted_window_changes_only_covered_background_and_undo_restores_ink() {
+    use theo_core::{Edit, Editor, FIRST, Op};
+    let mut p = Project::new("窓".into(), 192, 64).unwrap();
+    p.white = true;
+    let mut e = Editor::new(p);
+    let renderer = Renderer::new().unwrap();
+    let background = renderer.frame(e.project(), 0.).unwrap();
+    e.edit(Edit::Add("窓".into())).unwrap();
+    e.workspace().brush.color = [255, 0, 0];
+    e.begin([64., 32.]).unwrap();
+    e.line([90., 32.]).unwrap();
+    e.finish(false);
+    let ink = renderer.frame(e.project(), 0.).unwrap();
+    let layer = e.project().layers()[1].uid();
+    let def = e.project().next_id(Kind::Effect);
+    let usage = e.project().next_id(Kind::EffectUse);
+    e.manual(vec![
+        Op::Create(Item::new(def, None).with("type", Value::Text(NAMES[28].into()))),
+        Op::Create(
+            Item::new(usage, Some(FIRST))
+                .with("effect", Value::Ref(Some(def)))
+                .with("layer", Value::Ref(Some(layer))),
+        ),
+    ])
+    .unwrap();
+    let window = renderer.frame(e.project(), 0.).unwrap();
+    let center = (32 * 192 + 75) * 4;
+    assert_ne!(window[center..center + 4], background[center..center + 4]);
+    assert_ne!(window[center..center + 4], ink[center..center + 4]);
+    for (n, px) in window.as_chunks::<4>().0.iter().enumerate() {
+        if e.project().layers()[1].pixel(n as u32 % 192, n as u32 / 192)[3] == 0 {
+            assert_eq!(px, &background[n * 4..n * 4 + 4]);
+        }
+    }
+    e.begin([5., 5.]).unwrap();
+    e.finish(false);
+    let updated = renderer.frame(e.project(), 0.).unwrap();
+    renderer.release_images();
+    assert!(updated == renderer.frame(e.project(), 0.).unwrap());
+    e.undo();
+    e.undo();
+    assert!(ink == renderer.frame(e.project(), 0.).unwrap());
 }

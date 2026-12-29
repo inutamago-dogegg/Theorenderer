@@ -240,6 +240,7 @@ mod compare_ask_flow;
 mod drawing;
 #[path = "export/ui_tests.rs"]
 mod export_flow;
+mod fitting;
 mod look;
 mod motion;
 mod nodes;
@@ -248,6 +249,7 @@ mod past;
 mod psd;
 mod references;
 mod scene;
+mod sequence;
 mod works_ui;
 
 pub(super) fn drain(h: &H) {
