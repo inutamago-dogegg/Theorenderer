@@ -3,6 +3,7 @@ use serde_json::{Value as Json, json};
 use std::{collections::BTreeSet, io::Read, sync::OnceLock};
 use theocore::shelf::{self, Shelf, stream};
 
+pub mod calculations;
 mod merge;
 pub mod song;
 
@@ -112,21 +113,6 @@ fn problem(e: shelf::Error) -> Error {
         _ => Error::other("資料棚を読み書きできません。保存先を確認してください"),
     }
 }
-static CHOSEN_SHELF: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
-pub fn can_choose_shelf() -> bool {
-    test_root().is_none()
-        && std::env::var_os("THEORENDERER_SHELF").is_none()
-        && std::env::var_os("THEORENDERER_REPLAY").is_none()
-}
-pub fn choose_shelf(path: PathBuf) -> Result<()> {
-    require(can_choose_shelf() && path.is_absolute() && path.is_dir())?;
-    Shelf::open(&path, TOOL)
-        .map_err(problem)?
-        .list()
-        .map_err(problem)?;
-    *CHOSEN_SHELF.write().unwrap() = Some(path);
-    Ok(())
-}
 fn location() -> Result<PathBuf> {
     if let Some(dir) = test_root() {
         return Ok(dir.join("clips"));
@@ -137,10 +123,36 @@ fn location() -> Result<PathBuf> {
         return Ok(path);
     }
     require(std::env::var_os("THEORENDERER_REPLAY").is_none())?;
-    if let Some(path) = CHOSEN_SHELF.read().unwrap().as_ref() {
-        return Ok(path.clone());
+    let Ok(config) = data() else {
+        return shelf::default_dir().map_err(problem);
+    };
+    let settings = config.join("reference-shelf.json");
+    match fs::read(settings) {
+        Ok(bytes) => {
+            let path: PathBuf = serde_json::from_slice(&bytes)?;
+            require(path.is_absolute())?;
+            Ok(path)
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => shelf::default_dir().map_err(problem),
+        Err(e) => Err(e),
     }
-    shelf::default_dir().map_err(problem)
+}
+pub fn can_choose_shelf() -> bool {
+    test_root().is_none()
+        && std::env::var_os("THEORENDERER_SHELF").is_none()
+        && std::env::var_os("THEORENDERER_REPLAY").is_none()
+}
+pub fn choose_shelf(path: &Path) -> Result<()> {
+    require(can_choose_shelf() && path.is_absolute())?;
+    Shelf::open(path, TOOL)
+        .map_err(problem)?
+        .list()
+        .map_err(problem)?;
+    let dir = data()?;
+    fs::create_dir_all(&dir)?;
+    let tmp = dir.join("reference-shelf.json.tmp");
+    fs::write(&tmp, serde_json::to_vec(path)?)?;
+    fs::rename(tmp, dir.join("reference-shelf.json"))
 }
 pub fn open_shelf() -> Result<Shelf> {
     Shelf::open(location()?, TOOL).map_err(problem)

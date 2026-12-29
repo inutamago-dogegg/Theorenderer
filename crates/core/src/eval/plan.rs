@@ -40,7 +40,9 @@ impl Plan {
                         "hlsl" => &["input", "source"],
                         "time" => &[],
                         "color" => &["color"],
-                        "spring" | "flow" => &["input", "offset", "bake"],
+                        "spring" | "flow" => {
+                            &["input", "offset", "bake", "fixedRange", "fixedValue"]
+                        }
                         "array" => &["copies"],
                         "adjust" => &["shiftX"],
                         "wave" | "cycle" => &["period", "phase", "input", "clock", "offset"],

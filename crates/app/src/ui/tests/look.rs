@@ -167,7 +167,7 @@ fn look_export_a_picture() {
     assert!(!dest.is_dir());
     both(&mut h, "export-error");
     fs::remove_file(&dest).unwrap();
-    click(&mut h, "書き出す");
+    scroll_click(&mut h, "書き出す");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().export.label() == "書き出し完了"
     });
