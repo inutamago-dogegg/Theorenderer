@@ -897,8 +897,7 @@ impl State {
             },
         );
         if let Some(choices) = take {
-            d.keep_before_ai(choices.keys().copied());
-            match d.editor.accept_together(&choices) {
+            match d.adopt(&choices) {
                 Ok(()) => {
                     d.changed();
                     self.picks.clear();

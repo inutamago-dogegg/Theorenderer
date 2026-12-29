@@ -11,7 +11,11 @@ impl State {
         let range = serde_json::from_value::<[f64; 2]>(layout["repeat"].clone())
             .ok()
             .filter(|[a, b]| *a >= 0. && b > a);
+        let (beat_name, pose_name) =
+            serde_json::from_value(layout["motionNames"].clone()).unwrap_or_default();
         Self {
+            beat_name,
+            pose_name,
             view: serde_json::from_value(layout["motionView"].clone()).unwrap_or_default(),
             range,
             ..Self::default()

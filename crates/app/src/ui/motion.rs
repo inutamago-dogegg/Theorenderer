@@ -67,6 +67,10 @@ pub(super) fn register(r: &mut Registry) {
     })
 }
 pub(super) fn save(d: &Doc, l: &mut serde_json::Value) {
+    let m = &d.state.motion;
+    if !m.beat_name.is_empty() || !m.pose_name.is_empty() {
+        l["motionNames"] = serde_json::json!((&m.beat_name, &m.pose_name));
+    }
     l["motionView"] = serde_json::json!(d.state.motion.view);
     if let Some(range) = d.state.motion.range {
         l["repeat"] = serde_json::json!(range)
@@ -192,6 +196,12 @@ fn record_button(m: &mut State, ui: &mut Ui, color: Color32) {
         m.open = true;
     }
 }
+fn close_timeline(d: &mut Doc) {
+    d.state.motion.drag = None;
+    if !d.warping() && !d.previewing_range() {
+        d.finish_field_change();
+    }
+}
 pub(super) fn toggle(d: &mut Doc, ui: &mut Ui) {
     let m = &mut d.state.motion;
     if ui
@@ -209,7 +219,11 @@ pub(super) fn toggle(d: &mut Doc, ui: &mut Ui) {
         .clicked()
     {
         m.open = !m.open;
+        if !m.open {
+            close_timeline(d);
+        }
     }
+    let m = &mut d.state.motion;
     if !m.open {
         record_button(m, ui, WHITE);
     }
@@ -848,4 +862,30 @@ pub(super) fn edit_values(d: &mut Doc, ops: Vec<Op>, auto: bool) -> Option<Vec<O
         }
     }
     Some(result)
+}
+
+#[test]
+fn hiding_the_timeline_mid_move_keeps_the_key_and_unplaced_names() {
+    let p = Project::new("光".into(), 64, 64).unwrap();
+    let addr = p.layers()[0].uid().at("opacity");
+    let mut d = Doc::new(crate::ui::tests::root().join("光"), p, false);
+    d.apply_ops(vec![Op::PutKey(Point::new(
+        0,
+        addr.clone(),
+        0.0.into(),
+        Value::Number(80.),
+    ))]);
+    let keys = d.editor.project().keys(&addr).to_vec();
+    tracks::transform(&mut d, keys, 1., None, false, true, false);
+    d.state.motion.beat_name = "沈む".into();
+    d.state.motion.pose_name = "伸び".into();
+    close_timeline(&mut d);
+    assert_eq!(d.editor.project().keys(&addr)[0].time.seconds(), 1.);
+    let mut layout = serde_json::json!({});
+    save(&d, &mut layout);
+    let m = State::load(&layout);
+    assert_eq!(m.beat_name, "沈む");
+    assert_eq!(m.pose_name, "伸び");
+    d.history(true);
+    assert_eq!(d.editor.project().keys(&addr)[0].time.seconds(), 0.);
 }

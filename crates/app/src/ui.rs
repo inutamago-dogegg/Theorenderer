@@ -924,13 +924,16 @@ impl Studio {
             }
         }
         if let Some(d) = &mut self.doc
-            && d.needs_write
-            && !d.painting
+            && (d.needs_write || d.painting)
             && !d.waiting()
             && !self.after_save
             && self.dialog != Some(Dialog::Blocked)
         {
-            d.write(Mode::Recovery)
+            if d.painting {
+                d.recover_stroke(&ctx);
+            } else {
+                d.write(Mode::Recovery)
+            }
         }
         if self.picker.busy()
             || self.creating.is_some()

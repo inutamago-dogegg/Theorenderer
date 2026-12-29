@@ -1742,6 +1742,9 @@ fn new_title_roundtrip() {
     key(&mut h, Key::Enter);
     wait(&mut h, |s| !s.title.busy());
     assert!(h.state().error.contains("別のウィンドウ"));
+    click(&mut h, "春");
+    assert_eq!(h.state().title.value, "夏");
+    key(&mut h, Key::Escape);
     drop(lock);
     let moved = base.join("別名");
     fs::rename(&dir, &moved).unwrap();
@@ -2226,4 +2229,46 @@ fn draw_immediately_after_double_clicking_pixel_canvas() {
     assert_eq!(doc(&h).editor.project().size(), (320, 240));
     stroke(&mut h);
     assert_eq!(doc(&h).editor.project().layers()[0].pixel(160, 120)[3], 255);
+}
+
+#[test]
+fn long_stroke_recovers_before_pen_up_and_undo_still_removes_the_whole_line() {
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let ctx = Context::default();
+    let start = std::time::Instant::now();
+    d.clock = Some(start);
+    d.editor.begin([80., 100.]).unwrap();
+    d.painting = true;
+    d.recover_stroke(&ctx);
+    d.editor.line([150., 100.]).unwrap();
+    d.clock = Some(start + Duration::from_secs(2));
+    d.recover_stroke(&ctx);
+    d.editor.line([210., 100.]).unwrap();
+    while d.waiting() {
+        assert!(start.elapsed() < Duration::from_secs(20));
+        d.poll(&ctx);
+        std::thread::yield_now();
+    }
+    let recovered = storage::resume(&d.path).unwrap().project;
+    assert_ne!(recovered.layers()[0].pixel(110, 100)[3], 0);
+    d.finish_stroke();
+    assert_ne!(d.editor.project().layers()[0].pixel(190, 100)[3], 0);
+    d.history(true);
+    for x in [110, 190] {
+        assert_eq!(d.editor.project().layers()[0].pixel(x, 100)[3], 0);
+    }
+}
+
+#[test]
+fn reopening_unsent_words_does_not_submit_them() {
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let path = d.path.clone();
+    d.state.compare.ask.words = "影を短く".into();
+    h.state_mut().leave(Exit::Home);
+    wait(&mut h, |s| s.doc.is_none());
+    h.state_mut().open(path);
+    assert_eq!(doc(&h).state.compare.ask.words, "影を短く");
+    assert!(!doc(&h).state.compare.ask.open);
 }

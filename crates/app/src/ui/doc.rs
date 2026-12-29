@@ -142,6 +142,8 @@ pub(super) struct Doc {
     pub restored: bool,
     #[cfg(test)]
     pub(super) clock: Option<std::time::Instant>,
+    stroke_saved: bool,
+    stroke_write: Option<std::time::Instant>,
     restore_until: Option<std::time::Instant>,
     pub hidden: Option<u64>,
     pub attempted: Pos2,
@@ -178,6 +180,8 @@ impl Doc {
                 view.motion = motion::State::load(layout);
                 view.scene.load_view(layout);
                 view.drawing.load_captions(layout);
+                view.references.load_drafts(layout);
+                view.compare.ask.load_drafts(layout);
                 view
             },
             dormant: serde_json::from_value(layout["dormant"].clone()).unwrap_or_default(),
@@ -189,6 +193,8 @@ impl Doc {
             restored: false,
             #[cfg(test)]
             clock: None,
+            stroke_saved: false,
+            stroke_write: None,
             restore_until: None,
             hidden: None,
             attempted: Pos2::ZERO,
@@ -388,11 +394,28 @@ impl Doc {
             }
         }
     }
+    // 描きかけの画素を既存の書き手に渡す。筆の履歴と入力は切らない。
+    pub(super) fn recover_stroke(&mut self, ctx: &Context) {
+        let now = self.now();
+        let interval = Duration::from_secs(2);
+        let elapsed = now.duration_since(*self.stroke_write.get_or_insert(now));
+        if elapsed < interval {
+            ctx.request_repaint_after(interval - elapsed);
+        } else if !self.waiting() && !self.failed {
+            self.stroke_write = Some(now);
+            self.stroke_saved = true;
+            self.editor.workspace().layout = self.layout();
+            self.queue(Mode::Recovery, None);
+            ctx.request_repaint_after(interval);
+        }
+    }
     fn layout(&self) -> serde_json::Value {
         let mut layout = serde_json::json!({"dock":self.dock,"hand":self.hand,"places":self.places,"other":self.other});
         layout["autoHeight"] = self.auto_height.into();
         motion::save(self, &mut layout);
         self.state.drawing.save_captions(&mut layout);
+        self.state.references.save_drafts(&mut layout);
+        self.state.compare.ask.save_drafts(&mut layout);
         if !self.dormant.is_empty() {
             layout["dormant"] = serde_json::json!(self.dormant);
         }
@@ -424,13 +447,18 @@ impl Doc {
         self.finish_input();
         if self.revision == 0
             && !self.failed
+            && !self.needs_write
             && !self.waiting()
             && copy.is_none()
             && self.opened == self.editor.project().workspace
         {
             return;
         }
-        let mode = if (self.continued && self.revision != 0) || self.waiting() || copy.is_some() {
+        let mode = if self.needs_write
+            || (self.continued && self.revision != 0)
+            || self.waiting()
+            || copy.is_some()
+        {
             Mode::Recovery
         } else {
             Mode::WorkspaceOnly
@@ -514,13 +542,18 @@ impl Doc {
             self.failed = self.conflict
                 || result.is_err()
                     && (*mode != Mode::WorkspaceOnly
-                        || self
-                            .editor
-                            .project()
-                            .workspace
-                            .layout
-                            .get("captionDrafts")
-                            .is_some());
+                        || [
+                            "captionDrafts",
+                            "askWords",
+                            "askPaste",
+                            "referenceDrafts",
+                            "motionNames",
+                        ]
+                        .iter()
+                        .any(|&key| {
+                            self.editor.project().workspace.layout.get(key).is_some()
+                                || self.opened.layout.get(key).is_some()
+                        }));
             match result {
                 Ok(()) => {
                     if *mode != Mode::Recovery
@@ -632,6 +665,7 @@ impl Doc {
         self.pending.iter().any(|p| p.0 == Mode::Save)
     }
     pub fn tool(&mut self, key: Key) {
+        self.finish_field_change();
         self.cancel_region();
         self.finish_stroke();
         self.state.drawing.mode = "";
@@ -673,6 +707,9 @@ impl Doc {
         self.opacity = None;
         self.rename.clear();
         self.editor.finish(true);
+        if self.painting && self.stroke_saved {
+            self.needs_write = true;
+        }
         self.painting = false;
         self.refresh = true;
     }
@@ -687,7 +724,7 @@ impl Doc {
             self.brush_cancelled = false;
         }
         if self.state.owner.is_some() && !ui.input(|i| i.focused) {
-            self.cancel_mark()
+            self.finish_field_change()
         }
 
         if self.screen_id() == "references" {
@@ -1129,6 +1166,8 @@ impl Doc {
             } {
                 Ok(()) => {
                     self.painting = true;
+                    self.stroke_write = Some(self.now());
+                    self.stroke_saved = false;
                     self.refresh = true;
                     self.error.clear()
                 }

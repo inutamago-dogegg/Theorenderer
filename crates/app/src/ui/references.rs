@@ -258,7 +258,7 @@ pub(super) struct State {
     drag: Option<Draft>,
     last: f64,
 }
-#[derive(Default, Clone, PartialEq)]
+#[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 struct Draft {
     source: Option<KeyId>,
     points: Vec<[f64; 2]>,
@@ -337,6 +337,35 @@ impl State {
             } else {
                 self.draft = Draft::default();
             }
+        }
+    }
+    pub(super) fn save_drafts(&self, layout: &mut serde_json::Value) {
+        let mut drafts = self.drafts.clone();
+        if let Some(id) = self.current {
+            let mut draft = self.draft.clone();
+            if let Some(words) = &self.composing {
+                draft.memo.clone_from(words);
+            }
+            drafts.insert(id, (draft, self.free, self.at));
+        }
+        drafts.retain(|_, (draft, _, _)| *draft != Draft::default());
+        if !drafts.is_empty() || !self.unfinished.is_empty() || !self.shelf_drafts.is_empty() {
+            layout["referenceDrafts"] = serde_json::json!((
+                drafts,
+                self.unfinished,
+                self.shelf_drafts,
+                self.failed_notes
+            ));
+        }
+    }
+    pub(super) fn load_drafts(&mut self, layout: &serde_json::Value) {
+        if let Ok(saved) = serde_json::from_value(layout["referenceDrafts"].clone()) {
+            (
+                self.drafts,
+                self.unfinished,
+                self.shelf_drafts,
+                self.failed_notes,
+            ) = saved;
         }
     }
     fn cancel_composition(&mut self) {
@@ -1654,4 +1683,24 @@ fn remove_note(d: &mut Doc, s: &mut State, n: &Item) {
         s.writing = false;
         s.composing = None;
     }
+}
+
+#[test]
+fn unfinished_outline_and_words_reopen_on_their_own_reference() {
+    let mut state = State::default();
+    let id = KeyId(K::Reference, 1);
+    state.select(id);
+    state.draft.memo = "左の光".into();
+    state.draft.points = vec![[0.1, 0.2], [0.4, 0.6]];
+    state.select(KeyId(K::Reference, 2));
+    state.draft.memo = "波".into();
+    let mut layout = serde_json::json!({});
+    state.save_drafts(&mut layout);
+    let mut reopened = State::default();
+    reopened.load_drafts(&layout);
+    reopened.select(id);
+    assert_eq!(reopened.draft.memo, "左の光");
+    assert_eq!(reopened.draft.points, [[0.1, 0.2], [0.4, 0.6]]);
+    reopened.select(KeyId(K::Reference, 2));
+    assert_eq!(reopened.draft.memo, "波");
 }

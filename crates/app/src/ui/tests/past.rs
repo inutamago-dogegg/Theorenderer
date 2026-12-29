@@ -106,3 +106,47 @@ fn retained_variant_compares_and_can_be_adopted() {
     e.undo();
     assert!(e.project().same_art(&before));
 }
+
+#[test]
+fn adopting_after_a_manual_edit_can_restore_that_edit_after_reopening() {
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let path = d.path.clone();
+    let p = d.editor.project();
+    let id = p.next_id(Kind::Variant);
+    let op = Op::Set(p.layers()[0].uid().at("opacity"), Value::Number(80.));
+    d.editor
+        .propose(
+            Item::new(id, Some(FIRST)),
+            p.batch(Origin::Screen, vec![op]),
+            &Grant::manual(),
+        )
+        .unwrap();
+    d.edit(Edit::Visible(false));
+    let before = d.editor.project().clone();
+    let choices = [(id, [1].into())].into();
+    let writer = std::mem::replace(&mut d.writer, storage::Writer::new(root().join("未作成")));
+    assert!(d.adopt(&choices).is_err());
+    assert!(d.editor.project().same_art(&before));
+    d.writer = writer;
+    d.adopt(&choices).unwrap();
+    d.changed();
+    d.write(Mode::Save);
+    wait(&mut h, |s| {
+        !s.doc.as_ref().unwrap().waiting() && !s.doc.as_ref().unwrap().keeping()
+    });
+    drop(h);
+    let (writer, opened) = storage::Writer::open(path).unwrap();
+    assert_eq!(opened.project.layers()[0].opacity, 80);
+    let past = writer.past();
+    let entry = past
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|e| e.reason == Some(storage::past::Reason::Branch))
+        .unwrap();
+    let previous = past.read(&entry.id, &opened.project).unwrap();
+    let mut editor = Editor::new(opened.project);
+    editor.restore_past(previous).unwrap();
+    assert_eq!(editor.project().layers(), before.layers());
+}
