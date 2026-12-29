@@ -236,7 +236,7 @@ impl Doc {
 }
 
 impl Doc {
-    fn draw_tool(&mut self, mode: &'static str) {
+    pub(super) fn draw_tool(&mut self, mode: &'static str) {
         self.tool(Key::B);
         self.state.drawing.mode = mode;
     }
@@ -452,6 +452,18 @@ impl Doc {
 
         let delete =
             (self.editor.project().layers().len() > 1).then(|| format!("『{}』を削除", layer.name));
+        if let Some(source) = layer
+            .extra
+            .get("psdSource")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            && let Some(group) = layer.extra.get("psdGroup").and_then(|v| v.as_u64())
+            && ui.button("読み直す").clicked()
+        {
+            self.import_psd(PathBuf::from(source), Some(group));
+            ui.close();
+            return;
+        }
         if raster || is_vec {
             if ui.button("複製").clicked() {
                 self.duplicate_drawing(false);

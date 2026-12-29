@@ -330,7 +330,7 @@ impl Doc {
     }
     pub(in crate::ui) fn place_photo(&mut self) {
         if let Some(path) = rfd::FileDialog::new()
-            .add_filter("写真", &["png", "jpg", "jpeg"])
+            .add_filter("画像", &["png", "jpg", "jpeg", "psd", "psb"])
             .pick_file()
         {
             self.import_file(path, "image", place, Pos2::ZERO);
