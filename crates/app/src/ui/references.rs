@@ -179,7 +179,7 @@ struct Draft {
 fn record_button(ui: &mut Ui, writing: &mut bool, changed: bool) -> bool {
     ui.toggle_value(writing, "言葉を添える");
     if *writing || changed {
-        dark_button(ui, "ここを残す")
+        primary(ui, "ここを残す")
     } else {
         let button = ui.button("ここを残す");
         #[cfg(feature = "replay")]

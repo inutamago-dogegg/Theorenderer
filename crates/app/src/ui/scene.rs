@@ -1695,7 +1695,11 @@ fn interact(
         d.apply_ops(ops)
     }
     let show_handles = side || d.state.scene.panel != 4 || resp.hovered() || resp.dragged();
-    if show_handles {
+    let ask = &d.state.compare.ask;
+    if ask.open && ask.whole {
+        compare::ask_frame(ui.painter(), r);
+    }
+    if (show_handles || ask.open) && !(ask.open && ask.whole) {
         let clip = ui.clip_rect().intersect(r);
         if pic.region != Some((clip, r)) {
             pic.region = Some((clip, r));

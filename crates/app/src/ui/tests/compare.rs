@@ -164,6 +164,7 @@ fn compare_flow() {
     wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
     h.hover_at(pos2(4., 4.));
     h.run_steps(3);
+    drain(&h);
     h.render().unwrap().save(shots.join("side.png")).unwrap();
     let start = doc(&h).state.compare.center() - vec2(200., 0.);
     h.hover_at(start);
@@ -210,6 +211,7 @@ fn compare_flow() {
     h.drop_at(pos + vec2(77., 0.));
     h.run_steps(4);
     assert!(doc(&h).state.compare.split() > 0.55);
+    drain(&h);
     h.render().unwrap().save(shots.join("wipe.png")).unwrap();
     click(&mut h, "表示");
     click(&mut h, "レイヤー1　不透明度　100% → 60%");
@@ -294,6 +296,7 @@ fn view_flow() {
         let z = d.editor.project().workspace.zoom;
         println!("{name} {:?} 絵 {} x {}", d.rect, z * 480., z * 300.);
         assert!(z * 300. > width * 0.33);
+        drain(&h);
         h.render()
             .unwrap()
             .save(shots.join(format!("view-{name}.png")))
@@ -327,11 +330,12 @@ fn view_flow() {
     let rev = doc(&h).revision;
     let export = render::png(doc(&h).editor.project(), 0.).unwrap();
     click(&mut h, "眺める");
+    drain(&h);
     h.render()
         .unwrap()
         .save(shots.join("view-menu.png"))
         .unwrap();
-    click(&mut h, "左右逆 M");
+    click(&mut h, "左右逆");
     h.hover_at(pos2(3., 3.));
     h.step();
     assert!(doc(&h).state.compare.view.mode().active());
@@ -339,6 +343,7 @@ fn view_flow() {
     key(&mut h, Key::J);
     key(&mut h, Key::N);
     wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.filtered());
+    drain(&h);
     h.render()
         .unwrap()
         .save(shots.join("view-small.png"))
@@ -388,6 +393,7 @@ fn view_flow() {
     key(&mut h, Key::G);
     key(&mut h, Key::J);
     wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
+    drain(&h);
     h.render()
         .unwrap()
         .save(shots.join("view-pair.png"))

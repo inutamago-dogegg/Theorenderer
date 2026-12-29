@@ -136,6 +136,7 @@ pub(super) struct Doc {
     last_scale: Option<f32>,
     other: (f32, u8),
     places: Vec<panes::Place>,
+    pending_panes: Option<Vec<Tab>>,
     pub saved_at: String,
     pub restored: bool,
     #[cfg(test)]
@@ -165,7 +166,7 @@ impl Doc {
         let dock =
             serde_json::from_value::<DockState<Tab>>(layout.get("dock").unwrap_or(layout).clone())
                 .ok()
-                .filter(|d| d.find_tab(&Tab::Canvas).is_some())
+                .filter(|d| d.main_surface().find_tab(&Tab::Canvas).is_some())
                 .unwrap_or_else(initial);
         let mut doc = Self {
             export: Default::default(),
@@ -192,6 +193,7 @@ impl Doc {
             auto_height: layout["autoHeight"].as_f64().unwrap_or(0.49) as f32,
             last_scale: None,
             places: serde_json::from_value(layout["places"].clone()).unwrap_or_default(),
+            pending_panes: None,
             other: serde_json::from_value(layout["other"].clone()).unwrap_or((12., 255)),
             writer,
             conflict: false,
@@ -760,6 +762,7 @@ impl Doc {
         style.tab.hline_below_active_tab_name = true;
         style.main_surface_border_rounding = CornerRadius::ZERO;
         let initial_fit = self.fit && !self.layout_ready;
+        self.pending_panes = Some(Vec::new());
         DockArea::new(&mut dock)
             .style(style)
             .tab_context_menus(false)
@@ -768,6 +771,10 @@ impl Doc {
             .show_inside(ui, self);
         name_splitters(ui, &dock);
         self.dock = dock;
+        for tab in self.pending_panes.take().unwrap_or_default() {
+            self.show_pane(tab);
+            ui.ctx().request_repaint();
+        }
         nodes::open_pending(self);
         // 最初の配置で決まる幅や高さを、本人による変更と数えない。
         if self.revision == 0 && self.last_scale.is_some() && !self.layout_ready {
@@ -899,18 +906,14 @@ impl Doc {
             .unwrap_or((ws.zoom, Vec2::from(ws.pan)));
         // 依頼欄を閉じたら、元の拡大率と位置に戻る。
         let asking = self.state.compare.ask.open && !mode.active();
-        let mut fit_ask = false;
-        if asking {
-            if let Some((area, zoom, offset)) = self.state.compare.ask.camera
-                && area == rect.size()
-            {
-                magnification = zoom;
-                pan = offset;
-            } else {
-                fit_ask = true;
-            }
+        if asking
+            && let Some((area, zoom, offset)) = self.state.compare.ask.camera
+            && area == rect.size()
+        {
+            magnification = zoom;
+            pan = offset;
         }
-        if self.fit || fit_ask {
+        if self.fit {
             magnification = ((rect.width() - 16.) / size.x)
                 .min((rect.height() - 16.) / size.y)
                 .clamp(0.01, 64.);
@@ -984,17 +987,14 @@ impl Doc {
         }
         if asking
             && (self.state.compare.ask.whole
-                || self
-                    .selection()
-                    .iter()
-                    .all(|id| id.0 == theo_core::Kind::Layer))
+                || (self.editor.selection.is_none()
+                    && !self.editing_line()
+                    && self
+                        .selection()
+                        .iter()
+                        .all(|id| id.0 == theo_core::Kind::Layer)))
         {
-            painter.rect_stroke(
-                image.expand(2.),
-                0,
-                Stroke::new(1., WHITE),
-                StrokeKind::Outside,
-            );
+            compare::ask_frame(&painter, image.intersect(rect));
         }
         let source = mode.point(image, pos);
         if !self.hand

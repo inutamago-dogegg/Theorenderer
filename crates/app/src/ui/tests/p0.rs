@@ -1211,22 +1211,32 @@ fn layer_drag_and_history() {
 #[test]
 fn layer_edge_scroll() {
     let mut h = ready();
+    h.set_size(vec2(1280., 600.));
+    h.step();
     for _ in 0..10 {
         click(&mut h, "＋ 追加");
         click(&mut h, "レイヤーを追加");
     }
-    h.run_steps(12);
+    let rows = doc(&h).layer_rows_rect;
     let a = h.get_by_label("レイヤー11").rect().center();
-    let b = pos2(a.x, 758.);
+    assert!(rows.contains(a));
+    let b = pos2(a.x, rows.bottom() - 2.);
+    assert!(h.get_by_label("レイヤー1").rect().center().y > b.y);
     h.hover_at(a);
     h.step();
     h.drag_at(a);
     h.step();
     h.hover_at(b);
-    h.run_steps(46);
+    let start = Instant::now();
+    while h.get_by_label("レイヤー1").rect().center().y > b.y {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "最下行まで送れない"
+        );
+        h.step();
+    }
     h.drop_at(b);
-    h.run_steps(4);
-    println!("drag {:?} {:?} index {}", a, b, doc(&h).selected_index());
+    h.step();
     assert_eq!(doc(&h).editor.project().layers()[0].id, 11);
     ctrl(&mut h, Key::Z);
     assert_eq!(doc(&h).editor.project().layers()[10].id, 11);

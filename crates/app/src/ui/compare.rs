@@ -4,7 +4,7 @@ use theo_core::{Addr, Grant, Id as Object, Item, Kind, Op, Origin, Value, fields
 mod ask;
 pub(super) mod past;
 mod pictures;
-pub(super) use ask::consult;
+pub(super) use ask::{ask_frame, consult};
 mod view;
 type Picks = BTreeMap<Object, BTreeSet<u64>>;
 

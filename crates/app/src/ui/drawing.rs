@@ -767,6 +767,16 @@ impl Doc {
         let selected = state
             .selected
             .and_then(|(id, n)| lines?.iter().find(|l| id == layer.id && l.id == n));
+        let ask = &self.state.compare.ask;
+        if ask.open
+            && !ask.whole
+            && self.editor.selection.is_none()
+            && let Some(line) = selected
+        {
+            let points: Vec<_> = geo::flatten(line).iter().map(|p| screen(p.xy)).collect();
+            painter.add(Shape::line(points.clone(), Stroke::new(3., Color32::BLACK)));
+            painter.add(Shape::line(points, Stroke::new(1., WHITE)));
+        }
         let mut handle = None;
         if mode == "選択"
             && let Some(l) = selected

@@ -124,6 +124,8 @@ fn reference_attachment_requires_confirmation_and_can_be_removed() {
     pasted(&mut h);
     key(&mut h, Key::Num2);
     click(&mut h, "AIに頼む");
+    // 入力中の「2」は文章に入る。送るものを選んでから資料へ移る。
+    click(&mut h, "送るものを選ぶ");
     key(&mut h, Key::Num2);
     assert_eq!(doc(&h).screen_id(), "references");
     h.run_steps(5);
@@ -662,6 +664,8 @@ fn references_attachment_png() {
     h.run_steps(5);
     key(&mut h, Key::Num2);
     click(&mut h, "AIに頼む");
+    // 入力中の「2」は文章に入る。送るものを選んでから資料へ移る。
+    click(&mut h, "送るものを選ぶ");
     key(&mut h, Key::Num2);
     assert_eq!(doc(&h).screen_id(), "references");
     h.run_steps(5);
@@ -1612,7 +1616,9 @@ fn references_record_button_is_distinct_from_writing() {
                 })
             })
         };
-        assert_eq!(red(words), writing);
+        assert!(!red(words));
+        let selected = frame.get_pixel((words.left() + 4.) as u32, words.center().y as u32);
+        assert_eq!(selected.0[..3].iter().all(|&v| v < 110), writing);
         assert!(!red(record));
         if writing {
             let fill = frame.get_pixel((record.left() + 4.) as u32, record.center().y as u32);
