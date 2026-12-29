@@ -308,7 +308,7 @@ fn mark(reason: Option<&Reason>) -> &'static str {
         _ => "",
     }
 }
-fn date_label([y, m, d, h, min]: [i32; 5], today: [i32; 5]) -> String {
+pub(super) fn date_label([y, m, d, h, min]: [i32; 5], today: [i32; 5]) -> String {
     let [year, month, day, ..] = today;
     let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
     let last = match month {
