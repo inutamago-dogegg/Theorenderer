@@ -578,14 +578,25 @@ fn index_at(body: &str, n: usize) -> usize {
         })
         .count()
 }
-fn paint_range(ui: &Ui, image: Rect, rects: &[Rect], r: Range<usize>) {
+fn corners(rect: Rect, project: &impl Fn(Pos2) -> Pos2) -> Vec<Pos2> {
+    [rect.min, rect.right_top(), rect.max, rect.left_bottom()]
+        .map(project)
+        .to_vec()
+}
+fn paint_range(
+    ui: &Ui,
+    image: Rect,
+    rects: &[Rect],
+    r: Range<usize>,
+    project: &impl Fn(Pos2) -> Pos2,
+) {
     let painter = ui.painter().with_clip_rect(image.intersect(ui.clip_rect()));
     for rect in rects.iter().skip(r.start).take(r.len()) {
-        painter.rect_filled(
-            *rect,
-            0,
+        painter.add(Shape::convex_polygon(
+            corners(*rect, project),
             ui.visuals().selection.bg_fill.gamma_multiply(0.38),
-        );
+            Stroke::NONE,
+        ));
     }
 }
 impl Doc {
@@ -984,6 +995,23 @@ impl Doc {
         let mode = self.state.drawing.mode;
         let arranging = self.screen_id() == "nodes";
         let state = &mut self.state.drawing.lettering;
+        if state.edit.is_none()
+            && !matches!(layer.content, Content::Image | Content::Text)
+            && mode != "文字"
+        {
+            return false;
+        }
+        let target = state.pending.as_ref().map_or(layer, |(l, _)| l);
+        let Some(map) = render::scene::surface::follow::projection(p, target) else {
+            return false;
+        };
+        let press_at = pointer;
+        let pressed = pressed && map.visible(pointer);
+        let pointer = map.local(pointer);
+        let to_pos = |xy: [f64; 2]| image.min + vec2(xy[0] as f32, xy[1] as f32) * zoom;
+        let pos = to_pos(pointer);
+        let project =
+            |at: Pos2| to_pos(map.screen(<[f32; 2]>::from((at - image.min) / zoom).map(f64::from)));
         if !down && !pressed && state.wrap.is_some_and(|(n, _)| n != layer.id) {
             state.wrap = None;
         }
@@ -1115,7 +1143,7 @@ impl Doc {
             input.store(ui.ctx(), widget);
             let finish = std::mem::take(&mut state.finish);
             let save = std::mem::take(&mut state.save);
-            let rect = Rect::from_min_size(at, vec2(96., 28.));
+            let rect = Rect::from_min_size(project(at), vec2(96., 28.));
             // 入力欄の外を押すと変換が終わるので、書式を押す間だけ入力先を手放さない。
             let release = ui.options(|o| o.input_options.surrender_focus_on);
             if formatting {
@@ -1196,7 +1224,7 @@ impl Doc {
                 if output.response.has_focus() || selecting {
                     state.range = (!r.is_empty()).then_some((id, [r.start as f64, r.end as f64]));
                 }
-                paint_range(ui, image, &rects, r);
+                paint_range(ui, image, &rects, r, &project);
                 let n = index_at(&draft, c.primary.index.0);
                 let cell = rects
                     .get(n)
@@ -1221,7 +1249,7 @@ impl Doc {
                 ui.painter()
                     .with_clip_rect(image.intersect(ui.clip_rect()))
                     .line_segment(
-                        [cell.min, end],
+                        [project(cell.min), project(end)],
                         Stroke::new(1.5, ui.visuals().selection.stroke.color),
                     );
                 if output.response.has_focus() {
@@ -1229,7 +1257,8 @@ impl Doc {
                         o.ime = Some(eframe::egui::output::IMEOutput {
                             purpose: IMEPurpose::Normal,
                             rect: image,
-                            cursor_rect: Rect::from_two_pos(cell.min, end).expand(1.),
+                            cursor_rect: Rect::from_two_pos(project(cell.min), project(end))
+                                .expand(1.),
                             should_interrupt_composition: false,
                         })
                     });
@@ -1278,7 +1307,7 @@ impl Doc {
         {
             let rects = boxes(&layer.values, size, image);
             if let Some((_, [a, b])) = state.range.filter(|(id, _)| *id == layer.id) {
-                paint_range(ui, image, &rects, a as usize..b as usize);
+                paint_range(ui, image, &rects, a as usize..b as usize, &project);
             }
             let vertical = layer.values.get("vertical") == Some(&Value::Bool(true));
             let [x, y] = art::origin(&layer.values, size);
@@ -1326,13 +1355,15 @@ impl Doc {
                     },
                 );
                 let painter = ui.painter().with_clip_rect(image.intersect(ui.clip_rect()));
-                painter.rect_stroke(
-                    bounds,
-                    0,
+                painter.add(Shape::closed_line(
+                    corners(bounds, &project),
                     Stroke::new(1., ui.visuals().selection.stroke.color),
-                    StrokeKind::Outside,
-                );
-                painter.rect_filled(handle, 2, ui.visuals().selection.stroke.color);
+                ));
+                painter.add(Shape::convex_polygon(
+                    corners(handle, &project),
+                    ui.visuals().selection.stroke.color,
+                    Stroke::NONE,
+                ));
                 if handle.expand(4.).contains(pos) {
                     ui.ctx().set_cursor_icon(if vertical {
                         CursorIcon::ResizeVertical
@@ -1377,7 +1408,7 @@ impl Doc {
                     "文字".into(),
                     Content::Text,
                 );
-                setup(&mut l, size, pointer);
+                setup(&mut l, size, press_at);
                 let [r, g, b] = p.workspace.brush.color.map(|x| x as f64 / 255.);
                 for (k, v) in [
                     ("font", Value::Text(art::fallback().into())),
@@ -1403,6 +1434,22 @@ impl Doc {
         {
             let id = layer.uid();
             if pressed {
+                if map.attached() {
+                    let inside = if layer.content == Content::Text {
+                        boxes(&layer.values, size, image)
+                            .iter()
+                            .any(|r| r.contains(pos))
+                    } else {
+                        art::frame_pixels(layer, p, p.workspace.time).is_some_and(|pixels| {
+                            pixels
+                                .get_pixel_checked(pointer[0] as u32, pointer[1] as u32)
+                                .is_some_and(|px| px[3] != 0)
+                        })
+                    };
+                    if !inside {
+                        return true;
+                    }
+                }
                 state.moving = Some((id.1, pointer));
             }
             if let Some((n, start)) = state.moving
@@ -1421,12 +1468,28 @@ impl Doc {
                         let s = num(&layer.values, "size", 58.) as f32;
                         vec2(s * string(&layer.values, "text").chars().count() as f32, s)
                     };
-                    ui.painter().rect_stroke(
-                        Rect::from_min_size(at, extent * zoom),
-                        0,
+                    let mut outline = Rect::from_min_size(at, extent * zoom);
+                    let mut angle = 0.;
+                    if map.attached() {
+                        if layer.content == Content::Text {
+                            let bounds = boxes(&layer.values, size, image)
+                                .into_iter()
+                                .fold(Rect::NOTHING, Rect::union);
+                            if bounds.is_positive() {
+                                outline =
+                                    bounds.translate(vec2(delta[0] as f32, delta[1] as f32) * zoom);
+                            }
+                        } else {
+                            angle = num(&layer.values, "rotation", 0.).to_radians() as f32;
+                        }
+                    }
+                    let rotation = eframe::egui::emath::Rot2::from_angle(angle);
+                    ui.painter().add(Shape::closed_line(
+                        corners(outline, &|q| {
+                            project(outline.center() + rotation * (q - outline.center()))
+                        }),
                         Stroke::new(1., RED),
-                        StrokeKind::Outside,
-                    );
+                    ));
                 } else {
                     state.moving = None;
                     let ops = ["position.x", "position.y"]

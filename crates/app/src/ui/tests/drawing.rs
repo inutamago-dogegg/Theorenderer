@@ -2581,6 +2581,19 @@ fn draw_on_blank_attach_to_ball_release_undo_and_export() {
     h.get_by_label("レイヤー1").click_secondary();
     h.run_steps(3);
     click(&mut h, "物に付ける");
+    let row_geometry = |h: &H, id: u64| {
+        let (row, name) = h
+            .ctx
+            .data(|data| data.get_temp::<(Rect, Rect)>(Id::unique(("layer-name", id))))
+            .unwrap();
+        let hit = h.get_by_label("レイヤー1").rect();
+        (
+            row,
+            name.left() - row.left(),
+            hit.translate(-row.min.to_vec2()),
+        )
+    };
+    let ordinary = row_geometry(&h, doc(&h).editor.project().workspace.selected);
     drag(&mut h, Vec2::ZERO, Vec2::ZERO);
     // 白紙に形を描くと、空の層は形の層に置き換わる。
     let uid = doc(&h).selection()[0];
@@ -2593,6 +2606,102 @@ fn draw_on_blank_attach_to_ball_release_undo_and_export() {
             .id()
     };
     let ball = attached(&h).expect("球に付く");
+    let check_row = |h: &H| {
+        let (row, left, hit) = row_geometry(h, uid.1);
+        let indent = 12_f32.min((row.width() - 148.).max(0.));
+        let base = if (row.width() < 145.) == (ordinary.0.width() < 145.) {
+            ordinary.1
+        } else if row.width() < 145. {
+            88.
+        } else {
+            100.
+        };
+        assert_eq!(left, base + indent);
+        assert_eq!(hit.left(), ordinary.2.left() + indent);
+        assert_eq!(hit.height(), ordinary.2.height());
+        assert_eq!(hit.right(), row.width());
+        assert!(hit.is_positive());
+    };
+    check_row(&h);
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let keys = [(ball.at("position.x"), 0.2), (ball.at("rotation.y"), 18.)]
+        .into_iter()
+        .flat_map(|(addr, end)| {
+            [(0., 0.), (1., end)].map(|(t, value): (f64, f64)| {
+                theo_core::Op::PutKey(theo_core::Key::new(
+                    0,
+                    addr.clone(),
+                    t.into(),
+                    Value::Number(value),
+                ))
+            })
+        })
+        .collect();
+    d.editor.manual(keys).unwrap();
+    d.editor.workspace().time = 0.5;
+    d.changed();
+    h.step();
+    let point = |h: &H| {
+        let d = doc(h);
+        let p = d.editor.project();
+        let l = p.layer(uid).unwrap();
+        let Content::Vector(lines) = &l.content else {
+            panic!()
+        };
+        let xy = render::scene::surface::follow::projection(p, l)
+            .unwrap()
+            .screen(lines[0].points[0].xy);
+        d.follow_image.min
+            + vec2(xy[0] as f32, xy[1] as f32) * (d.follow_image.width() / p.size().0 as f32)
+    };
+    let start = point(&h);
+    let offset = start - doc(&h).rect.center();
+    drag(&mut h, offset, offset);
+    let handle = |h: &H| {
+        h.ctx
+            .data(|data| data.get_temp::<Pos2>(Id::unique(("line-point", uid.1, 0_usize))))
+            .unwrap()
+    };
+    assert!(handle(&h).distance(start) < 0.1);
+    for label in ["板", "視点を向く", "画面を向く"] {
+        click(&mut h, label);
+        if label != "画面を向く" {
+            click(&mut h, "物の後ろに隠れる");
+        }
+        let d = doc(&h);
+        let p = d.editor.project();
+        let l = p.layer(uid).unwrap();
+        let Content::Vector(lines) = &l.content else {
+            panic!()
+        };
+        let map = render::scene::surface::follow::projection(p, l).unwrap();
+        for (i, pt) in lines[0].points.iter().enumerate() {
+            let xy = map.screen(pt.xy);
+            assert!(map.visible(xy), "{label} {i}");
+            let expected = d.follow_image.min
+                + vec2(xy[0] as f32, xy[1] as f32) * (d.follow_image.width() / p.size().0 as f32);
+            let actual = h
+                .ctx
+                .data(|data| data.get_temp::<Pos2>(Id::unique(("line-point", uid.1, i))))
+                .unwrap();
+            assert!(actual.distance(expected) < 0.1, "{label} {i}");
+        }
+    }
+    let start = point(&h);
+    let offset = start - doc(&h).rect.center();
+    let end = start + vec2(12., 8.);
+    h.drag_at(start);
+    h.step();
+    h.hover_at(end);
+    h.step();
+    key(&mut h, Key::Escape);
+    h.drop_at(end);
+    h.step();
+    assert!(point(&h).distance(start) < 0.1);
+    drag(&mut h, offset, offset + vec2(12., 8.));
+    assert!(point(&h).distance(end) < 0.1);
+    ctrl(&mut h, Key::Z);
+    assert!(point(&h).distance(start) < 0.1);
     for label in [
         "画面を向く",
         "視点を向く",
@@ -2635,7 +2744,12 @@ fn draw_on_blank_attach_to_ball_release_undo_and_export() {
     for (name, size) in [("wide", vec2(1280., 800.)), ("narrow", vec2(860., 600.))] {
         h.set_size(size);
         h.step();
+        h.ctx
+            .data_mut(|data| data.remove::<Pos2>(Id::unique(("line-point", uid.1, 0_usize))));
         click(&mut h, "全体を表示");
+        check_row(&h);
+        assert!(handle(&h).distance(point(&h)) < 0.1);
+        assert!(doc(&h).rect.contains(handle(&h)));
         for label in [
             "画面を向く",
             "視点を向く",

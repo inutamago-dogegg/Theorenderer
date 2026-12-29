@@ -944,7 +944,10 @@ impl Doc {
         pos: Pos2,
         pressed: bool,
         down: bool,
-        pressure: Option<f32>,
+        (pressure, map): (
+            Option<f32>,
+            Option<&render::scene::surface::follow::Projection>,
+        ),
     ) -> bool {
         if self.state.drawing.mode == "follow" {
             if pressed {
@@ -982,10 +985,14 @@ impl Doc {
                         && l.visible
                         && l.values.contains_key("mechanism")
                         && vector(l).is_some_and(|lines| {
-                            geo::pixel(
-                                &geo::at_frame(lines, geo::frame_number(p, p.workspace.time)),
-                                geo::pose(p, l, None).local(xy),
-                            )[3] > 0
+                            let lines =
+                                geo::at_frame(lines, geo::frame_number(p, p.workspace.time));
+                            render::scene::surface::follow::projection(p, l).is_some_and(|m| {
+                                m.visible(xy)
+                                    && geo::pixel(&lines, geo::pose(p, l, None).local(m.local(xy)))
+                                        [3]
+                                        > 0
+                            })
                         })
                 });
                 if let Some(l) = part
@@ -1027,7 +1034,10 @@ impl Doc {
                 }
             }
         }
-        if self.region_input(painter, image, pos, pressed, down) {
+        let Some(map) = map else {
+            return true;
+        };
+        if self.region_input(painter, image, pos, pressed, down, map) {
             return true;
         }
         let project = self.editor.project();
@@ -1091,13 +1101,20 @@ impl Doc {
         let view = self.state.compare.view.mode();
         let xy = <[f32; 2]>::from((view.point(image, pos) - image.min) / zoom).map(f64::from);
         let pose = geo::pose(project, layer, None);
-        let xy = pose.local(xy);
+        let visible = map.visible(xy);
+        let xy = pose.local(map.local(xy));
         let screen = |p: XY| {
-            let p = pose.screen(p);
+            let p = map.screen(pose.screen(p));
             view.point(image, image.min + vec2(p[0] as f32, p[1] as f32) * zoom)
         };
+        let shown_lines = state
+            .drag
+            .as_ref()
+            .filter(|d| d.layer == layer.id)
+            .map(|d| &d.lines)
+            .or(lines);
         let selected = state.selected.and_then(|(id, n)| {
-            lines?
+            shown_lines?
                 .iter()
                 .find(|l| id == layer.id && l.id == n && l.style.frame.is_none_or(|f| f == frame))
         });
@@ -1129,9 +1146,15 @@ impl Doc {
             && let Some(l) = selected
         {
             for (i, pt) in l.points.iter().enumerate() {
+                if !map.visible(map.screen(pose.screen(pt.xy))) {
+                    continue;
+                }
                 let a = screen(pt.xy);
                 for (j, v) in pt.handles.iter().enumerate() {
                     if *v == [0.; 2] {
+                        continue;
+                    }
+                    if !map.visible(map.screen(pose.screen(geo::add(pt.xy, *v)))) {
                         continue;
                     }
                     let b = screen(geo::add(pt.xy, *v));
@@ -1141,6 +1164,10 @@ impl Doc {
                         handle = Some((i, j));
                     }
                 }
+                #[cfg(test)]
+                painter
+                    .ctx()
+                    .data_mut(|data| data.insert_temp(Id::unique(("line-point", layer.id, i)), a));
                 painter.circle_filled(a, 4., WHITE);
                 painter.circle_stroke(a, 4., Stroke::new(1.5, RED));
                 if a.distance(pos) < 7. {
@@ -1149,6 +1176,9 @@ impl Doc {
             }
         }
         if pressed {
+            if !visible {
+                return true;
+            }
             if layer.content == Content::Scene3D && brush.erase {
                 self.error = "線を描いたレイヤーを選んでください。".into();
                 return true;
@@ -1272,9 +1302,17 @@ impl Doc {
                         l.style.rectangle = None;
                         let pt = &mut l.points[i];
                         if j == 2 {
-                            pt.xy = geo::add(pt.xy, delta)
+                            pt.xy = if map.attached() {
+                                xy
+                            } else {
+                                geo::add(pt.xy, delta)
+                            }
                         } else {
-                            pt.handles[j] = geo::add(pt.handles[j], delta)
+                            pt.handles[j] = if map.attached() {
+                                geo::sub(xy, pt.xy)
+                            } else {
+                                geo::add(pt.handles[j], delta)
+                            }
                         }
                     } else {
                         for pt in &mut l.points {

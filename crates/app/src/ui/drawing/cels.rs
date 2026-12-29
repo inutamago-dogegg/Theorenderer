@@ -176,7 +176,7 @@ impl Doc {
         }
         if let Some(Value::Time(t)) = layer.values.get("start") {
             let t = t.seconds();
-            out.selected("描いたコマへ", "cel", move |d| {
+            out.selected("絵の先頭コマに戻る", "cel", move |d| {
                 d.state.playing = false;
                 crate::ui::motion::seek(d, t);
                 if d.error == Layer::OUTSIDE_CEL {
@@ -377,7 +377,7 @@ impl Doc {
             }
         }
         if let Some(t) = start {
-            if ui.button("描いたコマへ").clicked() {
+            if ui.button("絵の先頭コマに戻る").clicked() {
                 jump = Some(t)
             }
             if let Some(end) = end {
@@ -387,7 +387,8 @@ impl Doc {
                         "表示するコマ数",
                         DragValue::new(&mut length)
                             .range(1..=u32::MAX)
-                            .suffix("コマ表示"),
+                            .prefix("表示 ")
+                            .suffix("コマ分"),
                     ))
                     .changed()
                 {
