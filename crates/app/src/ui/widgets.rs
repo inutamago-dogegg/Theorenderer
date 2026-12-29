@@ -70,7 +70,7 @@ pub(super) fn overlay_pane(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui))
             let close = ui.add_sized([24., 24.], Button::new("×"));
             close.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
             if close.on_hover_text(name).clicked() {
-                ui.close();
+                ui.close_kind(UiKind::Window);
             }
         });
     });

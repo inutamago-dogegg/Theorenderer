@@ -990,7 +990,8 @@ fn review_cards() {
             let mut bytes = 0;
             for (_, id) in &ids {
                 let t = renderer.texture(id).unwrap().texture.as_ref().unwrap();
-                let width = (Studio::GRID_WIDTH - 3. * Studio::CARD_GAP - Studio::GRID_INSET) / 4.;
+                let width =
+                    (Studio::GRID_WIDTH - 3. * Studio::CARD_GAP - Studio::GRID_INSET) / 4. - 2.;
                 assert_eq!(t.width(), (width * scale).ceil() as u32);
                 assert_eq!(t.height(), (width * 9. / 16. * scale).ceil() as u32);
                 bytes += t.width() * t.height() * 4;

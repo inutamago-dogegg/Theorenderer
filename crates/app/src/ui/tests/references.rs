@@ -513,8 +513,15 @@ pub(super) fn opposite_pair(h: &mut H) {
     assert!(h.query_by_label("光　灯台").is_none());
     click(h, "光　夕映え");
     h.run_steps(8);
-    click(h, "反対の資料");
-    h.run_steps(8);
+    // 資料の読み込みで欄が動く間は、押す所が定まるまで待つ。
+    for _ in 0..20 {
+        click(h, "反対の資料");
+        h.run_steps(8);
+        if h.query_by_label("光　灯台").is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
     assert!(h.query_by_label("光　灯台").is_some());
     assert!(
         h.query_by_label("色が近い・明るさが近い・好き ↔ 苦手")

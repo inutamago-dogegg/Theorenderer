@@ -395,17 +395,17 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
             state.location = folder;
         }
     }
+    let height = (ctx.content_rect().height() - 46. - 30.).max(120.);
     let _window = Window::new("書き出し")
         .open(&mut open)
         .anchor(Align2::RIGHT_TOP, vec2(0., 46.))
         .resizable(false)
         .title_bar(false)
         .frame(Frame::new().fill(PANEL))
-        .fixed_size(vec2(
-            panel_width + 16.,
-            (ctx.content_rect().height() - 100.).min(580.),
-        ))
+        .fixed_size(vec2(panel_width + 16., height))
         .show(ctx, |ui| {
+            // 後ろの設定が途中から見えないよう、右の列の下まで占める。
+            ui.set_min_height(height);
             widgets::overlay_pane(ui, "書き出し", |ui| {
                 ui.set_width(panel_width);
                 ui.spacing_mut().item_spacing.x = 3.;

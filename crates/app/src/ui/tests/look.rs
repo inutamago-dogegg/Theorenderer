@@ -304,7 +304,7 @@ fn both(h: &mut H, name: &str) {
         capture(h, name);
     }
     h.set_size(vec2(1280., 800.));
-    h.step();
+    h.run_steps(5);
 }
 
 #[test]

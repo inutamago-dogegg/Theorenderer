@@ -2000,7 +2000,6 @@ fn moving_cloth_draw_erase_undo_reopen_and_export() {
     wait(&mut h, |s| s.doc.is_some());
     let picture = doc(&h).editor.project().clone();
     click(&mut h, "書き出す");
-    wait(&mut h, |s| s.doc.as_ref().unwrap().export.picture_ready());
     click(&mut h, "書き出す");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().export.label() == "書き出し完了"
