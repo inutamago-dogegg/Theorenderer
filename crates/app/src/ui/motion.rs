@@ -4,12 +4,14 @@ use theo_core::{Addr, Curve, Key as Point, Kind, Op, Time, Value, fields::lookup
 mod path;
 pub(super) use path::layer_point;
 mod beats;
+pub(super) mod fixed;
 mod tracks;
 pub(super) use tracks::picture_end;
 use tracks::*;
 pub(super) use tracks::{add_motion, additions};
 #[derive(Default)]
 pub struct State {
+    fixed: fixed::State,
     pub open: bool,
     auto: bool,
     #[cfg(test)]
@@ -39,6 +41,9 @@ struct PosePreview {
 }
 
 pub(super) fn pose(d: &Doc) -> Option<&Project> {
+    if let Some(p) = fixed::preview(d) {
+        return Some(p);
+    }
     let m = &d.state.motion;
     let preview = m.pose.as_ref()?;
     let current = d.editor.project();
@@ -83,6 +88,7 @@ pub(super) fn duration(p: &Project) -> f64 {
 }
 pub(super) fn seek(d: &mut Doc, time: f64) {
     d.editor.workspace().time = time.max(0.);
+    fixed::sync_time(d);
     d.state.motion.anchor = None;
     d.refresh = true;
 }
@@ -144,6 +150,8 @@ pub(super) fn keyboard(d: &mut Doc, id: &str) {
     }
 }
 pub(super) fn tick(d: &mut Doc, ui: &Ui) {
+    fixed::sync_time(d);
+    fixed::poll(d, ui);
     if d.state.motion.pose.is_some() && pose(d).is_none() {
         d.state.motion.pose = None;
         d.refresh = true;
@@ -177,6 +185,7 @@ pub(super) fn tick(d: &mut Doc, ui: &Ui) {
     let next = a + frame / f;
     if t != next {
         d.editor.workspace().time = next;
+        fixed::sync_time(d);
         d.refresh = true
     }
     ui.ctx()
@@ -497,7 +506,9 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
                     }
                 });
             });
-            if d.state.motion.beats {
+            if d.state.motion.fixed.editing() {
+                fixed::tools(d, ui)
+            } else if d.state.motion.beats {
                 beats::tools(d, ui)
             } else if d.state.motion.view.open {
                 path::tools(d, ui)

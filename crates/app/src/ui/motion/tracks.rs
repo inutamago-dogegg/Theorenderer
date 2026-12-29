@@ -206,6 +206,9 @@ pub(in crate::ui) fn picture_end(p: &Project) -> f64 {
                 last = last.max(t.seconds());
             }
             last = last.max(saved(i, "bake").len().saturating_sub(1) as f64 / HZ);
+            if let Some([_, end]) = saved(i, "fixedRange").first() {
+                last = last.max(*end / HZ);
+            }
         }
     }
     end.max(((last * f + 1e-9).floor() + 1.) / f)
@@ -387,6 +390,9 @@ pub(in crate::ui) fn add_motion(d: &mut Doc, a: Addr) {
 
 pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
     ui.horizontal(|ui| {
+        if d.state.motion.fixed.computing() && ui.button("中止").clicked() {
+            fixed::run(d, fixed::Action::Stop);
+        }
         ui.menu_button("＋", |ui| {
             ScrollArea::vertical().max_height(300.).show(ui, |ui| {
                 for (id, field, label) in additions(d) {
@@ -411,6 +417,24 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
             return;
         }
         let selection = selected(d);
+        if let [key] = selection.as_slice()
+            && key.property == "fixedValue"
+            && let Value::Number(mut value) = key.value
+        {
+            let response = ui
+                .add(DragValue::new(&mut value).speed(0.02).prefix("位置 "))
+                .accessible_name("キーの位置");
+            if response.changed() {
+                let mut changed = key.clone();
+                changed.value = Value::Number(value);
+                let ops = vec![Op::PutKey(changed)];
+                if response.dragged() {
+                    d.preview_ops(ops)
+                } else {
+                    d.apply_ops(ops)
+                }
+            }
+        }
         let continuous = selection
             .iter()
             .any(|k| interpolates(&k.value) && d.editor.project().keys(&k.addr()).len() > 1);
@@ -542,6 +566,8 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
             }
         }
     }
+    let bands = fixed::targets(p);
+    rows.splice(0..0, bands.iter().map(|(id, _)| id.at("out")));
     let original = duration(p).max(points(p).map(|k| key_time(p, k)).fold(0., f64::max));
     let total = original.max(duration(timeline(d)));
     let f = fps(p);
@@ -619,12 +645,44 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
     };
     let mut select = None;
     let mut start_key = None;
+    let mut command = None;
     for (i, a) in rows.iter().enumerate() {
         let cy = y + i as f32 * 25. + 12. - scroll;
         if cy < y - 12. || cy > r.bottom() + 12. {
             continue;
         }
         labels.hline(r.x_range(), cy - 12., Stroke::new(1., PANEL));
+        if let Some((id, label)) = bands.get(i) {
+            labels
+                .with_clip_rect(
+                    clip.intersect(Rect::from_min_max(r.min, pos2(left - 10., r.bottom()))),
+                )
+                .text(
+                    pos2(r.left() + 25., cy),
+                    Align2::LEFT_CENTER,
+                    label,
+                    font.clone(),
+                    DARK,
+                );
+            let rect =
+                Rect::from_min_max(pos2(left, cy - 8.), pos2(left + w, cy + 8.)).intersect(clip);
+            if rect.is_positive() {
+                command = command.or_else(|| {
+                    fixed::Band {
+                        p,
+                        revision: d.revision,
+                        label,
+                        id: *id,
+                        rect,
+                        origin,
+                        px,
+                    }
+                    .show(ui, &mut d.state.motion.fixed)
+                });
+            }
+            continue;
+        }
+        let i = i - bands.len();
         if i >= keyed && cy >= y && cy <= r.bottom() {
             let rect = Rect::from_center_size(pos2(r.left() + 12., cy), vec2(23., 23.));
             let hit = ui.interact(
@@ -745,6 +803,11 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
             .iter()
             .find(|(id, _)| d.state.motion.selected.contains(id))
             .map(|(_, rect)| rect.center());
+    }
+    if let Some(action) = command {
+        fixed::run(d, action);
+        ui.ctx().request_repaint();
+        return;
     }
     let (lo, hi) = bounds(p, &selected(d));
     // 秒数にかからない位置に置き、伸縮の取っ手と重なるときは取っ手を優先する。

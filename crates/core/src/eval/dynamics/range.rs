@@ -169,6 +169,17 @@ pub fn freeze_range(
     r: Range,
     cancel: Option<Arc<AtomicBool>>,
 ) -> Checked<Vec<Op>> {
+    freeze_with_progress(p, id, r, cancel, Default::default())
+}
+
+/// 先頭から計算し終えたコマ数。途中の位置は作品に書き込まない。
+pub fn freeze_with_progress(
+    p: &Project,
+    id: Id,
+    r: Range,
+    cancel: Option<Arc<AtomicBool>>,
+    done: Arc<std::sync::atomic::AtomicUsize>,
+) -> Checked<Vec<Op>> {
     r.check()?;
     check_cancel(&cancel)?;
     let i = p.item(id)?;
@@ -182,6 +193,7 @@ pub fn freeze_range(
         r.end,
         &mut History {
             cancel: cancel.clone(),
+            progress: Some((id, done)),
             ..History::default()
         },
     )?;
