@@ -563,12 +563,25 @@ impl Run {
                         .iter()
                         .all(|s| s.parent == run.steps[i].parent && s.mask != Some(focus))
             });
-        for k in keys {
+        let mut room = 2048usize.saturating_sub(run.backing.len());
+        let work: Vec<_> = keys
+            .into_iter()
+            .map(|k| {
+                let cached = run.backing.contains_key(&k);
+                let kept = cached || room > 0;
+                if !cached {
+                    room = room.saturating_sub(1);
+                }
+                (k, cached, kept)
+            })
+            .collect();
+        // タイルどうしは互いを読まないので、分けて重ねる。
+        let done = crate::priority::spread(work, 8, |(k, cached, kept)| {
+            let mut fresh = None;
             let tile = if let Some(i) = split
                 && only.is_none()
-                && (run.backing.contains_key(&k) || run.backing.len() < 2048)
+                && kept
             {
-                let cached = run.backing.contains_key(&k);
                 if !cached {
                     let below = run.stack(k, &keep, 0..i, None, None);
                     // Only flatten an opaque normal cover. Combining translucent layers
@@ -591,9 +604,9 @@ impl Run {
                                     .is_some_and(|t| t.iter().all(|p| p[3] == 255))
                         })
                         .map(|(j, _)| run.stack(k, &keep, j..run.steps.len(), None, None));
-                    run.backing.insert(k, Backing { below, above });
+                    fresh = Some(Backing { below, above });
                 }
-                let b = &run.backing[&k];
+                let b = fresh.as_ref().unwrap_or_else(|| &run.backing[&k]);
                 let pixels = if let Some(top) = &b.above {
                     top.clone()
                 } else {
@@ -609,6 +622,12 @@ impl Run {
             } else {
                 Self::visible(run.stack(k, &keep, 0..run.steps.len(), None, None))
             };
+            (k, fresh, tile)
+        });
+        for (k, fresh, tile) in done {
+            if let Some(b) = fresh {
+                run.backing.insert(k, b);
+            }
             match tile {
                 None => {
                     run.flat.remove(&k);

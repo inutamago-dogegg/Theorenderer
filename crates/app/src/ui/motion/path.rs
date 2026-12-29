@@ -57,7 +57,7 @@ const FACTORS: [(&str, &str, f64); 5] = [
 pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
     let Some(id) = target_id(d) else { return };
     if id.0 == Kind::Object {
-        out.selected("横から見る", "道筋 side", |d| {
+        out.selected("横から見る", "移動経路 side", |d| {
             let v = &mut d.state.motion.view;
             v.side = !v.side;
         });

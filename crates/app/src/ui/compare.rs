@@ -346,10 +346,7 @@ impl State {
             ScrollArea::horizontal().id_salt("variants").show(ui, |ui| {
                 ui.horizontal(|ui| {
                     for &id in &ids {
-                        let mut title = name(&p, id);
-                        if let Some(set) = self.picks.get(&id) {
-                            title += &format!("  ({})", set.len())
-                        }
+                        let title = name(&p, id);
                         let selected = self.active == Some(id);
                         let is_pinned = pinned(&p, id);
                         let tab = if is_pinned {
@@ -744,7 +741,7 @@ fn change_text(a: &Addr, title: &str, after: &str, removed: bool) -> String {
             let action = if after == "オン" {
                 "表示する"
             } else {
-                "隠す"
+                "非表示にする"
             };
             if title == "表示" {
                 action.into()

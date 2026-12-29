@@ -414,7 +414,7 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
         .accessible_name("動きを追加")
         .on_hover_text("動きを追加");
         ui.separator();
-        if ui.add(Button::new("節目と姿勢").frame(false)).clicked() {
+        if ui.add(Button::new("キーとポーズ").frame(false)).clicked() {
             d.state.motion.beats = true;
             d.state.motion.graph = 0;
         }
@@ -502,7 +502,7 @@ fn zoom(d: &mut Doc, ui: &mut Ui) {
         m.offset = 0.;
     }
 }
-fn name(p: &Project, a: &Addr) -> String {
+pub(super) fn name(p: &Project, a: &Addr) -> String {
     let title = match p.read_value(&a.0.at("name")) {
         Ok(Value::Text(s)) if !s.is_empty() => s,
         _ => format!(
@@ -1193,12 +1193,19 @@ fn graph(d: &mut Doc, ui: &mut Ui) {
     plot.min.y += 9.;
     let g = ui.painter_at(rect);
     g.rect_filled(rect, 3, WHITE);
-    for n in 0..=4 {
-        g.hline(
-            plot.x_range(),
-            plot.top() + plot.height() * n as f32 / 4.,
-            Stroke::new(1., PANEL),
-        );
+    let divisions = if speed { 3 } else { 4 };
+    for n in 0..=divisions {
+        let y = plot.top() + plot.height() * n as f32 / divisions as f32;
+        if speed {
+            g.text(
+                pos2(plot.left() - 2., y),
+                Align2::RIGHT_CENTER,
+                format!("{}倍", divisions - n),
+                FontId::proportional(11.),
+                DARK,
+            );
+        }
+        g.hline(plot.x_range(), y, Stroke::new(1., PANEL));
     }
     let at = |x: f64, y: f64| {
         pos2(
@@ -1237,13 +1244,7 @@ fn graph(d: &mut Doc, ui: &mut Ui) {
             name(p, &k.addr()),
             key_time(p, &start),
             key_time(p, end),
-            if discrete {
-                "　切り替え"
-            } else if speed {
-                "　平均の速さを1とした倍率（上端は3倍）"
-            } else {
-                ""
-            }
+            if discrete { "　切り替え" } else { "" }
         ),
         FontId::proportional(12.),
         DARK,
