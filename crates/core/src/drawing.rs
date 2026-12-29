@@ -190,6 +190,8 @@ pub fn pose(p: &Project, l: &Layer, f: Option<&Frame>) -> Pose {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Style {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame: Option<u64>,
     pub cut: bool,
     pub unite: bool,
     pub square: bool,
@@ -197,6 +199,19 @@ pub struct Style {
     pub fill_name: String,
     pub rectangle: Option<f64>,
 }
+pub fn frame_number(p: &Project, seconds: f64) -> u64 {
+    (seconds * p.fps.map_or(30., |t| t.seconds()) + 1e-8).floor() as u64
+}
+
+pub fn at_frame(lines: &[Line], frame: u64) -> std::borrow::Cow<'_, [Line]> {
+    let visible = |l: &Line| l.style.frame.is_none_or(|n| n == frame);
+    if lines.iter().all(visible) {
+        lines.into()
+    } else {
+        std::borrow::Cow::Owned(lines.iter().filter(|l| visible(l)).cloned().collect())
+    }
+}
+
 pub fn add(a: XY, b: XY) -> XY {
     [a[0] + b[0], a[1] + b[1]]
 }
@@ -574,8 +589,20 @@ pub fn line_ids(lines: &[Line]) -> impl Iterator<Item = u64> + use<> {
         .chain((1..=max).filter(move |n| used.as_ref().is_some_and(|ids| !ids.contains(n))))
 }
 pub fn erase(lines: &mut Vec<Line>, p: XY, r: f64, mode: Erase) {
+    erase_at(lines, p, r, mode, None)
+}
+pub fn erase_at(lines: &mut Vec<Line>, p: XY, r: f64, mode: Erase, frame: Option<u64>) {
     let mut ids = line_ids(lines);
-    let paths: Vec<_> = lines.iter().map(flatten).collect();
+    let paths: Vec<_> = lines
+        .iter()
+        .map(|l| {
+            if matches!((frame, l.style.frame), (Some(a), Some(b)) if a != b) {
+                vec![]
+            } else {
+                flatten(l)
+            }
+        })
+        .collect();
     let mut result = vec![];
     for (i, l) in lines.drain(..).enumerate() {
         if l.style.cut || l.points.iter().all(|p| p.width == 0.) {
@@ -756,6 +783,8 @@ impl Canvas {
 }
 
 pub fn magnify(project: &Project, origin: XY, scale: f64, w: u32, h: u32) -> Option<Vec<Pixel>> {
+    let resolved = project.with_pixels_at(project.workspace.time);
+    let project = resolved.as_ref().unwrap_or(project);
     let layers = project.screen_layers(project.workspace.time).ok()?;
     if !layers
         .iter()
@@ -775,7 +804,8 @@ pub fn magnify(project: &Project, origin: XY, scale: f64, w: u32, h: u32) -> Opt
     for (layer, alpha) in layers {
         let opacity = alpha as f64 / 255.;
         if let Content::Vector(lines) = &layer.content {
-            let mut scaled = lines.clone();
+            let mut scaled =
+                at_frame(lines, frame_number(project, project.workspace.time)).into_owned();
             for line in &mut scaled {
                 for p in &mut line.points {
                     p.xy = sub(mul(p.xy, scale), origin);

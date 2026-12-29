@@ -19,7 +19,11 @@ impl Stamp {
                 .iter()
                 .map(|c| [c[0], c[1], c[2], c[3]])
                 .collect(),
-            Content::Vector(lines) => drawing::raster(lines, w, h),
+            Content::Vector(lines) => drawing::raster(
+                &drawing::at_frame(lines, drawing::frame_number(p, f.time.seconds())),
+                w,
+                h,
+            ),
             Content::Shape => {
                 let circle = matches!(placement::value(f,l.uid(),"shape"),Some(Value::Text(s)) if s=="circle");
                 let width = placement::number(f, l.uid(), "width").clamp(1., 512.) as usize;

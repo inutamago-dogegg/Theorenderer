@@ -633,3 +633,45 @@ fn connection_choices_are_reachable_from_the_request_without_connecting() {
             .unwrap();
     }
 }
+
+#[test]
+fn enclose_ask_and_adopt_without_painting_outside() {
+    ask_for_point(None);
+}
+
+#[test]
+fn enclose_and_limit_time_then_compare_and_adopt() {
+    ask_for_point(Some([0., 1.]));
+}
+
+fn ask_for_point(range: Option<[f64; 2]>) {
+    let mut h = ready();
+    h.state_mut().doc.as_mut().unwrap().state.motion.range = range;
+    key(&mut h, Key::Q);
+    drawing::drag(&mut h, vec2(-30., -30.), vec2(30., 30.));
+    let area = doc(&h).editor.selection.as_ref().unwrap();
+    assert_ne!(area.at(160, 100), 0);
+    assert_eq!(area.at(0, 0), 0);
+    click(&mut h, "AIに頼む");
+    h.event(eframe::egui::Event::Text("囲んだ所に青い点".into()));
+    h.step();
+    scroll_click(&mut h, "送るものを選ぶ");
+    scroll_click(&mut h, "普段の会話に渡す文をコピー");
+    h.state_mut().doc.as_mut().unwrap().state.compare.ask.answer =
+        r#"{"edits":[{"op":"set","target":"m1","field":"pixels","value":[[160,100,0,0,255,255],[0,0,255,0,0,255]],"seconds":null}]}"#.into();
+    h.step();
+    scroll_click(&mut h, "返事を案にする");
+    click(&mut h, "本編と並べる");
+    wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
+    h.get_by_label("範囲外を除外");
+    click(&mut h, "すべて採用");
+    let p = doc(&h).editor.project();
+    let inside = p.with_pixels_at(0.);
+    if range.is_some() {
+        assert_eq!(p.layers()[0].pixel(160, 100), [0; 4]);
+        assert!(p.with_pixels_at(1.).is_none());
+    }
+    let layer = &inside.as_ref().unwrap_or(p).layers()[0];
+    assert_eq!(layer.pixel(160, 100), [0, 0, 255, 255]);
+    assert_eq!(layer.pixel(0, 0), [0; 4]);
+}

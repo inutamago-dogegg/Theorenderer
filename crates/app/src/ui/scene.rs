@@ -215,9 +215,16 @@ fn covers_paper(p: &Project, layer: &Layer) -> bool {
             })
         }
         Content::Vector(lines) if lines.iter().any(|l| l.closed && l.fill.is_some()) => {
-            theo_core::drawing::raster(lines, w, h)
-                .iter()
-                .all(|c| c[3] == 255)
+            theo_core::drawing::raster(
+                &theo_core::drawing::at_frame(
+                    lines,
+                    theo_core::drawing::frame_number(p, p.workspace.time),
+                ),
+                w,
+                h,
+            )
+            .iter()
+            .all(|c| c[3] == 255)
         }
         _ => false,
     }
