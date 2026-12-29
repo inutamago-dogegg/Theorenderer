@@ -77,7 +77,10 @@ fn setup() -> egui_wgpu::WgpuSetup {
     }
     setup.device_descriptor = Arc::new(|_| render::device_descriptor());
     #[cfg(all(feature = "replay", not(feature = "brush-plain")))]
-    if std::env::var("REPLAY_PHASE").as_deref() == Ok("brush") {
+    if matches!(
+        std::env::var("REPLAY_PHASE").as_deref(),
+        Ok("brush" | "play")
+    ) {
         setup.device_descriptor = Arc::new(|adapter| {
             let mut desc = render::device_descriptor();
             let flags =
@@ -1341,7 +1344,13 @@ impl Studio {
     }
     fn work(&mut self, ui: &mut Ui) {
         let d = self.doc.as_mut().unwrap();
+        #[cfg(feature = "replay")]
+        let start = self.replay.as_ref().and_then(replay::Run::play_start);
         motion::tick(d, ui);
+        #[cfg(feature = "replay")]
+        if let Some(start) = start {
+            self.replay.as_mut().unwrap().play_clock(start.elapsed());
+        }
         if let Some(g) = &self.gpu {
             d.state.nodes.update_probes(g, ui.ctx());
         }
@@ -1364,6 +1373,8 @@ impl Studio {
                 .or_else(|| d.opacity.map(|v| p.preview_opacity(v)));
             let mut retry = false;
             if let Some(g) = &self.gpu {
+                #[cfg(feature = "replay")]
+                let start = self.replay.as_ref().and_then(replay::Run::play_image_start);
                 match g.image(
                     preview.as_ref().unwrap_or(p),
                     (d.screen_id() == "scene" && d.previewing()) || d.state.sparks.draft,
@@ -1374,6 +1385,13 @@ impl Studio {
                         ui.ctx().request_repaint();
                     }
                     Ok(true) => {
+                        #[cfg(feature = "replay")]
+                        if let Some(start) = start {
+                            self.replay
+                                .as_mut()
+                                .unwrap()
+                                .play_image(p.workspace.time, start.elapsed());
+                        }
                         #[cfg(all(feature = "replay", not(feature = "brush-plain")))]
                         replay::brush::composed();
                     }

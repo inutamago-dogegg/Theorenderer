@@ -555,6 +555,9 @@ impl Painter {
                     .any(|(_, p)| &p.image == pic || p.maps.contains(pic))
         });
         let mut enc = d.create_command_encoder(&Default::default());
+        #[cfg(feature = "replay")]
+        let stamp =
+            crate::brush::scene_start().and_then(|_| crate::brush::Stamp::begin(d, &mut enc));
         let colors = [Some(RenderPassColorAttachment {
             view: &ms,
             depth_slice: None,
@@ -626,7 +629,18 @@ impl Painter {
                 pass.draw(0..*count, 0..*n);
             }
         }
+        #[cfg(feature = "replay")]
+        if let Some(t) = &stamp {
+            t.end(d, &mut enc);
+        }
         q.submit([enc.finish()]);
+        #[cfg(feature = "replay")]
+        {
+            if let Some(t) = &stamp {
+                t.collect(q);
+            }
+            crate::brush::scene_draw(stamp);
+        }
         Ok(output)
     }
     pub fn rgba(&self, s: &Scene, w: u32, h: u32) -> Result<Vec<u8>> {

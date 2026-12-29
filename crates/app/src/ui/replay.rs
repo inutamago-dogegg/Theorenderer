@@ -100,6 +100,7 @@ fn ready(d: &Doc) -> bool {
     !d.waiting() && !d.needs_write && !d.painting && !d.failed
 }
 pub(super) struct Run {
+    play: Option<play::Bench>,
     brush: Option<brush::Bench>,
     root: PathBuf,
     phase: String,
@@ -127,6 +128,7 @@ mod input;
 mod motion;
 mod nodes;
 mod p0;
+mod play;
 mod references;
 mod scene;
 
@@ -152,7 +154,7 @@ impl Run {
         let phase = env::var("REPLAY_PHASE").unwrap();
         let mut steps = vec![Scale(100), Home];
         match phase.as_str() {
-            "brush" => steps.push(Close),
+            "brush" | "play" => steps.push(Close),
             #[cfg(windows)]
             "input" => input::steps(&mut steps),
             "scene" => scene::steps(&mut steps),
@@ -165,6 +167,7 @@ impl Run {
         }
         Some(Self {
             brush: (phase == "brush").then(brush::Bench::new),
+            play: (phase == "play").then(play::Bench::new),
             root,
             phase,
             steps: steps.into(),
@@ -205,6 +208,9 @@ impl Run {
             }
         }
         i.events = self.queue.pop_front().unwrap_or_default();
+        if let Some(b) = &mut self.play {
+            b.input();
+        }
         if let Some(b) = &mut self.brush {
             b.input(i);
         }
@@ -316,7 +322,9 @@ impl Run {
         Some(())
     }
     pub(super) fn tick(&mut self, s: &mut Studio, c: &Context) {
-        c.request_repaint_after(Duration::from_millis(15));
+        if self.play.as_ref().is_none_or(|b| !b.running()) {
+            c.request_repaint_after(Duration::from_millis(15));
+        }
         if s.quit && self.steps.is_empty() {
             fs::write(self.path("close"), "").unwrap();
         }
@@ -332,6 +340,15 @@ impl Run {
         let Some(&step) = self.steps.front() else {
             return;
         };
+        if matches!(step, Close)
+            && let Some(b) = &mut self.play
+        {
+            if !b.tick(s, c, &self.root) {
+                return;
+            }
+            self.play = None;
+            self.start = Instant::now();
+        }
         if matches!(step, Close)
             && let Some(b) = &mut self.brush
         {
