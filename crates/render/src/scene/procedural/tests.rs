@@ -52,6 +52,71 @@ fn points_and_faces() {
     }
 }
 #[test]
+fn moving_grid_keeps_the_picture_without_rechecking_each_copy() {
+    use theo_core::{Content, Key, Layer};
+    let mut e = Editor::new(Project::new("並べた箱".into(), 128, 96).unwrap());
+    let object = Id(Kind::Object, 1);
+    let cam = Id(Kind::Camera, 1);
+    let sky = Id(Kind::Sky, 1);
+    e.manual(vec![
+        Op::Create(
+            rule()
+                .with("columns", Value::Number(4.))
+                .with("copies", Value::Number(12.)),
+        ),
+        Op::Create(
+            Item::new(cam, Some(FIRST))
+                .with("projection", Value::Choice("orthographic".into()))
+                .with("width", Value::Number(7.))
+                .with("position.y", Value::Number(10.))
+                .with("rotation.x", Value::Number(-90.)),
+        ),
+        Op::Set(FIRST.at("camera"), Value::Ref(Some(cam))),
+        // 白い背景と見分けられる明るさにする。
+        Op::Create(
+            Item::new(sky, Some(FIRST)).with("ambient", Value::Color([0.24, 0.32, 0.42, 1.])),
+        ),
+        Op::Set(FIRST.at("sky"), Value::Ref(Some(sky))),
+        Op::Create(
+            Item::new(object, Some(FIRST))
+                .with("shape", Value::Choice("box".into()))
+                .with("pattern", Value::Ref(Some(NODE)))
+                .with("size", Value::Vec3([0.6; 3]))
+                .with("position.z", Value::Number(-1.)),
+        ),
+        Op::Layer(
+            Box::new(Layer::screen(2, FIRST, "立体".into(), Content::Scene3D)),
+            1,
+        ),
+        Op::PutKey(Key::new(
+            0,
+            object.at("position.x"),
+            0.0.into(),
+            Value::Number(-2.),
+        )),
+        Op::PutKey(Key::new(
+            0,
+            object.at("position.x"),
+            1.0.into(),
+            Value::Number(-1.),
+        )),
+    ])
+    .unwrap();
+    let renderer = crate::Renderer::new().unwrap();
+    let first = renderer.frame(e.project(), 0.).unwrap();
+    LOOKUPS.set((true, 0));
+    let expected = renderer.frame(e.project(), 0.5).unwrap();
+    let calls = LOOKUPS.replace((false, 0)).1;
+    assert_eq!(calls, 12);
+    assert!(first != expected);
+    renderer.frame(e.project(), 0.).unwrap();
+    LOOKUPS.set((false, 0));
+    let actual = renderer.frame(e.project(), 0.5).unwrap();
+    assert!(actual == expected);
+    assert_eq!(LOOKUPS.get().1, 1);
+}
+
+#[test]
 fn draw_ten_thousand() {
     let mut e = Editor::new(Project::new("一万個".into(), 640, 640).unwrap());
     let cam = Id(Kind::Camera, 1);

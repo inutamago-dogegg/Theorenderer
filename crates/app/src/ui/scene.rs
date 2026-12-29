@@ -1,6 +1,6 @@
 use super::*;
 use crate::ui::widgets::Choices as _;
-mod effects;
+pub(super) mod effects;
 mod look;
 mod motion;
 pub(super) mod pivot;

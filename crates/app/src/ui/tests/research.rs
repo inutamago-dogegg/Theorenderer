@@ -74,16 +74,9 @@ impl assist::Provider for Reply {
 #[test]
 fn only_the_chosen_example_joins_the_shelf_while_drawing_and_exporting() {
     let root = root();
-    let dir = root.join("光の線");
+    let dir = root.join("projects/作品1");
     let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/research");
     fs::create_dir_all(&shots).unwrap();
-    let mut p = Project::new("光の線".into(), 160, 100).unwrap();
-    p.white = true;
-    storage::Writer::new(dir.clone())
-        .submit(&p, Mode::Create)
-        .recv()
-        .unwrap()
-        .unwrap();
     let state = p0::screen_state();
     let mut h = Harness::builder()
         .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
@@ -96,8 +89,14 @@ fn only_the_chosen_example_joins_the_shelf_while_drawing_and_exporting() {
             studio_ui,
             Studio::new(root.join("config"), root.join("projects"), Some(state)),
         );
-    h.state_mut().open(dir.clone());
+    click(&mut h, "新しい作品");
+    wait(&mut h, |s| s.form.pending.is_none());
+    h.state_mut().width = 160;
+    h.state_mut().height = 100;
+    key(&mut h, Key::Enter);
     wait(&mut h, |s| s.doc.is_some());
+    assert_eq!(doc(&h).path, dir);
+    assert!(doc(&h).editor.project().white);
     let fake = Arc::new(Reply::default());
     h.state_mut()
         .doc
@@ -134,16 +133,20 @@ fn only_the_chosen_example_joins_the_shelf_while_drawing_and_exporting() {
     });
     assert_eq!(doc(&h).editor.project().items(Kind::Reference).count(), 0);
     record_words(&h, &shots, "results");
-    h.get_by_label("公式ページを確認できません");
+    assert_eq!(h.query_all_by_label("架空の灯り").count(), 0);
+    h.get_by_label("公式ページ　架空の縞屋根");
     assert_eq!(h.query_all_by_label("棚に入れる").count(), 2);
     for (w, height) in [(1280., 800.), (860., 600.)] {
         h.set_size(vec2(w, height));
         h.hover_at(pos2(4., 4.));
-        h.step();
+        h.run_steps(3);
         let bounds = Rect::from_min_size(Pos2::ZERO, vec2(w, height));
         settle(&mut h, "Codex でWeb検索", bounds, |h| {
             h.get_by_label("Codex でWeb検索").rect()
         });
+        // www. へ転送された候補の絵から、どちらの幅でも出所を開ける。
+        assert!(bounds.contains_rect(h.get_by_label("公式ページ　架空の縞屋根").rect()));
+        assert_eq!(h.query_all_by_label("公式ページ　架空の紙の橋").count(), 0);
         assert!(bounds.contains_rect(h.query_all_by_label("棚に入れる").next().unwrap().rect()));
         drain(&h);
         h.render()
@@ -185,15 +188,26 @@ fn only_the_chosen_example_joins_the_shelf_while_drawing_and_exporting() {
         item.values["insight"],
         Value::Text("隙間を細くして遠くを暗くする".into())
     );
-    assert!(storage::clips::clip_id(&saved, item).is_some());
-    assert!(item.link("asset").is_none());
-    h.state_mut().doc = None;
-    h.state_mut().open(dir.clone());
+    let clip = storage::clips::clip_id(&saved, item).unwrap();
+    let (shelf_image, _) = storage::clips::preview_source(&clip).unwrap();
+    let file = saved.asset_file(item.link("asset").unwrap()).unwrap();
+    let img = image::open(file.path()).unwrap().into_rgba8();
+    assert_eq!(image::open(shelf_image).unwrap().into_rgba8(), img);
+    assert_ne!(
+        img.get_pixel(0, 0),
+        img.get_pixel(img.width() / 2, img.height() / 2)
+    );
+    click(&mut h, "‹ 作品一覧");
+    wait(&mut h, |s| {
+        s.doc.is_none() && s.recent.iter().any(|r| r.preview.is_some())
+    });
+    click(&mut h, "『作品1』を開く");
     wait(&mut h, |s| s.doc.is_some());
     click(&mut h, "AIに頼む");
     click(&mut h, "別分野の例を探す");
     record_words(&h, &shots, "reopened");
     h.get_by_label("棚にあります");
+    assert_eq!(h.query_all_by_label("公式ページ　架空の縞屋根").count(), 0);
     h.get_by_label("架空の紙の橋");
     assert_eq!(fake.calls.load(Ordering::SeqCst), 1);
     click(&mut h, "「別分野の例を探す」を閉じる");

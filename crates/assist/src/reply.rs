@@ -280,6 +280,87 @@ impl Request {
         }
         Ok(report)
     }
+    /// 効果の追加だけの手順にも、依頼時の範囲と固定を適用する。
+    pub fn plan_step(
+        &self,
+        current: &Project,
+        edits: Vec<Json>,
+        effect: Option<Id>,
+    ) -> Checked<Proposal> {
+        // 囲んだ所や時間だけを頼まれた時は、手順をまとめて掛けない。
+        if self
+            .limits
+            .as_ref()
+            .is_some_and(|l| l.area.is_some() || l.times.is_some())
+            || current.selected_stage() != self.stage
+            || edits.len() > LIMIT
+        {
+            return Err(OUTSIDE);
+        }
+        if let Some(owner) = effect
+            && (!matches!(owner.0, Kind::Layer | Kind::Object)
+                || current.project_id != self.base.project_id
+                || !self
+                    .grant
+                    .scope
+                    .as_ref()
+                    .is_some_and(|s| s.contains(&owner))
+                || self.grant.fixed.contains(&owner)
+                || current.fixed().contains(&owner)
+                || current.stage_of(owner)? != self.base.stage_of(owner)?)
+        {
+            return Err(OUTSIDE);
+        }
+        let mut anchor = None;
+        for edit in &edits {
+            match (edit["op"].as_str(), edit["field"].as_str()) {
+                (Some("set"), _) => {}
+                (Some("add"), Some("Text" | "Shape")) if anchor.is_none() => {
+                    let id = self.mark(&edit["target"])?;
+                    let layer = current.layer(id)?;
+                    let at = current
+                        .layers()
+                        .iter()
+                        .position(|l| l.uid() == id)
+                        .ok_or(MISSING)?
+                        + 1;
+                    // 既存の切り抜きの元を、追加したレイヤーに変えない。
+                    if current.layers()[at..]
+                        .iter()
+                        .find(|l| l.stage == layer.stage && l.parent == layer.parent)
+                        .is_some_and(|l| l.clip)
+                    {
+                        return Err(OUTSIDE);
+                    }
+                    anchor = Some((at, layer.parent));
+                }
+                _ => return Err(BAD),
+            }
+        }
+        let (mut meta, mut batch, grant) = if edits.is_empty() {
+            effect.ok_or(BAD)?;
+            (
+                Item::new(current.next_id(Kind::Variant), Some(self.stage)),
+                current.batch(Origin::Ai, vec![]),
+                self.grant.clone(),
+            )
+        } else {
+            self.plan_external(current, &Reply(edits), "", true)?
+                .1
+                .ok_or(BAD)?
+        };
+        if let Some((at, parent)) = anchor {
+            for (_, op) in &mut batch.ops {
+                if let Op::Layer(layer, index) = op {
+                    layer.parent = parent;
+                    *index = at;
+                }
+            }
+        }
+        meta.values.remove("name");
+        batch.extra.insert("recipeStep".into(), Json::Bool(true));
+        Ok((meta, batch, grant))
+    }
     pub fn plan_external(
         &self,
         current: &Project,
@@ -364,7 +445,7 @@ impl Request {
                 }
                 let area = self.limits.as_ref().and_then(|l| l.area.as_ref());
                 if let Some(limits) = &self.limits
-                    && (e.op == "add"
+                    && (e.op == "add" && external.is_none()
                         || area.is_some() && (e.op != "set" || e.field != "pixels")
                         || area.is_none()
                             && limits.times.is_some_and(|[a, b]| {

@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {brushBuild} from './brush-hook.mjs';
 import {series,names} from './brush-series.mjs';
 import {runWalk} from './replay-walk.mjs';
+import {research,photoPath} from './replay-research.mjs';
 process.chdir(fileURLToPath(new URL('..',import.meta.url)));
 
 const features=['p0','scene','drawing','motion','nodes','references','compare'];
@@ -15,31 +16,36 @@ const selected=/^f[1-6]$/.test(name)?features[Number(name[1])]:name;
 const brush=selected==='brush';
 const walk=selected==='walk';
 const deadline=performance.now()+295000;
+const play=selected==='play';
+const live=selected==='research';
+const photo=live?photoPath(args.slice(1)):null;
 const requested=args.slice(1).filter(a=>names.includes(a));
 if(brush&&args[1]==='list'){console.log(names.join('\n'));process.exit(0)}
 const mode=args.slice(1).filter(a=>!names.includes(a)).join(' ');
 const short=mode.startsWith('short');
 const plain=mode.endsWith('plain');
-if(walk ? args.length>2 || !['','--keep-failure'].includes(args.slice(1).join(' ')) : (brush?!['','build','plain','short','short plain','short poll'].includes(mode):args.length>1) || (args.length && !brush && selected!=='input' && !features.includes(selected))){
- throw Error('機能を一つ指定してください。'+features.join(', ')+', input, brush, walk [--keep-failure] または F1〜F6');
+if(!live&&(walk ? args.length>2 || (args.length===2 && args[1]!=='--keep-failure') :
+ play ? args.length>2 || (args.length===2 && args[1]!=='build') :
+ (brush?!['','build','plain','short','short plain','short poll'].includes(mode):args.length>1) || (args.length && !brush && !play && selected!=='input' && !features.includes(selected)))){
+ throw Error('機能を一つ指定してください。'+features.join(', ')+', input, brush, play [build], research, walk [--keep-failure] または F1〜F6');
 }
 if((walk||selected==='input') && process.platform!=='win32') throw Error('入力試験には Windows が必要です');
 fs.mkdirSync('target/replay',{recursive:true});
 const root=fs.mkdtempSync(path.resolve('target/replay/run-'));
-const measured=brush||walk||selected==='input';
+const measured=brush||walk||play||selected==='input';
 const exe=path.join(root,'theorenderer.exe');
 const buildDir=path.resolve('target/replay/build');
 let start;
 try {
- if(!measured) console.log(root);
+ if(!measured&&!live) console.log(root);
  fs.mkdirSync(buildDir,{recursive:true});
- const optLevel=compile(plain);
+ const optLevel=compile(!live&&plain);
  if(mode!=='build') await replay(optLevel);
 }catch(error){
  if(walk && !start) console.log('組み立て',Math.round(performance.now()-deadline+295000),'ms 失敗',error.code==='ETIMEDOUT'?'時間切れ':'起動前');
  throw error;
 }finally{
- if(measured) fs.rmSync(root,{recursive:true,force:true,maxRetries:5});
+ if(measured||live) fs.rmSync(root,{recursive:true,force:true,maxRetries:5});
 }
 
 function compile(bare){
@@ -66,9 +72,19 @@ async function replay(optLevel){
  if(mode==='short poll') buildEnv.BRUSH_POLL='1';
  if(!fs.readFileSync(exe).includes('THEORENDERER_REPLAY'))throw Error('replay feature missing');
  start=Date.now();
+ if(live) return research(exe,root,environment(root),photo);
  if(walk){
   fs.mkdirSync(path.join(root,'projects'));
   await runWalk(exe,root,environment(root),deadline,mode==='--keep-failure');
+ }else if(play){
+  const {playSeries}=await import('./play-series.mjs');
+  const failed=await playSeries(async id=>{
+   const dir=path.join(root,id);
+   fs.mkdirSync(path.join(dir,'projects'),{recursive:true});
+   await run(dir,{...environment(dir),PLAY_CONDITION:id},'play');
+   return JSON.parse(fs.readFileSync(path.join(dir,'play.json'),'utf8'));
+  });
+  if(failed) process.exitCode=1;
  }else if(brush){
   const ids=requested.length?[...new Set(requested.map(n=>names.indexOf(n)))]:short?[1,4,3,2,19,20]:names.map((_,i)=>i);
   const failed=await series(root,ids,async id=>{
@@ -148,7 +164,7 @@ async function run(root,env,feature){
   if(!fs.existsSync(path.join(root,'input-results.txt'))) throw Error('入力試験の記録がありません');
   return;
  }
- if(brush) return;
+ if(brush||play) return;
  const required=p0?['edit-brush','edit-erase','edit-settings','edit-create','edit-work-100','edit-work-150','final-list','saved-opened']:[feature+'-start'];
  if(feature==='compare'){
   for(const name of ['ask-before','ask','ask-narrow','ask-wait','ask-wait-narrow','ask-reply','ask-reply-narrow','ask-pair-narrow']) required.push('compare-'+name);

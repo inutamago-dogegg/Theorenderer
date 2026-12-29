@@ -1,6 +1,90 @@
 use super::*;
 use theo_core::{Curve, Id as Target, Item, Kind, Op, Value};
 
+#[test]
+fn play_then_export_the_stopped_frame_from_a_blank_picture() {
+    let path = root();
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/play");
+    fs::create_dir_all(&out).unwrap();
+    let state = p0::screen_state();
+    let mut h = Harness::builder()
+        .with_step_dt(1. / 30.)
+        .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+            state.clone(),
+        ))
+        .with_size(vec2(1280., 800.))
+        .with_theme(Theme::Light)
+        .with_context_setup(style)
+        .build_ui_state(
+            studio_ui,
+            Studio::new(path.join("config"), path.join("projects"), Some(state)),
+        );
+    h.state_mut().capture_location = true;
+    h.step();
+    click(&mut h, "新しい作品");
+    h.event(Event::Text("動く球".into()));
+    h.state_mut().width = 160;
+    h.state_mut().height = 100;
+    h.run_steps(4);
+    click(&mut h, "「動く球」を作成");
+    wait(&mut h, |s| s.doc.is_some());
+    key(&mut h, Key::W);
+    click(&mut h, "追加");
+    click(&mut h, "球");
+    let height = doc(&h).selection()[0].at("position.y");
+    click(&mut h, "タイムライン");
+    click(&mut h, "高さをここから記録");
+    for _ in 0..15 {
+        h.key_press(Key::ArrowRight);
+        h.step();
+    }
+    let at = h.get_by_label("高さ").rect().center();
+    drag(&mut h, at, at + vec2(14., 0.));
+    assert_eq!(doc(&h).editor.project().keys(&height).len(), 2);
+    key(&mut h, Key::Home);
+    drawing::save_for_reopen(&mut h);
+    for (w, ht) in [(1280., 800.), (860., 600.)] {
+        h.set_size(vec2(w, ht));
+        h.hover_at(pos2(1., 1.));
+        h.state_mut().doc.as_mut().unwrap().saved_at = "2026/01/01 09:00".into();
+        h.run_steps(4);
+        let play = h.get_by_label("再生").rect();
+        assert!(
+            play.is_positive() && Rect::from_min_size(Pos2::ZERO, vec2(w, ht)).contains_rect(play)
+        );
+        drain(&h);
+        h.render()
+            .unwrap()
+            .save(out.join(format!("play-{w}.png")))
+            .unwrap();
+    }
+    click(&mut h, "再生");
+    assert!(doc(&h).state.playing);
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().editor.project().workspace.time > 0.
+    });
+    click(&mut h, "停止");
+    assert!(!doc(&h).state.playing);
+    let time = doc(&h).editor.project().workspace.time;
+    h.set_size(vec2(1280., 800.));
+    h.run_steps(4);
+    assert_eq!(doc(&h).editor.project().workspace.time, time);
+    let dir = doc(&h).path.clone();
+    let saved = storage::open(&dir).unwrap();
+    let renderer = render::Renderer::new().unwrap();
+    let expected = renderer.frame(&saved, time).unwrap();
+    assert!(expected != renderer.frame(&saved, 0.).unwrap());
+    click(&mut h, "書き出す");
+    click(&mut h, "書き出す");
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().export.label() == "書き出し完了"
+    });
+    let image = image::open(exported_still(&dir)).unwrap();
+    assert!(image.into_rgba8().into_raw() == expected);
+    ctrl(&mut h, Key::Z);
+    assert_eq!(doc(&h).editor.project().keys(&height).len(), 1);
+}
+
 // 揺れを途中で見直し、元を変えて固定し直し、手で直した位置を一枚に残す。
 #[test]
 fn freeze_spring_edit_one_key_and_export() {

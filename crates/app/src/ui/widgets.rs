@@ -386,6 +386,8 @@ pub(super) fn overlay_content(
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let name = format!("「{title}」を閉じる");
             let close = ui.add_sized([24., 24.], Button::new("×"));
+            #[cfg(feature = "replay")]
+            crate::ui::replay::mark(&name, &close);
             close.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
             if close.on_hover_text(name).clicked() {
                 ui.close_kind(UiKind::Window);
