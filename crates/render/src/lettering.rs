@@ -136,7 +136,7 @@ pub fn frame_pixels(
         return Some(out);
     }
     let file = project.asset_file(v.get("image")?.id()?).ok()?;
-    let src = reader(file)?.decode().ok()?.into_rgba8();
+    let src = decode(file, &v)?;
     let (w, h) = project.size();
     let mut out = image::RgbaImage::new(w, h);
     photo(&mut out, &src, &v);
@@ -184,8 +184,28 @@ fn reader(f: &AssetFile) -> Option<image::ImageReader<BufReader<std::fs::File>>>
         .with_guessed_format()
         .ok()
 }
+type VectorImage = fn(&AssetFile, Option<(u32, u32)>) -> Option<image::RgbaImage>;
+pub static VECTOR_IMAGE: OnceLock<VectorImage> = OnceLock::new();
+
+fn target(v: &Values) -> Option<(u32, u32)> {
+    let [a, b] = picked(v);
+    let dim = |k: &str, i: usize| {
+        (num(v, k, 1.) / (b[i] - a[i]).max(0.001))
+            .ceil()
+            .clamp(1., 65536.) as u32
+    };
+    v.contains_key("width")
+        .then(|| (dim("width", 0), dim("height", 1)))
+}
+fn decode(f: &AssetFile, v: &Values) -> Option<image::RgbaImage> {
+    let source = reader(f)?;
+    if source.format().is_none() {
+        return VECTOR_IMAGE.get()?(f, target(v));
+    }
+    Some(source.decode().ok()?.into_rgba8())
+}
 pub fn dimensions(f: &AssetFile) -> Option<(u32, u32)> {
-    let image = reader(f)?.decode().ok()?;
+    let image = decode(f, &Values::new())?;
     Some((image.width(), image.height()))
 }
 pub fn encode(path: &std::path::Path, w: u32, h: u32, rgba: &[u8]) -> std::io::Result<()> {
@@ -237,18 +257,18 @@ pub(crate) fn paint(input: &Input, g: &mut Gpu, texture: &wgpu::Texture) -> crat
                 Reduced::default(),
             )
         });
-        if cache.0 != file.sha256() {
-            let img = reader(file).and_then(|r| r.decode().ok()).ok_or_else(|| {
+        let key = if v.get("svg_source").and_then(Value::id).is_some() {
+            format!("{}:{:?}", file.sha256(), target(&v))
+        } else {
+            file.sha256().to_owned()
+        };
+        if cache.0 != key {
+            let img = decode(file, &v).ok_or_else(|| {
                 std::io::Error::other(
                     "写真を読み込めません。作品の配置は残っています。元の画像を確認してください。",
                 )
             })?;
-            *cache = (
-                file.sha256().into(),
-                img.into_rgba8(),
-                Cut::default(),
-                Reduced::default(),
-            );
+            *cache = (key, img, Cut::default(), Reduced::default());
         }
         // 動かしている間は大きさが変わらないので、縮めた絵を使い回す。
         let size = cache.1.dimensions().into();

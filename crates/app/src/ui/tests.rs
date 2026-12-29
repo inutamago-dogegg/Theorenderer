@@ -385,6 +385,7 @@ mod references;
 mod research;
 mod scene;
 mod sequence;
+mod svg;
 mod works_ui;
 
 pub(super) fn drain(h: &H) {

@@ -17,6 +17,10 @@ pub enum Input {
     Image(Arc<ColorImage>),
     Text(String),
 }
+pub(super) fn is_svg(path: &std::path::Path) -> bool {
+    path.extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("svg"))
+}
 pub(super) fn is_psd(path: &std::path::Path) -> bool {
     path.extension()
         .and_then(|s| s.to_str())
@@ -32,7 +36,7 @@ impl Input {
             Self::File(p) => match p.extension()?.to_str()?.to_ascii_lowercase().as_str() {
                 "glb" => Kind::Glb,
                 "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "exr" | "tiff" | "tif"
-                | "avif" | "psd" | "psb" => Kind::Image,
+                | "avif" | "psd" | "psb" | "svg" => Kind::Image,
                 "mp4" | "webm" | "mov" | "avi" | "mkv" | "m4v" => Kind::Video,
                 "wav" | "mp3" | "flac" | "ogg" | "opus" | "m4a" => Kind::Song,
                 "txt" => Kind::Text,
@@ -64,7 +68,7 @@ impl Registry {
             return true;
         }
         if let Input::File(path) = &item
-            && is_psd(path)
+            && (is_psd(path) || is_svg(path))
             && *target != Target::Screen("canvas")
         {
             return false;

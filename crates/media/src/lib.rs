@@ -2,6 +2,7 @@
 mod encode;
 #[cfg(windows)]
 mod mf_runtime;
+pub mod svg;
 mod video;
 pub use encode::movie;
 use image::{AnimationDecoder, DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage};

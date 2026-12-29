@@ -1,7 +1,9 @@
 mod brushes;
 mod gradient;
 mod lettering;
+mod svg;
 pub(super) use lettering::place_photo_asset;
+pub(super) use svg::place_svg;
 mod region;
 #[derive(Clone, Copy)]
 pub(super) enum LayerAction {
@@ -20,6 +22,7 @@ mod follow;
 mod parts;
 mod sequence;
 pub(super) fn register(r: &mut Registry) {
+    svg::register();
     r.sample(registry::Sample {
         name: "潮見の水路",
         build: canal::build,
@@ -104,6 +107,7 @@ use theo_core::{
 };
 #[derive(Default)]
 pub(super) struct State {
+    pub(super) svg_notice: Option<(std::time::Instant, String)>,
     pub(super) gradient_drag: Option<(XY, Option<usize>)>,
     gradient_stop: usize,
     pub(super) drag_stop: Option<usize>,

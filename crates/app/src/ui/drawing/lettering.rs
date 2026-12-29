@@ -67,6 +67,7 @@ pub(in crate::ui) fn place_photo_asset(
     mut ops: Vec<Op>,
     id: Id,
     dim: (u32, u32),
+    svg: Option<Id>,
 ) {
     let p = d.editor.project();
     let Some(index) = p.layers().iter().position(|l| l.uid() == anchor) else {
@@ -84,7 +85,13 @@ pub(in crate::ui) fn place_photo_asset(
         Content::Image,
     );
     let placed = layer.uid();
-    ops.extend(p.drawing_ops(picture(layer, id, size, dim), index + 1));
+    let mut layer = picture(layer, id, size, dim);
+    if let Some(source) = svg {
+        layer
+            .values
+            .insert("svg_source".into(), Value::Ref(Some(source)));
+    }
+    ops.extend(p.drawing_ops(layer, index + 1));
     d.apply_ops(ops);
     if background {
         d.editor.workspace().selected = selected;
@@ -105,6 +112,9 @@ pub(super) fn place(d: &mut Doc, input: incoming::Input, _: Pos2) {
     let (tx, dimensions) = std::sync::mpsc::channel();
     let action = jobs::Import::Photo(anchor, dimensions);
     match input {
+        incoming::Input::File(path) if incoming::is_svg(&path) => {
+            super::svg::import(d, path, anchor)
+        }
         incoming::Input::File(path) if incoming::is_psd(&path) => d.import_psd(path, None),
         incoming::Input::File(path) => {
             d.import_checked(path, "image", action, move |file| {
@@ -709,7 +719,7 @@ impl Doc {
     }
     pub(in crate::ui) fn place_photo(&mut self) {
         if let Some(path) = rfd::FileDialog::new()
-            .add_filter("画像", &["png", "jpg", "jpeg", "psd", "psb"])
+            .add_filter("画像", &["png", "jpg", "jpeg", "psd", "psb", "svg"])
             .pick_file()
         {
             place(self, incoming::Input::File(path), Pos2::ZERO);
