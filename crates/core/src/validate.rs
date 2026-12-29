@@ -147,6 +147,14 @@ impl Project {
                         < self.read_value(&id.at("far"))?.number()?,
                 )?,
                 K::Object => {
+                    if let Some(mix) = motion_mix::read(i)? {
+                        for src in mix.0.iter().filter_map(|c| c.source) {
+                            ensure(
+                                self.item(src)?.values.get("type")
+                                    == Some(&Value::Choice("glb".into())),
+                            )?;
+                        }
+                    }
                     if let Some(p) = i.link("parent") {
                         edges.entry(id).or_default().insert(p);
                     }
@@ -194,6 +202,7 @@ impl Project {
                     )?;
                 }
                 K::Node => {
+                    crate::eval::dynamics::range::validate_range(i)?;
                     ensure(i.values.contains_key("op") && !i.values.contains_key("out"))?;
                     for field in ["bake", "previousBake"] {
                         if let Some(Value::Points(frames)) = i.values.get(field) {

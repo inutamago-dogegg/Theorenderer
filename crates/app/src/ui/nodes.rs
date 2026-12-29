@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 use std::collections::{BTreeMap as Map, BTreeSet as Set};
 use theo_core::{Addr, Id as KeyId, Item, Kind as K, Op, Value as V, fields::lookup};
 mod controls;
@@ -431,11 +432,16 @@ impl<'a> Changes<'a> {
 fn draw(d: &mut Doc, ui: &mut Ui) {
     // 再生と配線の操作が折り返しても、下に値を読む場所を残す。
     ui.spacing_mut().item_spacing = vec2(5., 3.);
-    ui.spacing_mut().interact_size.y = 22.;
+    ui.spacing_mut().interact_size.y = 24.;
     ui.spacing_mut().button_padding.y = 2.;
     let mut s = std::mem::take(&mut d.state.nodes);
     s.drawn = true;
     let mut playing = d.state.playing;
+    let show_play = !d.state.motion.open
+        && !d.state.compare.view.mode().active()
+        && d.screen_id() != "compare"
+        && !(d.screen_id() == "scene" && d.state.scene.has_motion())
+        && !playing;
     let p = d.displayed();
     let stage = p.selected_stage();
     if ui.input(|i| i.key_pressed(Key::Escape) || !i.focused) {
@@ -475,7 +481,14 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
         purpose::bar(ui, &mut s, &mut changes, frame);
         changes.purpose = s.purpose;
         if !purpose::editor(ui, &mut s, &mut changes, frame) {
-            seek = dynamics::bar(ui, &mut s, &mut changes, frame.render_stamp(), &mut playing);
+            seek = dynamics::bar(
+                ui,
+                &mut s,
+                &mut changes,
+                frame.render_stamp(),
+                &mut playing,
+                show_play,
+            );
             canvas::show(ui, &mut s, &mut changes, frame);
         }
     } else {
@@ -654,7 +667,7 @@ fn sources(d: &mut Doc, ui: &mut Ui) {
                 .width(148.)
                 .show_ui(ui, |ui| {
                     for (id, name) in list {
-                        if ui.selectable_label(Some(id) == selected, name).clicked() {
+                        if ui.choice(Some(id) == selected, name).clicked() {
                             d.select([id]);
                         }
                     }
@@ -672,11 +685,11 @@ fn sources(d: &mut Doc, ui: &mut Ui) {
 }
 
 fn arrangement(d: &mut Doc, ui: &mut Ui) {
-    let height = ui.available_height();
+    let width = ui.available_width();
     let mut focus = None;
-    let panel = Panel::bottom("placement")
-        .default_size(height * 0.36)
-        .size_range((height * 0.36).min(210.)..=(height * 0.7).max(90.))
+    let panel = Panel::right("placement-settings")
+        .default_size(248.)
+        .size_range(180. ..=(width * 0.45).max(180.))
         .resizable(true);
     panel.show(ui, |ui| {
         ScrollArea::vertical().show(ui, |ui| {
@@ -845,12 +858,14 @@ pub(super) fn height(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
             ] {
                 if let Ok(Value::Number(mut v)) = p.read_value(&node.at(key)) {
                     ui.horizontal(|ui| {
-                        let label = ui.label(label);
+                        let caption = ui.label(label);
                         let mut control = DragValue::new(&mut v).speed(0.05);
                         if key == "period" {
                             control = control.range(0.01..=86400.);
                         }
-                        let response = ui.add(control).labelled_by(label.id);
+                        let response = ui
+                            .add(widgets::number(label, control))
+                            .labelled_by(caption.id);
                         if key == "phase" {
                             let key = response.id.with("height");
                             let height = ui.clip_rect().height().round();
@@ -920,7 +935,7 @@ pub(super) fn height(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
         {
             let active = wire.is_some_and(|(_, id)| id == n.id);
             if ui
-                .selectable_label(active, format!("波 {} で上下させる", i + 1))
+                .choice(active, format!("波 {} で上下させる", i + 1))
                 .clicked()
                 && !active
             {

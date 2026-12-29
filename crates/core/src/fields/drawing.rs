@@ -28,6 +28,7 @@ pub(super) fn fields(m: &mut Fields) {
                 .animated(),
             flag(Layer, "spill", "はみ出し可", false),
             field(Paint, "view", "描いた向き", Type::Points),
+            field(Paint, "faceLines", "面に描いた線", Type::Points),
             field(Paint, "origin", "描き始め", Type::Vec2),
             field(Paint, "placed", "付け直した位置", Type::Vec2),
             field(Paint, "pin", "目印の位置", Type::Vec3),

@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 use doc::Tab;
 use theo_core::{
     Id as Item, Kind, Op, Source, Time, Value,
@@ -127,6 +128,7 @@ pub struct View {
     pub return_scene: bool,
     pub references: references::State,
     pub scene: scene::State,
+    pub sparks: sparks::State,
     pub drawing: drawing::State,
     pub compare: compare::State,
     pub nodes: nodes::State,
@@ -427,6 +429,13 @@ impl Doc {
         if self.state.motion.open {
             motion::prepare(&mut rows);
         }
+        if reg.sections.is_empty()
+            && !rows.is_empty()
+            && rows.iter().all(|r| r.field.kind == Kind::Object)
+        {
+            self.object_fields(ui, &rows, reg);
+            return;
+        }
         for &(kind, title, names) in &reg.sections {
             let mut section = rows
                 .iter()
@@ -449,6 +458,63 @@ impl Doc {
                 .any(|(k, _, names)| *k == row.field.kind && names.contains(&row.field.name))
             {
                 self.show_row(ui, row, reg)
+            }
+        }
+    }
+    pub(super) fn object_fields(&mut self, ui: &mut Ui, rows: &[Row], reg: &Registry) {
+        for (title, prefix) in [
+            ("位置", "position."),
+            ("回転", "rotation."),
+            ("大きさ", "scale."),
+        ] {
+            let mut axes = rows
+                .iter()
+                .filter(|r| r.field.name.starts_with(prefix))
+                .peekable();
+            if axes.peek().is_some() {
+                ui.strong(title);
+                for row in axes {
+                    self.show_row(ui, row, reg);
+                }
+            }
+        }
+        for title in ["色", "形の細部", "姿勢", "その他"] {
+            let mut section = rows
+                .iter()
+                .filter(|r| {
+                    let name = r.field.name;
+                    if scene::axis(name).is_some() {
+                        return false;
+                    }
+                    let group = match name {
+                        "bright" | "dark" | "duotone" | "color" => "色",
+                        "detail" => "形の細部",
+                        "motion.poses" => "姿勢",
+                        _ => "その他",
+                    };
+                    group == title
+                })
+                .peekable();
+            if section.peek().is_some() {
+                let open = self.state.scene.sections.contains(title);
+                let header = CollapsingHeader::new(title)
+                    .open(Some(open))
+                    .show(ui, |ui| {
+                        for row in section {
+                            self.show_row(ui, row, reg);
+                        }
+                    });
+                if self.state.scene.reveal == Some(title) {
+                    header.header_response.scroll_to_me(Some(Align::Min));
+                    self.state.scene.reveal = None;
+                }
+                if header.header_response.clicked() {
+                    if open {
+                        self.state.scene.sections.remove(title);
+                    } else {
+                        self.state.scene.sections.insert(title.to_owned());
+                    }
+                }
             }
         }
     }
@@ -542,6 +608,7 @@ impl Doc {
                     Value::Number(x) => {
                         let speed = match (row.field.kind, row.field.name) {
                             _ if self.state.motion.open && row.field.unit == "m" => 0.1,
+                            (Kind::Layer, "spark_life" | "spark_drag") => 0.01,
                             (Kind::Sky, "fog") => 0.001,
                             (Kind::Material | Kind::Binding | Kind::Sky | Kind::Light, _) => 0.01,
                             _ => 1.,
@@ -584,7 +651,7 @@ impl Doc {
                                 .selected_text(if row.mixed { "—" } else { s.as_str() })
                                 .show_ui(ui, |ui| {
                                     for &o in options {
-                                        if ui.selectable_label(!row.mixed && s == o, o).clicked() {
+                                        if ui.choice(!row.mixed && s == o, o).clicked() {
                                             *s = o.into();
                                             chosen = true;
                                         }
@@ -595,12 +662,27 @@ impl Doc {
                         }
                         chosen
                     }
+                    Value::Color(c) => {
+                        let mut rgba = c.map(|x| x as f32);
+                        let before = rgba;
+                        let response = ui
+                            .color_edit_button_rgba_unmultiplied(&mut rgba)
+                            .labelled_by(label);
+                        if row.mixed {
+                            ui.weak("混在");
+                        }
+                        if response.changed() {
+                            dragging = ui.input(|i| i.pointer.primary_down());
+                            for i in 0..4 {
+                                if rgba[i] != before[i] {
+                                    c[i] = f64::from(rgba[i]);
+                                }
+                            }
+                        }
+                        response.changed()
+                    }
                     _ => {
-                        let labels = if matches!(value, Value::Color(_)) {
-                            ["R", "G", "B", "A"]
-                        } else {
-                            ["X", "Y", "Z", ""]
-                        };
+                        let labels = ["X", "Y", "Z", ""];
                         for (i, x) in parts(&mut value).iter_mut().enumerate() {
                             let axis = ui.label(labels[i]).id;
                             if ui
@@ -624,11 +706,28 @@ impl Doc {
                     }
                 };
                 if changed && !ui.input(|i| i.key_pressed(Key::Escape)) {
-                    let ops = if let Some(i) = part {
-                        row.component_ops(i, parts(&mut value)[i])
-                    } else {
-                        row.ops(value)
-                    };
+                    let ops =
+                        if let (Value::Color(before), Value::Color(after)) = (&row.value, &value) {
+                            row.ids
+                                .iter()
+                                .zip(&row.values)
+                                .filter_map(|(id, old)| {
+                                    let Value::Color(mut color) = *old else {
+                                        return None;
+                                    };
+                                    for i in 0..4 {
+                                        if before[i] != after[i] {
+                                            color[i] = after[i];
+                                        }
+                                    }
+                                    Some(Op::Set(id.at(row.field.name), Value::Color(color)))
+                                })
+                                .collect()
+                        } else if let Some(i) = part {
+                            row.component_ops(i, parts(&mut value)[i])
+                        } else {
+                            row.ops(value)
+                        };
                     self.change_field(row, ops, dragging);
                 }
                 if axis.is_none()
@@ -721,31 +820,34 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     // 先頭と同じ値を明示的に入力した場合も、残りの選択に反映する。
     let parsed = std::cell::Cell::new(false);
     let mut response = if mixed || opacity {
-        ui.add(drag.custom_parser(|s| {
-            let n = s
-                .trim()
-                .trim_end_matches('%')
-                .trim()
-                .replace('−', "-")
-                .parse::<f64>()
-                .ok()
-                .filter(|n| n.is_finite())?;
-            parsed.set(mixed);
-            Some(if !opacity {
-                n
-            } else if !mixed && n == (original * 100. / 255.).round() {
-                original
-            } else {
-                n * 255. / 100.
-            })
-        }))
+        ui.add(crate::ui::widgets::number(
+            row.field.label,
+            drag.custom_parser(|s| {
+                let n = s
+                    .trim()
+                    .trim_end_matches('%')
+                    .trim()
+                    .replace('−', "-")
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|n| n.is_finite())?;
+                parsed.set(mixed);
+                Some(if !opacity {
+                    n
+                } else if !mixed && n == (original * 100. / 255.).round() {
+                    original
+                } else {
+                    n * 255. / 100.
+                })
+            }),
+        ))
     } else {
         if matches!(row.field.kind, Kind::Object | Kind::Light | Kind::Camera)
             && scene::axis(row.field.name).is_some()
         {
-            ui.add_sized([width, 21.], drag)
+            ui.add_sized([width, 21.], widgets::number(row.field.label, drag))
         } else {
-            ui.add(drag)
+            ui.add(widgets::number(row.field.label, drag))
         }
     };
     if parsed.get() {
@@ -861,7 +963,7 @@ impl Doc {
             };
             let active = self.screen_id() == id;
             let screen = if active {
-                ui.selectable_label(true, name)
+                ui.choice(true, name)
             } else {
                 dark_button(ui, name)
             };
@@ -932,6 +1034,10 @@ impl Doc {
                 self.state.scene.audition = None;
                 self.cancel_preview();
             }
+            return;
+        }
+        if self.state.sparks.drag.is_some() {
+            // 面の判定を含めてキャンバス側で一度だけ確定する。
             return;
         }
         if self.previewing() && self.state.owner.is_none() && !self.warping() {
