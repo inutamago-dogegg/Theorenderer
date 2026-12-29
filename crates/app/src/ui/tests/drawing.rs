@@ -2802,3 +2802,163 @@ fn draw_on_blank_attach_to_ball_release_undo_and_export() {
         .unwrap();
     assert!(png.into_raw() == expected);
 }
+
+#[test]
+fn gradient_sky_reopens_and_exports_the_keyed_colors() {
+    use theo_core::{Key as Point, Op};
+    let mut h = ready();
+    h.state_mut()
+        .doc
+        .as_mut()
+        .unwrap()
+        .editor
+        .workspace()
+        .brush
+        .color = [18, 36, 116];
+    click(&mut h, "グラデーション");
+    drag(&mut h, vec2(0., -40.), vec2(0., 40.));
+    let d = doc(&h);
+    let project = d.editor.project();
+    assert_eq!(project.layers().len(), 2, "{}", d.error);
+    let layer = &project.layers()[d.selected_index()];
+    let id = layer.uid();
+    let end = layer.values["gradient_end"].clone();
+    drag(&mut h, vec2(0., 40.), vec2(22., 30.));
+    assert_ne!(
+        doc(&h).editor.project().layer(id).unwrap().values["gradient_end"],
+        end
+    );
+    ctrl(&mut h, Key::Z);
+    assert_eq!(
+        doc(&h).editor.project().layer(id).unwrap().values["gradient_end"],
+        end
+    );
+    click(&mut h, "色の帯");
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let mid = id.at("gradient_pos2");
+    assert!(
+        d.editor
+            .project()
+            .read_value(&mid)
+            .unwrap()
+            .number()
+            .unwrap()
+            > 40.
+    );
+    let color = id.at("gradient_color1");
+    let key = |t: f64, v| Op::PutKey(Point::new(0, color.clone(), t.into(), Value::Color(v)));
+    d.apply_ops(vec![key(0., [1., 0.25, 0., 1.]), key(1., [0., 1., 0., 1.])]);
+    let renderer = render::Renderer::new().unwrap();
+    let expected = renderer.frame(d.editor.project(), 0.).unwrap();
+    save_for_reopen(&mut h);
+    let saved = storage::open(&doc(&h).path).unwrap();
+    let export = |time| {
+        image::load_from_memory(&render::png(&saved, time).unwrap())
+            .unwrap()
+            .into_rgba8()
+    };
+    let sky = export(0.);
+    assert!(sky.as_raw() == &expected);
+    let top = sky.get_pixel(160, 0);
+    assert!(top[2] > 100 && top[0] < 30);
+    let low = sky.get_pixel(160, 199);
+    assert!(low[0] > 240 && low[2] < 10);
+    let later = export(1.);
+    assert!(later.get_pixel(160, 199)[1] > 240 && later.get_pixel(160, 199)[0] < 10);
+}
+
+#[test]
+fn painted_materials_follow_the_ball_and_survive_png_export() {
+    use theo_core::{Id as Obj, Kind, Op};
+    let path = root();
+    let folder = path.join("球の表面");
+    let mut e = buoy();
+    let ball = Obj(Kind::Object, 1);
+    e.manual(vec![
+        Op::Set(
+            Obj(Kind::Sky, 1).at("ambient"),
+            Value::Color([0.28, 0.32, 0.4, 1.]),
+        ),
+        Op::Set(Obj(Kind::Material, 1).at("metallic"), Value::Number(0.55)),
+    ])
+    .unwrap();
+    let brush = &mut e.workspace().brush;
+    brush.color = [255, 48, 16];
+    brush.diameter = 14.;
+    brush.opacity = 255;
+    storage::Writer::new(folder.clone())
+        .submit(e.project(), Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let mut h = harness(&path);
+    h.state_mut().open(folder.clone());
+    wait(&mut h, |s| s.doc.is_some());
+    let renderer = render::Renderer::new().unwrap();
+    let picture = |h: &H| renderer.frame(doc(h).editor.project(), 0.).unwrap();
+    let original = picture(&h);
+    click(&mut h, "追加するレイヤーを選ぶ");
+    click(&mut h, "立体に描く");
+    let stroke = |h: &mut H, y: f32| {
+        let zoom = doc(h).editor.project().workspace.zoom;
+        drag(h, vec2(-12., y) * zoom, vec2(12., y) * zoom);
+    };
+    click(&mut h, "つや");
+    stroke(&mut h, -20.);
+    let glossy = picture(&h);
+    assert!(glossy != original);
+    ctrl(&mut h, Key::Z);
+    assert!(picture(&h) == original);
+    assert_eq!(doc(&h).editor.project().items(Kind::Paint).count(), 0);
+    ctrl(&mut h, Key::Y);
+    assert!(picture(&h) == glossy);
+    click(&mut h, "つやを消す");
+    stroke(&mut h, -20.);
+    let matte = picture(&h);
+    assert!(matte != glossy && matte != original);
+    click(&mut h, "へこみ");
+    stroke(&mut h, 20.);
+    let dent = picture(&h);
+    assert!(dent != matte);
+    click(&mut h, "盛り上げる");
+    stroke(&mut h, 20.);
+    let raised = picture(&h);
+    assert!(raised != dent && raised != matte);
+    click(&mut h, "光");
+    stroke(&mut h, 0.);
+    let lit = picture(&h);
+    let red = |image: &[u8], x: usize| image[(100 * 320 + x) * 4];
+    assert!(red(&lit, 160).saturating_sub(red(&raised, 160)) > 40);
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let light = d.editor.project().workspace.selected;
+    d.apply_ops(vec![Op::Set(
+        Obj(Kind::Layer, light).at("opacity"),
+        Value::Number(64.),
+    )]);
+    let dim = picture(&h);
+    assert!(red(&raised, 160) < red(&dim, 160) && red(&dim, 160) < red(&lit, 160));
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.apply_ops(vec![Op::Set(
+        Obj(Kind::Layer, light).at("opacity"),
+        Value::Number(255.),
+    )]);
+    d.editor.toggle_visibility(light).unwrap();
+    assert!(picture(&h) == raised);
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.editor.toggle_visibility(light).unwrap();
+    d.apply_ops(vec![Op::Set(ball.at("position.x"), Value::Number(0.5))]);
+    let moved = picture(&h);
+    assert!(red(&moved, 160) < red(&lit, 160));
+    assert!(red(&moved, 200) > red(&lit, 200));
+    save_for_reopen(&mut h);
+    drop(h);
+    let reopened = storage::open(&folder).unwrap();
+    let png = render::png(&reopened, 0.).unwrap();
+    assert!(
+        image::load_from_memory(&png)
+            .unwrap()
+            .into_rgba8()
+            .into_raw()
+            == moved
+    );
+}

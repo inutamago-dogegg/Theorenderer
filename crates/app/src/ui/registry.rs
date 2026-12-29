@@ -172,6 +172,19 @@ impl View {
 // 選んだ層の絵が変わる項目だけを出す。名前や重ね方は層の一覧で直す。
 pub(super) fn applies(p: &Project, id: Item, name: &str) -> bool {
     use theo_core::Content;
+    if id.0 == Kind::EffectUse && render::effects::ADJUST_FIELDS.contains(&name) {
+        return p
+            .item(id)
+            .is_ok_and(|i| render::effects::kind(p, i) == Some(render::effects::ADJUST));
+    }
+    if name == "channel" {
+        return id.0 == Kind::Paint
+            && p.item(id).is_ok_and(|i| {
+                i.values.contains_key("view")
+                    && !i.values.contains_key("pin")
+                    && !i.values.contains_key("faceLines")
+            });
+    }
     if name == "size" && id.0 == Kind::Object {
         return p
             .item(id)
@@ -187,6 +200,17 @@ pub(super) fn applies(p: &Project, id: Item, name: &str) -> bool {
     let Some(l) = p.layers().iter().find(|l| l.uid() == id) else {
         return true;
     };
+    if l.is_gradient() {
+        return matches!(
+            name,
+            "visible" | "opacity" | "blend" | "gradient_start" | "gradient_end" | "gradient_circle"
+        ) || theo_core::gradient::STOPS.iter().any(|&(on, color, pos)| {
+            (name == color || name == pos) && l.values.get(on) == Some(&Value::Bool(true))
+        });
+    }
+    if matches!(name, "mirror_x" | "mirror_y") {
+        return matches!(l.content, Content::Text | Content::Image);
+    }
     if panels::active(l) {
         return matches!(name, "visible" | "opacity" | "blend")
             || (matches!(name, "rotation" | "position.x" | "position.y")
@@ -206,6 +230,9 @@ pub(super) fn applies(p: &Project, id: Item, name: &str) -> bool {
         "radius" => l.content == Content::Shape,
         "image" | "lightness" | "saturation" | "frame_rate" | "frame_offset" => {
             l.content == Content::Image
+        }
+        "svg_source" => {
+            matches!(l.content, Content::Vector(_) | Content::Image) && l.values.contains_key(name)
         }
         "holdLast" => l.stage_source().is_some(),
         "opening" => l.values.contains_key("mechanism"),
@@ -722,6 +749,26 @@ impl Doc {
                         dragging |= rail.dragged();
                         rail.changed() || edited
                     }
+                    Value::Number(x)
+                        if row.field.kind == Kind::EffectUse
+                            && render::effects::ADJUST_FIELDS.contains(&row.field.name)
+                            && row.field.range.is_some() =>
+                    {
+                        let edited =
+                            number(ui, x, row, row.mixed, 1., (label, self, 60.), &mut dragging);
+                        let (low, high) = row.field.range.unwrap();
+                        ui.spacing_mut().slider_width =
+                            (ui.available_size_before_wrap().x - 34.).clamp(36., 110.);
+                        let mut shown = *x;
+                        let rail = ui
+                            .add(Slider::new(&mut shown, low..=high).show_value(false))
+                            .labelled_by(label);
+                        if rail.changed() {
+                            *x = shown;
+                        }
+                        dragging |= rail.dragged();
+                        rail.changed() || edited
+                    }
                     Value::Number(x) => {
                         let speed = match (row.field.kind, row.field.name) {
                             _ if self.state.motion.open && row.field.unit == "m" => 0.1,
@@ -804,6 +851,10 @@ impl Doc {
                     _ => {
                         let labels = ["X", "Y", "Z", ""];
                         for (i, x) in parts(&mut value).iter_mut().enumerate() {
+                            // 狭い設定欄では、文字と数値を離さず次の段へ送る。
+                            if i > 0 && ui.available_size_before_wrap().x < 92. {
+                                ui.end_row();
+                            }
                             let axis = ui.label(labels[i]).id;
                             if ui
                                 .push_id(i, |ui| {
@@ -1205,7 +1256,7 @@ impl Doc {
             }
             return;
         }
-        if self.state.sparks.drag.is_some() {
+        if self.state.drawing.gradient_drag.is_some() || self.state.sparks.drag.is_some() {
             // 面の判定を含めてキャンバス側で一度だけ確定する。
             return;
         }

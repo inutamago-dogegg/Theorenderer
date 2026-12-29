@@ -27,6 +27,10 @@ mod jobs;
 mod registry;
 mod widgets;
 use registry::{REG, Registry};
+/// 画面を開かずに書き出す時も、登録した描き方を使えるようにする。
+pub(crate) fn prepare() {
+    std::sync::LazyLock::force(&REG);
+}
 mod bindings;
 mod calculations;
 mod commands;
@@ -34,6 +38,7 @@ mod compare;
 mod creation;
 mod gallery;
 use theocore::works;
+mod arrange;
 mod doc;
 mod drawing;
 mod fitting;
@@ -1321,30 +1326,7 @@ impl Studio {
                                                         Layout::right_to_left(Align::Center),
                                                         |ui| {
                                                             ui.add_space(6.);
-                                                            let visible = ui.rect_contains_pointer(
-                                                                Rect::from_min_size(
-                                                                    rect.min,
-                                                                    vec2(width, row_height),
-                                                                ),
-                                                            );
-                                                            let b = ui.add(Button::new(
-                                                                RichText::new("…").color(
-                                                                    if visible {
-                                                                        DARK
-                                                                    } else {
-                                                                        Color32::TRANSPARENT
-                                                                    },
-                                                                ),
-                                                            ));
-                                                            if b.has_focus() {
-                                                                ui.painter().text(
-                                                                    b.rect.center(),
-                                                                    Align2::CENTER_CENTER,
-                                                                    "…",
-                                                                    FontId::proportional(16.),
-                                                                    DARK,
-                                                                );
-                                                            }
+                                                            let b = ui.button("…");
                                                             let b =
                                                                 b.on_hover_text("作品のメニュー");
                                                             ui.ctx().accesskit_node_builder(
@@ -1698,6 +1680,7 @@ impl Studio {
                         ui.add_space(10.);
                         widgets::dark(ui);
                         outside::arrival(d, ui);
+                        d.state.compare.ask.arrival(ui);
                         if d.outside.connected()
                             && ui
                                 .add(outside::status("接続中"))
@@ -1725,6 +1708,12 @@ impl Studio {
                             } else {
                                 format!("{undo}で続きに戻れます")
                             });
+                        } else if let Some((start, message)) = &d.state.drawing.svg_notice
+                            && let Some(left) = Duration::from_secs(5).checked_sub(start.elapsed())
+                        {
+                            ui.ctx().request_repaint_after(left);
+                            ui.add(Label::new(message.as_str()).truncate())
+                                .on_hover_text(message);
                         } else if !d.status.is_empty() {
                             ui.label(&d.status);
                         } else {
@@ -1767,7 +1756,13 @@ impl Studio {
         }
     }
     fn modal(&mut self, ctx: &Context, kind: Dialog) {
-        Modal::new(Id::unique(format!("{kind:?}"))).show(ctx, |ui| {
+        let id = Id::unique(format!("{kind:?}"));
+        let mut modal = Modal::new(id);
+        if kind == Dialog::Commands {
+            // 候補の数が変わっても、打っている欄を動かさない。
+            modal = modal.area(Modal::default_area(id).anchor(Align2::CENTER_TOP, vec2(0., 40.)));
+        }
+        modal.show(ctx, |ui| {
             if self.picker.busy() {
                 ui.disable()
             }

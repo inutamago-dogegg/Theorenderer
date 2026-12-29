@@ -420,6 +420,64 @@ fn folder_of_one_hundred_uses_one_layer_and_keeps_the_last_frame() {
     assert!(render::lettering::frame_pixels(l, p, 100. / f).is_none());
 }
 #[test]
+fn named_marks_return_to_the_frame_without_changing_export() {
+    let path = root();
+    let mut h = studio(&path);
+    let file = path.join("空.png");
+    let mut pixels = image::RgbaImage::from_pixel(64, 48, image::Rgba([40, 90, 180, 255]));
+    for y in 16..32 {
+        for x in 16..48 {
+            pixels.put_pixel(x, y, image::Rgba([240, 120, 30, 255]));
+        }
+    }
+    pixels.save(&file).unwrap();
+    drop_files(&mut h, vec![file]);
+    if !doc(&h).state.motion.open {
+        click(&mut h, "タイムライン");
+    }
+    click(&mut h, "印を付ける");
+    key(&mut h, Key::Enter);
+    key(&mut h, Key::ArrowRight);
+    let time = doc(&h).editor.project().workspace.time;
+    assert!(time > 0.);
+    click(&mut h, "印を付ける");
+    h.event(Event::Text("開く".into()));
+    h.step();
+    key(&mut h, Key::Enter);
+    click(&mut h, "前の印");
+    assert_eq!(doc(&h).editor.project().workspace.time, 0.);
+    click(&mut h, "次の印");
+    assert_eq!(doc(&h).editor.project().workspace.time, time);
+    drawing::save_for_reopen(&mut h);
+    let dir = doc(&h).path.clone();
+    let saved = storage::open(&dir).unwrap();
+    let Value::Text(raw) = saved
+        .read_value(&saved.selected_stage().at("markers"))
+        .unwrap()
+    else {
+        panic!()
+    };
+    let marks: Vec<(f64, String)> = serde_json::from_str(&raw).unwrap();
+    assert_eq!(marks, vec![(0., String::new()), (time, "開く".into())]);
+    assert_eq!(
+        render::Renderer::new()
+            .unwrap()
+            .frame(&saved, time)
+            .unwrap(),
+        pixels.as_raw().as_slice()
+    );
+    click(&mut h, "書き出す");
+    click(&mut h, "書き出す");
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().export.label() == "書き出し完了"
+    });
+    assert_eq!(
+        image::open(exported_still(&dir)).unwrap().into_rgba8(),
+        pixels
+    );
+}
+
+#[test]
 fn sheet_grid_and_reading_order() {
     let path = root();
     let file = path.join("花.png");
@@ -443,6 +501,8 @@ fn sheet_grid_and_reading_order() {
     h.get_by_label(&label).click_secondary();
     wait_for_menu(&mut h, "コマに分ける");
     click(&mut h, "コマに分ける");
+    let d = doc(&h);
+    let original = d.editor.project().layers()[d.selected_index()].values["image"].clone();
     let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/sequence");
     fs::create_dir_all(&shots).unwrap();
     for (size, name) in [(vec2(1280., 800.), "wide"), (vec2(860., 600.), "narrow")] {
@@ -473,6 +533,54 @@ fn sheet_grid_and_reading_order() {
         let img = render::lettering::frame_pixels(l, p, i as f64 / f).unwrap();
         assert_eq!(img.get_pixel(32, 24)[0], 40 + 50 * i);
     }
+    let id = l.uid();
+    assert_eq!(l.values["image"], original);
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.apply_ops(vec![
+        Op::Set(id.at("width"), Value::Number(64.)),
+        Op::Set(id.at("height"), Value::Number(48.)),
+        Op::Set(id.at("position.x"), Value::Number(0.)),
+        Op::Set(id.at("position.y"), Value::Number(0.)),
+    ]);
+    crate::ui::motion::seek(d, 2. / f);
+    drawing::save_for_reopen(&mut h);
+    let dir = path.join("動く絵");
+    let saved = storage::open(&dir).unwrap();
+    let source = saved
+        .asset_file(original.id().unwrap())
+        .unwrap()
+        .open_verified()
+        .unwrap();
+    let decoded = image::ImageReader::new(std::io::BufReader::new(source))
+        .with_guessed_format()
+        .unwrap()
+        .decode()
+        .unwrap()
+        .into_rgba8();
+    assert_eq!(decoded, img);
+    let renderer = render::Renderer::new().unwrap();
+    let expected = renderer.frame(&saved, 2. / f).unwrap();
+    assert_eq!(expected[(24 * 64 + 32) * 4], 140);
+    // 拡大した縁にも、透明な所の黒や隣のコマの色が混じらない。
+    assert!(
+        expected
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| p[3] == 0 || p[0].abs_diff(140) <= 1)
+    );
+    click(&mut h, "書き出す");
+    click(&mut h, "書き出す");
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().export.label() == "書き出し完了"
+    });
+    assert_eq!(
+        image::open(exported_still(&dir))
+            .unwrap()
+            .into_rgba8()
+            .into_raw(),
+        expected
+    );
 }
 
 #[test]

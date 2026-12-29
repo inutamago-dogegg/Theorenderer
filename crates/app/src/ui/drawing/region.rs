@@ -59,6 +59,10 @@ impl Trial {
     }
 }
 fn polygon(size: (u32, u32), path: &[XY]) -> Region {
+    contours(size, &[path])
+}
+
+fn contours(size: (u32, u32), paths: &[&[XY]]) -> Region {
     let mut crossings = Vec::new();
     let mut next = 0;
     Region::make(size, |x, y| {
@@ -66,7 +70,10 @@ fn polygon(size: (u32, u32), path: &[XY]) -> Region {
             crossings.clear();
             next = 0;
             let y = y as f64 + 0.5;
-            for (&[a, b], &[c, d]) in path.iter().zip(path.iter().cycle().skip(1)) {
+            for (&[a, b], &[c, d]) in paths
+                .iter()
+                .flat_map(|path| path.iter().zip(path.iter().cycle().skip(1)))
+            {
                 if (b > y) != (d > y) {
                     crossings.push((c - a) * (y - b) / (d - b) + a);
                 }
@@ -138,10 +145,31 @@ impl Doc {
         }
     }
     fn set_area(&mut self, area: Option<Region>) {
+        self.editor.selection = area;
+        self.refresh_area();
+    }
+    pub(in crate::ui) fn refresh_area(&mut self) {
         let a = &mut self.state.drawing.area;
         a.previous = None;
-        a.outline = area.as_ref().map(Region::outline).unwrap_or_default();
-        self.editor.selection = area;
+        a.outline = self
+            .editor
+            .selection
+            .as_ref()
+            .map(Region::outline)
+            .unwrap_or_default();
+    }
+    pub(in crate::ui) fn accept_contours(&mut self, paths: &[Vec<XY>]) -> bool {
+        let area = contours(
+            self.editor.project().size(),
+            &paths.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+        );
+        if area.bounds().is_none() || self.warping() || self.painting || self.previewing() {
+            return false;
+        }
+        self.cancel_region();
+        self.editor.accept_selection(area);
+        self.refresh_area();
+        true
     }
     fn enclose(&mut self, shift: bool) {
         let index = self.selected_index();
@@ -181,6 +209,19 @@ impl Doc {
         } else if !matches!(op, "引く" | "重なり") {
             self.set_area(Some(region));
         }
+    }
+    pub(in crate::ui) fn reflect_region(&mut self, axis: usize) {
+        self.decide_warp();
+        self.state.drawing.area.previous = None;
+        self.start_warp("移す");
+        let Some(t) = self.state.drawing.area.trial.as_mut() else {
+            return;
+        };
+        t.warp.reflected[axis] = true;
+        let (op, moved) = t.warp.apply(&t.source, &t.source, &t.area);
+        t.moved = Some(moved);
+        self.preview_ops(vec![op]);
+        self.decide_warp();
     }
     fn start_warp(&mut self, action: &'static str) {
         let p = self.editor.project();
@@ -386,7 +427,7 @@ impl Doc {
             let i = self.selected_index();
             let l = &self.editor.project().layers()[i];
             let raster = l.content == Content::Raster;
-            let can_mask = raster || matches!(l.content, Content::Vector(_));
+            let can_mask = raster || l.is_gradient() || matches!(l.content, Content::Vector(_));
             let masked = l.mask.is_some();
             let off = l.values.get("mask_off") == Some(&Value::Bool(true));
             let id = l.uid();
@@ -415,6 +456,15 @@ impl Doc {
                         }
                     }
                 });
+                let ask = ui.add_enabled(
+                    self.state.compare.ask.can_enclose(),
+                    Button::new("AIに囲んでもらう"),
+                );
+                #[cfg(feature = "replay")]
+                crate::ui::replay::mark("AIに囲んでもらう", &ask);
+                if ask.clicked() {
+                    self.state.compare.ask.enclose();
+                }
                 if a.shape == "近い色" {
                     ui.add(Slider::new(&mut a.tolerance, 0..=255).text("色の差"));
                 }
@@ -594,7 +644,7 @@ impl Doc {
         let p = self.editor.project();
         let i = self.selected_index();
         let l = &p.layers()[i];
-        let paint = matches!(l.content, Content::Raster | Content::Vector(_));
+        let paint = l.is_gradient() || matches!(l.content, Content::Raster | Content::Vector(_));
         match action {
             LayerAction::Folder => true,
             LayerAction::Clip => {
@@ -605,7 +655,8 @@ impl Doc {
                             .rev()
                             .find(|b| b.stage == l.stage && b.parent == l.parent)
                             .is_some_and(|b| {
-                                matches!(b.content, Content::Raster | Content::Vector(_))
+                                b.is_gradient()
+                                    || matches!(b.content, Content::Raster | Content::Vector(_))
                             }))
             }
             LayerAction::Mask => {
@@ -698,7 +749,8 @@ impl Doc {
             if layer.content == Content::Raster {
                 out.selected("選択内に描く", "選択範囲", |d| d.tool(Key::B));
             }
-            if matches!(layer.content, Content::Raster | Content::Vector(_)) {
+            if layer.is_gradient() || matches!(layer.content, Content::Raster | Content::Vector(_))
+            {
                 for (restore, name) in [(false, "選択内を隠す"), (true, "隠した所を戻す")]
                 {
                     if restore && layer.mask.is_none() {
@@ -755,10 +807,12 @@ impl Doc {
         let l = &p.layers()[i];
         let id = l.uid();
         let mut ops = vec![];
-        if !matches!(
-            l.content,
-            Content::Raster | Content::Vector(_) | Content::Folder
-        ) {
+        if !l.is_gradient()
+            && !matches!(
+                l.content,
+                Content::Raster | Content::Vector(_) | Content::Folder
+            )
+        {
             return ops;
         }
         if l.content != Content::Folder {
@@ -771,7 +825,9 @@ impl Doc {
                 .iter()
                 .rev()
                 .find(|b| b.stage == l.stage && b.parent == l.parent);
-            let below = below.filter(|b| matches!(b.content, Content::Raster | Content::Vector(_)));
+            let below = below.filter(|b| {
+                b.is_gradient() || matches!(b.content, Content::Raster | Content::Vector(_))
+            });
             if let Some(b) = below
                 && pick("下のレイヤーとまとめる", Mix::Button)
             {
@@ -847,10 +903,12 @@ impl Doc {
         let p = self.editor.project();
         let i = self.selected_index();
         let l = &p.layers()[i];
-        if !matches!(
-            l.content,
-            Content::Raster | Content::Vector(_) | Content::Folder
-        ) {
+        if !l.is_gradient()
+            && !matches!(
+                l.content,
+                Content::Raster | Content::Vector(_) | Content::Folder
+            )
+        {
             return;
         }
         let label = MODES.iter().find(|m| m.0 == l.blend).unwrap().1;

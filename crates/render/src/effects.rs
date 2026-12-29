@@ -1,7 +1,9 @@
 use crate::*;
 use theo_core::{Frame, Item, Kind, Value};
 
-pub const NAMES: [&str; 30] = [
+pub const ADJUST: usize = 30;
+pub const ADJUST_FIELDS: [&str; 5] = ["brightness", "contrast", "hue", "saturation", "temperature"];
+pub const NAMES: [&str; 31] = [
     "",
     "トゥーン",
     "フレネル",
@@ -32,11 +34,12 @@ pub const NAMES: [&str; 30] = [
     "後ろをゆがめる",
     "後ろを二色にする",
     "薄くする",
+    "色を調整",
 ];
-pub const PAINT: usize = 30;
+pub const PAINT: usize = NAMES.len();
 pub fn supports(owner: Id, k: usize) -> bool {
     match k {
-        PAINT.. => true,
+        ADJUST.. => true,
         26..=28 => owner.0 == Kind::Layer,
         29 => owner.0 != Kind::Object,
         _ => (1..=25).contains(&k),
@@ -53,6 +56,9 @@ pub fn kind(p: &Project, i: &Item) -> Option<usize> {
     if t == "fade" {
         return Some(29);
     }
+    if t == NAMES[ADJUST] {
+        return Some(ADJUST);
+    }
     NAMES[..29].iter().position(|n| *n == t).filter(|n| *n > 0)
 }
 pub fn stack(p: &Project, owner: Id) -> Vec<&Item> {
@@ -63,6 +69,17 @@ pub fn stack(p: &Project, owner: Id) -> Vec<&Item> {
     v.sort_by_key(|i| (i.order, i.id));
     v
 }
+fn adjustments(f: &Frame, i: &Item) -> [f32; 5] {
+    ADJUST_FIELDS.map(|name| {
+        f.values
+            .get(&i.id.at(name))
+            .map(|v| &v.value)
+            .or_else(|| i.values.get(name))
+            .and_then(|v| v.number().ok())
+            .unwrap_or(0.) as f32
+    })
+}
+
 pub(super) fn settings(p: &Project, f: &Frame, owner: Id) -> Vec<(Id, usize, f32)> {
     stack(p, owner)
         .into_iter()
@@ -81,6 +98,9 @@ pub(super) fn settings(p: &Project, f: &Frame, owner: Id) -> Vec<(Id, usize, f32
                 return None;
             }
             let k = kind(p, i)?;
+            if k == ADJUST && adjustments(f, i) == [0.; 5] {
+                return None;
+            }
             // 薄くする処理は従来どおり層の不透明度と最後の合成で一度だけ行う。
             (k != 29 && supports(owner, k)).then_some((i.id, k, a as f32))
         })
@@ -291,9 +311,14 @@ fn process_region(
             }
             continue;
         }
-        if window.is_none() && k >= 26 {
+        if window.is_none() && (26..=28).contains(&k) {
             continue;
         }
+        let grade = if k == ADJUST {
+            adjustments(i.frame, i.project.item(current).map_err(Error::other)?)
+        } else {
+            [0.; 5]
+        };
         let mut history = Vec::new();
         if k == 8 {
             let draft = i.draft;
@@ -401,6 +426,14 @@ fn process_region(
                 bounds[1],
                 bounds[2],
                 bounds[3],
+                grade[0].to_bits(),
+                grade[1].to_bits(),
+                grade[2].to_bits(),
+                grade[3].to_bits(),
+                grade[4].to_bits(),
+                0,
+                0,
+                0,
             ];
             let params = g.device.create_buffer_init(&util::BufferInitDescriptor {
                 label: None,
@@ -526,4 +559,77 @@ fn painted_window_changes_only_covered_background_and_undo_restores_ink() {
     e.undo();
     e.undo();
     assert!(ink == renderer.frame(e.project(), 0.).unwrap());
+}
+
+#[test]
+fn keyed_hue_and_calculated_brightness_preserve_transparency_and_clip_at_white_and_black() {
+    use Value::{Address, Choice, Number, Ref, Text};
+    use theo_core::{Editor, FIRST, Key, Op};
+    let mut p = Project::new("赤い線".into(), 64, 32).unwrap();
+    p.white = false;
+    let mut e = Editor::new(p);
+    e.workspace().brush.color = [255, 0, 0];
+    e.begin([16., 16.]).unwrap();
+    e.line([48., 16.]).unwrap();
+    e.finish(false);
+    let p = e.project();
+    let effect = p.next_id(Kind::Effect);
+    let usage = p.next_id(Kind::EffectUse);
+    let node = p.next_id(Kind::Node);
+    let wire = p.next_id(Kind::Wire);
+    let renderer = Renderer::new().unwrap();
+    let original = renderer.frame(p, 0.).unwrap();
+    let index = original
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .position(|c| c[3] > 128 && c[0] > 250)
+        .unwrap()
+        * 4;
+    e.manual(vec![
+        Op::Create(Item::new(effect, None).with("type", Text(NAMES[ADJUST].into()))),
+        Op::Create(Item::new(usage, Some(FIRST)).with("effect", Ref(Some(effect)))),
+        Op::PutKey(Key::new(0, usage.at("hue"), 0.0.into(), Number(0.))),
+        Op::PutKey(Key::new(0, usage.at("hue"), 1.0.into(), Number(120.))),
+        Op::Create(
+            Item::new(node, Some(FIRST))
+                .with("op", Choice("constant".into()))
+                .with("input", Number(0.)),
+        ),
+        Op::Create(
+            Item::new(wire, Some(FIRST))
+                .with("from", Address(node.at("out")))
+                .with("to", Address(usage.at("brightness"))),
+        ),
+    ])
+    .unwrap();
+    assert!(renderer.frame(e.project(), 0.).unwrap() == original);
+    let green = renderer.frame(e.project(), 1.).unwrap();
+    assert_eq!(&green[index..index + 3], &[0, 255, 0]);
+    // コントラストを最低にして中間の灰色にそろえ、青みを足す。
+    e.manual(vec![
+        Op::Set(usage.at("contrast"), Number(-100.)),
+        Op::Set(usage.at("temperature"), Number(-50.)),
+    ])
+    .unwrap();
+    let cool = renderer.frame(e.project(), 1.).unwrap();
+    assert!(cool[index] < 100 && (127..=128).contains(&cool[index + 1]) && cool[index + 2] > 155);
+    e.undo();
+    for (amount, edge) in [(100., 255), (-100., 0)] {
+        e.manual(vec![Op::Set(node.at("input"), Number(amount))])
+            .unwrap();
+        let pixels = renderer.frame(e.project(), 1.).unwrap();
+        assert_eq!(&pixels[index..index + 3], &[edge; 3]);
+        for (a, b) in original
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(pixels.as_chunks::<4>().0)
+        {
+            assert_eq!(a[3], b[3]);
+            if a[3] == 0 {
+                assert_eq!(a, b);
+            }
+        }
+    }
 }

@@ -283,3 +283,50 @@ one_stroke_does_not_rewrite_the_whole_work は、一筆の控えと変えない�
 ### 117　同じ会話で次の線だけを直す
 
 「AIに頼む」の form.rs が今の選択から送る絵と依頼を作る。ask.rs が返事の会話番号を保持し、送信時の依頼で案を作る。外部からの読み取りは outside/read.rs と outside/picture.rs。continue_with_the_new_layer_from_blank_to_export で画像、変更先、比較、取り消し、再開、書き出しを確かめる。未実行。
+
+## 色を調整
+
+絵全体、レイヤー、物で同じ五つの値を使う。設定は core の fields/nodes.rs、操作は app の ui/scene/effects.rs、描画は render の effects.rs と effects.wgsl。
+
+- adjust_layer_color_from_blank_to_png は白紙に朱色の線を描き、追加直後の画素、鮮やかさを下げた白黒の線、一回の取り消し、やり直して保存した作品を開いた後のPNGを照合する。
+- keyed_hue_and_calculated_brightness_preserve_transparency_and_clip_at_white_and_black は絵全体の色相をキーで赤から緑に変え、計算で明るさを両端に動かし、透明部分と不透明度を照合する。
+
+いずれも未実行。物の境界、色温度とコントラストの見え方、狭い幅での操作も未確認。
+
+## 動きの節目とコマの境目
+
+- 133　named_marks_return_to_the_frame_without_changing_export で白紙に絵を置き、無名と名前付きの印を往復し、保存後に開いた絵と書き出したPNGを元の画素と照合する。手動では旗の移動、改名、削除ごとに一度で取り消せること、キーと帯の吸着、別キャンバスとの独立、複製先の印を確認する。
+- 134　sheet_grid_and_reading_order で白紙に置いた画像を二行二列に分け、各コマの色と順を確認する。拡大して保存し、開き直した元画像と書き出したコマを照合する。横か縦が割り切れなければ確定できないことも確認する。
+
+## 133　空の色を時間に合わせて変える
+
+- gradient_sky_reopens_and_exports_the_keyed_colors で白紙に引き、端を動かして取り消し、途中の色を足す。終点の色にキーを置き、保存前の描画と開き直したPNG、別の時刻の色を照合する。
+- transparent_edge_keeps_ink_and_fades_smoothly_inside_selection で透明側の色にじみ、隣接画素の差、円の半径、囲みの外を調べる。
+- clipped_gradient_multiplies_only_the_unmasked_ink で下の絵の外、マスクの内側、乗算した部分を照合する。
+- 実装は core の gradient と region、app の drawing/gradient、render の placement。試験と画面確認は未実施。
+
+## 133　立体の一部だけを光らせ、つやや凹凸を描く
+
+[立体に描く](../crates/app/src/ui/drawing/parts.rs)で描く先を選び、[面への投影と陰影](../crates/render/src/scene/surface/material.rs)を通した絵を比べる。[painted_materials_follow_the_ball_and_survive_png_export](../crates/app/src/ui/tests/drawing.rs) は白紙に球を置き、つやの追加と取り消し、つや消し、溝と隆起、発光の表示と非表示を画素で比べる。球を右へ移して光の位置を確かめ、保存して開き直した作品のPNGを移動後の絵と照合する。試験、実画面の収まり、描画速度は未確認。
+
+## 位置と構図（133、134）
+
+- 133　ui/arrange.rs と drawing の移動・範囲操作。centered_mark_faces_the_other_way_in_saved_png で白紙に描いた赤い線を中央にそろえ、左右を反転し、保存後に開き直したPNGの左右と元の画素を照合する。
+- 134　ui/arrange.rs と doc.rs の表示。guides_reopen_over_the_picture_and_stay_out_of_png で白紙に線を描き、三分割・余白・升目を重ね、再開時の位置と表示前後のPNGを照合する。
+- the_six_pixel_reach_follows_zoom_and_visible_thirds は倍率を変えたときの6 pxの境界、unequal_cards_leave_equal_gaps_and_undo_together は幅の違う札の間と一回の取り消しを確かめる。
+- reflection_at_a_rotation_key_keeps_the_visible_center は回転キーでの反転軸、flipping_the_enclosed_ink_leaves_the_outside_mark_and_undo_restores_the_outline は囲みの外の画素と取り消し後の囲みを照合する。
+- いずれも未実行。明暗の違う絵、狭い画面、全画面、操作感は実画面での確認待ち。
+
+## 140　夕日の光を金属と周りの物で見比べる
+
+[hdr_sunset_lights_metal_and_matte_after_reopen_and_copy](../crates/app/src/ui/scene.rs) は白紙に自作のHDRを落とし、金属の箱とつやを抑えた箱を置く。背景を隠し、赤い帯の明るさを1から8に替えて両方の赤が強まることを比べる。破損、途中切れ、寸法超過の後も一回の取り消しで前の光に戻ること、背景を戻して原本を消し、保存後の作品と複製から書き出したPNGが保存前の絵に一致することを確かめる。実行と目視は未確認。
+
+## 140　言葉で指定した物の内側だけ塗り替える
+
+[依頼と候補](../crates/app/src/ui/compare/ask/contours.rs)と[囲み](../crates/app/src/ui/drawing/region.rs)を使う。[画面試験](../crates/app/src/ui/compare/ask/flow.rs)の recolor_only_the_chosen_ring_from_blank_to_export は白紙から描き、送るPNGを補助表示のない絵と照合する。偽の返事から番号と絵で候補を切り替え、確定、取り消し、やり直し、塗り替え、保存、再開後のPNGで穴と外の色を確かめる。最大4候補、合計2048点。時刻を変えると確定できず、中止直前の返事は開き直しても候補にならないことを調べる。壊れた返事、点不足、上限超過、絵の外の点は小さな試験で扱う。ビルド、試験、実接続、写真の点検は未実施。
+
+## 142　SVGを置き、紋章の角を直す
+
+- [配置と出力](../crates/app/src/ui/tests/svg.rs)で白紙に自作の二色の紋章を落とし、穴から見える青と角の赤を調べる。角を一つ動かして青が見える範囲を増やし、保存後の作品と複製で原本のバイト列とPNGの全画素を照合する。
+- 同じ試験ファイルで文字と形を一枚に置き、文字の画素と一度の取り消しを確認する。外部画像があるときは配置前の絵と履歴が残ることを調べる。
+- [読み込み](../crates/media/src/svg.rs)で埋め込んだ自作の一画素を拡大して色を比べ、外部の画像、スタイル、別ファイルの形、壊れた絵と上限超過を拒む。SVGは試験内で作成。穴の縁だけ線の色や幅を変えても下の青が見え、書体にない字は欠けたことを知らせる。

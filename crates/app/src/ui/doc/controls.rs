@@ -56,11 +56,13 @@ impl Doc {
             return;
         }
         ui.separator();
-        if !object_selected {
+        if !object_selected && self.state.drawing.mode != "gradient" {
             self.face_controls(ui);
         }
         if !self.editor.project().workspace.brush.erase {
-            self.brush_menu(ui);
+            if self.state.drawing.mode != "gradient" {
+                self.brush_menu(ui);
+            }
             let brush = &self.editor.project().workspace.brush;
             let hit = ui.add_sized(
                 [39., 26.],
@@ -74,6 +76,9 @@ impl Doc {
             }
         }
         let p = self.editor.project();
+        if self.state.drawing.mode == "gradient" {
+            return;
+        }
         let dot = p.layers()[self.selected_index()]
             .dot_size(p.size())
             .is_some()

@@ -5,6 +5,41 @@ pub(super) fn fields(m: &mut Fields) {
     add(
         m,
         [
+            field(Layer, "gradient_circle", "円", Type::Bool),
+            field(Layer, "gradient_start", "始点", Type::Vec2).animated(),
+            field(Layer, "gradient_end", "終点", Type::Vec2).animated(),
+        ],
+    );
+    for (i, (enabled, color, pos)) in crate::gradient::STOPS.into_iter().enumerate() {
+        let mut position = field(
+            Layer,
+            pos,
+            [
+                "位置1", "位置2", "位置3", "位置4", "位置5", "位置6", "位置7", "位置8",
+            ][i],
+            Type::Number,
+        )
+        .range(0., 100.)
+        .animated();
+        position.unit = "%";
+        add(
+            m,
+            [
+                field(Layer, enabled, "色を使う", Type::Bool),
+                field(
+                    Layer,
+                    color,
+                    ["色1", "色2", "色3", "色4", "色5", "色6", "色7", "色8"][i],
+                    Type::Color,
+                )
+                .animated(),
+                position,
+            ],
+        );
+    }
+    add(
+        m,
+        [
             field(Layer, "panel_kind", "画面の部品", Type::Text),
             field(Layer, "panel_part", "部分", Type::Text),
             field(Layer, "panel_value", "値", Type::Number).animated(),
@@ -21,6 +56,8 @@ pub(super) fn fields(m: &mut Fields) {
             text(Layer, "name", "名前"),
             flag(Layer, "visible", "表示", true).animated(),
             flag(Layer, "fixed", "固定", false),
+            flag(Layer, "mirror_x", "左右を反転", false).animated(),
+            flag(Layer, "mirror_y", "上下を反転", false).animated(),
             flag(Layer, "holdLast", "最後の絵で止める", true),
             num(Layer, "opacity", "不透明度", "0〜255（表示は%）", 255.).range(0., 255.),
             field(
@@ -92,6 +129,7 @@ pub(super) fn fields(m: &mut Fields) {
             color(Layer, "color", "色"),
             color(Layer, "outline", "枠の色"),
             link(Layer, "image", "画像", Asset).animated(),
+            link(Layer, "svg_source", "元のSVG", Asset),
             field(Layer, "crop", "切り抜き", Type::Points),
             text(Layer, "filter", "補間"),
             link(Paint, "object", "物体", Object),

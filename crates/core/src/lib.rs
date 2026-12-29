@@ -1,4 +1,5 @@
 pub mod drawing;
+pub mod gradient;
 pub mod layout;
 pub mod motion_mix;
 pub mod placement;
@@ -53,6 +54,8 @@ pub struct Motion {
 }
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Layer {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gradient_area: Option<Arc<region::Region>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub timed_pixels: Vec<TimedPixels>,
     pub id: u64,
@@ -129,6 +132,7 @@ impl Layer {
             tiles: Tiles::new(),
             stage_pixels: None,
             timed_pixels: Vec::new(),
+            gradient_area: None,
             stage: FIRST,
             content: Content::Raster,
             parent: None,
@@ -435,10 +439,9 @@ impl Project {
         let mut cache = Cache::default();
         let f = evaluate(self, stage, time.into(), &mut cache)?;
         let mut out = vec![];
-        for l in self
-            .layers_in(stage)
-            .filter(|l| matches!(l.content, Content::Raster | Content::Vector(_)))
-        {
+        for l in self.layers_in(stage).filter(|l| {
+            l.is_gradient() || matches!(l.content, Content::Raster | Content::Vector(_))
+        }) {
             let opacity = self.layer_opacity(f, l)?;
             if opacity > 0 {
                 out.push((l, opacity))
@@ -475,6 +478,14 @@ impl Project {
                 None => (l, opacity),
             };
             let src = match &l.content {
+                _ if l.is_gradient() => {
+                    let f = evaluate(self, stage, self.workspace.time.into(), &mut cache).ok()?;
+                    gradient::Gradient::read(|k| placement::value(f, l.uid(), k))?.pixel(
+                        x,
+                        y,
+                        l.gradient_area.as_deref(),
+                    )
+                }
                 Content::Vector(lines) => drawing::pixel(
                     &drawing::at_frame(lines, drawing::frame_number(self, self.workspace.time)),
                     [x as f64 + 0.5, y as f64 + 0.5],
@@ -522,6 +533,8 @@ pub enum Edit {
     ChangeKey(u64, f64, f64),
 }
 struct Stroke {
+    surface_start: bool,
+    scalar: bool,
     from_vector: bool,
     path: Vec<([f32; 2], f32)>,
     raw: Option<([f32; 2], f32)>,
@@ -537,6 +550,7 @@ struct Stroke {
     coverage: BTreeMap<u64, Vec<u8>>,
 }
 enum Change {
+    Selection(Option<region::Region>),
     Restore(Box<Project>),
     Paint(Id, Tiles, u64),
     Batch(Box<Project>),
@@ -609,12 +623,37 @@ impl Editor {
             .position(|l| l.id == self.project.workspace.selected)
             .ok_or("レイヤー一覧から描く先を選んでください。")
     }
+    pub fn accept_selection(&mut self, area: region::Region) {
+        self.undo
+            .push(Change::Selection(self.selection.replace(area)));
+        self.redo.clear();
+    }
+    pub fn selection_history(&self, undo: bool) -> bool {
+        matches!(
+            if undo {
+                self.undo.last()
+            } else {
+                self.redo.last()
+            },
+            Some(Change::Selection(_))
+        )
+    }
+    pub fn clear_stage_selection(&mut self) {
+        self.selection = None;
+        for stack in [&mut self.undo, &mut self.redo] {
+            stack.retain(|c| !matches!(c, Change::Selection(_)));
+        }
+    }
     fn swap(&mut self, c: &mut Change) {
         let p = &mut self.project;
         let high = p.issued.clone();
         let next = p.next;
         let last_id = p.motion.last_id;
         match c {
+            Change::Selection(area) => {
+                std::mem::swap(&mut self.selection, area);
+                return;
+            }
             Change::Restore(old) => std::mem::swap(p, old.as_mut()),
             Change::Paint(id, tiles, rev) => {
                 std::mem::swap(&mut p.revision, rev);

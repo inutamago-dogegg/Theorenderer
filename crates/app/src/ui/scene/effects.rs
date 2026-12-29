@@ -2,13 +2,13 @@ use super::*;
 use crate::ui::transfer::{Inputs, effect_links, remap};
 use Value::{Bool, Number, Ref, Text};
 use eframe::egui::{Button, DragValue};
-use render::effects::{NAMES, kind, stack};
+use render::effects::{ADJUST, ADJUST_FIELDS, NAMES, kind, stack};
 
 const SCOPES: [&str; 3] = ["絵全体", "レイヤー", "物"];
 const GROUPS: [(&str, &[usize]); 6] = [
     ("後ろに掛ける", &[26, 27, 28]),
     ("光", &[21, 13, 2, 18]),
-    ("色", &[4, 15, 14, 1, 3, 19, 29]),
+    ("色", &[ADJUST, 4, 15, 14, 1, 3, 19, 29]),
     ("空気", &[22, 23, 24, 25, 17]),
     ("動き", &[8, 6, 7, 16, 5, 20]),
     ("映り込みと陰", &[9, 11, 12, 10]),
@@ -567,6 +567,9 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
             }
         });
         look::fields(d, ui, &ids, &["strength"]);
+        if k == ADJUST {
+            look::fields(d, ui, &ids, &ADJUST_FIELDS);
+        }
         if k >= render::effects::PAINT {
             paint_fields(d, ui, &ids);
         }

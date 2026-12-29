@@ -20,15 +20,42 @@ pub struct Model {
     pub warnings: Vec<String>,
 }
 pub(super) fn decode(bytes: &[u8]) -> Option<Arc<image::RgbaImage>> {
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()?;
+    Some(Arc::new(read_image(bytes).ok()?.into_rgba8()))
+}
+pub(super) fn read_image(bytes: &[u8]) -> std::io::Result<image::DynamicImage> {
+    use std::io::Error;
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(8192);
     limits.max_image_height = Some(8192);
     limits.max_alloc = Some(128 << 20);
     reader.limits(limits);
-    Some(Arc::new(reader.decode().ok()?.into_rgba8()))
+    if reader.format() == Some(image::ImageFormat::Hdr) {
+        use image::ImageDecoder;
+        let decoder = image::codecs::hdr::HdrDecoder::new(reader.into_inner()).map_err(|_| {
+            Error::other("HDR画像の先頭を読み取れません。別の画像を選んでください。")
+        })?;
+        let (w, h) = decoder.dimensions();
+        if w == 0
+            || h == 0
+            || w > 8192
+            || h > 8192
+            || u64::from(w) * u64::from(h) > (128 << 20) / 16
+        {
+            return Err(Error::other(
+                "環境画像が大きすぎます。各辺8192 px以内、8388608画素以内の画像を選んでください。",
+            ));
+        }
+        return catch_unwind(AssertUnwindSafe(|| {
+            image::DynamicImage::from_decoder(decoder)
+        }))
+        .ok()
+        .and_then(|v| v.ok())
+        .ok_or_else(|| Error::other("環境画像のデータが壊れているか、途中で切れています。"));
+    }
+    reader
+        .decode()
+        .map_err(|_| Error::other("画像を読み込めません。別の画像を選んでください。"))
 }
 struct Source {
     file: gltf::Gltf,

@@ -250,6 +250,10 @@ impl Renderer {
         }
         self.release_images();
         frame.transforms.retain(|id, _| ids.contains(id));
+        // 選んだ立体だけを渡すときは、別の行に描いた加筆を含めない。
+        frame
+            .values
+            .retain(|a, _| a.0.0 != Kind::Paint || a.1 != "channel");
         if objects {
             frame
                 .values

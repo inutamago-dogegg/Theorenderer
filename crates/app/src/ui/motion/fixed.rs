@@ -380,7 +380,8 @@ impl Band<'_> {
                     if (handle.dragged() || handle.drag_stopped())
                         && let Some(q) = ui.input(|i| i.pointer.interact_pos())
                     {
-                        let t = frame(((q.x - origin) / px) as f64).min(LIMIT);
+                        let t =
+                            frame(markers::snap(p, f64::from((q.x - origin) / px), px)).min(LIMIT);
                         if left {
                             r.start = t.min(r.end)
                         } else {

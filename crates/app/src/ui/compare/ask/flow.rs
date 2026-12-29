@@ -672,6 +672,41 @@ fn ask_for_point(range: Option<[f64; 2]>) {
     assert_eq!(layer.pixel(0, 0), [0; 4]);
 }
 
+#[test]
+fn a_moving_answer_plays_beside_the_work_and_is_taken_as_one_motion() {
+    let mut h = ready();
+    stroke(&mut h);
+    click(&mut h, "AIに頼む");
+    h.event(eframe::egui::Event::Text("この線を弾ませて".into()));
+    h.step();
+    scroll_click(&mut h, "送る物を選ぶ");
+    scroll_click(&mut h, "依頼文をコピー");
+    let edits: Vec<_> = (0..9)
+        .map(|i| {
+            serde_json::json!({"op":"key","target":"m1","field":"position.y",
+                "value":if i % 2 == 0 { -40. } else { 30. },"seconds":0.5 + i as f64 * 0.25})
+        })
+        .collect();
+    h.state_mut().doc.as_mut().unwrap().state.compare.ask.answer =
+        serde_json::json!({"edits":edits}).to_string();
+    h.step();
+    scroll_click(&mut h, "返事から案を作る");
+    click(&mut h, "現在の作品と並べる");
+    wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.showing());
+    let d = doc(&h);
+    assert!(d.state.playing && d.editor.project().workspace.time >= 0.5);
+    h.render()
+        .unwrap()
+        .save(crate::ui::tests::root().join("moving-answer.png"))
+        .unwrap();
+    click(&mut h, "停止");
+    click(&mut h, "レイヤー1　上下のキー　9個　0.50〜2.50 秒");
+    click(&mut h, "選択した変更を採用");
+    let p = doc(&h).editor.project();
+    let id = p.layers()[0].uid();
+    assert_eq!(p.keys(&id.at("position.y")).len(), 9);
+}
+
 struct Disconnected;
 impl Provider for Disconnected {
     fn run(
@@ -919,4 +954,111 @@ fn continue_with_the_new_layer_from_blank_to_export() {
     let png = image::open(exported_still(&dir)).unwrap().into_rgba8();
     assert_eq!(png.dimensions(), (320, 200));
     assert_ne!(png.get_pixel(160, 100), png.get_pixel(0, 0));
+}
+
+struct ContourReply(Vec<u8>);
+
+impl Provider for ContourReply {
+    fn run(
+        &self,
+        request: &Request,
+        path: &std::path::Path,
+        _: &std::sync::atomic::AtomicBool,
+        _: &mut dyn FnMut(Progress),
+    ) -> Result<Answer, Failure> {
+        assert_eq!(request.images(), std::slice::from_ref(&self.0));
+        assert!(request.marks().is_empty());
+        assert!(request.prompt().contains("赤い輪"));
+        let answer = Answer {
+            thread: None,
+            text: r#"{"edits":[
+                {"op":"set","target":"1","field":"contour","seconds":null,"value":[[150,90],[170,90],[170,110],[150,110]]},
+                {"op":"set","target":"2","field":"contour","seconds":null,"value":[[120,60],[200,60],[200,140],[120,140]]},
+                {"op":"set","target":"2","field":"contour","seconds":null,"value":[[150,90],[170,90],[170,110],[150,110]]}
+            ]}"#.into(),
+        };
+        std::thread::sleep(Duration::from_millis(400));
+        fs::write(path, serde_json::to_vec(&answer).unwrap())?;
+        Ok(answer)
+    }
+}
+
+// 140　白紙に描いた赤い円の縁だけを塗り替え、穴と外側の赤を残す。
+#[test]
+fn recolor_only_the_chosen_ring_from_blank_to_export() {
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let dir = d.path.clone();
+    d.editor.workspace().brush.color = [220, 30, 20];
+    d.editor.workspace().brush.diameter = 120.;
+    d.editor.begin([160., 100.]).unwrap();
+    d.editor.finish(false);
+    d.changed();
+    let before = render::png(d.editor.project(), 0.).unwrap();
+    d.state.compare.ask.fake = Some(Box::new(ContourReply(before)));
+    key(&mut h, Key::Q);
+    drawing::drag(&mut h, vec2(-6., -6.), vec2(6., 6.));
+    let previous = doc(&h).editor.selection.clone().unwrap();
+    click(&mut h, "AIに囲んでもらう");
+    h.event(eframe::egui::Event::Text("赤い輪".into()));
+    wait(&mut h, |s| {
+        s.doc
+            .as_ref()
+            .unwrap()
+            .state
+            .compare
+            .ask
+            .confirmed_picture()
+            == Some(true)
+    });
+    click(&mut h, "Codex に頼む");
+    // 閉じて描いている間に届いても、開けばすぐ候補が見える。
+    h.state_mut().doc.as_mut().unwrap().state.compare.ask.open = false;
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().state.compare.ask.contours_ready()
+    });
+    h.run_steps(3);
+    h.state_mut().doc.as_mut().unwrap().editor.workspace().time = 0.5;
+    click(&mut h, "囲みの候補を見る");
+    assert!(h.query_by_label("この囲みを使う").is_none());
+    assert_eq!(doc(&h).editor.selection.as_ref(), Some(&previous));
+    click(&mut h, "頼んだ時の 0.00 秒へ戻る");
+    h.run_steps(3);
+    click(&mut h, "候補2");
+    click(&mut h, "候補1");
+    let rect = doc(&h).follow_image;
+    let at = rect.center() + vec2(rect.width() / 16., 0.);
+    h.hover_at(at);
+    h.step();
+    h.drag_at(at);
+    h.step();
+    h.drop_at(at);
+    h.step();
+    assert_eq!(doc(&h).editor.selection.as_ref(), Some(&previous));
+    click(&mut h, "この囲みを使う");
+    let area = doc(&h).editor.selection.as_ref().unwrap();
+    assert_eq!((area.at(160, 100), area.at(180, 100)), (0, 255));
+    ctrl(&mut h, Key::Z);
+    assert_eq!(doc(&h).editor.selection.as_ref(), Some(&previous));
+    ctrl(&mut h, Key::Y);
+    scroll_click(&mut h, "選択内に描く");
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.editor.workspace().brush.color = [20, 40, 220];
+    d.editor.begin([160., 100.]).unwrap();
+    d.editor.finish(false);
+    d.changed();
+    drawing::save_for_reopen(&mut h);
+    drop(h);
+    let mut h = harness(dir.parent().unwrap());
+    h.state_mut().open(dir);
+    wait(&mut h, |s| {
+        s.doc.as_ref().is_some_and(|d| d.rect.is_positive())
+    });
+    let png = image::load_from_memory(&render::png(doc(&h).editor.project(), 0.).unwrap())
+        .unwrap()
+        .into_rgba8();
+    for (x, blue) in [(160, false), (180, true), (205, false)] {
+        let [r, _, b, _] = png.get_pixel(x, 100).0;
+        assert!(if blue { b > r } else { r > b }, "x={x} r={r} b={b}");
+    }
 }

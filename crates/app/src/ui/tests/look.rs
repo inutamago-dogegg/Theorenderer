@@ -435,3 +435,63 @@ fn look_sparks_from_blank_to_png() {
     .unwrap();
     check_motion_variant(&mut h, 0.2);
 }
+
+#[test]
+fn adjust_layer_color_from_blank_to_png() {
+    let mut p = Project::new("朱色の線".into(), 160, 100).unwrap();
+    p.white = false;
+    p.workspace.brush.color = [216, 52, 28];
+    p.workspace.brush.opacity = 255;
+    let mut h = picture_for(p);
+    stroke(&mut h);
+    let renderer = render::Renderer::new().unwrap();
+    let frame = |h: &H| renderer.frame(doc(h).editor.project(), 0.).unwrap();
+    let before = frame(&h);
+    assert!(
+        before
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|c| c[3] > 128 && c[0] > 180 && c[1] < 100)
+    );
+    let bounds = Rect::from_min_size(Pos2::ZERO, vec2(1280., 800.));
+    reveal(&mut h, "効果", bounds);
+    click(&mut h, "効果");
+    reveal(&mut h, "色を調整", bounds);
+    h.get_by_label("色を調整").click();
+    h.step();
+    h.hover_at(pos2(4., 4.));
+    wait(&mut h, |s| {
+        let d = s.doc.as_ref().unwrap();
+        let p = d.editor.project();
+        !d.previewing() && !render::effects::stack(p, p.layers()[0].uid()).is_empty()
+    });
+    assert!(frame(&h) == before);
+    reveal(&mut h, "鮮やかさ", bounds);
+    let at = h
+        .get_by_role_and_label(eframe::egui::accesskit::Role::SpinButton, "鮮やかさ")
+        .rect()
+        .center();
+    p0::drag(&mut h, at, at - vec2(150., 0.));
+    let expected = frame(&h);
+    assert!(
+        expected
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|c| c[3] > 128 && c[0].abs_diff(c[1]) <= 1 && c[1].abs_diff(c[2]) <= 1)
+    );
+    ctrl(&mut h, Key::Z);
+    assert!(frame(&h) == before);
+    ctrl(&mut h, Key::Y);
+    drawing::save_for_reopen(&mut h);
+    let saved = storage::open(&doc(&h).path).unwrap();
+    let png = render::png(&saved, 0.).unwrap();
+    assert!(
+        image::load_from_memory(&png)
+            .unwrap()
+            .into_rgba8()
+            .into_raw()
+            == expected
+    );
+}

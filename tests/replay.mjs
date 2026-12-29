@@ -27,8 +27,8 @@ const plain=mode.endsWith('plain');
 if(!live&&(walk ? args.length>2 || (args.length===2 && args[1]!=='--keep-failure') :
  play ? args.length>2 || (args.length===2 && args[1]!=='build') :
  selected==='input' ? args.length>2 || (args.length===2 && args[1]!=='text') :
- (brush?!['','build','plain','short','short plain','short poll'].includes(mode):args.length>1) || (args.length && !brush && !play && selected!=='input' && !features.includes(selected)))){
- throw Error('機能を一つ指定してください。'+features.join(', ')+', input [text], brush, play [build], research, walk [--keep-failure] または F1〜F6');
+ (brush?!['','build','plain','short','short plain','short poll'].includes(mode):args.length>1) || (args.length && !brush && !play && selected!=='input' && selected!=='ask' && !features.includes(selected)))){
+ throw Error('機能を一つ指定してください。'+features.join(', ')+', input [text], brush, play [build], research, ask, walk [--keep-failure] または F1〜F6');
 }
 if((walk||selected==='input') && process.platform!=='win32') throw Error('入力試験には Windows が必要です');
 fs.mkdirSync('target/replay',{recursive:true});
@@ -53,7 +53,7 @@ function compile(bare){
  // Cargo に渡す場所を、実行ごとに変わる保存先から切り離す。
  const env={...process.env,TEMP:buildDir,TMP:buildDir,APPDATA:buildDir,LOCALAPPDATA:buildDir};
  const output=execFileSync('cargo',['build','--release','--offline','--locked','--features',bare?'brush-plain':'replay',
-  '--message-format=json-render-diagnostics',...(measured&&!bare?brushBuild(buildDir):[])],
+  '--message-format=json-render-diagnostics',...((measured||process.platform==='win32')&&!bare?brushBuild(buildDir):[])], // Windowsでは設定をそろえ、組み立てを一度で済ませる。
   {env,stdio:['ignore','pipe','inherit'],encoding:'utf8',maxBuffer:32*1024*1024,windowsHide:true,
    ...(walk?{timeout:Math.max(1,Math.floor(deadline-performance.now()))}:{})});
  const artifact=output.trim().split('\n').map(line=>JSON.parse(line))
@@ -113,7 +113,7 @@ async function replay(optLevel){
 
 async function run(root,env,feature){
  // 入力キューの処理中は step が変わらない。Run::tick の60秒判定と終了処理を待つ。
- const stepTimeoutMs=60_000+5_000;
+ const stepTimeoutMs=(feature==='ask'?300_000:60_000)+5_000;
  const p0=feature==='p0';
  for(const phase of p0?['edit','saved','pending','final']:[feature]){
   const file=s=>path.join(root,phase+'-'+s);
@@ -160,6 +160,7 @@ async function run(root,env,feature){
     child.kill();
     await exit;
    }
+   if(phase==='ask'&&fs.existsSync(path.join(root,'ask.txt'))) console.log(fs.readFileSync(path.join(root,'ask.txt'),'utf8'));
    if(phase==='input'&&fs.existsSync(file('results.txt'))) console.log(fs.readFileSync(file('results.txt'),'utf8'));
   }
  }
@@ -168,7 +169,7 @@ async function run(root,env,feature){
   return;
  }
  if(brush||play) return;
- const required=p0?['edit-brush','edit-erase','edit-settings','edit-create','edit-work-100','edit-work-150','final-list','saved-opened']:[feature+'-start'];
+ const required=p0?['edit-brush','edit-erase','edit-settings','edit-create','edit-work-100','edit-work-150','final-list','saved-opened']:feature==='ask'?['ask-contour','ask-line','ask-ball','ask-done']:[feature+'-start'];
  if(feature==='compare'){
   for(const name of ['ask-before','ask','ask-narrow','ask-wait','ask-wait-narrow','ask-reply','ask-reply-narrow','ask-pair-narrow']) required.push('compare-'+name);
  }

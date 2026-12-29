@@ -8,6 +8,60 @@ use std::{
 use theo_core::{Frame, Id, Kind, Value};
 pub mod coast;
 mod glb;
+pub fn check_environment(bytes: &[u8], hdr: bool) -> Result<()> {
+    if hdr && image::guess_format(bytes).ok() != Some(image::ImageFormat::Hdr) {
+        return Err(Error::other(
+            "HDR画像の先頭を読み取れません。別の画像を選んでください。",
+        ));
+    }
+    glb::read_image(bytes).map(|_| ())
+}
+#[derive(Clone)]
+struct Environment {
+    pixels: Arc<image::Rgb32FImage>,
+    rotation: f32,
+    brightness: f32,
+}
+fn environment(bytes: &Arc<Vec<u8>>, rotation: f32, brightness: f32) -> Result<Environment> {
+    type Cached = (Arc<Vec<u8>>, Arc<image::Rgb32FImage>);
+    thread_local! {
+        static LAST: std::cell::RefCell<Option<Cached>> = const {std::cell::RefCell::new(None)};
+    }
+    let rotation = rotation / 360.;
+    let brightness = brightness.max(0.);
+    if let Some(pixels) = LAST.with_borrow(|slot| {
+        slot.as_ref()
+            .filter(|(key, _)| Arc::ptr_eq(key, bytes) || key == bytes)
+            .map(|(_, p)| p.clone())
+    }) {
+        return Ok(Environment {
+            pixels,
+            rotation,
+            brightness,
+        });
+    }
+    let image = glb::read_image(bytes)?;
+    let linear = matches!(image, image::DynamicImage::ImageRgb32F(_));
+    let mut pixels = image.into_rgb32f();
+    for c in pixels.iter_mut() {
+        *c = if !c.is_finite() {
+            0.
+        } else if linear {
+            c.clamp(0., 65504.)
+        } else if *c <= 0.04045 {
+            *c / 12.92
+        } else {
+            ((*c + 0.055) / 1.055).powf(2.4)
+        };
+    }
+    let pixels = Arc::new(pixels);
+    LAST.set(Some((bytes.clone(), pixels.clone())));
+    Ok(Environment {
+        pixels,
+        rotation,
+        brightness,
+    })
+}
 mod gpu;
 mod lighting;
 mod modeling;
@@ -101,6 +155,7 @@ pub struct Scene {
     fog: f32,
     top: Vec3,
     horizon: Vec3,
+    environment: Option<Environment>,
     clear_sky: bool,
     missing_faces: HashMap<Id, String>,
     pub warnings: Vec<String>,
@@ -213,7 +268,7 @@ impl Scene {
         f: &Frame,
         width: u32,
         height: u32,
-        assets: &HashMap<Id, Vec<u8>>,
+        assets: &HashMap<Id, Arc<Vec<u8>>>,
     ) -> Result<Self> {
         Self::from_frame_with(f, width, height, assets, &HashMap::new())
     }
@@ -222,7 +277,7 @@ impl Scene {
         f: &Frame,
         width: u32,
         height: u32,
-        assets: &HashMap<Id, Vec<u8>>,
+        assets: &HashMap<Id, Arc<Vec<u8>>>,
         settings: &HashMap<theo_core::Addr, Value>,
     ) -> Result<Self> {
         let get = |id: Id, key: &str| {
@@ -264,6 +319,10 @@ impl Scene {
             projection,
 
             shadow: true,
+            environment: link(sky, "image")
+                .and_then(|id| assets.get(&id))
+                .map(|bytes| environment(bytes, num(sky, "rotation", 0.), brightness))
+                .transpose()?,
             clear_sky: get(f.stage, "clearSky") == Some(&Value::Bool(true)),
             ambient: color(sky, "ambient").truncate() * brightness,
             fog: num(sky, "fog", 0.).max(0.),
@@ -380,7 +439,7 @@ impl Scene {
                         (f.time.seconds() as f32 - num(id, "motionStart", 0.)).max(0.)
                     };
                     let morph = get(id, "useMorph") == Some(&Value::Bool(true));
-                    let bytes = assets.get(&asset).map_or(&[][..], Vec::as_slice);
+                    let bytes = assets.get(&asset).map_or(&[][..], |b| b.as_slice());
                     let mixed;
                     let model = if let Some(mix) = f.motion_mixes.get(&id) {
                         mixed = Model::mixed(bytes, mix, f, clip, time, morph)?;
@@ -697,6 +756,7 @@ pub(super) fn feature(input: &crate::Input, steps: &mut Vec<crate::Step>) -> Res
         let mut key = f.render_stamp().to_le_bytes().to_vec();
 
         key.extend(f.time.seconds().to_le_bytes());
+        surface::material::stamp(input, &mut key)?;
         steps.push(crate::Step {
             name: "scene",
             key,
@@ -730,11 +790,11 @@ fn draw(input: &crate::Input, g: &mut crate::Gpu, target: &wgpu::Texture) -> Res
     #[derive(Default)]
     struct Files {
         hash: HashMap<Id, String>,
-        bytes: HashMap<Id, Vec<u8>>,
+        bytes: HashMap<Id, Arc<Vec<u8>>>,
     }
     let mut requested = std::collections::BTreeSet::new();
     for (a, v) in &input.frame.values {
-        if matches!(a.0.0, Kind::Object | Kind::Binding)
+        if matches!(a.0.0, Kind::Object | Kind::Binding | Kind::Sky)
             && let Some(id @ Id(Kind::Asset, _)) = v.value.id()
         {
             requested.insert(id);
@@ -748,7 +808,7 @@ fn draw(input: &crate::Input, g: &mut crate::Gpu, target: &wgpu::Texture) -> Res
         if files.hash.get(&id).map(String::as_str) != Some(file.sha256()) {
             let mut bytes = Vec::new();
             file.open_verified()?.read_to_end(&mut bytes)?;
-            files.bytes.insert(id, bytes);
+            files.bytes.insert(id, Arc::new(bytes));
             files.hash.insert(id, file.sha256().to_owned());
         }
     }
@@ -781,10 +841,12 @@ fn draw(input: &crate::Input, g: &mut crate::Gpu, target: &wgpu::Texture) -> Res
             }
         }
     }
+    let queue = g.queue.clone();
     let painter = g.store(|gpu| Painter::prepare(gpu.device, gpu.queue));
     #[cfg(feature = "replay")]
     crate::brush::scene_ready(start);
     let output = painter.draw(&scene, w, h)?;
+    surface::material::apply(input, &scene, painter, &output, &queue)?;
     let mut masks = Vec::new();
     for id in input
         .project

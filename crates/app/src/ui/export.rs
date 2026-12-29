@@ -4,6 +4,7 @@ use std::io;
 mod job;
 mod picture;
 use job::Job;
+pub(super) use job::resize;
 use theo_core::{Op, Value};
 
 #[derive(Default)]

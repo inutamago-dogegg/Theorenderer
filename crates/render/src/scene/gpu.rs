@@ -6,12 +6,75 @@ const DEPTH: TextureFormat = TextureFormat::Depth32Float;
 
 use super::lighting::MAP;
 type Picture = Option<Arc<image::RgbaImage>>;
+type SkyTexture = (Option<Arc<image::Rgb32FImage>>, TextureView);
 #[derive(Default)]
 struct Cache {
+    sky: Option<SkyTexture>,
     meshes: Vec<(Arc<Vec<Vertex>>, Buffer)>,
     images: Vec<(Picture, usize, TextureView)>,
     instances: Vec<(Vec<f32>, Buffer)>,
     targets: Option<((u32, u32, u32), [Texture; 3])>,
+}
+// Rgba32Float の読み出しだけを使い、補間はシェーダーで行う。
+fn sky_texture(d: &Device, q: &Queue, sky: Option<&image::Rgb32FImage>) -> TextureView {
+    let (width, height) = sky.map_or((1, 1), |p| p.dimensions());
+    let levels = width.max(height).ilog2() + 1;
+    let t = d.create_texture(&TextureDescriptor {
+        label: None,
+        size: Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: levels,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba32Float,
+        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let mut pixels: Vec<[f32; 4]> = sky.map_or_else(
+        || vec![[0.; 4]],
+        |p| p.pixels().map(|p| [p[0], p[1], p[2], 1.]).collect(),
+    );
+    let (mut w, mut h) = (width, height);
+    for level in 0..levels {
+        q.write_texture(
+            TexelCopyTextureInfo {
+                mip_level: level,
+                ..t.as_image_copy()
+            },
+            bytemuck::cast_slice(&pixels),
+            TexelCopyBufferLayout {
+                bytes_per_row: Some(w * 16),
+                ..Default::default()
+            },
+            Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        if level + 1 == levels {
+            break;
+        }
+        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+        // 奇数幅でも右端と下端の光を残す。読み終えた所に次の段を書く。
+        for y in 0..nh {
+            for x in 0..nw {
+                let mut sum = Vec4::ZERO;
+                for j in y * h / nh..(y + 1) * h / nh {
+                    for i in x * w / nw..(x + 1) * w / nw {
+                        sum += Vec4::from_array(pixels[(j * w + i) as usize]);
+                    }
+                }
+                pixels[(y * nw + x) as usize] = (sum / sum.w).to_array();
+            }
+        }
+        pixels.truncate((nw * nh) as usize);
+        (w, h) = (nw, nh);
+    }
+    t.create_view(&Default::default())
 }
 fn upload(d: &Device, q: &Queue, pic: &Picture, slot: usize) -> TextureView {
     let fallback = image::RgbaImage::from_pixel(
@@ -166,21 +229,22 @@ impl Painter {
                     min_binding_size: None,
                 },
             ),
+            entry(1, tex(TextureSampleType::Float { filterable: false })),
             entry(
-                1,
+                2,
                 BindingType::Texture {
                     sample_type: TextureSampleType::Depth,
                     view_dimension: TextureViewDimension::D2Array,
                     multisampled: false,
                 },
             ),
-            entry(3, tex(TextureSampleType::Float { filterable: true })),
             entry(4, tex(TextureSampleType::Float { filterable: true })),
             entry(5, tex(TextureSampleType::Float { filterable: true })),
             entry(6, tex(TextureSampleType::Float { filterable: true })),
-            entry(7, BindingType::Sampler(SamplerBindingType::Filtering)),
-            entry(8, BindingType::Sampler(SamplerBindingType::Comparison)),
-            entry(2, tex(TextureSampleType::Float { filterable: true })),
+            entry(7, tex(TextureSampleType::Float { filterable: true })),
+            entry(8, BindingType::Sampler(SamplerBindingType::Filtering)),
+            entry(9, BindingType::Sampler(SamplerBindingType::Comparison)),
+            entry(3, tex(TextureSampleType::Float { filterable: true })),
         ];
         let layout = |entries: &[BindGroupLayoutEntry]| {
             d.create_bind_group_layout(&BindGroupLayoutDescriptor {
@@ -188,7 +252,7 @@ impl Painter {
                 entries,
             })
         };
-        let base = layout(&entries[..1]);
+        let base = layout(&entries[..2]);
         let full = layout(&entries);
         let buffers = [
             VertexBufferLayout {
@@ -329,12 +393,40 @@ impl Painter {
         let view = |t: Texture| t.create_view(&Default::default());
         let rt = TextureUsages::RENDER_ATTACHMENT;
         let sampled = TextureUsages::TEXTURE_BINDING;
-        let output = self.texture(w, h, COLOR, 1, rt | sampled | TextureUsages::COPY_SRC);
+        let output = self.texture(
+            w,
+            h,
+            COLOR,
+            1,
+            rt | sampled | TextureUsages::COPY_SRC | TextureUsages::COPY_DST,
+        );
         let resolve = output.create_view(&Default::default());
 
         let (data, maps) = s.lighting()?;
         let layers = maps.len().max(1) as u32;
         let mut cache = self.cache.lock().unwrap();
+        let sky = s.environment.as_ref().map(|env| env.pixels.clone());
+        if sky
+            .as_ref()
+            .is_some_and(|p| p.width().max(p.height()) > max)
+        {
+            return Err(Error::other(
+                "環境画像が大きすぎます。小さい画像を選んでください。",
+            ));
+        }
+        if cache.sky.as_ref().is_none_or(|(old, _)| match (old, &sky) {
+            (Some(a), Some(b)) => !Arc::ptr_eq(a, b),
+            (None, None) => false,
+            _ => true,
+        }) {
+            let view = sky_texture(d, q, sky.as_deref());
+            cache.sky = Some((sky, view));
+        }
+        let sky_view = cache.sky.as_ref().unwrap().1.clone();
+        let environment = BindGroupEntry {
+            binding: 1,
+            resource: BindingResource::TextureView(&sky_view),
+        };
         let size = (w, h, layers);
         if cache.targets.as_ref().is_none_or(|t| t.0 != size) {
             let shadow = d.create_texture(&TextureDescriptor {
@@ -383,7 +475,7 @@ impl Painter {
         let base = d.create_bind_group(&BindGroupDescriptor {
             label: None,
             layout: &self.base,
-            entries: std::slice::from_ref(&first),
+            entries: &[first.clone(), environment.clone()],
         });
         // カメラと各光の可視性を別々に保持。画面外の物体も影を落とせる。
         let mut order: Vec<_> = s
@@ -468,22 +560,23 @@ impl Painter {
                 }
                 let mut entries = vec![
                     first.clone(),
+                    environment.clone(),
                     BindGroupEntry {
-                        binding: 1,
+                        binding: 2,
                         resource: BindingResource::TextureView(&map),
                     },
                     BindGroupEntry {
-                        binding: 7,
+                        binding: 8,
                         resource: BindingResource::Sampler(&self.sampler),
                     },
                     BindGroupEntry {
-                        binding: 8,
+                        binding: 9,
                         resource: BindingResource::Sampler(&self.compare),
                     },
                 ];
                 for (i, v) in views.iter().enumerate() {
                     entries.push(BindGroupEntry {
-                        binding: 2 + i as u32,
+                        binding: 3 + i as u32,
                         resource: BindingResource::TextureView(v),
                     });
                 }
@@ -584,10 +677,13 @@ impl Painter {
                 Some(d.create_bind_group(&BindGroupDescriptor {
                     label: None,
                     layout: &self.base,
-                    entries: &[BindGroupEntry {
-                        binding: 0,
-                        resource: b.as_entire_binding(),
-                    }],
+                    entries: &[
+                        BindGroupEntry {
+                            binding: 0,
+                            resource: b.as_entire_binding(),
+                        },
+                        environment.clone(),
+                    ],
                 }))
             } else {
                 None
@@ -651,6 +747,10 @@ impl Painter {
     }
     fn pixels(&self, s: &Scene, w: u32, h: u32) -> Result<Vec<u8>> {
         let t = self.draw(s, w, h)?;
+        self.read(&t, s.clear_sky)
+    }
+    pub(super) fn read(&self, t: &Texture, clear_sky: bool) -> Result<Vec<u8>> {
+        let (w, h) = (t.size().width, t.size().height);
         let row = (w * 4).next_multiple_of(256);
         let size = row as u64 * h as u64;
         if size > self.d.limits().max_buffer_size {
@@ -688,7 +788,7 @@ impl Painter {
         for line in bytes.chunks_exact(row as usize) {
             pixels.extend_from_slice(&line[..w as usize * 4])
         }
-        if s.clear_sky {
+        if clear_sky {
             // 作業視点も完成画面と同じく、線形光の乗算済みの縁を戻す。
             for [red, green, blue, a] in pixels.as_chunks_mut::<4>().0 {
                 if *a == 0 || *a == 255 {

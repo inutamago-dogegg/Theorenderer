@@ -8,6 +8,7 @@ use std::{
     time::Instant,
 };
 use theo_assist::{self as ai, Provider};
+mod contours;
 mod form;
 mod steps;
 #[cfg(test)]
@@ -26,7 +27,7 @@ const THREADS: [&str; 3] = ["一回限り", "新しく始める", "前の続き"
 const OPTIONS: &str = "送る物を選ぶ";
 pub(super) fn choices_for(d: &Doc, out: &mut commands::Choices) {
     let ask = &d.state.compare.ask;
-    if ask.job.is_some() {
+    if ask.job.is_some() || ask.contour.active {
         return;
     }
     if ask.pending.is_some() {
@@ -119,6 +120,8 @@ struct Job {
 
 #[derive(Serialize, Deserialize)]
 struct Sent {
+    #[serde(default)]
+    contour: Option<contours::FrameKey>,
     #[serde(default)]
     steps: bool,
     #[serde(default)]
@@ -253,6 +256,7 @@ fn join_words(sent: &str, next: &str) -> String {
 
 #[derive(Default)]
 pub(in crate::ui) struct Ask {
+    contour: contours::Selection,
     steps: Option<steps::Steps>,
     asking_steps: bool,
     pub(in crate::ui) research: references::research::Search,
@@ -444,7 +448,9 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
             .frame(Frame::new().fill(PANEL))
             .show(ui.ctx(), |ui| {
                 ui.set_min_height(area.height());
-                let title = if a.research.open {
+                let title = if a.contour.active {
+                    "AIに囲んでもらう"
+                } else if a.research.open {
                     "別分野の例を探す"
                 } else {
                     "別の案を頼む"
@@ -458,6 +464,10 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
         }
     }
     if !a.open {
+        if a.job.is_none() && a.contour.active && !a.contour.arrived {
+            a.contour.active = false;
+            a.picture = Default::default();
+        }
         a.research.release_images();
         a.camera = None;
         a.input_focused = false;
@@ -475,11 +485,15 @@ impl Ask {
         self.input_focused = false;
         self.follow_up = true;
     }
+    #[cfg(all(feature = "replay", not(test)))]
+    pub(in crate::ui) fn replay_state(&self) -> (bool, &str) {
+        (self.job.is_some(), &self.message)
+    }
     #[cfg(test)]
     pub(in crate::ui) fn stopped_with(&self, message: &str) -> bool {
         self.job.is_none() && self.pending.is_none() && self.message == message
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "replay"))]
     pub(in crate::ui) fn confirmed_picture(&self) -> Option<bool> {
         self.picture.confirmed()
     }
@@ -550,7 +564,16 @@ impl Ask {
                 self.pending = None;
                 self.steps = None;
                 self.asking_steps = false;
-                if self.saved.as_ref().is_some_and(|(sent, _)| sent.steps) {
+                self.contour.reset_reply();
+                if let Some((sent, _)) = &self.saved
+                    && let Some(key) = sent.contour
+                {
+                    self.contour.restore(key, &self.answer, path);
+                    if self.contour.available() {
+                        self.contour.words.clone_from(&sent.words);
+                    }
+                    self.saved = None;
+                } else if self.saved.as_ref().is_some_and(|(sent, _)| sent.steps) {
                     self.read_steps(None);
                 }
             }
@@ -569,11 +592,20 @@ impl Ask {
         ));
         let ids: BTreeSet<_> = r.marks().values().copied().collect();
         let sent = Sent {
+            contour: if self.contour.active {
+                self.contour.key
+            } else {
+                None
+            },
             steps: self.picture.steps,
             limits: r.limits().cloned(),
             notes: self.notes.clone(),
             stage,
-            words: self.picture.request_words(&self.words),
+            words: if self.contour.active {
+                self.contour.words.clone()
+            } else {
+                self.picture.request_words(&self.words)
+            },
             hidden: self
                 .hidden
                 .iter()
@@ -592,6 +624,9 @@ impl Ask {
             self.message = ai::Failure::Storage.message().into();
             return false;
         }
+        if !self.contour.active {
+            self.contour.reset_reply();
+        }
         self.steps = None;
         self.asking_steps = sent.steps;
         self.follow_up = false;
@@ -607,7 +642,7 @@ impl Ask {
         self.picture.close();
         self.pending = Some(Pending {
             request: Arc::new(r),
-            automatic: self.automatic && !self.asking_steps,
+            automatic: self.automatic && !self.asking_steps && !self.contour.active,
             archive,
         });
         true
@@ -620,6 +655,9 @@ impl Ask {
 
     /// 控えは返事が届くまで消さない。待つ間に落ちても、送った文から続けられる。
     fn take_sent(&mut self) -> String {
+        if self.contour.active {
+            return self.contour.words.clone();
+        }
         self.unsent.changed(&self.words);
         self.unsent.flush();
         std::mem::take(&mut self.words)
@@ -641,6 +679,9 @@ impl Ask {
 
     /// 返事が来なかった文を欄に戻す。待つ間に書いた次の文も残す。
     fn put_back(&mut self, sent: String) {
+        if self.contour.active {
+            return;
+        }
         self.words = join_words(&sent, &self.words);
         self.answered();
     }
@@ -715,7 +756,9 @@ impl Ask {
                     if let Some(t) = p.received.or(p.part)
                         && t != self.answer
                     {
-                        j.arrived = ai::arrived(&t).map_or(0, |(n, _)| n);
+                        if !self.contour.active {
+                            j.arrived = ai::arrived(&t).map_or(0, |(n, _)| n);
+                        }
                         self.answer = t;
                     }
                 }
@@ -726,6 +769,19 @@ impl Ask {
                     let path = self.pending.as_ref().unwrap().archive.clone();
                     if ai::has_reply(&path) {
                         self.history.push(path);
+                    }
+                    if self.contour.active {
+                        let pending = self.pending.take().unwrap();
+                        self.message = match done {
+                            Ok(Event::Done(Ok(answer))) if !cancelled => {
+                                self.answer = answer.text;
+                                self.contour.receive(&self.answer, &pending.archive)
+                            }
+                            Ok(Event::Done(Err(e))) if !cancelled => contours::failure(&e),
+                            _ => ai::Failure::Cancelled.message().into(),
+                        };
+                        d.status = self.message.clone();
+                        return;
                     }
                     match done {
                         Ok(Event::Done(Ok(a))) if !cancelled => {

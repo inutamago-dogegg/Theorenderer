@@ -13,7 +13,7 @@ pub(super) fn attached(p: &Project, l: &Layer) -> bool {
         || p.items(Kind::Paint)
             .any(|i| i.link("layer") == Some(l.uid()) && i.values.contains_key("view"))
 }
-fn source(frame: u64, l: &Layer, w: u32, h: u32) -> Vec<Pixel> {
+pub(super) fn source(frame: u64, l: &Layer, w: u32, h: u32) -> Vec<Pixel> {
     if let Content::Vector(lines) = &l.content {
         return geo::raster(&geo::at_frame(lines, frame), w, h);
     }
@@ -76,6 +76,11 @@ pub(super) fn compose(input: &Input, l: &Layer) -> Result<Vec<Pixel>> {
     Ok(out)
 }
 pub(super) fn drawing(input: &Input, steps: &mut Vec<Step>) -> Result<()> {
+    if let Some(l) = input.layer
+        && scene::surface::material::target(input, l).is_some()
+    {
+        return Ok(());
+    }
     crate::lettering::register(input, steps);
     if let Some(l) = input.layer
         && attached(input.project, l)

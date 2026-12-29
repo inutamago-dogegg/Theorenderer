@@ -305,6 +305,8 @@ pub(super) fn steps(phase: &str, mut steps: Vec<Step>) -> Vec<Step> {
             Stroke(0),
             Check("extra", |d| ink(d, 0)),
             Shot("extra"),
+            Click("‹ 作品一覧"),
+            Home,
             Click("新しい作品"),
             New,
             Text("朝のスケッチ"),

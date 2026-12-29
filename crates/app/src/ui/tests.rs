@@ -363,6 +363,7 @@ fn ctrl(h: &mut H, key: Key) {
     h.run_steps(4)
 }
 
+mod arrangement;
 mod base;
 mod calculation_shelf;
 mod clicks;
@@ -384,6 +385,7 @@ mod references;
 mod research;
 mod scene;
 mod sequence;
+mod svg;
 mod works_ui;
 
 pub(super) fn drain(h: &H) {
@@ -645,6 +647,10 @@ fn tool_keys_and_timeline_change_the_document_view() {
     let mut h = ready();
     for tool in &REG.tools {
         let label = bindings::label(&h.ctx, tool.id);
+        // グラデーションのように、最初はキーを割り当てていない道具もある。
+        if label.is_empty() {
+            continue;
+        }
         key(&mut h, Key::from_name(&label).unwrap());
         let d = doc(&h);
         match tool.id {

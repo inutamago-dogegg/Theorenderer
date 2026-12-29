@@ -521,6 +521,9 @@ fn zoom(d: &mut Doc, ui: &mut Ui) {
         m.zoom = 1.;
         m.offset = 0.;
     }
+    if m.graph == 0 && ui.button("印を付ける").clicked() {
+        markers::begin(d);
+    }
 }
 pub(super) fn name(p: &Project, a: &Addr) -> String {
     let title = match p.read_value(&a.0.at("name")) {
@@ -683,7 +686,12 @@ fn exposure(d: &mut Doc, ui: &mut Ui) {
             let Some(pos) = ui.input(|i| i.pointer.interact_pos()) else {
                 continue;
             };
-            let delta = (f64::from(pos.x - from) / f64::from(px) * f).round() / f;
+            let edge = if right { end } else { start };
+            let delta = markers::snap(
+                p,
+                edge + (f64::from(pos.x - from) / f64::from(px) * f).round() / f,
+                px,
+            ) - edge;
             if right {
                 hi = (end + delta).max(start + 1. / f)
             } else {
@@ -749,6 +757,15 @@ fn exposure(d: &mut Doc, ui: &mut Ui) {
 }
 
 pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
+    if markers::shown(d) {
+        let p = d.editor.project();
+        let total = track_length(p).max(duration(timeline(d)));
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.), Sense::hover());
+        let w = (rect.width() - 187.).max(1.);
+        let zoom = d.state.motion.zoom.max(1.);
+        let origin = rect.left() + 175. - d.state.motion.offset.clamp(0., w * (zoom - 1.));
+        markers::row(d, ui, rect, origin, w * zoom / total as f32, total);
+    }
     exposure(d, ui);
     let model = bands::prepare(d);
     let available = if points(d.editor.project()).next().is_none() {
@@ -1237,9 +1254,11 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
                 }
             }
             Some(Drag::Beat(start, id)) => {
-                let delta = ((q.x - start.x) / drag_px) as f64;
+                let mut delta = ((q.x - start.x) / drag_px) as f64;
                 let key = points(p).find(|k| k.id == *id).cloned();
                 if let Some(key) = key {
+                    let t = key_time(p, &key);
+                    delta = markers::snap(p, t + delta, drag_px) - t;
                     transform(
                         d,
                         vec![key],
@@ -1252,7 +1271,20 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
                 }
             }
             Some(Drag::Move(start, pivot, copy)) if !res.clicked() => {
-                let args = (((q.x - start.x) / drag_px) as f64, *pivot, *copy);
+                let t = if let Some(anchor) = pivot {
+                    if *anchor == lo { hi } else { lo }
+                } else {
+                    points(p)
+                        .filter(|k| m.selected.contains(&k.id))
+                        .map(|k| key_time(p, k))
+                        .min_by(|a, b| (x(*a) - start.x).abs().total_cmp(&(x(*b) - start.x).abs()))
+                        .unwrap_or(lo)
+                };
+                let args = (
+                    markers::snap(p, t + f64::from((q.x - start.x) / drag_px), drag_px) - t,
+                    *pivot,
+                    *copy,
+                );
                 transform(
                     d,
                     selected(d),

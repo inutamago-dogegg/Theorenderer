@@ -227,6 +227,8 @@ impl Doc {
                 let mut view = registry::View::for_project(&p);
                 view.motion = motion::State::load(layout);
                 view.scene.load_view(layout);
+                view.compare.view.guides =
+                    serde_json::from_value(layout["guides"].clone()).unwrap_or_default();
                 view.drawing.surface.enabled = layout["onObject"].as_bool().unwrap_or(false);
                 view.drawing.surface.object =
                     serde_json::from_value(layout["brushObject"].clone()).unwrap_or_default();
@@ -349,6 +351,7 @@ impl Doc {
         self.fit = true
     }
     pub fn changed(&mut self) {
+        self.state.drawing.svg_notice = None;
         self.cancel_preview();
         self.restored = false;
         if self.hidden.take().is_some() {
@@ -417,6 +420,15 @@ impl Doc {
         let old_size = self.editor.project().size();
         let old_duration = self.editor.project().stage_duration(before);
         if undo && self.past.cancel() {
+            return;
+        }
+        if self.editor.selection_history(undo) {
+            if undo {
+                self.editor.undo();
+            } else {
+                self.editor.redo();
+            }
+            self.refresh_area();
             return;
         }
         if undo && calculations::restore(self) {
@@ -499,6 +511,7 @@ impl Doc {
     }
     fn layout(&self) -> serde_json::Value {
         let mut layout = serde_json::json!({"dock":self.dock,"hand":self.hand,"places":self.places,"other":self.other});
+        layout["guides"] = serde_json::json!(self.state.compare.view.guides);
         layout["brushObject"] = serde_json::json!(self.state.drawing.surface.object);
         layout["onObject"] = self.state.drawing.surface.enabled.into();
         layout["autoHeight"] = self.auto_height.into();
@@ -771,6 +784,7 @@ impl Doc {
         self.state.scene.layer_mode = None;
         self.cancel_region();
         self.finish_stroke();
+        self.state.drawing.gradient_drag = None;
         self.state.drawing.mode = "";
         self.state.tool = None;
         self.hand = key == Key::H;
@@ -807,7 +821,10 @@ impl Doc {
         }
         self.cancel_region();
         self.state.drawing.surface.cancel();
+        self.state.drawing.gradient_drag = None;
+        self.state.drawing.drag_stop = None;
         self.state.drawing.drag = None;
+        self.state.drawing.moving = None;
         self.cancel_preview();
         self.cancel_mark();
         if let Some((size, alpha)) = self.brush_drag.take() {
@@ -1190,6 +1207,12 @@ impl Doc {
         {
             painter.image(id, image, mode.uv(), Color32::WHITE);
         }
+        self.state.compare.view.guides.paint(
+            &painter.with_clip_rect(image.intersect(rect)),
+            image,
+            (w, h),
+            mode.uv().min.x > 0.,
+        );
         if asking
             && (self.state.compare.ask.whole
                 || (self.editor.selection.is_none()
@@ -1202,6 +1225,18 @@ impl Doc {
             compare::ask_frame(&painter, image.intersect(rect));
         }
         self.follow_image = image;
+        if self.screen_id() == "canvas"
+            && self.state.compare.ask.draw_contours(
+                self.editor.project(),
+                &painter,
+                image,
+                inside.then_some(pos),
+                pressed && !self.panning && !space,
+                mode.uv().min.x > 0.,
+            )
+        {
+            return;
+        }
         if !mode.active()
             && !asking
             && !self.panning
@@ -1252,6 +1287,20 @@ impl Doc {
                 }
                 return;
             }
+        }
+        if !self.hand && self.state.drawing.mode == "gradient" {
+            if asking {
+                return;
+            }
+            self.gradient_input(
+                ui,
+                &painter,
+                image,
+                pos,
+                inside && pressed && !self.panning && image.contains(pos),
+                down,
+            );
+            return;
         }
         if self.spark_selected() {
             if !mode.active() && !self.hand && !asking {
@@ -1457,7 +1506,7 @@ impl Doc {
             match if self.state.drawing.mode == "grid" {
                 self.editor.begin_grid(point)
             } else {
-                self.editor.begin_pressure(point, initial_pressure)
+                self.begin_surface_brush(point, initial_pressure)
             } {
                 Ok(()) => {
                     #[cfg(feature = "replay")]
@@ -1589,6 +1638,7 @@ impl Doc {
             self.color_settings(ui);
             return;
         }
+        self.material_settings(ui);
         let arranging = self.screen_id() == "nodes";
         if arranging
             && self
@@ -1677,7 +1727,9 @@ impl Doc {
             return;
         }
         self.field_rows(ui);
-        self.color_settings(ui);
+        if !self.painting_height() {
+            self.color_settings(ui);
+        }
     }
     fn color_settings(&mut self, ui: &mut Ui) {
         let compact = ui.available_height() < 230.;
@@ -2126,6 +2178,22 @@ impl Doc {
                             }
                         } else {
                             match key {
+                                Key::G => {
+                                    for i in 0..18 {
+                                        let x = c.x + (i as f32 - 8.5) * scale;
+                                        painter.line_segment(
+                                            [pos2(x, c.y - 7. * scale), pos2(x, c.y + 7. * scale)],
+                                            Stroke::new(1.2, Color32::from_gray(255 - i * 13)),
+                                        );
+                                    }
+                                    line(&[
+                                        (-10., -8.),
+                                        (10., -8.),
+                                        (10., 8.),
+                                        (-10., 8.),
+                                        (-10., -8.),
+                                    ]);
+                                }
                                 Key::T => {
                                     line(&[(-8., -6.), (-8., -9.), (8., -9.), (8., -6.)]);
                                     line(&[(0., -9.), (0., 9.)]);

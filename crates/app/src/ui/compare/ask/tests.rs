@@ -69,3 +69,39 @@ fn hand_edit_and_archive() {
     assert!(saved.request(&p).is_some());
     assert!(saved.request(d.editor.project()).is_none());
 }
+
+#[test]
+fn cancelled_contour_never_replaces_the_hand_selection_even_after_reopening() {
+    let root = crate::ui::tests::root();
+    let p = Project::new("輪".into(), 16, 16).unwrap();
+    let mut d = Doc::new(root.join("輪"), p.clone(), false);
+    let hand = theo_core::region::Region::make(p.size(), |x, _| if x > 8 { 255 } else { 0 });
+    d.return_area(hand.clone());
+    let mut ask = Ask {
+        folder: archive_dir(&root, &p),
+        ..Default::default()
+    };
+    ask.enclose();
+    ask.contour.key = Some(contours::FrameKey::new(&p));
+    let request = ai::Request::contours(&p, "左", vec![1]).unwrap();
+    assert!(ask.begin(request, p.selected_stage()));
+    let path = ask.pending.as_ref().unwrap().archive.clone();
+    let answer = ai::Answer { thread: None, text: r#"{"edits":[{"op":"set","target":"1","field":"contour","seconds":null,"value":[[0,0],[8,0],[8,8]]}]}"#.into() };
+    fs::write(&path, serde_json::to_vec(&answer).unwrap()).unwrap();
+    let (tx, events) = mpsc::channel();
+    ask.job = Some(Job {
+        progress: None,
+        sent: "左".into(),
+        events,
+        cancel: Arc::new(AtomicBool::new(true)),
+        arrived: 0,
+    });
+    assert!(tx.send(Event::Done(Ok(answer))).is_ok());
+    ask.poll(&mut d, &Context::default());
+    assert!(!ask.contours_ready());
+    assert_eq!(d.editor.selection, Some(hand));
+    assert!(!d.editor.can_undo());
+    let mut reopened = Ask::default();
+    reopened.restore(&path);
+    assert!(!reopened.contours_ready());
+}

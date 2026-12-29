@@ -27,6 +27,7 @@ impl Progress {
 type ImportAction = Box<dyn FnOnce(&mut Doc, incoming::Input, Pos2) + Send>;
 type SequenceAction = Box<dyn FnOnce(&mut Doc, Vec<Op>) + Send>;
 pub(super) enum Import {
+    Svg(theo_core::Id, mpsc::Receiver<theo_media::svg::Picture>),
     Photo(theo_core::Id, mpsc::Receiver<Option<(u32, u32)>>),
     Sequence(SequenceAction),
     Model,
@@ -39,6 +40,7 @@ pub(super) enum Import {
     Motion(theo_core::Id, f64, bool),
     Place(ImportAction, Pos2),
     Assign(Vec<theo_core::Addr>),
+    Environment(theo_core::Id),
 }
 pub struct Job {
     pending: Option<Box<dyn FnOnce() + Send>>,
@@ -57,7 +59,7 @@ impl Doc {
     // 最初の写真が空の層を引き継いだときだけ、同じ層に届く残りの写真も追従する。
     pub(super) fn replace_photo_anchor(&mut self, old: theo_core::Id, new: theo_core::Id) {
         for job in &mut self.jobs {
-            if let Some(Import::Photo(anchor, _)) = &mut job.import
+            if let Some(Import::Photo(anchor, _) | Import::Svg(anchor, _)) = &mut job.import
                 && *anchor == old
             {
                 *anchor = new;
@@ -163,16 +165,16 @@ impl Doc {
         let run = move || {
             let _ = tx.send(work(worker));
         };
-        let pending: Option<Box<dyn FnOnce() + Send>> = if matches!(import, Some(Import::Photo(..)))
-        {
-            Some(Box::new(run))
-        } else {
-            if let Err(e) = std::thread::Builder::new().spawn(run) {
-                self.error = format!("「{name}」を開始できません。{e}");
-                return;
-            }
-            None
-        };
+        let pending: Option<Box<dyn FnOnce() + Send>> =
+            if matches!(import, Some(Import::Photo(..) | Import::Svg(..))) {
+                Some(Box::new(run))
+            } else {
+                if let Err(e) = std::thread::Builder::new().spawn(run) {
+                    self.error = format!("「{name}」を開始できません。{e}");
+                    return;
+                }
+                None
+            };
         self.jobs.push(Job {
             pending,
             start: Instant::now(),
@@ -190,7 +192,9 @@ impl Doc {
         let active = self
             .jobs
             .iter()
-            .filter(|j| matches!(j.import, Some(Import::Photo(..))) && j.pending.is_none())
+            .filter(|j| {
+                matches!(j.import, Some(Import::Photo(..) | Import::Svg(..))) && j.pending.is_none()
+            })
             .count();
         for job in self
             .jobs
@@ -213,8 +217,10 @@ impl Doc {
         }
         let started = Instant::now();
         for i in (0..self.jobs.len()).rev() {
-            if matches!(self.jobs[i].import, Some(Import::Photo(..)))
-                && started.elapsed() >= Duration::from_millis(5)
+            if matches!(
+                self.jobs[i].import,
+                Some(Import::Photo(..) | Import::Svg(..))
+            ) && started.elapsed() >= Duration::from_millis(5)
             {
                 ctx.request_repaint();
                 break;
@@ -238,6 +244,15 @@ impl Doc {
                         if let Some(Import::Sequence(place)) = job.import.take() {
                             place(self, ops);
                         }
+                        continue;
+                    }
+                    if let Some(Import::Svg(anchor, ready)) = &job.import {
+                        if let Ok(pic) = ready.try_recv() {
+                            drawing::place_svg(self, *anchor, ops, pic);
+                        } else {
+                            self.error = "SVGを開けません。".into()
+                        }
+                        ctx.request_repaint();
                         continue;
                     }
                     if let Some(Import::Psd {
@@ -269,9 +284,10 @@ impl Doc {
                         item.id = self.editor.project().next_id(theo_core::Kind::Asset);
                         let id = item.id;
                         match action {
+                            Import::Svg(..) => unreachable!(),
                             Import::Photo(anchor, dimensions) => {
                                 if let Ok(Some(dim)) = dimensions.try_recv() {
-                                    drawing::place_photo_asset(self, anchor, ops, id, dim);
+                                    drawing::place_photo_asset(self, anchor, ops, id, dim, None);
                                 } else {
                                     self.error =
                                         "写真を開けません。PNGかJPEGを選んでください。".into();
@@ -290,6 +306,15 @@ impl Doc {
                                 continue;
                             }
                             Import::Place(run, pos) => Some((run, pos, id)),
+                            Import::Environment(stage) => {
+                                scene::assign_environment(
+                                    self.editor.project(),
+                                    stage,
+                                    id,
+                                    &mut ops,
+                                );
+                                None
+                            }
                             Import::Assign(targets) => {
                                 ops.extend(
                                     targets
