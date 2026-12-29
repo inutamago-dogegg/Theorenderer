@@ -13,6 +13,27 @@ pub(super) fn register(r: &mut Registry) {
         build: |n| coast::coast(n.into()).map_err(|e| e.to_string()),
     });
     r.screen("scene", "3D", draw);
+    for (id, name, panel) in [
+        ("scene.place", "物の名前と配置", 0usize),
+        ("scene.material", "材質と共有の色", 1),
+        ("scene.light", "光と空　朝・昼・夕方", 2),
+        ("scene.camera", "撮影", 3),
+        ("scene.effects", "効果を重ねる・並べ替える", 4),
+    ] {
+        r.command(registry::Command {
+            id,
+            name,
+            screen: Some("scene"),
+            key: None,
+            run: match panel {
+                0 => |d| d.state.scene.panel = 0,
+                1 => |d| d.state.scene.panel = 1,
+                2 => |d| d.state.scene.panel = 2,
+                3 => |d| d.state.scene.panel = 3,
+                _ => |d| d.state.scene.panel = 4,
+            },
+        });
+    }
     for screen in ["canvas", "scene"] {
         r.receiver(incoming::Receiver {
             target: incoming::Target::Screen(screen),
@@ -532,6 +553,11 @@ pub(super) fn copies(d: &mut Doc, delete: bool) {
     apply(d, ops, next)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Audition {
+    Light(usize),
+    Effect(usize),
+}
 #[derive(Default)]
 pub struct State {
     panel: usize,
@@ -539,7 +565,10 @@ pub struct State {
     // 新しい3Dの層と、筆に戻る先。切り抜きの土台とは限らない。
     pub(super) resume_drawing: Option<(u64, u64)>,
     scope: usize,
-    pub(super) audition: Option<usize>,
+    warning: Option<Obj>,
+    highlight: Vec<Obj>,
+    folded: std::collections::BTreeSet<Obj>,
+    pub(super) audition: Option<Audition>,
     image: Option<(Vec<Obj>, &'static str)>,
     painter: Option<render::scene::Painter>,
     thumbs: HashMap<usize, TextureHandle>,
@@ -653,7 +682,17 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
         }
     });
     ui.separator();
+    if d.state.scene.audition.is_some_and(|trial| match trial {
+        Audition::Light(_) => d.state.scene.panel != 2,
+        Audition::Effect(_) => d.state.scene.panel != 4,
+    }) {
+        d.state.scene.audition = None;
+        d.cancel_preview();
+    }
     let ids = selected(d);
+    if d.state.scene.panel > 1 || !ids.iter().any(|id| d.state.scene.highlight.contains(id)) {
+        d.state.scene.highlight.clear();
+    }
     ui.spacing_mut().scroll.dormant_handle_opacity = 0.95;
     ui.spacing_mut().scroll.floating_width = 6.;
     ScrollArea::vertical()
@@ -669,9 +708,6 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
             if d.state.scene.panel == 4 {
                 effects::panel(d, ui, ids);
                 return;
-            }
-            if d.state.scene.audition.take().is_some() {
-                d.cancel_preview();
             }
             if d.state.scene.panel != 0 {
                 look::panel(d, ui, ids);
@@ -727,18 +763,13 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
             ui.spacing_mut().item_spacing.x = 4.;
             ui.spacing_mut().button_padding.x = 3.;
             let mut rows = d.rows();
-            let preferred = [POS, ROT, SCALE][d.state.scene.mode];
-            rows.sort_by_key(|row| {
-                if row.field.name == "position.y" && matches!(row.source, "計算" | "計算＋手直し")
-                {
-                    -1
-                } else if preferred.contains(&row.field.name) {
-                    0
-                } else if row.field.name == "name" {
-                    1
-                } else {
-                    2
-                }
+            rows.sort_by_key(|row| match row.field.name {
+                "name" => 0,
+                key => [POS, ROT, SCALE]
+                    .iter()
+                    .flatten()
+                    .position(|&k| k == key)
+                    .map_or(10, |i| i + 1),
             });
             let mut section = "";
             for row in rows {
@@ -769,9 +800,7 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                     } else {
                         "その他"
                     };
-                    let wave = row.field.name == "position.y"
-                        && matches!(row.source, "計算" | "計算＋手直し");
-                    if heading != section && !wave {
+                    if heading != section {
                         if !section.is_empty() {
                             ui.separator();
                         }
@@ -784,6 +813,11 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                         d.show_row(ui, &row, &REG)
                     }
                 }
+            }
+            if ids.iter().all(|id| id.0 == Kind::Object) {
+                ui.separator();
+                ui.strong("表面");
+                ui.push_id("placement-material", |ui| look::materials(d, ui, &ids));
             }
             ui.horizontal_wrapped(|ui| {
                 if ui.button("選んだ物の案を頼む").clicked() {
@@ -813,10 +847,6 @@ pub(super) fn needs_reveal(d: &Doc) -> bool {
 pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
     let ids = roots(d);
     let can_group = !ids.is_empty() && ids.iter().all(|x| x.0 == Kind::Object);
-    let can_split = can_group
-        && d.displayed()
-            .items(Kind::Object)
-            .any(|i| i.link("parent").is_some_and(|a| ids.contains(&a)));
 
     let p = d.displayed();
     let s = p.selected_stage();
@@ -837,6 +867,10 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
         })
         .collect();
     items.sort_by(|a, b| a.0.cmp(&b.0));
+    let parents: std::collections::BTreeSet<_> = items
+        .iter()
+        .filter_map(|(path, ..)| path.iter().rev().nth(1).copied())
+        .collect();
     let sel = selected(d);
     let current = sel.last().copied();
     // 同じ物を選んだまま欄を縮めても、その行が一覧の外に残らないようにする。
@@ -847,10 +881,25 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
     if current.is_none() {
         d.state.scene.scroll = false;
     }
+    if reveal && let Some(id) = current {
+        let path: Vec<_> = ancestors(d.displayed(), id).skip(1).collect();
+        for parent in path {
+            d.state.scene.folded.remove(&parent);
+        }
+    }
     for (path, id, title, visible, fixed) in items {
+        if path
+            .iter()
+            .any(|a| *a != id && d.state.scene.folded.contains(a))
+        {
+            continue;
+        }
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
         let active = sel.contains(&id);
         let painter = ui.painter_at(rect);
+        if d.state.scene.highlight.contains(&id) {
+            painter.rect_filled(rect, 0, Color32::from_rgb(198, 225, 239));
+        }
         if active {
             painter.rect_filled(rect, 0, Color32::from_rgb(255, 229, 202));
             painter.rect_filled(Rect::from_min_size(rect.min, vec2(3., row_h)), 0, RED);
@@ -898,11 +947,41 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
             }
         }
         let x = 75. + (path.len() - 1).min(5) as f32 * 9.;
-        let pen = Stroke::new(1., Color32::from_gray(146));
-        painter.line_segment([at + vec2(x, -row_h / 2.), at + vec2(x, 0.)], pen);
-        painter.line_segment([at + vec2(x, 0.), at + vec2(x + 12., 0.)], pen);
-        let actions = active && (can_split || (can_group && ids.len() >= 2));
-        let right = rect.right() - if actions { 32. } else { 5. };
+        if parents.contains(&id) {
+            let folded = d.state.scene.folded.contains(&id);
+            let toggle = ui.place(
+                Rect::from_center_size(at + vec2(x, 0.), vec2(22., 22.)),
+                Button::new(if folded { "▶" } else { "▼" }).frame(false),
+            );
+            let label = format!("{}を{}", title, if folded { "開く" } else { "畳む" });
+            toggle.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
+            if toggle.on_hover_text(label).clicked() && !d.state.scene.folded.remove(&id) {
+                d.state.scene.folded.insert(id);
+            }
+        }
+        let mut right = rect.right() - 5.;
+        if d.state
+            .scene
+            .picture
+            .as_ref()
+            .and_then(|pic| pic.scene.motions.get(&id))
+            .is_some_and(|info| !info.warnings.is_empty())
+        {
+            let button = ui.place(
+                Rect::from_center_size(pos2(right - 12., rect.center().y), vec2(24., 23.)),
+                Button::new("!").frame(false),
+            );
+            let label = format!("{}の読み込みを確認", title);
+            button.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
+            if button.on_hover_text(label).clicked() {
+                d.editor.workspace().selected = layer_id;
+                d.state.screen = Some("scene");
+                d.select(vec![id]);
+                d.state.scene.panel = 0;
+                d.state.scene.warning = Some(id);
+            }
+            right -= 25.;
+        }
         let text_at = at + vec2(x + 18., 0.);
         painter.text(
             text_at,
@@ -912,7 +991,7 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
             DARK,
         );
         let r = ui.interact(
-            Rect::from_min_max(rect.min + vec2(59., 0.), pos2(right, rect.bottom())),
+            Rect::from_min_max(rect.min + vec2(x + 12., 0.), pos2(right, rect.bottom())),
             ui.scope_id().with(("object", id)),
             Sense::click(),
         );
@@ -933,47 +1012,117 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
             d.editor.workspace().selected = layer_id;
             choose(d, id, ui.input(|i| i.modifiers.shift), r.double_clicked());
         }
-        if actions {
-            r.context_menu(|ui| {
-                if can_group
-                    && ids.len() >= 2
-                    && ui
-                        .button("組にする")
-                        .on_hover_text(bindings::label(ui.ctx(), "group"))
-                        .clicked()
-                {
-                    group(d, false);
-                    ui.close();
-                }
-                if can_split
-                    && ui
-                        .button("組を解く")
-                        .on_hover_text(bindings::label(ui.ctx(), "ungroup"))
-                        .clicked()
-                {
-                    group(d, true);
-                    ui.close();
-                }
-            });
-            if current == Some(id) {
-                let split = ids.len() == 1;
-                let label = if split {
-                    "組を解く"
+        if r.secondary_clicked() && !active {
+            d.editor.workspace().selected = layer_id;
+            d.state.screen = Some("scene");
+            d.select(vec![id]);
+        }
+        r.context_menu(|ui| {
+            let mut draft = title.clone();
+            if registry::draft(
+                ui,
+                &mut draft,
+                |ui, text| {
+                    ui.text_edit_singleline(text)
+                        .accessible_name("名前を変える")
+                },
+                false,
+            ) {
+                d.apply_ops(vec![Op::Set(id.at("name"), Value::Text(draft))]);
+            }
+            if active
+                && can_group
+                && ids.len() >= 2
+                && ui
+                    .button("組にする")
+                    .on_hover_text(bindings::label(ui.ctx(), "group"))
+                    .clicked()
+            {
+                group(d, false);
+                ui.close();
+            }
+            if parents.contains(&id)
+                && ui
+                    .button("組を解く")
+                    .on_hover_text(bindings::label(ui.ctx(), "ungroup"))
+                    .clicked()
+            {
+                group(d, true);
+                ui.close();
+            }
+        });
+        r.on_hover_text(title);
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.;
+        ui.menu_button("＋", |ui| menu(d, ui, None))
+            .response
+            .accessible_name("物を追加")
+            .on_hover_text("物を追加");
+        for (title, key, enabled) in [
+            ("組にする", "group", can_group && ids.len() >= 2),
+            ("複製", "duplicate", !ids.is_empty()),
+            ("削除", "delete", !ids.is_empty()),
+        ] {
+            let (rect, button) = ui.allocate_exact_size(
+                vec2(27., 26.),
+                if enabled {
+                    Sense::click()
                 } else {
-                    "組にする"
-                };
-                let button = ui.place(
-                    Rect::from_center_size(rect.right_center() - vec2(17., 0.), vec2(26., 24.)),
-                    Button::new(if split { "−" } else { "＋" }),
+                    Sense::hover()
+                },
+            );
+            button
+                .widget_info(|| WidgetInfo::labeled(Role::Button, enabled, format!("物を{title}")));
+            let c = rect.center();
+            let pen = Stroke::new(
+                1.5,
+                if enabled {
+                    DARK
+                } else {
+                    Color32::from_gray(157)
+                },
+            );
+            let painter = ui.painter();
+            if button.hovered() {
+                painter.rect_filled(rect, 3., PAPER);
+            }
+            let outline = |offset: Vec2, size: Vec2| {
+                painter.rect_stroke(
+                    Rect::from_center_size(c + offset, size),
+                    1.,
+                    pen,
+                    StrokeKind::Inside,
                 );
-                button.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
-                if button.on_hover_text(label).clicked() {
-                    group(d, split);
+            };
+            match key {
+                "delete" => {
+                    outline(vec2(0., 2.), vec2(11., 12.));
+                    painter.line_segment([c + vec2(-7., -5.), c + vec2(7., -5.)], pen);
+                    painter.line_segment([c + vec2(-2., -7.), c + vec2(2., -7.)], pen);
+                }
+                "duplicate" => {
+                    outline(vec2(-2., -2.), Vec2::splat(11.));
+                    outline(vec2(2., 2.), Vec2::splat(11.));
+                }
+                _ => {
+                    outline(Vec2::ZERO, Vec2::splat(17.));
+                    outline(vec2(-3., -3.), Vec2::splat(5.));
+                    outline(vec2(3., 3.), Vec2::splat(5.));
+                }
+            }
+            if button
+                .on_hover_text(bindings::hint(ui.ctx(), title, key))
+                .clicked()
+            {
+                if key == "group" {
+                    group(d, false);
+                } else {
+                    copies(d, key == "delete");
                 }
             }
         }
-        r.on_hover_text(title);
-    }
+    });
 }
 fn menu(d: &mut Doc, ui: &mut Ui, old: Option<Obj>) {
     ui.set_width(268.);
@@ -1341,15 +1490,20 @@ fn constrained(m: Mat4, r: Rect, c: Vec3, start: Pos2, q: Pos2, mask: usize) -> 
     }
     Vec3::AXES[i] * delta.dot(a) * units
 }
+const AXES: [Color32; 3] = [
+    Color32::from_rgb(173, 119, 22),
+    Color32::from_rgb(37, 133, 89),
+    Color32::from_rgb(47, 112, 187),
+];
+pub(super) fn axis(key: &str) -> Option<(&'static str, Color32)> {
+    let i = [POS, ROT, SCALE].iter().flatten().position(|&k| k == key)? % 3;
+    Some((["X", "Y", "Z"][i], AXES[i]))
+}
 fn handles(ui: &Ui, r: Rect, m: Mat4, c: Vec3, mode: usize, q: Pos2) -> usize {
     let p = ui.painter().with_clip_rect(r);
     let o = project(m, r, c);
     let mut mask = 0;
-    let colors = [
-        Color32::from_rgb(235, 74, 55),
-        Color32::from_rgb(50, 192, 103),
-        Color32::from_rgb(47, 134, 254),
-    ];
+    let colors = AXES;
     let dirs = axis_dirs(m, r, c);
     for i in 0..3 {
         let color = colors[i];
@@ -1357,7 +1511,7 @@ fn handles(ui: &Ui, r: Rect, m: Mat4, c: Vec3, mode: usize, q: Pos2) -> usize {
         let end = o + dir * 65.;
         if mode == 1 {
             let radius = 32. + 11. * i as f32;
-            p.circle_stroke(o, radius, (2.5, color));
+            p.circle_stroke(o, radius, (1.5, color));
             if (o.distance(q) - radius).abs() < 5. {
                 mask = 1 << i
             }
@@ -1378,10 +1532,10 @@ fn handles(ui: &Ui, r: Rect, m: Mat4, c: Vec3, mode: usize, q: Pos2) -> usize {
                 if q.distance(mid) < 8. {
                     mask = (1 << i) | (1 << ((i + 1) % 3))
                 }
-                p.arrow(o, dir * 65., (3., color));
+                p.arrow(o + dir * 14., dir * 51., (1.5, color));
             } else {
-                p.line_segment([o, end], (3., color));
-                p.rect_filled(Rect::from_center_size(end, Vec2::splat(9.)), 1., color);
+                p.line_segment([o + dir * 14., end], (1.5, color));
+                p.rect_filled(Rect::from_center_size(end, Vec2::splat(7.)), 1., color);
             }
             if (q - o).dot(dir) > 32. && q.distance(o + dir * (q - o).dot(dir).min(65.)) < 7. {
                 mask = 1 << i
@@ -1395,7 +1549,7 @@ fn handles(ui: &Ui, r: Rect, m: Mat4, c: Vec3, mode: usize, q: Pos2) -> usize {
             color,
         );
     }
-    p.circle_filled(o, 5., Color32::WHITE);
+    p.circle_stroke(o, 6., (1., Color32::WHITE));
     if o.distance(q) < 7. { 7 } else { mask }
 }
 
@@ -1701,8 +1855,19 @@ fn interact(
             pic.region = Some((clip, r));
             pic.outlines.clear();
         }
-        pic.outlines.retain(|id, _| ids.contains(id));
+        let highlight = &d.state.scene.highlight;
+        pic.outlines
+            .retain(|id, _| ids.contains(id) || highlight.contains(id));
         let paint = ui.painter_at(clip);
+        for id in highlight.iter().filter(|id| !ids.contains(id)) {
+            let edge = pic
+                .outlines
+                .entry(*id)
+                .or_insert_with(|| outline(clip, scene, *id, r));
+            for &point in edge.iter() {
+                paint.circle_filled(point, 1.5, Color32::from_rgb(51, 155, 204));
+            }
+        }
         for id in &ids {
             let edge = pic
                 .outlines
@@ -2596,7 +2761,11 @@ mod tests {
     }
 
     fn sphere(width: f32) -> Screen {
-        let (mut h, _) = screen(vec2(width, 720.));
+        sphere_at(vec2(width, 720.))
+    }
+
+    fn sphere_at(size: Vec2) -> Screen {
+        let (mut h, _) = screen(size);
         let folder = root().join("浮標");
         storage::Writer::new(folder.clone())
             .submit(buoy().project(), Mode::Create)
@@ -2778,6 +2947,65 @@ mod tests {
     }
 
     #[test]
+    fn scene_inspect_panels() {
+        let _guard = scene_gpu_guard();
+        let out =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/scene-panels");
+        fs::create_dir_all(&out).unwrap();
+        for width in [1280., 820.] {
+            let mut h = sphere_at(vec2(width, 800.));
+            for (tab, item, file) in [
+                ("配置", "物の名前", "place"),
+                ("材質", "この物だけ別の色", "material"),
+                ("光と空", "夕方", "light"),
+                ("効果", "輪郭光", "effects"),
+            ] {
+                h.get_by_label(tab).click();
+                h.step();
+                show(&mut h, item, width);
+                h.hover_at(Pos2::ZERO);
+                h.step();
+                wait(&mut h, |s| !s.doc.as_ref().unwrap().previewing());
+                assert!(!h.get_by_label(item).accesskit_node().is_disabled());
+                super::super::tests::drain(&h);
+                h.render()
+                    .unwrap()
+                    .save(out.join(format!("{file}-{width}.png")))
+                    .unwrap();
+            }
+            h.get_by_label("配置").click();
+            h.step();
+            show(&mut h, "高さ", width);
+            h.get_by_label("高さ")
+                .parent()
+                .unwrap()
+                .get_by_label("計算で動かす")
+                .scroll_to_me();
+            h.step();
+            h.get_by_label("高さ")
+                .parent()
+                .unwrap()
+                .get_by_label("計算で動かす")
+                .click();
+            wait(&mut h, |s| {
+                s.doc
+                    .as_ref()
+                    .unwrap()
+                    .dock
+                    .find_tab(&crate::ui::nodes::tab())
+                    .is_some()
+            });
+            h.hover_at(Pos2::ZERO);
+            h.step();
+            super::super::tests::drain(&h);
+            h.render()
+                .unwrap()
+                .save(out.join(format!("nodes-{width}.png")))
+                .unwrap();
+        }
+    }
+
+    #[test]
     fn scene_evening_light() {
         let _guard = scene_gpu_guard();
         let mut h = sphere(1280.);
@@ -2785,8 +3013,17 @@ mod tests {
         h.get_by_label("光と空").click();
         h.step();
         show(&mut h, "夕方", 1280.);
+        h.get_by_label("夕方").hover();
+        wait(&mut h, |s| s.doc.as_ref().unwrap().previewing());
+        assert!(before != output(h.state()));
+        h.hover_at(Pos2::ZERO);
+        wait(&mut h, |s| !s.doc.as_ref().unwrap().previewing());
+        assert!(before == output(h.state()));
         h.get_by_label("夕方").click();
         h.step();
+        h.hover_at(Pos2::ZERO);
+        h.step();
+        assert!(!h.state().doc.as_ref().unwrap().previewing());
         assert!(before != output(h.state()));
         super::super::tests::drain(&h);
     }
@@ -2863,7 +3100,7 @@ mod tests {
                 button.hover();
                 h.step();
                 let scene = &h.state().doc.as_ref().unwrap().state.scene;
-                scene.audition.map(|k| render::effects::NAMES[k]) == Some(label)
+                matches!(scene.audition, Some(Audition::Effect(k)) if render::effects::NAMES[k] == label)
                     && h.get_by_label(label).rect() == rect
             });
             assert!(ready, "{label} にカーソルを合わせて試せません");

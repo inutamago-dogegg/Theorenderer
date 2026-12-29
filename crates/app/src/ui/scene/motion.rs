@@ -12,15 +12,24 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, id: Obj) {
         return;
     };
     if !info.warnings.is_empty() {
-        ui.collapsing("読み込めなかった部分", |ui| {
-            for w in &info.warnings {
-                if w == "KHR_materials_unlit" {
-                    ui.label("光の影響を受けない材質").on_hover_text(w);
-                } else {
-                    ui.add(Label::new(w).wrap());
+        let open = d.state.scene.warning == Some(id);
+        if open {
+            d.state.scene.warning = None;
+        }
+        let header = CollapsingHeader::new("読み込めなかった部分")
+            .open(open.then_some(true))
+            .show(ui, |ui| {
+                for w in &info.warnings {
+                    if w == "KHR_materials_unlit" {
+                        ui.label("光の影響を受けない材質").on_hover_text(w);
+                    } else {
+                        ui.add(Label::new(w).wrap());
+                    }
                 }
-            }
-        });
+            });
+        if open {
+            header.header_response.scroll_to_me(None);
+        }
     }
     if info.clips.is_empty() {
         return;
