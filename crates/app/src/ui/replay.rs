@@ -60,6 +60,12 @@ enum Step {
     Walk(walk::Action),
     Double(&'static str),
     PasteReference,
+    /// 画面の言葉で押す所を探す。
+    Tap(&'static str),
+    Pull(&'static str, f32),
+    Bring(&'static str),
+    Keep,
+    Same,
     Reorder,
     Fade,
     Named(&'static str),
@@ -115,6 +121,8 @@ pub(super) struct Run {
     close: bool,
     initial: f32,
     settled: (f32, u32),
+    aim: Option<Rect>,
+    files: Vec<PathBuf>,
     width: f32,
     done: bool,
     #[cfg(windows)]
@@ -194,6 +202,8 @@ impl Run {
             close: false,
             initial: 0.,
             settled: (0., 0),
+            aim: None,
+            files: vec![],
             width: 0.,
             done: false,
             #[cfg(windows)]
@@ -226,6 +236,11 @@ impl Run {
             }
         }
         i.events = self.queue.pop_front().unwrap_or_default();
+        i.dropped_files.extend(
+            self.files
+                .drain(..)
+                .map(|p| std::sync::Arc::new(incoming::Pasted(p)) as _),
+        );
         if let Some(b) = &mut self.play {
             b.input();
         }
@@ -366,6 +381,9 @@ impl Run {
         let Some(&step) = self.steps.front() else {
             return;
         };
+        if self.phase == "motion" {
+            motion::listen(c);
+        }
         if matches!(step, Close)
             && let Some(b) = &mut self.play
         {
@@ -512,6 +530,47 @@ impl Run {
                 self.double_time = Some(c.input(|i| i.time));
                 for _ in 0..2 {
                     self.drag(pos, pos, PointerButton::Primary);
+                }
+            }
+            Tap(name) | Pull(name, _) => {
+                // 出たばかりの欄は次の描画で動くので、同じ所に二度見えてから押す。
+                let seen = motion::find(c, name);
+                if seen.is_none() || self.aim != seen {
+                    self.aim = seen;
+                    c.request_repaint();
+                    return;
+                }
+                self.aim = None;
+                let a = seen.unwrap().center();
+                let b = if let Pull(_, x) = step {
+                    a + vec2(x, 0.)
+                } else {
+                    a
+                };
+                self.queue.push_back(vec![Event::PointerMoved(a)]);
+                self.drag(a, b, PointerButton::Primary);
+            }
+            Bring(name) => {
+                let path = self.root.join(name);
+                fs::write(&path, motion::material(name)).unwrap();
+                self.queue
+                    .push_back(vec![Event::PointerMoved(doc.unwrap().rect.center())]);
+                self.files.push(path);
+            }
+            Keep | Same => {
+                let Some(d) = doc.filter(|d| ready(d)) else {
+                    return;
+                };
+                let p = d.editor.project();
+                let gpu = s.gpu.as_ref().unwrap();
+                let Some(frame) = gpu.renderer.try_frame(p, p.workspace.time) else {
+                    return;
+                };
+                let file = self.path("rgba");
+                if matches!(step, Keep) {
+                    fs::write(file, frame.unwrap()).unwrap();
+                } else {
+                    assert!(frame.unwrap() == fs::read(file).unwrap(), "開き直した絵");
                 }
             }
             Reorder | Fade => {
