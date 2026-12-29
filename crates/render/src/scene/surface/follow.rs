@@ -193,14 +193,12 @@ pub fn freeze(s: &Scene, f: &Frame, l: &Layer, size: (u32, u32)) -> Option<Value
     ))
 }
 
-type DepthSample = (f32, Option<Vec3>);
-
 pub struct Projection {
     map: Mat3,
     inv: Mat3,
     z: Vec3,
     size: (u32, u32),
-    depths: Option<Vec<DepthSample>>,
+    depths: Option<Depth>,
     attached: bool,
 }
 
@@ -226,7 +224,7 @@ impl Projection {
             && !self
                 .depths
                 .as_ref()
-                .is_some_and(|d| d[i].0 + 0.00002 < self.z.dot(t))
+                .is_some_and(|d| d.pixels[i].0 + 0.00002 < self.z.dot(t))
     }
     fn sample(&self, i: usize) -> Option<Vec3> {
         let w = self.size.0;
@@ -282,7 +280,7 @@ fn projected(p: &Project, frame: &Frame, l: &Layer) -> Result<Option<Projection>
         if v.get("followHide") == Some(&Value::Bool(true))
             && let Some(m) = transform(&s, frame, id)
         {
-            depths = Some(depth(&s, id, m, size, true));
+            depths = Some(depth(&s, id, m, size, true, None));
         }
         (a.map, a.z)
     } else if let Some(m) = frozen_matrix(l) {

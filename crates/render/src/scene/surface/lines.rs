@@ -664,7 +664,14 @@ impl Pose {
             }
             last = next;
         }
-        let z = depth(&self.scene, self.id, self.matrix, self.size, true);
+        let z = depth(
+            &self.scene,
+            self.id,
+            self.matrix,
+            self.size,
+            true,
+            Some([0, 0, w, h]),
+        );
         let mut changed = false;
         let mut out = vec![];
         for line in lines {
@@ -676,7 +683,7 @@ impl Pose {
                         if q.x < 0. || q.y < 0. || q.x >= w as f32 || q.y >= h as f32 {
                             return false;
                         }
-                        let (near, hit) = z[q.y as usize * w as usize + q.x as usize];
+                        let (near, hit) = z.at(q.x as u32, q.y as u32);
                         hit.is_some() && q.z <= near + 0.0001 && {
                             let x = (q.x / cell).floor() as i32;
                             let y = (q.y / cell).floor() as i32;
@@ -836,7 +843,7 @@ pub(super) fn draw(
     if s.parts.iter().map(|(_, p)| p.mesh.len() / 3).sum::<usize>() > 1_000_000 {
         return Err(bad());
     }
-    let z = depth(&s, id, m, size, true);
+    let z = depth(&s, id, m, size, true, Some([0, 0, w, h]));
     let mut coverage = vec![0u8; out.len()];
     let mut touched = vec![];
     let mut budget = 64_000_000usize;
@@ -884,14 +891,15 @@ pub(super) fn draw(
             for y in ys {
                 for x in xs.clone() {
                     let i = (y * w + x) as usize;
-                    if z[i].1.is_none() {
+                    let (near, hit) = z.at(x, y);
+                    if hit.is_none() {
                         continue;
                     }
                     let delta = Vec2::new(x as f32 + 0.5, y as f32 + 0.5) - a.truncate();
                     let t = (delta.dot(dir) / denom).clamp(0., 1.);
                     let amount = radius + 0.5 - (delta - dir * t).length();
                     if amount <= 0.
-                        || a.z + (b.z - a.z) * t + slope.dot(delta - dir * t) > z[i].0 + 0.00001
+                        || a.z + (b.z - a.z) * t + slope.dot(delta - dir * t) > near + 0.00001
                     {
                         continue;
                     }

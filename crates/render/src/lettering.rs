@@ -32,7 +32,7 @@ pub fn origin(v: &Values, (w, h): (u32, u32)) -> [f64; 2] {
     }
     p
 }
-fn resolved(input: &Input) -> Values {
+pub(crate) fn resolved(input: &Input) -> Values {
     let l = input.layer.unwrap();
     let mut v = l.values.clone();
     for (addr, x) in &input.frame.values {

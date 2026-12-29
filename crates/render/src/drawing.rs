@@ -21,13 +21,17 @@ pub(super) fn source(frame: u64, l: &Layer, w: u32, h: u32) -> Vec<Pixel> {
         return pixels;
     }
     let mut a = vec![[0; 4]; w as usize * h as usize];
-    for &k in l.tiles().keys() {
+    for (&k, tile) in l.tiles() {
         let x0 = k as u32 * SIDE;
         let y0 = (k >> 32) as u32 * SIDE;
+        let n = (x0 + SIDE).min(w).saturating_sub(x0) as usize;
+        if n == 0 {
+            continue;
+        }
         for y in y0..(y0 + SIDE).min(h) {
-            for x in x0..(x0 + SIDE).min(w) {
-                a[(y * w + x) as usize] = l.pixel(x, y)
-            }
+            let from = ((y - y0) * SIDE) as usize;
+            let to = (y * w + x0) as usize;
+            a[to..to + n].copy_from_slice(&tile[from..from + n]);
         }
     }
     a

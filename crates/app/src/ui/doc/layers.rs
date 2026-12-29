@@ -190,6 +190,7 @@ impl Doc {
                 .update(ui.ctx(), self.editor.project(), self.revision);
         }
         let objects = scene::selected(self);
+        let drawing = self.painting_surface();
         let compact = !objects.is_empty() || ui.available_height() < 290.;
         if compact {
             ui.spacing_mut().interact_size.y = 24.;
@@ -287,7 +288,10 @@ impl Doc {
                     d.reveal = false;
                 }
                 let painter = ui.painter_at(rect);
-                if (selected || d.selection().contains(&l.uid())) && objects.is_empty() {
+                // 立体の表面に描く間は、描き込まれる行を示す。
+                if (selected || d.selection().contains(&l.uid())) && objects.is_empty()
+                    || selected && drawing
+                {
                     painter.rect_filled(rect, 0, Color32::from_rgb(255, 229, 202));
                     painter.rect_filled(Rect::from_min_size(rect.min, vec2(3., row_h)), 0, RED);
                 }

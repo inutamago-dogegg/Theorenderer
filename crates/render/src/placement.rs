@@ -10,8 +10,30 @@ pub(super) fn feature(input: &Input, steps: &mut Vec<Step>) -> Result<()> {
         && matches!(l.content, Content::Shape | Content::Text)
         && (l.content == Content::Shape || generator(input.frame, l.uid()).is_some())
     {
-        let mut key = input.frame.render_stamp().to_le_bytes().to_vec();
-        key.extend(input.frame.time.seconds().to_le_bytes());
+        let f = input.frame;
+        let key = if generator(f, l.uid()).is_some()
+            || scene::surface::follow::owner(input.project, l).is_some()
+        {
+            let mut key = f.render_stamp().to_le_bytes().to_vec();
+            key.extend(f.time.seconds().to_le_bytes());
+            key
+        } else {
+            // ほかの物が動いても、自分の値が同じなら塗り直さない。
+            let mut key = format!(
+                "{:?}{:?}{:?}",
+                input.project.size(),
+                crate::lettering::resolved(input),
+                f.copy_layers.get(&(l.uid(), 0))
+            )
+            .into_bytes();
+            if let Some(area) = &l.gradient_area {
+                use std::hash::{DefaultHasher, Hash, Hasher};
+                let mut hash = DefaultHasher::new();
+                area.hash(&mut hash);
+                key.extend(hash.finish().to_le_bytes());
+            }
+            key
+        };
         steps.push(Step {
             name: "placement",
             key,

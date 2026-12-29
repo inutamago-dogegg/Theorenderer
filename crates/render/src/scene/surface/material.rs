@@ -69,6 +69,47 @@ fn display(x: f32) -> u8 {
     (c * 255.).round() as u8
 }
 
+struct Spot {
+    area: Area,
+    width: u32,
+}
+impl Spot {
+    fn size(&self) -> (u32, u32) {
+        let [l, t, r, b] = self.area;
+        (r - l, b - t)
+    }
+    fn cut(&self, src: &[Pixel]) -> Vec<Pixel> {
+        let [l, t, r, b] = self.area;
+        (t..b)
+            .flat_map(|y| &src[(y * self.width + l) as usize..(y * self.width + r) as usize])
+            .copied()
+            .collect()
+    }
+    fn put(&self, queue: &wgpu::Queue, output: &wgpu::Texture, pixels: &[u8]) {
+        let (w, h) = self.size();
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                origin: wgpu::Origin3d {
+                    x: self.area[0],
+                    y: self.area[1],
+                    z: 0,
+                },
+                ..output.as_image_copy()
+            },
+            pixels,
+            wgpu::TexelCopyBufferLayout {
+                bytes_per_row: Some(w * 4),
+                ..Default::default()
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+}
+
 pub(in crate::scene) fn apply(
     input: &Input,
     scene: &Scene,
@@ -77,7 +118,6 @@ pub(in crate::scene) fn apply(
     queue: &wgpu::Queue,
 ) -> Result<()> {
     let (w, h) = input.project.size();
-    let mut result = None;
     // 反射の塗り直しで別のレイヤーの発光まで消さない。
     let mut painted: Vec<_> = layers(input).collect();
     painted.sort_by_key(|(_, _, c)| match *c {
@@ -99,15 +139,23 @@ pub(in crate::scene) fn apply(
         let src = crate::drawing::source(0, layer, w, h);
         let ink = project_in(input, item, &src, Some(scene))?;
         drop(src);
-        if !ink.iter().any(|p| p[3] > 0) {
+        let area = inked(&ink, w);
+        if area[2] == 0 {
             continue;
         }
-        if result.is_none() {
-            result = Some(painter.read(output, false)?);
-        }
-        let Some(pixels) = result.as_mut() else {
-            continue;
-        };
+        // へこみは隣の画素との差で決まるので、周りを一つ広げる。
+        let [l, t, r, b] = area;
+        let area = [
+            l.saturating_sub(1),
+            t.saturating_sub(1),
+            (r + 1).min(w),
+            (b + 1).min(h),
+        ];
+        // 描いた所だけをGPUから読み、直して戻す。
+        let spot = Spot { area, width: w };
+        let ink = spot.cut(&ink);
+        let mut pixels = painter.read_area(output, area)?;
+        let pixels = &mut pixels[..];
         let amount = f32::from(opacity) / 255.;
         match channel {
             "roughness" => {
@@ -131,7 +179,7 @@ pub(in crate::scene) fn apply(
                         }
                     }
                     let pass = painter.draw(&variant, w, h)?;
-                    let lit = painter.read(&pass, false)?;
+                    let lit = painter.read_area(&pass, area)?;
                     for ((dst, other), p) in pixels
                         .as_chunks_mut::<4>()
                         .0
@@ -169,19 +217,9 @@ pub(in crate::scene) fn apply(
                     }
                 }
             }
-            _ => relief(scene, id, &ink, pixels, (w, h), amount),
+            _ => relief(scene, id, &ink, pixels, spot.size(), amount),
         }
-    }
-    if let Some(bytes) = result {
-        queue.write_texture(
-            output.as_image_copy(),
-            &bytes,
-            wgpu::TexelCopyBufferLayout {
-                bytes_per_row: Some(w * 4),
-                ..Default::default()
-            },
-            output.size(),
-        );
+        spot.put(queue, output, pixels);
     }
     Ok(())
 }

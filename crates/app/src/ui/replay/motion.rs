@@ -142,6 +142,14 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
         Check("球", |d| {
             d.editor.project().items(Kind::Object).count() == 1
         }),
+        Slide("左右", 20.),
+        Check("紋章の横へ", |d| {
+            let p = d.editor.project();
+            p.items(Kind::Object).any(|b| {
+                p.read_value(&b.id.at("position.x"))
+                    .is_ok_and(|v| v.number().is_ok_and(|x| x > 1.))
+            })
+        }),
         Bring("夕方.hdr"),
         Check("HDRの空", |d| {
             let p = d.editor.project();
@@ -151,7 +159,7 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
         Tap("追加するレイヤーを選ぶ"),
         Tap("立体に描く"),
         Tap("つや"),
-        Line((-60, -40), (60, -40)),
+        Line((380, -20), (500, 20)),
         Check("つやを描く", |d| {
             ready(d) && d.editor.project().items(Kind::Paint).count() >= 1
         }),

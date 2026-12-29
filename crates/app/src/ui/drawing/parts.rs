@@ -113,6 +113,12 @@ impl Doc {
             .then(|| channel(p))
             .flatten()
     }
+    /// 選んだ行が、立体の表面に描く絵かどうか。
+    pub(in crate::ui) fn painting_surface(&self) -> bool {
+        self.screen_id() == "canvas"
+            && self.state.drawing.mode.is_empty()
+            && channel(self.editor.project()).is_some()
+    }
     /// つやとへこみは筆の色を使わない。
     pub(in crate::ui) fn painting_height(&self) -> bool {
         self.screen_id() == "canvas"
