@@ -152,7 +152,7 @@ fn only_the_chosen_example_joins_the_shelf_while_drawing_and_exporting() {
             .unwrap();
     }
     h.set_size(vec2(1280., 800.));
-    h.step();
+    h.run_steps(6);
     h.query_all_by_label("棚に入れる").next().unwrap().click();
     h.step();
     wait(&mut h, |s| {
@@ -198,7 +198,6 @@ fn only_the_chosen_example_joins_the_shelf_while_drawing_and_exporting() {
     assert_eq!(fake.calls.load(Ordering::SeqCst), 1);
     click(&mut h, "「別分野の例を探す」を閉じる");
     click(&mut h, "書き出す");
-    wait(&mut h, |s| s.doc.as_ref().unwrap().export.picture_ready());
     click(&mut h, "書き出す");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().export.label() == "書き出し完了"

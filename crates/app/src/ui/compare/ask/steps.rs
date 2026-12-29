@@ -146,11 +146,11 @@ impl Ask {
             }
             ui.horizontal_wrapped(|ui| {
                 if list.checked.is_some_and(|(_, ok)| ok) {
-                    trial = ui.button("この段を試す").clicked();
+                    trial = ui.button("この手順を試す").clicked();
                 } else {
                     ui.weak("このままでは試せません");
                 }
-                if ui.button("この段だけ頼み直す").clicked() {
+                if ui.button("この手順だけ頼み直す").clicked() {
                     retry = Some(format!("「{}」の一段だけ、別の方法で一つの変更を提案してください。見えること　{}　推測　{}", row.title, row.seen, row.guess));
                 }
             });

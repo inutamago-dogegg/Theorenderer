@@ -351,7 +351,8 @@ fn ctrl(h: &mut H, key: Key) {
         if cfg!(target_os = "macos") {
             Modifiers::COMMAND
         } else {
-            Modifiers::CTRL
+            // 本物の窓から届くCtrlと同じ組。
+            Modifiers::CTRL | Modifiers::COMMAND
         },
         key,
     );

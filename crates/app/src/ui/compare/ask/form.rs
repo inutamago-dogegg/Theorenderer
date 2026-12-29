@@ -258,7 +258,7 @@ impl Preview {
                 },
             );
             if self.reference.is_some() && self.attach {
-                ui.checkbox(&mut self.steps, "作り方を一段ずつ聞く");
+                ui.checkbox(&mut self.steps, "作り方を手順ごとに聞く");
             } else {
                 self.steps = false;
             }
@@ -460,7 +460,10 @@ impl Ask {
         if !self.target.is_empty() && (self.job.is_some() || self.latest.is_some()) {
             ui.strong(format!("送った対象　{}", self.target));
         }
-        if let Some(path) = &self.latest {
+        // 作り方の返事には、送った一枚のほかに見せる絵がない。
+        if let Some(path) = &self.latest
+            && self.steps.is_none()
+        {
             // 絵が届く前から場所を取り、押そうとしたボタンを動かさない。
             let (w, h) = d.editor.project().size();
             let size = vec2(w as f32, h as f32);

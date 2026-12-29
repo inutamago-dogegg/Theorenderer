@@ -3254,8 +3254,8 @@ fn reference_steps_skip_to_shadow_compare_undo_reopen_and_export_png() {
             == Some(false)
     });
     scroll_click(&mut h, "この資料の一コマを送る");
-    scroll_click(&mut h, "作り方を一段ずつ聞く");
-    assert!(include_str!("../../../../../docs/Screen-Words.md").contains("作り方を一段ずつ聞く"));
+    scroll_click(&mut h, "作り方を手順ごとに聞く");
+    assert!(include_str!("../../../../../docs/Screen-Words.md").contains("作り方を手順ごとに聞く"));
     scroll_click(&mut h, "Codex に頼む");
     wait(&mut h, |s| {
         s.doc
@@ -3269,15 +3269,15 @@ fn reference_steps_skip_to_shadow_compare_undo_reopen_and_export_png() {
     });
     assert_eq!(doc(&h).editor.project().items(Kind::Variant).count(), 0);
     click(&mut h, "3　波を散らす");
-    assert!(h.query_by_label("この段を試す").is_none());
+    assert!(h.query_by_label("この手順を試す").is_none());
     h.get_by_label("このままでは試せません");
     click(&mut h, "2　影を薄くする");
     for label in [
         "見えること　影が淡い",
         "推測　光を重ねた",
         "近い作り方　不透明度を下げる",
-        "この段を試す",
-        "この段だけ頼み直す",
+        "この手順を試す",
+        "この手順だけ頼み直す",
     ] {
         h.get_by_label(label);
         assert!(
@@ -3293,17 +3293,17 @@ fn reference_steps_skip_to_shadow_compare_undo_reopen_and_export_png() {
         h.hover_at(pos2(2., 2.));
         h.step();
         let bounds = Rect::from_min_size(Pos2::ZERO, vec2(w, height));
-        settle(&mut h, "この段を試す", bounds, |h| {
-            h.get_by_label("この段を試す").rect()
+        settle(&mut h, "この手順を試す", bounds, |h| {
+            h.get_by_label("この手順を試す").rect()
         });
-        assert!(bounds.contains_rect(h.get_by_label("この段だけ頼み直す").rect()));
+        assert!(bounds.contains_rect(h.get_by_label("この手順だけ頼み直す").rect()));
         drain(&h);
         h.render()
             .unwrap()
             .save(dir.join(format!("{w}x{height}.png")))
             .unwrap();
     }
-    click(&mut h, "この段を試す");
+    click(&mut h, "この手順を試す");
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 255);
     click(&mut h, "本編と並べる");
     wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
@@ -3330,9 +3330,9 @@ fn reference_steps_skip_to_shadow_compare_undo_reopen_and_export_png() {
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 153);
     click(&mut h, "AIに頼む");
     click(&mut h, "1　輪郭を隠す");
-    h.get_by_label("この段を試す");
+    h.get_by_label("この手順を試す");
     click(&mut h, "2　影を薄くする");
-    click(&mut h, "この段だけ頼み直す");
+    click(&mut h, "この手順だけ頼み直す");
     let words = &doc(&h).state.compare.ask.words;
     assert!(words.contains("影を薄くする") && !words.contains("輪郭を隠す"));
     click(&mut h, "「別の案を頼む」を閉じる");
