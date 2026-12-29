@@ -13,6 +13,7 @@ pub use order::wait_in_tests;
 mod passes;
 mod placement;
 pub mod scene;
+mod sparks;
 #[cfg(test)]
 mod t16;
 pub use passes::{Draw, Effect, Feature, Gpu, Input, Pass, Step};
@@ -399,6 +400,8 @@ impl Renderer {
                 theo_core::evaluate(project, stage, time, &mut evaluation).map_err(Error::other)?
             }
         };
+        let generated = sparks::prepare(project, stage, frame)?;
+        let project = generated.as_ref().unwrap_or(project);
         let mut images = self.images.take();
         let context = (
             frame.project.clone(),
