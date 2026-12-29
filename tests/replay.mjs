@@ -17,6 +17,7 @@ const brush=selected==='brush';
 const walk=selected==='walk';
 const deadline=performance.now()+295000;
 const play=selected==='play';
+const work=play && args[1] && fs.existsSync(args[1]) && fs.statSync(args[1]).isDirectory() ? path.resolve(args[1]) : null;
 const live=selected==='research';
 const photo=live?photoPath(args.slice(1)):null;
 const requested=args.slice(1).filter(a=>names.includes(a));
@@ -25,10 +26,10 @@ const mode=args.slice(1).filter(a=>!names.includes(a)).join(' ');
 const short=mode.startsWith('short');
 const plain=mode.endsWith('plain');
 if(!live&&(walk ? args.length>2 || (args.length===2 && args[1]!=='--keep-failure') :
- play ? args.length>2 || (args.length===2 && args[1]!=='build') :
+ play ? args.length>2 || (args.length===2 && args[1]!=='build' && !work) :
  selected==='input' ? args.length>2 || (args.length===2 && args[1]!=='text') :
  (brush?!['','build','plain','short','short plain','short poll'].includes(mode):args.length>1) || (args.length && !brush && !play && selected!=='input' && selected!=='ask' && !features.includes(selected)))){
- throw Error('機能を一つ指定してください。'+features.join(', ')+', input [text], brush, play [build], research, ask, walk [--keep-failure] または F1〜F6');
+ throw Error('機能を一つ指定してください。'+features.join(', ')+', input [text], brush, play [build または作品のフォルダ], research, ask, walk [--keep-failure] または F1〜F6');
 }
 if((walk||selected==='input') && process.platform!=='win32') throw Error('入力試験には Windows が必要です');
 fs.mkdirSync('target/replay',{recursive:true});
@@ -82,9 +83,10 @@ async function replay(optLevel){
   const failed=await playSeries(async id=>{
    const dir=path.join(root,id);
    fs.mkdirSync(path.join(dir,'projects'),{recursive:true});
+   if(work) fs.cpSync(work,path.join(dir,'projects','grid'),{recursive:true});
    await run(dir,{...environment(dir),PLAY_CONDITION:id},'play');
    return JSON.parse(fs.readFileSync(path.join(dir,'play.json'),'utf8'));
-  });
+  },work);
   if(failed) process.exitCode=1;
  }else if(brush){
   const ids=requested.length?[...new Set(requested.map(n=>names.indexOf(n)))]:short?[1,4,3,2,19,20]:names.map((_,i)=>i);

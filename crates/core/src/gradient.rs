@@ -114,18 +114,38 @@ impl Gradient {
     ) {
         let width = width.max(1) as usize;
         let rows = pixels.len().div_ceil(width);
+        // 囲みがあれば、映した先の四角の外は塗らない。
+        let height = rows as f64;
+        let [lo, hi] = match area {
+            Some(area) => match area.bounds() {
+                Some([a, b]) => {
+                    let at = [a, b, [a[0], b[1]], [b[0], a[1]]].map(|p| pose.screen(p));
+                    [f64::min as fn(f64, f64) -> f64, f64::max].map(|pick| {
+                        [0, 1].map(|i| at[1..].iter().fold(at[0][i], |v, p| pick(v, p[i])))
+                    })
+                }
+                None => return,
+            },
+            None => [[0.; 2], [width as f64, height]],
+        };
+        let columns = (lo[0].floor().max(0.) as usize)..(hi[0].ceil().max(0.) as usize).min(width);
+        let lines = (lo[1].floor().max(0.) as usize)..(hi[1].ceil().max(0.) as usize).min(rows);
+        if lines.is_empty() || columns.is_empty() {
+            return;
+        }
         let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
-        let band = rows.div_ceil(workers).max(1);
+        let band = lines.len().div_ceil(workers);
+        let used = (lines.end * width).min(pixels.len());
         std::thread::scope(|s| {
-            for (n, part) in pixels.chunks_mut(band * width).enumerate() {
+            let parts = pixels[lines.start * width..used].chunks_mut(band * width);
+            for (n, part) in parts.enumerate() {
+                let (columns, top) = (columns.clone(), lines.start + n * band);
                 s.spawn(move || {
-                    for (i, p) in part.iter_mut().enumerate() {
-                        *p = self.pixel(
-                            (i % width) as u32,
-                            (n * band + i / width) as u32,
-                            pose,
-                            area,
-                        );
+                    for (i, line) in part.chunks_mut(width).enumerate() {
+                        let end = columns.end.min(line.len());
+                        for (x, p) in line[..end].iter_mut().enumerate().skip(columns.start) {
+                            *p = self.pixel(x as u32, (top + i) as u32, pose, area);
+                        }
                     }
                 });
             }
@@ -142,6 +162,14 @@ impl Gradient {
         if !(px.is_finite() && py.is_finite()) {
             return [0; 4];
         }
+        let cover = match area {
+            Some(mask) if px >= 0. && py >= 0. => mask.at(px as u32, py as u32),
+            Some(_) => 0,
+            None => 255,
+        };
+        if cover == 0 {
+            return [0; 4];
+        }
         let [[x, y], [u, v]] = self.ends;
         let (dx, dy) = (u - x, v - y);
         let inv = 1. / (dx * dx + dy * dy).max(1e-12);
@@ -151,18 +179,11 @@ impl Gradient {
         } else {
             (a * dx + b * dy) * inv
         };
-        let mut c = self.band[(t.clamp(0., 1.) * BAND as f64).round() as usize];
-        if let Some(mask) = area {
-            let inside = px >= 0. && py >= 0.;
-            c[3] *= if inside {
-                mask.at(px as u32, py as u32) as f32 / 255.
-            } else {
-                0.
-            };
-        }
+        let mut c = self.band[(t.clamp(0., 1.) * BAND as f64 + 0.5) as usize];
+        c[3] *= cover as f32 / 255.;
         // 隣り合う画素に量子化の誤差を散らす。時刻で変えない。
-        let noise =
-            (52.9829189 * (0.06711056 * col as f64 + 0.00583715 * row as f64).fract()).fract();
+        let rest = |v: f64| v - v as i64 as f64;
+        let noise = rest(52.9829189 * rest(0.06711056 * col as f64 + 0.00583715 * row as f64));
         c.map(|v| (f64::from(v) + noise) as u8)
     }
 }

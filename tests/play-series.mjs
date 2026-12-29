@@ -19,9 +19,9 @@ export function report({setup,fps,frames,expected}) {
  return {rows,summary:fps+' fps　提示 '+shown.length+' / '+expected+'　落ち '+(expected-shown.length),ok:shown.length>=2};
 }
 
-export async function playSeries(run){
+export async function playSeries(run,work){
  let failed=false;
- for(const [id,name] of Object.entries({layers:'4K 8枚中2枚',objects:'立体50個',copies:'格子状の複製1000個'})){
+ for(const [id,name] of Object.entries(work?{work:work.split(/[\\/]/).pop()}:{layers:'4K 8枚中2枚',objects:'立体50個',copies:'格子状の複製1000個'})){
   console.log('\n### '+name);
   try{
    const {rows,summary,ok}=report(await run(id));
