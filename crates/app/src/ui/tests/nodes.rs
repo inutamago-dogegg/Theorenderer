@@ -471,6 +471,158 @@ mod arrangement {
         cache.into_frame().unwrap()
     }
     #[test]
+    fn combine_boxes_resize_undo_and_export_the_saved_shape() {
+        let path = root();
+        let state = p0::screen_state();
+        let mut h = Harness::builder()
+            .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+                state.clone(),
+            ))
+            .with_size(vec2(1280., 800.))
+            .with_theme(Theme::Light)
+            .with_context_setup(style)
+            .build_ui_state(
+                studio_ui,
+                Studio::new(path.join("config"), path.join("projects"), Some(state)),
+            );
+        h.state_mut().capture_location = true;
+        h.step();
+        click(&mut h, "新しい作品");
+        wait(&mut h, |s| s.form.pending.is_none());
+        h.state_mut().width = 320;
+        h.state_mut().height = 180;
+        click(&mut h, "「作品1」を作成");
+        wait(&mut h, |s| s.doc.is_some());
+        let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/modeling");
+        fs::create_dir_all(&out).unwrap();
+        let bounds = Rect::from_min_size(Pos2::ZERO, vec2(1280., 800.));
+        command(&mut h, "箱を追加");
+        let other = doc(&h).selection()[0];
+        command(&mut h, "箱を追加");
+        let id = doc(&h).selection()[0];
+        assert_ne!(id, other);
+        click(&mut h, "形");
+        reveal(&mut h, "相手の形", bounds);
+        click(&mut h, "相手の形");
+        h.query_all_by_label("箱").last().unwrap().click();
+        h.run_steps(4);
+        reveal(&mut h, "合わせる", bounds);
+        click(&mut h, "合わせる");
+        let f = frame(doc(&h).displayed());
+        let node = placement::generator(&f, id).unwrap();
+        assert_eq!(
+            placement::value(&f, node, "operand"),
+            Some(&Value::Ref(Some(other)))
+        );
+        let ready = |s: &Studio| {
+            let d = s.doc.as_ref().unwrap();
+            !d.refresh
+                && d.state
+                    .scene
+                    .current_scene(frame(d.displayed()).render_stamp())
+                    .is_some()
+        };
+        wait(&mut h, ready);
+        let width = |h: &H| {
+            let f = frame(doc(h).displayed());
+            let scene = doc(h).state.scene.current_scene(f.render_stamp()).unwrap();
+            assert!(scene.bounds(other).is_none());
+            let (lo, hi) = scene.bounds(id).unwrap();
+            hi.x - lo.x
+        };
+        let original = width(&h);
+        reveal(&mut h, "幅", bounds);
+        let at = h
+            .get_by_role_and_label(accesskit::Role::SpinButton, "幅")
+            .rect()
+            .center();
+        super::super::motion::drag(&mut h, at, at + vec2(32., 0.));
+        wait(&mut h, ready);
+        let changed = width(&h);
+        assert!(changed > original);
+        ctrl(&mut h, Key::Z);
+        wait(&mut h, ready);
+        assert_eq!(width(&h), original);
+        ctrl(&mut h, Key::Y);
+        ctrl(&mut h, Key::S);
+        wait(&mut h, ready);
+        idle(&mut h);
+        assert_eq!(width(&h), changed);
+        // 相手が消えて計算できない寸法は、前の絵にも保存済みの作品にも上書きしない。
+        let valid = frame(doc(&h).displayed()).render_stamp();
+        let dir = doc(&h).path.clone();
+        h.state_mut()
+            .doc
+            .as_mut()
+            .unwrap()
+            .apply_ops(vec![theo_core::Op::Set(
+                other.at("visible"),
+                Value::Bool(false),
+            )]);
+        ctrl(&mut h, Key::S);
+        wait(&mut h, |s| {
+            let d = s.doc.as_ref().unwrap();
+            !d.refresh && !d.waiting() && d.error.contains("形の足し引きを止めました")
+        });
+        assert!(doc(&h).state.scene.current_scene(valid).is_some());
+        assert_ne!(
+            placement::value(&frame(&storage::open(&dir).unwrap()), other, "visible"),
+            Some(&Value::Bool(false))
+        );
+        ctrl(&mut h, Key::Z);
+        wait(&mut h, ready);
+        assert_eq!(width(&h), changed);
+        for size in [vec2(1280., 800.), vec2(860., 600.)] {
+            h.set_size(size);
+            h.run_steps(4);
+            let bounds = Rect::from_min_size(Pos2::ZERO, size);
+            reveal(&mut h, "合わせる", bounds);
+            wait(&mut h, ready);
+            assert!(bounds.contains_rect(h.get_by_label("合わせる").rect()));
+            drain(&h);
+            h.render()
+                .unwrap()
+                .save(out.join(format!("combine-{}x{}.png", size.x, size.y)))
+                .unwrap();
+        }
+        h.set_size(vec2(1280., 800.));
+        h.run_steps(4);
+        ctrl(&mut h, Key::S);
+        idle(&mut h);
+        let dir = doc(&h).path.clone();
+        let saved = storage::open(&dir).unwrap();
+        let saved_frame = frame(&saved);
+        assert_eq!(
+            placement::value(&saved_frame, node, "combine"),
+            Some(&Value::Choice("union".into()))
+        );
+        assert_eq!(
+            placement::value(&saved_frame, id, "size"),
+            placement::value(&frame(doc(&h).displayed()), id, "size")
+        );
+        let pixels = h
+            .state()
+            .gpu
+            .as_ref()
+            .unwrap()
+            .renderer
+            .frame(&saved, 0.)
+            .unwrap();
+        click(&mut h, "書き出す");
+        click(&mut h, "書き出す");
+        wait(&mut h, |s| {
+            s.doc.as_ref().unwrap().export.label() != "書き出し中"
+        });
+        assert_eq!(doc(&h).export.label(), "書き出し完了");
+        assert_eq!(
+            image::open(crate::ui::tests::exported_still(&dir))
+                .unwrap()
+                .into_rgba8()
+                .into_raw(),
+            pixels
+        );
+    }
+    #[test]
     fn push_a_face_on_the_picture_and_export_the_saved_shape() {
         let path = root();
         let state = p0::screen_state();

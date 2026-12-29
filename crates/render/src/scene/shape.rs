@@ -67,7 +67,7 @@ fn mesh(name: &str, radius: f32) -> Vec<Vertex> {
         }
     } else {
         let radial = |u: f32| {
-            if u.abs() == 1. && matches!(name, "cylinder" | "cone") {
+            if u.abs() == 1. {
                 Vec3::Z
             } else {
                 Vec3::new((u * TAU).sin(), 0., (u * TAU).cos())
@@ -75,12 +75,20 @@ fn mesh(name: &str, radius: f32) -> Vec<Vertex> {
         };
         match name {
             "sphere" => grid(48, 24, &|u, v| {
+                if v == 0. || v == 1. {
+                    let n = Vec3::Y * (2. * v - 1.);
+                    return (n * 0.5, n);
+                }
                 let (y, r) = ((v - 0.5) * PI).sin_cos();
                 let n = radial(u) * r + Vec3::Y * y;
                 (n * 0.5, n)
             }),
             "torus" => grid(48, 16, &|u, v| {
-                let (y, r) = (v * TAU).sin_cos();
+                let (y, r) = if v == 1. {
+                    (0., 1.)
+                } else {
+                    (v * TAU).sin_cos()
+                };
                 let n = radial(u) * r + Vec3::Y * y;
                 (radial(u) * 0.375 + n * 0.125, n)
             }),

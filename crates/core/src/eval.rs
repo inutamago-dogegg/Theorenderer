@@ -37,6 +37,10 @@ impl PartialEq for Stamp {
     }
 }
 impl Project {
+    /// 画面の計算が今の編集に対するものか、作品を複製せずに調べる。
+    pub fn render_stamp(&self) -> u64 {
+        self.stamp.serial
+    }
     pub(crate) fn touch(&mut self, dirty: Option<Vec<Addr>>) {
         self.stamp = Stamp {
             previous: self.stamp.serial,
