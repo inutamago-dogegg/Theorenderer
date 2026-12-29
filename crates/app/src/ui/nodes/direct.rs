@@ -62,8 +62,22 @@ impl Selection {
             }
             let [x, y, z] = pose.offset.map(|v| v as f32);
             let pos = if id.0 == Kind::Layer {
+                let origin = f
+                    .copy_layers
+                    .get(&(id, pose.slot))
+                    .map_or(origin, |v| vec2(v[0] as f32, v[1] as f32));
                 image.min + (origin + vec2(x, y)) * scale
             } else if let Some(m) = projection {
+                let world = |rows: &[[f64; 4]; 4]| {
+                    glam::Mat4::from_cols_array_2d(&rows.map(|r| r.map(|v| v as f32))).transpose()
+                };
+                let m = match (
+                    f.transforms.get(&id),
+                    f.copy_transforms.get(&(id, pose.slot)),
+                ) {
+                    (Some(now), Some(then)) => m * world(now).inverse() * world(then),
+                    _ => m,
+                };
                 let q = m * glam::Vec4::new(x, z, y, 1.);
                 if q.w <= 0. {
                     continue;

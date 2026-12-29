@@ -1,5 +1,7 @@
 //! 列の先頭を動かしても、生成元の原点から数えた場所は変えない。
+mod outline;
 use crate::{Frame, Id, Kind, Value};
+pub use outline::Outline;
 use std::{collections::BTreeMap, f64::consts::TAU};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -7,6 +9,9 @@ pub struct CopyPose {
     pub slot: i64,
     pub offset: [f64; 3],
     pub angle: f64,
+    pub scale: f64,
+    pub alpha: f64,
+    pub delay: f64,
     pub color: Option<[f64; 4]>,
 }
 pub fn value<'a>(f: &'a Frame, id: Id, name: &str) -> Option<&'a Value> {
@@ -67,6 +72,29 @@ fn layout_poses(f: &Frame, node: Id, count: i64, min_step: Option<f64>) -> Vec<C
         Some(Value::Choice(x)) => x.as_str(),
         _ => "curve",
     };
+    let surface = (layout == "surface").then_some(node).and_then(|node| {
+        let source = generator(f, value(f, node, "scatterFace")?.id()?)?;
+        let shape = f.outlines.get(&source)?;
+        if shape.faces.is_empty() {
+            return None;
+        }
+        let mut total = 0.;
+        let areas = shape
+            .faces
+            .iter()
+            .map(|face| {
+                let [[x, y], [u, v], [a, b]] = face.map(|j| shape.points[j]);
+                total += ((u - x) * (b - y) - (v - y) * (a - x)).abs();
+                total
+            })
+            .collect::<Vec<_>>();
+        let height = if matches!(value(f,source,"form"), Some(Value::Choice(s)) if s == "solid") {
+            number(f, source, "length")
+        } else {
+            0.
+        };
+        Some((shape, areas, total, height, number(f, source, "thickness")))
+    });
     let changes = fixes(f, node);
     let follow = value(f, node, "followPath") == Some(&Value::Bool(true));
     let seed = match value(f, node, "seed") {
@@ -79,6 +107,7 @@ fn layout_poses(f: &Frame, node: Id, count: i64, min_step: Option<f64>) -> Vec<C
         .map(|slot| {
             let t = slot as f64;
             let (x, y, a) = match layout {
+                "surface" => (0., 0., 0.),
                 "grid" => (
                     slot.rem_euclid(cols) as f64 * step,
                     slot.div_euclid(cols) as f64 * step,
@@ -96,16 +125,36 @@ fn layout_poses(f: &Frame, node: Id, count: i64, min_step: Option<f64>) -> Vec<C
                 _ => (step * t, 0., 0.),
             };
             let mut state = (slot as u64) ^ seed ^ node.1.rotate_left(32);
-            let mut jitter = || {
+            let mut random = || {
                 state = state.wrapping_add(0x9e3779b97f4a7c15);
                 let mut z = state;
                 z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
                 z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
-                ((z ^ (z >> 31)) as f64 / u64::MAX as f64 - 0.5) * 2. * spread
+                (z ^ (z >> 31)) as f64 / u64::MAX as f64
             };
-            let mut offset = [x + jitter(), y + jitter(), 0.];
+            let mut offset = if let Some((shape, areas, total, height, radius)) = &surface {
+                let pick = random() * total;
+                let i = areas
+                    .partition_point(|area| *area < pick)
+                    .min(areas.len() - 1);
+                let [a, b, c] = shape.faces[i].map(|k| shape.points[k]);
+                let t = random().sqrt();
+                let u = random();
+                let point =
+                    |k: usize| (a[k] * (1. - t) + (b[k] * (1. - u) + c[k] * u) * t) * radius;
+                [point(0), point(1), *height]
+            } else {
+                let mut jitter = || (random() - 0.5) * 2. * spread;
+                [x + jitter(), y + jitter(), 0.]
+            };
             let mut color = None;
+            let mut angle = turn + if follow { a } else { 0. };
+            let (mut scale, mut alpha, mut delay) = (1., 1., 0.);
             if let Some(&id) = changes.get(&slot) {
+                angle += number(f, id, "copyTurn").to_radians();
+                scale = (number(f, id, "copyScale") / 100.).clamp(0., 10.);
+                alpha = (number(f, id, "copyAlpha") / 100.).clamp(0., 1.);
+                delay = number(f, id, "copyDelay");
                 for (v, k) in offset.iter_mut().zip(["shiftX", "shiftY", "lift"]) {
                     *v += number(f, id, k)
                 }
@@ -118,7 +167,10 @@ fn layout_poses(f: &Frame, node: Id, count: i64, min_step: Option<f64>) -> Vec<C
             CopyPose {
                 slot,
                 offset,
-                angle: turn + if follow { a } else { 0. },
+                angle,
+                scale,
+                alpha,
+                delay,
                 color,
             }
         })
