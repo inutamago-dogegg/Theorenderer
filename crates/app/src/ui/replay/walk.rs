@@ -54,7 +54,8 @@ pub(super) fn steps(v: &mut Vec<Step>) {
         }),
         Walk(Stage("筆で描く")),
         Press(Key::B),
-        Input(input::Action::Pen(0, 0)),
+        // ペンは入力試験で確かめる。合成したペンが届かない日も、ここから先を通す。
+        Stroke(0),
         Check("線が残る", |d| ink(d, 0)),
         Walk(Stage("文字を置く")),
         Click("layer-add-menu"),

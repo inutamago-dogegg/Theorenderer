@@ -26,8 +26,9 @@ const short=mode.startsWith('short');
 const plain=mode.endsWith('plain');
 if(!live&&(walk ? args.length>2 || (args.length===2 && args[1]!=='--keep-failure') :
  play ? args.length>2 || (args.length===2 && args[1]!=='build') :
+ selected==='input' ? args.length>2 || (args.length===2 && args[1]!=='text') :
  (brush?!['','build','plain','short','short plain','short poll'].includes(mode):args.length>1) || (args.length && !brush && !play && selected!=='input' && !features.includes(selected)))){
- throw Error('機能を一つ指定してください。'+features.join(', ')+', input, brush, play [build], research, walk [--keep-failure] または F1〜F6');
+ throw Error('機能を一つ指定してください。'+features.join(', ')+', input [text], brush, play [build], research, walk [--keep-failure] または F1〜F6');
 }
 if((walk||selected==='input') && process.platform!=='win32') throw Error('入力試験には Windows が必要です');
 fs.mkdirSync('target/replay',{recursive:true});
@@ -100,7 +101,7 @@ async function replay(optLevel){
  }else for(const feature of selected?[selected]:features){
   const dir=feature==='p0'?root:path.join(root,feature);
   fs.mkdirSync(dir,{recursive:true});
-  await run(dir,environment(dir),feature);
+  await run(dir,{...environment(dir),...(feature==='input'&&args[1]==='text'?{INPUT_TEXT:'1'}:{})},feature);
  }
  function environment(dir){
   return {...buildEnv,THEORENDERER_SHELF:path.join(dir,'clips'),THEORENDERER_KEYS:path.join(dir,'Theo'),

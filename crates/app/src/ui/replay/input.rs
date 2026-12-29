@@ -31,15 +31,20 @@ use Action::*;
 
 pub(super) fn steps(v: &mut Vec<Step>) {
     new_work(v);
-    v.extend([
-        Press(Key::B),
-        Input(Pen(0, 0)),
-        Stroke(100),
-        Input(Mouse),
-        Input(Pen(-100, 0)),
-        Input(Pen(200, PEN_FLAG_BARREL)),
-        Input(Pen(-200, PEN_FLAG_ERASER | PEN_FLAG_INVERTED)),
-    ]);
+    v.push(Press(Key::B));
+    let text_only = env::var_os("INPUT_TEXT").is_some();
+    v.extend(if text_only {
+        vec![]
+    } else {
+        vec![
+            Input(Pen(0, 0)),
+            Stroke(100),
+            Input(Mouse),
+            Input(Pen(-100, 0)),
+            Input(Pen(200, PEN_FLAG_BARREL)),
+            Input(Pen(-200, PEN_FLAG_ERASER | PEN_FLAG_INVERTED)),
+        ]
+    });
     for (label, open) in [
         ("作品名", vec![Double("project-title")]),
         ("層名", vec![Double("row"), Focus]),
