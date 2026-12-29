@@ -126,6 +126,10 @@ impl Selection {
                 [delta.x / scale, delta.y / scale, 0.]
             };
             let node = placement::generator(f, id).unwrap();
+            if id.0 == Kind::Layer && placement::text_unit(f, node).is_some() {
+                letters::move_letter(d, id, slot, movement);
+                return;
+            }
             let old = placement::fixes(f, node).get(&slot).copied();
             let changes = ["shiftX", "shiftY", "lift"]
                 .into_iter()

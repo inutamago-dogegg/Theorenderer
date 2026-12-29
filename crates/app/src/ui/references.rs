@@ -144,9 +144,7 @@ pub(super) fn register(r: &mut Registry) {
         key: Some(KeyboardShortcut::new(Modifiers::NONE, Key::F2)),
         run: |d| {
             let s = &mut d.state.references;
-            if s.reading.is_none()
-                && s.rename.is_none()
-                && !s.search.comparing()
+            if s.can_rename(d.editor.project())
                 && let Some(id) = s.current
                 && let Ok(i) = d.editor.project().item(id)
                 && !storage::clips::missing(i)
@@ -162,6 +160,50 @@ pub(super) fn register(r: &mut Registry) {
         key: Some(KeyboardShortcut::new(Modifiers::NONE, Key::Num2)),
         run: toggle,
     });
+}
+impl State {
+    pub(super) fn can_rename(&self, p: &Project) -> bool {
+        self.reading.is_none()
+            && self.rename.is_none()
+            && !self.search.comparing()
+            && self
+                .current
+                .is_some_and(|id| p.item(id).is_ok_and(|i| !storage::clips::missing(i)))
+    }
+    fn visibility(&mut self, id: String, show: bool) {
+        self.pending.push_back(media::visibility(id, show));
+    }
+}
+const HIDE: &str = "棚から隠す";
+const RESTORE: &str = "棚に戻す";
+pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
+    if d.screen_id() != "references" {
+        return;
+    }
+    let s = &d.state.references;
+    find::search_choices(out);
+    if let Some(Ok(list)) = &s.shelf {
+        for item in &list.items {
+            let title = item
+                .title
+                .as_deref()
+                .filter(|v| !v.is_empty())
+                .unwrap_or("名前のない資料");
+            let show = item.removed;
+            let id = item.id.clone();
+            out.run(
+                &format!("{}　{}", if show { RESTORE } else { HIDE }, title),
+                "資料 shelf",
+                move |d| d.state.references.visibility(id, show),
+            );
+        }
+    }
+    if s.reading.is_none() && s.current.is_some() && s.frame.is_some() {
+        if let Some(i) = s.current.and_then(|id| d.editor.project().item(id).ok()) {
+            board::search_choices(s, i, out);
+        }
+        study::search_choices(s, out);
+    }
 }
 pub(super) fn escape(d: &mut Doc) {
     let s = &mut d.state.references;
@@ -1118,7 +1160,7 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
         {
             shown.insert(id.clone());
             hit.context_menu(|ui| {
-                if ui.button("棚から隠す").clicked() {
+                if ui.button(HIDE).clicked() {
                     s.pending.push_back(media::visibility(id, false));
                     ui.close();
                 }
@@ -1212,15 +1254,13 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                         if let Some(V::Time(t)) = n.values.get("start") {
                             label.push_str(&format!("　{:.3} 秒", t.seconds()));
                         }
-                        if expanded
+                        let editing = expanded
                             && s.writing
                             && s.draft.source == Some(n.id)
                             && !s.search.comparing()
                             && song.is_none()
-                            && s.draft.memo == text(n, "memo")
-                        {
-                            label.insert_str(0, "選択中　");
-                        } else if !text(n, "memo").is_empty() {
+                            && s.draft.memo == text(n, "memo");
+                        if !editing && !text(n, "memo").is_empty() {
                             label.push('　');
                             label.push_str(text(n, "memo"));
                         }
@@ -1228,11 +1268,17 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                             let [r, g, b, _] = c.map(|x| (x * 255.).round() as u8);
                             ui.colored_label(Color32::from_rgb(r, g, b), "■");
                         }
-                        ui.add(
+                        let spoken = editing.then(|| format!("選択中　{label}"));
+                        let record = ui.add(
                             Button::new(label)
                                 .selected(s.draft.source == Some(n.id))
                                 .wrap(),
-                        )
+                        );
+                        if let Some(name) = spoken {
+                            ui.ctx()
+                                .accesskit_node_builder(record.id, |n| n.set_label(name));
+                        }
+                        record
                     })
                     .inner;
                 #[cfg(feature = "replay")]
@@ -1658,11 +1704,7 @@ fn shared(
         }
         response.context_menu(|ui| {
             if ui
-                .button(if item.removed {
-                    "棚に戻す"
-                } else {
-                    "棚から隠す"
-                })
+                .button(if item.removed { RESTORE } else { HIDE })
                 .clicked()
             {
                 s.pending

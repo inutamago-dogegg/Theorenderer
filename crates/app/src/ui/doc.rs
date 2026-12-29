@@ -109,6 +109,7 @@ pub(super) struct Doc {
     pub refresh: bool,
     pub hand: bool,
     pub painting: bool,
+    priority: Option<theo_core::priority::Drawing>,
     pub rect: Rect,
     #[cfg(test)]
     pub tools_rect: Rect,
@@ -228,6 +229,7 @@ impl Doc {
             refresh: true,
             hand,
             painting: false,
+            priority: None,
             rect: Rect::NOTHING,
             #[cfg(test)]
             tools_rect: Rect::NOTHING,
@@ -406,6 +408,7 @@ impl Doc {
         self.finish_vector();
         if self.painting {
             self.painting = false;
+            self.priority = None;
             if self.editor.finish(false) > 0 {
                 self.changed()
             }
@@ -745,6 +748,7 @@ impl Doc {
             self.needs_write = true;
         }
         self.painting = false;
+        self.priority = None;
         self.refresh = true;
     }
     pub fn body(&mut self, ui: &mut Ui) {
@@ -1228,20 +1232,51 @@ impl Doc {
             painter.circle_stroke(pos, radius, Stroke::new(3., Color32::BLACK));
             painter.circle_stroke(pos, radius, Stroke::new(1., Color32::WHITE));
         }
-        let point = || {
-            let p = self.editor.project();
+        let point = |doc: &Self, at| {
+            let p = doc.editor.project();
             motion::layer_point(
                 p,
-                &p.layers()[self.selected_index()],
-                (source - image.min) / zoom,
+                &p.layers()[doc.selected_index()],
+                (mode.point(image, at) - image.min) / zoom,
             )
         };
         #[cfg(all(feature = "replay", not(feature = "brush-plain")))]
         let _pen = super::replay::brush::timer(0);
         #[cfg(all(feature = "replay", not(feature = "brush-plain")))]
         let was_painting = self.painting;
-        if inside && pressed && !self.panning && image.contains(pos) {
-            let point = point();
+        let mut first = pos;
+        let mut moves = Vec::new();
+        if pressed || self.painting {
+            ui.input(|i| {
+                let mut active = self.painting;
+                for event in &i.events {
+                    match event {
+                        Event::PointerButton {
+                            button: PointerButton::Primary,
+                            pos: at,
+                            pressed: true,
+                            ..
+                        } => {
+                            first = *at;
+                            active = true;
+                        }
+                        Event::PointerButton {
+                            button: PointerButton::Primary,
+                            pos: at,
+                            pressed: false,
+                            ..
+                        } if active => {
+                            moves.push(*at);
+                            break;
+                        }
+                        Event::PointerMoved(at) if active => moves.push(*at),
+                        _ => {}
+                    }
+                }
+            });
+        }
+        if inside && pressed && !self.panning && image.contains(first) {
+            let point = point(self, first);
             self.commit_name();
             let l = &self.editor.project().layers()[self.selected_index()];
             if !l.visible {
@@ -1250,12 +1285,14 @@ impl Doc {
                 self.error = format!("「{}」は非表示です。", l.name);
                 return;
             }
+            let priority = theo_core::priority::drawing();
             match if self.state.drawing.mode == "grid" {
                 self.editor.begin_grid(point)
             } else {
                 self.editor.begin_pressure(point, self.pressure)
             } {
                 Ok(()) => {
+                    self.priority = Some(priority);
                     self.painting = true;
                     self.stroke_write = Some(self.now());
                     self.stroke_saved = false;
@@ -1264,28 +1301,46 @@ impl Doc {
                 }
                 Err(e) => self.error = e.into(),
             }
-        } else if self.painting && pointer.is_some() && delta != Vec2::ZERO {
-            if let Err(e) = self.editor.pen_sample(
-                point(),
-                self.pressure,
-                0.,
-                delta.length() / zoom / (ui.input(|i| i.stable_dt).max(0.001) * 1000.),
-            ) {
-                self.error = e.into()
+        }
+        #[cfg(all(feature = "replay", not(feature = "brush-plain")))]
+        let moved = !moves.is_empty() || delta != Vec2::ZERO;
+        let mut previous = if pressed { first } else { pos - delta };
+        if self.painting {
+            if moves.is_empty() && !pressed && pointer.is_some() && delta != Vec2::ZERO {
+                moves.push(pos);
             }
-            self.refresh = true;
+            moves.dedup();
+            if moves.first() == Some(&previous) {
+                moves.remove(0);
+            }
+            let dt = ui.input(|i| i.stable_dt).max(0.001) * 1000. / moves.len().max(1) as f32;
+            for at in moves {
+                let sample = point(self, at);
+                if let Err(e) = self.editor.pen_sample(
+                    sample,
+                    self.pressure,
+                    0.,
+                    at.distance(previous) / zoom / dt,
+                ) {
+                    self.error = e.into();
+                    break;
+                }
+                previous = at;
+                self.refresh = true;
+            }
         }
         if !down {
             self.pressure = None;
             if self.painting {
                 self.painting = false;
+                self.priority = None;
                 if self.editor.finish(false) > 0 {
                     self.changed()
                 }
             }
         }
         #[cfg(all(feature = "replay", not(feature = "brush-plain")))]
-        if was_painting != self.painting || (self.painting && delta != Vec2::ZERO) {
+        if was_painting != self.painting || (self.painting && moved) {
             super::replay::brush::accepted();
         }
         if self.refresh {
@@ -1381,6 +1436,9 @@ impl Doc {
             && let Some(ids) = scene::pivot::layers(self)
         {
             scene::pivot::switch(self, ui, &ids);
+        }
+        if self.screen_id() == "canvas" && scene::drawing_effects(self, ui) {
+            return;
         }
         if self.state.motion.open {
             motion::target(self, ui);

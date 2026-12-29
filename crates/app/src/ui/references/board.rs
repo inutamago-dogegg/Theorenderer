@@ -32,6 +32,94 @@ pub(super) fn swatch(d: &mut Doc, ui: &mut Ui, c: [f64; 4]) {
         });
     }
 }
+const OUTLINES: [(bool, &str); 2] = [(false, "四角で囲む"), (true, "自由に囲む")];
+
+#[derive(Clone, Copy)]
+enum Clip {
+    Play,
+    Previous,
+    Next,
+    Start,
+    End,
+    Still,
+}
+fn clip_actions(playing: bool) -> [(&'static str, Clip); 6] {
+    use Clip::*;
+    [
+        (if playing { "一時停止" } else { "再生" }, Play),
+        ("前のコマ", Previous),
+        ("次のコマ", Next),
+        ("ここから", Start),
+        ("ここまで", End),
+        ("この瞬間", Still),
+    ]
+}
+fn clip_action(s: &mut State, action: Clip, sequence: bool) {
+    let Some(f) = &s.frame else { return };
+    match action {
+        Clip::Play => {
+            s.play = !s.play;
+            if s.play && (f.time >= f.duration || (!sequence && f.time + f.interval >= f.duration))
+            {
+                s.at = 0.;
+            }
+        }
+        Clip::Previous | Clip::Next => {
+            s.play = false;
+            s.step = if matches!(action, Clip::Previous) {
+                -1
+            } else {
+                1
+            };
+        }
+        Clip::Start => {
+            s.draft.start = Some(f.time);
+            s.draft.end = None;
+        }
+        Clip::End => {
+            s.play = false;
+            s.draft.end = Some(f.time);
+        }
+        Clip::Still => {
+            s.play = false;
+            s.draft.start = Some(f.time);
+            s.draft.end = Some(f.time);
+        }
+    }
+}
+pub(super) fn search_choices(s: &State, i: &Item, out: &mut commands::Choices) {
+    if s.frame.as_ref().is_some_and(|f| f.duration > 0.) {
+        let sequence = text(i, "type") == "sequence";
+        for (label, action) in clip_actions(s.play) {
+            out.selected(&format!("資料　{label}"), "動画 clip", move |d| {
+                clip_action(&mut d.state.references, action, sequence)
+            });
+        }
+    }
+
+    for (free, label) in OUTLINES {
+        out.selected(label, "資料 範囲", move |d| {
+            d.state.references.free = free
+        });
+    }
+    if s.compare == 2 {
+        out.selected("資料を隠す", "overlay", |d| {
+            let s = &mut d.state.references;
+            s.hide_overlay = !s.hide_overlay;
+        });
+        out.edit("資料の濃さ", "opacity", |d, ui, focus| {
+            ui.label("濃さ");
+            let r = ui.add(
+                DragValue::new(d.state.references.opacity.get_or_insert(135))
+                    .range(0..=255)
+                    .update_while_editing(false),
+            );
+            if focus {
+                r.request_focus()
+            }
+        });
+    }
+}
 pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui, below: bool) {
     media::update(d, s, i, ui);
     let mut record = false;
@@ -43,7 +131,7 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui, below: boo
                 "四角で囲む"
             },
             |ui| {
-                for (free, label) in [(false, "四角で囲む"), (true, "自由に囲む")] {
+                for (free, label) in OUTLINES {
                     if ui.choose(&mut s.free, free, label).clicked() {
                         ui.close();
                     }
@@ -284,40 +372,21 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui, below: boo
         }
     }
     if f.duration > 0. {
+        let mut picked = None;
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .button(if s.play { "一時停止" } else { "再生" })
-                .clicked()
-            {
-                s.play = !s.play;
-                if s.play
-                    && (f.time >= f.duration
-                        || (text(i, "type") != "sequence" && f.time + f.interval >= f.duration))
-                {
-                    s.at = 0.;
+            for (label, action) in clip_actions(s.play) {
+                if matches!(action, Clip::Start) {
+                    ui.label(format!("{:.3} 秒", f.time));
                 }
-            }
-            for (label, step) in [("前のコマ", -1), ("次のコマ", 1)] {
                 if ui.button(label).clicked() {
-                    s.play = false;
-                    s.step = step;
+                    picked = Some(action);
                 }
-            }
-            ui.label(format!("{:.3} 秒", f.time));
-            if ui.button("ここから").clicked() {
-                s.draft.start = Some(f.time);
-                s.draft.end = None
-            }
-            if ui.button("ここまで").clicked() {
-                s.play = false;
-                s.draft.end = Some(f.time)
-            }
-            if ui.button("この瞬間").clicked() {
-                s.play = false;
-                s.draft.start = Some(f.time);
-                s.draft.end = Some(f.time)
             }
         });
+        if let Some(action) = picked {
+            clip_action(s, action, text(i, "type") == "sequence");
+        }
+        let Some(f) = &s.frame else { return };
         let (line, t) = ui.allocate_exact_size(
             vec2(
                 ui.available_width(),
