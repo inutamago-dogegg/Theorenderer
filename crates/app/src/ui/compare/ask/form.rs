@@ -14,8 +14,20 @@ pub(super) struct Preview {
     attach: bool,
     error: Option<&'static str>,
     motion: bool,
+    selected: bool,
+    removed: bool,
     reference: Option<std::sync::Arc<image::RgbaImage>>,
     options: bool,
+}
+fn selected_shot(p: Project, ids: &[Object]) -> Option<Shot> {
+    let stage = p.selected_stage();
+    let time = p.workspace.time;
+    let (w, h) = p.stage_size(stage);
+    let rgba = render::Renderer::new()
+        .ok()?
+        .selected_frame(p, stage, time.into(), ids)
+        .ok()?;
+    reference_shot(&image::RgbaImage::from_raw(w, h, rgba)?)
 }
 fn reference_shot(pixels: &image::RgbaImage) -> Option<Shot> {
     use image::ImageEncoder;
@@ -166,6 +178,8 @@ impl Preview {
         let stage = p.selected_stage();
         let (scope, included) = targets;
         let pixels = references.and_then(|s| s.preview_pixels(p));
+        let selected = self.selected;
+        let options = self.options;
         if (!allowed && self.reference.is_none())
             || self
                 .reference
@@ -175,7 +189,12 @@ impl Preview {
                 *r != rev || *s != stage || (!self.motion && *t != p.workspace.time) || ids != scope
             })
         {
-            *self = Self::default();
+            *self = Self {
+                selected,
+                options,
+                removed: self.removed,
+                ..Default::default()
+            };
         }
         if !allowed && references.is_none() {
             return;
@@ -259,35 +278,53 @@ impl Preview {
                 ui.scroll_to_rect(preview.rect.union(remove.rect), Some(egui::Align::Center));
             }
             if remove.clicked() {
-                *self = Self::default();
+                self.remove();
             }
         } else {
             if let Some(error) = self.error {
                 ui.label(error);
+                if selected && ui.button("絵を外す").clicked() {
+                    self.remove();
+                    return;
+                }
             }
-            if !self.options && references.is_none() {
+            let prepare_selection = selected && self.key.is_none() && !self.removed;
+            if !prepare_selection && !self.options && references.is_none() {
                 return;
             }
-            let single = if references.is_some() {
+            let single = if prepare_selection {
+                true
+            } else if references.is_some() {
                 ui.add_enabled(pixels.is_some(), Button::new("今の資料の絵を添える"))
                     .clicked()
             } else {
                 ui.button("今の絵を添える").clicked()
             };
-            let motion = allowed && ui.button("動きのコマを添える").clicked();
+            let motion = !prepare_selection && allowed && ui.button("動きのコマを添える").clicked();
             if single || motion {
+                self.removed = false;
                 self.motion = motion;
+                let ids = (selected && single).then(|| {
+                    included
+                        .iter()
+                        .copied()
+                        .filter(|id| matches!(id.0, Kind::Layer | Kind::Object))
+                        .collect::<Vec<_>>()
+                });
                 let objects = motion.then(|| included.clone());
                 self.error = None;
                 let (tx, rx) = mpsc::channel();
                 self.key = Some((rev, stage, p.workspace.time, scope.clone()));
                 self.loading = Some(rx);
+                ui.ctx().request_repaint();
                 self.reference = if single { pixels.cloned() } else { None };
                 let reference = self.reference.clone();
                 let p = p.clone();
                 std::thread::spawn(move || {
                     let _ = tx.send(if let Some(pixels) = reference {
                         reference_shot(&pixels).ok_or(PREVIEW_FAILED)
+                    } else if let Some(ids) = ids {
+                        selected_shot(p, &ids).ok_or(PREVIEW_FAILED)
                     } else if let Some(objects) = objects {
                         let times = sheet::times(&p, &objects);
                         if times.len() < 2 {
@@ -301,6 +338,22 @@ impl Preview {
                 });
             }
         }
+    }
+
+    fn remove(&mut self) {
+        *self = Self {
+            selected: self.selected,
+            removed: true,
+            ..Default::default()
+        };
+    }
+
+    pub(super) fn close(&mut self) {
+        *self = Self {
+            selected: self.selected,
+            removed: self.removed,
+            ..Default::default()
+        };
     }
 }
 #[cfg(not(test))]
@@ -319,13 +372,23 @@ pub(super) struct CachedDraft {
     draft: ai::Draft,
 }
 impl Ask {
+    pub(in crate::ui) fn conversation(&self) -> Option<ai::Conversation> {
+        Some(match self.mode {
+            1 => ai::Conversation::New,
+            2 => ai::Conversation::Resume(self.thread.clone()?),
+            _ => ai::Conversation::Once,
+        })
+    }
+
     fn provider(&mut self) -> Option<Box<dyn Provider + Send>> {
+        let conversation = self.conversation()?;
         #[cfg(all(feature = "replay", not(test)))]
         if std::env::var_os("THEORENDERER_REPLAY").is_some() {
             return Some(Box::new(crate::ui::replay::compare::Reply));
         }
         #[cfg(test)]
         {
+            let _ = conversation;
             self.fake.take()
         }
         #[cfg(not(test))]
@@ -340,11 +403,7 @@ impl Ask {
             }
             Some(Box::new(ai::Codex {
                 connection: self.connection.clone()?,
-                conversation: match self.mode {
-                    1 => ai::Conversation::New,
-                    2 => ai::Conversation::Resume(self.thread.clone()?),
-                    _ => ai::Conversation::Once,
-                },
+                conversation,
             }))
         }
     }
@@ -461,15 +520,13 @@ impl Ask {
         // 作り方の返事には、送った一枚のほかに見せる絵がない。
         if let Some(path) = &self.latest
             && self.steps.is_none()
+            && let Some(texture) = thumbnail(ui, &mut self.thumbnails, path)
         {
-            // 絵が届く前から場所を取り、押そうとしたボタンを動かさない。
             let (w, h) = d.editor.project().size();
             let size = vec2(w as f32, h as f32);
             let size = size * (ui.available_width() / size.x).min(140. / size.y).min(1.);
             let (rect, preview) = ui.allocate_exact_size(size, Sense::hover());
-            if let Some(texture) = thumbnail(ui, &mut self.thumbnails, path) {
-                Image::new(texture).paint_at(ui, rect);
-            }
+            Image::new(texture).paint_at(ui, rect);
             #[cfg(feature = "replay")]
             crate::ui::replay::mark("返事の絵", &preview);
             let _ = preview;
@@ -704,6 +761,7 @@ impl Ask {
         });
         // 資料や確認済みの添付画像と、作品の表示用テクスチャを混ぜない。
         if d.screen_id() == "canvas"
+            && (self.mode != 2 || self.whole)
             && self.picture.ready.is_none()
             && let Some(texture) = d.texture
         {
@@ -732,6 +790,8 @@ impl Ask {
             ui.label(ai::NEED_RASTER);
         }
         let enabled = !unavailable
+            && self.picture.loading.is_none()
+            && !(self.picture.selected && self.picture.error.is_some())
             && (self.whole || !missing)
             && (!self.words.trim().is_empty() || steps)
             && !d.composing
@@ -945,7 +1005,16 @@ impl Ask {
             self.omitted.clear();
             self.hidden.clear();
         }
+        let selected = self.mode == 2 && !self.whole && d.screen_id() != "references";
+        if self.picture.selected != selected {
+            self.picture = Preview {
+                selected,
+                removed: self.picture.removed,
+                ..Default::default()
+            };
+        }
         self.picture.options = self.options;
+        let had_picture = self.picture.attach;
         self.picture.show(
             ui,
             p,
@@ -955,9 +1024,15 @@ impl Ask {
             (&scope, &draft.included),
         );
         // 確認した一枚が切り替わったコマで、別の依頼として送らない。
-        if send && steps != self.picture.steps {
+        if send
+            && (steps != self.picture.steps
+                || had_picture != self.picture.attach
+                || self.picture.loading.is_some()
+                || (selected && self.picture.error.is_some()))
+        {
             return;
         }
+        let mode = self.mode;
         if self.options {
             ui.horizontal_wrapped(|ui| {
                 ui.label("会話");
@@ -970,6 +1045,10 @@ impl Ask {
         }
         if self.mode == 2 {
             ui.weak("送る内容　前の会話を含む");
+        }
+        if self.mode != mode {
+            ui.ctx().request_repaint();
+            return;
         }
         if (self.words.trim().is_empty() && !self.picture.steps)
             || draft.included.is_subset(&self.omitted)

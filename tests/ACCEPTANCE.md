@@ -258,3 +258,7 @@ one_stroke_does_not_rewrite_the_whole_work は、一筆の控えと変えない�
 ### ペンと日本語入力
 
 - ペンの強弱と日本語変換中の操作は `ui/replay/input.rs` で確認する。筆の測定と同じ版で6欄の入力を確認し、試験窓を前面に出せない場合は理由を区別する。`brush-series.test.mjs` で95%点と最大の読み分け、`pen_keeps_a_corner_between_two_redraws` で描画間の折れ点を確認する。いずれも未実行。
+
+### 117　同じ会話で次の線だけを直す
+
+「AIに頼む」の form.rs が今の選択から送る絵と依頼を作る。ask.rs が返事の会話番号を保持し、送信時の依頼で案を作る。外部からの読み取りは outside/read.rs と outside/picture.rs。continue_with_the_new_layer_from_blank_to_export で画像、変更先、比較、取り消し、再開、書き出しを確かめる。未実行。
