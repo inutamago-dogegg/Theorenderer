@@ -60,7 +60,7 @@ pub(super) fn landscape() -> Project {
 #[test]
 fn search_opens_the_active_idea_menu_without_discarding_it() {
     let mut h = ready();
-    for query in ["案を比べる", "別の案を作る", "案を捨てる"] {
+    for query in ["案を比べる", "別の案を作る", "案の名前を変更"] {
         ctrl(&mut h, Key::K);
         h.event(Event::Text(query.into()));
         wait(&mut h, |s| s.command == query);

@@ -1294,8 +1294,16 @@ impl Studio {
                     });
                 }
                 if d.dirty {
-                    ui.label(RichText::new("●").color(WHITE).size(9.))
-                        .on_hover_text("未保存");
+                    let dot = ui
+                        .add(
+                            Label::new(RichText::new("●").color(WHITE).size(9.))
+                                .sense(Sense::click()),
+                        )
+                        .accessible_name("未保存")
+                        .on_hover_text("未保存　右クリックで保存した時点に戻す");
+                    if dot.secondary_clicked() && !d.waiting() {
+                        d.restore();
+                    }
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let search = ui.allocate_response(vec2(28., 26.), Sense::click());
@@ -1424,8 +1432,13 @@ impl Studio {
                         ui.add_space(10.);
                         ui.visuals_mut().override_text_color = Some(WHITE);
                         outside::arrival(d, ui);
-                        if d.outside.connected() {
-                            ui.label("接続中");
+                        if d.outside.connected()
+                            && ui
+                                .add(outside::status("接続中"))
+                                .on_hover_text("切断")
+                                .clicked()
+                        {
+                            d.outside.open = true;
                         }
                         if d.screen_id() != "references" {
                             motion::toggle(d, ui);
