@@ -997,6 +997,9 @@ impl Doc {
         if let Some(p) = &self.state.calculations.trial {
             return p;
         }
+        if let Some(p) = self.letter_preview() {
+            return p;
+        }
         self.state.preview.as_ref().map_or_else(
             || super::motion::pose(self).unwrap_or_else(|| self.editor.project()),
             |p| &p.project,

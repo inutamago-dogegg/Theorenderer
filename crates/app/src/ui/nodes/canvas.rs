@@ -109,7 +109,7 @@ fn search(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame, origin: P
                     && "棚に入れる".contains(&query)
                     && let Some(&id) = s.selected.first()
                 {
-                    if ui.selectable_label(true, "棚に入れる").clicked()
+                    if ui.choice(true, "棚に入れる").clicked()
                         || ui.input(|i| i.key_pressed(Key::Enter))
                     {
                         s.save = Some(id);

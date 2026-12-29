@@ -190,6 +190,7 @@ impl Doc {
             || p.layers().iter().any(geo::moving)
             || p.items(Kind::Paint).next().is_some()
             || self.previewing()
+            || self.editing_letters()
             || zoom <= 1.001
             || self.painting
             || !clip.is_positive()
@@ -507,7 +508,11 @@ impl Doc {
             })
     }
     pub(super) fn drawing_properties(&mut self, ui: &mut Ui) -> bool {
-        if self.face_properties(ui) || self.entering_title() {
+        if self.face_properties(ui) {
+            return true;
+        }
+        if self.entering_title() {
+            self.letter_settings(ui);
             return true;
         }
         let layer = &self.displayed().layers()[self.selected_index()];

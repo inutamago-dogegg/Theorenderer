@@ -353,9 +353,9 @@ impl State {
         if !drafts.is_empty() || !self.unfinished.is_empty() || !self.shelf_drafts.is_empty() {
             layout["referenceDrafts"] = serde_json::json!((
                 drafts,
-                self.unfinished,
-                self.shelf_drafts,
-                self.failed_notes
+                &self.unfinished,
+                &self.shelf_drafts,
+                &self.failed_notes
             ));
         }
     }

@@ -244,7 +244,7 @@ impl Ask {
             && !self.answer.is_empty()
             && let Some(stamp) = p.archive.file_stem().and_then(|s| s.to_str())
         {
-            layout["askPaste"] = serde_json::json!((stamp, self.answer));
+            layout["askPaste"] = serde_json::json!((stamp, &self.answer));
         } else if let Some((stamp, text)) = &self.paste_draft {
             layout["askPaste"] = serde_json::json!((stamp.to_string(), text));
         }

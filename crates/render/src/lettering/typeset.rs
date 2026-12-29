@@ -113,7 +113,7 @@ fn cells<'a>(v: &'a Values, s: &'a Settings) -> Vec<Cell<'a>> {
             bold: flag(v, "bold"),
         };
         let mut tracking = num(v, "tracking", 0.) as f32;
-        let mut shift = 0.;
+        let mut shift = num(v, "shift", 0.) as f32;
         for span in s.spans.iter().filter(|x| x.range.contains(&index)) {
             let st = &span.style;
             font = st.font.as_deref().unwrap_or(font);
@@ -262,6 +262,23 @@ impl Painter {
     }
 }
 pub(super) fn compose(v: &Values, dims: (u32, u32), s: &Settings) -> Vec<(Path, Glyph)> {
+    layout(v, dims, s, None)
+}
+
+pub fn letter_boxes(v: &Values, dims: (u32, u32)) -> Vec<[f32; 4]> {
+    let mut boxes = vec![];
+    if let Ok(s) = Settings::read(v) {
+        layout(v, dims, &s, Some(&mut boxes));
+    }
+    boxes
+}
+
+fn layout(
+    v: &Values,
+    dims: (u32, u32),
+    s: &Settings,
+    mut boxes: Option<&mut Vec<[f32; 4]>>,
+) -> Vec<(Path, Glyph)> {
     let vertical = flag(v, "vertical");
     let mut painter = Painter {
         dims,
@@ -295,59 +312,80 @@ pub(super) fn compose(v: &Values, dims: (u32, u32), s: &Settings) -> Vec<(Path, 
                     [x + u - offset, y + cross - shift]
                 }
             };
-            for (i, c) in row.iter().enumerate() {
-                let second = i > 0 && row[i - 1].pair;
-                let mut g = c.glyph;
-                g.p = point(positions[i - usize::from(second)], c.shift);
-                if second {
-                    g.p[0] += row[i - 1].glyph.size * 0.5
-                }
-                for ch in c
-                    .value
-                    .chars()
-                    .filter(|ch| !matches!(*ch, '\u{200d}' | '\u{fe0f}' | '\r'))
-                {
-                    painter.add(ch, c.font, g, c.pair || second);
-                }
-            }
-            if let Some(first) = row.first() {
-                for span in &s.spans {
-                    let Some(ruby) = span.style.ruby.as_deref() else {
-                        continue;
+            if let Some(out) = boxes.as_deref_mut() {
+                for (i, c) in row.iter().enumerate() {
+                    let second = i > 0 && row[i - 1].pair;
+                    let [mut a, b] = point(positions[i - usize::from(second)], c.shift);
+                    let size = c.glyph.size;
+                    if second {
+                        a += row[i - 1].glyph.size * 0.5;
+                    }
+                    let [w, h] = if vertical {
+                        [if second || c.pair { size * 0.5 } else { size }, size]
+                    } else {
+                        [c.advance.max(1.), size]
                     };
-                    let a = span.range.start.saturating_sub(first.index).min(row.len());
-                    let b = span.range.end.saturating_sub(first.index).min(row.len());
-                    if a >= b {
-                        continue;
+                    out.push([a, b, w, h]);
+                }
+                if rest.is_empty() && out.len() < all.len() {
+                    let [a, b] = point(positions[row.len()], 0.);
+                    out.push([a, b, base, base]);
+                }
+            } else {
+                for (i, c) in row.iter().enumerate() {
+                    let second = i > 0 && row[i - 1].pair;
+                    let mut g = c.glyph;
+                    g.p = point(positions[i - usize::from(second)], c.shift);
+                    if second {
+                        g.p[0] += row[i - 1].glyph.size * 0.5
                     }
-                    let n = characters(ruby).count();
-                    let part =
-                        |i: usize| (first.index + i - span.range.start) * n / span.range.len();
-                    let count = part(b) - part(a);
-                    if count == 0 {
-                        continue;
+                    for ch in c
+                        .value
+                        .chars()
+                        .filter(|ch| !matches!(*ch, '\u{200d}' | '\u{fe0f}' | '\r'))
+                    {
+                        painter.add(ch, c.font, g, c.pair || second);
                     }
-                    let width = positions[b] - positions[a];
-                    let c = &row[a];
-                    let size = (height * 0.45).min(width / count as f32);
-                    let start = positions[a] + (width - count as f32 * size) * 0.5;
-                    for (i, value) in characters(ruby).skip(part(a)).take(count).enumerate() {
-                        let p = point(
-                            start + i as f32 * size,
-                            c.shift + if vertical { height } else { size },
-                        );
-                        for ch in value.chars() {
-                            painter.add(
-                                ch,
-                                c.font,
-                                Glyph {
-                                    p,
-                                    size,
-                                    bold: false,
-                                    ..c.glyph
-                                },
-                                false,
-                            )
+                }
+                if let Some(first) = row.first() {
+                    for span in &s.spans {
+                        let Some(ruby) = span.style.ruby.as_deref() else {
+                            continue;
+                        };
+                        let a = span.range.start.saturating_sub(first.index).min(row.len());
+                        let b = span.range.end.saturating_sub(first.index).min(row.len());
+                        if a >= b {
+                            continue;
+                        }
+                        let n = characters(ruby).count();
+                        let part =
+                            |i: usize| (first.index + i - span.range.start) * n / span.range.len();
+                        let count = part(b) - part(a);
+                        if count == 0 {
+                            continue;
+                        }
+                        let width = positions[b] - positions[a];
+                        let c = &row[a];
+                        let size = (height * 0.45).min(width / count as f32);
+                        let start = positions[a] + (width - count as f32 * size) * 0.5;
+                        for (i, value) in characters(ruby).skip(part(a)).take(count).enumerate() {
+                            let p = point(
+                                start + i as f32 * size,
+                                c.shift + if vertical { height } else { size },
+                            );
+                            for ch in value.chars() {
+                                painter.add(
+                                    ch,
+                                    c.font,
+                                    Glyph {
+                                        p,
+                                        size,
+                                        bold: false,
+                                        ..c.glyph
+                                    },
+                                    false,
+                                )
+                            }
                         }
                     }
                 }

@@ -95,8 +95,8 @@ impl Doc {
         }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.;
-            ui.selectable_value(&mut s.enabled, false, "絵に描く");
-            ui.selectable_value(&mut s.enabled, true, "物に描く");
+            ui.choose(&mut s.enabled, false, "絵に描く");
+            ui.choose(&mut s.enabled, true, "物に描く");
         });
         if s.enabled {
             ui.menu_button("その他", |ui| {
@@ -117,7 +117,7 @@ impl Doc {
             self.state.drawing.surface.object == Some(id) && self.state.drawing.surface.enabled;
         ui.horizontal(|ui| {
             ui.add_space(24.);
-            let choose = ui.selectable_label(active, "物に描いた線").clicked();
+            let choose = ui.choice(active, "物に描いた線").clicked();
             let lost = !missing.is_empty()
                 && ui
                     .button("!")
@@ -313,10 +313,10 @@ impl Doc {
                 && prev != xy
             {
                 let a = Vec2::from(prev);
-                let b = Vec2::from(xy);
-                let steps = (b - a).length().ceil().clamp(1., 65536.) as usize;
+                let end = Vec2::from(xy);
+                let steps = (end - a).length().ceil().clamp(1., 65536.) as usize;
                 for k in 1..=steps {
-                    let q = <[f32; 2]>::from(a + (b - a) * (k as f32 / steps as f32));
+                    let q = <[f32; 2]>::from(a + (end - a) * (k as f32 / steps as f32));
                     if pose.touches(q) {
                         if s.preview.is_empty() {
                             s.preview.push(vec![]);
