@@ -528,7 +528,7 @@ fn import_picture(d: &mut Doc, path: PathBuf, action: jobs::Import, sky: bool) {
             return render::scene::check_environment(&bytes, hdr).map_err(|e| e.to_string());
         }
         if !render::scene::valid_image(&bytes) {
-            return Err("PNGかJPEGで保存し直してください。".into());
+            return Err("PNGかJPEGの画像に保存し直してください。".into());
         }
         Ok(())
     })

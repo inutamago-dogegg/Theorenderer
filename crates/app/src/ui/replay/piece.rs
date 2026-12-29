@@ -48,6 +48,8 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
                     steps.push(Press(key));
                 }
             }
+            // 描き上げた状態を、再生の計測で開けるように残す。
+            "保存" => steps.extend([Press(Key::S), Check("保存", |d| ready(d) && !d.dirty)]),
             "撮る" => steps.push(Shot(rest)),
             "落とす" => steps.push(Bring(rest)),
             "待つ" => steps.push(Check("描き終わり", |d| ready(d) && d.jobs.is_empty())),

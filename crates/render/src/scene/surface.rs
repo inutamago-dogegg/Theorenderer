@@ -58,6 +58,14 @@ fn meet(a: Area, b: Area) -> Area {
     let (x, y) = (a[0].max(b[0]), a[1].max(b[1]));
     [x, y, a[2].min(b[2]).max(x), a[3].min(b[3]).max(y)]
 }
+fn join(a: Area, b: Area) -> Area {
+    [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        a[2].max(b[2]),
+        a[3].max(b[3]),
+    ]
+}
 type Hit = (f32, Option<Vec3>);
 /// 範囲の外は、面が無いものとして扱う。
 struct Depth {
@@ -132,14 +140,7 @@ fn depth(
             .filter(|f| f.own)
             .map(|f| bounds(&f.corners, size))
             .filter(|a| a[0] < a[2] && a[1] < a[3])
-            .reduce(|a, b| {
-                [
-                    a[0].min(b[0]),
-                    a[1].min(b[1]),
-                    a[2].max(b[2]),
-                    a[3].max(b[3]),
-                ]
-            })
+            .reduce(join)
             .map_or([0; 4], |a| meet(a, within))
     });
     let width = (area[2] - area[0]) as usize;
@@ -324,7 +325,40 @@ fn project_in(
         return Ok(out);
     }
     let original = depth(scene, id, old, size, false, Some(ink));
-    let current = depth(scene, id, now, size, true, Some([0, 0, w, h]));
+    // 描いた所に掛かる面が、今どこに映るかだけを調べる。
+    let mut within: Option<Area> = None;
+    for (_, part) in scene.parts.iter().filter(|(obj, _)| *obj == id) {
+        for tri in part.mesh.as_chunks::<3>().0 {
+            let seen = |view: Mat4| {
+                let q = tri.map(|v| view * part.local * Vec3::from_slice(&v).extend(1.));
+                q.iter()
+                    .all(|p| p.w > 0.)
+                    .then(|| bounds(&q.map(|p| screen(p, w, h)), size))
+            };
+            let Some(from) = seen(old) else { continue };
+            // 面の端で隣の画素に掛かる分を足す。
+            let near = meet(
+                [
+                    from[0].saturating_sub(1),
+                    from[1].saturating_sub(1),
+                    from[2] + 1,
+                    from[3] + 1,
+                ],
+                ink,
+            );
+            if near[0] >= near[2] || near[1] >= near[3] {
+                continue;
+            }
+            let Some(a) = seen(now).filter(|a| a[0] < a[2] && a[1] < a[3]) else {
+                continue;
+            };
+            within = Some(within.map_or(a, |b| join(a, b)));
+        }
+    }
+    let Some(within) = within else {
+        return Ok(out);
+    };
+    let current = depth(scene, id, now, size, true, Some(within));
     let [l, t, r, b] = current.area;
     for y in t..b {
         for x in l..r {

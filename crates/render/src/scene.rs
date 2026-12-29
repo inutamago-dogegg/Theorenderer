@@ -841,12 +841,11 @@ fn draw(input: &crate::Input, g: &mut crate::Gpu, target: &wgpu::Texture) -> Res
             }
         }
     }
-    let queue = g.queue.clone();
     let painter = g.store(|gpu| Painter::prepare(gpu.device, gpu.queue));
     #[cfg(feature = "replay")]
     crate::brush::scene_ready(start);
     let output = painter.draw(&scene, w, h)?;
-    surface::material::apply(input, &scene, painter, &output, &queue)?;
+    surface::material::apply(input, &scene, painter, &output)?;
     let mut masks = Vec::new();
     for id in input
         .project
