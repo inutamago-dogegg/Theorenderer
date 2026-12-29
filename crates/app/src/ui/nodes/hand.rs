@@ -31,9 +31,9 @@ impl Draft {
     ) {
         ui.collapsing("今の絵で HLSL を試す", |ui| {
             ui.label(format!(
-                "入力 x = {input:.3}　画像と背景は今の絵、深度は 0.5 です。"
+                "入力 x = {input:.3}　画像と背景は今の絵、深度は 0.5"
             ));
-            ui.label("下書きと試し描きは作品に保存されません。");
+            ui.label("下書きと試し描きはこの画面だけ");
             ui.horizontal_wrapped(|ui| {
                 for (i, (name, _)) in EXAMPLES.iter().enumerate() {
                     ui.selectable_value(&mut self.selected, i, *name);
@@ -41,7 +41,7 @@ impl Draft {
             });
             let i = self.selected;
             if i == 2 {
-                ui.label("今の絵の不透明な部分すべてにかかります。");
+                ui.label("対象　今の絵の不透明な部分");
             }
             let editor = Id::unique(("nodes.hand", &f.project, id, i));
             self.examples[i].show(ui, p, f, input, editor, EXAMPLES[i].1);
@@ -87,9 +87,7 @@ impl Example {
                     self.error.clear();
                 }
                 Ok(Err(e)) => self.error = e.to_string(),
-                Err(_) => {
-                    self.error = "描けませんでした。関数を短くしてもう一度お試しください。".into()
-                }
+                Err(_) => self.error = "試し描きに失敗しました。".into(),
             }
         }
         if self.task.is_some() {
@@ -131,11 +129,7 @@ impl Example {
             }
         }
         if !self.error.is_empty() {
-            ui.colored_label(
-                ui.visuals().error_fg_color,
-                "試し描きに失敗しました。下書きは残っています。",
-            );
-            ui.label(&self.error);
+            ui.colored_label(ui.visuals().error_fg_color, self.error.as_str());
         }
         if let Some(t) = &self.picture {
             if self.changed

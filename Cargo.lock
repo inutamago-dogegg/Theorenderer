@@ -3919,6 +3919,7 @@ dependencies = [
  "theo-assist",
  "theo-core",
  "theo-media",
+ "theo-song",
  "theocore",
  "windows",
 ]

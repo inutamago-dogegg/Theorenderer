@@ -36,7 +36,7 @@ fn read_frame(path: &Path, size: (u32, u32)) -> io::Result<Vec<u8>> {
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
-                "「{}」を元の大きさで読み込めません。別の場所に移して再開すると、このコマを作り直せます。",
+                "「{}」を原寸で読み込めません。別の場所に移してから再開してください。",
                 path.file_name().unwrap_or_default().to_string_lossy()
             ),
         )),
@@ -122,7 +122,7 @@ impl Progress {
         if self.stop.load(Relaxed) {
             Err(io::Error::new(
                 io::ErrorKind::Interrupted,
-                "取りやめました。完成したコマは残っています。",
+                "完成したコマは保存先にあります。",
             ))
         } else {
             Ok(())
@@ -202,9 +202,7 @@ impl Plan {
             progress.check()?;
             let tmp = self.dir.join("変換中.mp4");
             if tmp.try_exists()? {
-                return Err(io::Error::other(
-                    "変換中.mp4 がすでにあります。別の場所に移してください。",
-                ));
+                return Err(io::Error::other("変換中.mp4 を別の場所に移してください。"));
             }
             let result = theo_media::movie(&tmp, size, opt.fps, self.count, |i| {
                 progress.check()?;

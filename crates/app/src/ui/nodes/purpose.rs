@@ -101,9 +101,9 @@ pub(super) fn bar(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) {
             });
             if !found {
                 ui.weak(if kind == K::Material {
-                    "先に物体に材質を付けます"
+                    "物体に材質を付ける"
                 } else {
-                    "先に物体を置きます"
+                    "物体を置く"
                 });
             }
         });
@@ -250,17 +250,15 @@ pub(super) fn editor(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame
     };
     if let Some(check) = s.checking.take() {
         if check.id != id || check.stamp != f.render_stamp() {
-            s.message = "作品が変わりました。下書きを残しました。もう一度反映してください。".into();
+            s.message = "作品が変わりました。もう一度反映してください。".into();
         } else if !check.time.compare(f.time).is_eq() {
-            s.message =
-                "時刻が変わりました。下書きを残しました。再生を止めてもう一度反映してください。"
-                    .into();
+            s.message = "時刻が変わりました。再生を止めてから反映してください。".into();
         } else if check.task.is_finished() {
             if check.task.join().unwrap_or(false) {
                 ch.ops.push(Op::Set(id.at("source"), V::Text(check.source)));
                 return true;
             }
-            s.message="つないだ先で使えない値です。絵と下書きを残しました。出力の範囲を確かめてください。".into();
+            s.message = "つないだ先の範囲に合わせて出力を直してください。".into();
         } else {
             ui.label("つないだ先の値を確かめています");
             if !ui.button("中止").clicked() {
@@ -315,11 +313,7 @@ pub(super) fn editor(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame
                                 task,
                             });
                         }
-                        Err(_) => {
-                            s.message =
-                                "計算を始められません。下書きを残しました。もう一度お試しください。"
-                                    .into()
-                        }
+                        Err(_) => s.message = "計算を始められません。".into(),
                     }
                 }
             }
@@ -336,10 +330,7 @@ pub(super) fn editor(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame
                     ui.label(format!("入力 {input:.3} → {v:.3}"));
                 }
                 Err(e) => {
-                    ui.colored_label(
-                        ui.visuals().error_fg_color,
-                        format!("{e}。絵はそのままです。下書きはこの画面に残ります。"),
-                    );
+                    ui.colored_label(ui.visuals().error_fg_color, e);
                 }
             }
         });

@@ -50,6 +50,8 @@ const RED: Color32 = Color32::from_rgb(206, 49, 29);
 const PAPER: Color32 = Color32::from_rgb(237, 234, 230);
 const PANEL: Color32 = Color32::from_rgb(212, 208, 200);
 fn setup() -> egui_wgpu::WgpuSetup {
+    #[cfg(test)]
+    render::wait_in_tests();
     let mut setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup.instance_descriptor.backends = render::BACKENDS;
     if render::warp_only() {
@@ -263,10 +265,11 @@ struct Gpu {
     renderer: render::Renderer,
 }
 impl Gpu {
-    fn image(&self, p: &Project, draft: bool, id: &mut Option<TextureId>) -> std::io::Result<()> {
-        let tex =
-            self.renderer
-                .screen_quality(p, p.selected_stage(), p.workspace.time.into(), draft)?;
+    fn image(&self, p: &Project, draft: bool, id: &mut Option<TextureId>) -> std::io::Result<bool> {
+        let Some(tex) = self.renderer.try_screen(p, draft) else {
+            return Ok(false);
+        };
+        let tex = tex?;
         let view = tex.create_view(&Default::default());
         let mut r = self.state.renderer.write();
         let f = wgpu::SamplerDescriptor {
@@ -284,7 +287,7 @@ impl Gpu {
         } else {
             *id = Some(r.register_native_texture_with_sampler_options(&self.state.device, &view, f))
         }
-        Ok(())
+        Ok(true)
     }
 }
 #[derive(PartialEq, Clone, Copy, Debug)]
@@ -850,7 +853,7 @@ impl Studio {
         if self.doc.is_some() {
             self.work(ui);
             if let Some(d) = &mut self.doc {
-                d.finish_sample(self.gpu.as_ref());
+                d.finish_sample(self.gpu.as_ref(), &ctx);
                 d.finish_field_drag(&ctx)
             }
         } else {
@@ -1114,17 +1117,23 @@ impl Studio {
             let mut texture = d.texture;
             let p = d.displayed();
             let preview = d.opacity.map(|v| p.preview_opacity(v));
-            if let Some(g) = &self.gpu
-                && let Err(e) = g.image(
+            let mut retry = false;
+            if let Some(g) = &self.gpu {
+                match g.image(
                     preview.as_ref().unwrap_or(p),
                     d.screen_id() == "scene" && d.previewing(),
                     &mut texture,
-                )
-            {
-                d.error = format!("作品を表示できません。{}", reason(&e))
+                ) {
+                    Ok(false) => {
+                        retry = true;
+                        ui.ctx().request_repaint();
+                    }
+                    Ok(true) => {}
+                    Err(e) => d.error = format!("作品を表示できません。{}", reason(&e)),
+                }
             }
             d.texture = texture;
-            d.refresh = false;
+            d.refresh = retry;
         }
         let mut home = false;
         let mut new = false;
@@ -1136,8 +1145,12 @@ impl Studio {
         if !d.solo {
             header(ui, |ui| {
                 if ui.available_width() < 700. && d.screen_id() == "references" {
-                    ui.spacing_mut().button_padding.x = 3.;
-                    ui.spacing_mut().item_spacing.x = 4.;
+                    ui.spacing_mut().button_padding.x = 2.;
+                    ui.spacing_mut().item_spacing.x = 2.;
+                    // 全角の字幅でも、作品名を挟む左右のボタンが重ならないようにする。
+                    if ui.available_width() < 640. {
+                        ui.style_mut().override_font_id = Some(FontId::proportional(10.));
+                    }
                 }
                 if dark_button(ui, "‹ 作品一覧").clicked() {
                     home = true

@@ -126,7 +126,10 @@ impl Draft {
             pictures: vec![],
         })
     }
-    pub fn prepare(mut self) -> Checked<Request> {
+    pub fn prepare(self) -> Checked<Request> {
+        self.prepare_with_notes(&[])
+    }
+    pub fn prepare_with_notes(mut self, notes: &[(Id, String)]) -> Checked<Request> {
         if self.words.trim().is_empty() {
             return Err("何を変えたいか書いてください。");
         }
@@ -183,6 +186,25 @@ impl Draft {
         }
         if mentions_hidden(&self.words) {
             return Err("依頼文に外した名前か文章が残っています。該当する部分を消してください。");
+        }
+        // 手入力の検査を終えてから、選んだ時と同じ本文だけを足す。
+        for (id, memo) in notes {
+            if id.0 != Kind::Note
+                || memo.trim().is_empty()
+                || !matches!(self.base.item(*id).ok().and_then(|n| n.values.get("memo")), Some(Value::Text(s)) if s == memo)
+            {
+                return Err("資料の言葉が変わりました。選び直してください。");
+            }
+            if contains_local_path(memo)
+                || hidden_names.iter().any(|name| memo.contains(name))
+                || self.base.items(Kind::Reference).any(|item| {
+                    matches!(item.values.get("name"), Some(Value::Text(s)) if !s.trim().is_empty() && memo.contains(s.trim()))
+                })
+            {
+                return Err("資料の言葉に名前かファイルの場所が含まれています。言葉を直すか、選択を外してください。");
+            }
+            self.words.push('\n');
+            self.words.push_str(memo);
         }
         let mut marks = Map::new();
         let mut data = vec![];

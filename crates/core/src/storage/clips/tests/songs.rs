@@ -46,8 +46,7 @@ fn existing_picture_and_its_notes_survive_adding_a_song() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn flac_original_round_trips_without_transcoding() -> Result<()> {
+fn silence() -> Vec<u8> {
     // 自作の無音16サンプル。STREAMINFO と固定値のフレームを一つずつ書く。
     let mut bytes = b"fLaC\x80\0\0\x22\0\x10\0\x10".to_vec();
     bytes.extend([0; 6]);
@@ -71,6 +70,12 @@ fn flac_original_round_trips_without_transcoding() -> Result<()> {
     }
     bytes.extend(frame);
     bytes.extend(crc.to_be_bytes());
+    bytes
+}
+
+#[test]
+fn flac_original_round_trips_without_transcoding() -> Result<()> {
+    let bytes = silence();
     let dir = scratch()?;
     let path = dir.0.join("input.flac");
     fs::write(&path, &bytes)?;
@@ -283,16 +288,24 @@ fn first_intervals_from_two_projects_stay_with_the_same_song() -> Result<()> {
 
 #[test]
 fn missing_original_is_reported_and_memo_remains_editable() -> Result<()> {
-    let (dir, p) = sample_song(37)?;
+    let (dir, p) = sample_song(43)?;
     let work = dir.0.join("work");
     save(&work, &p, Mode::Create, |_| Ok(()))?;
     let id = song::clip(p.item(R).unwrap()).unwrap();
     fs::remove_file(location()?.join(id).join("original.wav"))?;
     let mut e = Editor::new(open(&work)?);
     assert!(song::source(e.project().item(R).unwrap()).is_err());
+    // 照合記録のない旧い棚では、名前とサイズが同じでも復元しない。
+    let meta = location()?.join(id).join("clip.json");
+    let saved = fs::read(&meta)?;
+    let mut old: Json = serde_json::from_slice(&saved)?;
+    old["theorenderer"] = json!({});
+    fs::write(&meta, serde_json::to_vec(&old)?)?;
     let path = dir.0.join("input.wav");
-    fs::write(&path, wav(37))?;
+    fs::write(&path, wav(43))?;
     assert!(song::import(&mut e, &path, |_, _| true).is_err());
+    assert!(!location()?.join(id).join("original.wav").exists());
+    fs::write(meta, saved)?;
     e.manual(vec![Op::Set(N.at("memo"), Value::Text("追記".into()))])
         .map_err(Error::other)?;
     save(&work, e.project(), Mode::Save, |_| Ok(()))?;
@@ -346,4 +359,70 @@ fn earlier_picture_comes_back_and_the_song_stays() -> Result<()> {
     assert_eq!(label(e.project().item(id).unwrap(), "memo"), "雨の前");
     song::source(e.project().item(r).unwrap())?;
     save(&e, Mode::Save)
+}
+
+#[test]
+fn interrupted_song_can_be_added_without_disturbing_another_copy() -> Result<()> {
+    let dir = scratch()?;
+    let mut bytes = silence();
+    // STREAMINFO の後に空のパディングを追加し、別の試験と番号を分ける。
+    bytes[4] = 0;
+    bytes.splice(42..42, [0x81, 0, 0, 0]);
+    let path = dir.0.join("音.flac");
+    fs::write(&path, &bytes)?;
+    let root = location()?;
+    let id = key(&digest(&bytes));
+    let legacy = root.join(format!(".{id}.part"));
+    let pending = root.join(format!(".song-{id}.copy"));
+    fs::create_dir_all(&legacy)?;
+    fs::create_dir(&pending)?;
+    for folder in [&legacy, &pending] {
+        fs::write(folder.join("original.flac"), b"fLaC")?;
+    }
+    let lock = File::create_new(root.join(format!(".song-{id}.lock")))?;
+    lock.try_lock().map_err(Error::other)?;
+    let mut e = blank();
+    assert_eq!(
+        song::import(&mut e, &path, |_, _| true).unwrap_err().kind(),
+        ErrorKind::WouldBlock
+    );
+    assert_eq!(fs::read(pending.join("original.flac"))?, b"fLaC");
+    drop(lock);
+    let r = song::import(&mut e, &path, |_, _| true)?;
+    assert_eq!(song::clip(e.project().item(r).unwrap()), Some(id.as_str()));
+    assert_eq!(fs::read(root.join(id).join("original.flac"))?, bytes);
+    assert_eq!(fs::read(legacy.join("original.flac"))?, b"fLaC");
+    Ok(())
+}
+
+#[test]
+fn only_identical_audio_restores_the_original_and_keeps_the_interval() -> Result<()> {
+    let (dir, mut e) = song_editor(47)?;
+    e.manual(vec![
+        Op::Set(R.at("name"), Value::Text("窓の光".into())),
+        Op::Set(R.at("order"), Value::Int(8)),
+    ])
+    .map_err(Error::other)?;
+    split(e.project())?;
+    let before = e.project().clone();
+    let id = song::clip(before.item(R).unwrap()).unwrap();
+    let folder = location()?.join(id);
+    let info = fs::read(folder.join("clip.json"))?;
+    let original = folder.join("original.wav");
+    fs::remove_file(&original)?;
+    let path = dir.0.join("input.bin");
+    fs::write(&path, wav(48))?;
+    assert!(song::import_with_status(&mut e, &path, Some(R), |_, _| true).is_err());
+    assert!(!original.exists());
+    assert_eq!(e.project(), &before);
+    assert_eq!(fs::read(folder.join("clip.json"))?, info);
+    fs::write(&path, wav(47))?;
+    assert_eq!(song::import(&mut e, &path, |_, _| true)?, R);
+    assert_eq!(fs::read(original)?, wav(47));
+    assert_eq!(fs::read(folder.join("clip.json"))?, info);
+    assert_eq!(e.project(), &before);
+    let mut reopened = blank();
+    song::take(&mut reopened, id)?;
+    assert_eq!(reopened.project().item(N).unwrap(), before.item(N).unwrap());
+    Ok(())
 }
