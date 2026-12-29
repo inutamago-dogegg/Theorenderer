@@ -67,184 +67,198 @@ pub(super) fn edit(
     id: Obj,
     node: Obj,
     poses: &[CopyPose],
-    slot: &mut i64,
+    (slot, section): (&mut i64, Option<&str>),
 ) {
     let layout = choice(f, node, "layout");
     let count = poses.len();
     let start = poses[0].slot;
-    ui.strong("並べ方");
-    ui.vertical(|ui| {
-        ui.horizontal_wrapped(|ui| {
-            for (label, kind) in LAYOUTS {
-                if ui.choice(layout == kind, label).clicked() {
-                    set(d, node, "layout", Value::Choice(kind.into()))
+
+    if section.is_none() || section == Some("並べ方") {
+        ui.strong("並べ方");
+        ui.vertical(|ui| {
+            ui.horizontal_wrapped(|ui| {
+                for (label, kind) in LAYOUTS {
+                    if ui.choice(layout == kind, label).clicked() {
+                        set(d, node, "layout", Value::Choice(kind.into()))
+                    }
+                }
+            });
+            field(d, ui, f, node, "copies", "数");
+            ui.horizontal_wrapped(|ui| {
+                if count < 10000 && ui.button("先頭に追加").clicked() {
+                    change(
+                        d,
+                        vec![
+                            Op::Set(node.at("first"), Value::Int(start - 1)),
+                            Op::Set(node.at("copies"), Value::Number((count + 1) as f64)),
+                        ],
+                        false,
+                    )
+                }
+                if count > 1 && ui.button("末尾を減らす").clicked() {
+                    set(d, node, "copies", Value::Number((count - 1) as f64))
+                }
+            });
+            field(
+                d,
+                ui,
+                f,
+                node,
+                "spacing",
+                if id.0 == Kind::Object {
+                    "間隔 m"
+                } else {
+                    "間隔 px"
+                },
+            );
+            if layout == "curve" {
+                field(d, ui, f, node, "bend", "曲がり °")
+            }
+            if layout == "grid" {
+                field(d, ui, f, node, "columns", "列数")
+            }
+            field(d, ui, f, node, "turn", "向き °");
+            field(d, ui, f, node, "spread", "ばらつき");
+            if layout != "grid" {
+                let mut follow = value(f, node, "followPath") == Some(&Value::Bool(true));
+                if ui.checkbox(&mut follow, "道に沿う").changed() {
+                    set(d, node, "followPath", Value::Bool(follow))
                 }
             }
         });
-        field(d, ui, f, node, "copies", "数");
-        ui.horizontal_wrapped(|ui| {
-            if count < 10000 && ui.button("先頭に追加").clicked() {
-                change(
-                    d,
-                    vec![
-                        Op::Set(node.at("first"), Value::Int(start - 1)),
-                        Op::Set(node.at("copies"), Value::Number((count + 1) as f64)),
-                    ],
-                    false,
-                )
-            }
-            if count > 1 && ui.button("末尾を減らす").clicked() {
-                set(d, node, "copies", Value::Number((count - 1) as f64))
-            }
-        });
-        field(
-            d,
-            ui,
-            f,
-            node,
-            "spacing",
-            if id.0 == Kind::Object {
-                "間隔 m"
-            } else {
-                "間隔 px"
-            },
-        );
-        if layout == "curve" {
-            field(d, ui, f, node, "bend", "曲がり °")
-        }
-        if layout == "grid" {
-            field(d, ui, f, node, "columns", "列数")
-        }
-        field(d, ui, f, node, "turn", "向き °");
-        field(d, ui, f, node, "spread", "ばらつき");
-        if layout != "grid" {
-            let mut follow = value(f, node, "followPath") == Some(&Value::Bool(true));
-            if ui.checkbox(&mut follow, "道に沿う").changed() {
-                set(d, node, "followPath", Value::Bool(follow))
-            }
-        }
-    });
-    if id.0 == Kind::Layer {
-        ui.vertical(|ui| {
-            ui.label("列の起点");
-            if let Some(Value::Color(c)) = value(f, id, "color") {
-                let mut rgb = c.map(|x| x as f32);
-                ui.horizontal(|ui| {
-                    ui.add_sized([84., 21.], eframe::egui::Label::new("全体の色"));
-                    if crate::ui::widgets::swatch(ui, "全体の色", &mut rgb).changed() {
-                        set(d, id, "color", Value::Color(rgb.map(f64::from)))
-                    }
-                });
-            }
-            field(d, ui, f, id, "position.x", "左右");
-            field(d, ui, f, id, "position.y", "上下");
-        });
-    }
-    let fixes = placement::fixes(f, node);
-    ui.separator();
-    ui.vertical(|ui| {
-        ui.strong("一つだけ直す");
-        let mut index = *slot - start + 1;
-        ui.horizontal(|ui| {
-            ui.add_sized([84., 21.], eframe::egui::Label::new("何番目"));
-            if ui
-                .add(crate::ui::widgets::number(
-                    "何番目",
-                    DragValue::new(&mut index)
-                        .range(1..=count as i64)
-                        .suffix(" 番目"),
-                ))
-                .changed()
-            {
-                *slot = start + index - 1
-            }
-        });
-        if ui.button("最後を選ぶ").clicked() {
-            *slot = start + count as i64 - 1
-        }
-        let old = fixes.get(slot).copied();
-        let mut change = |key: &str, v: Value, drag: bool| {
-            let mut changes = vec![(key, v)];
-            if key == "color" {
-                changes.push(("tinted", Value::Bool(true)))
-            }
-            let ops = direct::adjustment(d, f, node, *slot, changes);
-            if drag {
-                d.preview_ops(ops)
-            } else {
-                d.apply_ops(ops)
-            }
-        };
-        for (key, label) in [
-            ("shiftX", "左右"),
-            (
-                "shiftY",
-                if id.0 == Kind::Object {
-                    "奥行き"
-                } else {
-                    "上下"
-                },
-            ),
-            ("lift", "高さ"),
-        ] {
-            if key == "lift" && id.0 == Kind::Layer {
-                continue;
-            }
-            let mut x = old.map_or(0., |i| number(f, i, key));
-            let r = ui
-                .horizontal(|ui| {
-                    ui.add_sized([84., 21.], eframe::egui::Label::new(label));
-                    ui.add(crate::ui::widgets::number(
-                        label,
-                        DragValue::new(&mut x).speed(if id.0 == Kind::Layer { 1. } else { 0.01 }),
-                    ))
-                })
-                .inner;
-            if r.changed() && !ui.input(|i| i.key_pressed(Key::Escape)) {
-                change(key, Value::Number(x), r.dragged())
-            }
-        }
-        let pose = &poses[(*slot - start) as usize];
-        let mut rgb = pose
-            .color
-            .unwrap_or_else(|| match value(f, id, "color") {
-                Some(Value::Color(c)) => *c,
-                _ if !matches!(choice(f, node, "form"), "" | "original") => [0.13, 0.24, 0.32, 1.],
-                _ => [1.; 4],
-            })
-            .map(|v| v as f32);
-        ui.horizontal(|ui| {
-            ui.add_sized([84., 21.], eframe::egui::Label::new("色"));
-            if crate::ui::widgets::swatch(ui, "色", &mut rgb).changed() {
-                change("color", Value::Color(rgb.map(f64::from)), false)
-            }
-        });
-        if ui.button("朱色").clicked() {
-            change("color", Value::Color([0.92, 0.07, 0.018, 1.]), false)
-        }
-        if let Some(i) = old
-            && ui.button("直しを外す").clicked()
-        {
-            d.apply_ops(vec![Op::Remove(i)])
-        }
-    });
-    for (&missing, &fix) in &fixes {
-        if !(start..start + count as i64).contains(&missing) {
-            ui.push_id(fix, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(format!("行き先がない直し　元の{}番目", missing - start + 1));
-                    if ui
-                        .add_enabled(
-                            !fixes.contains_key(slot),
-                            eframe::egui::Button::new("選んだものに付け直す"),
-                        )
-                        .clicked()
-                    {
-                        set(d, fix, "element", Value::Element(node, slot.to_string()))
-                    }
-                });
+        if id.0 == Kind::Layer {
+            ui.vertical(|ui| {
+                ui.label("列の起点");
+                if let Some(Value::Color(c)) = value(f, id, "color") {
+                    let mut rgb = c.map(|x| x as f32);
+                    ui.horizontal(|ui| {
+                        ui.add_sized([84., 21.], eframe::egui::Label::new("全体の色"));
+                        if crate::ui::widgets::swatch(ui, "全体の色", &mut rgb).changed() {
+                            set(d, id, "color", Value::Color(rgb.map(f64::from)))
+                        }
+                    });
+                }
+                field(d, ui, f, id, "position.x", "左右");
+                field(d, ui, f, id, "position.y", "上下");
             });
         }
+    }
+    if section.is_none() || section == Some("一つだけ直す") {
+        let fixes = placement::fixes(f, node);
+        ui.separator();
+        ui.vertical(|ui| {
+            ui.strong("一つだけ直す");
+            let mut index = *slot - start + 1;
+            ui.horizontal(|ui| {
+                ui.add_sized([84., 21.], eframe::egui::Label::new("何番目"));
+                if ui
+                    .add(crate::ui::widgets::number(
+                        "何番目",
+                        DragValue::new(&mut index)
+                            .range(1..=count as i64)
+                            .suffix(" 番目"),
+                    ))
+                    .changed()
+                {
+                    *slot = start + index - 1
+                }
+            });
+            if ui.button("最後を選ぶ").clicked() {
+                *slot = start + count as i64 - 1
+            }
+            let old = fixes.get(slot).copied();
+            let mut change = |key: &str, v: Value, drag: bool| {
+                let mut changes = vec![(key, v)];
+                if key == "color" {
+                    changes.push(("tinted", Value::Bool(true)))
+                }
+                let ops = direct::adjustment(d, f, node, *slot, changes);
+                if drag {
+                    d.preview_ops(ops)
+                } else {
+                    d.apply_ops(ops)
+                }
+            };
+            for (key, label) in [
+                ("shiftX", "左右"),
+                (
+                    "shiftY",
+                    if id.0 == Kind::Object {
+                        "奥行き"
+                    } else {
+                        "上下"
+                    },
+                ),
+                ("lift", "高さ"),
+            ] {
+                if key == "lift" && id.0 == Kind::Layer {
+                    continue;
+                }
+                let mut x = old.map_or(0., |i| number(f, i, key));
+                let r = ui
+                    .horizontal(|ui| {
+                        ui.add_sized([84., 21.], eframe::egui::Label::new(label));
+                        ui.add(crate::ui::widgets::number(
+                            label,
+                            DragValue::new(&mut x).speed(if id.0 == Kind::Layer {
+                                1.
+                            } else {
+                                0.01
+                            }),
+                        ))
+                    })
+                    .inner;
+                if r.changed() && !ui.input(|i| i.key_pressed(Key::Escape)) {
+                    change(key, Value::Number(x), r.dragged())
+                }
+            }
+            let pose = &poses[(*slot - start) as usize];
+            let mut rgb = pose
+                .color
+                .unwrap_or_else(|| match value(f, id, "color") {
+                    Some(Value::Color(c)) => *c,
+                    _ if !matches!(choice(f, node, "form"), "" | "original") => {
+                        [0.13, 0.24, 0.32, 1.]
+                    }
+                    _ => [1.; 4],
+                })
+                .map(|v| v as f32);
+            ui.horizontal(|ui| {
+                ui.add_sized([84., 21.], eframe::egui::Label::new("色"));
+                if crate::ui::widgets::swatch(ui, "色", &mut rgb).changed() {
+                    change("color", Value::Color(rgb.map(f64::from)), false)
+                }
+            });
+            if ui.button("朱色").clicked() {
+                change("color", Value::Color([0.92, 0.07, 0.018, 1.]), false)
+            }
+            if let Some(i) = old
+                && ui.button("直しを外す").clicked()
+            {
+                d.apply_ops(vec![Op::Remove(i)])
+            }
+        });
+        for (&missing, &fix) in &fixes {
+            if !(start..start + count as i64).contains(&missing) {
+                ui.push_id(fix, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(format!("行き先がない直し　元の{}番目", missing - start + 1));
+                        if ui
+                            .add_enabled(
+                                !fixes.contains_key(slot),
+                                eframe::egui::Button::new("選んだものに付け直す"),
+                            )
+                            .clicked()
+                        {
+                            set(d, fix, "element", Value::Element(node, slot.to_string()))
+                        }
+                    });
+                });
+            }
+        }
+    }
+    if section.is_some_and(|name| name != "並べた物の形") {
+        return;
     }
     ui.separator();
     ui.strong("形");

@@ -410,7 +410,9 @@ impl Studio {
             }
             for (index, row) in self.bindings.rows().iter().enumerate() {
                 let id = row.id.as_str();
-                if id == "compare.discard" && d.state.compare.current(d.editor.project()).is_none()
+                if !references::available(d, id)
+                    || id == "compare.discard"
+                        && d.state.compare.current(d.editor.project()).is_none()
                     || matches!(id, "compare.menu" | "compare.overlay")
                         && !d.state.compare.has_variant()
                     || id == "references.rename"
@@ -442,7 +444,8 @@ impl Studio {
                         "compare.discard" => "案を削除",
                         "compare.menu" => "捨てる 先頭に固定 写しを作る 案の名前を変更",
                         "references.add" => "画像・動画・曲を選ぶ",
-                        "undo" => "取消 戻る もとにもどす undo",
+                        "undo" => "取消 戻す 戻る もとにもどす undo",
+                        "eraser" => "消す",
                         "redo" => "やり直し",
                         _ => "",
                     }
@@ -557,7 +560,22 @@ impl Studio {
         for (i, item) in local.0.iter().enumerate() {
             add(Local(i), &item.name, "", &item.words);
         }
-        list.sort_by_key(|(act, name, _, _, _)| {
+        #[cfg(test)]
+        if query.is_empty() {
+            for (i, item) in local.0.iter().enumerate() {
+                assert!(
+                    !item.name.trim().is_empty()
+                        && list.iter().any(
+                            |(action, name, _, _, enabled)| matches!(action,Local(j) if *j==i)
+                                && *enabled
+                                && *name == item.name
+                        ),
+                    "検索にない操作: {}",
+                    item.name
+                );
+            }
+        }
+        list.sort_by_cached_key(|(act, name, _, _, _)| {
             let selected = match act {
                 Local(i) => local.0[*i].selection,
                 Layer(_) | Lock | RenameLayer | Drive(..) | Wave(..) | Delete | Toggle
@@ -568,10 +586,30 @@ impl Studio {
                 ),
                 _ => false,
             };
+            let normalized = normalize(name);
+            // 「線」で「直線」のように、名前の半分以上が一致する道具も近い物として扱う。
+            // ほかの操作は含めない。「捨てる」で案をすぐ捨てず、案のメニューを開く。
+            let rank = if query.is_empty() || normalized == query {
+                0
+            } else if normalized.starts_with(&query) {
+                1
+            } else if query.chars().count() * 2 >= normalized.chars().count()
+                && normalized.contains(&query)
+                && REG.tools.iter().any(|t| t.name == name)
+            {
+                2
+            } else {
+                3
+            };
             (
                 recent.iter().position(|n| n == name).unwrap_or(usize::MAX),
+                rank,
                 !selected,
             )
+        });
+        #[cfg(test)]
+        SEARCH_ROWS.with(|rows| {
+            *rows.borrow_mut() = list.iter().map(|(_, name, _, _, _)| name.clone()).collect()
         });
         if list.is_empty() {
             ui.label(format!("「{}」に一致する操作はありません", self.command));
@@ -842,6 +880,10 @@ pub(super) fn focus_field(response: &Response) {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static SEARCH_ROWS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 fn normalize(s: &str) -> String {
     s.to_lowercase()
         .chars()

@@ -2281,6 +2281,76 @@ fn every_registered_tool_is_reachable_from_search() {
     }
 }
 
+#[test]
+fn common_words_find_the_intended_action_in_the_first_three() {
+    use theo_core::{Content, Id, Kind, Layer, Op, Value};
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let stage = d.editor.project().selected_stage();
+    let id = Id(Kind::Layer, 2);
+    d.apply_ops(vec![
+        Op::Layer(
+            Box::new(Layer::screen(2, stage, "題字".into(), Content::Text)),
+            1,
+        ),
+        Op::Set(id.at("text"), Value::Text("雨上がり".into())),
+    ]);
+    d.editor.workspace().selected = 2;
+    d.state.motion.open = true;
+    ctrl(&mut h, Key::K);
+    for (word, want) in [
+        ("線", "直線"),
+        ("太さ", "ブラシの太さ"),
+        ("色", "色を選ぶ"),
+        ("消す", "消しゴム"),
+        ("戻す", "戻す"),
+        ("書き出す", "書き出す"),
+        ("文字", "文字"),
+        ("縦書き", "縦書き"),
+        ("影", "影"),
+        ("光", "光を重ねる"),
+        ("火花", sparks::NAMES[0]),
+        ("コマ", "前のコマ"),
+        ("繰り返し", "区間を繰り返す"),
+        ("資料", "資料を開く・閉じる"),
+        ("比べる", "案を比べる"),
+        ("直線", "直線"),
+        ("楕円", "楕円"),
+        ("全体を表示", "全体を表示"),
+        ("手ぶれ補正", "手ぶれ補正"),
+        ("長方形", "長方形"),
+    ] {
+        h.state_mut().command = word.into();
+        h.step();
+        commands::SEARCH_ROWS.with(|rows| {
+            let rows = rows.borrow();
+            assert!(
+                rows.iter().take(3).any(|name| name.contains(want)),
+                "{word} → {want}: {:?}",
+                rows.iter().take(3).collect::<Vec<_>>()
+            );
+        });
+    }
+}
+
+#[test]
+fn all_registered_commands_have_searchable_names_and_bindings() {
+    let mut h = ready();
+    ctrl(&mut h, Key::K);
+    let rows = h.state().bindings.rows();
+    for (id, name) in REG
+        .commands
+        .iter()
+        .map(|c| (c.id, c.name))
+        .chain(REG.tools.iter().map(|t| (t.id, t.name)))
+    {
+        let mut hits = rows.iter().filter(|r| r.id == id);
+        let row = hits.next().unwrap_or_else(|| panic!("検索に未登録: {id}"));
+        assert!(hits.next().is_none(), "重複: {id}");
+        assert!(!name.trim().is_empty() && row.name == name, "操作名: {id}");
+    }
+}
+
 // メニューを開かずに重ね方を変え、続けて筆の値をキーボードだけで入力する。
 #[test]
 fn apply_blend_and_type_brush_setting_from_search() {

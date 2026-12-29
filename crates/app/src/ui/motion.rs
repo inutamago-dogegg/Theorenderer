@@ -279,19 +279,23 @@ pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
             graph(m, i);
         });
     }
-    out.run("区間を繰り返す", "loop ループ", |d| {
-        let len = duration(d.editor.project());
-        let m = &mut d.state.motion;
-        m.range = if m.range.is_some() {
-            None
-        } else {
-            Some([0., len])
-        };
-        m.anchor = None;
-        m.open = true;
-        graph(m, 0);
-        m.options = true;
-    });
+    out.run(
+        "区間を繰り返す",
+        "loop ループ 繰り返し",
+        |d| {
+            let len = duration(d.editor.project());
+            let m = &mut d.state.motion;
+            m.range = if m.range.is_some() {
+                None
+            } else {
+                Some([0., len])
+            };
+            m.anchor = None;
+            m.open = true;
+            graph(m, 0);
+            m.options = true;
+        },
+    );
     for (name, key) in [
         ("長さと繰り返し", ""),
         ("長さ", "duration"),
