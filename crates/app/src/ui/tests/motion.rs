@@ -1437,3 +1437,110 @@ fn end_matches_the_last_exported_frame() {
         h.get_by_label("31 枚");
     }
 }
+
+#[test]
+fn switch_shape_on_a_frame_keep_the_path_and_export() {
+    use theo_core::Key as Point;
+    let path = root();
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/looks");
+    fs::create_dir_all(&out).unwrap();
+    let id = Target(Kind::Object, 1);
+    let x = id.at("position.x");
+    let shape = id.at("shape");
+    for (w, height) in [(1280., 800.), (860., 600.)] {
+        let state = p0::screen_state();
+        let mut app = Studio::new(
+            path.join(format!("config{w}")),
+            path.clone(),
+            Some(state.clone()),
+        );
+        let dir = path.join(format!("入れ替え{w}"));
+        let mut d = Doc::new(
+            dir.clone(),
+            Project::new("入れ替え".into(), 160, 100).unwrap(),
+            false,
+        );
+        let stage = d.editor.project().selected_stage();
+        ball_scene(&mut d, id, stage);
+        d.editor
+            .manual(vec![
+                Op::PutKey(Point::new(0, x.clone(), 0.0.into(), Value::Number(-1.))),
+                Op::PutKey(Point::new(0, x.clone(), 1.0.into(), Value::Number(1.))),
+            ])
+            .unwrap();
+        storage::Writer::new(dir.clone())
+            .submit(d.editor.project(), Mode::Create)
+            .recv()
+            .unwrap()
+            .unwrap();
+        app.open(dir);
+        app.doc.as_mut().unwrap().select([id]);
+        let mut h = Harness::builder()
+            .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+                state.clone(),
+            ))
+            .with_theme(Theme::Light)
+            .with_context_setup(style)
+            .with_size(vec2(w, height))
+            .build_ui_state(studio_ui, app);
+        h.step();
+        click(&mut h, "タイムライン");
+        click(&mut h, "キーとポーズ");
+        click(&mut h, "姿勢を残す");
+        let d = h.state_mut().doc.as_mut().unwrap();
+        d.apply_ops(vec![Op::Set(shape.clone(), Value::Choice("box".into()))]);
+        crate::ui::motion::seek(d, 0.5);
+        d.saved_at = "2026/01/01 09:00".into();
+        h.step();
+        click(&mut h, "見た目を替える");
+        let button = h.get_by_label("閉をこのコマから").rect();
+        assert!(
+            button.left() >= 0.
+                && button.right() <= w
+                && button.bottom() <= height
+                && button.top() >= 0.
+        );
+        h.hover_at(button.center());
+        h.step();
+        drain(&h);
+        h.render()
+            .unwrap()
+            .save(out.join(format!("looks-{w}.png")))
+            .unwrap();
+        click(&mut h, "閉をこのコマから");
+        let p = doc(&h).editor.project();
+        assert_eq!(
+            p.animated_at(&shape, 0.49.into()).unwrap(),
+            Value::Choice("box".into())
+        );
+        assert_eq!(
+            p.animated_at(&shape, 0.5.into()).unwrap(),
+            Value::Choice("sphere".into()),
+            "{}",
+            doc(&h).error
+        );
+        if w < 1000. {
+            continue;
+        }
+        assert_eq!(p.animated_at(&x, 0.75.into()).unwrap(), Value::Number(0.5));
+        let renderer = render::Renderer::new().unwrap();
+        let expected = renderer.frame(p, 0.5).unwrap();
+        let d = h.state_mut().doc.as_mut().unwrap();
+        d.editor.undo();
+        assert!(d.editor.project().keys(&shape).is_empty());
+        assert_ne!(renderer.frame(d.editor.project(), 0.5).unwrap(), expected);
+        d.editor.redo();
+        d.changed();
+        drawing::save_for_reopen(&mut h);
+        let saved = storage::open(&doc(&h).path).unwrap();
+        let png = render::png(&saved, 0.5).unwrap();
+        assert!(
+            image::load_from_memory(&png)
+                .unwrap()
+                .into_rgba8()
+                .into_raw()
+                == expected
+        );
+        check_motion_variant(&mut h, 0.5);
+    }
+}

@@ -87,9 +87,10 @@ pub(super) fn fields(m: &mut Fields) {
                     "group", "sphere", "box", "plane", "cylinder", "cone", "torus", "glb", "coast",
                 ]),
             )
-            .default_value(Value::Choice("group".into())),
+            .default_value(Value::Choice("group".into()))
+            .animated(),
             field(Object, "size", "寸法", Type::Vec3).animated(),
-            text(Object, "part", "部品"),
+            text(Object, "part", "部品").animated(),
             link(Object, "model", "モデル", Asset),
             link(Binding, "object", "物体", Object),
             link(Binding, "material", "材質", Material),
