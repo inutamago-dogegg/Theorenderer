@@ -45,13 +45,25 @@ pub struct Player {
 impl Player {
     /// ファイルと機器は別スレッドで開く。再生には Play を送る。
     pub fn open(path: PathBuf) -> Result<Self, Error> {
+        Self::with_output(path, connect)
+    }
+
+    /// 試験と入力再生用。機器を開かず、出力位置は指示した所に保つ。
+    pub fn silent(path: PathBuf) -> Result<Self, Error> {
+        Self::with_output(path, |_, _, _, _| Ok(()))
+    }
+
+    fn with_output<D>(
+        path: PathBuf,
+        output: impl FnMut(Shared, Sender<Event>, u64, u32) -> Result<D, Error> + Send + 'static,
+    ) -> Result<Self, Error> {
         let (tx, rx) = mpsc::channel();
         let shared = Arc::new(Mutex::new(State::default()));
         let state = shared.clone();
         let events = tx.clone();
         let job = thread::Builder::new().spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                run(path, &state, events, rx, connect)
+                run(path, &state, events, rx, output)
             }));
             if let Err(e) = result.unwrap_or(Err(Error::Corrupt)) {
                 let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
@@ -70,6 +82,14 @@ impl Player {
     /// 描画中はロックが使用中なら直前の表示を保てる。
     pub fn try_status(&self) -> Option<Status> {
         self.shared.try_lock().ok().map(|s| s.status.clone())
+    }
+    /// 再生側が受け取った繰り返し範囲。終端は含まない。
+    pub fn repeat_range(&self) -> Option<Range<u64>> {
+        self.shared
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .repeat
+            .clone()
     }
     pub fn status(&self) -> Status {
         self.shared
