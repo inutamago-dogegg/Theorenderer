@@ -18,7 +18,8 @@ impl Doc {
     pub(super) fn controls(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing.x = ui.spacing().item_spacing.x.min(5.);
         if self.editing_line() && self.state.drawing.mode != "囲む" {
-            if ui.button("次の線の色と太さ").clicked() {
+            self.line_controls(ui);
+            if ui.button("選択を解除").clicked() {
                 self.state.drawing.selected = None;
                 self.show_pane(Tab::Settings);
             }

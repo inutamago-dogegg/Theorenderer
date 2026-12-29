@@ -60,6 +60,26 @@ pub(super) fn dark(ui: &mut Ui) {
     *ui.visuals_mut() = v;
 }
 
+// 設定やレイヤーと同じ地、文字、左右の余白。中身だけをスクロールする。
+pub(super) fn overlay_pane(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        ui.add_space(TAB_PAD);
+        ui.label(title);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let name = format!("「{title}」を閉じる");
+            let close = ui.add_sized([24., 24.], Button::new("×"));
+            close.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+            if close.on_hover_text(name).clicked() {
+                ui.close();
+            }
+        });
+    });
+    ui.separator();
+    ScrollArea::vertical().show(ui, |ui| {
+        Frame::new().inner_margin(8).show(ui, body);
+    });
+}
+
 const PRIMARY: Color32 = Color32::from_gray(68);
 
 pub(super) fn primary_button(name: &str) -> Button<'_> {

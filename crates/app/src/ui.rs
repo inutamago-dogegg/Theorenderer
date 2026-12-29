@@ -1001,7 +1001,8 @@ impl Studio {
                     }
                 }
                 ui.spacing_mut().item_spacing = vec2(Self::CARD_GAP, 6.);
-                let row_height = (width * 9. / 16. + 64.)
+                let row_height = (width * 9. / 16. + 72.)
+                    .ceil()
                     .max((ui.available_height() / 3. - ui.spacing().item_spacing.y).min(240.));
                 let mut scroll = ScrollArea::vertical();
                 if self.gallery.focus.is_some() {
@@ -1025,7 +1026,7 @@ impl Studio {
                                         let w = width;
                                         let new = ui
                                             .add_sized(
-                                                [w, row_height - 6.],
+                                                [w, row_height],
                                                 Button::new(RichText::new("新しい作品").size(19.))
                                                     .fill(PAPER)
                                                     .stroke(Stroke::NONE),
@@ -1036,6 +1037,8 @@ impl Studio {
                                         create = new.clicked();
                                         continue;
                                     };
+                                    // 枠を含む外寸を「新しい作品」とそろえる。
+                                    let width = width - 2.;
                                     let busy = self.gallery.busy(&r.path);
                                     let mut button = None;
                                     let card = Frame::new()
@@ -1046,6 +1049,7 @@ impl Studio {
                                         .show(ui, |ui| {
                                             ui.vertical(|ui| {
                                                 ui.set_width(width);
+                                                ui.set_min_height(row_height - 2.);
                                                 if busy.is_some() {
                                                     ui.disable();
                                                 }
@@ -1177,6 +1181,13 @@ impl Studio {
                                     {
                                         self.gallery.card(ui, &card.response, &b, r);
                                     }
+                                    #[cfg(test)]
+                                    ui.ctx().data_mut(|data| {
+                                        data.insert_temp(
+                                            Id::unique(("recent-card", &r.name)),
+                                            card.response.rect,
+                                        )
+                                    });
                                     card.response.on_hover_text(format!(
                                         "{}\n{}",
                                         r.name,

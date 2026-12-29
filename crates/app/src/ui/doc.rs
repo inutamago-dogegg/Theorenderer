@@ -1483,6 +1483,7 @@ impl Doc {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.;
                 ui.spacing_mut().button_padding.x = TAB_PAD;
+                ui.add_space(TAB_PAD);
                 if ui.available_width() > 360. {
                     ui.label("作品");
                 }
@@ -1525,7 +1526,9 @@ impl Doc {
             ui.set_min_width(ui.available_width().floor());
             ui.spacing_mut().item_spacing.y = 4.;
             ui.set_min_height(ui.available_height().floor());
-            let count = (REG.tools.len() + 3) as f32;
+            let total = REG.tools.len() + 3;
+            let columns = (((ui.available_width() + 4.) / 44.).floor() as usize).clamp(1, total);
+            let count = total.div_ceil(columns) as f32;
             let gap = ui.spacing().item_spacing.y;
             let row = ((ui.available_height() + gap) / count - gap)
                 .floor()
@@ -1542,230 +1545,246 @@ impl Doc {
                         (Key::E, "回転", None, 1),
                         (Key::R, "倍率", None, 2),
                     ]);
-                for (key, name, tool, mode) in tools {
-                    let scene = self.screen_id() == "scene";
-                    let id = tool.map_or(["move", "rotate", "scale"][mode], |t| t.id);
-                    let binding = bindings::label(ui.ctx(), id);
-                    let label = if binding.is_empty() {
-                        name.into()
-                    } else if matches!(key, Key::E | Key::R) && scene != tool.is_none() {
-                        format!(
-                            "{}（{}で{}）",
-                            name,
-                            if scene { "描画中" } else { "3D操作中" },
-                            binding
-                        )
-                    } else {
-                        format!("{}（{}）", name, binding)
-                    };
-                    let active = if scene {
-                        tool.is_none() && self.state.scene.mode == mode
-                    } else if let Some(tool) = tool {
-                        if !self.state.drawing.mode.is_empty() {
-                            self.state.drawing.mode == tool.id
-                        } else if let Some(id) = self.state.tool {
-                            id == tool.id
-                        } else if self.hand {
-                            key == Key::H
-                        } else if self.editor.project().workspace.brush.erase {
-                            key == Key::E
+                ui.spacing_mut().item_spacing.x = 4.;
+                let cell = ((ui.available_width() + 4.) / columns as f32 - 4.)
+                    .floor()
+                    .max(24.);
+                ui.horizontal_wrapped(|ui| {
+                    for (key, name, tool, mode) in tools {
+                        let scene = self.screen_id() == "scene";
+                        let id = tool.map_or(["move", "rotate", "scale"][mode], |t| t.id);
+                        let binding = bindings::label(ui.ctx(), id);
+                        let label = if binding.is_empty() {
+                            name.into()
+                        } else if matches!(key, Key::E | Key::R) && scene != tool.is_none() {
+                            format!(
+                                "{}（{}で{}）",
+                                name,
+                                if scene { "描画中" } else { "3D操作中" },
+                                binding
+                            )
                         } else {
-                            key == Key::B
+                            format!("{}（{}）", name, binding)
+                        };
+                        let active = if scene {
+                            tool.is_none() && self.state.scene.mode == mode
+                        } else if let Some(tool) = tool {
+                            if !self.state.drawing.mode.is_empty() {
+                                self.state.drawing.mode == tool.id
+                            } else if let Some(id) = self.state.tool {
+                                id == tool.id
+                            } else if self.hand {
+                                key == Key::H
+                            } else if self.editor.project().workspace.brush.erase {
+                                key == Key::E
+                            } else {
+                                key == Key::B
+                            }
+                        } else {
+                            false
+                        };
+                        let response = ui
+                            .add_sized([cell, row], Button::new(""))
+                            .on_hover_text(&label);
+                        if active {
+                            ui.painter().vline(
+                                response.rect.left() + 1.,
+                                response.rect.y_range(),
+                                Stroke::new(2., RED),
+                            );
                         }
-                    } else {
-                        false
-                    };
-                    let response = ui
-                        .add_sized([ui.available_width().min(55.), row], Button::new(""))
-                        .on_hover_text(&label);
-                    if active {
-                        ui.painter().vline(
-                            response.rect.left() + 1.,
-                            response.rect.y_range(),
-                            Stroke::new(2., RED),
-                        );
-                    }
-                    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
-                    let c = response.rect.center();
-                    let painter = ui.painter();
-                    let scale = ((response.rect.height() - 6.) / 22.).clamp(0., 1.);
-                    let line = |points: &[(f32, f32)]| {
-                        painter.add(Shape::line(
-                            points
-                                .iter()
-                                .map(|&(x, y)| c + vec2(x, y) * scale)
-                                .collect(),
-                            Stroke::new(1.4, WHITE),
-                        ));
-                    };
-                    if tool.is_none() {
-                        match mode {
-                            0 => {
-                                line(&[(-10., 0.), (10., 0.)]);
-                                line(&[(0., -10.), (0., 10.)]);
-                                for k in [-1., 1.] {
-                                    line(&[(-3., 7. * k), (0., 10. * k), (3., 7. * k)]);
-                                    line(&[(7. * k, -3.), (10. * k, 0.), (7. * k, 3.)]);
-                                }
-                            }
-                            1 => {
-                                line(&[
-                                    (-8., 2.),
-                                    (-7., -4.),
-                                    (-3., -8.),
-                                    (3., -8.),
-                                    (8., -4.),
-                                    (8., 3.),
-                                    (4., 8.),
-                                    (-2., 8.),
-                                    (-6., 6.),
-                                ]);
-                                line(&[(-11., -3.), (-8., 2.), (-3., -1.)]);
-                            }
-                            _ => {
-                                line(&[(-9., 0.), (-9., 9.), (0., 9.), (0., 0.), (-9., 0.)]);
-                                line(&[(-3., 3.), (9., -9.)]);
-                                line(&[(1., -9.), (9., -9.), (9., -1.)]);
-                            }
-                        }
-                    } else {
-                        match key {
-                            Key::T => {
-                                line(&[(-8., -6.), (-8., -9.), (8., -9.), (8., -6.)]);
-                                line(&[(0., -9.), (0., 9.)]);
-                                line(&[(-4., 9.), (4., 9.)]);
-                            }
-                            Key::I => {
-                                line(&[
-                                    (-9., 9.),
-                                    (-7., 4.),
-                                    (5., -8.),
-                                    (8., -5.),
-                                    (-4., 7.),
-                                    (-9., 9.),
-                                ]);
-                                line(&[(0., -7.), (7., 0.)]);
-                            }
-                            Key::Q => {
-                                for x in [-1., 1.] {
-                                    for y in [-1., 1.] {
-                                        line(&[
-                                            (4. * x, 8. * y),
-                                            (10. * x, 8. * y),
-                                            (10. * x, 3. * y),
-                                        ]);
-                                        line(&[(x, 8. * y), (2. * x, 8. * y)]);
+                        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+                        let c = response.rect.center();
+                        let painter = ui.painter();
+                        let scale = ((response.rect.height() - 6.) / 22.).clamp(0., 1.);
+                        let line = |points: &[(f32, f32)]| {
+                            painter.add(Shape::line(
+                                points
+                                    .iter()
+                                    .map(|&(x, y)| c + vec2(x, y) * scale)
+                                    .collect(),
+                                Stroke::new(1.4, WHITE),
+                            ));
+                        };
+                        if tool.is_none() {
+                            match mode {
+                                0 => {
+                                    line(&[(-10., 0.), (10., 0.)]);
+                                    line(&[(0., -10.), (0., 10.)]);
+                                    for k in [-1., 1.] {
+                                        line(&[(-3., 7. * k), (0., 10. * k), (3., 7. * k)]);
+                                        line(&[(7. * k, -3.), (10. * k, 0.), (7. * k, 3.)]);
                                     }
                                 }
+                                1 => {
+                                    line(&[
+                                        (-8., 2.),
+                                        (-7., -4.),
+                                        (-3., -8.),
+                                        (3., -8.),
+                                        (8., -4.),
+                                        (8., 3.),
+                                        (4., 8.),
+                                        (-2., 8.),
+                                        (-6., 6.),
+                                    ]);
+                                    line(&[(-11., -3.), (-8., 2.), (-3., -1.)]);
+                                }
+                                _ => {
+                                    line(&[(-9., 0.), (-9., 9.), (0., 9.), (0., 0.), (-9., 0.)]);
+                                    line(&[(-3., 3.), (9., -9.)]);
+                                    line(&[(1., -9.), (9., -9.), (9., -1.)]);
+                                }
                             }
-                            Key::P => {
-                                for x in [-5., 4.] {
-                                    for y in [-5., 4.] {
-                                        painter.rect_filled(
-                                            Rect::from_center_size(
-                                                c + vec2(x, y) * scale,
-                                                Vec2::splat(6. * scale),
-                                            ),
-                                            0,
-                                            WHITE,
-                                        );
+                        } else {
+                            match key {
+                                Key::T => {
+                                    line(&[(-8., -6.), (-8., -9.), (8., -9.), (8., -6.)]);
+                                    line(&[(0., -9.), (0., 9.)]);
+                                    line(&[(-4., 9.), (4., 9.)]);
+                                }
+                                Key::I => {
+                                    line(&[
+                                        (-9., 9.),
+                                        (-7., 4.),
+                                        (5., -8.),
+                                        (8., -5.),
+                                        (-4., 7.),
+                                        (-9., 9.),
+                                    ]);
+                                    line(&[(0., -7.), (7., 0.)]);
+                                }
+                                Key::Q => {
+                                    for x in [-1., 1.] {
+                                        for y in [-1., 1.] {
+                                            line(&[
+                                                (4. * x, 8. * y),
+                                                (10. * x, 8. * y),
+                                                (10. * x, 3. * y),
+                                            ]);
+                                            line(&[(x, 8. * y), (2. * x, 8. * y)]);
+                                        }
                                     }
                                 }
-                            }
-                            Key::R => {
-                                line(&[(-10., -7.), (10., -7.), (10., 7.), (-10., 7.), (-10., -7.)])
-                            }
-                            Key::O => {
-                                painter.circle_stroke(c, 9. * scale, (1.4, WHITE));
-                            }
-                            Key::U => line(&[
-                                (0., -10.),
-                                (10., -2.),
-                                (6., 9.),
-                                (-6., 9.),
-                                (-10., -2.),
-                                (0., -10.),
-                            ]),
-                            Key::L => line(&[(-9., 9.), (9., -9.)]),
-                            Key::C => {
-                                line(&[
-                                    (-10., 8.),
-                                    (-6., 7.),
-                                    (-3., 4.),
-                                    (2., -5.),
-                                    (6., -8.),
-                                    (10., -8.),
-                                ]);
-                                for p in [vec2(-10., 8.), vec2(10., -8.)] {
-                                    painter.circle_filled(c + p * scale, 2., WHITE);
+                                Key::P => {
+                                    for x in [-5., 4.] {
+                                        for y in [-5., 4.] {
+                                            painter.rect_filled(
+                                                Rect::from_center_size(
+                                                    c + vec2(x, y) * scale,
+                                                    Vec2::splat(6. * scale),
+                                                ),
+                                                0,
+                                                WHITE,
+                                            );
+                                        }
+                                    }
                                 }
-                            }
-                            Key::V => line(&[
-                                (-7., -10.),
-                                (8., 1.),
-                                (2., 2.),
-                                (6., 9.),
-                                (2., 11.),
-                                (-2., 4.),
-                                (-7., 9.),
-                                (-7., -10.),
-                            ]),
-                            Key::B => {
-                                line(&[
-                                    (-5., 3.),
-                                    (6., -10.),
-                                    (9., -9.),
-                                    (9., -7.),
-                                    (-2., 5.),
-                                    (-5., 3.),
-                                ]);
-                                line(&[(-5., 3.), (-8., 5.), (-10., 10.), (-4., 9.), (-2., 5.)]);
-                            }
-                            Key::E => {
-                                line(&[
-                                    (-10., 4.),
-                                    (2., -9.),
+                                Key::R => line(&[
+                                    (-10., -7.),
+                                    (10., -7.),
+                                    (10., 7.),
+                                    (-10., 7.),
+                                    (-10., -7.),
+                                ]),
+                                Key::O => {
+                                    painter.circle_stroke(c, 9. * scale, (1.4, WHITE));
+                                }
+                                Key::U => line(&[
+                                    (0., -10.),
                                     (10., -2.),
-                                    (0., 9.),
-                                    (-5., 9.),
-                                    (-10., 4.),
-                                ]);
-                                line(&[(-5., -1.), (3., 6.)]);
+                                    (6., 9.),
+                                    (-6., 9.),
+                                    (-10., -2.),
+                                    (0., -10.),
+                                ]),
+                                Key::L => line(&[(-9., 9.), (9., -9.)]),
+                                Key::C => {
+                                    line(&[
+                                        (-10., 8.),
+                                        (-6., 7.),
+                                        (-3., 4.),
+                                        (2., -5.),
+                                        (6., -8.),
+                                        (10., -8.),
+                                    ]);
+                                    for p in [vec2(-10., 8.), vec2(10., -8.)] {
+                                        painter.circle_filled(c + p * scale, 2., WHITE);
+                                    }
+                                }
+                                Key::V => line(&[
+                                    (-7., -10.),
+                                    (8., 1.),
+                                    (2., 2.),
+                                    (6., 9.),
+                                    (2., 11.),
+                                    (-2., 4.),
+                                    (-7., 9.),
+                                    (-7., -10.),
+                                ]),
+                                Key::B => {
+                                    line(&[
+                                        (-5., 3.),
+                                        (6., -10.),
+                                        (9., -9.),
+                                        (9., -7.),
+                                        (-2., 5.),
+                                        (-5., 3.),
+                                    ]);
+                                    line(&[
+                                        (-5., 3.),
+                                        (-8., 5.),
+                                        (-10., 10.),
+                                        (-4., 9.),
+                                        (-2., 5.),
+                                    ]);
+                                }
+                                Key::E => {
+                                    line(&[
+                                        (-10., 4.),
+                                        (2., -9.),
+                                        (10., -2.),
+                                        (0., 9.),
+                                        (-5., 9.),
+                                        (-10., 4.),
+                                    ]);
+                                    line(&[(-5., -1.), (3., 6.)]);
+                                }
+                                Key::H => line(&[
+                                    (-7., 1.),
+                                    (-7., -6.),
+                                    (-5., -6.),
+                                    (-4., -2.),
+                                    (-4., -9.),
+                                    (-2., -9.),
+                                    (-1., -3.),
+                                    (-1., -11.),
+                                    (1., -11.),
+                                    (2., -3.),
+                                    (2., -8.),
+                                    (4., -8.),
+                                    (5., -2.),
+                                    (6., -5.),
+                                    (8., -4.),
+                                    (7., 5.),
+                                    (4., 9.),
+                                    (-3., 9.),
+                                    (-10., 2.),
+                                    (-10., 0.),
+                                    (-7., 1.),
+                                ]),
+                                _ => {}
                             }
-                            Key::H => line(&[
-                                (-7., 1.),
-                                (-7., -6.),
-                                (-5., -6.),
-                                (-4., -2.),
-                                (-4., -9.),
-                                (-2., -9.),
-                                (-1., -3.),
-                                (-1., -11.),
-                                (1., -11.),
-                                (2., -3.),
-                                (2., -8.),
-                                (4., -8.),
-                                (5., -2.),
-                                (6., -5.),
-                                (8., -4.),
-                                (7., 5.),
-                                (4., 9.),
-                                (-3., 9.),
-                                (-10., 2.),
-                                (-10., 0.),
-                                (-7., 1.),
-                            ]),
-                            _ => {}
+                        }
+                        if response.clicked() {
+                            if let Some(tool) = tool {
+                                self.activate(tool)
+                            } else {
+                                scene::activate(self, mode)
+                            }
                         }
                     }
-                    if response.clicked() {
-                        if let Some(tool) = tool {
-                            self.activate(tool)
-                        } else {
-                            scene::activate(self, mode)
-                        }
-                    }
-                }
+                });
             });
         });
     }

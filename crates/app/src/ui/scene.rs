@@ -919,6 +919,24 @@ pub(super) fn needs_reveal(d: &Doc) -> bool {
     d.state.scene.scroll || selected(d).last().copied() != d.state.scene.listed_object
 }
 
+fn object_columns(row: Rect, depth: usize) -> (Rect, Rect) {
+    let indent = (depth.min(5) as f32 * 12.).min((row.width() - 148.).max(0.));
+    let center = row.left_center() + vec2(78. + indent, 0.);
+    let toggle = Rect::from_center_size(center, Vec2::splat(24.));
+    let name = Rect::from_min_max(pos2(center.x + 22., row.top()), row.max);
+    (toggle, name)
+}
+
+#[test]
+fn object_names_follow_the_layer_thumbnail_and_leave_room_to_unfold() {
+    let row = Rect::from_min_size(Pos2::ZERO, vec2(220., 30.));
+    let (toggle, name) = object_columns(row, 0);
+    let (nested, child) = object_columns(row.translate(vec2(0., 30.)), 1);
+    assert_eq!(name.left(), 60. + 36. + 4.);
+    assert!(toggle.right() <= name.left() && nested.right() <= child.left());
+    assert!(name.left() < child.left() && row.right() >= child.right());
+}
+
 pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
     let ids = roots(d);
     let can_group = !ids.is_empty() && ids.iter().all(|x| x.0 == Kind::Object);
@@ -1021,11 +1039,12 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
                 }
             }
         }
-        let x = 75. + (path.len() - 1).min(5) as f32 * 9.;
+        // 目と鍵の右から親の縮小図一つ分を取り、組と物で同じ名前の列を使う。
+        let (toggle_rect, name_rect) = object_columns(rect, path.len() - 1);
         if parents.contains(&id) {
             let folded = d.state.scene.folded.contains(&id);
             let toggle = ui.place(
-                Rect::from_center_size(at + vec2(x, 0.), vec2(22., 22.)),
+                toggle_rect,
                 Button::new(if folded { "▶" } else { "▼" }).frame(false),
             );
             let label = format!("{}を{}", title, if folded { "開く" } else { "畳む" });
@@ -1057,7 +1076,7 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
             }
             right -= 25.;
         }
-        let text_at = at + vec2(x + 18., 0.);
+        let text_at = name_rect.left_center();
         painter.text(
             text_at,
             Align2::LEFT_CENTER,
@@ -1066,7 +1085,10 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
             DARK,
         );
         let r = ui.interact(
-            Rect::from_min_max(rect.min + vec2(x + 12., 0.), pos2(right, rect.bottom())),
+            Rect::from_min_max(
+                pos2(toggle_rect.right(), rect.top()),
+                pos2(right, rect.bottom()),
+            ),
             ui.scope_id().with(("object", id)),
             Sense::click(),
         );

@@ -184,7 +184,7 @@ pub(super) fn tick(d: &mut Doc, ui: &Ui) {
         .request_repaint_after(Duration::from_secs_f64((1. / f).min(1.)));
 }
 fn record_button(m: &mut State, ui: &mut Ui, color: Color32) {
-    let record = ui.allocate_response(vec2(24., 23.), Sense::click());
+    let record = ui.allocate_response(vec2(24., 24.), Sense::click());
     record.widget_info(|| WidgetInfo::labeled(Role::Button, true, "自動記録"));
     ui.painter()
         .circle_filled(record.rect.center(), 5.5, if m.auto { RED } else { color });
@@ -387,7 +387,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
                     ("次のキー", "next-key", Some(Key::K)),
                     ("終わり", "end", Some(Key::End)),
                 ] {
-                    let hit = ui.allocate_response(vec2(24., 23.), Sense::click());
+                    let hit = ui.allocate_response(vec2(24., 24.), Sense::click());
                     let c = hit.rect.center();
                     let painter = ui.painter();
                     if hit.hovered() {
@@ -466,7 +466,20 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
                 {
                     seek(d, t)
                 }
-                ui.label(format!("{} コマ", (t * f).round() as i64));
+                let mut frame = (t * f).round() as i64;
+                let last = (duration(d.editor.project()) * f - 1e-9).ceil().max(1.) as i64 - 1;
+                if ui
+                    .add(crate::ui::widgets::number(
+                        "現在のコマ",
+                        DragValue::new(&mut frame)
+                            .range(0..=last)
+                            .clamp_existing_to_range(false)
+                            .suffix(" コマ"),
+                    ))
+                    .changed()
+                {
+                    seek(d, frame as f64 / f);
+                }
                 ui.separator();
                 record_button(&mut d.state.motion, ui, DARK);
                 if motion_toggle(ui, &mut d.state.motion.options, "長さと繰り返し") {
