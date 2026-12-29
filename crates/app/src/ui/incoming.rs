@@ -55,6 +55,15 @@ pub struct Receiver {
 impl Registry {
     pub fn route(&self, d: &mut Doc, target: &Target, item: Input, pos: Pos2) -> bool {
         if let Input::File(path) = &item
+            && path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("hdr"))
+            && matches!(target, Target::Screen("canvas" | "scene"))
+        {
+            scene::drop_environment(d, path.clone());
+            return true;
+        }
+        if let Input::File(path) = &item
             && is_psd(path)
             && *target != Target::Screen("canvas")
         {

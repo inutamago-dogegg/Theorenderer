@@ -40,12 +40,17 @@ pub(super) fn assign(p: &Project, ids: &[Obj], mat: Option<Obj>) -> Vec<Op> {
 
 fn choose_image(d: &mut Doc, ids: &[Obj], key: &'static str) {
     let (tx, rx) = std::sync::mpsc::channel();
+    let extensions: &[&str] = if ids[0].0 == Kind::Sky {
+        &["png", "jpg", "jpeg", "hdr"]
+    } else {
+        &["png", "jpg", "jpeg"]
+    };
     d.state.scene.image = Some((ids.to_vec(), key));
     d.state.scene.file = Some(rx);
     std::thread::spawn(move || {
         let _ = tx.send(
             rfd::FileDialog::new()
-                .add_filter("画像", &["png", "jpg", "jpeg"])
+                .add_filter("画像", extensions)
                 .pick_file(),
         );
     });
@@ -157,7 +162,15 @@ pub(super) fn fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj], keys: &[&str]) {
 }
 
 const PRESETS: [&str; 3] = ["朝", "昼", "夕方"];
-const SKY: &[&str] = &["top", "horizon", "ambient", "brightness", "fog"];
+const SKY: &[&str] = &[
+    "top",
+    "horizon",
+    "ambient",
+    "brightness",
+    "fog",
+    "image",
+    "rotation",
+];
 const LIGHT_FIELDS: &[&str] = &[
     "type",
     "visible",
@@ -242,7 +255,20 @@ pub(super) fn choices(d: &Doc, out: &mut commands::Choices, ids: &[Obj]) {
         }
         if let Some(id) = s.link("sky") {
             for &key in SKY {
-                out.field(vec![id], key, "空と霧");
+                if key == "image" {
+                    if d.state.scene.file.is_none() {
+                        out.run("環境画像を選ぶ", "sky hdr", move |d| {
+                            choose_image(d, &[id], "image")
+                        });
+                    }
+                    if p.item(id).ok().and_then(|i| i.link(key)).is_some() {
+                        out.run("環境画像を外す", "sky hdr", move |d| {
+                            set(d, &[id], "image", Ref(None))
+                        });
+                    }
+                } else {
+                    out.field(vec![id], key, "空と霧");
+                }
             }
         } else {
             out.run(ADD_SKY, "sky fog", add_sky);
@@ -686,7 +712,7 @@ fn paint_sample(d: &Doc, ui: &mut Ui, id: Obj, ops: &[Op], rect: Rect) {
                 for asset in f
                     .values
                     .iter()
-                    .filter(|(a, _)| matches!(a.0.0, Kind::Object | Kind::Binding))
+                    .filter(|(a, _)| matches!(a.0.0, Kind::Object | Kind::Binding | Kind::Sky))
                     .filter_map(|(_, v)| v.value.id())
                     .filter(|a| a.0 == Kind::Asset)
                 {

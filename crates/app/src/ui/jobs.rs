@@ -39,6 +39,7 @@ pub(super) enum Import {
     Motion(theo_core::Id, f64, bool),
     Place(ImportAction, Pos2),
     Assign(Vec<theo_core::Addr>),
+    Environment(theo_core::Id),
 }
 pub struct Job {
     pending: Option<Box<dyn FnOnce() + Send>>,
@@ -290,6 +291,15 @@ impl Doc {
                                 continue;
                             }
                             Import::Place(run, pos) => Some((run, pos, id)),
+                            Import::Environment(stage) => {
+                                scene::assign_environment(
+                                    self.editor.project(),
+                                    stage,
+                                    id,
+                                    &mut ops,
+                                );
+                                None
+                            }
                             Import::Assign(targets) => {
                                 ops.extend(
                                     targets

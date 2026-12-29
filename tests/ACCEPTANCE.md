@@ -316,3 +316,7 @@ one_stroke_does_not_rewrite_the_whole_work は、一筆の控えと変えない�
 - the_six_pixel_reach_follows_zoom_and_visible_thirds は倍率を変えたときの6 pxの境界、unequal_cards_leave_equal_gaps_and_undo_together は幅の違う札の間と一回の取り消しを確かめる。
 - reflection_at_a_rotation_key_keeps_the_visible_center は回転キーでの反転軸、flipping_the_enclosed_ink_leaves_the_outside_mark_and_undo_restores_the_outline は囲みの外の画素と取り消し後の囲みを照合する。
 - いずれも未実行。明暗の違う絵、狭い画面、全画面、操作感は実画面での確認待ち。
+
+## 140　夕日の光を金属と周りの物で見比べる
+
+[hdr_sunset_lights_metal_and_matte_after_reopen_and_copy](../crates/app/src/ui/scene.rs) は白紙に自作のHDRを落とし、金属の箱とつやを抑えた箱を置く。背景を隠し、赤い帯の明るさを1から8に替えて両方の赤が強まることを比べる。破損、途中切れ、寸法超過の後も一回の取り消しで前の光に戻ること、背景を戻して原本を消し、保存後の作品と複製から書き出したPNGが保存前の絵に一致することを確かめる。実行と目視は未確認。

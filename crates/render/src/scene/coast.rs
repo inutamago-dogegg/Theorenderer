@@ -444,6 +444,7 @@ impl Preset {
         let view = Mat4::look_at_rh(center + vec3(0.5, 0.6, 1.) * radius * 2., center, Vec3::Y);
         let s = Scene {
             motions: Default::default(),
+            environment: None,
             clear_sky: false,
             parts: parts
                 .into_iter()

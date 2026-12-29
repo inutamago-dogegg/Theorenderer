@@ -8,6 +8,62 @@ use std::{
 use theo_core::{Frame, Id, Kind, Value};
 pub mod coast;
 mod glb;
+pub fn check_environment(bytes: &[u8], hdr: bool) -> Result<()> {
+    if hdr && image::guess_format(bytes).ok() != Some(image::ImageFormat::Hdr) {
+        return Err(Error::other(
+            "HDR画像の先頭を読み取れません。別の画像を選んでください。",
+        ));
+    }
+    glb::read_image(bytes).map(|_| ())
+}
+#[derive(Clone)]
+struct Environment {
+    pixels: Arc<image::Rgb32FImage>,
+    rotation: f32,
+    brightness: f32,
+}
+fn environment(bytes: &[u8], rotation: f32, brightness: f32) -> Result<Environment> {
+    use sha2::{Digest, Sha256};
+    type Cached = ([u8; 32], Arc<image::Rgb32FImage>);
+    thread_local! {
+        static LAST: std::cell::RefCell<Option<Cached>> = const {std::cell::RefCell::new(None)};
+    }
+    let hash: [u8; 32] = Sha256::digest(bytes).into();
+    let rotation = rotation / 360.;
+    let brightness = brightness.max(0.);
+    if let Some(pixels) = LAST.with_borrow(|slot| {
+        slot.as_ref()
+            .filter(|(key, _)| key == &hash)
+            .map(|(_, p)| p.clone())
+    }) {
+        return Ok(Environment {
+            pixels,
+            rotation,
+            brightness,
+        });
+    }
+    let image = glb::read_image(bytes)?;
+    let linear = matches!(image, image::DynamicImage::ImageRgb32F(_));
+    let mut pixels = image.into_rgb32f();
+    for c in pixels.iter_mut() {
+        *c = if !c.is_finite() {
+            0.
+        } else if linear {
+            c.clamp(0., 65504.)
+        } else if *c <= 0.04045 {
+            *c / 12.92
+        } else {
+            ((*c + 0.055) / 1.055).powf(2.4)
+        };
+    }
+    let pixels = Arc::new(pixels);
+    LAST.set(Some((hash, pixels.clone())));
+    Ok(Environment {
+        pixels,
+        rotation,
+        brightness,
+    })
+}
 mod gpu;
 mod lighting;
 mod modeling;
@@ -101,6 +157,7 @@ pub struct Scene {
     fog: f32,
     top: Vec3,
     horizon: Vec3,
+    environment: Option<Environment>,
     clear_sky: bool,
     missing_faces: HashMap<Id, String>,
     pub warnings: Vec<String>,
@@ -264,6 +321,10 @@ impl Scene {
             projection,
 
             shadow: true,
+            environment: link(sky, "image")
+                .and_then(|id| assets.get(&id))
+                .map(|bytes| environment(bytes, num(sky, "rotation", 0.), brightness))
+                .transpose()?,
             clear_sky: get(f.stage, "clearSky") == Some(&Value::Bool(true)),
             ambient: color(sky, "ambient").truncate() * brightness,
             fog: num(sky, "fog", 0.).max(0.),
@@ -735,7 +796,7 @@ fn draw(input: &crate::Input, g: &mut crate::Gpu, target: &wgpu::Texture) -> Res
     }
     let mut requested = std::collections::BTreeSet::new();
     for (a, v) in &input.frame.values {
-        if matches!(a.0.0, Kind::Object | Kind::Binding)
+        if matches!(a.0.0, Kind::Object | Kind::Binding | Kind::Sky)
             && let Some(id @ Id(Kind::Asset, _)) = v.value.id()
         {
             requested.insert(id);

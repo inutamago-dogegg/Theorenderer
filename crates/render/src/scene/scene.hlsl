@@ -6,26 +6,27 @@ cbuffer Frame : register(b0) {
  Lamp lamps[32];
  float4x4 maps[65];
  float4 bias[65];
- float4x4 frameInverse; float4 dark,bright;
+ float4x4 frameInverse; float4 dark,bright,environment;
 };
 #ifdef __spirv__
 #define B(n) [[vk::binding(n,0)]]
 #else
 #define B(n)
 #endif
-B(1) Texture2DArray<float> depthMap : register(t0);
-B(2) Texture2D<float4> paint : register(t1);
-B(3) Texture2D<float4> normals : register(t2);
-B(4) Texture2D<float4> material : register(t3);
-B(5) Texture2D<float4> emission : register(t4);
-B(6) Texture2D<float4> occlusion : register(t5);
+B(1) Texture2D<float4> panorama : register(t0);
+B(2) Texture2DArray<float> depthMap : register(t1);
+B(3) Texture2D<float4> paint : register(t2);
+B(4) Texture2D<float4> normals : register(t3);
+B(5) Texture2D<float4> material : register(t4);
+B(6) Texture2D<float4> emission : register(t5);
+B(7) Texture2D<float4> occlusion : register(t6);
 #ifdef __spirv__
-B(7) SamplerState linearWrap : register(s0);
-B(8) SamplerComparisonState compareDepth : register(s1);
+B(8) SamplerState linearWrap : register(s0);
+B(9) SamplerComparisonState compareDepth : register(s1);
 #else
-// wgpu-hal 30 の DX12 は t0〜t5 の後に、この組のサンプラー番号を渡す。
+// wgpu-hal 30 の DX12 は t0〜t6 の後に、この組のサンプラー番号を渡す。
 // 画面や別視点が先に作られると、番号は 0, 1 とは限らない。
-StructuredBuffer<uint> samplerIndices : register(t6);
+StructuredBuffer<uint> samplerIndices : register(t7);
 SamplerState filters[2048] : register(s0);
 SamplerComparisonState comparisons[2048] : register(s2048);
 #define linearWrap filters[samplerIndices[0]]
@@ -53,6 +54,25 @@ Pixel vs(Input i){
 }
 
 float3 skyColor(float y){float t=smoothstep(-.05,.36,y); if(settings.z>0)return pow(lerp(pow(horizon.rgb,1./2.2),pow(zenith.rgb,1./2.2),t),2.2); return lerp(horizon.rgb,zenith.rgb,t);}
+float3 skyLevel(float2 uv,uint level){
+ uint w,h,count;
+ panorama.GetDimensions(level,w,h,count);
+ float2 p=uv*float2(w,h)-.5;
+ int2 a=int2(floor(p));
+ int x=(a.x+int(w))%int(w), xx=(x+1)%int(w);
+ int y=max(0,a.y), yy=min(int(h)-1,a.y+1);
+ float2 f=frac(p);
+ return lerp(lerp(panorama.Load(int3(x,y,level)).rgb,panorama.Load(int3(xx,y,level)).rgb,f.x),
+             lerp(panorama.Load(int3(x,yy,level)).rgb,panorama.Load(int3(xx,yy,level)).rgb,f.x),f.y);
+}
+float3 skyImage(float3 d,float lod){
+ float longitude=abs(d.x)+abs(d.z)>0 ? atan2(d.x,-d.z)/6.2831853 : 0;
+ float2 uv=float2(frac(.5+longitude+environment.y),saturate(acos(clamp(d.y,-1.,1.))/3.14159265));
+ uint level=(uint)lod;
+ float3 c=skyLevel(uv,level);
+ if(frac(lod)>0)c=lerp(c,skyLevel(uv,level+1),frac(lod));
+ return c*environment.z;
+}
 float3 display(float3 c){
  float3 t=max(0,c-.65);
  return settings.y>0 ? min(c,.65)+.35*t/(.35+t) : c;
@@ -122,9 +142,14 @@ float4 ps(Pixel i,bool face:SV_IsFrontFace):SV_Target {
  float r=clamp(i.surface.x*orm.g,.09,1),m=saturate(i.surface.y*orm.b),a2=r*r*r*r;
  float3 f0=lerp(.04,base.rgb,m);
  float3 env=lerp(skyColor(reflect(-v,n).y),ambient.rgb,r*r);
+ float3 indirect=ambient.rgb;
+ if(environment.x>0){
+   env=skyImage(reflect(-v,n),r*r*environment.w);
+   indirect=lerp(skyImage(n,max(0.,environment.w-2.)),skyImage(n,environment.w),.25);
+ }
  if(settings.z==0)ao*=contact(i.world,n);
  float shade=1;
- float3 rgb=glow+ao*(base.rgb*(1-m)*ambient.rgb*(.82+.18*n.y)
+ float3 rgb=glow+ao*(base.rgb*(1-m)*indirect*(.82+.18*n.y)
  +env*(f0+(1-f0)*pow(1-nv,5))*(1-r*.85));
  [loop]for(int j=0;j<(int)settings.x;j++){
  Lamp light=lamps[j];
@@ -182,7 +207,7 @@ Sky sky(uint id:SV_VertexID){
 }
 float4 background(Sky i):SV_Target{
  float3 dir=normalize(i.dir);
- float3 rgb=throughFrame(eye.xyz+dir*10000,display(skyColor(dir.y)));
+ float3 rgb=throughFrame(eye.xyz+dir*10000,display(environment.x>0?skyImage(dir,0):skyColor(dir.y)));
  if(settings.z>0){float4 q=mul(vp,float4(dir,0));float2 uv=q.xy/max(.0001,q.w)*float2(.867,.488);rgb*=pow(saturate(1-.23*dot(uv,uv)),2.2);}
  return float4(rgb,1);
 }
