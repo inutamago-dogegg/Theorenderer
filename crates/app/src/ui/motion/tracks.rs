@@ -5,6 +5,7 @@ pub(super) enum Drag {
     Move(Pos2, Option<f64>, bool),
     Beat(Pos2, u64),
     Scrub,
+    Fix(Pos2, u64, f64, i8, bool),
 }
 impl State {
     pub fn load(layout: &serde_json::Value) -> Self {
@@ -43,6 +44,16 @@ fn clear_collision(d: &mut Doc) {
 }
 pub(super) fn delete(d: &mut Doc) {
     clear_collision(d);
+    if let Some((id, dt)) = d.state.motion.retouch.take() {
+        let key = points(d.editor.project()).find(|k| k.id == id).cloned();
+        if let Some(mut k) = key
+            && let Some(ac) = &mut k.accent
+        {
+            ac.remove_fix(dt);
+            d.apply_ops(vec![Op::PutKey(k)]);
+        }
+        return;
+    }
     let ops = selected(d).iter().map(|k| Op::DropKey(k.id)).collect();
     d.apply_ops(ops);
     d.state.motion.selected.clear()
@@ -139,7 +150,7 @@ fn tail(p: &Project, k: &Point) -> f64 {
             0.
         };
         for &(dt, _) in &a.fixes {
-            offset = f64::max(offset, dt);
+            offset = f64::max(offset, dt + a.span(dt).unwrap_or_default());
         }
         end += offset / speed;
     }
@@ -458,7 +469,7 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
             }
         });
         ui.separator();
-        ui.add_enabled_ui(!selection.is_empty(), |ui| {
+        ui.add_enabled_ui(d.state.motion.selected_keys(), |ui| {
             if ui
                 .button("コピー")
                 .on_hover_text(bindings::label(ui.ctx(), "copy"))
@@ -475,7 +486,7 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
             }
         });
         if ui
-            .add_enabled(!d.state.motion.copy.is_empty(), Button::new("貼り付け"))
+            .add_enabled(d.state.motion.can_paste(), Button::new("貼り付け"))
             .on_hover_text(bindings::label(ui.ctx(), "paste"))
             .clicked()
         {
@@ -538,6 +549,7 @@ fn start(d: &mut Doc, available: &[Row], a: Addr) {
         let keys = d.editor.project().keys(&a);
         if !keys.is_empty() {
             d.state.motion.open = true;
+            d.state.motion.retouch = None;
             d.state.motion.selected = keys.iter().map(|k| k.id).collect();
             d.state.motion.reveal = Some(a);
         }
@@ -545,7 +557,17 @@ fn start(d: &mut Doc, available: &[Row], a: Addr) {
 }
 
 fn track_length(p: &Project) -> f64 {
-    let end = duration(p).max(points(p).map(|k| key_time(p, k)).fold(0., f64::max));
+    let end = duration(p).max(
+        points(p)
+            .map(|k| {
+                let time = key_time(p, k);
+                let Some(ac) = &k.accent else { return time };
+                ac.spans.iter().fold(time, |end, (dt, width)| {
+                    end.max(time + (dt + width) / p.motion_factor(k.target, "motion.speed"))
+                })
+            })
+            .fold(0., f64::max),
+    );
     p.layers_in(p.selected_stage())
         .filter(|l| l.values.contains_key("frame_size"))
         .filter_map(|l| match l.values.get("end") {
@@ -818,6 +840,7 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
             );
         }
     }
+    let mut fixes = vec![];
     let mut hits = vec![];
     let mut names = vec![];
 
@@ -927,6 +950,49 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
         let grabbed = moving_beat.and_then(|id| keys.iter().position(|k| k.id == id));
         let mut label_end = body.left();
         for (index, k) in keys.iter().enumerate() {
+            if let Some(ac) = &k.accent {
+                let speed = p.motion_factor(k.target, "motion.speed");
+                for (index, &(dt, width)) in ac.spans.iter().enumerate() {
+                    let time = key_time(p, k) + dt / speed;
+                    let center = pos2(x(time), cy + 6.);
+                    let radius = (width / speed) as f32 * px;
+                    let active = d.state.motion.retouch == Some((k.id, dt));
+                    let ink = if active { RED } else { DARK };
+                    tracks.hline(
+                        center.x - radius..=center.x + radius,
+                        center.y,
+                        Stroke::new(1.5, ink),
+                    );
+                    for side in [-1i8, 1, 0] {
+                        let at = center + vec2(f32::from(side) * radius, 0.);
+                        if !body.contains(at) || !clip.contains(at) {
+                            continue;
+                        }
+                        let title = if side == 0 {
+                            "手直し"
+                        } else {
+                            "つなぐ長さ"
+                        };
+                        let rect =
+                            Rect::from_center_size(at, vec2(if side == 0 { 11. } else { 8. }, 12.));
+                        let mark =
+                            ui.interact(rect, res.id.with((k.id, index, side)), Sense::hover());
+                        mark.widget_info(|| WidgetInfo::labeled(Role::Button, true, title));
+                        let color = if !active && mark.hovered() {
+                            RED.gamma_multiply(0.45)
+                        } else {
+                            ink
+                        };
+                        mark.on_hover_text(title);
+                        if side == 0 {
+                            tracks.circle(at, 4.5, color, Stroke::new(1., WHITE));
+                        } else {
+                            tracks.vline(at.x, at.y - 4. ..=at.y + 4., Stroke::new(2., color));
+                        }
+                        fixes.push((at, k.id, dt, side));
+                    }
+                }
+            }
             let c = pos2(x(key_time(p, k)), cy);
             if !body.contains(c) {
                 continue;
@@ -1070,7 +1136,9 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
     }
     let m = &mut d.state.motion;
     if ui.input(|i| !i.focused || i.key_pressed(Key::Escape)) {
-        m.drag = None;
+        if matches!(m.drag.take(), Some(Drag::Fix(..))) {
+            d.cancel_preview();
+        }
         return;
     }
     let released = res.drag_stopped_by(PointerButton::Primary);
@@ -1083,52 +1151,76 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
     if res.clicked() || res.drag_started_by(PointerButton::Primary) {
         let start = ui.input(|i| i.pointer.press_origin()).unwrap_or(q);
         let mods = ui.input(|i| i.modifiers);
-        let hit = hits
+        m.retouch = None;
+        if let Some(&(_, id, dt, side)) = fixes
             .iter()
-            .filter(|(_, c)| clip.contains(start) && c.distance(start) < 9.)
-            .min_by(|(_, a), (_, b)| a.distance(start).total_cmp(&b.distance(start)))
-            .map(|v| v.0)
-            .or_else(|| names.iter().find(|(_, r)| r.contains(start)).map(|v| v.0));
-        let edge = [(lo, hi), (hi, lo)].into_iter().find(|(t, _)| {
-            hit.is_none()
-                && lo < hi
-                && (x(*t) - start.x).abs() < 7.
-                && (start.y - ruler + 3.).abs() < 6.
-        });
-        m.drag = Some(if let Some((_, pivot)) = edge {
-            Drag::Move(start, Some(pivot), false)
-        } else if hit.is_none() && start.y < y {
-            Drag::Scrub
-        } else if let Some(id) = hit
-            && !res.clicked()
-            && !mods.alt
-            && points(p).any(|k| k.id == id && named(k))
+            .filter(|(at, _, _, _)| at.distance(start) < 6.)
+            .min_by(|a, b| a.0.distance(start).total_cmp(&b.0.distance(start)))
         {
-            if m.selected.len() <= 1 {
-                m.selected = vec![id];
+            m.selected.clear();
+            m.retouch = Some((id, dt));
+            if res.clicked() {
+                let time = points(p)
+                    .find(|k| k.id == id)
+                    .map(|k| key_time(p, k) + dt / p.motion_factor(k.target, "motion.speed"));
+                if let Some(t) = time {
+                    seek(d, t);
+                }
+                return;
             }
-            Drag::Beat(start, id)
-        } else if let Some(id) = hit {
-            if !m.selected.contains(&id) {
+            m.drag = Some(Drag::Fix(start, id, dt, side, mods.alt));
+        } else {
+            let hit = hits
+                .iter()
+                .filter(|(_, c)| clip.contains(start) && c.distance(start) < 9.)
+                .min_by(|(_, a), (_, b)| a.distance(start).total_cmp(&b.distance(start)))
+                .map(|v| v.0)
+                .or_else(|| names.iter().find(|(_, r)| r.contains(start)).map(|v| v.0));
+            let edge = [(lo, hi), (hi, lo)].into_iter().find(|(t, _)| {
+                hit.is_none()
+                    && lo < hi
+                    && (x(*t) - start.x).abs() < 7.
+                    && (start.y - ruler + 3.).abs() < 6.
+            });
+            m.drag = Some(if let Some((_, pivot)) = edge {
+                Drag::Move(start, Some(pivot), false)
+            } else if hit.is_none() && start.y < y {
+                Drag::Scrub
+            } else if let Some(id) = hit
+                && !res.clicked()
+                && !mods.alt
+                && points(p).any(|k| k.id == id && named(k))
+            {
+                if m.selected.len() <= 1 {
+                    m.selected = vec![id];
+                }
+                Drag::Beat(start, id)
+            } else if let Some(id) = hit {
+                if !m.selected.contains(&id) {
+                    if !mods.shift {
+                        m.selected.clear()
+                    }
+                    m.selected.push(id)
+                } else if mods.shift && res.clicked() {
+                    m.selected.retain(|x| *x != id)
+                } else if res.clicked() {
+                    m.selected = vec![id]
+                }
+                Drag::Move(start, None, mods.alt)
+            } else {
                 if !mods.shift {
                     m.selected.clear()
                 }
-                m.selected.push(id)
-            } else if mods.shift && res.clicked() {
-                m.selected.retain(|x| *x != id)
-            } else if res.clicked() {
-                m.selected = vec![id]
-            }
-            Drag::Move(start, None, mods.alt)
-        } else {
-            if !mods.shift {
-                m.selected.clear()
-            }
-            Drag::Box(start, m.selected.clone())
-        });
+                Drag::Box(start, m.selected.clone())
+            });
+        }
     }
     if res.dragged_by(PointerButton::Primary) || released || res.clicked() {
         match &m.drag {
+            Some(Drag::Fix(start, id, dt, side, copy)) => {
+                let args = (*id, *dt, *side, *copy, ((q.x - start.x) / drag_px) as f64);
+                move_fix(d, args, released);
+            }
             Some(Drag::Scrub) => seek(d, (((q.x - origin) / px) as f64 * f).round() / f),
             Some(Drag::Box(start, old)) => {
                 let area = Rect::from_two_pos(*start, q);
@@ -1172,6 +1264,71 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
     }
     if res.drag_stopped() || res.clicked() {
         d.state.motion.drag = None;
+    }
+}
+
+fn occupied(p: &Project, a: &Addr, at: f64) -> bool {
+    p.keys(a).iter().any(|k| {
+        k.accent.as_ref().is_some_and(|ac| {
+            ac.fixes
+                .iter()
+                .any(|(t, _)| (k.time.seconds() + t - at).abs() < 1e-7)
+        })
+    })
+}
+
+fn move_fix(d: &mut Doc, (id, dt, side, copy, delta): (u64, f64, i8, bool, f64), released: bool) {
+    let p = d.editor.project();
+    let Some(mut k) = points(p).find(|k| k.id == id).cloned() else {
+        return;
+    };
+    let addr = k.addr();
+    let speed = p.motion_factor(k.target, "motion.speed");
+    let step = speed / fps(p);
+    let change = (delta * fps(p)).round() * step;
+    let Some(ac) = k.accent.as_mut() else { return };
+    let Some(width) = ac.span(dt) else { return };
+    let Some(&(_, v)) = ac.fixes.iter().find(|(t, _)| (*t - dt).abs() < 1e-7) else {
+        return;
+    };
+    let target = if side == 0 {
+        (dt + change).max(-k.time.seconds())
+    } else {
+        dt
+    };
+    let radius = if side == 0 {
+        width
+    } else {
+        (width + change * f64::from(side)).max(step)
+    };
+    if (target - dt).abs() < 1e-7 && (radius - width).abs() < 1e-7 {
+        d.cancel_preview();
+        return;
+    }
+    if side == 0 && occupied(p, &addr, k.time.seconds() + target) {
+        d.cancel_preview();
+        d.error = COLLISION.into();
+        return;
+    }
+    if side != 0 || !copy {
+        ac.remove_fix(dt);
+    }
+    ac.fixes.push((target, v));
+    ac.spans.push((target, radius));
+    let mut ops = vec![];
+    let last = (k.time.seconds() + target + radius) / speed;
+    if last > duration(p) && (target > dt || radius > width) {
+        ops.push(Op::Set(
+            p.selected_stage().at("duration"),
+            Value::Time(((last * fps(p)).ceil() / fps(p)).into()),
+        ));
+    }
+    ops.push(Op::PutKey(k));
+    clear_collision(d);
+    d.preview_ops(ops);
+    if released {
+        d.commit_preview();
+        d.state.motion.retouch = Some((id, target));
     }
 }
 
@@ -1298,14 +1455,52 @@ fn graph(d: &mut Doc, ui: &mut Ui) {
     }
 }
 pub(super) fn copy_selected(d: &mut Doc) -> bool {
+    if let Some((id, dt)) = d.state.motion.retouch {
+        let Some(k) = points(d.editor.project()).find(|k| k.id == id) else {
+            return false;
+        };
+        let Some(ac) = k.accent.as_deref() else {
+            return false;
+        };
+        let Some(width) = ac.span(dt) else {
+            return false;
+        };
+        let Some(&(_, v)) = ac.fixes.iter().find(|(t, _)| (*t - dt).abs() < 1e-7) else {
+            return false;
+        };
+        d.state.motion.copied_fix = Some((id, v, width));
+        d.state.motion.copy.clear();
+        return true;
+    }
     let keys = selected(d);
     if keys.is_empty() {
         return false;
     }
+    d.state.motion.copied_fix = None;
     d.state.motion.copy = keys;
     true
 }
 pub(super) fn paste(d: &mut Doc) {
+    if let Some((id, v, width)) = d.state.motion.copied_fix {
+        let p = d.editor.project();
+        let Some(mut k) = points(p).find(|k| k.id == id).cloned() else {
+            return;
+        };
+        let time = p.workspace.time * p.motion_factor(k.target, "motion.speed");
+        let dt = time - k.time.seconds();
+        if occupied(p, &k.addr(), time) {
+            d.error = COLLISION.into();
+            return;
+        }
+        let ac = k.accent.get_or_insert_with(Default::default);
+        ac.fixes.push((dt, v));
+        ac.spans.push((dt, width));
+        clear_collision(d);
+        d.apply_ops(vec![Op::PutKey(k)]);
+        d.state.motion.selected.clear();
+        d.state.motion.retouch = Some((id, dt));
+        return;
+    }
     let keys = d.state.motion.copy.clone();
     let delta = d.editor.project().workspace.time - bounds(d.editor.project(), &keys).0;
     transform(d, keys, delta, None, true, false, false)

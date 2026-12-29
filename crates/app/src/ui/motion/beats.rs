@@ -463,8 +463,12 @@ fn mute_label(muted: bool) -> &'static str {
     }
 }
 fn fix(ac: &mut theo_core::Accent, dt: f64, v: f64) {
-    ac.fixes.retain(|(at, _)| (*at - dt).abs() >= 1e-7);
+    let span = ac.span(dt);
+    ac.remove_fix(dt);
     if v != 0. {
+        if let Some(width) = span {
+            ac.spans.push((dt, width));
+        }
         ac.fixes.push((dt, v))
     }
     ac.muted = false;
