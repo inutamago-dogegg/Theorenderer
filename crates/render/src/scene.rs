@@ -145,6 +145,49 @@ fn camera_matrices(
         projection,
     ))
 }
+pub fn arranged_poses(f: &Frame, id: Id, node: Id) -> Vec<theo_core::placement::CopyPose> {
+    use theo_core::placement::{generator, poses, value};
+    let mut result = poses(f, node);
+    if !matches!(value(f,node,"layout"), Some(Value::Choice(layout)) if layout == "surface") {
+        return result;
+    }
+    let Some(source) = value(f, node, "scatterFace").and_then(Value::id) else {
+        return result;
+    };
+    let Some(face) = generator(f, source) else {
+        return result;
+    };
+    let (Some(dest), Some(origin)) = (f.transforms.get(&id), f.transforms.get(&source)) else {
+        return result;
+    };
+    let to_local = matrix(*dest).inverse() * matrix(*origin);
+    if !to_local.is_finite() {
+        return result;
+    }
+    let bases = poses(f, face);
+    if bases.is_empty() {
+        return result;
+    }
+    let fixes = theo_core::placement::fixes(f, node);
+    for pose in &mut result {
+        let base = &bases[pose.slot.rem_euclid(bases.len() as i64) as usize];
+        let [x, z, y] = base.offset.map(|v| v as f32);
+        let shift = fixes.get(&pose.slot).map_or([0.; 3], |&fix| {
+            ["shiftX", "shiftY", "lift"].map(|key| theo_core::placement::number(f, fix, key))
+        });
+        let [u, w, v] = std::array::from_fn(|i| (pose.offset[i] - shift[i]) as f32);
+        let point = Vec3::new(x, y, z)
+            + Quat::from_rotation_y(-base.angle as f32) * Vec3::new(u, v, w) * base.scale as f32;
+        let p = to_local.transform_point3(point);
+        pose.offset = [
+            p.x as f64 + shift[0],
+            p.z as f64 + shift[1],
+            p.y as f64 + shift[2],
+        ];
+    }
+    result
+}
+
 pub fn projection_for(f: &Frame, id: Id, w: u32, h: u32) -> Option<Mat4> {
     let world = matrix(*f.transforms.get(&id)?);
     let (view, proj) = camera_matrices(f, w, h, &HashMap::new()).ok()?;
@@ -285,7 +328,7 @@ impl Scene {
                 s.window = Some((id, color(id, "dark"), color(id, "bright")));
             }
             let node = theo_core::placement::generator(f, id);
-            let poses = node.map(|n| theo_core::placement::poses(f, n));
+            let poses = node.map(|n| arranged_poses(f, id, n));
             let generated = node.and_then(|n| procedural::geometry(f, n));
             let parts = match (generated, name) {
                 (Some(g), _) => vec![Part {
@@ -422,6 +465,7 @@ impl Scene {
                         &mut s,
                         id,
                         world,
+                        f,
                         p,
                         bindings.get(&id).map_or(0., |&b| num(b, "emission", 0.)),
                         poses.as_deref(),

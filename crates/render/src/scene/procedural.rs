@@ -64,6 +64,35 @@ pub fn geometry(f: &Frame, node: Id) -> Option<Geometry> {
     let y = Vec3::Y * length;
     let mut g = Geometry::default();
     match form.as_str() {
+        "face" | "solid" => {
+            let outline = f.outlines.get(&node)?;
+            let n = outline.points.len();
+            let solid = form == "solid";
+            if !r.is_finite() || r <= 0. || (solid && (!length.is_finite() || length <= 0.)) {
+                return None;
+            }
+            g.points.extend(
+                outline
+                    .points
+                    .iter()
+                    .map(|&[x, z]| Vec3::new(x as f32 * r, 0., z as f32 * r)),
+            );
+            if solid {
+                for i in 0..n {
+                    g.points.push(g.points[i] + y);
+                    let j = (i + 1) % n;
+                    g.faces.extend([[i, i + n, j], [j, i + n, j + n]]);
+                }
+                g.faces.extend_from_slice(&outline.faces);
+            }
+            let base = if solid { n } else { 0 };
+            g.faces.extend(
+                outline
+                    .faces
+                    .iter()
+                    .map(|&[a, b, c]| [base + a, base + c, base + b]),
+            );
+        }
         "tube" => {
             let path = (0..=20)
                 .map(|i| {
@@ -114,6 +143,7 @@ pub(super) fn place(
     scene: &mut Scene,
     id: Id,
     world: Mat4,
+    frame: &Frame,
     p: Part,
     emission: f32,
     poses: Option<&[theo_core::placement::CopyPose]>,
@@ -123,16 +153,27 @@ pub(super) fn place(
         return;
     };
     for pose in poses {
+        if pose.scale <= 0. || pose.alpha <= 0. {
+            continue;
+        }
         let mut part = p.clone();
         let [x, z, y] = pose.offset.map(|v| v as f32);
-        part.local = Mat4::from_translation(Vec3::new(x, y, z))
+        let delta = frame
+            .copy_transforms
+            .get(&(id, pose.slot))
+            .map_or(Mat4::IDENTITY, |rows| world.inverse() * matrix(*rows));
+        part.local = delta
+            * Mat4::from_translation(Vec3::new(x, y, z))
             * Mat4::from_rotation_y(-pose.angle as f32)
+            * Mat4::from_scale(Vec3::splat(pose.scale as f32))
             * p.local;
         part.world = world * part.local;
         if let Some(c) = pose.color {
             part.color = Vec4::from_array(c.map(|x| x as f32));
             part.glow = part.color.truncate() * emission;
         }
+        part.color.w *= pose.alpha as f32;
+        part.blend |= part.color.w < 1.;
         scene.parts.push((id, part));
     }
 }

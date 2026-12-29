@@ -530,11 +530,27 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
     s.selected_wire = s
         .selected_wire
         .filter(|id| wires.values().any(|(w, _)| w == id));
+    let shape_input = |a: &Addr| {
+        a.0.0 == K::Node && matches!(a.1.as_str(), "length" | "thickness" | "sides" | "branches")
+    };
+    let individual = |a: &Addr| {
+        a.0.0 == K::Node
+            && matches!(placement::value(f, a.0, "op"), Some(V::Choice(op)) if op == "adjust")
+    };
     let mut targets: Set<_> = wires
         .keys()
-        .filter(|a| a.0.0 != K::Node && f.values.contains_key(*a))
+        .filter(|a| {
+            (a.0.0 != K::Node || individual(a) || shape_input(a)) && f.values.contains_key(*a)
+        })
         .cloned()
         .collect();
+    targets.extend(
+        wires
+            .values()
+            .map(|(_, a)| a)
+            .filter(|a| individual(a) && f.values.contains_key(*a))
+            .cloned(),
+    );
     if let Some(a) = &s.target
         && f.values.contains_key(a)
     {
@@ -782,12 +798,23 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
             }
         }
     }
+    let mut outputs = Map::new();
     for (j, a) in targets.iter().enumerate() {
         let point = screen(end(j)) + vec2(0., 41.) * z;
         ports.insert(
             a.clone(),
             (point, false, matches!(f.values[a].value, V::Color(_))),
         );
+        if individual(a) {
+            outputs.insert(
+                a.clone(),
+                (
+                    point + vec2(W * z, 0.),
+                    true,
+                    matches!(f.values[a].value, V::Color(_)),
+                ),
+            );
+        }
         #[cfg(test)]
         if s.target.as_ref() == Some(a) {
             s.socket = Some(point)
@@ -813,7 +840,8 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
     let mut insert = None;
     let mut wire_hit = None;
     for (b, (wire, a)) in &wires {
-        if let (Some(&(u, _, c)), Some(&(v, _, _))) = (ports.get(a), ports.get(b))
+        if let (Some(&(u, _, c)), Some(&(v, _, _))) =
+            (outputs.get(a).or_else(|| ports.get(a)), ports.get(b))
             && rect.intersects(Rect::from_two_pos(u, v).expand(30.))
         {
             let path = curve(
@@ -941,16 +969,43 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
             Ok(V::Text(t)) => t,
             _ => String::new(),
         };
+        let name = if individual(a) {
+            match placement::value(f, a.0, "element") {
+                Some(V::Element(owner, slot)) => {
+                    let first = match placement::value(f, *owner, "first") {
+                        Some(V::Int(n)) => *n,
+                        _ => 0,
+                    };
+                    format!(
+                        "{}番目",
+                        slot.parse::<i64>()
+                            .unwrap_or_default()
+                            .saturating_sub(first)
+                            .saturating_add(1)
+                    )
+                }
+                _ => name,
+            }
+        } else {
+            name
+        };
         let name: String = name.chars().take(7).collect();
+        let field = match placement::value(f, a.0, "copyName") {
+            Some(V::Text(s)) if a.1 == "copyValue" && !s.trim().is_empty() => s.as_str(),
+            _ => lookup(a).unwrap().label,
+        };
         if s.target.as_ref() == Some(a) {
             p.rect_stroke(r, 6., Stroke::new(1.5, BLUE), StrokeKind::Outside);
         }
-        label(
-            &p,
-            at + vec2(12., 16.) * z,
-            format!("{}　{}", name, lookup(a).unwrap().label),
-            z,
-        );
+        let title = format!("{name}　{field}");
+        if individual(a) && title.chars().count() > 11 {
+            let short: String = title.chars().take(10).collect();
+            label(&p, at + vec2(12., 16.) * z, format!("{short}…"), z);
+            ui.interact(r, ui.id().with(("element-name", a)), Sense::hover())
+                .on_hover_text(title);
+        } else {
+            label(&p, at + vec2(12., 16.) * z, title, z);
+        }
         label(&p, at + vec2(12., 41.) * z, value(&f.values[a].value), z);
         if let Some((w, _)) = wires.get(a)
             && z >= 0.95
@@ -966,7 +1021,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
         }
     }
     let mut near = None;
-    for (a, &(at, out, color)) in &ports {
+    for (a, &(at, out, color)) in ports.iter().chain(&outputs) {
         if !rect.expand(10.).contains(at) {
             continue;
         }
@@ -1015,7 +1070,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
             s.drag = Some(Drag::Pan)
         } else if let Some(a) = near.clone() {
             if mods.alt {
-                if let Some((w, _)) = wires.get(&a.addr) {
+                if let Some((w, _)) = wires.get(&a.addr).filter(|_| !a.out) {
                     ch.ops.push(Op::Remove(*w))
                 }
             } else {
@@ -1069,7 +1124,11 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
                 }
             }
             Drag::Link(a) => {
-                if let Some(&(at, _, _)) = ports.get(&a.addr) {
+                if let Some(&(at, _, _)) = outputs
+                    .get(&a.addr)
+                    .filter(|_| a.out)
+                    .or_else(|| ports.get(&a.addr))
+                {
                     line(&p, at, pointer, tint(a.color));
                     if !down && rect.contains(pointer) && pointer.distance(at) > 8. {
                         if let Some(b) = near {
@@ -1095,7 +1154,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
                                     ch.link(id.at("out"), dst.addr.clone());
                                 }
                             }
-                        } else if let Some((id, _)) = wires.get(&a.addr) {
+                        } else if let Some((id, _)) = wires.get(&a.addr).filter(|_| !a.out) {
                             ch.ops.push(Op::Remove(*id))
                         } else {
                             s.search = Some(Search {
