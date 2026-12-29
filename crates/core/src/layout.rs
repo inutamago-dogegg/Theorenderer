@@ -737,6 +737,104 @@ impl Project {
     }
 }
 
+pub const PARTS: [(&str, &str); 5] = [
+    ("bar", "棒ゲージ"),
+    ("ring", "円ゲージ"),
+    ("number", "数字"),
+    ("frame", "枠"),
+    ("row", "横に並ぶ枠"),
+];
+pub fn panel_layers(
+    p: &Project,
+    stage: Id,
+    kind: &str,
+    name: &str,
+    font: fn() -> &'static str,
+) -> Vec<Layer> {
+    let (w, h) = p.size();
+    let (w, h) = (w as f64, h as f64);
+    let unit = (w / 320.).min(h / 180.);
+    let first = p.next_id(Kind::Layer).1;
+    let content = match kind {
+        "number" => Content::Text,
+        "row" => Content::Folder,
+        _ => Content::Image,
+    };
+    let mut l = Layer::screen(first, stage, name.into(), content);
+    let id = l.uid();
+    let v = &mut l.values;
+    v.insert("panel_kind".into(), Value::Text(kind.into()));
+    if kind == "row" {
+        let mut layers = vec![l];
+        for n in 0..3 {
+            let mut child = Layer::screen(
+                first + 1 + n,
+                stage,
+                format!("枠 {}", n + 1),
+                Content::Image,
+            );
+            child.parent = Some(id);
+            child.values.extend([
+                ("panel_kind".into(), Value::Text("frame".into())),
+                (
+                    "position.x".into(),
+                    Value::Number(w / 2. + (n as f64 - 1.5) * 40. * unit),
+                ),
+                ("position.y".into(), Value::Number(h / 2. - 16. * unit)),
+                ("width".into(), Value::Number(40. * unit)),
+                ("height".into(), Value::Number(32. * unit)),
+                ("stroke".into(), Value::Number(unit.max(1.))),
+                ("outline".into(), Value::Color([0.2, 0.2, 0.2, 1.])),
+                ("panel_border".into(), Value::Ref(None)),
+            ]);
+            layers.push(child);
+        }
+        return layers;
+    }
+    let (width, height) = match kind {
+        "ring" => (72., 72.),
+        "number" => (32., 24.),
+        "frame" => (144., 68.),
+        _ => (144., 16.),
+    };
+    for (key, x) in [
+        ("position.x", (w - width * unit) / 2.),
+        ("position.y", (h - height * unit) / 2.),
+    ] {
+        v.insert(key.into(), Value::Number(x));
+    }
+    if kind != "frame" {
+        v.insert("panel_value".into(), Value::Number(65.));
+        v.insert("color".into(), Value::Color([0.24, 0.24, 0.24, 1.]));
+    }
+    let stroke = match kind {
+        "ring" => 8.,
+        "number" => 0.,
+        _ => 1.5,
+    };
+    v.insert("stroke".into(), Value::Number(stroke * unit));
+    let tone = if kind == "frame" { 0.2 } else { 0.78 };
+    v.insert("outline".into(), Value::Color([tone, tone, tone, 1.]));
+    if kind == "number" {
+        v.insert("size".into(), Value::Number(24. * unit));
+        v.insert("font".into(), Value::Text(font().into()));
+        v.insert("panel_digits".into(), Value::Int(1));
+        for key in ["panel_unit", "panel_prefix", "panel_suffix"] {
+            v.insert(key.into(), Value::Text(String::new()));
+        }
+    } else {
+        v.insert("width".into(), Value::Number(width * unit));
+        v.insert("height".into(), Value::Number(height * unit));
+        v.insert("panel_border".into(), Value::Ref(None));
+        if kind != "frame" {
+            v.insert("panel_fill".into(), Value::Ref(None));
+            v.insert("panel_max".into(), Value::Number(100.));
+            v.insert("panel_ticks".into(), Value::Int(10));
+        }
+    }
+    vec![l]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

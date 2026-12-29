@@ -408,3 +408,134 @@ fn names_as_on_screen() {
         "アプリで作品を開き、「外部AIの接続設定」でつないでください"
     );
 }
+
+#[test]
+fn hold_opacity_until_the_next_key() {
+    small(|r| {
+        let mut c = proposal();
+        c.input["edits"] = json!([
+            {"op":"key_hold","target":"Layer:2","field":"opacity","seconds":0,"value":180},
+            {"op":"key_linear","target":"Layer:2","field":"opacity","seconds":1,"value":60}
+        ]);
+        submit(r, &c).unwrap();
+        let a = r.selected[0].at("opacity");
+        assert!(r.editor.project().keys(&a).is_empty());
+        let p = r
+            .editor
+            .project()
+            .variant(r.arrived.unwrap())
+            .unwrap()
+            .overlay()
+            .unwrap();
+        let mut cache = theo_core::Cache::default();
+        for (t, v) in [(0.5, 180.), (1., 60.)] {
+            let frame = theo_core::evaluate(&p, r.stage_id(), t.into(), &mut cache).unwrap();
+            assert_eq!(frame.values[&a].value, Value::Number(v));
+        }
+    })
+}
+
+#[test]
+fn connect_clock_and_refuse_a_loop_without_leaving_a_partial_wire() {
+    small(|r| {
+        r.whole = true;
+        let stage = r.stage_id();
+        r.editor
+            .manual(
+                ["time", "wave", "wave"]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, op)| {
+                        theo_core::Op::Create(
+                            theo_core::Item::new(Id(Kind::Node, i as u64 + 1), Some(stage))
+                                .with("op", Value::Choice(op.into())),
+                        )
+                    })
+                    .collect(),
+            )
+            .unwrap();
+        let wire = |from: &str, to: &str| json!({"op":"connect","target":to,"field":"clock","value":[from,"out"],"seconds":null});
+        let mut c = proposal();
+        let before = r.editor.project().revision;
+        c.input["edits"] = json!([wire("Node:2", "Node:3"), wire("Node:3", "Node:2")]);
+        assert!(matches!(submit(r, &c), Err(Error::Failed { index: 2, .. })));
+        assert_eq!(r.editor.project().revision, before);
+        c.input["edits"] = json!([wire("Node:1", "Node:2")]);
+        submit(r, &c).unwrap();
+        let p = r
+            .editor
+            .project()
+            .variant(r.arrived.unwrap())
+            .unwrap()
+            .overlay()
+            .unwrap();
+        let mut cache = theo_core::Cache::default();
+        let frame = theo_core::evaluate(&p, stage, 0.75.into(), &mut cache).unwrap();
+        assert_eq!(
+            frame.values[&Id(Kind::Node, 2).at("clock")].value,
+            Value::Number(0.75)
+        );
+    });
+}
+
+#[test]
+fn add_and_reorder_only_permitted_layers_then_undo_together() {
+    small(|r| {
+        let before = r.editor.project().layers().to_vec();
+        let mut c = proposal();
+        c.input["edits"] = json!([
+            {"op":"move","target":"Layer:2","field":"below","value":"Layer:1","seconds":null},
+            {"op":"add","target":"Layer:2","field":"Folder","value":"{}","seconds":null}
+        ]);
+        assert!(matches!(submit(r, &c), Err(Error::Failed { index: 1, .. })));
+        r.whole = true;
+        submit(r, &c).unwrap();
+        let id = r.arrived.unwrap();
+        assert_eq!(r.editor.project().layers(), before);
+        r.editor
+            .accept(
+                id,
+                BTreeSet::from([1, 2]),
+                String::new(),
+                &theo_core::Grant::manual(),
+            )
+            .unwrap();
+        let layers = r.editor.project().layers();
+        assert_eq!(layers[0].uid(), r.selected[0]);
+        assert_eq!(layers[2].content, theo_core::Content::Folder);
+        r.editor.undo();
+        assert_eq!(r.editor.project().layers(), before);
+        r.editor.edit(Edit::Move(0)).unwrap();
+        assert!(
+            r.editor
+                .accept(
+                    id,
+                    BTreeSet::from([1]),
+                    String::new(),
+                    &theo_core::Grant::manual()
+                )
+                .is_err()
+        );
+    })
+}
+
+#[test]
+fn invalid_edits_leave_the_drawing_and_pending_ideas_alone() {
+    small(|r| {
+        r.whole = true;
+        let before = r.editor.project().clone();
+        for bad in [
+            json!({"op":"key_hold","target":"Layer:2","field":"opacity","value":12,"seconds":-1}),
+            json!({"op":"connect","target":"Layer:2","field":"opacity","value":["Node:99","out"],"seconds":null}),
+            json!({"op":"panel","target":"Layer:2","field":"panel_value","value":12,"seconds":null}),
+            json!({"op":"move","target":"Layer:2","field":"above","value":1,"seconds":null}),
+            json!({"op":"set","target":"Layer:2","field":"pixels","value":[[0,0,0,0,0,255]],"seconds":null}),
+        ] {
+            let mut c = proposal();
+            c.input["edits"][1] = bad;
+            assert!(matches!(submit(r, &c), Err(Error::Failed { index: 2, .. })));
+            assert_eq!(r.editor.project().revision, before.revision);
+            assert!(r.editor.project().same_art(&before));
+        }
+    });
+}

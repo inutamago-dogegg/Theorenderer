@@ -106,6 +106,23 @@ impl Reader<'_> {
             let conflict = result == Err(theo_core::CONFLICT);
             let mut fields = vec![];
             for diff in differences.iter().filter(|d| d.operations.contains(number)) {
+                if matches!(op,Op::Move(id,..) if *id==diff.address.0)
+                    && diff.address.1 == "$order"
+                    && self.allowed(&left, diff.address.0)
+                    && self.allowed(&proposed, diff.address.0)
+                {
+                    let direction = if diff.before.as_ref().and_then(Json::as_u64)
+                        < diff.after.as_ref().and_then(Json::as_u64)
+                    {
+                        "上へ"
+                    } else {
+                        "下へ"
+                    };
+                    fields.push(
+                        json!({"address":diff.address,"label":format!("重なり順 {direction}")}),
+                    );
+                    continue;
+                }
                 let a = match op {
                     Op::PutKey(k) => k.addr(),
                     _ => diff.address.clone(),
