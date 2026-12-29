@@ -900,7 +900,7 @@ fn join_picture() {
         )),
     ]);
     timeline::seek(d, 0.5);
-    click(&mut h, "時間");
+    click(&mut h, "タイムライン");
     // 時間を見ながら、配置の三つの値を送らずに選べる。
     let clip = doc(&h).height_record_clip;
     for title in ["位置", "回転", "大きさ"] {
@@ -921,7 +921,7 @@ fn join_picture() {
     timeline::seek(h.state_mut().doc.as_mut().unwrap(), 0.5);
     click(&mut h, "全体を表示");
     assert!(doc(&h).editor.project().workspace.zoom > 1.);
-    click(&mut h, "時間を閉じる");
+    click(&mut h, "タイムラインを閉じる");
     height_menu(&mut h);
     click(&mut h, "高さを波で動かす");
     let d = h.state_mut().doc.as_mut().unwrap();
@@ -964,7 +964,7 @@ fn join_picture() {
     click(&mut h, "全体を表示");
     let row = h.get_by_label("浮標を隠す").rect();
     assert!(row.top() >= doc(&h).layer_rows_rect.top());
-    assert!(row.bottom() <= h.get_by_label("時間").rect().top());
+    assert!(row.bottom() <= h.get_by_label("タイムライン").rect().top());
     assert!(h.get_by_label("ずれ（度）").rect().bottom() < boundary(&h));
     click(&mut h, "…");
     h.get_by_label("付け直す");
@@ -1474,7 +1474,7 @@ fn join_layer_list() {
         let rows = doc(&h).layer_rows_rect;
         let top = rows.top();
         let bottom = rows.bottom();
-        assert!(top >= opacity_bottom && bottom <= h.get_by_label("時間").rect().top());
+        assert!(top >= opacity_bottom && bottom <= h.get_by_label("タイムライン").rect().top());
         let row = object_row(&h).rect();
         assert!(row.top() >= top && row.bottom() <= bottom);
         let row_rect = |name: &str| {

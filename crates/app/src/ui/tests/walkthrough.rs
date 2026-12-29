@@ -761,7 +761,7 @@ fn one_picture_roundtrip() {
     assert_eq!(ball.0, Kind::Object);
     assert!(doc(&h).error.is_empty(), "{}", doc(&h).error);
     let height = ball.at("position.y");
-    click(&mut h, "時間");
+    click(&mut h, "タイムライン");
     click(&mut h, "高さをここから記録");
     for dx in [14., -10.] {
         for _ in 0..15 {
@@ -804,7 +804,7 @@ fn one_picture_roundtrip() {
         h.get_by_label("保持").rect().bottom() + 36.,
     );
     motion::drag(&mut h, middle, middle);
-    click(&mut h, "節目と姿勢");
+    click(&mut h, "キーとポーズ");
     click(&mut h, "節目にする");
     h.set_size(vec2(860., 600.));
     h.step();
@@ -834,7 +834,7 @@ fn one_picture_roundtrip() {
     h.get_by_label("キーの編集に戻る");
     assert_eq!(heights(&h), original);
     assert!(doc(&h).editor.project().keys(&height)[1].accent.is_some());
-    click(&mut h, "時間を閉じる");
+    click(&mut h, "タイムラインを閉じる");
     key(&mut h, Key::B);
     let drawn = doc(&h).editor.project().clone();
     let line_index = doc(&h).selected_index();

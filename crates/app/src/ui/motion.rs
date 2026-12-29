@@ -218,9 +218,9 @@ pub(super) fn toggle(d: &mut Doc, ui: &mut Ui) {
         .add(
             Button::new(
                 RichText::new(if m.open {
-                    "時間を閉じる"
+                    "タイムラインを閉じる"
                 } else {
-                    "時間"
+                    "タイムライン"
                 })
                 .color(WHITE),
             )
@@ -234,9 +234,6 @@ pub(super) fn toggle(d: &mut Doc, ui: &mut Ui) {
         }
     }
     let m = &mut d.state.motion;
-    if !m.open {
-        record_button(m, ui, WHITE);
-    }
     if m.auto {
         ui.colored_label(Color32::LIGHT_RED, "自動記録中");
     }
@@ -375,7 +372,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
         ui.painter().text(
             ui.max_rect().left_top() + vec2(8., 8.),
             Align2::LEFT_TOP,
-            "● 自動記録中",
+            "自動記録中",
             FontId::proportional(14.),
             RED,
         );
@@ -510,7 +507,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
                     d.state.motion.beats = false;
                     d.state.motion.graph = 0;
                 }
-                if motion_toggle(ui, &mut d.state.motion.view.open, "道筋") {
+                if motion_toggle(ui, &mut d.state.motion.view.open, "移動経路") {
                     d.state.motion.options = false;
                     d.state.motion.beats = false;
                     d.state.motion.graph = 0;
@@ -632,7 +629,7 @@ fn settings(d: &mut Doc, ui: &mut Ui) {
         });
         let (lo, hi) = bounds(d.editor.project(), &selected(d));
         if ui
-            .add_enabled(lo < hi && hi < len, Button::new("選んだキーを繰り返す"))
+            .add_enabled(lo < hi && hi < len, Button::new("選択区間をループ再生"))
             .on_hover_text("最初のキーから最後のキーのコマまで")
             .clicked()
         {

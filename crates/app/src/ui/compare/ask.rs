@@ -5,7 +5,6 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver},
     },
-    time::Instant,
 };
 use theo_assist::{self as ai, Provider};
 mod form;
@@ -19,8 +18,6 @@ enum Event {
 struct Job {
     events: Receiver<Event>,
     cancel: Arc<AtomicBool>,
-    start: Instant,
-    activity: &'static str,
     /// 書き終わった変更の数。
     arrived: usize,
 }
@@ -75,6 +72,7 @@ pub(in crate::ui) struct Ask {
     thumbnails: BTreeMap<PathBuf, TextureHandle>,
     pending_image: Option<Receiver<()>>,
     options: bool,
+    manual_fallback: bool,
     follow_up: bool,
     pub(in crate::ui) whole: bool,
     include_material: bool,
@@ -125,6 +123,9 @@ fn copy_has_its_own_answers() {
 }
 /// 失敗した訳。上限は、分かる時だけ戻る時刻を添える。
 fn trouble(e: &ai::Failure) -> String {
+    if matches!(e, ai::Failure::Missing) {
+        return "Codex が見つかりません。「依頼文をコピー」を押してください。".into();
+    }
     if let ai::Failure::Quota(Some(at)) = e
         && let Some(t) = UNIX_EPOCH.checked_add(Duration::from_secs(*at))
     {
@@ -207,7 +208,9 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
             .frame(Frame::new().fill(PANEL))
             .show(ui.ctx(), |ui| {
                 ui.set_min_height(area.height());
-                crate::ui::widgets::overlay_pane(ui, "別の案を頼む", |ui| a.form(d, ui))
+                crate::ui::widgets::overlay_content(ui, "別の案を頼む", false, |ui| {
+                    a.form(d, ui)
+                })
             });
         a.open &= open;
         if !a.open {
@@ -333,6 +336,7 @@ impl Ask {
         self.follow_up = false;
         self.notes.clear();
         self.options = false;
+        self.manual_fallback = false;
         self.latest = None;
         self.message.clear();
         self.report = Default::default();
@@ -356,8 +360,6 @@ impl Ask {
         self.job = Some(Job {
             events,
             cancel: cancel.clone(),
-            start: Instant::now(),
-            activity: "Codex に頼んでいます",
             arrived: 0,
         });
         std::thread::spawn(move || {
@@ -375,21 +377,18 @@ impl Ask {
         if let Some(j) = &self.job {
             ui.spinner();
             let stopping = j.cancel.load(Ordering::Acquire);
-            let mut words = format!(
-                "{}　{}秒",
-                if stopping {
-                    "やめています"
-                } else {
-                    j.activity
-                },
-                j.start.elapsed().as_secs()
-            );
             if j.arrived > 0 {
-                words.push_str(&format!("　変更{}つ", j.arrived));
+                ui.label(format!("変更{}つ", j.arrived));
             }
-            ui.label(words);
             if ui
-                .add_enabled(!stopping, Button::new("依頼をやめる"))
+                .add_enabled(
+                    !stopping,
+                    Button::new(if stopping {
+                        "中止中"
+                    } else {
+                        "依頼をやめる"
+                    }),
+                )
                 .clicked()
             {
                 j.cancel.store(true, Ordering::Release);
@@ -407,7 +406,6 @@ impl Ask {
         loop {
             match j.events.try_recv() {
                 Ok(Event::Progress(p)) => {
-                    j.activity = p.activity;
                     if let Some(t) = p.received.or(p.part)
                         && t != self.answer
                     {
@@ -437,6 +435,7 @@ impl Ask {
                                 Ok(Event::Done(Err(e))) => e,
                                 _ => ai::Failure::Cancelled,
                             };
+                            self.manual_fallback = true;
                             self.message = trouble(&e);
                             if let Some((n, whole)) = ai::arrived(&self.answer)
                                 && e != ai::Failure::Malformed

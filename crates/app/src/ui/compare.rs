@@ -260,9 +260,6 @@ impl State {
                         if pinned(&p, id) {
                             title = format!("先頭に固定　{title}")
                         }
-                        if let Some(set) = self.picks.get(&id) {
-                            title += &format!("  ({})", set.len())
-                        }
                         let selected = self.active == Some(id);
                         let tab = ui.choice(selected, title);
                         let menu_id = Popup::default_response_id(&tab);
@@ -670,7 +667,7 @@ fn change_text(a: &Addr, title: &str, after: &str, removed: bool) -> String {
             let action = if after == "オン" {
                 "表示する"
             } else {
-                "隠す"
+                "非表示にする"
             };
             if title == "表示" {
                 action.into()

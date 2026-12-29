@@ -1,4 +1,5 @@
 use super::*;
+use std::time::Instant;
 use theo_assist::{Answer, Failure, Progress, Provider, Request};
 pub(super) struct Fake(pub(super) std::sync::mpsc::Receiver<()>, pub(super) bool);
 impl Provider for Fake {
@@ -171,7 +172,7 @@ fn ask_landscape(hide_layer: bool) {
     click(&mut h, "本編と並べる");
     let extra = if hide_layer { "-two-edits" } else { "" };
     if hide_layer {
-        let hide = h.get_by_label("レイヤー1　隠す").rect();
+        let hide = h.get_by_label("レイヤー1　非表示にする").rect();
         let opacity = h.get_by_label("レイヤー1　不透明度 60%").rect();
         assert!(hide.y_range().intersects(opacity.y_range()) && !hide.intersects(opacity));
         h.get_by_label("（元は100%）");
@@ -226,9 +227,9 @@ fn ask_landscape(hide_layer: bool) {
     h.state_mut().doc.as_mut().unwrap().state.compare.ask.words = "夕方の光を残して".into();
     h.run_steps(4);
     scroll_click(&mut h, "Codex に頼む");
-    h.get_by_label(Failure::Missing.message());
+    h.get_by_label("Codex が見つかりません。「依頼文をコピー」を押してください。");
     capture(&mut h, "ask-missing");
-    scroll_click(&mut h, "普段の会話に渡す文をコピー");
+    scroll_click(&mut h, "依頼文をコピー");
     h.get_by_label("返事を貼り付ける");
     capture(&mut h, "ask-paste");
     click(&mut h, "依頼に戻る");
@@ -329,7 +330,7 @@ fn motion_sheet_after_reopen() {
     d.state.compare.ask.fake = Some(Box::new(SheetReply));
     click(&mut h, "AIに頼む");
     scroll_click(&mut h, "送るものを選ぶ");
-    scroll_click(&mut h, "動きの節目を並べる");
+    scroll_click(&mut h, "キーの絵を確認する");
     let start = Instant::now();
     let label = "選んだ物の周りも含め、この絵を送る";
     while h.query_by_label(label).is_none() {
@@ -337,6 +338,9 @@ fn motion_sheet_after_reopen() {
         std::thread::sleep(Duration::from_millis(10));
         h.step();
     }
+    let first = h.get_by_label("0.000秒").rect();
+    let last = h.get_by_label("1.000秒").rect();
+    assert!(first.right() <= last.left());
     assert_eq!(doc(&h).editor.project().workspace.time, 0.4);
     scroll_click(&mut h, label);
     scroll_click(&mut h, "送るものを閉じる");
@@ -401,7 +405,7 @@ fn retry_and_paste_after_service_failure() {
         assert_eq!(ask.words, words);
         assert!(ask.answer.is_empty());
     }
-    scroll_click(&mut h, "普段の会話に渡す文をコピー");
+    scroll_click(&mut h, "依頼文をコピー");
     h.state_mut().doc.as_mut().unwrap().state.compare.ask.answer = "途中".into();
     h.run_steps(4);
     scroll_click(&mut h, "返事を案にする");
@@ -522,7 +526,7 @@ fn connection_choices_are_reachable_from_the_request_without_connecting() {
     h.step();
     click(&mut h, "AIに頼む");
     click(&mut h, "送るものを選ぶ");
-    click(&mut h, "いつものAIソフトをつなぐ");
+    click(&mut h, "外部AIの接続設定");
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/look");
     fs::create_dir_all(&dir).unwrap();
     for (w, height) in [(1280., 800.), (860., 600.)] {

@@ -405,6 +405,6 @@ fn names_as_on_screen() {
     assert_eq!(compare::name(p, material), "材質 1");
     assert_eq!(
         <Reader<'_> as Tool>::message(&Error::AppRequired),
-        "アプリで作品を開き、「いつものAIソフトをつなぐ」でつないでください"
+        "アプリで作品を開き、「外部AIの接続設定」でつないでください"
     );
 }
