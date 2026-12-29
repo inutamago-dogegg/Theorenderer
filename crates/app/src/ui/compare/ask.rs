@@ -17,6 +17,7 @@ enum Event {
     Done(Result<ai::Answer, ai::Failure>),
 }
 struct Job {
+    sent: String,
     events: Receiver<Event>,
     cancel: Arc<AtomicBool>,
     start: Instant,
@@ -63,8 +64,88 @@ struct Pending {
     automatic: bool,
     archive: PathBuf,
 }
+const MAX_WORDS: usize = 1024 * 1024;
+
+#[derive(Default)]
+struct Unsent {
+    path: PathBuf,
+    pending: Option<(Instant, String)>,
+    writing: Option<std::thread::JoinHandle<()>>,
+    composing: bool,
+}
+
+impl Unsent {
+    fn load(&mut self, folder: &Path) -> Option<String> {
+        use std::io::Read;
+        self.path = folder.join("draft.txt");
+        let file = fs::File::open(&self.path).ok()?;
+        let meta = file.metadata().ok()?;
+        if !meta.is_file() || meta.len() > MAX_WORDS as u64 {
+            return None;
+        }
+        let mut words = String::new();
+        file.take(MAX_WORDS as u64 + 1)
+            .read_to_string(&mut words)
+            .ok()?;
+        (words.len() <= MAX_WORDS).then_some(words)
+    }
+
+    fn changed(&mut self, words: &str) {
+        self.pending = Some((
+            Instant::now() + Duration::from_millis(500),
+            words.to_owned(),
+        ));
+    }
+
+    fn flush(&mut self) {
+        if let Some(worker) = self.writing.take() {
+            let _ = worker.join();
+        }
+        let Some((_, words)) = self.pending.take() else {
+            return;
+        };
+        if words.is_empty() {
+            let _ = fs::remove_file(&self.path);
+        } else if words.len() <= MAX_WORDS
+            && let Some(dir) = self.path.parent()
+        {
+            let _ = fs::create_dir_all(dir);
+            let old = match fs::metadata(&self.path) {
+                Ok(m) if m.is_file() && m.len() <= MAX_WORDS as u64 => fs::read(&self.path).ok(),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                _ => return,
+            };
+            let _ = theocore::history::replace_file(&self.path, old.as_deref(), words.as_bytes());
+        }
+    }
+
+    fn tick(&mut self, ctx: &Context) {
+        let Some((due, _)) = &self.pending else {
+            return;
+        };
+        let wait = due.saturating_duration_since(Instant::now());
+        if !wait.is_zero() {
+            ctx.request_repaint_after(wait);
+        } else if self.writing.as_ref().is_some_and(|w| !w.is_finished()) {
+            ctx.request_repaint_after(Duration::from_millis(50));
+        } else {
+            let mut save = Self::default();
+            save.path = self.path.clone();
+            save.pending = self.pending.take();
+            self.writing = std::thread::Builder::new().spawn(move || save.flush()).ok();
+        }
+    }
+}
+
+impl Drop for Unsent {
+    fn drop(&mut self) {
+        self.flush();
+    }
+}
+
 #[derive(Default)]
 pub(in crate::ui) struct Ask {
+    unsent: Unsent,
     notes: Vec<(Object, String)>,
     pub(in crate::ui) open: bool,
     input_focused: bool,
@@ -121,7 +202,29 @@ fn copy_has_its_own_answers() {
         .unwrap();
     let (copy, _) = theo_core::storage::duplicate(&root, "春").unwrap();
     let other = theo_core::storage::open(&copy).unwrap();
-    assert_ne!(archive_dir(&config, &p), archive_dir(&config, &other));
+    let folder = archive_dir(&config, &p);
+    let open = |folder: PathBuf| {
+        let mut a = Ask {
+            folder,
+            ..Default::default()
+        };
+        a.load_words();
+        a
+    };
+    let mut a = open(folder.clone());
+    a.words = "春の光を".into();
+    a.unsent.changed(&a.words);
+    drop(a);
+    assert!(open(archive_dir(&config, &other)).words.is_empty());
+    let mut reopened = open(folder.clone());
+    assert_eq!(reopened.words, "春の光を");
+    let sent = reopened.take_sent();
+    reopened.words = "波も".into();
+    reopened.put_back(sent);
+    assert_eq!(reopened.words, "春の光を\n波も");
+    reopened.take_sent();
+    drop(reopened);
+    assert!(open(folder).words.is_empty());
 }
 /// 失敗した訳。上限は、分かる時だけ戻る時刻を添える。
 fn trouble(e: &ai::Failure) -> String {
@@ -156,6 +259,7 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
     let mut a = std::mem::take(&mut d.state.compare.ask);
     if a.folder.as_os_str().is_empty() {
         a.folder = archive_dir(config, d.editor.project());
+        a.load_words();
         a.history = fs::read_dir(&a.folder)
             .into_iter()
             .flatten()
@@ -217,6 +321,11 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
     if !a.open {
         a.camera = None;
         a.input_focused = false;
+    }
+    if a.open {
+        a.unsent.tick(ui.ctx());
+    } else {
+        a.unsent.flush();
     }
     d.state.compare.ask = a;
 }
@@ -346,6 +455,29 @@ impl Ask {
         });
         true
     }
+    fn load_words(&mut self) {
+        if let Some(words) = self.unsent.load(&self.folder) {
+            self.words = words;
+        }
+    }
+
+    fn take_sent(&mut self) -> String {
+        self.unsent.changed("");
+        self.unsent.flush();
+        std::mem::take(&mut self.words)
+    }
+
+    /// 返事が来なかった文を欄に戻す。待つ間に書いた次の文も残す。
+    fn put_back(&mut self, mut sent: String) {
+        if !self.words.is_empty() {
+            sent.push('\n');
+            sent.push_str(&self.words);
+        }
+        self.words = sent;
+        self.unsent.changed(&self.words);
+        self.unsent.flush();
+    }
+
     fn send(&mut self, provider: Box<dyn Provider + Send>) {
         let pending = self.pending.as_ref().unwrap();
         let path = pending.archive.clone();
@@ -353,6 +485,7 @@ impl Ask {
         let (send, events) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         self.job = Some(Job {
+            sent: self.take_sent(),
             events,
             cancel: cancel.clone(),
             start: Instant::now(),
@@ -392,6 +525,8 @@ impl Ask {
                 .clicked()
             {
                 j.cancel.store(true, Ordering::Release);
+                let sent = j.sent.clone();
+                self.put_back(sent);
             }
         }
     }
@@ -417,7 +552,7 @@ impl Ask {
                 Err(mpsc::TryRecvError::Empty) => return,
                 done => {
                     let cancelled = j.cancel.load(Ordering::Acquire);
-                    self.job = None;
+                    let sent = self.job.take().unwrap().sent;
                     let path = self.pending.as_ref().unwrap().archive.clone();
                     if ai::has_reply(&path) {
                         self.history.push(path);
@@ -432,6 +567,9 @@ impl Ask {
                             self.review(d);
                         }
                         _ => {
+                            if !cancelled {
+                                self.put_back(sent);
+                            }
                             let e = match done {
                                 Ok(Event::Done(Err(e))) => e,
                                 _ => ai::Failure::Cancelled,
