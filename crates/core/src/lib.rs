@@ -644,7 +644,8 @@ impl Editor {
                     let selection = p.stage_selection();
                     p.remember_stage(selection);
                     old.workspace = p.workspace.clone();
-                    if !old.workspace.stage_views.contains_key(&dest) {
+                    let known = old.workspace.stage_views.contains_key(&dest);
+                    if !known {
                         if let Some(view) = previous.stage_views.get(&dest) {
                             old.workspace.stage_views.insert(dest, view.clone());
                         }

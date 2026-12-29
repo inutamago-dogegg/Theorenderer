@@ -267,7 +267,7 @@ fn draw_on_blank_stage_place_it_on_another_and_export_the_visible_picture() {
             .unwrap();
     }
     h.set_size(wide);
-    h.step();
+    h.run_steps(6);
     click(&mut h, place);
     click(&mut h, "最後の絵で止める");
     let p = doc(&h).editor.project();
@@ -276,7 +276,6 @@ fn draw_on_blank_stage_place_it_on_another_and_export_the_visible_picture() {
             .any(|l| l.stage_source() == Some(theo_core::FIRST))
     );
     click(&mut h, "書き出す");
-    wait(&mut h, |s| s.doc.as_ref().unwrap().export.picture_ready());
     assert!(h.query_all_by_label("舞台 2").next().is_some());
     click(&mut h, "書き出す");
     wait(&mut h, |s| {

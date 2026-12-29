@@ -340,7 +340,7 @@ impl State {
         self.picks.retain(|id, set| {
             ids.contains(id) && p.variant(*id).is_ok_and(|v| v.required(set).is_ok())
         });
-        if self.active.is_none_or(|id| !ids.contains(&id)) {
+        if self.active.is_none() {
             self.active = ids.first().copied()
         }
         ui.horizontal(|ui| {
