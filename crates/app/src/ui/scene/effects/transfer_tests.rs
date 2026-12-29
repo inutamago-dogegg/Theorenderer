@@ -132,7 +132,7 @@ fn round_trip(scope: Kind, folder: bool) {
     source
         .manual(vec![Op::Set(fix.at("copyValue"), Number(0.1))])
         .unwrap();
-    assert_ne!(pixels(source.project()), expected);
+    assert!(pixels(source.project()) != expected);
 
     let (mut dest, target) = picture(scope, folder);
     let old = number(&mut dest, 0.1);
@@ -150,7 +150,7 @@ fn round_trip(scope: Kind, folder: bool) {
     let before = pixels(dest.project());
     let ops = paste_stack(dest.project(), &[target], &copied, Some(&inputs));
     dest.manual(ops).unwrap();
-    assert_eq!(pixels(dest.project()), expected);
+    assert!(pixels(dest.project()) == expected);
     assert_eq!(
         dest.project().read_value(&old.at("copyValue")).unwrap(),
         Number(0.1)
