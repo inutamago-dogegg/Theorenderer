@@ -374,6 +374,9 @@ impl Doc {
                 }
                 number(ui, &mut v, "position.x", "左右", 0., -65536.0..=65536.);
                 number(ui, &mut v, "position.y", "上下", 0., -65536.0..=65536.);
+                if layer.parent.is_some() {
+                    return;
+                }
                 ui.label("画面のどこに留める？");
                 let mut pin = pair(&v, "pin");
                 let before = pin;

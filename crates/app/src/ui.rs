@@ -34,6 +34,7 @@ mod gallery;
 use theocore::works;
 mod doc;
 mod drawing;
+mod fitting;
 mod folder;
 mod fonts;
 mod motion;
@@ -1241,6 +1242,8 @@ impl Studio {
             let _composition = replay::brush::timer(1);
             let mut texture = d.texture;
             let p = d.displayed();
+            let trial = d.fitting.view(p);
+            let p = trial.as_ref().unwrap_or(p);
             let preview = d.opacity.map(|v| p.preview_opacity(v));
             let mut retry = false;
             if let Some(g) = &self.gpu {

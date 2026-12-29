@@ -238,6 +238,7 @@ mod compare_ask_flow;
 mod drawing;
 #[path = "export/ui_tests.rs"]
 mod export_flow;
+mod fitting;
 mod look;
 mod motion;
 mod nodes;
