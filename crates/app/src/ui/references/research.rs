@@ -87,7 +87,7 @@ pub(super) fn detail(ui: &mut Ui, i: &Item) {
     page(ui, text(i, "source"));
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Example {
     title: String,
     author: String,
@@ -146,6 +146,10 @@ struct Job {
 enum Update {
     Progress(String),
     Received(usize),
+    #[cfg(any(test, not(feature = "replay")))]
+    Rows(Vec<Example>),
+    #[cfg(any(test, not(feature = "replay")))]
+    Picture(usize, image::RgbaImage),
     Done(ResultSet, bool),
 }
 #[derive(Default)]
@@ -222,21 +226,7 @@ fn run(
     }
     #[cfg(any(test, not(feature = "replay")))]
     if !result.examples.is_empty() && result.message.is_empty() {
-        let _ = tx.send(Update::Progress("紹介画像を探しています。".into()));
-        let until = Instant::now() + Duration::from_secs(15);
-        let mut remaining = 32 * 1024 * 1024usize;
-        for e in &mut result.examples {
-            if remaining < 640 * 400 * 4
-                || cancel.load(Ordering::Acquire)
-                || Instant::now() >= until
-            {
-                break;
-            }
-            e.pixels = preview::get(&e.url, until);
-            if let Some(pixels) = &e.pixels {
-                remaining -= pixels.as_raw().len();
-            }
-        }
+        previews(&result, &cancel, &tx, preview::get);
         if cancel.load(Ordering::Acquire) {
             result.examples.clear();
             result.message = CANCELLED.into();
@@ -248,6 +238,46 @@ fn run(
         result.message = LOST.into()
     }
     let _ = tx.send(Update::Done(result, saved));
+}
+
+#[cfg(any(test, not(feature = "replay")))]
+fn previews(
+    result: &ResultSet,
+    cancel: &AtomicBool,
+    tx: &mpsc::Sender<Update>,
+    get: impl Fn(&str, Instant) -> Option<image::RgbaImage> + Sync,
+) {
+    if tx.send(Update::Rows(result.examples.clone())).is_err() {
+        return;
+    }
+    let until = Instant::now() + Duration::from_secs(15);
+    let queue = std::sync::Mutex::new(result.examples.iter().enumerate());
+    let remaining = std::sync::Mutex::new(32 * 1024 * 1024usize);
+    thread::scope(|scope| {
+        for _ in 0..result.examples.len().min(3) {
+            let _ = thread::Builder::new().spawn_scoped(scope, || {
+                while !cancel.load(Ordering::Acquire) && Instant::now() < until {
+                    let Some((index, example)) = queue.lock().unwrap().next() else {
+                        break;
+                    };
+                    if *remaining.lock().unwrap() < 640 * 400 * 4 {
+                        break;
+                    }
+                    let Some(pixels) = get(&example.url, until) else {
+                        continue;
+                    };
+                    let mut left = remaining.lock().unwrap();
+                    if pixels.as_raw().len() > *left || cancel.load(Ordering::Acquire) {
+                        break;
+                    }
+                    *left -= pixels.as_raw().len();
+                    if tx.send(Update::Picture(index, pixels)).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+    });
 }
 
 impl Search {
@@ -355,7 +385,19 @@ impl Search {
             match job.events.try_recv() {
                 Ok(Update::Progress(s)) => job.activity = s,
                 Ok(Update::Received(n)) => job.received = n,
-                Ok(Update::Done(result, saved)) => {
+                #[cfg(any(test, not(feature = "replay")))]
+                Ok(Update::Rows(rows)) => {
+                    job.activity = "紹介画像を探しています。".into();
+                    self.result.examples = rows;
+                }
+                #[cfg(any(test, not(feature = "replay")))]
+                Ok(Update::Picture(index, pixels)) => {
+                    self.result.examples[index].pixels = Some(pixels);
+                }
+                Ok(Update::Done(mut result, saved)) => {
+                    if !result.examples.is_empty() && !self.result.examples.is_empty() {
+                        result.examples = std::mem::take(&mut self.result.examples);
+                    }
                     self.result = result;
                     if !saved {
                         self.history.pop();
@@ -406,6 +448,7 @@ impl Search {
         if self.busy() {
             ui.horizontal_wrapped(|ui| self.progress(ui));
             ui.add(Label::new(&self.words).wrap());
+            self.examples(d, ui);
             return;
         }
         if ui.button("依頼に戻る").clicked() {
@@ -469,6 +512,11 @@ impl Search {
         if !self.result.message.is_empty() {
             ui.add(Label::new(&self.result.message).wrap());
         }
+        self.examples(d, ui);
+    }
+
+    fn examples(&mut self, d: &mut Doc, ui: &mut Ui) {
+        let busy = self.busy();
         for (index, e) in self.result.examples.iter_mut().enumerate() {
             let Some(site) = host(&e.url) else { continue };
             ui.push_id(index, |ui| {
@@ -515,7 +563,11 @@ impl Search {
                     .any(|i| text(i, "source") == e.url && text(i, "name") == e.title)
                 {
                     ui.label("棚にあります");
-                } else if ui.button("棚に入れる").on_hover_text(&e.title).clicked() {
+                } else if ui
+                    .add_enabled(!busy || e.pixels.is_some(), Button::new("棚に入れる"))
+                    .on_hover_text(&e.title)
+                    .clicked()
+                {
                     let id = p.next_id(K::Reference);
                     let mut item = Item::new(id, None)
                         .with("type", V::Choice("web".into()))
@@ -549,6 +601,45 @@ impl Search {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_and_a_later_picture_arrive_while_the_first_page_is_stalled() {
+        let mut result = ResultSet::default();
+        let rows = ["slow", "arch"].map(|name| {
+            json!({
+                "title":name, "author":"紙の工房", "why":"折り目に影を集める",
+                "url":format!("https://studio.example/{name}"), "official":true
+            })
+        });
+        result.receive(
+            &json!({"examples":rows}).to_string(),
+            &BTreeSet::from(["studio.example".into()]),
+        );
+        let (tx, rx) = mpsc::channel();
+        let (release, blocked) = mpsc::channel();
+        let blocked = std::sync::Mutex::new(blocked);
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                previews(&result, &AtomicBool::new(false), &tx, |url, until| {
+                    if url.ends_with("/slow") {
+                        blocked
+                            .lock()
+                            .unwrap()
+                            .recv_timeout(Duration::from_secs(10))
+                            .unwrap();
+                        None
+                    } else {
+                        preview::get(url, until)
+                    }
+                });
+            });
+            let next = || rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            let Update::Rows(rows) = next() else { panic!() };
+            assert_eq!(rows.len(), 2);
+            assert!(matches!(next(), Update::Picture(1, _)));
+            release.send(()).unwrap();
+        });
+    }
 
     #[test]
     fn only_official_pages_opened_during_this_search_can_be_saved() {

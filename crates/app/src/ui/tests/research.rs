@@ -145,6 +145,9 @@ fn only_the_chosen_example_joins_the_shelf_while_drawing_and_exporting() {
         settle(&mut h, "Codex でWeb検索", bounds, |h| {
             h.get_by_label("Codex でWeb検索").rect()
         });
+        // www. へ転送された候補の絵から、どちらの幅でも出所を開ける。
+        assert!(bounds.contains_rect(h.get_by_label("公式ページ　架空の縞屋根").rect()));
+        assert_eq!(h.query_all_by_label("公式ページ　架空の紙の橋").count(), 0);
         assert!(bounds.contains_rect(h.query_all_by_label("棚に入れる").next().unwrap().rect()));
         drain(&h);
         h.render()

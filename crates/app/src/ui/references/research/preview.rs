@@ -126,59 +126,8 @@ impl Transport for Curl {
             .ok()?
     }
     fn request(&self, url: &str, ip: IpAddr, max: usize, until: Instant) -> Option<Vec<u8>> {
-        use std::{
-            io::Read,
-            process::{Command, Stdio},
-        };
-        let site = host(url)?;
-        let addr = match ip {
-            IpAddr::V4(v) => v.to_string(),
-            IpAddr::V6(v) => format!("[{v}]"),
-        };
-        let seconds = until
-            .checked_duration_since(Instant::now())?
-            .as_secs()
-            .min(5);
-        if seconds == 0 {
-            return None;
-        }
-        #[cfg(windows)]
-        let mut cmd = Command::new(
-            std::path::PathBuf::from(std::env::var_os("SystemRoot")?).join("System32/curl.exe"),
-        );
-        #[cfg(not(windows))]
-        let mut cmd = Command::new("/usr/bin/curl");
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x08000000);
-        }
-        let mut child = cmd
-            .env_clear()
-            .args([
-                "-q",
-                "--silent",
-                "--globoff",
-                "--proto",
-                "=https",
-                "--noproxy",
-                "*",
-                "--http1.1",
-                "--include",
-                "--max-time",
-                &seconds.to_string(),
-                "--max-filesize",
-                &max.to_string(),
-                "--resolve",
-                &format!("{site}:443:{addr}"),
-                "--url",
-                url,
-            ])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .stdout(Stdio::piped())
-            .spawn()
-            .ok()?;
+        use std::io::Read;
+        let mut child = curl_command(url, ip, max, until)?.spawn().ok()?;
         let mut bytes = Vec::new();
         let read = child
             .stdout
@@ -192,6 +141,73 @@ impl Transport for Curl {
         (ok && read.is_ok() && bytes.len() <= max + HEADER).then_some(bytes)
     }
 }
+fn curl_command(
+    url: &str,
+    ip: IpAddr,
+    max: usize,
+    until: Instant,
+) -> Option<std::process::Command> {
+    use std::process::{Command, Stdio};
+    let site = host(url)?;
+    let addr = match ip {
+        IpAddr::V4(v) => v.to_string(),
+        IpAddr::V6(v) => format!("[{v}]"),
+    };
+    let seconds = until
+        .checked_duration_since(Instant::now())?
+        .as_secs()
+        .min(5);
+    if seconds == 0 {
+        return None;
+    }
+    #[cfg(windows)]
+    let root = std::env::var_os("SystemRoot")?;
+    #[cfg(windows)]
+    let mut cmd = Command::new(std::path::Path::new(&root).join("System32/curl.exe"));
+    #[cfg(not(windows))]
+    let mut cmd = Command::new("/usr/bin/curl");
+    // get_envs には親からの継承分が出ないため、試験では消す対象を明示する。
+    #[cfg(test)]
+    cmd.env("HTTPS_PROXY", "proxy.invalid")
+        .env("CURL_HOME", "unused");
+    cmd.env_clear();
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000).env("SystemRoot", root);
+    }
+    cmd.args([
+        "-q",
+        "--silent",
+        "--globoff",
+        "--proto",
+        "=https",
+        "--noproxy",
+        "*",
+        "--http1.1",
+        "--include",
+        "--max-time",
+        &seconds.to_string(),
+        "--max-filesize",
+        &max.to_string(),
+        "--resolve",
+        &format!("{site}:443:{addr}"),
+        "--url",
+        url,
+    ])
+    .stdin(Stdio::null())
+    .stderr(Stdio::null())
+    .stdout(Stdio::piped());
+    Some(cmd)
+}
+
+fn page_site(site: &str) -> &str {
+    match site.split_once('.') {
+        Some((prefix, rest)) if prefix.eq_ignore_ascii_case("www") => rest,
+        _ => site,
+    }
+}
+
 fn fetch(
     t: &impl Transport,
     mut url: String,
@@ -222,7 +238,7 @@ fn fetch(
         };
         if matches!(status, "301" | "302" | "303" | "307" | "308") {
             let next = absolute(&url, header("location")?)?;
-            if max == HTML && !host(&next)?.eq_ignore_ascii_case(site) {
+            if max == HTML && !page_site(host(&next)?).eq_ignore_ascii_case(page_site(site)) {
                 return None;
             }
             url = next;
@@ -303,6 +319,30 @@ impl Transport for Fake {
                 response.resize(response.len() + IMAGE + 1, 0);
             }
             "https://studio.example/arch" => {
+                return Some(
+                    b"HTTP/1.1 302 Found\r\nLocation: https://www.studio.example/arch\r\n\r\n"
+                        .to_vec(),
+                );
+            }
+            "https://www.studio.example/back" => {
+                return Some(
+                    b"HTTP/1.1 302 Found\r\nLocation: https://studio.example/plain\r\n\r\n"
+                        .to_vec(),
+                );
+            }
+            "https://studio.example/other" => {
+                return Some(
+                    b"HTTP/1.1 302 Found\r\nLocation: https://images.studio.example/arch\r\n\r\n"
+                        .to_vec(),
+                );
+            }
+            "https://www.private.example/back" => {
+                return Some(
+                    b"HTTP/1.1 302 Found\r\nLocation: https://private.example/arch\r\n\r\n"
+                        .to_vec(),
+                );
+            }
+            "https://www.studio.example/arch" | "https://studio.example/plain" => {
                 response.extend_from_slice(b"text/html; charset=utf-8\r\n\r\n");
                 response.extend_from_slice(
                     br#"<META content='//cdn.example/art.png' property="og:image">"#,
@@ -349,6 +389,58 @@ mod tests {
     fn deadline() -> Instant {
         Instant::now() + std::time::Duration::from_secs(10)
     }
+    #[test]
+    fn preview_command_passes_only_the_required_system_environment() {
+        let cmd = curl_command(
+            "https://studio.example/arch",
+            "8.8.8.8".parse().unwrap(),
+            HTML,
+            deadline(),
+        )
+        .unwrap();
+        #[cfg(windows)]
+        {
+            let root = std::env::var_os("SystemRoot").unwrap();
+            assert_eq!(
+                cmd.get_program(),
+                std::path::Path::new(&root)
+                    .join("System32/curl.exe")
+                    .as_os_str()
+            );
+            assert!(
+                cmd.get_envs()
+                    .eq([(std::ffi::OsStr::new("SystemRoot"), Some(root.as_os_str()))])
+            );
+        }
+        #[cfg(not(windows))]
+        assert_eq!(cmd.get_envs().count(), 0);
+        let args = cmd.get_args().collect::<Vec<_>>();
+        assert_eq!(args[0], "-q");
+        assert!(
+            args.windows(2)
+                .any(|pair| pair[0] == "--noproxy" && pair[1] == "*")
+        );
+    }
+
+    #[test]
+    fn official_page_accepts_www_in_both_directions_and_rechecks_addresses() {
+        for url in [
+            "https://studio.example/arch",
+            "https://www.studio.example/back",
+        ] {
+            assert!(load(&Fake, url, deadline()).is_some(), "{url}");
+        }
+        for url in [
+            "https://studio.example/other",
+            "https://www.private.example/back",
+        ] {
+            assert!(
+                fetch(&Fake, url.into(), HTML, deadline()).is_none(),
+                "{url}"
+            );
+        }
+    }
+
     #[test]
     fn local_and_reserved_destinations_are_never_contacted() {
         for ip in [
