@@ -35,6 +35,7 @@ pub struct State {
     graph: usize,
     drag: Option<Drag>,
     options: bool,
+    requested: Option<&'static str>,
     view: path::View,
 }
 struct PosePreview {
@@ -204,14 +205,121 @@ pub(super) fn tick(d: &mut Doc, ui: &Ui) {
     ui.ctx()
         .request_repaint_after(Duration::from_secs_f64((1. / f).min(1.)));
 }
+const GRAPHS: [&str; 3] = ["キー", "値", "速さ"];
+fn graph(m: &mut State, i: usize) {
+    m.graph = i;
+    m.options = false;
+    m.beats = false;
+    m.view.open = false;
+}
+fn auto(m: &mut State) {
+    m.auto = !m.auto;
+    m.open = true;
+}
+pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
+    if d.state.motion.open {
+        path::choices(d, out);
+        beats::choices(d, out);
+        let (lo, hi) = bounds(d.editor.project(), &selected(d));
+        let len = duration(d.editor.project());
+        if lo < hi && hi < len {
+            out.selected(
+                "選んだキーを繰り返す",
+                "loop 選択範囲",
+                move |d| {
+                    let f = fps(d.editor.project());
+                    d.state.motion.range = Some([lo, (hi + 1. / f).min(len)]);
+                    d.state.motion.anchor = None;
+                    seek(d, lo);
+                },
+            );
+        }
+        out.run("時間軸　全体", "timeline fit", |d| {
+            d.state.motion.zoom = 1.;
+            d.state.motion.offset = 0.;
+        });
+        out.edit("時間軸を拡大", "timeline zoom", |d, ui, focus| {
+            ui.label("時間軸を拡大");
+            let r = ui.add(
+                DragValue::new(&mut d.state.motion.zoom)
+                    .range(1.0..=64.)
+                    .update_while_editing(false),
+            );
+            if focus {
+                r.request_focus()
+            }
+        });
+        if d.state.motion.beats {
+            out.run("キーの編集に戻る", "キーとポーズ 節目", |d| {
+                d.state.motion.beats = false
+            });
+        }
+    }
+    if d.state.motion.open && d.state.motion.selected_keys() {
+        tracks::curve_choices(d, out);
+    }
+    out.run(
+        if d.state.motion.open {
+            "時間を閉じる"
+        } else {
+            "時間"
+        },
+        "タイムライン timeline",
+        |d| d.state.motion.open = !d.state.motion.open,
+    );
+    out.run("自動記録", "auto key オートキー", |d| {
+        auto(&mut d.state.motion)
+    });
+    for (i, name) in GRAPHS.into_iter().enumerate() {
+        out.run(&format!("時間　{name}"), "グラフ graph", move |d| {
+            let m = &mut d.state.motion;
+            m.open = true;
+            graph(m, i);
+        });
+    }
+    out.run("区間を繰り返す", "loop ループ", |d| {
+        let len = duration(d.editor.project());
+        let m = &mut d.state.motion;
+        m.range = if m.range.is_some() {
+            None
+        } else {
+            Some([0., len])
+        };
+        m.anchor = None;
+        m.open = true;
+        graph(m, 0);
+        m.options = true;
+    });
+    for (name, key) in [
+        ("長さと繰り返し", ""),
+        ("長さ", "duration"),
+        ("1秒あたりの枚数", "fps"),
+        ("移動経路", "path"),
+        ("キーとポーズ", "beats"),
+        ("繰り返しの始まり", "from"),
+        ("繰り返しの終わり", "to"),
+    ] {
+        if matches!(key, "from" | "to") && d.state.motion.range.is_none() {
+            continue;
+        }
+        out.run(&format!("時間　{name}"), key, move |d| {
+            let m = &mut d.state.motion;
+            m.open = true;
+            graph(m, 0);
+            m.view.open = key == "path";
+            m.beats = key == "beats";
+            m.options = !m.view.open && !m.beats;
+            m.requested = matches!(key, "duration" | "fps" | "from" | "to").then_some(key);
+        });
+    }
+}
 fn record_button(m: &mut State, ui: &mut Ui, color: Color32) {
     let record = ui.allocate_response(vec2(24., 24.), Sense::click());
     record.widget_info(|| WidgetInfo::labeled(Role::Button, true, "自動記録"));
     ui.painter()
         .circle_filled(record.rect.center(), 5.5, if m.auto { RED } else { color });
     if record.on_hover_text("自動記録").clicked() {
-        m.auto = !m.auto;
-        m.open = true;
+        auto(m);
     }
 }
 fn close_timeline(d: &mut Doc) {
@@ -226,9 +334,9 @@ pub(super) fn toggle(d: &mut Doc, ui: &mut Ui) {
         .add(
             Button::new(
                 RichText::new(if m.open {
-                    "時間を閉じる"
+                    "タイムラインを閉じる"
                 } else {
-                    "時間"
+                    "タイムライン"
                 })
                 .color(WHITE),
             )
@@ -242,9 +350,6 @@ pub(super) fn toggle(d: &mut Doc, ui: &mut Ui) {
         }
     }
     let m = &mut d.state.motion;
-    if !m.open {
-        record_button(m, ui, WHITE);
-    }
     if m.auto {
         ui.colored_label(Color32::LIGHT_RED, "自動記録中");
     }
@@ -383,7 +488,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
         ui.painter().text(
             ui.max_rect().left_top() + vec2(8., 8.),
             Align2::LEFT_TOP,
-            "● 自動記録中",
+            "自動記録中",
             FontId::proportional(14.),
             RED,
         );
@@ -402,6 +507,12 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
     };
     let height = if d.state.motion.graph == 0 && bands::prepare(d).is_some() {
         height + 48.
+    } else {
+        height
+    };
+    let delay = nodes::delay_node(d);
+    let height = if delay.is_some() {
+        height + 27.
     } else {
         height
     };
@@ -523,7 +634,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
                     d.state.motion.beats = false;
                     d.state.motion.graph = 0;
                 }
-                if motion_toggle(ui, &mut d.state.motion.view.open, "道筋") {
+                if motion_toggle(ui, &mut d.state.motion.view.open, "移動経路") {
                     d.state.motion.options = false;
                     d.state.motion.beats = false;
                     d.state.motion.graph = 0;
@@ -532,7 +643,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.;
                     let m = &mut d.state.motion;
-                    for (i, name) in ["キー", "値", "速さ"].into_iter().enumerate() {
+                    for (i, name) in GRAPHS.into_iter().enumerate() {
                         let active = m.graph == i;
                         let text = RichText::new(name).color(if active { WHITE } else { DARK });
                         let button = Button::new(text)
@@ -540,14 +651,14 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
                             .stroke(Stroke::NONE)
                             .fill(if active { DARK } else { PANEL });
                         if ui.add_sized(vec2(42., 23.), button).clicked() {
-                            m.graph = i;
-                            m.options = false;
-                            m.beats = false;
-                            m.view.open = false;
+                            graph(m, i);
                         }
                     }
                 });
             });
+            if let Some(node) = delay {
+                nodes::delay_band(d, ui, node);
+            }
             if d.state.motion.fixed.editing() {
                 fixed::tools(d, ui)
             } else if d.state.motion.beats {
@@ -579,14 +690,19 @@ fn settings(d: &mut Doc, ui: &mut Ui) {
                     ui,
                     &mut len,
                     |ui, value| {
-                        ui.add(crate::ui::widgets::number(
+                        let response = ui.add(crate::ui::widgets::number(
                             "長さ",
                             DragValue::new(value)
                                 .clamp_existing_to_range(false)
                                 .range(0.01..=86400.)
                                 .speed(0.1)
                                 .suffix(" 秒"),
-                        ))
+                        ));
+                        if d.state.motion.requested == Some("duration") {
+                            response.request_focus();
+                            d.state.motion.requested = None;
+                        }
+                        response
                     },
                     false,
                 )
@@ -602,13 +718,18 @@ fn settings(d: &mut Doc, ui: &mut Ui) {
                     ui,
                     &mut f,
                     |ui, value| {
-                        ui.add(crate::ui::widgets::number(
+                        let response = ui.add(crate::ui::widgets::number(
                             "1秒あたりの枚数",
                             DragValue::new(value)
                                 .clamp_existing_to_range(false)
                                 .range(1.0..=240.)
                                 .suffix(" fps"),
-                        ))
+                        ));
+                        if d.state.motion.requested == Some("fps") {
+                            response.request_focus();
+                            d.state.motion.requested = None;
+                        }
+                        response
                     },
                     false,
                 )
@@ -626,26 +747,34 @@ fn settings(d: &mut Doc, ui: &mut Ui) {
         let mut range = d.state.motion.range.unwrap_or([0., len]);
         ui.checkbox(&mut enabled, "区間を繰り返す");
         ui.add_enabled_ui(enabled, |ui| {
-            ui.add(crate::ui::widgets::number(
+            let r = ui.add(crate::ui::widgets::number(
                 "再生の開始",
                 DragValue::new(&mut range[0])
                     .range(0.0..=(len - 0.001))
                     .speed(1. / f)
                     .suffix(" 秒"),
             ));
+            if d.state.motion.requested == Some("from") {
+                r.request_focus();
+                d.state.motion.requested = None;
+            }
             ui.label("から");
             let start = range[0];
-            ui.add(crate::ui::widgets::number(
+            let r = ui.add(crate::ui::widgets::number(
                 "再生の終了",
                 DragValue::new(&mut range[1])
                     .range(start + 0.001..=len)
                     .speed(1. / f)
                     .suffix(" 秒"),
             ));
+            if d.state.motion.requested == Some("to") {
+                r.request_focus();
+                d.state.motion.requested = None;
+            }
         });
         let (lo, hi) = bounds(d.editor.project(), &selected(d));
         if ui
-            .add_enabled(lo < hi && hi < len, Button::new("選んだキーを繰り返す"))
+            .add_enabled(lo < hi && hi < len, Button::new("選択区間をループ再生"))
             .on_hover_text("最初のキーから最後のキーのコマまで")
             .clicked()
         {

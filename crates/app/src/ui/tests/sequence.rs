@@ -304,7 +304,7 @@ fn transparent_sequence_gap_retime_repaint_save_and_export() {
             .all(|&id| d.editor.project().asset_file(id).is_ok())
     );
     d.changed();
-    click(&mut h, "時間");
+    click(&mut h, "タイムライン");
     let band = doc(&h).state.motion.exposure.unwrap();
     let edge = band.right_center();
     let end = edge + vec2(band.width(), 0.);

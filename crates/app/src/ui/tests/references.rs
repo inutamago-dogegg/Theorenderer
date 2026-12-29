@@ -156,8 +156,8 @@ fn reference_attachment_requires_confirmation_and_can_be_removed() {
     pasted(&mut h);
     key(&mut h, Key::Num2);
     click(&mut h, "AIに頼む");
-    // 入力中の「2」は文章に入る。送るものを選んでから資料へ移る。
-    click(&mut h, "送るものを選ぶ");
+    // 入力中の「2」は文章に入る。送る物を選んでから資料へ移る。
+    click(&mut h, "送る物を選ぶ");
     key(&mut h, Key::Num2);
     assert_eq!(doc(&h).screen_id(), "references");
     h.run_steps(5);
@@ -290,7 +290,7 @@ fn pasted_picture_names_follow_visible_pixels() {
 #[test]
 fn gallery_keys_leave_hidden_motion_and_layers_alone() {
     let mut h = ready();
-    click(&mut h, "時間");
+    click(&mut h, "タイムライン");
     click(&mut h, "不透明度をここから記録");
     ctrl(&mut h, Key::C);
     assert!(doc(&h).state.motion.can_paste());
@@ -713,8 +713,8 @@ fn references_attachment_png() {
     h.run_steps(5);
     key(&mut h, Key::Num2);
     click(&mut h, "AIに頼む");
-    // 入力中の「2」は文章に入る。送るものを選んでから資料へ移る。
-    click(&mut h, "送るものを選ぶ");
+    // 入力中の「2」は文章に入る。送る物を選んでから資料へ移る。
+    click(&mut h, "送る物を選ぶ");
     key(&mut h, Key::Num2);
     assert_eq!(doc(&h).screen_id(), "references");
     h.run_steps(5);
@@ -1767,7 +1767,7 @@ fn references_follow_interest_png() {
         if size == "wide" {
             // 資料の色だけを採り、案で隠した層は本編に残す。
             click(&mut h, "表示");
-            h.get_by_label("3D　隠す");
+            h.get_by_label("3D　非表示にする");
             h.get_by_label_contains("夕方　天頂の色").click();
             let start = std::time::Instant::now();
             while h.query_by_label("選択した変更を採用").is_none() {

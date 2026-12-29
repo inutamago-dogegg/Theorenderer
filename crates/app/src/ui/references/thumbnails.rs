@@ -59,7 +59,10 @@ impl Thumbnails {
     }
 
     fn request(&mut self, key: &str, source: Source<'_>, ui: &Ui) {
-        if self.loading.is_some() || self.ready.contains_key(key) {
+        if theo_core::priority::drawing_here()
+            || self.loading.is_some()
+            || self.ready.contains_key(key)
+        {
             return;
         }
         let path = match source {
@@ -68,6 +71,7 @@ impl Thumbnails {
             Source::Shelf(id) => Err(id.to_owned()),
         };
         let job = thread::spawn(move || {
+            theo_core::priority::background();
             let (file, caption) = match path {
                 Ok(path) => (path, None),
                 Err(id) => {

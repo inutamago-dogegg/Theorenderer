@@ -471,6 +471,110 @@ mod arrangement {
         cache.into_frame().unwrap()
     }
     #[test]
+    fn arrange_a_title_on_the_picture_and_export_the_saved_letters() {
+        for (width, height) in [(1280., 800.), (860., 600.)] {
+            let path = root();
+            let state = p0::screen_state();
+            let mut h = Harness::builder()
+                .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+                    state.clone(),
+                ))
+                .with_size(vec2(width, height))
+                .with_theme(Theme::Light)
+                .with_context_setup(style)
+                .build_ui_state(
+                    studio_ui,
+                    Studio::new(path.join("config"), path.join("projects"), Some(state)),
+                );
+            h.state_mut().capture_location = true;
+            h.step();
+            click(&mut h, "新しい作品");
+            wait(&mut h, |s| s.form.pending.is_none());
+            h.state_mut().width = 320;
+            h.state_mut().height = 180;
+            click(&mut h, "「作品1」を作成");
+            wait(&mut h, |s| s.doc.is_some());
+            let bounds = Rect::from_min_size(Pos2::ZERO, vec2(width, height));
+            for name in ["並べる", "文字を追加", "文字を打ち替える"] {
+                reveal(&mut h, name, bounds);
+                click(&mut h, name);
+            }
+            // egui の全選択は command フラグを見る。
+            h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+            h.run_steps(4);
+            h.event(Event::Text("夜の海へ".into()));
+            h.step();
+            click(&mut h, "円");
+            let id = doc(&h).selection()[0];
+            let p = doc(&h).displayed();
+            let f = frame(p);
+            let node = placement::generator(&f, id).unwrap();
+            assert_eq!(
+                placement::value(&f, node, "layout"),
+                Some(&Value::Choice("circle".into()))
+            );
+            assert_eq!(render::lettering::letter_positions(p, &f, id).len(), 4);
+            for label in ["一字ずつ", "語ごと", "行ごと", "円"] {
+                assert!(
+                    bounds.contains_rect(h.get_by_label(label).rect()),
+                    "{label}"
+                );
+            }
+            let out =
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/text-arrangement");
+            fs::create_dir_all(&out).unwrap();
+            drain(&h);
+            h.render()
+                .unwrap()
+                .save(out.join(format!("title-{width}x{height}.png")))
+                .unwrap();
+            if width < 1000. {
+                continue;
+            }
+            if !doc(&h).state.motion.open {
+                click(&mut h, "タイムライン");
+            }
+            let band = h.get_by_label("始まりの差").rect();
+            super::super::motion::drag(
+                &mut h,
+                band.left_center() + vec2(5., 0.),
+                band.left_center() + vec2(band.width() * 0.1, 0.),
+            );
+            assert!(placement::number(&frame(doc(&h).displayed()), node, "textDelay") > 0.);
+            click(&mut h, "行ごと");
+            ctrl(&mut h, Key::Z);
+            ctrl(&mut h, Key::S);
+            idle(&mut h);
+            let dir = doc(&h).path.clone();
+            let saved = storage::open(&dir).unwrap();
+            assert_eq!(placement::text_unit(&frame(&saved), node), Some("letter"));
+            assert_eq!(
+                saved.read_value(&id.at("text")).unwrap(),
+                Value::Text("夜の海へ".into())
+            );
+            click(&mut h, "書き出す");
+            click(&mut h, "書き出す");
+            wait(&mut h, |s| {
+                s.doc.as_ref().unwrap().export.label() != "書き出し中"
+            });
+            assert_eq!(doc(&h).export.label(), "書き出し完了");
+            let png = image::open(dir.join("書き出し/作品-001/000000.png"))
+                .unwrap()
+                .into_rgba8();
+            assert!(png.pixels().any(|p| p[2] > p[0] && p[3] > 0));
+            assert_eq!(
+                png.into_raw(),
+                h.state()
+                    .gpu
+                    .as_ref()
+                    .unwrap()
+                    .renderer
+                    .frame(&saved, 0.)
+                    .unwrap()
+            );
+        }
+    }
+    #[test]
     fn placement_workflow() {
         for width in [1280., 820.] {
             let path = root();
@@ -900,7 +1004,7 @@ fn join_picture() {
         )),
     ]);
     timeline::seek(d, 0.5);
-    click(&mut h, "時間");
+    click(&mut h, "タイムライン");
     // 時間を見ながら、配置の三つの値を送らずに選べる。
     let clip = doc(&h).height_record_clip;
     for title in ["位置", "回転", "大きさ"] {
@@ -921,7 +1025,7 @@ fn join_picture() {
     timeline::seek(h.state_mut().doc.as_mut().unwrap(), 0.5);
     click(&mut h, "全体を表示");
     assert!(doc(&h).editor.project().workspace.zoom > 1.);
-    click(&mut h, "時間を閉じる");
+    click(&mut h, "タイムラインを閉じる");
     height_menu(&mut h);
     click(&mut h, "高さを波で動かす");
     let d = h.state_mut().doc.as_mut().unwrap();
@@ -964,7 +1068,7 @@ fn join_picture() {
     click(&mut h, "全体を表示");
     let row = h.get_by_label("浮標を隠す").rect();
     assert!(row.top() >= doc(&h).layer_rows_rect.top());
-    assert!(row.bottom() <= h.get_by_label("時間").rect().top());
+    assert!(row.bottom() <= h.get_by_label("タイムライン").rect().top());
     assert!(h.get_by_label("ずれ（度）").rect().bottom() < boundary(&h));
     click(&mut h, "…");
     h.get_by_label("付け直す");
@@ -1474,7 +1578,7 @@ fn join_layer_list() {
         let rows = doc(&h).layer_rows_rect;
         let top = rows.top();
         let bottom = rows.bottom();
-        assert!(top >= opacity_bottom && bottom <= h.get_by_label("時間").rect().top());
+        assert!(top >= opacity_bottom && bottom <= h.get_by_label("タイムライン").rect().top());
         let row = object_row(&h).rect();
         assert!(row.top() >= top && row.bottom() <= bottom);
         let row_rect = |name: &str| {
