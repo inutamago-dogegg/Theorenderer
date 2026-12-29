@@ -450,7 +450,7 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
             });
         a.open &= open;
         if !a.open {
-            a.picture = Default::default();
+            a.picture.close();
             a.notes.clear();
         }
     }
@@ -469,6 +469,7 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
 impl Ask {
     fn next_request(&mut self) {
         self.open = true;
+        self.input_focused = false;
         self.follow_up = true;
     }
     #[cfg(test)]
@@ -600,7 +601,7 @@ impl Ask {
         self.choices.clear();
         self.answer.clear();
         self.saved = None;
-        self.picture = Default::default();
+        self.picture.close();
         self.pending = Some(Pending {
             request: Arc::new(r),
             automatic: self.automatic && !self.asking_steps,
@@ -728,6 +729,7 @@ impl Ask {
                     match done {
                         Ok(Event::Done(Ok(a))) if !cancelled => {
                             self.answered();
+                            self.picture = Default::default();
                             if self.mode != 0 && a.thread.is_some() {
                                 self.thread = a.thread;
                                 self.mode = 2;
