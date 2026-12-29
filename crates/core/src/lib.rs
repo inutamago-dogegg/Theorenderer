@@ -465,6 +465,7 @@ pub enum Edit {
     ChangeKey(u64, f64, f64),
 }
 struct Stroke {
+    from_vector: bool,
     path: Vec<([f32; 2], f32)>,
     raw: Option<([f32; 2], f32)>,
     distance: f32,

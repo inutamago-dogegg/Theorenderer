@@ -128,8 +128,11 @@ impl Reader<'_> {
                 };
                 let now = value(&left);
                 let after = value(&proposed);
-                if (added || now.is_some()) && after.is_some() {
-                    fields.push(json!({"address":a,"current":now,"proposed":after}));
+                if (added || now.is_some())
+                    && let Some(after) = after
+                {
+                    let label = crate::ui::compare::proposed_text(&a, &after);
+                    fields.push(json!({"address":a,"current":now,"proposed":after,"label":label}));
                 }
             }
             changes.push(json!({"number":number,"fields":fields,"redacted":fields.is_empty(),"required":required,"conflict":conflict,"can_accept":result.is_ok()}));

@@ -333,8 +333,6 @@ impl Doc {
             .show(ctx, |ui| {
                 if c.edit && !edit {
                     ui.label("文字の置き先　新しいレイヤー");
-                } else if edit && l.id != p.workspace.selected {
-                    ui.label(format!("「{}」の文字を編集中", l.name));
                 }
                 let field = ui.add(
                     TextEdit::singleline(&mut c.text)

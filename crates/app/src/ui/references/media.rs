@@ -13,6 +13,7 @@ pub(super) enum Loaded {
     Mismatch,
     Work(Vec<Op>, String),
     WorkError,
+    Shelf(io::Result<()>),
     Visibility(io::Result<()>),
     None,
 }
@@ -347,33 +348,35 @@ pub(super) fn add(_d: &Doc, s: &mut State, ui: &mut Ui) {
                 };
                 if button.clicked() {
                     ui.close();
-                    let progress = Progress::start(&mut s.imports);
-                    s.pending.push_back(thread::spawn(move || {
-                        let dialog = rfd::FileDialog::new();
-                        match j {
-                            0 => Ok(dialog.pick_files().map_or(Loaded::None, Loaded::Paths)),
-                            1 => Ok(dialog
-                                .pick_folder()
-                                .map_or(Loaded::None, |p| Loaded::Paths(vec![p]))),
-                            _ => {
-                                let Some(path) = dialog.set_title("連番の一枚を選ぶ").pick_file()
-                                else {
-                                    return Ok(Loaded::None);
-                                };
-                                let seq = Sequence::open(&path, 24., &Cancel::default())?;
-                                let path = seq.files[0].1.clone();
-                                assets(
-                                    &progress,
-                                    seq.files.into_iter().map(|(_, p)| p).collect(),
-                                    path.to_string_lossy().into_owned(),
-                                )
-                            }
-                        }
-                    }));
+                    pick(s, j);
                 }
             }
         });
     });
+}
+pub(super) fn pick(s: &mut State, j: usize) {
+    let progress = Progress::start(&mut s.imports);
+    s.pending.push_back(thread::spawn(move || {
+        let dialog = rfd::FileDialog::new();
+        match j {
+            0 => Ok(dialog.pick_files().map_or(Loaded::None, Loaded::Paths)),
+            1 => Ok(dialog
+                .pick_folder()
+                .map_or(Loaded::None, |p| Loaded::Paths(vec![p]))),
+            _ => {
+                let Some(path) = dialog.set_title("連番の一枚を選ぶ").pick_file() else {
+                    return Ok(Loaded::None);
+                };
+                let seq = Sequence::open(&path, 24., &Cancel::default())?;
+                let path = seq.files[0].1.clone();
+                assets(
+                    &progress,
+                    seq.files.into_iter().map(|(_, p)| p).collect(),
+                    path.to_string_lossy().into_owned(),
+                )
+            }
+        }
+    }));
 }
 pub(super) fn poll(d: &mut Doc, ui: &Ui) {
     if d.jobs.is_empty()
@@ -392,6 +395,17 @@ pub(super) fn poll(d: &mut Doc, ui: &Ui) {
 
     match s_job(&mut d.state.references) {
         Some(Loaded::None) => (),
+Some(Loaded::Shelf(result))=>{
+let s=&mut d.state.references;
+if result.is_ok(){
+s.shelf=None;
+s.listing=None;
+s.other.clear();
+s.thumbs=Default::default();
+s.message="終了するまで選んだ資料棚を使います".into();
+}else{s.message="選んだ資料棚を開けません".into();}
+ui.ctx().request_repaint();
+},
         Some(Loaded::Song(result, _)) => match result {
             Ok(add) if add.fits(d.editor.project()) => {
                 let id = add.item.id;

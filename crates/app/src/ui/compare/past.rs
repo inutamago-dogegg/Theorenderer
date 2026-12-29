@@ -94,7 +94,7 @@ pub(in crate::ui) struct History {
     seen: u64,
     worker: Option<Worker>,
     entries: Option<Vec<Entry>>,
-    size: u64,
+    pub(in crate::ui) size: Option<u64>,
     selected: Option<String>,
     selected_date: String,
     generation: u64,
@@ -130,6 +130,16 @@ impl Doc {
     }
 }
 impl History {
+    pub(in crate::ui) fn open(&mut self) {
+        self.refresh = true;
+        if !self.waiting() {
+            self.entries = None;
+            self.selected = None;
+            self.project = None;
+            self.broken = false;
+            self.generation += 1;
+        }
+    }
     pub(in crate::ui) fn fit(&mut self) {
         self.pictures.zoom = 1.;
         self.pictures.pan = Vec2::ZERO;
@@ -193,7 +203,7 @@ impl History {
                     w.busy = false;
                     match reply {
                         Reply::List(list, size) => {
-                            self.size = size;
+                            self.size = Some(size);
                             self.entries = list.ok().map(|mut v| {
                                 v.reverse();
                                 v
@@ -358,9 +368,22 @@ impl History {
         let mut card = None;
         let mut chosen = None;
         let busy = self.restore.is_some();
+        if d.dirty {
+            let label = d.restore_label();
+            let response = ui.add_enabled(!d.waiting() && !busy, Button::new(label));
+            #[cfg(feature = "replay")]
+            crate::ui::replay::mark("restore", &response);
+            if response.clicked() {
+                d.restore()
+            }
+        }
+
         let idle = self.worker.as_ref().is_none_or(|w| !w.busy);
         if let Some(entries) = &self.entries {
-            if !entries.is_empty() {
+            if let Some(latest) = entries.first() {
+                if self.selected.is_none() {
+                    chosen = Some((latest.id.clone(), when(latest)));
+                }
                 ScrollArea::horizontal().show_viewport(ui, |ui, rect| {
                     let stride = 190.;
                     ui.set_min_size(vec2(stride * entries.len() as f32, 130.));
@@ -388,7 +411,12 @@ impl History {
                         let paint = ui.painter();
                         let marked = self.selected.as_ref() == Some(&e.id) || response.hovered();
                         if marked {
-                            paint.rect_filled(r, 4., ui.visuals().selection.bg_fill);
+                            paint.rect_stroke(
+                                r,
+                                4.,
+                                Stroke::new(2., ui.visuals().text_color()),
+                                StrokeKind::Inside,
+                            );
                         }
                         if let Some(Some(t)) = self.cards.get(&e.id) {
                             let [w, h] = t.resolution();
@@ -410,19 +438,12 @@ impl History {
                                 Align2::CENTER_CENTER,
                                 text,
                                 FontId::proportional(13.),
-                                if marked {
-                                    Color32::WHITE
-                                } else {
-                                    ui.visuals().text_color()
-                                },
+                                ui.visuals().text_color(),
                             );
                         }
                     }
                 });
             }
-            ui.label(
-                RichText::new(format!("前の形　{:.1} MB", self.size as f64 / 1_000_000.)).size(12.),
-            );
         } else if self.refresh || !idle {
             ui.label(READING);
         } else {
@@ -461,31 +482,15 @@ impl History {
         } else if let Some(p) = &self.project {
             let now = d.editor.project();
             let label = &self.selected_date;
-            let size = vec2(ui.available_width(), (ui.available_height() - 40.).max(1.));
-            ui.allocate_ui(size, |ui| {
-                self.pictures.show(
-                    ui,
-                    (now, None),
-                    p,
-                    (
-                        pictures::Source::Past(self.generation),
-                        d.revision,
-                        now.workspace.time,
-                    ),
-                    ["今の絵".into(), format!("前の形　{label}")],
-                    None,
-                    &mut d.state.compare.view,
-                );
-            });
             // 保存の途中でも押せる。戻すのは、保存が終わってから。
             let enabled = !busy
                 && d.hands_free()
                 && self.pictures.drag.is_none()
                 && ui.ctx().dragged_id().is_none();
-            // 「この形」が指す、右の絵の真下に置く。
             let clicked = ui
                 .horizontal(|ui| {
-                    ui.add_space(ui.available_width() / 2.);
+                    ui.add_sized([ui.available_width() / 2., 24.], Label::new("今の絵"));
+                    ui.label(format!("前の形　{label}"));
                     ui.add_enabled(
                         enabled,
                         Button::new(if busy {
@@ -497,6 +502,22 @@ impl History {
                     .clicked()
                 })
                 .inner;
+            let size = ui.available_size();
+            ui.allocate_ui(size, |ui| {
+                self.pictures.show(
+                    ui,
+                    (now, None),
+                    p,
+                    (
+                        pictures::Source::Past(self.generation),
+                        d.revision,
+                        now.workspace.time,
+                    ),
+                    [String::new(), String::new()],
+                    None,
+                    &mut d.state.compare.view,
+                );
+            });
             if clicked {
                 self.start(d);
                 ui.ctx().request_repaint();

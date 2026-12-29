@@ -9,7 +9,6 @@ use std::{
 #[derive(Default)]
 pub(super) struct Progress {
     stop: AtomicBool,
-    first: std::sync::OnceLock<ColorImage>,
     done: AtomicU32,
     encoded: AtomicU32,
 }
@@ -104,9 +103,6 @@ impl Job {
             );
         }
     }
-    pub fn first(&self) -> Option<&ColorImage> {
-        self.progress.first.get()
-    }
     pub fn status(&self) -> (u32, bool) {
         let n = self.progress.done.load(Relaxed);
         if self.movie && n == self.total {
@@ -200,19 +196,6 @@ impl Plan {
             let pixels = resize(pixels, self.p.size(), size)?;
             progress.check()?;
             save_png(&path(i), size, &pixels)?;
-            if i == 0 {
-                let scale = 96. / size.0.max(size.1) as f32;
-                let (w, h) = (
-                    (size.0 as f32 * scale).max(1.) as u32,
-                    (size.1 as f32 * scale).max(1.) as u32,
-                );
-                if let Ok(bytes) = resize(pixels, size, (w, h)) {
-                    let _ = progress.first.set(ColorImage::from_rgba_unmultiplied(
-                        [w as usize, h as usize],
-                        &bytes,
-                    ));
-                }
-            }
             if i >= first {
                 progress.done.store(i + 1, Relaxed);
             }

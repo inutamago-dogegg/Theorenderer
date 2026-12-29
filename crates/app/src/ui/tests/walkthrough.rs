@@ -277,12 +277,12 @@ fn run_picture(work: Option<(&str, &str)>) {
                 let screen = h.render().unwrap();
                 screen.save(out.join(format!("{value}-ui.png"))).unwrap();
                 if matches!(value, "pearl-34-start" | "pearl-35-moving" | "pearl-36-end") {
-                    click(&mut h, "＋ 追加");
+                    click(&mut h, "新しい層の種類");
                     let text = h.get_by_label("文字を重ねる").rect();
                     let cel = h.get_by_label("このコマだけ描く").rect();
                     assert!(text.y_range().contains(cel.center().y), "{text:?} {cel:?}");
                     assert!(text.right() <= cel.left());
-                    click(&mut h, "＋ 追加");
+                    click(&mut h, "新しい層の種類");
                 }
                 if matches!(
                     value,
@@ -623,7 +623,7 @@ fn add_above_scene_and_return_to_object() {
         key(&mut h, Key::W);
         assert_eq!(doc(&h).selection(), object);
         assert_eq!(doc(&h).selected_index(), 0);
-        click(&mut h, "＋ 追加");
+        click(&mut h, "新しい層の種類");
         click(&mut h, button);
         assert_eq!(doc(&h).screen_id(), "canvas");
         assert_eq!(doc(&h).selected_index(), 2);
@@ -870,14 +870,14 @@ fn one_picture_roundtrip() {
     });
     click(&mut h, "本編と並べる");
     wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
-    h.get_by_label("レイヤー1　不透明度　100% → 60%");
+    h.get_by_label("レイヤー1　不透明度 60%");
     click(&mut h, "作品に戻る");
     assert_eq!(doc(&h).editor.project().layers(), drawn.layers());
     assert_eq!(doc(&h).editor.project().motion_keys(), drawn.motion_keys());
     click(&mut h, "書き出す");
-    click(&mut h, "動画（MP4）");
-    h.get_by_label("終わりの時刻を含めず 186 枚");
-    click(&mut h, "動画を書き出す");
+    click(&mut h, "動画");
+    h.get_by_label("186");
+    click(&mut h, "書き出す");
     let start = Instant::now();
     while doc(&h).export.label() == "書き出し中" {
         assert!(start.elapsed() < Duration::from_secs(600));
@@ -994,7 +994,7 @@ fn one_picture_roundtrip() {
         assert!(frame(&h, t) == picture, "{t}秒の絵が変わった");
     }
     click(&mut h, "書き出す");
-    click(&mut h, "連番（PNG）");
+    click(&mut h, "連番");
     h.get_by_label("作品は6.2秒まであります");
     h.set_size(vec2(860., 600.));
     h.step();
@@ -1004,7 +1004,7 @@ fn one_picture_roundtrip() {
         Value::Vec2([start, 186. / 30.])
     );
     let count = ((6.2 - start) * 30. - 1e-9).ceil() as u32;
-    h.get_by_label(&format!("終わりの時刻を含めず {count} 枚"));
+    h.get_by_label(&count.to_string());
 }
 
 pub(super) fn rgb_error(decoded: &image::RgbaImage, picture: &[u8]) -> u64 {

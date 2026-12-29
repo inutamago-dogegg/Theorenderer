@@ -26,7 +26,41 @@ pub(super) fn tab() -> doc::Tab {
 }
 pub(super) fn register(r: &mut Registry) {
     r.pane(tab(), "資料", side);
-    r.screen("references", "資料", full);
+    for (id, name, run) in [
+        (
+            "references.folder",
+            "フォルダから選ぶ",
+            (|d: &mut Doc| media::pick(&mut d.state.references, 1)) as fn(&mut Doc),
+        ),
+        (
+            "references.sequence",
+            "連番画像を選ぶ",
+            |d: &mut Doc| media::pick(&mut d.state.references, 2),
+        ),
+    ] {
+        r.command(registry::Command {
+            id,
+            name,
+            screen: Some("references"),
+            key: None,
+            run,
+        });
+    }
+    r.screen("references", "資料一覧", full);
+    r.command(registry::Command {
+        id: "references.find",
+        name: "資料を探す",
+        screen: Some("references"),
+        key: None,
+        run: |d| d.state.references.search.focus = true,
+    });
+    r.command(registry::Command {
+        id: "references.filter",
+        name: "色・明るさ・好みで絞る",
+        screen: Some("references"),
+        key: None,
+        run: |d| d.state.references.search.filter_requested = true,
+    });
     for kind in [
         incoming::Kind::Image,
         incoming::Kind::Video,
@@ -182,7 +216,7 @@ struct Draft {
 fn record_button(ui: &mut Ui, writing: &mut bool, changed: bool) -> bool {
     ui.toggle_value(writing, "言葉を添える");
     if *writing || changed {
-        dark_button(ui, "ここを残す")
+        primary(ui, "ここを残す")
     } else {
         let button = ui.button("ここを残す");
         #[cfg(feature = "replay")]
@@ -221,6 +255,19 @@ fn refs(d: &Doc) -> Vec<Item> {
     v
 }
 impl State {
+    fn choose_shelf(&mut self) {
+        self.pending.push_back(thread::spawn(|| {
+            Ok(
+                match rfd::FileDialog::new()
+                    .set_title("終了するまで使う資料棚を選ぶ")
+                    .pick_folder()
+                {
+                    Some(path) => media::Loaded::Shelf(storage::clips::choose_shelf(path)),
+                    None => media::Loaded::None,
+                },
+            )
+        }));
+    }
     pub(super) fn busy(&self) -> bool {
         !self.pending.is_empty() || !self.queue.is_empty()
     }
@@ -409,7 +456,10 @@ fn full(d: &mut Doc, ui: &mut Ui) {
         } else {
             media::add(d, &mut s, ui);
             CollapsingHeader::new("資料と記録を探す")
-                .open(s.rename.as_ref().map(|_| true))
+                .open(
+                    (s.rename.is_some() || s.search.focus || s.search.filter_requested)
+                        .then_some(true),
+                )
                 .show(ui, |ui| library(d, &mut s, ui, true, false));
             detail(d, &mut s, ui);
         }
@@ -990,11 +1040,14 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                             ui.colored_label(Color32::from_rgb(r, g, b), "■");
                         }
                         ui.add(
-                            Button::new(RichText::new(label).size(if expanded {
-                                15.
-                            } else {
-                                13.
-                            }))
+                            Button::selectable(
+                                selected && s.draft.source == Some(n.id),
+                                RichText::new(label).strong().size(if expanded {
+                                    15.
+                                } else {
+                                    13.
+                                }),
+                            )
                             .wrap(),
                         )
                     })
@@ -1019,15 +1072,7 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                             ui.scroll_to_rect(Rect::from_pos(start), Some(Align::Min));
                         }
                     }
-                });
-                if let Some(values) = measurements.get(&n.id) {
-                    ui.collapsing("測った値を見る", |ui| {
-                        for value in values {
-                            ui.label(value.as_str());
-                        }
-                    });
-                }
-                ui.horizontal_wrapped(|ui| {
+
                     if ui
                         .small_button(if s.link == Some(n.id) {
                             "つなぐのをやめる"
@@ -1063,6 +1108,13 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                         }
                     });
                 });
+                if let Some(values) = measurements.get(&n.id) {
+                    ui.collapsing("測った値を見る", |ui| {
+                        for value in values {
+                            ui.label(value.as_str());
+                        }
+                    });
+                }
                 for k in list(n, "related") {
                     if let Some(a) = notes.iter().find(|a| a.id == k)
                         && ui
@@ -1148,7 +1200,7 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
         ui.label("一致する資料や記録はありません");
     } else if !found && !items.is_empty() {
         ui.label(if notes.is_empty() {
-            "記録はまだありません。絵の上で場所を選び「ここを残す」を押してください。"
+            "記録はまだありません"
         } else {
             "一致する資料や記録はありません"
         });
@@ -1300,6 +1352,14 @@ fn shared(
     let Some(Ok(list)) = &s.shelf else {
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(RED, "資料棚を開けません");
+            if storage::clips::can_choose_shelf()
+                && ui
+                    .add_enabled(!s.busy(), Button::new("資料棚を選び直す"))
+                    .on_hover_text("終了するまで、選んだフォルダから資料を読み書きします")
+                    .clicked()
+            {
+                s.choose_shelf();
+            }
             if ui.button("読み直す").clicked() {
                 s.shelf = None;
                 s.listing = None;
