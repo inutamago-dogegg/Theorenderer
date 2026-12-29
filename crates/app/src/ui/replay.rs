@@ -100,6 +100,7 @@ fn ready(d: &Doc) -> bool {
     !d.waiting() && !d.needs_write && !d.painting && !d.failed
 }
 pub(super) struct Run {
+    play: Option<play::Bench>,
     brush: Option<brush::Bench>,
     root: PathBuf,
     phase: String,
@@ -127,7 +128,9 @@ mod input;
 mod motion;
 mod nodes;
 mod p0;
+mod play;
 mod references;
+pub(super) mod research;
 mod scene;
 
 fn new_work(steps: &mut Vec<Step>) {
@@ -152,19 +155,21 @@ impl Run {
         let phase = env::var("REPLAY_PHASE").unwrap();
         let mut steps = vec![Scale(100), Home];
         match phase.as_str() {
-            "brush" => steps.push(Close),
+            "brush" | "play" => steps.push(Close),
             #[cfg(windows)]
             "input" => input::steps(&mut steps),
             "scene" => scene::steps(&mut steps),
             "drawing" => drawing::steps(&mut steps),
             "motion" => motion::steps(&mut steps),
             "nodes" => nodes::steps(&mut steps),
+            "research" => research::steps(&mut steps),
             "references" => references::steps(&mut steps),
             "compare" => compare::steps(&mut steps),
             _ => steps = p0::steps(&phase, steps),
         }
         Some(Self {
             brush: (phase == "brush").then(brush::Bench::new),
+            play: (phase == "play").then(play::Bench::new),
             root,
             phase,
             steps: steps.into(),
@@ -205,6 +210,9 @@ impl Run {
             }
         }
         i.events = self.queue.pop_front().unwrap_or_default();
+        if let Some(b) = &mut self.play {
+            b.input();
+        }
         if let Some(b) = &mut self.brush {
             b.input(i);
         }
@@ -316,7 +324,9 @@ impl Run {
         Some(())
     }
     pub(super) fn tick(&mut self, s: &mut Studio, c: &Context) {
-        c.request_repaint_after(Duration::from_millis(15));
+        if self.play.as_ref().is_none_or(|b| !b.running()) {
+            c.request_repaint_after(Duration::from_millis(15));
+        }
         if s.quit && self.steps.is_empty() {
             fs::write(self.path("close"), "").unwrap();
         }
@@ -333,6 +343,15 @@ impl Run {
             return;
         };
         if matches!(step, Close)
+            && let Some(b) = &mut self.play
+        {
+            if !b.tick(s, c, &self.root) {
+                return;
+            }
+            self.play = None;
+            self.start = Instant::now();
+        }
+        if matches!(step, Close)
             && let Some(b) = &mut self.brush
         {
             c.request_repaint();
@@ -346,7 +365,7 @@ impl Run {
         if self.is_input_probe() && !self.ensure_front() {
             return;
         }
-        if self.start.elapsed() > Duration::from_secs(60) {
+        if self.phase != "research" && self.start.elapsed() > Duration::from_secs(60) {
             panic!(
                 "timeout {step:?} {} {:?}",
                 s.error,
@@ -557,7 +576,9 @@ impl Run {
                 // 画面を切り替えた直後は、パネルの配置が次の描画で変わる。
                 // 今の中心に移動し、ボタン自身が反応してから押す。
                 // 追加メニューも初回のサイズ計測後に表示位置が変わる。
-                if self.phase == "nodes" || matches!(name, "layer-add-menu" | "add") {
+                if matches!(self.phase.as_str(), "nodes" | "research")
+                    || matches!(name, "layer-add-menu" | "add")
+                {
                     let hovered =
                         c.data_mut(|d| d.remove_temp::<bool>(Id::unique(("replay-hover", name))));
                     if hovered != Some(true) || c.pointer_hover_pos() != Some(a) {

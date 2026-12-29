@@ -59,6 +59,18 @@ thread_local! {
     static SHOWN: Cell<usize> = const { Cell::new(0) };
     static INDEX: Cell<usize> = const { Cell::new(0) };
 }
+pub(super) fn watch_present(c: &Context) {
+    c.data_mut(|data| {
+        data.insert_temp(Id::unique("brush-present"), notify as Hook);
+    });
+}
+
+pub(super) fn take_present() -> Option<(Instant, Duration)> {
+    let timing = TIMING.take();
+    let at = PRESENT.take()?;
+    (STATUS.get() == 0).then_some((at, at.duration_since(timing.present_start?.0)))
+}
+
 fn notify(status: u8, at: Instant, rate: u32) {
     if status == 5 {
         let mut t = TIMING.get();
@@ -444,8 +456,8 @@ impl Bench {
             SHOWN.set(0);
             INDEX.set(0);
             if !PLAIN {
+                watch_present(c);
                 c.data_mut(|data| {
-                    data.insert_temp(Id::unique("brush-present"), notify as Hook);
                     data.insert_temp(Id::unique("brush-monitor"), Some(notify as Hook));
                 });
             }

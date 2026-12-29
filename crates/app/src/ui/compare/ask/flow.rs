@@ -671,3 +671,252 @@ fn ask_for_point(range: Option<[f64; 2]>) {
     assert_eq!(layer.pixel(160, 100), [0, 0, 255, 255]);
     assert_eq!(layer.pixel(0, 0), [0; 4]);
 }
+
+struct Disconnected;
+impl Provider for Disconnected {
+    fn run(
+        &self,
+        request: &Request,
+        _: &std::path::Path,
+        _: &std::sync::atomic::AtomicBool,
+        _: &mut dyn FnMut(Progress),
+    ) -> Result<Answer, Failure> {
+        assert!(request.images().is_empty());
+        Err(Failure::Offline)
+    }
+}
+
+struct ConversationReply {
+    target: theo_core::Id,
+    release: Option<std::sync::mpsc::Receiver<()>>,
+}
+
+impl Provider for ConversationReply {
+    fn run(
+        &self,
+        request: &Request,
+        path: &std::path::Path,
+        _: &std::sync::atomic::AtomicBool,
+        notify: &mut dyn FnMut(Progress),
+    ) -> Result<Answer, Failure> {
+        assert_eq!(request.marks().len(), 1);
+        assert_eq!(request.marks()["m1"], self.target);
+        if let Some(release) = &self.release {
+            assert!(request.prompt().contains("こちらも薄く"));
+            assert_eq!(request.images().len(), 1);
+            let pixels = image::load_from_memory(&request.images()[0])
+                .unwrap()
+                .into_rgba8();
+            // 前の線は中央、頼み直した線は右だけにある。
+            assert_eq!(pixels.get_pixel(160, 100)[3], 0);
+            assert!(
+                pixels
+                    .enumerate_pixels()
+                    .any(|(x, _, p)| x > 160 && p[3] > 0)
+            );
+            notify(Progress {
+                activity: "返事を書いています",
+                elapsed: Duration::ZERO,
+                part: None,
+                received: Some("途中".into()),
+            });
+            release.recv_timeout(Duration::from_secs(20)).unwrap();
+        }
+        let answer = Answer {
+            thread: Some("test-conversation".into()),
+            text: r#"{"edits":[{"op":"set","target":"m1","field":"opacity","value":153,"seconds":null}]}"#.into(),
+        };
+        fs::write(path, serde_json::to_vec(&answer).unwrap())?;
+        Ok(answer)
+    }
+}
+
+// 117　選び直した線だけを同じ会話で直し、待つ間に別の線へ戻っても採用先は変わらない。
+#[test]
+fn continue_with_the_new_layer_from_blank_to_export() {
+    let root = root();
+    let dir = root.join("二本の線");
+    let p = Project::new("二本の線".into(), 320, 200).unwrap();
+    storage::Writer::new(dir.clone())
+        .submit(&p, Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let state = p0::screen_state();
+    let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state.clone());
+    let mut h = Harness::builder()
+        .renderer(gpu)
+        .with_size(vec2(1280., 800.))
+        .with_theme(Theme::Light)
+        .with_context_setup(style)
+        .build_ui_state(
+            studio_ui,
+            Studio::new(root.join("config"), root.join("projects"), Some(state)),
+        );
+    h.state_mut().open(dir.clone());
+    wait(&mut h, |s| s.doc.is_some());
+    h.run_steps(4);
+    key(&mut h, Key::B);
+    stroke(&mut h);
+    let first = doc(&h).selection()[0];
+    assert_ne!(
+        doc(&h)
+            .editor
+            .project()
+            .layer(first)
+            .unwrap()
+            .pixel(160, 100)[3],
+        0
+    );
+    click(&mut h, "AIに頼む");
+    h.event(eframe::egui::Event::Text("薄く".into()));
+    h.step();
+    click(&mut h, "送る物を選ぶ");
+    scroll_click(&mut h, "新しく始める");
+    h.state_mut().doc.as_mut().unwrap().state.compare.ask.fake =
+        Some(Box::new(ConversationReply {
+            target: first,
+            release: None,
+        }));
+    scroll_click(&mut h, "Codex に頼む");
+    wait(&mut h, |s| {
+        s.doc
+            .as_ref()
+            .unwrap()
+            .state
+            .compare
+            .ask
+            .history_thumbnail_ready()
+    });
+    click(&mut h, "「別の案を頼む」を閉じる");
+    click(&mut h, "追加するレイヤーを選ぶ");
+    click(&mut h, "レイヤーを追加");
+    let second = doc(&h).selection()[0];
+    assert_ne!(first, second);
+    key(&mut h, Key::B);
+    drawing::drag(&mut h, vec2(55., 0.), vec2(88., 0.));
+    click(&mut h, "AIに頼む");
+    scroll_click(&mut h, "次の案を頼む");
+    h.event(eframe::egui::Event::Text("こちらも薄く".into()));
+    h.step();
+    wait(&mut h, |s| {
+        s.doc
+            .as_ref()
+            .unwrap()
+            .state
+            .compare
+            .ask
+            .confirmed_picture()
+            == Some(true)
+    });
+    let ask = &doc(&h).state.compare.ask;
+    assert_eq!(ask.words, "こちらも薄く");
+    assert_eq!(
+        ask.conversation(),
+        Some(theo_assist::Conversation::Resume(
+            "test-conversation".into()
+        ))
+    );
+    let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/compare");
+    fs::create_dir_all(&shots).unwrap();
+    for (w, height) in [(860., 600.), (1280., 800.)] {
+        h.set_size(vec2(w, height));
+        h.run_steps(4);
+        let bounds = Rect::from_min_size(Pos2::ZERO, vec2(w, height));
+        reveal(&mut h, "絵を外す", bounds);
+        drain(&h);
+        h.render()
+            .unwrap()
+            .save(shots.join(format!("continue-{w}.png")))
+            .unwrap();
+        reveal(&mut h, "Codex に頼む", bounds);
+    }
+    // 送信後に切断されても、外した絵を戻さず同じ文で再試行できる。
+    scroll_click(&mut h, "絵を外す");
+    h.state_mut().doc.as_mut().unwrap().state.compare.ask.fake = Some(Box::new(Disconnected));
+    scroll_click(&mut h, "Codex に頼む");
+    wait(&mut h, |s| {
+        s.doc
+            .as_ref()
+            .unwrap()
+            .state
+            .compare
+            .ask
+            .stopped_with(Failure::Offline.message())
+    });
+    scroll_click(&mut h, "送る物を選ぶ");
+    scroll_click(&mut h, "今の絵を添える");
+    wait(&mut h, |s| {
+        s.doc
+            .as_ref()
+            .unwrap()
+            .state
+            .compare
+            .ask
+            .confirmed_picture()
+            == Some(true)
+    });
+    scroll_click(&mut h, "送る物を閉じる");
+    let ask = &doc(&h).state.compare.ask;
+    assert_eq!(ask.words, "こちらも薄く");
+    assert_eq!(
+        ask.conversation(),
+        Some(theo_assist::Conversation::Resume(
+            "test-conversation".into()
+        ))
+    );
+    let (tx, rx) = std::sync::mpsc::channel();
+    h.state_mut().doc.as_mut().unwrap().state.compare.ask.fake =
+        Some(Box::new(ConversationReply {
+            target: second,
+            release: Some(rx),
+        }));
+    scroll_click(&mut h, "Codex に頼む");
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().state.compare.ask.answer == "途中"
+    });
+    click(&mut h, "「別の案を頼む」を閉じる");
+    click(&mut h, "レイヤー1");
+    assert_eq!(doc(&h).selection(), vec![first]);
+    click(&mut h, "依頼を見る");
+    tx.send(()).unwrap();
+    wait(&mut h, |s| {
+        s.doc
+            .as_ref()
+            .unwrap()
+            .state
+            .compare
+            .ask
+            .history_thumbnail_ready()
+    });
+    assert_eq!(doc(&h).editor.project().layer(second).unwrap().opacity, 255);
+    click(&mut h, "本編と並べる");
+    wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
+    click(&mut h, "レイヤー2　不透明度 60%");
+    click(&mut h, "選択した変更を採用");
+    let check = |p: &Project, opacity: u8| {
+        assert_eq!(p.layer(first).unwrap().opacity, 255);
+        assert_eq!(p.layer(second).unwrap().opacity, opacity);
+    };
+    check(doc(&h).editor.project(), 153);
+    ctrl(&mut h, Key::Z);
+    check(doc(&h).editor.project(), 255);
+    ctrl(&mut h, Key::Y);
+    check(doc(&h).editor.project(), 153);
+    ctrl(&mut h, Key::S);
+    wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
+    h.state_mut().leave(Exit::Home);
+    wait(&mut h, |s| s.doc.is_none());
+    h.state_mut().open(dir.clone());
+    wait(&mut h, |s| s.doc.is_some());
+    h.run_steps(4);
+    check(doc(&h).editor.project(), 153);
+    click(&mut h, "書き出す");
+    click(&mut h, "書き出す");
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().export.label() == "書き出し完了"
+    });
+    let png = image::open(exported_still(&dir)).unwrap().into_rgba8();
+    assert_eq!(png.dimensions(), (320, 200));
+    assert_ne!(png.get_pixel(160, 100), png.get_pixel(0, 0));
+}

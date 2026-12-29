@@ -57,6 +57,14 @@ impl Variant {
                     .iter()
                     .all(|n| !self.accepted(*n) && self.batch.ops.iter().any(|(k, _)| k == n)),
         )?;
+        if self
+            .batch
+            .extra
+            .get("recipeStep")
+            .is_some_and(|flag| flag == true)
+        {
+            needed.extend(self.batch.ops.iter().map(|(n, _)| *n));
+        }
         loop {
             let count = needed.len();
             let mut refs = Set::new();
@@ -372,6 +380,24 @@ impl Editor {
     pub fn accept(&mut self, id: Id, selected: Set<u64>, reason: String, g: &Grant) -> Checked<()> {
         ensure(self.active.is_none() && g.direct)?;
         let v = self.project.variant(id)?;
+        if v.batch
+            .extra
+            .get("recipeStep")
+            .is_some_and(|flag| flag == true)
+        {
+            for (_, op) in &v.batch.ops {
+                if let Op::Layer(_, at) = op {
+                    let index = at.checked_sub(1).ok_or(CONFLICT)?;
+                    let anchor = v.base.layers().get(index).ok_or(CONFLICT)?;
+                    if self.project.layers().get(index) != Some(anchor)
+                        || self.project.layers().get(*at).map(|l| l.uid())
+                            != v.base.layers().get(*at).map(|l| l.uid())
+                    {
+                        return Err(CONFLICT);
+                    }
+                }
+            }
+        }
         if !v.required(&selected)?.is_empty() {
             return Err("この変更に必要な項目も選んでください。");
         }
