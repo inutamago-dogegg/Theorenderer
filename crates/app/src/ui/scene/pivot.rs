@@ -57,6 +57,10 @@ pub(in crate::ui) fn switch(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
         ui.spacing_mut().item_spacing.x = 0.;
         ui.spacing_mut().button_padding.x = 4.;
         for (name, label) in MODES {
+            // 一つだけなら、共通の中心と同じになる。
+            if name == "each" && ids.len() == 1 && current != name {
+                continue;
+            }
             if ui
                 .add_enabled(
                     name != "placed" || saved,
@@ -86,7 +90,8 @@ pub(in crate::ui) fn layers(d: &Doc) -> Option<Vec<Obj>> {
             id.0 == Kind::Layer
                 && p.layer(id).is_ok_and(|l| {
                     !l.fixed
-                        && matches!(l.content, Content::Raster | Content::Vector(_))
+                        && (l.is_gradient()
+                            || matches!(l.content, Content::Raster | Content::Vector(_)))
                         && !l.values.contains_key("mechanism")
                         && !l.values.contains_key("part_layer")
                         && !p.items(Kind::Paint).any(|i| i.link("layer") == Some(id))
@@ -101,6 +106,15 @@ struct Drawing {
     scale: Vec2,
     angle: f64,
     start: f64,
+    pivot: Vec2,
+    /// 絵の上で、回す時に動かさない点。
+    hold: Vec2,
+    /// 支点をそこへ移してよい。回転や大きさの動きを付けた後は、元の支点を保つ。
+    free: bool,
+}
+/// 支点から見た、作品の中央だった点のずれ。
+fn swing(v: Vec2, scale: Vec2, turn: f64) -> Vec2 {
+    v - rotate(v * scale, turn)
 }
 fn rotate(v: Vec2, degrees: f64) -> Vec2 {
     let (s, c) = degrees.to_radians().sin_cos();
@@ -110,7 +124,7 @@ fn rotate(v: Vec2, degrees: f64) -> Vec2 {
     )
 }
 impl Drawing {
-    fn read(f: &theo_core::Frame, id: Obj) -> Self {
+    fn read(p: &Project, f: &theo_core::Frame, id: Obj) -> Self {
         let n = |k: &str, fallback| {
             f.values
                 .get(&id.at(k))
@@ -118,27 +132,82 @@ impl Drawing {
                 .unwrap_or(fallback)
         };
         let angle = n("rotation", 0.);
+        let start = n("pivot.rotation", angle);
+        let scale = vec2(n("scale.x", 1.) as f32, n("scale.y", 1.) as f32);
+        let stored = p
+            .layer(id)
+            .ok()
+            .and_then(theo_core::drawing::pivot)
+            .map(|[x, y]| vec2(x as f32, y as f32));
+        let pivot = stored.unwrap_or_default();
         Self {
             id,
             angle,
-            start: n("pivot.rotation", angle),
-            origin: vec2(n("position.x", 0.) as f32, n("position.y", 0.) as f32),
-            scale: vec2(n("scale.x", 1.) as f32, n("scale.y", 1.) as f32),
+            start,
+            origin: vec2(n("position.x", 0.) as f32, n("position.y", 0.) as f32)
+                + swing(pivot, scale, angle - start),
+            scale,
+            pivot,
+            hold: pivot,
+            free: stored.is_none()
+                || ["rotation", "scale.x", "scale.y"]
+                    .iter()
+                    .all(|k| p.keys(&id.at(k)).is_empty()),
         }
+    }
+    /// 自分で点を決めていなければ、描いた物の中央で回す。
+    fn grip(p: &Project, f: &theo_core::Frame, id: Obj, active: &str) -> Self {
+        let mut b = Self::read(p, f, id);
+        if active != "placed"
+            && b.free
+            && let Ok(l) = p.layer(id)
+            && let Some(c) = super::super::arrange::middle(p, l)
+        {
+            let (w, h) = p.size();
+            b.hold = c.to_vec2() - vec2(w as f32, h as f32) * 0.5;
+        }
+        b
     }
     fn map(&self, v: Vec2) -> Vec2 {
         self.origin + rotate(v * self.scale, self.angle - self.start)
     }
-    fn change(&self, pivot: Vec2, angle: f64, scale: Vec2) -> Vec<Op> {
+    fn change(&self, p: &Project, pivot: Vec2, angle: f64, scale: Vec2) -> Vec<Op> {
+        if (angle, scale) == (self.angle, self.scale) {
+            return vec![];
+        }
+        let v = rotate(pivot - self.origin, self.start - self.angle) / self.scale;
+        if self.free && (v - self.pivot).length() > 0.001 {
+            let mut ops = self.place(p, pivot);
+            for (k, old, new) in [
+                ("rotation", self.angle, angle),
+                ("scale.x", self.scale.x as f64, scale.x as f64),
+                ("scale.y", self.scale.y as f64, scale.y as f64),
+            ] {
+                if old != new {
+                    ops.push(Op::Set(self.id.at(k), Value::Number(new)));
+                }
+            }
+            return ops;
+        }
         let local = rotate(pivot - self.origin, self.start - self.angle) / self.scale;
         let origin = pivot - rotate(local * scale, angle - self.start);
+        // 記録するのは支点の位置。支点で回す間は動かないので、途中のコマでも支点がずれない。
+        let place =
+            |origin: Vec2, scale, angle| origin - swing(self.pivot, scale, angle - self.start);
+        let old = place(self.origin, self.scale, self.angle);
+        let new = place(origin, scale, angle);
+        let new = if (new - old).length() < 0.001 {
+            old
+        } else {
+            new
+        };
         let mut ops = vec![];
         for (k, old, new) in [
             ("rotation", self.angle, angle),
             ("scale.x", self.scale.x as f64, scale.x as f64),
             ("scale.y", self.scale.y as f64, scale.y as f64),
-            ("position.x", self.origin.x as f64, origin.x as f64),
-            ("position.y", self.origin.y as f64, origin.y as f64),
+            ("position.x", old.x as f64, new.x as f64),
+            ("position.y", old.y as f64, new.y as f64),
         ] {
             if old != new {
                 ops.push(Op::Set(self.id.at(k), Value::Number(new)));
@@ -149,6 +218,39 @@ impl Drawing {
                 self.id.at("pivot.rotation"),
                 Value::Number(self.start),
             ));
+        }
+        ops
+    }
+}
+
+impl Drawing {
+    /// 支点を置き直す。今のコマの絵は動かさない。
+    fn place(&self, p: &Project, target: Vec2) -> Vec<Op> {
+        let turn = self.angle - self.start;
+        let v = rotate(target - self.origin, -turn) / self.scale;
+        let shift = swing(self.pivot, self.scale, turn) - swing(v, self.scale, turn);
+        let mut ops = vec![
+            Op::Set(self.id.at("pivot.x"), Value::Number(v.x as f64)),
+            Op::Set(self.id.at("pivot.y"), Value::Number(v.y as f64)),
+            Op::Set(self.id.at("pivot.rotation"), Value::Number(self.start)),
+        ];
+        for (name, shift) in [("position.x", shift.x), ("position.y", shift.y)] {
+            if shift.abs() < 0.001 {
+                continue;
+            }
+            let a = self.id.at(name);
+            if p.keys(&a).is_empty() {
+                let base = p.read_value(&a).ok().and_then(|v| v.number().ok());
+                ops.push(Op::Set(a, Value::Number(base.unwrap_or(0.) + shift as f64)));
+                continue;
+            }
+            for key in p.keys(&a) {
+                let mut key = key.clone();
+                if let Value::Number(n) = &mut key.value {
+                    *n += shift as f64;
+                }
+                ops.push(Op::PutKey(key));
+            }
         }
         ops
     }
@@ -173,9 +275,12 @@ pub(in crate::ui) fn canvas(d: &mut Doc, ui: &Ui, response: &Response, image: Re
         return true;
     };
     let zoom = image.width() / p.size().0 as f32;
-    let base: Vec<_> = ids.iter().map(|&id| Drawing::read(f, id)).collect();
     let active = mode(p, &ids);
-    let center = layer_center(p, &base, active);
+    let base: Vec<_> = ids
+        .iter()
+        .map(|&id| Drawing::grip(p, f, id, active))
+        .collect();
+    let center = layer_center(&base);
     let Ok(layer) = p.layer(ids[0]) else {
         return false;
     };
@@ -239,8 +344,8 @@ pub(in crate::ui) fn canvas(d: &mut Doc, ui: &Ui, response: &Response, image: Re
             };
 
             for l in p.layers_in(p.selected_stage()).filter(|l| l.visible) {
-                let b = Drawing::read(f, l.uid());
-                snap(b.origin);
+                let b = Drawing::read(p, f, l.uid());
+                snap(b.map(b.pivot));
                 for x in [-half.x, 0., half.x] {
                     for y in [-half.y, 0., half.y] {
                         snap(b.map(vec2(x, y)));
@@ -255,10 +360,8 @@ pub(in crate::ui) fn canvas(d: &mut Doc, ui: &Ui, response: &Response, image: Re
                 }
             }
             for b in &drag.base {
-                let v = rotate(target - b.origin, b.start - b.angle) / b.scale;
                 ops.push(set_mode(b.id, "placed"));
-                ops.push(Op::Set(b.id.at("pivot.x"), Value::Number(v.x as f64)));
-                ops.push(Op::Set(b.id.at("pivot.y"), Value::Number(v.y as f64)));
+                ops.extend(b.place(d.editor.project(), target));
             }
             d.preview_ops(ops);
         } else {
@@ -270,7 +373,7 @@ pub(in crate::ui) fn canvas(d: &mut Doc, ui: &Ui, response: &Response, image: Re
             }
             for b in &drag.base {
                 let anchor = if active == "each" {
-                    b.origin
+                    b.map(b.hold)
                 } else {
                     drag.center
                 };
@@ -279,7 +382,7 @@ pub(in crate::ui) fn canvas(d: &mut Doc, ui: &Ui, response: &Response, image: Re
                 } else {
                     (b.angle, b.scale * (1. + amount / 100.).max(0.01))
                 };
-                ops.extend(b.change(anchor, angle, scale));
+                ops.extend(b.change(d.editor.project(), anchor, angle, scale));
             }
             if ops.is_empty() {
                 d.cancel_preview();
@@ -294,17 +397,9 @@ pub(in crate::ui) fn canvas(d: &mut Doc, ui: &Ui, response: &Response, image: Re
     true
 }
 
-fn layer_center(p: &Project, base: &[Drawing], active: &str) -> Vec2 {
+fn layer_center(base: &[Drawing]) -> Vec2 {
     base.iter()
-        .map(|b| {
-            if active == "placed"
-                && let Some(v) = local(p, b.id)
-            {
-                b.map(vec2(v.x, v.y))
-            } else {
-                b.origin
-            }
-        })
+        .map(|b| b.map(b.hold))
         .fold(Vec2::ZERO, |a, b| a + b)
         / base.len() as f32
 }
@@ -326,14 +421,21 @@ pub(in crate::ui) fn numeric(d: &Doc, ids: &[Obj], ops: &[Op]) -> Option<Vec<Op>
         if id.0 == Kind::Layer {
             if center.is_none() {
                 layers(d)?;
-                let base: Vec<_> = ids.iter().map(|&i| Drawing::read(f, i)).collect();
-                center = Some(layer_center(p, &base, active));
+                let base: Vec<_> = ids
+                    .iter()
+                    .map(|&i| Drawing::grip(p, f, i, active))
+                    .collect();
+                center = Some(layer_center(&base));
             }
-            let b = Drawing::read(f, id);
+            let b = Drawing::grip(p, f, id, active);
             if b.scale.x == 0. || b.scale.y == 0. {
                 return None;
             }
-            let anchor = if active == "each" { b.origin } else { center? };
+            let anchor = if active == "each" {
+                b.map(b.hold)
+            } else {
+                center?
+            };
             let mut scale = b.scale;
             let mut angle = b.angle;
             match a.1.as_str() {
@@ -342,7 +444,7 @@ pub(in crate::ui) fn numeric(d: &Doc, ids: &[Obj], ops: &[Op]) -> Option<Vec<Op>
                 "scale.y" => scale.y = *value as f32,
                 _ => return None,
             }
-            result.extend(b.change(anchor, angle, scale));
+            result.extend(b.change(p, anchor, angle, scale));
         } else if id.0 == Kind::Object && active == "placed" {
             if shared.is_none() {
                 shared = Some(placed(p, f, ids)?);

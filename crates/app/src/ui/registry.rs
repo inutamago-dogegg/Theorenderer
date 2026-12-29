@@ -203,7 +203,17 @@ pub(super) fn applies(p: &Project, id: Item, name: &str) -> bool {
     if l.is_gradient() {
         return matches!(
             name,
-            "visible" | "opacity" | "blend" | "gradient_start" | "gradient_end" | "gradient_circle"
+            "visible"
+                | "opacity"
+                | "blend"
+                | "rotation"
+                | "position.x"
+                | "position.y"
+                | "scale.x"
+                | "scale.y"
+                | "gradient_start"
+                | "gradient_end"
+                | "gradient_circle"
         ) || theo_core::gradient::STOPS.iter().any(|&(on, color, pos)| {
             (name == color || name == pos) && l.values.get(on) == Some(&Value::Bool(true))
         });
@@ -523,7 +533,7 @@ impl Doc {
                 && (r.source != "置いた値" || r.ids.iter().all(|&id| applies(p, id, r.field.name)))
         });
         if self.state.motion.open {
-            motion::prepare(&mut rows);
+            motion::prepare(&mut rows, self.state.scene.layer_mode);
             rows.sort_by_key(|r| r.field.name != "panel_value");
         }
         if reg.sections.is_empty()

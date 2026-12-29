@@ -483,6 +483,7 @@ impl Project {
                     gradient::Gradient::read(|k| placement::value(f, l.uid(), k))?.pixel(
                         x,
                         y,
+                        drawing::placed(l, Some(f), self.size()),
                         l.gradient_area.as_deref(),
                     )
                 }

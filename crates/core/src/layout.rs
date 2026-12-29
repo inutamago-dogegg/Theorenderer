@@ -640,8 +640,14 @@ impl Project {
                 let (sin, cos) = angle.sin_cos();
                 let factor: Size =
                     std::array::from_fn(|i| ratio[i] * number(f, pose, scale[i], 1.));
-                let center: Size =
-                    std::array::from_fn(|i| r.at[i] + r.size[i] / 2. + number(f, pose, pos[i], 0.));
+                let swing = crate::drawing::pivot(pose).map_or([0.; 2], |v| {
+                    crate::drawing::swing(v, scale.map(|k| number(f, pose, k, 1.)), sin, cos)
+                });
+                l.values.remove("pivot.x");
+                l.values.remove("pivot.y");
+                let center: Size = std::array::from_fn(|i| {
+                    r.at[i] + r.size[i] / 2. + number(f, pose, pos[i], 0.) + swing[i]
+                });
                 let transform = |mut v: Size| {
                     for i in 0..2 {
                         v[i] = (v[i] - old.at[i] - old.size[i] / 2.) * factor[i];

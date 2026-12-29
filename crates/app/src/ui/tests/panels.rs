@@ -148,6 +148,7 @@ fn blank_meter(name: &str) -> (H, PathBuf) {
 
 fn export_meter(mut h: H, dir: PathBuf, saved: Project) {
     click(&mut h, "書き出す");
+    click(&mut h, "一枚");
     click(&mut h, "書き出す");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().export.label() == "書き出し完了"

@@ -1,4 +1,7 @@
-use crate::{Layer, Value, drawing::XY};
+use crate::{
+    Layer, Value,
+    drawing::{Pose, XY},
+};
 pub const STOPS: [(&str, &str, &str); 8] = [
     ("gradient_on0", "gradient_color0", "gradient_pos0"),
     ("gradient_on1", "gradient_color1", "gradient_pos1"),
@@ -97,11 +100,18 @@ impl Gradient {
     pub fn pixels(layer: &Layer, frame: &crate::Frame, (w, h): (u32, u32)) -> Vec<crate::Pixel> {
         let mut pixels = vec![[0; 4]; w as usize * h as usize];
         if let Some(g) = Self::read(|key| crate::placement::value(frame, layer.uid(), key)) {
-            g.paint(&mut pixels, w, layer.gradient_area.as_deref());
+            let pose = crate::drawing::placed(layer, Some(frame), (w, h));
+            g.paint(&mut pixels, w, pose, layer.gradient_area.as_deref());
         }
         pixels
     }
-    fn paint(&self, pixels: &mut [crate::Pixel], width: u32, area: Option<&crate::region::Region>) {
+    fn paint(
+        &self,
+        pixels: &mut [crate::Pixel],
+        width: u32,
+        pose: Pose,
+        area: Option<&crate::region::Region>,
+    ) {
         let width = width.max(1) as usize;
         let rows = pixels.len().div_ceil(width);
         let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
@@ -110,17 +120,32 @@ impl Gradient {
             for (n, part) in pixels.chunks_mut(band * width).enumerate() {
                 s.spawn(move || {
                     for (i, p) in part.iter_mut().enumerate() {
-                        *p = self.pixel((i % width) as u32, (n * band + i / width) as u32, area);
+                        *p = self.pixel(
+                            (i % width) as u32,
+                            (n * band + i / width) as u32,
+                            pose,
+                            area,
+                        );
                     }
                 });
             }
         });
     }
-    pub fn pixel(&self, col: u32, row: u32, area: Option<&crate::region::Region>) -> crate::Pixel {
+    pub fn pixel(
+        &self,
+        col: u32,
+        row: u32,
+        pose: Pose,
+        area: Option<&crate::region::Region>,
+    ) -> crate::Pixel {
+        let [px, py] = pose.local([col as f64 + 0.5, row as f64 + 0.5]);
+        if !(px.is_finite() && py.is_finite()) {
+            return [0; 4];
+        }
         let [[x, y], [u, v]] = self.ends;
         let (dx, dy) = (u - x, v - y);
         let inv = 1. / (dx * dx + dy * dy).max(1e-12);
-        let (a, b) = (col as f64 + 0.5 - x, row as f64 + 0.5 - y);
+        let (a, b) = (px - x, py - y);
         let t = if self.circle {
             ((a * a + b * b) * inv).sqrt()
         } else {
@@ -128,7 +153,12 @@ impl Gradient {
         };
         let mut c = self.band[(t.clamp(0., 1.) * BAND as f64).round() as usize];
         if let Some(mask) = area {
-            c[3] *= mask.at(col, row) as f32 / 255.;
+            let inside = px >= 0. && py >= 0.;
+            c[3] *= if inside {
+                mask.at(px as u32, py as u32) as f32 / 255.
+            } else {
+                0.
+            };
         }
         // 隣り合う画素に量子化の誤差を散らす。時刻で変えない。
         let noise =
@@ -184,7 +214,9 @@ mod tests {
             vec![(0, 0., [1., 0., 0., 1.]), (1, 1., [0., 0., 1., 0.])],
         );
         let mut pixels = vec![[0; 4]; 1025];
-        g.paint(&mut pixels, 1025, None);
+        let layer = crate::Layer::new(1, "色".into());
+        let still = crate::drawing::placed(&layer, None, (5, 5));
+        g.paint(&mut pixels, 1025, still, None);
         assert!(pixels.windows(2).all(|p| p[0][3].abs_diff(p[1][3]) <= 2));
         assert!(pixels[..1024].iter().all(|p| p[..3] == [255, 0, 0]));
         assert_eq!(pixels[1024][3], 0);
@@ -192,7 +224,7 @@ mod tests {
         g.ends[1] = [4.5, 0.5];
         let area = crate::region::Region::make((5, 5), |x, _| if x == 3 { 0 } else { 255 });
         let mut disk = [[0; 4]; 25];
-        g.paint(&mut disk, 5, Some(&area));
+        g.paint(&mut disk, 5, still, Some(&area));
         assert!(disk[2][3].abs_diff(disk[10][3]) <= 1);
         assert_eq!(disk[3][3], 0);
         assert_eq!(disk[20][3], 0);

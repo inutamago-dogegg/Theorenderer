@@ -56,12 +56,18 @@ impl Doc {
             return;
         }
         ui.separator();
-        if !object_selected && self.state.drawing.mode != "gradient" {
+        if self.editor.selection.is_some() && ui.button("選択解除").clicked() {
+            self.deselect();
+        }
+        if !object_selected && !matches!(self.state.drawing.mode, "gradient" | "fill") {
             self.face_controls(ui);
         }
         if !self.editor.project().workspace.brush.erase {
-            if self.state.drawing.mode != "gradient" {
+            if !matches!(self.state.drawing.mode, "gradient" | "fill") {
                 self.brush_menu(ui);
+            }
+            if drawing::closes(self.state.drawing.mode) {
+                ui.checkbox(&mut self.state.drawing.filled, "塗り");
             }
             let brush = &self.editor.project().workspace.brush;
             let hit = ui.add_sized(
@@ -77,6 +83,15 @@ impl Doc {
         }
         let p = self.editor.project();
         if self.state.drawing.mode == "gradient" {
+            return;
+        }
+        if self.state.drawing.mode == "fill" {
+            let label = ui.label("色の差");
+            let tolerance = self.state.drawing.tolerance.get_or_insert(24);
+            ui.add(Slider::new(tolerance, 0..=255))
+                .labelled_by(label.id);
+            let ws = self.editor.workspace();
+            percent(ui, &mut ws.brush.opacity, "塗りの不透明度");
             return;
         }
         let dot = p.layers()[self.selected_index()]

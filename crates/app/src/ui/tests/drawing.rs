@@ -2791,6 +2791,7 @@ fn draw_on_blank_attach_to_ball_release_undo_and_export() {
         Some(ball)
     );
     click(&mut h, "書き出す");
+    click(&mut h, "一枚");
     click(&mut h, "書き出す");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().export.label() == "書き出し完了"
@@ -2819,7 +2820,7 @@ fn gradient_sky_reopens_and_exports_the_keyed_colors() {
     drag(&mut h, vec2(0., -40.), vec2(0., 40.));
     let d = doc(&h);
     let project = d.editor.project();
-    assert_eq!(project.layers().len(), 2, "{}", d.error);
+    assert_eq!(project.layers().len(), 1, "{}", d.error);
     let layer = &project.layers()[d.selected_index()];
     let id = layer.uid();
     let end = layer.values["gradient_end"].clone();

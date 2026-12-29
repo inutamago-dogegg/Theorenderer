@@ -458,6 +458,8 @@ enum Exit {
 }
 #[cfg(feature = "replay")]
 mod replay;
+#[cfg(any(test, feature = "replay"))]
+mod samples;
 struct Studio {
     bindings: bindings::Bindings,
     graph_commands: Option<Pos2>,
@@ -1079,6 +1081,7 @@ impl Studio {
             }
             if let Some(d) = &mut self.doc {
                 d.finish_sample(self.gpu.as_ref(), &ctx);
+                d.finish_fill(self.gpu.as_ref(), &ctx);
                 d.finish_field_drag(&ctx)
             }
         } else {

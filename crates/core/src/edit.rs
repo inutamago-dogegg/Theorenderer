@@ -105,7 +105,14 @@ impl Project {
             && old.stage == layer.stage
         {
             if self.reusable_drawing(i) {
-                layer.name.clone_from(&old.name);
+                // 文字は、番号より中身の方が見分けられる。
+                let numbered = old
+                    .name
+                    .strip_prefix("レイヤー")
+                    .is_some_and(|n| n.parse::<u32>().is_ok());
+                if layer.content != Content::Text || !numbered {
+                    layer.name.clone_from(&old.name);
+                }
                 layer.parent = old.parent;
                 layer.blend = old.blend;
                 layer.opacity = old.opacity;

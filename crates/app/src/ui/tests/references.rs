@@ -1280,7 +1280,7 @@ fn references_sequence() {
     assert_eq!(n.values.get("end"), Some(&Value::Time((1. / 24.).into())));
     click(&mut h, "次のコマ");
     at(&mut h, 2. / 24.);
-    click(&mut h, "選択中　動き　0.000 秒");
+    click(&mut h, "選択中　動き　0.000 秒　測った値");
     at(&mut h, 0.);
 }
 #[test]
@@ -3174,6 +3174,7 @@ fn references_three_cels_sampling_and_export_png() {
     h.render().unwrap().save(dir.join("1280x800.png")).unwrap();
     click(&mut h, "書き出す");
     assert!(!doc(&h).export.bounds.unwrap().intersects(visible(&h)));
+    click(&mut h, "一枚");
     click(&mut h, "書き出す");
     visible(&h);
     wait(&mut h, |s| {

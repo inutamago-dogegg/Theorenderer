@@ -114,7 +114,12 @@ struct Options {
 impl Options {
     fn new(p: &Project) -> Self {
         Options {
-            kind: Kind::Still,
+            // 動きを付けた作品は、動画から始める。
+            kind: if p.motion_keys().is_empty() && !p.layers().iter().any(drawing::animated_layer) {
+                Kind::Still
+            } else {
+                Kind::Movie
+            },
             start: 0.,
             end: motion::duration(p),
             fps: p

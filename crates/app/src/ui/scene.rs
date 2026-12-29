@@ -83,7 +83,7 @@ fn parent(p: &Project, id: Obj) -> Option<Obj> {
 fn ancestors(p: &Project, id: Obj) -> impl Iterator<Item = Obj> + '_ {
     std::iter::successors(Some(id), move |&x| parent(p, x))
 }
-fn roots(d: &Doc) -> Vec<Obj> {
+pub(super) fn roots(d: &Doc) -> Vec<Obj> {
     let ids = selected(d);
     ids.iter()
         .copied()
@@ -375,6 +375,13 @@ fn insert_with(
             at = index;
             layer.parent = p.layers()[index].parent;
             resume = Some((layer.id, p.workspace.selected));
+        } else if p.layers_in(s).any(|l| match &l.content {
+            Content::Raster => !l.tiles().is_empty(),
+            Content::Vector(lines) => !lines.is_empty(),
+            _ => true,
+        }) {
+            // 絵の手前に置いた物が、空の色で絵を隠さないようにする。
+            ops.push(Op::Set(s.at("clearSky"), Value::Bool(true)));
         }
         ops.push(Op::Layer(Box::new(layer), at));
     }
@@ -493,6 +500,7 @@ pub(super) fn assign_environment(p: &Project, stage: Obj, asset: Obj, ops: &mut 
             id
         });
     ops.push(Op::Set(sky.at("image"), Value::Ref(Some(asset))));
+    ops.push(Op::Set(stage.at("clearSky"), Value::Bool(false)));
 }
 fn import_picture(d: &mut Doc, path: PathBuf, action: jobs::Import, sky: bool) {
     const MAX_SKY_BYTES: u64 = 128 << 20;
@@ -899,6 +907,9 @@ pub(super) fn activate(d: &mut Doc, mode: usize) {
 }
 pub(super) fn add_menu(d: &mut Doc, ui: &mut Ui) {
     let button = ui.button("追加").on_hover_text("立体・画面の部品を追加");
+    if std::mem::take(&mut d.state.scene.open_add) {
+        Popup::open_id(ui.ctx(), Id::unique("scene-add"));
+    }
     Popup::menu(&button)
         .id(Id::unique("scene-add"))
         .show(|ui| menu(d, ui, None));
@@ -1430,79 +1441,6 @@ pub(super) fn tree(
             }
         }
     }
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.;
-        let add = ui.menu_button("＋", |ui| menu(d, ui, None));
-        if std::mem::take(&mut d.state.scene.open_add) {
-            Popup::open_id(ui.ctx(), Popup::default_response_id(&add.response));
-        }
-        add.response
-            .accessible_name("物を追加")
-            .on_hover_text("物を追加");
-        for (title, key, enabled) in [
-            ("グループにする", "group", can_group && ids.len() >= 2),
-            ("複製", "duplicate", !ids.is_empty()),
-            ("削除", "delete", !ids.is_empty()),
-        ] {
-            let (rect, button) = ui.allocate_exact_size(
-                vec2(27., 26.),
-                if enabled {
-                    Sense::click()
-                } else {
-                    Sense::hover()
-                },
-            );
-            button
-                .widget_info(|| WidgetInfo::labeled(Role::Button, enabled, format!("物を{title}")));
-            let c = rect.center();
-            let pen = Stroke::new(
-                1.5,
-                if enabled {
-                    DARK
-                } else {
-                    Color32::from_gray(157)
-                },
-            );
-            let painter = ui.painter();
-            if button.hovered() {
-                painter.rect_filled(rect, 3., PAPER);
-            }
-            let outline = |offset: Vec2, size: Vec2| {
-                painter.rect_stroke(
-                    Rect::from_center_size(c + offset, size),
-                    1.,
-                    pen,
-                    StrokeKind::Inside,
-                );
-            };
-            match key {
-                "delete" => {
-                    outline(vec2(0., 2.), vec2(11., 12.));
-                    painter.line_segment([c + vec2(-7., -5.), c + vec2(7., -5.)], pen);
-                    painter.line_segment([c + vec2(-2., -7.), c + vec2(2., -7.)], pen);
-                }
-                "duplicate" => {
-                    outline(vec2(-2., -2.), Vec2::splat(11.));
-                    outline(vec2(2., 2.), Vec2::splat(11.));
-                }
-                _ => {
-                    outline(Vec2::ZERO, Vec2::splat(17.));
-                    outline(vec2(-3., -3.), Vec2::splat(5.));
-                    outline(vec2(3., 3.), Vec2::splat(5.));
-                }
-            }
-            if button
-                .on_hover_text(bindings::hint(ui.ctx(), title, key))
-                .clicked()
-            {
-                if key == "group" {
-                    group(d, false);
-                } else {
-                    copies(d, key == "delete");
-                }
-            }
-        }
-    });
 }
 fn placement_field(key: &str) -> bool {
     !matches!(
@@ -2199,6 +2137,9 @@ fn draw_image(d: &mut Doc, ui: &mut Ui, keys: bool) {
     let fit = ((area.width() - 16.) / size.x)
         .min((area.height() - 16.) / size.y)
         .max(0.01);
+    if !d.state.compare.view.mode().active() && !d.state.compare.ask.open {
+        d.keep_whole(area.size(), size / scale);
+    }
     if d.fit {
         let ws = d.editor.workspace();
         ws.zoom = fit * scale;
@@ -3441,7 +3382,7 @@ mod tests {
         let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/motion-mix");
         fs::create_dir_all(&out).unwrap();
         let file = root().join("人形.glb");
-        fs::write(&file, rig_glb(false, true)).unwrap();
+        fs::write(&file, super::super::samples::rig_glb(false, true)).unwrap();
         let d = h.state_mut().doc.as_mut().unwrap();
         d.state.scene.panel = 0;
         d.apply_ops(vec![Op::Set(
@@ -3459,6 +3400,8 @@ mod tests {
         let project_path = d.path.clone();
         crate::ui::motion::seek(d, 2.);
         show(&mut h, "手を振る", 1280.);
+        h.state_mut().doc.as_mut().unwrap().state.motion.open = true;
+        h.step();
         let band =
             |h: &Screen, title: &str| h.get_by_label(format!("動きの帯　{title}").as_str()).rect();
         let drag = |h: &mut Screen, a: Pos2, b: Pos2| {
@@ -3547,87 +3490,7 @@ mod tests {
         super::super::tests::check_motion_variant(&mut h, 3.);
     }
     fn moving_glb(with_extension: bool) -> Vec<u8> {
-        rig_glb(with_extension, false)
-    }
-    fn rig_glb(with_extension: bool, walk: bool) -> Vec<u8> {
-        let mut data: Vec<u8> = [0., 0., 0., 1., 0., 0., 0., 1., 0.]
-            .into_iter()
-            .flat_map(f32::to_le_bytes)
-            .collect();
-        data.extend([0; 12]);
-        for _ in 0..3 {
-            data.extend([1., 0., 0., 0.].into_iter().flat_map(f32::to_le_bytes));
-        }
-        data.extend(
-            [0., 4., 0., 0., 0., 1., 0., 0., 0., 0., 0., 0., 1., 0.]
-                .into_iter()
-                .flat_map(f32::to_le_bytes),
-        );
-        let mut json = serde_json::json!({
-        "asset":{"version":"2.0"},"scenes":[{"nodes":[0,1]}],"nodes":[{"mesh":0,"skin":0},{}],
-        "skins":[{"joints":[1]}],"meshes":[{"primitives":[{"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2}}]}],
-        "buffers":[{"byteLength":data.len()}],"bufferViews":[],"accessors":[],"animations":[]
-        });
-        for (i, (offset, len, kind, count)) in [
-            (0, 36, "VEC3", 3),
-            (36, 12, "VEC4", 3),
-            (48, 48, "VEC4", 3),
-            (96, 8, "SCALAR", 2),
-            (104, 24, "VEC3", 2),
-            (128, 24, "VEC3", 2),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            json["bufferViews"]
-                .as_array_mut()
-                .unwrap()
-                .push(serde_json::json!({"buffer":0,"byteOffset":offset,"byteLength":len}));
-            json["accessors"].as_array_mut().unwrap().push(serde_json::json!({"bufferView":i,"componentType":if i==1{5121}else{5126},"count":count,"type":kind}));
-        }
-        if with_extension {
-            json["extensionsUsed"] = serde_json::json!(["KHR_materials_unlit"]);
-            json["materials"] = serde_json::json!([{"extensions":{"KHR_materials_unlit":{}}}]);
-            json["meshes"][0]["primitives"][0]["material"] = serde_json::json!(0);
-        }
-        let titles = if walk {
-            ["歩く", "手を振る"]
-        } else {
-            ["横へ", "上へ"]
-        };
-        for (i, title) in titles.into_iter().enumerate() {
-            json["animations"].as_array_mut().unwrap().push(serde_json::json!({"name":title,"samplers":[{"input":3,"output":4+i}],"channels":[{"sampler":0,"target":{"node":1,"path":"translation"}}]}));
-        }
-        if walk {
-            json["nodes"][1] = serde_json::json!({"name":"腰","children":[2]});
-            json["nodes"]
-                .as_array_mut()
-                .unwrap()
-                .push(serde_json::json!({"name":"手"}));
-            json["skins"][0]["joints"] = serde_json::json!([1, 2]);
-            data[44] = 1;
-            json["animations"][1]["channels"][0]["target"]["node"] = serde_json::json!(2);
-        }
-        let mut json = serde_json::to_vec(&json).unwrap();
-        json.resize(json.len().next_multiple_of(4), 32);
-        let mut out: Vec<_> = [
-            0x46546c67,
-            2,
-            (28 + json.len() + data.len()) as u32,
-            json.len() as u32,
-            0x4e4f534a,
-        ]
-        .into_iter()
-        .flat_map(u32::to_le_bytes)
-        .collect();
-        out.extend(json);
-        out.extend(
-            [data.len() as u32, 0x004e4942]
-                .into_iter()
-                .flat_map(u32::to_le_bytes),
-        );
-        out.extend(data);
-        out
+        super::super::samples::rig_glb(with_extension, false)
     }
     #[test]
     fn ball_behind_clipped_ink_keeps_the_group_and_brush_target() {
@@ -3689,6 +3552,10 @@ mod tests {
             None,
         );
         assert_eq!(d.displayed().layers()[1].content, Content::Scene3D);
+        assert_eq!(
+            d.displayed().read_value(&stage.at("clearSky")),
+            Ok(Value::Bool(true))
+        );
     }
 
     #[test]
@@ -3950,6 +3817,70 @@ mod tests {
         assert_eq!(pivot::mode(d.displayed(), &[id]), "placed");
         d.history(true);
         assert_eq!(pivot::mode(d.displayed(), &[id]), "center");
+    }
+
+    #[test]
+    fn a_turning_beam_stays_on_its_lamp_between_keys() {
+        let mut d = Doc::new(
+            root().join("灯り"),
+            Project::new("灯り".into(), 160, 120).unwrap(),
+            false,
+        );
+        let mut beam = Layer::screen(2, theo_core::FIRST, "光".into(), Content::Shape);
+        for (k, v) in [
+            ("gradient_start", Value::Vec2([20., 60.])),
+            ("gradient_end", Value::Vec2([120., 60.])),
+            ("gradient_on0", Value::Bool(true)),
+            ("gradient_color0", Value::Color([1.; 4])),
+            ("gradient_pos0", Value::Number(0.)),
+            ("gradient_on1", Value::Bool(true)),
+            ("gradient_color1", Value::Color([0.; 4])),
+            ("gradient_pos1", Value::Number(100.)),
+        ] {
+            beam.values.insert(k.into(), v);
+        }
+        let id = beam.uid();
+        d.apply_ops(vec![Op::Layer(Box::new(beam), 1)]);
+        assert!(d.error.is_empty(), "{}", d.error);
+        d.select(vec![id]);
+        // 灯台の先は、作品の中央から左へ60。
+        d.apply_ops(vec![
+            pivot::set_mode(id, "placed"),
+            Op::Set(id.at("pivot.x"), Value::Number(-60.)),
+            Op::Set(id.at("pivot.y"), Value::Number(0.)),
+            Op::Set(id.at("pivot.rotation"), Value::Number(0.)),
+        ]);
+        for (time, angle) in [(0., -40.), (1., 40.), (2., 220.)] {
+            d.editor.workspace().time = time;
+            let ops = pivot::numeric(
+                &d,
+                &[id],
+                &[Op::Set(id.at("rotation"), Value::Number(angle))],
+            )
+            .unwrap();
+            let ops = super::super::motion::edit_values(&mut d, ops, true).unwrap();
+            d.apply_ops(ops);
+        }
+        let p = d.displayed();
+        for time in [0., 0.4, 1., 1.5, 2.] {
+            let mut cache = Default::default();
+            let f = theo_core::evaluate(p, theo_core::FIRST, time.into(), &mut cache).unwrap();
+            let pose = theo_core::drawing::pose(p, p.layer(id).unwrap(), Some(f));
+            let [x, y] = pose.screen([20., 60.]);
+            assert!((x - 20.).abs() < 0.001 && (y - 60.).abs() < 0.001, "{time}");
+            let pixels = theo_core::gradient::Gradient::pixels(p.layer(id).unwrap(), f, p.size());
+            // 光の向きに沿って、根元は明るく、先は消える。
+            let [u, v] = pose.screen([110., 60.]);
+            assert!(pixels[60 * 160 + 21][3] > 200);
+            if (0. ..160.).contains(&u) && (0. ..120.).contains(&v) {
+                assert!(pixels[v as usize * 160 + u as usize][3] < 40);
+            }
+        }
+        // 自分で決めるまでは、描いた物の中央で回る。
+        let mut plain = p.layer(id).unwrap().clone();
+        plain.values.retain(|k, _| !k.starts_with("pivot."));
+        let middle = arrange::middle(p, &plain).unwrap();
+        assert!(middle.distance(pos2(80., 60.)) < 0.001);
     }
 
     fn screen(size: Vec2) -> (Screen, egui_wgpu::RenderState) {
@@ -4586,7 +4517,7 @@ mod tests {
             ("光と空", "夕方"),
             ("材質", "この物だけ色を分ける"),
             ("撮影", "平行投影"),
-            ("効果", "輪郭光"),
+            ("効果", "光"),
         ] {
             show(&mut h, tab, 820.);
             h.get_by_label(tab).click();
@@ -4600,6 +4531,10 @@ mod tests {
                 assert!(before != output(h.state()));
             }
         }
+        // 低い欄では、種類を開いてから効果を選ぶ。
+        h.get_by_label("光").click();
+        h.step();
+        h.step();
         h.get_by_label("輪郭光").click();
         h.step();
         show(&mut h, "外す", 820.);

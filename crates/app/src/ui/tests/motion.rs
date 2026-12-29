@@ -75,6 +75,7 @@ fn play_then_export_the_stopped_frame_from_a_blank_picture() {
     let expected = renderer.frame(&saved, time).unwrap();
     assert!(expected != renderer.frame(&saved, 0.).unwrap());
     click(&mut h, "書き出す");
+    click(&mut h, "一枚");
     click(&mut h, "書き出す");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().export.label() == "書き出し完了"
@@ -287,6 +288,7 @@ fn freeze_spring_edit_one_key_and_export() {
             .frame_at(p, stage, 0.5.into())
             .unwrap();
         click(&mut h, "書き出す");
+        click(&mut h, "一枚");
         click(&mut h, "書き出す");
         wait(&mut h, |s| {
             s.doc.as_ref().unwrap().export.label() == "書き出し完了"

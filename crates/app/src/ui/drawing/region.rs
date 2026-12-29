@@ -158,6 +158,10 @@ impl Doc {
             .map(Region::outline)
             .unwrap_or_default();
     }
+    pub(in crate::ui) fn deselect(&mut self) {
+        self.cancel_region();
+        self.set_area(None);
+    }
     pub(in crate::ui) fn accept_contours(&mut self, paths: &[Vec<XY>]) -> bool {
         let area = contours(
             self.editor.project().size(),
@@ -540,6 +544,11 @@ impl Doc {
                         ui.label("選択範囲を囲み直してください。");
                     } else {
                         ui.horizontal_wrapped(|ui| {
+                            if ui.button("塗りつぶす").clicked()
+                                && let Some(area) = self.editor.selection.clone()
+                            {
+                                self.pour(&area, None);
+                            }
                             if raster && ui.button("選択内に描く").clicked() {
                                 self.tool(Key::B)
                             }
@@ -746,6 +755,11 @@ impl Doc {
         }
         let layer = &self.displayed().layers()[self.displayed_index()];
         if self.editor.selection.is_some() && !self.state.drawing.area.outline.is_empty() {
+            out.selected("選択内を塗りつぶす", "fill 塗り", |d| {
+                if let Some(area) = d.editor.selection.clone() {
+                    d.pour(&area, None);
+                }
+            });
             if layer.content == Content::Raster {
                 out.selected("選択内に描く", "選択範囲", |d| d.tool(Key::B));
             }

@@ -127,26 +127,46 @@ impl Pose {
         ]
     }
 }
+/// 回す時に動かない点。作品の中央からの、絵の上での距離で持つ。
+pub fn pivot(l: &Layer) -> Option<XY> {
+    let n = |k: &str| l.values.get(k)?.number().ok();
+    Some([n("pivot.x")?, n("pivot.y")?])
+}
+/// 支点の位置から、作品の中央だった点の位置までのずれ。
+pub fn swing([x, y]: XY, scale: XY, sin: f64, cos: f64) -> XY {
+    let (u, v) = (x * scale[0], y * scale[1]);
+    [x - (u * cos - v * sin), y - (v * cos + u * sin)]
+}
+/// 作品の中央から測った、移動、回転、倍率。
+pub fn placed<'a>(l: &'a Layer, f: Option<&'a Frame>, (w, h): (u32, u32)) -> Pose {
+    let n = |k: &str, fallback| {
+        f.and_then(|f| f.values.get(&l.uid().at(k)).map(|v| &v.value))
+            .or_else(|| l.values.get(k))
+            .and_then(|v| v.number().ok())
+            .unwrap_or(fallback)
+    };
+    let start = l
+        .values
+        .get("pivot.rotation")
+        .and_then(|v| v.number().ok())
+        .unwrap_or(0.);
+    let (sin, cos) = (n("rotation", 0.) - start).to_radians().sin_cos();
+    let scale = [n("scale.x", 1.), n("scale.y", 1.)];
+    let [x, y] = pivot(l).map_or([0.; 2], |v| swing(v, scale, sin, cos));
+    Pose {
+        center: [w as f64 / 2., h as f64 / 2.],
+        scale,
+        horizontal: n("position.x", 0.) + x,
+        shift: -n("position.y", 0.) - y,
+        sin,
+        cos,
+    }
+}
 pub fn pose(p: &Project, l: &Layer, f: Option<&Frame>) -> Pose {
-    if let Some(Value::Number(start)) = l.values.get("pivot.rotation") {
+    if l.is_gradient() || matches!(l.values.get("pivot.rotation"), Some(Value::Number(_))) {
         let mut cache = crate::Cache::default();
         let f = f.or_else(|| crate::evaluate(p, l.stage, p.workspace.time.into(), &mut cache).ok());
-        let (w, h) = p.size();
-        let n = |k: &str, fallback| {
-            f.and_then(|f| f.values.get(&l.uid().at(k)).map(|v| &v.value))
-                .or_else(|| l.values.get(k))
-                .and_then(|v| v.number().ok())
-                .unwrap_or(fallback)
-        };
-        let (sin, cos) = (n("rotation", 0.) - start).to_radians().sin_cos();
-        return Pose {
-            center: [w as f64 / 2., h as f64 / 2.],
-            scale: [n("scale.x", 1.), n("scale.y", 1.)],
-            horizontal: n("position.x", 0.),
-            shift: -n("position.y", 0.),
-            sin,
-            cos,
-        };
+        return placed(l, f, p.size());
     }
     if let Some(i) = p
         .items(Kind::Paint)

@@ -1,0 +1,130 @@
+//! 制作の途中でよく使う操作を、窓の中で一度ずつ通す。
+use super::*;
+use crate::ui::samples;
+use theo_core::{Content, Kind, Value};
+
+pub(super) fn material(name: &str) -> Vec<u8> {
+    match name {
+        "夕景.psd" => samples::evening(false),
+        "歩く.glb" => samples::rig_glb(false, true),
+        "花.png" => samples::sheet(),
+        "波.wav" => samples::tone(),
+        _ => motion::material(name),
+    }
+}
+/// 作品から書き出した物を、名前の終わりで探す。
+pub(super) fn exported(work: &std::path::Path, end: &str) -> Option<PathBuf> {
+    let mut found: Vec<_> = fs::read_dir(work.join("書き出し"))
+        .unwrap()
+        .flat_map(|dir| fs::read_dir(dir.unwrap().path()).unwrap())
+        .map(|f| f.unwrap().path())
+        .filter(|f| f.to_string_lossy().ends_with(end))
+        .collect();
+    found.sort();
+    found.pop()
+}
+fn painted(d: &Doc, x: u32, y: u32) -> bool {
+    let i = d.selected_index();
+    d.editor.project().layers()[i].pixel(x, y)[3] > 0
+}
+fn layer(d: &Doc, name: &str) -> bool {
+    d.editor.project().layers().iter().any(|l| l.name == name)
+}
+
+pub(super) fn steps(steps: &mut Vec<Step>) {
+    new_work(steps);
+    steps.extend([
+        AskSize(1280, 800),
+        Click("hex"),
+        Press(Key::A),
+        Text("D8502E"),
+        Press(Key::Enter),
+        Color("D8502E"),
+        Line((-300, -200), (300, -200)),
+        Check("線を描く", |d| ready(d) && painted(d, 800, 340)),
+        Shot("start"),
+        // 囲んだ所だけ下へ移す。
+        Press(Key::Q),
+        Line((-400, -300), (0, -100)),
+        Tap("移す"),
+        Line((-200, -200), (-200, 100)),
+        Shot("move"),
+        Press(Key::Enter),
+        Check("囲んだ所だけ移る", |d| {
+            ready(d) && painted(d, 800, 640) && !painted(d, 800, 340) && painted(d, 1100, 340)
+        }),
+        Tap("AIに囲んでもらう"),
+        Shot("enclose"),
+        Tap("「AIに囲んでもらう」を閉じる"),
+        Tap("選択解除"),
+        Right("レイヤー1"),
+        Shot("layer-menu"),
+        Tap("左右を反転"),
+        Check("絵を反転する", |d| {
+            let l = &d.editor.project().layers()[d.selected_index()];
+            ready(d) && l.values.get("scale.x") == Some(&Value::Number(-1.))
+        }),
+        Shot("flip"),
+        // 別のソフトで描いた絵と、コマを並べた絵を重ねる。
+        Bring("夕景.psd"),
+        Check("PSDのレイヤー", |d| {
+            d.jobs.is_empty() && layer(d, "月") && layer(d, "山")
+        }),
+        Shot("psd"),
+        Bring("花.png"),
+        Check("コマを並べた絵", |d| {
+            d.jobs.is_empty() && layer(d, "花")
+        }),
+        Right("花"),
+        Tap("コマに分ける"),
+        Shot("sheet"),
+        Tap("分ける"),
+        Check("コマに分かれる", |d| {
+            d.jobs.is_empty()
+                && d.editor
+                    .project()
+                    .layers()
+                    .iter()
+                    .any(|l| matches!(l.content, Content::Image) && l.values.len() > 6)
+        }),
+        Shot("cels"),
+        Bring("歩く.glb"),
+        Check("人物を置く", |d| {
+            d.jobs.is_empty() && d.editor.project().items(Kind::Object).count() == 1
+        }),
+        Shot("glb"),
+        Tap("手を振る"),
+        Tap("このポーズで止める"),
+        Check("ポーズを決める", |d| {
+            let p = d.editor.project();
+            p.items(Kind::Object)
+                .any(|o| matches!(o.values.get("motionHold"), Some(Value::Number(t)) if *t > 0.))
+        }),
+        Shot("pose"),
+        // 透明な背景の連番と、動画を渡す。
+        Tap("書き出す"),
+        Tap("連番"),
+        Tap("透明"),
+        Shot("export"),
+        Slide("書き出しの終わり", -540.),
+        Tap("書き出す"),
+        Check("連番を書き出す", |d| {
+            d.export.label() == "書き出し完了"
+        }),
+        Shot("frames"),
+        Tap("動画"),
+        Shot("movie"),
+        Tap("書き出す"),
+        Check("動画を書き出す", |d| {
+            d.export.label() == "書き出し完了" && exported(&d.path, "mp4").is_some()
+        }),
+        Tap("「書き出し」を閉じる"),
+        // 書き出した動画を資料にして、動きを測る。
+        Press(Key::Num2),
+        Bring("mp4"),
+        Check("動画の資料", |d| d.state.references.picture_ready()),
+        Tap("動きを測る"),
+        Shot("pace"),
+        Close,
+    ]);
+}

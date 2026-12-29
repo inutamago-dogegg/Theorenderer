@@ -130,6 +130,58 @@ impl Region {
         }
         out
     }
+    /// 画面の領域を、動かしたり縮めたりしたレイヤーの画素へ塗る。
+    /// place は画面の点をレイヤーの点へ移す。
+    pub fn paint(
+        &self,
+        size: (u32, u32),
+        layer: &Layer,
+        color: Pixel,
+        front: Option<&Self>,
+        place: impl Fn(XY) -> XY,
+    ) -> Op {
+        let far = [size.0, size.1].map(f64::from);
+        let origin = place([0., 0.]);
+        let across = place([far[0], 0.]);
+        let down = place([0., far[1]]);
+        let u = [0, 1].map(|i| (across[i] - origin[i]) / far[0]);
+        let v = [0, 1].map(|i| (down[i] - origin[i]) / far[1]);
+        let det = u[0] * v[1] - u[1] * v[0];
+        let (w, h) = layer.dot_size(size).unwrap_or(size);
+        let dot = [far[0] / f64::from(w), far[1] / f64::from(h)];
+        let mut patch = Tiles::new();
+        for y in 0..h {
+            for x in 0..w {
+                let p = [
+                    (f64::from(x) + 0.5) * dot[0] - origin[0],
+                    (f64::from(y) + 0.5) * dot[1] - origin[1],
+                ];
+                let at = [
+                    (p[0] * v[1] - p[1] * v[0]) / det,
+                    (p[1] * u[0] - p[0] * u[1]) / det,
+                ];
+                if !(at[0] >= 0. && at[1] >= 0. && at[0] < far[0] && at[1] < far[1]) {
+                    continue;
+                }
+                let [sx, sy] = at.map(|v| v as u32);
+                let mut ink = color;
+                ink[3] = mul(ink[3], self.at(sx, sy));
+                if ink[3] == 0 {
+                    continue;
+                }
+                let old = layer.pixel(x, y);
+                let new = if front.is_none_or(|f| f.at(sx, sy) != 0) {
+                    over(old, ink, 255, Blend::Normal)
+                } else {
+                    over(ink, old, 255, Blend::Normal)
+                };
+                if new != old {
+                    put(&mut patch, Some(layer), x, y, new);
+                }
+            }
+        }
+        Op::PatchTiles(layer.uid(), patch)
+    }
     pub fn mask_ops(&self, p: &Project, i: usize, restore: bool) -> Vec<Op> {
         let l = &p.layers()[i];
         let old = l.mask.and_then(|id| p.layer(id).ok());

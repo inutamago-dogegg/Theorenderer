@@ -61,6 +61,18 @@ pub(super) fn picture(mut layer: Layer, id: Id, size: (u32, u32), (w, h): (u32, 
     layer.values.insert("height".into(), Value::Number(height));
     layer
 }
+/// 取り込んだファイルの名前から、拡張子を除いた物。
+pub(super) fn file_title(ops: &[Op]) -> Option<String> {
+    let name = ops.iter().find_map(|op| match op {
+        Op::Imported(item, _) => item.values.get("name"),
+        _ => None,
+    });
+    let Some(Value::Text(name)) = name else {
+        return None;
+    };
+    let stem = std::path::Path::new(name).file_stem()?.to_string_lossy();
+    (!stem.is_empty()).then(|| stem.into_owned())
+}
 pub(in crate::ui) fn place_photo_asset(
     d: &mut Doc,
     anchor: Id,
@@ -81,7 +93,7 @@ pub(in crate::ui) fn place_photo_asset(
     let layer = Layer::screen(
         p.next_id(Kind::Layer).1,
         stage,
-        "写真".into(),
+        file_title(&ops).unwrap_or_else(|| "写真".into()),
         Content::Image,
     );
     let placed = layer.uid();
@@ -340,6 +352,22 @@ fn change_span(s: &mut Settings, r: Range<usize>, key: &str, value: Option<&Valu
     s.spans.push(Span { range: r, style: t });
 }
 
+/// 一覧に出す名前。長い文は一行目の頭だけにする。
+fn title(text: &str) -> String {
+    let line: String = text
+        .trim()
+        .lines()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .take(20)
+        .collect();
+    if line.is_empty() {
+        "文字".into()
+    } else {
+        line
+    }
+}
 fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
     let Ok(mut s) = Settings::read(v) else { return };
     let before = s.value();
@@ -430,17 +458,16 @@ fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
         ui.ctx()
             .accesskit_node_builder(face.response.id, |n| n.set_label("文字の書体"));
     });
-    ui.horizontal_wrapped(|ui| {
-        if mixed.contains("bold") {
-            if ui.button("太字　—").clicked() {
-                part.insert("bold".into(), Value::Bool(true));
-                original.remove("bold");
-            }
-        } else {
-            check(ui, &mut part, "bold", "太字");
-        }
-        check(ui, v, "shadow", "影");
-    });
+    if mixed.contains("color") {
+        ui.horizontal(|ui| {
+            ui.label("塗り");
+            ui.menu_button("—", |ui| {
+                fill(ui, &mut part, "color", "塗り");
+            });
+        });
+    } else {
+        fill(ui, &mut part, "color", "塗り");
+    }
     for (k, label, limits) in [
         ("size", "大きさ", 2.0..=2048.),
         ("tracking", "字間", -100.0..=500.),
@@ -461,16 +488,17 @@ fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
             }
         });
     }
-    if mixed.contains("color") {
-        ui.horizontal(|ui| {
-            ui.label("塗り");
-            ui.menu_button("—", |ui| {
-                fill(ui, &mut part, "color", "塗り");
-            });
-        });
-    } else {
-        fill(ui, &mut part, "color", "塗り");
-    }
+    ui.horizontal_wrapped(|ui| {
+        if mixed.contains("bold") {
+            if ui.button("太字　—").clicked() {
+                part.insert("bold".into(), Value::Bool(true));
+                original.remove("bold");
+            }
+        } else {
+            check(ui, &mut part, "bold", "太字");
+        }
+        check(ui, v, "shadow", "影");
+    });
     ui.label("ふりがな");
     let mut ruby = if mixed.contains("ruby") {
         String::new()
@@ -670,6 +698,11 @@ impl Doc {
         s.finish = id == "finish-text";
         s.save = id == "save";
     }
+    pub(in crate::ui) fn typing(&self) -> bool {
+        self.state.drawing.lettering.edit.is_some()
+            || self.state.drawing.mode == "文字"
+                && self.displayed().layers()[self.displayed_index()].content == Content::Text
+    }
     pub(super) fn entering_title(&self) -> bool {
         self.state.drawing.lettering.pending.is_some()
     }
@@ -695,19 +728,21 @@ impl Doc {
             if let Some((n, _)) = &mut state.range {
                 *n = layer.id;
             }
+            layer.name = title(&draft);
             layer.values.insert("text".into(), Value::Text(draft));
             let index = index.min(p.layers().len());
             self.apply_ops(p.drawing_ops(layer, index));
         } else if let Some(target) = p.layers().iter().find(|l| l.id == id)
             && draft != string(&target.values, "text")
         {
-            if let Some(s) = settings
-                && let Ok(ops) = s.edit_ops(target.uid())
-            {
-                self.apply_ops(ops);
-            } else {
-                self.apply_ops(vec![Op::Set(target.uid().at("text"), Value::Text(draft))]);
-            }
+            // 名前を自分で付けていなければ、打ち替えた文字に合わせる。
+            let name = (target.name == title(&string(&target.values, "text")))
+                .then(|| Op::Set(target.uid().at("name"), Value::Text(title(&draft))));
+            let mut ops = settings
+                .and_then(|s| s.edit_ops(target.uid()).ok())
+                .unwrap_or_else(|| vec![Op::Set(target.uid().at("text"), Value::Text(draft))]);
+            ops.extend(name);
+            self.apply_ops(ops);
         }
     }
 
@@ -919,11 +954,12 @@ impl Doc {
                     ui.disable();
                 }
                 if is_text {
+                    format_text(ui, &mut v, selection);
+                    // 打つ間は無いボタンなので下に置く。上に置くと、押そうとした色の見本がずれる。
                     // 並べた文字は、並べ方の欄に同じボタンがある。
                     if pending.is_none() && !arranged {
                         edit = ui.button("文字を打ち替える").clicked();
                     }
-                    format_text(ui, &mut v, selection);
                 } else {
                     format_photo(ui, &mut v);
                 }
