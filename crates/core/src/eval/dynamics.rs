@@ -129,6 +129,7 @@ fn advance(
         broken_outlines: Set::new(),
         copy_transforms: Map::new(),
         copy_layers: Map::new(),
+        point_values: Map::new(),
         layers: vec![],
         assets: vec![],
         motion_mixes: Map::new(),

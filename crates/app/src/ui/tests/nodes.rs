@@ -673,6 +673,106 @@ mod arrangement {
     }
 
     #[test]
+    fn draw_an_ellipse_select_points_and_export_their_edits() {
+        for (width, height) in [(1280., 800.), (860., 600.)] {
+            let path = root();
+            let state = p0::screen_state();
+            let mut h = Harness::builder()
+                .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+                    state.clone(),
+                ))
+                .with_size(vec2(width, height))
+                .with_theme(Theme::Light)
+                .with_context_setup(style)
+                .build_ui_state(
+                    studio_ui,
+                    Studio::new(path.join("config"), path.join("projects"), Some(state)),
+                );
+            h.state_mut().capture_location = true;
+            h.step();
+            click(&mut h, "新しい作品");
+            wait(&mut h, |s| s.form.pending.is_none());
+            h.state_mut().width = 320;
+            h.state_mut().height = 180;
+            click(&mut h, "「作品1」を作成");
+            wait(&mut h, |s| s.doc.is_some());
+            let bounds = Rect::from_min_size(Pos2::ZERO, vec2(width, height));
+
+            key(&mut h, Key::O);
+            super::super::drawing::drag(&mut h, vec2(-40., -30.), vec2(40., 30.));
+            reveal(&mut h, "並べる", bounds);
+            click(&mut h, "並べる");
+            let id = doc(&h).selection()[0];
+            let points = |h: &H| {
+                let p = doc(h).displayed();
+                placement::point_poses(&frame(p), p.layer(id).unwrap())
+            };
+            let before = points(&h);
+            assert!(before.len() >= 4);
+            let rect = doc(&h).rect;
+            let scale = (rect.width() / 320.).min(rect.height() / 180.);
+            let at = |i: usize| {
+                rect.center()
+                    + vec2(
+                        before[i].offset[0] as f32 - 160.,
+                        before[i].offset[1] as f32 - 90.,
+                    ) * scale
+            };
+            let area = Rect::from_two_pos(at(0), at(1)).expand(10.);
+            super::super::motion::drag(&mut h, area.min, area.max);
+            reveal(&mut h, "濃さ %", bounds);
+            let field = h.get_by_label("濃さ %").rect().center();
+            assert!(bounds.contains(field));
+            let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/placement");
+            fs::create_dir_all(&out).unwrap();
+            drain(&h);
+            h.render()
+                .unwrap()
+                .save(out.join(format!("points-{width}x{height}.png")))
+                .unwrap();
+            if width < 1000. {
+                continue;
+            }
+            super::super::motion::drag(&mut h, field, field - vec2(30., 0.));
+            let after = points(&h);
+            assert!(after[0].alpha < 1. && after[0].alpha > 0.);
+            assert_eq!(after[0].alpha, after[1].alpha);
+            assert_eq!(after[2..], before[2..]);
+            ctrl(&mut h, Key::Z);
+            assert_eq!(points(&h), before);
+            super::super::motion::drag(&mut h, field, field - vec2(30., 0.));
+            ctrl(&mut h, Key::S);
+            idle(&mut h);
+            let dir = doc(&h).path.clone();
+            let saved = storage::open(&dir).unwrap();
+            assert_eq!(
+                placement::point_poses(&frame(&saved), saved.layer(id).unwrap()),
+                after
+            );
+            click(&mut h, "書き出す");
+            click(&mut h, "書き出す");
+            wait(&mut h, |s| {
+                s.doc.as_ref().unwrap().export.label() != "書き出し中"
+            });
+            assert_eq!(doc(&h).export.label(), "書き出し完了");
+            let png = image::open(dir.join("書き出し/作品-001/000000.png"))
+                .unwrap()
+                .into_rgba8();
+
+            assert_eq!(
+                png.into_raw(),
+                h.state()
+                    .gpu
+                    .as_ref()
+                    .unwrap()
+                    .renderer
+                    .frame(&saved, 0.)
+                    .unwrap()
+            );
+        }
+    }
+
+    #[test]
     fn placement_workflow() {
         for width in [1280., 820.] {
             let path = root();

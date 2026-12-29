@@ -484,13 +484,50 @@ fn copy_chain_and_reconnect_on_delete() {
     assert_eq!(editor.project().items(K::Node).count(), 3);
     assert!(edges(editor.project()).any(|(_, x, y)| *x == b.at("out") && *y == c.at("input")));
 }
+#[test]
+fn pasted_calculation_still_reads_the_renamed_number() {
+    let mut editor = Editor::new(Project::new("光".into(), 160, 90).unwrap());
+    let stage = editor.project().selected_stage();
+    let rule = editor.project().next_id(K::Node);
+    let mut fix = rule;
+    fix.1 += 1;
+    editor
+        .manual(vec![
+            Op::Create(Item::new(rule, Some(stage)).with("op", V::Choice("array".into()))),
+            Op::Create(
+                Item::new(fix, Some(stage))
+                    .with("op", V::Choice("adjust".into()))
+                    .with("element", V::Element(rule, "0".into()))
+                    .with("copyName", V::Text("光".into()))
+                    .with("copyValue", V::Number(12.)),
+            ),
+        ])
+        .unwrap();
+    let mut ch = Changes::new(editor.project(), stage);
+    let a = ch.add("add", Pos2::ZERO, 0.);
+    ch.link(fix.at("copyValue"), a.at("input"));
+    editor.manual(ch.ops).unwrap();
+    let clip = copy_selected(&Set::from([a]), editor.project());
+    let mut ch = Changes::new(editor.project(), stage);
+    let copy = *ch.paste(&clip, vec2(0., 160.)).first().unwrap();
+    ch.ops
+        .push(Op::Set(fix.at("copyName"), V::Text("輝き".into())));
+    ch.ops.push(Op::Set(fix.at("copyValue"), V::Number(22.)));
+    editor.manual(ch.ops).unwrap();
+    let mut cache = theo_core::Cache::default();
+    let f = theo_core::evaluate(editor.project(), stage, 0.0.into(), &mut cache).unwrap();
+    assert_eq!(placement::number(f, copy, "input"), 22.);
+    assert_eq!(
+        placement::number(f, copy, "out"),
+        placement::number(f, a, "out")
+    );
+}
 fn copy_selected(selected: &Set<KeyId>, p: &Project) -> Vec<Item> {
     p.items(K::Node)
         .filter(|n| selected.contains(&n.id))
         .chain(p.items(K::Wire).filter(|w| {
-            ["from", "to"]
-                .iter()
-                .all(|k| w.address(k).is_ok_and(|a| selected.contains(&a.0)))
+            w.address("to").is_ok_and(|a|selected.contains(&a.0))
+            && w.address("from").is_ok_and(|a|selected.contains(&a.0) || p.item(a.0).is_ok_and(|item| matches!(item.values.get("op"),Some(V::Choice(op)) if op=="adjust")))
         }))
         .cloned()
         .collect()
@@ -988,7 +1025,10 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
                     };
                     format!(
                         "{}番目",
-                        slot.parse::<i64>()
+                        slot.split(':')
+                            .next()
+                            .unwrap_or_default()
+                            .parse::<i64>()
                             .unwrap_or_default()
                             .saturating_sub(first)
                             .saturating_add(1)

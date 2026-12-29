@@ -229,168 +229,7 @@ pub(super) fn edit(
         let fixes = placement::fixes(f, node);
         ui.separator();
         ui.vertical(|ui| {
-            ui.strong("一つだけ直す");
-            let mut index = *slot - start + 1;
-            crate::ui::widgets::setting(ui, "何番目", |ui, _| {
-                if ui
-                    .add(crate::ui::widgets::number(
-                        "何番目",
-                        DragValue::new(&mut index)
-                            .range(1..=count as i64)
-                            .suffix(" 番目"),
-                    ))
-                    .changed()
-                {
-                    *slot = start + index - 1
-                }
-            });
-            if ui.button("最後を選ぶ").clicked() {
-                *slot = start + count as i64 - 1
-            }
-            let old = fixes.get(slot).copied();
-            let candidate = old.unwrap_or_else(|| d.editor.project().next_id(Kind::Node));
-            let mut calculate = None;
-            let mut name = match old.and_then(|i| value(f, i, "copyName")) {
-                Some(Value::Text(s)) => s.clone(),
-                _ => String::new(),
-            };
-            let mut change = |key: &str, v: Value, drag: bool| {
-                let mut changes = vec![(key, v)];
-                if key == "color" {
-                    changes.push(("tinted", Value::Bool(true)))
-                }
-                let ops = direct::adjustment(d, f, node, *slot, changes);
-                if drag {
-                    d.preview_ops(ops)
-                } else {
-                    d.apply_ops(ops)
-                }
-            };
-            for (key, label) in [
-                ("shiftX", "左右"),
-                (
-                    "shiftY",
-                    if id.0 == Kind::Object {
-                        "奥行き"
-                    } else {
-                        "上下"
-                    },
-                ),
-                ("lift", "高さ"),
-                ("copyTurn", "回転 °"),
-                ("copyScale", "大きさ %"),
-                ("copyAlpha", "濃さ %"),
-                ("copyDelay", "時間のずれ 秒"),
-                ("copyValue", "名前を付けた数"),
-            ] {
-                if key == "lift" && id.0 == Kind::Layer {
-                    continue;
-                }
-                if key == "copyValue" {
-                    ui.push_id((node, *slot), |ui| {
-                        let r = crate::ui::widgets::setting(ui, "数の名前", |ui, label| {
-                            ui.add(eframe::egui::TextEdit::singleline(&mut name).desired_width(90.))
-                                .labelled_by(label.id)
-                        });
-                        if r.changed() {
-                            change("copyName", Value::Text(name.clone()), false);
-                        }
-                    });
-                }
-                let label = if key == "copyValue" && !name.trim().is_empty() {
-                    name.as_str()
-                } else {
-                    label
-                };
-                let initial = if matches!(key, "copyScale" | "copyAlpha") {
-                    100.
-                } else {
-                    0.
-                };
-                let mut x = old.map_or(initial, |i| number(f, i, key));
-                let r = crate::ui::widgets::setting(ui, label, |ui, _| {
-                    let speed = match key {
-                        "copyDelay" | "copyValue" => 0.01,
-                        "copyScale" | "copyAlpha" | "copyTurn" => 1.,
-                        _ if id.0 == Kind::Layer => 1.,
-                        _ => 0.01,
-                    };
-                    let mut drag = DragValue::new(&mut x).speed(speed);
-                    if let Some((lo, hi)) = lookup(&node.at(key)).unwrap().range {
-                        drag = drag.range(lo..=hi);
-                    }
-                    if matches!(key, "shiftX" | "shiftY" | "lift") {
-                        drag = drag
-                            .suffix(if id.0 == Kind::Layer { " px" } else { " m" })
-                            .custom_formatter(|v, _| {
-                                format!("{:.2}", if v.abs() < 0.005 { 0. } else { v })
-                            });
-                    }
-                    ui.add(crate::ui::widgets::number(label, drag))
-                });
-                if r.changed() && !ui.input(|i| i.key_pressed(Key::Escape)) {
-                    change(key, Value::Number(x), r.dragged())
-                }
-                r.context_menu(|ui| {
-                    if ui.button("計算で動かす").clicked() {
-                        calculate = Some(key);
-                        ui.close();
-                    }
-                });
-            }
-            let pose = &poses[(*slot - start) as usize];
-            let mut rgb = pose
-                .color
-                .unwrap_or_else(|| match value(f, id, "color") {
-                    Some(Value::Color(c)) => *c,
-                    _ if !matches!(choice(f, node, "form"), "" | "original") => {
-                        [0.13, 0.24, 0.32, 1.]
-                    }
-                    _ => [1.; 4],
-                })
-                .map(|v| v as f32);
-            crate::ui::widgets::setting(ui, "色", |ui, _| {
-                let swatch = crate::ui::widgets::swatch(ui, "色", &mut rgb);
-                swatch.context_menu(|ui| {
-                    if ui.button("計算で動かす").clicked() {
-                        calculate = Some("color");
-                        ui.close();
-                    }
-                });
-                if swatch.changed() {
-                    change("color", Value::Color(rgb.map(f64::from)), false)
-                }
-            });
-            let red = eframe::egui::Button::new("")
-                .min_size(eframe::egui::vec2(28., 24.))
-                .fill(eframe::egui::Color32::from_rgb(235, 18, 5));
-            if ui
-                .add(red)
-                .accessible_name("朱色")
-                .on_hover_text("朱色")
-                .clicked()
-            {
-                change("color", Value::Color([0.92, 0.07, 0.018, 1.]), false)
-            }
-            if let Some(key) = calculate {
-                let fix = candidate;
-                if key == "color" && pose.color.is_none() {
-                    change("color", Value::Color(rgb.map(f64::from)), false);
-                } else if old.is_none() {
-                    d.apply_ops(direct::adjustment(d, f, node, *slot, vec![]));
-                }
-                super::open_target(d, fix.at(key));
-            }
-            if let Some(i) = old
-                && ui.button("この一つの変更を戻す").clicked()
-            {
-                let mut ops: Vec<_> = edges(d.editor.project())
-                    .filter(|(_, from, to)| from.0 == i || to.0 == i)
-                    .map(|(wire, _, _)| Op::Remove(wire))
-                    .collect();
-                ops.push(Op::Remove(i));
-                d.apply_ops(ops)
-            }
+            individual(d, ui, f, id, node, poses, slot);
         });
         for (&missing, &fix) in &fixes {
             if !(start..start + count as i64).contains(&missing) {
@@ -603,5 +442,374 @@ fn forms(d: &mut Doc, ui: &mut Ui, f: &Stage, node: Obj) {
                     );
             }
         });
+    }
+}
+
+fn individual(
+    d: &mut Doc,
+    ui: &mut Ui,
+    f: &Stage,
+    id: Obj,
+    node: Obj,
+    poses: &[CopyPose],
+    slot: &mut i64,
+) {
+    let fixes = placement::fixes(f, node);
+    let start = poses[0].slot;
+    let count = poses.len();
+    let group = Id::unique(("placement-slot", &d.displayed().project_id, id)).with("group");
+    let mut selected = ui
+        .data(|m| m.get_temp::<Set<i64>>(group))
+        .unwrap_or_default();
+    selected.retain(|i| (start..start + count as i64).contains(i));
+    let previous = *slot;
+    ui.strong(if selected.len() > 1 {
+        format!("{}個を選択", selected.len())
+    } else if node == id {
+        "点".into()
+    } else {
+        "一つだけ直す".into()
+    });
+    let mut index = *slot - start + 1;
+    crate::ui::widgets::setting(ui, "何番目", |ui, _| {
+        if ui
+            .add(crate::ui::widgets::number(
+                "何番目",
+                DragValue::new(&mut index)
+                    .range(1..=count as i64)
+                    .suffix(" 番目"),
+            ))
+            .changed()
+        {
+            *slot = start + index - 1
+        }
+    });
+    if ui.button("最後を選ぶ").clicked() {
+        *slot = start + count as i64 - 1
+    }
+    if previous != *slot {
+        selected.clear();
+        ui.data_mut(|m| m.remove::<Set<i64>>(group));
+    }
+    selected.remove(slot);
+    let slots = std::iter::once(*slot).chain(selected).collect::<Vec<_>>();
+    let old = fixes.get(slot).copied();
+    let candidate = old.unwrap_or_else(|| d.editor.project().next_id(Kind::Node));
+    let mut calculate = None;
+    let mut name = match old.and_then(|i| value(f, i, "copyName")) {
+        Some(Value::Text(s)) => s.clone(),
+        _ => String::new(),
+    };
+    let mut extras: Map<i64, Vec<Obj>> = Map::new();
+    for (a, r) in &f.values {
+        if a.1 == "element"
+            && let Value::Element(owner, key) = &r.value
+            && *owner == node
+            && let Some((index, _)) = key.split_once(':')
+            && let Ok(index) = index.parse::<i64>()
+        {
+            extras.entry(index).or_default().push(a.0);
+        }
+    }
+    let named = extras.remove(slot).unwrap_or_default();
+    let read_name = |i| match value(f, i, "copyName") {
+        Some(Value::Text(n)) => n.clone(),
+        _ => String::new(),
+    };
+    let mut change = |key: &str, v: Value, drag: bool| {
+        let mut changes = vec![(key, v)];
+        if key == "color" {
+            changes.push(("tinted", Value::Bool(true)))
+        }
+        let ops = direct::batch(d, f, node, &slots, changes, drag);
+        if drag {
+            d.preview_ops(ops)
+        } else {
+            d.apply_ops(ops)
+        }
+    };
+    for (key, label) in [
+        ("shiftX", "左右"),
+        (
+            "shiftY",
+            if id.0 == Kind::Object {
+                "奥行き"
+            } else {
+                "上下"
+            },
+        ),
+        ("lift", "高さ"),
+        ("copyTurn", "回転 °"),
+        ("copyScale", "大きさ %"),
+        ("copyAlpha", "濃さ %"),
+        ("copyDelay", "時間のずれ 秒"),
+        ("copyValue", "名前を付けた数"),
+    ] {
+        if (key == "lift" && id.0 == Kind::Layer) || (key == "copyTurn" && node == id) {
+            continue;
+        }
+        if key == "copyValue" && slots.len() > 1 {
+            continue;
+        }
+        if key == "copyValue" {
+            ui.push_id((node, *slot), |ui| {
+                let r = crate::ui::widgets::setting(ui, "数の名前", |ui, label| {
+                    ui.add(eframe::egui::TextEdit::singleline(&mut name).desired_width(90.))
+                        .labelled_by(label.id)
+                });
+                if r.changed() && !named.iter().any(|&i| read_name(i).trim() == name.trim()) {
+                    change("copyName", Value::Text(name.clone()), false);
+                }
+            });
+        }
+        let label = if key == "copyValue" && !name.trim().is_empty() {
+            name.as_str()
+        } else {
+            label
+        };
+        let initial = if matches!(key, "copyScale" | "copyAlpha") {
+            100.
+        } else {
+            0.
+        };
+        let mut x = old.map_or(initial, |i| number(f, i, key));
+        let mixed = slots
+            .iter()
+            .any(|s| fixes.get(s).map_or(initial, |&i| number(f, i, key)) != x);
+        let r = crate::ui::widgets::setting(ui, label, |ui, _| {
+            let speed = match key {
+                "copyDelay" | "copyValue" => 0.01,
+                "copyScale" | "copyAlpha" | "copyTurn" => 1.,
+                _ if id.0 == Kind::Layer => 1.,
+                _ => 0.01,
+            };
+            let mut drag = DragValue::new(&mut x).speed(speed);
+            if let Some((lo, hi)) = lookup(&candidate.at(key)).unwrap().range {
+                drag = drag.range(lo..=hi);
+            }
+            if matches!(key, "shiftX" | "shiftY" | "lift") {
+                drag = drag
+                    .suffix(if id.0 == Kind::Layer { " px" } else { " m" })
+                    .custom_formatter(|v, _| {
+                        format!("{:.2}", if v.abs() < 0.005 { 0. } else { v })
+                    });
+            }
+            if mixed {
+                drag = drag.custom_formatter(|_, _| "異なる値".into());
+            }
+            ui.add(crate::ui::widgets::number(
+                label,
+                drag.update_while_editing(false),
+            ))
+        });
+        if r.changed() && !ui.input(|i| i.key_pressed(Key::Escape)) {
+            change(key, Value::Number(x), r.dragged())
+        }
+        r.context_menu(|ui| {
+            if ui.button("計算で動かす").clicked() {
+                calculate = Some(key);
+                ui.close();
+            }
+        });
+    }
+    let pose = &poses[(*slot - start) as usize];
+    let mut rgb = pose
+        .color
+        .unwrap_or_else(|| match value(f, id, "color") {
+            Some(Value::Color(c)) => *c,
+            _ if !matches!(choice(f, node, "form"), "" | "original") => [0.13, 0.24, 0.32, 1.],
+            _ => [1.; 4],
+        })
+        .map(|v| v as f32);
+    crate::ui::widgets::setting(ui, "色", |ui, _| {
+        if slots
+            .iter()
+            .any(|&s| poses[(s - start) as usize].color != pose.color)
+        {
+            ui.label("異なる値");
+        }
+        let swatch = crate::ui::widgets::swatch(ui, "色", &mut rgb);
+        swatch.context_menu(|ui| {
+            if ui.button("計算で動かす").clicked() {
+                calculate = Some("color");
+                ui.close();
+            }
+        });
+        if swatch.changed() {
+            change("color", Value::Color(rgb.map(f64::from)), false)
+        }
+    });
+    let red = eframe::egui::Button::new("")
+        .min_size(eframe::egui::vec2(28., 24.))
+        .fill(eframe::egui::Color32::from_rgb(235, 18, 5));
+    if ui
+        .add(red)
+        .accessible_name("朱色")
+        .on_hover_text("朱色")
+        .clicked()
+    {
+        change("color", Value::Color([0.92, 0.07, 0.018, 1.]), false)
+    }
+    if let Some(key) = calculate {
+        let fix = candidate;
+        if key == "color" && old.is_none_or(|i| value(f, i, "tinted") != Some(&Value::Bool(true))) {
+            change("color", Value::Color(rgb.map(f64::from)), false);
+        } else if old.is_none() {
+            d.apply_ops(direct::adjustment(d, f, node, *slot, vec![]));
+        }
+        super::open_target(d, fix.at(key));
+    }
+    let remove = |d: &mut Doc, ids: &[Obj]| {
+        let mut ops: Vec<_> = edges(d.editor.project())
+            .filter(|(_, a, b)| ids.contains(&a.0) || ids.contains(&b.0))
+            .map(|(w, _, _)| Op::Remove(w))
+            .collect();
+        ops.extend(ids.iter().copied().map(Op::Remove));
+        d.apply_ops(ops);
+    };
+    if slots.len() > 1 {
+        let mut common = Map::new();
+        for &s in &slots {
+            for i in fixes.get(&s).copied().into_iter().chain(
+                if s == *slot {
+                    named.as_slice()
+                } else {
+                    extras.get(&s).map_or(&[][..], Vec::as_slice)
+                }
+                .iter()
+                .copied(),
+            ) {
+                let n = read_name(i);
+                if !n.trim().is_empty() {
+                    common
+                        .entry(n.trim().to_owned())
+                        .or_insert_with(Vec::new)
+                        .push(i);
+                }
+            }
+        }
+        for (n, ids) in common {
+            if ids.len() != slots.len() {
+                continue;
+            }
+            let first = number(f, ids[0], "copyValue");
+            let mut x = first;
+            let r = crate::ui::widgets::setting(ui, &n, |ui, _| {
+                let mut drag = DragValue::new(&mut x)
+                    .speed(0.01)
+                    .update_while_editing(false);
+                if ids.iter().any(|&i| number(f, i, "copyValue") != first) {
+                    drag = drag.custom_formatter(|_, _| "異なる値".into());
+                }
+                ui.add(crate::ui::widgets::number(&n, drag))
+            });
+            if r.changed() && !ui.input(|v| v.key_pressed(Key::Escape)) {
+                let ops = ids
+                    .iter()
+                    .map(|&i| {
+                        let v = if r.dragged() {
+                            number(f, i, "copyValue") + x - first
+                        } else {
+                            x
+                        };
+                        Op::Set(i.at("copyValue"), Value::Number(v))
+                    })
+                    .collect();
+                if r.dragged() {
+                    d.preview_ops(ops)
+                } else {
+                    d.apply_ops(ops)
+                }
+            }
+        }
+    }
+    if slots.len() == 1 {
+        if let Some(i) = old
+            && !name.is_empty()
+            && ui.button("この数を削除").clicked()
+        {
+            let addr = i.at("copyValue");
+            let mut ops: Vec<_> = edges(d.editor.project())
+                .filter(|(_, a, b)| *a == &addr || *b == &addr)
+                .map(|(w, _, _)| Op::Remove(w))
+                .collect();
+            ops.extend([
+                Op::Set(i.at("copyName"), Value::Text(String::new())),
+                Op::Set(addr, Value::Number(0.)),
+            ]);
+            d.apply_ops(ops);
+        }
+        for &i in &named {
+            ui.push_id(i, |ui| {
+                let mut n = read_name(i);
+                let r = crate::ui::widgets::setting(ui, "数の名前", |ui, label| {
+                    ui.add(eframe::egui::TextEdit::singleline(&mut n).desired_width(90.))
+                        .labelled_by(label.id)
+                });
+                if r.changed()
+                    && !n.trim().is_empty()
+                    && n.trim() != name.trim()
+                    && !named
+                        .iter()
+                        .any(|&j| i != j && read_name(j).trim() == n.trim())
+                {
+                    d.apply_ops(vec![Op::Set(i.at("copyName"), Value::Text(n.clone()))]);
+                }
+                let mut x = number(f, i, "copyValue");
+                let r = crate::ui::widgets::setting(ui, &n, |ui, _| {
+                    ui.add(crate::ui::widgets::number(
+                        &n,
+                        DragValue::new(&mut x)
+                            .speed(0.01)
+                            .update_while_editing(false),
+                    ))
+                });
+                if r.changed() && !ui.input(|v| v.key_pressed(Key::Escape)) {
+                    let ops = vec![Op::Set(i.at("copyValue"), Value::Number(x))];
+                    if r.dragged() {
+                        d.preview_ops(ops)
+                    } else {
+                        d.apply_ops(ops)
+                    }
+                }
+                r.context_menu(|ui| {
+                    if ui.button("計算で動かす").clicked() {
+                        super::open_target(d, i.at("copyValue"));
+                        ui.close();
+                    }
+                });
+                if ui.button("この数を削除").clicked() {
+                    remove(d, &[i]);
+                }
+            });
+        }
+        if ui.button("数を追加").clicked() {
+            let i = d.editor.project().next_id(Kind::Node);
+            let n = (1..)
+                .map(|j| format!("数{j}"))
+                .find(|n| {
+                    name.trim() != n.as_str()
+                        && !named.iter().any(|&j| read_name(j).trim() == n.as_str())
+                })
+                .unwrap();
+            d.apply_ops(vec![Op::Create(
+                Item::new(i, Some(f.stage))
+                    .with("op", Value::Choice("adjust".into()))
+                    .with(
+                        "element",
+                        Value::Element(node, format!("{}:{}", *slot, i.1)),
+                    )
+                    .with("copyName", Value::Text(n))
+                    .with("copyValue", Value::Number(0.)),
+            )]);
+        }
+    }
+    if let Some(i) = old
+        && slots.len() == 1
+        && ui.button("この一つの変更を戻す").clicked()
+    {
+        let mut ids = named;
+        ids.push(i);
+        remove(d, &ids);
     }
 }

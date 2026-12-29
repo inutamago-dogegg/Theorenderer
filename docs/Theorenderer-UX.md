@@ -74,6 +74,10 @@ UI配色を作品や描画用の色見本へ強制しない。キャンバス外
 
 ### 見た目と文の決まり
 
+線や閉じた形の一部だけを細くしたいときは、「並べる」で点を押し、「大きさ」を引く。並べた物と同じく、複数なら空いた所から囲むか、Shiftを押しながら足す。異なる値はドラッグで差を保ち、入力でそろえる。数の名前を変えても計算のつながりは保つ。
+
+点が見える所から、[Blender](https://docs.blender.org/manual/en/3.0/interface/selecting.html)のボックス選択もこの画面も、単独ならクリック1回、囲むならドラッグ1回。[Houdini](https://www.sidefx.com/docs/houdini/nodes/sop/attribcreate.html)の対象、名前、値のうち、対象は絵の選択で示す。数をもう一つ作る操作は「数を追加」1回。公式説明と実装から数えた手順で、実画面は未確認。
+
 絵を見ながら色を試すときは、線や塗り、文字、物、計算の箱、案の色見本から、設定と同じ色相環とRGBの欄を開く。色番号は「#」に6桁で入れる。不透明度のある色だけ、不透明度の欄と末尾2桁の入力を使える。6桁なら不透明度を保つ。外を押すかEnterで決め、Escで開く前に戻す。何度引き直しても、決めた色は一度で取り消す。
 
 見本を押し、色を引き、外を押す手順は変更前後とも3操作（クリック2回とドラッグ1回）。[Blender](https://docs.blender.org/manual/en/3.5/interface/controls/templates/color_picker.html)の色相環と色番号、[Krita](https://docs.krita.org/en/reference_manual/dockers/specific_color_selector.html)の成分別の数値欄を参考に、絵から目を離さず調整できるよう同じ小窓に置く。実画面での手数と表示は未検証。

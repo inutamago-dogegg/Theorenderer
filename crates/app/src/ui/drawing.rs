@@ -321,6 +321,63 @@ impl Doc {
         } else {
             ops.push(Op::Layer(Box::new(copy), i + 1));
         }
+        if matches!(source.content, Content::Vector(_)) {
+            let mut ids = std::collections::BTreeMap::new();
+            let mut next = p.next_id(Kind::Node);
+            for original in p.items(Kind::Node) {
+                let Some(Value::Element(owner, key)) = original.values.get("element") else {
+                    continue;
+                };
+                if *owner != source.uid() {
+                    continue;
+                }
+                let mut item = original.clone();
+                item.id = next;
+                ids.insert(original.id, next);
+                let key = key
+                    .split_once(':')
+                    .map_or_else(|| key.clone(), |(slot, _)| format!("{slot}:{}", next.1));
+                item.values
+                    .insert("element".into(), Value::Element(copy_id, key));
+                ops.push(Op::Create(item));
+                for field in [
+                    "shiftX",
+                    "shiftY",
+                    "copyAlpha",
+                    "copyScale",
+                    "copyValue",
+                    "copyDelay",
+                    "color",
+                    "tinted",
+                ] {
+                    for old in p.keys(&original.id.at(field)) {
+                        let mut key = old.clone();
+                        key.id = 0;
+                        key.target = next;
+                        ops.push(Op::PutKey(key));
+                    }
+                }
+                next.1 += 1;
+            }
+            let mut wire = p.next_id(Kind::Wire);
+            for original in p.items(Kind::Wire) {
+                let (Ok(from), Ok(to)) = (original.address("from"), original.address("to")) else {
+                    continue;
+                };
+                let Some(&target) = ids.get(&to.0) else {
+                    continue;
+                };
+                let mut item = original.clone();
+                item.id = wire;
+                let input = ids.get(&from.0).copied().unwrap_or(from.0);
+                item.values
+                    .insert("from".into(), Value::Address(input.at(&from.1)));
+                item.values
+                    .insert("to".into(), Value::Address(target.at(&to.1)));
+                ops.push(Op::Create(item));
+                wire.1 += 1;
+            }
+        }
         if let Some(item) = p
             .items(Kind::Paint)
             .find(|i| i.link("layer") == Some(source.uid()) && i.values.contains_key("view"))

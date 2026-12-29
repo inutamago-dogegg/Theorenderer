@@ -166,6 +166,8 @@
 | 表示 | 必要なとき | 公式の説明で比べたもの |
 |---|---|---|
 | 回転 °、大きさ %、濃さ %、時間のずれ 秒 | 選んだ物だけの傾き、倍率、透け方、動き始めを調整する。 | [Blender の属性](https://docs.blender.org/manual/en/3.6/modeling/geometry_nodes/attribute/store_named_attribute.html)では対象と値を同じ箱で選ぶ。 |
+| 点、○個を選択、異なる値 | 形の一部を直す前に、選んだ範囲と値の違いを見分ける。 | [Blender の選択](https://docs.blender.org/manual/en/3.0/interface/selecting.html)では点をクリックし、範囲をドラッグする。 |
+| 数を追加、この数を削除、数1 | 同じ点に別の数を持たせ、不要になった数だけ外す。 | [Houdini の Attribute Create](https://www.sidefx.com/docs/houdini/nodes/sop/attribcreate.html)では対象ごとに数を追加し、名前と値を並べる。 |
 | 数の名前、名前を付けた数、計算で動かす | 同じ数を別の計算でも使い、どの物の数かを番目と名前で見分ける。 | [Houdini の Attribute Create](https://www.sidefx.com/docs/houdini/nodes/sop/attribcreate.html)ではグループ、名前、値を指定する。 |
 | 線を選び直す、線から面を作る、面、輪郭を押し出す、輪郭の半径 m、長さ | 面にする線を選び、平らなまま使うか厚みを付けるかを選ぶ。 | [Blender の押し出し](https://docs.blender.org/manual/en/3.1/modeling/geometry_nodes/mesh/extrude_mesh.html)では面と押し出す距離を指定する。 |
 | 線がありません、線から面を作れません。交差のない閉じた線を選んでください、線から面を作れません。輪郭を選び直してください | 選べる線がないときと、選んだ線から面が作れなくなったときに区別する。 | 対象を選ぶ欄で止まった操作を示す。 |

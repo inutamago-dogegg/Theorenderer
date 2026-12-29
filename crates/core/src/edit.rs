@@ -657,6 +657,26 @@ impl Editor {
                         .filter(|i| i.link("layer") == Some(id) && i.values.contains_key("view"))
                         .map(|i| Op::Remove(i.id)),
                 );
+                let fixes:Set<_>=p.items(Kind::Node).filter(|i|matches!(i.values.get("element"),Some(Value::Element(owner,_)) if *owner==id)).map(|i|i.id).collect();
+                if !fixes.is_empty() {
+                    ops.extend(
+                        p.motion
+                            .keys
+                            .iter()
+                            .filter(|k| fixes.contains(&k.target))
+                            .map(|k| Op::DropKey(k.id)),
+                    );
+                    ops.extend(
+                        p.items(Kind::Wire)
+                            .filter(|i| {
+                                ["from", "to"]
+                                    .iter()
+                                    .any(|k| i.address(k).is_ok_and(|a| fixes.contains(&a.0)))
+                            })
+                            .map(|i| Op::Remove(i.id)),
+                    );
+                    ops.extend(fixes.into_iter().map(Op::Remove));
+                }
                 ops.push(Op::Remove(id));
                 return self.manual(ops);
             }
