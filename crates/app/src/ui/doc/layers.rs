@@ -450,7 +450,9 @@ impl Doc {
                     {
                         select = Some(l.id);
                         rename = Some(l.name.clone());
-                    } else if hit.clicked() || hit.secondary_clicked() {
+                    } else if hit.clicked()
+                        || (hit.secondary_clicked() && !self.selection().contains(&l.uid()))
+                    {
                         select = Some(l.id);
                     }
                     if hit.drag_started() {
@@ -607,7 +609,9 @@ impl Doc {
                 calculations::drop_on(self, ui, &hit, theo_core::Id(theo_core::Kind::Layer, id));
             }
             if let Some(hit) = context {
-                hit.context_menu(|ui| self.layer_actions(ui));
+                Popup::context_menu(&hit)
+                    .id(Id::unique("layer-actions"))
+                    .show(|ui| self.layer_actions(ui));
             }
             if let Some(name) = rename {
                 self.rename_target = self.editor.project().workspace.selected;

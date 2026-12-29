@@ -980,6 +980,7 @@ impl Doc {
     }
     fn canvas(&mut self, ui: &mut Ui) {
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+        response.context_menu(|ui| scene::effect_menu(self, ui));
         self.rect = rect;
         let temporary = self.fitting.size();
         let (w, h) = temporary.unwrap_or_else(|| self.editor.project().size());

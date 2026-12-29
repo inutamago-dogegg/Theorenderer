@@ -618,17 +618,14 @@ impl Doc {
                             [62., 21.],
                             Label::new(row.field.label).sense(Sense::click()),
                         );
-                        if row.ids.len() == 1 && row.field.wire {
+                        if row.field.wire {
                             title.context_menu(|ui| nodes::drive(self, ui, row));
                         }
                         title.id
                     }
                 } else {
                     let title = ui.add(Label::new(row.field.label).sense(Sense::click()));
-                    if row.ids.len() == 1
-                        && row.field.wire
-                        && matches!(row.value, Value::Number(_) | Value::Color(_))
-                    {
+                    if row.field.wire && matches!(row.value, Value::Number(_) | Value::Color(_)) {
                         title.context_menu(|ui| nodes::drive(self, ui, row));
                     }
                     title.id
@@ -899,10 +896,7 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     }
     commands::focus_field(&response);
     let r = response.labelled_by(label);
-    if row.ids.len() == 1
-        && row.field.wire
-        && matches!(row.value, Value::Number(_) | Value::Color(_))
-    {
+    if row.field.wire && matches!(row.value, Value::Number(_) | Value::Color(_)) {
         r.context_menu(|ui| nodes::drive(doc, ui, row));
     }
     *dragging |= r.dragged() || r.has_focus();

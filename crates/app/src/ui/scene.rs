@@ -1223,6 +1223,7 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
         }
         calculations::drop_on(d, ui, &r, id);
         r.context_menu(|ui| {
+            effect_menu(d, ui);
             if let Some(node) = calculations::source(d, &[id]) {
                 calculations::menu(d, ui, node);
             }
@@ -2142,9 +2143,12 @@ fn interact(
             calculations::drop_on(d, ui, &resp, id);
         }
     }
-    if let Some(node) = calculations::source(d, &d.state.selection) {
-        resp.context_menu(|ui| calculations::menu(d, ui, node));
-    }
+    resp.context_menu(|ui| {
+        if let Some(node) = calculations::source(d, &d.state.selection) {
+            calculations::menu(d, ui, node);
+        }
+        effect_menu(d, ui);
+    });
     let start = ui.input(|i| i.pointer.press_origin()).unwrap_or(q);
     let mods = ui.input(|i| i.modifiers);
     let ids = roots(d);

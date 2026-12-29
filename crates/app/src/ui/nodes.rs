@@ -49,6 +49,7 @@ pub(super) fn register(r: &mut Registry) {
     r.pane(tab(), "計算で動かす", draw);
 }
 pub(super) fn drive(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
+    super::scene::effect_menu(d, ui);
     if row.ids.len() != 1 || !row.field.wire || !matches!(row.value, V::Number(_) | V::Color(_)) {
         return;
     }
