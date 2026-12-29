@@ -1474,7 +1474,7 @@ fn vertical_title_keeps_the_selected_word_through_insertion_move_and_export() {
             .expect("別の書体");
         press(&mut h, "文字の書体");
         h.step();
-        press(&mut h, font);
+        press(&mut h, render::lettering::font_title(font));
         assert!(
             settings(&h)
                 .spans
