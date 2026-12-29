@@ -613,7 +613,8 @@ impl Ask {
                                     self.message =
                                         format!("{why}　届いた変更{n}つを「案を比べる」に保存");
                                 }
-                            } else if self.answer.is_empty() || e == ai::Failure::Cancelled {
+                            } else if self.answer.is_empty() || e != ai::Failure::Malformed {
+                                // 書き終わった変更がない途中の文は、控えにだけ残す。
                                 self.answer.clear();
                                 self.pending = None;
                             } else {

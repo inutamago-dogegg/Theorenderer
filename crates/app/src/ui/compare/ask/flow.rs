@@ -372,11 +372,17 @@ impl Provider for Unavailable {
         _: &Request,
         _: &std::path::Path,
         _: &std::sync::atomic::AtomicBool,
-        _: &mut dyn FnMut(Progress),
+        notify: &mut dyn FnMut(Progress),
     ) -> Result<Answer, Failure> {
         Err(if self.0 {
             Failure::SignIn
         } else {
+            notify(Progress {
+                elapsed: Duration::ZERO,
+                activity: "返事を書いています",
+                part: Some(r#"{"edits":[{"op":"set","#.into()),
+                received: None,
+            });
             Failure::Quota(None)
         })
     }
@@ -417,6 +423,8 @@ fn retry_and_paste_after_service_failure() {
         let ask = &doc(&h).state.compare.ask;
         assert_eq!(ask.words, words);
         assert!(ask.answer.is_empty());
+        h.run_steps(2);
+        assert!(h.query_by_label("返事を貼り付ける").is_none());
     }
     scroll_click(&mut h, "普段の会話に渡す文をコピー");
     h.state_mut().doc.as_mut().unwrap().state.compare.ask.answer = "途中".into();
