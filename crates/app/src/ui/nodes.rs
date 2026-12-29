@@ -136,6 +136,7 @@ pub(super) fn open_pending(d: &mut Doc) {
     if !std::mem::take(&mut d.state.nodes.drawn) {
         d.state.nodes.rect = None;
         d.state.nodes.action = None;
+        d.state.nodes.quick_add = None;
         d.state.nodes.checking = None;
         d.state.nodes.baking = None;
         d.state.nodes.cancel_drag();
@@ -172,6 +173,7 @@ pub(super) struct State {
     drag: Option<Drag>,
     before_drag: Option<(Set<KeyId>, Vec2)>,
     search: Option<Search>,
+    quick_add: Option<&'static Spec>,
     pub(super) cache: theo_core::Cache,
     message: String,
     #[cfg(test)]
@@ -626,6 +628,40 @@ fn action(ui: &mut Ui, label: &str) -> bool {
     replay::mark(label, &response);
     response.clicked()
 }
+const SOURCES: [&str; 3] = ["街灯", "図形", "文字"];
+pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
+    let state = &d.state.nodes;
+    if state.rect.is_some() && state.editing.is_none() && d.screen_id() != "references" {
+        let p = d.displayed();
+        for spec in SPECS {
+            if !canvas::available(spec, p, state) {
+                continue;
+            }
+            out.run(
+                &format!("計算を追加　{}", spec.1),
+                &format!("{} {}", spec.0, spec.2),
+                move |d| d.state.nodes.quick_add = Some(spec),
+            );
+        }
+        canvas::choices(state, p, out);
+    }
+    if d.screen_id() != "nodes" && state.rect.is_none() {
+        return;
+    }
+    for (i, name) in purpose::PURPOSES.into_iter().enumerate() {
+        out.run(&format!("計算　{name}"), purpose::KEYS[i], move |d| {
+            d.state.nodes.switch(i)
+        });
+    }
+    if d.screen_id() != "nodes" {
+        return;
+    }
+    for name in SOURCES {
+        out.run(&format!("{name}を追加"), "並べる", move |d| {
+            create(d, name)
+        });
+    }
+}
 fn sources(d: &mut Doc, ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
         let p = d.displayed();
@@ -662,7 +698,7 @@ fn sources(d: &mut Doc, ui: &mut Ui) {
                     }
                 });
         }
-        for name in ["街灯", "図形", "文字"] {
+        for name in SOURCES {
             let add = ui.button(format!("{name}を追加"));
             #[cfg(feature = "replay")]
             replay::mark(name, &add);

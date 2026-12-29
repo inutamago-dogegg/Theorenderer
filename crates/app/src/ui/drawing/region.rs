@@ -78,6 +78,7 @@ fn polygon(size: (u32, u32), path: &[XY]) -> Region {
         if next % 2 == 1 { 255 } else { 0 }
     })
 }
+const WARPS: [&str; 6] = ["移す", "大きさ", "回す", "斜め", "遠近", "曲げる"];
 impl Doc {
     pub(in crate::ui) fn region_scope(&self) -> Option<&'static str> {
         let area = &self.state.drawing.area;
@@ -390,7 +391,7 @@ impl Doc {
                     a.path.clear();
                 }
                 ui.horizontal_wrapped(|ui| {
-                    for shape in ["矩形", "楕円", "自由", "多角形", "近い色"] {
+                    for shape in SHAPES {
                         if shape == "近い色" && !raster {
                             continue;
                         }
@@ -403,7 +404,7 @@ impl Doc {
                     ui.add(Slider::new(&mut a.tolerance, 0..=255).text("色の差"));
                 }
                 ui.horizontal_wrapped(|ui| {
-                    for op in ["新しく", "足す", "引く", "重なり"] {
+                    for op in COMBINE {
                         if selected || !matches!(op, "引く" | "重なり") {
                             ui.selectable_value(&mut a.combine, op, op);
                         }
@@ -449,15 +450,9 @@ impl Doc {
                             self.set_area(None);
                             return;
                         }
-                        for action in ["ぼかす", "広げる", "縮める", "反転"] {
+                        for action in EDGES {
                             if ui.button(action).clicked() {
-                                let mut r = self.editor.selection.take().unwrap();
-                                if action == "反転" {
-                                    r.invert()
-                                } else {
-                                    r.edge(action)
-                                }
-                                self.set_area(Some(r));
+                                self.modify_area(action);
                             }
                         }
                     });
@@ -478,8 +473,7 @@ impl Doc {
             if raster && (self.warping() || !self.state.drawing.area.outline.is_empty()) {
                 ui.separator();
                 ui.horizontal_wrapped(|ui| {
-                    for action in ["移す", "大きさ", "回す", "斜め", "遠近", "曲げる"]
-                    {
+                    for action in WARPS {
                         if ui
                             .selectable_label(
                                 self.warping() && self.state.drawing.area.action == action,
@@ -586,6 +580,190 @@ impl Doc {
         }
         self.reveal = true;
     }
+    fn modify_area(&mut self, action: &str) {
+        let mut r = self.editor.selection.take().unwrap();
+        if action == "反転" {
+            r.invert()
+        } else {
+            r.edge(action)
+        }
+
+        self.set_area(Some(r));
+    }
+    pub(in crate::ui) fn region_choices(&self, out: &mut commands::Choices) {
+        if self.editor.selection.is_some() {
+            out.selected("選択解除", "deselect せんたくかいじょ", |d| {
+                d.set_area(None)
+            });
+            for action in EDGES {
+                out.selected(&format!("選択範囲　{action}"), "selection", move |d| {
+                    d.modify_area(action)
+                });
+            }
+        }
+        if self.state.drawing.mode == "囲む"
+            && (self.warping() || !self.state.drawing.area.outline.is_empty())
+            && self.displayed().layers()[self.selected_index()].content == Content::Raster
+        {
+            for action in WARPS {
+                out.selected(
+                    &format!("選択範囲　{action}"),
+                    "変形 transform",
+                    move |d| d.start_warp(action),
+                );
+            }
+            if self.warping() {
+                out.selected("変形を戻す", "cancel Esc", |d| d.cancel_region());
+            }
+        }
+        if self.state.drawing.mode != "囲む" || self.warping() {
+            return;
+        }
+        let layer = &self.displayed().layers()[self.selected_index()];
+        if self.editor.selection.is_some() && !self.state.drawing.area.outline.is_empty() {
+            if layer.content == Content::Raster {
+                out.selected("中に描く", "選択範囲", |d| d.tool(Key::B));
+            }
+            if matches!(layer.content, Content::Raster | Content::Vector(_)) {
+                for (restore, name) in [(false, "中を隠す"), (true, "隠した所を戻す")] {
+                    if restore && layer.mask.is_none() {
+                        continue;
+                    }
+                    let id = layer.id;
+                    out.selected(name, "選択範囲 マスク", move |d| {
+                        let Some(area) = &d.editor.selection else {
+                            return;
+                        };
+                        let ops = area.mask_ops(d.editor.project(), d.selected_index(), restore);
+                        d.apply_ops(ops);
+                        d.editor.workspace().selected = id;
+                    });
+                }
+            }
+        }
+        for shape in SHAPES {
+            if shape == "近い色" && layer.content != Content::Raster {
+                continue;
+            }
+            out.run(&format!("選択範囲　{shape}"), "selection", move |d| {
+                let a = &mut d.state.drawing.area;
+                if a.shape != shape {
+                    a.shape = shape;
+                    a.path.clear();
+                }
+            });
+        }
+        if self.state.drawing.area.shape == "近い色" {
+            out.edit("色の差", "tolerance 許容値", |d, ui, focus| {
+                ui.label("色の差");
+                let r = ui.add(
+                    DragValue::new(&mut d.state.drawing.area.tolerance)
+                        .range(0..=255)
+                        .update_while_editing(false),
+                );
+                if focus {
+                    r.request_focus()
+                }
+            });
+        }
+        for op in COMBINE {
+            if self.editor.selection.is_some() || !matches!(op, "引く" | "重なり") {
+                out.run(&format!("選択範囲　{op}"), "selection", move |d| {
+                    d.state.drawing.area.combine = op
+                });
+            }
+        }
+    }
+    fn mix_options(&self, mut pick: impl FnMut(&str, Mix) -> bool) -> Vec<Op> {
+        let p = self.editor.project();
+        let i = self.selected_index();
+        let l = &p.layers()[i];
+        let id = l.uid();
+        let mut ops = vec![];
+        if !matches!(
+            l.content,
+            Content::Raster | Content::Vector(_) | Content::Folder
+        ) {
+            return ops;
+        }
+        if l.content != Content::Folder {
+            for (mode, name) in MODES {
+                if pick(name, Mix::Mode(mode == l.blend)) {
+                    ops.push(Op::Set(id.at("blend"), Value::Choice(format!("{mode:?}"))));
+                }
+            }
+            let below = p.layers()[..i]
+                .iter()
+                .rev()
+                .find(|b| b.stage == l.stage && b.parent == l.parent);
+            let below = below.filter(|b| matches!(b.content, Content::Raster | Content::Vector(_)));
+            if let Some(b) = below
+                && pick("下の層と組にする", Mix::Button)
+            {
+                let folder = p.next_id(Kind::Layer);
+                let mut f = Layer::screen(folder.1, l.stage, "組".into(), Content::Folder);
+                f.parent = l.parent;
+                ops.push(Op::Layer(Box::new(f), i + 1));
+                for target in [id, b.uid()] {
+                    ops.push(Op::Set(target.at("parent"), Value::Ref(Some(folder))))
+                }
+            }
+            if l.content == Content::Raster {
+                let protect = l.protect_alpha;
+                if pick("透明部分を保護", Mix::Check(protect)) {
+                    ops.push(Op::Set(id.at("protect_alpha"), Value::Bool(!protect)))
+                }
+            }
+            if let Some(parent) = l.parent {
+                if pick("組から外す", Mix::Button) {
+                    ops.push(Op::Set(id.at("parent"), Value::Ref(None)))
+                }
+                if let Ok(f) = p.layer(parent) {
+                    pick(&format!("組　{}", f.name), Mix::Label);
+                }
+            }
+            for f in p.layers().iter().filter(|f| {
+                f.stage == l.stage && f.content == Content::Folder && Some(f.uid()) != l.parent
+            }) {
+                if pick(&format!("「{}」に入れる", f.name), Mix::Button) {
+                    ops.push(Op::Set(id.at("parent"), Value::Ref(Some(f.uid()))))
+                }
+            }
+        } else {
+            for member in p.layers().iter().filter(|b| b.parent == Some(id)) {
+                pick(&member.name, Mix::Label);
+            }
+            if pick("組を解く", Mix::Button) {
+                for b in p.layers().iter().filter(|b| b.parent == Some(id)) {
+                    ops.push(Op::Set(b.uid().at("parent"), Value::Ref(l.parent)))
+                }
+                ops.push(Op::Remove(id));
+            }
+        }
+
+        ops
+    }
+    pub(in crate::ui) fn mix_choices(&self, out: &mut commands::Choices) {
+        let mut index = 0;
+        self.mix_options(|name, style| {
+            if !matches!(style, Mix::Label) {
+                let target = index;
+                index += 1;
+                out.selected(name, "重ね方 組 フォルダ blend", move |d| {
+                    let mut n = 0;
+                    let ops = d.mix_options(|_, style| {
+                        if matches!(style, Mix::Label) {
+                            return false;
+                        }
+                        n += 1;
+                        n == target + 1
+                    });
+                    d.apply_ops(ops);
+                });
+            }
+            false
+        });
+    }
     pub(in crate::ui) fn layer_mix(&mut self, ui: &mut Ui) {
         let p = self.editor.project();
         let i = self.selected_index();
@@ -596,76 +774,22 @@ impl Doc {
         ) {
             return;
         }
-        let modes = [
-            (Blend::Normal, "通常"),
-            (Blend::Multiply, "乗算"),
-            (Blend::Screen, "スクリーン"),
-            (Blend::Overlay, "オーバーレイ"),
-            (Blend::Add, "加算"),
-        ];
-        let label = modes.iter().find(|m| m.0 == l.blend).unwrap().1;
-        let id = l.uid();
+        let label = MODES.iter().find(|m| m.0 == l.blend).unwrap().1;
         let mut ops = vec![];
         let mix = ui
             .button(label)
             .accessible_name(format!("重ね方・組　{label}"))
             .on_hover_text("重ね方・組");
         Popup::menu(&mix).id(Id::unique("layer-mix")).show(|ui| {
-            if l.content != Content::Folder {
-                for (mode, name) in modes {
-                    if ui.selectable_label(mode == l.blend, name).clicked() {
-                        ops.push(Op::Set(id.at("blend"), Value::Choice(format!("{mode:?}"))));
-                    }
+            ops = self.mix_options(|name, style| match style {
+                Mix::Mode(on) => ui.selectable_label(on, name).clicked(),
+                Mix::Check(mut on) => ui.checkbox(&mut on, name).changed(),
+                Mix::Button => ui.button(name).clicked(),
+                Mix::Label => {
+                    ui.label(name);
+                    false
                 }
-                let below = p.layers()[..i]
-                    .iter()
-                    .rev()
-                    .find(|b| b.stage == l.stage && b.parent == l.parent);
-                let below =
-                    below.filter(|b| matches!(b.content, Content::Raster | Content::Vector(_)));
-                if let Some(b) = below
-                    && ui.button("下の層と組にする").clicked()
-                {
-                    let folder = p.next_id(Kind::Layer);
-                    let mut f = Layer::screen(folder.1, l.stage, "組".into(), Content::Folder);
-                    f.parent = l.parent;
-                    ops.push(Op::Layer(Box::new(f), i + 1));
-                    for target in [id, b.uid()] {
-                        ops.push(Op::Set(target.at("parent"), Value::Ref(Some(folder))))
-                    }
-                }
-                if l.content == Content::Raster {
-                    let mut protect = l.protect_alpha;
-                    if ui.checkbox(&mut protect, "透明部分を保護").changed() {
-                        ops.push(Op::Set(id.at("protect_alpha"), Value::Bool(protect)))
-                    }
-                }
-                if let Some(parent) = l.parent {
-                    if ui.button("組から外す").clicked() {
-                        ops.push(Op::Set(id.at("parent"), Value::Ref(None)))
-                    }
-                    if let Ok(f) = p.layer(parent) {
-                        ui.label(format!("組　{}", f.name));
-                    }
-                }
-                for f in p.layers().iter().filter(|f| {
-                    f.stage == l.stage && f.content == Content::Folder && Some(f.uid()) != l.parent
-                }) {
-                    if ui.button(format!("「{}」に入れる", f.name)).clicked() {
-                        ops.push(Op::Set(id.at("parent"), Value::Ref(Some(f.uid()))))
-                    }
-                }
-            } else {
-                for member in p.layers().iter().filter(|b| b.parent == Some(id)) {
-                    ui.label(member.name.as_str());
-                }
-                if ui.button("組を解く").clicked() {
-                    for b in p.layers().iter().filter(|b| b.parent == Some(id)) {
-                        ops.push(Op::Set(b.uid().at("parent"), Value::Ref(l.parent)))
-                    }
-                    ops.push(Op::Remove(id));
-                }
-            }
+            });
             if !ops.is_empty() {
                 ui.close()
             }
@@ -697,4 +821,22 @@ fn polygon_keeps_concave_gap_and_clips_off_canvas() {
             );
         }
     }
+}
+
+const MODES: [(Blend, &str); 5] = [
+    (Blend::Normal, "通常"),
+    (Blend::Multiply, "乗算"),
+    (Blend::Screen, "スクリーン"),
+    (Blend::Overlay, "オーバーレイ"),
+    (Blend::Add, "加算"),
+];
+
+const SHAPES: [&str; 5] = ["矩形", "楕円", "自由", "多角形", "近い色"];
+const COMBINE: [&str; 4] = ["新しく", "足す", "引く", "重なり"];
+const EDGES: [&str; 4] = ["ぼかす", "広げる", "縮める", "反転"];
+enum Mix {
+    Mode(bool),
+    Check(bool),
+    Button,
+    Label,
 }

@@ -30,7 +30,7 @@ enum Action {
     Screen(&'static str),
     Export,
     PlacePhoto,
-    CopyLayer,
+    Local(usize),
     Compare,
     Solo,
     Fit,
@@ -105,6 +105,17 @@ impl Studio {
     pub(super) fn commands(&mut self, ui: &mut Ui) {
         use Action::*;
         let ctx = ui.ctx().clone();
+        let editor_id = Id::unique("command-editor");
+        if self.focus {
+            ctx.data_mut(|data| data.remove::<CommandEditor>(editor_id));
+        } else if let Some(mut editor) = ctx.data(|data| data.get_temp::<CommandEditor>(editor_id))
+            && let Some(d) = &mut self.doc
+        {
+            (editor.draw)(d, ui, editor.focus);
+            editor.focus = false;
+            ctx.data_mut(|data| data.insert_temp(editor_id, editor));
+            return;
+        }
         ui.heading("操作を検索")
             .on_hover_text(bindings::label(&ctx, "commands"));
         let (up, down, enter, f2) = ctx.input_mut(|i| {
@@ -136,11 +147,42 @@ impl Studio {
             r.request_focus();
             self.focus = false;
         }
-        let query = self.command.trim().to_lowercase();
+        let query = normalize(self.command.trim());
         let additions = match &mut self.doc {
             Some(d) if !query.is_empty() && d.state.motion.open => motion::additions(d),
             _ => Vec::new(),
         };
+        let mut local = Choices::default();
+        if let Some(d) = &self.doc {
+            if matches!(d.screen_id(), "canvas" | "scene") {
+                d.layer_choices(&mut local);
+                d.shape_choices(&mut local);
+                d.mix_choices(&mut local);
+                d.region_choices(&mut local);
+                d.brush_choices(&mut local, &ctx);
+                d.part_choices(&mut local);
+                d.cel_choices(&mut local);
+                d.letter_choices(&mut local);
+                local.selected(drawing::ASK_LAYER, "レイヤー AI 依頼", |d| {
+                    d.state.compare.ask.open = true
+                });
+                scene::choices(d, &mut local);
+                motion::choices(d, &mut local);
+                local.field(
+                    vec![d.editor.project().layers()[d.selected_index()].uid()],
+                    "opacity",
+                    "レイヤー",
+                );
+            }
+            nodes::choices(d, &mut local);
+            export::choices(d, &mut local);
+            references::choices(d, &mut local);
+            compare::choices(d, &mut local);
+        }
+        let history = Id::unique("command-history");
+        let recent = ctx
+            .data(|data| data.get_temp::<Vec<String>>(history))
+            .unwrap_or_default();
         let mut list = Vec::new();
         let mut add = |act: Action, name: &str, key: &str, aliases: &str| {
             let id = match act {
@@ -150,17 +192,21 @@ impl Studio {
                 Bound(i, _) => Some(self.bindings.rows()[i].id.as_str()),
                 _ => None,
             };
-            if format!("{name} {key} {aliases}")
-                .to_lowercase()
-                .contains(&query)
-                || id.is_some() && id == self.bindings.pinned.as_deref()
-            {
+            let pinned = id.is_some() && id == self.bindings.pinned.as_deref();
+            if matches_query(&query, name, key, aliases) || pinned {
                 let enabled = match (act, id, &self.doc) {
                     (Restore, _, Some(d)) => !d.waiting(),
+                    (_, Some("focus-object"), Some(d)) => !scene::selected(d).is_empty(),
+                    (_, Some("group" | "ungroup"), Some(d)) => {
+                        scene::can_group(d, id == Some("ungroup"))
+                    }
                     (_, Some("undo"), Some(d)) => d.can_undo(),
                     (_, Some("redo"), Some(d)) => d.editor.can_redo(),
                     _ => true,
                 };
+                if !enabled && !pinned {
+                    return;
+                }
                 list.push((
                     act,
                     name.to_owned(),
@@ -205,12 +251,7 @@ impl Studio {
             );
         }
         if let Some(d) = &self.doc {
-            add(
-                Export,
-                "書き出す",
-                "",
-                "書き出し 保存先 PNG MP4 動画 連番 静止画",
-            );
+            add(Export, "書き出す", "", "保存先 書き出し export かきだし");
             add(Title, "作品名を変更", "", "名前を変える 改名 rename");
             add(
                 Outside,
@@ -233,24 +274,9 @@ impl Studio {
                 }
             }
             if matches!(d.screen_id(), "canvas" | "scene") {
-                add(
-                    Menu("layer-types"),
-                    "新しい層の種類",
-                    "",
-                    "追加 ドット絵 文字を重ねる このコマだけ描く 立体に描く 目印を置く 錆を描く 番号を描く",
-                );
-                add(
-                    Menu("layer-more"),
-                    "選んだレイヤーの操作",
-                    "",
-                    "一緒に直す複製 切り離す 付け直す このレイヤーの案を頼む",
-                );
-                add(
-                    Menu("scene-add"),
-                    "立体を追加",
-                    "",
-                    "3D 球 箱 平面 円柱 円錐 輪 光 カメラ GLB",
-                );
+                add(Menu("layer-types"), "新しい層の種類", "", "追加 新しい層");
+                add(Menu("layer-more"), "選んだレイヤーの操作", "", "右クリック");
+                add(Menu("scene-add"), "立体を追加", "", "3D");
                 add(Light, "光を重ねる（加算）", "", "新しい層 光だけ");
                 add(Vector, "線や形を描く層を追加", "", "ベクター");
                 add(Color, "色を選ぶ", "", "色相環 色番号 パレット");
@@ -290,12 +316,7 @@ impl Studio {
                         | theo_core::Content::Vector(_)
                         | theo_core::Content::Folder
                 ) {
-                    add(
-                        Menu("layer-mix"),
-                        "重ね方・組",
-                        "",
-                        "通常 乗算 スクリーン オーバーレイ 加算 下の層と組にする 組から外す 組を解く 透明部分を保護 フォルダに入れる",
-                    );
+                    add(Menu("layer-mix"), "重ね方・組", "", "合成方法");
                 }
                 add(
                     Drive(layer.uid(), "opacity"),
@@ -341,6 +362,8 @@ impl Studio {
                 let id = row.id.as_str();
                 if matches!(id, "compare.menu" | "compare.overlay")
                     && !d.state.compare.has_variant()
+                    || id == "references.rename"
+                        && !d.state.references.can_rename(d.editor.project())
                     || matches!(id, "new" | "commands" | "solo" | "fit")
                     || id == "paste" && !graph && !scopes.contains(&"clipboard")
                     || graph && !d.state.nodes.available(id)
@@ -359,15 +382,15 @@ impl Studio {
                 let key = if active {
                     self.bindings.active_label(id, &scopes)
                 } else {
-                    String::new()
+                    bindings::label(&ctx, id)
                 };
                 let words = format!(
                     "{id} {} {}",
                     row.words.join(" "),
                     match id {
-                        "compare.menu" => "案を捨てる 印を付ける 写しを作る 案の名前を変更",
+                        "compare.menu" => "案の操作",
                         "references.add" => "画像・動画・曲を選ぶ",
-                        "undo" => "取消 戻る",
+                        "undo" => "取消 戻る もとにもどす undo",
                         "redo" => "やり直し",
                         _ => "",
                     }
@@ -389,12 +412,6 @@ impl Studio {
             let layers = d.editor.project().layers();
             let l = &layers[i];
             let name = &l.name;
-            if matches!(
-                l.content,
-                theo_core::Content::Raster | theo_core::Content::Vector(_)
-            ) {
-                add(CopyLayer, "選んだレイヤーを複製", "", "層 コピー");
-            }
             add(
                 Add,
                 "レイヤーを追加",
@@ -453,6 +470,25 @@ impl Studio {
             add(Reset, "画面配置をリセット", "", "配置を初期状態に戻す");
             add(Home, "作品一覧に戻る", "", "home");
         }
+        for (i, item) in local.0.iter().enumerate() {
+            add(Local(i), &item.name, "", &item.words);
+        }
+        list.sort_by_key(|(act, name, _, _, _)| {
+            let selected = match act {
+                Local(i) => local.0[*i].selection,
+                Layer(_) | Lock | RenameLayer | Drive(..) | Wave(..) | Delete | Toggle
+                | Move(_) | AddMotion(..) => true,
+                Bound(i, _) => matches!(
+                    self.bindings.rows()[*i].id.as_str(),
+                    "delete" | "duplicate" | "group" | "ungroup" | "focus-object" | "ease"
+                ),
+                _ => false,
+            };
+            (
+                recent.iter().position(|n| n == name).unwrap_or(usize::MAX),
+                !selected,
+            )
+        });
         if list.is_empty() {
             ui.label(format!("「{}」に一致する操作はありません", self.command));
             return;
@@ -492,6 +528,7 @@ impl Studio {
                             .add_enabled(enabled, row)
                             .on_hover_text(format!("{name}  {key}").trim_end());
                         // 左右に分けた操作名とキーを、読み上げでは一つの名前にする。
+                        let used = name.clone();
                         ctx.accesskit_node_builder(hit.id, |node| {
                             node.set_label(if key.is_empty() {
                                 name
@@ -503,13 +540,36 @@ impl Studio {
                             hit.scroll_to_me(None);
                         }
                         if enabled && (hit.clicked() || selected && enter) {
-                            execute = Some(act);
+                            execute = Some((act, used));
                         }
                     },
                 );
             }
         });
-        let Some(action) = execute else { return };
+        let Some((action, used)) = execute else {
+            return;
+        };
+        let mut recent = recent;
+        recent.retain(|n| n != &used);
+        recent.insert(0, used);
+        recent.truncate(24);
+        ctx.data_mut(|data| data.insert_temp(history, recent));
+        if let Local(i) = action {
+            r.surrender_focus();
+            match local.0.swap_remove(i).target {
+                Target::Run(run) => {
+                    self.dialog = None;
+                    run(self.doc.as_mut().unwrap());
+                }
+                Target::Edit(draw) => {
+                    ctx.data_mut(|data| {
+                        data.insert_temp(editor_id, CommandEditor { draw, focus: true })
+                    });
+                    ctx.request_repaint();
+                }
+            }
+            return;
+        }
         self.dialog = None;
         match action {
             New => self.leave(Exit::New),
@@ -529,7 +589,7 @@ impl Studio {
                     Bound(index, graph) => d.run_key(&self.bindings.rows()[index].id, graph),
                     Restore => d.restore(),
                     PlacePhoto => d.place_photo(),
-                    CopyLayer => d.duplicate_drawing(false),
+
                     Outside => d.outside.open = true,
                     Ask => d.state.compare.ask.open = true,
                     CopyProject => self.picker.start(Purpose::Copy, self.projects.clone()),
@@ -578,4 +638,201 @@ impl Studio {
             }
         }
     }
+}
+
+type DrawCommandEditor = std::sync::Arc<dyn Fn(&mut Doc, &mut Ui, bool) + Send + Sync>;
+#[derive(Clone)]
+struct CommandEditor {
+    draw: DrawCommandEditor,
+    focus: bool,
+}
+enum Target {
+    Run(Box<dyn FnOnce(&mut Doc)>),
+    Edit(DrawCommandEditor),
+}
+struct Choice {
+    name: String,
+    words: String,
+    selection: bool,
+    target: Target,
+}
+#[derive(Default)]
+pub(super) struct Choices(Vec<Choice>);
+impl Choices {
+    pub(super) fn run(&mut self, name: &str, words: &str, run: impl FnOnce(&mut Doc) + 'static) {
+        self.0.push(Choice {
+            name: name.into(),
+            words: words.into(),
+            selection: false,
+            target: Target::Run(Box::new(run)),
+        });
+    }
+    pub(super) fn selected(
+        &mut self,
+        name: &str,
+        words: &str,
+        run: impl FnOnce(&mut Doc) + 'static,
+    ) {
+        self.run(name, words, run);
+        self.0.last_mut().unwrap().selection = true;
+    }
+    pub(super) fn edit(
+        &mut self,
+        name: &str,
+        words: &str,
+        draw: impl Fn(&mut Doc, &mut Ui, bool) + Send + Sync + 'static,
+    ) {
+        self.0.push(Choice {
+            name: name.into(),
+            words: words.into(),
+            selection: false,
+            target: Target::Edit(std::sync::Arc::new(draw)),
+        });
+    }
+    pub(super) fn buttons(self, d: &mut Doc, ui: &mut Ui) {
+        for item in self.0 {
+            if ui.button(item.name).clicked()
+                && let Target::Run(run) = item.target
+            {
+                run(d);
+                ui.close();
+                break;
+            }
+        }
+    }
+    pub(super) fn field(&mut self, ids: Vec<theo_core::Id>, key: &'static str, group: &str) {
+        let Some(id) = ids.first() else { return };
+        let Some(field) = theo_core::fields::fields_for(id.0).find(|f| f.name == key) else {
+            return;
+        };
+        let name = format!("{group}の{}", field.label);
+        self.edit(&name, key, move |d, ui, focus| {
+            if let Some(row) = d
+                .rows_for(ids.clone())
+                .into_iter()
+                .find(|r| r.field.name == key)
+            {
+                ui.push_id("search-field", |ui| {
+                    if focus {
+                        ui.data_mut(|data| {
+                            data.insert_temp(Id::unique("search-field-focus"), true)
+                        });
+                    }
+                    d.show_row(ui, &row, &REG);
+                    ui.data_mut(|data| data.remove::<bool>(Id::unique("search-field-focus")));
+                });
+            }
+        });
+        self.0.last_mut().unwrap().selection = true;
+    }
+}
+
+pub(super) fn focus_field(response: &Response) {
+    if response
+        .ctx
+        .data_mut(|data| data.remove_temp::<bool>(Id::unique("search-field-focus")))
+        .is_some()
+    {
+        response.request_focus();
+    }
+}
+
+fn normalize(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'ァ'..='ヶ' => char::from_u32(c as u32 - 0x60).unwrap(),
+            '＋' => '+',
+            _ => c,
+        })
+        .collect()
+}
+fn matches_query(query: &str, name: &str, key: &str, words: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    let normalized_name = normalize(name);
+    let mut text = normalize(&format!("{name} {key} {words}"));
+    for (term, other) in [
+        ("保存", "ほぞん save"),
+        ("書き出す", "かきだす かきだし"),
+        ("太さ", "ふとさ size"),
+        ("手ぶれ補正", "手ブレ補正 補正 smoothing"),
+        ("やり直", "やりなおす redo"),
+        ("複製", "ふくせい duplicate copy コピー"),
+        ("削除", "さくじょ delete remove 消す"),
+        ("筆", "ふで ぶらし brush"),
+        ("消しごむ", "けしごむ eraser"),
+        ("色", "いろ color colour"),
+        ("不透明度", "ふとうめいど 透明度 opacity alpha"),
+        ("乗算", "じょうざん multiply"),
+        ("直線", "ちょくせん line"),
+        ("曲線", "きょくせん curve bezier"),
+        ("長方形", "ちょうほうけい rectangle"),
+        ("楕円", "だえん ellipse circle"),
+        ("多角形", "たかくけい polygon"),
+        ("囲む", "かこむ lasso"),
+        ("選択", "せんたく select"),
+        ("文字", "もじ text type"),
+        ("すぽいと", "eyedropper pipette"),
+        ("どっと", "pixel"),
+        ("球", "きゅう sphere"),
+        ("箱", "はこ cube"),
+        ("円柱", "えんちゅう cylinder"),
+        ("光", "ひかり light"),
+        ("効果", "えふぇくと"),
+        ("重ね方", "かさねかた blend mode"),
+        ("見方", "みかた view"),
+        ("名前", "なまえ rename"),
+        ("固定", "こてい lock"),
+        ("開く", "ひらく open"),
+        ("表示", "ひょうじ show"),
+        ("隠す", "かくす hide"),
+        ("再生", "さいせい play"),
+        ("やり直す", "やりなおし"),
+        ("書体", "しょたい font"),
+        ("間隔", "かんかく spacing"),
+        ("残像", "ざんぞう onion skin"),
+        ("計算", "けいさん node"),
+        ("幅", "はば width"),
+        ("高さ", "たかさ height"),
+        ("透明度", "とうめいど transparency"),
+        ("緩急", "かんきゅう easing"),
+        ("太字", "ふとじ bold"),
+        ("動き", "うごき motion animation"),
+        ("色の差", "いろのさ tolerance"),
+        ("全体を表示", "ぜんたいをひょうじ zoom to fit"),
+        ("加算", "かさん add"),
+        ("おーばーれい", "overlay"),
+        ("すくりーん", "screen"),
+        ("通常", "つうじょう normal"),
+        (
+            "透明部分を保護",
+            "透明度をロック alpha lock lock transparent pixels",
+        ),
+        ("れいやー", "層 layer"),
+        ("ますく", "mask"),
+        ("見比べ", "みくらべ compare"),
+        ("案を比べる", "みくらべ 比較 あんをくらべる compare"),
+        ("資料", "しりょう reference"),
+        ("時間", "じかん timeline たいむらいん"),
+        ("回転", "かいてん rotate rotation"),
+        ("大きさ", "おおきさ size scale"),
+        ("移動", "いどう move translate"),
+        ("材質", "ざいしつ まてりある material"),
+        ("粗さ", "あらさ roughness"),
+        ("金属度", "きんぞくど metallic metalness"),
+        ("発光", "はっこう emission"),
+        ("書き出", "かきだし export render"),
+        ("効果", "こうか effect filter"),
+        ("立体", "りったい 3d mesh"),
+        ("拡大", "かくだい zoom"),
+        ("aiに頼む", "依頼 たのむ prompt"),
+    ] {
+        if normalized_name.contains(term) {
+            text.push(' ');
+            text.push_str(&normalize(other));
+        }
+    }
+    query.split_whitespace().all(|word| text.contains(word))
 }

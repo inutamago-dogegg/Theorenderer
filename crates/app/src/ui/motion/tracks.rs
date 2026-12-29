@@ -416,13 +416,7 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
             .any(|k| interpolates(&k.value) && d.editor.project().keys(&k.addr()).len() > 1);
         ui.add_enabled_ui(continuous, |ui| {
             let ease = bindings::hint(ui.ctx(), "緩急  ", "ease");
-            for (label, c) in [
-                ("保持", Curve::Hold),
-                ("直線", Curve::Linear),
-                (ease.as_str(), EASE),
-                ("ゆっくり出る", Curve::Bezier([[0.42, 0.], [1., 1.]])),
-                ("ゆっくり止まる", Curve::Bezier([[0., 0.], [0.58, 1.]])),
-            ] {
+            for (label, c) in curves(&ease) {
                 if curve_button(ui, label, &c) {
                     curve(d, c)
                 }
@@ -777,13 +771,7 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
         let mut choice = None;
         res.context_menu(|ui| {
             let ease = bindings::hint(ui.ctx(), "緩急  ", "ease");
-            for (name, shape) in [
-                ("保持", Curve::Hold),
-                ("直線", Curve::Linear),
-                (ease.as_str(), EASE),
-                ("ゆっくり出る", Curve::Bezier([[0.42, 0.], [1., 1.]])),
-                ("ゆっくり止まる", Curve::Bezier([[0., 0.], [0.58, 1.]])),
-            ] {
+            for (name, shape) in curves(&ease) {
                 if ui.button(name).clicked() {
                     choice = Some(shape);
                     ui.close();
@@ -1038,4 +1026,32 @@ pub(super) fn paste(d: &mut Doc) {
     let keys = d.state.motion.copy.clone();
     let delta = d.editor.project().workspace.time - bounds(d.editor.project(), &keys).0;
     transform(d, keys, delta, None, true, false, false)
+}
+
+fn curves(ease: &str) -> impl IntoIterator<Item = (&str, Curve)> {
+    [
+        ("保持", Curve::Hold),
+        ("直線", Curve::Linear),
+        (ease, EASE),
+        ("ゆっくり出る", Curve::Bezier([[0.42, 0.], [1., 1.]])),
+        ("ゆっくり止まる", Curve::Bezier([[0., 0.], [0.58, 1.]])),
+    ]
+}
+pub(super) fn curve_choices(d: &Doc, out: &mut commands::Choices) {
+    if !selected(d)
+        .iter()
+        .any(|k| interpolates(&k.value) && d.editor.project().keys(&k.addr()).len() > 1)
+    {
+        return;
+    }
+    for (name, shape) in curves("緩急") {
+        if name == "緩急" {
+            continue;
+        }
+        out.selected(
+            &format!("緩急　{name}"),
+            "easing interpolation",
+            move |d| curve(d, shape),
+        );
+    }
 }

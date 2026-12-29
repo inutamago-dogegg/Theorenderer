@@ -110,6 +110,20 @@ struct Options {
     white: bool,
 }
 impl Options {
+    fn new(p: &Project) -> Self {
+        Options {
+            kind: Kind::Still,
+            start: 0.,
+            end: motion::duration(p),
+            fps: p
+                .fps
+                .map_or(30, |v| v.seconds().round() as u32)
+                .clamp(1, 120),
+            size: p.size(),
+            white: p.white,
+        }
+    }
+
     fn count(&self) -> io::Result<u32> {
         let (w, h) = self.size;
         if w == 0 || h == 0 || w.max(h) > 8192 || self.fps == 0 || self.fps > 120 {
@@ -148,6 +162,69 @@ pub(super) struct PanelState {
     picture: picture::Picture,
     cleanup: bool,
     focus_location: bool,
+    requested: Option<&'static str>,
+}
+const FORMATS: [(Kind, &str, &str); 3] = [
+    (Kind::Movie, "動画", "mp4 movie どうが"),
+    (Kind::Sequence, "連番", "png sequence れんばん"),
+    (Kind::Still, "一枚", "静止画 png still"),
+];
+pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
+    if d.export.job.as_ref().is_some_and(|j| j.result.is_none()) {
+        return;
+    }
+    for (kind, label, words) in FORMATS {
+        out.run(
+            &format!("書き出しの種類　{label}"),
+            words,
+            move |d| {
+                let p = d.editor.project();
+                d.export.options.get_or_insert_with(|| Options::new(p)).kind = kind;
+                d.export.open = true;
+            },
+        );
+    }
+    out.run("書き出し　原寸", "original size", |d| {
+        let p = d.editor.project();
+        d.export.options.get_or_insert_with(|| Options::new(p)).size = p.size();
+        d.export.open = true;
+    });
+    if d.export.options.is_none_or(|o| o.kind != Kind::Movie) {
+        for (white, label) in [(true, "白"), (false, "透明")] {
+            out.run(
+                &format!("書き出しの背景　{label}"),
+                "background",
+                move |d| {
+                    let p = d.editor.project();
+                    d.export
+                        .options
+                        .get_or_insert_with(|| Options::new(p))
+                        .white = white;
+                    d.export.open = true;
+                },
+            );
+        }
+    }
+    for (key, name, words) in [
+        ("size.0", "書き出しの幅", "width 横 解像度"),
+        ("size.1", "書き出しの高さ", "height 縦 解像度"),
+        ("fps", "1秒あたりの枚数", "書き出し fps フレームレート"),
+        ("start", "書き出しの始まり", "start"),
+        ("end", "書き出しの終わり", "end"),
+    ] {
+        if !key.starts_with("size") && d.export.options.is_none_or(|o| o.kind == Kind::Still) {
+            continue;
+        }
+        let label = if key == "fps" {
+            format!("書き出し　{name}")
+        } else {
+            name.to_owned()
+        };
+        out.run(&label, words, move |d| {
+            d.export.requested = Some(key);
+            d.export.open = true;
+        });
+    }
 }
 impl PanelState {
     pub(super) fn cleanup(&mut self) {
@@ -408,23 +485,13 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                 state.progress(ui);
             }
             ui.vertical(|ui| {
-                let opt = state.options.get_or_insert_with(|| Options {
-                    kind: Kind::Still,
-                    start: 0.,
-                    end: motion::duration(p),
-                    fps: p
-                        .fps
-                        .map_or(30, |v| v.seconds().round() as u32)
-                        .clamp(1, 120),
-                    size: p.size(),
-                    white: p.white,
-                });
+                let opt = state.options.get_or_insert_with(|| Options::new(p));
                 ui.horizontal(|ui| {
                     ui.label("種類");
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.selectable_value(&mut opt.kind, Kind::Movie, "動画");
-                        ui.selectable_value(&mut opt.kind, Kind::Sequence, "連番");
-                        ui.selectable_value(&mut opt.kind, Kind::Still, "一枚");
+                        for (kind, label, _) in FORMATS {
+                            ui.selectable_value(&mut opt.kind, kind, label);
+                        }
                     });
                 });
                 if opt.kind == Kind::Still {
@@ -453,6 +520,10 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                                 .suffix(" 秒"),
                         );
                         dragging |= response.dragged();
+                        if state.requested == Some("start") {
+                            response.request_focus();
+                            state.requested = None;
+                        }
                         ui.ctx().accesskit_node_builder(response.id, |n| {
                             n.set_label("書き出しの始まり")
                         });
@@ -466,6 +537,10 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                                 .suffix(" 秒"),
                         );
                         dragging |= response.dragged();
+                        if state.requested == Some("end") {
+                            response.request_focus();
+                            state.requested = None;
+                        }
                         ui.ctx().accesskit_node_builder(response.id, |n| {
                             n.set_label("書き出しの終わり")
                         });
@@ -476,6 +551,10 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                         }
                         let fps =
                             ui.add(DragValue::new(&mut opt.fps).range(1..=120).suffix(" 枚/秒"));
+                        if state.requested == Some("fps") {
+                            fps.request_focus();
+                            state.requested = None;
+                        }
                         ui.ctx()
                             .accesskit_node_builder(fps.id, |n| n.set_label("1秒あたりの枚数"));
                     });
@@ -505,10 +584,18 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                         opt.size = p.size();
                     }
                     let height = ui.add(DragValue::new(&mut opt.size.1).range(1..=8192));
+                    if state.requested == Some("size.1") {
+                        height.request_focus();
+                        state.requested = None;
+                    }
                     ui.ctx()
                         .accesskit_node_builder(height.id, |n| n.set_label("書き出しの高さ"));
                     ui.label("×");
                     let width = ui.add(DragValue::new(&mut opt.size.0).range(1..=8192));
+                    if state.requested == Some("size.0") {
+                        width.request_focus();
+                        state.requested = None;
+                    }
                     ui.ctx()
                         .accesskit_node_builder(width.id, |n| n.set_label("書き出しの幅"));
                 });

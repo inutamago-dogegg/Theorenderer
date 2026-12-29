@@ -111,7 +111,75 @@ fn show(d: &mut Doc, ui: &mut Ui) {
     Frame::new().inner_margin(10).show(ui, |ui| s.draw(d, ui));
     d.state.compare = s;
 }
+const PIN: &str = "印を付ける";
+const COPY: &str = "写しを作る";
+const DISCARD: &str = "案を捨てる";
+pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
+    if matches!(d.screen_id(), "canvas" | "scene" | "compare" | "references") {
+        ask::choices_for(d, out);
+    }
+    if d.screen_id() != "compare" {
+        return;
+    }
+    let Some(id) = d.state.compare.active else {
+        return;
+    };
+    let p = d.editor.project();
+    if p.variant(id).is_err() {
+        return;
+    }
+    let pin = pinned(p, id);
+    out.selected(PIN, "案 ピン pin", move |d| {
+        d.apply_ops(vec![Op::Set(id.at("pinned"), Value::Bool(!pin))])
+    });
+    out.selected(COPY, "案 複製 copy", move |d| {
+        let p = d.editor.project().clone();
+        let mut state = std::mem::take(&mut d.state.compare);
+        state.copy_variant(d, &p, id);
+        d.state.compare = state;
+    });
+    out.selected(DISCARD, "案を削除", move |d| {
+        d.apply_ops(vec![Op::Remove(id)])
+    });
+    out.edit(
+        "案の名前",
+        "案の名前を変更 rename",
+        move |d, ui, focus| {
+            let mut title = match d.editor.project().read_value(&id.at("name")) {
+                Ok(Value::Text(t)) => t,
+                _ => String::new(),
+            };
+            ui.label("案の名前");
+            let r = ui.text_edit_singleline(&mut title);
+            if focus {
+                creation::select(&r, title.chars().count())
+            }
+            if r.changed() {
+                d.apply_ops(vec![Op::Set(id.at("name"), Value::Text(title))]);
+            }
+        },
+    );
+}
 impl State {
+    fn copy_variant(&mut self, d: &mut Doc, p: &Project, id: Object) {
+        let Ok(variant) = p.variant(id) else { return };
+        let copy = p.next_id(Kind::Variant);
+        let meta = Item::new(copy, Some(p.selected_stage()))
+            .with("name", Value::Text(format!("{}の写し", name(p, id))));
+        let ops = variant.batch.ops.iter().map(|(_, op)| op.clone()).collect();
+        match d
+            .editor
+            .propose(meta, p.batch(Origin::Screen, ops), &Grant::manual())
+        {
+            Ok(()) => {
+                self.active = Some(copy);
+                self.focus = None;
+                d.changed();
+            }
+            Err(e) => d.error = e.into(),
+        }
+    }
+
     pub(super) fn has_variant(&self) -> bool {
         self.active.is_some()
     }
@@ -250,32 +318,14 @@ impl State {
                                 d.apply_ops(vec![Op::Set(id.at("name"), Value::Text(title))]);
                             }
                             let mut pin = pinned(&p, id);
-                            if ui.checkbox(&mut pin, "印を付ける").changed() {
+                            if ui.checkbox(&mut pin, PIN).changed() {
                                 d.apply_ops(vec![Op::Set(id.at("pinned"), Value::Bool(pin))]);
                             }
-                            if ui.button("写しを作る").clicked()
-                                && let Ok(variant) = p.variant(id)
-                            {
-                                let copy = p.next_id(Kind::Variant);
-                                let meta = Item::new(copy, Some(stage))
-                                    .with("name", Value::Text(format!("{}の写し", name(&p, id))));
-                                let ops =
-                                    variant.batch.ops.iter().map(|(_, op)| op.clone()).collect();
-                                match d.editor.propose(
-                                    meta,
-                                    p.batch(Origin::Screen, ops),
-                                    &Grant::manual(),
-                                ) {
-                                    Ok(()) => {
-                                        self.active = Some(copy);
-                                        self.focus = None;
-                                        d.changed();
-                                    }
-                                    Err(e) => d.error = e.into(),
-                                }
+                            if ui.button(COPY).clicked() {
+                                self.copy_variant(d, &p, id);
                                 ui.close();
                             }
-                            let discard = ui.button("案を捨てる");
+                            let discard = ui.button(DISCARD);
                             #[cfg(feature = "replay")]
                             replay::mark("案を捨てる", &discard);
                             if discard.clicked() {
