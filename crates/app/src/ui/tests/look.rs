@@ -53,10 +53,14 @@ fn harbor(name: &str, i: usize) -> Project {
 fn capture(h: &mut H, name: &str) {
     h.hover_at(pos2(4., 4.));
     h.step();
-    if matches!(name, "still" | "movie" | "done" | "export-error") {
+    if name == "movie" {
         wait(h, |s| s.doc.as_ref().unwrap().export.picture_ready());
     }
     let _ = h.run_ok();
+    if matches!(name, "still" | "done" | "export-error") {
+        assert!(!doc(h).export.picture_ready());
+        h.get_by_label("時刻");
+    }
     drain(h);
     let image = h.render().unwrap();
     let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/look");
@@ -122,6 +126,28 @@ fn look_find_and_resume_a_picture() {
         }
         wait(&mut h, |s| s.recent.iter().all(|r| r.preview.is_some()));
         capture(&mut h, "six");
+        // どの段でも同じ列をたどって作品を探せる。
+        let first = h.get_by_label("新しい作品").rect();
+        let mut columns = vec![first];
+        for (i, row) in h.state().recent.iter().enumerate() {
+            let card = h
+                .ctx
+                .data(|data| data.get_temp::<Rect>(Id::unique(("recent-card", &row.name))))
+                .unwrap();
+            assert!(
+                (first.height() - card.height()).abs() < 1.,
+                "{first:?} {card:?}"
+            );
+            assert!((first.width() - card.width()).abs() < 1.);
+            if i < 3 {
+                assert!(columns[i].right() <= card.left());
+                columns.push(card);
+            } else {
+                let above = columns[i - 3];
+                assert_eq!(above.left(), card.left());
+                assert!(above.bottom() <= card.top());
+            }
+        }
         click(&mut h, "赤い帆のメニュー");
         click(&mut h, "名前を変える");
         assert!(h.state().title.editing.is_some());
@@ -156,6 +182,10 @@ fn look_export_a_picture() {
             let window = d.export.bounds.unwrap();
             assert!(window.left() >= d.rect.right(), "{window:?} {:?}", d.rect);
             assert!(window.right() <= size.x && window.bottom() <= size.y);
+            assert!((window.right() - size.x).abs() < 1.);
+            let close = h.get_by_label("「書き出し」を閉じる").rect();
+            assert!(close.width() >= 24. && close.height() >= 24.);
+            assert!(close.bottom() <= h.get_by_label("種類").rect().top());
             for name in ["保存先を変更", "書き出す"] {
                 assert!(window.contains_rect(h.get_by_label(name).rect()));
             }
@@ -274,7 +304,7 @@ fn both(h: &mut H, name: &str) {
         capture(h, name);
     }
     h.set_size(vec2(1280., 800.));
-    h.step();
+    h.run_steps(5);
 }
 
 #[test]

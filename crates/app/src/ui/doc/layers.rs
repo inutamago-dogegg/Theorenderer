@@ -207,8 +207,14 @@ impl Doc {
             .horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.;
                 self.layer_mix(ui);
-                ui.label(RichText::new("不透明度").size(11.))
-                    .accessible_name("レイヤーの不透明度");
+                let title = ui
+                    .add(Label::new(RichText::new("不透明度").size(11.)).sense(Sense::click()))
+                    .on_hover_text("計算で動かす");
+                ui.ctx()
+                    .accesskit_node_builder(title.id, |n| n.set_value("レイヤーの不透明度"));
+                if title.clicked() {
+                    nodes::open_target(self, opacity.clone());
+                }
                 ui.spacing_mut().slider_width = (ui.available_width() - 45.).clamp(16., 160.);
                 percent_slider(ui, &mut alpha, None, "レイヤーの不透明度")
             })
@@ -249,16 +255,20 @@ impl Doc {
             let mut commit = false;
             let mut rename = None;
             let mut context = None;
+            let mut drop_target = None;
             let mut boundaries = vec![top];
             let mut shown = false;
             for i in (0..n).rev() {
                 let p = self.editor.project();
                 let l = &p.layers()[i];
-                if l.stage == p.selected_stage()
-                    && let Some(target) = l.values.get("follow").and_then(theo_core::Value::id)
-                    && p.item(target).is_ok()
-                    && p.layers_in(l.stage)
-                        .any(|v| v.content == theo_core::Content::Scene3D)
+                if drawing::face::backing(p, l)
+                    || (l.stage == p.selected_stage()
+                        && l.values
+                            .get("follow")
+                            .and_then(theo_core::Value::id)
+                            .is_some_and(|target| p.item(target).is_ok())
+                        && p.layers_in(l.stage)
+                            .any(|v| v.content == theo_core::Content::Scene3D))
                 {
                     boundaries.push(ui.cursor().top());
                     continue;
@@ -342,7 +352,11 @@ impl Doc {
                 };
                 painter.rect_filled(thumb, 1, Color32::WHITE);
                 if matches!(l.content, theo_core::Content::Scene3D) {
-                    let c = thumb.center();
+                    let c = if scene_layer {
+                        scene_marks(thumb).1.center()
+                    } else {
+                        thumb.center()
+                    };
                     let top = c - vec2(0., 9.);
                     let left = c - vec2(8., 4.);
                     let right = c + vec2(8., -4.);
@@ -431,6 +445,9 @@ impl Doc {
                             replay::mark("row", &hit);
                         }
                     }
+                    if hit.contains_pointer() {
+                        drop_target = Some((hit.clone(), l.id));
+                    }
                     if hit.secondary_clicked() || (selected && context.is_none()) {
                         context = Some(hit.clone());
                     }
@@ -498,7 +515,7 @@ impl Doc {
                         }
                     }
                     ui.data_mut(|m| m.insert_temp(key, folded));
-                    let c = thumb.center() - vec2(13., 0.);
+                    let c = scene_marks(thumb).0.center();
                     let points = if folded {
                         [vec2(-2., -4.), vec2(2., 0.), vec2(-2., 4.)]
                     } else {
@@ -604,6 +621,9 @@ impl Doc {
                     .then_some("scene");
                 }
             }
+            if let Some((hit, id)) = drop_target {
+                calculations::drop_on(self, ui, &hit, theo_core::Id(theo_core::Kind::Layer, id));
+            }
             if let Some(hit) = context {
                 hit.context_menu(|ui| self.layer_actions(ui));
             }
@@ -654,6 +674,22 @@ impl Doc {
             self.layer_rows_rect = _rows.inner_rect;
         }
     }
+}
+
+fn scene_marks(thumb: Rect) -> (Rect, Rect) {
+    let left = thumb.left_center();
+    (
+        Rect::from_center_size(left + vec2(7., 0.), Vec2::splat(10.)),
+        Rect::from_center_size(left + vec2(24., 0.), vec2(18., 22.)),
+    )
+}
+
+#[test]
+fn scene_arrow_and_cube_are_separate_inside_thumbnail() {
+    let thumb = Rect::from_min_size(Pos2::ZERO, vec2(36., 24.));
+    let (arrow, cube) = scene_marks(thumb);
+    assert!(thumb.contains_rect(arrow) && thumb.contains_rect(cube));
+    assert!(arrow.right() < cube.left());
 }
 
 fn layer_label(name: &str, narrow: bool) -> &str {

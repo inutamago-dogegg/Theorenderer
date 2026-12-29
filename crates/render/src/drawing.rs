@@ -68,6 +68,7 @@ pub(super) fn drawing(input: &Input, steps: &mut Vec<Step>) -> Result<()> {
     {
         let mut key = if let Some(size) = l.dot_size(input.project.size())
             && scene::surface::follow::owner(input.project, l).is_none()
+            && !geo::moving(l)
         {
             format!("{size:?}{:?}", l.values.get("filter")).into_bytes()
         } else {

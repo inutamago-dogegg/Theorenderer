@@ -80,6 +80,12 @@ fn draw(input: &Input, g: &mut Gpu, target: &Texture) -> Result<()> {
     let l = input.layer.unwrap();
     let f = input.frame;
     let id = l.uid();
+    if l.content == Content::Text
+        && let Some(node) = generator(f, id)
+        && theo_core::placement::text_unit(f, node).is_some()
+    {
+        return crate::lettering::paint(input, g, target);
+    }
     let n = |k| number(f, id, k);
     let (w, h) = input.project.size();
     let mut pixels = vec![[0u8; 4]; w as usize * h as usize];
@@ -171,6 +177,130 @@ fn draw(input: &Input, g: &mut Gpu, target: &Texture) -> Result<()> {
 mod tests {
     use super::*;
     use theo_core::{Editor, FIRST, Item, Kind, Layer, Op};
+    #[test]
+    fn editing_the_guide_moves_and_turns_the_last_letter() {
+        use theo_core::{Cache, Ink, Line, drawing::point, evaluate};
+        let mut e = Editor::new(Project::new("線の上の文字".into(), 160, 120).unwrap());
+        let node = Id(Kind::Node, 1);
+        let line = |end| Line {
+            id: 7,
+            style: Default::default(),
+            points: vec![point([20., 20.], 2.), point(end, 2.)],
+            closed: false,
+            fill: None,
+            ink: Ink {
+                version: 1,
+                tip: "round".into(),
+                image: None,
+                color: [0, 0, 0, 255],
+                spacing: 1.,
+                pressure: vec![],
+                scatter: 0.,
+                mix: 0.,
+                seed: 0,
+            },
+        };
+        let guide = Layer::screen(
+            2,
+            FIRST,
+            "線".into(),
+            Content::Vector(vec![line([120., 20.])]),
+        );
+        let path = guide.uid();
+        let mut layer = Layer::screen(3, FIRST, "文字".into(), Content::Text);
+        let id = layer.uid();
+        layer
+            .values
+            .insert("text".into(), Value::Text("朝夕".into()));
+        layer
+            .values
+            .insert("pattern".into(), Value::Ref(Some(node)));
+        e.manual(vec![
+            Op::Layer(Box::new(guide), 1),
+            Op::Create(
+                Item::new(node, Some(FIRST))
+                    .with("op", Value::Choice("array".into()))
+                    .with("textUnit", Value::Choice("letter".into()))
+                    .with("textPath", Value::Ref(Some(path)))
+                    .with("textLine", Value::Text("7".into()))
+                    .with("followPath", Value::Bool(true)),
+            ),
+            Op::Layer(Box::new(layer), 2),
+        ])
+        .unwrap();
+        let last = |p: &Project| {
+            let mut cache = Cache::default();
+            let f = evaluate(p, FIRST, 0.0.into(), &mut cache).unwrap();
+            let pose = crate::lettering::letter_positions(p, f, id).pop().unwrap();
+            (
+                pose.offset[0] + number(f, id, "position.x"),
+                pose.offset[1] + number(f, id, "position.y"),
+                pose.angle,
+            )
+        };
+        assert_eq!(last(e.project()), (120., 20., 0.));
+        e.manual(vec![Op::Lines(path, vec![line([20., 95.])])])
+            .unwrap();
+        let (x, y, angle) = last(e.project());
+        assert!(
+            (x - 20.).abs() < 1e-6
+                && (y - 95.).abs() < 1e-6
+                && (angle - std::f64::consts::FRAC_PI_2).abs() < 1e-6
+        );
+    }
+    #[test]
+    fn a_word_enters_together_and_the_next_waits_in_the_exported_picture() {
+        let mut e = Editor::new(Project::new("文字の時間".into(), 192, 96).unwrap());
+        let node = Id(Kind::Node, 1);
+        let mut layer = Layer::screen(2, FIRST, "文字".into(), Content::Text);
+        for (key, v) in [
+            ("pattern", Value::Ref(Some(node))),
+            ("position.x", Value::Number(40.)),
+            ("position.y", Value::Number(48.)),
+            ("text", Value::Text("空海 月".into())),
+            ("size", Value::Number(24.)),
+            ("color", Value::Color([0., 0., 1., 1.])),
+        ] {
+            layer.values.insert(key.into(), v);
+        }
+        e.manual(vec![
+            Op::Create(
+                Item::new(node, Some(FIRST))
+                    .with("op", Value::Choice("array".into()))
+                    .with("layout", Value::Choice("curve".into()))
+                    .with("bend", Value::Number(0.))
+                    .with("textUnit", Value::Choice("word".into()))
+                    .with("textAlpha", Value::Number(0.))
+                    .with("textDelay", Value::Number(1.))
+                    .with("spacing", Value::Number(96.)),
+            ),
+            Op::Layer(Box::new(layer), 1),
+        ])
+        .unwrap();
+        let renderer = Renderer::new().unwrap();
+        let visible = |p: &Project, t: f64| {
+            let pixels = renderer.frame(p, t).unwrap();
+            let mut counts = [0usize; 3];
+            for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+                if pixel[2] > pixel[0] && pixel[3] > 128 {
+                    counts[match i % 192 {
+                        0..40 => 0,
+                        40..96 => 1,
+                        _ => 2,
+                    }] += 1;
+                }
+            }
+            counts.map(|n| n > 5)
+        };
+        assert_eq!(visible(e.project(), 1.), [true, true, false]);
+        assert_eq!(visible(e.project(), 2.), [true, true, true]);
+        e.manual(vec![Op::Set(
+            node.at("textOrder"),
+            Value::Choice("reverse".into()),
+        )])
+        .unwrap();
+        assert_eq!(visible(e.project(), 1.), [false, false, true]);
+    }
     #[test]
     fn shapes_and_text_reach_export() {
         let renderer = Renderer::new().unwrap();

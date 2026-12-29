@@ -47,6 +47,73 @@ fn target_id(d: &Doc) -> Option<Target> {
         _ => None,
     }
 }
+const FACTORS: [(&str, &str, f64); 5] = [
+    ("motion.x", "左右", 0.),
+    ("motion.y", "上下", 0.),
+    ("motion.z", "奥行き", 0.),
+    ("motion.size", "大きさ", 1.),
+    ("motion.speed", "速さ", 1.),
+];
+pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
+    let Some(id) = target_id(d) else { return };
+    if id.0 == Kind::Object {
+        out.selected("横から見る", "道筋 side", |d| {
+            let v = &mut d.state.motion.view;
+            v.side = !v.side;
+        });
+    }
+    for (key, label, base) in FACTORS {
+        if id.0 == Kind::Layer && key == "motion.z" {
+            continue;
+        }
+        let name = format!("動き全体の{label}");
+        out.edit(&name, key, move |d, ui, focus| {
+            let mut v = d.displayed().motion_factor(id, key);
+            ui.label(label);
+            let r = ui.add(
+                DragValue::new(&mut v)
+                    .range(if base == 1. { 0.01..=100. } else { -1e6..=1e6 })
+                    .update_while_editing(false),
+            );
+            if focus {
+                r.request_focus()
+            }
+            if r.changed() {
+                d.apply_ops(vec![Op::Set(id.at(key), Value::Number(v))]);
+            }
+        });
+        if d.displayed().motion_factor(id, key) != base {
+            out.selected(&format!("{name}を戻す"), "reset", move |d| {
+                d.apply_ops(vec![Op::Set(id.at(key), Value::Number(base))])
+            });
+        }
+    }
+    out.run("前後の残像", "オニオンスキン onion skin", |d| {
+        let v = &mut d.state.motion.view;
+        v.ghosts = !v.ghosts;
+    });
+    if d.state.motion.view.ghosts {
+        for (i, label) in ["片側", "間隔", "薄れ方"].into_iter().enumerate() {
+            out.edit(
+                &format!("残像の{label}"),
+                "onion skin",
+                move |d, ui, focus| {
+                    let v = &mut d.state.motion.view;
+                    ui.label(label);
+                    let drag = match i {
+                        0 => DragValue::new(&mut v.count).range(1..=16),
+                        1 => DragValue::new(&mut v.step).range(1..=120),
+                        _ => DragValue::new(&mut v.fade).range(0.0..=1.0).speed(0.01),
+                    };
+                    let r = ui.add(drag.update_while_editing(false));
+                    if focus {
+                        r.request_focus()
+                    }
+                },
+            );
+        }
+    }
+}
 pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
     let Some(id) = target_id(d) else {
         ui.label("動かす物体かレイヤーを一つ選ぶ");
@@ -58,13 +125,7 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
             ui.separator();
         }
         ui.strong("動き全体");
-        for (key, label, base) in [
-            ("motion.x", "左右", 0.),
-            ("motion.y", "上下", 0.),
-            ("motion.z", "奥行き", 0.),
-            ("motion.size", "大きさ", 1.),
-            ("motion.speed", "速さ", 1.),
-        ] {
+        for (key, label, base) in FACTORS {
             if id.0 == Kind::Layer && key == "motion.z" {
                 continue;
             }
@@ -153,6 +214,11 @@ fn position(p: &Project, id: Target, t: Time, xy: Axes) -> Vec2 {
     )
 }
 pub(in crate::ui) fn layer_point(p: &Project, layer: &theo_core::Layer, point: Vec2) -> [f32; 2] {
+    if layer.values.contains_key("pivot.rotation") {
+        return theo_core::drawing::pose(p, layer, None)
+            .local([point.x.into(), point.y.into()])
+            .map(|v| v as f32);
+    }
     let id = layer.uid();
     let t = (p.workspace.time * p.motion_factor(id, "motion.speed")).into();
     let center = vec2(p.size().0 as f32, p.size().1 as f32) * 0.5;
@@ -443,4 +509,29 @@ fn loop_positions() {
     assert!((wrap(1., -1, 30., [1., 3.]) - 89. / 30.).abs() < 1e-9);
     assert!((wrap(89. / 30., 1, 30., [1., 3.]) - 1.).abs() < 1e-9);
     assert!((wrap(1., -13, 30., [1., 1.2]) - 35. / 30.).abs() < 1e-9);
+}
+
+#[test]
+fn leaving_during_a_path_drag_keeps_the_point_on_the_original_layer() {
+    let p = Project::new("光".into(), 320, 200).unwrap();
+    let id = p.layers()[0].uid();
+    let addr = id.at("position.x");
+    let mut d = Doc::new(crate::ui::tests::root().join("光"), p, false);
+    d.apply_ops(vec![Op::PutKey(Point::new(
+        0,
+        addr.clone(),
+        0.0.into(),
+        Value::Number(0.),
+    ))]);
+    d.state.motion.open = true;
+    d.state.motion.view.open = true;
+    let r = Rect::from_min_size(Pos2::ZERO, vec2(320., 200.));
+    let at = grips(d.editor.project(), id, r, &[0.0.into()], axes(&d, id))[0].pos;
+    d.state.owner = Some((input, r));
+    input(&mut d, r, Gesture::Start(at));
+    input(&mut d, r, Gesture::Move(at + vec2(20., 0.)));
+    d.visit("compare");
+    assert_eq!(d.editor.project().keys(&addr)[0].value, Value::Number(20.));
+    d.history(true);
+    assert_eq!(d.editor.project().keys(&addr)[0].value, Value::Number(0.));
 }

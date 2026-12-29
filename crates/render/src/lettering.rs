@@ -38,7 +38,58 @@ fn resolved(input: &Input) -> Values {
             v.insert(addr.1.clone(), x.value.clone());
         }
     }
+    if v.contains_key("frame_size") {
+        select_frame(&mut v, input.frame.time.seconds());
+    }
     v
+}
+fn select_frame(v: &mut Values, time: f64) {
+    let Some(Value::Frames(frames)) = v.remove("frames") else {
+        return;
+    };
+    let start = match v.get("start") {
+        Some(Value::Time(t)) => t.seconds(),
+        _ => 0.,
+    };
+    let total = frames.iter().map(|(_, t)| t.seconds()).sum::<f64>();
+    let at = (time - start) * num(v, "frame_rate", 1.) + num(v, "frame_offset", 0.);
+    v.remove("image");
+    if total <= 0.
+        || time + 1e-9 < start
+        || matches!(v.get("end"), Some(Value::Time(t)) if time + 1e-9 >= t.seconds())
+        || matches!(v.get("frame_cuts"), Some(Value::Points(cuts)) if cuts.iter().any(|[a,b]| time + 1e-9 >= *a && time + 1e-9 < *b))
+    {
+        return;
+    }
+    let mut local = (at + 1e-9).rem_euclid(total);
+    for (id, duration) in frames {
+        if local < duration.seconds() {
+            v.insert("image".into(), Value::Ref(Some(id)));
+            break;
+        }
+        local -= duration.seconds();
+    }
+}
+
+pub fn frame_pixels(
+    layer: &theo_core::Layer,
+    project: &theo_core::Project,
+    time: f64,
+) -> Option<image::RgbaImage> {
+    let mut cache = Default::default();
+    let frame = theo_core::eval::evaluate(project, layer.stage, time.into(), &mut cache).ok()?;
+    let v = resolved(&Input {
+        draft: false,
+        project,
+        frame,
+        layer: Some(layer),
+    });
+    let file = project.asset_file(v.get("image")?.id()?).ok()?;
+    let src = reader(file)?.decode().ok()?.into_rgba8();
+    let (w, h) = project.size();
+    let mut out = image::RgbaImage::new(w, h);
+    photo(&mut out, &src, &v);
+    Some(out)
 }
 pub(crate) fn register(input: &Input, steps: &mut Vec<Step>) {
     if let Some(l) = input.layer
@@ -90,12 +141,23 @@ pub fn encode(path: &std::path::Path, w: u32, h: u32, rgba: &[u8]) -> std::io::R
     }
     result
 }
-fn paint(input: &Input, g: &mut Gpu, texture: &wgpu::Texture) -> crate::Result<()> {
+pub(crate) fn paint(input: &Input, g: &mut Gpu, texture: &wgpu::Texture) -> crate::Result<()> {
     let (w, h) = input.project.size();
     let v = resolved(input);
     let mut out = image::RgbaImage::new(w, h);
     if input.layer.unwrap().content == Content::Text {
-        letters(&mut out, &v);
+        let id = input.layer.unwrap().uid();
+        if let Some(node) = theo_core::placement::generator(input.frame, id)
+            && let Some(unit) = theo_core::placement::text_unit(input.frame, node)
+        {
+            let settings = theo_core::typography::Settings::read(&v).map_err(|_| {
+                std::io::Error::other("文字を並べられません。本文を短くしてください")
+            })?;
+            let shapes = typeset::arranged(input.project, input.frame, node, unit, &v, &settings);
+            finish(&mut out, &v, shapes, num(&v, "size", 58.) as f32);
+        } else {
+            letters(&mut out, &v);
+        }
     } else if let Some(file) = asset(input, &v) {
         let cache = g.store(|_| (String::new(), image::RgbaImage::default()));
         if cache.0 != file.sha256() {
@@ -128,6 +190,13 @@ fn photo(out: &mut image::RgbaImage, src: &image::RgbaImage, v: &Values) {
     let h = num(v, "height", src.height() as f64).clamp(1., 65536.);
     let (s, c) = num(v, "rotation", 0.).to_radians().sin_cos();
     let (cx, cy) = (x + w / 2., y + h / 2.);
+    let (w, h) = match v.get("frame_size") {
+        Some(Value::Vec2([mw, mh])) => (
+            w * src.width() as f64 / mw.max(1.),
+            h * src.height() as f64 / mh.max(1.),
+        ),
+        _ => (w, h),
+    };
     let (rx, ry) = (
         (w * c.abs() + h * s.abs()) / 2.,
         (w * s.abs() + h * c.abs()) / 2.,
@@ -254,6 +323,7 @@ pub fn fallback() -> &'static str {
 #[derive(Default)]
 struct Path {
     keep_horizontal: bool,
+    opacity: Option<f32>,
     start: [f32; 2],
     last: [f32; 2],
     edges: Vec<([f32; 2], [f32; 2])>,
@@ -361,6 +431,7 @@ fn glyph(out: &mut image::RgbaImage, path: &Path, g: Glyph, radius: f32) {
     }
 }
 mod typeset;
+pub use typeset::{letter_boxes, letter_positions};
 fn letters(out: &mut image::RgbaImage, v: &Values) {
     if !text(v, "typesetting").is_empty()
         && let Ok(settings) = theo_core::typography::Settings::read(v)
@@ -472,7 +543,7 @@ fn finish(out: &mut image::RgbaImage, v: &Values, shapes: Vec<(Path, Glyph)>, si
         for (path, g) in &shapes {
             let mut shadow = *g;
             shadow.p = shadow.p.map(|a| a + size * 0.07);
-            shadow.ink = [0, 0, 0, 140];
+            shadow.ink = [0, 0, 0, (140. * path.opacity.unwrap_or(1.)).round() as u8];
             glyph(out, path, shadow, 0.);
         }
     }
@@ -483,7 +554,11 @@ fn finish(out: &mut image::RgbaImage, v: &Values, shapes: Vec<(Path, Glyph)>, si
                 out,
                 path,
                 Glyph {
-                    ink: color(v, "outline"),
+                    ink: {
+                        let mut ink = color(v, "outline");
+                        ink[3] = (f32::from(ink[3]) * path.opacity.unwrap_or(1.)).round() as u8;
+                        ink
+                    },
                     ..*g
                 },
                 stroke,

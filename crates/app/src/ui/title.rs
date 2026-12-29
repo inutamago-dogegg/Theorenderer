@@ -8,12 +8,13 @@ pub(super) struct Title {
     focus: bool,
     pub commit: bool,
     pub closing: bool,
+    retries: std::collections::BTreeMap<PathBuf, String>,
     pending: Option<mpsc::Receiver<Result<(PathBuf, String), String>>>,
 }
 impl Title {
     pub fn begin(&mut self, path: PathBuf, name: String) {
+        self.value = self.retries.get(&path).cloned().unwrap_or(name);
         self.editing = Some(path);
-        self.value = name;
         self.focus = true;
     }
     pub fn field(
@@ -98,10 +99,11 @@ impl Studio {
         }
     }
     pub(super) fn poll_title(&mut self, ctx: &Context) {
-        if self.title.commit {
+        if self.title.commit && !self.title.busy() {
             self.title.commit = false;
             if let Some(path) = self.title.editing.take() {
                 let name = self.title.value.clone();
+                self.title.retries.remove(&path);
                 if !name.trim().is_empty()
                     && self.recent.iter().any(|r| r.path == path && r.name != name)
                 {
@@ -119,6 +121,7 @@ impl Studio {
                         .clone();
                     let (tx, rx) = mpsc::channel();
                     self.error.clear();
+                    self.title.retries.insert(path.clone(), name.clone());
                     self.gallery.failure = Some((path.clone(), String::new()));
                     self.title.pending = Some(rx);
                     std::thread::spawn(move || {
@@ -147,6 +150,7 @@ impl Studio {
         if let Some(rx) = &self.title.pending {
             match rx.try_recv() {
                 Ok(Ok((path, name))) => {
+                    self.title.retries.remove(&path);
                     if let Some(d) = &mut self.doc
                         && d.path == path
                     {

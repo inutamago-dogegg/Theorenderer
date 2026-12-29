@@ -2,6 +2,7 @@ use super::*;
 use eframe::egui;
 
 mod sheet;
+const SEND: egui::KeyboardShortcut = egui::KeyboardShortcut::new(Modifiers::COMMAND, Key::Enter);
 const PREVIEW_FAILED: &str = "絵の準備に失敗しました。";
 type Shot = (Vec<u8>, ColorImage, String);
 #[derive(Default)]
@@ -64,6 +65,7 @@ fn confirmed_frame_is_reencoded_without_original_metadata() {
 pub(super) fn save_thumbnail(project: Project, path: PathBuf) -> Receiver<()> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
+        theo_core::priority::background();
         if let Some((_, image, _)) = render_shot(&project) {
             let (w, h) = (image.width(), image.height());
             let scale = (240.0 / w as f32).min(150.0 / h as f32);
@@ -310,6 +312,54 @@ impl Ask {
             }))
         }
     }
+    /// 頼み文の欄。Ctrl+Enterで送るよう押されたら真を返す。
+    fn words_input(&mut self, ui: &mut Ui) -> bool {
+        let question = if self.thread.is_some() && self.mode == 2 {
+            "もう少しどうしたい？"
+        } else {
+            "どう変えてみたい？"
+        };
+        ui.input(|i| {
+            for event in &i.events {
+                if let egui::Event::Ime(ime) = event {
+                    self.unsent.composing =
+                        matches!(ime, egui::ImeEvent::Preedit { text, .. } if !text.is_empty());
+                }
+            }
+        });
+        let id = Id::unique("ask-words");
+        let send = self.job.is_none()
+            && !self.unsent.composing
+            && ui.memory(|m| m.has_focus(id))
+            && ui.input_mut(|i| i.consume_shortcut(&SEND));
+        let input = ui
+            .add(
+                TextEdit::multiline(&mut self.words)
+                    .id(id)
+                    .background_color(Color32::WHITE)
+                    .frame(
+                        Frame::new()
+                            .fill(Color32::WHITE)
+                            .stroke(Stroke::new(1., Color32::GRAY))
+                            .inner_margin(6),
+                    )
+                    .hint_text(question)
+                    .desired_rows(3)
+                    .desired_width(f32::INFINITY),
+            )
+            .accessible_name(question);
+        #[cfg(feature = "replay")]
+        crate::ui::replay::mark("依頼文", &input);
+        if !self.input_focused {
+            self.input_focused = true;
+            input.request_focus();
+        }
+        if input.changed() && !self.unsent.composing {
+            self.keep_words();
+        }
+        send
+    }
+
     pub(super) fn form(&mut self, d: &mut Doc, ui: &mut Ui) {
         ui.set_width(ui.available_width().max(220.));
         if let Some(rx) = &self.pending_image {
@@ -336,7 +386,8 @@ impl Ask {
         }
         if self.job.is_some() {
             ui.horizontal_wrapped(|ui| self.progress(ui));
-            ui.label(&self.words);
+            ui.label(&self.job.as_ref().unwrap().sent);
+            self.words_input(ui);
             return;
         }
         if !self.message.is_empty() {
@@ -493,7 +544,7 @@ impl Ask {
         let options_name = if self.options {
             "送るものを閉じる"
         } else {
-            "送るものを選ぶ"
+            super::OPTIONS
         };
         ui.horizontal(|ui| {
             let more = ui.button("…").accessible_name(options_name);
@@ -517,33 +568,7 @@ impl Ask {
                 self.options = true;
             }
         }
-        let question = if self.thread.is_some() && self.mode == 2 {
-            "もう少しどうしたい？"
-        } else {
-            "どう変えてみたい？"
-        };
-        let input = ui
-            .add(
-                TextEdit::multiline(&mut self.words)
-                    .id(Id::unique("ask-words"))
-                    .background_color(Color32::WHITE)
-                    .frame(
-                        Frame::new()
-                            .fill(Color32::WHITE)
-                            .stroke(Stroke::new(1., Color32::GRAY))
-                            .inner_margin(6),
-                    )
-                    .hint_text(question)
-                    .desired_rows(3)
-                    .desired_width(f32::INFINITY),
-            )
-            .accessible_name(question);
-        #[cfg(feature = "replay")]
-        crate::ui::replay::mark("依頼文", &input);
-        if !self.input_focused {
-            self.input_focused = true;
-            input.request_focus();
-        }
+        let by_key = self.words_input(ui);
         let missing =
             selection.is_empty() || (d.screen_id() == "scene" && d.state.selection.is_empty());
         let enabled = (self.whole || !missing)
@@ -558,11 +583,13 @@ impl Ask {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.add_enabled_ui(enabled, |ui| primary(ui, "Codex に頼む"))
                         .inner
+                        .on_hover_text(ui.ctx().format_shortcut(&SEND))
                         .clicked()
                 })
                 .inner
             })
-            .inner;
+            .inner
+            || by_key && enabled;
         let mut notes = p
             .items(Kind::Note)
             .filter_map(|note| {
@@ -625,12 +652,14 @@ impl Ask {
                 d.outside.open = true;
             }
             ui.horizontal_wrapped(|ui| {
-                ui.radio_value(&mut self.whole, false, "選んだ所");
-                ui.radio_value(&mut self.whole, true, "舞台全体");
+                for (v, name) in super::SCOPES {
+                    ui.radio_value(&mut self.whole, v, name);
+                }
             });
             ui.horizontal_wrapped(|ui| {
-                ui.radio_value(&mut self.automatic, false, "確かめてから採用");
-                ui.radio_value(&mut self.automatic, true, "自動で本編に採用");
+                for (v, name) in super::ADOPTION {
+                    ui.radio_value(&mut self.automatic, v, name);
+                }
             });
         } else if self.automatic {
             ui.strong("採用先　本編（自動）");
@@ -764,10 +793,10 @@ impl Ask {
         );
         if self.options {
             ui.horizontal_wrapped(|ui| {
-                ui.radio_value(&mut self.mode, 0, "今回だけ");
-                ui.radio_value(&mut self.mode, 1, "新しい会話");
+                ui.radio_value(&mut self.mode, 0, super::THREADS[0]);
+                ui.radio_value(&mut self.mode, 1, super::THREADS[1]);
                 if self.thread.is_some() {
-                    ui.radio_value(&mut self.mode, 2, "前の続き");
+                    ui.radio_value(&mut self.mode, 2, super::THREADS[2]);
                 }
             });
         }
