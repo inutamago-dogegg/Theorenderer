@@ -2905,7 +2905,123 @@ mod tests {
         assert!(fresh == reopened, "保存した絵と再描画が違う");
         assert!(after == reopened, "編集直後と再読込が違う");
     }
+    #[test]
+    fn walk_crossfade_and_wave_export() {
+        use super::super::tests::drain;
+        use theo_core::motion_mix::read;
+        let _guard = scene_gpu_guard();
+        let mut h = sphere_at(vec2(1280., 800.));
+        let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/motion-mix");
+        fs::create_dir_all(&out).unwrap();
+        let file = root().join("人形.glb");
+        fs::write(&file, rig_glb(false, true)).unwrap();
+        let d = h.state_mut().doc.as_mut().unwrap();
+        d.state.scene.panel = 0;
+        d.apply_ops(vec![Op::Set(
+            Obj(Kind::Object, 1).at("position.x"),
+            Value::Number(-5.),
+        )]);
+        imported(d, incoming::Input::File(file), Pos2::ZERO);
+        wait(&mut h, |s| s.doc.as_ref().unwrap().jobs.is_empty());
+        show(&mut h, "歩く", 1280.);
+        h.get_by_label("歩く").click();
+        h.step();
+        let d = h.state_mut().doc.as_mut().unwrap();
+        d.state.playing = false;
+        let id = selected(d)[0];
+        let project_path = d.path.clone();
+        crate::ui::motion::seek(d, 2.);
+        show(&mut h, "手を振る", 1280.);
+        let band =
+            |h: &Screen, title: &str| h.get_by_label(format!("動きの帯　{title}").as_str()).rect();
+        let drag = |h: &mut Screen, a: Pos2, b: Pos2| {
+            h.hover_at(a);
+            h.step();
+            h.drag_at(a);
+            h.step();
+            h.hover_at(a + (b - a) * 0.5);
+            h.step();
+            h.hover_at(b);
+            h.step();
+            h.drop_at(b);
+            h.step();
+        };
+        let walk = band(&h, "歩く");
+        let hand = h.get_by_label("手を振る").rect().center();
+        drag(&mut h, hand, walk.center());
+        let mix = |s: &Studio| {
+            read(s.doc.as_ref().unwrap().editor.project().item(id).unwrap())
+                .unwrap()
+                .unwrap()
+        };
+        wait(&mut h, |s| {
+            read(s.doc.as_ref().unwrap().editor.project().item(id).unwrap())
+                .unwrap()
+                .is_some()
+        });
+        let joined = mix(h.state());
+        assert!(joined.0[1].blend && (joined.0[1].start - 2.).abs() < 0.05);
+        crate::ui::motion::seek(h.state_mut().doc.as_mut().unwrap(), 3.);
+        h.step();
+        let transition = output(h.state());
+        let hand = band(&h, "手を振る").center();
+        drag(&mut h, hand, hand - vec2(0., 24.));
+        wait(&mut h, |s| mix(s).0[1].overlay.is_some());
+        assert_eq!(mix(h.state()).0[1].overlay.unwrap().1, 1.);
+        let full = output(h.state());
+        assert!(transition != full);
+        let r = band(&h, "手を振る");
+        let line = pos2(r.center().x, r.top() + 3.);
+        drag(&mut h, line, line + vec2(0., 8.));
+        wait(&mut h, |s| mix(s).0[1].overlay.unwrap().1 < 1.);
+        assert!((mix(h.state()).0[1].overlay.unwrap().1 - 0.5).abs() < 0.01);
+        let half = output(h.state());
+        assert!(half != full);
+        h.state_mut().doc.as_mut().unwrap().history(true);
+        assert_eq!(mix(h.state()).0[1].overlay.unwrap().1, 1.);
+        h.state_mut().doc.as_mut().unwrap().history(false);
+        assert!(output(h.state()) == half);
+        // 同じ時刻のつなぎと上段を一枚に収める。
+        show(&mut h, "歩く", 1280.);
+        let from = h.get_by_label("歩く").rect().center();
+        drag(&mut h, from, walk.center());
+        wait(&mut h, |s| mix(s).0.len() == 3);
+        h.hover_at(Pos2::ZERO);
+        h.step();
+        let expected = output(h.state());
+        for size in [vec2(1280., 800.), vec2(860., 600.)] {
+            h.set_size(size);
+            h.step();
+            let label = "動きの帯　手を振る";
+            settle(&mut h, label, Rect::from_min_size(Pos2::ZERO, size), |h| {
+                h.get_by_label(label).rect()
+            });
+            assert!(!h.get_by_label(label).accesskit_node().is_disabled());
+            drain(&h);
+            h.render()
+                .unwrap()
+                .save(out.join(format!("bands-{}.png", size.x)))
+                .unwrap();
+        }
+        h.set_size(vec2(1280., 800.));
+        h.step();
+        h.get_by_label("書き出す").click();
+        h.step();
+        wait(&mut h, |s| s.doc.as_ref().unwrap().export.picture_ready());
+        h.get_by_label("書き出す").click();
+        h.step();
+        wait(&mut h, |s| {
+            s.doc.as_ref().unwrap().export.label() == "書き出し完了"
+        });
+        let image = image::open(project_path.join("書き出し/作品-001/000000.png"))
+            .unwrap()
+            .into_rgba8();
+        assert!(image.into_raw() == expected);
+    }
     fn moving_glb(with_extension: bool) -> Vec<u8> {
+        rig_glb(with_extension, false)
+    }
+    fn rig_glb(with_extension: bool, walk: bool) -> Vec<u8> {
         let mut data: Vec<u8> = [0., 0., 0., 1., 0., 0., 0., 1., 0.]
             .into_iter()
             .flat_map(f32::to_le_bytes)
@@ -2946,8 +3062,23 @@ mod tests {
             json["materials"] = serde_json::json!([{"extensions":{"KHR_materials_unlit":{}}}]);
             json["meshes"][0]["primitives"][0]["material"] = serde_json::json!(0);
         }
-        for (i, title) in ["横へ", "上へ"].into_iter().enumerate() {
+        let titles = if walk {
+            ["歩く", "手を振る"]
+        } else {
+            ["横へ", "上へ"]
+        };
+        for (i, title) in titles.into_iter().enumerate() {
             json["animations"].as_array_mut().unwrap().push(serde_json::json!({"name":title,"samplers":[{"input":3,"output":4+i}],"channels":[{"sampler":0,"target":{"node":1,"path":"translation"}}]}));
+        }
+        if walk {
+            json["nodes"][1] = serde_json::json!({"name":"腰","children":[2]});
+            json["nodes"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({"name":"手"}));
+            json["skins"][0]["joints"] = serde_json::json!([1, 2]);
+            data[44] = 1;
+            json["animations"][1]["channels"][0]["target"]["node"] = serde_json::json!(2);
         }
         let mut json = serde_json::to_vec(&json).unwrap();
         json.resize(json.len().next_multiple_of(4), 32);
@@ -3857,8 +3988,32 @@ mod tests {
                 .and_then(|v| v.number().ok())
                 .is_some_and(|start| p.workspace.time > start)
         });
-        h.get_by_label("この姿勢で止める").click();
-        h.step();
+        // 描画が遅い機械では、欄を送る間に再生が終わることがある。
+        let stopped = |h: &Screen| {
+            let d = h.state().doc.as_ref().unwrap();
+            d.displayed()
+                .item(selected(d)[0])
+                .unwrap()
+                .values
+                .get("motionHold")
+                .and_then(|v| v.number().ok())
+                .is_some_and(|held| held > 0.)
+        };
+        for _ in 0..20 {
+            let name = ["この姿勢で止める", "最初から動かす"]
+                .into_iter()
+                .find(|name| h.query_by_label(name).is_some())
+                .unwrap();
+            h.get_by_label(name).scroll_to_me();
+            h.run_steps(3);
+            if let Some(button) = h.query_by_label(name) {
+                button.click();
+            }
+            h.run_steps(2);
+            if stopped(&h) {
+                break;
+            }
+        }
         wait(&mut h, |s| {
             let d = s.doc.as_ref().unwrap();
             let p = d.displayed();

@@ -310,6 +310,47 @@ impl Ask {
             }))
         }
     }
+    fn words_input(&mut self, ui: &mut Ui) {
+        let question = if self.thread.is_some() && self.mode == 2 {
+            "もう少しどうしたい？"
+        } else {
+            "どう変えてみたい？"
+        };
+        ui.input(|i| {
+            for event in &i.events {
+                if let egui::Event::Ime(ime) = event {
+                    self.unsent.composing =
+                        matches!(ime, egui::ImeEvent::Preedit { text, .. } if !text.is_empty());
+                }
+            }
+        });
+        let input = ui
+            .add(
+                TextEdit::multiline(&mut self.words)
+                    .id(Id::unique("ask-words"))
+                    .background_color(Color32::WHITE)
+                    .frame(
+                        Frame::new()
+                            .fill(Color32::WHITE)
+                            .stroke(Stroke::new(1., Color32::GRAY))
+                            .inner_margin(6),
+                    )
+                    .hint_text(question)
+                    .desired_rows(3)
+                    .desired_width(f32::INFINITY),
+            )
+            .accessible_name(question);
+        #[cfg(feature = "replay")]
+        crate::ui::replay::mark("依頼文", &input);
+        if !self.input_focused {
+            self.input_focused = true;
+            input.request_focus();
+        }
+        if input.changed() && !self.unsent.composing {
+            self.keep_words();
+        }
+    }
+
     pub(super) fn form(&mut self, d: &mut Doc, ui: &mut Ui) {
         ui.set_width(ui.available_width().max(220.));
         if let Some(rx) = &self.pending_image {
@@ -336,7 +377,8 @@ impl Ask {
         }
         if self.job.is_some() {
             ui.horizontal_wrapped(|ui| self.progress(ui));
-            ui.label(&self.words);
+            ui.label(&self.job.as_ref().unwrap().sent);
+            self.words_input(ui);
             return;
         }
         if !self.message.is_empty() {
@@ -517,33 +559,7 @@ impl Ask {
                 self.options = true;
             }
         }
-        let question = if self.thread.is_some() && self.mode == 2 {
-            "もう少しどうしたい？"
-        } else {
-            "どう変えてみたい？"
-        };
-        let input = ui
-            .add(
-                TextEdit::multiline(&mut self.words)
-                    .id(Id::unique("ask-words"))
-                    .background_color(Color32::WHITE)
-                    .frame(
-                        Frame::new()
-                            .fill(Color32::WHITE)
-                            .stroke(Stroke::new(1., Color32::GRAY))
-                            .inner_margin(6),
-                    )
-                    .hint_text(question)
-                    .desired_rows(3)
-                    .desired_width(f32::INFINITY),
-            )
-            .accessible_name(question);
-        #[cfg(feature = "replay")]
-        crate::ui::replay::mark("依頼文", &input);
-        if !self.input_focused {
-            self.input_focused = true;
-            input.request_focus();
-        }
+        self.words_input(ui);
         let missing =
             selection.is_empty() || (d.screen_id() == "scene" && d.state.selection.is_empty());
         let enabled = (self.whole || !missing)

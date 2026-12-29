@@ -249,6 +249,7 @@ mod past;
 mod psd;
 mod references;
 mod scene;
+mod sequence;
 mod works_ui;
 
 pub(super) fn drain(h: &H) {
