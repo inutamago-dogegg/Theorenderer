@@ -206,3 +206,102 @@ fn reject_broken_line_without_replacing_the_drawing() {
         assert!(append(&s, &broken, (64, 64), &[[32., 32.]], pen()).is_err());
     }
 }
+
+#[test]
+fn bend_with_a_handle_then_stop_the_endpoint_at_the_box_edge() {
+    let (mut e, _) = setup();
+    let mut cache = Cache::default();
+    let f = evaluate(e.project(), FIRST, 0.0.into(), &mut cache).unwrap();
+    let pose = Pose::new(e.project(), f, OBJ).unwrap();
+    let op = pose
+        .append(
+            e.project().item(PAINT).unwrap(),
+            &[[26., 32.], [38., 32.]],
+            &[],
+            pen(),
+        )
+        .unwrap();
+    e.manual(vec![op]).unwrap();
+    let item = e.project().item(PAINT).unwrap();
+    let controls = pose.controls(item, 0).unwrap();
+    let handle = *controls.iter().find(|c| c.handle == 1).unwrap();
+    let op = pose.reshape(item, 0, handle, [0., 9.]).unwrap();
+    e.manual(vec![op]).unwrap();
+    let item = e.project().item(PAINT).unwrap();
+    let path = pose.outline(item, 0).unwrap();
+    assert!((path[4][1] - 36.).abs() < 0.01);
+    assert!((path[0][1] - 32.).abs() < 0.01);
+    assert!((path.last().unwrap()[1] - 32.).abs() < 0.01);
+    let op = pose.reshape(item, 0, controls[0], [-100., 0.]).unwrap();
+    e.manual(vec![op]).unwrap();
+    let edge = pose.outline(e.project().item(PAINT).unwrap(), 0).unwrap()[0];
+    assert!(edge[0] < 26. && pose.touches([edge[0] + 0.1, edge[1]]));
+    assert!(!pose.touches([edge[0] - 0.1, edge[1]]));
+}
+
+#[test]
+fn erase_only_where_the_pressure_adjusted_edge_meets_the_eraser_or_remove_the_whole_line() {
+    let (mut e, _) = setup();
+    let mut cache = Cache::default();
+    let f = evaluate(e.project(), FIRST, 0.0.into(), &mut cache).unwrap();
+    let pose = Pose::new(e.project(), f, OBJ).unwrap();
+    let op = pose
+        .append(
+            e.project().item(PAINT).unwrap(),
+            &[[26., 32.], [38., 32.]],
+            &[0.5, 0.5],
+            Pen {
+                width: 16.,
+                ..pen()
+            },
+        )
+        .unwrap();
+    e.manual(vec![op]).unwrap();
+    let item = e.project().item(PAINT).unwrap();
+    assert!(
+        pose.erase(item, &[[32., 37.2]], 1., false)
+            .unwrap()
+            .is_none()
+    );
+    let touch = [[32., 36.5]];
+    let partial = pose.erase(item, &touch, 1., false).unwrap().unwrap();
+    let whole = pose.erase(item, &touch, 1., true).unwrap().unwrap();
+    e.manual(vec![partial]).unwrap();
+    let item = e.project().item(PAINT).unwrap();
+    assert!(pose.outline(item, 0).unwrap().last().unwrap()[0] < 32.);
+    assert!(pose.outline(item, 1).unwrap()[0][0] > 32.);
+    e.undo();
+    e.manual(vec![whole]).unwrap();
+    assert!(
+        pose.pick(e.project().item(PAINT).unwrap(), [26., 32.])
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn keep_the_full_brush_width_when_recolouring_a_surface_mark() {
+    let (mut e, s) = setup();
+    let wide = Pen {
+        width: 500.,
+        ..pen()
+    };
+    let op = append(
+        &s,
+        e.project().item(PAINT).unwrap(),
+        (64, 64),
+        &[[32., 32.]],
+        wide,
+    )
+    .unwrap();
+    e.manual(vec![op]).unwrap();
+    let item = e.project().item(PAINT).unwrap();
+    let mut brush = style(item, 0).unwrap();
+    brush.color = [20, 30, 40, 255];
+    let op = restyle(item, 0, brush).unwrap();
+    e.manual(vec![op]).unwrap();
+    assert_eq!(
+        style(e.project().item(PAINT).unwrap(), 0).unwrap().width,
+        500.
+    );
+}
