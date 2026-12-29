@@ -134,7 +134,8 @@ fn only_the_chosen_example_joins_the_shelf_while_drawing_and_exporting() {
     });
     assert_eq!(doc(&h).editor.project().items(Kind::Reference).count(), 0);
     record_words(&h, &shots, "results");
-    h.get_by_label("公式ページを確認できません");
+    assert_eq!(h.query_all_by_label("架空の灯り").count(), 0);
+    h.get_by_label("公式ページ　架空の縞屋根");
     assert_eq!(h.query_all_by_label("棚に入れる").count(), 2);
     for (w, height) in [(1280., 800.), (860., 600.)] {
         h.set_size(vec2(w, height));
@@ -144,6 +145,9 @@ fn only_the_chosen_example_joins_the_shelf_while_drawing_and_exporting() {
         settle(&mut h, "Codex でWeb検索", bounds, |h| {
             h.get_by_label("Codex でWeb検索").rect()
         });
+        // www. へ転送された候補の絵から、どちらの幅でも出所を開ける。
+        assert!(bounds.contains_rect(h.get_by_label("公式ページ　架空の縞屋根").rect()));
+        assert_eq!(h.query_all_by_label("公式ページ　架空の紙の橋").count(), 0);
         assert!(bounds.contains_rect(h.query_all_by_label("棚に入れる").next().unwrap().rect()));
         drain(&h);
         h.render()
@@ -185,8 +189,15 @@ fn only_the_chosen_example_joins_the_shelf_while_drawing_and_exporting() {
         item.values["insight"],
         Value::Text("隙間を細くして遠くを暗くする".into())
     );
-    assert!(storage::clips::clip_id(&saved, item).is_some());
-    assert!(item.link("asset").is_none());
+    let clip = storage::clips::clip_id(&saved, item).unwrap();
+    let (shelf_image, _) = storage::clips::preview_source(&clip).unwrap();
+    let file = saved.asset_file(item.link("asset").unwrap()).unwrap();
+    let img = image::open(file.path()).unwrap().into_rgba8();
+    assert_eq!(image::open(shelf_image).unwrap().into_rgba8(), img);
+    assert_ne!(
+        img.get_pixel(0, 0),
+        img.get_pixel(img.width() / 2, img.height() / 2)
+    );
     h.state_mut().doc = None;
     h.state_mut().open(dir.clone());
     wait(&mut h, |s| s.doc.is_some());
@@ -194,6 +205,7 @@ fn only_the_chosen_example_joins_the_shelf_while_drawing_and_exporting() {
     click(&mut h, "別分野の例を探す");
     record_words(&h, &shots, "reopened");
     h.get_by_label("棚にあります");
+    assert_eq!(h.query_all_by_label("公式ページ　架空の縞屋根").count(), 0);
     h.get_by_label("架空の紙の橋");
     assert_eq!(fake.calls.load(Ordering::SeqCst), 1);
     click(&mut h, "「別分野の例を探す」を閉じる");

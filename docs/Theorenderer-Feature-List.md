@@ -121,7 +121,7 @@
 | 109 | 資料と作品の配色や構図を測る | 出来る | 資料 | [資料](../crates/app/src/ui/tests/references.rs) |
 | 110 | 動きの間と速さを比べる | 出来る | 資料 | [資料](../crates/app/src/ui/tests/references.rs) |
 | 111 | 手持ちから似た例や反例を探す | 出来る | 資料 | [資料](../crates/app/src/ui/tests/references.rs) |
-| 112 | 頼んだときだけ別分野の例を外から探す | 一部。CodexがWebで探した候補から選び、出所と理由を添えて棚に入れる。本物のCodexでの確認が残る | AIに頼む → 別分野の例を探す | [偽の返事で選択、再読込、書き出し](../crates/app/src/ui/tests/research.rs) |
+| 112 | 頼んだときだけ別分野の例を外から探す | 一部。公式ページを確認できた例を紹介画像で見比べ、出所と理由と一緒に棚に入れる。本物のCodexでの確認が残る | AIに頼む → 別分野の例を探す | [偽の返事で選択、再読込、書き出し](../crates/app/src/ui/tests/research.rs) |
 | 113 | 好きと今回使うものを分ける | 出来る | 資料 | [資料](../crates/app/src/ui/tests/references.rs) |
 | 114 | 先に自分の言葉で理由を残す | 出来る | 資料 | [資料](../crates/app/src/ui/tests/references.rs) |
 | 115 | 好きな一要素を別案で試す | 出来る | 資料 | [資料](../crates/app/src/ui/tests/references.rs) |
