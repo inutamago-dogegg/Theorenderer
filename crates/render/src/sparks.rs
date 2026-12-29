@@ -1,6 +1,6 @@
 use super::*;
 use std::io::Read;
-use theo_core::{Frame, Kind, Value, sparks};
+use theo_core::{Frame, Kind, sparks};
 
 pub(super) fn prepare(p: &Project, stage: Id, f: &Frame) -> Result<Option<Project>> {
     let (w, h) = p.size();

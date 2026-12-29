@@ -212,7 +212,7 @@ impl Settings {
                 r.start = r.start.min(prefix);
                 r.end = if r.end >= a { r.end - a + b } else { b };
             }
-            !r.is_empty()
+            r.start < r.end
         });
         self.source = next.into();
         Ok(())
