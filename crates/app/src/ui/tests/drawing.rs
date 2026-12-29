@@ -2804,7 +2804,6 @@ fn draw_on_blank_attach_to_ball_release_undo_and_export() {
 }
 
 #[test]
-<<<<<<< HEAD
 fn gradient_sky_reopens_and_exports_the_keyed_colors() {
     use theo_core::{Key as Point, Op};
     let mut h = ready();
@@ -2866,7 +2865,9 @@ fn gradient_sky_reopens_and_exports_the_keyed_colors() {
     assert!(low[0] > 240 && low[2] < 10);
     let later = export(1.);
     assert!(later.get_pixel(160, 199)[1] > 240 && later.get_pixel(160, 199)[0] < 10);
-=======
+}
+
+#[test]
 fn painted_materials_follow_the_ball_and_survive_png_export() {
     use theo_core::{Id as Obj, Kind, Op};
     let path = root();
@@ -2960,5 +2961,4 @@ fn painted_materials_follow_the_ball_and_survive_png_export() {
             .into_raw()
             == moved
     );
->>>>>>> origin/claude/theorenderer-relief
 }

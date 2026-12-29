@@ -304,16 +304,31 @@ impl Doc {
                 self.error = "絵を開けません。画像を確認してください。".into();
                 return true;
             };
-            let thumb = img.thumbnail(800, 480).into_rgba8();
+            let image = img.into_rgba8();
+            let scale = (800. / image.width() as f64)
+                .min(480. / image.height() as f64)
+                .min(1.);
+            let size = [image.width(), image.height()]
+                .map(|n| ((n as f64 * scale).round() as u32).max(1));
+            let thumb = match crate::ui::export::resize(
+                image.as_raw().clone(),
+                image.dimensions(),
+                size.into(),
+            ) {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    self.error = e.to_string();
+                    return true;
+                }
+            };
             let texture = ui.ctx().load_texture(
                 "sheet",
                 ColorImage::from_rgba_unmultiplied(
-                    [thumb.width() as usize, thumb.height() as usize],
-                    thumb.as_raw(),
+                    size.map(|n| n as usize),
+                    &thumb,
                 ),
                 TextureOptions::LINEAR,
             );
-            let image = img.into_rgba8();
             self.state.drawing.sheet = Some(Sheet {
                 anchor: l.uid(),
                 grid: guess(&image),
