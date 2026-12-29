@@ -502,7 +502,7 @@ impl Studio {
                 for (title, words) in [
                     ("色", "明るい色 暗い色 枠の中を二色にする RGBA"),
                     ("形の細部", "細部の量"),
-                    ("姿勢", "姿勢の控え"),
+                    ("ポーズ", "ポーズの控え"),
                     ("その他", "物の設定"),
                 ] {
                     add(ObjectSection(title), title, "", words);

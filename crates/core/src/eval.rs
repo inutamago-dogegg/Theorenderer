@@ -1,7 +1,7 @@
 pub mod dynamics;
 mod plan;
 use super::*;
-use fields::{fields_for, inherit, lookup};
+use fields::{fields_for, inherit, lookup, wire_scale};
 pub(crate) use plan::Plan;
 use plan::{base, op};
 use std::collections::{BTreeMap as Map, BTreeSet as Set};
@@ -550,6 +550,9 @@ impl Work<'_> {
         let mut r = self.lower(a)?;
         if let Some((id, from)) = self.plan.wires.get(a) {
             r.value = self.get(from)?;
+            if let Value::Number(x) = &mut r.value {
+                *x *= wire_scale(a) / wire_scale(from);
+            }
             r.source = Source::Wire(*id, from.clone());
             for s in &mut r.steps {
                 s.active = false
@@ -710,7 +713,14 @@ impl Work<'_> {
                 };
                 offset + v * noise
             }
-            "base" => return Ok(self.lower(i.address("target")?)?.value),
+            "base" => {
+                let a = i.address("target")?;
+                let v = self.lower(a)?.value;
+                match v {
+                    Value::Number(x) => x / wire_scale(a),
+                    _ => return Ok(v),
+                }
+            }
             _ => return Err(INVALID),
         };
         Ok(Value::Number(x))

@@ -144,7 +144,7 @@ pub(super) fn fields(m: &mut Fields) {
             num(Node, "length", "長さ", "m", 1.5).range(0.001, 100.),
             field(Node, "seed", "乱数の種", Type::Int).default_value(Value::Int(0)),
             num(Node, "input", "入力", "", 0.),
-            num(Node, "other", "右", "", 0.),
+            num(Node, "other", "二つ目の値", "", 0.),
             num(Node, "x", "横位置", "", 0.),
             num(Node, "y", "縦位置", "", 0.),
             field(Node, "bake", "固定した動き", Type::Points),

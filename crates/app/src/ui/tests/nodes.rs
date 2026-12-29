@@ -1573,7 +1573,7 @@ fn nodes_layer_opacity_preview_and_return() {
         Op::Create(
             Item::new(node, Some(FIRST))
                 .with("op", Value::Choice("constant".into()))
-                .with("input", Value::Number(100.)),
+                .with("input", Value::Number(0.4)),
         ),
         Op::Create(
             Item::new(wire, Some(FIRST))
@@ -1588,16 +1588,16 @@ fn nodes_layer_opacity_preview_and_return() {
             .unwrap()
             .value
     };
-    assert_eq!(read(d), Value::Number(100.));
+    assert_eq!(read(d), Value::Number(102.));
     let edit = Op::Set(a.clone(), Value::Number(120.));
     assert!(waves::correct(d, std::slice::from_ref(&edit), true));
     assert_eq!(read(d), Value::Number(120.));
     d.cancel();
-    assert_eq!(read(d), Value::Number(100.));
+    assert_eq!(read(d), Value::Number(102.));
     assert!(waves::correct(d, &[edit], false));
     assert_eq!(read(d), Value::Number(120.));
     d.history(true);
-    assert_eq!(read(d), Value::Number(100.));
+    assert_eq!(read(d), Value::Number(102.));
     h.run_steps(6);
     click(&mut h, "選択したレイヤーを編集");
     click(&mut h, "計算を見る");
@@ -1609,7 +1609,7 @@ fn nodes_layer_opacity_preview_and_return() {
     ctrl(&mut h, Key::Z);
     assert_eq!(
         read(h.state_mut().doc.as_mut().unwrap()),
-        Value::Number(100.)
+        Value::Number(102.)
     );
 }
 
@@ -1942,7 +1942,7 @@ fn nodes_inspect_from_blank_to_export() {
         Op::Create(
             Item::new(start, Some(FIRST))
                 .with("op", Value::Choice("constant".into()))
-                .with("input", Value::Number(192.))
+                .with("input", Value::Number(0.8))
                 .with("x", Value::Number(-240.)),
         ),
         Op::Create(
@@ -1962,7 +1962,7 @@ fn nodes_inspect_from_blank_to_export() {
     let point = doc(&h).state.nodes.first_output.unwrap();
     h.hover_at(point);
     h.step();
-    h.get_by_label("192");
+    h.get_by_label("0.8");
     click(&mut h, "留める");
     h.hover_at(pos2(10., 10.));
     h.step();
