@@ -67,8 +67,7 @@ pub(super) fn place(d: &mut Doc, input: incoming::Input, _: Pos2) {
     match input {
         incoming::Input::Asset(id) => {
             let Some(dim) = p.asset_file(id).ok().and_then(art::dimensions) else {
-                d.error =
-                    "写真を開けませんでした。絵はそのままです。PNGかJPEGを選んでください。".into();
+                d.error = "写真を開けません。PNGかJPEGを選んでください。".into();
                 return;
             };
             d.apply_ops(vec![Op::Layer(
@@ -81,19 +80,32 @@ pub(super) fn place(d: &mut Doc, input: incoming::Input, _: Pos2) {
             let root = d.path.clone();
             let id = p.next_id(Kind::Asset);
             d.draw_tool("選択");
-            d.start_job("写真の貼り付け",move |_|{
- static NEXT:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
- let path=root.join(format!(".paste-{}-{}.png",std::process::id(),NEXT.fetch_add(1,std::sync::atomic::Ordering::Relaxed)));
- let [width, height] = img.resolution();
- let dim = (width as u32, height as u32);
- let rgba: Vec<_> = img.pixels().iter().flat_map(|p| p.to_srgba_unmultiplied()).collect();
- let error="写真を貼り付けられませんでした。絵はそのままです。保存先の空きを確認してください。";
- art::encode(&path,dim.0,dim.1,&rgba).map_err(|_|error.to_owned())?;
- let item=Item::new(id,None).with("type",Value::Choice("image".into())).with("name",Value::Text("貼り付けた写真.png".into()));
- let op=storage::import_asset(&root,&path,item).and_then(|task|task.finish());
- let _=std::fs::remove_file(path);
- Ok(vec![op.map_err(|_|error.to_owned())?,Op::Layer(Box::new(picture(layer,id,size,dim)),index+1)])
- });
+            d.start_job("写真の貼り付け", move |_| {
+                static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                let path = root.join(format!(
+                    ".paste-{}-{}.png",
+                    std::process::id(),
+                    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                ));
+                let [width, height] = img.resolution();
+                let dim = (width as u32, height as u32);
+                let rgba: Vec<_> = img
+                    .pixels()
+                    .iter()
+                    .flat_map(|p| p.to_srgba_unmultiplied())
+                    .collect();
+                let error = "写真の貼り付けに失敗しました。";
+                art::encode(&path, dim.0, dim.1, &rgba).map_err(|_| error.to_owned())?;
+                let item = Item::new(id, None)
+                    .with("type", Value::Choice("image".into()))
+                    .with("name", Value::Text("貼り付けた写真.png".into()));
+                let op = storage::import_asset(&root, &path, item).and_then(|task| task.finish());
+                let _ = std::fs::remove_file(path);
+                Ok(vec![
+                    op.map_err(|_| error.to_owned())?,
+                    Op::Layer(Box::new(picture(layer, id, size, dim)), index + 1),
+                ])
+            });
         }
         _ => {}
     }
@@ -168,7 +180,7 @@ fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
     let (mut font, mut align) = text_choices(v);
     if !font.is_empty() && !art::fonts().any(|n| n == font) {
         ui.label(format!(
-            "「{font}」が見つかりません。原文を残し、{}で表示しています。",
+            "「{font}」の代わりに{}で表示中",
             face_label(art::fallback())
         ));
     }
@@ -176,7 +188,7 @@ fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
     ComboBox::from_id_salt("face")
         .width(ui.available_width())
         .selected_text(if font.is_empty() {
-            "使える書体がありません"
+            "書体を読み込めません"
         } else {
             face_label(&font)
         })

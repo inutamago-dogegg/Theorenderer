@@ -1,9 +1,9 @@
 use super::*;
 use std::{path::Path, sync::mpsc};
-const DUP: &str = "同じ名前のフォルダがあります。別の作品名を入力してください。";
-const MISSING: &str = "保存先が見つかりません。別のフォルダを選んでください。";
-const BAD: &str = "ここには保存できません。書き込めるフォルダを選んでください。";
-const LARGE: &str = "この環境で作成できるサイズを超えています。幅か高さを小さくしてください。";
+const DUP: &str = "同じ名前のフォルダがあります。作品名を変えてください。";
+const MISSING: &str = "保存先が見つかりません。";
+const BAD: &str = "ここには保存できません。";
+const LARGE: &str = "作品が大きすぎます。幅か高さを小さくしてください。";
 pub(super) fn folder_name(name: &str) -> String {
     let mut s: String = name
         .chars()
@@ -318,9 +318,6 @@ impl Studio {
             self.form.submit = false;
             self.inspect(false);
         }
-        if self.name.trim().is_empty() {
-            ui.colored_label(RED, "作品名を入力してください。");
-        }
         if self.form.duplicate {
             ui.horizontal(|ui| {
                 ui.colored_label(
@@ -460,13 +457,17 @@ impl Studio {
                 + 30.)
                 .max(110.);
             ui.add_space((w - button - 96.).max(0.));
-            let b = ui.add_sized(
-                [button, 30.],
-                Button::new(RichText::new(&action).color(Color32::WHITE)).fill(RED),
-            );
+            let b = ui
+                .add_enabled_ui(!self.name.trim().is_empty(), |ui| {
+                    ui.add_sized(
+                        [button, 30.],
+                        Button::new(RichText::new(&action).color(Color32::WHITE)).fill(RED),
+                    )
+                })
+                .inner;
             #[cfg(feature = "replay")]
             replay::mark(&action, &b);
-            if b.clicked() || submit {
+            if b.clicked() || (submit && !self.name.trim().is_empty()) {
                 self.form.submit = true;
             }
             if ui

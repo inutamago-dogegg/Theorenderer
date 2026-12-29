@@ -265,9 +265,6 @@ impl State {
             return;
         };
         let Some(v) = p.variant(id).ok().filter(|_| ids.contains(&id)) else {
-            if d.editor.project().variant(id).is_err() || p.variant(id).is_ok() {
-                ui.label("この案はありません。別の案を選ぶか、削除を元に戻してください。");
-            }
             show_original(ui);
             return;
         };
@@ -357,16 +354,16 @@ impl State {
             return;
         }
         ui.add_space(6.);
-        ui.columns(2, |cols| {
-            ScrollArea::vertical()
-                .id_salt("edit")
-                .show(&mut cols[0], |ui| {
-                    if editable {
-                        self.edit(d, ui, id, &right, stage)
-                    }
-                });
-            self.changes(d, &mut cols[1], &p, &right, id);
-        });
+        if editable {
+            ui.columns(2, |cols| {
+                ScrollArea::vertical()
+                    .id_salt("edit")
+                    .show(&mut cols[0], |ui| self.edit(d, ui, id, &right, stage));
+                self.changes(d, &mut cols[1], &p, &right, id);
+            });
+        } else {
+            self.changes(d, ui, &p, &right, id);
+        }
     }
 }
 fn revise(d: &mut Doc, id: Object, op: Op) {
@@ -406,7 +403,7 @@ impl State {
                 });
         });
         if p.fixed().contains(&target) || d.editor.project().fixed().contains(&target) {
-            ui.label("固定されています。ほかの物を選んでください。");
+            ui.label("固定中");
             return;
         }
         let dragging = ui.input(|i| i.pointer.primary_down());
@@ -806,9 +803,9 @@ impl State {
                     d.changed();
                     self.picks.clear();
                     self.focus = None;
-                    d.status = "本編に採りました。".into();
+                    d.status.clear();
                 }
-                Err(e) => d.error = format!("本編と案はそのままです。{e}"),
+                Err(e) => d.error = e.to_string(),
             }
         }
     }

@@ -55,6 +55,26 @@ pub fn parse(text: &str) -> Checked<Reply> {
     }
     Ok(Reply(e.edits))
 }
+/// 書きかけの返事から、書き終わった変更だけを取り出して閉じる。一つも無ければ None。
+pub fn arrived(text: &str) -> Option<(usize, String)> {
+    let (_, rest) = text.split_once("\"edits\"")?;
+    let rest = rest.trim_start().strip_prefix(':')?;
+    let mut rest = rest.trim_start().strip_prefix('[')?;
+    let mut edits = Vec::new();
+    loop {
+        let mut next = serde_json::Deserializer::from_str(rest).into_iter::<Json>();
+        let Some(Ok(edit @ Json::Object(_))) = next.next() else {
+            break;
+        };
+        edits.push(edit);
+        rest = rest[next.byte_offset()..].trim_start();
+        let Some(after) = rest.strip_prefix(',') else {
+            break;
+        };
+        rest = after;
+    }
+    (!edits.is_empty()).then(|| (edits.len(), json!({ "edits": edits }).to_string()))
+}
 #[derive(Debug)]
 pub struct ReviewOnly {
     pub index: usize,

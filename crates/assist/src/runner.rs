@@ -179,7 +179,7 @@ pub fn reopen(path: &Path) -> Result<Answer, Failure> {
                     .filter(|s| !s.is_empty())
                     .ok_or(Failure::Interrupted)?
             } else {
-                kept.part
+                arrived(&kept.part).map_or(kept.part, |(_, whole)| whole)
             };
             Ok(Answer {
                 thread: kept.conversation.or(kept.note),

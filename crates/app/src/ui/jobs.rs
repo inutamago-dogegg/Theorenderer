@@ -125,11 +125,7 @@ impl Doc {
                 progress,
                 result,
             }),
-            Err(e) => {
-                self.error = format!(
-                    "「{name}」を開始できません。{e}。作品は変わっていません。もう一度お試しください。"
-                )
-            }
+            Err(e) => self.error = format!("「{name}」を開始できません。{e}"),
         }
     }
     pub(super) fn poll_jobs(&mut self, ctx: &Context) {
@@ -153,9 +149,7 @@ impl Doc {
             let name = job.progress.status.lock().unwrap().0.clone();
             match result {
                 Ok(_) if job.project_id != self.editor.project().project_id => {
-                    self.error = format!(
-                        "「{name}」の結果は別の作品のため反映できません。今の作品は変わっていません。元の作品でやり直してください。"
-                    )
+                    self.error = format!("「{name}」の反映に失敗しました。別の作品を開いています。")
                 }
                 Ok(mut ops) => {
                     // 同時に始めた取り込みでも、確定の順に未使用の番号を割り当てる。
@@ -192,18 +186,10 @@ impl Doc {
                                 run(self, incoming::Input::Asset(id), pos)
                             }
                         }
-                        Err(e) => {
-                            self.error = format!(
-                                "「{name}」の結果を反映できません。{e}。編集は残っています。対象を確認してもう一度実行してください。"
-                            )
-                        }
+                        Err(e) => self.error = format!("「{name}」の反映に失敗しました。{e}"),
                     }
                 }
-                Err(e) => {
-                    self.error = format!(
-                        "「{name}」に失敗しました。{e}。作品は変わっていません。もう一度お試しください。"
-                    )
-                }
+                Err(e) => self.error = format!("「{name}」に失敗しました。{e}"),
             }
         }
     }

@@ -128,6 +128,11 @@ fn compare_flow() {
     assert!(!doc(&h).state.compare.highlighted());
     assert!(h.query_by_label("レイヤー1　表示　オン → オフ").is_none());
     assert!(
+        h.get_by_label("この案を全部採る")
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert!(
         doc(&h)
             .editor
             .project()
@@ -251,7 +256,7 @@ fn compare_flow() {
     h.run_steps(3);
     click(&mut h, "案を捨てる");
     assert!(doc(&h).editor.project().variant(id).is_err());
-    h.get_by_label("この案はありません。別の案を選ぶか、削除を元に戻してください。");
+    assert!(h.query_by_label("案の名前").is_none());
     ctrl(&mut h, Key::Z);
     assert!(doc(&h).editor.project().variant(id).is_ok());
     click(&mut h, "レイヤー1　不透明度　100% → 60%");

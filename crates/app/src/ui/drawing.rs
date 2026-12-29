@@ -151,14 +151,14 @@ impl Doc {
                     return;
                 };
                 match result {
-                            Ok(frame) => {
-                                let i = 4 * (y as usize * w as usize + x as usize);
-                                if frame[i + 3] != 0 {
-                                    self.use_sample([frame[i], frame[i + 1], frame[i + 2]]);
-                                }
-                            }
-                            Err(_) => self.error = "色を拾えませんでした。今の色は残っています。絵が表示されてからもう一度押してください。".into(),
+                    Ok(frame) => {
+                        let i = 4 * (y as usize * w as usize + x as usize);
+                        if frame[i + 3] != 0 {
+                            self.use_sample([frame[i], frame[i + 1], frame[i + 2]]);
                         }
+                    }
+                    Err(_) => self.error = "色を拾えませんでした。".into(),
+                }
             }
         }
     }
@@ -466,12 +466,6 @@ impl Doc {
     }
     pub(super) fn drawing_properties(&mut self, ui: &mut Ui) -> bool {
         if self.entering_title() {
-            let key = bindings::label(ui.ctx(), "finish-text");
-            ui.label(if key.is_empty() {
-                "Esc で取り消し".into()
-            } else {
-                format!("{key} で決定\nEsc で取り消し")
-            });
             return true;
         }
         let layer = &self.displayed().layers()[self.selected_index()];
@@ -709,7 +703,7 @@ impl Doc {
                 .cloned();
             if let Some(item) = paint {
                 if item.values.get("detached") == Some(&Value::Bool(true)) {
-                    self.error = "絵は残っています。「付け直す」で立体を選んでください。".into();
+                    self.error = "絵を付け直す立体を選んでください。".into();
                     return true;
                 }
                 if !render::scene::surface::same_view(p, &item) {
@@ -719,8 +713,7 @@ impl Doc {
                         || p.layers()[self.selected_index()].fixed
                         || !p.layers()[self.selected_index()].visible
                     {
-                        self.error =
-                            "描いた向きに戻すか、「付け直す」で場所を選んでください。".into();
+                        self.error = "描いた向きに戻すか、絵を付け直してください。".into();
                         return true;
                     }
                     let zoom = image.width() / p.size().0 as f32;
@@ -743,7 +736,7 @@ impl Doc {
             && matches!(self.state.drawing.mode, "" | "grid")
         {
             if project.workspace.brush.erase {
-                self.error = "写真や文字は消しゴムで消せません。元の絵は残っています。描いたレイヤーを選んでください。".into();
+                self.error = "線を描いたレイヤーを選んでください。".into();
                 return true;
             }
             self.add_layer();
@@ -755,7 +748,7 @@ impl Doc {
             && matches!(self.state.drawing.mode, "" | "grid")
         {
             if project.workspace.brush.erase {
-                self.error = "文字は「文字を直す」で編集できます。文字は残っています。".into();
+                self.error = "「文字を直す」を選んでください。".into();
                 return true;
             }
             self.add_layer();
@@ -812,11 +805,11 @@ impl Doc {
         }
         if pressed {
             if layer.content == Content::Scene3D && brush.erase {
-                self.error = "消したい線のレイヤーを選んでください。".into();
+                self.error = "線を描いたレイヤーを選んでください。".into();
                 return true;
             }
             if layer.fixed || !layer.visible {
-                self.error = "表示中の固定していないレイヤーを選んでください。".into();
+                self.error = "表示中で固定していないレイヤーを選んでください。".into();
                 return true;
             }
             let mut list = lines.cloned().unwrap_or_default();

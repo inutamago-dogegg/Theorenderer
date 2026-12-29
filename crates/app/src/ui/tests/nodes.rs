@@ -284,12 +284,28 @@ fn nodes_function_and_fade() {
                         .unwrap(),
                     initial
                 );
-                let _=h.get_by_label("2行目　数、x、sin、cos、abs、frac、saturate のいずれかを書いてください。絵はそのままです。下書きはこの画面に残ります。");
+                assert_eq!(
+                    h.state().state.nodes.drafts.get(&id).map(String::as_str),
+                    Some(code)
+                );
+                assert!(h.get_by_label("絵に反映").accesskit_node().is_disabled());
                 for label in ["値", "効果"] {
                     h.get_by_label(label).click();
                     h.run_steps(4);
                 }
-                let _ = h.get_by_label("2行目　数、x、sin、cos、abs、frac、saturate のいずれかを書いてください。絵はそのままです。下書きはこの画面に残ります。");
+                assert_eq!(
+                    h.state().state.nodes.drafts.get(&id).map(String::as_str),
+                    Some(code)
+                );
+                assert!(h.get_by_label("絵に反映").accesskit_node().is_disabled());
+                assert_eq!(
+                    h.state()
+                        .editor
+                        .project()
+                        .read_value(&id.at("source"))
+                        .unwrap(),
+                    initial
+                );
                 let f = h.state().state.nodes.cache.last().unwrap();
                 assert_eq!(f.values[&usage.at("strength")].value, Value::Number(0.5));
                 h.render()

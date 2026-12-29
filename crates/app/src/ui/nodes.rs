@@ -75,7 +75,7 @@ pub(super) struct State {
     rect: Option<Rect>,
     purpose: usize,
     views: Map<usize, purpose::View>,
-    drafts: Map<KeyId, String>,
+    pub(super) drafts: Map<KeyId, String>,
     shaders: Map<KeyId, hand::Draft>,
     checking: Option<purpose::Check>,
     baking: Option<dynamics::Job>,
@@ -402,7 +402,7 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
         }
     } else {
         playing = false;
-        ui.label("計算できません。元の絵は残っています。時刻や値の範囲を見直してください。");
+        ui.label("この時刻の計算に失敗しました。");
         if action(ui, "先頭へ") {
             seek = Some(0.)
         }
@@ -432,11 +432,7 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
                 s.message.clear();
                 d.changed()
             }
-            Err(_) => {
-                s.message =
-                    "変更できません。元の配線を残しました。循環や値の範囲を確かめてください。"
-                        .into()
-            }
+            Err(_) => s.message = "計算の変更に失敗しました。".into(),
         }
         ui.ctx().request_repaint();
     }
@@ -622,7 +618,7 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
                 return;
             }
             if p.fixed().contains(&id) {
-                ui.label("固定されています。固定を外すと並べ方を変えられます。");
+                ui.label("固定中");
                 return;
             }
             let mut cache = theo_core::Cache::default();
@@ -630,7 +626,7 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
                 theo_core::evaluate(p, p.selected_stage(), p.workspace.time.into(), &mut cache)
             else {
                 ui.label(
-                    "並びを計算できません。作品は残っています。元に戻して値を確認してください。",
+                    "並びの計算に失敗しました。",
                 );
                 return;
             };
@@ -814,13 +810,13 @@ pub(super) fn height(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
                 let wave = p.read_value(&node.at("op")) == Ok(Value::Choice("wave".into()));
                 ui.horizontal_wrapped(|ui| {
                     ui.label(if adjusted && !p.keys(&target).is_empty() {
-                        "キーの動きと手直しは残ります"
+                        "解除後　キーの動き＋手直し"
                     } else if adjusted {
-                        "元の高さに手直しを残します"
+                        "解除後　元の高さ＋手直し"
                     } else if p.keys(&target).is_empty() {
-                        "元の高さに戻ります"
+                        "解除後　元の高さ"
                     } else {
-                        "キーの動きに戻ります"
+                        "解除後　キーの動き"
                     });
                     if ui
                         .button(if wave {

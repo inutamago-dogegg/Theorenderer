@@ -284,7 +284,7 @@ impl Pictures {
                 } else if !past {
                     "絵を表示できません。別の案を選んでください。"
                 } else {
-                    "絵を表示できません。今の絵はそのままです。"
+                    "絵を表示できません。"
                 },
                 FontId::proportional(15.),
                 WHITE,

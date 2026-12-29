@@ -109,25 +109,8 @@ impl Doc {
                 }
             }
         }
-        if scene && (detached || matches!(self.state.drawing.mode, "surface" | "pin" | "reattach"))
-        {
-            ui.horizontal_wrapped(|ui| {
-                match self.state.drawing.mode {
-                    "surface" => {
-                        ui.label("描きたい面をなぞる");
-                    }
-                    "pin" => {
-                        ui.label("目印を置く点をクリック");
-                    }
-                    _ => {}
-                }
-                if detached {
-                    ui.label("形が変わりました。描いた絵は残っています。");
-                }
-                if self.state.drawing.mode == "reattach" {
-                    ui.label("新しい形の上で描き始めの点をクリック");
-                }
-            });
+        if scene && detached {
+            ui.label("描いた絵が立体から外れています。");
         }
     }
     fn add_detail(&mut self, target: Obj, vector: bool) {
@@ -162,13 +145,12 @@ impl Doc {
         let stage = p.selected_stage();
         let mut cache = theo_core::Cache::default();
         let f = theo_core::evaluate(p, stage, p.workspace.time.into(), &mut cache)?;
-        let scene =
-            surface::scene(p, f).map_err(|_| "立体を読み込めません。素材を確認してください。")?;
+        let scene = surface::scene(p, f).map_err(|_| "立体を読み込めません。")?;
         let (w, h) = p.size();
         let id = scene
             .pick(xy[0] as f32 / w as f32, xy[1] as f32 / h as f32)
-            .ok_or("立体の上を選んでください。")?;
-        let mut view = surface::capture(&scene, f, id).ok_or("立体の上を選んでください。")?;
+            .ok_or("立体の面を選び直してください。")?;
+        let mut view = surface::capture(&scene, f, id).ok_or("立体の面を選び直してください。")?;
         let mode = self.state.drawing.mode;
         let old = if mode == "reattach" {
             Some(
