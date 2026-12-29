@@ -451,6 +451,7 @@ impl Doc {
             self.add_drawing_layer(!is_vec);
             ui.close();
         }
+        self.panel_menu(ui);
         self.spark_menu(ui);
         self.place_photo_button(ui);
         self.part_add(ui);

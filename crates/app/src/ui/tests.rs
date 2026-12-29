@@ -306,6 +306,7 @@ mod look;
 mod motion;
 mod nodes;
 mod p0;
+mod panels;
 mod past;
 mod psd;
 mod references;

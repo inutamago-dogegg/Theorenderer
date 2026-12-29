@@ -635,7 +635,7 @@ impl Doc {
         let Ok(layer) = self.editor.project().layer(id) else {
             return;
         };
-        if layer.fixed || layer.content != Content::Text {
+        if layer.fixed || super::super::panels::active(layer) || layer.content != Content::Text {
             return;
         }
         let text = string(&layer.values, "text");
@@ -713,7 +713,10 @@ impl Doc {
     }
     pub(in crate::ui) fn letter_choices(&self, out: &mut commands::Choices) {
         let l = &self.editor.project().layers()[self.selected_index()];
-        if l.fixed || !matches!(l.content, Content::Text | Content::Image) {
+        if l.fixed
+            || super::super::panels::active(l)
+            || !matches!(l.content, Content::Text | Content::Image)
+        {
             return;
         }
         let id = l.uid();
@@ -1289,6 +1292,7 @@ impl Doc {
             return false;
         }
         if layer.content == Content::Text
+            && !super::super::panels::active(layer)
             && layer.visible
             && !layer.fixed
             && matches!(mode, "文字" | "選択")
@@ -1436,7 +1440,12 @@ impl Doc {
                         )
                     } else {
                         let s = num(&layer.values, "size", 58.) as f32;
-                        vec2(s * string(&layer.values, "text").chars().count() as f32, s)
+                        let word = if super::super::panels::active(layer) {
+                            art::panel_number(&layer.values)
+                        } else {
+                            string(&layer.values, "text")
+                        };
+                        vec2(s * word.chars().count() as f32, s)
                     };
                     ui.painter().rect_stroke(
                         Rect::from_min_size(at, extent * zoom),

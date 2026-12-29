@@ -796,7 +796,7 @@ pub(super) fn activate(d: &mut Doc, mode: usize) {
     }
 }
 pub(super) fn add_menu(d: &mut Doc, ui: &mut Ui) {
-    let button = ui.button("追加").on_hover_text("立体を追加");
+    let button = ui.button("追加").on_hover_text("立体・画面表示を追加");
     Popup::menu(&button)
         .id(Id::unique("scene-add"))
         .show(|ui| menu(d, ui, None));
@@ -1588,6 +1588,9 @@ fn menu(d: &mut Doc, ui: &mut Ui, old: Option<Obj>) {
         }
     });
     ui.separator();
+    if old.is_none() {
+        d.panel_menu(ui);
+    }
     ui.add(TextEdit::singleline(&mut d.state.scene.search).hint_text("名前・分類で検索"));
     ScrollArea::vertical().max_height(320.).show(ui, |ui| {
         let mut cat = "";
