@@ -380,8 +380,8 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) -> bool
                             ui.ctx().accesskit_node_builder(response.id, |n| {
                                 n.set_label("書き出しの終わり")
                             });
-                            let fps =
-                                ui.add(DragValue::new(&mut opt.fps).range(1..=120).suffix(" 枚/秒"));
+                            let fps = ui
+                                .add(DragValue::new(&mut opt.fps).range(1..=120).suffix(" 枚/秒"));
                             ui.ctx()
                                 .accesskit_node_builder(fps.id, |n| n.set_label("1秒あたりの枚数"));
                         });
