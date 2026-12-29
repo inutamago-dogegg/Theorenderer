@@ -4,6 +4,8 @@ use std::collections::{BTreeMap as Map, BTreeSet as Set};
 use theo_core::{Addr, Id as KeyId, Item, Kind as K, Op, Value as V, fields::lookup};
 mod controls;
 mod letters;
+#[cfg(test)]
+mod settings_tests;
 pub(super) use letters::delay_band;
 pub(super) use letters::delay_node;
 mod direct;
@@ -15,12 +17,14 @@ mod canvas;
 mod dynamics;
 mod gate;
 mod hand;
+#[cfg(test)]
+pub(super) use hand::save_by_typing;
 mod purpose;
 pub(super) fn tab() -> doc::Tab {
     doc::Tab::Extra("nodes.graph".into())
 }
 pub(super) fn register(r: &mut Registry) {
-    r.screen("nodes", "並べる", arrangement);
+    r.screen("nodes", "並べて複製", arrangement);
     r.sample(registry::Sample {
         name: "水門",
         build: gate::build,
@@ -49,6 +53,7 @@ pub(super) fn register(r: &mut Registry) {
     r.pane(tab(), "計算で動かす", draw);
 }
 pub(super) fn drive(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
+    super::scene::effect_menu(d, ui);
     if row.ids.len() != 1 || !row.field.wire || !matches!(row.value, V::Number(_) | V::Color(_)) {
         return;
     }
@@ -259,7 +264,7 @@ const SPECS: &[Spec] = &[
     Spec(
         "spring",
         "ばね",
-        "目標に向かって揺れる",
+        "目標を行き過ぎて揺れ戻る",
         &["input", "offset"],
     ),
     Spec("flow", "流れ", "速さを毎コマ足す", &["input", "offset"]),
@@ -741,7 +746,7 @@ fn sources(d: &mut Doc, ui: &mut Ui) {
                 .iter()
                 .find(|(i, _)| Some(*i) == selected)
                 .map_or("並べるものを選ぶ", |(_, name)| name.as_str());
-            ComboBox::from_id_salt("sources")
+            let combo = ComboBox::from_id_salt("sources")
                 .selected_text(label)
                 .width(148.)
                 .show_ui(ui, |ui| {
@@ -751,6 +756,8 @@ fn sources(d: &mut Doc, ui: &mut Ui) {
                         }
                     }
                 });
+            ui.ctx()
+                .accesskit_node_builder(combo.response.id, |n| n.set_label("並べる物"));
         }
         for name in SOURCES {
             let add = ui.button(format!("{name}を追加"));
@@ -881,7 +888,18 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
                 );
                 return;
             };
-            if action(ui,"列の高さを動かす") {
+            let generator = placement::generator(f, id);
+            let is_text = p.layer(id).is_ok_and(|l| l.content == Content::Text);
+            let move_y = if is_text {
+                "文字全体を上下に動かす"
+            } else if generator.is_some() {
+                "列全体を上下に動かす"
+            } else if id.0 == Kind::Object {
+                "立体を上下に動かす"
+            } else {
+                "図形を上下に動かす"
+            };
+            if action(ui, move_y) {
                 let target=id.at("position.y");
                 let purpose=purpose::of_target(p,&target); d.state.nodes.switch(purpose);
                 d.state.nodes.target=Some(target);
@@ -891,9 +909,8 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
                 return;
             }
             let key = Id::unique(("placement-slot",&p.project_id,id));
-            if let Some(node) = placement::generator(f, id) {
-                let letters = p.layer(id).is_ok_and(|l| l.content == Content::Text)
-                    && placement::text_unit(f,node).is_some();
+            if let Some(node) = generator {
+                let letters = is_text && placement::text_unit(f,node).is_some();
                 let poses = if letters {
                     render::lettering::letter_positions(p,f,id)
                 } else { placement::poses(f, node) };
@@ -918,7 +935,6 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
             } else {
                 ui.horizontal_wrapped(|ui| {
                     ui.label("並べ方");
-                    let is_text = d.displayed().layer(id).is_ok_and(|l| l.content == Content::Text);
                     let layouts = if is_text { &letters::LAYOUTS[..] } else { &controls::LAYOUTS[..] };
                     for &(label, layout) in layouts {
                         if ui.button(label).clicked() {
@@ -1015,7 +1031,7 @@ pub(super) fn height(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
     if let Some(ops) = CollapsingHeader::new(if wire.is_some() {
         "高さの動き"
     } else {
-        "高さの波を選ぶ"
+        "上下動の波形を選ぶ"
     })
     .default_open(wire.is_some() || !corrections.is_empty())
     .show(ui, |ui| {

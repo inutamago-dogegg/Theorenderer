@@ -642,8 +642,8 @@ fn coast_project() {
         image::imageops::replace(&mut both, &left, 0, 0);
         let right = image::RgbaImage::from_raw(1920, 1080, pixels.clone()).unwrap();
         image::imageops::replace(&mut both, &right, 1920, 0);
-        std::fs::create_dir_all("../../docs/images/3d").unwrap();
-        both.save("../../docs/images/3d/coast-comparison.png")
+        std::fs::create_dir_all("../../target/screens/3d").unwrap();
+        both.save("../../target/screens/3d/coast-comparison.png")
             .unwrap();
         image::imageops::thumbnail(&right, 800, 450)
             .save("../../target/ref/new.png")

@@ -13,7 +13,7 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
                     && matches!(i.values.get("name"), Some(theo_core::Value::Text(name)) if name == "街灯")
             })
         }),
-        Click("列の高さを動かす"),
+        Click("列全体を上下に動かす"),
         Click("ばねで揺らす"),
         Click("動きを固定"),
         Check("揺れを固定", |d| {
@@ -22,12 +22,12 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
                 .items(theo_core::Kind::Node)
                 .any(|i| theo_core::eval::dynamics::saved(i, "bake").len() == 181)
         }),
-        Click("中ほどへ"),
+        Click("90コマ目へ"),
         Check("途中に戻る", |d| {
             d.editor.project().workspace.time == 1.5
         }),
         Shot("spring"),
-        Click("ここから直す"),
+        Click("今のコマから固定解除"),
         Check("前半を残す", |d| {
             d.editor
                 .project()

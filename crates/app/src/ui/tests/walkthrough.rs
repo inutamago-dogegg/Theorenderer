@@ -45,7 +45,7 @@ fn run_picture(work: Option<(&str, &str)>) {
     let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(if work.is_some() {
         "../../target/walkthrough"
     } else {
-        "../../docs/images/core"
+        "../../target/screens/core"
     });
     fs::create_dir_all(&out).unwrap();
     let mut start_frame = None;
@@ -289,12 +289,12 @@ fn run_picture(work: Option<(&str, &str)>) {
                 let screen = h.render().unwrap();
                 screen.save(out.join(format!("{value}-ui.png"))).unwrap();
                 if matches!(value, "pearl-34-start" | "pearl-35-moving" | "pearl-36-end") {
-                    click(&mut h, "新しい層の種類");
+                    click(&mut h, "追加するレイヤーを選ぶ");
                     let text = h.get_by_label("文字を重ねる").rect();
                     let cel = h.get_by_label("このコマだけ描く").rect();
                     assert!(text.y_range().contains(cel.center().y), "{text:?} {cel:?}");
                     assert!(text.right() <= cel.left());
-                    click(&mut h, "新しい層の種類");
+                    click(&mut h, "追加するレイヤーを選ぶ");
                 }
                 if matches!(
                     value,
@@ -636,7 +636,7 @@ fn mixed_selection_cancel_and_order() {
 
 #[test]
 fn add_above_scene_and_return_to_object() {
-    for button in ["レイヤーを追加", "＋ 線や形を描く"] {
+    for button in ["レイヤーを追加", "＋ 線と形のレイヤー"] {
         let mut h = ready();
         click(&mut h, "追加");
         click(&mut h, "球");
@@ -647,7 +647,7 @@ fn add_above_scene_and_return_to_object() {
         key(&mut h, Key::W);
         assert_eq!(doc(&h).selection(), object);
         assert_eq!(doc(&h).selected_index(), 0);
-        click(&mut h, "新しい層の種類");
+        click(&mut h, "追加するレイヤーを選ぶ");
         click(&mut h, button);
         assert_eq!(doc(&h).screen_id(), "canvas");
         assert_eq!(doc(&h).selected_index(), 2);

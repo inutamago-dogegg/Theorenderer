@@ -92,7 +92,7 @@ pub(super) fn bar(
         if show_play && action(ui, "再生") {
             *playing = true
         }
-        if action(ui, "中ほどへ") {
+        if action(ui, &format!("{}コマ目へ", end / 2)) {
             seek = Some((end / 2) as f64 / HZ)
         }
         if action(ui, "先頭へ") {
@@ -124,15 +124,12 @@ pub(super) fn bar(
             };
             ch.ops.push(Op::Set(id.at("input"), V::Number(next)));
         }
-        if !past.is_empty() {
-            ui.label(format!("{} コマまで固定", past.len() - 1));
-            if at < past.len()
-                && action(ui, "ここから直す")
-                && let Ok(ops) = revise(i, at)
-            {
-                *playing = false;
-                ch.ops.extend(ops)
-            }
+        if at < past.len()
+            && action(ui, "今のコマから固定解除")
+            && let Ok(ops) = revise(i, at)
+        {
+            *playing = false;
+            ch.ops.extend(ops)
         }
         ui.add(crate::ui::widgets::number(
             "終わりのコマ",
@@ -165,5 +162,17 @@ pub(super) fn bar(
             ch.ops.extend(swap(i))
         }
     });
+    if !past.is_empty() {
+        let fraction = past.len() as f32 / (end + 1) as f32;
+        let bar = ui.add(
+            eframe::egui::ProgressBar::new(fraction)
+                .text(format!("固定 0～{} コマ", past.len() - 1)),
+        );
+        if at <= end {
+            let x = bar.rect.left() + bar.rect.width() * (at as f32 + 0.5) / (end + 1) as f32;
+            ui.painter()
+                .vline(x, bar.rect.y_range(), (2., ui.visuals().text_color()));
+        }
+    }
     seek
 }

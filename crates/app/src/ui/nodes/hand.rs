@@ -5,6 +5,7 @@ type Trial = std::thread::JoinHandle<std::io::Result<ColorImage>>;
 pub(super) struct Draft {
     selected: usize,
     examples: [Example; 3],
+    shelf: Option<Example>,
 }
 #[derive(Default)]
 struct Example {
@@ -14,6 +15,9 @@ struct Example {
     trial_frame: Option<(u64, Obj, theo_core::Time, f32)>,
     error: String,
     changed: bool,
+    name: String,
+    saved: Option<String>,
+    pending: Option<f64>,
 }
 const EXAMPLES: [(&str, &str); 3] = [
     ("ぼかし", hand::BLUR),
@@ -35,14 +39,76 @@ impl Draft {
                 for (i, (name, _)) in EXAMPLES.iter().enumerate() {
                     ui.choose(&mut self.selected, i, *name);
                 }
+                if self.shelf.is_some() {
+                    ui.choose(&mut self.selected, 3, "棚の式");
+                }
+                ui.menu_button("式を開く", |ui| {
+                    use theo_core::storage::clips::calculations::Library;
+                    let entries = Library::open().and_then(|lib| {
+                        let mut entries = vec![];
+                        for key in lib.keys()? {
+                            let Ok(group) = key.and_then(|key| lib.read(&key)) else {
+                                continue;
+                            };
+                            if group.function().is_some() {
+                                entries.push(group);
+                            }
+                        }
+                        entries.sort_by(|a, b| a.name.cmp(&b.name));
+                        Ok(entries)
+                    });
+                    match entries {
+                        Ok(entries) => {
+                            for group in entries {
+                                if ui.button(&group.name).clicked()
+                                    && let Some((source, _)) = group.function()
+                                {
+                                    self.shelf = Some(Example {
+                                        source: Some(source.into()),
+                                        name: group.name.clone(),
+                                        pending: Some(0.),
+                                        changed: true,
+                                        ..Default::default()
+                                    });
+                                    self.selected = 3;
+                                    ui.close();
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            ui.colored_label(ui.visuals().error_fg_color, e);
+                        }
+                    }
+                });
             });
             let i = self.selected;
             let editor = Id::unique(("nodes.hand", &f.project, id, i));
-            self.examples[i].show(ui, p, f, input, editor, EXAMPLES[i].1);
+            if let Some((_, initial)) = EXAMPLES.get(i) {
+                self.examples[i].show(ui, p, f, input, editor, initial);
+            } else if let Some(example) = &mut self.shelf {
+                example.show(ui, p, f, input, editor, "");
+            }
         });
     }
 }
 impl Example {
+    fn accept(
+        &mut self,
+        ctx: &eframe::egui::Context,
+        result: std::thread::Result<std::io::Result<ColorImage>>,
+    ) {
+        if !self.changed {
+            match result {
+                Ok(Ok(image)) => {
+                    self.picture = Some(ctx.load_texture("HLSL", image, Default::default()));
+                    self.error.clear();
+                }
+                Ok(Err(e)) => self.error = diagnostic(&e.to_string()),
+                Err(_) => self.error = "試し描きに失敗しました。".into(),
+            }
+        }
+    }
+
     fn matches_trial(&self, stamp: u64, stage: Obj, time: theo_core::Time, input: f32) -> bool {
         self.trial_frame.is_some_and(|(saved, scene, at, x)| {
             saved == stamp && scene == stage && at.compare(time).is_eq() && x == input
@@ -61,34 +127,36 @@ impl Example {
         editor: Id,
         initial: &str,
     ) {
-        if ui
-            .add(
-                TextEdit::multiline(self.text(initial))
-                    .id(editor)
-                    .code_editor()
-                    .desired_rows(9)
-                    .desired_width(f32::INFINITY),
-            )
-            .changed()
-        {
+        let field = ui.add(
+            TextEdit::multiline(self.text(initial))
+                .id(editor)
+                .code_editor()
+                .desired_rows(9)
+                .desired_width(f32::INFINITY),
+        );
+        ui.ctx()
+            .accesskit_node_builder(field.id, |n| n.set_label("HLSLの式"));
+        if field.changed() {
             self.changed = true;
+            self.saved = None;
+            self.pending = Some(ui.input(|i| i.time) + 0.3);
             self.error.clear();
         }
         if self.task.as_ref().is_some_and(|t| t.is_finished()) {
-            match self.task.take().unwrap().join() {
-                Ok(Ok(image)) => {
-                    self.picture = Some(ui.ctx().load_texture("HLSL", image, Default::default()));
-                    self.error.clear();
-                }
-                Ok(Err(e)) => self.error = e.to_string(),
-                Err(_) => self.error = "試し描きに失敗しました。".into(),
-            }
+            let result = self.task.take().unwrap().join();
+            self.accept(ui.ctx(), result);
+        }
+        let due = self.pending.is_some_and(|at| ui.input(|i| i.time >= at));
+        if self.pending.is_some() && !due {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(50));
         }
         if self.task.is_some() {
             ui.label("試し描き中…");
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(50));
-        } else if ui.button("この関数で試し描き").clicked() {
+        } else if ui.button("この関数で試し描き").clicked() || due {
+            self.pending = None;
             let project = p.clone();
             let stage = f.stage;
             let time = f.time;
@@ -125,6 +193,48 @@ impl Example {
         if !self.error.is_empty() {
             ui.colored_label(ui.visuals().error_fg_color, self.error.as_str());
         }
+        ui.horizontal_wrapped(|ui| {
+            use theo_core::storage::clips::calculations::{Group, Library};
+            if ui
+                .add(
+                    TextEdit::singleline(&mut self.name)
+                        .hint_text("式の名前")
+                        .char_limit(80)
+                        .desired_width(120.),
+                )
+                .changed()
+            {
+                self.saved = None;
+            }
+            let ready = self.picture.is_some()
+                && !self.changed
+                && self.task.is_none()
+                && self.error.is_empty()
+                && !self.name.trim().is_empty()
+                && self.saved.is_none();
+            if ui
+                .add_enabled(
+                    ready,
+                    eframe::egui::Button::new(if self.saved.is_some() {
+                        "棚に保存済み"
+                    } else {
+                        "棚に入れる"
+                    }),
+                )
+                .clicked()
+            {
+                let source = self.text(initial).clone();
+                match Group::paint(self.name.trim().into(), source, input.into())
+                    .and_then(|g| Library::open()?.save(&g))
+                {
+                    Ok(key) => {
+                        self.saved = Some(key);
+                        super::super::calculations::invalidate();
+                    }
+                    Err(e) => self.error = e,
+                }
+            }
+        });
         if let Some(t) = &self.picture {
             if self.changed
                 || self.task.is_some()
@@ -138,9 +248,88 @@ impl Example {
         }
     }
 }
+fn diagnostic(message: &str) -> String {
+    if let Some(line) = message
+        .split("paint.hlsl:")
+        .nth(1)
+        .and_then(|s| s.split(':').next())
+        .and_then(|s| s.parse::<usize>().ok())
+    {
+        format!("{line}行目。名前、型、括弧を確認してください。")
+    } else {
+        message.to_owned()
+    }
+}
+#[cfg(test)]
+pub(in crate::ui) fn save_by_typing(source: &str) -> String {
+    use eframe::egui::{Event, Modifiers, accesskit::Role};
+    use egui_kittest::{Harness, kittest::Queryable};
+    let project = Project::new("白紙".into(), 128, 96).unwrap();
+    let mut cache = theo_core::Cache::default();
+    let mut h = Harness::builder()
+        .with_size(vec2(640., 540.))
+        .with_context_setup(crate::ui::style)
+        .build_ui_state(
+            move |ui, draft: &mut Example| {
+                let frame =
+                    theo_core::evaluate(&project, project.selected_stage(), 0.0.into(), &mut cache)
+                        .unwrap();
+
+                draft.show(
+                    ui,
+                    &project,
+                    frame,
+                    0.25,
+                    Id::unique("write-paint"),
+                    hand::MATERIAL,
+                );
+            },
+            Example::default(),
+        );
+    h.get_by_role(Role::MultilineTextInput).click();
+    h.step();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.step();
+    h.event(Event::Paste(source.into()));
+    h.step();
+    h.get_by_role(Role::TextInput).click();
+    h.step();
+    h.event(Event::Text("三色".into()));
+    let start = std::time::Instant::now();
+    while h.state().picture.is_none() || h.state().name.is_empty() {
+        assert!(h.state().error.is_empty(), "{}", h.state().error);
+        assert!(start.elapsed() < std::time::Duration::from_secs(20));
+        h.step();
+    }
+    h.get_by_label("棚に入れる").click();
+    while h.state().saved.is_none() {
+        assert!(h.state().error.is_empty(), "{}", h.state().error);
+        assert!(start.elapsed() < std::time::Duration::from_secs(20));
+        h.step();
+    }
+    h.state().saved.clone().unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bad_edit_shows_the_line_and_keeps_the_previous_picture() {
+        let ctx = eframe::egui::Context::default();
+        let image = ColorImage::from_rgba_unmultiplied([1, 1], &[12, 34, 56, 255]);
+        let texture = ctx.load_texture("前の絵", image, Default::default());
+        let id = texture.id();
+        let mut example = Example {
+            picture: Some(texture),
+            ..Default::default()
+        };
+        example.accept(
+            &ctx,
+            Ok(Err(std::io::Error::other("paint.hlsl:3:8: error"))),
+        );
+        assert!(example.error.contains("3行目"));
+        assert_eq!(example.picture.unwrap().id(), id);
+    }
     #[test]
     fn trial_depends_on_scene_time_and_input() {
         let scene = theo_core::FIRST;

@@ -157,6 +157,7 @@ pub fn run() -> eframe::Result {
 }
 fn style(ctx: &Context) {
     ctx.replace_widget_theme::<widget_style::ButtonStyle>(widgets::Controls);
+    ctx.replace_widget_theme::<widget_style::CheckboxStyle>(widgets::Controls);
     ctx.set_fonts(fonts::system());
     ctx.add_glyph_rasterizer(fonts::copy_mark());
     ctx.set_theme(Theme::Light);
@@ -601,7 +602,7 @@ impl Studio {
             Some(Exit::Quit) => self.quit = true,
             Some(Exit::Open(doc)) => self.enter(*doc),
             Some(Exit::New) => self.new_dialog(),
-            Some(Exit::Duplicate(entry)) => self.card_action(entry, "複製"),
+            Some(Exit::Duplicate(entry)) => self.card_action(entry, "同じ場所に作品を複製"),
             _ => (),
         }
     }
@@ -1338,13 +1339,16 @@ impl Studio {
                         {
                             d.write(Mode::Save);
                         }
-                        if ui.button("別の場所にコピーを保存").clicked() {
+                        if ui.button("別の場所に素材ごとコピー").clicked() {
                             self.picker.start(Purpose::Copy, self.projects.clone());
                         }
-                        if ui.add_enabled(!d.waiting(), Button::new("複製")).clicked() {
+                        if ui
+                            .add_enabled(!d.waiting(), Button::new("同じ場所に作品を複製"))
+                            .clicked()
+                        {
                             duplicate = true;
                         }
-                        if ui.button("フォルダを表示").clicked()
+                        if ui.button("作品の場所を表示").clicked()
                             && let Err(e) = gallery::reveal(&d.path)
                         {
                             d.error = reason(&e);
@@ -1355,10 +1359,8 @@ impl Studio {
                         }
                         ui.separator();
                         ui.add_enabled_ui(!d.saving() && !d.waiting() && d.jobs.is_empty(), |ui| {
-                            if ui.button("素材ごとコピー").clicked() {
-                                self.picker.start(Purpose::Copy, self.projects.clone());
-                            }
-                            if ui.button("使っていない素材を片付ける").clicked() {
+                            if ui.button("未使用の素材を「退避した素材」に移す").clicked()
+                            {
                                 d.export.cleanup();
                             }
                         });
@@ -1370,7 +1372,7 @@ impl Studio {
                             Label::new(RichText::new("●").color(WHITE).size(9.))
                                 .sense(Sense::click()),
                         )
-                        .on_hover_text("未保存　右クリックで保存した時点に戻す");
+                        .on_hover_text("未保存　右クリックで作品を保存時の状態に戻す");
                     ui.ctx()
                         .accesskit_node_builder(dot.id, |n| n.set_value("未保存"));
                     if dot.secondary_clicked() && !d.waiting() {
@@ -1445,7 +1447,7 @@ impl Studio {
                         })
                         .unwrap_or(&d.error);
                     let reason = if reason.contains("使用中") {
-                        "ほかの窓が使用中"
+                        "別の窓でこの作品を使用中"
                     } else {
                         reason
                     };
@@ -1611,7 +1613,7 @@ impl Studio {
                             .split_once('。')
                             .map_or(d.error.as_str(), |(_, reason)| reason),
                     );
-                    if primary(ui, "別の場所にコピーを保存").clicked() {
+                    if primary(ui, "別の場所に素材ごとコピー").clicked() {
                         self.picker.start(Purpose::Copy, self.projects.clone());
                     }
                     if ui.button("保存を再試行").clicked() {

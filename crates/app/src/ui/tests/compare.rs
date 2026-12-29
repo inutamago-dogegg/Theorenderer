@@ -226,14 +226,14 @@ fn compare_flow() {
     let rev = doc(&h).revision;
     h.run_steps(5);
     assert_eq!(rev, doc(&h).revision);
-    let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/compare");
+    let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/compare");
     fs::create_dir_all(&shots).unwrap();
     wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
     h.hover_at(pos2(4., 4.));
     h.run_steps(3);
     drain(&h);
     let accept = h.get_by_label("すべて採用").rect();
-    let heading = h.get_by_label("変えた所").rect();
+    let heading = h.get_by_label("変更点").rect();
     assert!(Rect::from_min_size(Pos2::ZERO, vec2(1280., 800.)).contains_rect(accept));
     assert!(!heading.intersects(accept));
     h.render().unwrap().save(shots.join("side.png")).unwrap();
@@ -284,7 +284,7 @@ fn compare_flow() {
     assert!(doc(&h).state.compare.split() > 0.55);
     drain(&h);
     let accept = h.get_by_label("すべて採用").rect();
-    let heading = h.get_by_label("変えた所").rect();
+    let heading = h.get_by_label("変更点").rect();
     assert!(Rect::from_min_size(Pos2::ZERO, vec2(860., 600.)).contains_rect(accept));
     assert!(!heading.intersects(accept));
     h.render().unwrap().save(shots.join("wipe.png")).unwrap();
@@ -369,7 +369,7 @@ fn view_flow() {
             Studio::new(path.join("config"), path.join("projects"), Some(state)),
         );
     h.state_mut().open(dir.clone());
-    let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/compare");
+    let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/compare");
     for (name, width) in [("narrow", 1280.), ("normal", 1920.)] {
         h.set_size(vec2(width, width * 9. / 16.) / 1.5);
         h.run_steps(6);
@@ -411,7 +411,7 @@ fn view_flow() {
     let before = doc(&h).editor.project().workspace.clone();
     let rev = doc(&h).revision;
     let export = render::png(doc(&h).editor.project(), 0.).unwrap();
-    click(&mut h, "眺める");
+    click(&mut h, "絵を見直す");
     drain(&h);
     h.render()
         .unwrap()

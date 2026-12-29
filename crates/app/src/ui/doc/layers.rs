@@ -89,20 +89,22 @@ pub(in crate::ui) fn icon(ui: &mut Ui, kind: Icon, label: &str, enabled: bool) -
                 line(&[(-8., 7.), (8., -7.)]);
             }
         }
-        Icon::Fit | Icon::Full => {
+        Icon::Full => {
             for x in [-1., 1.] {
                 for y in [-1., 1.] {
                     line(&[(4. * x, 8. * y), (9. * x, 8. * y), (9. * x, 3. * y)]);
                 }
             }
-            if matches!(kind, Icon::Fit) {
-                painter.rect_stroke(
-                    Rect::from_center_size(c, vec2(11., 8.)),
-                    0,
-                    pen,
-                    StrokeKind::Inside,
-                );
-            }
+        }
+        Icon::Fit => {
+            painter.rect_stroke(
+                Rect::from_center_size(c, vec2(19., 15.)),
+                1,
+                pen,
+                StrokeKind::Inside,
+            );
+            line(&[(-8., 4.), (-3., -2.), (1., 2.), (4., -1.), (8., 4.)]);
+            painter.circle_filled(c + vec2(4., -4.), 1.5, color);
         }
         Icon::New => {
             line(&[
@@ -410,7 +412,7 @@ impl Doc {
                     StrokeKind::Inside,
                 );
                 let mark = if l.extra.contains_key("psdMissing") {
-                    Some("元のファイルにない層")
+                    Some("元のファイルにないレイヤー")
                 } else {
                     l.extra
                         .get("psdMark")
@@ -467,7 +469,9 @@ impl Doc {
                     {
                         select = Some(l.id);
                         rename = Some(l.name.clone());
-                    } else if hit.clicked() || hit.secondary_clicked() {
+                    } else if hit.clicked()
+                        || (hit.secondary_clicked() && !self.selection().contains(&l.uid()))
+                    {
                         select = Some(l.id);
                     }
                     if hit.drag_started() {
@@ -634,7 +638,9 @@ impl Doc {
                 calculations::drop_on(self, ui, &hit, theo_core::Id(theo_core::Kind::Layer, id));
             }
             if let Some(hit) = context {
-                hit.context_menu(|ui| self.layer_actions(ui));
+                Popup::context_menu(&hit)
+                    .id(Id::unique("layer-actions"))
+                    .show(|ui| self.layer_actions(ui));
             }
             if let Some(name) = rename {
                 self.rename_target = self.editor.project().workspace.selected;
@@ -650,13 +656,13 @@ impl Doc {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 1.;
             ui.spacing_mut().button_padding.x = 1.;
-            if icon(ui, Icon::New, "新しい層", true).clicked() {
+            if icon(ui, Icon::New, "新しいレイヤー", true).clicked() {
                 self.new_paint_layer(false);
             }
             let add = ui
                 .small_button("▼")
-                .accessible_name("新しい層の種類")
-                .on_hover_text("新しい層の種類");
+                .accessible_name("追加するレイヤーを選ぶ")
+                .on_hover_text("追加するレイヤーを選ぶ");
             #[cfg(feature = "replay")]
             replay::mark("layer-add-menu", &add);
             Popup::menu(&add)
@@ -673,7 +679,10 @@ impl Doc {
                 }
             }
             self.layer_shortcuts(ui);
-            let more = ui.button("…").on_hover_text("選んだレイヤーの操作");
+            let more = ui
+                .button("…")
+                .accessible_name("選択したレイヤーを編集")
+                .on_hover_text("選択したレイヤーを編集");
             Popup::menu(&more)
                 .id(Id::unique("layer-more"))
                 .show(|ui| self.layer_actions(ui));
