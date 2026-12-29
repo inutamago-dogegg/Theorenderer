@@ -127,16 +127,16 @@ impl Example {
         editor: Id,
         initial: &str,
     ) {
-        if ui
-            .add(
-                TextEdit::multiline(self.text(initial))
-                    .id(editor)
-                    .code_editor()
-                    .desired_rows(9)
-                    .desired_width(f32::INFINITY),
-            )
-            .changed()
-        {
+        let field = ui.add(
+            TextEdit::multiline(self.text(initial))
+                .id(editor)
+                .code_editor()
+                .desired_rows(9)
+                .desired_width(f32::INFINITY),
+        );
+        ui.ctx()
+            .accesskit_node_builder(field.id, |n| n.set_label("HLSLの式"));
+        if field.changed() {
             self.changed = true;
             self.saved = None;
             self.pending = Some(ui.input(|i| i.time) + 0.3);

@@ -1700,16 +1700,9 @@ impl TabViewer for Doc {
         ]
     }
     fn title(&mut self, tab: &mut Tab) -> WidgetText {
-        if *tab == Tab::Tools {
-            return "　".into();
-        }
         tab.name().into()
     }
     fn on_tab_button(&mut self, _t: &mut Tab, r: &Response) {
-        if *_t == Tab::Tools {
-            r.ctx.accesskit_node_builder(r.id, |n| n.set_label("道具"));
-            r.clone().on_hover_text("道具");
-        }
         if *_t == Tab::Settings && r.clicked() {
             self.beside.request(_t);
         }

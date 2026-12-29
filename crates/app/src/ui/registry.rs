@@ -572,15 +572,19 @@ impl Doc {
         }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = if narrow { 1. } else { 2. };
-            ui.spacing_mut().button_padding.x = 1.;
+            ui.spacing_mut().button_padding.x = if narrow { 0. } else { 1. };
             let key = if narrow { 16. } else { 24. };
             ui.spacing_mut().interact_size = vec2(key, 24.);
-            if !narrow {
+            if narrow {
+                ui.style_mut().override_font_id = Some(FontId::proportional(11.));
+            } else {
                 ui.add_sized([40., 24.], Label::new(title).wrap());
             }
             // 軸の名前、記録のボタン、すき間を除いた残りを数値に使う。
             let gap = ui.spacing().item_spacing.x;
-            let cell = ((ui.available_width() + gap) / 3. - 9. - key - 3. * gap)
+            // 右端はスクロールバーと重ねない。
+            let room = ui.available_width() - ui.spacing().scroll.floating_width - 2.;
+            let cell = ((room + gap) / 3. - 9. - key - 3. * gap)
                 .floor()
                 .clamp(16., 70.);
             for (axis, row) in ["X", "Y", "Z"].into_iter().zip(rows) {
