@@ -13,6 +13,7 @@ pub(crate) struct Stamp {
     pub serial: u64,
     pub rewire: bool,
     pub old_motion: Option<Motion>,
+    pub audition: Option<(Id, f64)>,
     previous: u64,
     dirty: Option<Vec<Addr>>,
 }
@@ -25,6 +26,7 @@ impl Default for Stamp {
             dirty: None,
             rewire: false,
             old_motion: None,
+            audition: None,
         }
     }
 }
@@ -90,6 +92,19 @@ pub struct Frame {
     pub motion_files: Map<Id, AssetFile>,
 }
 impl Frame {
+    /// 一覧の試し再生だけに別の時計を使う。作品のキーやほかの物は動かさない。
+    pub fn motion_time(&self, mix: &motion_mix::Mix) -> f64 {
+        if let Some((id, seconds)) = self.stamp.audition
+            && self
+                .motion_mixes
+                .get(&id)
+                .is_some_and(|m| std::ptr::eq(m, mix))
+        {
+            return seconds;
+        }
+        self.time.seconds()
+    }
+
     /// 編集を取り消して別の変更をした場合も区別する、プロセス内だけの識別子。
     pub fn render_stamp(&self) -> u64 {
         self.stamp.serial

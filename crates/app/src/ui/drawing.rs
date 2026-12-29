@@ -15,6 +15,7 @@ mod canal;
 mod cels;
 pub(super) mod face;
 mod parts;
+mod sequence;
 pub(super) fn register(r: &mut Registry) {
     r.sample(registry::Sample {
         name: "潮見の水路",
@@ -94,6 +95,7 @@ use theo_core::{
 #[derive(Default)]
 pub(super) struct State {
     pub surface: face::Surface,
+    sheet: Option<sequence::Sheet>,
     caption: Option<cels::Caption>,
     caption_drafts: Vec<cels::Caption>,
     area: region::Area,
@@ -464,6 +466,9 @@ impl Doc {
         }
     }
     pub(super) fn layer_actions(&mut self, ui: &mut Ui) {
+        if self.sequence_menu(ui) {
+            return;
+        }
         let i = self.selected_index();
         let layer = &self.editor.project().layers()[i];
         let id = layer.id;
@@ -1103,6 +1108,6 @@ impl Doc {
 
 impl State {
     pub(super) fn window_open(&self) -> bool {
-        self.show_brushes || self.caption.is_some()
+        self.show_brushes || self.caption.is_some() || self.sheet.is_some()
     }
 }

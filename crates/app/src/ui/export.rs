@@ -334,6 +334,14 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
             });
         d.export.cleanup = open;
     }
+    let top = d
+        .state
+        .references
+        .side_rect
+        .filter(|r| r.left() >= d.rect.right() && r.is_positive())
+        .map_or(46., |r| {
+            (r.bottom() - ctx.content_rect().top() + 8.).max(46.)
+        });
     let state = &mut d.export;
     if let Some(job) = &mut state.job {
         job.poll();
@@ -366,7 +374,7 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
     if !state.settings_open() {
         state.picture = Default::default();
         Area::new(Id::unique("export-progress"))
-            .anchor(Align2::RIGHT_TOP, vec2(-2., 48.))
+            .anchor(Align2::RIGHT_TOP, vec2(-2., top))
             .show(ctx, |ui| {
                 Frame::window(ui.style()).show(ui, |ui| {
                     ui.set_width(panel_width);
@@ -395,10 +403,10 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
             state.location = folder;
         }
     }
-    let height = (ctx.content_rect().height() - 46. - 30.).max(120.);
+    let height = (ctx.content_rect().height() - top - 30.).max(120.);
     let _window = Window::new("書き出し")
         .open(&mut open)
-        .anchor(Align2::RIGHT_TOP, vec2(0., 46.))
+        .anchor(Align2::RIGHT_TOP, vec2(0., top))
         .resizable(false)
         .title_bar(false)
         .frame(Frame::new().fill(PANEL))
