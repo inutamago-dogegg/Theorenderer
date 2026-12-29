@@ -92,8 +92,9 @@ pub(in crate::scene) fn apply(
             .map(|(layer, item, ..)| {
                 scope.spawn(move || {
                     let src = crate::drawing::source(0, layer, w, h);
-                    let ink = project_in(input, item, &src, Some(scene))?;
-                    let area = inked(&ink, w);
+                    let within = tiled(layer, (w, h));
+                    let (ink, within) = project_in(input, item, &src, within, Some(scene))?;
+                    let area = inked(&ink, w, within);
                     Ok::<_, Error>((ink, area))
                 })
             })

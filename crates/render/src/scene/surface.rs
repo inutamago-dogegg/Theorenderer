@@ -220,18 +220,42 @@ impl Face {
         }
     }
 }
-/// 色のある画素を囲む範囲。
-fn inked(src: &[Pixel], w: u32) -> Area {
+/// 描いたタイルを囲む範囲。
+fn tiled(layer: &theo_core::Layer, (w, h): (u32, u32)) -> Area {
+    layer
+        .tiles()
+        .keys()
+        .map(|&k| {
+            [
+                k as u32 * theo_core::SIDE,
+                (k >> 32) as u32 * theo_core::SIDE,
+            ]
+        })
+        .map(|[x, y]| {
+            [
+                x.min(w),
+                y.min(h),
+                (x + theo_core::SIDE).min(w),
+                (y + theo_core::SIDE).min(h),
+            ]
+        })
+        .reduce(join)
+        .unwrap_or([0; 4])
+}
+/// 色のある画素を囲む範囲。withinの外には色が無いと分かっている。
+fn inked(src: &[Pixel], w: u32, within: Area) -> Area {
     let mut area = [u32::MAX, u32::MAX, 0, 0];
-    for (y, row) in src.chunks_exact(w as usize).enumerate() {
+    let [l, t, r, b] = within.map(|v| v as usize);
+    for y in t..b {
+        let row = &src[y * w as usize + l..y * w as usize + r];
         let Some(left) = row.iter().position(|p| p[3] > 0) else {
             continue;
         };
         let right = row.iter().rposition(|p| p[3] > 0).unwrap();
         area = [
-            area[0].min(left as u32),
+            area[0].min((l + left) as u32),
             area[1].min(y as u32),
-            area[2].max(right as u32 + 1),
+            area[2].max((l + right) as u32 + 1),
             y as u32 + 1,
         ];
     }
@@ -254,30 +278,33 @@ pub fn pin(scene: &Scene, f: &Frame, id: Id, size: (u32, u32), xy: [u32; 2]) -> 
     Some(Value::Vec3(p.to_array().map(f64::from)))
 }
 pub fn project(input: &crate::Input, item: &Item, src: &[Pixel]) -> Result<Vec<Pixel>> {
-    project_in(input, item, src, None)
+    let (w, h) = input.project.size();
+    Ok(project_in(input, item, src, [0, 0, w, h], None)?.0)
 }
 fn project_in(
     input: &crate::Input,
     item: &Item,
     src: &[Pixel],
+    within: Area,
     prepared: Option<&Scene>,
-) -> Result<Vec<Pixel>> {
+) -> Result<(Vec<Pixel>, Area)> {
     let (width, height) = input.project.size();
     if src.len() != width as usize * height as usize {
         return Err(Error::other("加筆と作品の大きさが違います。"));
     }
+    let all = [0, 0, width, height];
     let mut out = vec![[0; 4]; src.len()];
     if item.values.get("detached") == Some(&Value::Bool(true)) {
-        return Ok(out);
+        return Ok((out, all));
     }
     let Some(id) = item.link("object") else {
-        return Ok(out);
+        return Ok((out, all));
     };
     if item.values.contains_key("faceLines") {
-        return lines::draw(input, item, id, out);
+        return Ok((lines::draw(input, item, id, out)?, all));
     }
     let Some(old) = saved(item) else {
-        return Ok(out);
+        return Ok((out, all));
     };
     let size = input.project.size();
     let (w, h) = size;
@@ -290,15 +317,15 @@ fn project_in(
         }
     };
     let Some(now) = transform(scene, input.frame, id) else {
-        return Ok(out);
+        return Ok((out, all));
     };
     if !scene.parts.iter().any(|(obj, _)| *obj == id) {
-        return Ok(out);
+        return Ok((out, all));
     }
     if let Some(Value::Vec3(v)) = item.values.get("pin") {
         let p = Vec3::from_array(v.map(|x| x as f32)).extend(1.);
         if (now * p).w <= 0. {
-            return Ok(out);
+            return Ok((out, all));
         }
         let delta = screen(now * p, w, h) - screen(old * p, w, h);
         for (i, px) in src.iter().enumerate().filter(|(_, px)| px[3] > 0) {
@@ -308,9 +335,9 @@ fn project_in(
                 out[(y as u32 * w + x as u32) as usize] = *px
             }
         }
-        return Ok(out);
+        return Ok((out, all));
     }
-    let ink = inked(src, w);
+    let ink = inked(src, w, within);
     if now == old {
         let hit = depth(scene, id, now, size, true, Some(ink));
         let [l, t, r, b] = hit.area;
@@ -322,7 +349,7 @@ fn project_in(
                 }
             }
         }
-        return Ok(out);
+        return Ok((out, hit.area));
     }
     let original = depth(scene, id, old, size, false, Some(ink));
     // 描いた所に掛かる面が、今どこに映るかだけを調べる。
@@ -356,7 +383,7 @@ fn project_in(
         }
     }
     let Some(within) = within else {
-        return Ok(out);
+        return Ok((out, all));
     };
     let current = depth(scene, id, now, size, true, Some(within));
     let [l, t, r, b] = current.area;
@@ -382,7 +409,7 @@ fn project_in(
             }
         }
     }
-    Ok(out)
+    Ok((out, current.area))
 }
 
 /// 付け直す時、最初に選んだ画素を新しい面の指定点に合わせる。
