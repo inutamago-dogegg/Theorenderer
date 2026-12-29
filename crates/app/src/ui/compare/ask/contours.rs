@@ -182,7 +182,7 @@ impl Ask {
             self.open = true;
         }
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "replay"))]
     pub(in crate::ui) fn contours_ready(&self) -> bool {
         self.contour.available()
     }

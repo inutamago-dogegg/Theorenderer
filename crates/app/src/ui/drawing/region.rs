@@ -456,13 +456,13 @@ impl Doc {
                         }
                     }
                 });
-                if ui
-                    .add_enabled(
-                        self.state.compare.ask.can_enclose(),
-                        Button::new("AIに囲んでもらう"),
-                    )
-                    .clicked()
-                {
+                let ask = ui.add_enabled(
+                    self.state.compare.ask.can_enclose(),
+                    Button::new("AIに囲んでもらう"),
+                );
+                #[cfg(feature = "replay")]
+                crate::ui::replay::mark("AIに囲んでもらう", &ask);
+                if ask.clicked() {
                     self.state.compare.ask.enclose();
                 }
                 if a.shape == "近い色" {

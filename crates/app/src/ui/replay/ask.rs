@@ -1,9 +1,28 @@
-//! 本物のCodexに、描いた線の直しと、球の動きを一度ずつ頼む。
+//! 本物のCodexに、描いた線の囲み、線の直し、球の動きを一度ずつ頼む。
 use super::*;
 use theo_core::{Kind, Value};
 
 const LINE: &str = "この線を、うっすら見えるくらいまで薄くして";
 const BALL: &str = "この球を、上から床に落として、二回弾んで止まるように動かして";
+
+const RING: &str = "紺色の太い線の輪郭";
+
+/// 頼んだ囲みと、描いた線がどれだけ重なるか。1で完全に一致する。
+fn overlap(d: &Doc) -> Option<f64> {
+    let p = d.editor.project();
+    let area = d.editor.selection.as_ref()?;
+    let (w, h) = p.size();
+    let (mut both, mut either) = (0u32, 0u32);
+    for y in 0..h {
+        for x in 0..w {
+            let a = area.at(x, y) > 127;
+            let b = p.layers()[0].pixel(x, y)[3] > 127;
+            both += u32::from(a && b);
+            either += u32::from(a || b);
+        }
+    }
+    Some(f64::from(both) / f64::from(either.max(1)))
+}
 
 fn keys(d: &Doc) -> usize {
     d.selection()
@@ -56,6 +75,29 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
         Color("183C78"),
         Stroke(0),
         Check("線を描く", |d| ready(d) && ink(d, 0)),
+        Press(Key::Q),
+        Click("AIに囲んでもらう"),
+        Click("依頼文"),
+        Text(RING),
+        Check("囲む物を入力", |d| {
+            d.state.compare.ask.confirmed_picture() == Some(true)
+        }),
+        Click("Codex に頼む"),
+        Check("囲みの候補", |d| {
+            let (waiting, message) = d.state.compare.ask.replay_state();
+            assert!(message.is_empty(), "囲めませんでした {message}");
+            !waiting && d.state.compare.ask.contours_ready()
+        }),
+        Shot("contour"),
+        Click("この囲みを使う"),
+        Check("囲みを確定", |d| {
+            let Some(n) = overlap(d) else { return false };
+            record("線と囲みの重なり", n);
+            true
+        }),
+        Press(Key::Z),
+        Check("囲みを戻す", |d| d.editor.selection.is_none()),
+        Press(Key::B),
     ]);
     request(steps, LINE);
     steps.extend([

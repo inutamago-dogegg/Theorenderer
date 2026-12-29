@@ -493,7 +493,7 @@ impl Ask {
     pub(in crate::ui) fn stopped_with(&self, message: &str) -> bool {
         self.job.is_none() && self.pending.is_none() && self.message == message
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "replay"))]
     pub(in crate::ui) fn confirmed_picture(&self) -> Option<bool> {
         self.picture.confirmed()
     }
