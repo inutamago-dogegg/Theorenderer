@@ -228,7 +228,7 @@ impl Walk<'_> {
         self.press("光を記録する", "光");
         self.text_area("資料の言葉");
         self.input("反射の形を残す", "夕方の光が水面で細く途切れる");
-        self.press("後で見返す", "ここを残す");
+
         let note = doc(&self.h)
             .editor
             .project()

@@ -138,6 +138,12 @@ impl Study {
             stamp.1 = revision;
         }
     }
+    pub(super) fn view(&mut self, mode: usize) {
+        self.next_mode = Some(mode);
+        if mode == 5 {
+            self.tab = 0;
+        }
+    }
     pub(super) fn enclosed(&mut self) {
         self.clear();
         self.part = true;
@@ -348,7 +354,6 @@ pub(super) fn controls(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
                 pair = true;
                 study.tab = 4;
             }
-            ui.label("右の絵をクリックして作り方をたどる");
         });
     }
     if let Some(mode) = start {
@@ -376,12 +381,7 @@ pub(super) fn controls(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
             });
         }
     }
-    if study.mirrored() {
-        ui.weak("左右反転中です。色を拾うときや囲むときは元の絵に戻してください。");
-    }
-    if study.mode == 4 {
-        ui.weak("明るい所は次のコマとの差です。カメラの動きも含みます。");
-    }
+
     if !study.msg.is_empty() {
         ui.label(&study.msg);
     }

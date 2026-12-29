@@ -348,6 +348,7 @@ impl Doc {
             return;
         }
         let p = self.editor.project();
+        self.state.references.after_history(p);
         self.state
             .selection
             .retain(|id| p.item(*id).is_ok() || p.layer(*id).is_ok());

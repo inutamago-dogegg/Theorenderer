@@ -55,6 +55,20 @@ pub(super) fn register(r: &mut Registry) {
         run: |d| d.state.compare.overlay(),
     });
     r.command(registry::Command {
+        id: "compare.pair",
+        name: "左右に並べる",
+        screen: Some("compare"),
+        key: None,
+        run: |d| d.state.compare.pictures.side_by_side(),
+    });
+    r.command(registry::Command {
+        id: "compare.wipe",
+        name: "境目を動かす",
+        screen: Some("compare"),
+        key: None,
+        run: |d| d.state.compare.pictures.boundary(),
+    });
+    r.command(registry::Command {
         id: "compare.ask",
         name: "AIに頼む",
         screen: Some("compare"),
@@ -530,12 +544,10 @@ fn control(ui: &mut Ui, f: &fields::Field, v: &mut Value, title: &str) -> bool {
         Value::Bool(x) => ui.checkbox(x, title).changed(),
         Value::Number(x) if f.name == "opacity" && f.kind == Kind::Layer => {
             let mut percent = (*x * 100. / 255.).round();
-            let slider = ui.add(
-                Slider::new(&mut percent, 0.0..=100.)
-                    .integer()
-                    .suffix("%")
-                    .text(title),
-            );
+            let label = ui.label(title);
+            let slider = ui
+                .add(Slider::new(&mut percent, 0.0..=100.).integer().suffix("%"))
+                .labelled_by(label.id);
             #[cfg(feature = "replay")]
             replay::mark("案の濃さ", &slider);
             let changed = slider.changed();

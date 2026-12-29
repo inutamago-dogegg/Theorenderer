@@ -125,7 +125,7 @@ impl<'a> Bytes<'a> {
                             }
                             16 => {
                                 let mut last = 0u16;
-                                for p in row.chunks_exact_mut(2) {
+                                for p in row.as_chunks_mut::<2>().0 {
                                     last = last.wrapping_add(u16::from_be_bytes([p[0], p[1]]));
                                     p.copy_from_slice(&last.to_be_bytes());
                                 }
@@ -152,14 +152,18 @@ impl<'a> Bytes<'a> {
                 f.check()?;
                 match f.depth {
                     8 => values.extend_from_slice(row),
-                    16 => values
-                        .extend(row.chunks_exact(2).map(|p| {
-                            ((u16::from_be_bytes([p[0], p[1]]) as u32 + 128) / 257) as u8
-                        })),
-                    _ => values.extend(row.chunks_exact(4).map(|p| {
-                        (f32::from_be_bytes(p.try_into().unwrap()).clamp(0., 1.) * 255.).round()
-                            as u8
-                    })),
+                    16 => values.extend(
+                        row.as_chunks::<2>()
+                            .0
+                            .iter()
+                            .map(|p| ((u16::from_be_bytes([p[0], p[1]]) as u32 + 128) / 257) as u8),
+                    ),
+                    _ => values.extend(
+                        row.as_chunks::<4>()
+                            .0
+                            .iter()
+                            .map(|p| (f32::from_be_bytes(*p).clamp(0., 1.) * 255.).round() as u8),
+                    ),
                 }
             }
             out.push(values)

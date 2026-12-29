@@ -280,9 +280,9 @@ impl Search {
                     .and_then(|k| p.item(k).ok())
                     .map_or("", |i| text(i, "name"));
                 let kind = if opposite {
-                    "好みが反対の例"
+                    "反対の資料"
                 } else {
-                    "似た例"
+                    "似た資料"
                 };
                 ui.strong(format!(
                     "{kind}　{name}・{}　{}",

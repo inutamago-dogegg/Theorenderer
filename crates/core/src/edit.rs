@@ -576,6 +576,16 @@ impl Editor {
         let visible = self.project.layer(a.0)?.visible;
         self.manual(vec![Op::Set(a, Value::Bool(!visible))])
     }
+    /// 同じ記録に続けて書いた言葉は、入力前まで一度で戻す。
+    pub fn write_note(&mut self, id: Id, memo: String, continuing: bool) -> Checked<()> {
+        ensure(id.0 == Kind::Note)?;
+        let depth = self.undo.len();
+        self.manual(vec![Op::Set(id.at("memo"), Value::Text(memo))])?;
+        if continuing && depth > 0 && self.undo.len() > depth {
+            self.undo.pop();
+        }
+        Ok(())
+    }
     pub fn manual(&mut self, ops: Vec<Op>) -> Checked<()> {
         self.apply(&self.project.batch(Origin::Screen, ops), &Grant::manual())
     }
