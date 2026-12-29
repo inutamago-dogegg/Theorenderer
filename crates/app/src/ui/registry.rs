@@ -535,7 +535,7 @@ impl Doc {
                 }
             }
         }
-        for title in ["色", "形の細部", "姿勢", "その他"] {
+        for title in ["色", "形の細部", "ポーズ", "その他"] {
             let mut section = rows
                 .iter()
                 .filter(|r| {
@@ -546,7 +546,7 @@ impl Doc {
                     let group = match name {
                         "bright" | "dark" | "duotone" | "color" => "色",
                         "detail" => "形の細部",
-                        "motion.poses" => "姿勢",
+                        "motion.poses" => "ポーズ",
                         _ => "その他",
                     };
                     group == title

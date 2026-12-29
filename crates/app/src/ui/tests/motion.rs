@@ -1019,11 +1019,11 @@ fn motion_beats_screen() {
         h.drop_at(at);
         h.run_steps(4);
         click(&mut h, "キーとポーズ");
-        click(&mut h, "姿勢を残す");
+        click(&mut h, "ポーズを残す");
         click(&mut h, "節目にする");
         key(&mut h, Key::K);
-        click(&mut h, "姿勢を残す");
-        click(&mut h, "閉");
+        click(&mut h, "ポーズを残す");
+        click(&mut h, "ポーズ1");
         save(&mut h, "pose-closed");
         assert_eq!(
             doc(&h).displayed().read_value(&a).unwrap(),
@@ -1031,7 +1031,7 @@ fn motion_beats_screen() {
         );
         assert_eq!(doc(&h).editor.project().keys(&a).len(), 2);
         assert!(doc(&h).displayed().keys(&a).is_empty(), "{}", doc(&h).error);
-        click(&mut h, "開");
+        click(&mut h, "ポーズ2");
         save(&mut h, "pose-open");
         assert_eq!(
             doc(&h).displayed().read_value(&a).unwrap(),
@@ -1040,13 +1040,13 @@ fn motion_beats_screen() {
         key(&mut h, Key::Space);
         assert!(doc(&h).state.playing);
         assert_eq!(doc(&h).displayed().keys(&a).len(), 2);
-        click(&mut h, "閉");
+        click(&mut h, "ポーズ1");
         assert!(!doc(&h).state.playing);
         assert_eq!(
             doc(&h).displayed().read_value(&a).unwrap(),
             Value::Number(-1.)
         );
-        click(&mut h, "元の姿勢に戻す");
+        click(&mut h, "元のポーズに戻す");
         key(&mut h, Key::Home);
         key(&mut h, Key::K);
         for label in [
@@ -1129,10 +1129,10 @@ fn motion_beats_screen() {
         h.run_steps(4);
         click(&mut h, "再生位置へ移す");
         assert_eq!(doc(&h).editor.project().keys(&flag_y), unrelated);
-        click(&mut h, "閉");
+        click(&mut h, "ポーズ1");
         assert!(doc(&h).displayed().keys(&a).is_empty());
         assert_eq!(doc(&h).displayed().keys(&flag_y), unrelated);
-        click(&mut h, "元の姿勢に戻す");
+        click(&mut h, "元のポーズに戻す");
         let p = doc(&h).editor.project();
         assert_eq!(p.keys(&a)[1].time.seconds(), 31. / 30.);
         assert_eq!(p.keys(&x)[0].time.seconds(), 31. / 30.);
@@ -1489,14 +1489,14 @@ fn switch_shape_on_a_frame_keep_the_path_and_export() {
         h.step();
         click(&mut h, "タイムライン");
         click(&mut h, "キーとポーズ");
-        click(&mut h, "姿勢を残す");
+        click(&mut h, "ポーズを残す");
         let d = h.state_mut().doc.as_mut().unwrap();
         d.apply_ops(vec![Op::Set(shape.clone(), Value::Choice("box".into()))]);
         crate::ui::motion::seek(d, 0.5);
         d.saved_at = "2026/01/01 09:00".into();
         h.step();
         click(&mut h, "見た目を替える");
-        let button = h.get_by_label("閉をこのコマから").rect();
+        let button = h.get_by_label("ポーズ1をこのコマから").rect();
         assert!(
             button.left() >= 0.
                 && button.right() <= w
@@ -1510,7 +1510,7 @@ fn switch_shape_on_a_frame_keep_the_path_and_export() {
             .unwrap()
             .save(out.join(format!("looks-{w}.png")))
             .unwrap();
-        click(&mut h, "閉をこのコマから");
+        click(&mut h, "ポーズ1をこのコマから");
         let p = doc(&h).editor.project();
         assert_eq!(
             p.animated_at(&shape, 0.49.into()).unwrap(),

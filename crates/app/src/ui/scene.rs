@@ -4369,7 +4369,7 @@ mod tests {
                 .is_some_and(|held| held > 0.)
         };
         for _ in 0..20 {
-            let name = ["この姿勢で止める", "最初から動かす"]
+            let name = ["このポーズで止める", "最初から動かす"]
                 .into_iter()
                 .find(|name| h.query_by_label(name).is_some())
                 .unwrap();
