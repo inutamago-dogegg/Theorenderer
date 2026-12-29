@@ -56,6 +56,7 @@ pub(super) struct Images {
     pub steps: Vec<Stamp>,
     pub effects: HashMap<usize, Buffer>,
     pub output: Option<Buffer>,
+    pub display: Option<DisplayImage>,
     pub context: Option<(String, Id, u32, u32, u32, bool)>,
 }
 impl Renderer {
