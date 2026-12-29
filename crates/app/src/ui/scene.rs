@@ -3231,6 +3231,7 @@ mod tests {
             .unwrap()
             .into_rgba8();
         assert!(image.into_raw() == expected);
+        super::super::tests::check_motion_variant(&mut h, 3.);
     }
     fn moving_glb(with_extension: bool) -> Vec<u8> {
         rig_glb(with_extension, false)

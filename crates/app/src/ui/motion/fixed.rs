@@ -124,6 +124,16 @@ pub(super) fn poll(d: &mut Doc, ui: &Ui) {
         && let Some(Value::Choice(op)) = item.values.get("op")
         && matches!(op.as_str(), "spring" | "flow")
     {
+        if let Ok(ops) = &result {
+            match range::matches_source(d.editor.project(), id, ops) {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(e) => {
+                    d.error = e.into();
+                    return;
+                }
+            }
+        }
         apply(d, result)
     }
 }
@@ -368,7 +378,7 @@ impl Band<'_> {
                         .interact(edge, hit.id.with(left), Sense::drag())
                         .on_hover_cursor(CursorIcon::ResizeHorizontal);
                     if (handle.dragged() || handle.drag_stopped())
-                        && let Some(q) = ui.input(|i| i.pointer.latest_pos())
+                        && let Some(q) = ui.input(|i| i.pointer.interact_pos())
                     {
                         let t = frame(((q.x - origin) / px) as f64).min(LIMIT);
                         if left {

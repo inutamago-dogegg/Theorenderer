@@ -163,6 +163,42 @@ fn ready() -> H {
 fn doc(h: &H) -> &Doc {
     h.state().doc.as_ref().unwrap()
 }
+// 動きのある絵を案で薄くし、採用・保存・再読込・PNG出力で同じコマを比べる。
+pub(super) fn check_motion_variant(h: &mut H, time: f64) {
+    use theo_core::{Grant, Item, Kind, Op, Origin, Value};
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let p = d.editor.project();
+    let id = p.next_id(Kind::Variant);
+    let stage = p.selected_stage();
+    let layer = p.layers().last().unwrap().uid();
+    let batch = p.batch(
+        Origin::Screen,
+        vec![Op::Set(layer.at("opacity"), Value::Number(170.))],
+    );
+    d.editor
+        .propose(Item::new(id, Some(stage)), batch, &Grant::manual())
+        .unwrap();
+    let trial = d.editor.project().variant(id).unwrap().overlay().unwrap();
+    let renderer = render::Renderer::new().unwrap();
+    let expected = renderer.frame(&trial, time).unwrap();
+    d.editor
+        .accept_together(&[(id, [1].into())].into())
+        .unwrap();
+    assert!(renderer.frame(d.editor.project(), time).unwrap() == expected);
+    d.changed();
+    drawing::save_for_reopen(h);
+    let saved = storage::open(&doc(h).path).unwrap();
+    assert!(renderer.frame(&saved, time).unwrap() == expected);
+    let png = render::png(&saved, time).unwrap();
+    assert!(
+        image::load_from_memory(&png)
+            .unwrap()
+            .into_rgba8()
+            .into_raw()
+            == expected
+    );
+}
+
 fn rename_first(h: &mut H) {
     let p = h.get_by_label("レイヤー1").rect().center();
     for _ in 0..2 {

@@ -63,6 +63,23 @@ fn freeze_spring_edit_one_key_and_export() {
             h.get_by_label("揺れ 1").click_secondary();
             h.run_steps(3);
         };
+        if w > 1000. {
+            // 計算の受け取り前に入力を変えても、前の揺れで固定されない。
+            let d = h.state_mut().doc.as_mut().unwrap();
+            crate::ui::motion::fixed::start(d, id);
+            d.apply_ops(vec![Op::Set(id.at("input"), Value::Number(2.))]);
+            h.step();
+            let until = Instant::now() + Duration::from_secs(5);
+            while h.query_by_label("中止").is_some() {
+                assert!(Instant::now() < until);
+                h.step();
+            }
+            assert!(
+                range::status(doc(&h).editor.project(), id)
+                    .unwrap()
+                    .is_none()
+            );
+        }
         menu(&mut h);
         click(&mut h, "固定");
         wait(&mut h, |s| {
@@ -94,6 +111,38 @@ fn freeze_spring_edit_one_key_and_export() {
         });
         if w < 1000. {
             continue;
+        }
+        {
+            let rect = h.get_by_label("揺れ 1").rect();
+            let edge = rect.left_center() + vec2(rect.width() * 59. / 60., 0.);
+            h.hover_at(edge);
+            h.step();
+            h.drag_at(edge);
+            h.step();
+            h.hover_at(edge + (rect.center() - edge) * 0.5);
+            h.step();
+            // 離した直後にカーソルが消えても、最後の座標で範囲を決める。
+            h.input_mut().events.extend([
+                Event::PointerButton {
+                    pos: rect.center(),
+                    button: PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Modifiers::NONE,
+                },
+                Event::PointerGone,
+            ]);
+            h.step();
+            wait(&mut h, |s| {
+                range::status(s.doc.as_ref().unwrap().editor.project(), id)
+                    .unwrap()
+                    .is_some_and(|v| (29..=30).contains(&v.range.end))
+            });
+            crate::ui::motion::fixed::start(h.state_mut().doc.as_mut().unwrap(), id);
+            wait(&mut h, |s| {
+                range::status(s.doc.as_ref().unwrap().editor.project(), id)
+                    .unwrap()
+                    .is_some_and(|v| v.range.end == theo_core::eval::dynamics::HZ as usize - 1)
+            });
         }
         menu(&mut h);
         click(&mut h, "キーにする");
@@ -162,8 +211,23 @@ fn freeze_spring_edit_one_key_and_export() {
             .unwrap()
             .into_rgba8();
         assert!(image.into_raw() == expected);
+        let d = h.state_mut().doc.as_mut().unwrap();
+        let ops = range::use_keys(d.editor.project(), id, false).unwrap();
+        d.apply_ops(ops);
+        check_motion_variant(&mut h, 0.5);
     }
 }
+fn quick_drag(h: &mut H, a: Pos2, b: Pos2) {
+    h.hover_at(a);
+    h.step();
+    h.drag_at(a);
+    h.step();
+    h.hover_at(a + (b - a) * 0.5);
+    h.step();
+    h.drop_at(b);
+    h.step();
+}
+
 pub(super) fn drag(h: &mut H, a: Pos2, b: Pos2) {
     h.hover_at(a);
     h.step();
@@ -338,8 +402,12 @@ fn motion_screen() {
         save(&mut h, "curve");
         let old = doc(&h).editor.project().keys(&a)[0].curve;
         let at = pos2(28. + (w - 56.) * 0.33, height - 20.);
-        drag(&mut h, at, at + vec2(34., -22.));
+        quick_drag(&mut h, at, at + vec2(34., -22.));
         assert_ne!(doc(&h).editor.project().keys(&a)[0].curve, old);
+        let Curve::Bezier(handles) = doc(&h).editor.project().keys(&a)[0].curve else {
+            panic!()
+        };
+        assert!((handles[0][0] - 0.33 - 34. / f64::from(w - 56.)).abs() < 0.006);
         click(&mut h, "速さ");
         save(&mut h, "speed");
         click(&mut h, "キー");
@@ -352,7 +420,7 @@ fn motion_screen() {
             doc(&h).editor.project().keys(&a)[1].time.seconds(),
             89. / 30.
         );
-        drag(&mut h, pos2(left, y), pos2(left + span / 6., y));
+        quick_drag(&mut h, pos2(left, y), pos2(left + span / 6., y));
         let keys = doc(&h).editor.project().keys(&a);
         assert_eq!(keys[0].time.seconds(), 1.);
         assert_eq!(keys[1].time.seconds(), 119. / 30.);
@@ -571,6 +639,62 @@ fn timeline_shortcuts_only_edit_motion_keys() {
 }
 
 #[test]
+fn recording_during_playback_keeps_the_frame_being_edited() {
+    let mut h = ready();
+    click(&mut h, "自動記録");
+    let a = doc(&h).editor.project().layers()[0].uid().at("opacity");
+    key(&mut h, Key::Space);
+    assert!(doc(&h).state.playing);
+    let at = h
+        .get_by_label("不透明度をここから記録")
+        .rect()
+        .left_center()
+        - vec2(24., 0.);
+    h.hover_at(at);
+    h.step();
+    h.drag_at(at);
+    h.step();
+    h.hover_at(at - vec2(25., 0.));
+    h.step();
+    let time = doc(&h).editor.project().workspace.time;
+    assert!(doc(&h).previewing());
+    h.hover_at(at - vec2(35., 0.));
+    h.step();
+    h.drop_at(at - vec2(35., 0.));
+    h.step();
+    let keys = doc(&h).editor.project().keys(&a);
+    assert_eq!(keys.len(), 1);
+    assert_eq!(keys[0].time.seconds(), time);
+}
+
+#[test]
+fn timeline_can_seek_with_ten_thousand_keys_on_a_thousand_objects() {
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let stage = d.editor.project().selected_stage();
+    let mut ops = Vec::new();
+    for i in 1..=1000 {
+        let id = Target(Kind::Object, i);
+        ops.push(Op::Create(Item::new(id, Some(stage))));
+        for j in 0..10 {
+            ops.push(Op::PutKey(theo_core::Key::new(
+                0,
+                id.at("position.x"),
+                (f64::from(j) / 2.).into(),
+                Value::Number(f64::from(j)),
+            )));
+        }
+    }
+    d.editor.manual(ops).unwrap();
+    assert_eq!(d.editor.project().motion_keys().len(), 10_000);
+    let start = Instant::now();
+    click(&mut h, "時間");
+    key(&mut h, Key::K);
+    assert_eq!(doc(&h).editor.project().workspace.time, 0.5);
+    eprintln!("時間を開いて次のキーへ {:?}", start.elapsed());
+}
+
+#[test]
 fn motion_recording() {
     let mut h = ready();
     click(&mut h, "タイムライン");
@@ -700,13 +824,14 @@ fn motion_path_screen() {
         h.drop_at(center - vec2(0., unit));
         h.run_steps(3);
         assert!(doc(&h).displayed().keys(&a).is_empty());
-        drag(&mut h, center, center - vec2(0., unit * 1.6));
+        quick_drag(&mut h, center, center - vec2(0., unit * 1.6));
         let keys = doc(&h).editor.project().keys(&a);
         assert_eq!(keys.len(), 3, "{}", doc(&h).error);
         assert_eq!(keys[0].value, Value::Number(0.));
         assert_eq!(keys[2].value, Value::Number(0.));
+        assert!((keys[1].value.number().unwrap() - 1.6).abs() < 0.01);
         let handle = center - vec2(2., 1.6 / 3.) * unit;
-        drag(&mut h, handle, handle - vec2(0., unit));
+        quick_drag(&mut h, handle, handle - vec2(0., unit));
         assert!(matches!(
             doc(&h).editor.project().keys(&a)[0].curve,
             Curve::Bezier(_)
