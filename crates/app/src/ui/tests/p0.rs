@@ -1771,7 +1771,7 @@ fn audit_band() {
             assert_eq!(opacity.len(), in_band);
             let layer_labels = h
                 .query_all_by_label("レイヤーの不透明度")
-                .filter(|n| n.accesskit_node().role() == accesskit::Role::Label)
+                .filter(|n| n.accesskit_node().role() == accesskit::Role::Slider)
                 .map(|n| n.rect())
                 .collect::<Vec<_>>();
             assert_eq!(layer_labels.len(), 1);

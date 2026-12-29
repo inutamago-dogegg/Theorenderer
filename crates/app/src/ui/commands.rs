@@ -25,6 +25,7 @@ enum Action {
     Delete,
     Toggle,
     Move(bool),
+    AddMotion(theo_core::Id, &'static str),
 }
 impl Studio {
     pub(super) fn commands(&mut self, ui: &mut Ui) {
@@ -85,6 +86,19 @@ impl Studio {
                         },
                     );
                 }
+            }
+        }
+        if !query.is_empty()
+            && let Some(d) = &mut self.doc
+            && d.state.motion.open
+        {
+            for (id, field, label) in motion::additions(d) {
+                add(
+                    AddMotion(id, field),
+                    &format!("{label}にキーを追加"),
+                    "",
+                    "動きを追加",
+                );
             }
         }
         if let Some(d) = &self.doc {
@@ -303,6 +317,7 @@ impl Studio {
                     Delete => d.edit(Edit::Delete),
                     Toggle => d.toggle(d.editor.project().workspace.selected),
                     Move(up) => d.move_selected(up),
+                    AddMotion(id, field) => motion::add_motion(d, id.at(field)),
                     _ => unreachable!(),
                 }
             }
