@@ -11,6 +11,17 @@ fn sample(mode: u16) -> Vec<u8> {
 }
 
 #[test]
+fn offset_layer_keeps_its_mask_in_both_coordinate_systems() {
+    for relative in [false, true] {
+        let bytes = fixture::masked(0, 255, |_| unreachable!(), 1, relative);
+        let doc = decode(&bytes, Arc::default()).unwrap();
+        let top = &doc.layers[1];
+        assert_eq!(top.origin, [1, 1]);
+        assert_eq!(top.rgba, [255, 0, 0, 64]);
+    }
+}
+
+#[test]
 fn clipped_masked_layers_match_saved_composite() {
     for mode in 0..=3 {
         let b = sample(mode);
