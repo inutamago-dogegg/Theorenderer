@@ -730,7 +730,7 @@ pub struct State {
     picture: Option<Picture>,
 }
 impl State {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "replay"))]
     pub(in crate::ui) fn current_scene(&self, stamp: u64) -> Option<&Scene> {
         let pic = self.picture.as_ref().filter(|p| p.stamp.0 == stamp)?;
         Some(if self.side { &pic.side } else { &pic.scene })
