@@ -609,7 +609,7 @@ impl Run {
                 for key in [
                     Key::Enter,
                     Key::Space,
-                    Key::Escape,
+                    // 変換を取り消すEscapeは、Windowsではアプリに届かない。送ると欄から外れる。
                     Key::ArrowLeft,
                     Key::ArrowRight,
                     Key::ArrowUp,
