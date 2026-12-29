@@ -11,6 +11,7 @@ fn extended_cel_ends_on_the_next_frame_boundary() {
     assert_eq!(frame_end(2. / 30., 3, 30.), 5. / 30.);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Caption {
     target: u64,
     edit: bool,
@@ -18,7 +19,27 @@ pub(super) struct Caption {
     size: f32,
     color: [u8; 3],
     center: [u32; 2],
+    #[serde(skip)]
     focus: bool,
+}
+
+impl super::State {
+    pub(in crate::ui) fn load_captions(&mut self, layout: &serde_json::Value) {
+        self.caption_drafts =
+            serde_json::from_value(layout["captionDrafts"].clone()).unwrap_or_default();
+    }
+
+    pub(in crate::ui) fn save_captions(&self, layout: &mut serde_json::Value) {
+        let drafts: Vec<_> = self
+            .caption_drafts
+            .iter()
+            .chain(&self.caption)
+            .filter(|c| !c.text.is_empty())
+            .collect();
+        if !drafts.is_empty() {
+            layout["captionDrafts"] = serde_json::json!(drafts);
+        }
+    }
 }
 
 impl Caption {
@@ -274,6 +295,17 @@ impl Doc {
         let p = self.editor.project();
         let l = &p.layers()[self.selected_index()];
         let (w, h) = p.size();
+        let state = &mut self.state.drawing;
+        if let Some(index) = state
+            .caption_drafts
+            .iter()
+            .position(|c| c.target == l.id && c.edit == edit)
+        {
+            let mut draft = state.caption_drafts.remove(index);
+            draft.focus = true;
+            state.caption = Some(draft);
+            return;
+        }
         let number = |name: &str, default: f64| {
             if edit {
                 l.values
@@ -371,7 +403,13 @@ impl Doc {
                     )
                     .clicked();
             });
-        if !open || ctx.input(|i| i.key_pressed(Key::Escape)) {
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            return;
+        }
+        if !open {
+            if !c.text.is_empty() {
+                self.state.drawing.caption_drafts.push(c);
+            }
             return;
         }
         if !apply {

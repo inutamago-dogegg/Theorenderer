@@ -367,16 +367,6 @@ impl History {
         let mut card = None;
         let mut chosen = None;
         let busy = self.restore.is_some();
-        if d.dirty {
-            let label = d.restore_label();
-            let response = ui.add_enabled(!d.waiting() && !busy, Button::new(label));
-            #[cfg(feature = "replay")]
-            crate::ui::replay::mark("restore", &response);
-            if response.clicked() {
-                d.restore()
-            }
-        }
-
         let idle = self.worker.as_ref().is_none_or(|w| !w.busy);
         if let Some(entries) = &self.entries {
             if let Some(latest) = entries.first() {

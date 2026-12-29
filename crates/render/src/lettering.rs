@@ -245,6 +245,7 @@ pub fn fallback() -> &'static str {
 }
 #[derive(Default)]
 struct Path {
+    keep_horizontal: bool,
     start: [f32; 2],
     last: [f32; 2],
     edges: Vec<([f32; 2], [f32; 2])>,
@@ -256,7 +257,7 @@ impl OutlinePen for Path {
     }
     fn line_to(&mut self, x: f32, y: f32) {
         let p = [x, y];
-        if self.last[1] != y {
+        if self.keep_horizontal || self.last[1] != y {
             self.edges.push((self.last, p));
         }
         self.last = p;
@@ -351,7 +352,18 @@ fn glyph(out: &mut image::RgbaImage, path: &Path, g: Glyph, radius: f32) {
         }
     }
 }
+mod typeset;
 fn letters(out: &mut image::RgbaImage, v: &Values) {
+    if !text(v, "typesetting").is_empty()
+        && let Ok(settings) = theo_core::typography::Settings::read(v)
+    {
+        let shapes = typeset::compose(v, out.dimensions(), &settings);
+        finish(out, v, shapes, num(v, "size", 58.).clamp(2., 2048.) as f32);
+        return;
+    }
+    legacy_letters(out, v);
+}
+fn legacy_letters(out: &mut image::RgbaImage, v: &Values) {
     let default = faces().get(fallback()).and_then(Face::font);
     let chosen = faces().get(text(v, "font")).and_then(Face::font);
     let size = num(v, "size", 58.).clamp(2., 2048.) as f32;
@@ -445,6 +457,9 @@ fn letters(out: &mut image::RgbaImage, v: &Values) {
         }
         index += len + 1;
     }
+    finish(out, v, shapes, size);
+}
+fn finish(out: &mut image::RgbaImage, v: &Values, shapes: Vec<(Path, Glyph)>, size: f32) {
     if flag(v, "shadow") {
         for (path, g) in &shapes {
             let mut shadow = *g;
