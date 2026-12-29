@@ -741,6 +741,26 @@ pub(super) fn add_menu(d: &mut Doc, ui: &mut Ui) {
     #[cfg(feature = "replay")]
     super::replay::mark("追加", &button);
 }
+pub(super) fn transform_rows(d: &mut Doc, ui: &mut Ui, rows: &mut Vec<registry::Row>) {
+    let mut shown = Vec::new();
+    for (title, names) in [("位置", POS), ("回転", ROT), ("大きさ", SCALE)] {
+        let axes = names.map(|name| {
+            rows.iter()
+                .find(|r| r.field.name == name && matches!(r.value, Value::Number(_)))
+        });
+        if let [Some(x), Some(y), Some(z)] = axes {
+            d.transform_row(ui, title, [x, y, z]);
+            shown.extend(names);
+        }
+    }
+    if shown.contains(&"position.y")
+        && let Some(y) = rows.iter().find(|r| r.field.name == "position.y")
+    {
+        nodes::height(d, ui, y);
+    }
+    rows.retain(|r| !shown.contains(&r.field.name));
+}
+
 pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
     ui.spacing_mut().interact_size.y = 24.;
     ui.spacing_mut().button_padding.y = 1.;
@@ -833,25 +853,7 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
             ui.spacing_mut().item_spacing.x = 4.;
             ui.spacing_mut().button_padding.x = 3.;
             let mut rows = d.rows();
-            if d.state.motion.open && ui.available_width() >= 216. {
-                let mut shown = Vec::new();
-                for (title, names) in [("位置", POS), ("回転", ROT), ("大きさ", SCALE)] {
-                    let axes = names.map(|name| {
-                        rows.iter()
-                            .find(|r| r.field.name == name && matches!(r.value, Value::Number(_)))
-                    });
-                    if let [Some(x), Some(y), Some(z)] = axes {
-                        d.transform_row(ui, title, [x, y, z]);
-                        shown.extend(names);
-                    }
-                }
-                if shown.contains(&"position.y")
-                    && let Some(y) = rows.iter().find(|r| r.field.name == "position.y")
-                {
-                    nodes::height(d, ui, y);
-                }
-                rows.retain(|r| !shown.contains(&r.field.name));
-            }
+            transform_rows(d, ui, &mut rows);
             if ids.iter().all(|id| id.0 == Kind::Object) {
                 rows.retain(|r| {
                     !matches!(
@@ -3342,6 +3344,7 @@ mod tests {
             wait(&mut h, |s| !s.doc.as_ref().unwrap().previewing());
         }
         assert_eq!(effect_order(h.state()), ["輪郭光", "モノクロ"]);
+        super::super::tests::aligned_rects(h.query_all_by_label("強さ").map(|n| n.rect()));
         fn monochrome_eye(h: &Screen) -> egui_kittest::Node<'_> {
             h.query_all_by_label("モノクロ")
                 .find(|n| {
@@ -3460,6 +3463,69 @@ mod tests {
             "{}",
             d.error
         );
+        super::super::tests::drain(&h);
+    }
+    #[test]
+    fn light_and_sky_numbers_share_a_column() {
+        let mut d = doc(buoy().project().clone());
+        let stage = d.displayed().selected_stage();
+        let sky = d.displayed().item(stage).unwrap().link("sky").unwrap();
+        let light = d.displayed().next_id(Kind::Light);
+        d.editor
+            .manual(vec![Op::Create(Item::new(light, Some(stage)))])
+            .unwrap();
+        let h = Harness::builder()
+            .with_size(vec2(236., 460.))
+            .with_context_setup(style)
+            .build_ui(|ui| {
+                look::fields(&mut d, ui, &[sky], &["brightness", "fog"]);
+                look::fields(&mut d, ui, &[light], &["intensity", "softness"]);
+            });
+        super::super::tests::aligned_numbers(&h, &["明るさ", "霧の濃さ", "強さ", "影の柔らかさ"]);
+    }
+
+    #[test]
+    fn settings_keep_three_axes_in_view_with_or_without_time() {
+        let _guard = scene_gpu_guard();
+        let mut h = sphere_at(vec2(1280., 800.));
+        for size in [vec2(1280., 800.), vec2(860., 600.)] {
+            h.set_size(size);
+            for open in [false, true] {
+                h.state_mut().doc.as_mut().unwrap().state.motion.open = open;
+                h.step();
+                let _ = h.run_ok();
+                let clip = h.state().doc.as_ref().unwrap().height_record_clip;
+                let mut columns = [Vec::new(), Vec::new(), Vec::new()];
+                for names in [
+                    ["左右", "高さ", "奥行き"],
+                    ["回転 X", "回転 Y", "回転 Z"],
+                    ["倍率 X", "倍率 Y", "倍率 Z"],
+                ] {
+                    let row = names.map(|name| {
+                        let button = h.get_by_label(&format!("{name}をここから記録")).rect();
+                        assert!(
+                            button.left() >= clip.left() && button.right() <= clip.right(),
+                            "{name} {button:?} {clip:?}"
+                        );
+                        h.query_all_by_label(name)
+                            .find(|n| n.accesskit_node().role() == accesskit::Role::SpinButton)
+                            .expect(name)
+                            .rect()
+                    });
+                    for (col, r) in columns.iter_mut().zip(row) {
+                        assert!(
+                            r.left() >= clip.left() && r.right() <= clip.right(),
+                            "{size:?} {r:?} {clip:?}"
+                        );
+                        assert!((r.center().y - row[0].center().y).abs() < 1.);
+                        col.push(r);
+                    }
+                }
+                for col in columns {
+                    super::super::tests::aligned_rects(col);
+                }
+            }
+        }
         super::super::tests::drain(&h);
     }
     #[test]

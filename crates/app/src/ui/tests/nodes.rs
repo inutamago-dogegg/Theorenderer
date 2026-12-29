@@ -935,6 +935,7 @@ fn join_picture() {
         height(h.state_mut().doc.as_mut().unwrap()).1,
         "計算＋手直し"
     );
+    aligned_numbers(&h, &["振れ幅", "周期（秒）", "ずれ（度）"]);
     for label in ["振れ幅", "周期（秒）", "ずれ（度）"] {
         assert!(
             h.get_by_label(label).rect().bottom() < boundary(&h),

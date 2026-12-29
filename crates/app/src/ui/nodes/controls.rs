@@ -43,12 +43,9 @@ fn field(d: &mut Doc, ui: &mut Ui, f: &Stage, id: Obj, k: &str, label: &str) {
     if integer {
         drag = drag.fixed_decimals(0)
     }
-    let r = ui
-        .horizontal(|ui| {
-            ui.add_sized([84., 21.], eframe::egui::Label::new(label));
-            ui.add(crate::ui::widgets::number(label, drag))
-        })
-        .inner;
+    let r = crate::ui::widgets::setting(ui, label, |ui, _| {
+        ui.add(crate::ui::widgets::number(label, drag))
+    });
     if r.changed() && !ui.input(|i| i.key_pressed(Key::Escape)) {
         let op = Op::Set(a, Value::Number(if integer { x.round() } else { x }));
         change(d, vec![op], r.dragged())
@@ -119,7 +116,7 @@ pub(super) fn edit(
         field(d, ui, f, node, "spread", "ばらつき");
         if layout != "grid" {
             let mut follow = value(f, node, "followPath") == Some(&Value::Bool(true));
-            if ui.checkbox(&mut follow, "道に沿う").changed() {
+            if crate::ui::widgets::toggle(ui, "道に沿う", &mut follow).changed() {
                 set(d, node, "followPath", Value::Bool(follow))
             }
         }
@@ -129,8 +126,7 @@ pub(super) fn edit(
             ui.label("列の起点");
             if let Some(Value::Color(c)) = value(f, id, "color") {
                 let mut rgb = c.map(|x| x as f32);
-                ui.horizontal(|ui| {
-                    ui.add_sized([84., 21.], eframe::egui::Label::new("全体の色"));
+                crate::ui::widgets::setting(ui, "全体の色", |ui, _| {
                     if ui.color_edit_button_rgba_unmultiplied(&mut rgb).changed() {
                         set(d, id, "color", Value::Color(rgb.map(f64::from)))
                     }
@@ -145,8 +141,7 @@ pub(super) fn edit(
     ui.vertical(|ui| {
         ui.strong("一つだけ直す");
         let mut index = *slot - start + 1;
-        ui.horizontal(|ui| {
-            ui.add_sized([84., 21.], eframe::egui::Label::new("何番目"));
+        crate::ui::widgets::setting(ui, "何番目", |ui, _| {
             if ui
                 .add(crate::ui::widgets::number(
                     "何番目",
@@ -191,15 +186,12 @@ pub(super) fn edit(
                 continue;
             }
             let mut x = old.map_or(0., |i| number(f, i, key));
-            let r = ui
-                .horizontal(|ui| {
-                    ui.add_sized([84., 21.], eframe::egui::Label::new(label));
-                    ui.add(crate::ui::widgets::number(
-                        label,
-                        DragValue::new(&mut x).speed(if id.0 == Kind::Layer { 1. } else { 0.01 }),
-                    ))
-                })
-                .inner;
+            let r = crate::ui::widgets::setting(ui, label, |ui, _| {
+                ui.add(crate::ui::widgets::number(
+                    label,
+                    DragValue::new(&mut x).speed(if id.0 == Kind::Layer { 1. } else { 0.01 }),
+                ))
+            });
             if r.changed() && !ui.input(|i| i.key_pressed(Key::Escape)) {
                 change(key, Value::Number(x), r.dragged())
             }
@@ -213,8 +205,7 @@ pub(super) fn edit(
                 _ => [1.; 4],
             })
             .map(|v| v as f32);
-        ui.horizontal(|ui| {
-            ui.add_sized([84., 21.], eframe::egui::Label::new("色"));
+        crate::ui::widgets::setting(ui, "色", |ui, _| {
             if ui.color_edit_button_rgba_unmultiplied(&mut rgb).changed() {
                 change("color", Value::Color(rgb.map(f64::from)), false)
             }

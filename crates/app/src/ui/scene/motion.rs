@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 
 pub(super) fn panel(d: &mut Doc, ui: &mut Ui, id: Obj) {
     let Some(info) = d
@@ -90,24 +91,17 @@ fn controls(
     ui.spacing_mut().item_spacing.y = 3.;
     let mut choose = |ui: &mut Ui| {
         for (i, (title, _)) in clips.iter().enumerate() {
-            ui.push_id(i, |ui| {
-                if ui
-                    .add(Button::selectable(i == clip, title.as_str()).wrap())
-                    .clicked()
-                    && i != clip
-                {
-                    ops = vec![
-                        set("motionClip", i as f64),
-                        set("motionStart", now),
-                        set("motionHold", -1.),
-                    ];
-                }
-            });
+            if ui.choice(i == clip, title.as_str()).clicked() && i != clip {
+                ops = vec![
+                    set("motionClip", i as f64),
+                    set("motionStart", now),
+                    set("motionHold", -1.),
+                ];
+            }
         }
     };
     if clips.len() <= 3 {
-        ui.horizontal_wrapped(|ui| {
-            ui.label("動き");
+        crate::ui::widgets::setting(ui, "動き", |ui, _| {
             choose(ui);
         });
     } else {

@@ -182,17 +182,14 @@ fn fade(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) {
             .get(&i.id.at("enabled"))
             .is_some_and(|v| v.value == V::Bool(true));
         let mut on = enabled;
-        if ui.checkbox(&mut on, "薄くする").changed() {
+        if crate::ui::widgets::toggle(ui, "薄くする", &mut on).changed() {
             ch.ops.push(Op::Set(i.id.at("enabled"), V::Bool(on)))
         }
         if !edges(p).any(|(_, _, to)| to == &a)
             && let Some(V::Number(v)) = f.values.get(&a).map(|v| &v.value)
         {
             let mut value = *v;
-            if ui
-                .add(Slider::new(&mut value, 0.0..=1.0).text("強さ"))
-                .changed()
-            {
+            if crate::ui::widgets::slider(ui, "強さ", &mut value, 0.0..=1.0, "").changed() {
                 ch.ops.push(Op::Set(a, V::Number(value)))
             }
         }

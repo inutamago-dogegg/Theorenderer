@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 use theo_core::{
     Content, Id as Item, Kind, Op, Value,
     sparks::{self as particles, Preset},
@@ -194,18 +195,16 @@ impl Doc {
                 "spark_gravity",
             ],
         );
-        ui.horizontal_wrapped(|ui| {
-            ui.label("消え方");
+        widgets::setting(ui, "消え方", |ui, _| {
             for (v, name) in [(false, "薄くなる"), (true, "縮む")] {
-                if ui.selectable_label(shrink == v, name).clicked() && shrink != v {
+                if ui.choice(shrink == v, name).clicked() && shrink != v {
                     self.apply_ops(vec![Op::Set(id.at("spark_shrink"), Value::Bool(v))]);
                 }
             }
         });
-        ui.horizontal_wrapped(|ui| {
-            ui.label("出る所");
+        widgets::setting(ui, "出る所", |ui, _| {
             for (v, name) in [(1, "点"), (2, "線"), (3, "囲み")] {
-                if ui.selectable_label(shape == v, name).clicked() {
+                if ui.choice(shape == v, name).clicked() {
                     self.state.sparks.shape = Some((id, v));
                 }
             }
@@ -214,10 +213,9 @@ impl Doc {
         ui.collapsing("粒の詳細", |ui| {
             fields(self, ui, &["spark_drag", "spark_burst", "spark_variation"]);
             let mut next = (line, stamp);
-            ui.horizontal_wrapped(|ui| {
-                ui.label("粒の形");
-                ui.selectable_value(&mut next, (false, None), "丸");
-                ui.selectable_value(&mut next, (true, None), "筋");
+            widgets::setting(ui, "粒の形", |ui, _| {
+                ui.choose(&mut next, (false, None), "丸");
+                ui.choose(&mut next, (true, None), "筋");
                 let layers = self.editor.project().layers();
                 let name = layers
                     .iter()
@@ -233,7 +231,7 @@ impl Doc {
                                     Content::Raster | Content::Vector(_) | Content::Shape
                                 )
                         }) {
-                            ui.selectable_value(&mut next, (false, Some(l.uid())), &l.name);
+                            ui.choose(&mut next, (false, Some(l.uid())), &l.name);
                         }
                     });
             });

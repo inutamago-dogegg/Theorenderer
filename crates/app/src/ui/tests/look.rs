@@ -172,6 +172,15 @@ fn look_export_a_picture() {
     both(&mut h, "still");
     click(&mut h, "動画");
     both(&mut h, "movie");
+    aligned_numbers(
+        &h,
+        &[
+            "書き出しの始まり",
+            "書き出しの終わり",
+            "1秒あたりの枚数",
+            "書き出しの幅",
+        ],
+    );
     // 時間の開閉にかかわらず絵を隠さず、右端の操作まで押せる。
     for size in [vec2(1280., 800.), vec2(860., 600.)] {
         h.set_size(size);
@@ -409,6 +418,8 @@ fn look_sparks_from_blank_to_png() {
     let first = render::png(doc(&h).editor.project(), 0.).unwrap();
     crate::ui::motion::seek(h.state_mut().doc.as_mut().unwrap(), 0.2);
     wait(&mut h, |s| s.doc.as_ref().is_some_and(|d| !d.refresh));
+    assert!(h.query_by_label("作品").is_none());
+    aligned_numbers(&h, &["毎秒の数", "速さ", "寿命", "大きさ", "重さ"]);
     both(&mut h, "sparks");
     let p = doc(&h).editor.project();
     let bytes = render::png(p, p.workspace.time).unwrap();

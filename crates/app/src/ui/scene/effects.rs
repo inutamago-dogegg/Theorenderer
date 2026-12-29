@@ -144,6 +144,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.;
                 ui.spacing_mut().button_padding.x = 1.;
+                let offset = crate::ui::widgets::name_width(ui) + 4.;
                 let eye = doc::layers::icon(ui, doc::layers::Icon::Eye(on), NAMES[k], true);
                 let toggle = if partial {
                     "一部だけ表示"
@@ -152,18 +153,14 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
                 } else {
                     "表示"
                 };
-                let width = (ui.available_width() - 119.).clamp(35., 106.);
-                let text = fitted(ui, NAMES[k], width, 13.);
-                let (rect, name) =
-                    ui.allocate_exact_size(vec2(width, 23.), Sense::click_and_drag());
-                ui.painter().text(
-                    rect.left_center(),
-                    Align2::LEFT_CENTER,
-                    text,
-                    FontId::proportional(13.),
-                    DARK,
-                );
-                let name = name.on_hover_text(NAMES[k]);
+                let width = offset - eye.rect.width() - 4.;
+                let clicked = eye.on_hover_text(toggle).clicked();
+                let name = ui
+                    .allocate_ui_with_layout(vec2(width, 23.), Layout::top_down(Align::Min), |ui| {
+                        ui.set_width(width);
+                        ui.add(Label::new(NAMES[k]).wrap().sense(Sense::click_and_drag()))
+                    })
+                    .inner;
                 rows.push((k, name.rect.center().y));
                 if name.drag_stopped()
                     && let Some(at) = ui.input(|i| i.pointer.latest_pos())
@@ -171,7 +168,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
                 {
                     dropped = Some((k, at.y));
                 }
-                if eye.on_hover_text(toggle).clicked() || name.clicked() {
+                if clicked || name.clicked() {
                     action = ids
                         .iter()
                         .map(|i| Op::Set(i.at("enabled"), Bool(!on)))
@@ -192,7 +189,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
                 if mixed {
                     field = field.custom_formatter(|_, _| "—".into());
                 }
-                let r = ui.add(field).accessible_name("強さ");
+                let r = ui.add(crate::ui::widgets::number("強さ", field));
                 if r.changed() {
                     let ops = ids
                         .iter()

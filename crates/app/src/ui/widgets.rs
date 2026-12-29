@@ -107,6 +107,61 @@ pub(super) fn number<'a>(name: impl Into<String>, value: DragValue<'a>) -> impl 
     }
 }
 
+pub(super) fn name_width(ui: &Ui) -> f32 {
+    (ui.available_width() * 0.38).min(84.)
+}
+
+// 名前が長いときは左列だけを折り返し、値の続きも右列に置く。
+pub(super) fn setting<R>(ui: &mut Ui, name: &str, body: impl FnOnce(&mut Ui, Response) -> R) -> R {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.;
+        let width = name_width(ui);
+        let label = ui
+            .allocate_ui_with_layout(vec2(width, 21.), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(width);
+                ui.add(Label::new(name).wrap().sense(Sense::click()))
+            })
+            .inner;
+        ui.horizontal_wrapped(|ui| body(ui, label)).inner
+    })
+    .inner
+}
+
+pub(super) fn slider<T: emath::Numeric>(
+    ui: &mut Ui,
+    name: &str,
+    value: &mut T,
+    range: std::ops::RangeInclusive<T>,
+    suffix: &str,
+) -> Response {
+    setting(ui, name, |ui, label| {
+        let speed = (range.end().to_f64() - range.start().to_f64()) / 200.;
+        let number = ui.add(number(
+            name,
+            DragValue::new(value)
+                .range(range.clone())
+                .speed(speed)
+                .suffix(suffix),
+        ));
+        ui.spacing_mut().slider_width = ui.available_width().clamp(24., 110.);
+        let rail = ui
+            .add(Slider::new(value, range).show_value(false))
+            .labelled_by(label.id);
+        number.union(rail)
+    })
+}
+
+pub(super) fn toggle(ui: &mut Ui, name: &str, value: &mut bool) -> Response {
+    setting(ui, name, |ui, label| {
+        let mut r = ui.add(Checkbox::without_text(value)).labelled_by(label.id);
+        if label.clicked() {
+            *value = !*value;
+            r.mark_changed();
+        }
+        r
+    })
+}
+
 pub(super) trait Choices {
     fn choice<'a>(&mut self, selected: bool, text: impl IntoAtoms<'a>) -> Response;
     fn choose<'a, T: PartialEq>(

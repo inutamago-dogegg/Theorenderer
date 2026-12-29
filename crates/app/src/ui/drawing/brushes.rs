@@ -217,19 +217,12 @@ impl Shelf {
         let mut picked = false;
         ui.collapsing("筆を調整", |ui| {
             let m = &mut b.media;
-            ui.checkbox(&mut m.ignore_pressure, "筆圧を使わない");
-            ui.checkbox(&mut m.density, "力に合わせて濃さも変える");
-            ui.add(Slider::new(&mut m.curve, -1.0..=1.0).text("筆圧の強弱"));
-            ui.add(
-                Slider::new(&mut m.start, 0.0..=120.)
-                    .text("入り")
-                    .suffix(" px"),
-            );
-            ui.add(
-                Slider::new(&mut m.end, 0.0..=120.)
-                    .text("抜き")
-                    .suffix(" px"),
-            );
+            use crate::ui::widgets::{slider, toggle};
+            toggle(ui, "筆圧を使わない", &mut m.ignore_pressure);
+            toggle(ui, "力に合わせて濃さも変える", &mut m.density);
+            slider(ui, "筆圧の強弱", &mut m.curve, -1.0..=1.0, "");
+            slider(ui, "入り", &mut m.start, 0.0..=120., " px");
+            slider(ui, "抜き", &mut m.end, 0.0..=120., " px");
             for (value, label) in [
                 (&mut m.smooth, "手ぶれ補正"),
                 (&mut m.speed, "速いほど細く"),
@@ -242,7 +235,7 @@ impl Shelf {
                 (&mut m.bleed, "にじみ"),
                 (&mut m.blur, "ぼかし"),
             ] {
-                ui.add(Slider::new(value, 0.0..=1.).text(label));
+                slider(ui, label, value, 0.0..=1., "");
             }
             ui.horizontal(|ui| {
                 for (square, label) in [(false, "丸"), (true, "角")] {
@@ -315,9 +308,7 @@ impl Shelf {
             ui.horizontal(|ui| {
                 let row = ui.scope(|ui| self.preview(ui, &name, &brush)).response;
                 let selected = self.base.as_ref().is_some_and(|(key, _)| key == &name);
-                if ui.add(Button::selectable(selected, &name).wrap()).clicked()
-                    || row.interact(Sense::click()).clicked()
-                {
+                if ui.choice(selected, &name).clicked() || row.interact(Sense::click()).clicked() {
                     self.tip = None;
                     *b = brush.clone();
                     self.base = Some((name, brush));
@@ -488,6 +479,32 @@ pub(in crate::ui) fn wheel(ui: &mut Ui, ws: &mut theo_core::Workspace, hue: &mut
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn brush_numbers_line_up_beside_wrapped_names() {
+        use egui_kittest::kittest::Queryable as _;
+        let mut shelf = Shelf::default();
+        let mut brush = Brush::default();
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(vec2(246., 1200.))
+            .with_context_setup(crate::ui::style)
+            .build_ui(|ui| {
+                shelf.panel(ui, &mut brush);
+            });
+        h.get_by_label("筆を調整").click();
+        h.run();
+        crate::ui::tests::aligned_numbers(
+            &h,
+            &[
+                "筆圧の強弱",
+                "入り",
+                "抜き",
+                "手ぶれ補正",
+                "下の色と混ぜる",
+                "ぼかし",
+            ],
+        );
+    }
 
     #[test]
     fn stale_or_broken_shelf_keeps_the_file() {
