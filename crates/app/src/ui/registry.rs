@@ -178,6 +178,9 @@ impl Doc {
         if id == "past" {
             self.past.open();
         }
+        if self.fitting.cancel() {
+            self.refresh = true;
+        }
         self.cancel_mark();
         self.cancel_region();
         self.cancel_preview();

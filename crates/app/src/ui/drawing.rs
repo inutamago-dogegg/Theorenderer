@@ -195,6 +195,7 @@ impl Doc {
         let zoom = image.width() * scale / p.size().0 as f32;
         let clip = image.intersect(painter.clip_rect());
         if p.layers().iter().any(theo_core::sparks::enabled)
+            || p.screen_layout().ok().flatten().is_some()
             || p.layers().iter().any(geo::moving)
             || p.items(Kind::Paint).next().is_some()
             || self.previewing()
