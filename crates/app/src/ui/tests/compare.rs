@@ -109,7 +109,7 @@ fn compare_flow() {
     );
     h.get_by_label(&tab).click_secondary();
     h.run_steps(3);
-    click(&mut h, "印を付ける");
+    click(&mut h, "先頭に固定");
     if h.query_by_label("捨てる").is_some() {
         key(&mut h, Key::Escape);
     }
@@ -152,7 +152,8 @@ fn compare_flow() {
             .ops
             .is_empty()
     );
-    h.get_by_label(&format!("★ {tab}")).click_secondary();
+    h.get_by_label(&format!("先頭に固定　{tab}"))
+        .click_secondary();
     h.run_steps(3);
     h.query_all_by_label("案の名前")
         .find(|n| n.accesskit_node().role() == accesskit::Role::TextInput)
@@ -247,6 +248,7 @@ fn compare_flow() {
     h.render().unwrap().save(shots.join("wipe.png")).unwrap();
     click(&mut h, "表示");
     click(&mut h, "レイヤー1　不透明度 60%");
+    assert!(h.query_by_label("すべて採用").is_none());
     click(&mut h, "選択した変更を採用");
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 153);
     assert!(doc(&h).editor.project().layers()[0].visible);
@@ -264,7 +266,7 @@ fn compare_flow() {
     h.state_mut().open(dir.clone());
     h.run_steps(5);
     click(&mut h, "案を比べる");
-    h.get_by_label("★ 淡い夕暮れ").click_secondary();
+    h.get_by_label("先頭に固定　淡い夕暮れ").click_secondary();
     h.run_steps(3);
     click(&mut h, "捨てる");
     assert!(doc(&h).editor.project().variant(id).is_err());

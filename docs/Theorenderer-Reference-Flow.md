@@ -24,9 +24,9 @@
 
 ## 次の確認
 
-資料画面の試験 `references_follow_interest_png` で、1280×800 と 620×800 の両方で囲み、記入、保存、再選択、空の色を試すところまで進める。元の空が変わらず、案の空だけ変わることを確認する。
+資料画面の試験 `references_follow_interest_png` で、1280×800 と 860×600 の両方で囲み、記入、保存、再選択、空の色を試すところまで進める。元の空が変わらず、案の空だけ変わることを確認する。広い画面では案で層を隠し、空の色だけを採ってから一度で元に戻す。写真は次の試験で更新する。
 
-| 操作 | 1280×800 | 620×800 |
+| 操作 | 1280×800 | 860×600 |
 |---|---|---|
 | 絵を開く | [広い画面](images/references/interest-wide-1-view.png) | [狭い画面](images/references/interest-narrow-1-view.png) |
 | 資料の情報を見る | [広い画面](images/references/interest-wide-1-info.png) | [狭い画面](images/references/interest-narrow-1-info.png) |
