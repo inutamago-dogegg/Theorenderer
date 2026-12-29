@@ -1,5 +1,6 @@
 mod brushes;
 mod lettering;
+pub(super) use lettering::place_photo_asset;
 mod region;
 #[derive(Clone, Copy)]
 pub(super) enum LayerAction {

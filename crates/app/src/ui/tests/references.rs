@@ -1326,6 +1326,42 @@ fn references_missing_ffmpeg() {
     assert_eq!(doc(&h).editor.project().items(Kind::Reference).count(), 1);
 }
 #[test]
+fn movie_import_and_placement_undo_together_after_changing_layers() {
+    let path = root().join("動き.mp4");
+    fs::write(&path, include_bytes!("../../../../media/fixtures/gap.mp4")).unwrap();
+    let mut h = ready();
+    key(&mut h, Key::Num2);
+    let d = h.state_mut().doc.as_mut().unwrap();
+    assert!(REG.route(
+        d,
+        &incoming::Target::Screen("references"),
+        incoming::Input::File(path.clone()),
+        Pos2::ZERO,
+    ));
+    d.add_layer();
+    d.editor.workspace().time = 0.5;
+    let layers = d.editor.project().layers().to_vec();
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().state.references.loaded()
+    });
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let reference = d.editor.project().items(Kind::Reference).next().unwrap();
+    let asset = reference.link("asset").unwrap();
+    let id = reference.id;
+    assert_eq!(d.editor.project().layers(), layers.as_slice());
+    d.editor.undo();
+    assert!(d.editor.project().item(id).is_err());
+    assert!(d.editor.project().asset_file(asset).is_err());
+    d.editor.redo();
+    assert_eq!(
+        d.editor.project().item(id).unwrap().link("asset"),
+        Some(asset)
+    );
+    assert!(d.editor.project().asset_file(asset).is_ok());
+    d.changed();
+}
+
+#[test]
 fn references_movie() {
     let path = root().join("動き.mp4");
     fs::write(&path, include_bytes!("../../../../media/fixtures/gap.mp4")).unwrap();
@@ -1391,6 +1427,37 @@ fn references_movie() {
     at(&mut h, 0.2);
     assert_eq!(doc(&h).editor.project().items(Kind::Note).count(), 1);
 }
+#[test]
+fn dropping_many_references_keeps_the_last_picture_after_an_edit() {
+    let mut h = ready();
+    key(&mut h, Key::Num2);
+    let dir = root();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    for n in 0..100 {
+        let path = dir.join(format!("空{n}.png"));
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([n, 90, 180, 255]))
+            .save(&path)
+            .unwrap();
+        assert!(REG.route(
+            d,
+            &incoming::Target::Screen("references"),
+            incoming::Input::File(path),
+            Pos2::ZERO,
+        ));
+    }
+    d.add_layer();
+    wait(&mut h, |s| !s.doc.as_ref().unwrap().state.references.busy());
+    let p = doc(&h).editor.project();
+    assert_eq!(p.layers().len(), 2);
+    assert_eq!(p.items(Kind::Reference).count(), 100);
+    let last = p
+        .items(Kind::Reference)
+        .find(|i| i.values["name"] == Value::Text("空99.png".into()))
+        .unwrap();
+    let file = p.asset_file(last.link("asset").unwrap()).unwrap();
+    assert!(file.matches_original(&dir.join("空99.png")).unwrap());
+}
+
 #[test]
 fn references_folder() {
     let mut h = ready();

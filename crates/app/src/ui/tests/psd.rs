@@ -88,6 +88,23 @@ fn evening(changed: bool) -> Vec<u8> {
 }
 
 #[test]
+fn deleting_the_destination_during_psd_import_leaves_other_layers_intact() {
+    let mut h = ready();
+    let source = root().join("夕景.psd");
+    fs::write(&source, evening(false)).unwrap();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.add_layer();
+    d.import_psd(source, None);
+    d.edit(theo_core::Edit::Delete);
+    let before = d.editor.project().layers().to_vec();
+    wait(&mut h, |s| s.doc.as_ref().unwrap().jobs.is_empty());
+    let d = doc(&h);
+    assert!(!d.error.is_empty());
+    assert_eq!(d.editor.project().layers(), before.as_slice());
+    assert_eq!(d.editor.project().items(theo_core::Kind::Asset).count(), 0);
+}
+
+#[test]
 fn drop_move_reload_and_export_psd() {
     let path = root();
     let dir = path.join("夕景");
@@ -129,6 +146,24 @@ fn drop_move_reload_and_export_psd() {
     assert_eq!(p.size(), (160, 100), "{}", doc(&h).error);
     let moon = p.layers().iter().find(|l| l.name == "月").unwrap().uid();
     let old = p.layer(moon).unwrap().values["image"].clone();
+    let assets: Vec<_> = p.items(theo_core::Kind::Asset).map(|i| i.id).collect();
+    assert!(!assets.is_empty());
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.editor.undo();
+    assert_eq!(d.editor.project().size(), (320, 200));
+    assert!(
+        assets
+            .iter()
+            .all(|&id| d.editor.project().asset_file(id).is_err())
+    );
+    d.editor.redo();
+    assert_eq!(d.editor.project().layer(moon).unwrap().values["image"], old);
+    assert!(
+        assets
+            .iter()
+            .all(|&id| d.editor.project().asset_file(id).is_ok())
+    );
+    d.changed();
     drawing::drag(&mut h, Vec2::ZERO, vec2(40., -24.));
     let moved = doc(&h).editor.project().layer(moon).unwrap().values["position.x"].clone();
     assert_ne!(moved, Value::Number(0.));

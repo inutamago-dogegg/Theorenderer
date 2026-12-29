@@ -27,6 +27,7 @@ impl Progress {
 type ImportAction = Box<dyn FnOnce(&mut Doc, incoming::Input, Pos2) + Send>;
 type SequenceAction = Box<dyn FnOnce(&mut Doc, Vec<Op>) + Send>;
 pub(super) enum Import {
+    Photo(theo_core::Id, mpsc::Receiver<Option<(u32, u32)>>),
     Sequence(SequenceAction),
     Model,
     Psd {
@@ -40,6 +41,7 @@ pub(super) enum Import {
     Assign(Vec<theo_core::Addr>),
 }
 pub struct Job {
+    pending: Option<Box<dyn FnOnce() + Send>>,
     start: Instant,
     project_id: String,
     import: Option<Import>,
@@ -52,6 +54,16 @@ impl Drop for Job {
     }
 }
 impl Doc {
+    // 最初の写真が空の層を引き継いだときだけ、同じ層に届く残りの写真も追従する。
+    pub(super) fn replace_photo_anchor(&mut self, old: theo_core::Id, new: theo_core::Id) {
+        for job in &mut self.jobs {
+            if let Some(Import::Photo(anchor, _)) = &mut job.import
+                && *anchor == old
+            {
+                *anchor = new;
+            }
+        }
+    }
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn start_job(
         &mut self,
@@ -67,10 +79,6 @@ impl Doc {
         run: impl FnOnce(&mut Doc, incoming::Input, Pos2) + Send + 'static,
         pos: Pos2,
     ) {
-        if kind == "image" && incoming::is_psd(&path) {
-            self.import_psd(path, None);
-            return;
-        }
         self.import_checked(path, kind, Import::Place(Box::new(run), pos), |_| Ok(()))
     }
     pub(super) fn import_psd(&mut self, path: PathBuf, group: Option<u64>) {
@@ -100,7 +108,7 @@ impl Doc {
         path: PathBuf,
         kind: &'static str,
         action: Import,
-        validate: fn(&storage::AssetFile) -> Result<(), String>,
+        validate: impl FnOnce(&storage::AssetFile) -> Result<(), String> + Send + 'static,
     ) {
         use theo_core::{Item, Kind, Value};
         let root = self.path.clone();
@@ -152,24 +160,50 @@ impl Doc {
         };
         let (tx, result) = mpsc::channel();
         let worker = progress.clone();
-        match std::thread::Builder::new().spawn(move || {
+        let run = move || {
             let _ = tx.send(work(worker));
-        }) {
-            Ok(_) => self.jobs.push(Job {
-                start: Instant::now(),
-                project_id: self.editor.project().project_id.clone(),
-                import,
-                progress,
-                result,
-            }),
-            Err(e) => self.error = format!("「{name}」を開始できません。{e}"),
-        }
+        };
+        let pending: Option<Box<dyn FnOnce() + Send>> = if matches!(import, Some(Import::Photo(..)))
+        {
+            Some(Box::new(run))
+        } else {
+            if let Err(e) = std::thread::Builder::new().spawn(run) {
+                self.error = format!("「{name}」を開始できません。{e}");
+                return;
+            }
+            None
+        };
+        self.jobs.push(Job {
+            pending,
+            start: Instant::now(),
+            project_id: self.editor.project().project_id.clone(),
+            import,
+            progress,
+            result,
+        });
     }
     pub(super) fn poll_jobs(&mut self, ctx: &Context) {
         if self.jobs.is_empty() {
             return;
         }
         ctx.request_repaint_after(Duration::from_millis(100));
+        let active = self
+            .jobs
+            .iter()
+            .filter(|j| matches!(j.import, Some(Import::Photo(..))) && j.pending.is_none())
+            .count();
+        for job in self
+            .jobs
+            .iter_mut()
+            .filter(|j| j.pending.is_some())
+            .take(4usize.saturating_sub(active))
+        {
+            if let Some(run) = job.pending.take()
+                && !job.progress.cancelled()
+            {
+                let _ = std::thread::Builder::new().spawn(run);
+            }
+        }
         if self.previewing()
             || self.painting
             || self.state.drawing.drag.is_some()
@@ -177,7 +211,14 @@ impl Doc {
         {
             return;
         }
+        let started = Instant::now();
         for i in (0..self.jobs.len()).rev() {
+            if matches!(self.jobs[i].import, Some(Import::Photo(..)))
+                && started.elapsed() >= Duration::from_millis(5)
+            {
+                ctx.request_repaint();
+                break;
+            }
             let result = match self.jobs[i].result.try_recv() {
                 Ok(r) => r,
                 Err(mpsc::TryRecvError::Empty) => continue,
@@ -228,6 +269,16 @@ impl Doc {
                         item.id = self.editor.project().next_id(theo_core::Kind::Asset);
                         let id = item.id;
                         match action {
+                            Import::Photo(anchor, dimensions) => {
+                                if let Ok(Some(dim)) = dimensions.try_recv() {
+                                    drawing::place_photo_asset(self, anchor, ops, id, dim);
+                                } else {
+                                    self.error =
+                                        "写真を開けません。PNGかJPEGを選んでください。".into();
+                                }
+                                ctx.request_repaint();
+                                continue;
+                            }
                             Import::Sequence(_) => unreachable!(),
                             Import::Psd { .. } => unreachable!(),
                             Import::Motion(target, time, above) => {

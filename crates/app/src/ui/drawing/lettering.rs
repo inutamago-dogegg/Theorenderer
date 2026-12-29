@@ -60,9 +60,18 @@ pub(super) fn picture(mut layer: Layer, id: Id, size: (u32, u32), (w, h): (u32, 
     layer.values.insert("height".into(), Value::Number(height));
     layer
 }
-pub(super) fn place(d: &mut Doc, input: incoming::Input, _: Pos2) {
-    let index = d.selected_index();
+pub(in crate::ui) fn place_photo_asset(
+    d: &mut Doc,
+    anchor: Id,
+    mut ops: Vec<Op>,
+    id: Id,
+    dim: (u32, u32),
+) {
     let p = d.editor.project();
+    let Some(index) = p.layers().iter().position(|l| l.uid() == anchor) else {
+        d.error = "置き先の層を選び直してください。".into();
+        return;
+    };
     let size = p.size();
     let layer = Layer::screen(
         p.next_id(Kind::Layer).1,
@@ -70,23 +79,38 @@ pub(super) fn place(d: &mut Doc, input: incoming::Input, _: Pos2) {
         "写真".into(),
         Content::Image,
     );
+    let placed = layer.uid();
+    ops.extend(p.drawing_ops(picture(layer, id, size, dim), index + 1));
+    d.apply_ops(ops);
+    let p = d.editor.project();
+    if p.layer(placed).is_ok() {
+        if p.layer(anchor).is_err() {
+            d.replace_photo_anchor(anchor, placed);
+        }
+        d.draw_tool("選択");
+    }
+}
+
+pub(super) fn place(d: &mut Doc, input: incoming::Input, _: Pos2) {
+    let p = d.editor.project();
+    let anchor = p.layers()[d.selected_index()].uid();
+    let (tx, dimensions) = std::sync::mpsc::channel();
+    let action = jobs::Import::Photo(anchor, dimensions);
     match input {
-        incoming::Input::Asset(id) => {
-            let Some(dim) = p.asset_file(id).ok().and_then(art::dimensions) else {
-                d.error = "写真を開けません。PNGかJPEGを選んでください。".into();
-                return;
-            };
-            d.apply_ops(p.drawing_ops(picture(layer, id, size, dim), index + 1));
-            d.draw_tool("選択");
+        incoming::Input::File(path) if incoming::is_psd(&path) => d.import_psd(path, None),
+        incoming::Input::File(path) => {
+            d.import_checked(path, "image", action, move |file| {
+                tx.send(art::dimensions(file))
+                    .map_err(|_| "中止".to_owned())
+            });
         }
         incoming::Input::Image(img) => {
             let root = d.path.clone();
             let id = p.next_id(Kind::Asset);
             let [width, height] = img.resolution();
             let dim = (width as u32, height as u32);
-            let placement = p.drawing_ops(picture(layer, id, size, dim), index + 1);
             d.draw_tool("選択");
-            d.start_job("写真の貼り付け", move |_| {
+            d.enqueue("写真の貼り付け", Some(action), move |_| {
                 static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
                 let path = root.join(format!(
                     ".paste-{}-{}.png",
@@ -105,9 +129,8 @@ pub(super) fn place(d: &mut Doc, input: incoming::Input, _: Pos2) {
                     .with("name", Value::Text("貼り付けた写真.png".into()));
                 let op = storage::import_asset(&root, &path, item).and_then(|task| task.finish());
                 let _ = std::fs::remove_file(path);
-                let mut ops = vec![op.map_err(|_| error.to_owned())?];
-                ops.extend(placement);
-                Ok(ops)
+                tx.send(Some(dim)).map_err(|_| error.to_owned())?;
+                Ok(vec![op.map_err(|_| error.to_owned())?])
             });
         }
         _ => {}
@@ -678,7 +701,7 @@ impl Doc {
             .add_filter("画像", &["png", "jpg", "jpeg", "psd", "psb"])
             .pick_file()
         {
-            self.import_file(path, "image", place, Pos2::ZERO);
+            place(self, incoming::Input::File(path), Pos2::ZERO);
         }
     }
     fn swap_letter_axes(&mut self) {
