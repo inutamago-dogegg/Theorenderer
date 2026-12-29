@@ -1,4 +1,8 @@
 use super::*;
+use manifold_rust::{
+    manifold::Manifold,
+    types::{BooleanEngine, Error, MeshGL, OpType},
+};
 use std::collections::BTreeMap;
 use theo_core::placement::{generator, number, value};
 
@@ -225,7 +229,10 @@ fn polygons(parts: &[&Part], space: Mat4) -> Vec<Polygon> {
     for p in parts {
         let m = space * p.world;
         let normals = m.inverse().transpose();
-        for &t in p.mesh.as_chunks::<3>().0 {
+        for (i, &t) in p.mesh.as_chunks::<3>().0.iter().enumerate() {
+            if i % 1024 == 0 && preview::cancelled() {
+                return vec![];
+            }
             let mut tri = t.map(|v| {
                 shape::vertex(
                     m.transform_point3(pos(v)),
@@ -248,168 +255,60 @@ fn polygons(parts: &[&Part], space: Mat4) -> Vec<Polygon> {
     }
     out
 }
-fn split(
-    poly: Polygon,
-    origin: Vec3,
-    n: Vec3,
-    coplanar: Option<(bool, bool)>,
-    bins: &mut [Vec<Polygon>; 2],
-) {
-    let distance = |v| {
-        let offset = pos(v) - origin;
-        let d = n.dot(offset);
-        // 平行な薄板の厚みを、斜面の内積の丸め誤差と区別する。
-        let error = 4. * f32::EPSILON * n.abs().dot(offset.abs());
-        if d.abs() <= error { 0. } else { d }
+// 同じ位置の頂点を一つにまとめ、法線と色の境目は別の頂点のまま残す。
+fn solid(faces: Vec<Polygon>) -> Manifold {
+    let mut mesh = MeshGL {
+        num_prop: 8,
+        ..Default::default()
     };
-    let front = poly.iter().any(|&v| distance(v) > 0.);
-    let back = poly.iter().any(|&v| distance(v) < 0.);
-    if !front || !back {
-        let side = if front || back {
-            front
-        } else {
-            let Some((same, opposite)) = coplanar else {
-                return;
-            };
-            let dir = (pos(poly[1]) - pos(poly[0])).cross(pos(poly[2]) - pos(poly[0]));
-            if dir.dot(n) > 0. { same } else { opposite }
-        };
-        bins[usize::from(side)].push(poly);
-        return;
-    }
-    let mut halves = [vec![], vec![]];
-    for i in 0..poly.len() {
-        let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
-        let (x, y) = (distance(a), distance(b));
-        if x <= 0. {
-            halves[0].push(a)
-        }
-        if x >= 0. {
-            halves[1].push(a)
-        }
-        if (x < 0. && y > 0.) || (x > 0. && y < 0.) {
-            let v = std::array::from_fn(|j| a[j] + (b[j] - a[j]) * (x / (x - y)));
-            for h in &mut halves {
-                h.push(v)
+    let mut corners = HashMap::new();
+    let mut places = HashMap::new();
+    for v in faces.into_iter().flatten() {
+        let next = corners.len() as u32;
+        let index = *corners.entry(v.map(|x| (x + 0.).to_bits())).or_insert(next);
+        if index == next {
+            mesh.vert_properties.extend(v);
+            let first = *places.entry(point_key(v)).or_insert(index);
+            if first != index {
+                mesh.merge_from_vert.push(index);
+                mesh.merge_to_vert.push(first);
             }
         }
+        mesh.tri_verts.push(index);
     }
-    for (bin, h) in bins.iter_mut().zip(halves) {
-        if h.len() >= 3 {
-            bin.push(h)
-        }
-    }
-}
-fn clip(
-    subject: Vec<Polygon>,
-    solid: Vec<Polygon>,
-    outside: bool,
-    coplanar: (bool, bool),
-) -> Option<Vec<Polygon>> {
-    let subject_count = subject.len() + solid.len();
-    let mut stack = vec![(subject, solid)];
-    let mut result = vec![];
-    let mut budget = 8_000_000usize;
-    let mut pending = subject_count;
-    while let Some((faces, mut cutters)) = stack.pop() {
-        pending -= faces.len() + cutters.len();
-        budget = budget.checked_sub(faces.len() + cutters.len())?;
-        if pending + faces.len() + cutters.len() + result.len() > MAX_POLYGONS {
-            return None;
-        }
-        let plane = cutters.pop()?;
-        let o = pos(plane[0]);
-        let n = plane[1..]
-            .windows(2)
-            .map(|w| (pos(w[0]) - o).cross(pos(w[1]) - o).normalize_or_zero())
-            .find(|v| *v != Vec3::ZERO)?;
-        let mut sides = [vec![], vec![]];
-        let mut walls = [vec![], vec![]];
-        for p in faces {
-            split(p, o, n, Some(coplanar), &mut sides)
-        }
-        for p in cutters {
-            split(p, o, n, None, &mut walls)
-        }
-        for (i, (f, c)) in sides.into_iter().zip(walls).enumerate() {
-            if f.is_empty() {
-                continue;
-            }
-            if !c.is_empty() {
-                pending += f.len() + c.len();
-                stack.push((f, c))
-            } else if (i == 1) == outside {
-                result.extend(f)
-            }
-        }
-    }
-    Some(result)
+    Manifold::from_mesh_gl_robust(&mesh)
 }
 fn boolean(a: Vec<Polygon>, b: Vec<Polygon>, op: &str) -> Option<Vec<Vertex>> {
-    // 開いた面で内外を取り違えた結果を表示しない。
-    let solid = |polys: &[Polygon]| {
-        let origin = pos(polys[0][0]);
-        let mut balance = Vec3::ZERO;
-        let mut area = 0.;
-        let mut volume = 0f64;
-        for p in polys {
-            let (a, b, c) = (pos(p[0]) - origin, pos(p[1]) - origin, pos(p[2]) - origin);
-            let cross = (b - a).cross(c - a);
-            balance += cross;
-            area += cross.length();
-            volume += f64::from(a.dot(b.cross(c)));
-        }
-        volume.is_finite() && volume.abs() > 0. && balance.length() <= area * 1e-4
+    let op = match op {
+        "union" => OpType::Add,
+        "cut" => OpType::Subtract,
+        _ => OpType::Intersect,
     };
-    if a.is_empty() || b.is_empty() || !solid(&a) || !solid(&b) {
+    if preview::cancelled() || a.is_empty() || b.is_empty() {
         return None;
     }
-    let bounds = |polys: &[Polygon]| {
-        polys.iter().flatten().fold(
-            (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
-            |(lo, hi), &v| (lo.min(pos(v)), hi.max(pos(v))),
-        )
-    };
-    let (lo, hi) = bounds(&a);
-    let (other_lo, other_hi) = bounds(&b);
-    let overlap = hi.min(other_hi) - lo.max(other_lo);
-    if overlap.min_element() < 0. || (op != "union" && overlap.min_element() == 0.) {
-        return Some(match op {
-            "cut" => a.into_iter().flatten().collect(),
-            "union" => a.into_iter().chain(b).flatten().collect(),
-            _ => vec![],
-        });
-    }
-    // 同じ平面の重なりは左側だけで決める。右側は向きに関係なく
-    // 重なった部分を捨て、平面の外へはみ出した部分だけを切り分ける。
-    let union = op == "union";
-    let mut left = clip(a.clone(), b.clone(), op != "common", (union, !union))?;
-    let mut right = clip(b, a, union, (!union, !union))?;
-    if op == "cut" {
-        for p in &mut right {
-            p.reverse();
-            for v in p {
-                for x in &mut v[3..6] {
-                    *x = -*x
-                }
-            }
+    // 計算の中で止まっても、作品を開いたまま相手を選び直せるようにする。
+    let mesh = std::panic::catch_unwind(|| {
+        let (a, b) = (solid(a), solid(b));
+        // 開いた面で内外を取り違えた結果を表示しない。
+        if a.is_empty() || b.is_empty() {
+            return None;
         }
+        let stop = preview::stop();
+        let made = a.boolean_with_engine_and_token(&b, op, BooleanEngine::Auto, stop.as_ref());
+        (made.status() == Error::NoError).then(|| made.get_mesh_gl(0))
+    })
+    .ok()??;
+    let corners = mesh.vert_properties.as_chunks::<8>().0;
+    if mesh.num_tri() > MAX_POLYGONS {
+        return None;
     }
-    left.extend(right);
-    let mut vertices = vec![];
-    for p in left {
-        for pair in p[1..].windows(2) {
-            let tri = [p[0], pair[0], pair[1]];
-            if normal(tri) != Vec3::ZERO {
-                vertices.extend(tri)
-            }
-        }
-    }
-    vertices
-        .iter()
-        .flatten()
-        .all(|v| v.is_finite())
-        .then_some(vertices)
+    Some(
+        mesh.tri_verts
+            .iter()
+            .map(|&i| corners[i as usize])
+            .collect(),
+    )
 }
 fn mode(f: &Frame, node: Id, key: &str) -> &'static str {
     match value(f, node, key) {
@@ -449,6 +348,10 @@ pub(super) fn finish(scene: &mut Scene, f: &Frame) -> Result<()> {
         let a = parts(id);
         let b = parts(other);
         let Some(first) = a.first() else { continue };
+        // 相手を隠したら、元の形をそのまま見せる。
+        if b.is_empty() {
+            continue;
+        }
         let mut part = (**first).clone();
         let space = matrix(f.transforms[&id]).inverse();
         // 複製を展開して切断面を作る前に、作業領域を制限する。
@@ -464,7 +367,7 @@ pub(super) fn finish(scene: &mut Scene, f: &Frame) -> Result<()> {
                 Some(Value::Text(s)) if !s.is_empty() => s.as_str(),
                 _ => "選んだ物",
             };
-            return Err(Error::other(format!(
+            return Err(std::io::Error::other(format!(
                 "「{name}」の形の足し引きを止めました。相手の形を選び直してください。"
             )));
         };
@@ -592,6 +495,217 @@ mod tests {
     const A: Id = Id(Kind::Object, 1);
     const B: Id = Id(Kind::Object, 2);
     const NODE: Id = Id(Kind::Node, 1);
+    // 同じ座標を実際に共有する二面が、辺を逆向きにたどれること。
+    #[track_caller]
+    fn closed(mesh: &[Vertex], expected: f64, tolerance: f64) {
+        let volume = closed_volume(mesh);
+        assert!(
+            (volume - expected).abs() <= tolerance,
+            "{volume} != {expected}"
+        );
+    }
+    #[track_caller]
+    fn closed_volume(mesh: &[Vertex]) -> f64 {
+        assert!(mesh.len() >= 12 && mesh.len().is_multiple_of(3));
+        let mut edges = HashMap::new();
+        let mut volume = 0.;
+        for &tri in mesh.as_chunks::<3>().0 {
+            let [a, b, c] = tri.map(|v| pos(v).as_dvec3());
+            let cross = (b - a).cross(c - a);
+            assert!(cross.length_squared() > 0., "{tri:?}");
+            volume += a.dot(b.cross(c)) / 6.;
+            for i in 0..3 {
+                let (x, y) = (tri[i], tri[(i + 1) % 3]);
+                let uses = edges.entry(edge(x, y)).or_insert([0usize; 2]);
+                uses[usize::from(point_key(x) < point_key(y))] += 1;
+            }
+        }
+        for (key, uses) in edges {
+            assert_eq!(uses, [1, 1], "{key:?}");
+        }
+        volume
+    }
+    fn part(mesh: Vec<Vertex>, scale: Vec3, offset: Vec3) -> Part {
+        Part {
+            mesh: Arc::new(mesh),
+            world: Mat4::from_scale_rotation_translation(scale, Quat::IDENTITY, offset),
+            ..Default::default()
+        }
+    }
+    fn combine(a: &Part, b: &Part, op: &str) -> Vec<Vertex> {
+        boolean(
+            polygons(&[a], Mat4::IDENTITY),
+            polygons(&[b], Mat4::IDENTITY),
+            op,
+        )
+        .unwrap()
+    }
+    fn ball(radius: f32, center: Vec3) -> Part {
+        part(shape::primitive("sphere"), Vec3::splat(2. * radius), center)
+    }
+    fn sphere_volume(r: f64) -> f64 {
+        std::f64::consts::TAU * 2. * r.powi(3) / 3.
+    }
+    fn lens(r: f64, s: f64, d: f64) -> f64 {
+        assert!((r - s).abs() < d && d < r + s);
+        std::f64::consts::PI
+            * (r + s - d).powi(2)
+            * (d * d + 2. * d * (r + s) - 3. * (r - s).powi(2))
+            / (12. * d)
+    }
+    fn input_volume(p: &Part) -> f64 {
+        closed_volume(
+            &polygons(&[p], Mat4::IDENTITY)
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>(),
+        )
+    }
+    #[test]
+    fn partial_spheres_join_cut_and_keep_the_lens_across_the_seam_and_pole() {
+        let a = ball(0.5, Vec3::ZERO);
+        let va = input_volume(&a);
+        let full = sphere_volume(0.5);
+        for (radius, center) in [
+            (0.5, Vec3::Z * 0.5),                // 経度の継ぎ目を横切る
+            (0.375, Vec3::new(0., 0.5, -0.375)), // 北極が相手の赤道と継ぎ目の交点
+            (0.625, Vec3::new(-0.35, 0.21, -0.32)),
+        ] {
+            let b = ball(radius, center);
+            let vb = input_volume(&b);
+            let other = sphere_volume(radius.into());
+            let overlap = lens(0.5, radius.into(), center.as_dvec3().length());
+            let union = closed_volume(&combine(&a, &b, "union"));
+            let common = closed_volume(&combine(&a, &b, "common"));
+            let cut = closed_volume(&combine(&a, &b, "cut"));
+            // 内接多面体で失うのは各球とその多面体の差の範囲だけ。
+            // 差集合は左の欠けで減り、右の欠けで増える。座標の丸めは別に判定。
+            let eps = 1e-6;
+            let missing = full - va + other - vb;
+            for (got, exact) in [(union, full + other - overlap), (common, overlap)] {
+                assert!(
+                    (exact - missing - eps..=exact + eps).contains(&got),
+                    "{center:?} {got} {exact}"
+                );
+            }
+            assert!((va - overlap - eps..=full - overlap + other - vb + eps).contains(&cut));
+            assert!((union + common - va - vb).abs() <= eps);
+            assert!((cut + common - va).abs() <= eps);
+        }
+    }
+    #[test]
+    fn a_third_ball_cuts_the_other_end_of_a_joined_pair() {
+        let a = ball(0.5, Vec3::ZERO);
+        let b = ball(0.5, Vec3::X * 0.625);
+        let c = ball(0.5, Vec3::NEG_X * 0.625);
+        let joined = part(combine(&a, &b, "union"), Vec3::ONE, Vec3::ZERO);
+        let before = closed_volume(&joined.mesh);
+        let after = closed_volume(&combine(&joined, &c, "cut"));
+        let removed = closed_volume(&combine(&a, &c, "common"));
+        // 両端は交わらず、右で足して左で抜く二つの球冠の組は同じ体積。
+        let exact = 2. * (sphere_volume(0.5) - lens(0.5, 0.5, 0.625));
+        let loss = 3. * sphere_volume(0.5) - input_volume(&a) - input_volume(&b) - input_volume(&c);
+        assert!((after - exact).abs() <= loss + 1e-6);
+        assert!((after + removed - before).abs() <= 1e-6);
+    }
+    #[test]
+    fn hollow_sphere_keeps_both_closed_surfaces() {
+        let outer = part(shape::primitive("sphere"), Vec3::ONE, Vec3::ZERO);
+        let inner = part(shape::primitive("sphere"), Vec3::splat(0.5), Vec3::ZERO);
+        let shell = combine(&outer, &inner, "cut");
+        assert_eq!(shell.len() / 3, 2 * 48 * 46);
+        // 正48角形の各緯線を結ぶ円すい台の和。座標の単精度丸めに 1e-6。
+        let ring = |i: i32| {
+            let (y, r) = (std::f64::consts::PI * (f64::from(i) / 24. - 0.5)).sin_cos();
+            (y * 0.5, r * 0.5)
+        };
+        let volume: f64 = (0..24)
+            .map(|i| {
+                let (y, r) = ring(i);
+                let (z, s) = ring(i + 1);
+                8. * (std::f64::consts::TAU / 48.).sin() * (z - y) * (r * r + r * s + s * s)
+            })
+            .sum();
+        closed(&shell, volume * 0.875, 1e-6);
+    }
+    #[test]
+    fn cut_and_extend_the_same_box_repeatedly() {
+        let mut body = part(shape::primitive("box"), Vec3::ONE, Vec3::ZERO);
+        for _ in 0..3 {
+            for (op, x, want) in [("cut", 0.75, 0.75), ("union", 0.375, 1.)] {
+                let other = if op == "cut" {
+                    part(shape::primitive("box"), Vec3::new(1., 2., 2.), Vec3::X * x)
+                } else {
+                    part(
+                        shape::primitive("box"),
+                        Vec3::new(0.25, 1., 1.),
+                        Vec3::X * x,
+                    )
+                };
+                body.mesh = Arc::new(combine(&body, &other, op));
+                // 二進数で表せる寸法。三角形分割の丸めだけを許す。
+                closed(&body.mesh, want, 1e-6);
+            }
+        }
+    }
+    #[test]
+    fn hollow_a_rounded_box_without_opening_the_corners() {
+        let rounded = part(shape::rounded_box(0.125), Vec3::ONE, Vec3::ZERO);
+        let hole = part(shape::primitive("box"), Vec3::splat(0.5), Vec3::ZERO);
+        let r = 0.125f64;
+        let l = 1. - 2. * r;
+        let volume =
+            l * l * l + 6. * l * l * r + std::f64::consts::PI * r * r * (3. * l + 4. * r / 3.);
+        // 曲面を各辺5分割の弦で近似。円弧の最大角 atan(1/5) の弓形分を許す。
+        closed(&combine(&rounded, &hole, "cut"), volume - 0.125, 0.002);
+    }
+    #[test]
+    fn cut_an_extruded_side_without_losing_the_step() {
+        let mut e = pair();
+        e.manual(vec![
+            Op::Set(NODE.at("pickedFaces"), Value::Text("0:0 0:1".into())),
+            Op::Set(NODE.at("faceDepth"), Value::Number(0.25)),
+            Op::Set(B.at("position.x"), Value::Number(0.5)),
+            Op::Set(NODE.at("operand"), Value::Ref(Some(B))),
+            Op::Set(NODE.at("combine"), Value::Choice("cut".into())),
+        ])
+        .unwrap();
+        // 高さ1.25から元の箱の半分を引く。平面の丸めだけを許す。
+        closed(&picture(&e).parts[0].1.mesh, 0.75, 1e-6);
+    }
+    #[test]
+    fn over_a_hundred_thousand_faces_keep_the_last_cut_after_cancellation() {
+        // 46個の閉じた球を一つの箱から抜く。中断した表示は次の寸法に持ち越さない。
+        let ball = part(shape::primitive("sphere"), Vec3::ONE, Vec3::ZERO);
+        let balls: Vec<_> = (0..46)
+            .map(|i| Part {
+                world: Mat4::from_translation(Vec3::X * (i as f32 - 22.5) * 2.),
+                ..ball.clone()
+            })
+            .collect();
+        let refs: Vec<_> = balls.iter().collect();
+        let cut = |height| {
+            let body = part(
+                shape::primitive("box"),
+                Vec3::new(94., height, 2.),
+                Vec3::ZERO,
+            );
+            boolean(
+                polygons(&[&body], Mat4::IDENTITY),
+                polygons(&refs, Mat4::IDENTITY),
+                "cut",
+            )
+        };
+        let stop = crate::scene::StopShape::new();
+        stop.cancel();
+        let (old, _) = crate::scene::with_preview(FIRST, stop, || cut(3.));
+        assert!(old.is_none());
+        let mesh = cut(2.).unwrap();
+        assert_eq!(mesh.len() / 3, 12 + 46 * 48 * 46);
+        // 単位球の内接多面体。緯度・経度各7.5度の弦による体積差は1%以内。
+        let holes = 46. * std::f64::consts::PI / 6.;
+        closed(&mesh, 376. - holes, holes * 0.01);
+    }
     fn pair() -> Editor {
         let mut e = Editor::new(Project::new("箱".into(), 160, 90).unwrap());
         let camera = Id(Kind::Camera, 1);
@@ -712,6 +826,7 @@ mod tests {
             "union",
         )
         .unwrap();
+        closed(&mesh, 2., 1e-6); // 単位立方体二つ。単精度の丸め分。
         assert!(!mesh.is_empty());
         assert!(
             !mesh
@@ -749,6 +864,7 @@ mod tests {
             "common",
         )
         .unwrap();
+        closed(&mesh, f64::from(thickness), 1e-12); // 厚さに対して約2 ppm。
         for sign in [-1., 1.] {
             let area: f32 = mesh
                 .as_chunks::<3>()

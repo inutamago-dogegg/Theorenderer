@@ -696,6 +696,7 @@ pub(super) enum Audition {
 }
 #[derive(Default)]
 pub struct State {
+    pub(super) calculated: Option<render::scene::PreviewScene>,
     pub(super) open_add: bool,
     pub(super) reveal: Option<&'static str>,
     pub(super) sections: std::collections::BTreeSet<String>,
@@ -730,7 +731,7 @@ pub struct State {
     picture: Option<Picture>,
 }
 impl State {
-    #[cfg(test)]
+    #[cfg(any(test, all(windows, feature = "replay")))]
     pub(in crate::ui) fn current_scene(&self, stamp: u64) -> Option<&Scene> {
         let pic = self.picture.as_ref().filter(|p| p.stamp.0 == stamp)?;
         Some(if self.side { &pic.side } else { &pic.scene })
@@ -1750,10 +1751,17 @@ impl State {
         if self.picture.as_ref().is_some_and(|i| i.stamp == stamp) {
             return Ok(());
         }
+        let combined = super::has_combination(p);
+        let calculated = self.calculated.as_ref().and_then(|c| c.get(f));
+        if combined && calculated.is_none() {
+            return Ok(());
+        }
         // 配置のドラッグ中は既存の三角形を使い、確定時に両視点を描き直す。
-        if self.drag.as_ref().is_some_and(|drag| {
-            !drag.base.is_empty() && drag.base.iter().all(|(id, _, _)| id.0 == Kind::Object)
-        }) && let Some(pic) = &mut self.picture
+        if !combined
+            && self.drag.as_ref().is_some_and(|drag| {
+                !drag.base.is_empty() && drag.base.iter().all(|(id, _, _)| id.0 == Kind::Object)
+            })
+            && let Some(pic) = &mut self.picture
             && pic.stamp.1 == p.workspace.time
             && pic.stamp.2 == work
             && pic.stamp.3 == w
@@ -1777,41 +1785,46 @@ impl State {
         }
         let mut files = HashMap::new();
         let mut missing = HashMap::new();
-        for asset in p
-            .items(Kind::Object)
-            .filter(|o| o.stage == Some(f.stage))
-            .filter_map(|o| o.link("model"))
-            .chain(
-                f.values
-                    .iter()
-                    .filter(|(a, _)| a.0.0 == Kind::Binding)
-                    .filter_map(|(_, v)| v.value.id().filter(|id| id.0 == Kind::Asset)),
-            )
-        {
-            if files.contains_key(&asset) {
-                continue;
-            }
-            let mut bytes = vec![];
-            if p.asset_file(asset)
-                .ok()
-                .and_then(|a| a.open_verified().ok())
-                .and_then(|mut file| file.read_to_end(&mut bytes).ok())
-                .is_none()
+        if !combined {
+            for asset in p
+                .items(Kind::Object)
+                .filter(|o| o.stage == Some(f.stage))
+                .filter_map(|o| o.link("model"))
+                .chain(
+                    f.values
+                        .iter()
+                        .filter(|(a, _)| a.0.0 == Kind::Binding)
+                        .filter_map(|(_, v)| v.value.id().filter(|id| id.0 == Kind::Asset)),
+                )
             {
-                for obj in p
-                    .items(Kind::Object)
-                    .filter(|i| i.link("model") == Some(asset))
-                {
-                    missing.insert(obj.id.at("visible"), Value::Bool(false));
+                if files.contains_key(&asset) {
+                    continue;
                 }
-                continue;
+                let mut bytes = vec![];
+                if p.asset_file(asset)
+                    .ok()
+                    .and_then(|a| a.open_verified().ok())
+                    .and_then(|mut file| file.read_to_end(&mut bytes).ok())
+                    .is_none()
+                {
+                    for obj in p
+                        .items(Kind::Object)
+                        .filter(|i| i.link("model") == Some(asset))
+                    {
+                        missing.insert(obj.id.at("visible"), Value::Bool(false));
+                    }
+                    continue;
+                }
+                files.insert(asset, bytes);
             }
-            files.insert(asset, bytes);
         }
         let (pw, ph) = p.size();
         let h = ((w as f32 * ph as f32 / pw as f32).round() as u32).clamp(1, 1440);
-        let scene =
-            Scene::from_frame_with(f, pw, ph, &files, &missing).map_err(|e| e.to_string())?;
+        let scene = if let Some(scene) = calculated.filter(|_| combined) {
+            scene.clone()
+        } else {
+            Scene::from_frame_with(f, pw, ph, &files, &missing).map_err(|e| e.to_string())?
+        };
         let settings = local_ops(id, work)
             .into_iter()
             .filter_map(|op| {
@@ -1824,7 +1837,9 @@ impl State {
             .chain(missing.clone())
             .collect();
         let side = if w > 1 {
-            Scene::from_frame_with(f, w, h, &files, &settings).map_err(|e| e.to_string())?
+            scene
+                .with_camera(f, w, h, &settings)
+                .map_err(|e| e.to_string())?
         } else {
             scene.clone()
         };

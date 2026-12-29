@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import {spawn,execFileSync} from 'node:child_process';
 
@@ -36,16 +35,13 @@ function report(root){
 
 export async function research(exe,root,env,photo){
  const file=name=>path.join(root,name);
- const home=file('codex');
- fs.mkdirSync(home,{mode:0o700});
- const auth=path.join(env.CODEX_HOME||path.join(os.homedir(),'.codex'),'auth.json');
- if(fs.existsSync(auth)) fs.copyFileSync(auth,path.join(home,'auth.json'));
+ // サインインの情報は複製しない。複製した側で更新されると、元のサインインが切れることがある。
  fs.mkdirSync(env.THEORENDERER_PROJECTS,{recursive:true});
  delete env.RESEARCH_PHOTO;
  if(photo) env.RESEARCH_PHOTO='1';
  const start=performance.now();
  const child=spawn(exe,[],{cwd:root,stdio:'ignore',detached:process.platform!=='win32',
-  env:{...env,TMPDIR:root,CODEX_HOME:home,THEORENDERER_REPLAY:root,REPLAY_PHASE:'research'}});
+  env:{...env,TMPDIR:root,THEORENDERER_REPLAY:root,REPLAY_PHASE:'research'}});
  let expired=false;
  const timer=setTimeout(()=>{
   if(!child.pid||child.exitCode!==null||child.signalCode!==null) return;

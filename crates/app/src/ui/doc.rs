@@ -88,6 +88,7 @@ fn initial() -> DockState<Tab> {
     tree.split_below(side, 0.49, vec![Tab::Layers, references::tab()]);
     dock
 }
+pub(super) const SHAPE_STOPPED: &str = "形の足し引きを止めました";
 pub(super) struct Doc {
     stage_form: Option<stages::Form>,
     stage_start: usize,
@@ -553,7 +554,7 @@ impl Doc {
         ));
         self.needs_write = false;
         self.failed = false;
-        if mode != Mode::Recovery {
+        if mode != Mode::Recovery && !self.error.contains(SHAPE_STOPPED) {
             self.error.clear();
         }
     }
@@ -627,7 +628,10 @@ impl Doc {
                         || self.error.starts_with("続きを自動保存できません")
                         || self.error == storage::clips::PENDING_MESSAGE
                     {
-                        self.error.clear();
+                        // 保存が済んでも、形を直すまでは理由を残す。
+                        if !self.error.contains(SHAPE_STOPPED) {
+                            self.error.clear();
+                        }
                         self.save_failure = None;
                     }
                     if let Some(p) = checkpoint {

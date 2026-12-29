@@ -292,23 +292,52 @@ fn stamp(path: &std::path::Path) -> String {
 }
 
 // 形を編集中も直前の絵を残す。待ち行列には古いドラッグ位置をためない。
+use render::scene::StopShape;
+type ShapeResult = (
+    std::io::Result<wgpu::Texture>,
+    Option<render::scene::PreviewScene>,
+);
+#[derive(PartialEq)]
+struct ShapeKey {
+    stamp: u64,
+    stage: theo_core::Id,
+    time: f64,
+    draft: bool,
+}
 struct ShapePreview {
-    send: std::sync::mpsc::Sender<(Project, bool)>,
-    receive: std::sync::mpsc::Receiver<(Project, bool, std::io::Result<wgpu::Texture>)>,
-    pending: bool,
+    send: std::sync::mpsc::SyncSender<(Project, bool, StopShape)>,
+    receive: std::sync::mpsc::Receiver<ShapeResult>,
+    pending: Option<(ShapeKey, StopShape)>,
+    ready: Option<render::scene::PreviewScene>,
+}
+impl Drop for ShapePreview {
+    fn drop(&mut self) {
+        self.cancel();
+    }
 }
 impl ShapePreview {
+    fn cancel(&mut self) {
+        if let Some((_, stop)) = &self.pending {
+            stop.cancel();
+        }
+        self.ready = None;
+    }
     fn start(state: &egui_wgpu::RenderState) -> Self {
-        let (send, requests) = std::sync::mpsc::channel::<(Project, bool)>();
-        let (results, receive) = std::sync::mpsc::channel();
+        let (send, requests) = std::sync::mpsc::sync_channel::<(Project, bool, StopShape)>(1);
+        let (results, receive) = std::sync::mpsc::sync_channel(1);
         let device = state.device.clone();
         let queue = state.queue.clone();
         std::thread::spawn(move || {
             let renderer = render::Renderer::init(device, queue);
-            while let Ok((p, draft)) = requests.recv() {
-                let result =
-                    renderer.screen_quality(&p, p.selected_stage(), p.workspace.time.into(), draft);
-                if results.send((p, draft, result)).is_err() {
+            while let Ok((p, draft, stop)) = requests.recv() {
+                let stage = p.selected_stage();
+                let result = render::scene::with_preview(stage, stop.clone(), || {
+                    renderer.screen_quality(&p, stage, p.workspace.time.into(), draft)
+                });
+                if result.0.is_err() || stop.is_cancelled() {
+                    renderer.release_images();
+                }
+                if results.send(result).is_err() {
                     break;
                 }
             }
@@ -316,28 +345,50 @@ impl ShapePreview {
         Self {
             send,
             receive,
-            pending: false,
+            pending: None,
+            ready: None,
         }
     }
     fn poll(&mut self, p: &Project, draft: bool) -> std::io::Result<Option<wgpu::Texture>> {
         let stopped =
             || std::io::Error::other("形の計算が止まりました。作品を開き直してください。");
-        if self.pending {
+        let key = ShapeKey {
+            stamp: p.render_stamp(),
+            stage: p.selected_stage(),
+            time: p.workspace.time,
+            draft,
+        };
+        if let Some((previous, stop)) = &self.pending {
+            if *previous != key {
+                stop.cancel();
+            }
             match self.receive.try_recv() {
-                Ok((previous, quality, result)) => {
-                    self.pending = false;
-                    if quality == draft && &previous == p {
-                        return result.map(Some);
+                Ok((result, scene)) => {
+                    let current = !stop.is_cancelled();
+                    self.pending = None;
+                    if current {
+                        let texture = result?;
+                        self.ready = scene;
+                        return Ok(Some(texture));
                     }
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => return Ok(None),
                 Err(_) => return Err(stopped()),
             }
         }
-        self.send.send((p.clone(), draft)).map_err(|_| stopped())?;
-        self.pending = true;
+        let stop = StopShape::default();
+        self.send
+            .try_send((p.clone(), draft, stop.clone()))
+            .map_err(|_| stopped())?;
+        self.pending = Some((key, stop));
         Ok(None)
     }
+}
+fn has_combination(p: &Project) -> bool {
+    p.items(theo_core::Kind::Node).any(|n| {
+        matches!(n.values.get("combine"), Some(theo_core::Value::Choice(op))
+            if matches!(op.as_str(), "union" | "cut" | "common"))
+    })
 }
 struct Gpu {
     shapes: std::cell::RefCell<Option<ShapePreview>>,
@@ -346,9 +397,8 @@ struct Gpu {
 }
 impl Gpu {
     fn image(&self, p: &Project, draft: bool, id: &mut Option<TextureId>) -> std::io::Result<bool> {
-        let modeling = p.items(theo_core::Kind::Node).any(|n| {
+        let modeling = has_combination(p) || p.items(theo_core::Kind::Node).any(|n| {
             matches!(n.values.get("pickedFaces"),Some(theo_core::Value::Text(s)) if !s.is_empty())
-                || matches!(n.values.get("combine"),Some(theo_core::Value::Choice(s)) if s!="none")
                 || matches!(
                     n.values.get("wholeSurface"),
                     Some(theo_core::Value::Bool(true))
@@ -360,11 +410,10 @@ impl Gpu {
                 .get_or_insert_with(|| ShapePreview::start(&self.state))
                 .poll(p, draft)?
         } else {
-            let slot = match *id {
-                Some(TextureId::User(id)) => Some(id),
-                _ => None,
-            };
-            self.renderer.try_screen_for(p, draft, slot).transpose()?
+            if let Some(worker) = self.shapes.borrow_mut().as_mut() {
+                worker.cancel();
+            }
+            self.renderer.try_screen(p, draft).transpose()?
         };
         let Some(tex) = texture else { return Ok(false) };
         let view = tex.create_view(&Default::default());
@@ -382,12 +431,7 @@ impl Gpu {
                 *id,
             )
         } else {
-            let registered =
-                r.register_native_texture_with_sampler_options(&self.state.device, &view, f);
-            if !modeling && let TextureId::User(slot) = registered {
-                self.renderer.bind_screen(&tex, slot);
-            }
-            *id = Some(registered);
+            *id = Some(r.register_native_texture_with_sampler_options(&self.state.device, &view, f))
         }
         Ok(true)
     }
@@ -683,6 +727,11 @@ impl Studio {
     }
     fn finish_leave(&mut self) {
         if let Some(mut d) = self.doc.take() {
+            if let Some(g) = &self.gpu
+                && let Some(worker) = g.shapes.borrow_mut().as_mut()
+            {
+                worker.cancel();
+            }
             if let Some(g) = &self.gpu {
                 d.state.nodes.release_probes(g);
             }
@@ -1388,28 +1437,44 @@ impl Studio {
             let mut retry = false;
             if let Some(g) = &self.gpu {
                 #[cfg(feature = "replay")]
-                let start = self.replay.as_ref().and_then(replay::Run::play_image_start);
-                match g.image(
+                let timing = self
+                    .replay
+                    .as_ref()
+                    .and_then(replay::Run::play_image_start)
+                    .map(|start| (p.workspace.time, start));
+                let image = g.image(
                     preview.as_ref().unwrap_or(p),
                     (d.screen_id() == "scene" && d.previewing()) || d.state.sparks.draft,
                     &mut texture,
-                ) {
+                );
+                if matches!(image, Ok(true)) && d.error.contains(doc::SHAPE_STOPPED) {
+                    d.error.clear();
+                }
+                match image {
                     Ok(false) => {
                         retry = true;
                         ui.ctx().request_repaint();
                     }
                     Ok(true) => {
                         #[cfg(feature = "replay")]
-                        if let Some(start) = start {
+                        if let Some((time, start)) = timing {
                             self.replay
                                 .as_mut()
                                 .unwrap()
-                                .play_image(p.workspace.time, start.elapsed());
+                                .play_image(time, start.elapsed());
+                        }
+                        if let Some(worker) = g.shapes.borrow_mut().as_mut()
+                            && let Some(scene) = worker.ready.take()
+                        {
+                            d.state.scene.calculated = Some(scene);
                         }
                         #[cfg(all(feature = "replay", not(feature = "brush-plain")))]
                         replay::brush::composed();
                     }
-                    Err(e) if e.to_string().starts_with("「面を押し出す」") => {
+                    Err(e)
+                        if e.to_string().starts_with("「面を押し出す」")
+                            || e.to_string().contains(doc::SHAPE_STOPPED) =>
+                    {
                         d.error = e.to_string()
                     }
                     Err(e) => d.error = format!("作品を表示できません。{}", reason(&e)),

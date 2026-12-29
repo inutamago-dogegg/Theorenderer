@@ -8,7 +8,7 @@ export const names=Array.from({length:21},(_,i)=>i===20?'surface':i===19?'mask':
 const labels={interval:'コマ間隔',threadCpu:'コマ CPU',wake:'入力から筆処理開始',wakeCpu:'開始まで CPU',
  pen:'線',penCpu:'線 CPU',region:'重ね直し',regionCpu:'重ね直し CPU',send:'送信',sendCpu:'送信 CPU',
  gpuDraw:'GPU 合成',read:'読み戻し',readCpu:'読み戻し CPU',readCalls:'読み戻し回数',
- presentMs:'提示',presentCpu:'提示 CPU',display:'入力から提示',
+ presentMs:'提示',presentCpu:'提示 CPU',display:'入力から提示',lifted:'離してから提示',
  penCalls:'筆の呼び出し',composeCalls:'合成の呼び出し',rebuilt:'重ね直したタイル',changed:'変更位置',
  uploads:'転送回数',dispatches:'dispatch',uploadBytes:'タイル送信 B',readBytes:'画像読み戻し B'};
 
@@ -26,6 +26,8 @@ export function summarize(run){
    if(row.display!=null) Object.assign(frames[row.inputIndex],{display:row.display,displayIndex:row.displayIndex});
   }
  }
+ // 面に描く線は、離した後に絵へ入る。離したコマだけを別に出す。
+ for(const f of frames) if(f.phase==='release') f.lifted=f.display;
  const stroke=frames.filter(f=>f.phase!=='after');
  return Object.fromEntries(Object.keys(labels).map(key=>[key,stats(stroke.map(f=>f[key]))]));
 }
