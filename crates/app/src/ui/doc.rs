@@ -1914,7 +1914,12 @@ impl Doc {
             return;
         }
         if !self.solo && matches!(self.screen_id(), "canvas" | "scene") {
-            self.stage_menu(ui);
+            // 一枚だけなら、絵の場所を減らさないよう一行に収める。
+            let one_row =
+                self.editor.project().stage_ids().len() == 1 && ui.available_width() >= 620.;
+            if !one_row {
+                self.stage_menu(ui);
+            }
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.;
                 ui.spacing_mut().button_padding.x = TAB_PAD;
@@ -1926,6 +1931,9 @@ impl Doc {
                 }
                 if scene {
                     scene::view_switch(self, ui);
+                }
+                if one_row {
+                    ui.allocate_ui(vec2(230., 23.), |ui| self.stage_menu(ui));
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.available_width() < 290.
