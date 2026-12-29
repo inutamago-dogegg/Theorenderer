@@ -71,11 +71,9 @@ pub(super) fn button(d: &mut Doc, ui: &mut Ui, a: Addr) {
         .items(K::Wire)
         .any(|w| w.address("to") == Ok(&a));
     let open = if linked {
-        ui.small_button("↗")
-            .accessible_name("計算を見る")
-            .on_hover_text("計算を見る")
+        ui.button("計算を見る")
     } else {
-        ui.small_button("計算で動かす")
+        ui.button("計算で動かす")
     };
     if linked {
         let mut edits = vec![];
@@ -847,12 +845,12 @@ pub(super) fn height(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
             ] {
                 if let Ok(Value::Number(mut v)) = p.read_value(&node.at(key)) {
                     ui.horizontal(|ui| {
-                        ui.label(label);
+                        let label = ui.label(label);
                         let mut control = DragValue::new(&mut v).speed(0.05);
                         if key == "period" {
                             control = control.range(0.01..=86400.);
                         }
-                        let response = ui.add(control);
+                        let response = ui.add(control).labelled_by(label.id);
                         if key == "phase" {
                             let key = response.id.with("height");
                             let height = ui.clip_rect().height().round();

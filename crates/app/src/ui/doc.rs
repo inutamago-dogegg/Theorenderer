@@ -1474,6 +1474,8 @@ impl Doc {
                     }
                 });
             });
+            // 拡大した絵が、上の操作に重なって押す先を奪わないようにする。
+            ui.shrink_clip_rect(ui.available_rect_before_wrap());
         }
         if self.screen_id() == "scene" && self.state.compare.view.mode().active() {
             self.canvas(ui);

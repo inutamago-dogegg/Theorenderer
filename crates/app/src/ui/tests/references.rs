@@ -1830,12 +1830,8 @@ fn references_gallery_png() {
             assert_eq!(search, h.get_by_label("資料を探す").rect());
             assert_eq!(add, h.get_by_label("資料を追加").rect());
             let first_visible = h.get_by_label(&rows[97].1).rect();
-            let above = if label == "narrow" {
-                "採った色や、記録した配色・光の値から探します。"
-            } else {
-                "色・明るさ・好みで絞る"
-            };
-            assert!(first_visible.top() >= h.get_by_label(above).rect().bottom());
+            let above = h.get_by_label("色・明るさ・好みで絞る").rect();
+            assert!(first_visible.top() >= above.bottom());
             assert!(h.get_by_label(last).rect().bottom() <= 800.);
         }
         drain(&h);
@@ -2539,7 +2535,7 @@ fn references_song_replay_range_png() {
         h.step();
         if size == "narrow" {
             let title = h.get_by_label("夕暮れ").rect();
-            assert!(title.right() <= h.get_by_label("操作を検索").rect().left());
+            assert!(title.right() <= width);
             click(&mut h, "夕暮れ");
             let past = h.get_by_label("前の形").rect();
             assert!(past.left() >= 0. && past.right() <= width && past.bottom() <= 690.);

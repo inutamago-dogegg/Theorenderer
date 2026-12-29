@@ -79,7 +79,7 @@ fn ask_landscape(hide_layer: bool) {
     }));
     h.step();
     assert!(doc(&h).state.compare.ask.words.contains("そら"));
-    key(&mut h, Key::Escape);
+    // 変換を取り消すと、窓からは空の変換中だけが届く。
     h.event(eframe::egui::Event::Ime(ImeEvent::Preedit {
         text: String::new(),
         active_range_chars: None,
@@ -125,7 +125,7 @@ fn ask_landscape(hide_layer: bool) {
     let before = doc(&h).editor.project().layers().len();
     click(&mut h, "Close window");
     assert!(!doc(&h).state.compare.ask.open);
-    click(&mut h, "＋ 追加");
+    click(&mut h, "新しい層の種類");
     click(&mut h, "レイヤーを追加");
     click(&mut h, "依頼を見る");
     assert_eq!(doc(&h).editor.project().layers().len(), before + 1);

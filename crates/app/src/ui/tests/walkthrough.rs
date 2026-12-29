@@ -59,12 +59,12 @@ fn run_picture(work: Option<(&str, &str)>) {
             Ok("night") => format!(
                 "{}{}",
                 include_str!("../../../../../tests/night.txt"),
-                "click 案を比べる\nclick 別の案を作る\nopacity 58\nshot 07\nclick 案を捨てる\nclick 作品に戻る\nctrl S\nopen\nshot 08"
+                "click 案を比べる\nclick 別の案を作る\nopacity 58\nshot 07\nclick 捨てる\nclick 作品に戻る\nctrl S\nopen\nshot 08"
             ),
             Ok("birds") => format!(
                 "{}{}",
                 include_str!("../../../../../tests/birds.txt"),
-                "click 案を比べる\nclick 別の案を作る\nopacity 58\nshot 11\nclick 案を捨てる\nclick 作品に戻る\nctrl S\nopen\nshot 12"
+                "click 案を比べる\nclick 別の案を作る\nopacity 58\nshot 11\nclick 捨てる\nclick 作品に戻る\nctrl S\nopen\nshot 12"
             ),
             Ok("narrow") => "sample 天窓海岸\nshot 15".to_string(),
             _ => "sample 天窓海岸\nshot 14".to_string(),
@@ -560,7 +560,9 @@ fn mixed_selection_cancel_and_order() {
     let ws = doc(&h).displayed().workspace.clone();
     click(&mut h, "案を比べる");
     click(&mut h, "別の案を作る");
-    click(&mut h, "案を捨てる");
+    h.get_by_label("案 1").click_secondary();
+    h.run_steps(3);
+    click(&mut h, "捨てる");
     click(&mut h, "作品に戻る");
     assert_eq!(doc(&h).selection(), initial);
     assert_eq!(doc(&h).screen_id(), "scene");
@@ -926,32 +928,30 @@ fn one_picture_roundtrip() {
     );
     assert!(!folder.join("000186.png").exists());
     let renderer = &h.state().gpu.as_ref().unwrap().renderer;
-    let darkest = |id| {
+    let light = |id| {
         let overlay = before.variant(id).unwrap().overlay().unwrap();
         let pixels = renderer.frame(&overlay, times[1]).unwrap();
         pixels
             .as_chunks::<4>()
             .0
             .iter()
-            .map(|p| p[0])
-            .min()
-            .unwrap()
+            .map(|p| u64::from(p[0]))
+            .sum::<u64>()
     };
     let ai = before
         .items(Kind::Variant)
         .find(|v| v.id != manual)
         .unwrap()
         .id;
-    // 白紙と白い球だけなら、線を薄くしても最暗部は変わらない。
+    // 球の陰は変わらないので、絵全体の明るさで線の濃さの順を比べる。
     let ink = pictures[1]
         .as_chunks::<4>()
         .0
         .iter()
-        .map(|p| p[0])
-        .min()
-        .unwrap();
-    let faint = darkest(ai);
-    assert!(ink < faint && faint < darkest(manual));
+        .map(|p| u64::from(p[0]))
+        .sum::<u64>();
+    let faint = light(ai);
+    assert!(ink < faint && faint < light(manual));
     let (w, height_px) = before.size();
     for (i, t) in times.into_iter().enumerate() {
         let decoded = theo_media::frame_at(&movie, t, &Default::default()).unwrap();
@@ -997,7 +997,7 @@ fn one_picture_roundtrip() {
     click(&mut h, "連番");
     h.get_by_label("作品は6.2秒まであります");
     h.set_size(vec2(860., 600.));
-    h.step();
+    h.run_steps(4);
     click(&mut h, "作品の終わりに合わせる");
     assert_eq!(
         doc(&h).editor.project().read_value(&range).unwrap(),

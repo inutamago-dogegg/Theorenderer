@@ -442,14 +442,19 @@ impl Doc {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.;
             ui.spacing_mut().button_padding.x = 1.;
-            ui.spacing_mut().interact_size.x = 14.;
-            ui.label(title);
+            // 狭い欄でも三つの向きが切れずに並ぶ幅を分ける。
+            ui.add_sized([40., 21.], Label::new(title));
+            let cell = (ui.available_width() / 3. - 32.).clamp(30., 70.);
             for (axis, row) in ["X", "Y", "Z"].into_iter().zip(rows) {
                 ui.push_id((&row.ids, row.field.name), |ui| {
                     let Value::Number(mut value) = row.value else {
                         return;
                     };
-                    let label = ui.label(axis).on_hover_text(row.field.label);
+                    let label = ui
+                        .add_sized([10., 21.], Label::new(axis))
+                        .on_hover_text(row.field.label);
+                    ui.ctx()
+                        .accesskit_node_builder(label.id, |n| n.set_value(row.field.label));
                     let mut dragging = false;
                     let speed = if row.field.unit == "m" { 0.1 } else { 1. };
                     if number(
@@ -458,7 +463,7 @@ impl Doc {
                         row,
                         row.mixed,
                         speed,
-                        (label.id, self),
+                        (label.id, self, cell),
                         &mut dragging,
                     ) && !ui.input(|i| i.key_pressed(Key::Escape))
                     {
@@ -527,10 +532,18 @@ impl Doc {
                             (Kind::Material | Kind::Binding | Kind::Sky | Kind::Light, _) => 0.01,
                             _ => 1.,
                         };
-                        number(ui, x, row, row.mixed, speed, (label, self), &mut dragging)
+                        number(
+                            ui,
+                            x,
+                            row,
+                            row.mixed,
+                            speed,
+                            (label, self, 70.),
+                            &mut dragging,
+                        )
                     }
                     Value::Int(x) => {
-                        number(ui, x, row, row.mixed, 1., (label, self), &mut dragging)
+                        number(ui, x, row, row.mixed, 1., (label, self, 70.), &mut dragging)
                     }
                     Value::Ref(id) if row.field.name == "image" => motion::image(self, ui, id),
                     Value::Bool(x) => ui
@@ -584,7 +597,7 @@ impl Doc {
                                         row,
                                         row.different[i],
                                         0.01,
-                                        (axis, self),
+                                        (axis, self, 70.),
                                         &mut dragging,
                                     )
                                 })
@@ -664,7 +677,7 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     row: &Row,
     mixed: bool,
     speed: f64,
-    (label, doc): (Id, &mut Doc),
+    (label, doc, width): (Id, &mut Doc, f32),
     dragging: &mut bool,
 ) -> bool {
     let opacity = row.field.kind == Kind::Layer && row.field.name == "opacity";
@@ -716,7 +729,7 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
         if matches!(row.field.kind, Kind::Object | Kind::Light | Kind::Camera)
             && scene::axis(row.field.name).is_some()
         {
-            ui.add_sized([70., 21.], drag)
+            ui.add_sized([width, 21.], drag)
         } else {
             ui.add(drag)
         }

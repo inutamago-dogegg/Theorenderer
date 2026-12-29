@@ -53,7 +53,7 @@ fn drawing_above_an_animated_blank_keeps_its_key() {
 #[test]
 fn brush_on_an_empty_vector_row_undoes_in_one_step() {
     let mut h = ready();
-    click(&mut h, "＋ 追加");
+    click(&mut h, "新しい層の種類");
     click(&mut h, "＋ 線や形を描く");
     let blank = doc(&h).editor.project().layers().to_vec();
     assert_eq!(count(&h), 0);
@@ -1386,7 +1386,9 @@ fn drawing_region_reference_compare_and_export() {
     click(&mut h, "表示");
     h.get_by_label("レイヤー1　隠す");
     assert_eq!(doc(&h).editor.project().layers()[0], original);
-    click(&mut h, "案を捨てる");
+    h.get_by_label("案 1").click_secondary();
+    h.run_steps(3);
+    click(&mut h, "捨てる");
     click(&mut h, "作品に戻る");
     assert_eq!(doc(&h).selection(), selected);
     ctrl(&mut h, Key::S);

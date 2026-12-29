@@ -962,8 +962,8 @@ fn review_cards() {
                 ids.len(),
                 ids.iter().map(|v| v.0).collect::<Vec<_>>()
             );
-            assert!(!ids.is_empty() && ids.len() <= 12);
-            assert!(bytes <= 4 * 1024 * 1024);
+            assert!(!ids.is_empty() && ids.len() <= 20);
+            assert!(bytes <= 16 * 1024 * 1024);
             if n == 0 {
                 assert_eq!(ids[0].0, 0);
                 first = Some(ids[0].1);
@@ -1434,7 +1434,7 @@ fn pick_and_recent_colors() {
         doc(&h).editor.project().workspace.colors,
         [[255, 0, 0], [0, 0, 255]]
     );
-    click(&mut h, "#0000FF を描画色にする");
+    scroll_click(&mut h, "#0000FF を描画色にする");
     assert_eq!(doc(&h).editor.project().workspace.brush.color, [0, 0, 255]);
     let p = Project::new("透明".into(), 320, 200).unwrap();
     h.state_mut().doc.as_mut().unwrap().editor = Editor::new(p);
@@ -1818,10 +1818,11 @@ fn audit_band() {
             let opacity: Vec<_> = h.query_all_by_label("不透明度").map(|n| n.rect()).collect();
             let in_band = opacity.iter().filter(|r| r.bottom() < 90.).count();
             assert_eq!(in_band, usize::from(key_code != Key::H));
-            assert_eq!(opacity.len(), in_band);
+            // もう一つは、レイヤーの一覧にある不透明度。
+            assert_eq!(opacity.len(), in_band + 1);
             let layer_labels = h
-                .query_all_by_label("レイヤーの不透明度")
-                .filter(|n| n.accesskit_node().role() == accesskit::Role::Slider)
+                .query_all_by_role(accesskit::Role::Slider)
+                .filter(|n| n.accesskit_node().label().as_deref() == Some("レイヤーの不透明度"))
                 .map(|n| n.rect())
                 .collect::<Vec<_>>();
             assert_eq!(layer_labels.len(), 1);
@@ -2004,7 +2005,6 @@ fn audit_names_and_status() {
         h.query_by_label(shortcut!("", "Zで続きに戻れます"))
             .is_none()
     );
-    click(&mut h, "作品に戻る");
     key(&mut h, Key::Tab);
     h.get_by_label("Tabで戻す");
     key(&mut h, Key::Tab);

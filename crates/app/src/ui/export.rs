@@ -354,7 +354,7 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
         state.media.known.retain(|_, len| len.is_some());
         return;
     }
-    let panel_width = (ctx.content_rect().right() - d.rect.right() - 26.).clamp(170., 298.);
+    let panel_width = (ctx.content_rect().right() - d.rect.right() - 26.).clamp(140., 298.);
     if !state.settings_open() {
         state.picture = Default::default();
         Area::new(Id::unique("export-progress"))
@@ -472,7 +472,7 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                     });
                     row(ui, "範囲", |ui| {
                         if let Ok(n) = opt.count() {
-                            ui.label(n.to_string());
+                            ui.label(format!("{n} 枚"));
                         }
                         let fps =
                             ui.add(DragValue::new(&mut opt.fps).range(1..=120).suffix(" 枚/秒"));
@@ -565,7 +565,7 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                         if ui
                             .horizontal(|ui| {
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    dark_button(ui, "書き出す").clicked()
+                                    primary(ui, "書き出す").clicked()
                                 })
                                 .inner
                             })

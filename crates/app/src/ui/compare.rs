@@ -275,9 +275,9 @@ impl State {
                                 }
                                 ui.close();
                             }
-                            let discard = ui.button("案を捨てる");
+                            let discard = ui.button("捨てる");
                             #[cfg(feature = "replay")]
-                            replay::mark("案を捨てる", &discard);
+                            replay::mark("捨てる", &discard);
                             if discard.clicked() {
                                 d.apply_ops(vec![Op::Remove(id)]);
                             }
@@ -733,9 +733,9 @@ impl State {
             {
                 take = Some(self.picks.clone())
             }
-            let accept = ui.add_enabled(!all.is_empty(), Button::new("この案を全部採る"));
+            let accept = ui.add_enabled(!all.is_empty(), Button::new("すべて採用"));
             #[cfg(feature = "replay")]
-            crate::ui::replay::mark("この案を全部採る", &accept);
+            crate::ui::replay::mark("すべて採用", &accept);
             if accept.clicked() {
                 take = Some(Picks::from([(id, all.clone())]))
             }
