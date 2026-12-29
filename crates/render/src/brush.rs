@@ -69,6 +69,40 @@ pub fn next_frame(active: bool) -> Vec<Composition> {
     FRAME.replace(active.then(Vec::new)).unwrap_or_default()
 }
 
+#[derive(Default)]
+pub struct SceneWork {
+    pub prepare: Duration,
+    pub draws: Vec<Option<Stamp>>,
+}
+
+thread_local! {
+    static SCENE: RefCell<Option<SceneWork>> = const { RefCell::new(None) };
+}
+
+pub fn play_frame(active: bool) -> SceneWork {
+    SCENE
+        .replace(active.then(SceneWork::default))
+        .unwrap_or_default()
+}
+
+pub(super) fn scene_start() -> Option<Instant> {
+    SCENE.with_borrow(Option::is_some).then(Instant::now)
+}
+
+pub(super) fn scene_ready(start: Option<Instant>) {
+    if let Some(start) = start {
+        SCENE.with_borrow_mut(|s| s.as_mut().unwrap().prepare += start.elapsed());
+    }
+}
+
+pub(super) fn scene_draw(stamp: Option<Stamp>) {
+    SCENE.with_borrow_mut(|s| {
+        if let Some(s) = s {
+            s.draws.push(stamp);
+        }
+    });
+}
+
 pub(super) fn start(screen: bool) -> Option<Instant> {
     (screen && FRAME.with_borrow(Option::is_some)).then(Instant::now)
 }
