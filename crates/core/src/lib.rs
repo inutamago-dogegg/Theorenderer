@@ -1,4 +1,5 @@
 pub mod drawing;
+pub mod motion_mix;
 pub mod placement;
 pub mod region;
 mod stroke;

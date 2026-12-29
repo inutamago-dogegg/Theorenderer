@@ -6,6 +6,7 @@ use gltf::{
 };
 use std::panic::{AssertUnwindSafe, catch_unwind};
 mod compressed;
+pub mod mix;
 #[derive(Clone, Default)]
 pub struct ModelInfo {
     pub clips: Vec<(String, f32)>,
@@ -73,7 +74,9 @@ impl Model {
     fn sample(bytes: &[u8], clip: usize, time: f32, source: &mut Option<Arc<Source>>) -> Self {
         let mut out = Self::default();
         if !matches!(
-            catch_unwind(AssertUnwindSafe(|| out.load(bytes, clip, time, source))),
+            catch_unwind(AssertUnwindSafe(
+                || out.load(bytes, clip, time, source, None)
+            )),
             Ok(Some(()))
         ) {
             out.warnings.push("GLB を読み取れませんでした".into())
@@ -152,6 +155,7 @@ impl Model {
         clip: usize,
         time: f32,
         source: &mut Option<Arc<Source>>,
+        mix: Option<(&theo_core::motion_mix::Mix, &Frame)>,
     ) -> Option<()> {
         if source.is_none() {
             *source = Some(Arc::new(self.prepare(bytes)?))
@@ -169,7 +173,9 @@ impl Model {
             .nodes()
             .map(|n| Mat4::from_cols_array_2d(&n.transform().matrix()))
             .collect();
-        if let Some(animation) = file.animations().nth(clip) {
+        if let Some((mix, frame)) = mix {
+            mix::apply(source, mix, frame, &mut local, &mut self.warnings)?;
+        } else if let Some(animation) = file.animations().nth(clip) {
             for ch in animation.channels() {
                 let result = catch_unwind(AssertUnwindSafe(|| {
                     let r = ch.reader(data);

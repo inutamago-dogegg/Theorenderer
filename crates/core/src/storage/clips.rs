@@ -358,11 +358,18 @@ fn publish_clip(s: &Shelf, file: &AssetFile, mut info: Json) -> Result<String> {
     Err(Error::other("資料の番号を割り当てられません"))
 }
 fn asset_ids(i: &Item) -> BTreeSet<Id> {
-    i.values
+    let mut ids: BTreeSet<_> = i
+        .values
         .values()
         .flat_map(Value::refs)
         .filter(|k| k.0 == Kind::Asset)
-        .collect()
+        .collect();
+    if i.id.0 == Kind::Object
+        && let Ok(Some(mix)) = crate::motion_mix::read(i)
+    {
+        ids.extend(mix.0.iter().filter_map(|c| c.source));
+    }
+    ids
 }
 fn artwork(p: &Project) -> BTreeSet<Id> {
     let mut ids: BTreeSet<_> = p
