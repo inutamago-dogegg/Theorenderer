@@ -1,11 +1,11 @@
 # Theorenderer 実装仕様と開発ロードマップ
 
-2026-12-25　統合稿 v0.1　｜　Windows版。実装前の計画。D42〜D49は確定した。動きの操作と内部データは [Theorenderer-Motion.md](Theorenderer-Motion.md)。キー配列は選べることが確定した(D49)。初期配置とキー割当は設定で差し替えられるようにする。
+判断が重なるときは第1節を参照する。P1〜P4の開発順は[全体計画](Theorenderer-Full-Plan.md)、現在の対応範囲は[機能一覧](Theorenderer-Feature-List.md)、画面とキーは[操作仕様](Theorenderer-UX.md)、動きは[動きの設計](Theorenderer-Motion.md)にまとめる。
 
 ## 1　実装時に優先する判断
 
 - D01〜D07、D25〜D33、D50〜D61を制作機能の基準にする。旧スコープ表の「拡張候補」と決定事項が重なる場合は決定事項を優先する。3D空間、画面内の描画、独立した2D作品を同じ作品形式で扱う。
-- D34〜D41に従いWindows専用、HLSL。Rust、egui、wgpuは試作候補。Windows SDK付属DXCでDXILの生成は成功、SPIR-V生成は未対応だった。GPUでの実行は未確認。HLSL入力を維持したままP0で描画基盤を選ぶ。
+- 対象OSと描画基盤は[技術選定の第6節](Theorenderer-Architecture.md)（D34〜D41）に従う。
 - D08〜D15、D16〜D24の制約を共通編集APIで守る。試作案の作成、作品への反映、外部探索、資料の送信を別々の操作として扱う。
 - HTMLは操作の見本。固定されたサンプル案、2Dでの疑似立体描画、スライダーによる式の解除、再読込でのデータ消失は製品仕様に引き継がない。
 
