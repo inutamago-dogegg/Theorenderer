@@ -826,12 +826,23 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     dragging: &mut bool,
 ) -> bool {
     let opacity = row.field.kind == Kind::Layer && row.field.name == "opacity";
+    let ratio = row.field.kind == Kind::Material && row.field.unit == "比率";
     let original = x.to_f64();
     let mut drag = DragValue::new(x)
         .speed(speed)
-        .suffix(if opacity { "%" } else { row.field.unit })
+        .suffix(if opacity || ratio {
+            "%"
+        } else {
+            row.field.unit
+        })
         .update_while_editing(true);
-    if opacity {
+    if ratio {
+        drag = drag.custom_formatter(|v, _| format!("{:.0}", v * 100.));
+    } else if row.field.name == "fog" {
+        drag = drag
+            .suffix(" /m")
+            .custom_formatter(|v, _| format!("{v:.3}"));
+    } else if opacity {
         drag = drag.custom_formatter(|v, _| format!("{:.0}", v * 100. / 255.));
     }
     if let Some((a, b)) = row
@@ -851,7 +862,7 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     }
     // 先頭と同じ値を明示的に入力した場合も、残りの選択に反映する。
     let parsed = std::cell::Cell::new(false);
-    let mut response = if mixed || opacity {
+    let mut response = if mixed || opacity || ratio {
         ui.add(crate::ui::widgets::number(
             row.field.label,
             drag.custom_parser(|s| {
@@ -864,7 +875,13 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
                     .ok()
                     .filter(|n| n.is_finite())?;
                 parsed.set(mixed);
-                Some(if !opacity {
+                Some(if ratio {
+                    if !mixed && n == (original * 100.).round() {
+                        original
+                    } else {
+                        n / 100.
+                    }
+                } else if !opacity {
                     n
                 } else if !mixed && n == (original * 100. / 255.).round() {
                     original

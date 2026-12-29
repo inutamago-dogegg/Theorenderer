@@ -51,7 +51,7 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui, below: boo
             },
         )
         .response
-        .on_hover_text("ドラッグで囲む　クリックで色を拾う　ホイールで拡大　右ドラッグで移動");
+        .on_hover_text("ドラッグで囲む");
         ui.separator();
         ui.toggle_value(&mut s.writing, "言葉を添える");
         if !s.writing {
@@ -79,7 +79,7 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui, below: boo
             } else if s.draft.start.is_some() {
                 "時間を残す"
             } else {
-                "全体を残す"
+                "全体を記録"
             })
         } else {
             None
@@ -132,7 +132,19 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui, below: boo
     if s.compare == 2 {
         ui.horizontal(|ui| {
             ui.toggle_value(&mut s.hide_overlay, "資料を隠す");
-            ui.add(Slider::new(s.opacity.get_or_insert(135), 0..=255).text("濃さ"));
+            let opacity = s.opacity.get_or_insert(135);
+            let mut percent = f32::from(*opacity) * 100. / 255.;
+            if ui
+                .add(
+                    Slider::new(&mut percent, 0.0..=100.0)
+                        .suffix("%")
+                        .text("資料の不透明度")
+                        .fixed_decimals(0),
+                )
+                .changed()
+            {
+                *opacity = (percent * 255. / 100.).round() as u8;
+            }
         });
     }
     let mut outline = None;
@@ -304,15 +316,15 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui, below: boo
                 }
             }
             ui.label(format!("{:.3} 秒", f.time));
-            if ui.button("ここから").clicked() {
+            if ui.button("区間の始点").clicked() {
                 s.draft.start = Some(f.time);
                 s.draft.end = None
             }
-            if ui.button("ここまで").clicked() {
+            if ui.button("区間の終点").clicked() {
                 s.play = false;
                 s.draft.end = Some(f.time)
             }
-            if ui.button("この瞬間").clicked() {
+            if ui.button("このコマだけ").clicked() {
                 s.play = false;
                 s.draft.start = Some(f.time);
                 s.draft.end = Some(f.time)

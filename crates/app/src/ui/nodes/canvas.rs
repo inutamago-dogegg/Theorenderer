@@ -712,7 +712,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
         } else {
             sample(&p, swatch, sp);
         }
-        label(&p, r.left_bottom() + vec2(56., -13.) * z, sp.2, z * 0.82);
+
         for (j, &k) in sp.3.iter().enumerate() {
             let a = id.at(k);
             let point = r.min + vec2(12., 44. + 30. * j as f32) * z;

@@ -79,9 +79,11 @@ pub(super) fn register(r: &mut Registry) {
     action!("free", "自由に囲む", |s: &mut State| s.free = true);
     action!("original", "元の絵", |s: &mut State| s.study.view(0));
     action!("gray", "白黒", |s: &mut State| s.study.view(1));
-    action!("blur", "大きな形", |s: &mut State| s.study.view(2));
-    action!("colors", "色だけ", |s: &mut State| s.study.view(3));
-    action!("steps", "三段階", |s: &mut State| s.study.view(6));
+    action!("blur", "ぼかし", |s: &mut State| s.study.view(2));
+    action!("colors", "明暗を除く", |s: &mut State| s.study.view(3));
+    action!("steps", "明暗を3段階に", |s: &mut State| s
+        .study
+        .view(6));
     action!("mirror", "左右反転", |s: &mut State| s.study.view(7));
     action!("measure", "資料を測る", |s: &mut State| s
         .study
@@ -94,7 +96,7 @@ pub(super) fn register(r: &mut Registry) {
             s.search.start(id, false);
         }
     });
-    action!("opposite", "反対の資料", |s: &mut State| {
+    action!("opposite", "好みが逆の資料", |s: &mut State| {
         if let Some(id) = s.draft.source {
             s.search.start(id, true);
         }
@@ -671,7 +673,7 @@ fn notes(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
                         .id_salt(("words", i.id, s.word_session))
                         .desired_rows(2)
                         .desired_width(f32::INFINITY)
-                        .hint_text("言葉（任意）"),
+                        .hint_text("メモ（任意）"),
                 );
                 if field.has_focus() || field.lost_focus() {
                     let ime = ui.input(|input| {
@@ -757,7 +759,7 @@ fn notes(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
 }
 fn related(ui: &mut Ui, s: &mut State, id: KeyId) {
     ui.horizontal_wrapped(|ui| {
-        for (label, opposite) in [("似た資料", false), ("反対の資料", true)] {
+        for (label, opposite) in [("似た資料", false), ("好みが逆の資料", true)] {
             let button = ui.button(label);
             #[cfg(feature = "replay")]
             replay::mark(label, &button);
@@ -1172,15 +1174,13 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                         if let Some(V::Time(t)) = n.values.get("start") {
                             label.push_str(&format!("　{:.3} 秒", t.seconds()));
                         }
-                        if expanded
+                        let editing = expanded
                             && s.writing
                             && s.draft.source == Some(n.id)
                             && !s.search.comparing()
                             && song.is_none()
-                            && s.draft.memo == text(n, "memo")
-                        {
-                            label.insert_str(0, "選択中　");
-                        } else if !text(n, "memo").is_empty() {
+                            && s.draft.memo == text(n, "memo");
+                        if !editing && !text(n, "memo").is_empty() {
                             label.push('　');
                             label.push_str(text(n, "memo"));
                         }
@@ -1188,11 +1188,16 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                             let [r, g, b, _] = c.map(|x| (x * 255.).round() as u8);
                             ui.colored_label(Color32::from_rgb(r, g, b), "■");
                         }
-                        ui.add(
-                            Button::new(label)
+                        let response = ui.add(
+                            Button::new(label.as_str())
                                 .selected(s.draft.source == Some(n.id))
                                 .wrap(),
-                        )
+                        );
+                        if editing {
+                            response.accessible_name(format!("記録　{label}"))
+                        } else {
+                            response
+                        }
                     })
                     .inner;
                 #[cfg(feature = "replay")]
@@ -1213,7 +1218,7 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                         .button(if s.link == Some(n.id) {
                             "つなぐのをやめる"
                         } else {
-                            "ここからつなぐ"
+                            "関連する記録を選ぶ"
                         })
                         .clicked()
                     {
@@ -1227,7 +1232,7 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                         .link
                         .filter(|k| *k != n.id)
                         .and_then(|k| notes.iter().find(|a| a.id == k))
-                        && ui.button("ここへ").clicked()
+                        && ui.button("この記録とつなぐ").clicked()
                     {
                         let mut ids = list(first, "related");
                         if !ids.contains(&n.id) {

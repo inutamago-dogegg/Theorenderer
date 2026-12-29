@@ -254,7 +254,7 @@ const SPECS: &[Spec] = &[
     Spec(
         "spring",
         "ばね",
-        "目標に向かって揺れる",
+        "目標を行き過ぎて揺れ戻る",
         &["input", "offset"],
     ),
     Spec("flow", "流れ", "速さを毎コマ足す", &["input", "offset"]),
@@ -755,7 +755,7 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
                 );
                 return;
             };
-            if action(ui,"列の高さを動かす") {
+            if action(ui,"列全体を上下に動かす") {
                 let target=id.at("position.y");
                 let purpose=purpose::of_target(p,&target); d.state.nodes.switch(purpose);
                 d.state.nodes.target=Some(target);
@@ -874,7 +874,7 @@ pub(super) fn height(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
     if let Some(ops) = CollapsingHeader::new(if wire.is_some() {
         "高さの動き"
     } else {
-        "高さの波を選ぶ"
+        "上下動の波形を選ぶ"
     })
     .default_open(wire.is_some() || !corrections.is_empty())
     .show(ui, |ui| {

@@ -275,7 +275,7 @@ impl Search {
                     .and_then(|k| p.item(k).ok())
                     .map_or("", |i| text(i, "name"));
                 let kind = if opposite {
-                    "反対の資料"
+                    "好みが逆の資料"
                 } else {
                     "似た資料"
                 };
@@ -403,8 +403,8 @@ impl Search {
                 if opposite {
                     let source = p.item(a.link("reference")?).ok()?;
                     match (preference(source), preference(i)) {
-                        ("好き", "苦手") => why.push("好き ↔ 苦手"),
-                        ("苦手", "好き") => why.push("苦手 ↔ 好き"),
+                        ("好き", "苦手") => why.push("好みは逆（好きと苦手）"),
+                        ("苦手", "好き") => why.push("好みは逆（苦手と好き）"),
                         _ => return None,
                     }
                 }

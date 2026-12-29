@@ -3479,7 +3479,7 @@ mod tests {
             let mut h = sphere_at(vec2(width, 800.));
             for (tab, item, file) in [
                 ("配置", "物の名前", "place"),
-                ("材質", "この物だけ別の色", "material"),
+                ("材質", "この物だけ色を分ける", "material"),
                 ("光と空", "夕方", "light"),
                 ("効果", "輪郭光", "effects"),
             ] {
@@ -3554,8 +3554,8 @@ mod tests {
         let ball = Obj(Kind::Object, 1);
         h.get_by_label("材質").click();
         h.step();
-        show(&mut h, "この物だけ別の色", 1280.);
-        h.get_by_label("この物だけ別の色").click();
+        show(&mut h, "この物だけ色を分ける", 1280.);
+        h.get_by_label("この物だけ色を分ける").click();
         h.step();
         assert!(
             h.state()
@@ -3569,7 +3569,7 @@ mod tests {
         show(&mut h, "共有の色に戻す", 1280.);
         h.get_by_label("共有の色に戻す").click();
         h.step();
-        show(&mut h, "この物だけ別の色", 1280.);
+        show(&mut h, "この物だけ色を分ける", 1280.);
         let d = h.state().doc.as_ref().unwrap();
         assert!(
             d.displayed()
@@ -3766,7 +3766,7 @@ mod tests {
         let mut h = sphere(820.);
         for (tab, button) in [
             ("光と空", "夕方"),
-            ("材質", "この物だけ別の色"),
+            ("材質", "この物だけ色を分ける"),
             ("撮影", "平行投影"),
             ("効果", "輪郭光"),
         ] {

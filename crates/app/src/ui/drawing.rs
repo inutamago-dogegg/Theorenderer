@@ -526,6 +526,14 @@ impl Doc {
                     && vector(layer).is_some_and(|lines| lines.iter().any(|item| item.id == n))
             })
     }
+    pub(super) fn selected_face_settings(&mut self, ui: &mut Ui) -> bool {
+        self.state
+            .drawing
+            .surface
+            .object
+            .is_some_and(|id| self.state.selection.as_slice() == [id])
+            && self.face_properties(ui)
+    }
     pub(super) fn drawing_properties(&mut self, ui: &mut Ui) -> bool {
         if self.face_properties(ui) {
             return true;

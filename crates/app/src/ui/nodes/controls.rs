@@ -42,6 +42,14 @@ fn field(d: &mut Doc, ui: &mut Ui, f: &Stage, id: Obj, k: &str, label: &str) {
     }
     if integer {
         drag = drag.fixed_decimals(0)
+    } else if matches!(k, "spread" | "spacing" | "bend" | "turn") {
+        drag = drag.custom_formatter(|v, _| {
+            let rounded = format!("{:.2}", if v.abs() < 0.005 { 0. } else { v });
+            rounded
+                .trim_end_matches('0')
+                .trim_end_matches('.')
+                .to_owned()
+        });
     }
     let r = ui
         .horizontal(|ui| {
@@ -110,16 +118,27 @@ pub(super) fn edit(
             },
         );
         if layout == "curve" {
-            field(d, ui, f, node, "bend", "曲がり °")
+            field(d, ui, f, node, "bend", "隣との角度 °")
         }
         if layout == "grid" {
             field(d, ui, f, node, "columns", "列数")
         }
-        field(d, ui, f, node, "turn", "向き °");
-        field(d, ui, f, node, "spread", "ばらつき");
+        field(d, ui, f, node, "turn", "回転角 °");
+        field(
+            d,
+            ui,
+            f,
+            node,
+            "spread",
+            if id.0 == Kind::Object {
+                "位置のずれ m"
+            } else {
+                "位置のずれ px"
+            },
+        );
         if layout != "grid" {
             let mut follow = value(f, node, "followPath") == Some(&Value::Bool(true));
-            if ui.checkbox(&mut follow, "道に沿う").changed() {
+            if ui.checkbox(&mut follow, "向きを道に沿わせる").changed() {
                 set(d, node, "followPath", Value::Bool(follow))
             }
         }
@@ -196,7 +215,12 @@ pub(super) fn edit(
                     ui.add_sized([84., 21.], eframe::egui::Label::new(label));
                     ui.add(crate::ui::widgets::number(
                         label,
-                        DragValue::new(&mut x).speed(if id.0 == Kind::Layer { 1. } else { 0.01 }),
+                        DragValue::new(&mut x)
+                            .speed(if id.0 == Kind::Layer { 1. } else { 0.01 })
+                            .suffix(if id.0 == Kind::Layer { " px" } else { " m" })
+                            .custom_formatter(|v, _| {
+                                format!("{:.2}", if v.abs() < 0.005 { 0. } else { v })
+                            }),
                     ))
                 })
                 .inner;
@@ -219,11 +243,20 @@ pub(super) fn edit(
                 change("color", Value::Color(rgb.map(f64::from)), false)
             }
         });
-        if ui.button("朱色").clicked() {
+        if ui
+            .add(
+                eframe::egui::Button::new("")
+                    .min_size(eframe::egui::vec2(28., 24.))
+                    .fill(eframe::egui::Color32::from_rgb(235, 18, 5)),
+            )
+            .accessible_name("朱色")
+            .on_hover_text("朱色")
+            .clicked()
+        {
             change("color", Value::Color([0.92, 0.07, 0.018, 1.]), false)
         }
         if let Some(i) = old
-            && ui.button("直しを外す").clicked()
+            && ui.button("この一つの変更を戻す").clicked()
         {
             d.apply_ops(vec![Op::Remove(i)])
         }

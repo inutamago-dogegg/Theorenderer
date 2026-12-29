@@ -155,7 +155,7 @@ pub(super) fn fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj], keys: &[&str]) {
                         ("spot", "スポット"),
                     ],
                     "projection" => &[("perspective", "透視"), ("orthographic", "平行投影")],
-                    _ => &[("smooth", "滑らか"), ("flat", "面ごと")],
+                    _ => &[("smooth", "滑らかな陰影"), ("flat", "面ごとの陰影")],
                 };
                 ui.horizontal_wrapped(|ui| {
                     if row.mixed {
@@ -223,7 +223,7 @@ pub(super) fn materials(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
         }
         if complete
             && ui
-                .small_button(users.len().to_string())
+                .button(format!("{}個で共有", users.len()))
                 .accessible_name(format!("この材質を使う物 {}個", users.len()))
                 .on_hover_text(
                     users
@@ -264,9 +264,9 @@ pub(super) fn materials(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
             .collect();
         if ui
             .button(if ids.len() == 1 {
-                "この物だけ別の色"
+                "この物だけ色を分ける"
             } else {
-                "選んだ物だけ別の色"
+                "選んだ物の色を個別に設定"
             })
             .clicked()
             && let Some(row) = d
