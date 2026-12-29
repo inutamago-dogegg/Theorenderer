@@ -103,7 +103,7 @@
 | 93 | 外で作った動きを重ねる | 出来る | 時間の帯 | [動き](../crates/app/src/ui/tests/motion.rs) |
 | 94 | 飛沫や火花を散らす | 出来る | 追加・設定 | [時刻移動と出力](../crates/render/src/sparks.rs) |
 | 95 | 用途を変えて同じ操作で組む | 出来る | 計算と配線 | [配線](../crates/app/src/ui/tests/nodes.rs) |
-| 96 | 同じ規則で形や文字を並べる | 一部。形を規則的に並べられる。文字列の配置は残る。 | 計算 | [配線](../crates/app/src/ui/tests/nodes.rs) |
+| 96 | 同じ規則で形や文字を並べる | 出来る。文字は一字・語・行ごとに、線・円・描いた線に沿わせて順に動かせる。 | 計算・文字の設定 | [配線](../crates/app/src/ui/tests/nodes.rs) |
 | 97 | 形状を計算で作る | 一部。既存の形の寸法を計算できる。任意の形状の生成は残る。 | 計算 | [配線](../crates/app/src/ui/tests/nodes.rs) |
 | 98 | 要素ごとに属性を変える | 一部。並べた物の位置や向きを計算できる。任意の属性の指定は残る。 | 計算 | [配線](../crates/app/src/ui/tests/nodes.rs) |
 | 99 | 生成した一本だけ直す | 出来る | 配置の計算 | [配線](../crates/app/src/ui/tests/nodes.rs) |
