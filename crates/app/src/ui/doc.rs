@@ -351,6 +351,7 @@ impl Doc {
         self.fit = true
     }
     pub fn changed(&mut self) {
+        self.state.drawing.svg_notice = None;
         self.cancel_preview();
         self.restored = false;
         if self.hidden.take().is_some() {

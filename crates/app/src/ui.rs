@@ -26,7 +26,8 @@ mod incoming;
 mod jobs;
 mod registry;
 mod widgets;
-use registry::{REG, Registry};
+pub(crate) use registry::REG;
+use registry::Registry;
 mod bindings;
 mod calculations;
 mod commands;
@@ -1703,6 +1704,12 @@ impl Studio {
                             } else {
                                 format!("{undo}で続きに戻れます")
                             });
+                        } else if let Some((start, message)) = &d.state.drawing.svg_notice
+                            && let Some(left) = Duration::from_secs(5).checked_sub(start.elapsed())
+                        {
+                            ui.ctx().request_repaint_after(left);
+                            ui.add(Label::new(message.as_str()).truncate())
+                                .on_hover_text(message);
                         } else if !d.status.is_empty() {
                             ui.label(&d.status);
                         } else {

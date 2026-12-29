@@ -231,6 +231,9 @@ pub(super) fn applies(p: &Project, id: Item, name: &str) -> bool {
         "image" | "lightness" | "saturation" | "frame_rate" | "frame_offset" => {
             l.content == Content::Image
         }
+        "svg_source" => {
+            matches!(l.content, Content::Vector(_) | Content::Image) && l.values.contains_key(name)
+        }
         "holdLast" => l.stage_source().is_some(),
         "opening" => l.values.contains_key("mechanism"),
         _ if name.starts_with("spark_") => l.values.contains_key("spark_origin"),

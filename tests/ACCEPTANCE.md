@@ -316,3 +316,9 @@ one_stroke_does_not_rewrite_the_whole_work は、一筆の控えと変えない�
 - the_six_pixel_reach_follows_zoom_and_visible_thirds は倍率を変えたときの6 pxの境界、unequal_cards_leave_equal_gaps_and_undo_together は幅の違う札の間と一回の取り消しを確かめる。
 - reflection_at_a_rotation_key_keeps_the_visible_center は回転キーでの反転軸、flipping_the_enclosed_ink_leaves_the_outside_mark_and_undo_restores_the_outline は囲みの外の画素と取り消し後の囲みを照合する。
 - いずれも未実行。明暗の違う絵、狭い画面、全画面、操作感は実画面での確認待ち。
+
+## 140　SVGを置き、紋章の角を直す
+
+- [配置と出力](../crates/app/src/ui/tests/svg.rs)で白紙に自作の二色の紋章を落とし、穴から見える青と角の赤を調べる。角を一つ動かして青が見える範囲を増やし、保存後の作品と複製で原本のバイト列とPNGの全画素を照合する。
+- 同じ試験ファイルで文字と形を一枚に置き、文字の画素と一度の取り消しを確認する。外部画像があるときは配置前の絵と履歴が残ることを調べる。
+- [読み込み](../crates/media/src/svg.rs)で埋め込んだ自作の一画素を拡大して色を比べ、外部の画像、スタイル、別ファイルの形、壊れた絵と上限超過を拒む。SVGは試験内で作成。Rustの試験と実画面の点検は未実施。

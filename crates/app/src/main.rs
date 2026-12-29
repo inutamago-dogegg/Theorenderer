@@ -51,6 +51,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 fn main() -> ExitCode {
+    // 画面を開かない書き出しでも同じ輪郭と埋め込み画像を描く。
+    std::sync::LazyLock::force(&ui::REG);
     #[cfg(all(windows, not(debug_assertions)))]
     if std::env::args_os().len() > 1 {
         #[link(name = "kernel32")]

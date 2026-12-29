@@ -409,7 +409,7 @@ impl Studio {
                     add(Screen(id), name, "", words);
                 }
             }
-            add(PlacePhoto, "画像を配置", "", "写真 PSD PSB");
+            add(PlacePhoto, "画像を配置", "", "写真 PSD PSB SVG");
             add(Past, "前の形", "", "履歴 戻す");
             add(Compare, "案を比べる", "", "見比べ 変えた所");
             let mut scopes = d.scopes(&ctx);

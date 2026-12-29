@@ -129,6 +129,7 @@ pub(super) fn fields(m: &mut Fields) {
             color(Layer, "color", "色"),
             color(Layer, "outline", "枠の色"),
             link(Layer, "image", "画像", Asset).animated(),
+            link(Layer, "svg_source", "元のSVG", Asset),
             field(Layer, "crop", "切り抜き", Type::Points),
             text(Layer, "filter", "補間"),
             link(Paint, "object", "物体", Object),

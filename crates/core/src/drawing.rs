@@ -191,6 +191,8 @@ pub fn pose(p: &Project, l: &Layer, f: Option<&Frame>) -> Pose {
 #[serde(default)]
 pub struct Style {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub contour: Option<Contour>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub frame: Option<u64>,
     pub cut: bool,
     pub unite: bool,
@@ -198,6 +200,42 @@ pub struct Style {
     pub stroke_name: String,
     pub fill_name: String,
     pub rectangle: Option<f64>,
+}
+/// 同じ形の輪郭はまとめて塗る。穴の下にある別の形の色を残す。
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Contour {
+    pub group: u64,
+    pub even_odd: bool,
+    pub cap: Cap,
+    pub join: Join,
+    pub miter_limit: f32,
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub enum Cap {
+    Butt,
+    Round,
+    Square,
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub enum Join {
+    Miter,
+    MiterClip,
+    Round,
+    Bevel,
+}
+type ContourPainter = fn(&[Line], u32, u32, XY) -> Option<Vec<u8>>;
+pub static CONTOUR_PAINTER: std::sync::OnceLock<ContourPainter> = std::sync::OnceLock::new();
+
+fn outlined(l: &Line) -> bool {
+    l.style.contour.is_some()
+        && !l.style.cut
+        && !l.style.unite
+        && !l.style.square
+        && l.points.first().is_some_and(|first| {
+            l.points
+                .iter()
+                .all(|p| p.width == first.width && p.density == 1.)
+        })
 }
 pub fn frame_number(p: &Project, seconds: f64) -> u64 {
     (seconds * p.fps.map_or(30., |t| t.seconds()) + 1e-8).floor() as u64
@@ -464,7 +502,20 @@ fn silhouettes(lines: &[Line]) -> std::borrow::Cow<'_, [Line]> {
 }
 pub fn pixel(lines: &[Line], p: XY) -> Pixel {
     let mut dst = [0; 4];
-    for l in silhouettes(lines).iter() {
+    let shapes = silhouettes(lines);
+    let mut rest = shapes.as_ref();
+    while let Some((l, next)) = rest.split_first() {
+        if outlined(l)
+            && let Some(paint) = CONTOUR_PAINTER.get()
+        {
+            let count = rest.iter().take_while(|l| outlined(l)).count();
+            if let Some(src) = paint(&rest[..count], 1, 1, sub([0.5, 0.5], p)) {
+                over(&mut dst, src[..4].try_into().unwrap(), 1.);
+                rest = &rest[count..];
+                continue;
+            }
+        }
+        rest = next;
         let path = flatten(l);
         if l.closed && inside(&path, p) {
             if l.style.cut {
@@ -514,7 +565,21 @@ pub fn raster_layer(layer: &Layer, f: &Frame, frame: u64, w: u32, h: u32) -> Vec
         }
     }
     lines.retain(shown);
-    raster_colors(&lines, w, h, &poses)
+    let same_ink = lines
+        .iter()
+        .flat_map(|l| std::iter::repeat_n(l.ink.color, l.points.len()))
+        .zip(&poses)
+        .all(|(ink, pose)| pose.color == Some(ink.map(|v| f64::from(v) / 255.)));
+    raster_colors(
+        &lines,
+        w,
+        h,
+        if same_ink && lines.iter().any(outlined) {
+            &[]
+        } else {
+            &poses
+        },
+    )
 }
 fn raster_colors(
     lines: &[Line],
@@ -530,7 +595,23 @@ fn raster_colors(
     };
     let mut mask = vec![0f32; out.len()];
     let mut touched = Vec::new();
-    for l in silhouettes(lines).iter() {
+    let shapes = silhouettes(lines);
+    let mut rest = shapes.as_ref();
+    while let Some((l, next)) = rest.split_first() {
+        if poses.is_empty()
+            && outlined(l)
+            && let Some(paint) = CONTOUR_PAINTER.get()
+        {
+            let count = rest.iter().take_while(|l| outlined(l)).count();
+            if let Some(src) = paint(&rest[..count], w, h, [0.; 2]) {
+                for (dst, c) in out.iter_mut().zip(src.as_chunks::<4>().0.iter()) {
+                    over(dst, *c, 1.);
+                }
+                rest = &rest[count..];
+                continue;
+            }
+        }
+        rest = next;
         let mut shades = vec![];
         let path = if poses.is_empty() || l.points.is_empty() {
             flatten(l)
@@ -809,7 +890,12 @@ pub struct Canvas {
 }
 impl Canvas {
     pub fn update(&mut self, lines: &[Line], w: u32, h: u32) -> &[Pixel] {
-        if self.size != (w, h) || lines.iter().chain(&self.lines).any(|l| l.style.unite) {
+        if self.size != (w, h)
+            || lines
+                .iter()
+                .chain(&self.lines)
+                .any(|l| l.style.unite || l.style.contour.is_some())
+        {
             self.pixels = raster(lines, w, h);
             self.size = (w, h);
         } else {
