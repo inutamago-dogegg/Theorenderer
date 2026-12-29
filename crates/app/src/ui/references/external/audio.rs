@@ -306,43 +306,7 @@ pub(in crate::ui::references) fn launch(path: &Path) -> io::Result<()> {
     assert!(path.is_file());
     Ok(())
 }
-#[cfg(all(not(any(test, feature = "replay")), windows))]
+#[cfg(not(any(test, feature = "replay")))]
 pub(in crate::ui::references) fn launch(path: &Path) -> io::Result<()> {
-    use windows::{
-        Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
-        core::{HSTRING, PCWSTR, w},
-    };
-    let file = HSTRING::from(path.as_os_str());
-    let result = unsafe {
-        ShellExecuteW(
-            None,
-            w!("open"),
-            PCWSTR(file.as_ptr()),
-            PCWSTR::null(),
-            PCWSTR::null(),
-            SW_SHOWNORMAL,
-        )
-    };
-    if result.0 as isize > 32 {
-        Ok(())
-    } else {
-        Err(io::Error::other(OPEN))
-    }
-}
-#[cfg(all(not(any(test, feature = "replay")), unix))]
-pub(in crate::ui::references) fn launch(path: &Path) -> io::Result<()> {
-    let program = if cfg!(target_os = "macos") {
-        "/usr/bin/open"
-    } else {
-        "xdg-open"
-    };
-    if std::process::Command::new(program)
-        .arg(path)
-        .status()?
-        .success()
-    {
-        Ok(())
-    } else {
-        Err(io::Error::other(OPEN))
-    }
+    crate::launch::launch(path, OPEN)
 }

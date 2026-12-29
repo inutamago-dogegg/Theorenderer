@@ -158,7 +158,7 @@ impl PanelState {
         match self.job.as_ref().map(|j| &j.result) {
             Some(None) => "書き出し中",
             Some(Some(Err(_))) => "書き出し中断",
-            Some(Some(Ok(()))) => "書き出し完了",
+            Some(Some(Ok(_))) => "書き出し完了",
             None => "書き出す",
         }
     }
@@ -186,7 +186,7 @@ impl PanelState {
                 });
                 return;
             }
-            Some(Ok(())) => {
+            Some(Ok(saved)) => {
                 let file = if job.movie {
                     "作品.mp4"
                 } else {
@@ -198,21 +198,28 @@ impl PanelState {
                         Label::new(file).truncate(),
                     )
                     .on_hover_text(file);
-                    for (action, path) in [
-                        ("見る", job.dir.join(file)),
-                        ("フォルダを開く", job.dir.clone()),
-                    ] {
-                        if ui.button(action).clicked() {
-                            let cmd = if cfg!(windows) {
-                                "explorer.exe"
-                            } else if cfg!(target_os = "macos") {
-                                "open"
-                            } else {
-                                "xdg-open"
-                            };
-                            if let Err(e) = std::process::Command::new(cmd).arg(path).spawn() {
-                                self.output_error = format!("保存先を開けません。{}", reason(&e));
-                            }
+                    if ui.button("見る").clicked() {
+                        let path = saved.clone().unwrap_or_else(|| job.dir.join(file));
+                        const FAILURE: &str =
+                            "ファイルを開けません。既定のアプリを確認してください。";
+                        self.output_error = if !path.is_file() {
+                            "書き出したファイルが見つかりません。".into()
+                        } else if crate::launch::launch(&path, FAILURE).is_err() {
+                            FAILURE.into()
+                        } else {
+                            String::new()
+                        };
+                    }
+                    if ui.button("フォルダを開く").clicked() {
+                        let cmd = if cfg!(windows) {
+                            "explorer.exe"
+                        } else if cfg!(target_os = "macos") {
+                            "open"
+                        } else {
+                            "xdg-open"
+                        };
+                        if let Err(e) = std::process::Command::new(cmd).arg(&job.dir).spawn() {
+                            self.output_error = format!("保存先を開けません。{}", reason(&e));
                         }
                     }
                 });

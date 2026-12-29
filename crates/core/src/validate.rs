@@ -194,6 +194,7 @@ impl Project {
                     )?;
                 }
                 K::Node => {
+                    crate::eval::dynamics::range::validate_range(i)?;
                     ensure(i.values.contains_key("op") && !i.values.contains_key("out"))?;
                     for field in ["bake", "previousBake"] {
                         if let Some(Value::Points(frames)) = i.values.get(field) {

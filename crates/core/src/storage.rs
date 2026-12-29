@@ -104,8 +104,8 @@ fn version(bytes: &[u8]) -> Result<()> {
 fn manifest(bytes: &[u8]) -> Result<Manifest> {
     let v: serde_json::Value = serde_json::from_slice(bytes)?;
     match v["version"].as_u64() {
-        Some(1 | 2) => {}
-        Some(3..) => return Err(Error::other(NEW)),
+        Some(1..=3) => {}
+        Some(4..) => return Err(Error::other(NEW)),
         _ => return Err(Error::other(BAD)),
     }
     let mut m: Manifest = serde_json::from_slice(bytes).map_err(|_| Error::other(NEW))?;
@@ -381,7 +381,7 @@ pub fn recover(root: &Path) -> Result<Project> {
     let recovery = manifest(&fs::read(root.join("recovery.json"))?)?;
     if recovery.generation <= saved.generation
         || recovery.checkpoint.is_some_and(|n| n != saved.generation)
-        || recovery.version == 2 && recovery.project.project_id != saved.project.project_id
+        || recovery.version >= 2 && recovery.project.project_id != saved.project.project_id
     {
         return Err(Error::new(
             ErrorKind::NotFound,
