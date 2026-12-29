@@ -284,6 +284,17 @@ impl Doc {
     pub(in crate::ui) fn editing_letters(&self) -> bool {
         self.state.drawing.lettering.edit.is_some()
     }
+    pub(in crate::ui) fn edit_arranged_text(&mut self, id: Id) {
+        let Ok(layer) = self.editor.project().layer(id) else {
+            return;
+        };
+        if layer.fixed || layer.content != Content::Text {
+            return;
+        }
+        let text = string(&layer.values, "text");
+        self.state.drawing.lettering.edit = Some((id.1, text));
+        self.state.drawing.lettering.focus = true;
+    }
     pub(in crate::ui) fn letter_action(&mut self, id: &str) {
         let s = &mut self.state.drawing.lettering;
         s.finish = id == "finish-text";
@@ -440,6 +451,7 @@ impl Doc {
         let index = self.selected_index();
         let layer = &p.layers()[index];
         let mode = self.state.drawing.mode;
+        let arranging = self.screen_id() == "nodes";
         let state = &mut self.state.drawing.lettering;
         if mode != "選択" || ui.input(|i| i.key_pressed(Key::Escape) || !i.focused) {
             state.moving = None;
@@ -499,7 +511,7 @@ impl Doc {
             }
             let cancel = ui.input(|i| i.key_pressed(Key::Escape));
             if !cancel
-                && mode == "文字"
+                && (mode == "文字" || arranging)
                 && (state.pending.is_some() || layer.id == id)
                 && output.response.has_focus()
                 && !finish

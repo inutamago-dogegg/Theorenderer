@@ -5,6 +5,9 @@ use read_fonts::{
     types::{GlyphId, Tag},
 };
 use theo_core::typography::{Latin, Settings, characters};
+mod arrangement;
+pub(super) use arrangement::arranged;
+pub use arrangement::letter_positions;
 
 fn vertical_id(face: &FontRef<'_>, id: GlyphId) -> Option<GlyphId> {
     let table = face.gsub().ok()?;
@@ -188,6 +191,7 @@ fn line_end(line: &[Cell<'_>], wrap: u32) -> usize {
 }
 
 struct Painter {
+    rotated: bool,
     dims: (u32, u32),
     vertical: bool,
     latin: Latin,
@@ -227,7 +231,7 @@ impl Painter {
                 continue;
             };
             let mut path = Path {
-                keep_horizontal: pose.turn,
+                keep_horizontal: pose.turn || self.rotated,
                 ..Path::default()
             };
             if shape.draw(Size::new(g.size), &mut path).is_err() {
@@ -264,6 +268,7 @@ impl Painter {
 pub(super) fn compose(v: &Values, dims: (u32, u32), s: &Settings) -> Vec<(Path, Glyph)> {
     let vertical = flag(v, "vertical");
     let mut painter = Painter {
+        rotated: false,
         dims,
         vertical,
         latin: s.latin,

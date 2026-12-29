@@ -3,6 +3,9 @@ use crate::ui::widgets::Choices as _;
 use std::collections::{BTreeMap as Map, BTreeSet as Set};
 use theo_core::{Addr, Id as KeyId, Item, Kind as K, Op, Value as V, fields::lookup};
 mod controls;
+mod letters;
+pub(super) use letters::delay_band;
+pub(super) use letters::delay_node;
 mod direct;
 use theo_core::{
     Content, Id as Obj, Kind, Layer, Value,
@@ -623,8 +626,12 @@ fn create(d: &mut Doc, name: &str) {
     ] {
         l.values.insert(key.into(), v);
     }
+    let mut rule = pattern(node, stage, "curve", width / 8.);
+    if name == "文字" {
+        rule = letters::rule(rule, size);
+    }
     d.apply_ops(vec![
-        Op::Create(pattern(node, stage, "curve", width / 8.)),
+        Op::Create(rule),
         Op::Layer(Box::new(l), p.layers().len()),
     ]);
     if d.editor.project().layer(id).is_ok() {
@@ -732,14 +739,22 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
             }
             let key = ui.make_persistent_id((&p.project_id, id));
             if let Some(node) = placement::generator(f, id) {
-                let poses = placement::poses(f, node);
+                let letters = p.layer(id).is_ok_and(|l| l.content == Content::Text)
+                    && placement::text_unit(f,node).is_some();
+                let poses = if letters {
+                    render::lettering::letter_positions(p,f,id)
+                } else { placement::poses(f, node) };
                 let mut slot = ui
                     .data(|data| data.get_temp::<i64>(key))
-                    .unwrap_or(poses[0].slot);
+                    .unwrap_or_else(|| poses.first().map_or(0, |p| p.slot));
                 if !poses.iter().any(|v| v.slot == slot) {
-                    slot = poses[0].slot
+                    slot = poses.first().map_or(0, |p| p.slot)
                 }
-                controls::edit(d, ui, f, id, node, &poses, &mut slot);
+                if letters {
+                    letters::controls(d,ui,f,id,node,&poses,&mut slot);
+                } else {
+                    controls::edit(d, ui, f, id, node, &poses, &mut slot);
+                }
                 ui.data_mut(|data| data.insert_temp(key, slot));
                 focus = Some(direct::Selection {
                     key,
@@ -751,7 +766,9 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
             } else {
                 ui.horizontal_wrapped(|ui| {
                     ui.label("並べ方");
-                    for (label, layout) in controls::LAYOUTS {
+                    let is_text = d.displayed().layer(id).is_ok_and(|l| l.content == Content::Text);
+                    let layouts = if is_text { &letters::LAYOUTS[..] } else { &controls::LAYOUTS[..] };
+                    for &(label, layout) in layouts {
                         if ui.button(label).clicked() {
                             let p = d.editor.project();
                             let node = p.next_id(Kind::Node);
@@ -760,8 +777,12 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
                             } else {
                                 1.
                             };
+                            let mut rule = pattern(node, p.selected_stage(), layout, step);
+                            if is_text {
+                                rule = letters::rule(rule, number(f,id,"size"));
+                            }
                             d.apply_ops(vec![
-                                Op::Create(pattern(node, p.selected_stage(), layout, step)),
+                                Op::Create(rule),
                                 Op::Set(id.at("pattern"), Value::Ref(Some(node))),
                             ]);
                         }
@@ -786,7 +807,9 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
             Color32::WHITE,
         );
     }
-    if let Some(selection) = focus {
+    if let Some(selection) = focus
+        && !letters::input(d, ui, &selection, &response, image)
+    {
         selection.interact(d, ui, &response, image)
     }
 }

@@ -369,6 +369,12 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
     } else {
         168.
     };
+    let delay = nodes::delay_node(d);
+    let height = if delay.is_some() {
+        height + 27.
+    } else {
+        height
+    };
     Panel::bottom("motion")
         .resizable(false)
         .exact_size(height)
@@ -499,6 +505,9 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
                     }
                 });
             });
+            if let Some(node) = delay {
+                nodes::delay_band(d, ui, node);
+            }
             if d.state.motion.beats {
                 beats::tools(d, ui)
             } else if d.state.motion.view.open {
