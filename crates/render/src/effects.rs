@@ -517,6 +517,26 @@ fn blur_spreads_alpha_without_darkening_white() {
 }
 
 #[test]
+fn bloom_keeps_the_color_of_the_light() {
+    use theo_core::{Editor, FIRST, Op};
+    let mut e = Editor::new(Project::new("月".into(), 64, 64).unwrap());
+    e.workspace().brush.color = [255, 241, 200];
+    e.workspace().brush.diameter = 40.;
+    e.begin([32., 32.]).unwrap();
+    e.finish(false);
+    let def = e.project().next_id(Kind::Effect);
+    let usage = e.project().next_id(Kind::EffectUse);
+    e.manual(vec![
+        Op::Create(Item::new(def, None).with("type", Value::Text(NAMES[21].into()))),
+        Op::Create(Item::new(usage, Some(FIRST)).with("effect", Value::Ref(Some(def)))),
+    ])
+    .unwrap();
+    let pixels = Renderer::new().unwrap().frame(e.project(), 0.).unwrap();
+    let center = (32 * 64 + 32) * 4;
+    assert_eq!(pixels[center..center + 3], [255, 241, 200]);
+}
+
+#[test]
 fn painted_window_changes_only_covered_background_and_undo_restores_ink() {
     use theo_core::{Edit, Editor, FIRST, Op};
     let mut p = Project::new("窓".into(), 192, 64).unwrap();

@@ -194,7 +194,11 @@ impl Registry {
             d.error = refused(path, None, None);
             return true;
         }
-        if kind == Some(Kind::Song) || kind == Some(Kind::Video) && drawn {
+        let receiver = self
+            .receivers
+            .iter()
+            .find(|r| &r.target == target && Some(r.kind) == kind);
+        if kind == Some(Kind::Song) || kind == Some(Kind::Video) && drawn && receiver.is_none() {
             // 描いている絵を隠さず、右の欄で聴いたり見たりできるようにする。
             if *target != Target::Screen("references") {
                 d.state.references.open_beside();
@@ -202,11 +206,7 @@ impl Registry {
             references::receive_song(d, item, pos);
             return true;
         }
-        if let Some(r) = self
-            .receivers
-            .iter()
-            .find(|r| &r.target == target && Some(r.kind) == kind)
-        {
+        if let Some(r) = receiver {
             if *target == Target::Pane(references::tab()) || *target == Target::Screen("references")
             {
                 (r.run)(d, item, pos);

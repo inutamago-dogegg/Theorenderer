@@ -1,7 +1,9 @@
 use crate::{
-    Layer, Value,
+    Layer, SIDE, Tiles, Value,
     drawing::{Pose, XY},
+    region::Region,
 };
+use std::sync::Arc;
 pub const STOPS: [(&str, &str, &str); 8] = [
     ("gradient_on0", "gradient_color0", "gradient_pos0"),
     ("gradient_on1", "gradient_color1", "gradient_pos1"),
@@ -25,8 +27,40 @@ pub struct Gradient {
     band: Vec<[f32; 4]>,
 }
 const BAND: usize = 4096;
+type Settings = ([XY; 2], bool, Vec<(usize, f64, [f64; 4])>);
+/// 塗った結果と、それを決めた値。値が同じ間は、同じ絵を使い続ける。
+pub(crate) struct Painted {
+    settings: Option<Settings>,
+    pose: Pose,
+    area: Option<Arc<Region>>,
+    size: (u32, u32),
+    pub tiles: Arc<Tiles>,
+}
+/// 塗る列と行。囲みがあれば、映した先の四角の外は塗らない。
+fn extent(area: Option<&Region>, pose: Pose, (w, h): (u32, u32)) -> [std::ops::Range<u32>; 2] {
+    let [lo, hi] = match area {
+        Some(area) => match area.bounds() {
+            Some([a, b]) => {
+                // 縁は隣の画素まで滲む。
+                let (a, b) = (a.map(|v| v - 1.), b.map(|v| v + 1.));
+                let at = [a, b, [a[0], b[1]], [b[0], a[1]]].map(|p| pose.screen(p));
+                [f64::min as fn(f64, f64) -> f64, f64::max]
+                    .map(|pick| [0, 1].map(|i| at[1..].iter().fold(at[0][i], |v, p| pick(v, p[i]))))
+            }
+            None => return [0..0, 0..0],
+        },
+        None => [[0.; 2], [f64::from(w), f64::from(h)]],
+    };
+    let range = |i: usize, limit: u32| {
+        (lo[i].floor().max(0.) as u32)..(hi[i].ceil().max(0.) as u32).min(limit)
+    };
+    [range(0, w), range(1, h)]
+}
 impl Gradient {
     pub fn read<'a>(get: impl Fn(&str) -> Option<&'a Value>) -> Option<Self> {
+        Self::settings(get).map(|(ends, circle, stops)| Self::new(ends, circle, stops))
+    }
+    fn settings<'a>(get: impl Fn(&str) -> Option<&'a Value>) -> Option<Settings> {
         let point = |k: &str| match get(k)? {
             Value::Vec2(p) => Some(*p),
             _ => None,
@@ -44,7 +78,7 @@ impl Gradient {
         if stops.len() < 2 {
             return None;
         }
-        Some(Self::new(
+        Some((
             [point("gradient_start")?, point("gradient_end")?],
             get("gradient_circle") == Some(&Value::Bool(true)),
             stops,
@@ -97,61 +131,126 @@ impl Gradient {
         }
         prev.2
     }
-    pub fn pixels(layer: &Layer, frame: &crate::Frame, (w, h): (u32, u32)) -> Vec<crate::Pixel> {
-        let mut pixels = vec![[0; 4]; w as usize * h as usize];
-        if let Some(g) = Self::read(|key| crate::placement::value(frame, layer.uid(), key)) {
-            let pose = crate::drawing::placed(layer, Some(frame), (w, h));
-            g.paint(&mut pixels, w, pose, layer.gradient_area.as_deref());
+    /// 動く塗りでも、色が変わらなかったタイルは前の物を渡す。
+    pub(crate) fn tiles(
+        layer: &Layer,
+        frame: &crate::Frame,
+        size: (u32, u32),
+        old: Option<Painted>,
+        only: Option<u64>,
+    ) -> Painted {
+        let settings = Self::settings(|key| crate::placement::value(frame, layer.uid(), key));
+        let pose = crate::drawing::placed(layer, Some(frame), size);
+        let area = layer.gradient_area.clone();
+        if let Some(old) = &old
+            && old.settings == settings
+            && old.pose == pose
+            && old.size == size
+            && match (&old.area, &area) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+        {
+            return Painted {
+                tiles: old.tiles.clone(),
+                settings,
+                pose,
+                area,
+                size,
+            };
         }
-        pixels
+        let mut tiles = Tiles::new();
+        if let Some((ends, circle, stops)) = settings.clone() {
+            let g = Self::new(ends, circle, stops);
+            let [columns, lines] = extent(area.as_deref(), pose, size);
+            let keys: Vec<u64> = if columns.is_empty() || lines.is_empty() {
+                vec![]
+            } else {
+                (lines.start / SIDE..lines.end.div_ceil(SIDE))
+                    .flat_map(|y| {
+                        (columns.start / SIDE..columns.end.div_ceil(SIDE))
+                            .map(move |x| u64::from(y) << 32 | u64::from(x))
+                    })
+                    .filter(|k| only.is_none_or(|only| *k == only))
+                    .collect()
+            };
+            let done = crate::priority::spread(keys, 8, |k| {
+                let (left, top) = (k as u32 * SIDE, (k >> 32) as u32 * SIDE);
+                let mut pixels = vec![[0; 4]; (SIDE * SIDE) as usize];
+                let mut seen = false;
+                for y in top.max(lines.start)..(top + SIDE).min(lines.end) {
+                    for x in left.max(columns.start)..(left + SIDE).min(columns.end) {
+                        let c = g.pixel(x, y, pose, area.as_deref());
+                        if c[3] != 0 {
+                            pixels[((y - top) * SIDE + x - left) as usize] = c;
+                            seen = true;
+                        }
+                    }
+                }
+                seen.then_some((k, pixels))
+            });
+            for (k, pixels) in done.into_iter().flatten() {
+                let same = old.as_ref().and_then(|o| o.tiles.get(&k));
+                let tile = match same {
+                    Some(t) if **t == pixels => t.clone(),
+                    _ => Arc::new(pixels),
+                };
+                tiles.insert(k, tile);
+            }
+        }
+        Painted {
+            settings,
+            pose,
+            area,
+            size,
+            tiles: tiles.into(),
+        }
+    }
+    pub fn pixels(layer: &Layer, frame: &crate::Frame, (w, h): (u32, u32)) -> Vec<crate::Pixel> {
+        let mut out = vec![[0; 4]; w as usize * h as usize];
+        let ([x, y, right, _], pixels) = Self::patch(layer, frame, (w, h));
+        if right > x {
+            for (i, row) in pixels.chunks_exact((right - x) as usize).enumerate() {
+                let at = (y as usize + i) * w as usize + x as usize;
+                out[at..at + row.len()].copy_from_slice(row);
+            }
+        }
+        out
+    }
+    /// 塗りのある四角(左、上、右、下)と、その中の画素。
+    pub fn patch(
+        layer: &Layer,
+        frame: &crate::Frame,
+        size: (u32, u32),
+    ) -> ([u32; 4], Vec<crate::Pixel>) {
+        let Some(g) = Self::read(|key| crate::placement::value(frame, layer.uid(), key)) else {
+            return ([0; 4], vec![]);
+        };
+        let pose = crate::drawing::placed(layer, Some(frame), size);
+        g.paint(size, pose, layer.gradient_area.as_deref())
     }
     fn paint(
         &self,
-        pixels: &mut [crate::Pixel],
-        width: u32,
+        size: (u32, u32),
         pose: Pose,
-        area: Option<&crate::region::Region>,
-    ) {
-        let width = width.max(1) as usize;
-        let rows = pixels.len().div_ceil(width);
-        // 囲みがあれば、映した先の四角の外は塗らない。
-        let height = rows as f64;
-        let [lo, hi] = match area {
-            Some(area) => match area.bounds() {
-                Some([a, b]) => {
-                    // 縁は隣の画素まで滲む。
-                    let (a, b) = (a.map(|v| v - 1.), b.map(|v| v + 1.));
-                    let at = [a, b, [a[0], b[1]], [b[0], a[1]]].map(|p| pose.screen(p));
-                    [f64::min as fn(f64, f64) -> f64, f64::max].map(|pick| {
-                        [0, 1].map(|i| at[1..].iter().fold(at[0][i], |v, p| pick(v, p[i])))
-                    })
-                }
-                None => return,
-            },
-            None => [[0.; 2], [width as f64, height]],
-        };
-        let columns = (lo[0].floor().max(0.) as usize)..(hi[0].ceil().max(0.) as usize).min(width);
-        let lines = (lo[1].floor().max(0.) as usize)..(hi[1].ceil().max(0.) as usize).min(rows);
+        area: Option<&Region>,
+    ) -> ([u32; 4], Vec<crate::Pixel>) {
+        let [columns, lines] = extent(area, pose, size);
         if lines.is_empty() || columns.is_empty() {
-            return;
+            return ([0; 4], vec![]);
         }
-        let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
-        let band = lines.len().div_ceil(workers);
-        let used = (lines.end * width).min(pixels.len());
-        std::thread::scope(|s| {
-            let parts = pixels[lines.start * width..used].chunks_mut(band * width);
-            for (n, part) in parts.enumerate() {
-                let (columns, top) = (columns.clone(), lines.start + n * band);
-                s.spawn(move || {
-                    for (i, line) in part.chunks_mut(width).enumerate() {
-                        let end = columns.end.min(line.len());
-                        for (x, p) in line[..end].iter_mut().enumerate().skip(columns.start) {
-                            *p = self.pixel(x as u32, (top + i) as u32, pose, area);
-                        }
-                    }
-                });
+        let mut pixels = vec![[0; 4]; columns.len() * lines.len()];
+        let bands = pixels.chunks_mut(columns.len() * 16).enumerate().collect();
+        crate::priority::spread(bands, 2, |(n, band): (usize, &mut [crate::Pixel])| {
+            for (i, row) in band.chunks_exact_mut(columns.len()).enumerate() {
+                let y = lines.start + (n * 16 + i) as u32;
+                for (x, p) in columns.clone().zip(row) {
+                    *p = self.pixel(x, y, pose, area);
+                }
             }
         });
+        ([columns.start, lines.start, columns.end, lines.end], pixels)
     }
     pub fn pixel(
         &self,
@@ -235,18 +334,16 @@ mod tests {
             false,
             vec![(0, 0., [1., 0., 0., 1.]), (1, 1., [0., 0., 1., 0.])],
         );
-        let mut pixels = vec![[0; 4]; 1025];
         let layer = crate::Layer::new(1, "色".into());
         let still = crate::drawing::placed(&layer, None, (5, 5));
-        g.paint(&mut pixels, 1025, still, None);
+        let (_, pixels) = g.paint((1025, 1), still, None);
         assert!(pixels.windows(2).all(|p| p[0][3].abs_diff(p[1][3]) <= 2));
         assert!(pixels[..1024].iter().all(|p| p[..3] == [255, 0, 0]));
         assert_eq!(pixels[1024][3], 0);
         g.circle = true;
         g.ends[1] = [4.5, 0.5];
         let area = crate::region::Region::make((5, 5), |x, _| if x == 3 { 0 } else { 255 });
-        let mut disk = [[0; 4]; 25];
-        g.paint(&mut disk, 5, still, Some(&area));
+        let (_, disk) = g.paint((5, 5), still, Some(&area));
         assert!(disk[2][3].abs_diff(disk[10][3]) <= 1);
         assert_eq!(disk[3][3], 0);
         assert_eq!(disk[20][3], 0);

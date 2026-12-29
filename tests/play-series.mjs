@@ -1,5 +1,5 @@
 // 提示の時刻は同じ窓の単調時計。準備中の静止画を再生の間隔に混ぜない。
-export function report({setup,fps,frames,expected}) {
+export function report({setup,fps,frames,expected,cpu,cores}) {
  const rows=[];
  const row=(label,values)=>{
   const a=values.filter(Number.isFinite).sort((x,y)=>x-y), n=a.length;
@@ -16,7 +16,9 @@ export function report({setup,fps,frames,expected}) {
  for(const [key,label] of Object.entries({clock:'時刻と値',prepare:'レイヤー・立体の用意',send:'送信',gpu:'GPU描画',present:'提示'})){
   row(label,shown.map(f=>f[key]));
  }
- return {rows,summary:fps+' fps　提示 '+shown.length+' / '+expected+'　落ち '+(expected-shown.length),ok:shown.length>=2};
+ // 混んだPCでも比べられるように、待ち時間を含まない計算の量を添える。
+ const used=cpu>0&&shown.length?'　1コマのCPU時間 '+(cpu/shown.length).toFixed(1)+' ms('+cores+'スレッドの合計)':'';
+ return {rows,summary:fps+' fps　提示 '+shown.length+' / '+expected+'　落ち '+(expected-shown.length)+used,ok:shown.length>=2};
 }
 
 export async function playSeries(run,work){
