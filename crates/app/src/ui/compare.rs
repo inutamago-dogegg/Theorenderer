@@ -147,6 +147,21 @@ pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
     if p.variant(id).is_err() {
         return;
     }
+    let state = &d.state.compare;
+    if state.drag.is_none()
+        && state
+            .rows
+            .as_ref()
+            .is_some_and(|(key, rev, _)| *key == id && *rev == d.revision + state.previews)
+        && (!state.picks.is_empty() || !state.operations.is_empty())
+    {
+        let (label, picks) = state.adoption(id);
+        out.selected(label, "案 採る 本編", move |d| {
+            let mut state = std::mem::take(&mut d.state.compare);
+            state.accept_changes(d, picks);
+            d.state.compare = state;
+        });
+    }
     let pin = pinned(p, id);
     out.selected(
         if pin { "印を外す" } else { PIN },
@@ -786,6 +801,24 @@ fn describe(x: Option<&serde_json::Value>, a: &Addr) -> String {
     }
 }
 impl State {
+    fn accept_changes(&mut self, d: &mut Doc, choices: Picks) {
+        match d.adopt(&choices) {
+            Ok(()) => {
+                d.changed();
+                self.picks.clear();
+                self.focus = None;
+                d.status.clear();
+            }
+            Err(e) => d.error = e.to_string(),
+        }
+    }
+    fn adoption(&self, id: Object) -> (&'static str, Picks) {
+        if self.picks.is_empty() {
+            ("すべて採用", Picks::from([(id, self.operations.clone())]))
+        } else {
+            ("選択した変更を採用", self.picks.clone())
+        }
+    }
     fn changes(&mut self, d: &mut Doc, ui: &mut Ui, p: &Project, right: &Project, id: Object) {
         let Some((_, _, rows)) = &self.rows else {
             ui.label("差を読み取れません。別の案を選んでください。");
@@ -817,11 +850,7 @@ impl State {
             #[cfg(feature = "replay")]
             crate::ui::replay::mark(label, &accept);
             if accept.clicked() {
-                take = Some(if selected {
-                    self.picks.clone()
-                } else {
-                    Picks::from([(id, all.clone())])
-                })
+                take = Some(self.adoption(id).1);
             }
         });
         for (&other, set) in &self.picks {
@@ -969,15 +998,7 @@ impl State {
             },
         );
         if let Some(choices) = take {
-            match d.adopt(&choices) {
-                Ok(()) => {
-                    d.changed();
-                    self.picks.clear();
-                    self.focus = None;
-                    d.status.clear();
-                }
-                Err(e) => d.error = e.to_string(),
-            }
+            self.accept_changes(d, choices);
         }
     }
 }

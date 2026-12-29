@@ -553,7 +553,10 @@ impl Studio {
             }
             // 依頼欄を開いたまま、送る一コマを資料画面で選べるようにする。
             if self.doc.as_ref().is_some_and(|d| d.state.compare.ask.open)
-                && !matches!(id.as_str(), "save" | "undo" | "redo" | "references.toggle")
+                && !matches!(
+                    id.as_str(),
+                    "save" | "undo" | "redo" | "references.toggle" | "commands"
+                )
             {
                 continue;
             }

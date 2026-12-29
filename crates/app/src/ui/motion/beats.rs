@@ -141,6 +141,10 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
     }
 }
 type Poses = std::collections::BTreeMap<String, Vec<(String, Value)>>;
+fn end_pose(d: &mut Doc) {
+    d.state.motion.pose = None;
+    d.refresh = true;
+}
 fn poses(d: &mut Doc, ui: &mut Ui) {
     let [id] = d.selection()[..] else { return };
     if !matches!(id.0, Kind::Object | Kind::Layer) {
@@ -209,8 +213,7 @@ fn poses(d: &mut Doc, ui: &mut Ui) {
     }
 
     if pose(d).is_some() && ui.button("試写を終える").clicked() {
-        d.state.motion.pose = None;
-        d.refresh = true;
+        end_pose(d);
     }
     for (label, values) in poses {
         let active = d
@@ -294,6 +297,16 @@ fn change(d: &mut Doc, edit: impl FnOnce(&mut theo_core::Accent)) {
     }
 }
 pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
+    if let [id] = d.selection()[..]
+        && matches!(id.0, Kind::Object | Kind::Layer)
+    {
+        out.edit("姿勢を残す", "姿勢の名前", |d, ui, _| {
+            poses(d, ui)
+        });
+    }
+    if d.state.motion.pose.is_some() && pose(d).is_some() {
+        out.selected("試写を終える", "姿勢", end_pose);
+    }
     let keys = selected(d);
     let [key] = keys.as_slice() else { return };
     let p = d.editor.project();

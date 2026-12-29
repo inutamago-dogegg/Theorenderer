@@ -310,6 +310,34 @@ impl Ask {
             }))
         }
     }
+    pub(super) fn saved_reply(&mut self, d: &mut Doc) {
+        let Some((sent, path)) = &self.saved else {
+            return;
+        };
+        if let Some(request) = sent.request(d.editor.project()) {
+            self.pending = Some(Pending {
+                request: Arc::new(request),
+                automatic: false,
+                archive: path.clone(),
+            });
+            self.saved = None;
+            self.review(d);
+        } else {
+            self.message = "舞台か内容が変わりました。今の絵でもう一度頼んでください。".into();
+        }
+    }
+    pub(super) fn leave_reply(&mut self, discard: bool) {
+        self.pending = None;
+        if discard {
+            self.report = Default::default();
+        }
+        self.message.clear();
+    }
+    pub(super) fn use_reply(&mut self, d: &mut Doc) {
+        if self.save_paste() {
+            self.review(d);
+        }
+    }
     pub(super) fn form(&mut self, d: &mut Doc, ui: &mut Ui) {
         ui.set_width(ui.available_width().max(220.));
         if let Some(rx) = &self.pending_image {
@@ -373,9 +401,7 @@ impl Ask {
         if !self.report.conflicts.is_empty() {
             self.conflicts(d, ui);
             if self.pending.is_some() && ui.button("変更を見送る").clicked() {
-                self.pending = None;
-                self.report = Default::default();
-                self.message.clear();
+                self.leave_reply(true);
             }
             return;
         }
@@ -395,31 +421,17 @@ impl Ask {
                         Button::new("返事を案にする"),
                     )
                     .clicked()
-                    && self.save_paste()
                 {
-                    self.review(d);
+                    self.use_reply(d);
                 }
                 if ui.button("依頼に戻る").clicked() {
-                    self.pending = None;
-                    self.message.clear();
+                    self.leave_reply(false);
                 }
             });
             return;
         }
-        if let Some((sent, path)) = &self.saved
-            && ui.button("保存した返事を案にする").clicked()
-        {
-            if let Some(request) = sent.request(d.editor.project()) {
-                self.pending = Some(Pending {
-                    request: Arc::new(request),
-                    automatic: false,
-                    archive: path.clone(),
-                });
-                self.saved = None;
-                self.review(d);
-            } else {
-                self.message = "舞台か内容が変わりました。今の絵でもう一度頼んでください。".into();
-            }
+        if self.saved.is_some() && ui.button("保存した返事を案にする").clicked() {
+            self.saved_reply(d);
             return;
         }
         if !self.history.is_empty() {
@@ -471,7 +483,7 @@ impl Ask {
             if !ui.button("次の案を頼む").clicked() {
                 return;
             }
-            self.follow_up = true;
+            self.next_request();
         }
         if !self.history.is_empty() || !self.message.is_empty() {
             ui.separator();

@@ -190,6 +190,124 @@ fn frame_nodes(s: &State, ch: &mut Changes<'_>) {
         ch.ops.push(Op::Set(id.at("note"), V::Text(group.clone())))
     }
 }
+fn port_name(sp: &Spec, k: &str, a: &Addr, source: Option<&Addr>) -> &'static str {
+    match (sp.0, k) {
+        ("coordinate", "input") => source
+            .and_then(|from| lookup(from).ok())
+            .map_or("座標", |field| field.label),
+        ("spring", "input") => "目標",
+        ("flow", "input") => "速さ",
+        ("spring" | "flow", "offset") => "初めの位置",
+        ("wave", "input") => "振れ幅",
+        ("noise", "input") => "量",
+        ("cycle", "input") => "開き幅",
+        ("if", "ratio") => "条件",
+        (_, "input") => "値",
+        _ => lookup(a).unwrap().label,
+    }
+}
+fn port_editor(
+    ui: &mut Ui,
+    k: &str,
+    name: &str,
+    val: &mut V,
+    slot: Option<Rect>,
+) -> Option<Response> {
+    let number = |ui: &mut Ui, drag: DragValue<'_>| {
+        let widget = crate::ui::widgets::number(name, drag);
+        if let Some(rect) = slot {
+            ui.place(rect, widget)
+        } else {
+            ui.add(widget)
+        }
+    };
+    let response = match val {
+        V::Number(n) => {
+            let mut drag = DragValue::new(n).speed(if ui.input(|i| i.modifiers.shift) {
+                0.01
+            } else {
+                0.1
+            });
+            if k == "period" {
+                drag = drag.range(0.001..=1e6).suffix(" 秒");
+            }
+            number(ui, drag)
+        }
+        V::Int(n) => number(ui, DragValue::new(n)),
+        V::Color(c) => {
+            let mut rgba = c.map(|v| v as f32);
+            let response = if let Some(rect) = slot {
+                ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
+                    ui.color_edit_button_rgba_unmultiplied(&mut rgba)
+                })
+                .inner
+            } else {
+                ui.color_edit_button_rgba_unmultiplied(&mut rgba)
+            };
+            *c = rgba.map(f64::from);
+            response
+        }
+        _ => return None,
+    };
+
+    Some(response)
+}
+fn port_choices(s: &State, p: &Project, id: KeyId, out: &mut commands::Choices) {
+    let Ok(item) = p.item(id) else {
+        return;
+    };
+    let sp = spec(item);
+    let Some(frame) = s.cache.last() else {
+        return;
+    };
+    for &k in sp.3 {
+        let a = id.at(k);
+        let Some(current) = frame.values.get(&a) else {
+            continue;
+        };
+        let wire = edges(p).find(|(_, _, to)| **to == a);
+        let name = port_name(sp, k, &a, wire.map(|(_, from, _)| from));
+        if let Some((w, _, _)) = wire {
+            if Some(w) != s.selected_wire {
+                out.selected(
+                    &format!("{name}の線を外す"),
+                    "計算 入力",
+                    move |d| d.apply_ops(vec![Op::Remove(w)]),
+                );
+            }
+            continue;
+        }
+        if k == "clock" || !matches!(current.value, V::Number(_) | V::Int(_) | V::Color(_)) {
+            continue;
+        }
+        out.edit(
+            &format!("計算の入力　{name}"),
+            k,
+            move |d, ui, focus| {
+                if !d.state.nodes.selected.contains(&id)
+                    || edges(d.editor.project()).any(|(_, _, to)| to == &a)
+                {
+                    return;
+                }
+                let Some(current) = d.state.nodes.cache.last().and_then(|f| f.values.get(&a))
+                else {
+                    return;
+                };
+                let mut val = current.value.clone();
+                ui.label(name);
+                let Some(response) = port_editor(ui, k, name, &mut val, None) else {
+                    return;
+                };
+                if focus {
+                    response.request_focus();
+                }
+                if response.changed() {
+                    d.apply_ops(vec![Op::Set(a.clone(), val)]);
+                }
+            },
+        );
+    }
+}
 pub(super) fn choices(s: &State, p: &Project, out: &mut commands::Choices) {
     if s.selected.len() > 1 {
         out.selected("整列", "計算 align", |d| {
@@ -200,6 +318,9 @@ pub(super) fn choices(s: &State, p: &Project, out: &mut commands::Choices) {
         });
     }
     if let Some(&id) = s.selected.first() {
+        if s.selected.len() == 1 {
+            port_choices(s, p, id, out);
+        }
         out.selected("枠でまとめる", "計算 frame", |d| {
             let p = d.editor.project();
             let mut ch = Changes::new(p, p.selected_stage());
@@ -783,21 +904,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
             let a = id.at(k);
             let point = r.min + vec2(12., 44. + 30. * j as f32) * z;
             let Some(v) = f.values.get(&a) else { continue };
-            let name = match (sp.0, k) {
-                ("coordinate", "input") => wires
-                    .get(&a)
-                    .and_then(|(_, from)| lookup(from).ok())
-                    .map_or("座標", |field| field.label),
-                ("spring", "input") => "目標",
-                ("flow", "input") => "速さ",
-                ("spring" | "flow", "offset") => "初めの位置",
-                ("wave", "input") => "振れ幅",
-                ("noise", "input") => "量",
-                ("cycle", "input") => "開き幅",
-                ("if", "ratio") => "条件",
-                (_, "input") => "値",
-                _ => lookup(&a).unwrap().label,
-            };
+            let name = port_name(sp, k, &a, wires.get(&a).map(|(_, from)| from));
             label(&p, point, name, z);
             let at = point + vec2(88., 0.) * z;
             if k == "clock" && !wires.contains_key(&a) {
@@ -814,30 +921,8 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
             }
             ui.push_id(&a, |ui| {
                 let mut val = v.value.clone();
-                let changed = match &mut val {
-                    V::Number(n) => {
-                        let mut drag = DragValue::new(n).speed(if mods.shift { 0.01 } else { 0.1 });
-                        if k == "period" {
-                            drag = drag.range(0.001..=1e6).suffix(" 秒")
-                        }
-                        ui.place(slot, crate::ui::widgets::number(name, drag))
-                            .changed()
-                    }
-                    V::Int(n) => ui
-                        .place(slot, crate::ui::widgets::number(name, DragValue::new(n)))
-                        .changed(),
-                    V::Color(c) => {
-                        let mut rgba = c.map(|n| n as f32);
-                        let changed = ui
-                            .scope_builder(UiBuilder::new().max_rect(slot), |ui| {
-                                ui.color_edit_button_rgba_unmultiplied(&mut rgba).changed()
-                            })
-                            .inner;
-                        *c = rgba.map(f64::from);
-                        changed
-                    }
-                    _ => false,
-                };
+                let changed =
+                    port_editor(ui, k, name, &mut val, Some(slot)).is_some_and(|r| r.changed());
                 if changed {
                     ch.ops.push(Op::Set(a.clone(), val))
                 }

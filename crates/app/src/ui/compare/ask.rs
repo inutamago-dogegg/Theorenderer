@@ -22,8 +22,48 @@ const THREADS: [&str; 3] = ["今回だけ", "新しい会話", "前の続き"];
 const OPTIONS: &str = "送るものを選ぶ";
 pub(super) fn choices_for(d: &Doc, out: &mut commands::Choices) {
     let ask = &d.state.compare.ask;
-    if ask.job.is_some() || ask.pending.is_some() {
+    if ask.job.is_some() {
         return;
+    }
+    if ask.pending.is_some() {
+        if !ask.report.conflicts.is_empty() {
+            out.selected("変更を見送る", "AI 返事", |d| {
+                d.state.compare.ask.leave_reply(true)
+            });
+        } else {
+            out.edit("AIからの返事", "貼り付ける", |d, ui, focus| {
+                let r =
+                    ui.add(TextEdit::multiline(&mut d.state.compare.ask.answer).desired_rows(4));
+                if focus {
+                    r.request_focus();
+                }
+            });
+            if !ask.answer.trim().is_empty() {
+                out.selected("返事を案にする", "AI", |d| {
+                    run_reply(d, Ask::use_reply)
+                });
+            }
+            out.selected("依頼に戻る", "AI 返事", |d| {
+                d.state.compare.ask.leave_reply(false)
+            });
+        }
+        return;
+    }
+    if !ask.follow_up
+        && ask.report.conflicts.is_empty()
+        && ask
+            .report
+            .variant
+            .is_some_and(|id| d.editor.project().variant(id).is_ok())
+    {
+        out.selected("次の案を頼む", "AI 返事", |d| {
+            d.state.compare.ask.next_request()
+        });
+    }
+    if ask.saved.is_some() && ask.report.conflicts.is_empty() {
+        out.selected("保存した返事を案にする", "AI", |d| {
+            run_reply(d, Ask::saved_reply)
+        });
     }
     out.run(OPTIONS, "AI 送る内容を確認", |d| {
         let a = &mut d.state.compare.ask;
@@ -57,6 +97,12 @@ pub(super) fn choices_for(d: &Doc, out: &mut commands::Choices) {
             a.mode = i as u8;
         });
     }
+}
+fn run_reply(d: &mut Doc, run: fn(&mut Ask, &mut Doc)) {
+    let mut ask = std::mem::take(&mut d.state.compare.ask);
+    ask.open = true;
+    run(&mut ask, d);
+    d.state.compare.ask = ask;
 }
 struct Job {
     events: Receiver<Event>,
@@ -263,6 +309,10 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
     d.state.compare.ask = a;
 }
 impl Ask {
+    fn next_request(&mut self) {
+        self.open = true;
+        self.follow_up = true;
+    }
     #[cfg(test)]
     pub(in crate::ui) fn stopped_with(&self, message: &str) -> bool {
         self.job.is_none() && self.pending.is_none() && self.message == message

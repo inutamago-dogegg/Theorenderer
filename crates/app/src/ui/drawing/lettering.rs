@@ -679,6 +679,15 @@ impl Doc {
             self.import_file(path, "image", place, Pos2::ZERO);
         }
     }
+    fn swap_letter_axes(&mut self) {
+        match self.editor.swap_canvas_axes() {
+            Ok(()) => {
+                self.fit();
+                self.changed();
+            }
+            Err(e) => self.error = e.into(),
+        }
+    }
     pub(in crate::ui) fn letter_choices(&self, out: &mut commands::Choices) {
         let l = &self.editor.project().layers()[self.selected_index()];
         if l.fixed || !matches!(l.content, Content::Text | Content::Image) {
@@ -687,7 +696,57 @@ impl Doc {
         let id = l.uid();
         let text = l.content == Content::Text;
         let group = if text { "文字" } else { "画像" };
+        let (w, h) = self.editor.project().size();
+        if w != h {
+            out.selected(
+                if w > h {
+                    "作品を縦長にする"
+                } else {
+                    "作品を横長にする"
+                },
+                "縦横",
+                Doc::swap_letter_axes,
+            );
+        }
+        out.edit("留める位置", "左右 上下 中央", |d, ui, _| {
+            d.letter_settings(ui)
+        });
+        let range = self
+            .state
+            .drawing
+            .lettering
+            .range
+            .filter(|(n, _)| *n == l.id);
+        if text && range.is_some() {
+            out.edit(
+                "選んだ文字だけ変える",
+                "文字の大きさ 書体 色 太字 字間 上下のずらし ふりがな ルビ",
+                |d, ui, _| d.letter_settings(ui),
+            );
+        }
+        if text
+            && let Ok(mut settings) = Settings::read(&l.values)
+            && !settings.spans.is_empty()
+        {
+            let len = characters(settings.text()).count();
+            let span = range.map_or(0..len, |(_, [a, b])| a as usize..(b as usize).min(len));
+            if settings
+                .spans
+                .iter()
+                .any(|s| s.range.start < span.end && s.range.end > span.start)
+            {
+                change_span(&mut settings, span, "", None);
+                if let Ok(value) = settings.value() {
+                    out.selected("全体と同じに戻す", "文字 書式", move |d| {
+                        d.apply_ops(vec![Op::Set(id.at("typesetting"), value)])
+                    });
+                }
+            }
+        }
         for field in NUMBERS {
+            if range.is_some() && matches!(field.0, "size" | "tracking") {
+                continue;
+            }
             let (key, label, _, _) = field;
             if !key.starts_with("position.")
                 && text != matches!(key, "size" | "tracking" | "leading" | "stroke")
@@ -713,13 +772,15 @@ impl Doc {
             });
         }
         if text {
-            for font in art::fonts() {
-                let name = font.to_owned();
-                out.selected(
-                    &format!("書体　{}", face_label(font)),
-                    "font",
-                    move |d| d.apply_ops(vec![Op::Set(id.at("font"), Value::Text(name))]),
-                );
+            if range.is_none() {
+                for font in art::fonts() {
+                    let name = font.to_owned();
+                    out.selected(
+                        &format!("書体　{}", face_label(font)),
+                        "font",
+                        move |d| d.apply_ops(vec![Op::Set(id.at("font"), Value::Text(name))]),
+                    );
+                }
             }
             for (key, label) in ["先頭", "中央", "末尾"]
                 .into_iter()
@@ -730,25 +791,30 @@ impl Doc {
                 });
             }
             for (key, label) in SWITCHES {
+                if range.is_some() && key == "bold" {
+                    continue;
+                }
                 let enabled = l.values.get(key) == Some(&Value::Bool(true));
                 out.selected(label, key, move |d| {
                     d.apply_ops(vec![Op::Set(id.at(key), Value::Bool(!enabled))])
                 });
             }
-            out.edit("ふりがな", "ruby ルビ", move |d, ui, focus| {
-                let Ok(l) = d.editor.project().layer(id) else {
-                    return;
-                };
-                let mut ruby = string(&l.values, "ruby");
-                ui.label("ふりがな");
-                let r = ui.text_edit_singleline(&mut ruby);
-                if focus {
-                    creation::select(&r, ruby.chars().count());
-                }
-                if r.changed() {
-                    d.apply_ops(vec![Op::Set(id.at("ruby"), Value::Text(ruby))]);
-                }
-            });
+            if range.is_none() {
+                out.edit("ふりがな", "ruby ルビ", move |d, ui, focus| {
+                    let Ok(l) = d.editor.project().layer(id) else {
+                        return;
+                    };
+                    let mut ruby = string(&l.values, "ruby");
+                    ui.label("ふりがな");
+                    let r = ui.text_edit_singleline(&mut ruby);
+                    if focus {
+                        creation::select(&r, ruby.chars().count());
+                    }
+                    if r.changed() {
+                        d.apply_ops(vec![Op::Set(id.at("ruby"), Value::Text(ruby))]);
+                    }
+                });
+            }
             out.selected("文字を打ち替える", "text", move |d| {
                 let Ok(l) = d.editor.project().layer(id) else {
                     return;
@@ -759,6 +825,9 @@ impl Doc {
                 d.state.drawing.lettering.focus = true;
             });
         } else {
+            out.edit("切り抜き", "画像 左 上 右 下", |d, ui, _| {
+                d.letter_settings(ui)
+            });
             out.selected("切り抜きを戻す", "crop reset", move |d| {
                 d.apply_ops(vec![Op::Set(
                     id.at("crop"),
@@ -868,13 +937,7 @@ impl Doc {
             self.finish_letters();
         }
         if swap {
-            match self.editor.swap_canvas_axes() {
-                Ok(()) => {
-                    self.fit();
-                    self.changed();
-                }
-                Err(e) => self.error = e.into(),
-            }
+            self.swap_letter_axes();
         }
         if edit {
             self.draw_tool("文字");
