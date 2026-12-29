@@ -343,6 +343,8 @@ impl Doc {
                         Err(e) => self.error = format!("「{name}」の反映に失敗しました。{e}"),
                     }
                 }
+                // 理由の側にファイル名がある時は、そのまま出す。
+                Err(e) if e.starts_with('「') => self.error = e,
                 // 取り込みの名前には、もうファイル名の括弧が付いている。
                 Err(e) if name.starts_with('「') => {
                     self.error = format!("{name}に失敗しました。{e}")

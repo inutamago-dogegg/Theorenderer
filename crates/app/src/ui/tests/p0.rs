@@ -1986,14 +1986,22 @@ fn failure_shows_over_the_picture_without_moving_it() {
     let mut h = ready();
     let before = doc(&h).rect;
     // どのファイルか、読めない理由、次にできることを、描いている絵の上で知る。
-    for (name, reason) in [
-        ("壊れた夜.mp4", "中身を読めません。MP4(H.264)に変換"),
-        ("壊れた波.wav", "中身を読めません。WAVかMP3に変換"),
-        ("壊れた絵.png", "PNGかJPEGで保存し直して"),
-        ("譜面.mid", "開けない形式です。画像、動画、曲"),
+    let broken = "ファイルが壊れているようです";
+    for (name, bytes, reason) in [
+        ("壊れた夜.mp4", &b"broken"[..], broken),
+        ("途中で切れた夜.mp4", b"\0\0\0\x10ftypisom\0\0\0\0", broken),
+        (
+            "別の圧縮の夜.mp4",
+            b"\0\0\0\x10ftypisom\0\0\0\0\0\0\0\x08moov",
+            "MP4(H.264)に変換",
+        ),
+        ("壊れた波.wav", b"broken", broken),
+        ("別の圧縮の波.wav", b"RIFF\0\0\0\0WAVE", "WAVかMP3に変換"),
+        ("壊れた絵.png", b"broken", broken),
+        ("譜面.mid", b"MThd", "開けない形式です。画像、動画、曲"),
     ] {
         let path = root().join(name);
-        fs::write(&path, b"broken").unwrap();
+        fs::write(&path, bytes).unwrap();
         h.hover_at(before.center());
         h.step();
         h.input_mut()
