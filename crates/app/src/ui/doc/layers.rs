@@ -377,9 +377,18 @@ impl Doc {
                     Stroke::new(1., Color32::from_gray(146)),
                     StrokeKind::Inside,
                 );
+                let mark = if l.extra.contains_key("psdMissing") {
+                    Some("元のファイルにない層")
+                } else {
+                    l.extra
+                        .get("psdMark")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                };
+                let badge = pos2(rect.right() - 9., rect.center().y);
                 let name_rect = Rect::from_min_max(
                     pos2(thumb.right() + 4., rect.top() + 4.),
-                    rect.max - vec2(4., 4.),
+                    rect.max - vec2(if mark.is_some() { 17. } else { 4. }, 4.),
                 );
                 if selected && self.renaming {
                     let response = ui.place(
@@ -438,7 +447,26 @@ impl Doc {
                             DARK,
                         );
                     }
-                    hit.on_hover_text(&l.name);
+                    if let Some(label) = mark {
+                        painter.circle_filled(badge, 5., Color32::from_rgb(161, 89, 20));
+                        painter.text(
+                            badge,
+                            Align2::CENTER_CENTER,
+                            "!",
+                            FontId::proportional(9.),
+                            Color32::WHITE,
+                        );
+                        if ui
+                            .input(|i| i.pointer.hover_pos())
+                            .is_some_and(|p| p.distance(badge) <= 8.)
+                        {
+                            hit.on_hover_text(label);
+                        } else {
+                            hit.on_hover_text(&l.name);
+                        }
+                    } else {
+                        hit.on_hover_text(&l.name);
+                    }
                 }
                 if scene_layer {
                     shown = true;

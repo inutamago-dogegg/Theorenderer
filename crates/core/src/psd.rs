@@ -1,6 +1,7 @@
 //! PSD の層を下から順に読む。
 mod bytes;
 mod project;
+pub use project::Prepared;
 #[cfg(test)]
 mod tests;
 use crate::Blend;
@@ -59,27 +60,29 @@ impl Job {
 pub fn start(path: PathBuf) -> std::io::Result<Job> {
     let stop = Arc::<AtomicBool>::default();
     let flag = stop.clone();
-    let worker = thread::Builder::new().spawn(move || {
-        let mut file = std::fs::File::open(path).map_err(|_| "PSD を開けません。")?;
-        let mut data = Vec::new();
-        let mut buf = [0; 65536];
-        loop {
-            if flag.load(Ordering::Relaxed) {
-                return Err("読み込みをやめました。");
-            }
-            let n = file.read(&mut buf).map_err(|_| BAD)?;
-            if n == 0 {
-                break;
-            }
-            if data.len() + n > MAX {
-                return Err(LIMIT);
-            }
-            data.extend_from_slice(&buf[..n]);
-        }
-        decode(&data, flag)
-    })?;
+    let worker = thread::Builder::new().spawn(move || read(path, flag))?;
     Ok(Job { stop, worker })
 }
+pub fn read(path: PathBuf, flag: Arc<AtomicBool>) -> Result<Document> {
+    let mut file = std::fs::File::open(path).map_err(|_| "PSD を開けません。")?;
+    let mut data = Vec::new();
+    let mut buf = [0; 65536];
+    loop {
+        if flag.load(Ordering::Relaxed) {
+            return Err("読み込みをやめました。");
+        }
+        let n = file.read(&mut buf).map_err(|_| BAD)?;
+        if n == 0 {
+            break;
+        }
+        if data.len() + n > MAX {
+            return Err(LIMIT);
+        }
+        data.extend_from_slice(&buf[..n]);
+    }
+    decode(&data, flag)
+}
+#[derive(Clone)]
 pub struct Document {
     stop: Arc<AtomicBool>,
     pub size: [usize; 2],
@@ -90,8 +93,9 @@ pub struct Document {
     pub embedded_profile: bool,
     pub approximate_color: bool,
 }
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Part {
+    pub marks: Vec<String>,
     pub number: Option<u32>,
     pub name: String,
     pub origin: [i32; 2],
@@ -188,7 +192,32 @@ fn record(r: &mut Bytes, f: &Format) -> Result<Record> {
             }
             b"TySh" | b"tySh" => "文字",
             b"SoLd" | b"SoLE" | b"PlLd" | b"plLd" => "スマートオブジェクト",
-            b"lrFX" | b"lfx2" | b"lmfx" => "効果",
+            b"lrFX" | b"lfx2" | b"lmfx" => {
+                let mut found = false;
+                for (tag, name) in [
+                    (b"DrSh", "ドロップシャドウ"),
+                    (b"dsdw", "ドロップシャドウ"),
+                    (b"IrSh", "シャドウ（内側）"),
+                    (b"isdw", "シャドウ（内側）"),
+                    (b"OrGl", "光彩（外側）"),
+                    (b"IrGl", "光彩（内側）"),
+                    (b"FrFX", "境界線"),
+                    (b"GrFl", "グラデーションオーバーレイ"),
+                    (b"SoFi", "カラーオーバーレイ"),
+                    (b"ebbl", "ベベルとエンボス"),
+                ] {
+                    if v.0.windows(4).any(|s| s == tag) {
+                        found = true;
+                        if !a.kinds.contains(&name) {
+                            a.kinds.push(name);
+                        }
+                    }
+                }
+                if found {
+                    continue;
+                }
+                "効果"
+            }
             b"vmsk" | b"vsms" => "ベクトルマスク",
             b"levl" | b"curv" | b"brit" | b"expA" | b"vibA" | b"hue2" | b"hue " | b"blnc"
             | b"blwh" | b"phfl" | b"mixr" | b"clrL" | b"nvrt" | b"post" | b"thrs" | b"grdm"
@@ -218,6 +247,42 @@ fn wide(k: [u8; 4]) -> bool {
             | b"FXid"
             | b"PxSD"
     )
+}
+fn replacement(k: [u8; 4], target: Blend) -> String {
+    let name = match &k {
+        b"dark" => "比較（暗）",
+        b"idiv" => "焼き込みカラー",
+        b"lbrn" => "焼き込み（リニア）",
+        b"dkCl" => "カラー比較（暗）",
+        b"lite" => "比較（明）",
+        b"div " => "覆い焼きカラー",
+        b"lgCl" => "カラー比較（明）",
+        b"sLit" => "ソフトライト",
+        b"hLit" => "ハードライト",
+        b"vLit" => "ビビッドライト",
+        b"lLit" => "リニアライト",
+        b"pLit" => "ピンライト",
+        b"hMix" => "ハードミックス",
+        b"pass" => "通過",
+        b"diss" => "ディザ合成",
+        b"diff" => "差の絶対値",
+        b"smud" => "除外",
+        b"fsub" => "減算",
+        b"fdiv" => "除算",
+        b"hue " => "色相",
+        b"sat " => "彩度",
+        b"colr" => "カラー",
+        b"lum " => "輝度",
+        _ => std::str::from_utf8(&k).unwrap_or("合成"),
+    };
+    let to = match target {
+        Blend::Normal => "通常",
+        Blend::Add => "加算",
+        Blend::Multiply => "乗算",
+        Blend::Screen => "スクリーン",
+        Blend::Overlay => "オーバーレイ",
+    };
+    format!("{name} → {to}")
 }
 fn blend(k: [u8; 4]) -> (Blend, bool) {
     use Blend::*;
@@ -394,10 +459,12 @@ fn decode(data: &[u8], stop: Arc<AtomicBool>) -> Result<Document> {
         }
         let mut p = a.part;
         for kind in &a.kinds {
+            p.marks.push((*kind).into());
             d.baked.push((p.name.clone(), *kind))
         }
         let (mode, approx) = blend(a.key);
         if approx {
+            p.marks.push(replacement(a.key, mode));
             d.substitutions.push((p.name.clone(), a.key, mode))
         }
         p.blend = mode;
