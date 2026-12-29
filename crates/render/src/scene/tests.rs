@@ -250,7 +250,7 @@ fn coast_png() {
     let save = |s: &Scene, name: &str| {
         let bytes = painter.rgba(s, 1920, 1080).unwrap();
         image::save_buffer(
-            format!("../../docs/images/3d/{name}.png"),
+            format!("../../target/screens/3d/{name}.png"),
             &bytes,
             1920,
             1080,

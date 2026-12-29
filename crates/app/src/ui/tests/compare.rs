@@ -226,7 +226,7 @@ fn compare_flow() {
     let rev = doc(&h).revision;
     h.run_steps(5);
     assert_eq!(rev, doc(&h).revision);
-    let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/compare");
+    let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/compare");
     fs::create_dir_all(&shots).unwrap();
     wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
     h.hover_at(pos2(4., 4.));
@@ -369,7 +369,7 @@ fn view_flow() {
             Studio::new(path.join("config"), path.join("projects"), Some(state)),
         );
     h.state_mut().open(dir.clone());
-    let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/compare");
+    let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/compare");
     for (name, width) in [("narrow", 1280.), ("normal", 1920.)] {
         h.set_size(vec2(width, width * 9. / 16.) / 1.5);
         h.run_steps(6);

@@ -394,7 +394,7 @@ fn drawing_output() -> PathBuf {
     env::var_os("THEO_DRAW_IMAGES")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/drawing")
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/drawing")
         })
 }
 
@@ -609,7 +609,7 @@ fn drawing_dot_caption_flash_images() {
     let dir = env::var_os("THEO_DRAW_IMAGES")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/drawing")
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/drawing")
         });
     fs::create_dir_all(&dir).unwrap();
     for (name, size) in [
@@ -771,7 +771,7 @@ fn drawing_canal_images() {
     let dir = env::var_os("THEO_DRAW_IMAGES")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/drawing")
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/drawing")
         });
     fs::create_dir_all(&dir).unwrap();
     for (name, size) in [
@@ -923,7 +923,7 @@ fn drawing_turn_replace_and_pin() {
     let dir = env::var_os("THEO_DRAW_IMAGES")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/drawing")
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/drawing")
         });
     fs::create_dir_all(&dir).unwrap();
     let state = p0::screen_state();
@@ -1597,7 +1597,7 @@ fn drawing_photo_and_title() {
     let dir = env::var_os("THEO_DRAW_IMAGES")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/drawing")
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/drawing")
         });
     fs::create_dir_all(&dir).unwrap();
     for (name, size) in [("normal", vec2(1280., 800.)), ("narrow", vec2(900., 650.))] {

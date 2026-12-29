@@ -301,7 +301,7 @@ fn motion_screen() {
     let make_state = || {
         egui_kittest::wgpu::create_render_state(setup(), egui_wgpu::RendererOptions::PREDICTABLE)
     };
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/motion");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/motion");
     fs::create_dir_all(&dir).unwrap();
     for (w, height) in [(1280., 800.), (960., 600.)] {
         let state = make_state();
@@ -737,7 +737,7 @@ fn motion_path_screen() {
     let make_state = || {
         egui_kittest::wgpu::create_render_state(setup(), egui_wgpu::RendererOptions::PREDICTABLE)
     };
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/motion");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/motion");
     fs::create_dir_all(&dir).unwrap();
     for (w, height) in [(1280., 800.), (960., 600.)] {
         let state = make_state();
@@ -962,7 +962,7 @@ fn motion_beats_screen() {
     let make_state = || {
         egui_kittest::wgpu::create_render_state(setup(), egui_wgpu::RendererOptions::PREDICTABLE)
     };
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/motion");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/motion");
     fs::create_dir_all(&dir).unwrap();
     for (w, height) in [(1280., 800.), (960., 600.)] {
         let state = make_state();
@@ -1167,7 +1167,7 @@ fn motion_beat_drag_screen() {
     let make_state = || {
         egui_kittest::wgpu::create_render_state(setup(), egui_wgpu::RendererOptions::PREDICTABLE)
     };
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/motion");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/motion");
     fs::create_dir_all(&dir).unwrap();
     for (w, height) in [(1280., 800.), (960., 600.)] {
         let state = make_state();

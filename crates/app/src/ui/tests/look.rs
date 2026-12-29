@@ -256,7 +256,7 @@ fn look_coast_object_and_light() {
         .build_ui_state(studio_ui, app);
     h.step();
     idle(&mut h);
-    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/scene");
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/scene");
     fs::create_dir_all(&out).unwrap();
     for (tab, stem) in [("配置", "coast"), ("光と空", "light"), ("材質", "surface")] {
         h.get_by_label(tab).click();

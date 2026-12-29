@@ -45,7 +45,7 @@ fn run_picture(work: Option<(&str, &str)>) {
     let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(if work.is_some() {
         "../../target/walkthrough"
     } else {
-        "../../docs/images/core"
+        "../../target/screens/core"
     });
     fs::create_dir_all(&out).unwrap();
     let mut start_frame = None;

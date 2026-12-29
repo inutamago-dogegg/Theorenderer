@@ -706,7 +706,7 @@ fn references_two_windows_png() {
 
 #[test]
 fn references_attachment_png() {
-    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/references");
     fs::create_dir_all(&out).unwrap();
     let mut h = picture_harness();
     h.set_size(vec2(860., 600.));
@@ -800,7 +800,7 @@ fn references_save_notices_png() {
 #[test]
 fn references_search_png() {
     let mut h = picture_harness();
-    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/references");
     fs::create_dir_all(&out).unwrap();
     let capture = |h: &mut H, name: &str| {
         h.hover_at(pos2(2., 2.));
@@ -896,7 +896,7 @@ fn references_png() {
         doc(&h).editor.project().item(first.id).unwrap().values["region"],
         first.values["region"]
     );
-    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/references");
     fs::create_dir_all(&out).unwrap();
     for (name, width) in [("wide", 1280.), ("narrow", 620.)] {
         assert!(h.state().dialog.is_none());
@@ -1614,7 +1614,7 @@ fn references_close_during_paste() {
 }
 
 fn compare_layout(h: &mut H, size: &str) {
-    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/references");
     h.hover_at(pos2(2., 2.));
     h.run_steps(8);
     let old = image::open(out.join(format!("before-{size}.png")))
@@ -1632,7 +1632,7 @@ fn compare_layout(h: &mut H, size: &str) {
 
 #[test]
 fn references_follow_interest_png() {
-    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/references");
     for (size, width, height) in [("wide", 1280., 800.), ("narrow", 860., 600.)] {
         // 一時棚は画像の内容で資料を識別する。測定範囲外の一点で他の試験と各幅を分ける。
         let mut image = art();
@@ -1982,7 +1982,7 @@ fn references_gallery_png() {
     );
     assert!(rows[0].1.starts_with("緑・横長"));
     assert!(!rows[99].1.contains("緑・横長"));
-    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/references");
     fs::create_dir_all(&out).unwrap();
     for (label, width, index) in [
         ("wide", 1280., 21usize),

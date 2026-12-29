@@ -156,6 +156,7 @@ pub fn run() -> eframe::Result {
 }
 fn style(ctx: &Context) {
     ctx.replace_widget_theme::<widget_style::ButtonStyle>(widgets::Controls);
+    ctx.replace_widget_theme::<widget_style::CheckboxStyle>(widgets::Controls);
     ctx.set_fonts(fonts::system());
     ctx.add_glyph_rasterizer(fonts::copy_mark());
     ctx.set_theme(Theme::Light);

@@ -90,7 +90,7 @@ fn ask_landscape(hide_layer: bool) {
     assert_eq!(doc(&h).state.compare.ask.words, words);
     let send = h.get_by_label("Codex に頼む").rect();
     assert!(send.top() >= 0. && send.bottom() <= 800. && send.right() <= 1280.);
-    let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/compare");
+    let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/compare");
     fs::create_dir_all(&shots).unwrap();
     let capture = |h: &mut H, name: &str| {
         for (width, height, suffix) in [(860., 600., "-narrow"), (1280., 800., "")] {
@@ -356,7 +356,7 @@ fn motion_sheet_after_reopen() {
     assert_eq!(doc(&h).editor.project().workspace.time, 0.4);
     scroll_click(&mut h, label);
     scroll_click(&mut h, "送る物を閉じる");
-    let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/compare");
+    let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/compare");
     fs::create_dir_all(&shots).unwrap();
     for (w, height, suffix) in [(860., 600., "-narrow"), (1280., 800., "")] {
         h.set_size(vec2(w, height));

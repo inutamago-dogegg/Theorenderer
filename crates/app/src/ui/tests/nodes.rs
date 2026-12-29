@@ -184,7 +184,7 @@ fn nodes_500() {
 #[test]
 fn nodes_function_and_fade() {
     use theo_core::{Content, Id, Layer, Op};
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/nodes");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/nodes");
     fs::create_dir_all(&dir).unwrap();
     for (name, size) in [("normal", vec2(1200., 410.)), ("narrow", vec2(510., 340.))] {
         let mut e = Editor::new(Project::new("題字".into(), 320, 180).unwrap());
@@ -650,7 +650,7 @@ mod arrangement {
             assert_ne!(initial[5].offset, edited[5].offset);
             press(&mut h, "先頭に追加");
             assert_eq!(copies(&h)[1..], edited);
-            let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/nodes");
+            let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/nodes");
             fs::create_dir_all(&out).unwrap();
             drain(&h);
             h.render()
