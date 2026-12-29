@@ -454,6 +454,48 @@ mod tests {
     }
 
     #[test]
+    fn copy_and_variant_on_another_canvas_leave_the_first_one_alone() {
+        use theo_core::{Grant, Origin};
+        let renderer = render::Renderer::new().unwrap();
+        let mut e = Editor::new(Project::new("二枚".into(), 96, 64).unwrap());
+        let mut shape = Layer::screen(2, FIRST, "四角".into(), Content::Shape);
+        for (k, v) in [
+            ("position.x", 30.),
+            ("position.y", 30.),
+            ("width", 20.),
+            ("height", 20.),
+        ] {
+            shape.values.insert(k.into(), Value::Number(v));
+        }
+        e.manual(vec![Op::Layer(Box::new(shape), 1)]).unwrap();
+        let first = renderer.frame(e.project(), 0.).unwrap();
+        let copy = Copy::take(
+            e.project(),
+            e.project().layer(LayerId(Kind::Layer, 2)).unwrap(),
+        );
+        let second = e.add_stage(false, vec![]).unwrap();
+        let blank = renderer.frame(e.project(), 0.).unwrap();
+        let pasted = e.project().next_id(Kind::Layer);
+        e.manual(copy.paste(e.project(), 1)).unwrap();
+        assert_eq!(e.project().layer(pasted).unwrap().stage, second);
+        assert!(renderer.frame(e.project(), 0.).unwrap() == first);
+        assert!(first != blank);
+        let ops = vec![Op::Set(pasted.at("position.x"), Value::Number(60.))];
+        let id = e.project().next_id(Kind::Variant);
+        let batch = e.project().batch(Origin::Screen, ops);
+        e.propose(Item::new(id, Some(second)), batch, &Grant::manual())
+            .unwrap();
+        e.switch_stage(FIRST, vec![]).unwrap();
+        assert!(renderer.frame(e.project(), 0.).unwrap() == first);
+        e.switch_stage(second, vec![]).unwrap();
+        e.accept(id, [1].into(), String::new(), &Grant::manual())
+            .unwrap();
+        assert!(renderer.frame(e.project(), 0.).unwrap() != first);
+        e.switch_stage(FIRST, vec![]).unwrap();
+        assert!(renderer.frame(e.project(), 0.).unwrap() == first);
+    }
+
+    #[test]
     fn pasted_counter_keeps_padding_unit_and_calculation() {
         let mut e = Editor::new(Project::new("得点".into(), 320, 180).unwrap());
         let mut counter = make(e.project(), "number", "数字").remove(0);

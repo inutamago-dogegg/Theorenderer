@@ -344,7 +344,6 @@ impl Walk<'_> {
         }
         self.shot("書き出した場所を見る", label, 1, 0);
         let d = doc(&self.h);
-        let dir = d.path.join("書き出し/作品-001");
         let p = d.editor.project();
         let frame = |time| {
             self.h
@@ -357,7 +356,7 @@ impl Walk<'_> {
                 .unwrap()
         };
         if still {
-            let png = image::open(dir.join("000000.png")).unwrap().into_rgba8();
+            let png = image::open(exported_still(&d.path)).unwrap().into_rgba8();
             let wave = &p.layers()[0];
             assert!(
                 wave.visible
@@ -370,7 +369,7 @@ impl Walk<'_> {
         } else {
             let times = [0., 179. / 30.];
             let frames = times.map(frame);
-            let movie = dir.join("作品.mp4");
+            let movie = exported(&d.path, "mp4");
             for (i, t) in times.into_iter().enumerate() {
                 let decoded = theo_media::frame_at(&movie, t, &Default::default())
                     .unwrap()

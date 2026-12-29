@@ -435,6 +435,8 @@ pub(in crate::ui) fn face_input(
             Sense::hover(),
         );
         mark.widget_info(|| WidgetInfo::labeled(Role::Slider, true, "押し出しの取っ手"));
+        #[cfg(feature = "replay")]
+        crate::ui::replay::mark("押し出しの取っ手", &mark);
         mark.on_hover_text("押し出しの取っ手");
         if response.drag_started_by(PointerButton::Primary) && start.distance(tip) < 12. {
             d.state.nodes.face_drag = Some((node, start, number(f, node, "faceDepth")));

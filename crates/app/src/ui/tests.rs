@@ -223,8 +223,12 @@ fn ready() -> H {
 }
 // 静止画は作品の名前で一枚だけ残る。
 pub(super) fn exported_still(work: &std::path::Path) -> PathBuf {
+    exported(work, "png")
+}
+pub(super) fn exported(work: &std::path::Path, extension: &str) -> PathBuf {
     let name = storage::open(work).unwrap().name;
-    work.join("書き出し/作品-001").join(format!("{name}.png"))
+    work.join("書き出し/作品-001")
+        .join(format!("{name}.{extension}"))
 }
 pub(super) fn aligned_numbers<S>(h: &Harness<'_, S>, names: &[&str]) {
     let fields = names.iter().map(|name| {

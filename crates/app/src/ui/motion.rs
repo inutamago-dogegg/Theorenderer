@@ -342,20 +342,20 @@ fn close_timeline(d: &mut Doc) {
 }
 pub(super) fn toggle(d: &mut Doc, ui: &mut Ui) {
     let m = &mut d.state.motion;
-    if ui
-        .add(
-            Button::new(
-                RichText::new(if m.open {
-                    "タイムラインを閉じる"
-                } else {
-                    "タイムライン"
-                })
-                .color(WHITE),
-            )
-            .fill(Color32::from_gray(76)),
+    let toggle = ui.add(
+        Button::new(
+            RichText::new(if m.open {
+                "タイムラインを閉じる"
+            } else {
+                "タイムライン"
+            })
+            .color(WHITE),
         )
-        .clicked()
-    {
+        .fill(Color32::from_gray(76)),
+    );
+    #[cfg(feature = "replay")]
+    crate::ui::replay::mark("タイムライン", &toggle);
+    if toggle.clicked() {
         m.open = !m.open;
         if !m.open {
             close_timeline(d);
@@ -465,6 +465,8 @@ fn diamond(d: &mut Doc, ui: &mut Ui, row: &Row) {
             format!("{}を{}", row.field.label, label),
         )
     });
+    #[cfg(feature = "replay")]
+    crate::ui::replay::mark(&format!("{}を{}", row.field.label, label), &b);
     if b.clicked() {
         let revision = p.revision;
         let mut started = Vec::new();

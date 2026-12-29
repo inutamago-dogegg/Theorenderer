@@ -114,7 +114,12 @@ pub fn run() -> eframe::Result {
     #[cfg(feature = "replay")]
     let opts = if env::var_os("THEORENDERER_REPLAY").is_some() {
         eframe::NativeOptions {
-            viewport: if cfg!(windows) && env::var("REPLAY_PHASE").as_deref() == Ok("input") {
+            viewport: if cfg!(windows) && env::var("REPLAY_PHASE").as_deref() == Ok("walk") {
+                opts.viewport
+                    .with_position([16., 16.])
+                    .with_min_inner_size([860., 600.])
+                    .with_active(true)
+            } else if cfg!(windows) && env::var("REPLAY_PHASE").as_deref() == Ok("input") {
                 opts.viewport
                     .with_position([16., 16.])
                     .with_inner_size([960., 600.])
@@ -408,7 +413,11 @@ impl Gpu {
             if let Some(worker) = self.shapes.borrow_mut().as_mut() {
                 worker.cancel();
             }
-            self.renderer.try_screen(p, draft).transpose()?
+            let slot = match *id {
+                Some(TextureId::User(id)) => Some(id),
+                _ => None,
+            };
+            self.renderer.try_screen_for(p, draft, slot).transpose()?
         };
         let Some(tex) = texture else { return Ok(false) };
         let view = tex.create_view(&Default::default());
@@ -426,7 +435,12 @@ impl Gpu {
                 *id,
             )
         } else {
-            *id = Some(r.register_native_texture_with_sampler_options(&self.state.device, &view, f))
+            let registered =
+                r.register_native_texture_with_sampler_options(&self.state.device, &view, f);
+            if !modeling && let TextureId::User(slot) = registered {
+                self.renderer.bind_screen(&tex, slot);
+            }
+            *id = Some(registered);
         }
         Ok(true)
     }

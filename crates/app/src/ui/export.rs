@@ -238,6 +238,12 @@ impl PanelState {
     pub(super) fn cleanup(&mut self) {
         self.cleanup = true;
     }
+    #[cfg(all(windows, feature = "replay"))]
+    pub(super) fn walk_settings(&self, movie: bool) -> Option<((u32, u32), u32, u32)> {
+        let o = self.options?;
+        let kind = if movie { Kind::Movie } else { Kind::Still };
+        (o.kind == kind && (!movie || o.start == 0.)).then_some((o.size, o.fps, o.count().ok()?))
+    }
     pub fn label(&self) -> &'static str {
         match self.job.as_ref().map(|j| &j.result) {
             Some(None) => "書き出し中",
@@ -272,17 +278,11 @@ impl PanelState {
                 return;
             }
             Some(Ok(saved)) => {
-                let file = if let Some(name) = saved
+                let file = saved
                     .as_ref()
                     .and_then(|path| path.file_name())
                     .and_then(|name| name.to_str())
-                {
-                    name
-                } else if job.movie {
-                    "作品.mp4"
-                } else {
-                    "000000.png"
-                };
+                    .unwrap_or("000000.png");
                 ui.horizontal(|ui| {
                     ui.add_sized(
                         [(ui.available_width() - 135.).max(24.), 24.],
@@ -510,7 +510,9 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
             state.location = folder;
         }
     }
-    let height = (ctx.content_rect().height() - top - 30.).max(120.);
+    // 下端の一行は、タイムラインを開くと時間の帯の終わりになる。その時は下まで覆う。
+    let foot = if d.state.motion.open { 0. } else { 30. };
+    let height = (ctx.content_rect().height() - top - foot).max(120.);
     let _window = Window::new("書き出し")
         .open(&mut open)
         .anchor(Align2::RIGHT_TOP, vec2(0., top))
@@ -536,7 +538,9 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                     let opt = state.options.get_or_insert_with(|| Options::new(p));
                     row(ui, "種類", |ui| {
                         for (kind, label, _) in FORMATS.into_iter().rev() {
-                            ui.choose(&mut opt.kind, kind, label);
+                            let _format = ui.choose(&mut opt.kind, kind, label);
+                            #[cfg(feature = "replay")]
+                            crate::ui::replay::mark(label, &_format);
                         }
                     });
                     if opt.kind != Kind::Still {
