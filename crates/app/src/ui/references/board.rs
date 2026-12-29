@@ -90,16 +90,14 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
         media::original(d, s, i, ui);
         return;
     };
-    // 前の描画で折り返した最後の色まで確保し、以降のグラフはスクロールで見る。
-    let palette_height = s.study.palette_height;
-    let reserve = 10.
-        + if s.writing { 148. } else { 0. }
-        + if f.duration > 0. { 96. } else { 0. }
-        + if s.study.showing_results() {
-            palette_height.max(if f.duration > 0. { 164. } else { 140. })
-        } else {
-            0.
-        };
+    let reserve = 10. + if f.duration > 0. { 124. } else { 0. };
+    if s.compare == 2 {
+        ui.horizontal(|ui| {
+            ui.toggle_value(&mut s.hide_overlay, "資料を隠す");
+            ui.add(Slider::new(s.opacity.get_or_insert(135), 0..=255).text("濃さ"));
+        });
+    }
+    let mut outline = None;
     let (area, res) = ui.allocate_exact_size(
         vec2(
             ui.available_width(),
@@ -123,6 +121,9 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
         let (w, h) = d.editor.project().size();
         let work = fit(right, vec2(w as f32, h as f32));
         painter.image(id, work, uv, Color32::WHITE);
+        if s.compare == 2 {
+            outline = Some(work);
+        }
         if s.compare == 1 {
             s.study.work_overlay(&painter, work);
             if res.clicked()
@@ -154,12 +155,28 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
         r,
         uv,
         if s.compare == 2 {
-            Color32::from_white_alpha(135)
+            Color32::from_white_alpha(if s.hide_overlay {
+                0
+            } else {
+                s.opacity.unwrap_or(135)
+            })
         } else {
             Color32::WHITE
         },
     );
-    s.study.overlay(&p, r);
+    if s.compare != 2 || !s.hide_overlay {
+        s.study.overlay(&p, r);
+    }
+    if let Some(work) = outline {
+        painter.rect_stroke(work, 0., (1., Color32::WHITE), StrokeKind::Inside);
+        painter.text(
+            work.left_top(),
+            Align2::LEFT_TOP,
+            "作品",
+            FontId::proportional(13.),
+            Color32::WHITE,
+        );
+    }
     if !s.study.mirrored()
         && let Some(pos) = res.interact_pointer_pos()
     {
@@ -190,9 +207,9 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
             s.draft.points.push(xy(r, pos));
         }
     }
-    if !ui.input(|i| i.pointer.primary_down()) && s.drag.take().is_some() {
-        s.writing = true;
-    }
+    let enclosed = !ui.input(|i| i.pointer.primary_down())
+        && s.drag.take().is_some()
+        && s.draft.points.len() >= 2;
     let mut points: Vec<_> = s
         .draft
         .points
@@ -256,10 +273,29 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
                 s.draft.end = Some(f.time)
             }
         });
-        let (line, t) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 22.), Sense::click_and_drag());
+        let (line, t) = ui.allocate_exact_size(
+            vec2(
+                ui.available_width(),
+                if s.study.bars().is_empty() { 22. } else { 58. },
+            ),
+            Sense::click_and_drag(),
+        );
         let x = |v: f64| line.left() + line.width() * (v / f.duration) as f32;
-        let y = line.center().y;
+        let y = line.bottom() - 11.;
+        let bars = s.study.bars();
+        let max = bars.iter().map(|b| b.1).fold(0.1, f64::max);
+        for &([a, b], value) in bars {
+            ui.painter().rect_filled(
+                Rect::from_two_pos(
+                    pos2(x(a), y - 6.),
+                    pos2(x(b), y - 6. - 34. * (value / max) as f32),
+                ),
+                0.,
+                Color32::LIGHT_GRAY,
+            );
+        }
+        ui.painter()
+            .vline(x(f.time), line.y_range(), (1., Color32::WHITE));
         ui.painter().hline(line.x_range(), y, (3., DARK));
         ui.painter().line_segment(
             [
@@ -277,14 +313,27 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
             s.at = xy(line, pos)[0] * f.duration;
         }
     }
-    ScrollArea::vertical()
-        .id_salt("results")
-        .max_height(palette_height.max(154.))
-        .show(ui, |ui| study::results(d, s, ui));
-    if palette_height != s.study.palette_height {
+    if enclosed {
+        s.play = false;
+        s.study.enclosed();
+        s.writing = true;
+        if s.link.is_none() {
+            if s.draft.source.take().is_some() {
+                s.draft.memo.clear();
+            }
+            let mut draft = s.draft.clone();
+            let id = d.editor.project().next_id(K::Note);
+            save(d, s, i);
+            if d.editor.project().item(id).is_ok() {
+                draft.source = Some(id);
+                s.draft = draft;
+                s.writing = true;
+                s.flash = Some((id, ui.input(|i| i.time) + 1.));
+            }
+        }
         ui.ctx().request_repaint();
     }
     if !text(i, "path").is_empty() && !Path::new(text(i, "path")).is_file() {
-        ui.label("原本が見つかりません。写しと記録は残っています。");
+        ui.label("原本を開けません。資料の情報");
     }
 }

@@ -798,7 +798,7 @@ fn references_search_png() {
         .references
         .pose_shelf(Err(std::io::ErrorKind::PermissionDenied.into()));
     h.run_steps(15);
-    h.get_by_label("資料棚を開けません。「Theo Clips」を読み取れるか確認してください。");
+    h.get_by_label("資料棚を開けません");
     capture(&mut h, "shelf-unavailable");
 }
 #[test]
@@ -2064,7 +2064,17 @@ fn references_mixed_shelf_png() {
     ] {
         scroll_click(&mut h, name);
         ready(&mut h);
-        h.get_by_label(&format!("{kind}　ここでは開けません"));
+        if kind == "譜面" {
+            assert!(h.query_by_label(memo).is_none());
+            click(&mut h, "中身を見る");
+        }
+        if kind == "文章" {
+            // この棚には下書きの原文がない。
+            h.get_by_label("読めません");
+            assert!(h.query_by_label("文章　ここでは開けません").is_none());
+        } else {
+            h.get_by_label(&format!("{kind}　ここでは開けません"));
+        }
         h.get_by_label(memo);
         assert!(h.query_by_label("いつものアプリで聴く").is_none());
         capture(&mut h, &format!("mixed-{kind}.png"));
@@ -2175,6 +2185,99 @@ fn references_mixed_shelf_png() {
     for (path, bytes) in metadata {
         assert_eq!(fs::read(path).unwrap(), bytes);
     }
+}
+
+#[test]
+fn references_shelf_text() {
+    use theocore::shelf::Shelf;
+    let dir = root();
+    let first = "朝の空は白い。雲が漂う\n".repeat(60);
+    let later = "昼の空は青い。風が吹く\n".repeat(60);
+    let long = first.clone() + &later + &"夜の空。\n".repeat(80_000) + "鐘が鳴る。";
+    let (sjis, _, _) = encoding_rs::SHIFT_JIS.encode("砂浜に足跡が残る。");
+    for (i, (name, ext, bytes)) in [
+        ("走り書き", "md", "# 水面に月が映る。".as_bytes()),
+        ("海辺", "txt", sjis.as_ref()),
+        ("空の記録", "txt", long.as_bytes()),
+        ("結末", "txt", "鳥が戻ってくる。".as_bytes()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = format!("00000000-0000-0000-0000-{i:012}");
+        let folder = dir.join(&id);
+        fs::create_dir(&folder).unwrap();
+        let mut info = serde_json::json!({
+            "id":id, "version":1, "title":name, "tool":"paper", "ext":ext, "size":bytes.len()
+        });
+        if name == "結末" {
+            info["spoiler"] = serde_json::json!(false);
+            info["memo"] = serde_json::json!("最後の羽音");
+        }
+        fs::write(folder.join(format!("original.{ext}")), bytes).unwrap();
+        fs::write(folder.join("clip.json"), serde_json::to_vec(&info).unwrap()).unwrap();
+    }
+    let mut h = picture_window(&super::compare::landscape());
+    h.state_mut()
+        .doc
+        .as_mut()
+        .unwrap()
+        .state
+        .references
+        .mixed_shelf(Shelf::open(&dir, "test").unwrap());
+    h.run_steps(5);
+    let open = |h: &mut H, name: &str| {
+        scroll_click(h, name);
+        wait(h, |a| {
+            a.doc.as_ref().unwrap().state.references.reading_ready()
+        });
+        assert!(h.query_by_label("文章　ここでは開けません").is_none());
+    };
+    open(&mut h, "走り書き");
+    h.get_by_label("# 水面に月が映る。");
+    open(&mut h, "海辺");
+    h.get_by_label("砂浜に足跡が残る。");
+    open(&mut h, "空の記録");
+    let rect = h.get_by_label(first.trim_end()).rect();
+    let (laid_out, total) = doc(&h).state.references.text_chunks();
+    assert!(laid_out > 0 && laid_out < total);
+    assert!(h.query_by_label(later.trim_end()).is_none());
+    h.hover_at(rect.left_top() + vec2(10., 10.));
+    for _ in 0..20 {
+        if h.query_by_label(later.trim_end()).is_some() {
+            break;
+        }
+        h.event(Event::MouseWheel {
+            unit: MouseWheelUnit::Point,
+            phase: TouchPhase::Move,
+            source: MouseWheelSource::Wheel,
+            delta: vec2(0., -160.),
+            modifiers: Modifiers::NONE,
+        });
+        h.run_steps(5);
+    }
+    h.get_by_label(later.trim_end());
+    // 終わりへ一度に送る。
+    for _ in 0..4000 {
+        if h.query_by_label_contains("鐘が鳴る。").is_some() {
+            break;
+        }
+        h.event(Event::MouseWheel {
+            unit: MouseWheelUnit::Point,
+            phase: TouchPhase::Move,
+            source: MouseWheelSource::Wheel,
+            delta: vec2(0., -1e7),
+            modifiers: Modifiers::NONE,
+        });
+        h.step();
+    }
+    h.get_by_label_contains("鐘が鳴る。");
+    open(&mut h, "結末");
+    assert!(h.query_by_label("最後の羽音").is_none());
+    assert!(h.query_by_label("鳥が戻ってくる。").is_none());
+    click(&mut h, "中身を見る");
+    h.get_by_label("最後の羽音");
+    h.get_by_label("鳥が戻ってくる。");
 }
 
 fn song_input(h: &mut H, path: &std::path::Path) {

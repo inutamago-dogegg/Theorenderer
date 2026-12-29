@@ -137,6 +137,14 @@ pub(super) struct Bindings {
     keys: Keys,
     focused: bool,
     labels: Arc<std::collections::HashMap<String, String>>,
+    pub(super) edit: Option<KeyEdit>,
+    pub(super) pinned: Option<String>,
+    pub(super) reselect: bool,
+}
+
+pub(super) struct KeyEdit {
+    pub id: String,
+    pub error: Option<keys::Error>,
 }
 impl Bindings {
     pub(super) fn new(config: &std::path::Path) -> Self {
@@ -154,6 +162,9 @@ impl Bindings {
             keys,
             focused: false,
             labels: Arc::default(),
+            edit: None,
+            pinned: None,
+            reselect: false,
         };
         this.rebuild();
         this
@@ -183,6 +194,84 @@ impl Bindings {
     }
     pub(super) fn rows(&self) -> &[keys::Row] {
         self.keys.all()
+    }
+    pub(super) fn waiting(&self) -> bool {
+        self.edit.is_some()
+    }
+    pub(super) fn listen(&mut self, id: String) {
+        self.edit = Some(KeyEdit { id, error: None });
+    }
+    pub(super) fn change(&mut self, ctx: &Context, key: Option<Chord>, replace: keys::Replace) {
+        let Some(edit) = &mut self.edit else { return };
+        let result = match key {
+            Some(key) => self.keys.assign(&edit.id, vec![key], replace),
+            None => self.keys.reset(&edit.id),
+        };
+        if let Err(error) = result {
+            edit.error = Some(error);
+        } else {
+            self.pinned = Some(edit.id.clone());
+            self.reselect = true;
+            self.edit = None;
+            self.rebuild();
+            self.begin(ctx);
+        }
+        ctx.request_repaint();
+    }
+    pub(super) fn capture(&mut self, ctx: &Context, composing: bool) {
+        // egui は入力の配布前に Tab と矢印の移動先を決める。
+        ctx.memory_mut(|m| m.move_focus(FocusDirection::None));
+        let event = ctx.input_mut(|i| {
+            let mut first = None;
+            i.events.retain(|e| {
+                match e {
+                    Event::Key {
+                        pressed: true,
+                        repeat: false,
+                        ..
+                    }
+                    | Event::Copy
+                    | Event::Cut
+                    | Event::Paste(_)
+                    | Event::PasteImage(_) => {
+                        if first.is_none() && !composing {
+                            first = Some(e.clone());
+                        }
+                    }
+                    Event::Key { .. } | Event::Text(_) | Event::Ime(_) => (),
+                    _ => return true,
+                }
+                false
+            });
+            first
+        });
+        let Some(event) = event else { return };
+        let edit = self.edit.as_mut().unwrap();
+        if let Event::Key {
+            key,
+            physical_key,
+            modifiers,
+            ..
+        } = event
+        {
+            if key == Key::Escape {
+                self.edit = None;
+                return;
+            }
+            if key == Key::Enter
+                && !modifiers.any()
+                && let Some(keys::Error::Taken { key, .. }) = &edit.error
+            {
+                let key = key.clone();
+                self.change(ctx, Some(key), keys::Replace::Take);
+                return;
+            }
+            if let Some(key) = chord(key, physical_key, modifiers) {
+                self.change(ctx, Some(key), keys::Replace::Ask);
+                return;
+            }
+        }
+        edit.error = Some(keys::Error::Unknown);
     }
     // 手前の場面で別の操作になるキーだけを一覧から外す。
     pub(super) fn active_label(&self, id: &str, scopes: &[&str]) -> String {
