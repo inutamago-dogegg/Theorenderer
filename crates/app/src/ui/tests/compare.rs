@@ -152,11 +152,11 @@ fn compare_flow() {
             .layers()[0]
             .visible
     );
-    click(&mut h, "レイヤー1　隠す");
+    click(&mut h, "レイヤー1　非表示にする");
     assert!(doc(&h).state.compare.highlighted());
     click(&mut h, "表示");
     assert!(!doc(&h).state.compare.highlighted());
-    assert!(h.query_by_label("レイヤー1　隠す").is_none());
+    assert!(h.query_by_label("レイヤー1　非表示にする").is_none());
     assert!(h.get_by_label("すべて採用").accesskit_node().is_disabled());
     assert!(
         doc(&h)
