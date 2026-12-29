@@ -38,6 +38,7 @@ fn pin_mark() -> eframe::egui::Atom<'static> {
 pub(super) struct State {
     pub(in crate::ui) ask: ask::Ask,
     pub(super) view: view::View,
+    play: bool,
     drag: Option<(Object, u64, Project, Op)>,
     previews: u64,
     rows: Option<(Object, u64, Vec<theo_assist::Difference>)>,
@@ -264,6 +265,22 @@ impl State {
         self.active = Some(id);
         self.focus = None;
         self.pictures.side_by_side();
+    }
+    /// 動きを足した案は、動いている所から見比べる。
+    fn play_changes(&mut self, d: &mut Doc) {
+        if !std::mem::take(&mut self.play) {
+            return;
+        }
+        let start = self
+            .rows
+            .iter()
+            .flat_map(|(_, _, rows)| rows)
+            .filter_map(|row| Some(point(row.after.as_ref())?.time.seconds()))
+            .min_by(f64::total_cmp);
+        if let Some(start) = start {
+            motion::seek(d, start);
+            d.state.playing = true;
+        }
     }
     pub(super) fn fit(&mut self) {
         self.pictures.zoom = 1.;
@@ -509,6 +526,7 @@ impl State {
                 });
             }
         }
+        self.play_changes(d);
         let hovered = self.hovered.take();
         self.pictures.show(
             ui,
@@ -760,6 +778,52 @@ pub(super) fn proposed_text(a: &Addr, v: &Value) -> String {
         false,
     )
 }
+fn point(x: Option<&serde_json::Value>) -> Option<theo_core::Key> {
+    serde_json::from_value(x?.clone()).ok()
+}
+/// 同じ項目に並ぶキーは、一つの動きとしてまとめて選ぶ。
+struct Track {
+    addr: Addr,
+    keys: usize,
+    from: f64,
+    to: f64,
+    manual: bool,
+    removed: bool,
+    operations: std::collections::BTreeSet<u64>,
+}
+fn tracks(group: &[theo_assist::Difference]) -> Vec<Track> {
+    let mut out: Vec<Track> = vec![];
+    for row in group {
+        let (old, new) = (point(row.before.as_ref()), point(row.after.as_ref()));
+        let manual = old.as_ref().is_some_and(|k| k.manual);
+        let removed = new.is_none();
+        let Some(k) = new.or(old) else { continue };
+        let addr = k.addr();
+        let t = k.time.seconds();
+        if let Some(track) = out
+            .iter_mut()
+            .find(|x| x.addr == addr && x.removed == removed)
+        {
+            track.keys += 1;
+            track.from = track.from.min(t);
+            track.to = track.to.max(t);
+            track.manual |= manual;
+            track.operations.extend(&row.operations);
+        } else {
+            out.push(Track {
+                addr,
+                keys: 1,
+                from: t,
+                to: t,
+                manual,
+                removed,
+                operations: row.operations.clone(),
+            });
+        }
+    }
+    out.retain(|x| x.keys > 2);
+    out
+}
 fn change_text(a: &Addr, title: &str, after: &str, removed: bool) -> String {
     match a.1.as_str() {
         "$exists" => if removed { "削除" } else { "追加" }.into(),
@@ -930,7 +994,57 @@ impl State {
                     );
                     ui.horizontal(|ui| {
                         ui.strong(&object);
+                        let moves = tracks(group);
+                        for track in &moves {
+                            let label = fields::lookup(&track.addr).map_or("", |f| f.label);
+                            let mut text = format!(
+                                "{label}のキー{}　{}個　{:.2}〜{:.2} 秒",
+                                if track.removed { "を削除" } else { "" },
+                                track.keys,
+                                track.from,
+                                track.to
+                            );
+                            if track.manual {
+                                text += "　手で付けたキー";
+                            }
+                            let mut checked = !track.operations.is_empty()
+                                && self
+                                    .picks
+                                    .get(&id)
+                                    .is_some_and(|set| track.operations.is_subset(set));
+                            let response = if track.operations.is_empty() {
+                                ui.choice(self.focus.as_ref() == Some(&track.addr), &text)
+                            } else {
+                                ui.checkbox(&mut checked, &text)
+                            };
+                            ui.ctx().accesskit_node_builder(response.id, |n| {
+                                n.set_label(format!("{object}　{text}"))
+                            });
+                            if response.hovered() {
+                                self.hovered = Some(track.addr.clone());
+                            }
+                            if response.clicked() {
+                                d.select([track.addr.0]);
+                                motion::seek(d, track.from);
+                                let set = self.picks.entry(id).or_default();
+                                if checked {
+                                    set.extend(&track.operations)
+                                } else {
+                                    set.retain(|n| !track.operations.contains(n))
+                                }
+                                if set.is_empty() {
+                                    self.picks.remove(&id);
+                                }
+                            }
+                        }
                         for row in *group {
+                            if point(row.after.as_ref().or(row.before.as_ref())).is_some_and(|k| {
+                                moves
+                                    .iter()
+                                    .any(|t| t.addr == k.addr() && t.removed == row.after.is_none())
+                            }) {
+                                continue;
+                            }
                             let a = &row.address;
                             let label =
                                 fields::lookup(a)

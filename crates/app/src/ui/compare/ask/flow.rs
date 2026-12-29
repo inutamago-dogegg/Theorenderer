@@ -672,6 +672,41 @@ fn ask_for_point(range: Option<[f64; 2]>) {
     assert_eq!(layer.pixel(0, 0), [0; 4]);
 }
 
+#[test]
+fn a_moving_answer_plays_beside_the_work_and_is_taken_as_one_motion() {
+    let mut h = ready();
+    stroke(&mut h);
+    click(&mut h, "AIに頼む");
+    h.event(eframe::egui::Event::Text("この線を弾ませて".into()));
+    h.step();
+    scroll_click(&mut h, "送る物を選ぶ");
+    scroll_click(&mut h, "依頼文をコピー");
+    let edits: Vec<_> = (0..9)
+        .map(|i| {
+            serde_json::json!({"op":"key","target":"m1","field":"position.y",
+                "value":if i % 2 == 0 { -40. } else { 30. },"seconds":0.5 + i as f64 * 0.25})
+        })
+        .collect();
+    h.state_mut().doc.as_mut().unwrap().state.compare.ask.answer =
+        serde_json::json!({"edits":edits}).to_string();
+    h.step();
+    scroll_click(&mut h, "返事から案を作る");
+    click(&mut h, "現在の作品と並べる");
+    wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.showing());
+    let d = doc(&h);
+    assert!(d.state.playing && d.editor.project().workspace.time >= 0.5);
+    h.render()
+        .unwrap()
+        .save(crate::ui::tests::root().join("moving-answer.png"))
+        .unwrap();
+    click(&mut h, "停止");
+    click(&mut h, "レイヤー1　上下のキー　9個　0.50〜2.50 秒");
+    click(&mut h, "選択した変更を採用");
+    let p = doc(&h).editor.project();
+    let id = p.layers()[0].uid();
+    assert_eq!(p.keys(&id.at("position.y")).len(), 9);
+}
+
 struct Disconnected;
 impl Provider for Disconnected {
     fn run(

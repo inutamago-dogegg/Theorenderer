@@ -114,6 +114,7 @@ pub(super) struct Run {
     shot: bool,
     close: bool,
     initial: f32,
+    settled: (f32, u32),
     width: f32,
     done: bool,
     #[cfg(windows)]
@@ -192,6 +193,7 @@ impl Run {
             shot: false,
             close: false,
             initial: 0.,
+            settled: (0., 0),
             width: 0.,
             done: false,
             #[cfg(windows)]
@@ -710,7 +712,14 @@ impl Run {
                     ]);
                     return;
                 }
-                if d.editor.project().workspace.zoom <= self.initial {
+                // ホイールの残りは数枚かけて効くので、倍率が動かなくなるまで次へ進まない。
+                let zoom = d.editor.project().workspace.zoom;
+                if zoom <= self.initial || self.settled.0 != zoom {
+                    self.settled = (zoom, 0);
+                    return;
+                }
+                self.settled.1 += 1;
+                if self.settled.1 < 20 {
                     return;
                 }
             }

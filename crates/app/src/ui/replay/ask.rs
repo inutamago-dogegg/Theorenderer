@@ -114,7 +114,13 @@ fn request(steps: &mut Vec<Step>, words: &'static str) {
         Check("返事", answered),
         Click("現在の作品と並べる"),
         Check("左右で比較", |d| {
-            d.state.screen == Some("compare") && d.state.compare.ready()
+            // 動きの案は、開くとそのまま再生される。
+            d.state.screen == Some("compare")
+                && if d.state.playing {
+                    d.state.compare.showing() && d.editor.project().workspace.time > 0.8
+                } else {
+                    d.state.compare.ready()
+                }
         }),
     ]);
 }

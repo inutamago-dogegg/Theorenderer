@@ -560,6 +560,7 @@ impl Ask {
             if compare.clicked() {
                 d.state.compare.active = Some(id);
                 d.state.compare.pictures.side_by_side();
+                d.state.compare.play = true;
                 d.visit("compare");
                 self.open = false;
             }

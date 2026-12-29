@@ -435,7 +435,10 @@ impl Pictures {
 #[cfg(any(test, feature = "replay"))]
 impl super::State {
     pub(crate) fn ready(&self) -> bool {
-        self.pictures.frames.textures.is_some() && self.pictures.frames.pending.is_none()
+        self.showing() && self.pictures.frames.pending.is_none()
+    }
+    pub(crate) fn showing(&self) -> bool {
+        self.pictures.frames.textures.is_some()
     }
 }
 #[cfg(test)]
