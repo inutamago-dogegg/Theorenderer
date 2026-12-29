@@ -9,6 +9,7 @@ use std::{
 };
 use theo_assist::{self as ai, Provider};
 mod form;
+mod steps;
 #[cfg(test)]
 mod tests;
 
@@ -105,6 +106,7 @@ fn run_reply(d: &mut Doc, run: fn(&mut Ask, &mut Doc)) {
     d.state.compare.ask = ask;
 }
 struct Job {
+    progress: Option<(&'static str, Duration)>,
     sent: String,
     events: Receiver<Event>,
     cancel: Arc<AtomicBool>,
@@ -114,6 +116,8 @@ struct Job {
 
 #[derive(Serialize, Deserialize)]
 struct Sent {
+    #[serde(default)]
+    steps: bool,
     #[serde(default)]
     limits: Option<ai::Limits>,
     #[serde(default)]
@@ -126,6 +130,10 @@ struct Sent {
 }
 impl Sent {
     fn request(&self, p: &Project) -> Option<ai::Request> {
+        let r = self.rebuild(p)?;
+        (r.prompt() == self.prompt).then_some(r)
+    }
+    fn rebuild(&self, p: &Project) -> Option<ai::Request> {
         if self.ids.is_empty() || p.selected_stage() != self.stage {
             return None;
         }
@@ -144,8 +152,7 @@ impl Sent {
         .ok()?;
         draft.limits = self.limits.clone();
         draft.excluded_fields = self.hidden.clone();
-        let r = draft.prepare_with_notes(&self.notes).ok()?;
-        (r.prompt() == self.prompt).then_some(r)
+        draft.prepare_with_notes(&self.notes).ok()
     }
 }
 struct Pending {
@@ -243,6 +250,9 @@ fn join_words(sent: &str, next: &str) -> String {
 
 #[derive(Default)]
 pub(in crate::ui) struct Ask {
+    steps: Option<steps::Steps>,
+    asking_steps: bool,
+    pub(in crate::ui) research: references::research::Search,
     unsent: Unsent,
     notes: Vec<(Object, String)>,
     pub(in crate::ui) open: bool,
@@ -383,6 +393,18 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
         }
     }
     a.poll(d, ui.ctx());
+    a.research.poll(ui.ctx());
+    if !a.open && a.research.busy() {
+        Panel::bottom("research_progress").show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                a.research.progress(ui);
+                if ui.button("依頼を見る").clicked() {
+                    a.open = true;
+                    a.research.open = true;
+                }
+            });
+        });
+    }
     if !a.open && a.job.is_some() {
         Panel::bottom("answer_progress").show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -419,9 +441,12 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
             .frame(Frame::new().fill(PANEL))
             .show(ui.ctx(), |ui| {
                 ui.set_min_height(area.height());
-                crate::ui::widgets::overlay_content(ui, "別の案を頼む", false, |ui| {
-                    a.form(d, ui)
-                })
+                let title = if a.research.open {
+                    "別分野の例を探す"
+                } else {
+                    "別の案を頼む"
+                };
+                crate::ui::widgets::overlay_content(ui, title, false, |ui| a.form(d, ui))
             });
         a.open &= open;
         if !a.open {
@@ -518,6 +543,11 @@ impl Ask {
                     .map(|sent| (sent, path.to_owned()));
                 self.report = Default::default();
                 self.pending = None;
+                self.steps = None;
+                self.asking_steps = false;
+                if self.saved.as_ref().is_some_and(|(sent, _)| sent.steps) {
+                    self.read_steps(None);
+                }
             }
             Err(e) => self.message = e.message().into(),
         }
@@ -532,6 +562,7 @@ impl Ask {
         ));
         let ids: BTreeSet<_> = r.marks().values().copied().collect();
         let sent = Sent {
+            steps: self.picture.steps,
             limits: r.limits().cloned(),
             notes: self.notes.clone(),
             stage,
@@ -554,6 +585,8 @@ impl Ask {
             self.message = ai::Failure::Storage.message().into();
             return false;
         }
+        self.steps = None;
+        self.asking_steps = sent.steps;
         self.follow_up = false;
         self.notes.clear();
         self.options = false;
@@ -567,7 +600,7 @@ impl Ask {
         self.picture = Default::default();
         self.pending = Some(Pending {
             request: Arc::new(r),
-            automatic: self.automatic,
+            automatic: self.automatic && !self.asking_steps,
             archive,
         });
         true
@@ -612,6 +645,7 @@ impl Ask {
         let (send, events) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         self.job = Some(Job {
+            progress: None,
             sent: self.take_sent(),
             events,
             cancel: cancel.clone(),
@@ -631,9 +665,18 @@ impl Ask {
     fn progress(&mut self, ui: &mut Ui) {
         if let Some(j) = &self.job {
             ui.spinner();
+            if self.asking_steps
+                && let Some((activity, elapsed)) = j.progress
+            {
+                ui.label(format!("{activity}　{}秒", elapsed.as_secs()));
+            }
             let stopping = j.cancel.load(Ordering::Acquire);
             if j.arrived > 0 {
-                ui.label(format!("変更{}つ", j.arrived));
+                ui.label(if self.asking_steps {
+                    format!("{}段", j.arrived)
+                } else {
+                    format!("変更{}つ", j.arrived)
+                });
             }
             if ui
                 .add_enabled(
@@ -663,6 +706,7 @@ impl Ask {
         loop {
             match j.events.try_recv() {
                 Ok(Event::Progress(p)) => {
+                    j.progress = Some((p.activity, p.elapsed));
                     if let Some(t) = p.received.or(p.part)
                         && t != self.answer
                     {
@@ -696,8 +740,15 @@ impl Ask {
                                 Ok(Event::Done(Err(e))) => e,
                                 _ => ai::Failure::Cancelled,
                             };
-                            self.manual_fallback = true;
+                            self.manual_fallback = !self.asking_steps;
                             self.message = trouble(&e);
+                            if self.asking_steps && e == ai::Failure::Malformed {
+                                self.pending = None;
+                                self.asking_steps = false;
+                                self.message = "工程を読めません。もう一度頼んでください。".into();
+                                d.status = self.message.clone();
+                                return;
+                            }
                             if let Some((n, whole)) = ai::arrived(&self.answer)
                                 && e != ai::Failure::Malformed
                             {
@@ -726,13 +777,26 @@ impl Ask {
         }
     }
     fn review(&mut self, d: &mut Doc) {
+        if self.asking_steps {
+            self.asking_steps = false;
+            if let Some(p) = self.pending.take() {
+                self.latest = Some(p.archive);
+                self.read_steps(Some(p.request));
+            }
+            return;
+        }
         let Some(p) = &self.pending else { return };
         if self.reviewed != d.revision {
             self.choices.clear();
         }
         self.reviewed = d.revision;
         self.report = Default::default();
-        let result = ai::parse(&self.answer)
+        let text = self
+            .steps
+            .as_ref()
+            .and_then(steps::Steps::selected)
+            .unwrap_or(&self.answer);
+        let result = ai::parse(text)
             .and_then(|reply| p.request.propose(&mut d.editor, &reply, &self.choices));
         match result {
             Err(e) => {

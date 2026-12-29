@@ -96,10 +96,7 @@ fn fps(p: &Project) -> f64 {
     p.fps.map_or(30., Time::seconds)
 }
 pub(super) fn duration(p: &Project) -> f64 {
-    match p.read_value(&p.selected_stage().at("duration")) {
-        Ok(Value::Time(t)) if t.seconds() > 0. => t.seconds(),
-        _ => 6.,
-    }
+    p.stage_duration(p.selected_stage())
 }
 pub(super) fn seek(d: &mut Doc, time: f64) {
     d.editor.workspace().time = time.max(0.);

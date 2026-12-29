@@ -20,7 +20,13 @@ impl Project {
         old.revision = self.revision;
         old.workspace.clone_from(&self.workspace);
         if !old.layers.iter().any(|l| l.id == old.workspace.selected) {
-            old.workspace.selected = old.layers.first().ok_or(INVALID)?.id;
+            let selected = old
+                .layers_in(self.selected_stage())
+                .next()
+                .or_else(|| old.layers.first())
+                .ok_or(INVALID)?
+                .id;
+            old.workspace.selected = selected;
         }
         old.stamp = Default::default();
         let keep = |k| matches!(k, Variant | Reference | Note | Measurement);

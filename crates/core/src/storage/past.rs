@@ -184,15 +184,18 @@ fn decode(
             && !p.layers.is_empty(),
     )?;
     let mut ids = BTreeSet::new();
+    let sizes: BTreeMap<_, _> = p
+        .stage_ids()
+        .into_iter()
+        .map(|s| (s, p.stage_size(s)))
+        .collect();
     for layer in &mut p.layers {
+        let &(w, h) = sizes.get(&layer.stage).ok_or_else(|| Error::other(BAD))?;
         require(layer.id > 0 && layer.id < p.next && ids.insert(layer.id))?;
         let table: BTreeMap<u64, String> =
             serde_json::from_str(field(raw, &format!("pixels/{}", layer.id))?)?;
         for (pos, hash) in table {
-            require(
-                (pos as u32) < p.width.div_ceil(SIDE)
-                    && (pos >> 32) < u64::from(p.height.div_ceil(SIDE)),
-            )?;
+            require((pos as u32) < w.div_ceil(SIDE) && (pos >> 32) < u64::from(h.div_ceil(SIDE)))?;
             let known = shared.lock().unwrap().get(&hash).and_then(Weak::upgrade);
             let tile = match known {
                 Some(tile) => tile,
@@ -214,7 +217,9 @@ fn decode(
     }
     p.workspace = now.workspace.clone();
     if !ids.contains(&p.workspace.selected) {
-        p.workspace.selected = p.layers[0].id;
+        let stage = now.selected_stage();
+        let selected = p.layers_in(stage).next().unwrap_or(&p.layers[0]).id;
+        p.workspace.selected = selected;
     }
     p.validate().map_err(Error::other)?;
     Ok(p)

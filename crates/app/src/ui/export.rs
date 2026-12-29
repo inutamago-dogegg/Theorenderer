@@ -156,6 +156,7 @@ pub(super) struct PanelState {
     location: PathBuf,
     picker: Picker,
     job: Option<Job>,
+    job_stage: Option<String>,
     notice: String,
     output_error: String,
     loose: Option<(bool, Vec<(String, u64)>)>,
@@ -228,6 +229,12 @@ pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
     }
 }
 impl PanelState {
+    pub(super) fn stage_changed(&mut self) {
+        self.options = None;
+        self.picture = Default::default();
+        self.location.clear();
+        self.media = Default::default();
+    }
     pub(super) fn cleanup(&mut self) {
         self.cleanup = true;
     }
@@ -459,6 +466,9 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
             .show(ctx, |ui| {
                 Frame::window(ui.style()).show(ui, |ui| {
                     ui.set_width(panel_width);
+                    if let Some(name) = &state.job_stage {
+                        ui.strong(name.as_str());
+                    }
                     state.progress(ui);
                 });
             });
@@ -470,11 +480,27 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
     let p = d.displayed();
     let addr = p.selected_stage().at("exportRange");
     let mut change = None;
-    let settings_file = config.join(format!("export-{:016x}.json", Id::unique(&d.path).value()));
+    let stage = p.selected_stage();
+    let multiple = p.items(theo_core::Kind::Stage).nth(1).is_some();
+    let suffix = if stage == theo_core::FIRST {
+        String::new()
+    } else {
+        format!("-{}", stage.1)
+    };
+    let settings_file = config.join(format!(
+        "export-{:016x}{suffix}.json",
+        Id::unique(&d.path).value()
+    ));
     if state.location.as_os_str().is_empty() {
         state.location = d.path.join("書き出し");
         if let Some((path, options, folder)) = fs::read(&settings_file)
-            .or_else(|_| fs::read(config.join("export.json")))
+            .or_else(|e| {
+                if stage == theo_core::FIRST {
+                    fs::read(config.join("export.json"))
+                } else {
+                    Err(e)
+                }
+            })
             .ok()
             .and_then(|bytes| serde_json::from_slice::<(PathBuf, Options, PathBuf)>(&bytes).ok())
             && path == d.path
@@ -497,6 +523,9 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
             ui.set_min_height(height);
             widgets::overlay_pane(ui, "書き出し", |ui| {
                 ui.set_width(panel_width);
+                if multiple {
+                    ui.strong(p.stage_name(stage));
+                }
                 ui.spacing_mut().item_spacing.x = 3.;
                 ui.spacing_mut().interact_size.x = 30.;
                 ui.spacing_mut().button_padding.x = 2.;
@@ -675,6 +704,7 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                                 }
                                 match Job::start(p.clone(), settings, &state.location) {
                                     Ok(j) => {
+                                        state.job_stage = multiple.then(|| p.stage_name(stage));
                                         state.job = Some(j);
                                         if let Ok(bytes) =
                                             serde_json::to_vec(&(&d.path, *opt, &state.location))

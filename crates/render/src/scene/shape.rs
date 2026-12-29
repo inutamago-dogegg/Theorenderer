@@ -43,7 +43,13 @@ pub(super) fn primitive(name: &str) -> Vec<Vertex> {
             }
         }
     } else {
-        let radial = |u: f32| Vec3::new((u * TAU).sin(), 0., (u * TAU).cos());
+        let radial = |u: f32| {
+            if u.abs() == 1. && matches!(name, "cylinder" | "cone") {
+                Vec3::Z
+            } else {
+                Vec3::new((u * TAU).sin(), 0., (u * TAU).cos())
+            }
+        };
         match name {
             "sphere" => grid(48, 24, &|u, v| {
                 let (y, r) = ((v - 0.5) * PI).sin_cos();
