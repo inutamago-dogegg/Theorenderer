@@ -24,7 +24,7 @@ pub fn spark_scene(p: &Project, f: &Frame) -> theo_core::Checked<scene::Scene> {
             if bytes.len() as u64 != file.bytes() {
                 return Err(theo_core::INVALID);
             }
-            assets.insert(asset, bytes);
+            assets.insert(asset, std::sync::Arc::new(bytes));
         }
     }
 

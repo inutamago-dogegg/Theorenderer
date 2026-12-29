@@ -1891,7 +1891,7 @@ impl State {
                     }
                     continue;
                 }
-                files.insert(asset, bytes);
+                files.insert(asset, std::sync::Arc::new(bytes));
             }
         }
         let (pw, ph) = p.size();

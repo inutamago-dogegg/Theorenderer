@@ -699,7 +699,7 @@ fn coast_project() {
     let dark = r.frame(textured.project(), 0.).unwrap();
     assert!(dark[center] < pixels[center]);
     let frame = theo_core::evaluate(textured.project(), STAGE, 0.0.into(), f).unwrap();
-    let broken = HashMap::from([(asset, vec![0, 1, 2])]);
+    let broken = HashMap::from([(asset, Arc::new(vec![0, 1, 2]))]);
     assert!(
         matches!(Scene::from_frame(frame, 1920, 1080, &broken), Err(e) if e.to_string().contains("材質の画像"))
     );

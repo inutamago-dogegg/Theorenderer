@@ -722,7 +722,7 @@ fn paint_sample(d: &Doc, ui: &mut Ui, id: Obj, ops: &[Op], rect: Rect) {
                     {
                         let mut bytes = vec![];
                         if r.read_to_end(&mut bytes).is_ok() {
-                            files.insert(asset, bytes);
+                            files.insert(asset, std::sync::Arc::new(bytes));
                         }
                     }
                 }

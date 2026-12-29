@@ -17,7 +17,7 @@ pub fn scene(p: &Project, f: &Frame) -> Result<Scene> {
                 .map_err(Error::other)?
                 .open_verified()?
                 .read_to_end(&mut bytes)?;
-            entry.insert(bytes);
+            entry.insert(Arc::new(bytes));
         }
     }
     let (w, h) = p.size();

@@ -283,7 +283,12 @@ fn trace(p: &Project, [x, y]: [f64; 2]) -> Vec<KeyId> {
             .items(K::Object)
             .filter(|o| o.stage == Some(stage))
             .filter_map(|o| o.link("model"))
-            .filter_map(|a| Some((a, fs::read(p.asset_file(a).ok()?.path()).ok()?)))
+            .filter_map(|a| {
+                Some((
+                    a,
+                    std::sync::Arc::new(fs::read(p.asset_file(a).ok()?.path()).ok()?),
+                ))
+            })
             .collect();
         if let Ok(scene) = render::scene::Scene::from_frame(f, w, h, &files)
             && let Some(object) = scene.pick(x as f32, y as f32)

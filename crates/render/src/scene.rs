@@ -22,18 +22,16 @@ struct Environment {
     rotation: f32,
     brightness: f32,
 }
-fn environment(bytes: &[u8], rotation: f32, brightness: f32) -> Result<Environment> {
-    use sha2::{Digest, Sha256};
-    type Cached = ([u8; 32], Arc<image::Rgb32FImage>);
+fn environment(bytes: &Arc<Vec<u8>>, rotation: f32, brightness: f32) -> Result<Environment> {
+    type Cached = (Arc<Vec<u8>>, Arc<image::Rgb32FImage>);
     thread_local! {
         static LAST: std::cell::RefCell<Option<Cached>> = const {std::cell::RefCell::new(None)};
     }
-    let hash: [u8; 32] = Sha256::digest(bytes).into();
     let rotation = rotation / 360.;
     let brightness = brightness.max(0.);
     if let Some(pixels) = LAST.with_borrow(|slot| {
         slot.as_ref()
-            .filter(|(key, _)| key == &hash)
+            .filter(|(key, _)| Arc::ptr_eq(key, bytes) || key == bytes)
             .map(|(_, p)| p.clone())
     }) {
         return Ok(Environment {
@@ -57,7 +55,7 @@ fn environment(bytes: &[u8], rotation: f32, brightness: f32) -> Result<Environme
         };
     }
     let pixels = Arc::new(pixels);
-    LAST.set(Some((hash, pixels.clone())));
+    LAST.set(Some((bytes.clone(), pixels.clone())));
     Ok(Environment {
         pixels,
         rotation,
@@ -270,7 +268,7 @@ impl Scene {
         f: &Frame,
         width: u32,
         height: u32,
-        assets: &HashMap<Id, Vec<u8>>,
+        assets: &HashMap<Id, Arc<Vec<u8>>>,
     ) -> Result<Self> {
         Self::from_frame_with(f, width, height, assets, &HashMap::new())
     }
@@ -279,7 +277,7 @@ impl Scene {
         f: &Frame,
         width: u32,
         height: u32,
-        assets: &HashMap<Id, Vec<u8>>,
+        assets: &HashMap<Id, Arc<Vec<u8>>>,
         settings: &HashMap<theo_core::Addr, Value>,
     ) -> Result<Self> {
         let get = |id: Id, key: &str| {
@@ -441,7 +439,7 @@ impl Scene {
                         (f.time.seconds() as f32 - num(id, "motionStart", 0.)).max(0.)
                     };
                     let morph = get(id, "useMorph") == Some(&Value::Bool(true));
-                    let bytes = assets.get(&asset).map_or(&[][..], Vec::as_slice);
+                    let bytes = assets.get(&asset).map_or(&[][..], |b| b.as_slice());
                     let mixed;
                     let model = if let Some(mix) = f.motion_mixes.get(&id) {
                         mixed = Model::mixed(bytes, mix, f, clip, time, morph)?;
@@ -792,7 +790,7 @@ fn draw(input: &crate::Input, g: &mut crate::Gpu, target: &wgpu::Texture) -> Res
     #[derive(Default)]
     struct Files {
         hash: HashMap<Id, String>,
-        bytes: HashMap<Id, Vec<u8>>,
+        bytes: HashMap<Id, Arc<Vec<u8>>>,
     }
     let mut requested = std::collections::BTreeSet::new();
     for (a, v) in &input.frame.values {
@@ -810,7 +808,7 @@ fn draw(input: &crate::Input, g: &mut crate::Gpu, target: &wgpu::Texture) -> Res
         if files.hash.get(&id).map(String::as_str) != Some(file.sha256()) {
             let mut bytes = Vec::new();
             file.open_verified()?.read_to_end(&mut bytes)?;
-            files.bytes.insert(id, bytes);
+            files.bytes.insert(id, Arc::new(bytes));
             files.hash.insert(id, file.sha256().to_owned());
         }
     }
