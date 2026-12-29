@@ -64,6 +64,7 @@ fn confirmed_frame_is_reencoded_without_original_metadata() {
 pub(super) fn save_thumbnail(project: Project, path: PathBuf) -> Receiver<()> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
+        theo_core::priority::background();
         if let Some((_, image, _)) = render_shot(&project) {
             let (w, h) = (image.width(), image.height());
             let scale = (240.0 / w as f32).min(150.0 / h as f32);

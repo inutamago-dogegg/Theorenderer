@@ -85,7 +85,10 @@ impl Job {
         self.result = None;
         let plan = self.plan.clone();
         let progress = self.progress.clone();
-        match thread::Builder::new().spawn(move || plan.run(&progress)) {
+        match thread::Builder::new().spawn(move || {
+            theo_core::priority::background();
+            plan.run(&progress)
+        }) {
             Ok(h) => self.handle = Some(h),
             Err(e) => self.result = Some(Err(e)),
         }

@@ -42,6 +42,7 @@ fn cpu() -> Option<[u64; 2]> {
 type Hook = fn(u8, Instant, u32);
 type Completion = Arc<OnceLock<Instant>>;
 thread_local! {
+    static PEN_CPU: Cell<Option<f64>> = const { Cell::new(None) };
     static COST: Cell<[f64; 3]> = const { Cell::new([0.; 3]) };
     static PRESENT: Cell<Option<Instant>> = const { Cell::new(None) };
     static STATUS: Cell<u8> = const { Cell::new(4) };
@@ -66,14 +67,23 @@ pub(in crate::ui) fn accepted() {
     ACCEPTED.set(INDEX.get());
 }
 #[cfg(not(feature = "brush-plain"))]
-pub(in crate::ui) struct Timer(usize, Instant);
+pub(in crate::ui) struct Timer(usize, Instant, Option<f64>);
 #[cfg(not(feature = "brush-plain"))]
 pub(in crate::ui) fn timer(part: usize) -> Timer {
-    Timer(part, Instant::now())
+    Timer(
+        part,
+        Instant::now(),
+        (part == 0).then(theo_core::priority::cpu_ms).flatten(),
+    )
 }
 #[cfg(not(feature = "brush-plain"))]
 impl Drop for Timer {
     fn drop(&mut self) {
+        if let Some(start) = self.2
+            && let Some(end) = theo_core::priority::cpu_ms()
+        {
+            PEN_CPU.set(Some(PEN_CPU.get().unwrap_or_default() + end - start));
+        }
         let mut cost = COST.get();
         cost[self.0] += self.1.elapsed().as_secs_f64() * 1000.;
         COST.set(cost);
@@ -95,6 +105,7 @@ struct Sample {
     status: u8,
     present: Option<Instant>,
     shown: usize,
+    pen_cpu: Option<f64>,
     cost: [f64; 3],
     compositions: Vec<render::brush::Composition>,
 }
@@ -123,7 +134,7 @@ impl Sample {
                 uploads += w.uploads;
                 dispatches += w.dispatches;
                 json!({
-                    "region":c.region.as_secs_f64()*1000.,
+                    "regionCpu":w.region_cpu,"region":c.region.as_secs_f64()*1000.,
                     "send":c.send.as_secs_f64()*1000.,
                     "write":w.write.as_secs_f64()*1000.,
                     "commands":(c.send-w.write-w.submit).as_secs_f64()*1000.,
@@ -139,7 +150,7 @@ impl Sample {
             "compositions":compositions,
             "input":ms(f.input),"phase":f.phase,"present":f.present.map(ms),"hidden":f.hidden,"accepted":f.accepted,
             "gpu":f.done.get().copied().map(ms),"status":f.status,"shown":f.shown,
-            "pen":f.cost[0],"compose":f.cost[1],"panes":f.cost[2]
+            "penCpu":f.pen_cpu,"pen":f.cost[0],"compose":f.cost[1],"panes":f.cost[2]
         })
     }
 }
@@ -213,6 +224,7 @@ impl Bench {
         let present = PRESENT.take();
         let status = STATUS.replace(4);
         let cost = COST.take();
+        let pen_cpu = PEN_CPU.take();
         let compositions = render::brush::next_frame(
             !PLAIN && matches!(self.stage, Stage::Press | Stage::Move | Stage::After),
         );
@@ -228,6 +240,7 @@ impl Bench {
             f.present = present;
             f.status = status;
             f.cost = cost;
+            f.pen_cpu = pen_cpu;
             f.compositions = compositions;
             f.shown = SHOWN.get();
             if let Some(tx) = &self.journal {
@@ -303,6 +316,7 @@ impl Bench {
             status: 4,
             present: None,
             shown: 0,
+            pen_cpu: None,
             cost: [0.; 3],
             compositions: Vec::new(),
         }));

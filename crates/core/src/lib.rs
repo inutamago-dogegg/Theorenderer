@@ -1,5 +1,6 @@
 pub mod drawing;
 pub mod placement;
+pub mod priority;
 pub mod region;
 mod stroke;
 use serde::{Deserialize, Serialize};

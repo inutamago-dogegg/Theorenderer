@@ -2111,3 +2111,41 @@ fn draw_immediately_after_double_clicking_pixel_canvas() {
     stroke(&mut h);
     assert_eq!(doc(&h).editor.project().layers()[0].pixel(160, 120)[3], 255);
 }
+
+#[test]
+fn delayed_frame_keeps_every_turn_and_all_pixels() {
+    let mut h = ready();
+    let p = doc(&h).rect.center();
+    let path = [
+        p + vec2(38., -23.),
+        p + vec2(-42., -25.),
+        p + vec2(-41., 29.),
+        p,
+    ];
+    let mut draw = |batch: bool| {
+        h.hover_at(p);
+        h.step();
+        h.drag_at(p);
+        h.step();
+        assert!(doc(&h).painting);
+        for at in path {
+            h.event(Event::PointerMoved(at));
+            if !batch {
+                h.step();
+            }
+        }
+        if batch {
+            h.step();
+        }
+        h.drop_at(p);
+        h.step();
+        assert!(!doc(&h).painting);
+        let pixels = doc(&h).editor.project().layers()[0].tiles().clone();
+        h.state_mut().doc.as_mut().unwrap().history(true);
+        h.step();
+        pixels
+    };
+    let separate = draw(false);
+    assert!(!separate.is_empty());
+    assert_eq!(draw(true), separate);
+}
