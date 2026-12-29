@@ -636,7 +636,12 @@ impl Renderer {
                                 Some(theo_core::Value::Number(v)) => *v as f32,
                                 _ => 1.,
                             });
-                        if trs == [0., 0., 1., 1.] {
+                        if trs == [0., 0., 1., 1.]
+                            || (replacement.is_some()
+                                && project.layer(l.uid()).is_ok_and(|original| {
+                                    original.values.contains_key("pivot.rotation")
+                                }))
+                        {
                             vec![]
                         } else {
                             trs.into_iter().flat_map(f32::to_le_bytes).collect()

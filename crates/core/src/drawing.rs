@@ -90,7 +90,9 @@ impl Layer {
     }
 }
 pub fn moving(l: &Layer) -> bool {
-    l.values.contains_key("mechanism") || l.values.get("part_layer").and_then(Value::id).is_some()
+    l.values.contains_key("pivot.rotation")
+        || l.values.contains_key("mechanism")
+        || l.values.get("part_layer").and_then(Value::id).is_some()
 }
 pub fn base<'a>(p: &'a Project, l: &'a Layer) -> &'a Layer {
     l.values
@@ -101,6 +103,8 @@ pub fn base<'a>(p: &'a Project, l: &'a Layer) -> &'a Layer {
 }
 #[derive(Clone, Copy)]
 pub struct Pose {
+    center: XY,
+    scale: XY,
     horizontal: f64,
     shift: f64,
     sin: f64,
@@ -108,21 +112,43 @@ pub struct Pose {
 }
 impl Pose {
     pub fn screen(self, [x, y]: XY) -> XY {
-        let (x, y) = (x - 706., y - 266.);
+        let [a, b] = self.center;
+        let (x, y) = ((x - a) * self.scale[0], (y - b) * self.scale[1]);
         [
-            706. + self.horizontal + x * self.cos - y * self.sin,
-            266. + y * self.cos + x * self.sin - self.shift,
+            a + self.horizontal + x * self.cos - y * self.sin,
+            b + y * self.cos + x * self.sin - self.shift,
         ]
     }
     pub fn local(self, [x, y]: XY) -> XY {
-        let (x, y) = (x - 706. - self.horizontal, y + self.shift - 266.);
+        let [a, b] = self.center;
+        let (x, y) = (x - a - self.horizontal, y + self.shift - b);
         [
-            706. + x * self.cos + y * self.sin,
-            266. + y * self.cos - x * self.sin,
+            a + (x * self.cos + y * self.sin) / self.scale[0],
+            b + (y * self.cos - x * self.sin) / self.scale[1],
         ]
     }
 }
 pub fn pose(p: &Project, l: &Layer, f: Option<&Frame>) -> Pose {
+    if let Some(Value::Number(start)) = l.values.get("pivot.rotation") {
+        let mut cache = crate::Cache::default();
+        let f = f.or_else(|| crate::evaluate(p, l.stage, p.workspace.time.into(), &mut cache).ok());
+        let (w, h) = p.size();
+        let n = |k: &str, fallback| {
+            f.and_then(|f| f.values.get(&l.uid().at(k)).map(|v| &v.value))
+                .or_else(|| l.values.get(k))
+                .and_then(|v| v.number().ok())
+                .unwrap_or(fallback)
+        };
+        let (sin, cos) = (n("rotation", 0.) - start).to_radians().sin_cos();
+        return Pose {
+            center: [w as f64 / 2., h as f64 / 2.],
+            scale: [n("scale.x", 1.), n("scale.y", 1.)],
+            horizontal: n("position.x", 0.),
+            shift: -n("position.y", 0.),
+            sin,
+            cos,
+        };
+    }
     if let Some(i) = p
         .items(Kind::Paint)
         .find(|i| i.link("layer") == Some(l.uid()))
@@ -130,6 +156,8 @@ pub fn pose(p: &Project, l: &Layer, f: Option<&Frame>) -> Pose {
             (i.values.get("origin"), i.values.get("placed"))
     {
         return Pose {
+            center: [706., 266.],
+            scale: [1.; 2],
             horizontal: b[0] - a[0],
             shift: a[1] - b[1],
             cos: 1.,
@@ -152,6 +180,8 @@ pub fn pose(p: &Project, l: &Layer, f: Option<&Frame>) -> Pose {
         (0., 1.)
     };
     Pose {
+        center: [706., 266.],
+        scale: [1.; 2],
         horizontal: 0.,
         shift: if role == "gate" { open * 1.8 } else { 0. },
         sin,

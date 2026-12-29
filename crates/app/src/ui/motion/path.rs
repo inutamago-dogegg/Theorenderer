@@ -153,6 +153,11 @@ fn position(p: &Project, id: Target, t: Time, xy: Axes) -> Vec2 {
     )
 }
 pub(in crate::ui) fn layer_point(p: &Project, layer: &theo_core::Layer, point: Vec2) -> [f32; 2] {
+    if layer.values.contains_key("pivot.rotation") {
+        return theo_core::drawing::pose(p, layer, None)
+            .local([point.x.into(), point.y.into()])
+            .map(|v| v as f32);
+    }
     let id = layer.uid();
     let t = (p.workspace.time * p.motion_factor(id, "motion.speed")).into();
     let center = vec2(p.size().0 as f32, p.size().1 as f32) * 0.5;
