@@ -36,6 +36,11 @@ struct Edit {
     seconds: Json,
 }
 pub struct Reply(Vec<Json>);
+impl Reply {
+    pub fn into_edits(self) -> Vec<Json> {
+        self.0
+    }
+}
 pub type Proposal = (Item, Batch, Grant);
 pub fn parse(text: &str) -> Checked<Reply> {
     if text.len() > 2_000_000 {

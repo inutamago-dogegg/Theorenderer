@@ -1399,7 +1399,7 @@ impl Studio {
                     if !d.export.settings_open() && dark_button(ui, d.export.label()).clicked() {
                         d.export.open = true;
                     }
-                    if !matches!(d.screen_id(), "compare" | "past" | "references") {
+                    if !matches!(d.screen_id(), "compare" | "past") {
                         let open = d.state.compare.ask.open;
                         let (ink, fill) = if open { (DARK, WHITE) } else { (WHITE, DARK) };
                         let ask = ui.add(

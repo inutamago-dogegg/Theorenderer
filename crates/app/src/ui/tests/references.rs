@@ -3213,6 +3213,167 @@ fn references_three_cels_sampling_and_export_png() {
     assert!(png.into_raw() == expected);
 }
 
+struct ProcessReply;
+
+impl theo_assist::Provider for ProcessReply {
+    fn run(
+        &self,
+        request: &theo_assist::Request,
+        archive: &std::path::Path,
+        _: &std::sync::atomic::AtomicBool,
+        _: &mut dyn FnMut(theo_assist::Progress),
+    ) -> Result<theo_assist::Answer, theo_assist::Failure> {
+        assert!(request.prompt().contains("作り方を推測"));
+        assert_eq!(request.images().len(), 1);
+        let frame = image::load_from_memory(&request.images()[0])
+            .unwrap()
+            .into_rgba8();
+        assert_eq!(frame.dimensions(), (640, 360));
+        assert_eq!(request.marks().len(), 1);
+        let answer = theo_assist::Answer {
+            thread: None,
+            text: serde_json::json!({"edits":[
+                {"op":"set","target":"m1","field":"visible","seconds":null,
+                    "value":["輪郭を隠す","境目が淡い","線を隠した","","false"]},
+                {"op":"set","target":"m1","field":"opacity","seconds":null,
+                    "value":["影を薄くする","影が淡い","光を重ねた","不透明度を下げる","153"]},
+                {"op":"set","target":"m1","field":"","seconds":null,
+                    "value":["波を散らす","波が不規則","粒を散らした","",""]}
+            ]})
+            .to_string(),
+        };
+        fs::write(archive, serde_json::to_vec(&answer).unwrap())?;
+        Ok(answer)
+    }
+}
+
+#[test]
+fn reference_steps_skip_to_shadow_compare_undo_reopen_and_export_png() {
+    let mut p = Project::new("夕暮れ".into(), 320, 200).unwrap();
+    p.white = true;
+    let mut h = picture_window(&p);
+    pasted(&mut h);
+    click(&mut h, "作品に戻る");
+    key(&mut h, Key::B);
+    drawing::drag(&mut h, vec2(-50., 0.), vec2(50., 0.));
+    assert!(!doc(&h).editor.project().layers()[0].tiles().is_empty());
+    key(&mut h, Key::Num2);
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().state.references.loaded()
+    });
+    h.state_mut().doc.as_mut().unwrap().state.compare.ask.fake = Some(Box::new(ProcessReply));
+    click(&mut h, "AIに頼む");
+    scroll_click(&mut h, "今の資料を確認する");
+    wait(&mut h, |s| {
+        s.doc
+            .as_ref()
+            .unwrap()
+            .state
+            .compare
+            .ask
+            .confirmed_picture()
+            == Some(false)
+    });
+    scroll_click(&mut h, "この資料の一コマを送る");
+    scroll_click(&mut h, "作り方を一段ずつ聞く");
+    assert!(include_str!("../../../../../docs/Screen-Words.md").contains("作り方を一段ずつ聞く"));
+    scroll_click(&mut h, "Codex に頼む");
+    wait(&mut h, |s| {
+        s.doc
+            .as_ref()
+            .unwrap()
+            .state
+            .compare
+            .ask
+            .answer
+            .contains("波を散らす")
+    });
+    assert_eq!(doc(&h).editor.project().items(Kind::Variant).count(), 0);
+    click(&mut h, "3　波を散らす");
+    assert!(h.query_by_label("この段を試す").is_none());
+    h.get_by_label("このままでは試せません");
+    click(&mut h, "2　影を薄くする");
+    for label in [
+        "見えること　影が淡い",
+        "推測　光を重ねた",
+        "近い作り方　不透明度を下げる",
+        "この段を試す",
+        "この段だけ頼み直す",
+    ] {
+        h.get_by_label(label);
+        assert!(
+            include_str!("../../../../../docs/Screen-Words.md")
+                .contains(label.split('　').next().unwrap()),
+            "{label}"
+        );
+    }
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/reference-steps");
+    fs::create_dir_all(&dir).unwrap();
+    for (w, height) in [(860., 600.), (1280., 800.)] {
+        h.set_size(vec2(w, height));
+        h.hover_at(pos2(2., 2.));
+        h.step();
+        let bounds = Rect::from_min_size(Pos2::ZERO, vec2(w, height));
+        settle(&mut h, "この段を試す", bounds, |h| {
+            h.get_by_label("この段を試す").rect()
+        });
+        assert!(bounds.contains_rect(h.get_by_label("この段だけ頼み直す").rect()));
+        drain(&h);
+        h.render()
+            .unwrap()
+            .save(dir.join(format!("{w}x{height}.png")))
+            .unwrap();
+    }
+    click(&mut h, "この段を試す");
+    assert_eq!(doc(&h).editor.project().layers()[0].opacity, 255);
+    click(&mut h, "本編と並べる");
+    wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
+    click(&mut h, "すべて採用");
+    let layer = &doc(&h).editor.project().layers()[0];
+    assert!(layer.visible);
+    assert_eq!(layer.opacity, 153);
+    ctrl(&mut h, Key::Z);
+    assert_eq!(doc(&h).editor.project().layers()[0].opacity, 255);
+    ctrl(&mut h, Key::Y);
+    assert_eq!(doc(&h).editor.project().layers()[0].opacity, 153);
+    click(&mut h, "作品に戻る");
+    ctrl(&mut h, Key::S);
+    idle(&mut h);
+    let path = doc(&h).path.clone();
+    h.state_mut().leave(Exit::Home);
+    wait(&mut h, |s| s.doc.is_none());
+    h.state_mut().open(path);
+    wait(&mut h, |s| {
+        s.doc
+            .as_ref()
+            .is_some_and(|d| d.state.compare.ask.answer.contains("影を薄くする"))
+    });
+    assert_eq!(doc(&h).editor.project().layers()[0].opacity, 153);
+    click(&mut h, "AIに頼む");
+    click(&mut h, "1　輪郭を隠す");
+    h.get_by_label("この段を試す");
+    click(&mut h, "2　影を薄くする");
+    click(&mut h, "この段だけ頼み直す");
+    let words = &doc(&h).state.compare.ask.words;
+    assert!(words.contains("影を薄くする") && !words.contains("輪郭を隠す"));
+    click(&mut h, "「別の案を頼む」を閉じる");
+    click(&mut h, "書き出す");
+    click(&mut h, "書き出す");
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().export.label() == "書き出し完了"
+    });
+    let png = image::open(exported_still(&doc(&h).path))
+        .unwrap()
+        .into_rgba8();
+    assert_eq!(png.dimensions(), (320, 200));
+    let p = doc(&h).editor.project();
+    let expected = render::Renderer::new()
+        .unwrap()
+        .frame_at(p, p.selected_stage(), p.workspace.time.into())
+        .unwrap();
+    assert!(png.into_raw() == expected);
+}
+
 #[test]
 fn references_short_window_keeps_layers_reachable_png() {
     let mut p = Project::new("夕暮れ".into(), 320, 200).unwrap();
