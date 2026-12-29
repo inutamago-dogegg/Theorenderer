@@ -585,7 +585,6 @@ fn paint_range(ui: &Ui, image: Rect, rects: &[Rect], r: Range<usize>) {
     }
 }
 impl Doc {
-    #[cfg(test)]
     pub(in crate::ui) fn selected_letters(&self) -> Option<[f64; 2]> {
         let id = self.editor.project().layers()[self.selected_index()].id;
         self.state

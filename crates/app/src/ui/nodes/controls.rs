@@ -19,6 +19,13 @@ pub(super) fn change(d: &mut Doc, ops: Vec<Op>, dragging: bool) {
         d.apply_ops(ops)
     }
 }
+pub(super) fn text_size(d: &mut Doc, ui: &mut Ui, f: &Stage, id: Obj) {
+    if d.solo || d.settings_hidden || d.color_open || d.state.motion.open {
+        field(d, ui, f, id, "size", "大きさ");
+    } else if d.selected_letters().is_some_and(|[a, b]| a < b) {
+        field(d, ui, f, id, "size", "全文の大きさ");
+    }
+}
 pub(super) fn field(d: &mut Doc, ui: &mut Ui, f: &Stage, id: Obj, k: &str, label: &str) {
     let a = id.at(k);
     let spec = theo_core::fields::lookup(&a).unwrap();
@@ -263,7 +270,7 @@ pub(super) fn edit(
             if ui.button("一字ずつ").clicked() {
                 set(d, node, "textUnit", Value::Choice("letter".into()));
             }
-            field(d, ui, f, id, "size", "文字サイズ");
+            text_size(d, ui, f, id);
         });
     } else {
         ui.horizontal_wrapped(|ui| {

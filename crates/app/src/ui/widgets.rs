@@ -472,28 +472,25 @@ pub(super) trait Choices {
 
 impl Choices for Ui {
     fn choice<'a>(&mut self, selected: bool, text: impl IntoAtoms<'a>) -> Response {
-        let r = self.add(Button::selectable(selected, text).corner_radius(0));
-        let border = Stroke::new(1., self.visuals().weak_text_color());
-        let rect = r.rect;
-        // 同じ行の直前の選択肢とだけ枠をつなぐ。折り返したら新しい枠にする。
+        // 枠だけを広げず、隣り合う選択肢の間隔を配置前に詰める。
         let key = self.unique_id().with("choice-row");
         let pass = self.ctx().cumulative_pass_nr();
-        let previous = self.data_mut(|d| {
-            let last = d.get_temp::<(u64, Rect)>(key);
-            d.insert_temp(key, (pass, rect));
-            last
-        });
-        let mut outline = rect;
-        if let Some((last, prev)) = previous
+        if self.layout().is_horizontal()
+            && let Some((last, prev)) = self.data(|d| d.get_temp::<(u64, Rect)>(key))
             && last == pass
-            && (prev.top() - rect.top()).abs() < 0.5
-            && (prev.bottom() - rect.bottom()).abs() < 0.5
-            && (0.0..=self.spacing().item_spacing.x + 0.5).contains(&(rect.left() - prev.right()))
+            && self.cursor().top() < prev.bottom()
         {
-            outline.min.x = prev.right() - 1.;
+            let gap = self.cursor().left() - prev.right();
+            if gap > 0. && gap <= self.spacing().item_spacing.x + 0.5 {
+                self.add_space(-gap);
+            }
         }
+        let r = self.add(Button::selectable(selected, text).corner_radius(0));
+        let rect = r.rect;
+        self.data_mut(|d| d.insert_temp(key, (pass, rect)));
+        let border = Stroke::new(1., self.visuals().weak_text_color());
         self.painter()
-            .rect_stroke(outline, 0, border, StrokeKind::Inside);
+            .rect_stroke(rect, 0, border, StrokeKind::Inside);
         if r.has_focus() {
             let ink = if selected {
                 Color32::WHITE

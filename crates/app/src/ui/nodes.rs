@@ -4,6 +4,8 @@ use std::collections::{BTreeMap as Map, BTreeSet as Set};
 use theo_core::{Addr, Id as KeyId, Item, Kind as K, Op, Value as V, fields::lookup};
 mod controls;
 mod letters;
+#[cfg(test)]
+mod settings_tests;
 pub(super) use letters::delay_band;
 pub(super) use letters::delay_node;
 mod direct;
@@ -882,7 +884,18 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
                 );
                 return;
             };
-            if action(ui,"列の高さを動かす") {
+            let generator = placement::generator(f, id);
+            let is_text = p.layer(id).is_ok_and(|l| l.content == Content::Text);
+            let move_y = if is_text {
+                "文字全体を上下に動かす"
+            } else if generator.is_some() {
+                "列の高さを動かす"
+            } else if id.0 == Kind::Object {
+                "立体を上下に動かす"
+            } else {
+                "図形を上下に動かす"
+            };
+            if action(ui, move_y) {
                 let target=id.at("position.y");
                 let purpose=purpose::of_target(p,&target); d.state.nodes.switch(purpose);
                 d.state.nodes.target=Some(target);
@@ -892,9 +905,8 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
                 return;
             }
             let key = Id::unique(("placement-slot",&p.project_id,id));
-            if let Some(node) = placement::generator(f, id) {
-                let letters = p.layer(id).is_ok_and(|l| l.content == Content::Text)
-                    && placement::text_unit(f,node).is_some();
+            if let Some(node) = generator {
+                let letters = is_text && placement::text_unit(f,node).is_some();
                 let poses = if letters {
                     render::lettering::letter_positions(p,f,id)
                 } else { placement::poses(f, node) };
@@ -919,7 +931,6 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
             } else {
                 ui.horizontal_wrapped(|ui| {
                     ui.label("並べ方");
-                    let is_text = d.displayed().layer(id).is_ok_and(|l| l.content == Content::Text);
                     let layouts = if is_text { &letters::LAYOUTS[..] } else { &controls::LAYOUTS[..] };
                     for &(label, layout) in layouts {
                         if ui.button(label).clicked() {
