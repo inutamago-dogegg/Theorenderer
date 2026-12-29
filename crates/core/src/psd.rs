@@ -165,7 +165,9 @@ fn record(r: &mut Bytes, f: &Format) -> Result<Record> {
                 }
                 p.name = String::from_utf16_lossy(
                     &v.take(n * 2)?
-                        .chunks_exact(2)
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
                         .map(|p| u16::from_be_bytes([p[0], p[1]]))
                         .collect::<Vec<_>>(),
                 )
@@ -431,7 +433,7 @@ fn decode(data: &[u8], stop: Arc<AtomicBool>) -> Result<Document> {
     let mut pixels = 32_000_000usize;
     let mut missing = false;
     let mut stack = Vec::new();
-    for mut a in records {
+    for a in records {
         f.check()?;
         let mut planes = vec![Vec::new(); f.colors() + 2];
         for (id, len) in a.channels {

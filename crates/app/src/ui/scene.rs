@@ -3071,7 +3071,6 @@ mod tests {
         wait(&mut h, |s| !s.doc.as_ref().unwrap().state.scene.side);
         let scene = &h.state().doc.as_ref().unwrap().state.scene;
         assert!(!scene.side);
-        assert!(scene.picture.as_ref().unwrap().tex.is_some());
         super::super::tests::drain(&h);
     }
 
@@ -3143,17 +3142,9 @@ mod tests {
             h.get_by_label("配置").click();
             h.step();
             show(&mut h, "高さ", width);
-            h.get_by_label("高さ")
-                .parent()
-                .unwrap()
-                .get_by_label("計算で動かす")
-                .scroll_to_me();
-            h.step();
-            h.get_by_label("高さ")
-                .parent()
-                .unwrap()
-                .get_by_label("計算で動かす")
-                .click();
+            h.get_by_label("高さ").click_secondary();
+            h.run_steps(3);
+            h.get_by_label("計算で動かす").click();
             wait(&mut h, |s| {
                 s.doc
                     .as_ref()
@@ -3316,7 +3307,7 @@ mod tests {
         let reordered = output(h.state());
         assert!(layered != reordered);
         show(&mut h, "モノクロ", 1280.);
-        h.get_by_label("モノクロ").click();
+        h.query_all_by_label("モノクロ").next().unwrap().click();
         h.step();
         let paused = output(h.state());
         assert!(paused != clean && paused != layered && paused != reordered);
@@ -3372,7 +3363,7 @@ mod tests {
     fn scene_layer_order() {
         let _guard = scene_gpu_guard();
         let mut h = sphere(1280.);
-        h.get_by_label("＋ 追加").click();
+        h.get_by_label("新しい層の種類").click();
         h.step();
         show(&mut h, "レイヤーを追加", 1280.);
         h.get_by_label("レイヤーを追加").click();

@@ -589,6 +589,7 @@ impl Doc {
                 hit.context_menu(|ui| self.layer_actions(ui));
             }
             if let Some(name) = rename {
+                self.rename_target = self.editor.project().workspace.selected;
                 self.rename = name;
                 self.renaming = true;
                 self.focus_name = true;

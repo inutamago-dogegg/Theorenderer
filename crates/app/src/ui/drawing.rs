@@ -92,6 +92,7 @@ use theo_core::{
 #[derive(Default)]
 pub(super) struct State {
     caption: Option<cels::Caption>,
+    caption_drafts: Vec<cels::Caption>,
     area: region::Area,
     sample_at: Option<(u32, u32)>,
     lettering: lettering::State,
@@ -923,7 +924,7 @@ impl Doc {
             return true;
         };
         if layer.id != d.layer {
-            state.drag = None;
+            self.finish_vector();
             return true;
         }
         let delta = geo::sub(xy, d.last);
@@ -997,21 +998,45 @@ impl Doc {
             ));
         }
         if !down {
-            let d = state.drag.take().unwrap();
-            if matches!(d.action, Action::Draw) && !mode.is_empty() && d.start == xy {
-                return true;
-            }
-            let selected = matches!(d.action, Action::Draw).then(|| d.lines.last().unwrap().id);
-            if lines.is_some() {
-                self.save_lines(d.lines)
-            } else {
-                self.new_vector(d.lines)
-            }
-            if let Some(id) = selected {
-                self.state.drawing.selected = Some((self.editor.project().workspace.selected, id))
-            }
+            self.finish_vector();
         }
         true
+    }
+
+    pub(super) fn finish_vector(&mut self) {
+        let Some(d) = self.state.drawing.drag.take() else {
+            return;
+        };
+        if matches!(d.action, Action::Draw)
+            && !self.state.drawing.mode.is_empty()
+            && d.start == d.last
+        {
+            return;
+        }
+        let Some(layer) = self
+            .editor
+            .project()
+            .layers()
+            .iter()
+            .find(|l| l.id == d.layer)
+        else {
+            return;
+        };
+        let existing = vector(layer).is_some();
+        let previous = self.editor.project().workspace.selected;
+        self.editor.workspace().selected = d.layer;
+        let selected = matches!(d.action, Action::Draw).then(|| d.lines.last().unwrap().id);
+        if existing {
+            self.save_lines(d.lines)
+        } else {
+            self.new_vector(d.lines)
+        }
+        if let Some(id) = selected {
+            self.state.drawing.selected = Some((self.editor.project().workspace.selected, id))
+        }
+        if previous != d.layer {
+            self.editor.workspace().selected = previous;
+        }
     }
 }
 

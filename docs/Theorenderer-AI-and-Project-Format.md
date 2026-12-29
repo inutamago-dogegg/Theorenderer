@@ -212,3 +212,9 @@ D17とD18を一つの切替メニューにまとめる。確認の省略と編�
 12. [Qt｜QML Property Binding](https://doc.qt.io/qt-6/qtqml-syntax-propertybinding.html)
 13. [Blender｜Drivers](https://docs.blender.org/manual/en/4.2/animation/drivers/drivers_panel.html)
 14. [After Effects｜Expression Controls](https://helpx.adobe.com/after-effects/desktop/work-with-expressions/expression-controls/expression-controls.html)
+
+### 動く面への加筆（26）
+
+面に描いた線（Paint の faceLines）またはGLBの形の変化の指定（Object の useMorph）を持つ作品は、作品目録を第3版で保存する。第2版までを読むアプリは更新を案内し、開かない。指定のない作品は従来どおり第2版で保存する。既存の投影と目印を自動変換しない。
+
+faceLines はひと筆ごとに点数と幅、色と保留状態を持つ。各点は三角形の番号、面からの距離、三角形内の二つの重み、付け直し用の物体座標を持つ。描き足しと付け直しは通常の編集履歴から取り消せる。
