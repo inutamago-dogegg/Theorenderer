@@ -16,10 +16,10 @@ pub(super) struct Job {
     pub dir: PathBuf,
     pub total: u32,
     pub movie: bool,
-    pub result: Option<io::Result<()>>,
+    pub result: Option<io::Result<Option<PathBuf>>>,
     plan: Arc<Plan>,
     progress: Arc<Progress>,
-    handle: Option<thread::JoinHandle<io::Result<()>>>,
+    handle: Option<thread::JoinHandle<io::Result<Option<PathBuf>>>>,
 }
 struct Plan {
     p: Project,
@@ -167,17 +167,22 @@ fn save_png(path: &Path, size: (u32, u32), bytes: &[u8]) -> io::Result<()> {
 }
 
 impl Plan {
-    fn run(&self, progress: &Progress) -> io::Result<()> {
+    fn run(&self, progress: &Progress) -> io::Result<Option<PathBuf>> {
         let opt = &self.opt;
         let path = |i| self.dir.join(format!("{i:06}.png"));
         let size = opt.size;
         let first = progress.done.load(Relaxed);
         let mut renderer = None;
+        let mut output = None;
         for i in 0..self.count {
+            let frame = path(i);
+            if opt.kind == Kind::Still {
+                output = Some(frame.clone());
+            }
             progress.check()?;
-            if i < first && path(i).try_exists()? {
+            if i < first && frame.try_exists()? {
                 if opt.kind != Kind::Movie {
-                    read_frame(&path(i), size)?;
+                    read_frame(&frame, size)?;
                 }
                 continue;
             }
@@ -192,7 +197,7 @@ impl Plan {
             )?;
             let pixels = resize(pixels, self.p.size(), size)?;
             progress.check()?;
-            save_png(&path(i), size, &pixels)?;
+            save_png(&frame, size, &pixels)?;
             if i >= first {
                 progress.done.store(i + 1, Relaxed);
             }
@@ -204,6 +209,7 @@ impl Plan {
             if tmp.try_exists()? {
                 return Err(io::Error::other("変換中.mp4 を別の場所に移してください。"));
             }
+            let movie = self.dir.join("作品.mp4");
             let result = theo_media::movie(&tmp, size, opt.fps, self.count, |i| {
                 progress.check()?;
                 let data = read_frame(&path(i), size)?;
@@ -213,12 +219,13 @@ impl Plan {
             .and_then(|()| {
                 progress.check()?;
                 fs::OpenOptions::new().write(true).open(&tmp)?.sync_all()?;
-                publish(&tmp, &self.dir.join("作品.mp4"))
+                publish(&tmp, &movie)
             });
             let _ = fs::remove_file(tmp);
             result?;
+            output = Some(movie);
         }
-        Ok(())
+        Ok(output)
     }
 }
 
@@ -348,7 +355,7 @@ mod tests {
                 ..options()
             };
             let mut job = Job::start(editor.project().clone(), opt, &root)?;
-            job.handle.take().unwrap().join().unwrap()?;
+            job.result = Some(Ok(job.handle.take().unwrap().join().unwrap()?));
             let settings: serde_json::Value =
                 serde_json::from_slice(&fs::read(job.dir.join("設定.json"))?)?;
             assert_eq!(settings, serde_json::json!({"設定":opt, "枚数":job.total}));
@@ -376,6 +383,16 @@ mod tests {
                         }
                     }
                 }
+            }
+            if kind != Kind::Movie {
+                use egui_kittest::{Harness, kittest::Queryable};
+                let mut panel = PanelState {
+                    job: Some(job),
+                    ..Default::default()
+                };
+                let h = Harness::new_ui(|ui| panel.progress(ui));
+                h.get_by_label("保存先を開く");
+                assert_eq!(h.query_by_label("開く").is_some(), kind == Kind::Still);
             }
         }
         Ok(())

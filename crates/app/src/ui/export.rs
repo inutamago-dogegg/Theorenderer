@@ -147,7 +147,7 @@ impl PanelState {
         match self.job.as_ref().map(|j| &j.result) {
             Some(None) => "書き出し中",
             Some(Some(Err(_))) => "書き出し中断",
-            Some(Some(Ok(()))) => "書き出し完了",
+            Some(Some(Ok(_))) => "書き出し完了",
             None => "書き出す",
         }
     }
@@ -171,7 +171,7 @@ impl PanelState {
                     job.cancel()
                 }
             }
-            Some(Ok(())) => {}
+            Some(Ok(_)) => {}
             Some(Err(e)) => {
                 ui.label(if e.kind() == io::ErrorKind::Interrupted {
                     e.to_string()
@@ -193,18 +193,32 @@ impl PanelState {
             }
         }
         ui.add(Label::new(display_location(&job.dir)).wrap());
-        if ui.button("保存先を開く").clicked() {
-            let cmd = if cfg!(windows) {
-                "explorer.exe"
-            } else if cfg!(target_os = "macos") {
-                "open"
-            } else {
-                "xdg-open"
-            };
-            if let Err(e) = std::process::Command::new(cmd).arg(&job.dir).spawn() {
-                self.notice = reason(&e)
+        ui.horizontal(|ui| {
+            if let Some(Ok(Some(path))) = &job.result
+                && ui.button("開く").clicked()
+            {
+                const FAILURE: &str = "ファイルを開けません。既定のアプリを確認してください。";
+                self.notice = if !path.is_file() {
+                    "書き出したファイルが見つかりません。".into()
+                } else if crate::launch::launch(path, FAILURE).is_err() {
+                    FAILURE.into()
+                } else {
+                    String::new()
+                };
             }
-        }
+            if ui.button("保存先を開く").clicked() {
+                let cmd = if cfg!(windows) {
+                    "explorer.exe"
+                } else if cfg!(target_os = "macos") {
+                    "open"
+                } else {
+                    "xdg-open"
+                };
+                if let Err(e) = std::process::Command::new(cmd).arg(&job.dir).spawn() {
+                    self.notice = reason(&e)
+                }
+            }
+        });
         ui.separator();
     }
 }
