@@ -27,7 +27,7 @@ pub(super) fn register(m: &mut Fields) {
         ("spark_rate", "毎秒の数", "粒/秒", 80., 0., 50000.),
         ("spark_burst", "一度に出る数", "粒", 24., 0., 50000.),
         ("spark_life", "寿命", "秒", 1., 0.01, 30.),
-        ("spark_gravity", "重さ", "px/秒²", 180., 0., 8192.),
+        ("spark_gravity", "落下の加速度", "px/秒²", 180., 0., 8192.),
         ("spark_drag", "空気の抵抗", "毎秒", 0.5, 0., 20.),
         ("spark_size", "大きさ", "px", 3., 0.25, 128.),
         ("spark_variation", "ばらつき", "%", 35., 0., 90.),

@@ -207,9 +207,12 @@ fn freeze_spring_edit_one_key_and_export() {
         wait(&mut h, |s| {
             s.doc.as_ref().unwrap().export.label() == "書き出し完了"
         });
-        let image = image::open(dir.join("書き出し/作品-001/000000.png"))
-            .unwrap()
-            .into_rgba8();
+        let image = image::open(
+            dir.join("書き出し/作品-001")
+                .join(format!("{}.png", doc(&h).editor.project().name)),
+        )
+        .unwrap()
+        .into_rgba8();
         assert!(image.into_raw() == expected);
         let d = h.state_mut().doc.as_mut().unwrap();
         let ops = range::use_keys(d.editor.project(), id, false).unwrap();
@@ -298,7 +301,7 @@ fn motion_screen() {
     let make_state = || {
         egui_kittest::wgpu::create_render_state(setup(), egui_wgpu::RendererOptions::PREDICTABLE)
     };
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/motion");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/motion");
     fs::create_dir_all(&dir).unwrap();
     for (w, height) in [(1280., 800.), (960., 600.)] {
         let state = make_state();
@@ -721,7 +724,7 @@ fn motion_recording() {
     key(&mut h, Key::ArrowRight);
     assert_eq!(doc(&h).editor.project().workspace.time, 0.);
     click(&mut h, "値");
-    click(&mut h, "時間軸でキーを選ぶ");
+    click(&mut h, "タイムラインでキーを選ぶ");
     click(&mut h, "不透明度を今の値で固定して全キーを削除");
     assert!(doc(&h).editor.project().keys(&a).is_empty());
     ctrl(&mut h, Key::Z);
@@ -734,7 +737,7 @@ fn motion_path_screen() {
     let make_state = || {
         egui_kittest::wgpu::create_render_state(setup(), egui_wgpu::RendererOptions::PREDICTABLE)
     };
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/motion");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/motion");
     fs::create_dir_all(&dir).unwrap();
     for (w, height) in [(1280., 800.), (960., 600.)] {
         let state = make_state();
@@ -959,7 +962,7 @@ fn motion_beats_screen() {
     let make_state = || {
         egui_kittest::wgpu::create_render_state(setup(), egui_wgpu::RendererOptions::PREDICTABLE)
     };
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/motion");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/motion");
     fs::create_dir_all(&dir).unwrap();
     for (w, height) in [(1280., 800.), (960., 600.)] {
         let state = make_state();
@@ -1164,7 +1167,7 @@ fn motion_beat_drag_screen() {
     let make_state = || {
         egui_kittest::wgpu::create_render_state(setup(), egui_wgpu::RendererOptions::PREDICTABLE)
     };
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/motion");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/motion");
     fs::create_dir_all(&dir).unwrap();
     for (w, height) in [(1280., 800.), (960., 600.)] {
         let state = make_state();

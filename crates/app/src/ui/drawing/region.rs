@@ -45,8 +45,8 @@ impl Trial {
                 };
                 w.angle += angle(b) - angle(a);
             }
-            "斜め" => w.skew += dx / ry,
-            "遠近" => w.perspective = (w.perspective + dx / rx).clamp(-0.85, 0.85),
+            "傾ける" => w.skew += dx / ry,
+            "遠近変形" => w.perspective = (w.perspective + dx / rx).clamp(-0.85, 0.85),
             "曲げる" => {
                 let p = geo::sub(a, geo::add(self.center, w.shift));
                 let [u, v] = [0, 1].map(|i| (p[i] / self.r[i] + 1.).round().clamp(0., 2.) as usize);
@@ -79,7 +79,7 @@ fn polygon(size: (u32, u32), path: &[XY]) -> Region {
         if next % 2 == 1 { 255 } else { 0 }
     })
 }
-const WARPS: [&str; 6] = ["移す", "大きさ", "回す", "斜め", "遠近", "曲げる"];
+const WARPS: [&str; 6] = ["移す", "大きさ", "回す", "傾ける", "遠近変形", "曲げる"];
 impl Doc {
     pub(in crate::ui) fn region_scope(&self) -> Option<&'static str> {
         let area = &self.state.drawing.area;
@@ -418,10 +418,69 @@ impl Doc {
                 if a.shape == "近い色" {
                     ui.add(Slider::new(&mut a.tolerance, 0..=255).text("色の差"));
                 }
-                ui.horizontal_wrapped(|ui| {
-                    for op in COMBINE {
-                        if selected || !matches!(op, "引く" | "重なり") {
-                            ui.choose(&mut a.combine, op, op);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.;
+                    for (index, (op, label)) in COMBINE.into_iter().enumerate() {
+                        let r = ui
+                            .add_enabled(
+                                selected || index < 2,
+                                Button::new("")
+                                    .min_size(vec2(32., 28.))
+                                    .corner_radius(0)
+                                    .selected(a.combine == op),
+                            )
+                            .accessible_name(label)
+                            .on_hover_text(label)
+                            .on_disabled_hover_text(label);
+                        if r.clicked() {
+                            a.combine = op;
+                        }
+                        let ink = ui.visuals().text_color();
+                        let ink = if r.enabled() {
+                            ink
+                        } else {
+                            ink.gamma_multiply(0.4)
+                        };
+                        let center = r.rect.center();
+                        let first = Rect::from_center_size(center - vec2(3., 3.), Vec2::splat(12.));
+                        let second = first.translate(vec2(6., 6.));
+                        let painter = ui.painter();
+                        if index == 0 {
+                            painter.rect_filled(
+                                Rect::from_center_size(center, Vec2::splat(14.)),
+                                0.,
+                                ink,
+                            );
+                        } else {
+                            for rect in [first, second] {
+                                painter.rect_stroke(
+                                    rect,
+                                    0.,
+                                    Stroke::new(1., ink),
+                                    StrokeKind::Inside,
+                                );
+                            }
+                            match index {
+                                1 => {
+                                    painter.rect_filled(first, 0., ink);
+                                    painter.rect_filled(second, 0., ink);
+                                }
+                                2 => {
+                                    painter.rect_filled(
+                                        Rect::from_min_max(first.min, first.max - vec2(0., 6.)),
+                                        0.,
+                                        ink,
+                                    );
+                                    painter.rect_filled(
+                                        Rect::from_min_max(first.min, first.max - vec2(6., 0.)),
+                                        0.,
+                                        ink,
+                                    );
+                                }
+                                _ => {
+                                    painter.rect_filled(first.intersect(second), 0., ink);
+                                }
+                            }
                         }
                     }
                 });
@@ -431,7 +490,7 @@ impl Doc {
                         ui.label("選択範囲を囲み直してください。");
                     } else {
                         ui.horizontal_wrapped(|ui| {
-                            if raster && ui.button("中に描く").clicked() {
+                            if raster && ui.button("選択内に描く").clicked() {
                                 self.tool(Key::B)
                             }
                             if !can_mask {
@@ -445,7 +504,7 @@ impl Doc {
                                     .button(if restore {
                                         "隠した所を戻す"
                                     } else {
-                                        "中を隠す"
+                                        "選択内を隠す"
                                     })
                                     .clicked()
                                 {
@@ -478,7 +537,7 @@ impl Doc {
                         .button(if off {
                             "マスクを使う"
                         } else {
-                            "マスクを切る"
+                            "マスクを無効にする"
                         })
                         .clicked()
                 {
@@ -522,7 +581,7 @@ impl Doc {
         match action {
             LayerAction::Folder => "新しいフォルダ",
             LayerAction::Clip if l.clip => "切り抜きを解除",
-            LayerAction::Clip => "下の層で切り抜く",
+            LayerAction::Clip => "下のレイヤーで切り抜く",
             LayerAction::Mask if self.editor.selection.is_some() => "選択範囲をマスクで隠す",
             LayerAction::Mask if l.mask.is_none() => "マスク",
             LayerAction::Mask if l.values.get("mask_off") == Some(&Value::Bool(true)) => {
@@ -637,10 +696,11 @@ impl Doc {
         let layer = &self.displayed().layers()[self.displayed_index()];
         if self.editor.selection.is_some() && !self.state.drawing.area.outline.is_empty() {
             if layer.content == Content::Raster {
-                out.selected("中に描く", "選択範囲", |d| d.tool(Key::B));
+                out.selected("選択内に描く", "選択範囲", |d| d.tool(Key::B));
             }
             if matches!(layer.content, Content::Raster | Content::Vector(_)) {
-                for (restore, name) in [(false, "中を隠す"), (true, "隠した所を戻す")] {
+                for (restore, name) in [(false, "選択内を隠す"), (true, "隠した所を戻す")]
+                {
                     if restore && layer.mask.is_none() {
                         continue;
                     }
@@ -681,9 +741,9 @@ impl Doc {
                 }
             });
         }
-        for op in COMBINE {
+        for (op, label) in COMBINE {
             if self.editor.selection.is_some() || !matches!(op, "引く" | "重なり") {
-                out.run(&format!("選択範囲　{op}"), "selection", move |d| {
+                out.run(label, &format!("選択範囲 {op} selection"), move |d| {
                     d.state.drawing.area.combine = op
                 });
             }
@@ -713,7 +773,7 @@ impl Doc {
                 .find(|b| b.stage == l.stage && b.parent == l.parent);
             let below = below.filter(|b| matches!(b.content, Content::Raster | Content::Vector(_)));
             if let Some(b) = below
-                && pick("下の層と組にする", Mix::Button)
+                && pick("下のレイヤーとまとめる", Mix::Button)
             {
                 let folder = p.next_id(Kind::Layer);
                 let mut f = Layer::screen(folder.1, l.stage, "組".into(), Content::Folder);
@@ -847,7 +907,12 @@ const MODES: [(Blend, &str); 5] = [
 ];
 
 const SHAPES: [&str; 5] = ["矩形", "楕円", "自由", "多角形", "近い色"];
-const COMBINE: [&str; 4] = ["新しく", "足す", "引く", "重なり"];
+const COMBINE: [(&str, &str); 4] = [
+    ("新しく", "新しく選択"),
+    ("足す", "選択に追加"),
+    ("引く", "選択から除く"),
+    ("重なり", "重なりだけ選択"),
+];
 const EDGES: [&str; 4] = ["ぼかす", "広げる", "縮める", "反転"];
 enum Mix {
     Mode(bool),

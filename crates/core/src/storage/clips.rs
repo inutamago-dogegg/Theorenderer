@@ -216,19 +216,18 @@ pub fn caption<'a>(kind: &str, notes: impl Iterator<Item = &'a Item>) -> String 
         _ => "画像",
     }
     .to_owned();
-    let mut region = false;
     for note in notes {
         if let Some(Value::Text(category)) = note.values.get("category")
             && !category.is_empty()
-            && !caption.split('・').any(|v| v == category)
+            && !caption.split(['　', '・']).any(|v| v == category)
         {
-            caption.push('・');
+            caption.push(if caption.contains('　') {
+                '・'
+            } else {
+                '　'
+            });
             caption.push_str(category);
         }
-        region |= matches!(note.values.get("region"),Some(Value::Points(v)) if v.len()>=2);
-    }
-    if region {
-        caption.insert_str(0, "囲みあり　");
     }
     caption
 }

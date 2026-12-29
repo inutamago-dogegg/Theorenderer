@@ -98,9 +98,9 @@ impl View {
     pub(in crate::ui) fn menu(&mut self, ui: &mut Ui, motion_open: bool) {
         ui.menu_button(
             if self.mode().active() {
-                "眺める ●"
+                "絵を見直す ●"
             } else {
-                "眺める"
+                "絵を見直す"
             },
             |ui| {
                 ui.set_min_width(196.);

@@ -552,7 +552,7 @@ impl State {
     fn edit(&mut self, d: &mut Doc, ui: &mut Ui, id: Object, p: &Project, stage: Object) {
         let mut target = d.selection()[0];
         ui.horizontal_wrapped(|ui| {
-            ui.strong("案で変える");
+            ui.strong("案の対象");
             ComboBox::from_id_salt("target")
                 .selected_text(name(p, target))
                 .show_ui(ui, |ui| {
@@ -868,7 +868,7 @@ impl State {
         }
         let mut take = None;
         ui.horizontal_wrapped(|ui| {
-            ui.strong("変えた所");
+            ui.strong("変更点");
             let selected = !self.picks.is_empty();
             let label = if selected {
                 "選択した変更を採用"

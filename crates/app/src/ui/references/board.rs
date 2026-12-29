@@ -18,7 +18,7 @@ pub(super) fn swatch(d: &mut Doc, ui: &mut Ui, c: [f64; 4]) {
     let (rect, _) = ui.allocate_exact_size(vec2(30., 20.), Sense::hover());
     ui.painter()
         .rect_filled(rect, 3., Color32::from_rgb(r, g, b));
-    if ui.button("描画色に").clicked() {
+    if ui.button("この色で描く").clicked() {
         drawing_color(d, c)
     }
     let mats: Vec<_> = d.editor.project().items(K::Material).cloned().collect();
@@ -230,7 +230,19 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui, below: boo
     if s.compare == 2 {
         ui.horizontal(|ui| {
             ui.toggle_value(&mut s.hide_overlay, "資料を隠す");
-            ui.add(Slider::new(s.opacity.get_or_insert(135), 0..=255).text("濃さ"));
+            let opacity = s.opacity.get_or_insert(135);
+            let mut percent = f32::from(*opacity) * 100. / 255.;
+            if ui
+                .add(
+                    Slider::new(&mut percent, 0.0..=100.0)
+                        .suffix("%")
+                        .text("資料の不透明度")
+                        .fixed_decimals(0),
+                )
+                .changed()
+            {
+                *opacity = (percent * 255. / 100.).round() as u8;
+            }
         });
     }
     let mut outline = None;

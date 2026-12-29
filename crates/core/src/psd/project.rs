@@ -82,7 +82,7 @@ impl Prepared {
             .layers
             .iter()
             .position(|l| l.uid() == anchor && l.stage == stage)
-            .ok_or("取り込み先の層がありません。")?;
+            .ok_or("取り込み先のレイヤーがありません。")?;
         let ids: Vec<_> = next
             .layers
             .iter()
@@ -94,7 +94,7 @@ impl Prepared {
             .map(Layer::uid)
             .collect();
         if reload.is_some() && !ids.contains(&anchor) {
-            return Err("読み直す層がありません。");
+            return Err("読み直すレイヤーがありません。");
         }
         let blank = reload.is_none()
             && next.layers.iter().all(|l| match &l.content {

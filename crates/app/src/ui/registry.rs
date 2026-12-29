@@ -572,15 +572,19 @@ impl Doc {
         }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = if narrow { 1. } else { 2. };
-            ui.spacing_mut().button_padding.x = 1.;
+            ui.spacing_mut().button_padding.x = if narrow { 0. } else { 1. };
             let key = if narrow { 16. } else { 24. };
             ui.spacing_mut().interact_size = vec2(key, 24.);
-            if !narrow {
+            if narrow {
+                ui.style_mut().override_font_id = Some(FontId::proportional(11.));
+            } else {
                 ui.add_sized([40., 24.], Label::new(title).wrap());
             }
             // 軸の名前、記録のボタン、すき間を除いた残りを数値に使う。
             let gap = ui.spacing().item_spacing.x;
-            let cell = ((ui.available_width() + gap) / 3. - 9. - key - 3. * gap)
+            // 右端はスクロールバーと重ねない。
+            let room = ui.available_width() - ui.spacing().scroll.floating_width - 2.;
+            let cell = ((room + gap) / 3. - 9. - key - 3. * gap)
                 .floor()
                 .clamp(16., 70.);
             for (axis, row) in ["X", "Y", "Z"].into_iter().zip(rows) {
@@ -656,10 +660,7 @@ impl Doc {
             widgets::setting(ui, row.field.label, |ui, title| {
                 let axis = matches!(row.field.kind, Kind::Object | Kind::Light | Kind::Camera)
                     && scene::axis(row.field.name).is_some();
-                if row.ids.len() == 1
-                    && row.field.wire
-                    && matches!(row.value, Value::Number(_) | Value::Color(_))
-                {
+                if row.field.wire && matches!(row.value, Value::Number(_) | Value::Color(_)) {
                     title.context_menu(|ui| nodes::drive(self, ui, row));
                 }
                 let label = title.id;
@@ -672,7 +673,7 @@ impl Doc {
                             _ if self.state.motion.open && row.field.unit == "m" => 0.1,
                             (Kind::Layer, "spark_life" | "spark_drag") => 0.01,
                             (Kind::Sky, "fog") => 0.001,
-                            (Kind::EffectUse, "strength") => 0.01,
+                            (Kind::EffectUse, "strength" | "paintX" | "paintU" | "paintV") => 0.01,
                             (Kind::Material | Kind::Binding | Kind::Sky | Kind::Light, _) => 0.01,
                             _ => 1.,
                         };
@@ -856,15 +857,18 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     dragging: &mut bool,
 ) -> bool {
     let opacity = row.field.kind == Kind::Layer && row.field.name == "opacity";
+    let ratio = row.field.kind == Kind::Material && row.field.unit == "比率";
     let strength = row.field.kind == Kind::EffectUse && row.field.name == "strength";
     let original = x.to_f64();
     let compact = width < 46. && scene::axis(row.field.name).is_some();
     let mut drag = DragValue::new(x)
         .speed(speed)
-        .suffix(if opacity || strength {
+        .suffix(if opacity || ratio || strength {
             "%"
         } else if compact {
             ""
+        } else if row.field.name == "fog" {
+            " /m"
         } else {
             row.field.unit
         })
@@ -873,6 +877,10 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
         drag = drag
             .range(0.0..=1.)
             .custom_formatter(|v, _| format!("{:.0}", v * 100.));
+    } else if ratio {
+        drag = drag.custom_formatter(|v, _| format!("{:.0}", v * 100.));
+    } else if row.field.name == "fog" {
+        drag = drag.custom_formatter(|v, _| format!("{v:.3}"));
     } else if opacity {
         drag = drag.custom_formatter(|v, _| format!("{:.0}", v * 100. / 255.));
     }
@@ -893,7 +901,7 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     }
     // 先頭と同じ値を明示的に入力した場合も、残りの選択に反映する。
     let parsed = std::cell::Cell::new(false);
-    if mixed || opacity || strength {
+    if mixed || opacity || ratio || strength {
         drag = drag.custom_parser(|s| {
             let n = s
                 .trim()
@@ -904,7 +912,13 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
                 .ok()
                 .filter(|n| n.is_finite())?;
             parsed.set(mixed);
-            Some(if strength {
+            Some(if ratio {
+                if !mixed && n == (original * 100.).round() {
+                    original
+                } else {
+                    n / 100.
+                }
+            } else if strength {
                 n / 100.
             } else if !opacity {
                 n
@@ -932,10 +946,7 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     } else {
         r
     };
-    if row.ids.len() == 1
-        && row.field.wire
-        && matches!(row.value, Value::Number(_) | Value::Color(_))
-    {
+    if row.field.wire && matches!(row.value, Value::Number(_) | Value::Color(_)) {
         r.context_menu(|ui| nodes::drive(doc, ui, row));
     }
     *dragging |= r.dragged() || r.has_focus();
@@ -1038,7 +1049,9 @@ impl Doc {
             {
                 continue;
             }
-            let name = if id == "canvas" {
+            let name = if id == "canvas" && self.screen_id() == "past" {
+                "比較を閉じる"
+            } else if id == "canvas" {
                 "作品に戻る"
             } else {
                 name

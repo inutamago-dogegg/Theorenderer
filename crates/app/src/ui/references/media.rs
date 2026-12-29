@@ -90,8 +90,7 @@ fn import(d: &mut Doc, path: PathBuf) {
         }
         Some(incoming::Kind::Folder) => receive(d, input, Pos2::ZERO),
         _ => {
-            d.state.references.message =
-                "開けない形式です。画像、動画、曲を選んでください。記録は残っています。".into()
+            d.state.references.message = "開けない形式です。画像、動画、曲を選んでください。".into()
         }
     }
 }
@@ -497,10 +496,10 @@ pub(super) fn poll(d: &mut Doc, ui: &Ui) {
         }
         Some(Loaded::Mismatch) => {
             d.state.references.message =
-                "写しと内容が違います。記録は残っています。同じ原本を選んでください。".into()
+                "写しと内容が違います。同じ原本を選んでください。".into()
         }
         _ => d.state.references.message =
-            "取り込めませんでした。画像や動画の場所と内容を確認してください。記録は残っています。"
+            "取り込めませんでした。画像や動画の場所と内容を確認してください。"
                 .into(),
     }
 }
@@ -574,7 +573,7 @@ pub(super) fn original(d: &Doc, s: &mut State, i: &Item, ui: &mut Ui) {
         s.pending.push_back(sequence(progress, p.into()));
     }
     if !Path::new(p).is_file() {
-        ui.label("原本が見つかりません。写しと記録は残っています。");
+        ui.label("原本が見つかりません。");
     }
 
     if ui.button("原本を選び直す").on_hover_text(p).clicked() {
@@ -590,8 +589,7 @@ pub(super) fn original(d: &Doc, s: &mut State, i: &Item, ui: &mut Ui) {
             .map(|k| d.editor.project().asset_file(k).cloned())
             .collect::<Result<Vec<_>, _>>()
         else {
-            s.message =
-                "写しを確認できません。記録は残っています。作品の素材を確認してください。".into();
+            s.message = "写しを確認できません。作品の素材を確認してください。".into();
             return;
         };
         s.pending.push_back(thread::spawn(move || {
@@ -790,8 +788,7 @@ pub(super) fn update(d: &Doc, s: &mut State, i: &Item, ui: &Ui) {
                 s.message = if error.kind() == io::ErrorKind::Unsupported {
                     error.to_string()
                 } else {
-                    "写しを開けません。記録は残っています。ファイルの形式を確認してください。"
-                        .into()
+                    "写しを開けません。ファイルの形式を確認してください。".into()
                 };
                 s.step = 2;
             }
@@ -831,8 +828,7 @@ pub(super) fn update(d: &Doc, s: &mut State, i: &Item, ui: &Ui) {
         if paths.is_empty() || paths.len() != ids.len() {
             s.play = false;
             s.step = 2;
-            s.message =
-                "写しが見つかりません。記録は残っています。作品の素材を確認してください。".into();
+            s.message = "写しが見つかりません。作品の素材を確認してください。".into();
             return;
         }
         let kind = text(i, "type").to_owned();

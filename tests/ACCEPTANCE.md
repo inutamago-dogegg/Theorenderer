@@ -230,3 +230,7 @@ scene.rs で新しい3Dの層を線の後ろに入れる。draw_over_new_ball_an
 ## GLBの動きを重ねる
 
 walk_crossfade_and_wave_export は自作の腰と手の骨で、歩きからのつなぎ、上段への移動、強さの変更と取り消し、同じ時刻のPNG書き出しを照合する。画面は1280×800と860×600で target/motion-mix に保存する。未実行。
+
+### 103・104 手書きの式（未実行）
+
+数式ノードの試し描きと計算の棚を使う。bad_edit_shows_the_line_and_keeps_the_previous_picture で誤入力、paint_from_blank_to_shelf_reopen_and_export で棚から取り出した式の取り消し、再開とPNG、paint_shelf_screens で棚から物への適用を確認する。

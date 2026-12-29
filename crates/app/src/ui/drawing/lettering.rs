@@ -69,7 +69,7 @@ pub(in crate::ui) fn place_photo_asset(
 ) {
     let p = d.editor.project();
     let Some(index) = p.layers().iter().position(|l| l.uid() == anchor) else {
-        d.error = "置き先の層を選び直してください。".into();
+        d.error = "置き先のレイヤーを選び直してください。".into();
         return;
     };
     let size = p.size();
@@ -162,6 +162,7 @@ fn number(ui: &mut Ui, v: &mut Values, (k, label, default, range): NumberField) 
         let r = ui.add(crate::ui::widgets::number(
             label,
             DragValue::new(&mut n)
+                .max_decimals(if k == "saturation" { 2 } else { 1 })
                 .speed(if k == "saturation" { 0.01 } else { 0.5 })
                 .range(range),
         ));
@@ -438,7 +439,10 @@ fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
     ] {
         let mut n = num(&part, k, 0.);
         crate::ui::widgets::setting(ui, label, |ui, _| {
-            let mut drag = DragValue::new(&mut n).speed(0.5).range(limits);
+            let mut drag = DragValue::new(&mut n)
+                .max_decimals(1)
+                .speed(0.5)
+                .range(limits);
             if mixed.contains(k) {
                 drag = drag.custom_formatter(|_, _| "—".into());
             }
@@ -596,7 +600,6 @@ fn paint_range(
     }
 }
 impl Doc {
-    #[cfg(test)]
     pub(in crate::ui) fn selected_letters(&self) -> Option<[f64; 2]> {
         let id = self.editor.project().layers()[self.selected_index()].id;
         self.state
@@ -713,15 +716,6 @@ impl Doc {
             place(self, incoming::Input::File(path), Pos2::ZERO);
         }
     }
-    fn swap_letter_axes(&mut self) {
-        match self.editor.swap_canvas_axes() {
-            Ok(()) => {
-                self.fit();
-                self.changed();
-            }
-            Err(e) => self.error = e.into(),
-        }
-    }
     pub(in crate::ui) fn letter_choices(&self, out: &mut commands::Choices) {
         let l = &self.editor.project().layers()[self.selected_index()];
         if l.fixed || !matches!(l.content, Content::Text | Content::Image) {
@@ -739,12 +733,14 @@ impl Doc {
                     "作品を横長にする"
                 },
                 "縦横",
-                Doc::swap_letter_axes,
+                Doc::swap_axes,
             );
         }
-        out.edit("留める位置", "左右 上下 中央", |d, ui, _| {
-            d.letter_settings(ui)
-        });
+        out.edit(
+            "画面の基準位置",
+            "留める 左右 上下 中央",
+            |d, ui, _| d.letter_settings(ui),
+        );
         let range = self
             .state
             .drawing
@@ -893,7 +889,6 @@ impl Doc {
         }
         let mut v = old.clone();
         let mut edit = false;
-        let mut swap = false;
         let selection = self
             .state
             .drawing
@@ -928,7 +923,7 @@ impl Doc {
                 if layer.parent.is_some() {
                     return;
                 }
-                ui.label("画面のどこに留める？");
+                ui.label("画面の基準位置");
                 let mut pin = pair(&v, "pin");
                 let before = pin;
                 for (i, names) in [["左", "中央", "右"], ["上", "中央", "下"]]
@@ -940,15 +935,6 @@ impl Doc {
                             ui.choose(&mut pin[i], j as f64 / 2., label);
                         }
                     });
-                }
-                if size.0 != size.1 {
-                    swap = ui
-                        .button(if size.0 > size.1 {
-                            "作品を縦長にする"
-                        } else {
-                            "作品を横長にする"
-                        })
-                        .clicked();
                 }
                 if before != pin {
                     let point = art::origin(&v, size);
@@ -977,9 +963,6 @@ impl Doc {
         }
         if v != old && self.editing_letters() {
             self.finish_letters();
-        }
-        if swap {
-            self.swap_letter_axes();
         }
         if edit {
             self.draw_tool("文字");
