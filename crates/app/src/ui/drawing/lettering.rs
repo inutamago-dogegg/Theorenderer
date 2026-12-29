@@ -804,6 +804,7 @@ impl Doc {
             .range
             .filter(|(n, _)| *n == layer.id)
             .map(|(_, r)| r);
+        let arranged = old.get("pattern").and_then(|v| v.id()).is_some();
         let max = ui.available_height();
         let panel = ScrollArea::vertical()
             .id_salt(("letter", id.1))
@@ -814,7 +815,8 @@ impl Doc {
                     ui.disable();
                 }
                 if is_text {
-                    if pending.is_none() {
+                    // 並べた文字は、並べ方の欄に同じボタンがある。
+                    if pending.is_none() && !arranged {
                         edit = ui.button("文字を打ち替える").clicked();
                     }
                     format_text(ui, &mut v, selection);

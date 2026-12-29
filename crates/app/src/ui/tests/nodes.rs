@@ -499,7 +499,9 @@ mod arrangement {
                 reveal(&mut h, name, bounds);
                 click(&mut h, name);
             }
-            ctrl(&mut h, Key::A);
+            // egui の全選択は command フラグを見る。
+            h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+            h.run_steps(4);
             h.event(Event::Text("夜の海へ".into()));
             h.step();
             click(&mut h, "円");
