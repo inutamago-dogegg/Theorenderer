@@ -307,8 +307,10 @@ impl Project {
             }
             Op::Clear(a) => {
                 ensure(
-                    matches!(a.0.0, Kind::Binding | Kind::EffectUse)
-                        && fields::inherit(self.item(a.0)?, &a.1).is_some(),
+                    (matches!(a.0.0, Kind::Binding | Kind::EffectUse)
+                        && fields::inherit(self.item(a.0)?, &a.1).is_some())
+                        || (a.0.0 == Kind::Node
+                            && matches!(a.1.as_str(), "fixedRange" | "fixedSource")),
                 )?;
                 self.item_mut(a.0)?.values.remove(&a.1);
             }
@@ -413,7 +415,7 @@ impl Project {
                     && p.read_value(a)
                         .is_ok_and(|old| std::mem::discriminant(v) != std::mem::discriminant(&old)))
                 && a.1 != "fixed"
-                && !(id.0 == Kind::Node && a.1 == "source")
+                && !(id.0 == Kind::Node && matches!(a.1.as_str(), "source" | "fixedSource"))
             {
                 dirty.push(a.clone());
             } else {
