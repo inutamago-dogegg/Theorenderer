@@ -238,6 +238,12 @@ impl PanelState {
     pub(super) fn cleanup(&mut self) {
         self.cleanup = true;
     }
+    #[cfg(all(windows, feature = "replay"))]
+    pub(super) fn walk_settings(&self, movie: bool) -> Option<((u32, u32), u32, u32)> {
+        let o = self.options?;
+        let kind = if movie { Kind::Movie } else { Kind::Still };
+        (o.kind == kind && (!movie || o.start == 0.)).then_some((o.size, o.fps, o.count().ok()?))
+    }
     pub fn label(&self) -> &'static str {
         match self.job.as_ref().map(|j| &j.result) {
             Some(None) => "書き出し中",
@@ -536,7 +542,9 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                     let opt = state.options.get_or_insert_with(|| Options::new(p));
                     row(ui, "種類", |ui| {
                         for (kind, label, _) in FORMATS.into_iter().rev() {
-                            ui.choose(&mut opt.kind, kind, label);
+                            let _format = ui.choose(&mut opt.kind, kind, label);
+                            #[cfg(feature = "replay")]
+                            crate::ui::replay::mark(label, &_format);
                         }
                     });
                     if opt.kind != Kind::Still {

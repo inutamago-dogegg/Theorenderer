@@ -339,7 +339,10 @@ pub(in crate::ui) fn shape_settings(d: &mut Doc, ui: &mut Ui, id: Obj) {
     let node = generator.unwrap_or_else(|| d.editor.project().next_id(Kind::Node));
 
     let active = d.state.nodes.faces == Some(id);
-    if ui.choice(active, "面を押し出す").clicked() {
+    let push = ui.choice(active, "面を押し出す");
+    #[cfg(feature = "replay")]
+    crate::ui::replay::mark("面を押し出す", &push);
+    if push.clicked() {
         if active {
             end_faces(d)
         } else {

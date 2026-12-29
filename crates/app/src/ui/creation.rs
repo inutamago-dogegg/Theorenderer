@@ -392,6 +392,8 @@ impl Studio {
                 ("動画", 1280, 720),
             ] {
                 let (rect, hit) = ui.allocate_exact_size(vec2(74., 64.), Sense::click());
+                #[cfg(feature = "replay")]
+                crate::ui::replay::mark(name, &hit);
                 hit.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
                 let selected = current == (w, h);
                 if hit.hovered() || hit.has_focus() {

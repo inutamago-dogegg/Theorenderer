@@ -1813,6 +1813,10 @@ impl TabViewer for Doc {
             self.beside.request(_t);
         }
         #[cfg(feature = "replay")]
+        if *_t == Tab::Settings {
+            replay::mark("設定", r);
+        }
+        #[cfg(feature = "replay")]
         if *_t == Tab::Tools {
             replay::mark("tools-tab", r);
         }
