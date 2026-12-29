@@ -13,6 +13,7 @@ use crate::ui::widgets::Choices as _;
 pub(super) use brushes::wheel;
 mod canal;
 mod cels;
+pub(super) mod face;
 mod parts;
 pub(super) fn register(r: &mut Registry) {
     r.sample(registry::Sample {
@@ -92,6 +93,7 @@ use theo_core::{
 };
 #[derive(Default)]
 pub(super) struct State {
+    pub surface: face::Surface,
     caption: Option<cels::Caption>,
     caption_drafts: Vec<cels::Caption>,
     area: region::Area,
@@ -505,7 +507,7 @@ impl Doc {
             })
     }
     pub(super) fn drawing_properties(&mut self, ui: &mut Ui) -> bool {
-        if self.entering_title() {
+        if self.face_properties(ui) || self.entering_title() {
             return true;
         }
         let layer = &self.displayed().layers()[self.selected_index()];

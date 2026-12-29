@@ -33,6 +33,7 @@ impl Doc {
             return;
         }
         ui.separator();
+        self.face_controls(ui);
         if !self.editor.project().workspace.brush.erase {
             self.brush_menu(ui);
             let brush = &self.editor.project().workspace.brush;
@@ -52,6 +53,16 @@ impl Doc {
             .dot_size(p.size())
             .is_some()
             && matches!(self.state.drawing.mode, "" | "grid");
+        let surface = &self.state.drawing.surface;
+        let max_width = if surface.object.is_some()
+            && surface.enabled
+            && self.state.drawing.mode.is_empty()
+            && !p.workspace.brush.erase
+        {
+            256.
+        } else {
+            500.
+        };
         let b = &mut self.editor.workspace().brush;
         let before = (b.diameter, b.opacity);
         // 筆と色のボタンは配置済み。見出しと数値欄を除いた残りを二等分する。
@@ -68,7 +79,7 @@ impl Doc {
             let diameter = ui.label(name);
             let size = tool_slider(
                 ui,
-                Slider::new(&mut b.diameter, 1.0..=500.0)
+                Slider::new(&mut b.diameter, 1.0..=max_width)
                     .logarithmic(true)
                     .suffix(" px"),
             )

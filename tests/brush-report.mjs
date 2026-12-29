@@ -55,12 +55,12 @@ const labels={frameInterval:"入力コマ間隔",display:'入力→表示指示'
 const phases={first:'最初の点',move:'描画中',early:'前半',late:'後半',release:'離した時',after:'離した後'};
 const fmt=x=>Number.isFinite(x)?x.toFixed(2):'—';
 
-export const conditionCount=20;
+export const conditionCount=21;
 
 const branches={reuse:'そのまま使う',tiles:'変わったタイルだけ',full:'全部'};
 
 export function report(dir,begin,reason,commit,optLevel,{short=false,plain=false,mode=''}={}){
- const totalRuns=short?5:conditionCount*3;
+ const totalRuns=short?6:conditionCount*3;
  const end=cpu();
  const cpuPercent=begin&&end&&end.total>begin.total?100*(1-(end.idle-begin.idle)/(end.total-begin.total)):null;
  const runs=[];
@@ -102,7 +102,7 @@ export function report(dir,begin,reason,commit,optLevel,{short=false,plain=false
  else lines.push('重ね直しは region の更新、送信はタイル転送と命令作成とsubmitの合計、合成GPUは合成命令の送信直前から完了通知まで（キュー待ちを含む）。変更数は送り直したタイルの位置数。合成なしは空欄。');
  for(const group of Map.groupBy(runs,r=>r.condition).values()){
   const r=group[0];
-  const name=r.width+'×'+r.height+' ／ '+r.layers+'層 ／ '+r.diameter+'px ／ '+(r.actual?'等倍':'全体')+' ／ '+r.batch+'点'+(r.masked?' ／ 切り抜き・マスクあり':'');
+  const name=r.width+'×'+r.height+' ／ '+r.layers+'層 ／ '+r.diameter+'px ／ '+(r.actual?'等倍':'全体')+' ／ '+r.batch+'点'+(r.surface?' ／ 物に描く':'')+(r.masked?' ／ 切り抜き・マスクあり':'');
   const rows=group.map(observations);
   const frames=group.flatMap(g=>g.frames);
   const occluded=frames.filter(f=>f.status===2||f.hidden).length;

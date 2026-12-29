@@ -150,7 +150,7 @@ Windows x64 10.0.26300、NVIDIA GeForce RTX 4080 SUPER、Direct3D 12、eframe 0.
 大きな絵で線が筆先についてくるか、測る処理が遅れを増やすかを比べる。窓を隠さず、ほかの負荷と表示条件をそろえる。通常の通し試験には含めない。
 
 1. `node tests/replay.mjs brush build` で表示の記録を入れた版と入れない版を順に作る。起動はしない。同じcommitの実行ファイルは再利用する。未コミットの変更後は build をやり直す。測定時に必要な版がなければ起動前に作る。
-2. `node tests/replay.mjs brush short`、`brush short plain`、`brush short poll` で同じ5本を比べる。3840×2160の8層で200px全体、200px等倍、12px等倍、500px全体、切り抜きとマスクありの200px全体の順。上限10分。`brush` と `brush plain` は20条件を3巡し、上限25分。
+2. `node tests/replay.mjs brush short`、`brush short plain`、`brush short poll` で同じ6本を比べる。3840×2160の8層で200px全体、200px等倍、12px等倍、500px全体、切り抜きとマスクありの200px全体、1920×1080の箱に12pxで描く順。上限10分。`brush` と `brush plain` は21条件を3巡し、上限25分。
 3. `target/replay/run-*` の brush.md と brush.json で、入力を受けるコマから次のコマまでの間隔を比べる。plain は入力時刻と間隔だけを測る。通常はコマごとに一度、poll は別スレッドで1msごとに、待たずに完了を確認する。GPU完了は通知までの時間で、画面が光った時刻は測れない。途中で止まった線は partial に分け、未着の通知は空欄とする。
 
 全体と等倍では、入力の間隔、中心からの筆先の位置（作品の画素）、その入力を含む合成の変更位置数を見比べる。変更位置は層をまたいで一度、転送は write_texture ごとに数える。重ね直しは region で合成した延べ枚数で、同じコマで同じ位置を再度重ねた分も別に数える。dispatch は画面合成の計算命令の回数。命令作成には転送と submit 以外の差分判定や bind group 作成も含む。Windows ではコマ間隔から描画スレッドのCPU時間を引くと、実行されていなかった時間の目安になる。プロセスのCPU時間は全スレッドの合計で、間隔を超えることがある。

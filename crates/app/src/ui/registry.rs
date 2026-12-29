@@ -204,6 +204,11 @@ impl Doc {
             self.cancel_preview();
             self.state.screen = None;
             self.state.scene.previous = std::mem::take(&mut self.state.selection);
+            let target = match self.state.scene.previous.as_slice() {
+                [id] => Some(*id),
+                _ => None,
+            };
+            self.face_target(target);
             if let Some(i) = self.displayed().layers().iter().position(|l| {
                 l.content == theo_core::Content::Scene3D
                     && l.stage == self.displayed().selected_stage()
@@ -222,6 +227,7 @@ impl Doc {
                             ) && l.stage == p.selected_stage()
                                 && l.visible
                                 && !l.fixed
+                                && !drawing::face::backing(p, l)
                         })
                         .min_by_key(|l| resume != Some((scene, l.id)))
                         .map(|l| l.id);
@@ -241,6 +247,7 @@ impl Doc {
         }
         self.cancel_preview();
         let mut seen = std::collections::BTreeSet::new();
+        self.face_target(None);
         self.state.selection = ids.into_iter().filter(|id| seen.insert(*id)).collect();
         if let Some(Item(Kind::Layer, id)) = self.state.selection.first().copied()
             && self.editor.project().layers().iter().any(|l| l.id == id)
