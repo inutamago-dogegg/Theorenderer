@@ -754,6 +754,7 @@ fn drawing_dot_caption_flash_images() {
         capture(&mut h, "outside");
         click(&mut h, "絵の先頭コマに戻る");
         save_for_reopen(&mut h);
+        drain(&h);
         h.render()
             .unwrap()
             .save(dir.join(format!("{name}.png")))

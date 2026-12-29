@@ -31,3 +31,14 @@ test('時間切れの前に保存した結果を読めて、次の条件も測�
  assert.deepEqual(read().map(c=>c.summary?.interval.median),[4,undefined,6]);
  assert.match(fs.readFileSync(path.join(dir,'brush.md'),'utf8'),/時間切れ/);
 });
+
+test('短い測定の表で遅いコマの95%点と最大を区別できる',async t=>{
+ fs.mkdirSync('target',{recursive:true});
+ const dir=fs.mkdtempSync('target/brush-series-');
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const frames=Array.from({length:20},(_,i)=>({interval:20-i}));
+ await series(dir,[1],async condition=>({condition,frames}),{mode:'short'});
+ const table=fs.readFileSync(path.join(dir,'brush.md'),'utf8');
+ assert.ok(table.includes('|中央値|95%点|最大|'));
+ assert.ok(table.includes('|コマ間隔|20|10.50|19.00|20.00|'));
+});

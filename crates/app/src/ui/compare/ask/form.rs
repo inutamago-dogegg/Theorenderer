@@ -394,6 +394,8 @@ impl Ask {
             .accessible_name(question);
         #[cfg(feature = "replay")]
         crate::ui::replay::mark("依頼文", &input);
+        #[cfg(feature = "replay")]
+        crate::ui::replay::field("依頼", &input, &self.words);
         if !self.input_focused {
             self.input_focused = true;
             input.request_focus();

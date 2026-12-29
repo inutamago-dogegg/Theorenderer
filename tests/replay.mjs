@@ -17,68 +17,72 @@ if(brush&&args[1]==='list'){console.log(names.join('\n'));process.exit(0)}
 const mode=args.slice(1).filter(a=>!names.includes(a)).join(' ');
 const short=mode.startsWith('short');
 const plain=mode.endsWith('plain');
-if((brush?!['','build','plain','short','short plain','short poll'].includes(mode):args.length>1) || (args.length && !brush && !features.includes(selected))){
- throw Error('機能を一つ指定してください。'+features.join(', ')+', brush または F1〜F6');
+if((brush?!['','build','plain','short','short plain','short poll'].includes(mode):args.length>1) || (args.length && !brush && selected!=='input' && !features.includes(selected))){
+ throw Error('機能を一つ指定してください。'+features.join(', ')+', input, brush または F1〜F6');
 }
+if(selected==='input' && process.platform!=='win32') throw Error('入力試験には Windows が必要です');
 fs.mkdirSync('target/replay',{recursive:true});
 const root=fs.mkdtempSync(path.resolve('target/replay/run-'));
-console.log(brush?path.relative(process.cwd(),root):root);
-const buildEnv={...process.env,TEMP:root,TMP:root,APPDATA:root,LOCALAPPDATA:root,
- THEORENDERER_SHELF:path.join(root,'clips'),THEORENDERER_KEYS:path.join(root,'Theo'),THEORENDERER_CONFIG:path.join(root,'config'),THEORENDERER_PROJECTS:path.join(root,'projects')};
-delete buildEnv.THEORENDERER_WARP;
-delete buildEnv.THEORENDERER_REPLAY_PENDING;
+const measured=brush||selected==='input';
 const exe=path.join(root,'theorenderer.exe');
-const commit=brush?execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8',windowsHide:true}).trim():'';
-const cache=path.resolve('target/replay',commit+'-timing-v2');
+const buildDir=path.resolve('target/replay/build');
+let start;
+try {
+ if(!measured) console.log(root);
+ fs.mkdirSync(buildDir,{recursive:true});
+ const optLevel=compile(plain);
+ if(mode!=='build') await replay(optLevel);
+}finally{
+ if(measured) fs.rmSync(root,{recursive:true,force:true,maxRetries:5});
+}
+
 function compile(bare){
+ // Cargo に渡す場所を、実行ごとに変わる保存先から切り離す。
+ const env={...process.env,TEMP:buildDir,TMP:buildDir,APPDATA:buildDir,LOCALAPPDATA:buildDir};
  const output=execFileSync('cargo',['build','--release','--offline','--locked','--features',bare?'brush-plain':'replay',
-  '--message-format=json-render-diagnostics',...(brush&&!bare?brushBuild(root):[])],
-  {env:buildEnv,stdio:['ignore','pipe','inherit'],encoding:'utf8',maxBuffer:32*1024*1024,windowsHide:true});
+  '--message-format=json-render-diagnostics',...(measured&&!bare?brushBuild(buildDir):[])],
+  {env,stdio:['ignore','pipe','inherit'],encoding:'utf8',maxBuffer:32*1024*1024,windowsHide:true});
  const artifact=output.trim().split('\n').map(line=>JSON.parse(line))
   .find(m=>m.reason==='compiler-artifact' && m.target.name==='theorenderer' && m.executable);
  if(!artifact) throw Error('実行ファイルが見つかりません');
- const dest=brush?path.join(cache,bare?'plain.exe':'hook.exe'):exe;
- fs.copyFileSync(artifact.executable,dest);
- if(brush) fs.writeFileSync(dest+'.json',JSON.stringify(artifact.profile));
+ fs.copyFileSync(artifact.executable,exe);
+ return artifact.profile.opt_level;
 }
-let optLevel;
-if(brush){
- fs.mkdirSync(cache,{recursive:true});
- if(mode==='build'){
-  compile(false);
-  compile(true);
-  process.exit(0);
- }
- const source=path.join(cache,plain?'plain.exe':'hook.exe');
- if(!fs.existsSync(source)||!fs.existsSync(source+'.json')) compile(plain);
- fs.copyFileSync(source,exe);
- optLevel=JSON.parse(fs.readFileSync(source+'.json','utf8')).opt_level;
+
+async function replay(optLevel){
+ const buildEnv={...process.env,TEMP:root,TMP:root,APPDATA:root,LOCALAPPDATA:root};
+ delete buildEnv.THEORENDERER_WARP;
+ delete buildEnv.THEORENDERER_REPLAY_PENDING;
  delete buildEnv.BRUSH_POLL;
+ delete buildEnv.BRUSH_SHORT;
+ if(short) buildEnv.BRUSH_SHORT='1';
  if(mode==='short poll') buildEnv.BRUSH_POLL='1';
-}else compile(false);
-if(!fs.readFileSync(exe).includes('THEORENDERER_REPLAY'))throw Error('replay feature missing');
-const start=Date.now();
-if(brush){
- const ids=requested.length?[...new Set(requested.map(n=>names.indexOf(n)))]:short?[1,4,3,2,19,20]:names.map((_,i)=>i);
- const failed=await series(root,ids,async id=>{
-  const dir=path.join(root,names[id]);
-  fs.mkdirSync(path.join(dir,'projects'),{recursive:true});
-  await run(dir,{...environment(dir),BRUSH_CONDITION:String(id)},'brush');
-  const trial=JSON.parse(fs.readFileSync(path.join(dir,'trial-0.json'),'utf8'));
-  trial.warp=fs.readFileSync(path.join(dir,'brush-warp'),'utf8')==='true';
-  return trial;
- },{commit,optLevel,plain,mode});
- if(failed.length){console.error('未完了',failed.join(', '));process.exitCode=1}
-}else for(const feature of selected?[selected]:features){
- const dir=feature==='p0'?root:path.join(root,feature);
- fs.mkdirSync(dir,{recursive:true});
- await run(dir,environment(dir),feature);
+ if(!fs.readFileSync(exe).includes('THEORENDERER_REPLAY'))throw Error('replay feature missing');
+ start=Date.now();
+ if(brush){
+  const ids=requested.length?[...new Set(requested.map(n=>names.indexOf(n)))]:short?[1,4,3,2,19,20]:names.map((_,i)=>i);
+  const failed=await series(root,ids,async id=>{
+   const dir=path.join(root,names[id]);
+   fs.mkdirSync(path.join(dir,'projects'),{recursive:true});
+   await run(dir,{...environment(dir),BRUSH_CONDITION:String(id)},'brush');
+   const trial=JSON.parse(fs.readFileSync(path.join(dir,'trial-0.json'),'utf8'));
+   trial.warp=fs.readFileSync(path.join(dir,'brush-warp'),'utf8')==='true';
+   return trial;
+  },{optLevel,plain,mode});
+  console.log(fs.readFileSync(path.join(root,'brush.md'),'utf8'));
+  if(failed.length){console.error('未完了',failed.join(', '));process.exitCode=1}
+ }else for(const feature of selected?[selected]:features){
+  const dir=feature==='p0'?root:path.join(root,feature);
+  fs.mkdirSync(dir,{recursive:true});
+  await run(dir,environment(dir),feature);
+ }
+ function environment(dir){
+  return {...buildEnv,THEORENDERER_SHELF:path.join(dir,'clips'),THEORENDERER_KEYS:path.join(dir,'Theo'),
+   THEORENDERER_CONFIG:path.join(dir,'config'),THEORENDERER_PROJECTS:path.join(dir,'projects')};
+ }
+ if(measured) console.log('合計',Date.now()-start,'ms');
+ else fs.writeFileSync(path.join(root,'elapsed-ms'),String(Date.now()-start));
 }
-function environment(dir){
- return {...buildEnv,THEORENDERER_SHELF:path.join(dir,'clips'),THEORENDERER_KEYS:path.join(dir,'Theo'),
-  THEORENDERER_CONFIG:path.join(dir,'config'),THEORENDERER_PROJECTS:path.join(dir,'projects')};
-}
-fs.writeFileSync(path.join(root,'elapsed-ms'),String(Date.now()-start));
 
 async function run(root,env,feature){
  // 入力キューの処理中は step が変わらない。Run::tick の60秒判定と終了処理を待つ。
@@ -87,28 +91,52 @@ async function run(root,env,feature){
  for(const phase of p0?['edit','saved','pending','final']:[feature]){
   const file=s=>path.join(root,phase+'-'+s);
   const kill=['saved','pending'].includes(phase);
+  if(phase==='input') console.log(Date.now(),'ms UTC 起動');
   const child=spawn(exe,[],{cwd:root,env:{...env,THEORENDERER_REPLAY:root,REPLAY_PHASE:phase,
   ...(phase==='pending'?{THEORENDERER_REPLAY_PENDING:path.join(root,'publishing')}:{})},stdio:['ignore','inherit','inherit']});
   const exit=new Promise(resolve=>{child.once('error',()=>resolve(-1));child.once('exit',resolve)});
-  // 初期化は60秒。ドラッグ中は入力を送り終えるまで操作記録が変わらない。
-  // Run::tick の60秒の判定とエラー記録を待ち、応答がない場合だけ外から止める。
-  let step='',deadline=performance.now()+60000,killed=false;
-  while(child.pid&&child.exitCode===null&&child.signalCode===null){
-   if((!brush||!step.includes(' / '))&&fs.existsSync(file('step'))){
-    const next=fs.readFileSync(file('step'),'utf8');
-    if(next&&step!==next){step=next;deadline=performance.now()+(brush?60000:stepTimeoutMs);console.log(phase,step)}
+  try {
+   const startupTimeoutMs=phase==='input'?180_000:60_000;
+   // ドラッグ中は入力を送り終えるまで操作記録が変わらない。
+   // Run::tick の60秒の判定とエラー記録を待ち、応答がない場合だけ外から止める。
+   let step='',deadline=performance.now()+startupTimeoutMs,killed=false;
+   while(child.pid&&child.exitCode===null&&child.signalCode===null){
+    if((!brush||!step.includes(' / '))&&fs.existsSync(file('step'))){
+     const next=fs.readFileSync(file('step'),'utf8');
+     if(next&&step!==next){
+      step=next;
+      deadline=performance.now()+(brush?60000:stepTimeoutMs);
+      console.log(phase,step);
+     }
+    }
+    if(kill&&fs.existsSync(file('kill'))){killed=child.kill();break}
+    if(brush&&performance.now()>deadline){
+     child.kill();await exit;
+     throw Object.assign(Error('timeout'),{code:'TIMEOUT'});
+    }
+    if(phase==='input'&&step==='試験窓が前面になるのを待機中'&&performance.now()>deadline){
+     throw Error('試験窓を前面に出せませんでした。ほかの窓が前にないか確認してください。');
+    }
+    if(!brush&&performance.now()>deadline){child.kill();await exit;throw Error(phase+' timeout '+(step||'最初の操作記録を待機中'))}
+    await sleep(20);
    }
-   if(kill&&fs.existsSync(file('kill'))){killed=child.kill();break}
-   if(brush&&performance.now()>deadline){
-    child.kill();await exit;
-    throw Object.assign(Error('timeout'),{code:'TIMEOUT'});
+   const code=await exit;
+   if(measured&&fs.existsSync(path.join(root,'panic.txt'))){
+    throw Error(phase+' '+fs.readFileSync(path.join(root,'panic.txt'),'utf8'));
    }
-   if(!brush&&performance.now()>deadline){child.kill();await exit;throw Error(phase+' timeout '+(step||'最初の操作記録を待機中'))}
-   await sleep(20);
+   if(kill?!killed:code!==0||!fs.existsSync(file('close')))throw Error(phase+' '+step+' exit '+code);
+   console.log(phase,fs.readFileSync(file('gpu'),'utf8'),Date.now()-start,'ms');
+  } finally {
+   if(child.pid && child.exitCode===null && child.signalCode===null){
+    child.kill();
+    await exit;
+   }
+   if(phase==='input'&&fs.existsSync(file('results.txt'))) console.log(fs.readFileSync(file('results.txt'),'utf8'));
   }
-  const code=await exit;
-  if(kill?!killed:code!==0||!fs.existsSync(file('close')))throw Error(phase+' '+step+' exit '+code);
-  console.log(phase,fs.readFileSync(file('gpu'),'utf8'),Date.now()-start,'ms');
+ }
+ if(feature==='input'){
+  if(!fs.existsSync(path.join(root,'input-results.txt'))) throw Error('入力試験の記録がありません');
+  return;
  }
  if(brush) return;
  const required=p0?['edit-brush','edit-erase','edit-settings','edit-create','edit-work-100','edit-work-150','final-list','saved-opened']:[feature+'-start'];
