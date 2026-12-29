@@ -137,6 +137,9 @@ fn build(dxc: &Path, root: &Path, source: &str) -> Result<Vec<u8>> {
 pub fn preview(source: &str, pic: Picture<'_>) -> Result<Vec<u8>> {
     Renderer::new()?.hand(&compiled(source)?, pic)
 }
+pub fn check(source: &str) -> Result<()> {
+    compiled(source).map(drop)
+}
 /// アプリの隣に置く、式の変換の道具。
 const DXC: &str = if cfg!(windows) {
     "dxc/bin/x64/dxc.exe"

@@ -235,7 +235,7 @@ pub(super) struct State {
     selected: Set<KeyId>,
     save: Option<KeyId>,
     selected_wire: Option<KeyId>,
-    clip: Vec<Item>,
+    can_paste: bool,
     drag: Option<Drag>,
     before_drag: Option<(Set<KeyId>, Vec2)>,
     search: Option<Search>,
@@ -646,7 +646,7 @@ impl State {
         match id {
             "copy" | "duplicate" => !self.selected.is_empty(),
             "delete" => self.selected_wire.is_some() || !self.selected.is_empty(),
-            "paste" => !self.clip.is_empty(),
+            "paste" => self.can_paste,
             _ => true,
         }
     }

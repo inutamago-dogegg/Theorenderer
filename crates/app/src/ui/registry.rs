@@ -128,7 +128,6 @@ pub struct View {
     pub return_scene: bool,
     pub references: references::State,
     pub scene: scene::State,
-    pub(super) panel_copy: Option<panels::Copy>,
     pub sparks: sparks::State,
     pub drawing: drawing::State,
     pub compare: compare::State,

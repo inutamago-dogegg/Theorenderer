@@ -705,7 +705,6 @@ pub struct State {
     pub(super) resume_drawing: Option<(u64, u64)>,
     scope: usize,
     drawing_effects: bool,
-    copied_effects: Vec<effects::Copied>,
     warning: Option<Obj>,
     highlight: Vec<Obj>,
     folded: std::collections::BTreeSet<Obj>,
