@@ -186,7 +186,7 @@ impl State {
                 let size = vec2(w as f32, h as f32);
                 let (area, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
                 let scale = (area.width() / size.x).min(area.height() / size.y);
-                ui.painter().rect_filled(area, 3., DARK);
+                ui.painter().rect_filled(area, 3., SURROUND);
                 ui.painter().image(
                     texture,
                     Rect::from_center_size(area.center(), size * scale),

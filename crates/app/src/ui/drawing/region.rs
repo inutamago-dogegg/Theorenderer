@@ -506,6 +506,84 @@ impl Doc {
         });
         true
     }
+    pub(in crate::ui) fn layer_action_name(&self, action: LayerAction) -> &'static str {
+        let l = &self.editor.project().layers()[self.selected_index()];
+        match action {
+            LayerAction::Folder => "新しいフォルダ",
+            LayerAction::Clip if l.clip => "切り抜きを解除",
+            LayerAction::Clip => "下の層で切り抜く",
+            LayerAction::Mask if self.editor.selection.is_some() => "選択範囲をマスクで隠す",
+            LayerAction::Mask if l.mask.is_none() => "マスク",
+            LayerAction::Mask if l.values.get("mask_off") == Some(&Value::Bool(true)) => {
+                "マスクを有効にする"
+            }
+            LayerAction::Mask => "マスクを無効にする",
+        }
+    }
+    pub(in crate::ui) fn layer_enabled(&self, action: LayerAction) -> bool {
+        let p = self.editor.project();
+        let i = self.selected_index();
+        let l = &p.layers()[i];
+        let paint = matches!(l.content, Content::Raster | Content::Vector(_));
+        match action {
+            LayerAction::Folder => true,
+            LayerAction::Clip => {
+                paint
+                    && (l.clip
+                        || p.layers()[..i]
+                            .iter()
+                            .rev()
+                            .find(|b| b.stage == l.stage && b.parent == l.parent)
+                            .is_some_and(|b| {
+                                matches!(b.content, Content::Raster | Content::Vector(_))
+                            }))
+            }
+            LayerAction::Mask => {
+                paint
+                    && !self.warping()
+                    && (if self.editor.selection.is_some() {
+                        !self.state.drawing.area.outline.is_empty()
+                    } else {
+                        l.mask.is_some()
+                    })
+            }
+        }
+    }
+    pub(in crate::ui) fn run_layer_action(&mut self, action: LayerAction) {
+        if !self.layer_enabled(action) {
+            return;
+        }
+        let p = self.editor.project();
+        let i = self.selected_index();
+        let l = &p.layers()[i];
+        let id = l.uid();
+        let ops = match action {
+            LayerAction::Folder => {
+                let name = (1..)
+                    .map(|n| format!("フォルダ{n}"))
+                    .find(|name| !p.layers().iter().any(|l| l.name == *name))
+                    .unwrap();
+                let mut folder =
+                    Layer::screen(p.next_id(Kind::Layer).1, l.stage, name, Content::Folder);
+                folder.parent = l.parent;
+                vec![Op::Layer(Box::new(folder), i + 1)]
+            }
+            LayerAction::Clip => vec![Op::Set(id.at("clip"), Value::Bool(!l.clip))],
+            LayerAction::Mask => {
+                if let Some(area) = &self.editor.selection {
+                    area.mask_ops(p, i, false)
+                } else {
+                    let off = l.values.get("mask_off") == Some(&Value::Bool(true));
+                    vec![Op::Set(id.at("mask_off"), Value::Bool(!off))]
+                }
+            }
+        };
+        self.apply_ops(ops);
+        if matches!(action, LayerAction::Mask) {
+            self.editor.workspace().selected = id.1;
+        }
+        self.reveal = true;
+    }
     pub(in crate::ui) fn layer_mix(&mut self, ui: &mut Ui) {
         let p = self.editor.project();
         let i = self.selected_index();
@@ -526,7 +604,11 @@ impl Doc {
         let label = modes.iter().find(|m| m.0 == l.blend).unwrap().1;
         let id = l.uid();
         let mut ops = vec![];
-        let mix = ui.menu_button(label, |ui| {
+        let mix = ui
+            .button(label)
+            .accessible_name(format!("重ね方・組　{label}"))
+            .on_hover_text("重ね方・組");
+        Popup::menu(&mix).id(Id::unique("layer-mix")).show(|ui| {
             if l.content != Content::Folder {
                 for (mode, name) in modes {
                     if ui.selectable_label(mode == l.blend, name).clicked() {
@@ -539,12 +621,6 @@ impl Doc {
                     .find(|b| b.stage == l.stage && b.parent == l.parent);
                 let below =
                     below.filter(|b| matches!(b.content, Content::Raster | Content::Vector(_)));
-                if l.clip || below.is_some() {
-                    let mut clip = l.clip;
-                    if ui.checkbox(&mut clip, "下の層で切り抜く").changed() {
-                        ops.push(Op::Set(id.at("clip"), Value::Bool(clip)))
-                    }
-                }
                 if let Some(b) = below
                     && ui.button("下の層と組にする").clicked()
                 {
@@ -592,9 +668,6 @@ impl Doc {
                 ui.close()
             }
         });
-        mix.response
-            .accessible_name(format!("重ね方・組　{label}"))
-            .on_hover_text("重ね方・組");
         if !ops.is_empty() {
             self.apply_ops(ops)
         }

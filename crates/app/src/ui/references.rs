@@ -26,7 +26,7 @@ pub(super) fn tab() -> doc::Tab {
 }
 pub(super) fn register(r: &mut Registry) {
     r.pane(tab(), "資料", side);
-    r.screen("references", "資料", full);
+    r.screen("references", "資料一覧", full);
     for kind in [
         incoming::Kind::Image,
         incoming::Kind::Video,

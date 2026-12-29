@@ -109,7 +109,7 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
     );
     let res = res.on_hover_cursor(CursorIcon::Crosshair);
     let painter = ui.painter_at(area);
-    painter.rect_filled(area, 3., DARK);
+    painter.rect_filled(area, 3., SURROUND);
     let mut left = area.shrink(8.);
     let mut right = left;
     if s.compare == 1 {

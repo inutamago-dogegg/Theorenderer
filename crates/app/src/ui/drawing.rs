@@ -1,6 +1,13 @@
 mod brushes;
 mod lettering;
 mod region;
+#[derive(Clone, Copy)]
+pub(super) enum LayerAction {
+    Folder,
+    Clip,
+    Mask,
+}
+
 use super::*;
 pub(super) use brushes::wheel;
 mod canal;
@@ -331,6 +338,16 @@ impl Doc {
         }
     }
     pub(super) fn add_drawing_layer(&mut self, vector: bool) {
+        self.insert_drawing_layer(vector, false);
+    }
+    pub(super) fn new_paint_layer(&mut self, light: bool) {
+        if light || self.screen_id() == "scene" {
+            self.insert_drawing_layer(false, light);
+        } else {
+            self.add_layer();
+        }
+    }
+    fn insert_drawing_layer(&mut self, vector: bool, light: bool) {
         let p = self.editor.project();
         let old = p.workspace.selected;
         let count = p.layers().len();
@@ -346,6 +363,18 @@ impl Doc {
         }
         if vector {
             self.new_vector(vec![]);
+        } else if light {
+            let p = self.editor.project();
+            let i = self.selected_index();
+            let mut layer = Layer::screen(
+                p.next_id(Kind::Layer).1,
+                p.layers()[i].stage,
+                "光".into(),
+                Content::Raster,
+            );
+            layer.blend = theo_core::Blend::Add;
+            self.apply_ops(vec![Op::Layer(Box::new(layer), i + 1)]);
+            self.reveal = true;
         } else {
             self.add_layer();
         }
@@ -366,11 +395,11 @@ impl Doc {
         #[cfg(feature = "replay")]
         replay::mark("add", &add);
         if add.clicked() {
-            if self.screen_id() == "scene" {
-                self.add_drawing_layer(false);
-            } else {
-                self.add_layer();
-            }
+            self.new_paint_layer(false);
+            ui.close();
+        }
+        if ui.button("光を重ねる（加算）").clicked() {
+            self.new_paint_layer(true);
             ui.close();
         }
         let is_vec = vector(&self.editor.project().layers()[self.selected_index()]).is_some();
@@ -432,6 +461,8 @@ impl Doc {
                 ui.close();
             }
         }
+        super::nodes::button(self, ui, theo_core::Id(Kind::Layer, id).at("opacity"));
+        self.reattach_button(ui);
         if ui.button("このレイヤーの案を頼む").clicked() {
             self.state.compare.ask.open = true;
             ui.close();

@@ -634,9 +634,12 @@ pub(super) fn activate(d: &mut Doc, mode: usize) {
     }
 }
 pub(super) fn add_menu(d: &mut Doc, ui: &mut Ui) {
-    let _button = ui.menu_button("追加", |ui| menu(d, ui, None));
+    let button = ui.button("追加").on_hover_text("立体を追加");
+    Popup::menu(&button)
+        .id(Id::unique("scene-add"))
+        .show(|ui| menu(d, ui, None));
     #[cfg(feature = "replay")]
-    super::replay::mark("追加", &_button.response);
+    super::replay::mark("追加", &button);
 }
 pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
     ui.spacing_mut().interact_size.y = 21.;
@@ -644,7 +647,7 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
     ui.spacing_mut().item_spacing.y = 2.;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 1.;
-        ui.spacing_mut().button_padding.x = 3.;
+        ui.spacing_mut().button_padding.x = TAB_PAD;
         for (i, title) in ["配置", "材質", "光と空", "撮影", "効果"]
             .iter()
             .enumerate()
@@ -719,14 +722,35 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                         d.apply_ops(vec![Op::Set(stage.at("camera"), Value::Ref(Some(*id)))])
                     }
                 }
-                if id.0 == Kind::Object {
-                    ui.scope(|ui| motion::panel(d, ui, *id));
-                }
             }
             ui.spacing_mut().item_spacing.y = 2.;
             ui.spacing_mut().item_spacing.x = 4.;
             ui.spacing_mut().button_padding.x = 3.;
             let mut rows = d.rows();
+            if d.state.motion.open && ui.available_width() >= 216. {
+                let mut shown = Vec::new();
+                for (title, names) in [("位置", POS), ("回転", ROT), ("大きさ", SCALE)] {
+                    let axes = names.map(|name| {
+                        rows.iter()
+                            .find(|r| r.field.name == name && matches!(r.value, Value::Number(_)))
+                    });
+                    if let [Some(x), Some(y), Some(z)] = axes {
+                        d.transform_row(ui, title, [x, y, z]);
+                        shown.extend(names);
+                    }
+                }
+                if shown.contains(&"position.y")
+                    && let Some(y) = rows.iter().find(|r| r.field.name == "position.y")
+                {
+                    nodes::height(d, ui, y);
+                }
+                rows.retain(|r| !shown.contains(&r.field.name));
+            }
+            if let [id] = ids.as_slice()
+                && id.0 == Kind::Object
+            {
+                ui.scope(|ui| motion::panel(d, ui, *id));
+            }
             let preferred = [POS, ROT, SCALE][d.state.scene.mode];
             rows.sort_by_key(|row| {
                 if row.field.name == "position.y" && matches!(row.source, "計算" | "計算＋手直し")
@@ -1429,10 +1453,14 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
     draw_image(d, ui, keys);
 }
 pub(super) fn view_switch(d: &mut Doc, ui: &mut Ui) {
-    let old_side = d.state.scene.side;
-    ui.selectable_value(&mut d.state.scene.side, false, "完成画面");
-    ui.selectable_value(&mut d.state.scene.side, true, "シーン");
-    if old_side != d.state.scene.side {
+    let mut side = d.state.scene.side;
+    ui.selectable_value(&mut side, false, "完成画面");
+    ui.selectable_value(&mut side, true, "シーン");
+    set_view(d, side);
+}
+pub(super) fn set_view(d: &mut Doc, side: bool) {
+    if side != d.state.scene.side {
+        d.state.scene.side = side;
         d.state.scene.last = None;
     }
 }
@@ -1461,7 +1489,7 @@ pub(super) fn toolbar(d: &mut Doc, ui: &mut Ui) {
 }
 fn draw_image(d: &mut Doc, ui: &mut Ui, keys: bool) {
     let (area, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
-    ui.painter().rect_filled(area, 0., DARK);
+    ui.painter().rect_filled(area, 0., SURROUND);
     let p = d.displayed().clone();
     let (w, h) = p.size();
     let size = vec2(w as f32, h as f32);

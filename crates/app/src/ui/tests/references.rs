@@ -2429,8 +2429,12 @@ fn references_song_replay_range_png() {
         h.hover_at(pos2(2., 2.));
         h.step();
         if size == "narrow" {
+            let title = h.get_by_label("夕暮れ").rect();
+            assert!(title.right() <= h.get_by_label("操作を検索").rect().left());
+            click(&mut h, "夕暮れ");
             let past = h.get_by_label("前の形").rect();
-            assert!(past.right() <= h.get_by_label("操作を検索").rect().left());
+            assert!(past.left() >= 0. && past.right() <= width && past.bottom() <= 690.);
+            key(&mut h, Key::Escape);
         }
         for label in ["曲の波形", "曲を止める", "残す", "浮かんだ画"] {
             let rect = h.get_by_label(label).rect();
@@ -2452,6 +2456,9 @@ fn references_song_replay_range_png() {
     wait(&mut h, |a| {
         !a.doc.as_ref().unwrap().state.references.song_playing()
     });
+    click(&mut h, "夕暮れ");
+    click(&mut h, "前の形");
+    assert_eq!(doc(&h).screen_id(), "past");
 }
 
 #[test]

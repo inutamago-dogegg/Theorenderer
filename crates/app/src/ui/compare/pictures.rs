@@ -213,7 +213,7 @@ impl Pictures {
             self.rect = Some(area);
         }
         let painter = ui.painter_at(area);
-        painter.rect_filled(area, 3., DARK);
+        painter.rect_filled(area, 3., SURROUND);
         let half = area.width() / 2.;
         let width = if self.wipe { area.width() } else { half };
         view.pointer(ui, response.hovered());

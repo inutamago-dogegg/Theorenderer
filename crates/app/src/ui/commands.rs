@@ -14,6 +14,19 @@ enum Action {
     Outside,
     Folder,
     CopyProject,
+    DuplicateProject,
+    Cleanup,
+    Layer(drawing::LayerAction),
+    Menu(&'static str),
+    Light,
+    Vector,
+    Color,
+    Lock,
+    RenameLayer,
+    View(bool),
+    Drive(theo_core::Id, &'static str),
+    Wave(theo_core::Id, Option<theo_core::Id>),
+    Screen(&'static str),
     Export,
     PlacePhoto,
     CopyLayer,
@@ -92,9 +105,9 @@ impl Studio {
                 Export,
                 "書き出す",
                 "",
-                "書き出し 保存先 PNG MP4 動画 連番 静止画 素材ごと別の場所にコピー 使っていない素材を片付ける",
+                "書き出し 保存先 PNG MP4 動画 連番 静止画",
             );
-            add(Title, "作品名を変更", "", "改名 rename");
+            add(Title, "作品名を変更", "", "名前を変える 改名 rename");
             add(
                 Outside,
                 "いつものAIソフトをつなぐ",
@@ -103,8 +116,112 @@ impl Studio {
             );
             add(Folder, "フォルダを表示", "", "場所");
             add(CopyProject, "別の場所にコピーを保存", "", "別名");
+            if !d.waiting() {
+                add(DuplicateProject, "作品を複製", "", "コピー");
+                if !d.saving() && d.jobs.is_empty() {
+                    add(
+                        CopyProject,
+                        "素材ごとコピー",
+                        "",
+                        "素材ごと別の場所にコピー",
+                    );
+                    add(Cleanup, "使っていない素材を片付ける", "", "退避 素材の整理");
+                }
+            }
             if matches!(d.screen_id(), "canvas" | "scene") {
+                add(
+                    Menu("layer-types"),
+                    "新しい層の種類",
+                    "",
+                    "追加 ドット絵 文字を重ねる このコマだけ描く 立体に描く 目印を置く 錆を描く 番号を描く",
+                );
+                add(
+                    Menu("layer-more"),
+                    "選んだレイヤーの操作",
+                    "",
+                    "一緒に直す複製 切り離す 付け直す このレイヤーの案を頼む",
+                );
+                add(
+                    Menu("scene-add"),
+                    "立体を追加",
+                    "",
+                    "3D 球 箱 平面 円柱 円錐 輪 光 カメラ GLB",
+                );
+                add(Light, "光を重ねる（加算）", "", "新しい層 光だけ");
+                add(Vector, "線や形を描く層を追加", "", "ベクター");
+                add(Color, "色を選ぶ", "", "色相環 色番号 パレット");
+                if d.screen_id() == "scene" {
+                    let side = d.state.scene.side;
+                    add(
+                        View(!side),
+                        if side { "完成画面" } else { "シーン" },
+                        "",
+                        "表示 3D",
+                    );
+                }
+                for action in [
+                    drawing::LayerAction::Folder,
+                    drawing::LayerAction::Clip,
+                    drawing::LayerAction::Mask,
+                ] {
+                    if d.layer_enabled(action) {
+                        add(Layer(action), d.layer_action_name(action), "", "レイヤー");
+                    }
+                }
+                let layer = &d.editor.project().layers()[d.selected_index()];
+                add(RenameLayer, "レイヤー名を変更", "", "層の名前を変える");
+                add(
+                    Lock,
+                    if layer.fixed {
+                        "レイヤーの固定を解除"
+                    } else {
+                        "レイヤーを固定"
+                    },
+                    "",
+                    "鍵 ロック",
+                );
+                if matches!(
+                    layer.content,
+                    theo_core::Content::Raster
+                        | theo_core::Content::Vector(_)
+                        | theo_core::Content::Folder
+                ) {
+                    add(
+                        Menu("layer-mix"),
+                        "重ね方・組",
+                        "",
+                        "通常 乗算 スクリーン オーバーレイ 加算 下の層と組にする 組から外す 組を解く 透明部分を保護 フォルダに入れる",
+                    );
+                }
+                add(
+                    Drive(layer.uid(), "opacity"),
+                    "レイヤーの不透明度を計算で動かす",
+                    "",
+                    "計算を見る",
+                );
+                if let [id] = scene::selected(d).as_slice() {
+                    for field in theo_core::fields::fields_for(id.0).filter(|f| f.wire) {
+                        add(
+                            Drive(*id, field.name),
+                            &format!("{}を計算で動かす", field.label),
+                            "",
+                            "計算を見る",
+                        );
+                    }
+                    if id.0 == theo_core::Kind::Object {
+                        let (name, wire) = nodes::wave_action(d, *id);
+                        add(Wave(*id, wire), name, "", "高さ 波");
+                    }
+                }
                 add(Ask, "AIに頼む", "", "依頼 Codex");
+            }
+            for &(id, _, name) in &REG.screens {
+                if !matches!(id, "scene" | "past")
+                    && d.screen_id() != id
+                    && !self.bindings.rows().iter().any(|r| r.id == id)
+                {
+                    add(Screen(id), name, "", "画面");
+                }
             }
             add(PlacePhoto, "画像を配置", "", "写真");
             add(Past, "前の形", "", "履歴 戻す");
@@ -171,7 +288,12 @@ impl Studio {
             ) {
                 add(CopyLayer, "選んだレイヤーを複製", "", "層 コピー");
             }
-            add(Add, "レイヤーを追加", "", "新規 layer add");
+            add(
+                Add,
+                "レイヤーを追加",
+                "",
+                "新規 新しい層 筆で描く layer add",
+            );
             if layers.len() > 1 {
                 add(
                     Delete,
@@ -272,6 +394,7 @@ impl Studio {
             New => self.leave(Exit::New),
             Open => self.pick_open(),
             Home => self.leave(Exit::Home),
+            DuplicateProject => self.duplicate_project(),
             Card(i, item) => self.card_action(self.recent[i].entry.clone(), item),
             action => {
                 let d = self.doc.as_mut().unwrap();
@@ -299,7 +422,31 @@ impl Studio {
                     Fit => d.fit_view(),
                     Reset => d.reset(),
                     Pane(tab) => d.show_pane(tab.clone()),
-                    Add => d.add_layer(),
+                    Add => d.new_paint_layer(false),
+                    Layer(action) => d.run_layer_action(action),
+                    Vector => d.add_drawing_layer(true),
+                    Light => d.new_paint_layer(true),
+                    Color => d.open_color(),
+                    View(side) => scene::set_view(d, side),
+                    Lock => {
+                        let layer = &d.editor.project().layers()[d.selected_index()];
+                        d.apply_ops(vec![theo_core::Op::Set(
+                            layer.uid().at("fixed"),
+                            theo_core::Value::Bool(!layer.fixed),
+                        )]);
+                    }
+                    RenameLayer => d.rename_layer(),
+                    Drive(id, name) => nodes::open_target(d, id.at(name)),
+                    Wave(id, wire) => nodes::toggle_wave(d, id, wire),
+                    Screen(id) => d.visit(id),
+                    Menu(id) => {
+                        d.solo = false;
+                        if id != "scene-add" {
+                            d.show_pane(Tab::Layers);
+                        }
+                        Popup::open_id(&ctx, Id::unique(id));
+                    }
+                    Cleanup => d.export.cleanup(),
                     Delete => d.edit(Edit::Delete),
                     Toggle => d.toggle(d.editor.project().workspace.selected),
                     Move(up) => d.move_selected(up),

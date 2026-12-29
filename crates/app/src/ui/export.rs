@@ -134,6 +134,7 @@ impl Options {
 #[derive(Default)]
 pub(super) struct PanelState {
     pub open: bool,
+    reveal_cleanup: bool,
     options: Option<Options>,
     media: MediaLengths,
     location: PathBuf,
@@ -148,6 +149,10 @@ pub(super) struct PanelState {
     began: Option<std::time::Instant>,
 }
 impl PanelState {
+    pub(super) fn cleanup(&mut self) {
+        self.open = true;
+        self.reveal_cleanup = true;
+    }
     pub fn label(&self) -> &'static str {
         match self.job.as_ref().map(|j| &j.result) {
             Some(None) => "書き出し中",
@@ -518,70 +523,76 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) -> bool
                 if ui.button("素材ごと別の場所にコピー…").clicked() {
                     copy = true
                 }
-                ui.collapsing("使っていない素材を片付ける", |ui| {
-                    for (restore, label) in [
-                        (false, "使っていない素材を見る"),
-                        (true, "退避した素材を見る"),
-                    ] {
-                        if ui.button(label).clicked() {
-                            match d.editor.loose_assets(&d.path, restore) {
-                                Ok(files) => {
-                                    state.preview = AssetPreview::default();
-                                    state.loose = Some((restore, files));
-                                    state.notice.clear()
-                                }
-                                Err(e) => state.notice = reason(&e),
-                            }
-                        }
-                    }
-                    if let Some((restore, files)) = &state.loose {
-                        if files.is_empty() {
-                            ui.add_enabled(
-                                false,
-                                Button::new(if *restore {
-                                    "元に戻す　0件"
-                                } else {
-                                    "退避する　0件"
-                                }),
-                            );
-                            return;
-                        }
-                        for (name, len) in files {
-                            let folder = if *restore {
-                                "退避した素材"
-                            } else {
-                                "assets"
-                            };
-                            let path = d.path.join(folder).join(name);
-                            if ui
-                                .button(format!("{}…　{len} バイト　中身を見る", &name[..12]))
-                                .on_hover_text(name.as_str())
-                                .clicked()
-                            {
-                                state.preview.start(path.clone());
-                            }
-                            state.preview.show(ui, &path);
-                        }
-                        let count = files.len();
-                        let label = if *restore {
-                            format!("{count} 件すべてを元に戻す")
-                        } else {
-                            format!("{count} 件すべてを「退避した素材」に移す")
-                        };
-                        if ui.button(label).clicked() {
-                            state.notice =
-                                match d.editor.move_loose_assets(&d.path, *restore, files) {
-                                    Ok(()) => "移動しました。".into(),
-                                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                                        "移動先に同名の素材があります。".into()
+                let reveal = std::mem::take(&mut state.reveal_cleanup);
+                let cleanup = CollapsingHeader::new("使っていない素材を片付ける")
+                    .open(reveal.then_some(true))
+                    .show(ui, |ui| {
+                        for (restore, label) in [
+                            (false, "使っていない素材を見る"),
+                            (true, "退避した素材を見る"),
+                        ] {
+                            if ui.button(label).clicked() {
+                                match d.editor.loose_assets(&d.path, restore) {
+                                    Ok(files) => {
+                                        state.preview = AssetPreview::default();
+                                        state.loose = Some((restore, files));
+                                        state.notice.clear()
                                     }
-                                    Err(e) => reason(&e),
-                                };
-                            state.loose = None;
-                            state.preview = AssetPreview::default();
+                                    Err(e) => state.notice = reason(&e),
+                                }
+                            }
                         }
-                    }
-                });
+                        if let Some((restore, files)) = &state.loose {
+                            if files.is_empty() {
+                                ui.add_enabled(
+                                    false,
+                                    Button::new(if *restore {
+                                        "元に戻す　0件"
+                                    } else {
+                                        "退避する　0件"
+                                    }),
+                                );
+                                return;
+                            }
+                            for (name, len) in files {
+                                let folder = if *restore {
+                                    "退避した素材"
+                                } else {
+                                    "assets"
+                                };
+                                let path = d.path.join(folder).join(name);
+                                if ui
+                                    .button(format!("{}…　{len} バイト　中身を見る", &name[..12]))
+                                    .on_hover_text(name.as_str())
+                                    .clicked()
+                                {
+                                    state.preview.start(path.clone());
+                                }
+                                state.preview.show(ui, &path);
+                            }
+                            let count = files.len();
+                            let label = if *restore {
+                                format!("{count} 件すべてを元に戻す")
+                            } else {
+                                format!("{count} 件すべてを「退避した素材」に移す")
+                            };
+                            if ui.button(label).clicked() {
+                                state.notice =
+                                    match d.editor.move_loose_assets(&d.path, *restore, files) {
+                                        Ok(()) => "移動しました。".into(),
+                                        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                                            "移動先に同名の素材があります。".into()
+                                        }
+                                        Err(e) => reason(&e),
+                                    };
+                                state.loose = None;
+                                state.preview = AssetPreview::default();
+                            }
+                        }
+                    });
+                if reveal {
+                    cleanup.header_response.scroll_to_me(Some(Align::Min));
+                }
             });
             if !state.notice.is_empty() {
                 ui.label(&state.notice);

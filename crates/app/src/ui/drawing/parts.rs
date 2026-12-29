@@ -45,6 +45,7 @@ impl Doc {
         let scene = p.layers_in(l.stage).any(|l| l.content == Content::Scene3D);
         if attached && scene && ui.button("付け直す").clicked() {
             self.start_part_drawing("reattach");
+            ui.close();
         }
     }
     pub(in crate::ui) fn part_settings(&mut self, ui: &mut Ui) {
@@ -72,6 +73,7 @@ impl Doc {
             .is_some_and(|i| i.values.get("detached") == Some(&Value::Bool(true)));
         let scene = p.layers_in(stage).any(|l| l.content == Content::Scene3D);
         if !parts.is_empty() {
+            ui.strong("部品");
             ui.horizontal_wrapped(|ui| {
                 for (obj, name) in &parts {
                     let label = if *obj == target {
@@ -86,7 +88,18 @@ impl Doc {
                 }
             });
             if parts.iter().any(|(obj, _)| *obj == target) {
-                let response = ui.add(Slider::new(&mut open, 0.0..=100.).text("開度").suffix("%"));
+                let response = ui
+                    .horizontal(|ui| {
+                        let label = ui.label("開度");
+                        ui.spacing_mut().slider_width =
+                            (ui.available_width() - 60.).clamp(32., 155.);
+                        crate::ui::doc::tool_slider(
+                            ui,
+                            Slider::new(&mut open, 0.0..=100.).suffix("%"),
+                        )
+                        .labelled_by(label.id)
+                    })
+                    .inner;
                 if response.changed() && !ui.input(|i| i.key_pressed(Key::Escape)) {
                     let ops = parts
                         .iter()

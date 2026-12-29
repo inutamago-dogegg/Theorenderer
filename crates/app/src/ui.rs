@@ -44,6 +44,8 @@ mod scene;
 mod title;
 use doc::Doc;
 use folder::{Picker, Purpose};
+const SURROUND: Color32 = Color32::from_gray(103);
+const TAB_PAD: f32 = 4.;
 const DARK: Color32 = Color32::from_rgb(57, 57, 54);
 const WHITE: Color32 = Color32::from_rgb(238, 237, 232);
 const RED: Color32 = Color32::from_rgb(206, 49, 29);
@@ -147,7 +149,7 @@ fn style(ctx: &Context) {
     v.extreme_bg_color = PAPER;
     v.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(39, 39, 37);
     v.selection.bg_fill = Color32::from_gray(92);
-    v.slider_trailing_fill = false;
+    v.slider_trailing_fill = true;
     v.selection.stroke = Stroke::new(1., Color32::WHITE);
     v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
     v.widgets.inactive.bg_stroke = Stroke::NONE;
@@ -303,6 +305,7 @@ enum Dialog {
     Commands,
 }
 enum Exit {
+    Duplicate(works::Entry),
     Open(Box<Doc>),
     New,
     Home,
@@ -551,6 +554,16 @@ impl Studio {
             self.finish_leave()
         }
     }
+    fn duplicate_project(&mut self) {
+        let Some(d) = &self.doc else { return };
+        let entry = works::Entry {
+            path: d.path.clone(),
+            name: d.editor.project().name.clone(),
+            last: 0,
+        };
+        // 既存の複製処理が元の作品を開けるよう、続きを保存してから編集を終える。
+        self.leave(Exit::Duplicate(entry));
+    }
     fn finish_leave(&mut self) {
         if let Some(mut d) = self.doc.take() {
             creation::Last::keep_brush(&self.config, &d.editor.project().workspace.brush);
@@ -559,6 +572,9 @@ impl Studio {
                 g.state.renderer.write().free_texture(&id)
             }
             if let Some(path) = self.alternate.take() {
+                if matches!(self.leaving, Some(Exit::Duplicate(_))) {
+                    self.leaving = None;
+                }
                 d.path = path;
                 self.enter(d);
                 self.doc = None;
@@ -570,6 +586,7 @@ impl Studio {
             Some(Exit::Quit) => self.quit = true,
             Some(Exit::Open(doc)) => self.enter(*doc),
             Some(Exit::New) => self.new_dialog(),
+            Some(Exit::Duplicate(entry)) => self.card_action(entry, "複製"),
             _ => (),
         }
     }
@@ -1203,6 +1220,7 @@ impl Studio {
             self.picker.start(Purpose::Copy, self.projects.clone());
         }
         let mut open = false;
+        let mut duplicate = false;
         if !d.solo {
             header(ui, |ui| {
                 if ui.available_width() < 700. && d.screen_id() == "references" {
@@ -1221,6 +1239,11 @@ impl Studio {
                     .field(ui, &d.path, &d.editor.project().name, w, false);
                 if let Some(title) = self.title.header.take() {
                     Popup::menu(&title).show(|ui| {
+                        if ui.button("名前を変える").clicked() {
+                            self.title
+                                .begin(d.path.clone(), d.editor.project().name.clone());
+                        }
+                        ui.separator();
                         if ui
                             .button("新しい作品")
                             .on_hover_text(bindings::label(ui.ctx(), "new"))
@@ -1231,6 +1254,7 @@ impl Studio {
                         if ui.button("作品フォルダを開く").clicked() {
                             open = true;
                         }
+                        ui.separator();
                         if ui
                             .button(bindings::hint(ui.ctx(), "保存   ", "save"))
                             .clicked()
@@ -1240,14 +1264,27 @@ impl Studio {
                         if ui.button("別の場所にコピーを保存").clicked() {
                             self.picker.start(Purpose::Copy, self.projects.clone());
                         }
+                        if ui.add_enabled(!d.waiting(), Button::new("複製")).clicked() {
+                            duplicate = true;
+                        }
                         if ui.button("フォルダを表示").clicked()
                             && let Err(e) = gallery::reveal(&d.path)
                         {
                             d.error = reason(&e);
                         }
+                        ui.separator();
                         if ui.button("前の形").clicked() {
                             d.visit("past");
                         }
+                        ui.separator();
+                        ui.add_enabled_ui(!d.saving() && !d.waiting() && d.jobs.is_empty(), |ui| {
+                            if ui.button("素材ごとコピー").clicked() {
+                                self.picker.start(Purpose::Copy, self.projects.clone());
+                            }
+                            if ui.button("使っていない素材を片付ける").clicked() {
+                                d.export.cleanup();
+                            }
+                        });
                     });
                 }
                 if d.dirty {
@@ -1381,19 +1418,6 @@ impl Studio {
                         }
                         ui.label(d.view_scale());
                         ui.separator();
-                        if d.dirty && d.screen_id() != "past" {
-                            let label = d.restore_label();
-                            let response = ui.add_enabled(
-                                !d.waiting(),
-                                Button::new(RichText::new(label).color(WHITE))
-                                    .fill(Color32::from_gray(66)),
-                            );
-                            #[cfg(feature = "replay")]
-                            replay::mark("restore", &response);
-                            if response.clicked() {
-                                d.restore()
-                            }
-                        }
                         if shelf_error {
                             return;
                         }
@@ -1438,7 +1462,9 @@ impl Studio {
                     });
                 });
         }
-        if new {
+        if duplicate {
+            self.duplicate_project();
+        } else if new {
             self.leave(Exit::New)
         } else if open {
             self.pick_open()

@@ -70,17 +70,67 @@ fn drawing_sample_and_release_with_alt() {
     assert_eq!(doc(&h).editor.project().workspace.brush.color, color);
 }
 #[test]
+fn add_light_from_layer_types_and_undo_once() {
+    let mut h = ready();
+    click(&mut h, "新しい層の種類");
+    click(&mut h, "光を重ねる（加算）");
+    let p = doc(&h).editor.project();
+    assert_eq!(p.layers().len(), 2);
+    assert_eq!(p.layers()[1].blend, theo_core::Blend::Add);
+    assert_eq!(p.workspace.selected, p.layers()[1].id);
+    ctrl(&mut h, Key::Z);
+    assert_eq!(doc(&h).editor.project().layers().len(), 1);
+}
+
+#[test]
+fn search_can_add_a_layer_folder() {
+    let mut h = ready();
+    ctrl(&mut h, Key::K);
+    h.event(Event::Text("新しいフォルダ".into()));
+    h.step();
+    key(&mut h, Key::Enter);
+    assert!(
+        doc(&h)
+            .editor
+            .project()
+            .layers()
+            .iter()
+            .any(|layer| layer.content == theo_core::Content::Folder)
+    );
+}
+
+#[test]
 fn narrow_layer_actions_fit_one_row() {
     let mut h = ready();
     h.set_size(vec2(1280., 800.) / 1.5);
     h.run_steps(5);
     assert!(h.get_by_label("重ね方・組　通常").rect().is_positive());
-    click(&mut h, "＋ 追加");
+    click(&mut h, "新しい層の種類");
     assert!(h.get_by_label("画像を配置").rect().is_positive());
     h.key_press(Key::Escape);
     h.run_steps(2);
-    let add = h.get_by_label("＋ 追加").rect();
+    let add = h.get_by_label("新しい層の種類").rect();
     let more = h.get_by_label("…").rect();
+    let mut right = 0.;
+    for name in [
+        "新しい層",
+        "新しい層の種類",
+        "新しいフォルダ",
+        "下の層で切り抜く",
+        "マスク",
+        "選んだレイヤーを複製",
+        "選んだレイヤーを削除",
+        "…",
+    ] {
+        let r = h.get_by_label(name).rect();
+        assert!(
+            r.left() >= right
+                && r.right() <= h.ctx.content_rect().right()
+                && add.y_range().contains(r.center().y),
+            "{name} {r:?}"
+        );
+        right = r.right();
+    }
     assert!(add.y_range().contains(more.center().y));
     assert!(add.right() <= more.left());
     click(&mut h, "…");
@@ -220,6 +270,7 @@ fn drawing_images() {
         key(&mut h, Key::Q);
         drag(&mut h, vec2(-100., -65.), vec2(115., 65.));
         idle(&mut h);
+        drain(&h);
         h.render()
             .unwrap()
             .save(dir.join(format!("region-{name}.png")))
@@ -227,12 +278,14 @@ fn drawing_images() {
         click(&mut h, "選択解除");
         key(&mut h, Key::V);
         idle(&mut h);
+        drain(&h);
         h.render()
             .unwrap()
             .save(dir.join(format!("{name}.png")))
             .unwrap();
         key(&mut h, Key::B);
         click(&mut h, "筆を選ぶ");
+        drain(&h);
         h.render()
             .unwrap()
             .save(dir.join(format!("brush-{name}.png")))
@@ -268,6 +321,7 @@ fn drawing_images() {
                 .ignore_pressure,
             pressure
         );
+        drain(&h);
         h.render()
             .unwrap()
             .save(dir.join(format!("brush-detail-{name}.png")))
@@ -281,14 +335,16 @@ fn drawing_images() {
         h.event(Event::Text("夕暮れの水彩".into()));
         h.run_steps(3);
         click(&mut h, "別の名前で残す");
+        drain(&h);
         h.render()
             .unwrap()
             .save(dir.join(format!("brush-saved-{name}.png")))
             .unwrap();
-        click(&mut h, "色相環");
+        click(&mut h, "色を選ぶ");
         h.run_steps(12);
         assert!(h.query_by_label("筆の名前").is_none());
         assert!(h.query_by_label("作品の色に追加").is_some());
+        drain(&h);
         h.render()
             .unwrap()
             .save(dir.join(format!("color-{name}.png")))
@@ -391,7 +447,7 @@ fn drawing_dot_caption_flash_images() {
                 .unwrap();
         };
         click(&mut h, "全体を表示");
-        click(&mut h, "＋ 追加");
+        click(&mut h, "新しい層の種類");
         click(&mut h, "ドット絵");
         capture(&mut h, "resolution");
         click(&mut h, "80 × 45 px");
@@ -422,7 +478,7 @@ fn drawing_dot_caption_flash_images() {
             .workspace()
             .brush
             .color = [255, 218, 145];
-        click(&mut h, "＋ 追加");
+        click(&mut h, "新しい層の種類");
         click(&mut h, "文字を重ねる");
         h.event(Event::Text("夜の港".into()));
         h.run_steps(3);
@@ -460,7 +516,7 @@ fn drawing_dot_caption_flash_images() {
             .workspace()
             .selected = caption.id;
         h.run_steps(2);
-        click(&mut h, "＋ 追加");
+        click(&mut h, "新しい層の種類");
         click(&mut h, "このコマだけ描く");
         let lamp = vec2(147., -48.);
         for ray in [
@@ -536,7 +592,7 @@ fn drawing_canal_images() {
         click(&mut h, "潮見の水路");
         wait(&mut h, |s| s.doc.is_some());
         h.run_steps(5);
-        click(&mut h, "＋ 追加");
+        click(&mut h, "新しい層の種類");
         click(&mut h, "錆を描く");
         let scale = doc(&h).rect.width() / 1280.;
         let at = |x: f32, y: f32| vec2(x - 640., y - 360.) * scale;
@@ -555,7 +611,7 @@ fn drawing_canal_images() {
         assert!(!rust.tiles().is_empty());
         let gate = geo::base(p, rust).uid();
         let rust = rust.uid();
-        click(&mut h, "＋ 追加");
+        click(&mut h, "新しい層の種類");
         click(&mut h, "番号を描く");
         h.state_mut()
             .doc
@@ -700,7 +756,7 @@ fn drawing_turn_replace_and_pin() {
     h.state_mut().open(folder.clone());
     h.run_steps(6);
     assert_eq!(doc(&h).screen_id(), "scene");
-    click(&mut h, "＋ 追加");
+    click(&mut h, "新しい層の種類");
     click(&mut h, "立体に描く");
     assert_eq!(doc(&h).screen_id(), "canvas");
     drag(&mut h, Vec2::ZERO, Vec2::ZERO);
@@ -752,10 +808,11 @@ fn drawing_turn_replace_and_pin() {
         Value::Bool(true)
     );
     capture(&mut h, "detached");
+    click(&mut h, "…");
     click(&mut h, "付け直す");
     capture(&mut h, "reattach");
     drag(&mut h, Vec2::ZERO, Vec2::ZERO);
-    click(&mut h, "＋ 追加");
+    click(&mut h, "新しい層の種類");
     click(&mut h, "目印を置く");
     drag(&mut h, Vec2::ZERO, Vec2::ZERO);
     assert_eq!(count(&h), 1);
@@ -928,7 +985,7 @@ fn drawing_pick_color_and_keep_palette() {
     assert_eq!(doc(&h).editor.project().workspace.brush.color, [255; 3]);
     // 直前の一筆の保存に頼らず、追加した色が残ることを確かめる。
     idle(&mut h);
-    click(&mut h, "色相環");
+    click(&mut h, "色を選ぶ");
     click(&mut h, "作品の色に追加");
     assert_eq!(doc(&h).editor.project().workspace.palette, [[255; 3]]);
     idle(&mut h);
@@ -1330,7 +1387,7 @@ fn drawing_region_workflow() {
         .find(|&(x, y)| p.layers()[0].pixel(x, y)[3] != 0 && original.pixel(x, y)[3] == 0)
         .expect("移動した線がある");
     let painted = p.layers()[0].pixel(x, y);
-    click(&mut h, "中を隠す");
+    click(&mut h, "選択範囲をマスクで隠す");
     let m = doc(&h).editor.project().layers()[0].mask.unwrap();
     let p = doc(&h).editor.project();
     assert_eq!(p.layer(m).unwrap().pixel(x, y)[3], 0);
@@ -1488,7 +1545,6 @@ fn drawing_clip_blend_group_reopen() {
     click(&mut h, "…");
     click(&mut h, "複製");
     assert_eq!(doc(&h).editor.project().layers().len(), 2);
-    scroll_click(&mut h, "重ね方・組　通常");
     click(&mut h, "下の層で切り抜く");
     assert!(doc(&h).editor.project().layers()[1].clip);
     scroll_click(&mut h, "重ね方・組　通常");

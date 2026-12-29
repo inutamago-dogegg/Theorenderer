@@ -132,6 +132,7 @@ pub(super) struct Doc {
     pub(super) thumbs: preview::LayerImages,
     hex: String,
     hue: f32,
+    color_open: bool,
     auto_height: f32,
     last_scale: Option<f32>,
     other: (f32, u8),
@@ -189,6 +190,7 @@ impl Doc {
             hidden: None,
             attempted: Pos2::ZERO,
             hue: 0.,
+            color_open: false,
             auto_height: layout["autoHeight"].as_f64().unwrap_or(0.49) as f32,
             last_scale: None,
             places: serde_json::from_value(layout["places"].clone()).unwrap_or_default(),
@@ -728,16 +730,15 @@ impl Doc {
             && (split.fraction - self.auto_height).abs() < f32::EPSILON
         {
             self.auto_height = if self.screen_id() == "scene" && !scene::selected(self).is_empty() {
-                // タブ、余白、境目に加え、追加、不透明度、計算の高さを取る。
-                // 文字が高い環境でも一覧の六行分を先に残す。
+                // 不透明度と下端の操作列の間に六行を残す。
                 let line = ui
                     .text_style_height(&TextStyle::Body)
                     .max(ui.text_style_height(&TextStyle::Button))
                     .ceil();
-                let layers = 6. * 28. + 3. * (line + 2.).max(22.) + 56.;
-                // 時間を開いたときは、設定タブと分類の下に操作できる一行を残す。
+                let layers = 6. * 28. + 2. * (line + 2.).max(22.) + 56.;
+                // 時間を開いたときも位置、向き、大きさを一緒に見る。
                 let height = split.rect.height().max(1.);
-                let settings = if self.state.motion.open { 124. } else { 0. };
+                let settings = if self.state.motion.open { 204. } else { 0. };
                 ((height - layers).max(settings) / height).clamp(0.25, 0.61)
             } else {
                 0.49
@@ -751,6 +752,9 @@ impl Doc {
         style.separator.color_idle = Color32::from_rgb(147, 144, 136);
         style.tab_bar.show_scroll_bar_on_overflow = false;
         style.tab_bar.bg_fill = PANEL;
+        style.tab_bar.inner_margin = Margin::symmetric(TAB_PAD as i8, 0);
+        style.buttons.show_tab_bar_size = 0.;
+        style.buttons.show_tab_bar_hover_expand = 0.;
         style.tab_bar.corner_radius = CornerRadius::ZERO;
         style.tab.tab_body.bg_fill = PANEL;
         style.tab.tab_body.corner_radius = CornerRadius::ZERO;
@@ -760,7 +764,12 @@ impl Doc {
         style.tab.hline_below_active_tab_name = true;
         style.main_surface_border_rounding = CornerRadius::ZERO;
         let initial_fit = self.fit && !self.layout_ready;
+        if let Some((canvas, _)) = dock.main_surface().find_tab(&Tab::Canvas) {
+            let node = &mut dock.main_surface_mut()[canvas];
+            node.set_tab_bar_hidden(node.tabs_count() == 1);
+        }
         DockArea::new(&mut dock)
+            .hidable_tab_bars(true)
             .style(style)
             .tab_context_menus(false)
             .show_leaf_close_all_buttons(false)
@@ -825,6 +834,16 @@ impl Doc {
                     .clicked()
                 {
                     self.past.fit();
+                }
+                if self.dirty {
+                    let response =
+                        ui.add_enabled(!self.waiting(), Button::new(self.restore_label()));
+                    #[cfg(feature = "replay")]
+                    replay::mark("restore", &response);
+                    if response.clicked() {
+                        self.restore();
+                        self.visit("canvas");
+                    }
                 }
                 return;
             }
@@ -960,7 +979,7 @@ impl Doc {
         let zoom = image.width() / w as f32;
         let radius = ws.brush.diameter * zoom * 0.5;
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0, Color32::from_rgb(107, 104, 96));
+        painter.rect_filled(rect, 0, SURROUND);
         if !self.editor.project().white {
             let clip = image.intersect(rect);
             let grid = painter.with_clip_rect(clip);
@@ -1116,6 +1135,15 @@ impl Doc {
             ui.ctx().request_repaint()
         }
     }
+    pub(super) fn rename_layer(&mut self) {
+        self.show_pane(Tab::Layers);
+        self.rename = self.editor.project().layers()[self.selected_index()]
+            .name
+            .clone();
+        self.renaming = true;
+        self.focus_name = true;
+        self.reveal = true;
+    }
     pub(super) fn commit_name(&mut self) {
         if !self.renaming {
             return;
@@ -1141,12 +1169,32 @@ impl Doc {
             }
         }
     }
+    pub(super) fn open_color(&mut self) {
+        self.close_brush_menu();
+        self.show_pane(Tab::Settings);
+        self.color_open = self.state.motion.open
+            || self.screen_id() == "scene"
+            || self.editing_line()
+            || self.state.drawing.mode == "囲む"
+            || matches!(
+                self.editor.project().layers()[self.selected_index()].content,
+                theo_core::Content::Image | theo_core::Content::Text
+            );
+    }
     fn settings(&mut self, ui: &mut Ui) {
+        if self.color_open {
+            ui.spacing_mut().item_spacing.y = 2.;
+            ui.horizontal(|ui| {
+                ui.strong("色");
+                if ui.small_button("×").on_hover_text("色を閉じる").clicked() {
+                    self.color_open = false;
+                }
+            });
+            self.color_settings(ui);
+            return;
+        }
         self.part_settings(ui);
         self.cel_settings(ui);
-        if ui.button("外部からの操作").clicked() {
-            self.outside.open = true;
-        }
         if self.screen_id() == "scene" {
             scene::settings(self, ui);
             return;
@@ -1163,6 +1211,9 @@ impl Doc {
             return;
         }
         self.field_rows(ui);
+        self.color_settings(ui);
+    }
+    fn color_settings(&mut self, ui: &mut Ui) {
         let compact = ui.available_height() < 230.;
         if compact {
             ui.spacing_mut().item_spacing.y = 2.;
@@ -1171,8 +1222,13 @@ impl Doc {
         }
         {
             let ws = self.editor.workspace();
+            let count = ws.palette.len();
+            drawing::wheel(ui, ws, &mut self.hue);
+            if ws.palette.len() != count {
+                self.flush(None);
+            }
+            let ws = self.editor.workspace();
             let b = &mut ws.brush;
-            controls::plane(ui, &mut b.color, &mut self.hue);
             ui.horizontal(|ui| {
                 if ui.available_width() < 140. {
                     ui.spacing_mut().item_spacing.x = 3.;
@@ -1267,13 +1323,14 @@ impl Doc {
         });
     }
 }
-fn tool_slider(ui: &mut Ui, slider: Slider<'_>) -> Response {
+pub(super) fn tool_slider(ui: &mut Ui, slider: Slider<'_>) -> Response {
     // egui はレールとつまみに共通の背景色を使う。変更をスライダー内に限る。
     let original = ui.style().clone();
     let visuals = ui.visuals_mut();
-    visuals.widgets.inactive.bg_fill = Color32::from_gray(80);
-    visuals.slider_trailing_fill = false;
-    ui.spacing_mut().interact_size.y = 18.;
+    visuals.widgets.inactive.bg_fill = Color32::from_gray(116);
+    visuals.selection.bg_fill = Color32::from_gray(34);
+    visuals.slider_trailing_fill = true;
+    ui.style_mut().drag_value_text_style = TextStyle::Body;
     let response = ui.add(slider);
     ui.set_style(original);
     response
@@ -1309,7 +1366,10 @@ impl TabViewer for Doc {
         Id::unique(("dock", &*t))
     }
     fn scroll_bars(&self, t: &Tab) -> [bool; 2] {
-        [false, *t == Tab::Settings && self.screen_id() != "scene"]
+        [
+            false,
+            *t == Tab::Settings && (self.color_open || self.screen_id() != "scene"),
+        ]
     }
     fn title(&mut self, tab: &mut Tab) -> WidgetText {
         tab.name().into()
@@ -1381,13 +1441,20 @@ impl Doc {
         if !self.solo && matches!(self.screen_id(), "canvas" | "scene") {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.;
-                ui.spacing_mut().button_padding.x = 3.;
+                ui.spacing_mut().button_padding.x = TAB_PAD;
+                if ui.available_width() > 360. {
+                    ui.label("作品");
+                }
                 let scene = self.screen_id() == "scene";
                 if scene {
                     scene::view_switch(self, ui);
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.available_width() < 290. {
+                    if ui.available_width() < 290.
+                        && Popup::is_id_open(ui.ctx(), Id::unique("scene-add"))
+                    {
+                        scene::add_menu(self, ui);
+                    } else if ui.available_width() < 290. {
                         ui.menu_button("…", |ui| self.view_actions(ui));
                     } else {
                         self.view_actions(ui);
