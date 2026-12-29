@@ -150,6 +150,7 @@ pub(super) struct Doc {
     focus_name: bool,
     pub(super) composing: bool,
     rename: String,
+    rename_target: u64,
     pub(super) opacity: Option<u8>,
     cancelled: bool,
 }
@@ -174,6 +175,7 @@ impl Doc {
                 let mut view = registry::View::for_project(&p);
                 view.motion = motion::State::load(layout);
                 view.scene.load_view(layout);
+                view.drawing.load_captions(layout);
                 view
             },
             dormant: serde_json::from_value(layout["dormant"].clone()).unwrap_or_default(),
@@ -236,6 +238,7 @@ impl Doc {
             focus_name: false,
             composing: false,
             rename: String::new(),
+            rename_target: 0,
             opacity: None,
             cancelled: false,
         };
@@ -277,7 +280,6 @@ impl Doc {
     }
     pub fn changed(&mut self) {
         self.cancel_preview();
-        self.rename.clear();
         self.restored = false;
         if self.hidden.take().is_some() {
             self.error.clear();
@@ -351,6 +353,9 @@ impl Doc {
         self.changed()
     }
     pub fn edit(&mut self, edit: Edit) {
+        if self.renaming && !self.composing {
+            self.commit_name();
+        }
         let previous = self.editor.project().workspace.selected;
         match self.editor.edit(edit) {
             Ok(()) => {
@@ -358,27 +363,31 @@ impl Doc {
                     self.state.selection.clear();
                     self.state.groups.clear();
                 }
-                self.rename.clear();
                 self.changed()
             }
             Err(e) => self.error = e.into(),
         }
     }
     fn finish_input(&mut self) {
+        self.finish_stroke();
         self.commit_opacity();
+        self.commit_name();
+        self.editor.workspace().layout = self.layout();
+    }
+    pub(super) fn finish_stroke(&mut self) {
+        self.finish_vector();
         if self.painting {
             self.painting = false;
             if self.editor.finish(false) > 0 {
                 self.changed()
             }
         }
-        self.commit_name();
-        self.editor.workspace().layout = self.layout();
     }
     fn layout(&self) -> serde_json::Value {
         let mut layout = serde_json::json!({"dock":self.dock,"hand":self.hand,"places":self.places,"other":self.other});
         layout["autoHeight"] = self.auto_height.into();
         motion::save(self, &mut layout);
+        self.state.drawing.save_captions(&mut layout);
         if !self.dormant.is_empty() {
             layout["dormant"] = serde_json::json!(self.dormant);
         }
@@ -392,10 +401,11 @@ impl Doc {
     }
     pub fn write(&mut self, mode: Mode) {
         if mode == Mode::Save {
+            self.finish_stroke();
             self.finish_letters();
         }
-        if mode == Mode::Recovery && self.renaming {
-            // 直前の描画を自動保存するとき、入力途中のレイヤー名は確定しない。
+        if mode == Mode::Recovery && (self.renaming || self.state.drawing.drag.is_some()) {
+            // 直前の編集の自動保存で、入力中の名前や線を途中で確定しない。
             self.editor.workspace().layout = self.layout();
         } else {
             self.finish_input();
@@ -403,6 +413,8 @@ impl Doc {
         self.queue(mode, None)
     }
     pub fn flush(&mut self, copy: Option<PathBuf>) {
+        self.finish_field_change();
+        self.finish_stroke();
         self.finish_letters();
         self.finish_input();
         if self.revision == 0
@@ -458,6 +470,7 @@ impl Doc {
     /// 筆やドラッグの途中ではない。
     pub(super) fn hands_free(&self) -> bool {
         !self.painting
+            && self.state.drawing.drag.is_none()
             && self.drag_layer.is_none()
             && self.brush_drag.is_none()
             && self.state.owner.is_none()
@@ -493,7 +506,16 @@ impl Doc {
             self.conflict = result
                 .as_ref()
                 .is_err_and(|e| e.to_string() == storage::CONFLICT);
-            self.failed = self.conflict || result.is_err() && *mode != Mode::WorkspaceOnly;
+            self.failed = self.conflict
+                || result.is_err()
+                    && (*mode != Mode::WorkspaceOnly
+                        || self
+                            .editor
+                            .project()
+                            .workspace
+                            .layout
+                            .get("captionDrafts")
+                            .is_some());
             match result {
                 Ok(()) => {
                     if *mode != Mode::Recovery
@@ -610,8 +632,8 @@ impl Doc {
     }
     pub fn tool(&mut self, key: Key) {
         self.cancel_region();
+        self.finish_stroke();
         self.state.drawing.mode = "";
-        self.state.drawing.drag = None;
         self.state.tool = None;
         self.hand = key == Key::H;
         if !self.hand {
@@ -1121,16 +1143,21 @@ impl Doc {
             return;
         }
         self.renaming = false;
-        let p = self.editor.project();
         if !self.rename.trim().is_empty()
-            && p.layers()
+            && let Some(layer) = self
+                .editor
+                .project()
+                .layers()
                 .iter()
-                .any(|l| l.id == p.workspace.selected && l.name != self.rename)
+                .find(|l| l.id == self.rename_target && l.name != self.rename)
         {
-            self.edit(Edit::Rename(self.rename.clone()))
+            self.apply_ops(vec![theo_core::Op::Set(
+                layer.uid().at("name"),
+                theo_core::Value::Text(self.rename.clone()),
+            )]);
         }
     }
-    fn commit_opacity(&mut self) {
+    pub(super) fn commit_opacity(&mut self) {
         if let Some(v) = self.opacity.take() {
             let p = self.editor.project();
             if p.layers()

@@ -218,6 +218,18 @@ fn switch_and_create_resume() {
     assert_eq!((h.state().width, h.state().height), (640, 360));
 }
 #[test]
+fn switching_screens_finishes_the_stroke_on_its_original_layer() {
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.editor.begin([160., 100.]).unwrap();
+    d.painting = true;
+    d.visit("compare");
+    assert_eq!(d.editor.project().layers()[0].pixel(160, 100)[3], 255);
+    d.history(true);
+    assert_eq!(d.editor.project().layers()[0].pixel(160, 100)[3], 0);
+}
+
+#[test]
 fn quit_drains_old_writes_and_last_stroke() {
     let mut h = ready();
     let d = h.state_mut().doc.as_mut().unwrap();
@@ -610,6 +622,32 @@ fn dock_and_session() {
     assert!(doc(&h).hand);
     assert!(doc(&h).dock.find_tab(&doc::Tab::Tools).is_none());
 }
+#[test]
+fn ime_commit_arriving_with_close_is_in_the_reopened_layer_name() {
+    let mut h = ready();
+    rename_first(&mut h);
+    let path = doc(&h).path.clone();
+    h.event(Event::Ime(ImeEvent::Preedit {
+        text: "そら".into(),
+        active_range_chars: None,
+    }));
+    h.step();
+    h.event(Event::Ime(ImeEvent::Commit("空".into())));
+    h.input_mut()
+        .viewports
+        .get_mut(&ViewportId::ROOT)
+        .unwrap()
+        .events
+        .push(ViewportEvent::Close);
+    h.step();
+    wait(&mut h, |s| s.quit);
+    assert!(
+        storage::resume(&path).unwrap().project.layers()[0]
+            .name
+            .contains('空')
+    );
+}
+
 #[test]
 fn text_field_and_window_close() {
     let mut h = ready();
@@ -1231,6 +1269,29 @@ fn layer_edge_scroll() {
     ctrl(&mut h, Key::Z);
     assert_eq!(doc(&h).editor.project().layers()[10].id, 11);
 }
+#[test]
+fn layer_name_survives_a_visibility_change_before_confirming() {
+    let mut h = ready();
+    rename_first(&mut h);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.step();
+    h.event(Event::Text("遠景".into()));
+    h.step();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let id = d.editor.project().workspace.selected;
+    d.toggle(id);
+    d.add_layer();
+    let original = d
+        .editor
+        .project()
+        .layers()
+        .iter()
+        .find(|l| l.id == id)
+        .unwrap();
+    assert_eq!(original.name, "遠景");
+    assert!(!original.visible);
+}
+
 #[test]
 fn recovery_keeps_layer_name_editable_until_enter() {
     let mut h = ready();
