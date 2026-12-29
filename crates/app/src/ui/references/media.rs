@@ -13,7 +13,6 @@ pub(super) enum Loaded {
     Mismatch,
     Work(Vec<Op>, String),
     WorkError,
-    Shelf(io::Result<()>),
     Visibility(io::Result<()>),
     None,
 }
@@ -395,17 +394,7 @@ pub(super) fn poll(d: &mut Doc, ui: &Ui) {
 
     match s_job(&mut d.state.references) {
         Some(Loaded::None) => (),
-Some(Loaded::Shelf(result))=>{
-let s=&mut d.state.references;
-if result.is_ok(){
-s.shelf=None;
-s.listing=None;
-s.other.clear();
-s.thumbs=Default::default();
-s.message="終了するまで選んだ資料棚を使います".into();
-}else{s.message="選んだ資料棚を開けません".into();}
-ui.ctx().request_repaint();
-},
+
         Some(Loaded::Song(result, _)) => match result {
             Ok(add) if add.fits(d.editor.project()) => {
                 let id = add.item.id;

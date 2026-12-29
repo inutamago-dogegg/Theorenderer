@@ -59,7 +59,7 @@ fn clip(index: usize) -> Clip {
 fn vertices(p: &Project, mix: &Mix, t: f64) -> [f32; 2] {
     let mut cache = Cache::default();
     let f = evaluate(p, FIRST, t.into(), &mut cache).unwrap();
-    let m = Model::mixed(&rig("腰", "手"), mix, f).unwrap();
+    let m = Model::mixed(&rig("腰", "手"), mix, f, 0, 0., false).unwrap();
     let mesh = &m.parts[0].mesh;
     [mesh[0][0], mesh[1][0]]
 }

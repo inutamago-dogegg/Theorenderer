@@ -321,21 +321,22 @@ impl Scene {
                     } else {
                         (f.time.seconds() as f32 - num(id, "motionStart", 0.)).max(0.)
                     };
+                    let morph = get(id, "useMorph") == Some(&Value::Bool(true));
+                    let bytes = assets.get(&asset).map_or(&[][..], Vec::as_slice);
                     let mixed;
                     let model = if let Some(mix) = f.motion_mixes.get(&id) {
-                        mixed =
-                            Model::mixed(assets.get(&asset).map_or(&[], Vec::as_slice), mix, f)?;
+                        mixed = Model::mixed(bytes, mix, f, clip, time, morph)?;
                         s.warnings.extend(mixed.warnings.clone());
                         &mixed
                     } else {
                         models
-                            .entry((asset, clip, time.to_bits()))
+                            .entry((asset, clip, time.to_bits(), morph))
                             .or_insert_with(|| {
-                                let model = Model::cached(
-                                    assets.get(&asset).map_or(&[][..], Vec::as_slice),
-                                    clip,
-                                    time,
-                                );
+                                let model = if morph {
+                                    Model::morphed(bytes, clip, time)
+                                } else {
+                                    Model::cached(bytes, clip, time)
+                                };
                                 s.warnings.extend(model.warnings.clone());
                                 model
                             })

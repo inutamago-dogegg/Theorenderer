@@ -202,6 +202,7 @@ impl Project {
                     )?;
                 }
                 K::Node => {
+                    crate::eval::dynamics::range::validate_range(i)?;
                     ensure(i.values.contains_key("op") && !i.values.contains_key("out"))?;
                     for field in ["bake", "previousBake"] {
                         if let Some(Value::Points(frames)) = i.values.get(field) {
@@ -281,6 +282,9 @@ impl Project {
         Ok(())
     }
     fn validate_values(&self, id: Id, vs: &Map<String, Value>) -> Checked<()> {
+        if matches!(vs.get("typesetting"), Some(Value::Text(s)) if !s.is_empty()) {
+            crate::typography::Settings::read(vs)?;
+        }
         for (n, v) in vs {
             lookup(&id.at(n))?.check(v)?;
             if n == "pattern"

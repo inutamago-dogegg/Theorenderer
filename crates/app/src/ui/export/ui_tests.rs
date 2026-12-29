@@ -58,7 +58,7 @@ fn current_picture_and_transparent_sequence() {
     capture(&mut h, "動画.png");
     click(&mut h, "連番");
     click(&mut h, "透明");
-    h.get_by_label("180");
+    h.get_by_label("180 枚");
     capture(&mut h, "透過連番.png");
     let at = h.get_by_label("書き出しの終わり").rect().center();
     motion::drag(&mut h, at, at - vec2(100., 0.));
@@ -67,8 +67,8 @@ fn current_picture_and_transparent_sequence() {
     capture(&mut h, "範囲.png");
     h.set_size(vec2(860., 600.));
     capture(&mut h, "範囲-狭い幅.png");
-    click(&mut h, "作品の終わりに合わせる");
-    h.get_by_label("180");
+    scroll_click(&mut h, "作品の終わりに合わせる");
+    h.get_by_label("180 枚");
     assert!(h.query_by_label(warning).is_none());
     ctrl(&mut h, Key::Z);
     h.get_by_label(warning);
@@ -79,12 +79,12 @@ fn current_picture_and_transparent_sequence() {
             .read_value(&project.selected_stage().at("exportRange"))
             .is_err()
     );
-    h.get_by_label("180");
+    h.get_by_label("180 枚");
     ctrl(&mut h, Key::Y);
     h.get_by_label(warning);
     h.set_size(vec2(1280., 800.));
     h.run_steps(5);
-    click(&mut h, "作品の終わりに合わせる");
+    scroll_click(&mut h, "作品の終わりに合わせる");
     h.state_mut()
         .doc
         .as_mut()

@@ -172,7 +172,14 @@ pub fn inspect_motion(target: &[u8], source: Option<&[u8]>) -> Result<BoneMatch>
 }
 
 impl Model {
-    pub(in crate::scene) fn mixed(bytes: &[u8], mix: &Mix, frame: &Frame) -> Result<Self> {
+    pub(in crate::scene) fn mixed(
+        bytes: &[u8],
+        mix: &Mix,
+        frame: &Frame,
+        clip: usize,
+        time: f32,
+        morph: bool,
+    ) -> Result<Self> {
         mix.check().map_err(Error::other)?;
         let mut model = Self::default();
         catch_unwind(AssertUnwindSafe(|| {
@@ -192,7 +199,7 @@ impl Model {
                 Some(src)
             });
             source.as_ref()?;
-            model.load(bytes, 0, 0., &mut source, Some((mix, frame)))
+            model.load(bytes, clip, time, &mut source, morph, Some((mix, frame)))
         }))
         .ok()
         .flatten()
