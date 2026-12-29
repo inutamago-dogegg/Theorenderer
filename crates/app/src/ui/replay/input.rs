@@ -426,21 +426,20 @@ impl Run {
                 p.scale = c.pixels_per_point();
                 let fast = y == -100;
                 let at = |i: usize| center + vec2(i as f32 * 4. - 80., y as f32 * w.zoom);
+                let start_x = (-80. / w.zoom).round() as i32;
+                // 反転したまま浮かせ、接触中だけ消しゴムのボタンを押す。
+                let lifted = buttons & !PEN_FLAG_ERASER;
                 if p.device.is_none() {
                     if !ready(d) {
                         return false;
                     }
                     assert!(d.rect.contains(at(0)) && d.rect.contains(at(40)));
+                    assert_eq!(width(d, start_x, y), 0, "入力前に線があります y={y}");
                     p.device = Some(Device(unsafe {
                         CreateSyntheticPointerDevice(PT_PEN, 1, POINTER_FEEDBACK_NONE).unwrap()
                     }));
                     p.native = true;
-                    if !p.inject(
-                        at(0),
-                        POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE,
-                        0,
-                        buttons,
-                    ) {
+                    if !p.inject(at(0), POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE, 0, lifted) {
                         p.device = None;
                         p.native = false;
                     }
@@ -450,7 +449,8 @@ impl Run {
                     if p.received == 0 {
                         return false;
                     }
-                    assert!(!d.painting && width(d, (-80. / w.zoom).round() as i32, y) == 0);
+                    assert!(!d.painting, "浮かせたペンで描画が始まりました y={y}");
+                    assert_eq!(width(d, start_x, y), 0, "浮かせた位置に線があります y={y}");
                     p.received = 0;
                     p.stage = 1;
                     c.data_mut(|data| data.insert_temp(Id::unique("pen-samples"), 0usize));
@@ -486,7 +486,7 @@ impl Run {
                     if !fast && p.received < p.sent {
                         return false;
                     }
-                    if !p.inject(at(40), POINTER_FLAG_UP, 0, buttons) {
+                    if !p.inject(at(40), POINTER_FLAG_UP, 0, lifted) {
                         return false;
                     }
                     p.stage = 2;
