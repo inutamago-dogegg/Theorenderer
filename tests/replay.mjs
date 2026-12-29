@@ -139,6 +139,7 @@ async function run(root,env,feature){
     if(kill&&fs.existsSync(file('kill'))){killed=child.kill();break}
     if(brush&&performance.now()>deadline){
      child.kill();await exit;
+     if(fs.existsSync(file('waiting'))) console.log('止まった所',fs.readFileSync(file('waiting'),'utf8'));
      throw Object.assign(Error('timeout'),{code:'TIMEOUT'});
     }
     if(phase==='input'&&step==='試験窓が前面になるのを待機中'&&performance.now()>deadline){
