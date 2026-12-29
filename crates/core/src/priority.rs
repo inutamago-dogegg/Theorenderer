@@ -90,6 +90,54 @@ impl Drop for Drawing {
     }
 }
 
+/// 描く途中の計算を、空いているCPUに分ける。結果は渡した順に返す。
+pub fn spread<T: Send, R: Send>(
+    items: Vec<T>,
+    least: usize,
+    work: impl Fn(T) -> R + Sync,
+) -> Vec<R> {
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(8)
+        .min(items.len() / least.max(1));
+    if threads < 2 {
+        return items.into_iter().map(work).collect();
+    }
+    let count = items.len();
+    let raised = drawing_here();
+    let queue = std::sync::Mutex::new(items.into_iter().enumerate());
+    let run = || {
+        let mut out = Vec::new();
+        loop {
+            // 計算の間は次の人に渡せるよう、取り出したらすぐ離す。
+            let next = queue.lock().unwrap().next();
+            let Some((i, item)) = next else { return out };
+            out.push((i, work(item)));
+        }
+    };
+    let mut done: Vec<Option<R>> = (0..count).map(|_| None).collect();
+    std::thread::scope(|scope| {
+        let others: Vec<_> = (1..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    let _raised = raised.then(drawing);
+                    run()
+                })
+            })
+            .collect();
+        for (i, r) in run() {
+            done[i] = Some(r);
+        }
+        for other in others {
+            match other.join() {
+                Ok(out) => out.into_iter().for_each(|(i, r)| done[i] = Some(r)),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+    });
+    done.into_iter().flatten().collect()
+}
+
 /// Only for dedicated worker threads, never a shared pool.
 pub fn background() {
     #[cfg(windows)]
