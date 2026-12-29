@@ -555,9 +555,12 @@ mod arrangement {
                 .split_whitespace()
                 .collect::<std::collections::BTreeSet<_>>()
         );
-        let label = "押し出す長さ m";
+        let label = "押し出す長さ";
         reveal(&mut h, label, bounds);
-        let at = h.get_by_label(label).rect().center();
+        let at = h
+            .get_by_role_and_label(accesskit::Role::SpinButton, label)
+            .rect()
+            .center();
         super::super::motion::drag(&mut h, at, at + vec2(18., 0.));
         let depth = |h: &H| placement::number(&frame(doc(h).displayed()), node, "faceDepth");
         assert!(depth(&h) > 0.);
@@ -572,7 +575,12 @@ mod arrangement {
             let bounds = Rect::from_min_size(Pos2::ZERO, size);
             reveal(&mut h, label, bounds);
             wait(&mut h, |s| ready(s) && !s.doc.as_ref().unwrap().refresh);
-            assert!(bounds.contains_rect(h.get_by_label(label).rect()));
+            assert!(
+                bounds.contains_rect(
+                    h.get_by_role_and_label(accesskit::Role::SpinButton, label)
+                        .rect()
+                )
+            );
             drain(&h);
             h.render()
                 .unwrap()
