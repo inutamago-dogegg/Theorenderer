@@ -224,7 +224,7 @@ impl Walk<'_> {
         self.key("資料を開く", Key::Num2);
         references::pasted(&mut self.h);
         self.shot("自作の夕景を置く", "画像を貼り付け", 0, 2);
-        self.press("光の印象を書く", "言葉を添える");
+        self.press("光の印象を書く", "メモを書く");
         self.press("光を記録する", "光");
         self.text_area("資料の言葉");
         self.input("反射の形を残す", "夕方の光が水面で細く途切れる");
@@ -313,14 +313,14 @@ impl Walk<'_> {
                 .is_some()
         });
         self.shot("返事を見る", "Codex に頼む", 1, 0);
-        click(&mut self.h, "本編と並べる");
+        click(&mut self.h, "現在の作品と並べる");
         wait(&mut self.h, |s| {
             s.doc.as_ref().unwrap().state.compare.ready()
         });
-        self.shot("二案を見比べる", "本編と並べる", 1, 0);
+        self.shot("二案を見比べる", "現在の作品と並べる", 1, 0);
         self.press("波の濃さだけ選ぶ", "レイヤー1　不透明度 60%");
         self.press("波を消さずに薄くする", "選択した変更を採用");
-        self.press("絵を見直す", "作品に戻る");
+        self.press("表示を変える", "作品に戻る");
     }
     fn text_area(&mut self, label: &str) {
         self.h

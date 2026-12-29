@@ -73,7 +73,7 @@ fn portrait_reveals_a_long_title_before_exporting_the_corrected_picture() {
     let layer = |n| Object(Kind::Layer, n);
     let row = layout.solve(layout.canvas, &Default::default()).unwrap();
     assert_eq!(row.rects[&layer(8)].at[0], row.rects[&layer(7)].at[0] + 48.);
-    click(&mut h, "比率");
+    click(&mut h, "画面の比率");
     click(&mut h, "縦長");
     assert!(doc(&h).editor.project().same_art(&original));
     let (w, hgt) = doc(&h).fitting.size().unwrap();

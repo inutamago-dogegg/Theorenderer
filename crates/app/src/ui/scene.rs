@@ -68,7 +68,13 @@ fn name(i: &Item) -> &str {
     if let Some(Value::Text(s)) = i.values.get("name") {
         s
     } else {
-        "組"
+        match i.id.0 {
+            Kind::Material => "名前のない材質",
+            Kind::Camera => "カメラ",
+            Kind::Light => "光",
+            Kind::Sky => "空",
+            _ => "グループ",
+        }
     }
 }
 fn parent(p: &Project, id: Obj) -> Option<Obj> {
@@ -151,8 +157,24 @@ pub(super) fn brush_trial(d: &mut Doc) {
 }
 fn primitive(d: &mut Doc, label: &str, shape: &str, replace: Option<Obj>) {
     let p = d.editor.project();
+    // 同じ形を続けて置いても、一覧や相手選びで見分けられるようにする。
+    let taken = |label: &str| {
+        p.items(Kind::Object).any(|i| {
+            i.stage == Some(p.selected_stage()) && Some(i.id) != replace && name(i) == label
+        })
+    };
+    let label = (1..)
+        .map(|n| {
+            if n == 1 {
+                label.into()
+            } else {
+                format!("{label} {n}")
+            }
+        })
+        .find(|label| !taken(label))
+        .unwrap();
     let item = Item::new(p.next_id(Kind::Object), Some(p.selected_stage()))
-        .with("name", Value::Text(label.into()))
+        .with("name", Value::Text(label))
         .with("shape", Value::Choice(shape.into()));
     insert_with(d, item, replace, vec![], true);
 }
@@ -565,7 +587,7 @@ pub(super) fn group(d: &mut Doc, split: bool) {
             basis.inverse().transform_point3(center(f, &ids))
         };
         let mut item = Item::new(id, Some(p.selected_stage()))
-            .with("name", Value::Text("組".into()))
+            .with("name", Value::Text("グループ".into()))
             .with("shape", Value::Choice("group".into()));
         for (k, v) in POS.into_iter().zip(pivot.to_array()) {
             item.values.insert(k.into(), Value::Number(v as f64));
@@ -1314,7 +1336,7 @@ pub(super) fn tree(
                 && can_group
                 && ids.len() >= 2
                 && ui
-                    .button("組にする")
+                    .button("グループにする")
                     .on_hover_text(bindings::label(ui.ctx(), "group"))
                     .clicked()
             {
@@ -1323,7 +1345,7 @@ pub(super) fn tree(
             }
             if parents.contains(&id)
                 && ui
-                    .button("組を解く")
+                    .button("グループを解除")
                     .on_hover_text(bindings::label(ui.ctx(), "ungroup"))
                     .clicked()
             {
@@ -1361,7 +1383,7 @@ pub(super) fn tree(
             .accessible_name("物を追加")
             .on_hover_text("物を追加");
         for (title, key, enabled) in [
-            ("組にする", "group", can_group && ids.len() >= 2),
+            ("グループにする", "group", can_group && ids.len() >= 2),
             ("複製", "duplicate", !ids.is_empty()),
             ("削除", "delete", !ids.is_empty()),
         ] {
@@ -1533,7 +1555,7 @@ pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
         });
     }
     if !d.state.groups.is_empty() {
-        out.run("組の外へ", "group", escape);
+        out.run("グループの外へ", "group", escape);
     }
     if !ids.is_empty() && matches!(d.state.scene.mode, 1 | 2) {
         pivot::choices(d, out, &ids);
@@ -2106,7 +2128,7 @@ pub(super) fn toolbar(d: &mut Doc, ui: &mut Ui) {
     if d.state.scene.side && ui.button("視点を戻す").clicked() {
         reset_view(d);
     }
-    if !d.state.groups.is_empty() && ui.button("組の外へ").clicked() {
+    if !d.state.groups.is_empty() && ui.button("グループの外へ").clicked() {
         escape(d)
     }
 }

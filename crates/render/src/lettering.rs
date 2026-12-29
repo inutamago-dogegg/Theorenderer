@@ -267,6 +267,56 @@ fn photo(out: &mut image::RgbaImage, src: &image::RgbaImage, v: &Values) {
 struct Face {
     path: PathBuf,
     data: OnceLock<Option<Vec<u8>>>,
+    title: OnceLock<Option<String>>,
+}
+// 一覧を開くたびに全書体を読み込まないよう、名前の表だけを拾う。
+fn title(path: &std::path::Path) -> Option<String> {
+    use read_fonts::{FontData, FontRead, tables::name::Name, types::NameId};
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut at = |start: u32, len: usize| {
+        let mut bytes = vec![0; len];
+        file.seek(SeekFrom::Start(start.into())).ok()?;
+        file.read_exact(&mut bytes).ok()?;
+        Some(bytes)
+    };
+    let long = |b: &[u8]| u32::from_be_bytes(b[..4].try_into().unwrap());
+    let head = at(0, 16)?;
+    let base = if &head[..4] == b"ttcf" {
+        long(&head[12..])
+    } else {
+        0
+    };
+    let count = at(base.checked_add(4)?, 2)?;
+    let count = usize::from(u16::from_be_bytes([count[0], count[1]]));
+    let tables = at(base.checked_add(12)?, count * 16)?;
+    let entry = tables
+        .as_chunks::<16>()
+        .0
+        .iter()
+        .find(|t| &t[..4] == b"name")?;
+    let len = long(&entry[12..]) as usize;
+    if len > 1 << 20 {
+        return None;
+    }
+    let bytes = at(long(&entry[8..]), len)?;
+    let names = Name::read(FontData::new(&bytes)).ok()?;
+    names
+        .name_record()
+        .iter()
+        .filter(|n| n.name_id() == NameId::FULL_NAME)
+        .filter_map(|n| {
+            let text = n.string(names.string_data()).ok()?.to_string();
+            // Windowsの日本語名、英語名、そのほかの順。
+            let rank = match (n.platform_id(), n.language_id()) {
+                (3, 0x411) => 0,
+                (3, 0x409) => 1,
+                _ => 2,
+            };
+            (!text.trim().is_empty()).then_some((rank, text))
+        })
+        .min_by_key(|(rank, _)| *rank)
+        .map(|(_, text)| text)
 }
 impl Face {
     fn font(&self) -> Option<FontRef<'_>> {
@@ -298,6 +348,20 @@ fn faces() -> &'static BTreeMap<String, Face> {
                 "/usr/local/share/fonts".into(),
             ]
         };
+        // 自分で入れた書体は、OSとは別の場所に置かれる。
+        let own = if cfg!(windows) {
+            std::env::var_os("LOCALAPPDATA")
+                .map(|d| PathBuf::from(d).join("Microsoft/Windows/Fonts"))
+        } else {
+            std::env::var_os("HOME").map(|d| {
+                PathBuf::from(d).join(if cfg!(target_os = "macos") {
+                    "Library/Fonts"
+                } else {
+                    ".local/share/fonts"
+                })
+            })
+        };
+        dirs.splice(..0, own);
         while let Some(d) = dirs.pop() {
             for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
                 let path = e.path();
@@ -310,13 +374,12 @@ fn faces() -> &'static BTreeMap<String, Face> {
                         matches!(s.to_lowercase().as_str(), "otf" | "ttf" | "ttc" | "otc")
                     })
                 {
-                    map.insert(
-                        n.to_owned(),
-                        Face {
-                            path,
-                            data: OnceLock::new(),
-                        },
-                    );
+                    // 同じファイル名があれば、先に読むOSの書体を使う。
+                    map.entry(n.to_owned()).or_insert_with(|| Face {
+                        path,
+                        data: OnceLock::new(),
+                        title: OnceLock::new(),
+                    });
                 }
             }
         }
@@ -325,6 +388,20 @@ fn faces() -> &'static BTreeMap<String, Face> {
 }
 pub fn fonts() -> impl Iterator<Item = &'static str> {
     faces().keys().map(String::as_str)
+}
+pub fn font_title(file: &str) -> &str {
+    faces()
+        .get(file)
+        .and_then(|f| f.title.get_or_init(|| title(&f.path)).as_deref())
+        .unwrap_or(file)
+}
+pub fn fonts_by_title() -> &'static [&'static str] {
+    static SORTED: OnceLock<Vec<&str>> = OnceLock::new();
+    SORTED.get_or_init(|| {
+        let mut all: Vec<_> = fonts().collect();
+        all.sort_by_cached_key(|n| font_title(n).to_lowercase());
+        all
+    })
 }
 pub fn fallback() -> &'static str {
     static DEFAULT: OnceLock<&str> = OnceLock::new();
@@ -597,6 +674,13 @@ fn finish(out: &mut image::RgbaImage, v: &Values, shapes: Vec<(Path, Glyph)>, si
     for (path, g) in shapes {
         glyph(out, &path, g, 0.);
     }
+}
+#[cfg(test)]
+#[test]
+fn a_typeface_is_listed_by_its_own_name() {
+    let name = font_title(fallback());
+    assert!(!name.is_empty() && !name.ends_with(".ttc"), "{name}");
+    assert_eq!(fonts_by_title().len(), fonts().count());
 }
 #[cfg(test)]
 mod tests {

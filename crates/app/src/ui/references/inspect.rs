@@ -212,7 +212,7 @@ impl Side {
                             left.max.x = pair.center().x;
                             ui.painter().rect_filled(pair, 0., b);
                             ui.painter().rect_filled(left, 0., a);
-                            ui.label("近い");
+                            ui.label("似た色");
                             let (track, response) = ui.allocate_exact_size(
                                 vec2((ui.available_width() - 42.).max(12.), 12.),
                                 Sense::hover(),
@@ -231,7 +231,7 @@ impl Side {
                             let label =
                                 format!("色 {} と色 {} の違い", e.pair[0] + 1, e.pair[1] + 1);
                             response.accessible_name(label.clone()).on_hover_text(label);
-                            ui.label("遠い");
+                            ui.label("違う色");
                         });
                     }
                 }

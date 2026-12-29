@@ -23,17 +23,30 @@ impl Worker {
         let (send, jobs) = channel::<Job>();
         let (out, recv) = channel();
         std::thread::spawn(move || {
-            let renderer = render::Renderer::new();
+            let mut renderer = render::Renderer::new();
             for job in jobs {
                 let stage = job.p.selected_stage();
                 let frame = |p: &Project| {
                     p.item(stage).ok()?;
                     let (w, h) = p.stage_size(stage);
-                    let bytes = renderer
-                        .as_ref()
-                        .ok()?
-                        .frame_at(p, stage, job.time.into())
-                        .ok()?;
+                    let draw = || {
+                        let r = renderer.as_ref().map_err(|e| e.to_string())?;
+                        r.frame_at(p, stage, job.time.into())
+                            .map_err(|e| e.to_string())
+                    };
+                    // 描く装置を一度取り損ねても、比べる絵を出せないままにしない。
+                    let bytes = match draw() {
+                        Ok(bytes) => bytes,
+                        Err(e) => {
+                            eprintln!("比較の絵を描き直す: {e}");
+                            renderer = render::Renderer::new();
+                            renderer
+                                .as_ref()
+                                .ok()?
+                                .frame_at(p, stage, job.time.into())
+                                .ok()?
+                        }
+                    };
                     Some(job.mode.process(ColorImage::from_rgba_unmultiplied(
                         [w as usize, h as usize],
                         &bytes,
@@ -271,7 +284,7 @@ impl Pictures {
                 .shown
                 .is_some_and(|((i, r, _), m)| i == id && r == revision && m == mode.filter())
         });
-        // 初めて案を作る時も、直前まで見ていた本編を消さない。
+        // 初めて案を作る時も、直前まで見ていた現在の作品を消さない。
         let preview = original.filter(|_| !mode.active() && self.frames.pending.is_some());
         if textures.is_none() && preview.is_none() {
             painter.text(

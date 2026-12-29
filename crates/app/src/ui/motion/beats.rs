@@ -112,7 +112,7 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
                 .find(|(at, _)| (*at - dt).abs() < 1e-7)
                 .map_or(0., |x| x.1);
             ui.label(format!(
-                "このコマの加算値（{}）",
+                "このコマだけ足す（{}）",
                 tracks::name(p, &key.addr())
             ));
             let r = ui.add(crate::ui::widgets::number(
@@ -346,7 +346,7 @@ fn poses(d: &mut Doc, ui: &mut Ui) {
         .collect();
     if !common.is_empty() {
         let mut action = None;
-        ui.menu_button("見た目を替える", |ui| {
+        ui.menu_button("ポーズを替える", |ui| {
             ScrollArea::vertical().max_height(240.).show(ui, |ui| {
                 for label in common {
                     ui.horizontal(|ui| {

@@ -1579,7 +1579,7 @@ fn switch_shape_on_a_frame_keep_the_path_and_export() {
         crate::ui::motion::seek(d, 0.5);
         d.saved_at = "2026/01/01 09:00".into();
         h.step();
-        click(&mut h, "見た目を替える");
+        click(&mut h, "ポーズを替える");
         let button = h.get_by_label("ポーズ1をこのコマから").rect();
         assert!(
             button.left() >= 0.

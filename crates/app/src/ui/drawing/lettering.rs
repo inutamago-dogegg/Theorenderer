@@ -198,18 +198,6 @@ fn fill(ui: &mut Ui, v: &mut Values, k: &str, label: &str) {
         }
     });
 }
-fn face_label(name: &str) -> &str {
-    match name {
-        "YuGothM.ttc" => "游ゴシック Medium",
-        "YuGothR.ttc" => "游ゴシック Regular",
-        "YuGothB.ttc" => "游ゴシック Bold",
-        "YuGothL.ttc" => "游ゴシック Light",
-        "meiryo.ttc" => "メイリオ",
-        "msgothic.ttc" => "ＭＳ ゴシック",
-        _ => name,
-    }
-}
-
 fn text_choices(v: &Values) -> (String, String) {
     let mut font = string(v, "font");
     if font.is_empty() {
@@ -403,7 +391,7 @@ fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
     if !mixed.contains("font") && !font.is_empty() && !art::fonts().any(|n| n == font) {
         ui.label(format!(
             "「{font}」の代わりに{}で表示中",
-            face_label(art::fallback())
+            art::font_title(art::fallback())
         ));
     }
     crate::ui::widgets::setting(ui, "書体", |ui, _| {
@@ -412,12 +400,15 @@ fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
             .selected_text(if mixed.contains("font") {
                 "—"
             } else {
-                face_label(&font)
+                art::font_title(&font)
             })
             .show_ui(ui, |ui| {
-                for name in art::fonts() {
+                for &name in art::fonts_by_title() {
                     if ui
-                        .choice(!mixed.contains("font") && name == font, face_label(name))
+                        .choice(
+                            !mixed.contains("font") && name == font,
+                            art::font_title(name),
+                        )
                         .clicked()
                     {
                         part.insert("font".into(), Value::Text(name.into()));
@@ -813,10 +804,10 @@ impl Doc {
         }
         if text {
             if range.is_none() {
-                for font in art::fonts() {
+                for &font in art::fonts_by_title() {
                     let name = font.to_owned();
                     out.selected(
-                        &format!("書体　{}", face_label(font)),
+                        &format!("書体　{}", art::font_title(font)),
                         "font",
                         move |d| d.apply_ops(vec![Op::Set(id.at("font"), Value::Text(name))]),
                     );

@@ -74,7 +74,7 @@ pub(super) fn register(r: &mut Registry) {
             });
         };
     }
-    action!("words", "言葉を添える", |s: &mut State| s.writing =
+    action!("words", "メモを書く", |s: &mut State| s.writing =
         !s.writing);
     action!("box", "四角で囲む", |s: &mut State| s.free = false);
     action!("free", "自由に囲む", |s: &mut State| s.free = true);
@@ -95,7 +95,7 @@ pub(super) fn register(r: &mut Registry) {
             s.search.start(id, false);
         }
     });
-    action!("opposite", "反対の資料", |s: &mut State| {
+    action!("opposite", "対照的な資料", |s: &mut State| {
         if let Some(id) = s.draft.source {
             s.search.start(id, true);
         }
@@ -294,7 +294,7 @@ pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
                 }
                 out.edit(
                     "記録の言葉",
-                    "資料 言葉を添える メモ",
+                    "資料 メモを書く メモ",
                     move |d, ui, _| {
                         with_reference(d, id, |d, s, i| {
                             s.writing = true;
@@ -981,7 +981,7 @@ fn notes(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
 }
 fn related(ui: &mut Ui, s: &mut State, id: KeyId) {
     ui.horizontal_wrapped(|ui| {
-        for (label, opposite) in [("似た資料", false), ("反対の資料", true)] {
+        for (label, opposite) in [("似た資料", false), ("対照的な資料", true)] {
             let button = ui.button(label);
             #[cfg(feature = "replay")]
             replay::mark(label, &button);
@@ -1451,7 +1451,7 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                     ui.menu_button("…", |ui| {
                         if song.is_some() {
                             edit(d, ui, n, "memo", "言葉");
-                        } else if ui.button("言葉を添える").clicked() {
+                        } else if ui.button("メモを書く").clicked() {
                             s.recall(d.editor.project(), n);
                             d.visit("references");
                             ui.close();
@@ -1860,7 +1860,7 @@ fn link_label(s: &State, id: KeyId) -> &'static str {
     if s.link == Some(id) {
         "つなぐのをやめる"
     } else {
-        "ここからつなぐ"
+        "別のメモとつなぐ"
     }
 }
 fn toggle_link(s: &mut State, id: KeyId) {

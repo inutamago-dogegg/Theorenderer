@@ -743,7 +743,7 @@ fn one_picture_roundtrip() {
     assert_eq!(doc(&h).editor.project().size(), (320, 180));
     key(&mut h, Key::Num2);
     references::pasted(&mut h);
-    click(&mut h, "見方を変える");
+    click(&mut h, "表示を変える");
     click(&mut h, "左右に並べる");
     h.get_by_label("両方を測る");
     key(&mut h, Key::Escape);
@@ -892,7 +892,7 @@ fn one_picture_roundtrip() {
             .count()
             == 2
     });
-    click(&mut h, "本編と並べる");
+    click(&mut h, "現在の作品と並べる");
     wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
     h.get_by_label("レイヤー1　不透明度 60%");
     click(&mut h, "作品に戻る");

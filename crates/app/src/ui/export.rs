@@ -264,11 +264,17 @@ impl PanelState {
                 let total = u64::from(job.total) * if job.movie { 2 } else { 1 };
                 let fraction = completed as f32 / total as f32;
                 ui.horizontal(|ui| {
-                    ui.add(
-                        ProgressBar::new(fraction)
-                            .desired_width((ui.available_width() - 188.).max(32.))
-                            .fill(DARK),
-                    );
+                    // 切り替えのつまみに見えないよう、細い角の棒で溝を暗くする。
+                    ui.scope(|ui| {
+                        ui.visuals_mut().extreme_bg_color = Color32::from_gray(168);
+                        ui.add(
+                            ProgressBar::new(fraction)
+                                .desired_width((ui.available_width() - 188.).max(32.))
+                                .desired_height(8.)
+                                .corner_radius(1)
+                                .fill(DARK),
+                        );
+                    });
                     let step = if encoding { "変換" } else { "描画" };
                     ui.label(format!("{step} {n} / {} 枚", job.total));
                     if ui.button("中止").clicked() {
@@ -531,7 +537,12 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                 ui.spacing_mut().item_spacing.x = 3.;
                 ui.spacing_mut().interact_size.x = 30.;
                 ui.spacing_mut().button_padding.x = 2.;
-                if state.job.is_some() {
+                // 動画を選んでいる間に、前に書き出した絵の名前を並べない。
+                let kind = state.options.as_ref().map(|o| o.kind == Kind::Movie);
+                if state.job.as_ref().is_some_and(|job| {
+                    !matches!(job.result, Some(Ok(_)))
+                        || kind.is_none_or(|movie| movie == job.movie)
+                }) {
                     state.progress(ui);
                 }
                 ui.vertical(|ui| {

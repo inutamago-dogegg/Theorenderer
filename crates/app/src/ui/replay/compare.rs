@@ -32,7 +32,7 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
         Shot("ask-wait"),
         AskSize(960, 600),
         Shot("ask-wait-narrow"),
-        Check("本編を残す", |d| {
+        Check("現在の作品を残す", |d| {
             let p = d.editor.project();
             p.items(theo_core::Kind::Variant).count() == 1
                 && p.layers()[0].opacity == 255
@@ -41,7 +41,7 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
         Shot("ask-reply-narrow"),
         AskSize(1280, 800),
         Shot("ask-reply"),
-        Click("本編と並べる"),
+        Click("現在の作品と並べる"),
         Check("左右で比較", |d| {
             d.state.screen == Some("compare")
                 && !d.state.compare.ask.open

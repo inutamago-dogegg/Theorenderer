@@ -18,7 +18,10 @@ enum Event {
     Done(Result<ai::Answer, ai::Failure>),
 }
 const SCOPES: [(bool, &str); 2] = [(false, "選んだ物"), (true, "キャンバス全体")];
-const ADOPTION: [(bool, &str); 2] = [(false, "確かめてから採用"), (true, "自動で本編に採用")];
+const ADOPTION: [(bool, &str); 2] = [
+    (false, "確かめてから採用"),
+    (true, "自動で現在の作品に採用"),
+];
 const THREADS: [&str; 3] = ["一回限り", "新しく始める", "前の続き"];
 const OPTIONS: &str = "送る物を選ぶ";
 pub(super) fn choices_for(d: &Doc, out: &mut commands::Choices) {
@@ -832,7 +835,7 @@ impl Ask {
                 match d.adopt(&BTreeMap::from([(id, selected)])) {
                     Ok(()) => {
                         d.changed();
-                        self.message = "自動で本編に反映".into();
+                        self.message = "自動で現在の作品に反映".into();
                     }
                     Err(e) => self.message = e.to_string(),
                 }

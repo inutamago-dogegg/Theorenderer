@@ -85,7 +85,7 @@ impl Doc {
         let name = if b.erase {
             "消しゴムの太さ"
         } else {
-            "ブラシの太さ"
+            "筆の太さ"
         };
         let changed = if dot {
             ui.label("1ドット");
@@ -111,7 +111,7 @@ impl Doc {
             if b.erase {
                 "消しゴムの不透明度"
             } else {
-                "ブラシの不透明度"
+                "筆の不透明度"
             },
         );
         if self.brush_cancelled {

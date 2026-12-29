@@ -265,7 +265,7 @@ impl Search {
                     .and_then(|k| p.item(k).ok())
                     .map_or("", |i| text(i, "name"));
                 let kind = if opposite {
-                    "反対の資料"
+                    "対照的な資料"
                 } else {
                     "似た資料"
                 };

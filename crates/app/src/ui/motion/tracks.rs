@@ -513,7 +513,11 @@ fn zoom(d: &mut Doc, ui: &mut Ui) {
     )
     .accessible_name("タイムラインを拡大")
     .on_hover_text("タイムラインを拡大");
-    if ui.button("全体").clicked() {
+    if ui
+        .button("全体")
+        .on_hover_text("作品の時間を全部表示")
+        .clicked()
+    {
         m.zoom = 1.;
         m.offset = 0.;
     }

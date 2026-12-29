@@ -191,7 +191,7 @@ pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
         && (!state.picks.is_empty() || !state.operations.is_empty())
     {
         let (label, picks) = state.adoption(id);
-        out.selected(label, "案 採る 本編", move |d| {
+        out.selected(label, "案 採る 現在の作品", move |d| {
             let mut state = std::mem::take(&mut d.state.compare);
             state.accept_changes(d, picks);
             d.state.compare = state;
@@ -304,7 +304,7 @@ impl State {
                 self.overlay();
             }
             if self.pictures.flip {
-                ui.choose(&mut self.pictures.original_only, true, "本編");
+                ui.choose(&mut self.pictures.original_only, true, "現在の作品");
                 ui.choose(&mut self.pictures.original_only, false, "案");
             }
         }
@@ -524,7 +524,7 @@ impl State {
                 revision,
                 d.editor.project().workspace.time,
             ),
-            ["本編".into(), name(&p, id)],
+            ["現在の作品".into(), name(&p, id)],
             hovered.as_ref().or(self.focus.as_ref()),
             &mut self.view,
         );

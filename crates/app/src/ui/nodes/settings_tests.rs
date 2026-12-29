@@ -101,7 +101,7 @@ fn arranged_text_has_one_base_size_and_no_row_controls() {
         &[
             "文字サイズ",
             "全文の大きさ",
-            "列全体を上下に動かす",
+            "列全体を上下に揺らす",
             "格子",
             "粒の形",
         ],
@@ -114,7 +114,7 @@ fn repeated_shapes_keep_row_motion_without_letter_or_solid_controls() {
     create(&mut d, "図形");
     check_selection(
         d,
-        "列全体を上下に動かす",
+        "列全体を上下に揺らす",
         &["横書き", "一字ずつ", "元の形", "粒の形"],
     );
 }
@@ -152,7 +152,7 @@ fn ordinary_layer(content: Content) {
         d,
         "文字を追加",
         &[
-            "列全体を上下に動かす",
+            "列全体を上下に揺らす",
             "横書き",
             "一字ずつ",
             "格子",
@@ -179,7 +179,7 @@ fn particles_keep_their_own_settings_while_arranging() {
     check_selection(
         d,
         "消え方",
-        &["列全体を上下に動かす", "横書き", "一字ずつ", "格子"],
+        &["列全体を上下に揺らす", "横書き", "一字ずつ", "格子"],
     );
 }
 

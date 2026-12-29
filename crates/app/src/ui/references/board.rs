@@ -182,9 +182,9 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui, below: boo
         .response
         .on_hover_text("ドラッグで囲む　クリックで色を拾う　ホイールで拡大　右ドラッグで移動");
         ui.separator();
-        let _words = ui.toggle_value(&mut s.writing, "言葉を添える");
+        let _words = ui.toggle_value(&mut s.writing, "メモを書く");
         #[cfg(feature = "replay")]
-        replay::mark("言葉を添える", &_words);
+        replay::mark("メモを書く", &_words);
         if !s.writing {
             s.cancel_composition();
         }

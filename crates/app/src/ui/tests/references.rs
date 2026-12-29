@@ -3,9 +3,9 @@ use theo_core::{Kind, Value};
 fn view(h: &mut H, label: &str) {
     // 資料の読み込みで欄の幅が変わることがあるので、落ち着いてから開く。
     h.run_steps(8);
-    click(h, "見方を変える");
+    click(h, "表示を変える");
     if h.query_by_label(label).is_none() {
-        click(h, "見方を変える");
+        click(h, "表示を変える");
     }
     click(h, label);
 }
@@ -422,7 +422,7 @@ fn references_roundtrip() {
         "画像　光"
     );
     let id = n.id;
-    click(&mut h, "ここからつなぐ");
+    click(&mut h, "別のメモとつなぐ");
     click(&mut h, "四角で囲む");
     click(&mut h, "自由に囲む");
     h.hover_at(a);
@@ -513,7 +513,7 @@ pub(super) fn opposite_pair(h: &mut H) {
     h.run_steps(8);
     // 資料の読み込みで欄が動く間は、押す所が定まるまで待つ。
     for _ in 0..20 {
-        click(h, "反対の資料");
+        click(h, "対照的な資料");
         h.run_steps(8);
         if h.query_by_label("光　灯台").is_some() {
             break;
@@ -634,7 +634,7 @@ fn references_two_windows_png() {
     let mut image = art();
     image[(0, 0)] = Color32::from_rgb(75, 88, 123);
     let mut left = picture_harness_with(image);
-    click(&mut left, "言葉を添える");
+    click(&mut left, "メモを書く");
     click(&mut left, "光");
     click(&mut left, "全体を残す");
     ctrl(&mut left, Key::S);
@@ -746,7 +746,7 @@ fn references_save_notices_png() {
     h.set_size(vec2(620., 800.));
     // 幅を変えた後の配置でボタンの位置を取得する。
     h.run_steps(5);
-    click(&mut h, "言葉を添える");
+    click(&mut h, "メモを書く");
     h.get_by_role(accesskit::Role::MultilineTextInput).click();
     h.step();
     h.event(Event::Text("水面に映る光".into()));
@@ -855,7 +855,7 @@ fn references_search_png() {
 #[test]
 fn references_png() {
     let mut h = picture_harness();
-    click(&mut h, "言葉を添える");
+    click(&mut h, "メモを書く");
     click(&mut h, "光");
     click(&mut h, "全体を残す");
     let picture = doc(&h).state.references.picture_rect.unwrap();
@@ -922,7 +922,7 @@ fn references_png() {
         ("構図ガイド", "study"),
         ("配色と面積", "palette"),
         ("明るさの分布", "light"),
-        ("輪郭と粒", "texture"),
+        ("輪郭と質感", "texture"),
     ] {
         click(&mut h, label);
         for (size, width) in [("wide", 1280.), ("narrow", 620.)] {
@@ -1258,7 +1258,7 @@ fn references_sequence() {
     click(&mut h, "次のコマ");
     at(&mut h, 1. / 24.);
     click(&mut h, "ここまで");
-    click(&mut h, "言葉を添える");
+    click(&mut h, "メモを書く");
     click(&mut h, "動き");
     click(&mut h, "動きを測る");
     wait(&mut h, |app| {
@@ -1548,7 +1548,7 @@ fn references_folder() {
         name.clone()
     };
     click(&mut h, "全体を残す");
-    click(&mut h, "ここからつなぐ");
+    click(&mut h, "別のメモとつなぐ");
     click(&mut h, &name);
     wait(&mut h, |app| {
         app.doc.as_ref().unwrap().state.references.loaded()
@@ -1670,12 +1670,12 @@ fn references_follow_interest_png() {
             Value::Text(memo.into())
         );
         shot(&mut h, "2-words");
-        click(&mut h, "言葉を添える");
+        click(&mut h, "メモを書く");
         assert!(
             h.query_by_role(accesskit::Role::MultilineTextInput)
                 .is_none()
         );
-        click(&mut h, "言葉を添える");
+        click(&mut h, "メモを書く");
 
         let note = doc(&h).editor.project().items(Kind::Note).next().unwrap();
         assert_eq!(note.values["memo"], Value::Text(memo.into()));
@@ -1740,7 +1740,7 @@ fn references_follow_interest_png() {
         let accept = h.get_by_label("すべて採用").rect();
         assert!(accept.right() <= width && accept.bottom() <= height);
         if size == "wide" {
-            // 資料の色だけを採り、案で隠した層は本編に残す。
+            // 資料の色だけを採り、案で隠した層は現在の作品に残す。
             click(&mut h, "表示");
             h.get_by_label("3D　非表示にする");
             h.get_by_label_contains("夕方　天頂の色").click();
@@ -1821,7 +1821,7 @@ fn references_write_beside_region_at_860() {
     h.event(Event::Text("の縁".into()));
     h.step();
     assert_eq!(memo(&h), Value::Text("光の縁".into()));
-    click(&mut h, "言葉を添える");
+    click(&mut h, "メモを書く");
     key(&mut h, Key::Num2);
     key(&mut h, Key::Num2);
     assert_eq!(memo(&h), Value::Text("光の縁".into()));
@@ -2729,7 +2729,7 @@ fn references_song_replay_range_png() {
             .ask
             .history_thumbnail_ready()
     });
-    click(&mut h, "本編と並べる");
+    click(&mut h, "現在の作品と並べる");
     click(&mut h, "レイヤー1　不透明度 60%");
     wait(&mut h, |a| a.doc.as_ref().unwrap().state.compare.ready());
     click(&mut h, "選択した変更を採用");
@@ -3295,7 +3295,7 @@ fn reference_steps_skip_to_shadow_compare_undo_reopen_and_export_png() {
     h.get_by_label("光を重ねたらしい");
     assert!(h.query_by_label("Codex に頼む").is_none());
     for label in [
-        "このアプリでは　不透明度を下げる",
+        "代わりの操作　不透明度を下げる",
         "この手順で案を作る",
         "別のやり方を聞く",
     ] {
@@ -3327,7 +3327,7 @@ fn reference_steps_skip_to_shadow_compare_undo_reopen_and_export_png() {
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 255);
     assert_eq!(doc(&h).editor.project().items(Kind::Variant).count(), 1);
     assert_eq!(doc(&h).editor.project().layers().len(), 1);
-    click(&mut h, "本編と並べる");
+    click(&mut h, "現在の作品と並べる");
     wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
     click(&mut h, "すべて採用");
     let layer = &doc(&h).editor.project().layers()[0];

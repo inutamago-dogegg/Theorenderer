@@ -382,7 +382,7 @@ pub(super) fn steps(phase: &str, mut steps: Vec<Step>) -> Vec<Step> {
             Resize,
             Zoom,
             Pan,
-            Click("ブラシの太さ"),
+            Click("筆の太さ"),
             Check("brush size", |d| {
                 d.editor.project().workspace.brush.diameter != 12.
             }),

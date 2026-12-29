@@ -34,7 +34,7 @@ pub(super) fn placed(p: &Project, f: &theo_core::Frame, ids: &[Obj]) -> Option<V
 const MODES: [(&str, &str); 3] = [
     ("center", "共通の中心"),
     ("each", "各原点"),
-    ("placed", "置いた支点"),
+    ("placed", "指定した点"),
 ];
 pub(super) fn choices(d: &Doc, out: &mut commands::Choices, ids: &[Obj]) {
     let current = mode(d.displayed(), ids);

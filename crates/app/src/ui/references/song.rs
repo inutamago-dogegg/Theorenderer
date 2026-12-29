@@ -809,7 +809,7 @@ pub(super) fn show(d: &mut Doc, s: &mut State, current: Option<&Item>, ui: &mut 
                                 if link == Some(n.id) {
                                     "つなぐのをやめる"
                                 } else {
-                                    "ここからつなぐ"
+                                    "別のメモとつなぐ"
                                 },
                                 link == Some(n.id),
                             )

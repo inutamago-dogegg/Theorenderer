@@ -1085,13 +1085,13 @@ return;
 let generator = placement::generator(f, id);
             let is_text = p.layer(id).is_ok_and(|l| l.content == Content::Text);
             let move_y = if is_text {
-                "文字全体を上下に動かす"
+                "文字全体を上下に揺らす"
             } else if generator.is_some() {
-                "列全体を上下に動かす"
+                "列全体を上下に揺らす"
             } else if id.0 == Kind::Object {
-                "立体を上下に動かす"
+                "立体を上下に揺らす"
             } else {
-                "図形を上下に動かす"
+                "図形を上下に揺らす"
             };
             if action(ui, move_y) {
                 let target=id.at("position.y");
@@ -1225,7 +1225,7 @@ pub(super) fn height(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
     if let Some(ops) = CollapsingHeader::new(if wire.is_some() {
         "高さの動き"
     } else {
-        "上下動の波形を選ぶ"
+        "上下の動きを付ける"
     })
     .default_open(wire.is_some() || !corrections.is_empty())
     .show(ui, |ui| {

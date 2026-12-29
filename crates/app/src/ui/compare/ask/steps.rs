@@ -199,7 +199,7 @@ impl Ask {
             ui.weak(&row.seen);
             ui.label(&row.guess);
             if !row.alternative.is_empty() {
-                ui.label(format!("このアプリでは　{}", row.alternative));
+                ui.label(format!("代わりの操作　{}", row.alternative));
             }
             if list.checked.is_none_or(|(rev, _)| rev != d.revision) {
                 let usable = list.can_try(d.editor.project());
