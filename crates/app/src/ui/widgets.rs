@@ -2,7 +2,7 @@ use super::*;
 use eframe::egui::{
     class::HasClasses as _,
     theme::{DefaultStyle, StyleProvider},
-    widget_style::{ButtonStyle, StyleArgs, WidgetState},
+    widget_style::{ButtonStyle, CheckboxStyle, StyleArgs, WidgetState},
 };
 
 pub(super) struct Controls;
@@ -215,6 +215,13 @@ impl Picker {
         self.rect = out.response.rect;
     }
 }
+// 「間隔 px」のように名前へ添えた単位を、数字の後ろへ回す。
+pub(super) fn unit(label: &str) -> (&str, &str) {
+    match label.rfind(' ') {
+        Some(i) if matches!(&label[i + 1..], "px" | "m" | "秒" | "°" | "%") => label.split_at(i),
+        _ => (label, ""),
+    }
+}
 pub(super) fn swatch<T: Channel, const N: usize>(
     ui: &mut Ui,
     name: &str,
@@ -309,6 +316,19 @@ impl StyleProvider<ButtonStyle> for Controls {
     }
 }
 
+// 切の時も押せる枠が見えるよう、チェック欄だけに縁を付ける。
+impl StyleProvider<CheckboxStyle> for Controls {
+    fn style(&mut self, args: &StyleArgs<'_>) -> CheckboxStyle {
+        let mut check: CheckboxStyle = DefaultStyle.style(args);
+        let v = &args.style.visuals;
+        check.checkbox_frame.fill = v.extreme_bg_color;
+        if args.state != WidgetState::Active {
+            check.checkbox_frame.stroke = Stroke::new(1., v.widgets.noninteractive.fg_stroke.color);
+        }
+        check
+    }
+}
+
 pub(super) fn theme(v: &mut Visuals) {
     let dark = v.dark_mode;
     let gray = |light, night| Color32::from_gray(if dark { night } else { light });
@@ -319,6 +339,8 @@ pub(super) fn theme(v: &mut Visuals) {
     v.weak_text_color = Some(gray(66, 205));
     v.widgets.noninteractive.fg_stroke.color = gray(54, 222);
     v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    // スライダーの溝とラジオの丸。地に沈まない濃さにする。
+    v.widgets.inactive.bg_fill = gray(170, 96);
     v.widgets.inactive.bg_stroke = Stroke::NONE;
     v.widgets.hovered.weak_bg_fill = gray(182, 82);
     v.widgets.active.weak_bg_fill = gray(177, 82);
@@ -432,13 +454,17 @@ pub(super) fn slider<T: emath::Numeric>(
 ) -> Response {
     setting(ui, name, |ui, label| {
         let speed = (range.end().to_f64() - range.start().to_f64()) / 200.;
-        let number = ui.add(number(
-            name,
-            DragValue::new(value)
+        let number = ui.add(number(name, {
+            let drag = DragValue::new(value)
                 .range(range.clone())
                 .speed(speed)
-                .suffix(suffix),
-        ));
+                .suffix(suffix);
+            if suffix == "%" {
+                drag.max_decimals(0)
+            } else {
+                drag
+            }
+        }));
         // 折り返しの行では、数値の右に残った幅だけを使い、欄を広げない。
         ui.spacing_mut().slider_width =
             (ui.available_size_before_wrap().x - ui.spacing().item_spacing.x).clamp(24., 110.);

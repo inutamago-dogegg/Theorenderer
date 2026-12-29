@@ -187,6 +187,11 @@ pub(in crate::ui) fn picture_end(p: &Project) -> f64 {
     let mut last = motion_end(p, &[]);
     let mut end = duration(p);
     for layer in p.layers_in(stage) {
+        if let theo_core::Content::Vector(lines) = &layer.content
+            && let Some(n) = lines.iter().filter_map(|l| l.style.frame).max()
+        {
+            last = last.max(n as f64 / f);
+        }
         if let Some(Value::Time(t)) = layer.values.get("end") {
             end = end.max(t.seconds());
         }
@@ -752,6 +757,7 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
     let original = track_length(p);
     let total = original.max(duration(timeline(d)));
     let f = fps(p);
+    let layer = &p.layers()[d.selected_index()];
     let m = &mut d.state.motion;
     let (r, res) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
     let left = r.left() + 175.;
@@ -800,6 +806,17 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
             font.clone(),
             DARK,
         );
+    }
+    if let theo_core::Content::Vector(lines) = &layer.content {
+        for n in lines.iter().filter_map(|line| line.style.frame) {
+            let left = x(n as f64 / f);
+            let right = x((n as f64 + 1.) / f).max(left + 2.);
+            g.rect_filled(
+                Rect::from_min_max(pos2(left, ruler - 4.), pos2(right, ruler)),
+                0,
+                DARK,
+            );
+        }
     }
     let mut hits = vec![];
     let mut names = vec![];

@@ -72,6 +72,7 @@ pub struct Resolved {
 }
 #[derive(Default, Debug, PartialEq)]
 pub struct Counts {
+    pub failed_at: Option<Addr>,
     pub computed: Map<Addr, u32>,
     pub interpolated: Map<Addr, u32>,
     pub transforms: Map<Id, u32>,
@@ -86,6 +87,11 @@ pub struct Frame {
     pub time: Time,
     pub values: Map<Addr, Resolved>,
     pub transforms: Map<Id, Matrix>,
+    pub outlines: Map<Id, crate::placement::Outline>,
+    pub broken_outlines: Set<Id>,
+    pub copy_transforms: Map<(Id, i64), Matrix>,
+    pub point_values: Map<Addr, Value>,
+    pub copy_layers: Map<(Id, i64), [f64; 5]>,
     pub layers: Vec<Id>,
     pub assets: Vec<Id>,
     pub motion_mixes: Map<Id, motion_mix::Mix>,
@@ -213,6 +219,11 @@ pub fn evaluate<'a>(p: &Project, stage: Id, t: Time, cache: &'a mut Cache) -> Ch
         time: t,
         values: Map::new(),
         transforms: Map::new(),
+        outlines: Map::new(),
+        broken_outlines: Set::new(),
+        copy_transforms: Map::new(),
+        point_values: Map::new(),
+        copy_layers: Map::new(),
         layers: vec![],
         assets: vec![],
         motion_mixes: Map::new(),
@@ -240,6 +251,9 @@ pub fn evaluate<'a>(p: &Project, stage: Id, t: Time, cache: &'a mut Cache) -> Ch
                 empty.assets.push(i.id)
             }
             for f in fields_for(i.id.0) {
+                if matches!(f.name, "watchedPorts" | "watchedInput") {
+                    continue;
+                }
                 if f.initial.is_some() || i.values.contains_key(f.name) {
                     all.insert(i.id.at(f.name));
                 }
@@ -271,7 +285,9 @@ pub fn evaluate<'a>(p: &Project, stage: Id, t: Time, cache: &'a mut Cache) -> Ch
         };
         all.extend(plan.expand(roots));
         all.retain(|a| {
-            !a.1.starts_with('$') && p.stage_of(a.0).is_ok_and(|s| s.is_none_or(|s| s == stage))
+            !matches!(a.1.as_str(), "watchedPorts" | "watchedInput")
+                && !a.1.starts_with('$')
+                && p.stage_of(a.0).is_ok_and(|s| s.is_none_or(|s| s == stage))
         });
         let mut next: Vec<_> = all
             .iter()
@@ -345,6 +361,107 @@ pub fn evaluate<'a>(p: &Project, stage: Id, t: Time, cache: &'a mut Cache) -> Ch
     frame.revision = p.revision;
     frame.stamp = p.stamp.clone();
     frame.time = t;
+    frame.broken_outlines.clear();
+    frame.outlines.clear();
+    frame.copy_transforms.clear();
+    frame.copy_layers.clear();
+    frame.point_values.clear();
+    let mut delays = Map::<Id, Vec<(i64, f64)>>::new();
+    for item in p.items(Kind::Node).filter(|i| i.stage == Some(stage)) {
+        if matches!(item.values.get("form"), Some(Value::Choice(form)) if matches!(form.as_str(), "face" | "solid"))
+        {
+            let current = crate::placement::Outline::linked(p, item);
+            if let Some(outline) = current {
+                frame.outlines.insert(item.id, outline);
+            } else {
+                frame.broken_outlines.insert(item.id);
+                if let Some(Value::Points(points)) = item.values.get("outlinePoints")
+                    && points.len() <= 256
+                    && let Some(saved) = crate::placement::Outline::new(points.clone())
+                {
+                    frame.outlines.insert(item.id, saved);
+                }
+            }
+        }
+        if let Some(Value::Element(owner, key)) = item.values.get("element")
+            && let Ok(slot) = key.parse::<i64>()
+        {
+            let delay = crate::placement::number(frame, item.id, "copyDelay");
+            if delay != 0. {
+                if owner.0 == Kind::Layer {
+                    let all = frame.values.keys().cloned().collect();
+                    let mut delayed = Work {
+                        history: &mut cache.history,
+                        p,
+                        plan: &cache.plan,
+                        time: (t.seconds() - delay).max(0.).into(),
+                        prior: frame,
+                        todo: &all,
+                        values: Map::new(),
+                        visiting: Set::new(),
+                        counts: &mut cache.counts,
+                    };
+                    let mut samples = vec![];
+                    for field in ["shiftX", "shiftY", "copyScale", "copyAlpha", "color"] {
+                        let addr = item.id.at(field);
+                        if frame.values.contains_key(&addr) {
+                            samples.push((addr.clone(), delayed.get(&addr)?));
+                        }
+                    }
+                    frame.point_values.extend(samples);
+                } else {
+                    delays.entry(*owner).or_default().push((slot, delay));
+                }
+            }
+        }
+    }
+    if !delays.is_empty() {
+        let all = frame.values.keys().cloned().collect();
+        let sources = frame
+            .transforms
+            .keys()
+            .chain(&frame.layers)
+            .copied()
+            .collect::<Vec<_>>();
+        for source in sources {
+            let Some(node) = crate::placement::generator(frame, source) else {
+                continue;
+            };
+            let Some(group) = delays.get(&node) else {
+                continue;
+            };
+            for &(slot, delay) in group {
+                let mut delayed = Work {
+                    history: &mut cache.history,
+                    p,
+                    plan: &cache.plan,
+                    time: (t.seconds() - delay).max(0.).into(),
+                    prior: frame,
+                    todo: &all,
+                    values: Map::new(),
+                    visiting: Set::new(),
+                    counts: &mut cache.counts,
+                };
+                if source.0 == Kind::Object {
+                    let transform =
+                        delayed.matrix(source, &Set::from([source]), &mut Map::new())?;
+                    frame.copy_transforms.insert((source, slot), transform);
+                } else {
+                    let mut values = [0.; 5];
+                    for (v, field) in values.iter_mut().zip([
+                        "position.x",
+                        "position.y",
+                        "rotation",
+                        "scale.x",
+                        "scale.y",
+                    ]) {
+                        *v = delayed.get(&source.at(field))?.number()?;
+                    }
+                    frame.copy_layers.insert((source, slot), values);
+                }
+            }
+        }
+    }
     cache.stamp = p.stamp.serial;
     Ok(frame)
 }
@@ -375,7 +492,9 @@ impl Work<'_> {
             return Err(CYCLE);
         }
         *self.counts.computed.entry(a.clone()).or_default() += 1;
-        let r = self.resolve(a)?;
+        let r = self.resolve(a).inspect_err(|_| {
+            self.counts.failed_at.get_or_insert_with(|| a.clone());
+        })?;
         let out = r.value.clone();
         self.values.insert(a.clone(), r);
         self.visiting.remove(a);

@@ -553,7 +553,7 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                             }
                             dragging |= response.dragged();
                         });
-                        row(ui, "範囲", |ui| {
+                        row(ui, "コマ数", |ui| {
                             let response = ui.add(widgets::number(
                                 "1秒あたりの枚数",
                                 DragValue::new(&mut opt.fps).range(1..=120).suffix(" 枚/秒"),

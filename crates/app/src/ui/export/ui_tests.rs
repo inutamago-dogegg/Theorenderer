@@ -37,7 +37,7 @@ fn current_picture_and_transparent_sequence() {
     let picture = doc(&h).editor.project().clone();
     click(&mut h, "書き出す");
     assert!(h.query_by_label("時刻").is_none());
-    assert!(h.query_by_label("範囲").is_none());
+    assert!(h.query_by_label("コマ数").is_none());
     assert!(!doc(&h).export.picture_ready());
     let other = if picture.white { "透明" } else { "白" };
     click(&mut h, other);
@@ -171,7 +171,7 @@ fn painted_window_from_blank_to_png() {
         });
         if wide {
             stroke(&mut h);
-            click(&mut h, "追加する層を選ぶ");
+            click(&mut h, "追加するレイヤーを選ぶ");
             click(&mut h, "レイヤーを追加");
             stroke(&mut h);
         }

@@ -66,7 +66,7 @@ fn letter_choices_touch_and_setting_names_start_at_the_same_edge() {
                 && (middle.center().y - align_left.center().y).abs() < 0.5
         }));
         let left = h.get_by_label("始まる順").rect().left();
-        for name in ["間隔 px", "曲がり °", "向き °"] {
+        for name in ["間隔", "隣との角度", "回転角"] {
             let x = h
                 .query_all_by_label(name)
                 .map(|n| n.rect().left())
@@ -101,7 +101,7 @@ fn arranged_text_has_one_base_size_and_no_row_controls() {
         &[
             "文字サイズ",
             "全文の大きさ",
-            "列の高さを動かす",
+            "列全体を上下に動かす",
             "格子",
             "粒の形",
         ],
@@ -114,7 +114,7 @@ fn repeated_shapes_keep_row_motion_without_letter_or_solid_controls() {
     create(&mut d, "図形");
     check_selection(
         d,
-        "列の高さを動かす",
+        "列全体を上下に動かす",
         &["横書き", "一字ずつ", "元の形", "粒の形"],
     );
 }
@@ -143,7 +143,13 @@ fn ordinary_layer(content: Content) {
     check_selection(
         d,
         "文字を追加",
-        &["列の高さを動かす", "横書き", "一字ずつ", "格子", "粒の形"],
+        &[
+            "列全体を上下に動かす",
+            "横書き",
+            "一字ずつ",
+            "格子",
+            "粒の形",
+        ],
     );
 }
 
@@ -165,6 +171,6 @@ fn particles_keep_their_own_settings_while_arranging() {
     check_selection(
         d,
         "消え方",
-        &["列の高さを動かす", "横書き", "一字ずつ", "格子"],
+        &["列全体を上下に動かす", "横書き", "一字ずつ", "格子"],
     );
 }

@@ -484,13 +484,50 @@ fn copy_chain_and_reconnect_on_delete() {
     assert_eq!(editor.project().items(K::Node).count(), 3);
     assert!(edges(editor.project()).any(|(_, x, y)| *x == b.at("out") && *y == c.at("input")));
 }
+#[test]
+fn pasted_calculation_still_reads_the_renamed_number() {
+    let mut editor = Editor::new(Project::new("光".into(), 160, 90).unwrap());
+    let stage = editor.project().selected_stage();
+    let rule = editor.project().next_id(K::Node);
+    let mut fix = rule;
+    fix.1 += 1;
+    editor
+        .manual(vec![
+            Op::Create(Item::new(rule, Some(stage)).with("op", V::Choice("array".into()))),
+            Op::Create(
+                Item::new(fix, Some(stage))
+                    .with("op", V::Choice("adjust".into()))
+                    .with("element", V::Element(rule, "0".into()))
+                    .with("copyName", V::Text("光".into()))
+                    .with("copyValue", V::Number(12.)),
+            ),
+        ])
+        .unwrap();
+    let mut ch = Changes::new(editor.project(), stage);
+    let a = ch.add("add", Pos2::ZERO, 0.);
+    ch.link(fix.at("copyValue"), a.at("input"));
+    editor.manual(ch.ops).unwrap();
+    let clip = copy_selected(&Set::from([a]), editor.project());
+    let mut ch = Changes::new(editor.project(), stage);
+    let copy = *ch.paste(&clip, vec2(0., 160.)).first().unwrap();
+    ch.ops
+        .push(Op::Set(fix.at("copyName"), V::Text("輝き".into())));
+    ch.ops.push(Op::Set(fix.at("copyValue"), V::Number(22.)));
+    editor.manual(ch.ops).unwrap();
+    let mut cache = theo_core::Cache::default();
+    let f = theo_core::evaluate(editor.project(), stage, 0.0.into(), &mut cache).unwrap();
+    assert_eq!(placement::number(f, copy, "input"), 22.);
+    assert_eq!(
+        placement::number(f, copy, "out"),
+        placement::number(f, a, "out")
+    );
+}
 fn copy_selected(selected: &Set<KeyId>, p: &Project) -> Vec<Item> {
     p.items(K::Node)
         .filter(|n| selected.contains(&n.id))
         .chain(p.items(K::Wire).filter(|w| {
-            ["from", "to"]
-                .iter()
-                .all(|k| w.address(k).is_ok_and(|a| selected.contains(&a.0)))
+            w.address("to").is_ok_and(|a|selected.contains(&a.0))
+            && w.address("from").is_ok_and(|a|selected.contains(&a.0) || p.item(a.0).is_ok_and(|item| matches!(item.values.get("op"),Some(V::Choice(op)) if op=="adjust")))
         }))
         .cloned()
         .collect()
@@ -530,11 +567,27 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
     s.selected_wire = s
         .selected_wire
         .filter(|id| wires.values().any(|(w, _)| w == id));
+    let shape_input = |a: &Addr| {
+        a.0.0 == K::Node && matches!(a.1.as_str(), "length" | "thickness" | "sides" | "branches")
+    };
+    let individual = |a: &Addr| {
+        a.0.0 == K::Node
+            && matches!(placement::value(f, a.0, "op"), Some(V::Choice(op)) if op == "adjust")
+    };
     let mut targets: Set<_> = wires
         .keys()
-        .filter(|a| a.0.0 != K::Node && f.values.contains_key(*a))
+        .filter(|a| {
+            (a.0.0 != K::Node || individual(a) || shape_input(a)) && f.values.contains_key(*a)
+        })
         .cloned()
         .collect();
+    targets.extend(
+        wires
+            .values()
+            .map(|(_, a)| a)
+            .filter(|a| individual(a) && f.values.contains_key(*a))
+            .cloned(),
+    );
     if let Some(a) = &s.target
         && f.values.contains_key(a)
     {
@@ -660,6 +713,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
             ui.colored_label(ui.visuals().error_fg_color, &s.message);
         }
     });
+    s.probe.strip(ui, ch, f, &nodes, &wires);
     let rect = ui.available_rect_before_wrap();
     if rect.width() < 20. || rect.height() < 20. {
         s.action = None;
@@ -782,16 +836,34 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
             }
         }
     }
+    let mut outputs = Map::new();
     for (j, a) in targets.iter().enumerate() {
         let point = screen(end(j)) + vec2(0., 41.) * z;
         ports.insert(
             a.clone(),
             (point, false, matches!(f.values[a].value, V::Color(_))),
         );
+        if individual(a) {
+            outputs.insert(
+                a.clone(),
+                (
+                    point + vec2(W * z, 0.),
+                    true,
+                    matches!(f.values[a].value, V::Color(_)),
+                ),
+            );
+        }
         #[cfg(test)]
         if s.target.as_ref() == Some(a) {
             s.socket = Some(point)
         }
+    }
+    #[cfg(test)]
+    {
+        s.first_output = nodes
+            .first()
+            .and_then(|i| ports.get(&i.id.at("out")))
+            .map(|v| v.0);
     }
     for (mut name, (r, ids)) in groups {
         let mut r = r.expand(10. * z);
@@ -812,8 +884,10 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
     }
     let mut insert = None;
     let mut wire_hit = None;
+    let mut wire_source = None;
     for (b, (wire, a)) in &wires {
-        if let (Some(&(u, _, c)), Some(&(v, _, _))) = (ports.get(a), ports.get(b))
+        if let (Some(&(u, _, c)), Some(&(v, _, _))) =
+            (outputs.get(a).or_else(|| ports.get(a)), ports.get(b))
             && rect.intersects(Rect::from_two_pos(u, v).expand(30.))
         {
             let path = curve(
@@ -825,7 +899,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
                     tint(c)
                 },
             );
-            if over && bg.clicked() && path.logical_bounding_rect().expand(6.).contains(pointer) {
+            if over && path.logical_bounding_rect().expand(6.).contains(pointer) {
                 let mut prev = u;
                 for j in 1..=32 {
                     let next = path.sample(j as f32 / 32.);
@@ -833,6 +907,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
                     let t = ((pointer - prev).dot(d) / d.length_sq().max(0.001)).clamp(0., 1.);
                     if (prev + d * t).distance(pointer) <= 6. {
                         wire_hit = Some(*wire);
+                        wire_source = Some(a.clone());
                         break;
                     }
                     prev = next;
@@ -899,7 +974,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
         } else {
             sample(&p, swatch, sp);
         }
-        label(&p, r.left_bottom() + vec2(56., -13.) * z, sp.2, z * 0.82);
+
         for (j, &k) in sp.3.iter().enumerate() {
             let a = id.at(k);
             let point = r.min + vec2(12., 44. + 30. * j as f32) * z;
@@ -941,16 +1016,46 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
             Ok(V::Text(t)) => t,
             _ => String::new(),
         };
+        let name = if individual(a) {
+            match placement::value(f, a.0, "element") {
+                Some(V::Element(owner, slot)) => {
+                    let first = match placement::value(f, *owner, "first") {
+                        Some(V::Int(n)) => *n,
+                        _ => 0,
+                    };
+                    format!(
+                        "{}番目",
+                        slot.split(':')
+                            .next()
+                            .unwrap_or_default()
+                            .parse::<i64>()
+                            .unwrap_or_default()
+                            .saturating_sub(first)
+                            .saturating_add(1)
+                    )
+                }
+                _ => name,
+            }
+        } else {
+            name
+        };
         let name: String = name.chars().take(7).collect();
+        let field = match placement::value(f, a.0, "copyName") {
+            Some(V::Text(s)) if a.1 == "copyValue" && !s.trim().is_empty() => s.as_str(),
+            _ => lookup(a).unwrap().label,
+        };
         if s.target.as_ref() == Some(a) {
             p.rect_stroke(r, 6., Stroke::new(1.5, BLUE), StrokeKind::Outside);
         }
-        label(
-            &p,
-            at + vec2(12., 16.) * z,
-            format!("{}　{}", name, lookup(a).unwrap().label),
-            z,
-        );
+        let title = format!("{name}　{field}");
+        if individual(a) && title.chars().count() > 11 {
+            let short: String = title.chars().take(10).collect();
+            label(&p, at + vec2(12., 16.) * z, format!("{short}…"), z);
+            ui.interact(r, ui.scope_id().with(("element-name", a)), Sense::hover())
+                .on_hover_text(title);
+        } else {
+            label(&p, at + vec2(12., 16.) * z, title, z);
+        }
         label(&p, at + vec2(12., 41.) * z, value(&f.values[a].value), z);
         if let Some((w, _)) = wires.get(a)
             && z >= 0.95
@@ -966,7 +1071,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
         }
     }
     let mut near = None;
-    for (a, &(at, out, color)) in &ports {
+    for (a, &(at, out, color)) in ports.iter().chain(&outputs) {
         if !rect.expand(10.).contains(at) {
             continue;
         }
@@ -983,6 +1088,14 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
             })
         }
     }
+    let inspecting = s.probe.show(
+        ui,
+        ch,
+        f,
+        rect,
+        over && s.drag.is_none(),
+        near.as_ref().map(|port| port.addr.clone()).or(wire_source),
+    );
     if bg.secondary_clicked()
         && let Some(id) = hit
         && !s.selected.contains(&id)
@@ -1006,7 +1119,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
             i.key_down(Key::Space),
         )
     });
-    if over && (pressed || pan) {
+    if over && !inspecting && (pressed || pan) {
         if pressed && !space {
             s.selected_wire = None;
         }
@@ -1015,7 +1128,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
             s.drag = Some(Drag::Pan)
         } else if let Some(a) = near.clone() {
             if mods.alt {
-                if let Some((w, _)) = wires.get(&a.addr) {
+                if let Some((w, _)) = wires.get(&a.addr).filter(|_| !a.out) {
                     ch.ops.push(Op::Remove(*w))
                 }
             } else {
@@ -1040,7 +1153,10 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
             Drag::Box(start) => {
                 let r = Rect::from_two_pos(*start, pointer);
                 p.rect_stroke(r, 2., Stroke::new(1., BLUE), StrokeKind::Inside);
-                if !down && let Some(wire) = wire_hit {
+                if !down
+                    && bg.clicked()
+                    && let Some(wire) = wire_hit
+                {
                     s.selected.clear();
                     s.selected_wire = Some(wire);
                 } else if !down {
@@ -1069,7 +1185,11 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
                 }
             }
             Drag::Link(a) => {
-                if let Some(&(at, _, _)) = ports.get(&a.addr) {
+                if let Some(&(at, _, _)) = outputs
+                    .get(&a.addr)
+                    .filter(|_| a.out)
+                    .or_else(|| ports.get(&a.addr))
+                {
                     line(&p, at, pointer, tint(a.color));
                     if !down && rect.contains(pointer) && pointer.distance(at) > 8. {
                         if let Some(b) = near {
@@ -1095,7 +1215,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
                                     ch.link(id.at("out"), dst.addr.clone());
                                 }
                             }
-                        } else if let Some((id, _)) = wires.get(&a.addr) {
+                        } else if let Some((id, _)) = wires.get(&a.addr).filter(|_| !a.out) {
                             ch.ops.push(Op::Remove(*id))
                         } else {
                             s.search = Some(Search {

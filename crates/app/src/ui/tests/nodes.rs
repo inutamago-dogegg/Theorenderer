@@ -184,7 +184,7 @@ fn nodes_500() {
 #[test]
 fn nodes_function_and_fade() {
     use theo_core::{Content, Id, Layer, Op};
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/nodes");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/nodes");
     fs::create_dir_all(&dir).unwrap();
     for (name, size) in [("normal", vec2(1200., 410.)), ("narrow", vec2(510., 340.))] {
         let mut e = Editor::new(Project::new("題字".into(), 320, 180).unwrap());
@@ -335,7 +335,7 @@ fn nodes_function_and_fade() {
         }
         h.run_steps(4);
         let first = h.state().editor.project().layers()[0].name.clone();
-        for label in ["値", "効果", "見出し", &format!("層　{first}")] {
+        for label in ["値", "効果", "見出し", &format!("レイヤー　{first}")] {
             h.query_all_by_label(label)
                 .find(|n| n.accesskit_node().role() != eframe::egui::accesskit::Role::SpinButton)
                 .unwrap()
@@ -575,6 +575,208 @@ mod arrangement {
         }
     }
     #[test]
+    fn change_only_the_second_shape_on_the_picture_and_export_it() {
+        for (width, height) in [(1280., 800.), (860., 600.)] {
+            let path = root();
+            let state = p0::screen_state();
+            let mut h = Harness::builder()
+                .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+                    state.clone(),
+                ))
+                .with_size(vec2(width, height))
+                .with_theme(Theme::Light)
+                .with_context_setup(style)
+                .build_ui_state(
+                    studio_ui,
+                    Studio::new(path.join("config"), path.join("projects"), Some(state)),
+                );
+            h.state_mut().capture_location = true;
+            h.step();
+            click(&mut h, "新しい作品");
+            wait(&mut h, |s| s.form.pending.is_none());
+            h.state_mut().width = 320;
+            h.state_mut().height = 180;
+            click(&mut h, "「作品1」を作成");
+            wait(&mut h, |s| s.doc.is_some());
+            let bounds = Rect::from_min_size(Pos2::ZERO, vec2(width, height));
+            for name in ["並べて複製", "図形を追加"] {
+                reveal(&mut h, name, bounds);
+                click(&mut h, name);
+            }
+            let id = doc(&h).selection()[0];
+            let f = frame(doc(&h).displayed());
+            let node = placement::generator(&f, id).unwrap();
+            let poses = |h: &H| placement::poses(&frame(doc(h).displayed()), node);
+            let before = poses(&h);
+            let rect = doc(&h).rect;
+            let scale = (rect.width() / 320.).min(rect.height() / 180.);
+            let point =
+                rect.center() + vec2(48. + before[1].offset[0] as f32 - 160., 54. - 90.) * scale;
+            h.hover_at(point);
+            h.step();
+            h.drag_at(point);
+            h.step();
+            h.drop_at(point);
+            h.step();
+            let alpha = |h: &H| {
+                let field = h.get_by_role_and_label(accesskit::Role::SpinButton, "濃さ");
+                field.scroll_to_me();
+                field.rect().center()
+            };
+            alpha(&h);
+            h.run_steps(15);
+            let at = alpha(&h);
+            assert!(bounds.contains(at));
+            super::super::motion::drag(&mut h, at, at - vec2(32., 0.));
+            let after = poses(&h);
+            assert!(after[1].alpha < 1. && after[1].alpha > 0.);
+            assert_eq!(before[0], after[0]);
+            assert_eq!(before[2..], after[2..]);
+            let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/placement");
+            fs::create_dir_all(&out).unwrap();
+            drain(&h);
+            h.render()
+                .unwrap()
+                .save(out.join(format!("opacity-{width}x{height}.png")))
+                .unwrap();
+            if width < 1000. {
+                continue;
+            }
+            ctrl(&mut h, Key::Z);
+            assert_eq!(poses(&h), before);
+            super::super::motion::drag(&mut h, at, at - vec2(32., 0.));
+            assert_eq!(poses(&h), after);
+            ctrl(&mut h, Key::S);
+            idle(&mut h);
+            let dir = doc(&h).path.clone();
+            let saved = storage::open(&dir).unwrap();
+            assert_eq!(placement::poses(&frame(&saved), node), after);
+            click(&mut h, "書き出す");
+            click(&mut h, "書き出す");
+            wait(&mut h, |s| {
+                s.doc.as_ref().unwrap().export.label() != "書き出し中"
+            });
+            assert_eq!(doc(&h).export.label(), "書き出し完了");
+            let png = image::open(exported_still(&dir)).unwrap().into_rgba8();
+            assert_ne!(png.get_pixel(48, 54), png.get_pixel(88, 54));
+            assert_eq!(
+                png.into_raw(),
+                h.state()
+                    .gpu
+                    .as_ref()
+                    .unwrap()
+                    .renderer
+                    .frame(&saved, 0.)
+                    .unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn draw_an_ellipse_select_points_and_export_their_edits() {
+        for (width, height) in [(1280., 800.), (860., 600.)] {
+            let path = root();
+            let state = p0::screen_state();
+            let mut h = Harness::builder()
+                .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+                    state.clone(),
+                ))
+                .with_size(vec2(width, height))
+                .with_theme(Theme::Light)
+                .with_context_setup(style)
+                .build_ui_state(
+                    studio_ui,
+                    Studio::new(path.join("config"), path.join("projects"), Some(state)),
+                );
+            h.state_mut().capture_location = true;
+            h.step();
+            click(&mut h, "新しい作品");
+            wait(&mut h, |s| s.form.pending.is_none());
+            h.state_mut().width = 320;
+            h.state_mut().height = 180;
+            click(&mut h, "「作品1」を作成");
+            wait(&mut h, |s| s.doc.is_some());
+            let bounds = Rect::from_min_size(Pos2::ZERO, vec2(width, height));
+
+            key(&mut h, Key::O);
+            super::super::drawing::drag(&mut h, vec2(-40., -30.), vec2(40., 30.));
+            reveal(&mut h, "並べて複製", bounds);
+            click(&mut h, "並べて複製");
+            let id = doc(&h).selection()[0];
+            let points = |h: &H| {
+                let p = doc(h).displayed();
+                placement::point_poses(&frame(p), p.layer(id).unwrap())
+            };
+            let before = points(&h);
+            assert!(before.len() >= 4);
+            let rect = doc(&h).rect;
+            let scale = (rect.width() / 320.).min(rect.height() / 180.);
+            let at = |i: usize| {
+                rect.center()
+                    + vec2(
+                        before[i].offset[0] as f32 - 160.,
+                        before[i].offset[1] as f32 - 90.,
+                    ) * scale
+            };
+            let area = Rect::from_two_pos(at(0), at(1)).expand(10.);
+            super::super::motion::drag(&mut h, area.min, area.max);
+            let alpha = |h: &H| {
+                let field = h.get_by_role_and_label(accesskit::Role::SpinButton, "濃さ");
+                field.scroll_to_me();
+                field.rect().center()
+            };
+            alpha(&h);
+            h.run_steps(15);
+            let field = alpha(&h);
+            assert!(bounds.contains(field));
+            let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/placement");
+            fs::create_dir_all(&out).unwrap();
+            drain(&h);
+            h.render()
+                .unwrap()
+                .save(out.join(format!("points-{width}x{height}.png")))
+                .unwrap();
+            if width < 1000. {
+                continue;
+            }
+            super::super::motion::drag(&mut h, field, field - vec2(30., 0.));
+            let after = points(&h);
+            assert!(after[0].alpha < 1. && after[0].alpha > 0.);
+            assert_eq!(after[0].alpha, after[1].alpha);
+            assert_eq!(after[2..], before[2..]);
+            ctrl(&mut h, Key::Z);
+            assert_eq!(points(&h), before);
+            super::super::motion::drag(&mut h, field, field - vec2(30., 0.));
+            ctrl(&mut h, Key::S);
+            idle(&mut h);
+            let dir = doc(&h).path.clone();
+            let saved = storage::open(&dir).unwrap();
+            assert_eq!(
+                placement::point_poses(&frame(&saved), saved.layer(id).unwrap()),
+                after
+            );
+            click(&mut h, "書き出す");
+            click(&mut h, "書き出す");
+            wait(&mut h, |s| {
+                s.doc.as_ref().unwrap().export.label() != "書き出し中"
+            });
+            assert_eq!(doc(&h).export.label(), "書き出し完了");
+            let png = image::open(exported_still(&dir)).unwrap().into_rgba8();
+
+            assert_eq!(
+                png.into_raw(),
+                h.state()
+                    .gpu
+                    .as_ref()
+                    .unwrap()
+                    .renderer
+                    .frame(&saved, 0.)
+                    .unwrap()
+            );
+        }
+    }
+
+    #[test]
     fn placement_workflow() {
         for width in [1280., 820.] {
             let path = root();
@@ -643,14 +845,22 @@ mod arrangement {
             h.drop_at(point + vec2(20., -14.));
             h.run_steps(4);
             assert_ne!(initial[5].offset, copies(&h)[5].offset);
-            press(&mut h, "朱色");
+            h.get_by_role_and_label(accesskit::Role::Button, "色")
+                .scroll_to_me();
+            h.run_steps(12);
+            h.get_by_role_and_label(accesskit::Role::Button, "色")
+                .click();
+            h.run_steps(4);
+            h.query_all_by_label("色相環").last().unwrap().click();
+            h.run_steps(4);
+            key(&mut h, Key::Enter);
             let edited = copies(&h);
             assert_eq!(initial[..5], edited[..5]);
             assert!(edited[5].color.is_some());
             assert_ne!(initial[5].offset, edited[5].offset);
             press(&mut h, "先頭に追加");
             assert_eq!(copies(&h)[1..], edited);
-            let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/nodes");
+            let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/nodes");
             fs::create_dir_all(&out).unwrap();
             drain(&h);
             h.render()
@@ -704,6 +914,11 @@ mod arrangement {
                 .click();
             h.run_steps(4);
             assert_eq!(doc(&h).selection(), vec![id]);
+            // 文字から街灯に戻ると、文字や筆の設定が残らない。
+            for label in ["文字を打ち替える", "書体", "筆を選ぶ", "ブラシの太さ"]
+            {
+                assert!(h.query_all_by_label(label).next().is_none(), "{label}");
+            }
             press(&mut h, "先頭に追加");
             assert_eq!(copies(&h)[1].color, edited[5].color);
             ctrl(&mut h, Key::S);
@@ -717,7 +932,7 @@ mod arrangement {
                 .unwrap()
                 .save(out.join(format!("mixed-{width}.png")))
                 .unwrap();
-            press(&mut h, "列の高さを動かす");
+            press(&mut h, "列全体を上下に動かす");
             let (button, kind) = if width > 1000. {
                 ("ばねで揺らす", "spring")
             } else {
@@ -748,14 +963,14 @@ mod arrangement {
             wait(&mut h, |s| count(s) == 181);
             click(&mut h, "終わりへ");
             assert_eq!(doc(&h).editor.project().workspace.time, 3.);
-            click(&mut h, "中ほどへ");
+            click(&mut h, "90コマ目へ");
             assert_eq!(doc(&h).editor.project().workspace.time, 1.5);
             drain(&h);
             h.render()
                 .unwrap()
                 .save(out.join(format!("motion-{width}.png")))
                 .unwrap();
-            click(&mut h, "ここから直す");
+            click(&mut h, "今のコマから固定解除");
             assert_eq!(count(h.state()), 90);
             click(&mut h, "向きを反転");
             h.run_steps(4);
@@ -922,7 +1137,7 @@ fn join_picture() {
     click(&mut h, "全体を表示");
     h.run_steps(6);
     assert!(doc(&h).editor.project().workspace.zoom > 1.);
-    click(&mut h, "追加する層を選ぶ");
+    click(&mut h, "追加するレイヤーを選ぶ");
     click(&mut h, "立体に描く");
     assert_eq!(doc(&h).screen_id(), "canvas");
     assert_eq!(doc(&h).state.drawing.mode, "surface");
@@ -1073,7 +1288,7 @@ fn join_picture() {
     h.get_by_label("ずれ（度）").scroll_to_me();
     let _ = h.run_ok();
     assert!(h.get_by_label("ずれ（度）").rect().bottom() < boundary(&h));
-    click(&mut h, "選択した層を編集");
+    click(&mut h, "選択したレイヤーを編集");
     h.get_by_label("付け直す");
     let action = "このレイヤーの案を頼む";
     assert!(h.query_by_label(action).is_some());
@@ -1081,7 +1296,7 @@ fn join_picture() {
     h.run_steps(5);
     assert!(h.query_by_label(action).is_none());
     assert!(h.get_by_label("振れ幅").rect().bottom() < boundary(&h));
-    assert!(h.get_by_label("追加する層を選ぶ").rect().top() > boundary(&h));
+    assert!(h.get_by_label("追加するレイヤーを選ぶ").rect().top() > boundary(&h));
     h.set_size(vec2(1280., 800.));
     h.run_steps(5);
     key(&mut h, Key::Num2);
@@ -1091,13 +1306,13 @@ fn join_picture() {
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().state.references.loaded()
     });
-    click(&mut h, "測る");
+    click(&mut h, "絵を測る");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().state.references.measured()
     });
     let color = doc(&h).state.references.study_color();
-    click(&mut h, "今の作品で試す");
-    click(&mut h, &format!("空 夕方　天頂を {color} に"));
+    click(&mut h, "作品で試す");
+    click(&mut h, &format!("空 夕方　空の上部を {color} に"));
     assert_eq!(doc(&h).screen_id(), "compare");
     wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
     let p = doc(&h).editor.project();
@@ -1253,7 +1468,7 @@ fn join_picture() {
     let layer = doc(&h).selection()[0];
     let y = layer.at("position.y");
     let base = doc(&h).displayed().read_value(&y).unwrap();
-    scroll_click(&mut h, "列の高さを動かす");
+    scroll_click(&mut h, "列全体を上下に動かす");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().state.nodes.socket.is_some()
     });
@@ -1384,7 +1599,7 @@ fn nodes_layer_opacity_preview_and_return() {
     d.history(true);
     assert_eq!(read(d), Value::Number(100.));
     h.run_steps(6);
-    click(&mut h, "選択した層を編集");
+    click(&mut h, "選択したレイヤーを編集");
     click(&mut h, "計算を見る");
     h.run_steps(6);
     click(&mut h, "線を外す");
@@ -1684,4 +1899,121 @@ fn join_layer_list() {
             .items(Kind::Wire)
             .any(|w| w.address("to") == Ok(&target.at("position.y")))
     );
+}
+
+#[test]
+fn nodes_inspect_from_blank_to_export() {
+    let path = root();
+    let state = p0::screen_state();
+    let mut h = Harness::builder()
+        .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+            state.clone(),
+        ))
+        .with_size(vec2(1280., 800.))
+        .with_theme(Theme::Light)
+        .with_context_setup(style)
+        .build_ui_state(
+            studio_ui,
+            Studio::new(path.join("config"), path.join("projects"), Some(state)),
+        );
+    h.state_mut().capture_location = true;
+    h.step();
+    click(&mut h, "新しい作品");
+    wait(&mut h, |s| s.form.pending.is_none());
+    h.state_mut().width = 240;
+    h.state_mut().height = 144;
+    click(&mut h, "「作品1」を作成");
+    wait(&mut h, |s| s.doc.is_some());
+    drawing::drag(&mut h, vec2(-45., -18.), vec2(45., 18.));
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let p = d.editor.project();
+    let opacity = p.layers()[d.selected_index()].uid().at("opacity");
+    let start = p.next_id(Kind::Node);
+    let end = Target(Kind::Node, start.1 + 1);
+    let wire = p.next_id(Kind::Wire);
+    let link = |id, from, to| {
+        Op::Create(
+            Item::new(id, Some(FIRST))
+                .with("from", Value::Address(from))
+                .with("to", Value::Address(to)),
+        )
+    };
+    d.apply_ops(vec![
+        Op::Create(
+            Item::new(start, Some(FIRST))
+                .with("op", Value::Choice("constant".into()))
+                .with("input", Value::Number(192.))
+                .with("x", Value::Number(-240.)),
+        ),
+        Op::Create(
+            Item::new(end, Some(FIRST))
+                .with("op", Value::Choice("multiply".into()))
+                .with("other", Value::Number(0.5)),
+        ),
+        link(wire, start.at("out"), end.at("input")),
+        link(Target(Kind::Wire, wire.1 + 1), end.at("out"), opacity),
+    ]);
+    h.step();
+    click(&mut h, "選択したレイヤーを編集");
+    click(&mut h, "計算を見る");
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().state.nodes.first_output.is_some()
+    });
+    let point = doc(&h).state.nodes.first_output.unwrap();
+    h.hover_at(point);
+    h.step();
+    h.get_by_label("192");
+    click(&mut h, "留める");
+    h.hover_at(pos2(10., 10.));
+    h.step();
+    click(&mut h, "外す");
+    ctrl(&mut h, Key::Z);
+    h.get_by_label("外す");
+    ctrl(&mut h, Key::S);
+    idle(&mut h);
+    let dir = doc(&h).path.clone();
+    let saved = storage::open(&dir).unwrap();
+    assert_eq!(
+        saved.read_value(&start.at("watchedPorts")).unwrap(),
+        Value::Text("out".into())
+    );
+    let expected = h
+        .state()
+        .gpu
+        .as_ref()
+        .unwrap()
+        .renderer
+        .frame(&saved, 0.)
+        .unwrap();
+    click(&mut h, "大きく見る");
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/node-inspection");
+    fs::create_dir_all(&out).unwrap();
+    for (w, hgt) in [(1280, 800), (860, 600)] {
+        let size = vec2(w as f32, hgt as f32);
+        h.set_size(size);
+        h.step();
+        let bounds = Rect::from_min_size(Pos2::ZERO, size);
+        for label in ["作品に戻る", "外す"] {
+            settle(&mut h, label, bounds, |h| h.get_by_label(label).rect());
+            assert!(bounds.contains_rect(h.get_by_label(label).rect()));
+        }
+        drain(&h);
+        let image = h.render().unwrap();
+        assert_eq!(image.dimensions(), (w, hgt));
+        image
+            .save(out.join(format!("inspect-{w}x{hgt}.png")))
+            .unwrap();
+    }
+    h.set_size(vec2(1280., 800.));
+    h.step();
+    click(&mut h, "書き出す");
+    click(&mut h, "書き出す");
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().export.label() != "書き出し中"
+    });
+    assert_eq!(doc(&h).export.label(), "書き出し完了");
+    let png = image::open(exported_still(&dir)).unwrap().into_rgba8();
+    assert_eq!(png.into_raw(), expected);
+    click(&mut h, "作品に戻る");
+    assert!(h.query_by_label("作品に戻る").is_none());
 }

@@ -134,7 +134,7 @@ fn leaving_mid_rectangle_keeps_the_shape_and_one_undo_removes_it() {
 fn reopening_a_caption_draft_does_not_place_it_until_requested() {
     let mut h = ready();
     let path = doc(&h).path.clone();
-    click(&mut h, "追加する層を選ぶ");
+    click(&mut h, "追加するレイヤーを選ぶ");
     click(&mut h, "文字を重ねる");
     h.event(Event::Text("夕空".into()));
     h.step();
@@ -145,7 +145,7 @@ fn reopening_a_caption_draft_does_not_place_it_until_requested() {
     h.state_mut().open(path);
     h.step();
     assert_eq!(doc(&h).editor.project().layers().len(), 1);
-    click(&mut h, "追加する層を選ぶ");
+    click(&mut h, "追加するレイヤーを選ぶ");
     click(&mut h, "文字を重ねる");
     click(&mut h, "文字を置く");
     assert_eq!(
@@ -181,8 +181,8 @@ fn a_finished_job_does_not_replace_a_line_being_drawn() {
 #[test]
 fn brush_on_an_empty_vector_row_undoes_in_one_step() {
     let mut h = ready();
-    click(&mut h, "追加する層を選ぶ");
-    click(&mut h, "＋ 線と形の層");
+    click(&mut h, "追加するレイヤーを選ぶ");
+    click(&mut h, "＋ 線と形のレイヤー");
     let blank = doc(&h).editor.project().layers().to_vec();
     assert_eq!(count(&h), 0);
     stroke(&mut h);
@@ -248,8 +248,8 @@ fn drawing_sample_and_release_with_alt() {
 #[test]
 fn add_light_from_layer_types_and_undo_once() {
     let mut h = ready();
-    click(&mut h, "追加する層を選ぶ");
-    click(&mut h, "加算の層を追加");
+    click(&mut h, "追加するレイヤーを選ぶ");
+    click(&mut h, "加算のレイヤーを追加");
     let p = doc(&h).editor.project();
     assert_eq!(p.layers().len(), 2);
     assert_eq!(p.layers()[1].blend, theo_core::Blend::Add);
@@ -281,22 +281,22 @@ fn narrow_layer_actions_fit_one_row() {
     h.set_size(vec2(1280., 800.) / 1.5);
     h.run_steps(5);
     assert!(h.get_by_label("重ね方・組　通常").rect().is_positive());
-    click(&mut h, "追加する層を選ぶ");
+    click(&mut h, "追加するレイヤーを選ぶ");
     assert!(h.get_by_label("画像を配置").rect().is_positive());
     h.key_press(Key::Escape);
     h.run_steps(2);
-    let add = h.get_by_label("追加する層を選ぶ").rect();
-    let more = h.get_by_label("選択した層を編集").rect();
+    let add = h.get_by_label("追加するレイヤーを選ぶ").rect();
+    let more = h.get_by_label("選択したレイヤーを編集").rect();
     let mut right = 0.;
     for name in [
-        "新しい層",
-        "追加する層を選ぶ",
+        "新しいレイヤー",
+        "追加するレイヤーを選ぶ",
         "新しいフォルダ",
-        "下の層で切り抜く",
+        "下のレイヤーで切り抜く",
         "マスク",
         "選んだレイヤーを複製",
         "選んだレイヤーを削除",
-        "選択した層を編集",
+        "選択したレイヤーを編集",
     ] {
         let r = h.get_by_label(name).rect();
         assert!(
@@ -309,7 +309,7 @@ fn narrow_layer_actions_fit_one_row() {
     }
     assert!(add.y_range().contains(more.center().y));
     assert!(add.right() <= more.left());
-    click(&mut h, "選択した層を編集");
+    click(&mut h, "選択したレイヤーを編集");
     for name in ["複製", "一緒に直す複製"] {
         assert!(h.get_by_label(name).rect().is_positive());
     }
@@ -319,7 +319,7 @@ fn narrow_layer_actions_fit_one_row() {
 #[test]
 fn drawing_linked_grid_undo() {
     let mut h = ready();
-    click(&mut h, "選択した層を編集");
+    click(&mut h, "選択したレイヤーを編集");
     click(&mut h, "一緒に直す複製");
     key(&mut h, Key::P);
     stroke(&mut h);
@@ -356,7 +356,7 @@ fn drawing_workflow() {
     assert_eq!(count(&h), 2);
     ctrl(&mut h, Key::Z);
     assert_eq!(count(&h), 3);
-    click(&mut h, "選択した層を編集");
+    click(&mut h, "選択したレイヤーを編集");
     click(&mut h, "一緒に直す複製");
     key(&mut h, Key::C);
     stroke(&mut h);
@@ -365,7 +365,7 @@ fn drawing_workflow() {
         doc(&h).editor.project().layers()[1].content,
         doc(&h).editor.project().layers()[2].content
     );
-    click(&mut h, "選択した層を編集");
+    click(&mut h, "選択したレイヤーを編集");
     click(&mut h, "切り離す");
     key(&mut h, Key::B);
     stroke(&mut h);
@@ -394,7 +394,7 @@ fn drawing_output() -> PathBuf {
     env::var_os("THEO_DRAW_IMAGES")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/drawing")
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/drawing")
         })
 }
 
@@ -609,7 +609,7 @@ fn drawing_dot_caption_flash_images() {
     let dir = env::var_os("THEO_DRAW_IMAGES")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/drawing")
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/drawing")
         });
     fs::create_dir_all(&dir).unwrap();
     for (name, size) in [
@@ -647,7 +647,7 @@ fn drawing_dot_caption_flash_images() {
                 .unwrap();
         };
         click(&mut h, "全体を表示");
-        click(&mut h, "追加する層を選ぶ");
+        click(&mut h, "追加するレイヤーを選ぶ");
         click(&mut h, "ドット絵");
         capture(&mut h, "resolution");
         click(&mut h, "80 × 45 px");
@@ -678,7 +678,7 @@ fn drawing_dot_caption_flash_images() {
             .workspace()
             .brush
             .color = [255, 218, 145];
-        click(&mut h, "追加する層を選ぶ");
+        click(&mut h, "追加するレイヤーを選ぶ");
         click(&mut h, "文字を重ねる");
         h.event(Event::Text("夜の港".into()));
         h.run_steps(3);
@@ -717,7 +717,7 @@ fn drawing_dot_caption_flash_images() {
             .workspace()
             .selected = caption.id;
         h.run_steps(2);
-        click(&mut h, "追加する層を選ぶ");
+        click(&mut h, "追加するレイヤーを選ぶ");
         click(&mut h, "このコマだけ描く");
         let lamp = vec2(147., -48.);
         for ray in [
@@ -771,7 +771,7 @@ fn drawing_canal_images() {
     let dir = env::var_os("THEO_DRAW_IMAGES")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/drawing")
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/drawing")
         });
     fs::create_dir_all(&dir).unwrap();
     for (name, size) in [
@@ -793,7 +793,7 @@ fn drawing_canal_images() {
         click(&mut h, "潮見の水路");
         wait(&mut h, |s| s.doc.is_some());
         h.run_steps(5);
-        click(&mut h, "追加する層を選ぶ");
+        click(&mut h, "追加するレイヤーを選ぶ");
         click(&mut h, "錆を描く");
         let scale = doc(&h).rect.width() / 1280.;
         let at = |x: f32, y: f32| vec2(x - 640., y - 360.) * scale;
@@ -812,7 +812,7 @@ fn drawing_canal_images() {
         assert!(!rust.tiles().is_empty());
         let gate = geo::base(p, rust).uid();
         let rust = rust.uid();
-        click(&mut h, "追加する層を選ぶ");
+        click(&mut h, "追加するレイヤーを選ぶ");
         click(&mut h, "番号を描く");
         h.state_mut()
             .doc
@@ -923,7 +923,7 @@ fn drawing_turn_replace_and_pin() {
     let dir = env::var_os("THEO_DRAW_IMAGES")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/drawing")
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/drawing")
         });
     fs::create_dir_all(&dir).unwrap();
     let state = p0::screen_state();
@@ -958,7 +958,7 @@ fn drawing_turn_replace_and_pin() {
     h.state_mut().open(folder.clone());
     h.run_steps(6);
     assert_eq!(doc(&h).screen_id(), "scene");
-    click(&mut h, "追加する層を選ぶ");
+    click(&mut h, "追加するレイヤーを選ぶ");
     click(&mut h, "立体に描く");
     assert_eq!(doc(&h).screen_id(), "canvas");
     drag(&mut h, Vec2::ZERO, Vec2::ZERO);
@@ -969,7 +969,7 @@ fn drawing_turn_replace_and_pin() {
     let paint = paint.id;
     assert!(!p.layer(ink).unwrap().tiles().is_empty());
     capture(&mut h, "surface");
-    click(&mut h, "選択した層を編集");
+    click(&mut h, "選択したレイヤーを編集");
     click(&mut h, "複製");
     let d = h.state_mut().doc.as_mut().unwrap();
     let p = d.editor.project();
@@ -1010,11 +1010,11 @@ fn drawing_turn_replace_and_pin() {
         Value::Bool(true)
     );
     capture(&mut h, "detached");
-    click(&mut h, "選択した層を編集");
+    click(&mut h, "選択したレイヤーを編集");
     click(&mut h, "付け直す");
     capture(&mut h, "reattach");
     drag(&mut h, Vec2::ZERO, Vec2::ZERO);
-    click(&mut h, "追加する層を選ぶ");
+    click(&mut h, "追加するレイヤーを選ぶ");
     click(&mut h, "目印を置く");
     drag(&mut h, Vec2::ZERO, Vec2::ZERO);
     assert_eq!(count(&h), 1);
@@ -1597,7 +1597,7 @@ fn drawing_photo_and_title() {
     let dir = env::var_os("THEO_DRAW_IMAGES")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/drawing")
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/drawing")
         });
     fs::create_dir_all(&dir).unwrap();
     for (name, size) in [("normal", vec2(1280., 800.)), ("narrow", vec2(900., 650.))] {
@@ -2036,7 +2036,7 @@ fn drawing_feather_and_bend_images() {
             .save(dir.join(format!("mask-{name}.png")))
             .unwrap();
         scroll_click(&mut h, "マスクを無効にする");
-        click(&mut h, "選択した層を編集");
+        click(&mut h, "選択したレイヤーを編集");
         click(&mut h, "複製");
         scroll_click(&mut h, "重ね方・組　通常");
         h.run_steps(8);
@@ -2052,10 +2052,10 @@ fn drawing_feather_and_bend_images() {
 fn drawing_clip_blend_group_reopen() {
     let mut h = ready();
     stroke(&mut h);
-    click(&mut h, "選択した層を編集");
+    click(&mut h, "選択したレイヤーを編集");
     click(&mut h, "複製");
     assert_eq!(doc(&h).editor.project().layers().len(), 2);
-    click(&mut h, "下の層で切り抜く");
+    click(&mut h, "下のレイヤーで切り抜く");
     assert!(doc(&h).editor.project().layers()[1].clip);
     scroll_click(&mut h, "重ね方・組　通常");
     click(&mut h, "乗算");
@@ -2064,7 +2064,7 @@ fn drawing_clip_blend_group_reopen() {
         theo_core::Blend::Multiply
     );
     scroll_click(&mut h, "重ね方・組　乗算");
-    click(&mut h, "下の層とまとめる");
+    click(&mut h, "下のレイヤーとまとめる");
     let p = doc(&h).editor.project();
     let folder = p
         .layers()
@@ -2581,6 +2581,19 @@ fn draw_on_blank_attach_to_ball_release_undo_and_export() {
     h.get_by_label("レイヤー1").click_secondary();
     h.run_steps(3);
     click(&mut h, "物に付ける");
+    let row_geometry = |h: &H, id: u64| {
+        let (row, name) = h
+            .ctx
+            .data(|data| data.get_temp::<(Rect, Rect)>(Id::unique(("layer-name", id))))
+            .unwrap();
+        let hit = h.get_by_label("レイヤー1").rect();
+        (
+            row,
+            name.left() - row.left(),
+            hit.translate(-row.min.to_vec2()),
+        )
+    };
+    let ordinary = row_geometry(&h, doc(&h).editor.project().workspace.selected);
     drag(&mut h, Vec2::ZERO, Vec2::ZERO);
     // 白紙に形を描くと、空の層は形の層に置き換わる。
     let uid = doc(&h).selection()[0];
@@ -2593,6 +2606,102 @@ fn draw_on_blank_attach_to_ball_release_undo_and_export() {
             .id()
     };
     let ball = attached(&h).expect("球に付く");
+    let check_row = |h: &H| {
+        let (row, left, hit) = row_geometry(h, uid.1);
+        let indent = 12_f32.min((row.width() - 148.).max(0.));
+        let base = if (row.width() < 145.) == (ordinary.0.width() < 145.) {
+            ordinary.1
+        } else if row.width() < 145. {
+            88.
+        } else {
+            100.
+        };
+        assert_eq!(left, base + indent);
+        assert_eq!(hit.left(), ordinary.2.left() + indent);
+        assert_eq!(hit.height(), ordinary.2.height());
+        assert_eq!(hit.right(), row.width());
+        assert!(hit.is_positive());
+    };
+    check_row(&h);
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let keys = [(ball.at("position.x"), 0.2), (ball.at("rotation.y"), 18.)]
+        .into_iter()
+        .flat_map(|(addr, end)| {
+            [(0., 0.), (1., end)].map(|(t, value): (f64, f64)| {
+                theo_core::Op::PutKey(theo_core::Key::new(
+                    0,
+                    addr.clone(),
+                    t.into(),
+                    Value::Number(value),
+                ))
+            })
+        })
+        .collect();
+    d.editor.manual(keys).unwrap();
+    d.editor.workspace().time = 0.5;
+    d.changed();
+    h.step();
+    let point = |h: &H| {
+        let d = doc(h);
+        let p = d.editor.project();
+        let l = p.layer(uid).unwrap();
+        let Content::Vector(lines) = &l.content else {
+            panic!()
+        };
+        let xy = render::scene::surface::follow::projection(p, l)
+            .unwrap()
+            .screen(lines[0].points[0].xy);
+        d.follow_image.min
+            + vec2(xy[0] as f32, xy[1] as f32) * (d.follow_image.width() / p.size().0 as f32)
+    };
+    let start = point(&h);
+    let offset = start - doc(&h).rect.center();
+    drag(&mut h, offset, offset);
+    let handle = |h: &H| {
+        h.ctx
+            .data(|data| data.get_temp::<Pos2>(Id::unique(("line-point", uid.1, 0_usize))))
+            .unwrap()
+    };
+    assert!(handle(&h).distance(start) < 0.1);
+    for label in ["板", "視点を向く", "画面を向く"] {
+        click(&mut h, label);
+        if label != "画面を向く" {
+            click(&mut h, "物の後ろに隠れる");
+        }
+        let d = doc(&h);
+        let p = d.editor.project();
+        let l = p.layer(uid).unwrap();
+        let Content::Vector(lines) = &l.content else {
+            panic!()
+        };
+        let map = render::scene::surface::follow::projection(p, l).unwrap();
+        for (i, pt) in lines[0].points.iter().enumerate() {
+            let xy = map.screen(pt.xy);
+            assert!(map.visible(xy), "{label} {i}");
+            let expected = d.follow_image.min
+                + vec2(xy[0] as f32, xy[1] as f32) * (d.follow_image.width() / p.size().0 as f32);
+            let actual = h
+                .ctx
+                .data(|data| data.get_temp::<Pos2>(Id::unique(("line-point", uid.1, i))))
+                .unwrap();
+            assert!(actual.distance(expected) < 0.1, "{label} {i}");
+        }
+    }
+    let start = point(&h);
+    let offset = start - doc(&h).rect.center();
+    let end = start + vec2(12., 8.);
+    h.drag_at(start);
+    h.step();
+    h.hover_at(end);
+    h.step();
+    key(&mut h, Key::Escape);
+    h.drop_at(end);
+    h.step();
+    assert!(point(&h).distance(start) < 0.1);
+    drag(&mut h, offset, offset + vec2(12., 8.));
+    assert!(point(&h).distance(end) < 0.1);
+    ctrl(&mut h, Key::Z);
+    assert!(point(&h).distance(start) < 0.1);
     for label in [
         "画面を向く",
         "視点を向く",
@@ -2635,7 +2744,12 @@ fn draw_on_blank_attach_to_ball_release_undo_and_export() {
     for (name, size) in [("wide", vec2(1280., 800.)), ("narrow", vec2(860., 600.))] {
         h.set_size(size);
         h.step();
+        h.ctx
+            .data_mut(|data| data.remove::<Pos2>(Id::unique(("line-point", uid.1, 0_usize))));
         click(&mut h, "全体を表示");
+        check_row(&h);
+        assert!(handle(&h).distance(point(&h)) < 0.1);
+        assert!(doc(&h).rect.contains(handle(&h)));
         for label in [
             "画面を向く",
             "視点を向く",

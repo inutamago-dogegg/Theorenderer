@@ -155,7 +155,7 @@ pub(super) struct Doc {
     pub attempted: Pos2,
     reset_requested: bool,
     drag_layer: Option<usize>,
-    follow_image: Rect,
+    pub(super) follow_image: Rect,
     follow_drag: Option<(u64, [f64; 2], Pos2)>,
     pub(super) reveal: bool,
     pub(super) renaming: bool,
@@ -1266,6 +1266,8 @@ impl Doc {
         {
             return;
         }
+        let p = self.editor.project();
+        let map = render::scene::surface::follow::projection(p, &p.layers()[self.selected_index()]);
         if !self.hand
             && self.draw_input(
                 &painter,
@@ -1273,7 +1275,7 @@ impl Doc {
                 pos,
                 inside && pressed && !self.panning && image.contains(pos),
                 down,
-                self.pressure,
+                (self.pressure, map.as_ref()),
             )
         {
             if !down {
@@ -1290,12 +1292,17 @@ impl Doc {
             painter.circle_stroke(pos, radius, Stroke::new(3., Color32::BLACK));
             painter.circle_stroke(pos, radius, Stroke::new(1., Color32::WHITE));
         }
+        let Some(map) = map else {
+            return;
+        };
+        let canvas_xy =
+            |at: Pos2| <[f32; 2]>::from((mode.point(image, at) - image.min) / zoom).map(f64::from);
         let point = |doc: &Self, at| {
             let p = doc.editor.project();
             motion::layer_point(
                 p,
                 &p.layers()[doc.selected_index()],
-                (mode.point(image, at) - image.min) / zoom,
+                Vec2::from(map.local(canvas_xy(at)).map(|v| v as f32)),
             )
         };
         #[cfg(all(feature = "replay", not(feature = "brush-plain")))]
@@ -1333,7 +1340,12 @@ impl Doc {
                 }
             });
         }
-        if inside && pressed && !self.panning && image.contains(first) {
+        if inside
+            && pressed
+            && !self.panning
+            && image.contains(first)
+            && map.visible(canvas_xy(first))
+        {
             let point = point(self, first);
             self.commit_name();
             let l = &self.editor.project().layers()[self.selected_index()];
@@ -1373,6 +1385,9 @@ impl Doc {
             }
             let dt = ui.input(|i| i.stable_dt).max(0.001) * 1000. / moves.len().max(1) as f32;
             for at in moves {
+                if !map.visible(canvas_xy(at)) {
+                    continue;
+                }
                 let sample = point(self, at);
                 if let Err(e) = self.editor.pen_sample(
                     sample,
@@ -1478,6 +1493,12 @@ impl Doc {
             ScrollArea::vertical().show(ui, |ui| self.field_rows(ui));
             return;
         }
+        if self.screen_id() == "canvas" && !self.state.motion.open && self.panel_selected() {
+            ScrollArea::vertical()
+                .min_scrolled_height(0.)
+                .show(ui, |ui| self.panel_settings(ui));
+            return;
+        }
         if self.spark_selected()
             || (arranging
                 && theo_core::sparks::enabled(
@@ -1535,6 +1556,17 @@ impl Doc {
         self.paint_settings(ui);
     }
     fn paint_settings(&mut self, ui: &mut Ui) {
+        if self
+            .state
+            .selection
+            .iter()
+            .any(|id| id.0 != theo_core::Kind::Layer)
+        {
+            if !self.selected_face_settings(ui) {
+                self.field_rows(ui);
+            }
+            return;
+        }
         if self.region_settings(ui) || self.drawing_properties(ui) {
             return;
         }
@@ -1801,6 +1833,12 @@ impl Doc {
         scene::add_menu(self, ui);
     }
     fn screen(&mut self, ui: &mut Ui) {
+        if matches!(self.screen_id(), "canvas" | "scene")
+            && !self.state.compare.view.mode().active()
+            && self.state.nodes.show_probe(ui)
+        {
+            return;
+        }
         if !self.solo && matches!(self.screen_id(), "canvas" | "scene") {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.;

@@ -150,7 +150,7 @@ impl Doc {
             let Ok(reel) = rx.try_recv() else { return };
             let p = d.editor.project();
             let Some(index) = p.layers().iter().position(|l| l.uid() == anchor) else {
-                d.error = "置き先の層を選び直してください。".into();
+                d.error = "置き先のレイヤーを選び直してください。".into();
                 return;
             };
             let old = &p.layers()[index];
@@ -425,6 +425,7 @@ impl Doc {
         self.apply_ops(ops);
         if self.editor.project().workspace.selected == id.1 {
             self.tool(Key::B);
+            self.state.drawing.edit_cel = Some(id.1);
             self.reveal = true;
         }
     }

@@ -268,31 +268,23 @@ impl Doc {
             let mut context = None;
             let mut drop_target = None;
             let mut boundaries = vec![top];
+            let mut visible_rows = Vec::new();
             let mut shown = false;
-            for i in (0..n).rev() {
-                let p = self.editor.project();
+            let mut row = |d: &mut Doc,
+                           ui: &mut Ui,
+                           i: usize,
+                           depth: usize,
+                           scene_layer: bool,
+                           select: &mut Option<u64>| {
+                let p = d.editor.project();
                 let l = &p.layers()[i];
-                if drawing::face::backing(p, l)
-                    || (l.stage == p.selected_stage()
-                        && l.values
-                            .get("follow")
-                            .and_then(theo_core::Value::id)
-                            .is_some_and(|target| p.item(target).is_ok())
-                        && p.layers_in(l.stage)
-                            .any(|v| v.content == theo_core::Content::Scene3D))
-                {
-                    boundaries.push(ui.cursor().top());
-                    continue;
-                }
-                let scene_layer = !shown
-                    && l.stage == p.selected_stage()
-                    && l.content == theo_core::Content::Scene3D;
                 let (rect, _) =
                     ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
+                visible_rows.push((i, rect, depth));
                 let selected = p.workspace.selected == l.id;
-                if selected && self.reveal && objects.is_empty() {
+                if selected && d.reveal && objects.is_empty() {
                     ui.scroll_to_rect(rect, None);
-                    self.reveal = false;
+                    d.reveal = false;
                 }
                 let painter = ui.painter_at(rect);
                 if selected && objects.is_empty() {
@@ -356,6 +348,8 @@ impl Doc {
                 }
                 let narrow =
                     rect.width() < 145. && !matches!(l.content, theo_core::Content::Scene3D);
+                let indent = (depth.min(5) as f32 * 12.).min((rect.width() - 148.).max(0.));
+                let at = at + vec2(indent, 0.);
                 let thumb = if narrow {
                     Rect::from_center_size(at + vec2(72., 0.), vec2(24., 16.))
                 } else {
@@ -380,7 +374,7 @@ impl Doc {
                     for corner in [left, right, c + side] {
                         painter.line_segment([c, corner], edge);
                     }
-                } else if let Some(image) = self.thumbs.images.get(&l.id) {
+                } else if let Some(image) = d.thumbs.images.get(&l.id) {
                     for y in 0..(thumb.height() / 4.).ceil() as i32 {
                         for x in 0..(thumb.width() / 4.).ceil() as i32 {
                             let cell = Rect::from_min_size(
@@ -412,7 +406,7 @@ impl Doc {
                     StrokeKind::Inside,
                 );
                 let mark = if l.extra.contains_key("psdMissing") {
-                    Some("元のファイルにない層")
+                    Some("元のファイルにないレイヤー")
                 } else {
                     l.extra
                         .get("psdMark")
@@ -424,30 +418,34 @@ impl Doc {
                     pos2(thumb.right() + 4., rect.top() + 4.),
                     rect.max - vec2(if mark.is_some() { 17. } else { 4. }, 4.),
                 );
-                if selected && self.renaming {
+                if selected && d.renaming {
                     let response = ui.place(
                         name_rect,
-                        TextEdit::singleline(&mut self.rename)
+                        TextEdit::singleline(&mut d.rename)
                             .id(Id::unique("rename"))
                             .align(Align2::LEFT_CENTER),
                     );
                     ui.ctx()
                         .accesskit_node_builder(response.id, |n| n.set_label("レイヤー名"));
-                    if self.focus_name || self.composing {
+                    if d.focus_name || d.composing {
                         response.request_focus();
-                        self.focus_name = false;
+                        d.focus_name = false;
                     } else if response.lost_focus() || response.clicked_elsewhere() {
                         commit = true;
                     }
                 } else {
                     let hit = ui.interact(
                         Rect::from_min_max(
-                            rect.min + vec2(if scene_layer { 98. } else { 59. }, 0.),
+                            rect.min + vec2(if scene_layer { 98. } else { 59. + indent }, 0.),
                             rect.max,
                         ),
                         ui.scope_id().with(("row", l.id)),
                         Sense::click_and_drag(),
                     );
+                    #[cfg(test)]
+                    ui.data_mut(|data| {
+                        data.insert_temp(Id::unique(("layer-name", l.id)), (rect, name_rect))
+                    });
                     hit.widget_info(|| WidgetInfo::labeled(Role::Button, true, &l.name));
                     #[cfg(feature = "replay")]
                     {
@@ -467,15 +465,15 @@ impl Doc {
                             .interact_pointer_pos()
                             .is_some_and(|pos| name_rect.contains(pos))
                     {
-                        select = Some(l.id);
+                        *select = Some(l.id);
                         rename = Some(l.name.clone());
                     } else if hit.clicked()
-                        || (hit.secondary_clicked() && !self.selection().contains(&l.uid()))
+                        || (hit.secondary_clicked() && !d.selection().contains(&l.uid()))
                     {
-                        select = Some(l.id);
+                        *select = Some(l.id);
                     }
                     if hit.drag_started() {
-                        self.drag_layer = Some(i);
+                        d.drag_layer = Some(i);
                     }
                     if name_rect.is_positive() {
                         painter.with_clip_rect(name_rect).text(
@@ -507,6 +505,30 @@ impl Doc {
                         hit.on_hover_text(&l.name);
                     }
                 }
+                thumb
+            };
+            for i in (0..n).rev() {
+                let p = self.editor.project();
+                let l = &p.layers()[i];
+                if drawing::face::backing(p, l)
+                    || (l.stage == p.selected_stage()
+                        && l.values
+                            .get("follow")
+                            .and_then(theo_core::Value::id)
+                            .is_some_and(|target| p.item(target).is_ok())
+                        && p.layers_in(l.stage)
+                            .any(|v| v.content == theo_core::Content::Scene3D))
+                {
+                    boundaries.push(ui.cursor().top());
+                    continue;
+                }
+                let scene_layer = !shown
+                    && l.stage == p.selected_stage()
+                    && l.content == theo_core::Content::Scene3D;
+                let thumb = row(self, ui, i, 0, scene_layer, &mut select);
+                let p = self.editor.project();
+                let l = &p.layers()[i];
+                let painter = ui.painter();
                 if scene_layer {
                     shown = true;
                     let key = ui.scope_id().with(("fold", l.id));
@@ -543,7 +565,9 @@ impl Doc {
                             self.reveal = false;
                         }
                         let layer_id = l.id;
-                        scene::tree(self, ui, row_h, layer_id);
+                        scene::tree(self, ui, row_h, layer_id, |d, ui, i, depth| {
+                            row(d, ui, i, depth, false, &mut select);
+                        });
                     }
                 }
                 boundaries.push(ui.cursor().top());
@@ -562,11 +586,20 @@ impl Doc {
                     .iter()
                     .take_while(|&&top| pos.y >= top + row_h * 0.5)
                     .count();
-                let dest = n - slot;
+                let (dest, guide) = visible_rows
+                    .iter()
+                    .find(|(_, rect, depth)| *depth > 0 && rect.contains(pos))
+                    .map_or((n - slot, boundaries[slot]), |&(index, rect, _)| {
+                        if pos.y < rect.center().y {
+                            (index + 1, rect.top())
+                        } else {
+                            (index, rect.bottom())
+                        }
+                    });
                 let dest = dest - usize::from(src < dest);
                 ui.painter().hline(
                     clip.x_range(),
-                    boundaries[slot].clamp(clip.top() + 1., clip.bottom() - 1.),
+                    guide.clamp(clip.top() + 1., clip.bottom() - 1.),
                     Stroke::new(2., RED),
                 );
                 ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
@@ -656,13 +689,13 @@ impl Doc {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 1.;
             ui.spacing_mut().button_padding.x = 1.;
-            if icon(ui, Icon::New, "新しい層", true).clicked() {
+            if icon(ui, Icon::New, "新しいレイヤー", true).clicked() {
                 self.new_paint_layer(false);
             }
             let add = ui
                 .small_button("▼")
-                .accessible_name("追加する層を選ぶ")
-                .on_hover_text("追加する層を選ぶ");
+                .accessible_name("追加するレイヤーを選ぶ")
+                .on_hover_text("追加するレイヤーを選ぶ");
             #[cfg(feature = "replay")]
             replay::mark("layer-add-menu", &add);
             Popup::menu(&add)
@@ -681,8 +714,8 @@ impl Doc {
             self.layer_shortcuts(ui);
             let more = ui
                 .button("…")
-                .accessible_name("選択した層を編集")
-                .on_hover_text("選択した層を編集");
+                .accessible_name("選択したレイヤーを編集")
+                .on_hover_text("選択したレイヤーを編集");
             Popup::menu(&more)
                 .id(Id::unique("layer-more"))
                 .show(|ui| self.layer_actions(ui));

@@ -5,6 +5,19 @@ pub(super) fn fields(m: &mut Fields) {
     add(
         m,
         [
+            field(Layer, "panel_kind", "画面の部品", Type::Text),
+            field(Layer, "panel_part", "部分", Type::Text),
+            field(Layer, "panel_value", "値", Type::Number).animated(),
+            field(Layer, "panel_max", "最大値", Type::Number)
+                .range(1., 1e12)
+                .animated(),
+            field(Layer, "panel_ticks", "目盛りの数", Type::Int).range(1., 256.),
+            field(Layer, "panel_digits", "桁数", Type::Int).range(1., 16.),
+            field(Layer, "panel_prefix", "前の字", Type::Text),
+            field(Layer, "panel_unit", "単位", Type::Text),
+            field(Layer, "panel_suffix", "後ろの字", Type::Text),
+            field(Layer, "panel_fill", "中身の絵", Type::Ref(Layer)),
+            field(Layer, "panel_border", "枠の絵", Type::Ref(Layer)),
             text(Layer, "name", "名前"),
             flag(Layer, "visible", "表示", true).animated(),
             flag(Layer, "fixed", "固定", false),
@@ -18,7 +31,7 @@ pub(super) fn fields(m: &mut Fields) {
             link(Layer, "parent", "フォルダ", Layer),
             link(Layer, "mask", "マスク", Layer),
             flag(Layer, "mask_off", "マスクを無効にする", false),
-            flag(Layer, "clip", "下の層で切る", false),
+            flag(Layer, "clip", "下のレイヤーでクリッピング", false),
             flag(Layer, "protect_alpha", "透明部分を保護", false),
             link(Layer, "follow", "追従先", Object),
             field(Layer, "followPoint", "物の上の点", Type::Vec3),
@@ -81,7 +94,7 @@ pub(super) fn fields(m: &mut Fields) {
             field(Layer, "crop", "切り抜き", Type::Points),
             text(Layer, "filter", "補間"),
             link(Paint, "object", "物体", Object),
-            link(Paint, "layer", "描く層", Layer),
+            link(Paint, "layer", "描くレイヤー", Layer),
             link(Paint, "cell", "セル", Cell),
             link(Paint, "mask", "マスク", Layer),
             link(Cell, "drawing", "絵", Layer),

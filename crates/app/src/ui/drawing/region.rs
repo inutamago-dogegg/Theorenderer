@@ -249,6 +249,7 @@ impl Doc {
         pos: Pos2,
         pressed: bool,
         down: bool,
+        map: &render::scene::surface::follow::Projection,
     ) -> bool {
         self.check_area_size();
         let i = self.selected_index();
@@ -257,7 +258,12 @@ impl Doc {
         let zoom = image.width() / p.size().0 as f32;
         let view = self.state.compare.view.mode();
         let pt = <[f32; 2]>::from((view.point(image, pos) - image.min) / zoom).map(f64::from);
-        let screen = |p: XY| view.point(image, image.min + vec2(p[0] as f32, p[1] as f32) * zoom);
+        let pressed = pressed && map.visible(pt);
+        let pt = map.local(pt);
+        let screen = |p: XY| {
+            let p = map.screen(p);
+            view.point(image, image.min + vec2(p[0] as f32, p[1] as f32) * zoom)
+        };
         let a = &mut self.state.drawing.area;
         let line = |x: XY, y: XY| {
             let seg = [screen(x), screen(y)];
@@ -575,7 +581,7 @@ impl Doc {
         match action {
             LayerAction::Folder => "新しいフォルダ",
             LayerAction::Clip if l.clip => "切り抜きを解除",
-            LayerAction::Clip => "下の層で切り抜く",
+            LayerAction::Clip => "下のレイヤーで切り抜く",
             LayerAction::Mask if self.editor.selection.is_some() => "選択範囲をマスクで隠す",
             LayerAction::Mask if l.mask.is_none() => "マスク",
             LayerAction::Mask if l.values.get("mask_off") == Some(&Value::Bool(true)) => {
@@ -767,7 +773,7 @@ impl Doc {
                 .find(|b| b.stage == l.stage && b.parent == l.parent);
             let below = below.filter(|b| matches!(b.content, Content::Raster | Content::Vector(_)));
             if let Some(b) = below
-                && pick("下の層とまとめる", Mix::Button)
+                && pick("下のレイヤーとまとめる", Mix::Button)
             {
                 let folder = p.next_id(Kind::Layer);
                 let mut f = Layer::screen(folder.1, l.stage, "組".into(), Content::Folder);

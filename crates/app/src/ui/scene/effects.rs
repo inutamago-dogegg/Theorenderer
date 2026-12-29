@@ -3,7 +3,7 @@ use Value::{Bool, Number, Ref, Text};
 use eframe::egui::{Button, DragValue};
 use render::effects::{NAMES, kind, stack};
 
-const SCOPES: [&str; 3] = ["絵全体", "層", "物"];
+const SCOPES: [&str; 3] = ["絵全体", "レイヤー", "物"];
 const GROUPS: [(&str, &[usize]); 6] = [
     ("後ろに掛ける", &[26, 27, 28]),
     ("光", &[21, 13, 2, 18]),
@@ -106,7 +106,7 @@ pub(super) fn choices(d: &Doc, out: &mut commands::Choices, mut objects: Vec<Obj
     }
     let (scope, owners) = match d.state.scene.scope {
         1 => (
-            "層",
+            "レイヤー",
             p.layers_in(stage)
                 .filter(|l| l.id == p.workspace.selected)
                 .map(|l| l.uid())

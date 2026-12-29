@@ -166,7 +166,7 @@ fn fade(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) {
                 let kind = if matches!(l.content, Content::Text) {
                     "文字"
                 } else {
-                    "層"
+                    "レイヤー"
                 };
                 pick(ui, Some(l.uid()), format!("{kind}　{}", l.name));
             }

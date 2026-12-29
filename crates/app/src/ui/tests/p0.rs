@@ -63,12 +63,12 @@ fn stroke_layers_and_keys() {
     stroke(&mut h);
     assert!(doc(&h).error.contains("非表示"));
     click(&mut h, "『レイヤー1』を表示");
-    click(&mut h, "追加する層を選ぶ");
+    click(&mut h, "追加するレイヤーを選ぶ");
     click(&mut h, "レイヤーを追加");
     assert_eq!(doc(&h).editor.project().layers().len(), 2);
     command(&mut h, "『レイヤー2』を一つ下へ");
     assert_eq!(doc(&h).editor.project().layers()[0].id, 2);
-    click(&mut h, "選択した層を編集");
+    click(&mut h, "選択したレイヤーを編集");
     click(&mut h, "『レイヤー2』を削除");
     assert_eq!(doc(&h).editor.project().layers().len(), 1);
     ctrl(&mut h, Key::Z);
@@ -699,7 +699,7 @@ fn text_field_and_window_close() {
 fn search_and_workspace_roundtrip() {
     let mut h = ready();
     let path = doc(&h).path.clone();
-    click(&mut h, "追加する層を選ぶ");
+    click(&mut h, "追加するレイヤーを選ぶ");
     click(&mut h, "レイヤーを追加");
     key(&mut h, Key::E);
     {
@@ -862,7 +862,7 @@ fn review_exclusive() {
     stroke(&mut a);
     idle(&mut a);
     if b.state().doc.is_some() {
-        click(&mut b, "追加する層を選ぶ");
+        click(&mut b, "追加するレイヤーを選ぶ");
         click(&mut b, "レイヤーを追加");
         idle(&mut b);
     }
@@ -1182,7 +1182,7 @@ fn review_name_order_visibility() {
     assert!(!doc(&h).editor.project().layers()[0].visible);
     ctrl(&mut h, Key::Z);
     assert!(doc(&h).editor.project().layers()[0].visible);
-    click(&mut h, "追加する層を選ぶ");
+    click(&mut h, "追加するレイヤーを選ぶ");
     click(&mut h, "レイヤーを追加");
     command(&mut h, "『レイヤー2』を一つ下へ");
     assert_eq!(doc(&h).editor.project().layers()[0].id, 2);
@@ -1204,7 +1204,7 @@ fn review_changed_recovery() {
         storage::resume(&doc(&h).path).unwrap().project.name,
         "別の続き"
     );
-    click(&mut h, "追加する層を選ぶ");
+    click(&mut h, "追加するレイヤーを選ぶ");
     click(&mut h, "レイヤーを追加");
     idle(&mut h);
     assert_eq!(h.state().dialog, Some(Dialog::Blocked));
@@ -1235,11 +1235,11 @@ fn review_unchanged_history() {
 #[test]
 fn layer_drag_and_history() {
     let mut h = ready();
-    click(&mut h, "選択した層を編集");
+    click(&mut h, "選択したレイヤーを編集");
     h.get_by_label("複製");
     assert!(h.query_by_label("『レイヤー1』を削除").is_none());
     key(&mut h, Key::Escape);
-    click(&mut h, "追加する層を選ぶ");
+    click(&mut h, "追加するレイヤーを選ぶ");
     click(&mut h, "レイヤーを追加");
     let a = h.get_by_label("レイヤー2").rect().center();
     let b = h.get_by_label("レイヤー1").rect().center_bottom() - vec2(0., 4.);
@@ -1274,7 +1274,7 @@ fn layer_edge_scroll() {
     h.set_size(vec2(1280., 600.));
     h.step();
     for _ in 0..10 {
-        click(&mut h, "追加する層を選ぶ");
+        click(&mut h, "追加するレイヤーを選ぶ");
         click(&mut h, "レイヤーを追加");
     }
     let rows = doc(&h).layer_rows_rect;
@@ -1403,7 +1403,7 @@ fn rename_composition_shortcuts() {
 #[test]
 fn thumbnails_only_changed() {
     let mut h = ready();
-    click(&mut h, "追加する層を選ぶ");
+    click(&mut h, "追加するレイヤーを選ぶ");
     click(&mut h, "レイヤーを追加");
     wait(&mut h, |s| s.doc.as_ref().unwrap().thumbs.images.len() == 2);
     let ids = |h: &H| [1, 2].map(|id| doc(h).thumbs.images[&id].id());
@@ -1464,7 +1464,7 @@ fn pick_and_recent_colors() {
     };
     tint(&mut h, [255, 0, 0]);
     stroke(&mut h);
-    click(&mut h, "追加する層を選ぶ");
+    click(&mut h, "追加するレイヤーを選ぶ");
     click(&mut h, "レイヤーを追加");
     tint(&mut h, [0, 0, 255]);
     stroke(&mut h);
@@ -1848,7 +1848,7 @@ fn near_yellows() {
 #[test]
 fn audit_eye_and_hidden() {
     let mut h = ready();
-    click(&mut h, "追加する層を選ぶ");
+    click(&mut h, "追加するレイヤーを選ぶ");
     click(&mut h, "レイヤーを追加");
     click(&mut h, "『レイヤー1』を隠す");
     assert_eq!(doc(&h).selected_index(), 1);
@@ -2038,14 +2038,14 @@ fn audit_home() {
 #[test]
 fn audit_names_and_status() {
     let mut h = ready();
-    click(&mut h, "追加する層を選ぶ");
+    click(&mut h, "追加するレイヤーを選ぶ");
     click(&mut h, "レイヤーを追加");
-    click(&mut h, "追加する層を選ぶ");
+    click(&mut h, "追加するレイヤーを選ぶ");
     click(&mut h, "レイヤーを追加");
     click(&mut h, "レイヤー2");
-    click(&mut h, "選択した層を編集");
+    click(&mut h, "選択したレイヤーを編集");
     click(&mut h, "『レイヤー2』を削除");
-    click(&mut h, "追加する層を選ぶ");
+    click(&mut h, "追加するレイヤーを選ぶ");
     click(&mut h, "レイヤーを追加");
     let p = doc(&h).editor.project();
     assert_eq!(
@@ -2208,8 +2208,8 @@ fn layer_context_and_manual_settings_height() {
     drag(&mut h, expanded, expanded - vec2(0., 42.));
     let manual = boundary(&h);
     assert!(manual.y < expanded.y - 20.);
-    click(&mut h, "追加する層を選ぶ");
-    click(&mut h, "＋ 線と形の層");
+    click(&mut h, "追加するレイヤーを選ぶ");
+    click(&mut h, "＋ 線と形のレイヤー");
     assert_eq!(doc(&h).screen_id(), "canvas");
     assert!((boundary(&h).y - manual.y).abs() < 2.);
     key(&mut h, Key::W);

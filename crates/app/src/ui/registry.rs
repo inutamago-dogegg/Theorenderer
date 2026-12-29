@@ -128,6 +128,7 @@ pub struct View {
     pub return_scene: bool,
     pub references: references::State,
     pub scene: scene::State,
+    pub(super) panel_copy: Option<panels::Copy>,
     pub sparks: sparks::State,
     pub drawing: drawing::State,
     pub compare: compare::State,
@@ -167,7 +168,7 @@ impl View {
     }
 }
 // 選んだ層の絵が変わる項目だけを出す。名前や重ね方は層の一覧で直す。
-fn applies(p: &Project, id: Item, name: &str) -> bool {
+pub(super) fn applies(p: &Project, id: Item, name: &str) -> bool {
     use theo_core::Content;
     if id.0 != Kind::Layer {
         return true;
@@ -175,6 +176,12 @@ fn applies(p: &Project, id: Item, name: &str) -> bool {
     let Some(l) = p.layers().iter().find(|l| l.uid() == id) else {
         return true;
     };
+    if panels::active(l) {
+        return matches!(name, "visible" | "opacity" | "blend")
+            || (matches!(name, "rotation" | "position.x" | "position.y")
+                && l.content != Content::Folder)
+            || panels::field(l, name);
+    }
     match name {
         "visible" | "opacity" | "blend" | "rotation" => true,
         _ if name.starts_with("position.") || name.starts_with("scale.") => true,
@@ -473,6 +480,7 @@ impl Doc {
         });
         if self.state.motion.open {
             motion::prepare(&mut rows);
+            rows.sort_by_key(|r| r.field.name != "panel_value");
         }
         if reg.sections.is_empty()
             && !rows.is_empty()
@@ -668,6 +676,35 @@ impl Doc {
                 let mut part = None;
                 let mut dragging = false;
                 let changed = match &mut value {
+                    Value::Number(x)
+                        if row.field.name == "panel_value"
+                            && row.ids.len() == 1
+                            && self
+                                .displayed()
+                                .layer(row.ids[0])
+                                .is_ok_and(|l| l.values.contains_key("panel_max")) =>
+                    {
+                        let limit = self
+                            .rows_for(row.ids.clone())
+                            .into_iter()
+                            .find(|r| r.field.name == "panel_max")
+                            .and_then(|r| r.value.number().ok())
+                            .unwrap_or(100.)
+                            .max(1.);
+                        ui.spacing_mut().slider_width =
+                            (ui.available_width() - 80.).clamp(36., 100.);
+                        let mut shown = x.clamp(0., limit);
+                        let rail = ui
+                            .add(Slider::new(&mut shown, 0.0..=limit).show_value(false))
+                            .labelled_by(label);
+                        if rail.changed() {
+                            *x = shown;
+                        }
+                        let edited =
+                            number(ui, x, row, false, 1., (label, self, 60.), &mut dragging);
+                        dragging |= rail.dragged();
+                        rail.changed() || edited
+                    }
                     Value::Number(x) => {
                         let speed = match (row.field.kind, row.field.name) {
                             _ if self.state.motion.open && row.field.unit == "m" => 0.1,
@@ -689,6 +726,9 @@ impl Doc {
                     }
                     Value::Int(x) => {
                         number(ui, x, row, row.mixed, 1., (label, self, 70.), &mut dragging)
+                    }
+                    Value::Ref(id) if matches!(row.field.name, "panel_fill" | "panel_border") => {
+                        panels::drawing(self.displayed(), ui, row.ids[0], id, label)
                     }
                     Value::Ref(id) if row.field.name == "image" => motion::image(self, ui, id),
                     Value::Bool(x) => ui
@@ -857,15 +897,18 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     dragging: &mut bool,
 ) -> bool {
     let opacity = row.field.kind == Kind::Layer && row.field.name == "opacity";
+    let ratio = row.field.kind == Kind::Material && row.field.unit == "比率";
     let strength = row.field.kind == Kind::EffectUse && row.field.name == "strength";
     let original = x.to_f64();
     let compact = width < 46. && scene::axis(row.field.name).is_some();
     let mut drag = DragValue::new(x)
         .speed(speed)
-        .suffix(if opacity || strength {
+        .suffix(if opacity || ratio || strength {
             "%"
         } else if compact {
             ""
+        } else if row.field.name == "fog" {
+            " /m"
         } else {
             row.field.unit
         })
@@ -874,6 +917,10 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
         drag = drag
             .range(0.0..=1.)
             .custom_formatter(|v, _| format!("{:.0}", v * 100.));
+    } else if ratio {
+        drag = drag.custom_formatter(|v, _| format!("{:.0}", v * 100.));
+    } else if row.field.name == "fog" {
+        drag = drag.custom_formatter(|v, _| format!("{v:.3}"));
     } else if opacity {
         drag = drag.custom_formatter(|v, _| format!("{:.0}", v * 100. / 255.));
     }
@@ -894,7 +941,7 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     }
     // 先頭と同じ値を明示的に入力した場合も、残りの選択に反映する。
     let parsed = std::cell::Cell::new(false);
-    if mixed || opacity || strength {
+    if mixed || opacity || ratio || strength {
         drag = drag.custom_parser(|s| {
             let n = s
                 .trim()
@@ -905,7 +952,13 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
                 .ok()
                 .filter(|n| n.is_finite())?;
             parsed.set(mixed);
-            Some(if strength {
+            Some(if ratio {
+                if !mixed && n == (original * 100.).round() {
+                    original
+                } else {
+                    n / 100.
+                }
+            } else if strength {
                 n / 100.
             } else if !opacity {
                 n

@@ -146,6 +146,7 @@ impl Doc {
         self.apply_ops(vec![Op::Layer(Box::new(l), i + 1)]);
         if self.editor.project().workspace.selected == id {
             self.tool(Key::B);
+            self.state.drawing.edit_cel = Some(id);
             self.reveal = true;
 
             true
@@ -175,7 +176,7 @@ impl Doc {
         }
         if let Some(Value::Time(t)) = layer.values.get("start") {
             let t = t.seconds();
-            out.selected("描いたコマへ", "cel", move |d| {
+            out.selected("絵の先頭コマに戻る", "cel", move |d| {
                 d.state.playing = false;
                 crate::ui::motion::seek(d, t);
                 if d.error == Layer::OUTSIDE_CEL {
@@ -327,36 +328,74 @@ impl Doc {
             _ => None,
         };
         let mut jump = None;
-        if let Some(t) = start {
-            {
-                if ui.add_enabled(frame > 0, Button::new("前のコマ")).clicked() {
-                    jump = Some(frame.saturating_sub(1) as f64 / fps)
-                }
-                if ui.button("次のコマ").clicked() {
-                    jump = Some((frame as f64 + 1.) / fps)
+        let state = &self.state.drawing;
+        let lines = vector(layer).map(Vec::as_slice).unwrap_or_default();
+        let picked = |l: &Line| {
+            state.selected == Some((layer.id, l.id))
+                || state.also_selected.contains(&(layer.id, l.id))
+        };
+        let mut selected = lines.iter().filter(|l| picked(l));
+        let first = selected.next();
+        let marked = first
+            .and_then(|l| l.style.frame)
+            .or_else(|| lines.iter().find_map(|l| l.style.frame));
+        let animated = over_animation(p, self.selected_index());
+        let mut change = None;
+        if self.screen_id() == "canvas" && (animated || marked.is_some()) {
+            let direct = state.edit_cel == Some(layer.id);
+            let one = first.map_or(state.one_frame || direct, |l| l.style.frame.is_some());
+            let mixed = selected.any(|l| l.style.frame.is_some() != one);
+            for (single, label) in [(false, "全コマ"), (true, "このコマだけ")] {
+                if ui.choice(!mixed && one == single, label).clicked() {
+                    let mut next = lines.to_vec();
+                    for line in next.iter_mut().filter(|l| picked(l)) {
+                        line.style.frame = if single { Some(frame) } else { None };
+                    }
+                    change = Some((single, next));
                 }
             }
-            {
-                if ui.button("絵の先頭コマに戻る").clicked() {
-                    jump = Some(t)
+            if let Some(n) = marked {
+                ui.label(format!("{}コマ目", n.saturating_add(1)));
+                if start.is_none() && ui.button("描いたコマへ").clicked() {
+                    jump = Some(n as f64 / fps);
                 }
-                if let Some(end) = end {
-                    let mut length = ((end - t) * fps).round().max(1.) as u32;
-                    if ui
-                        .add(crate::ui::widgets::number(
-                            "表示するコマ数",
-                            DragValue::new(&mut length)
-                                .range(1..=u32::MAX)
-                                .prefix("表示 ")
-                                .suffix("コマ分"),
-                        ))
-                        .changed()
-                    {
-                        self.apply_ops(vec![Op::Set(
-                            uid.at("end"),
-                            Value::Time(frame_end(t, length, fps).into()),
-                        )]);
-                    }
+            }
+        }
+        if let Some((single, next)) = change {
+            self.state.drawing.one_frame = single;
+            self.state.drawing.edit_cel = None;
+            if !next.is_empty() {
+                self.save_lines(next);
+            }
+        }
+        if start.is_some() || (self.screen_id() == "canvas" && (animated || marked.is_some())) {
+            if ui.add_enabled(frame > 0, Button::new("前のコマ")).clicked() {
+                jump = Some(frame.saturating_sub(1) as f64 / fps);
+            }
+            if ui.button("次のコマ").clicked() {
+                jump = Some((frame as f64 + 1.) / fps);
+            }
+        }
+        if let Some(t) = start {
+            if ui.button("絵の先頭コマに戻る").clicked() {
+                jump = Some(t)
+            }
+            if let Some(end) = end {
+                let mut length = ((end - t) * fps).round().max(1.) as u32;
+                if ui
+                    .add(crate::ui::widgets::number(
+                        "表示するコマ数",
+                        DragValue::new(&mut length)
+                            .range(1..=u32::MAX)
+                            .prefix("表示 ")
+                            .suffix("コマ分"),
+                    ))
+                    .changed()
+                {
+                    self.apply_ops(vec![Op::Set(
+                        uid.at("end"),
+                        Value::Time(frame_end(t, length, fps).into()),
+                    )]);
                 }
             }
         }

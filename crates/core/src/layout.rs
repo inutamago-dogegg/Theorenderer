@@ -372,6 +372,95 @@ impl Project {
     }
 }
 impl Editor {
+    /// 組を解いた瞬間に子が元の並びへ戻らないよう、今の位置を各層のずれに移す。
+    pub fn separate_screen_group(&mut self, id: Id) -> Checked<()> {
+        ensure(self.active.is_none())?;
+        let p = self.project();
+        let folder = p.layer(id)?;
+        ensure(folder.content == Content::Folder)?;
+        let ops = p
+            .layers()
+            .iter()
+            .filter(|x| x.parent == Some(id))
+            .map(|x| Op::Set(x.uid().at("parent"), Value::Ref(folder.parent)))
+            .chain([Op::Remove(id)])
+            .collect();
+        let mut next = p.trial(&p.batch(Origin::Screen, ops), &Grant::manual(), false)?;
+        if let Some(mut rules) = p.screen_layout()? {
+            let mut cache = Cache::default();
+            let f = evaluate(p, folder.stage, p.workspace.time.into(), &mut cache)?;
+            let size = [p.width as f64, p.height as f64];
+            let plan = rules.preview(p, f, size)?;
+            rules.parts.retain(|part| part.id != id);
+            for part in rules
+                .parts
+                .iter_mut()
+                .filter(|part| part.parent == Some(id))
+            {
+                part.parent = folder.parent;
+                part.detached = true;
+                part.pins = [Pin::Start; 2];
+                let old = plan.original[&part.id];
+                let now = plan.rects[&part.id];
+                for a in 0..2 {
+                    let base = folder
+                        .parent
+                        .and_then(|k| plan.original.get(&k))
+                        .map_or(0., |r| r.at[a]);
+                    part.base.at[a] = old.at[a] - base;
+                    if now.size[a] != old.size[a] {
+                        part.min[a] = now.size[a];
+                        part.max[a] = now.size[a];
+                    }
+                    part.offset[a] = 0.;
+                }
+            }
+            let free = rules.preview(p, f, size)?;
+            for part in &mut rules.parts {
+                if p.layer(part.id).is_ok_and(|l| l.parent == Some(id)) {
+                    for a in 0..2 {
+                        part.offset[a] = plan.rects[&part.id].at[a] - free.rects[&part.id].at[a];
+                    }
+                }
+            }
+            rules.solve(size, &BTreeMap::new())?;
+            next.extra.insert(
+                KEY.into(),
+                serde_json::to_value(rules).map_err(|_| INVALID)?,
+            );
+        }
+        self.commit(next);
+        Ok(())
+    }
+
+    /// 並びを決めた組も、貼り付けと位置の復元を一度で取り消す。
+    pub fn paste_screen_parts(&mut self, ops: Vec<Op>, parts: Vec<Part>) -> Checked<()> {
+        ensure(self.active.is_none())?;
+        let p = self.project();
+        let mut layout = p.screen_layout()?.unwrap_or_else(|| Layout {
+            canvas: [p.width as f64, p.height as f64],
+            root: Group::default(),
+            parts: vec![],
+        });
+        let mut next = p.trial(&p.batch(Origin::Screen, ops), &Grant::manual(), false)?;
+        for part in parts {
+            let l = next.layer(part.id)?;
+            ensure(
+                p.layer(part.id).is_err()
+                    && l.parent == part.parent
+                    && part.group.is_some() == (l.content == Content::Folder),
+            )?;
+            layout.parts.push(part);
+        }
+        layout.solve(layout.canvas, &BTreeMap::new())?;
+        next.extra.insert(
+            KEY.into(),
+            serde_json::to_value(layout).map_err(|_| INVALID)?,
+        );
+        self.commit(next);
+        Ok(())
+    }
+
     pub fn resize_screen(&mut self, size: (u32, u32), layout: &Layout) -> Checked<()> {
         ensure(self.active.is_none() && self.project.revision < u64::MAX)?;
         layout.solve([size.0 as f64, size.1 as f64], &BTreeMap::new())?;
@@ -416,6 +505,33 @@ impl Editor {
     }
 }
 
+pub fn panel_number(values: &BTreeMap<String, Value>) -> String {
+    let n = values
+        .get("panel_value")
+        .and_then(|v| v.number().ok())
+        .unwrap_or(0.);
+    format_number(values, n)
+}
+fn format_number(values: &BTreeMap<String, Value>, value: f64) -> String {
+    let text = |key: &str| match values.get(key) {
+        Some(Value::Text(s)) => s.as_str(),
+        _ => "",
+    };
+    let digits = match values.get("panel_digits") {
+        Some(Value::Int(n)) => (*n).clamp(1, 16) as usize,
+        _ => 1,
+    };
+    let n = value.round() as i64;
+    format!(
+        "{}{}{:0digits$}{}{}",
+        text("panel_prefix"),
+        if n < 0 { "-" } else { "" },
+        n.unsigned_abs(),
+        text("panel_unit"),
+        text("panel_suffix")
+    )
+}
+
 fn field<'a>(f: &'a Frame, l: &'a Layer, key: &str) -> Option<&'a Value> {
     f.values
         .get(&l.uid().at(key))
@@ -451,7 +567,13 @@ impl Layout {
             if l.content != Content::Text {
                 continue;
             }
-            let Some(Value::Text(s)) = field(f, l, "text") else {
+            let word;
+            let s = if matches!(l.values.get("panel_kind"),Some(Value::Text(k)) if k=="number") {
+                word = format_number(&l.values, number(f, l, "panel_value", 0.));
+                &word
+            } else if let Some(Value::Text(s)) = field(f, l, "text") {
+                s
+            } else {
                 continue;
             };
             ensure(s.len() <= 65536)?;

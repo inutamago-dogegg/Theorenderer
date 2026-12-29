@@ -94,9 +94,9 @@
 | 82 | 立体の前後に絵を重ねる | 出来る | 描画道具・レイヤー | [描画](../crates/app/src/ui/tests/drawing.rs) |
 | 83 | 縦の題字を組み、選んだ語だけ整える | 出来る。部分ごとに書体や色を変え、ふりがなを付けられる | 文字・縦書き・範囲選択 | [vertical_title_keeps_the_selected_word_through_insertion_move_and_export](../crates/app/src/ui/tests/drawing.rs) |
 | 84 | PSDの層を動かし、原画の修正を取り込む | 出来る。位置とキーを残して読み直せる。[一枚にまとめる場合と色の制限](Theorenderer-Drawing.md#別のソフトで描いた絵を層ごとに動かす)がある | 画像を配置・層の右クリック「読み直す」 | [drop_move_reload_and_export_psd](../crates/app/src/ui/tests/psd.rs) |
-| 85 | 画面表示を組み立てる | 一部。組の並びと画面に留める位置を決め、ほかの比率を試せる。ゲージなどの既製の部品は残る。 | 設定・作品の大きさ | [portrait_reveals_a_long_title_before_exporting_the_corrected_picture](../crates/app/src/ui/tests/fitting.rs) |
+| 85 | 画面表示を組み立てる | 一部。棒と円のゲージ、数字、枠、横に並ぶ枠を置き、値や絵を変える。組の並びと画面比率を試せる。操作と書き出しは確認待ち。 | 追加・画面表示、設定・作品の大きさ | [blank_to_export_with_a_keyed_meter](../crates/app/src/ui/tests/panels.rs)、[portrait_reveals_a_long_title_before_exporting_the_corrected_picture](../crates/app/src/ui/tests/fitting.rs) |
 | 86 | 絵や文字を立体に追従させる | 出来る。絵、文字、目印を物の上の点に付け、画面を向く、視点を向く、板から選べる。物の後ろに隠すこともできる | 層の行の右クリック・選択 | [draw_on_blank_attach_to_ball_release_undo_and_export](../crates/app/src/ui/tests/drawing.rs) |
-| 87 | 状態や登場物を入れ替えて試写する | 一部。案を切り替えて見比べられる。状態と登場物を組み替える試写は残る。 | レイヤー | [描画](../crates/app/src/ui/tests/drawing.rs) |
+| 87 | 状態や登場物を入れ替えて試写する | 一部。選んだ物の見た目をまとめて替え、基本形や色の切り替えをコマに置ける。立体を作品内から選べる。 | レイヤー | [動き](../crates/app/src/ui/tests/motion.rs) |
 | 88 | 時間の範囲と速さを決める | 出来る | 時間の帯 | [動き](../crates/app/src/ui/tests/motion.rs) |
 | 89 | 動く道筋を絵の上で直す | 出来る | 時間の帯 | [動き](../crates/app/src/ui/tests/motion.rs) |
 | 90 | 光や色、表示にも動きを付ける | 出来る | 時間の帯 | [動き](../crates/app/src/ui/tests/motion.rs) |
@@ -106,11 +106,11 @@
 | 94 | 飛沫や火花を散らす | 出来る。点・線・囲み・立体の投影面から散らす。停止時と出力時は再生用の間引きをしない | レイヤー追加・粒の詳細 | [sparks_seek_and_export](../crates/render/src/sparks.rs) |
 | 95 | 用途を変えて同じ操作で組む | 出来る | 計算と配線 | [配線](../crates/app/src/ui/tests/nodes.rs) |
 | 96 | 同じ規則で形や文字を並べる | 出来る。文字は一字・語・行ごとに、線・円・描いた線に沿わせて順に動かせる。 | 計算・文字の設定 | [配線](../crates/app/src/ui/tests/nodes.rs) |
-| 97 | 形状を計算で作る | 一部。既存の形の寸法を計算できる。任意の形状の生成は残る。 | 計算 | [配線](../crates/app/src/ui/tests/nodes.rs) |
-| 98 | 要素ごとに属性を変える | 一部。並べた物の位置や向きを計算できる。任意の属性の指定は残る。 | 計算 | [配線](../crates/app/src/ui/tests/nodes.rs) |
+| 97 | 形状を計算で作る | 一部。閉じた線を面にし、輪郭を押し出せる。寸法は計算で動かせる。作った面や押し出した上面に物をばらまける。形どうしの演算は残る。 | 計算 | [配線](../crates/app/src/ui/tests/nodes.rs) |
+| 98 | 要素ごとに属性を変える | 一部。描いた線や閉じた形の点、並べた物の位置、色、大きさ、濃さ、時間のずれを変え、名前を付けた複数の数を計算に使う。囲み選択とShiftでまとめて直す。写し貼りと案の確認が残る。 | 計算 | [配線](../crates/app/src/ui/tests/nodes.rs) |
 | 99 | 生成した一本だけ直す | 出来る | 配置の計算 | [配線](../crates/app/src/ui/tests/nodes.rs) |
 | 100 | 揺れの一部を固定して直す | 出来る。元の値を変えても区間内を保ち、キーに変えて直せる | 時間欄・帯の右クリック | [freeze_spring_edit_one_key_and_export](../crates/app/src/ui/tests/motion.rs) |
-| 101 | 処理の途中を調べる | 一部。式の入力と結果を見られる。配線の途中を自由に調べる操作は残る。 | 計算 | [配線](../crates/app/src/ui/tests/nodes.rs) |
+| 101 | 処理の途中を調べる | 一部。配線と口で今の値を読み、複数を留められる。同じ型の出力先があるときは途中の絵を拡大できる。 | 計算 | [配線](../crates/app/src/ui/tests/nodes.rs) |
 | 102 | 別の作品に同じ動きを付ける | 出来る。計算とキーを棚に残し、別の物で試して速さを直せる | 棚に入れる・資料の棚 | [change_swing_speed_in_another_picture_and_export](../crates/app/src/ui/tests/calculation_shelf.rs) |
 | 103 | 自分の関数を組み込む | 一部。手書きの関数の反映と誤りの表示は動作確認待ち | 数式ノード → 今の絵で HLSL を試す | [式の編集](../crates/app/src/ui/nodes/hand.rs) |
 | 104 | 自作の式を材質や効果として保存する | 一部。棚への保存と材質・効果への適用は動作確認待ち | [棚の式](Theorenderer-Hand-HLSL.md) | [保存と書き出し](../crates/app/src/ui/tests/calculation_shelf.rs) |

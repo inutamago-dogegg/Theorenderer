@@ -2,7 +2,7 @@ use super::*;
 use theo_core::{Content, Curve, Grant, Origin, fields};
 fn name(p: &Project, id: KeyId) -> String {
     let kind = match id.0 {
-        K::Layer => "層",
+        K::Layer => "レイヤー",
         K::Object => "物",
         K::Camera => "カメラ",
         K::Binding => "割り当て",
@@ -126,7 +126,7 @@ fn options(p: &Project, out: &Output, tab: usize) -> Vec<(String, Op)> {
                 };
                 let [r, g, b] = c.rgb.map(inspect::srgb);
                 for (field, title) in if id.0 == K::Sky {
-                    vec![("top", "天頂"), ("horizon", "地平")]
+                    vec![("top", "空の上部"), ("horizon", "地平線付近")]
                 } else {
                     vec![("color", "色")]
                 } {
@@ -195,7 +195,7 @@ pub(super) fn choices(d: &mut Doc, ui: &mut Ui, out: &Output, tab: usize, msg: &
         ui.label("今の絵との差を試すには「左右に並べる」で両方を測ってください。");
         return;
     }
-    ui.menu_button("今の作品で試す", |ui| {
+    ui.menu_button("作品で試す", |ui| {
         let p = d.editor.project().clone();
         let opts = options(&p, out, tab);
         if opts.is_empty() {
@@ -214,7 +214,7 @@ pub(super) fn choices(d: &mut Doc, ui: &mut Ui, out: &Output, tab: usize, msg: &
                     let id = p.next_id(K::Variant);
                     let meta = Item::new(id, Some(p.selected_stage())).with("name", V::Text(label));
                     let Some(ops) = crate::ui::motion::edit_values(d, vec![op], false) else {
-                        *msg = "この値は試せません。本編は残っています。別の項目を選んでください。".into();
+                        *msg = "この値は試せません。別の項目を選んでください。".into();
                         return;
                     };
                     match d.editor.propose(meta, p.batch(Origin::Screen, ops), &Grant::manual()) {
@@ -224,7 +224,7 @@ pub(super) fn choices(d: &mut Doc, ui: &mut Ui, out: &Output, tab: usize, msg: &
                             d.visit("compare");
                         }
                         Err(_) => {
-                            *msg = "案を作れません。本編は残っています。固定した所やキーを確認してください。".into();
+                            *msg = "案を作れません。固定した所やキーを確認してください。".into();
                         }
                     }
                     ui.close();
@@ -259,7 +259,15 @@ fn trace(p: &Project, [x, y]: [f64; 2]) -> Vec<KeyId> {
         }
         let hit = match &l.content {
             Content::Raster => l.pixel((at[0] as u32).min(w - 1), (at[1] as u32).min(h - 1))[3] > 0,
-            Content::Vector(lines) => theo_core::drawing::pixel(lines, at)[3] > 0,
+            Content::Vector(lines) => {
+                theo_core::drawing::pixel(
+                    &theo_core::drawing::at_frame(
+                        lines,
+                        theo_core::drawing::frame_number(p, p.workspace.time),
+                    ),
+                    at,
+                )[3] > 0
+            }
             Content::Scene3D => true,
             _ => false,
         };
@@ -324,11 +332,13 @@ impl Study {
         if self.tracing.as_ref().is_some_and(|j| j.is_finished()) {
             self.trace_ids = self.tracing.take().unwrap().join().unwrap_or_default();
             if self.trace_ids.is_empty() {
-                self.msg = "この点の層を特定できません。描いた線や物の上を押してください。".into();
+                self.msg = "レイヤーが見つかりません。描いた線や物の上を押してください。".into();
             }
         }
         if self.tracing.is_some() {
-            ui.label("層と物を調べています");
+            ui.spinner()
+                .accessible_name("レイヤーと物を検索中")
+                .on_hover_text("レイヤーと物を検索中");
             ui.ctx().request_repaint_after(Duration::from_millis(50));
         }
         if self.trace_ids.is_empty() {
@@ -336,7 +346,7 @@ impl Study {
         }
         let p = d.editor.project().clone();
         ui.horizontal_wrapped(|ui| {
-            ui.label("この点の層と関連する設定");
+            ui.label("この位置の編集対象とキー");
             for &id in &self.trace_ids {
                 if ui.button(name(&p, id)).clicked() {
                     d.select([id]);

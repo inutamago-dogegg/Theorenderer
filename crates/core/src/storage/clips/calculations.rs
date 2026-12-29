@@ -129,7 +129,7 @@ impl Group {
                     );
                 }
                 K::Stage if target == stage => (),
-                _ => return Err("物か層か絵全体を選んでください。".into()),
+                _ => return Err("物かレイヤーか絵全体を選んでください。".into()),
             }
             usage.order = p
                 .items(K::EffectUse)
