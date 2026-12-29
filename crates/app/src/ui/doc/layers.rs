@@ -577,7 +577,7 @@ impl Doc {
                 self.new_paint_layer(false);
             }
             let add = ui
-                .small_button("▾")
+                .small_button("▼")
                 .accessible_name("新しい層の種類")
                 .on_hover_text("新しい層の種類");
             #[cfg(feature = "replay")]

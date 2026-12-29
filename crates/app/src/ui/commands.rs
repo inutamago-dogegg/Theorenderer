@@ -137,6 +137,10 @@ impl Studio {
             self.focus = false;
         }
         let query = self.command.trim().to_lowercase();
+        let additions = match &mut self.doc {
+            Some(d) if !query.is_empty() && d.state.motion.open => motion::additions(d),
+            _ => Vec::new(),
+        };
         let mut list = Vec::new();
         let mut add = |act: Action, name: &str, key: &str, aliases: &str| {
             let id = match act {
@@ -192,18 +196,13 @@ impl Studio {
                 }
             }
         }
-        if !query.is_empty()
-            && let Some(d) = &mut self.doc
-            && d.state.motion.open
-        {
-            for (id, field, label) in motion::additions(d) {
-                add(
-                    AddMotion(id, field),
-                    &format!("{label}にキーを追加"),
-                    "",
-                    "動きを追加",
-                );
-            }
+        for (id, field, label) in additions {
+            add(
+                AddMotion(id, field),
+                &format!("{label}にキーを追加"),
+                "",
+                "動きを追加",
+            );
         }
         if let Some(d) = &self.doc {
             add(
