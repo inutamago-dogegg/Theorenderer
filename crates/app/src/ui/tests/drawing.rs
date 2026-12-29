@@ -1696,3 +1696,21 @@ fn drawing_clip_blend_group_reopen() {
         d.editor.project().layers()
     );
 }
+
+#[test]
+fn leaving_a_moved_region_keeps_the_visible_pixels_until_undo() {
+    let mut h = ready();
+    drag(&mut h, vec2(-12., 0.), vec2(12., 0.));
+    let before = doc(&h).editor.project().layers()[0].clone();
+    key(&mut h, Key::Q);
+    drag(&mut h, vec2(-30., -20.), vec2(30., 20.));
+    click(&mut h, "移す");
+    drag(&mut h, Vec2::ZERO, vec2(0., 38.));
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let moved = d.displayed().layers()[0].clone();
+    assert_ne!(before, moved);
+    d.visit("compare");
+    assert_eq!(d.editor.project().layers()[0], moved);
+    d.history(true);
+    assert_eq!(d.editor.project().layers()[0], before);
+}

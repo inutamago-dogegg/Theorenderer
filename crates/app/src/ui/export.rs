@@ -619,6 +619,9 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
             d.apply_ops(vec![op])
         }
     }
+    if !open {
+        close_range(d, ctx.input(|i| i.key_pressed(Key::Escape)));
+    }
     state.open = open;
     d.export = state;
 }
@@ -686,4 +689,28 @@ impl PanelState {
             ))
         });
     }
+}
+
+fn close_range(d: &mut Doc, cancelled: bool) {
+    if !d.previewing_range() {
+        return;
+    }
+    if cancelled {
+        d.cancel_preview();
+    } else {
+        d.finish_field_change();
+    }
+}
+
+#[test]
+fn closing_export_keeps_the_last_range_but_escape_discards_it() {
+    let p = Project::new("灯".into(), 64, 64).unwrap();
+    let addr = p.selected_stage().at("exportRange");
+    let mut d = Doc::new(crate::ui::tests::root().join("灯"), p, false);
+    let range = Value::Vec2([0.1, 0.5]);
+    d.preview_ops(vec![Op::Set(addr.clone(), range.clone())]);
+    close_range(&mut d, false);
+    d.preview_ops(vec![Op::Set(addr.clone(), Value::Vec2([0., 0.7]))]);
+    close_range(&mut d, true);
+    assert_eq!(d.editor.project().read_value(&addr).unwrap(), range);
 }

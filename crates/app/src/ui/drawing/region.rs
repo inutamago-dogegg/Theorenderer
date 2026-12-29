@@ -210,7 +210,7 @@ impl Doc {
             moved: None,
         });
     }
-    fn decide_warp(&mut self) {
+    pub(in crate::ui) fn decide_warp(&mut self) {
         if !self.previewing() {
             self.cancel_region();
             return;

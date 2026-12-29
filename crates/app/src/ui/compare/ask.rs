@@ -87,6 +87,7 @@ pub(in crate::ui) struct Ask {
     connection: Option<ai::Connection>,
     job: Option<Job>,
     pending: Option<Pending>,
+    paste_draft: Option<(u128, String)>,
     pub(in crate::ui) answer: String,
     message: String,
     report: ai::Report,
@@ -163,7 +164,9 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
             .filter(|p| p.extension().is_some_and(|e| e == "reply"))
             .collect();
         a.history.sort();
-        if let Some(path) = a.history.iter().rev().find(|p| ai::has_reply(p)).cloned() {
+        if a.paste_draft.is_some() {
+            a.resume_paste(d.editor.project());
+        } else if let Some(path) = a.history.iter().rev().find(|p| ai::has_reply(p)).cloned() {
             a.restore(&path);
         }
     }
@@ -232,6 +235,47 @@ impl Ask {
             .is_some_and(|path| self.thumbnails.contains_key(path))
     }
 
+    pub(in crate::ui) fn save_drafts(&self, layout: &mut serde_json::Value) {
+        if !self.words.is_empty() {
+            layout["askWords"] = self.words.clone().into();
+        }
+        if let Some(p) = &self.pending
+            && self.job.is_none()
+            && !self.answer.is_empty()
+            && let Some(stamp) = p.archive.file_stem().and_then(|s| s.to_str())
+        {
+            layout["askPaste"] = serde_json::json!((stamp, self.answer));
+        } else if let Some((stamp, text)) = &self.paste_draft {
+            layout["askPaste"] = serde_json::json!((stamp.to_string(), text));
+        }
+    }
+    pub(in crate::ui) fn load_drafts(&mut self, layout: &serde_json::Value) {
+        self.words = layout["askWords"].as_str().unwrap_or_default().into();
+        if let Ok((stamp, text)) =
+            serde_json::from_value::<(String, String)>(layout["askPaste"].clone())
+            && let Ok(stamp) = stamp.parse()
+        {
+            self.paste_draft = Some((stamp, text));
+        }
+    }
+    fn resume_paste(&mut self, project: &Project) {
+        if let Some((stamp, text)) = self.paste_draft.take() {
+            let archive = self.folder.join(format!("{stamp}.reply"));
+            let sent = fs::read(archive.with_extension("sent"))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Sent>(&bytes).ok());
+            if let Some(request) = sent.and_then(|s| s.request(project)) {
+                self.pending = Some(Pending {
+                    request: Arc::new(request),
+                    automatic: false,
+                    archive,
+                });
+                self.answer = text;
+            } else {
+                self.paste_draft = Some((stamp, text));
+            }
+        }
+    }
     fn restore(&mut self, path: &Path) {
         match ai::reopen(path) {
             Ok(answer) => {
@@ -456,8 +500,7 @@ impl Ask {
             self.message.clear();
             if p.automatic {
                 let selected = self.report.usable.iter().map(|i| *i as u64 + 1).collect();
-                d.keep_before_ai([id]);
-                match d.editor.accept_together(&BTreeMap::from([(id, selected)])) {
+                match d.adopt(&BTreeMap::from([(id, selected)])) {
                     Ok(()) => {
                         d.changed();
                         self.message = "自動で本編に採用".into();

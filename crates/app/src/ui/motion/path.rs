@@ -444,3 +444,28 @@ fn loop_positions() {
     assert!((wrap(89. / 30., 1, 30., [1., 3.]) - 1.).abs() < 1e-9);
     assert!((wrap(1., -13, 30., [1., 1.2]) - 35. / 30.).abs() < 1e-9);
 }
+
+#[test]
+fn leaving_during_a_path_drag_keeps_the_point_on_the_original_layer() {
+    let p = Project::new("光".into(), 320, 200).unwrap();
+    let id = p.layers()[0].uid();
+    let addr = id.at("position.x");
+    let mut d = Doc::new(crate::ui::tests::root().join("光"), p, false);
+    d.apply_ops(vec![Op::PutKey(Point::new(
+        0,
+        addr.clone(),
+        0.0.into(),
+        Value::Number(0.),
+    ))]);
+    d.state.motion.open = true;
+    d.state.motion.view.open = true;
+    let r = Rect::from_min_size(Pos2::ZERO, vec2(320., 200.));
+    let at = grips(d.editor.project(), id, r, &[0.0.into()], axes(&d, id))[0].pos;
+    d.state.owner = Some((input, r));
+    input(&mut d, r, Gesture::Start(at));
+    input(&mut d, r, Gesture::Move(at + vec2(20., 0.)));
+    d.visit("compare");
+    assert_eq!(d.editor.project().keys(&addr)[0].value, Value::Number(20.));
+    d.history(true);
+    assert_eq!(d.editor.project().keys(&addr)[0].value, Value::Number(0.));
+}

@@ -31,6 +31,16 @@ fn hand_edit_and_archive() {
     a.words = "薄く".into();
     assert!(a.begin(request, p.selected_stage()));
     a.answer = "途中".into();
+    let mut layout = serde_json::json!({});
+    a.save_drafts(&mut layout);
+    let mut draft = Ask {
+        folder: a.folder.clone(),
+        ..Default::default()
+    };
+    draft.load_drafts(&layout);
+    draft.resume_paste(&p);
+    assert_eq!(draft.answer, "途中");
+    assert!(!draft.pending.as_ref().unwrap().automatic);
     assert!(a.save_paste());
     a.pending.as_mut().unwrap().automatic = true;
     a.answer = CHANGE.into();

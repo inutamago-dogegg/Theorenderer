@@ -4,7 +4,7 @@ use theo_core::{Id as Obj, Item};
 
 impl Doc {
     pub(in crate::ui) fn start_part_drawing(&mut self, mode: &'static str) {
-        self.cancel_mark();
+        self.finish_field_change();
         self.state.screen = Some("canvas");
         self.draw_tool(mode);
     }

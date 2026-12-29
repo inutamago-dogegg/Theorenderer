@@ -710,8 +710,11 @@ pub(super) fn escape(d: &mut Doc) {
 }
 const NEED_OBJECT: &str = "動かす物を追加";
 
+pub(super) fn end_drag(d: &mut Doc) {
+    d.state.scene.drag = None;
+}
 pub(super) fn activate(d: &mut Doc, mode: usize) {
-    d.cancel_mark();
+    d.finish_field_change();
     d.state.drawing.drag = None;
     d.state.scene.mode = mode;
     if d.displayed()
