@@ -56,7 +56,7 @@ fn freeze_spring_edit_one_key_and_export() {
             .with_size(vec2(w, height))
             .build_ui_state(studio_ui, app);
         h.step();
-        click(&mut h, "時間軸");
+        click(&mut h, "タイムライン");
         crate::ui::motion::seek(h.state_mut().doc.as_mut().unwrap(), 0.5);
         h.step();
         let menu = |h: &mut H| {
@@ -215,7 +215,7 @@ fn first_height_key_from_empty_value_timeline() {
     let stage = d.editor.project().selected_stage();
     ball_scene(d, id, stage);
     d.select([id]);
-    click(&mut h, "時間軸");
+    click(&mut h, "タイムライン");
     click(&mut h, "値");
     click(&mut h, "高さにキーを追加");
     assert!(h.query_by_label("左右にキーを追加").is_none());
@@ -270,7 +270,7 @@ fn motion_screen() {
             .with_size(vec2(w, height))
             .build_ui_state(studio_ui, app);
         h.run_steps(5);
-        click(&mut h, "時間軸");
+        click(&mut h, "タイムライン");
         let save = |h: &mut H, tag: &str| {
             h.state_mut().doc.as_mut().unwrap().saved_at = "2026/01/01 09:00".into();
             h.step();
@@ -538,7 +538,7 @@ fn motion_values_and_storage() {
 fn timeline_shortcuts_only_edit_motion_keys() {
     for remove in [Key::Delete, Key::Backspace] {
         let mut h = ready();
-        click(&mut h, "時間軸");
+        click(&mut h, "タイムライン");
         let layer = doc(&h).editor.project().layers()[0].uid();
         let opacity = layer.at("opacity");
         click(&mut h, "不透明度をここから記録");
@@ -576,7 +576,7 @@ fn timeline_shortcuts_only_edit_motion_keys() {
 #[test]
 fn motion_recording() {
     let mut h = ready();
-    click(&mut h, "時間軸");
+    click(&mut h, "タイムライン");
     let id = doc(&h).editor.project().layers()[0].uid();
     let a = id.at("opacity");
     let at = h
@@ -587,9 +587,9 @@ fn motion_recording() {
     drag(&mut h, at, at - vec2(30., 0.));
     assert!(doc(&h).editor.project().keys(&a).is_empty());
     assert!(doc(&h).editor.project().layers()[0].opacity < 255);
-    click(&mut h, "時間軸を閉じる");
+    click(&mut h, "タイムラインを閉じる");
     click(&mut h, "自動記録");
-    assert!(h.query_by_label("時間軸を閉じる").is_some());
+    assert!(h.query_by_label("タイムラインを閉じる").is_some());
     key(&mut h, Key::ArrowLeft);
     assert_eq!(doc(&h).editor.project().workspace.time, 179. / 30.);
     drag(&mut h, at, at - vec2(30., 0.));
@@ -597,7 +597,7 @@ fn motion_recording() {
     key(&mut h, Key::ArrowRight);
     assert_eq!(doc(&h).editor.project().workspace.time, 0.);
     click(&mut h, "値");
-    click(&mut h, "時間軸でキーを選ぶ");
+    click(&mut h, "タイムラインでキーを選ぶ");
     click(&mut h, "不透明度を今の値で固定して全キーを削除");
     assert!(doc(&h).editor.project().keys(&a).is_empty());
     ctrl(&mut h, Key::Z);
@@ -676,7 +676,7 @@ fn motion_path_screen() {
             .with_size(vec2(w, height))
             .build_ui_state(studio_ui, app);
         h.run_steps(5);
-        click(&mut h, "時間軸");
+        click(&mut h, "タイムライン");
         let save = |h: &mut H, tag: &str| {
             h.state_mut().doc.as_mut().unwrap().saved_at = "2026/01/01 09:00".into();
             h.step();
@@ -872,7 +872,7 @@ fn motion_beats_screen() {
             .with_size(vec2(w, height))
             .build_ui_state(studio_ui, app);
         h.run_steps(5);
-        click(&mut h, "時間軸");
+        click(&mut h, "タイムライン");
         let save = |h: &mut H, tag: &str| {
             h.state_mut().doc.as_mut().unwrap().saved_at = "2026/01/01 09:00".into();
             h.step();
@@ -1101,7 +1101,7 @@ fn motion_beat_drag_screen() {
             .with_size(vec2(w, height))
             .build_ui_state(studio_ui, app);
         h.run_steps(5);
-        click(&mut h, "時間軸");
+        click(&mut h, "タイムライン");
         let save = |h: &mut H, tag: &str| {
             h.state_mut().doc.as_mut().unwrap().saved_at = "2026/01/01 09:00".into();
             h.step();
@@ -1275,7 +1275,7 @@ fn motion_beat_drag_screen() {
 #[test]
 fn dragging_frame_number_moves_the_picture_in_whole_frames() {
     let mut h = ready();
-    click(&mut h, "時間軸");
+    click(&mut h, "タイムライン");
     let seconds = h.get_by_label("現在の時刻").rect();
     let frame = h.get_by_label("現在のコマ").rect();
     assert!(seconds.right() <= frame.left());
@@ -1294,7 +1294,7 @@ fn end_matches_the_last_exported_frame() {
         stage.at("duration"),
         theo_core::Value::Time((31. / 30.).into()),
     )]);
-    click(&mut h, "時間軸");
+    click(&mut h, "タイムライン");
     key(&mut h, Key::End);
     assert_eq!(doc(&h).displayed().workspace.time, 1.);
     key(&mut h, Key::ArrowRight);

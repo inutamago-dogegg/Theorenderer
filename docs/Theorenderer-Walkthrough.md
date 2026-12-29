@@ -82,7 +82,7 @@
 - 毎秒30コマで31コマ分の作品では、秒への換算誤差でEndが書き出しの範囲を一枚越える。再生と同じ数え方に直した。Endは一回のまま。左右のキーで先頭と末尾を往復する試験も加えた。
 - 「節目にする」の後は帯の名前を一度引く。「キーの編集に戻る」の一押しを省く。06-beat は1280×800、06-beat-narrow は860×600。欄を開いたまま印と名前が見えるかを調べる。
 - 初回の終わりを手で直す操作を省く。毎秒30枚で6.2秒、最後の二枚で球の高さを変え、連番の末尾は000185.png、000186.pngはないことを調べる。短くした範囲で開き直し、連番でも「作品の終わりに合わせる」で186枚に戻るかを見る。範囲の取り消しと両幅の案内は current_picture_and_transparent_sequence で調べる。開き直した後の案内を 16-range と 16-range-narrow、終わりを合わせた直後を 17-aligned-narrow に残す。追加した撮影は未実行。
-- [Blenderのマーカー](https://docs.blender.org/manual/en/latest/animation/markers.html)の時間軸上での移動と、[Kritaの動画出力](https://docs.krita.org/en/reference_manual/render_animation.html)の範囲指定を参照。D74では後続の動きも移るため、範囲を指定するまでは終わりも追従する。実機での比較は未実施。
+- [Blenderのマーカー](https://docs.blender.org/manual/en/latest/animation/markers.html)のタイムライン上での移動と、[Kritaの動画出力](https://docs.krita.org/en/reference_manual/render_animation.html)の範囲指定を参照。D74では後続の動きも移るため、範囲を指定するまでは終わりも追従する。実機での比較は未実施。
 
 ## これまでの操作記録
 
