@@ -246,3 +246,7 @@ one_stroke_does_not_rewrite_the_whole_work は、一筆の控えと変えない�
 ### 文書の写真
 
 画面の試験は写真を target/screens に書く。`node tests/doc-images.mjs` は、文書が示す写真だけを docs/images に写し、どの文書にも出ない写真を知らせる。
+
+## 箱の一面を伸ばす（97）
+
+[面の選択と押し出し](../crates/render/src/scene/modeling.rs)と[絵の上の操作](../crates/app/src/ui/nodes/direct.rs)を、[白紙からの試験](../crates/app/src/ui/tests/nodes.rs)で確かめる。押す前に示した面を選び、長さを一度で元に戻せること、保存して開いた絵と案、計算の箱を写して貼った絵、書き出した絵が一致することを調べる。未実行。

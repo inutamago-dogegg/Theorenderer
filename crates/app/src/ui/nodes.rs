@@ -14,6 +14,18 @@ use theo_core::{
     placement::{self, number, value},
 };
 mod canvas;
+#[cfg(test)]
+pub(super) fn pasted_pattern(p: &Project, id: Obj, node: Obj) -> Project {
+    let clip = canvas::copy_selected(&Set::from([node]), p);
+    let mut changes = Changes::new(p, p.selected_stage());
+    let copy = *changes.paste(&clip, vec2(0., 160.)).first().unwrap();
+    changes
+        .ops
+        .push(Op::Set(id.at("pattern"), Value::Ref(Some(copy))));
+    let mut editor = Editor::new(p.clone());
+    editor.manual(changes.ops).unwrap();
+    editor.project().clone()
+}
 mod dynamics;
 mod gate;
 mod hand;

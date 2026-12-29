@@ -1359,6 +1359,9 @@ impl Studio {
                         #[cfg(all(feature = "replay", not(feature = "brush-plain")))]
                         replay::brush::composed();
                     }
+                    Err(e) if e.to_string().starts_with("「面を押し出す」") => {
+                        d.error = e.to_string()
+                    }
                     Err(e) => d.error = format!("作品を表示できません。{}", reason(&e)),
                 }
             }

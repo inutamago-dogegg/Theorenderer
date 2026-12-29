@@ -37,6 +37,7 @@ struct Lamp {
 #[derive(Clone)]
 struct Part {
     piece: usize,
+    source_faces: usize,
     slot: i64,
     bounds: (Vec3, Vec3),
     maps: [Option<Arc<image::RgbaImage>>; 4],
@@ -55,6 +56,7 @@ impl Default for Part {
     fn default() -> Self {
         Self {
             piece: 0,
+            source_faces: 0,
             slot: 0,
             bounds: Default::default(),
             maps: Default::default(),
@@ -98,6 +100,7 @@ pub struct Scene {
     top: Vec3,
     horizon: Vec3,
     clear_sky: bool,
+    missing_faces: HashMap<Id, String>,
     pub warnings: Vec<String>,
     pub motions: HashMap<Id, ModelInfo>,
 }
@@ -263,6 +266,7 @@ impl Scene {
             fog: num(sky, "fog", 0.).max(0.),
             top: color(sky, "top").truncate(),
             horizon: color(sky, "horizon").truncate(),
+            missing_faces: HashMap::new(),
             warnings: vec![],
             motions: HashMap::new(),
         };
@@ -412,9 +416,22 @@ impl Scene {
                     ..Default::default()
                 }],
             };
+            let push = node.filter(|&n| {
+                if modeling::valid_selection(f, n, &parts) {
+                    return true;
+                }
+                let message = format!(
+                    "「面を押し出す」（箱{}）で選んだ面が見つかりません。面を選び直してください。",
+                    n.1
+                );
+                s.missing_faces.insert(n, message.clone());
+                s.warnings.push(message);
+                false
+            });
             for (piece, mut p) in parts.into_iter().enumerate() {
                 p.piece = piece;
-                if let Some(n) = node {
+                p.source_faces = p.mesh.len() / 3;
+                if let Some(n) = push {
                     modeling::extrude(f, n, &mut p);
                 }
                 p.local = Mat4::from_scale(size) * p.world;
@@ -709,6 +726,9 @@ fn draw(input: &crate::Input, g: &mut crate::Gpu, target: &wgpu::Texture) -> Res
     }
     let (w, h) = input.project.size();
     let mut scene = Scene::from_frame(input.frame, w, h, &files.bytes)?;
+    if let Some(message) = scene.missing_faces.values().next() {
+        return Err(Error::other(message.clone()));
+    }
     for (owner, part) in &mut scene.parts {
         for id in std::iter::successors(Some(*owner), |o| scene.parents.get(o).copied()) {
             for (usage, k, strength) in crate::effects::settings(input.project, input.frame, id) {

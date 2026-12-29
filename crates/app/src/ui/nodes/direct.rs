@@ -166,19 +166,47 @@ impl Selection {
                 let mut knob = None;
                 let q = ui.input(|i| i.pointer.interact_pos()).unwrap_or(image.min);
                 let start = ui.input(|i| i.pointer.press_origin()).unwrap_or(q);
+                let uv = (q - image.min) / image.size();
+                let hover = if current
+                    && (response.hovered() || response.clicked())
+                    && d.state.nodes.face_drag.is_none()
+                {
+                    scene.pick_face(id, uv.x, uv.y)
+                } else {
+                    None
+                };
+                let mut fill = Mesh::default();
+                let mut paint_triangle = |points: [Pos2; 3], color: Color32| {
+                    if points.iter().all(|p| p.is_finite()) {
+                        let base = fill.vertices.len() as u32;
+                        for p in points {
+                            fill.colored_vertex(p, color);
+                        }
+                        fill.add_triangle(base, base + 1, base + 2);
+                    }
+                };
+                if let Some((_, tris)) = &hover {
+                    for &tri in tris {
+                        paint_triangle(
+                            tri.map(project),
+                            Color32::from_rgba_unmultiplied(40, 170, 255, 100),
+                        );
+                    }
+                }
+                let missing = scene.missing_face(node);
+                if current && let Some(message) = &missing {
+                    d.error = message.clone();
+                }
                 for tri in scene.face_triangles(f, id, node) {
                     let points = tri.map(project);
                     let center = project((tri[0] + tri[1] + tri[2]) / 3.);
-                    if image.contains(center) {
-                        painter.add(Shape::convex_polygon(
-                            points.to_vec(),
-                            Color32::from_rgba_unmultiplied(255, 120, 40, 88),
-                            Stroke::new(1., RED),
-                        ));
-                        if knob.is_none() {
-                            knob = Some(center);
-                        }
+                    paint_triangle(points, Color32::from_rgba_unmultiplied(255, 120, 40, 88));
+                    if image.contains(center) && knob.is_none() {
+                        knob = Some(center);
                     }
+                }
+                if !fill.vertices.is_empty() {
+                    painter.add(Shape::mesh(fill));
                 }
                 if let Some(center) = knob {
                     let tip = center - vec2(0., 30.);
@@ -221,21 +249,24 @@ impl Selection {
                         d.state.nodes.face_drag = None;
                         d.commit_preview();
                     }
-                } else if current && response.clicked() {
-                    let uv = (q - image.min) / image.size();
-                    if let Some(face) = scene.pick_face(id, uv.x, uv.y) {
-                        let mut faces = Set::new();
-                        if ui.input(|i| i.modifiers.shift)
-                            && let Some(Value::Text(old)) = value(f, node, "pickedFaces")
+                } else if response.clicked()
+                    && let Some((face, _)) = hover
+                {
+                    let old = match value(f, node, "pickedFaces") {
+                        Some(Value::Text(old))
+                            if missing.is_none() && ui.input(|i| i.modifiers.shift) =>
                         {
-                            faces.extend(old.split_whitespace().map(str::to_owned));
+                            old.as_str()
                         }
-                        faces.insert(face);
-                        d.apply_ops(vec![Op::Set(
-                            node.at("pickedFaces"),
-                            Value::Text(faces.into_iter().collect::<Vec<_>>().join(" ")),
-                        )]);
+                        _ => "",
+                    };
+                    if missing.as_ref() == Some(&d.error) {
+                        d.error.clear();
                     }
+                    d.apply_ops(vec![Op::Set(
+                        node.at("pickedFaces"),
+                        Value::Text(toggle_face(old, &face)),
+                    )]);
                 }
                 return;
             }
@@ -434,4 +465,33 @@ impl Selection {
             d.preview_ops(batch(d, f, node, &slots, changes, true));
         }
     }
+}
+
+fn toggle_face(old: &str, face: &str) -> String {
+    // 以前の作品には部品番号と三角形番号だけが入っている。
+    fn key(s: &str) -> (&str, &str) {
+        let mut fields = s.split(':');
+        (
+            fields.next().unwrap_or_default(),
+            fields.next().unwrap_or_default(),
+        )
+    }
+    let mut all: Map<_, _> = old.split_whitespace().map(|s| (key(s), s)).collect();
+    let remove = face.split_whitespace().all(|s| all.contains_key(&key(s)));
+    for s in face.split_whitespace() {
+        if remove {
+            all.remove(&key(s));
+        } else {
+            all.insert(key(s), s);
+        }
+    }
+    all.into_values().collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn shift_adds_and_removes_a_whole_side_even_after_opening_an_old_selection() {
+    let side = "0:0:12 0:1:12";
+    let added = toggle_face("0:0 0:4", side);
+    assert_eq!(added, "0:0:12 0:1:12 0:4");
+    assert_eq!(toggle_face(&added, side), "0:4");
 }

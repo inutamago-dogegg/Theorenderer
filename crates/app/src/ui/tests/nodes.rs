@@ -523,8 +523,19 @@ mod arrangement {
             .max_by(|a, b| a.1.total_cmp(&b.1))
             .unwrap()
             .0;
+        let uv = (point - r.center()) / image + vec2(0.5, 0.5);
+        let (wanted, _) = scene.pick_face(id, uv.x, uv.y).unwrap();
+        assert!(wanted.split_whitespace().count() >= 2);
+        let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/modeling");
+        fs::create_dir_all(&out).unwrap();
         h.hover_at(point);
         h.step();
+        wait(&mut h, |s| ready(s) && !s.doc.as_ref().unwrap().refresh);
+        drain(&h);
+        h.render()
+            .unwrap()
+            .save(out.join("hover-1280x800.png"))
+            .unwrap();
         h.drag_at(point);
         h.step();
         h.drop_at(point);
@@ -533,6 +544,17 @@ mod arrangement {
             ready(s)
                 && matches!(placement::value(&frame(s.doc.as_ref().unwrap().displayed()),node,"pickedFaces"),Some(Value::Text(v)) if !v.is_empty())
         });
+        let picked = frame(doc(&h).displayed());
+        let Some(Value::Text(keys)) = placement::value(&picked, node, "pickedFaces") else {
+            panic!()
+        };
+        assert_eq!(
+            keys.split_whitespace()
+                .collect::<std::collections::BTreeSet<_>>(),
+            wanted
+                .split_whitespace()
+                .collect::<std::collections::BTreeSet<_>>()
+        );
         let label = "押し出す長さ m";
         reveal(&mut h, label, bounds);
         let at = h.get_by_label(label).rect().center();
@@ -543,8 +565,6 @@ mod arrangement {
         assert_eq!(depth(&h), 0.);
         ctrl(&mut h, Key::Y);
         assert!(depth(&h) > 0.);
-        let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/modeling");
-        fs::create_dir_all(&out).unwrap();
         for (width, height) in [(1280., 800.), (860., 600.)] {
             let size = vec2(width, height);
             h.set_size(size);
@@ -588,6 +608,32 @@ mod arrangement {
                 .unwrap()
                 .into_rgba8()
                 .into_raw(),
+            before
+        );
+        let pasted = crate::ui::nodes::pasted_pattern(&saved, id, node);
+        assert_eq!(
+            h.state()
+                .gpu
+                .as_ref()
+                .unwrap()
+                .renderer
+                .frame(&pasted, 0.)
+                .unwrap(),
+            before
+        );
+        click(&mut h, "案を比べる");
+        click(&mut h, "別の案を作る");
+        let project = doc(&h).editor.project();
+        let idea = project.items(Kind::Variant).next().unwrap().id;
+        let overlay = project.variant(idea).unwrap().overlay().unwrap();
+        assert_eq!(
+            h.state()
+                .gpu
+                .as_ref()
+                .unwrap()
+                .renderer
+                .frame(&overlay, 0.)
+                .unwrap(),
             before
         );
     }

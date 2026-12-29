@@ -469,6 +469,7 @@ impl Preset {
             shadow: false,
             tone: false,
             illustrated: false,
+            missing_faces: HashMap::new(),
             warnings: vec![],
             window: None,
         };
