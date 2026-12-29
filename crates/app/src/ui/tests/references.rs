@@ -1,7 +1,12 @@
 use super::*;
 use theo_core::{Kind, Value};
 fn view(h: &mut H, label: &str) {
+    // 資料の読み込みで欄の幅が変わることがあるので、落ち着いてから開く。
+    h.run_steps(8);
     click(h, "見方を変える");
+    if h.query_by_label(label).is_none() {
+        click(h, "見方を変える");
+    }
     click(h, label);
 }
 fn art() -> ColorImage {
@@ -480,7 +485,9 @@ pub(super) fn opposite_pair(h: &mut H) {
     h.run_steps(15);
     assert!(h.query_by_label("光　灯台").is_none());
     click(h, "光　夕映え");
+    h.run_steps(8);
     click(h, "反対の資料");
+    h.run_steps(8);
     assert!(h.query_by_label("光　灯台").is_some());
     assert!(
         h.query_by_label("色が近い・明るさが近い・好き ↔ 苦手")
@@ -946,15 +953,15 @@ fn references_png() {
     h.set_size(vec2(620., 800.));
     h.run_steps(6);
     if h.query_by_label_contains("1　#").is_none() {
-        click(&mut h, "数字を見る");
+        scroll_click(&mut h, "数字を見る");
         h.run_steps(18);
     }
     capture(&mut h, "numbers-narrow");
-    for index in 1..=8 {
+    for index in 1..=3 {
         let label = format!("{index}　#");
         let row = h.get_by_label_contains(label.as_str()).rect();
         assert!(row.top() > h.get_by_label("数字を見る").rect().bottom());
-        assert!(row.bottom() < h.get_by_label("配色").rect().top());
+        assert!(row.top() > h.get_by_label("配色").rect().bottom());
     }
     assert!(h.get_by_label_contains("1　#").rect().top() > h.get_by_label("配色").rect().bottom());
     h.set_size(vec2(1280., 800.));

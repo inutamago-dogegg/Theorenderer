@@ -96,6 +96,7 @@ fn reopening_a_caption_draft_does_not_place_it_until_requested() {
 fn a_finished_job_does_not_replace_a_line_being_drawn() {
     use theo_core::Op;
     let mut h = ready();
+    stroke(&mut h);
     key(&mut h, Key::L);
     let c = doc(&h).rect.center();
     h.hover_at(c);
