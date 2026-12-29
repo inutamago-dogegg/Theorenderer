@@ -74,7 +74,7 @@ fn cancelling_pending_photos_before_opening_another_work_keeps_the_edit() {
     h.state_mut().doc.as_mut().unwrap().jobs.clear();
     h.state_mut().leave(Exit::Home);
     wait(&mut h, |s| s.doc.is_none());
-    let saved = storage::open(&dir).unwrap();
+    let saved = storage::recover(&dir).unwrap();
     assert_eq!(saved.layers(), before.as_slice());
     assert_eq!(saved.items(Kind::Asset).count(), 0);
     let other = path.join("別の絵");
@@ -219,7 +219,6 @@ fn adopted_picture_keeps_its_pixels_after_reopen_and_png_export() {
     let reopened = storage::open(&dir).unwrap();
     assert_eq!(renderer.frame(&reopened, 0.).unwrap(), expected);
     click(&mut h, "書き出す");
-    wait(&mut h, |s| s.doc.as_ref().unwrap().export.picture_ready());
     click(&mut h, "書き出す");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().export.label() == "書き出し完了"

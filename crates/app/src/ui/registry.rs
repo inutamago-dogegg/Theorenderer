@@ -447,6 +447,7 @@ impl Doc {
             && !rows.is_empty()
             && rows.iter().all(|r| r.field.kind == Kind::Object)
         {
+            scene::transform_rows(self, ui, &mut rows);
             self.object_fields(ui, &rows, reg);
             return;
         }
@@ -537,8 +538,9 @@ impl Doc {
             ui.spacing_mut().item_spacing.x = 2.;
             ui.spacing_mut().button_padding.x = 1.;
             // 狭い欄でも三つの向きが切れずに並ぶ幅を分ける。
-            ui.add_sized([40., 21.], Label::new(title));
-            let cell = (ui.available_width() / 3. - 44.).clamp(28., 70.);
+            ui.add_sized([40., 21.], Label::new(title).wrap());
+            let cell = (ui.available_width() / 3. - 34.).clamp(16., 70.);
+            ui.spacing_mut().interact_size.x = cell.min(18.);
             for (axis, row) in ["X", "Y", "Z"].into_iter().zip(rows) {
                 ui.push_id((&row.ids, row.field.name), |ui| {
                     let Value::Number(mut value) = row.value else {
@@ -550,7 +552,11 @@ impl Doc {
                     ui.ctx()
                         .accesskit_node_builder(label.id, |n| n.set_value(row.field.label));
                     let mut dragging = false;
-                    let speed = if row.field.unit == "m" { 0.1 } else { 1. };
+                    let speed = if self.state.motion.open && row.field.unit == "m" {
+                        0.1
+                    } else {
+                        1.
+                    };
                     if number(
                         ui,
                         &mut value,
@@ -605,34 +611,16 @@ impl Doc {
     }
     pub(super) fn show_row(&mut self, ui: &mut Ui, row: &Row, reg: &Registry) {
         ui.push_id((&row.ids, row.field.name), |ui| {
-            ui.horizontal_wrapped(|ui| {
-                let axis = if matches!(row.field.kind, Kind::Object | Kind::Light | Kind::Camera) {
-                    scene::axis(row.field.name)
-                } else {
-                    None
-                };
-                let label = if let Some((letter, color)) = axis {
-                    ui.add_sized([14., 21.], Label::new(RichText::new(letter).color(color)));
-                    {
-                        let title = ui.add_sized(
-                            [62., 21.],
-                            Label::new(row.field.label).sense(Sense::click()),
-                        );
-                        if row.ids.len() == 1 && row.field.wire {
-                            title.context_menu(|ui| nodes::drive(self, ui, row));
-                        }
-                        title.id
-                    }
-                } else {
-                    let title = ui.add(Label::new(row.field.label).sense(Sense::click()));
-                    if row.ids.len() == 1
-                        && row.field.wire
-                        && matches!(row.value, Value::Number(_) | Value::Color(_))
-                    {
-                        title.context_menu(|ui| nodes::drive(self, ui, row));
-                    }
-                    title.id
-                };
+            widgets::setting(ui, row.field.label, |ui, title| {
+                let axis = matches!(row.field.kind, Kind::Object | Kind::Light | Kind::Camera)
+                    && scene::axis(row.field.name).is_some();
+                if row.ids.len() == 1
+                    && row.field.wire
+                    && matches!(row.value, Value::Number(_) | Value::Color(_))
+                {
+                    title.context_menu(|ui| nodes::drive(self, ui, row));
+                }
+                let label = title.id;
                 let mut value = row.value.clone();
                 let mut part = None;
                 let mut dragging = false;
@@ -762,7 +750,7 @@ impl Doc {
                         };
                     self.change_field(row, ops, dragging);
                 }
-                if axis.is_none()
+                if !axis
                     && row.source != "置いた値"
                     && !(self.state.motion.open && row.source == "キー")
                 {
@@ -828,10 +816,13 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     let opacity = row.field.kind == Kind::Layer && row.field.name == "opacity";
     let strength = row.field.kind == Kind::EffectUse && row.field.name == "strength";
     let original = x.to_f64();
+    let compact = width < 46. && scene::axis(row.field.name).is_some();
     let mut drag = DragValue::new(x)
         .speed(speed)
         .suffix(if opacity || strength {
             "%"
+        } else if compact {
+            ""
         } else {
             row.field.unit
         })
@@ -860,44 +851,45 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     }
     // 先頭と同じ値を明示的に入力した場合も、残りの選択に反映する。
     let parsed = std::cell::Cell::new(false);
-    let mut response = if mixed || opacity || strength {
-        ui.add(crate::ui::widgets::number(
-            row.field.label,
-            drag.custom_parser(|s| {
-                let n = s
-                    .trim()
-                    .trim_end_matches('%')
-                    .trim()
-                    .replace('−', "-")
-                    .parse::<f64>()
-                    .ok()
-                    .filter(|n| n.is_finite())?;
-                parsed.set(mixed);
-                Some(if strength {
-                    n / 100.
-                } else if !opacity {
-                    n
-                } else if !mixed && n == (original * 100. / 255.).round() {
-                    original
-                } else {
-                    n * 255. / 100.
-                })
-            }),
-        ))
+    if mixed || opacity || strength {
+        drag = drag.custom_parser(|s| {
+            let n = s
+                .trim()
+                .trim_end_matches('%')
+                .trim()
+                .replace('−', "-")
+                .parse::<f64>()
+                .ok()
+                .filter(|n| n.is_finite())?;
+            parsed.set(mixed);
+            Some(if strength {
+                n / 100.
+            } else if !opacity {
+                n
+            } else if !mixed && n == (original * 100. / 255.).round() {
+                original
+            } else {
+                n * 255. / 100.
+            })
+        });
+    }
+    let mut response = if matches!(row.field.kind, Kind::Object | Kind::Light | Kind::Camera)
+        && scene::axis(row.field.name).is_some()
+    {
+        ui.add_sized([width, 21.], widgets::number(row.field.label, drag))
     } else {
-        if matches!(row.field.kind, Kind::Object | Kind::Light | Kind::Camera)
-            && scene::axis(row.field.name).is_some()
-        {
-            ui.add_sized([width, 21.], widgets::number(row.field.label, drag))
-        } else {
-            ui.add(widgets::number(row.field.label, drag))
-        }
+        ui.add(widgets::number(row.field.label, drag))
     };
     if parsed.get() {
         response.mark_changed()
     }
     commands::focus_field(&response);
     let r = response.labelled_by(label);
+    let r = if compact {
+        r.on_hover_text(format!("{original} {}", row.field.unit))
+    } else {
+        r
+    };
     if row.ids.len() == 1
         && row.field.wire
         && matches!(row.value, Value::Number(_) | Value::Color(_))

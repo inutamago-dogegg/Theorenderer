@@ -167,6 +167,7 @@ fn drop_move_reload_and_export_psd() {
     drawing::drag(&mut h, Vec2::ZERO, vec2(40., -24.));
     let moved = doc(&h).editor.project().layer(moon).unwrap().values["position.x"].clone();
     assert_ne!(moved, Value::Number(0.));
+    aligned_numbers(&h, &["幅", "高さ", "回転（度）", "鮮やかさ"]);
     let d = h.state_mut().doc.as_mut().unwrap();
     d.edit(theo_core::Edit::Key(0., 0.8));
     let keys = d.editor.project().keys(&moon.at("opacity")).to_vec();

@@ -818,59 +818,63 @@ impl Doc {
             {
                 order += 1
             }
-            if l.closed {
-                let cut = ui.checkbox(&mut l.style.cut, "くり抜く");
-                #[cfg(feature = "replay")]
-                replay::mark("くり抜く", &cut);
-                if cut.changed() {
-                    l.style.unite = false
-                }
-                if n > 0
-                    && lines[n - 1].closed
-                    && !lines[n - 1].style.cut
-                    && ui
-                        .checkbox(&mut l.style.unite, "下の形と一色に合成")
-                        .changed()
-                {
-                    l.style.cut = false
-                }
-            }
         });
+        if l.closed {
+            let cut = widgets::toggle(ui, "くり抜く", &mut l.style.cut);
+            #[cfg(feature = "replay")]
+            replay::mark("くり抜く", &cut);
+            if cut.changed() {
+                l.style.unite = false
+            }
+            if n > 0
+                && lines[n - 1].closed
+                && !lines[n - 1].style.cut
+                && widgets::toggle(ui, "下の形と一色に合成", &mut l.style.unite).changed()
+            {
+                l.style.cut = false
+            }
+        }
         let [lo, hi] = geo::bounds(&l.points);
         let size = geo::sub(hi, lo);
         let mut new_size = size;
-        ui.horizontal_wrapped(|ui| {
-            for (i, label) in ["幅 ", "高さ "].into_iter().enumerate() {
-                if size[i] > 0. {
-                    ui.add(crate::ui::widgets::number(
+        for (i, label) in ["幅", "高さ"].into_iter().enumerate() {
+            if size[i] > 0. {
+                widgets::setting(ui, label, |ui, _| {
+                    ui.add(widgets::number(
                         label,
-                        DragValue::new(&mut new_size[i])
-                            .prefix(label)
-                            .range(0.1..=65536.),
+                        DragValue::new(&mut new_size[i]).range(0.1..=65536.),
                     ));
-                }
+                });
             }
-            if let Some(r) = &mut l.style.rectangle {
-                ui.add(crate::ui::widgets::number(
+        }
+        if let Some(r) = &mut l.style.rectangle {
+            widgets::setting(ui, "角丸", |ui, _| {
+                ui.add(widgets::number(
                     "角丸",
-                    DragValue::new(r).prefix("角丸 ").range(0.0..=65536.),
+                    DragValue::new(r).range(0.0..=65536.),
                 ));
-            }
-        });
+            });
+        }
         let rounded = lines[n].style.rectangle != l.style.rectangle;
         resize_line(&mut l, new_size, rounded);
         if !l.style.cut && !l.style.unite {
-            ui.horizontal_wrapped(|ui| {
+            {
                 let mut width = l.points[0].width;
-                if line_width(ui, &mut width) {
+                if widgets::setting(ui, "線幅", |ui, _| {
+                    ui.add(widgets::number(
+                        "線幅",
+                        DragValue::new(&mut width).range(0.0..=300.),
+                    ))
+                    .changed()
+                }) {
                     for pt in &mut l.points {
                         pt.width = width
                     }
                 }
-                ui.checkbox(&mut l.style.square, "四角い筆先");
+                widgets::toggle(ui, "四角い筆先", &mut l.style.square);
                 if l.closed {
                     let mut fill = l.fill.is_some();
-                    let filled = ui.checkbox(&mut fill, "塗り");
+                    let filled = widgets::toggle(ui, "塗り", &mut fill);
                     #[cfg(feature = "replay")]
                     replay::mark("塗り", &filled);
                     if filled.changed() {
@@ -882,11 +886,10 @@ impl Doc {
                         });
                     }
                 }
-            });
+            }
             let color = |ui: &mut Ui, label: &str, c: &mut [u8; 4], name: &mut String| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(label);
-                    crate::ui::widgets::swatch(ui, label, c);
+                widgets::setting(ui, label, |ui, _| {
+                    widgets::swatch(ui, label, c);
                     if ui.button("描画色を使う").clicked() {
                         c[..3].copy_from_slice(&brush)
                     }

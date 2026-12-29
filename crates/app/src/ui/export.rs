@@ -326,10 +326,7 @@ impl PanelState {
 }
 
 fn row(ui: &mut Ui, label: &str, values: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.label(label);
-        ui.with_layout(Layout::right_to_left(Align::Center), values);
-    });
+    widgets::setting(ui, label, |ui, _| values(ui));
 }
 
 pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
@@ -501,13 +498,10 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                 }
                 ui.vertical(|ui| {
                     let opt = state.options.get_or_insert_with(|| Options::new(p));
-                    ui.horizontal(|ui| {
-                        ui.label("種類");
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            for (kind, label, _) in FORMATS {
-                                ui.choose(&mut opt.kind, kind, label);
-                            }
-                        });
+                    row(ui, "種類", |ui| {
+                        for (kind, label, _) in FORMATS.into_iter().rev() {
+                            ui.choose(&mut opt.kind, kind, label);
+                        }
                     });
                     if opt.kind == Kind::Still {
                         row(ui, "時刻", |ui| {
@@ -591,9 +585,15 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                         }
                     }
                     row(ui, "大きさ", |ui| {
-                        if ui.button("原寸").clicked() {
-                            opt.size = p.size();
+                        let response = ui.add(widgets::number(
+                            "書き出しの幅",
+                            DragValue::new(&mut opt.size.0).range(1..=8192),
+                        ));
+                        if state.requested == Some("size.0") {
+                            response.request_focus();
+                            state.requested = None;
                         }
+                        ui.label("×");
                         let response = ui.add(widgets::number(
                             "書き出しの高さ",
                             DragValue::new(&mut opt.size.1).range(1..=8192),
@@ -602,14 +602,8 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                             response.request_focus();
                             state.requested = None;
                         }
-                        ui.label("×");
-                        let response = ui.add(widgets::number(
-                            "書き出しの幅",
-                            DragValue::new(&mut opt.size.0).range(1..=8192),
-                        ));
-                        if state.requested == Some("size.0") {
-                            response.request_focus();
-                            state.requested = None;
+                        if ui.button("原寸").clicked() {
+                            opt.size = p.size();
                         }
                     });
                     row(ui, "背景", |ui| {
@@ -624,33 +618,30 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                         }
                     });
                     ui.separator();
-                    let field = ui
-                        .horizontal(|ui| {
-                            ui.label("保存先");
-                            let location = display_location(&state.location);
-                            let r = ui
-                                .add_sized(
-                                    [(ui.available_width() - 42.).max(32.), 28.],
-                                    Button::new(RichText::new(&location).color(DARK))
-                                        .truncate()
-                                        .fill(PAPER)
-                                        .stroke(Stroke::new(
-                                            1.,
-                                            if state.output_error.is_empty() {
-                                                Color32::GRAY
-                                            } else {
-                                                RED
-                                            },
-                                        )),
-                                )
-                                .on_hover_text(location);
-                            let folder = creation::folder_button(ui, "保存先を変更");
-                            if r.clicked() || folder.clicked() {
-                                state.picker.start(Purpose::Open, state.location.clone());
-                            }
-                            r
-                        })
-                        .inner;
+                    let field = widgets::setting(ui, "保存先", |ui, _| {
+                        let location = display_location(&state.location);
+                        let r = ui
+                            .add_sized(
+                                [(ui.available_width() - 42.).max(32.), 28.],
+                                Button::new(RichText::new(&location).color(DARK))
+                                    .truncate()
+                                    .fill(PAPER)
+                                    .stroke(Stroke::new(
+                                        1.,
+                                        if state.output_error.is_empty() {
+                                            Color32::GRAY
+                                        } else {
+                                            RED
+                                        },
+                                    )),
+                            )
+                            .on_hover_text(location);
+                        let folder = creation::folder_button(ui, "保存先を変更");
+                        if r.clicked() || folder.clicked() {
+                            state.picker.start(Purpose::Open, state.location.clone());
+                        }
+                        r
+                    });
                     if std::mem::take(&mut state.focus_location) {
                         field.request_focus();
                     }

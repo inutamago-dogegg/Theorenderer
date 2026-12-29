@@ -158,8 +158,7 @@ const NUMBERS: [NumberField; 11] = [
 ];
 fn number(ui: &mut Ui, v: &mut Values, (k, label, default, range): NumberField) {
     let mut n = num(v, k, default);
-    ui.horizontal(|ui| {
-        ui.label(label);
+    crate::ui::widgets::setting(ui, label, |ui, _| {
         let r = ui.add(crate::ui::widgets::number(
             label,
             DragValue::new(&mut n)
@@ -174,7 +173,7 @@ fn number(ui: &mut Ui, v: &mut Values, (k, label, default, range): NumberField) 
 }
 fn check(ui: &mut Ui, v: &mut Values, k: &str, label: &str) {
     let mut b = matches!(v.get(k), Some(Value::Bool(true)));
-    if ui.checkbox(&mut b, label).changed() {
+    if crate::ui::widgets::toggle(ui, label, &mut b).changed() {
         v.insert(k.into(), Value::Bool(b));
     }
 }
@@ -183,8 +182,7 @@ fn fill(ui: &mut Ui, v: &mut Values, k: &str, label: &str) {
         Some(Value::Color([r, g, b, _])) => [*r, *g, *b].map(|x| (x * 255.).round() as u8),
         _ => [0; 3],
     };
-    ui.horizontal(|ui| {
-        ui.label(label);
+    crate::ui::widgets::setting(ui, label, |ui, _| {
         let name = if k == "color" { "塗りの色" } else { label };
         if crate::ui::widgets::swatch(ui, name, &mut rgb).changed() {
             let [r, g, b] = rgb.map(|n| n as f64 / 255.);
@@ -400,27 +398,28 @@ fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
             face_label(art::fallback())
         ));
     }
-    ui.label("書体");
-    let face = ComboBox::from_id_salt("face")
-        .width(ui.available_width())
-        .selected_text(if mixed.contains("font") {
-            "—"
-        } else {
-            face_label(&font)
-        })
-        .show_ui(ui, |ui| {
-            for name in art::fonts() {
-                if ui
-                    .choice(!mixed.contains("font") && name == font, face_label(name))
-                    .clicked()
-                {
-                    part.insert("font".into(), Value::Text(name.into()));
-                    original.remove("font");
+    crate::ui::widgets::setting(ui, "書体", |ui, _| {
+        let face = ComboBox::from_id_salt("face")
+            .width(ui.available_width())
+            .selected_text(if mixed.contains("font") {
+                "—"
+            } else {
+                face_label(&font)
+            })
+            .show_ui(ui, |ui| {
+                for name in art::fonts() {
+                    if ui
+                        .choice(!mixed.contains("font") && name == font, face_label(name))
+                        .clicked()
+                    {
+                        part.insert("font".into(), Value::Text(name.into()));
+                        original.remove("font");
+                    }
                 }
-            }
-        });
-    ui.ctx()
-        .accesskit_node_builder(face.response.id, |n| n.set_label("文字の書体"));
+            });
+        ui.ctx()
+            .accesskit_node_builder(face.response.id, |n| n.set_label("文字の書体"));
+    });
     ui.horizontal_wrapped(|ui| {
         if mixed.contains("bold") {
             if ui.button("太字　—").clicked() {
@@ -438,8 +437,7 @@ fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
         ("shift", "上下のずらし", -2048.0..=2048.),
     ] {
         let mut n = num(&part, k, 0.);
-        ui.horizontal(|ui| {
-            ui.label(label);
+        crate::ui::widgets::setting(ui, label, |ui, _| {
             let mut drag = DragValue::new(&mut n).speed(0.5).range(limits);
             if mixed.contains(k) {
                 drag = drag.custom_formatter(|_, _| "—".into());
@@ -522,7 +520,7 @@ fn format_photo(ui: &mut Ui, v: &mut Values) {
         let (side, axis) = (i / 2, i % 2);
         let mut n = 100. * (rect[side][axis] - side as f64).abs();
         let max = (100. * (rect[1 - side][axis] - side as f64).abs() - 0.1).max(0.);
-        if ui.add(Slider::new(&mut n, 0.0..=max).text(label)).changed() {
+        if crate::ui::widgets::slider(ui, label, &mut n, 0.0..=max, "").changed() {
             rect[side][axis] = (side as f64 - n / 100.).abs();
             v.insert("crop".into(), Value::Points(rect.clone()));
         }
@@ -1477,4 +1475,32 @@ fn repeated_letters_show_render_defaults_without_changing_the_layer() {
     values.insert("font".into(), Value::Text("指定書体".into()));
     values.insert("align".into(), Value::Text("末尾".into()));
     assert_eq!(text_choices(&values), ("指定書体".into(), "末尾".into()));
+}
+
+#[cfg(test)]
+#[test]
+fn text_and_photo_numbers_share_a_column() {
+    let h = egui_kittest::Harness::builder()
+        .with_size(vec2(242., 1400.))
+        .with_context_setup(crate::ui::style)
+        .build_ui(|ui| {
+            format_text(ui, &mut Values::new(), None);
+            format_photo(ui, &mut Values::new());
+        });
+    crate::ui::tests::aligned_numbers(
+        &h,
+        &[
+            "大きさ",
+            "行間",
+            "字間",
+            "縁取り",
+            "幅",
+            "高さ",
+            "回転（度）",
+            "明るさ",
+            "鮮やかさ",
+            "上",
+            "下",
+        ],
+    );
 }

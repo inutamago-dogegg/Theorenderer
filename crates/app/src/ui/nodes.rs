@@ -1035,8 +1035,7 @@ pub(super) fn height(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
                 ("phase", "ずれ（度）"),
             ] {
                 if let Ok(Value::Number(mut v)) = p.read_value(&node.at(key)) {
-                    ui.horizontal(|ui| {
-                        let caption = ui.label(label);
+                    widgets::setting(ui, label, |ui, caption| {
                         let mut control = DragValue::new(&mut v).speed(0.05);
                         if key == "period" {
                             control = control.range(0.01..=86400.);

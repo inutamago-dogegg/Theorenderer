@@ -24,6 +24,7 @@ fn toolbar_changes_selected_outline_without_changing_next_brush() {
     let mut h = ready();
     key(&mut h, Key::O);
     drag(&mut h, vec2(-24., -24.), vec2(24., 24.));
+    aligned_numbers(&h, &["幅", "高さ", "線幅"]);
     let width = |h: &H| {
         let Content::Vector(lines) = &doc(h).editor.project().layers()[0].content else {
             panic!()

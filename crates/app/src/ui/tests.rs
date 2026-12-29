@@ -160,6 +160,31 @@ fn ready() -> H {
     h.run_steps(5);
     h
 }
+pub(super) fn aligned_numbers<S>(h: &Harness<'_, S>, names: &[&str]) {
+    let fields = names.iter().map(|name| {
+        h.query_all_by_label(*name)
+            .filter(|n| n.accesskit_node().role() == accesskit::Role::SpinButton)
+            .map(|n| n.rect())
+            .max_by(|a, b| a.left().total_cmp(&b.left()))
+            .unwrap_or_else(|| panic!("{name} の数値欄がありません"))
+    });
+    aligned_rects(fields);
+}
+
+pub(super) fn aligned_rects(rects: impl IntoIterator<Item = Rect>) {
+    let mut rects = rects.into_iter();
+    let first = rects.next().unwrap();
+    let mut compared = false;
+    for r in rects {
+        assert!(
+            (r.left() - first.left()).abs() < 1.,
+            "数値欄の左端 {first:?} {r:?}"
+        );
+        compared = true;
+    }
+    assert!(compared);
+}
+
 fn doc(h: &H) -> &Doc {
     h.state().doc.as_ref().unwrap()
 }

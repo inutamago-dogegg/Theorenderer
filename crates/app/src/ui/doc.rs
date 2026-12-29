@@ -1758,7 +1758,12 @@ impl Doc {
                 ui.spacing_mut().item_spacing.x = 3.;
                 ui.spacing_mut().button_padding.x = TAB_PAD;
                 ui.add_space(TAB_PAD);
-                if ui.available_width() > 360. {
+                let has_scene = self.screen_id() == "scene"
+                    && self
+                        .displayed()
+                        .layers_in(self.displayed().selected_stage())
+                        .any(|l| l.content == theo_core::Content::Scene3D);
+                if has_scene && ui.available_width() > 360. {
                     ui.label("作品");
                 }
                 let scene = self.screen_id() == "scene";

@@ -555,16 +555,20 @@ impl Shelf {
         let mut picked = false;
         ui.collapsing("筆を調整", |ui| {
             for (name, _, value) in SWITCHES {
-                ui.checkbox(value(b), name);
+                crate::ui::widgets::toggle(ui, name, value(b));
             }
             for setting in SETTINGS {
-                let slider =
-                    Slider::new((setting.value)(b), setting.range.clone()).text(setting.name);
-                ui.add(if setting.range.end() == &120. {
-                    slider.suffix(" px")
-                } else {
-                    slider
-                });
+                crate::ui::widgets::slider(
+                    ui,
+                    setting.name,
+                    (setting.value)(b),
+                    setting.range.clone(),
+                    if setting.range.end() == &120. {
+                        " px"
+                    } else {
+                        ""
+                    },
+                );
             }
             let m = &mut b.media;
             ui.horizontal(|ui| {
@@ -809,6 +813,32 @@ pub(in crate::ui) fn setting_names() -> impl Iterator<Item = &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn brush_numbers_line_up_beside_wrapped_names() {
+        use egui_kittest::kittest::Queryable as _;
+        let mut shelf = Shelf::default();
+        let mut brush = Brush::default();
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(vec2(246., 1200.))
+            .with_context_setup(crate::ui::style)
+            .build_ui(|ui| {
+                shelf.panel(ui, &mut brush);
+            });
+        h.get_by_label("筆を調整").click();
+        h.run();
+        crate::ui::tests::aligned_numbers(
+            &h,
+            &[
+                "筆圧の強弱",
+                "入り",
+                "抜き",
+                "手ぶれ補正",
+                "下の色と混ぜる",
+                "ぼかし",
+            ],
+        );
+    }
 
     #[test]
     fn stale_or_broken_shelf_keeps_the_file() {

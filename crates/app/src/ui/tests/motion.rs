@@ -641,6 +641,7 @@ fn timeline_shortcuts_only_edit_motion_keys() {
 #[test]
 fn recording_during_playback_keeps_the_frame_being_edited() {
     let mut h = ready();
+    click(&mut h, "タイムライン");
     click(&mut h, "自動記録");
     let a = doc(&h).editor.project().layers()[0].uid().at("opacity");
     key(&mut h, Key::Space);
@@ -688,7 +689,7 @@ fn timeline_can_seek_with_ten_thousand_keys_on_a_thousand_objects() {
     d.editor.manual(ops).unwrap();
     assert_eq!(d.editor.project().motion_keys().len(), 10_000);
     let start = Instant::now();
-    click(&mut h, "時間");
+    click(&mut h, "タイムライン");
     key(&mut h, Key::K);
     assert_eq!(doc(&h).editor.project().workspace.time, 0.5);
     eprintln!("時間を開いて次のキーへ {:?}", start.elapsed());
