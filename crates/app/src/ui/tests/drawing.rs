@@ -51,6 +51,71 @@ fn drawing_above_an_animated_blank_keeps_its_key() {
 }
 
 #[test]
+fn leaving_mid_rectangle_keeps_the_shape_and_one_undo_removes_it() {
+    let mut h = ready();
+    key(&mut h, Key::R);
+    let c = doc(&h).rect.center();
+    h.hover_at(c);
+    h.step();
+    h.drag_at(c);
+    h.step();
+    h.hover_at(c + vec2(40., 40.));
+    h.step();
+    h.state_mut().doc.as_mut().unwrap().visit("compare");
+    assert_eq!(count(&h), 1);
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.history(true);
+    assert_eq!(d.editor.project().layers().len(), 1);
+}
+
+#[test]
+fn reopening_a_caption_draft_does_not_place_it_until_requested() {
+    let mut h = ready();
+    let path = doc(&h).path.clone();
+    click(&mut h, "新しい層の種類");
+    click(&mut h, "文字を重ねる");
+    h.event(Event::Text("夕空".into()));
+    h.step();
+    h.state_mut().leave(Exit::Quit);
+    wait(&mut h, |s| s.quit);
+    drop(h);
+    let mut h = harness(path.parent().unwrap());
+    h.state_mut().open(path);
+    h.step();
+    assert_eq!(doc(&h).editor.project().layers().len(), 1);
+    click(&mut h, "新しい層の種類");
+    click(&mut h, "文字を重ねる");
+    click(&mut h, "文字を置く");
+    assert_eq!(
+        doc(&h).editor.project().layers()[1].values["text"],
+        Value::Text("夕空".into())
+    );
+}
+
+#[test]
+fn a_finished_job_does_not_replace_a_line_being_drawn() {
+    use theo_core::Op;
+    let mut h = ready();
+    key(&mut h, Key::L);
+    let c = doc(&h).rect.center();
+    h.hover_at(c);
+    h.step();
+    h.drag_at(c);
+    h.step();
+    h.hover_at(c + vec2(55., 0.));
+    h.step();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let id = d.editor.project().layers()[0].uid();
+    d.start_job("名前を変更", move |_| {
+        Ok(vec![Op::Set(id.at("name"), Value::Text("背景".into()))])
+    });
+    h.drop_at(c + vec2(55., 0.));
+    wait(&mut h, |s| s.doc.as_ref().unwrap().jobs.is_empty());
+    assert_eq!(doc(&h).editor.project().layers()[0].name, "背景");
+    assert_eq!(count(&h), 1);
+}
+
+#[test]
 fn brush_on_an_empty_vector_row_undoes_in_one_step() {
     let mut h = ready();
     click(&mut h, "新しい層の種類");

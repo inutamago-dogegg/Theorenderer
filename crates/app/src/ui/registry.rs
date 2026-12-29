@@ -164,6 +164,13 @@ impl View {
 }
 impl Doc {
     pub(super) fn visit(&mut self, id: &'static str) {
+        self.finish_field_change();
+        self.finish_stroke();
+        self.commit_opacity();
+        if !self.composing {
+            self.commit_name();
+            self.finish_letters();
+        }
         if id == "past" {
             self.past.open();
         }
@@ -190,6 +197,7 @@ impl Doc {
     }
     pub fn activate(&mut self, t: &Tool) {
         if self.screen_id() == "scene" {
+            self.finish_field_change();
             self.cancel_preview();
             self.state.screen = None;
             self.state.scene.previous = std::mem::take(&mut self.state.selection);
@@ -222,6 +230,12 @@ impl Doc {
         (t.activate)(self)
     }
     pub fn select(&mut self, ids: impl IntoIterator<Item = Item>) {
+        self.finish_field_change();
+        self.finish_stroke();
+        self.commit_opacity();
+        if !self.composing {
+            self.commit_name();
+        }
         self.cancel_preview();
         let mut seen = std::collections::BTreeSet::new();
         self.state.selection = ids.into_iter().filter(|id| seen.insert(*id)).collect();
@@ -901,6 +915,12 @@ impl Doc {
     pub fn previewing(&self) -> bool {
         self.state.preview.is_some()
     }
+    // 直接操作と範囲変形には専用の確定操作がある。試し表示も作品に入れない。
+    pub(super) fn finish_field_change(&mut self) {
+        if self.state.scene.audition.is_none() && self.state.owner.is_none() && !self.warping() {
+            self.commit_preview();
+        }
+    }
     pub(super) fn finish_field_drag(&mut self, ctx: &Context) {
         if self.state.scene.audition.is_some() {
             if ctx.input(|i| !i.focused || i.key_pressed(Key::Escape))
@@ -912,8 +932,11 @@ impl Doc {
             return;
         }
         if self.previewing() && self.state.owner.is_none() && !self.warping() {
-            if ctx.input(|i| i.key_pressed(Key::Escape) || !i.focused) {
+            if ctx.input(|i| i.key_pressed(Key::Escape)) {
                 self.cancel_preview();
+                ctx.stop_dragging();
+            } else if ctx.input(|i| !i.focused) {
+                self.commit_preview();
                 ctx.stop_dragging();
             } else if ctx.input(|i| !i.pointer.primary_down()) {
                 self.commit_preview()
