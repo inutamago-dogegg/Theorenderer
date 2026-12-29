@@ -418,4 +418,5 @@ fn look_sparks_from_blank_to_png() {
         bytes,
     )
     .unwrap();
+    check_motion_variant(&mut h, 0.2);
 }

@@ -104,7 +104,7 @@ fn transparent_sequence_gap_retime_repaint_save_and_export() {
         modifiers: alt,
     });
     h.step();
-    h.hover_at(end);
+    h.hover_at(edge + (end - edge) * 0.5);
     h.step();
     h.event(Event::PointerButton {
         pos: end,
@@ -171,6 +171,7 @@ fn transparent_sequence_gap_retime_repaint_save_and_export() {
             render.frame(&saved, i as f64 / fps).unwrap()
         );
     }
+    check_motion_variant(&mut h, 4. / fps);
 }
 
 #[test]

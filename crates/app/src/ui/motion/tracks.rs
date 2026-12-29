@@ -636,11 +636,13 @@ fn exposure(d: &mut Doc, ui: &mut Ui) {
             .interact(hit, ui.scope_id().with((uid.1, right)), Sense::drag())
             .on_hover_cursor(CursorIcon::ResizeHorizontal);
         let cancel = response.id.with("cancel");
+        let origin_id = response.id.with("press-x");
         if response.drag_started() {
-            let alt = ui.input(|i| i.modifiers.alt);
+            let (alt, origin) = ui.input(|i| (i.modifiers.alt, i.pointer.press_origin()));
             ui.data_mut(|s| {
                 s.insert_temp(cancel, false);
                 s.insert_temp(response.id.with("stretch"), alt);
+                s.insert_temp(origin_id, origin.map(|p| p.x));
             });
         }
         if response.dragged() || response.drag_stopped() {
@@ -650,22 +652,13 @@ fn exposure(d: &mut Doc, ui: &mut Ui) {
             if ui.data(|s| s.get_temp::<bool>(cancel).unwrap_or(false)) {
                 continue;
             }
-            let dx = ui
-                .input(|i| {
-                    i.pointer
-                        .interact_pos()
-                        .zip(i.pointer.press_origin())
-                        .map(|(a, b)| a.x - b.x)
-                })
-                .or_else(|| response.total_drag_delta().map(|v| v.x));
-            let delta_id = response.id.with("delta");
-            if let Some(dx) = dx {
-                ui.data_mut(|s| s.insert_temp(delta_id, dx));
-            }
-            let delta = (ui.data(|s| s.get_temp::<f32>(delta_id).unwrap_or(0.)) as f64 / px as f64
-                * f)
-                .round()
-                / f;
+            let Some(from) = ui.data(|s| s.get_temp::<Option<f32>>(origin_id)).flatten() else {
+                continue;
+            };
+            let Some(pos) = ui.input(|i| i.pointer.interact_pos()) else {
+                continue;
+            };
+            let delta = (f64::from(pos.x - from) / f64::from(px) * f).round() / f;
             if right {
                 hi = (end + delta).max(start + 1. / f)
             } else {
@@ -1071,10 +1064,15 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
         return;
     }
     let m = &mut d.state.motion;
-    if res.drag_stopped() || ui.input(|i| !i.focused || i.key_pressed(Key::Escape)) {
-        m.drag = None
+    if ui.input(|i| !i.focused || i.key_pressed(Key::Escape)) {
+        m.drag = None;
+        return;
     }
+    let released = res.drag_stopped_by(PointerButton::Primary);
     let Some(q) = res.interact_pointer_pos() else {
+        if res.drag_stopped() {
+            m.drag = None;
+        }
         return;
     };
     if res.clicked() || res.drag_started_by(PointerButton::Primary) {
@@ -1124,7 +1122,7 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
             Drag::Box(start, m.selected.clone())
         });
     }
-    if res.dragged_by(PointerButton::Primary) || res.clicked() {
+    if res.dragged_by(PointerButton::Primary) || released || res.clicked() {
         match &m.drag {
             Some(Drag::Scrub) => seek(d, (((q.x - origin) / px) as f64 * f).round() / f),
             Some(Drag::Box(start, old)) => {
@@ -1166,6 +1164,9 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
             }
             _ => {}
         }
+    }
+    if res.drag_stopped() || res.clicked() {
+        d.state.motion.drag = None;
     }
 }
 
@@ -1272,7 +1273,7 @@ fn graph(d: &mut Doc, ui: &mut Ui) {
             ui.scope_id().with(("handle", i)),
             Sense::drag(),
         );
-        if r.dragged()
+        if (r.dragged() || r.drag_stopped_by(PointerButton::Primary))
             && let Some(q) = r.interact_pointer_pos()
         {
             let x = ((q.x - plot.left()) / plot.width()).clamp(0., 1.) as f64;
