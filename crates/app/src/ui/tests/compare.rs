@@ -247,7 +247,7 @@ fn compare_flow() {
     h.render().unwrap().save(shots.join("wipe.png")).unwrap();
     click(&mut h, "表示");
     click(&mut h, "レイヤー1　不透明度 60%");
-    click(&mut h, "選んだ所を採る");
+    click(&mut h, "選択した変更を採用");
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 153);
     assert!(doc(&h).editor.project().layers()[0].visible);
     ctrl(&mut h, Key::Z);
@@ -276,7 +276,7 @@ fn compare_flow() {
     h.get_by_label("「淡い夕暮れ」からも1件選択中");
     click(&mut h, "乗算");
     click(&mut h, "レイヤー1　合成方法 乗算");
-    click(&mut h, "選んだ所を採る");
+    click(&mut h, "選択した変更を採用");
     let layer = &doc(&h).editor.project().layers()[0];
     assert_eq!(layer.opacity, 153);
     assert_eq!(layer.blend, theo_core::Blend::Multiply);

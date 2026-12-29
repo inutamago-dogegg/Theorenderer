@@ -2489,7 +2489,7 @@ fn references_song_replay_range_png() {
     click(&mut h, "本編と並べる");
     click(&mut h, "レイヤー1　不透明度 60%");
     wait(&mut h, |a| a.doc.as_ref().unwrap().state.compare.ready());
-    click(&mut h, "選んだ所を採る");
+    click(&mut h, "選択した変更を採用");
     let layer = &doc(&h).editor.project().layers()[0];
     assert_eq!(layer.opacity, 153);
     assert!(layer.visible);

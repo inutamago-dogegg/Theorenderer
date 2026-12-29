@@ -728,7 +728,7 @@ impl State {
         ui.horizontal_wrapped(|ui| {
             ui.strong("変えた所");
             if ui
-                .add_enabled(!self.picks.is_empty(), Button::new("選んだ所を採る"))
+                .add_enabled(!self.picks.is_empty(), Button::new("選択した変更を採用"))
                 .clicked()
             {
                 take = Some(self.picks.clone())
