@@ -1,4 +1,5 @@
 use super::*;
+mod beside;
 mod controls;
 pub(super) mod layers;
 mod panes;
@@ -108,6 +109,7 @@ pub(super) struct Doc {
     pub refresh: bool,
     pub hand: bool,
     pub painting: bool,
+    priority: Option<theo_core::priority::Drawing>,
     pub rect: Rect,
     #[cfg(test)]
     pub tools_rect: Rect,
@@ -135,6 +137,7 @@ pub(super) struct Doc {
     hue: f32,
     pub(super) color_open: bool,
     auto_height: f32,
+    beside: beside::Beside,
     last_scale: Option<f32>,
     other: (f32, u8),
     places: Vec<panes::Place>,
@@ -205,6 +208,7 @@ impl Doc {
             hue: 0.,
             color_open: false,
             auto_height: layout["autoHeight"].as_f64().unwrap_or(0.49) as f32,
+            beside: serde_json::from_value(layout["beside"].clone()).unwrap_or_default(),
             last_scale: None,
             places: serde_json::from_value(layout["places"].clone()).unwrap_or_default(),
             pending_panes: None,
@@ -225,6 +229,7 @@ impl Doc {
             refresh: true,
             hand,
             painting: false,
+            priority: None,
             rect: Rect::NOTHING,
             #[cfg(test)]
             tools_rect: Rect::NOTHING,
@@ -287,6 +292,7 @@ impl Doc {
     pub fn reset(&mut self) {
         self.dock = initial();
         self.auto_height = 0.49;
+        self.beside = Default::default();
         self.places.clear();
         self.solo = false;
     }
@@ -402,6 +408,7 @@ impl Doc {
         self.finish_vector();
         if self.painting {
             self.painting = false;
+            self.priority = None;
             if self.editor.finish(false) > 0 {
                 self.changed()
             }
@@ -427,6 +434,9 @@ impl Doc {
         layout["brushObject"] = serde_json::json!(self.state.drawing.surface.object);
         layout["onObject"] = self.state.drawing.surface.enabled.into();
         layout["autoHeight"] = self.auto_height.into();
+        if self.beside.used() {
+            layout["beside"] = serde_json::to_value(&self.beside).unwrap_or_default();
+        }
         motion::save(self, &mut layout);
         self.state.drawing.save_captions(&mut layout);
         self.state.references.save_drafts(&mut layout);
@@ -738,9 +748,11 @@ impl Doc {
             self.needs_write = true;
         }
         self.painting = false;
+        self.priority = None;
         self.refresh = true;
     }
     pub fn body(&mut self, ui: &mut Ui) {
+        self.state.references.side_rect = None;
         references::poll(self, ui);
         if matches!(self.screen_id(), "compare" | "past") {
             self.screen(ui);
@@ -831,6 +843,7 @@ impl Doc {
             split.fraction = self.auto_height;
         }
         self.remember_panes(&dock);
+        let split = self.prepare_beside(&mut dock, ui);
         style.separator.extra = 68.;
         style.separator.extra_interact_width = 8.;
         style.separator.width = 6.;
@@ -862,6 +875,7 @@ impl Doc {
             .show_leaf_collapse_buttons(false)
             .show_inside(ui, self);
         name_splitters(ui, &dock);
+        self.finish_beside(&mut dock, ui, split);
         self.dock = dock;
         for tab in self.pending_panes.take().unwrap_or_default() {
             self.show_pane(tab);
@@ -993,7 +1007,7 @@ impl Doc {
         if let Some(v) = pressure {
             self.pressure = v
         }
-        let inside = response.hovered();
+        let inside = response.hovered() && !self.beside.covers(pointer);
         if inside && (pressed || middle) {
             self.state.compare.view.lock_stroke(true);
         }
@@ -1218,20 +1232,51 @@ impl Doc {
             painter.circle_stroke(pos, radius, Stroke::new(3., Color32::BLACK));
             painter.circle_stroke(pos, radius, Stroke::new(1., Color32::WHITE));
         }
-        let point = || {
-            let p = self.editor.project();
+        let point = |doc: &Self, at| {
+            let p = doc.editor.project();
             motion::layer_point(
                 p,
-                &p.layers()[self.selected_index()],
-                (source - image.min) / zoom,
+                &p.layers()[doc.selected_index()],
+                (mode.point(image, at) - image.min) / zoom,
             )
         };
         #[cfg(all(feature = "replay", not(feature = "brush-plain")))]
         let _pen = super::replay::brush::timer(0);
         #[cfg(all(feature = "replay", not(feature = "brush-plain")))]
         let was_painting = self.painting;
-        if inside && pressed && !self.panning && image.contains(pos) {
-            let point = point();
+        let mut first = pos;
+        let mut moves = Vec::new();
+        if pressed || self.painting {
+            ui.input(|i| {
+                let mut active = self.painting;
+                for event in &i.events {
+                    match event {
+                        Event::PointerButton {
+                            button: PointerButton::Primary,
+                            pos: at,
+                            pressed: true,
+                            ..
+                        } => {
+                            first = *at;
+                            active = true;
+                        }
+                        Event::PointerButton {
+                            button: PointerButton::Primary,
+                            pos: at,
+                            pressed: false,
+                            ..
+                        } if active => {
+                            moves.push(*at);
+                            break;
+                        }
+                        Event::PointerMoved(at) if active => moves.push(*at),
+                        _ => {}
+                    }
+                }
+            });
+        }
+        if inside && pressed && !self.panning && image.contains(first) {
+            let point = point(self, first);
             self.commit_name();
             let l = &self.editor.project().layers()[self.selected_index()];
             if !l.visible {
@@ -1240,12 +1285,14 @@ impl Doc {
                 self.error = format!("「{}」は非表示です。", l.name);
                 return;
             }
+            let priority = theo_core::priority::drawing();
             match if self.state.drawing.mode == "grid" {
                 self.editor.begin_grid(point)
             } else {
                 self.editor.begin_pressure(point, self.pressure)
             } {
                 Ok(()) => {
+                    self.priority = Some(priority);
                     self.painting = true;
                     self.stroke_write = Some(self.now());
                     self.stroke_saved = false;
@@ -1254,28 +1301,46 @@ impl Doc {
                 }
                 Err(e) => self.error = e.into(),
             }
-        } else if self.painting && pointer.is_some() && delta != Vec2::ZERO {
-            if let Err(e) = self.editor.pen_sample(
-                point(),
-                self.pressure,
-                0.,
-                delta.length() / zoom / (ui.input(|i| i.stable_dt).max(0.001) * 1000.),
-            ) {
-                self.error = e.into()
+        }
+        #[cfg(all(feature = "replay", not(feature = "brush-plain")))]
+        let moved = !moves.is_empty() || delta != Vec2::ZERO;
+        let mut previous = if pressed { first } else { pos - delta };
+        if self.painting {
+            if moves.is_empty() && !pressed && pointer.is_some() && delta != Vec2::ZERO {
+                moves.push(pos);
             }
-            self.refresh = true;
+            moves.dedup();
+            if moves.first() == Some(&previous) {
+                moves.remove(0);
+            }
+            let dt = ui.input(|i| i.stable_dt).max(0.001) * 1000. / moves.len().max(1) as f32;
+            for at in moves {
+                let sample = point(self, at);
+                if let Err(e) = self.editor.pen_sample(
+                    sample,
+                    self.pressure,
+                    0.,
+                    at.distance(previous) / zoom / dt,
+                ) {
+                    self.error = e.into();
+                    break;
+                }
+                previous = at;
+                self.refresh = true;
+            }
         }
         if !down {
             self.pressure = None;
             if self.painting {
                 self.painting = false;
+                self.priority = None;
                 if self.editor.finish(false) > 0 {
                     self.changed()
                 }
             }
         }
         #[cfg(all(feature = "replay", not(feature = "brush-plain")))]
-        if was_painting != self.painting || (self.painting && delta != Vec2::ZERO) {
+        if was_painting != self.painting || (self.painting && moved) {
             super::replay::brush::accepted();
         }
         if self.refresh {
@@ -1371,6 +1436,9 @@ impl Doc {
             && let Some(ids) = scene::pivot::layers(self)
         {
             scene::pivot::switch(self, ui, &ids);
+        }
+        if self.screen_id() == "canvas" && scene::drawing_effects(self, ui) {
+            return;
         }
         if self.state.motion.open {
             motion::target(self, ui);
@@ -1568,6 +1636,9 @@ impl TabViewer for Doc {
             r.ctx.accesskit_node_builder(r.id, |n| n.set_label("道具"));
             r.clone().on_hover_text("道具");
         }
+        if *_t == Tab::Settings && r.clicked() {
+            self.beside.request(_t);
+        }
         #[cfg(feature = "replay")]
         if *_t == Tab::Tools {
             replay::mark("tools-tab", r);
@@ -1582,6 +1653,9 @@ impl TabViewer for Doc {
         if *_t == Tab::Tools {
             self.tools_rect = r.rect
         }
+    }
+    fn on_close(&mut self, t: &mut Tab) -> egui_dock::tab_viewer::OnCloseResponse {
+        self.beside.close(t)
     }
     fn is_closeable(&self, t: &Tab) -> bool {
         *t != Tab::Canvas

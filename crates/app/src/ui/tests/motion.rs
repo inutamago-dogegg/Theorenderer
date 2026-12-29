@@ -360,7 +360,7 @@ fn motion_screen() {
         assert_eq!(keys[0].time.seconds(), 1.);
         assert_eq!(keys[1].time.seconds(), 119. / 30.);
         click(&mut h, "長さと繰り返し");
-        click(&mut h, "選んだキーを繰り返す");
+        click(&mut h, "選択区間をループ再生");
         assert_eq!(doc(&h).editor.project().workspace.time, 1.);
         let mut layout = serde_json::json!({});
         crate::ui::motion::save(doc(&h), &mut layout);
@@ -588,6 +588,8 @@ fn motion_recording() {
     assert!(doc(&h).editor.project().keys(&a).is_empty());
     assert!(doc(&h).editor.project().layers()[0].opacity < 255);
     click(&mut h, "タイムラインを閉じる");
+    assert!(h.query_by_label("自動記録").is_none());
+    click(&mut h, "タイムライン");
     click(&mut h, "自動記録");
     assert!(h.query_by_label("タイムラインを閉じる").is_some());
     key(&mut h, Key::ArrowLeft);
@@ -686,7 +688,7 @@ fn motion_path_screen() {
                 .unwrap()
         };
 
-        click(&mut h, "道筋");
+        click(&mut h, "移動経路");
         click(&mut h, "前後の残像");
         let center = doc(&h).rect.center();
         let unit = doc(&h).editor.project().workspace.zoom * 25.;
@@ -890,7 +892,7 @@ fn motion_beats_screen() {
         h.step();
         h.drop_at(at);
         h.run_steps(4);
-        click(&mut h, "節目と姿勢");
+        click(&mut h, "キーとポーズ");
         click(&mut h, "姿勢を残す");
         click(&mut h, "節目にする");
         key(&mut h, Key::K);
@@ -918,11 +920,16 @@ fn motion_beats_screen() {
             doc(&h).displayed().read_value(&a).unwrap(),
             Value::Number(-1.)
         );
-        click(&mut h, "試写を終える");
+        click(&mut h, "元の姿勢に戻す");
         key(&mut h, Key::Home);
         key(&mut h, Key::K);
-        for label in ["揺れて収まる", "溜め", "行き過ぎ", "後を追う", "前後の残像"]
-        {
+        for label in [
+            "揺れて収まる",
+            "予備動作",
+            "オーバーシュート",
+            "遅れて追従",
+            "前後の残像",
+        ] {
             click(&mut h, label)
         }
         key(&mut h, Key::ArrowRight);
@@ -952,7 +959,7 @@ fn motion_beats_screen() {
         h.drop_at(pos2(at.x, y));
         h.run_steps(4);
         click(&mut h, "止まる に合わせる");
-        click(&mut h, "後を追う");
+        click(&mut h, "遅れて追従");
         let p = doc(&h).editor.project();
         let Value::Number(v) = p.animated_at(&x, 1.0.into()).unwrap() else {
             panic!()
@@ -999,7 +1006,7 @@ fn motion_beats_screen() {
         click(&mut h, "閉");
         assert!(doc(&h).displayed().keys(&a).is_empty());
         assert_eq!(doc(&h).displayed().keys(&flag_y), unrelated);
-        click(&mut h, "試写を終える");
+        click(&mut h, "元の姿勢に戻す");
         let p = doc(&h).editor.project();
         assert_eq!(p.keys(&a)[1].time.seconds(), 31. / 30.);
         assert_eq!(p.keys(&x)[0].time.seconds(), 31. / 30.);

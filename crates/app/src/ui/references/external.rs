@@ -197,6 +197,9 @@ fn pages(entry: &Entry, id: &str) -> Content {
 }
 
 impl Reading {
+    pub(super) fn title(&self) -> &str {
+        &self.content.title
+    }
     pub(super) fn new(id: &str, entry: Arc<Entry>) -> Self {
         let key = id.to_owned();
         let source = entry.clone();

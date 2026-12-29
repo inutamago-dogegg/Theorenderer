@@ -156,8 +156,8 @@ fn reference_attachment_requires_confirmation_and_can_be_removed() {
     pasted(&mut h);
     key(&mut h, Key::Num2);
     click(&mut h, "AIに頼む");
-    // 入力中の「2」は文章に入る。送るものを選んでから資料へ移る。
-    click(&mut h, "送るものを選ぶ");
+    // 入力中の「2」は文章に入る。送る物を選んでから資料へ移る。
+    click(&mut h, "送る物を選ぶ");
     key(&mut h, Key::Num2);
     assert_eq!(doc(&h).screen_id(), "references");
     h.run_steps(5);
@@ -713,8 +713,8 @@ fn references_attachment_png() {
     h.run_steps(5);
     key(&mut h, Key::Num2);
     click(&mut h, "AIに頼む");
-    // 入力中の「2」は文章に入る。送るものを選んでから資料へ移る。
-    click(&mut h, "送るものを選ぶ");
+    // 入力中の「2」は文章に入る。送る物を選んでから資料へ移る。
+    click(&mut h, "送る物を選ぶ");
     key(&mut h, Key::Num2);
     assert_eq!(doc(&h).screen_id(), "references");
     h.run_steps(5);
@@ -1700,7 +1700,7 @@ fn references_follow_interest_png() {
         if size == "wide" {
             // 資料の色だけを採り、案で隠した層は本編に残す。
             click(&mut h, "表示");
-            h.get_by_label("3D　隠す");
+            h.get_by_label("3D　非表示にする");
             h.get_by_label_contains("夕方　天頂の色").click();
             let start = std::time::Instant::now();
             while h.query_by_label("選択した変更を採用").is_none() {
@@ -3071,4 +3071,114 @@ fn references_song_overlapping_marks_recall_each_range_and_keep_inline_edit() {
             a.doc.as_ref().unwrap().state.references.song_loop() == Some(start..800)
         });
     }
+}
+
+#[test]
+fn references_three_cels_sampling_and_export_png() {
+    let mut p = Project::new("夕暮れ".into(), 320, 200).unwrap();
+    p.white = true;
+    let mut h = picture_window(&p);
+    pasted(&mut h);
+    key(&mut h, Key::Escape);
+    let canvas = doc(&h).rect;
+    let visible = |h: &H| {
+        let r = doc(h).state.references.side_rect.expect("資料の絵");
+        assert!(r.width() > 80. && r.height() > 40., "{r:?}");
+        assert_eq!(doc(h).rect, canvas);
+        assert!(r.left() >= canvas.right());
+        r
+    };
+    click(&mut h, "資料");
+    visible(&h);
+    click(&mut h, "レイヤー");
+    key(&mut h, Key::B);
+    drawing::drag(&mut h, vec2(-70., 50.), vec2(70., 50.));
+    visible(&h);
+    for n in 0..3 {
+        if n > 0 {
+            click(&mut h, "次のコマ");
+            visible(&h);
+        }
+        click(&mut h, "新しい層の種類");
+        visible(&h);
+        click(&mut h, "このコマだけ描く");
+        assert_eq!(doc(&h).editor.project().layers().len(), n + 2);
+        let r = visible(&h);
+        assert!(r.bottom() < h.get_by_label("新しい層の種類").rect().top());
+    }
+    click(&mut h, "色を選ぶ");
+    visible(&h);
+    key(&mut h, Key::I);
+    drawing::drag(&mut h, Vec2::ZERO, Vec2::ZERO);
+    assert_eq!(doc(&h).editor.project().workspace.brush.color, [255; 3]);
+    key(&mut h, Key::I);
+    drawing::drag(&mut h, vec2(0., 50.), vec2(0., 50.));
+    assert_eq!(doc(&h).editor.project().workspace.brush.color, [0; 3]);
+    visible(&h);
+    key(&mut h, Key::B);
+    drawing::drag(&mut h, vec2(-48., 0.), vec2(48., 0.));
+    let p = doc(&h).editor.project();
+    assert!(!p.layers()[3].tiles().is_empty());
+    let expected = render::Renderer::new()
+        .unwrap()
+        .frame_at(p, p.selected_stage(), p.workspace.time.into())
+        .unwrap();
+    visible(&h);
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/reference-beside");
+    fs::create_dir_all(&dir).unwrap();
+    h.hover_at(pos2(10., 10.));
+    h.step();
+    drain(&h);
+    h.render().unwrap().save(dir.join("1280x800.png")).unwrap();
+    click(&mut h, "書き出す");
+    assert!(!doc(&h).export.bounds.unwrap().intersects(visible(&h)));
+    click(&mut h, "書き出す");
+    visible(&h);
+    wait(&mut h, |s| {
+        let d = s.doc.as_ref().unwrap();
+        assert!(d.state.references.side_rect.is_some());
+        d.export.label() == "書き出し完了"
+    });
+    visible(&h);
+    let png = image::open(doc(&h).path.join("書き出し/作品-001/000000.png"))
+        .unwrap()
+        .into_rgba8();
+    assert!(png.into_raw() == expected);
+}
+
+#[test]
+fn references_short_window_keeps_layers_reachable_png() {
+    let mut p = Project::new("夕暮れ".into(), 320, 200).unwrap();
+    p.white = true;
+    let mut h = picture_window(&p);
+    h.set_size(vec2(860., 600.));
+    pasted(&mut h);
+    key(&mut h, Key::Escape);
+    let canvas = doc(&h).rect;
+    click(&mut h, "資料");
+    click(&mut h, "レイヤー");
+    let picture = |h: &H| doc(h).state.references.side_rect.unwrap();
+    let r = picture(&h);
+    assert_eq!(canvas, doc(&h).rect);
+    assert!(canvas.contains_rect(r) && !r.contains(canvas.center()));
+    assert!(h.get_by_label("新しい層の種類").rect().left() >= canvas.right());
+    h.hover_at(pos2(10., 10.));
+    h.step();
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/reference-beside");
+    fs::create_dir_all(&dir).unwrap();
+    drain(&h);
+    h.render().unwrap().save(dir.join("860x600.png")).unwrap();
+    let corner = r.right_bottom() - canvas.center() - vec2(2., 2.);
+    drawing::drag(&mut h, corner, corner + vec2(32., 24.));
+    assert!(picture(&h).width() > r.width());
+    let start = picture(&h).center() - canvas.center();
+    drawing::drag(&mut h, start, Vec2::ZERO);
+    assert!(picture(&h).contains(canvas.center()));
+    assert!(doc(&h).editor.project().layers()[0].tiles().is_empty());
+    key(&mut h, Key::I);
+    let color = doc(&h).editor.project().workspace.brush.color;
+    drawing::drag(&mut h, Vec2::ZERO, vec2(24., 0.));
+    assert_eq!(doc(&h).editor.project().workspace.brush.color, color);
+    click(&mut h, "新しい層の種類");
+    h.get_by_label("このコマだけ描く");
 }

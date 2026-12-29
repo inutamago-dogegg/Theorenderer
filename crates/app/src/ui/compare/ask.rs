@@ -16,11 +16,52 @@ enum Event {
     Progress(ai::Progress),
     Done(Result<ai::Answer, ai::Failure>),
 }
+const SCOPES: [(bool, &str); 2] = [(false, "選んだ物"), (true, "舞台全体")];
+const ADOPTION: [(bool, &str); 2] = [(false, "確かめてから採用"), (true, "自動で本編に採用")];
+const THREADS: [&str; 3] = ["一回限り", "新しく始める", "前の続き"];
+const OPTIONS: &str = "送る物を選ぶ";
+pub(super) fn choices_for(d: &Doc, out: &mut commands::Choices) {
+    let ask = &d.state.compare.ask;
+    if ask.job.is_some() || ask.pending.is_some() {
+        return;
+    }
+    out.run(OPTIONS, "AI 送る内容を確認", |d| {
+        let a = &mut d.state.compare.ask;
+        a.open = true;
+        a.options = true;
+    });
+    for (whole, name) in SCOPES {
+        out.run(&format!("AIに頼む　{name}"), "依頼範囲", move |d| {
+            let a = &mut d.state.compare.ask;
+            a.open = true;
+            a.options = true;
+            a.whole = whole;
+        });
+    }
+    for (auto, name) in ADOPTION {
+        out.run(&format!("AIの案　{name}"), "採用先", move |d| {
+            let a = &mut d.state.compare.ask;
+            a.open = true;
+            a.options = true;
+            a.automatic = auto;
+        });
+    }
+    for (i, name) in THREADS.into_iter().enumerate() {
+        if i == 2 && ask.thread.is_none() {
+            continue;
+        }
+        out.run(&format!("AIに頼む　{name}"), "会話", move |d| {
+            let a = &mut d.state.compare.ask;
+            a.open = true;
+            a.options = true;
+            a.mode = i as u8;
+        });
+    }
+}
 struct Job {
+    sent: String,
     events: Receiver<Event>,
     cancel: Arc<AtomicBool>,
-    start: Instant,
-    activity: &'static str,
     /// 書き終わった変更の数。
     arrived: usize,
 }
@@ -63,8 +104,97 @@ struct Pending {
     automatic: bool,
     archive: PathBuf,
 }
+const MAX_WORDS: usize = 1024 * 1024;
+
+#[derive(Default)]
+struct Unsent {
+    path: PathBuf,
+    pending: Option<(Instant, String)>,
+    writing: Option<std::thread::JoinHandle<()>>,
+    composing: bool,
+}
+
+impl Unsent {
+    fn load(&mut self, folder: &Path) -> Option<String> {
+        use std::io::Read;
+        self.path = folder.join("draft.txt");
+        let file = fs::File::open(&self.path).ok()?;
+        let meta = file.metadata().ok()?;
+        if !meta.is_file() || meta.len() > MAX_WORDS as u64 {
+            return None;
+        }
+        let mut words = String::new();
+        file.take(MAX_WORDS as u64 + 1)
+            .read_to_string(&mut words)
+            .ok()?;
+        (words.len() <= MAX_WORDS).then_some(words)
+    }
+
+    fn changed(&mut self, words: &str) {
+        self.pending = Some((
+            Instant::now() + Duration::from_millis(500),
+            words.to_owned(),
+        ));
+    }
+
+    fn flush(&mut self) {
+        if let Some(worker) = self.writing.take() {
+            let _ = worker.join();
+        }
+        let Some((_, words)) = self.pending.take() else {
+            return;
+        };
+        if words.is_empty() {
+            let _ = fs::remove_file(&self.path);
+        } else if words.len() <= MAX_WORDS
+            && let Some(dir) = self.path.parent()
+        {
+            let _ = fs::create_dir_all(dir);
+            let old = match fs::metadata(&self.path) {
+                Ok(m) if m.is_file() && m.len() <= MAX_WORDS as u64 => fs::read(&self.path).ok(),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                _ => return,
+            };
+            let _ = theocore::history::replace_file(&self.path, old.as_deref(), words.as_bytes());
+        }
+    }
+
+    fn tick(&mut self, ctx: &Context) {
+        let Some((due, _)) = &self.pending else {
+            return;
+        };
+        let wait = due.saturating_duration_since(Instant::now());
+        if !wait.is_zero() {
+            ctx.request_repaint_after(wait);
+        } else if self.writing.as_ref().is_some_and(|w| !w.is_finished()) {
+            ctx.request_repaint_after(Duration::from_millis(50));
+        } else {
+            let mut save = Self::default();
+            save.path = self.path.clone();
+            save.pending = self.pending.take();
+            self.writing = std::thread::Builder::new().spawn(move || save.flush()).ok();
+        }
+    }
+}
+
+impl Drop for Unsent {
+    fn drop(&mut self) {
+        self.flush();
+    }
+}
+
+fn join_words(sent: &str, next: &str) -> String {
+    let gap = if sent.is_empty() || next.is_empty() {
+        ""
+    } else {
+        "\n"
+    };
+    format!("{sent}{gap}{next}")
+}
+
 #[derive(Default)]
 pub(in crate::ui) struct Ask {
+    unsent: Unsent,
     notes: Vec<(Object, String)>,
     pub(in crate::ui) open: bool,
     input_focused: bool,
@@ -75,6 +205,7 @@ pub(in crate::ui) struct Ask {
     thumbnails: BTreeMap<PathBuf, TextureHandle>,
     pending_image: Option<Receiver<()>>,
     options: bool,
+    manual_fallback: bool,
     follow_up: bool,
     pub(in crate::ui) whole: bool,
     include_material: bool,
@@ -121,10 +252,41 @@ fn copy_has_its_own_answers() {
         .unwrap();
     let (copy, _) = theo_core::storage::duplicate(&root, "春").unwrap();
     let other = theo_core::storage::open(&copy).unwrap();
-    assert_ne!(archive_dir(&config, &p), archive_dir(&config, &other));
+    let folder = archive_dir(&config, &p);
+    let open = |folder: PathBuf| {
+        let mut a = Ask {
+            folder,
+            ..Default::default()
+        };
+        a.load_words();
+        a
+    };
+    let mut a = open(folder.clone());
+    a.words = "春の光を".into();
+    a.unsent.changed(&a.words);
+    drop(a);
+    assert!(open(archive_dir(&config, &other)).words.is_empty());
+    let mut reopened = open(folder.clone());
+    assert_eq!(reopened.words, "春の光を");
+    let sent = reopened.take_sent();
+    reopened.words = "波も".into();
+    reopened.put_back(sent);
+    assert_eq!(reopened.words, "春の光を\n波も");
+    // 返事を待つ間に落ちても、送った文が残る。届けば消える。
+    reopened.take_sent();
+    drop(reopened);
+    let mut waiting = open(folder.clone());
+    assert_eq!(waiting.words, "春の光を\n波も");
+    waiting.take_sent();
+    waiting.answered();
+    drop(waiting);
+    assert!(open(folder).words.is_empty());
 }
 /// 失敗した訳。上限は、分かる時だけ戻る時刻を添える。
 fn trouble(e: &ai::Failure) -> String {
+    if matches!(e, ai::Failure::Missing) {
+        return "Codex が見つかりません。「依頼文をコピー」を押してください。".into();
+    }
     if let ai::Failure::Quota(Some(at)) = e
         && let Some(t) = UNIX_EPOCH.checked_add(Duration::from_secs(*at))
     {
@@ -156,6 +318,7 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
     let mut a = std::mem::take(&mut d.state.compare.ask);
     if a.folder.as_os_str().is_empty() {
         a.folder = archive_dir(config, d.editor.project());
+        a.load_words();
         a.history = fs::read_dir(&a.folder)
             .into_iter()
             .flatten()
@@ -207,7 +370,9 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
             .frame(Frame::new().fill(PANEL))
             .show(ui.ctx(), |ui| {
                 ui.set_min_height(area.height());
-                crate::ui::widgets::overlay_pane(ui, "別の案を頼む", |ui| a.form(d, ui))
+                crate::ui::widgets::overlay_content(ui, "別の案を頼む", false, |ui| {
+                    a.form(d, ui)
+                })
             });
         a.open &= open;
         if !a.open {
@@ -218,6 +383,11 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
     if !a.open {
         a.camera = None;
         a.input_focused = false;
+    }
+    if a.open {
+        a.unsent.tick(ui.ctx());
+    } else {
+        a.unsent.flush();
     }
     d.state.compare.ask = a;
 }
@@ -333,6 +503,7 @@ impl Ask {
         self.follow_up = false;
         self.notes.clear();
         self.options = false;
+        self.manual_fallback = false;
         self.latest = None;
         self.message.clear();
         self.report = Default::default();
@@ -347,6 +518,39 @@ impl Ask {
         });
         true
     }
+    fn load_words(&mut self) {
+        if let Some(words) = self.unsent.load(&self.folder) {
+            self.words = words;
+        }
+    }
+
+    /// 控えは返事が届くまで消さない。待つ間に落ちても、送った文から続けられる。
+    fn take_sent(&mut self) -> String {
+        self.unsent.changed(&self.words);
+        self.unsent.flush();
+        std::mem::take(&mut self.words)
+    }
+
+    fn keep_words(&mut self) {
+        let waiting = self
+            .job
+            .as_ref()
+            .filter(|j| !j.cancel.load(Ordering::Acquire))
+            .map_or("", |j| &j.sent);
+        self.unsent.changed(&join_words(waiting, &self.words));
+    }
+
+    fn answered(&mut self) {
+        self.unsent.changed(&self.words);
+        self.unsent.flush();
+    }
+
+    /// 返事が来なかった文を欄に戻す。待つ間に書いた次の文も残す。
+    fn put_back(&mut self, sent: String) {
+        self.words = join_words(&sent, &self.words);
+        self.answered();
+    }
+
     fn send(&mut self, provider: Box<dyn Provider + Send>) {
         let pending = self.pending.as_ref().unwrap();
         let path = pending.archive.clone();
@@ -354,10 +558,9 @@ impl Ask {
         let (send, events) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         self.job = Some(Job {
+            sent: self.take_sent(),
             events,
             cancel: cancel.clone(),
-            start: Instant::now(),
-            activity: "Codex に頼んでいます",
             arrived: 0,
         });
         std::thread::spawn(move || {
@@ -375,24 +578,23 @@ impl Ask {
         if let Some(j) = &self.job {
             ui.spinner();
             let stopping = j.cancel.load(Ordering::Acquire);
-            let mut words = format!(
-                "{}　{}秒",
-                if stopping {
-                    "やめています"
-                } else {
-                    j.activity
-                },
-                j.start.elapsed().as_secs()
-            );
             if j.arrived > 0 {
-                words.push_str(&format!("　変更{}つ", j.arrived));
+                ui.label(format!("変更{}つ", j.arrived));
             }
-            ui.label(words);
             if ui
-                .add_enabled(!stopping, Button::new("依頼をやめる"))
+                .add_enabled(
+                    !stopping,
+                    Button::new(if stopping {
+                        "中止中"
+                    } else {
+                        "依頼をやめる"
+                    }),
+                )
                 .clicked()
             {
                 j.cancel.store(true, Ordering::Release);
+                let sent = j.sent.clone();
+                self.put_back(sent);
             }
         }
     }
@@ -407,7 +609,6 @@ impl Ask {
         loop {
             match j.events.try_recv() {
                 Ok(Event::Progress(p)) => {
-                    j.activity = p.activity;
                     if let Some(t) = p.received.or(p.part)
                         && t != self.answer
                     {
@@ -418,13 +619,14 @@ impl Ask {
                 Err(mpsc::TryRecvError::Empty) => return,
                 done => {
                     let cancelled = j.cancel.load(Ordering::Acquire);
-                    self.job = None;
+                    let sent = self.job.take().unwrap().sent;
                     let path = self.pending.as_ref().unwrap().archive.clone();
                     if ai::has_reply(&path) {
                         self.history.push(path);
                     }
                     match done {
                         Ok(Event::Done(Ok(a))) if !cancelled => {
+                            self.answered();
                             if self.mode != 0 && a.thread.is_some() {
                                 self.thread = a.thread;
                                 self.mode = 2;
@@ -433,10 +635,14 @@ impl Ask {
                             self.review(d);
                         }
                         _ => {
+                            if !cancelled {
+                                self.put_back(sent);
+                            }
                             let e = match done {
                                 Ok(Event::Done(Err(e))) => e,
                                 _ => ai::Failure::Cancelled,
                             };
+                            self.manual_fallback = true;
                             self.message = trouble(&e);
                             if let Some((n, whole)) = ai::arrived(&self.answer)
                                 && e != ai::Failure::Malformed

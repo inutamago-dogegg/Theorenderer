@@ -242,7 +242,7 @@ pub(super) fn show(d: &mut Doc, ctx: &egui::Context, dir: &Path) {
     let p = d.editor.project();
     let mut open = true;
     let width = (ctx.content_rect().width() - 48.).clamp(100., 360.);
-    let window = egui::Window::new("外部AIと接続")
+    let window = egui::Window::new("外部AIの接続設定")
         .open(&mut open)
         .collapsible(false)
         // 中身の大きさに合わせ、題の帯の幅と下の空きをそろえる。
@@ -275,10 +275,11 @@ pub(super) fn show(d: &mut Doc, ctx: &egui::Context, dir: &Path) {
                         panel.disconnect();
                     }
                 } else {
-                    ui.radio_value(&mut panel.whole, false, "選択した物だけ見せる");
-                    ui.radio_value(&mut panel.whole, true, "作品全体を見せる");
+                    ui.label("許可範囲");
+                    ui.radio_value(&mut panel.whole, false, "選んだ物だけ");
+                    ui.radio_value(&mut panel.whole, true, "作品全体");
                     ui.checkbox(&mut panel.allow, "AIによる案の追加を許可");
-                    if super::primary(ui, "この作品への接続を開始").clicked() {
+                    if super::primary(ui, "この作品をつなぐ").clicked() {
                         match Session::connect(dir, p, ctx.clone()) {
                             Ok(s) => {
                                 panel.session = Some(s);
@@ -428,7 +429,7 @@ impl Tool for Reader<'_> {
     fn message(error: &Error) -> String {
         match error {
             // 作品を開いていても、つないでいなければここへ来る。
-            Error::AppRequired => "アプリで作品を開き、「外部AIと接続」でつないでください",
+            Error::AppRequired => "アプリで作品を開き、「外部AIの接続設定」でつないでください",
             Error::Invalid { .. } => "入力を確認してください",
             Error::Unknown { .. } => "操作がありません",
             Error::Stale { .. } => "作品が変更されています",

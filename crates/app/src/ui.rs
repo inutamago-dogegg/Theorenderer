@@ -145,6 +145,7 @@ pub fn run() -> eframe::Result {
 fn style(ctx: &Context) {
     ctx.replace_widget_theme::<widget_style::ButtonStyle>(widgets::Controls);
     ctx.set_fonts(fonts::system());
+    ctx.add_glyph_rasterizer(fonts::copy_mark());
     ctx.set_theme(Theme::Light);
     let mut v = Visuals::light();
     v.panel_fill = PANEL;
@@ -1466,6 +1467,7 @@ impl Studio {
                         ui.label(message);
                     });
             }
+            d.sheet_window(ui.ctx());
             Panel::bottom("status")
                 .exact_size(30.)
                 .resizable(false)

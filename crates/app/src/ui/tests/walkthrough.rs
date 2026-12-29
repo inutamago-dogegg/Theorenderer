@@ -804,7 +804,7 @@ fn one_picture_roundtrip() {
         h.get_by_label("保持").rect().bottom() + 36.,
     );
     motion::drag(&mut h, middle, middle);
-    click(&mut h, "節目と姿勢");
+    click(&mut h, "キーとポーズ");
     click(&mut h, "節目にする");
     h.set_size(vec2(860., 600.));
     h.step();

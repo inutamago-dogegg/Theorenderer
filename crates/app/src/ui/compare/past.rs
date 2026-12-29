@@ -27,6 +27,7 @@ impl Worker {
         let (tx, jobs) = channel();
         let (out, rx) = channel();
         std::thread::spawn(move || {
+            theo_core::priority::background();
             let mut renderer = None;
             // 隣の形と同じ画素を使い回すため、最後に読んだ絵を持っておく。
             let mut held = None;

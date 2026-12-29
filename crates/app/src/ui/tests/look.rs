@@ -370,8 +370,8 @@ fn look_repair_unusable_reply() {
     let mut h = picture();
     click(&mut h, "AIに頼む");
     h.state_mut().doc.as_mut().unwrap().state.compare.ask.words = "帆の色を薄く".into();
-    scroll_click(&mut h, "送るものを選ぶ");
-    scroll_click(&mut h, "AIへの依頼文をコピー");
+    scroll_click(&mut h, "送る物を選ぶ");
+    scroll_click(&mut h, "依頼文をコピー");
     h.state_mut().doc.as_mut().unwrap().state.compare.ask.answer = "{".into();
     h.step();
     scroll_click(&mut h, "返事から案を作る");

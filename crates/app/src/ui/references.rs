@@ -144,9 +144,7 @@ pub(super) fn register(r: &mut Registry) {
         key: Some(KeyboardShortcut::new(Modifiers::NONE, Key::F2)),
         run: |d| {
             let s = &mut d.state.references;
-            if s.reading.is_none()
-                && s.rename.is_none()
-                && !s.search.comparing()
+            if s.can_rename(d.editor.project())
                 && let Some(id) = s.current
                 && let Ok(i) = d.editor.project().item(id)
                 && !storage::clips::missing(i)
@@ -162,6 +160,50 @@ pub(super) fn register(r: &mut Registry) {
         key: Some(KeyboardShortcut::new(Modifiers::NONE, Key::Num2)),
         run: toggle,
     });
+}
+impl State {
+    pub(super) fn can_rename(&self, p: &Project) -> bool {
+        self.reading.is_none()
+            && self.rename.is_none()
+            && !self.search.comparing()
+            && self
+                .current
+                .is_some_and(|id| p.item(id).is_ok_and(|i| !storage::clips::missing(i)))
+    }
+    fn visibility(&mut self, id: String, show: bool) {
+        self.pending.push_back(media::visibility(id, show));
+    }
+}
+const HIDE: &str = "棚から隠す";
+const RESTORE: &str = "棚に戻す";
+pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
+    if d.screen_id() != "references" {
+        return;
+    }
+    let s = &d.state.references;
+    find::search_choices(out);
+    if let Some(Ok(list)) = &s.shelf {
+        for item in &list.items {
+            let title = item
+                .title
+                .as_deref()
+                .filter(|v| !v.is_empty())
+                .unwrap_or("名前のない資料");
+            let show = item.removed;
+            let id = item.id.clone();
+            out.run(
+                &format!("{}　{}", if show { RESTORE } else { HIDE }, title),
+                "資料 shelf",
+                move |d| d.state.references.visibility(id, show),
+            );
+        }
+    }
+    if s.reading.is_none() && s.current.is_some() && s.frame.is_some() {
+        if let Some(i) = s.current.and_then(|id| d.editor.project().item(id).ok()) {
+            board::search_choices(s, i, out);
+        }
+        study::search_choices(s, out);
+    }
 }
 pub(super) fn escape(d: &mut Doc) {
     let s = &mut d.state.references;
@@ -231,6 +273,7 @@ pub(super) struct State {
     word_session: u64,
     #[cfg(test)]
     pub(super) picture_rect: Option<Rect>,
+    pub(super) side_rect: Option<Rect>,
     retry_note: bool,
     failed_notes: std::collections::BTreeSet<KeyId>,
     current: Option<KeyId>,
@@ -471,46 +514,85 @@ impl Draft {
         draft
     }
 }
-fn side(d: &mut Doc, ui: &mut Ui) {
-    let mut s = std::mem::take(&mut d.state.references);
+pub(super) fn has_preview(d: &Doc) -> bool {
+    d.state.references.reading.is_some()
+        || d.editor
+            .project()
+            .items(K::Reference)
+            .any(|i| !storage::clips::song::hidden(i))
+}
 
+pub(super) fn floating(d: &mut Doc, ui: &mut Ui, area: Rect) {
+    let mut s = std::mem::take(&mut d.state.references);
+    preview(d, &mut s, ui, area);
+    d.state.references = s;
+}
+
+fn preview(d: &Doc, s: &mut State, ui: &mut Ui, area: Rect) {
+    let items = d
+        .editor
+        .project()
+        .items(K::Reference)
+        .filter(|i| !storage::clips::song::hidden(i));
+    let title = if let Some(reading) = &s.reading {
+        reading.title()
+    } else if let Some(i) = items.min_by_key(|i| (Some(i.id) != s.current, order(i))) {
+        if Some(i.id) != s.current {
+            s.select(i.id);
+        }
+        s.play = false;
+        if storage::clips::song::clip(i).is_none() {
+            media::update(d, s, i, ui);
+            if let Some(pic) = &s.frame {
+                let size = pic.texture.resolution_vec2();
+                let scale = (area.width() / size.x).min(area.height() / size.y);
+                let rect = Rect::from_center_size(area.center(), size * scale);
+                ui.painter().image(
+                    pic.texture.id(),
+                    rect,
+                    Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                    Color32::WHITE,
+                );
+                s.side_rect = Some(rect.intersect(ui.clip_rect()));
+                return;
+            }
+        }
+        text(i, "name")
+    } else {
+        return;
+    };
+    s.side_rect = Some(area.intersect(ui.clip_rect()));
+    ui.scope_builder(
+        UiBuilder::new()
+            .max_rect(area)
+            .layout(Layout::centered_and_justified(Direction::LeftToRight)),
+        |ui| {
+            ui.add(Label::new(title).truncate().sense(Sense::hover()));
+        },
+    );
+}
+
+fn side(d: &mut Doc, ui: &mut Ui) {
+    let has_preview = has_preview(d);
+    let mut s = std::mem::take(&mut d.state.references);
     Frame::new().inner_margin(6).show(ui, |ui| {
+        if ui.button("大きく見る").clicked() {
+            d.visit("references")
+        }
+        if has_preview {
+            let (area, hit) = ui.allocate_exact_size(
+                vec2(
+                    ui.available_width(),
+                    (ui.available_height() - 36.).clamp(36., 124.),
+                ),
+                Sense::click(),
+            );
+            preview(d, &mut s, ui, area);
+            if hit.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                d.visit("references");
+            }
+        }
         ScrollArea::vertical().show(ui, |ui| {
-            if ui.button("大きく見る").clicked() {
-                d.visit("references")
-            }
-            let items = refs(d);
-            if s.reading.is_none()
-                && let Some(i) = items
-                    .iter()
-                    .find(|i| Some(i.id) == s.current)
-                    .or(items.first())
-            {
-                if Some(i.id) != s.current {
-                    s.select(i.id)
-                }
-                s.play = false;
-                if storage::clips::song::clip(i).is_none() {
-                    media::update(d, &mut s, i, ui);
-                    if !s.search.comparing() {
-                        let (area, hit) = ui
-                            .allocate_exact_size(vec2(ui.available_width(), 124.), Sense::click());
-                        if let Some(pic) = &s.frame {
-                            let size = pic.texture.resolution_vec2();
-                            let scale = (area.width() / size.x).min(area.height() / size.y);
-                            ui.painter().image(
-                                pic.texture.id(),
-                                Rect::from_center_size(area.center(), size * scale),
-                                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-                                Color32::WHITE,
-                            );
-                            if hit.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                                d.visit("references");
-                            }
-                        }
-                    }
-                }
-            }
             library(d, &mut s, ui, false, true);
         });
     });
@@ -1078,7 +1160,7 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
         {
             shown.insert(id.clone());
             hit.context_menu(|ui| {
-                if ui.button("棚から隠す").clicked() {
+                if ui.button(HIDE).clicked() {
                     s.pending.push_back(media::visibility(id, false));
                     ui.close();
                 }
@@ -1172,15 +1254,13 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                         if let Some(V::Time(t)) = n.values.get("start") {
                             label.push_str(&format!("　{:.3} 秒", t.seconds()));
                         }
-                        if expanded
+                        let editing = expanded
                             && s.writing
                             && s.draft.source == Some(n.id)
                             && !s.search.comparing()
                             && song.is_none()
-                            && s.draft.memo == text(n, "memo")
-                        {
-                            label.insert_str(0, "選択中　");
-                        } else if !text(n, "memo").is_empty() {
+                            && s.draft.memo == text(n, "memo");
+                        if !editing && !text(n, "memo").is_empty() {
                             label.push('　');
                             label.push_str(text(n, "memo"));
                         }
@@ -1188,11 +1268,17 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                             let [r, g, b, _] = c.map(|x| (x * 255.).round() as u8);
                             ui.colored_label(Color32::from_rgb(r, g, b), "■");
                         }
-                        ui.add(
+                        let spoken = editing.then(|| format!("選択中　{label}"));
+                        let record = ui.add(
                             Button::new(label)
                                 .selected(s.draft.source == Some(n.id))
                                 .wrap(),
-                        )
+                        );
+                        if let Some(name) = spoken {
+                            ui.ctx()
+                                .accesskit_node_builder(record.id, |n| n.set_label(name));
+                        }
+                        record
                     })
                     .inner;
                 #[cfg(feature = "replay")]
@@ -1618,11 +1704,7 @@ fn shared(
         }
         response.context_menu(|ui| {
             if ui
-                .button(if item.removed {
-                    "棚に戻す"
-                } else {
-                    "棚から隠す"
-                })
+                .button(if item.removed { RESTORE } else { HIDE })
                 .clicked()
             {
                 s.pending

@@ -2,8 +2,82 @@ use super::*;
 use render::scene::surface;
 use theo_core::{Id as Obj, Item};
 
+const DETAILS: [(&str, bool); 2] = [("錆を描く", false), ("番号を描く", true)];
+const TOOLS: [(&str, &str); 2] = [("surface", "立体に描く"), ("pin", "目印を置く")];
+const REATTACH: &str = "付け直す";
 impl Doc {
-    pub(in crate::ui) fn start_part_drawing(&mut self, mode: &'static str) {
+    pub(in crate::ui) fn part_choices(&self, out: &mut commands::Choices) {
+        let p = self.displayed();
+        let layer = &p.layers()[self.selected_index()];
+        let base = geo::base(p, layer);
+        if self.can_reattach() {
+            out.selected(REATTACH, "立体に描いた絵 reattach", |d| {
+                d.start_part_drawing("reattach")
+            });
+        }
+        if p.layers_in(layer.stage)
+            .any(|l| l.content == Content::Scene3D)
+        {
+            for (mode, label) in TOOLS {
+                out.run(label, mode, move |d| d.start_part_drawing(mode));
+            }
+        }
+        let mut parts = vec![];
+        for l in p
+            .layers_in(layer.stage)
+            .filter(|l| l.values.contains_key("mechanism"))
+        {
+            let id = l.uid();
+            parts.push(id);
+            out.run(&format!("部品　{}", l.name), "part", move |d| {
+                d.editor.workspace().selected = id.1;
+                d.reveal = true;
+            });
+        }
+        if base.values.contains_key("mechanism") {
+            let target = base.uid();
+            for (name, vector) in DETAILS {
+                out.selected(name, "部品", move |d| d.add_detail(target, vector));
+            }
+            out.edit("開度", "部品 かいど opening", move |d, ui, focus| {
+                let Ok(base) = d.displayed().layer(target) else {
+                    return;
+                };
+                let mut v = base
+                    .values
+                    .get("opening")
+                    .and_then(|v| v.number().ok())
+                    .unwrap_or(0.);
+                ui.label("開度");
+                let r = ui.add(
+                    DragValue::new(&mut v)
+                        .range(0.0..=100.)
+                        .suffix("%")
+                        .update_while_editing(false),
+                );
+                if focus {
+                    r.request_focus()
+                }
+                if r.changed() {
+                    d.apply_ops(
+                        parts
+                            .iter()
+                            .map(|id| Op::Set(id.at("opening"), Value::Number(v)))
+                            .collect(),
+                    );
+                }
+            });
+            if layer.uid() != target {
+                let id = layer.uid();
+                let spill = layer.values.get("spill") == Some(&Value::Bool(true));
+                out.selected("はみ出し可", "部品 spill", move |d| {
+                    d.apply_ops(vec![Op::Set(id.at("spill"), Value::Bool(!spill))])
+                });
+            }
+        }
+    }
+
+    fn start_part_drawing(&mut self, mode: &'static str) {
         self.finish_field_change();
         self.state.screen = Some("canvas");
         self.draw_tool(mode);
@@ -17,7 +91,7 @@ impl Doc {
             .any(|l| l.content == Content::Scene3D);
         if base.values.contains_key("mechanism") {
             let target = base.uid();
-            for (name, vector) in [("錆を描く", false), ("番号を描く", true)] {
+            for (name, vector) in DETAILS {
                 if ui.button(name).clicked() {
                     self.add_detail(target, vector);
                     ui.close();
@@ -25,7 +99,7 @@ impl Doc {
             }
         }
         if scene {
-            for (mode, label) in [("surface", "立体に描く"), ("pin", "目印を置く")] {
+            for (mode, label) in TOOLS {
                 if ui.choice(self.state.drawing.mode == mode, label).clicked() {
                     self.start_part_drawing(mode);
                     ui.close();
@@ -33,7 +107,7 @@ impl Doc {
             }
         }
     }
-    pub(in crate::ui) fn can_reattach(&self) -> bool {
+    fn can_reattach(&self) -> bool {
         let p = self.displayed();
         let l = &p.layers()[self.selected_index()];
         let attached = p
@@ -43,7 +117,7 @@ impl Doc {
         attached && scene
     }
     pub(in crate::ui) fn reattach_button(&mut self, ui: &mut Ui) {
-        if self.can_reattach() && ui.button("付け直す").clicked() {
+        if self.can_reattach() && ui.button(REATTACH).clicked() {
             self.start_part_drawing("reattach");
             ui.close();
         }
