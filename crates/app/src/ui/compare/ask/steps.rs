@@ -113,7 +113,8 @@ impl Ask {
             if let Some(request) = sent.rebuild(d.editor.project()) {
                 list.request = Some(Arc::new(request));
             } else {
-                self.message = "舞台か内容が変わりました。今の絵でもう一度頼んでください。".into();
+                self.message =
+                    "キャンバスか内容が変わりました。今の絵でもう一度頼んでください。".into();
                 list.sent = None;
             }
         }

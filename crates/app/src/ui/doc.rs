@@ -90,6 +90,7 @@ fn initial() -> DockState<Tab> {
 }
 pub(super) struct Doc {
     stage_form: Option<stages::Form>,
+    stage_start: usize,
     stage_motion: std::collections::BTreeMap<theo_core::Id, motion::State>,
     pub(super) outside: outside::Panel,
     pub path: PathBuf,
@@ -185,6 +186,7 @@ impl Doc {
                 .unwrap_or_else(initial);
         let mut doc = Self {
             stage_form: None,
+            stage_start: 0,
             stage_motion: Default::default(),
             export: Default::default(),
             jobs: vec![],
@@ -378,6 +380,8 @@ impl Doc {
     }
     pub fn history(&mut self, undo: bool) {
         let before = self.editor.project().selected_stage();
+        let old_size = self.editor.project().size();
+        let old_duration = self.editor.project().stage_duration(before);
         if undo && self.past.cancel() {
             return;
         }
@@ -397,6 +401,10 @@ impl Doc {
         }
         if before != self.editor.project().selected_stage() {
             self.stage_changed(before);
+        } else if old_size != self.editor.project().size()
+            || old_duration != self.editor.project().stage_duration(before)
+        {
+            self.export.stage_changed();
         }
         self.stage_form = None;
         let p = self.editor.project();
@@ -782,7 +790,6 @@ impl Doc {
         self.refresh = true;
     }
     pub fn body(&mut self, ui: &mut Ui) {
-        self.stage_window(ui.ctx());
         self.state.references.side_rect = None;
         references::poll(self, ui);
         if matches!(self.screen_id(), "compare" | "past") {
@@ -1848,7 +1855,6 @@ impl Doc {
         {
             self.fit();
         }
-        self.stage_menu(ui);
         self.pane_menu(ui);
         self.state.compare.view.menu(ui, self.state.motion.open);
         scene::add_menu(self, ui);
@@ -1861,6 +1867,7 @@ impl Doc {
             return;
         }
         if !self.solo && matches!(self.screen_id(), "canvas" | "scene") {
+            self.stage_menu(ui);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.;
                 ui.spacing_mut().button_padding.x = TAB_PAD;

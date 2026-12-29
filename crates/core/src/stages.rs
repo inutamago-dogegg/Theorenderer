@@ -34,7 +34,7 @@ impl Project {
                 _ => None,
             })
             .map(str::to_owned)
-            .unwrap_or_else(|| format!("舞台 {}", id.1))
+            .unwrap_or_else(|| format!("キャンバス {}", id.1))
     }
     pub fn stage_size(&self, id: Id) -> (u32, u32) {
         self.item(id)
@@ -191,7 +191,7 @@ impl Editor {
         let mut p = self.project.clone();
         let s = p.selected_stage();
         if name.trim().is_empty() {
-            return Err("舞台の名前を入力してください。");
+            return Err("キャンバスの名前を入力してください。");
         }
         ensure(seconds.is_finite() && seconds > 0.)?;
         if size != p.size() {
@@ -208,18 +208,26 @@ impl Editor {
         self.commit_stage(p)
     }
     pub fn move_stage(&mut self, up: bool) -> Checked<()> {
-        let mut p = self.project.clone();
-        let mut ids = p.stage_ids();
-        let i = ids
-            .iter()
-            .position(|s| *s == p.selected_stage())
-            .ok_or(MISSING)?;
+        let ids = self.project.stage_ids();
+        let current = self.project.selected_stage();
+        let i = ids.iter().position(|s| *s == current).ok_or(MISSING)?;
         let j = if up {
             i.saturating_sub(1)
         } else {
             (i + 1).min(ids.len() - 1)
         };
-        ids.swap(i, j);
+        self.move_stage_to(current, ids[j])
+    }
+    pub fn move_stage_to(&mut self, source: Id, target: Id) -> Checked<()> {
+        let mut ids = self.project.stage_ids();
+        let index = |id| ids.iter().position(|s| *s == id).ok_or(MISSING);
+        let (i, j) = (index(source)?, index(target)?);
+        if i == j {
+            return Ok(());
+        }
+        ids.remove(i);
+        ids.insert(j, source);
+        let mut p = self.project.clone();
         for (n, id) in ids.into_iter().enumerate() {
             p.item_mut(id)?.order = n as i64;
         }
@@ -315,7 +323,7 @@ impl Editor {
         let p = self.project();
         let host = p.selected_stage();
         if !p.can_place_stage(host, source) {
-            return Err("この舞台を含む絵は置けません。");
+            return Err("このキャンバスを含む絵は置けません。");
         }
         let mut l = Layer::screen(p.next, host, p.stage_name(source), Content::Image);
         l.extra.insert("sourceStage".into(), source.1.into());
@@ -334,7 +342,7 @@ impl Editor {
         let mut p = self.project.clone();
         let s = p.selected_stage();
         let others: Vec<_> = p.stage_ids().into_iter().filter(|&id| id != s).collect();
-        let &next = others.first().ok_or("最後の舞台は削除できません。")?;
+        let &next = others.first().ok_or("最後のキャンバスは削除できません。")?;
         let mut removed = BTreeSet::from([s]);
         p.layers.retain(|l| {
             if l.stage == s || l.stage_source() == Some(s) {
@@ -415,6 +423,18 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn one_undo_restores_the_order_after_moving_across_several_canvases() {
+        let mut e = Editor::new(Project::new("並び".into(), 32, 24).unwrap());
+        let middle = e.add_stage(false, vec![]).unwrap();
+        let last = e.add_stage(false, vec![]).unwrap();
+        e.move_stage_to(FIRST, last).unwrap();
+        assert_eq!(e.project().stage_ids(), [middle, last, FIRST]);
+        assert_eq!(e.project().selected_stage(), last);
+        e.undo();
+        assert_eq!(e.project().stage_ids(), [FIRST, middle, last]);
+    }
+
     #[test]
     fn revisit_independent_stage_after_saving_and_undo_its_deletion() {
         let mut e = Editor::new(Project::new("短い線".into(), 32, 24).unwrap());

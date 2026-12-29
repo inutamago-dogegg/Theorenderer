@@ -36,7 +36,7 @@ pub(super) fn operations() -> Vec<Operation> {
         ),
         op(
             "inspect_selection",
-            "今の舞台、時刻、選んだ物と直接参照する物を確認します。",
+            "今のキャンバス、時刻、選んだ物と直接参照する物を確認します。",
             json!({"type":"object","properties":{"offset":{"type":"integer","minimum":0}},"additionalProperties":false}),
         ),
         op(

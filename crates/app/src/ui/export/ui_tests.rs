@@ -249,17 +249,44 @@ fn draw_on_blank_stage_place_it_on_another_and_export_the_visible_picture() {
     let source = doc(&h).editor.project().clone();
     let expected = render::Renderer::new().unwrap().frame(&source, 0.).unwrap();
     assert!(expected.as_chunks::<4>().0.iter().any(|px| px[3] > 0));
-    click(&mut h, "パネル");
-    click(&mut h, "舞台の管理");
-    click(&mut h, "舞台を追加");
+    assert!(h.query_by_label("キャンバス 1").is_none());
+    click(&mut h, "キャンバスの幅");
+    h.event(Event::Text("1".into()));
+    h.step();
+    assert_eq!(doc(&h).editor.project().size(), (160, 100));
+    h.event(Event::Text("92".into()));
+    key(&mut h, Key::Enter);
+    assert_eq!(doc(&h).editor.project().size(), (192, 100));
+    ctrl(&mut h, Key::Z);
+    assert_eq!(doc(&h).editor.project().size(), source.size());
+    click(&mut h, "キャンバスの高さ");
+    h.event(Event::Text("50".into()));
+    h.step();
+    key(&mut h, Key::Escape);
+    assert_eq!(doc(&h).editor.project().size(), source.size());
+    click(&mut h, "キャンバスを追加");
     assert_ne!(doc(&h).editor.project().selected_stage(), theo_core::FIRST);
-    let place = "舞台 1をレイヤーとして置く";
+    click(&mut h, "キャンバスの長さ");
+    h.event(Event::Text("3".into()));
+    h.step();
+    click(&mut h, "キャンバスの幅");
+    let p = doc(&h).editor.project();
+    assert_eq!(p.stage_duration(p.selected_stage()), 3.);
+    key(&mut h, Key::Escape);
+    let place = "キャンバス 1";
     for size in [wide, vec2(860., 600.)] {
         h.set_size(size);
         h.hover_at(pos2(4., 4.));
         h.step();
         let bounds = Rect::from_min_size(Pos2::ZERO, size);
-        settle(&mut h, place, bounds, |h| h.get_by_label(place).rect());
+        for label in [
+            place,
+            "キャンバス 2",
+            "キャンバスの長さ",
+            "作品を縦長にする",
+        ] {
+            settle(&mut h, label, bounds, |h| h.get_by_label(label).rect());
+        }
         drain(&h);
         h.render()
             .unwrap()
@@ -267,8 +294,12 @@ fn draw_on_blank_stage_place_it_on_another_and_export_the_visible_picture() {
             .unwrap();
     }
     h.set_size(wide);
-    h.run_steps(6);
-    click(&mut h, place);
+    settle(&mut h, place, Rect::from_min_size(Pos2::ZERO, wide), |h| {
+        h.get_by_label(place).rect()
+    });
+    h.get_by_label(place).click_secondary();
+    h.run_steps(4);
+    click(&mut h, "レイヤーとして置く");
     click(&mut h, "最後の絵で止める");
     let p = doc(&h).editor.project();
     assert!(
@@ -276,7 +307,7 @@ fn draw_on_blank_stage_place_it_on_another_and_export_the_visible_picture() {
             .any(|l| l.stage_source() == Some(theo_core::FIRST))
     );
     click(&mut h, "書き出す");
-    assert!(h.query_all_by_label("舞台 2").next().is_some());
+    assert!(h.query_all_by_label("キャンバス 2").next().is_some());
     click(&mut h, "書き出す");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().export.label() == "書き出し完了"
@@ -284,4 +315,31 @@ fn draw_on_blank_stage_place_it_on_another_and_export_the_visible_picture() {
     let pixels = image::open(exported_still(&dir)).unwrap().into_rgba8();
     assert_eq!(pixels.dimensions(), source.size());
     assert!(pixels.as_raw() == &expected);
+}
+
+#[test]
+fn many_canvases_keep_the_current_tab_and_drawing_controls_in_reach() {
+    let mut h = ready();
+    h.set_size(vec2(860., 600.));
+    let bounds = Rect::from_min_size(Pos2::ZERO, vec2(860., 600.));
+    settle(&mut h, "キャンバスを追加", bounds, |h| {
+        h.get_by_label("キャンバスを追加").rect()
+    });
+    for _ in 0..10 {
+        click(&mut h, "キャンバスを追加");
+    }
+    let p = doc(&h).editor.project();
+    let current = p.stage_name(p.selected_stage());
+    for label in [
+        current.as_str(),
+        "キャンバス一覧",
+        "キャンバスの長さ",
+        "作品を縦長にする",
+    ] {
+        settle(&mut h, label, bounds, |h| h.get_by_label(label).rect());
+    }
+    click(&mut h, "キャンバス一覧");
+    click(&mut h, "キャンバス 1");
+    assert_eq!(doc(&h).editor.project().selected_stage(), theo_core::FIRST);
+    assert!(bounds.contains_rect(h.get_by_label("キャンバス 1").rect()));
 }
