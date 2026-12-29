@@ -406,7 +406,7 @@ impl Studio {
                     row.words.join(" "),
                     match id {
                         "compare.discard" => "案を削除",
-                        "compare.menu" => "捨てる 写しを作る 案の名前を変更",
+                        "compare.menu" => "捨てる 先頭に固定 写しを作る 案の名前を変更",
                         "references.add" => "画像・動画・曲を選ぶ",
                         "undo" => "取消 戻る",
                         "redo" => "やり直し",

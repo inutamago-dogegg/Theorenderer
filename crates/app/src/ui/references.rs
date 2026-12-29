@@ -702,10 +702,7 @@ fn notes(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
                 }
             });
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(!s.draft.points.is_empty(), Button::new("囲みを外す"))
-                .clicked()
-            {
+            if !s.draft.points.is_empty() && ui.button("囲みを外す").clicked() {
                 s.draft.points.clear();
                 s.draft.color = None;
             }
@@ -761,7 +758,7 @@ fn notes(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
 fn related(ui: &mut Ui, s: &mut State, id: KeyId) {
     ui.horizontal_wrapped(|ui| {
         for (label, opposite) in [("似た資料", false), ("反対の資料", true)] {
-            let button = ui.small_button(label);
+            let button = ui.button(label);
             #[cfg(feature = "replay")]
             replay::mark(label, &button);
             if button.clicked() {
