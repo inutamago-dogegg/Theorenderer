@@ -1330,7 +1330,7 @@ fn vertical_title_keeps_the_selected_word_through_insertion_move_and_export() {
             let pair = h.get_by_label("縦中横");
             assert!(Rect::from_min_size(Pos2::ZERO, size).contains_rect(pair.rect()));
             pair.click();
-            h.step();
+            h.run_steps(3);
             let s = Settings::read(&doc(&h).displayed().layers()[0].values).unwrap();
             assert_eq!(s.latin, Latin::Pair);
             assert_eq!(s.text(), "のうみべ");

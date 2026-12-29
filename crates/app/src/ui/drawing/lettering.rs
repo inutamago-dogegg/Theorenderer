@@ -833,17 +833,14 @@ impl Doc {
             let widget = eframe::egui::Id::unique(("type_on_art", id));
             let mut input = TextEdit::load_state(ui.ctx(), widget).unwrap_or_default();
             // 変換中に書式を押しても、未確定の文字と変換範囲を保つ。
-            if self.composing
+            let formatting = self.composing
                 && state.settings_rect.is_some_and(|rect| {
                     ui.input(|i| {
                         i.focused
                             && (i.pointer.primary_down() || i.pointer.primary_released())
                             && i.pointer.interact_pos().is_some_and(|p| rect.contains(p))
                     })
-                })
-            {
-                ui.memory_mut(|m| m.request_focus(widget));
-            }
+                });
             if state.focus {
                 state.range = None;
                 input.clear_undoer();
@@ -937,6 +934,13 @@ impl Doc {
             let finish = std::mem::take(&mut state.finish);
             let save = std::mem::take(&mut state.save);
             let rect = Rect::from_min_size(at, vec2(96., 28.));
+            // 入力欄の外を押すと変換が終わるので、書式を押す間だけ入力先を手放さない。
+            let release = ui.options(|o| o.input_options.surrender_focus_on);
+            if formatting {
+                ui.options_mut(|o| {
+                    o.input_options.surrender_focus_on = eframe::egui::SurrenderFocusOn::Never
+                });
+            }
             let output = ui
                 .scope_builder(UiBuilder::new().max_rect(rect), |ui| {
                     ui.set_clip_rect(Rect::NOTHING);
@@ -947,6 +951,7 @@ impl Doc {
                         .show(ui)
                 })
                 .inner;
+            ui.options_mut(|o| o.input_options.surrender_focus_on = release);
             if state.focus
                 || selecting
                 || (state.pending.is_some()
