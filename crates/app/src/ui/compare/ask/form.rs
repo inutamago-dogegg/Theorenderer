@@ -2,6 +2,7 @@ use super::*;
 use eframe::egui;
 
 mod sheet;
+const SEND: egui::KeyboardShortcut = egui::KeyboardShortcut::new(Modifiers::COMMAND, Key::Enter);
 const PREVIEW_FAILED: &str = "絵の準備に失敗しました。";
 type Shot = (Vec<u8>, ColorImage, String);
 #[derive(Default)]
@@ -310,7 +311,8 @@ impl Ask {
             }))
         }
     }
-    fn words_input(&mut self, ui: &mut Ui) {
+    /// 頼み文の欄。Ctrl+Enterで送るよう押されたら真を返す。
+    fn words_input(&mut self, ui: &mut Ui) -> bool {
         let question = if self.thread.is_some() && self.mode == 2 {
             "もう少しどうしたい？"
         } else {
@@ -324,10 +326,15 @@ impl Ask {
                 }
             }
         });
+        let id = Id::unique("ask-words");
+        let send = self.job.is_none()
+            && !self.unsent.composing
+            && ui.memory(|m| m.has_focus(id))
+            && ui.input_mut(|i| i.consume_shortcut(&SEND));
         let input = ui
             .add(
                 TextEdit::multiline(&mut self.words)
-                    .id(Id::unique("ask-words"))
+                    .id(id)
                     .background_color(Color32::WHITE)
                     .frame(
                         Frame::new()
@@ -349,6 +356,7 @@ impl Ask {
         if input.changed() && !self.unsent.composing {
             self.keep_words();
         }
+        send
     }
 
     pub(super) fn form(&mut self, d: &mut Doc, ui: &mut Ui) {
@@ -559,7 +567,7 @@ impl Ask {
                 self.options = true;
             }
         }
-        self.words_input(ui);
+        let by_key = self.words_input(ui);
         let missing =
             selection.is_empty() || (d.screen_id() == "scene" && d.state.selection.is_empty());
         let enabled = (self.whole || !missing)
@@ -574,11 +582,13 @@ impl Ask {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.add_enabled_ui(enabled, |ui| primary(ui, "Codex に頼む"))
                         .inner
+                        .on_hover_text(ui.ctx().format_shortcut(&SEND))
                         .clicked()
                 })
                 .inner
             })
-            .inner;
+            .inner
+            || by_key && enabled;
         let mut notes = p
             .items(Kind::Note)
             .filter_map(|note| {
