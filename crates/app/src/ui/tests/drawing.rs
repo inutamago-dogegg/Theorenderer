@@ -1212,7 +1212,33 @@ fn drawing_brush_edges() {
 
 #[test]
 fn vertical_title_keeps_the_selected_word_through_insertion_move_and_export() {
-    use theo_core::typography::Settings;
+    use theo_core::typography::{Latin, Settings};
+
+    fn selected(h: &H) {
+        assert_eq!(doc(h).selected_letters(), Some([1., 3.]));
+    }
+    fn settings(h: &H) -> Settings {
+        selected(h);
+        let s = Settings::read(&doc(h).editor.project().layers()[0].values).unwrap();
+        assert_eq!(s.text(), "の海辺");
+        assert!(s.spans.iter().all(|s| s.range == (1..3)));
+        s
+    }
+    fn press(h: &mut H, label: &str) {
+        // 値の前に同名の見出しがある。
+        h.query_all_by_label(label).last().unwrap().scroll_to_me();
+        let _ = h.run_ok();
+        h.query_all_by_label(label).last().unwrap().click();
+        h.step();
+        selected(h);
+    }
+    fn enter(h: &mut H, label: &str, value: &str) {
+        press(h, label);
+        h.event(Event::Text(value.into()));
+        h.step();
+        key(h, Key::Enter);
+        selected(h);
+    }
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/typography");
     fs::create_dir_all(&dir).unwrap();
 
@@ -1274,7 +1300,20 @@ fn vertical_title_keeps_the_selected_word_through_insertion_move_and_export() {
             .save(dir.join(format!("ime-{name}.png")))
             .unwrap();
         if name == "narrow" {
-            assert!(h.get_by_label("縦中横").rect().is_positive());
+            let pair = h.get_by_label("縦中横");
+            assert!(Rect::from_min_size(Pos2::ZERO, size).contains_rect(pair.rect()));
+            pair.click();
+            h.step();
+            let s = Settings::read(&doc(&h).displayed().layers()[0].values).unwrap();
+            assert_eq!(s.latin, Latin::Pair);
+            assert_eq!(s.text(), "のうみべ");
+            assert!(doc(&h).editing_letters());
+            h.event(Event::Ime(ImeEvent::Commit("の海辺".into())));
+            h.step();
+            assert_eq!(
+                doc(&h).displayed().layers()[0].values["text"],
+                Value::Text("の海辺".into())
+            );
             continue;
         }
         h.event(Event::Ime(ImeEvent::Commit("の海辺".into())));
@@ -1289,12 +1328,83 @@ fn vertical_title_keeps_the_selected_word_through_insertion_move_and_export() {
             h.step();
         }
         ctrl(&mut h, Key::Enter);
-        h.state_mut()
-            .doc
-            .as_mut()
-            .unwrap()
-            .style_selected_title(72., [0.85, 0.12, 0.08, 1.]);
+        selected(&h);
+        press(&mut h, "横書き");
+        assert_eq!(
+            doc(&h).editor.project().layers()[0].values["vertical"],
+            Value::Bool(false)
+        );
+        press(&mut h, "縦書き");
+        assert_eq!(
+            doc(&h).editor.project().layers()[0].values["vertical"],
+            Value::Bool(true)
+        );
+        for (label, direction) in [
+            ("寝かせる", Latin::Sideways),
+            ("縦中横", Latin::Pair),
+            ("立てる", Latin::Upright),
+        ] {
+            press(&mut h, label);
+            assert_eq!(settings(&h).latin, direction);
+        }
+        let font = render::lettering::fonts()
+            .find(|name| *name != render::lettering::fallback() && !name.ends_with(".ttc"))
+            .expect("別の書体");
+        press(&mut h, "文字の書体");
         h.step();
+        press(&mut h, font);
+        assert!(
+            settings(&h)
+                .spans
+                .iter()
+                .any(|s| s.style.font.as_deref() == Some(font))
+        );
+        press(&mut h, "太字");
+        assert!(
+            settings(&h)
+                .spans
+                .iter()
+                .any(|s| s.style.bold == Some(true))
+        );
+        enter(&mut h, "字間", "6");
+        assert!(
+            settings(&h)
+                .spans
+                .iter()
+                .any(|s| s.style.tracking == Some(6.))
+        );
+        press(&mut h, "ふりがなの入力");
+        h.event(Event::Ime(ImeEvent::Preedit {
+            text: "うみべ".into(),
+            active_range_chars: Some(0..3),
+        }));
+        h.step();
+        h.event(Event::Ime(ImeEvent::Commit("うみべ".into())));
+        h.step();
+        assert!(
+            settings(&h)
+                .spans
+                .iter()
+                .any(|s| s.style.ruby.as_deref() == Some("うみべ"))
+        );
+        press(&mut h, "全体と同じに戻す");
+        assert!(settings(&h).spans.is_empty());
+        enter(&mut h, "大きさ", "72");
+        assert!(settings(&h).spans.iter().any(|s| s.style.size == Some(72.)));
+        press(&mut h, "塗りの色");
+        h.step();
+        enter(&mut h, "R", "217");
+        assert!(
+            settings(&h)
+                .spans
+                .iter()
+                .any(|s| s.style.color == Some([217, 44, 62, 255]))
+        );
+        if h.query_by_label("R").is_some() {
+            h.get_by_label("塗りの色").click();
+            h.step();
+        }
+        selected(&h);
         scroll_click(&mut h, "文字を打ち替える");
         key(&mut h, Key::Home);
         h.event(Event::Text("夏".into()));
@@ -1336,6 +1446,25 @@ fn vertical_title_keeps_the_selected_word_through_insertion_move_and_export() {
             });
             assert_eq!(red, i >= 2);
         }
+        let ws = &doc(&h).editor.project().workspace;
+        let scale = ws.zoom / h.ctx.pixels_per_point();
+        let image = Rect::from_center_size(
+            doc(&h).rect.center() + Vec2::from(ws.pan),
+            Vec2::splat(480. * scale),
+        );
+        let layer = &doc(&h).editor.project().layers()[0];
+        let bounds = render::lettering::letter_boxes(&layer.values, (480, 480))
+            .into_iter()
+            .map(|[x, y, w, h]| {
+                Rect::from_min_size(image.min + vec2(x, y) * scale, vec2(w, h) * scale)
+            })
+            .fold(Rect::NOTHING, Rect::union);
+        let edge = bounds.center_bottom();
+        p0::drag(&mut h, edge, edge - vec2(0., 100. * scale));
+        let layer = &doc(&h).editor.project().layers()[0];
+        assert!(Settings::read(&layer.values).unwrap().wrap > 0);
+        let wrapped = render::lettering::letter_boxes(&layer.values, (480, 480));
+        assert!(wrapped[3][0] < wrapped[0][0]);
     }
 }
 
