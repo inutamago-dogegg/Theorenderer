@@ -697,7 +697,27 @@ pub(super) fn feature(input: &crate::Input, steps: &mut Vec<crate::Step>) -> Res
     }
     Ok(())
 }
+#[cfg(test)]
+thread_local! {
+    // 旧経路との比較用。部品ごとに調べるか、調べた回数。
+    static LOOKUPS: std::cell::Cell<(bool,usize)> = const { std::cell::Cell::new((false,0)) };
+}
+
+// 同じ物から作った連続する部品は、親を含めて同じ順で効果が掛かる。
+fn material_stack(
+    owner: Id,
+    parents: &HashMap<Id, Id>,
+    settings: impl FnMut(Id) -> Vec<(Id, usize, f32)>,
+) -> Vec<(Id, usize, f32)> {
+    std::iter::successors(Some(owner), |o| parents.get(o).copied())
+        .flat_map(settings)
+        .filter(|&(_, k, _)| k >= crate::effects::PAINT)
+        .collect()
+}
+
 fn draw(input: &crate::Input, g: &mut crate::Gpu, target: &wgpu::Texture) -> Result<()> {
+    #[cfg(feature = "replay")]
+    let start = crate::brush::scene_start();
     use std::io::Read;
     #[derive(Default)]
     struct Files {
@@ -729,22 +749,33 @@ fn draw(input: &crate::Input, g: &mut crate::Gpu, target: &wgpu::Texture) -> Res
     if let Some(message) = scene.missing_faces.values().next() {
         return Err(Error::other(message.clone()));
     }
-    for (owner, part) in &mut scene.parts {
-        for id in std::iter::successors(Some(*owner), |o| scene.parents.get(o).copied()) {
-            for (usage, k, strength) in crate::effects::settings(input.project, input.frame, id) {
-                if k >= crate::effects::PAINT {
-                    part.image = Some(Arc::new(crate::hand::material(
-                        input,
-                        g,
-                        usage,
-                        strength,
-                        part.image.as_deref(),
-                    )?));
-                }
+    for group in scene.parts.chunk_by_mut(|a, b| {
+        #[cfg(test)]
+        if LOOKUPS.get().0 {
+            return false;
+        }
+        a.0 == b.0
+    }) {
+        let stack = material_stack(group[0].0, &scene.parents, |id| {
+            #[cfg(test)]
+            LOOKUPS.set((LOOKUPS.get().0, LOOKUPS.get().1 + 1));
+            crate::effects::settings(input.project, input.frame, id)
+        });
+        for (_, part) in group {
+            for &(usage, _, strength) in &stack {
+                part.image = Some(Arc::new(crate::hand::material(
+                    input,
+                    g,
+                    usage,
+                    strength,
+                    part.image.as_deref(),
+                )?));
             }
         }
     }
     let painter = g.store(|gpu| Painter::prepare(gpu.device, gpu.queue));
+    #[cfg(feature = "replay")]
+    crate::brush::scene_ready(start);
     let output = painter.draw(&scene, w, h)?;
     let mut masks = Vec::new();
     for id in input
