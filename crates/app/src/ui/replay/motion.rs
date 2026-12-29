@@ -130,7 +130,7 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
             let p = d.editor.project();
             !d.previewing() && p.items(Kind::Effect).count() == 1
         }),
-        Pull("色相", 40.),
+        Slide("色相", 40.),
         Check("色相を変える", |d| {
             let p = d.editor.project();
             p.items(Kind::EffectUse)
@@ -166,7 +166,7 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
     ]);
     steps.extend([Press(Key::ArrowRight); 20]);
     steps.extend([
-        Pull("高さ", 14.),
+        Slide("高さ", 14.),
         Check("球を持ち上げる", |d| keys(d) == 2),
         Press(Key::Home),
         Tap("再生"),

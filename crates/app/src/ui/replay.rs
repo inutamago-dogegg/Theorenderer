@@ -62,7 +62,7 @@ enum Step {
     PasteReference,
     /// 画面の言葉で押す所を探す。
     Tap(&'static str),
-    Pull(&'static str, f32),
+    Slide(&'static str, f32),
     Bring(&'static str),
     Keep,
     Same,
@@ -542,7 +542,7 @@ impl Run {
                     self.drag(pos, pos, PointerButton::Primary);
                 }
             }
-            Tap(name) | Pull(name, _) => {
+            Tap(name) | Slide(name, _) => {
                 // 出たばかりの欄は次の描画で動くので、同じ所に二度見えてから押す。
                 let seen = motion::find(c, name);
                 if seen.is_none() || self.aim != seen {
@@ -552,7 +552,7 @@ impl Run {
                 }
                 self.aim = None;
                 let a = seen.unwrap().center();
-                let b = if let Pull(_, x) = step {
+                let b = if let Slide(_, x) = step {
                     a + vec2(x, 0.)
                 } else {
                     a
