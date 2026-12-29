@@ -21,6 +21,8 @@ struct Job {
     cancel: Arc<AtomicBool>,
     start: Instant,
     activity: &'static str,
+    /// 書き終わった変更の数。
+    arrived: usize,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -98,6 +100,14 @@ pub(in crate::ui) struct Ask {
     pub(in crate::ui) fake: Option<Box<dyn Provider + Send>>,
 }
 #[test]
+fn limit_tells_when_to_return() {
+    assert!(trouble(&ai::Failure::Quota(Some(1_900_000_000))).contains("2030年"));
+    assert_eq!(
+        trouble(&ai::Failure::Quota(None)),
+        ai::Failure::Quota(None).message()
+    );
+}
+#[test]
 fn copy_has_its_own_answers() {
     let config = crate::ui::tests::root();
     let root = config.join("春");
@@ -110,6 +120,16 @@ fn copy_has_its_own_answers() {
     let (copy, _) = theo_core::storage::duplicate(&root, "春").unwrap();
     let other = theo_core::storage::open(&copy).unwrap();
     assert_ne!(archive_dir(&config, &p), archive_dir(&config, &other));
+}
+/// 失敗した訳。利用枠は、分かる時だけ戻る時刻を添える。
+fn trouble(e: &ai::Failure) -> String {
+    if let ai::Failure::Quota(Some(at)) = e
+        && let Some(t) = UNIX_EPOCH.checked_add(Duration::from_secs(*at))
+    {
+        let when = past::date_label(local_parts(t).0, local_parts(SystemTime::now()).0);
+        return format!("利用枠を使い切りました。{when}以降にもう一度頼んでください。");
+    }
+    e.message().into()
 }
 fn archive_dir(config: &Path, p: &Project) -> PathBuf {
     use std::hash::{DefaultHasher, Hash, Hasher};
@@ -138,7 +158,7 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
         Panel::bottom("answer_progress").show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 a.progress(ui);
-                if ui.button("届いた分を見る").clicked() {
+                if ui.button("依頼を見る").clicked() {
                     a.open = true;
                 }
             });
@@ -172,6 +192,10 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
     d.state.compare.ask = a;
 }
 impl Ask {
+    #[cfg(test)]
+    pub(in crate::ui) fn stopped_with(&self, message: &str) -> bool {
+        self.job.is_none() && self.pending.is_none() && self.message == message
+    }
     #[cfg(test)]
     pub(in crate::ui) fn confirmed_picture(&self) -> Option<bool> {
         self.picture.confirmed()
@@ -263,6 +287,7 @@ impl Ask {
             cancel: cancel.clone(),
             start: Instant::now(),
             activity: "Codex に頼んでいます",
+            arrived: 0,
         });
         std::thread::spawn(move || {
             let result = fs::create_dir_all(path.parent().unwrap())
@@ -278,13 +303,24 @@ impl Ask {
     fn progress(&mut self, ui: &mut Ui) {
         if let Some(j) = &self.job {
             ui.spinner();
-            ui.label(format!(
-                "{}　{}秒　{}文字",
-                j.activity,
-                j.start.elapsed().as_secs(),
-                self.answer.chars().count()
-            ));
-            if ui.button("依頼をやめる").clicked() {
+            let stopping = j.cancel.load(Ordering::Acquire);
+            let mut words = format!(
+                "{}　{}秒",
+                if stopping {
+                    "やめています"
+                } else {
+                    j.activity
+                },
+                j.start.elapsed().as_secs()
+            );
+            if j.arrived > 0 {
+                words.push_str(&format!("　変更{}つ", j.arrived));
+            }
+            ui.label(words);
+            if ui
+                .add_enabled(!stopping, Button::new("依頼をやめる"))
+                .clicked()
+            {
                 j.cancel.store(true, Ordering::Release);
             }
         }
@@ -301,7 +337,10 @@ impl Ask {
             match j.events.try_recv() {
                 Ok(Event::Progress(p)) => {
                     j.activity = p.activity;
-                    if let Some(t) = p.received {
+                    if let Some(t) = p.received.or(p.part)
+                        && t != self.answer
+                    {
+                        j.arrived = ai::arrived(&t).map_or(0, |(n, _)| n);
                         self.answer = t;
                     }
                 }
@@ -327,8 +366,25 @@ impl Ask {
                                 Ok(Event::Done(Err(e))) => e,
                                 _ => ai::Failure::Cancelled,
                             };
-                            self.message = e.message().into();
-                            if self.answer.is_empty() {
+                            self.message = trouble(&e);
+                            if let Some((n, whole)) = ai::arrived(&self.answer)
+                                && e != ai::Failure::Malformed
+                            {
+                                // 途中まででも、書き終わった変更は比べて選べる案にする。
+                                let why = if e == ai::Failure::Cancelled {
+                                    String::new()
+                                } else {
+                                    trouble(&e) + " "
+                                };
+                                self.answer = whole;
+                                self.pending.as_mut().unwrap().automatic = false;
+                                self.review(d);
+                                if self.report.variant.is_some() {
+                                    self.message =
+                                        format!("{why}届いた変更{n}つを「案を比べる」に保存");
+                                }
+                            } else if self.answer.is_empty() || e == ai::Failure::Cancelled {
+                                self.answer.clear();
                                 self.pending = None;
                             } else {
                                 self.pending.as_mut().unwrap().automatic = false;

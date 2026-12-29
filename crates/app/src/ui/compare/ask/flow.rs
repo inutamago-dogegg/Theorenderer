@@ -360,11 +360,10 @@ fn retry_and_paste_after_service_failure() {
         scroll_click(&mut h, "Codex に頼む");
         wait(&mut h, |s| {
             let ask = &s.doc.as_ref().unwrap().state.compare.ask;
-            ask.job.is_none() && ask.message == error.message()
+            ask.stopped_with(error.message())
         });
         let ask = &doc(&h).state.compare.ask;
         assert_eq!(ask.words, words);
-        assert!(ask.pending.is_none());
         assert!(ask.answer.is_empty());
     }
     scroll_click(&mut h, "普段の会話に渡す文をコピー");
@@ -404,4 +403,60 @@ fn automatic_reply_can_be_undone() {
     let layer = &doc(&h).editor.project().layers()[0];
     assert!(layer.visible);
     assert_eq!(layer.opacity, 255);
+}
+
+/// 書いている途中でやめても、書き終わった変更は案として残る。
+struct Halfway;
+impl Provider for Halfway {
+    fn run(
+        &self,
+        _: &Request,
+        _: &std::path::Path,
+        cancel: &std::sync::atomic::AtomicBool,
+        notify: &mut dyn FnMut(Progress),
+    ) -> Result<Answer, Failure> {
+        notify(Progress {
+            activity: "返事を作っています",
+            elapsed: Duration::ZERO,
+            part: Some(
+                r#"{"edits":[{"op":"set","target":"m1","field":"opacity","value":153,"seconds":null},{"op":"set","target":"m1","fie"#
+                    .into(),
+            ),
+            received: None,
+        });
+        while !cancel.load(std::sync::atomic::Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Err(Failure::Cancelled)
+    }
+}
+
+#[test]
+fn stopping_keeps_finished_changes_as_an_idea() {
+    let mut h = ready();
+    let ask = &mut h.state_mut().doc.as_mut().unwrap().state.compare.ask;
+    ask.words = "夕方の光に合わせて".into();
+    ask.fake = Some(Box::new(Halfway));
+    click(&mut h, "AIに頼む");
+    scroll_click(&mut h, "Codex に頼む");
+    wait(&mut h, |s| {
+        !s.doc.as_ref().unwrap().state.compare.ask.answer.is_empty()
+    });
+    h.run_steps(2);
+    assert!(h.query_by_label_contains("変更1つ").is_some());
+    click(&mut h, "依頼をやめる");
+    wait(&mut h, |s| {
+        s.doc
+            .as_ref()
+            .unwrap()
+            .editor
+            .project()
+            .items(theo_core::Kind::Variant)
+            .count()
+            == 1
+    });
+    h.run_steps(3);
+    h.get_by_label("本編と並べる");
+    // 作品には触らず、案として選べる。
+    assert_eq!(doc(&h).editor.project().layers()[0].opacity, 255);
 }

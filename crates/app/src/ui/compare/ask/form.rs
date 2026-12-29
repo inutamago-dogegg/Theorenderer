@@ -339,10 +339,6 @@ impl Ask {
             ui.horizontal_wrapped(|ui| self.progress(ui));
             ui.strong("頼んだこと");
             ui.label(&self.words);
-            if !self.answer.is_empty() {
-                ui.strong("届いた返事");
-                ui.label(&self.answer);
-            }
             return;
         }
         if !self.message.is_empty() {
@@ -387,11 +383,13 @@ impl Ask {
         }
         if self.pending.is_some() {
             ui.label("返事を貼り付ける");
-            ui.add(
+            let answer = ui.add(
                 TextEdit::multiline(&mut self.answer)
                     .desired_width(f32::INFINITY)
                     .desired_rows(4),
             );
+            ui.ctx()
+                .accesskit_node_builder(answer.id, |n| n.set_label("AIからの返事"));
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .add_enabled(

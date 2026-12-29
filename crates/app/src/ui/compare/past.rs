@@ -143,6 +143,10 @@ impl History {
     pub(in crate::ui) fn waiting(&self) -> bool {
         self.restore.is_some()
     }
+    /// 戻す途中なら取りやめる。残し終えた直前の形はそのまま残る。
+    pub(in crate::ui) fn cancel(&mut self) -> bool {
+        self.restore.take().is_some()
+    }
     pub(in crate::ui) fn keeping(&self) -> bool {
         !self.keeps.is_empty()
     }
@@ -304,7 +308,7 @@ fn mark(reason: Option<&Reason>) -> &'static str {
         _ => "",
     }
 }
-fn date_label([y, m, d, h, min]: [i32; 5], today: [i32; 5]) -> String {
+pub(super) fn date_label([y, m, d, h, min]: [i32; 5], today: [i32; 5]) -> String {
     let [year, month, day, ..] = today;
     let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
     let last = match month {
