@@ -185,10 +185,14 @@ fn look_export_a_picture() {
 }
 
 fn picture() -> H {
+    picture_for(harbor("赤い帆", 0))
+}
+
+fn picture_for(project: Project) -> H {
     let base = root();
-    let path = base.join("赤い帆");
+    let path = base.join(&project.name);
     storage::Writer::new(path.clone())
-        .submit(&harbor("赤い帆", 0), Mode::Create)
+        .submit(&project, Mode::Create)
         .recv()
         .unwrap()
         .unwrap();
@@ -282,4 +286,48 @@ fn look_repair_unusable_reply() {
     h.get_by_label("AIからの返事");
     h.get_by_label("返事を貼り付ける").scroll_to_me();
     both(&mut h, "reply-error");
+}
+
+#[test]
+fn look_sparks_from_blank_to_png() {
+    let mut h = picture_for(Project::new("飛沫".into(), 320, 200).unwrap());
+    command(&mut h, "火の粉");
+    wait(&mut h, |s| {
+        s.doc
+            .as_ref()
+            .is_some_and(|d| d.spark_selected() && !d.refresh)
+    });
+    let value = |h: &H, key: &str| {
+        let d = doc(h);
+        d.editor.project().layers()[d.selected_index()].values[key]
+            .number()
+            .unwrap()
+    };
+    let center = doc(&h).rect.center();
+    p0::drag(&mut h, center - vec2(0., 55.), center + vec2(46., -45.));
+    assert!((value(&h, "spark_angle") + 45.).abs() < 3.);
+    ctrl(&mut h, Key::Z);
+    assert_eq!(value(&h, "spark_angle"), -90.);
+    assert_eq!(value(&h, "spark_speed"), 160.);
+    p0::drag(&mut h, center - vec2(0., 55.), center + vec2(46., -45.));
+    let at = h
+        .query_all_by_label("毎秒の数")
+        .map(|n| n.rect())
+        .max_by(|a, b| a.left().total_cmp(&b.left()))
+        .unwrap()
+        .center();
+    p0::drag(&mut h, at, at + vec2(28., 0.));
+    assert!(value(&h, "spark_rate") > 80.);
+    let first = render::png(doc(&h).editor.project(), 0.).unwrap();
+    crate::ui::motion::seek(h.state_mut().doc.as_mut().unwrap(), 0.2);
+    wait(&mut h, |s| s.doc.as_ref().is_some_and(|d| !d.refresh));
+    both(&mut h, "sparks");
+    let p = doc(&h).editor.project();
+    let bytes = render::png(p, p.workspace.time).unwrap();
+    assert_ne!(first, bytes);
+    fs::write(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/look/sparks.png"),
+        bytes,
+    )
+    .unwrap();
 }

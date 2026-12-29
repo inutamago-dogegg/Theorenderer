@@ -162,6 +162,16 @@ pub fn at_time(
     p: &Project,
     stage: Id,
     f: &Frame,
+    surface: impl FnMut(Id) -> Checked<Vec<Triangle>>,
+) -> Checked<Option<Project>> {
+    at_quality(p, stage, f, false, surface)
+}
+
+pub fn at_quality(
+    p: &Project,
+    stage: Id,
+    f: &Frame,
+    draft: bool,
     mut surface: impl FnMut(Id) -> Checked<Vec<Triangle>>,
 ) -> Checked<Option<Project>> {
     if !p.layers_in(stage).any(enabled) {
@@ -203,7 +213,12 @@ pub fn at_time(
             remaining_tiles: &mut remaining_tiles,
         };
         settings.visit(
-            f.time.seconds(),
+            f.time.seconds()
+                - l.values
+                    .get("spark_start")
+                    .and_then(|v| v.number().ok())
+                    .unwrap_or(0.),
+            draft,
             p.seed ^ l.id.wrapping_mul(0xd1342543de82ef95),
             &src,
             |g| paint.draw(g),

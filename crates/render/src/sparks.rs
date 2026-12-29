@@ -2,38 +2,41 @@ use super::*;
 use std::io::Read;
 use theo_core::{Frame, Kind, Value, sparks};
 
-pub(super) fn prepare(p: &Project, stage: Id, f: &Frame) -> Result<Option<Project>> {
+pub fn spark_scene(p: &Project, f: &Frame) -> theo_core::Checked<scene::Scene> {
+    let (w, h) = p.size();
+    let mut assets = HashMap::new();
+    let mut left = 256_000_000u64;
+    for (a, v) in &f.values {
+        if matches!(a.0.0, Kind::Object | Kind::Binding)
+            && let Some(asset @ Id(Kind::Asset, _)) = v.value.id()
+            && !assets.contains_key(&asset)
+        {
+            let file = p.asset_file(asset)?;
+            left = left
+                .checked_sub(file.bytes())
+                .ok_or("面を読み込むには素材が大きすぎます。")?;
+            let mut bytes = vec![];
+            file.open_verified()
+                .map_err(|_| theo_core::MISSING)?
+                .take(file.bytes() + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|_| theo_core::MISSING)?;
+            if bytes.len() as u64 != file.bytes() {
+                return Err(theo_core::INVALID);
+            }
+            assets.insert(asset, bytes);
+        }
+    }
+
+    scene::Scene::from_frame(f, w, h, &assets).map_err(|_| "粒が出る面を読み込めません。")
+}
+
+pub(super) fn prepare(p: &Project, stage: Id, f: &Frame, draft: bool) -> Result<Option<Project>> {
     let (w, h) = p.size();
     let mut scene = None;
-    sparks::at_time(p, stage, f, |id| {
+    sparks::at_quality(p, stage, f, draft, |id| {
         if scene.is_none() {
-            let mut assets = HashMap::new();
-            let mut left = 256_000_000u64;
-            for (a, v) in &f.values {
-                if matches!(a.0.0, Kind::Object | Kind::Binding)
-                    && let Some(asset @ Id(Kind::Asset, _)) = v.value.id()
-                    && !assets.contains_key(&asset)
-                {
-                    let file = p.asset_file(asset)?;
-                    left = left
-                        .checked_sub(file.bytes())
-                        .ok_or("面を読み込むには素材が大きすぎます。")?;
-                    let mut bytes = vec![];
-                    file.open_verified()
-                        .map_err(|_| theo_core::MISSING)?
-                        .take(file.bytes() + 1)
-                        .read_to_end(&mut bytes)
-                        .map_err(|_| theo_core::MISSING)?;
-                    if bytes.len() as u64 != file.bytes() {
-                        return Err(theo_core::INVALID);
-                    }
-                    assets.insert(asset, bytes);
-                }
-            }
-            scene = Some(
-                scene::Scene::from_frame(f, w, h, &assets)
-                    .map_err(|_| "粒が出る面を読み込めません。")?,
-            );
+            scene = Some(spark_scene(p, f)?);
         }
         Ok(scene
             .as_ref()
