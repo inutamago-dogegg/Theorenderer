@@ -401,6 +401,8 @@ impl Renderer {
                 theo_core::evaluate(project, stage, time, &mut evaluation).map_err(Error::other)?
             }
         };
+        let arranged = project.arranged_screen(frame).map_err(Error::other)?;
+        let (project, frame) = arranged.as_ref().map_or((project, frame), |(p, f)| (p, f));
         let mut images = self.images.take();
         let context = (
             frame.project.clone(),

@@ -75,7 +75,7 @@ pub struct Counts {
     pub transforms: Map<Id, u32>,
     pub hits: usize,
 }
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Frame {
     stamp: Stamp,
     pub project: String,

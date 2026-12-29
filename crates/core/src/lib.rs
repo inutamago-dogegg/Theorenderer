@@ -1,4 +1,5 @@
 pub mod drawing;
+pub mod layout;
 pub mod placement;
 pub mod region;
 mod stroke;
@@ -318,6 +319,7 @@ impl Project {
     }
     pub fn same_art(&self, other: &Self) -> bool {
         self.layers == other.layers
+            && layout::same(self, other)
             && self.variants == other.variants
             && self.motion == other.motion
             && self.world == other.world
