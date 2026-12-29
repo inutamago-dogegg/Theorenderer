@@ -87,7 +87,7 @@ impl Reader<'_> {
                 let draw = || {
                     let renderer = render::Renderer::new()
                         .map_err(|_| problem("render", "描画を開始できません。"))?;
-                    let (w, h) = p.size();
+                    let (w, h) = p.stage_size(stage);
                     let rgba = if whole {
                         renderer.frame_at(&p, stage, time.into())
                     } else {

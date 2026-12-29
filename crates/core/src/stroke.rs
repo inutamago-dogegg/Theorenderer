@@ -266,8 +266,8 @@ impl Editor {
         let (w, h) = p.layers[s.layer].dot_size(p.size()).unwrap_or(p.size());
         let local = |[x, y]: [f32; 2]| {
             [
-                x * (w as f32 / p.width as f32),
-                y * (h as f32 / p.height as f32),
+                x * (w as f32 / p.size().0 as f32),
+                y * (h as f32 / p.size().1 as f32),
             ]
             .map(snap)
         };
@@ -283,6 +283,7 @@ impl Editor {
             .unwrap_or(s.brush.diameter * 0.5 * prev.max(s.pressure) * (1. + m.bleed) + 0.5);
         let protect = p.layers[s.layer].protect_alpha;
         let (canvas_w, canvas_h) = p.size();
+        let (project_w, project_h) = (canvas_w, canvas_h);
         let tiles = &mut p.layers[s.layer].tiles;
         let skip_inner = if s.grid.is_none()
             && !m.stamped()
@@ -323,7 +324,7 @@ impl Editor {
         // 一筆の中で、これより濃く重なる所はない。
         let full = if m.rim > 0. { 255 } else { s.brush.opacity };
         let selection = &self.selection;
-        let (project_w, project_h) = (p.width, p.height);
+
         let area = &*tiles;
         let stroke = &*s;
         // 線分からの距離で塗り、一筆の中では被覆率の最大値だけを使う。

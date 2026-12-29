@@ -115,11 +115,18 @@ pub(crate) fn register(input: &Input, steps: &mut Vec<Step>) {
         }
         let v = resolved(input);
         let hash = asset(input, &v).map_or("", AssetFile::sha256);
-        if l.content == Content::Image && hash.is_empty() && !panels::enabled(&v) {
+        if l.content == Content::Image
+            && hash.is_empty()
+            && l.stage_pixels.is_none()
+            && !panels::enabled(&v)
+        {
             return;
         }
         let mut key = format!("{:?}{v:?}{hash}", l.content).into_bytes();
-        if panels::enabled(&v) || crate::scene::surface::follow::owner(input.project, l).is_some() {
+        if l.stage_pixels.is_some()
+            || panels::enabled(&v)
+            || crate::scene::surface::follow::owner(input.project, l).is_some()
+        {
             key.extend(input.frame.render_stamp().to_le_bytes());
             key.extend(input.frame.time.seconds().to_le_bytes());
         }
@@ -170,6 +177,14 @@ pub(crate) fn paint(input: &Input, g: &mut Gpu, texture: &wgpu::Texture) -> crat
         } else {
             letters(&mut out, &v);
         }
+    } else if let Some(layer) = input.layer
+        && let Some(pixels) = &layer.stage_pixels
+        && let Some(s) = layer.stage_source()
+    {
+        let (sw, sh) = input.project.stage_size(s);
+        let src = image::RgbaImage::from_raw(sw, sh, pixels.as_ref().clone())
+            .ok_or_else(|| std::io::Error::other("舞台の大きさを確認してください。"))?;
+        photo(&mut out, &src, &v);
     } else if panels::enabled(&v) {
         panels::paint(&mut out, input.project, &v);
     } else if let Some(file) = asset(input, &v) {

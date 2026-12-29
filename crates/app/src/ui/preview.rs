@@ -64,9 +64,9 @@ impl Load {
                 theo_core::priority::background();
                 let image = storage::resume(&path).ok().map(|p| {
                     let p = &p.project;
-                    if p.layers_in(p.selected_stage())
-                        .any(|l| l.content == theo_core::Content::Scene3D)
-                        && let Some((device, queue)) = handles
+                    if p.layers_in(p.selected_stage()).any(|l| {
+                        l.content == theo_core::Content::Scene3D || l.stage_source().is_some()
+                    }) && let Some((device, queue)) = handles
                         && let Some(card) =
                             scene_card(&render::Renderer::init(device, queue), p, size)
                     {
@@ -243,7 +243,8 @@ impl LayerImages {
         self.images
             .retain(|id, _| p.layers().iter().any(|l| l.id == *id));
         self.seen.retain(|id, _| self.images.contains_key(id));
-        for layer in p.layers().iter().rev() {
+        let stage = p.selected_stage();
+        for layer in p.layers().iter().rev().filter(|l| l.stage == stage) {
             let tiles = layer.tiles();
             let unchanged = if matches!(&layer.content, theo_core::Content::Vector(_))
                 || layer.dot_size(p.size()).is_some()

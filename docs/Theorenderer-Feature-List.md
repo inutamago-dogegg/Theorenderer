@@ -17,7 +17,7 @@
 | 5 | 今の絵を一枚で渡す | 出来る | 書き出し | [一枚と連番](../crates/app/src/ui/export/ui_tests.rs) |
 | 6 | その場だけ相談するか次回も続けるか選ぶ | 出来る | AIに頼む | [依頼と採用](../tests/ACCEPTANCE.md#f6送る物を選び返事の一部を残す) |
 | 7 | 依頼できない時も絵を守る | 出来る | AIに頼む | [依頼と採用](../tests/ACCEPTANCE.md#f6送る物を選び返事の一部を残す) |
-| 8 | 同じ作品で舞台を行き来する | 一部。同じ作品の層に3Dと絵を重ねられる。独立した舞台を切り替える操作は残る。 | レイヤー・加筆 | [描画](../crates/app/src/ui/tests/drawing.rs) |
+| 8 | 同じ作品で舞台を行き来する | 一部。大きさと長さが違う舞台を行き来し、別の舞台の絵をレイヤーに置く。保存後の操作と書き出しは実行確認待ち。 | パネル・舞台の管理 | [舞台から書き出す](../crates/app/src/ui/export/ui_tests.rs) |
 | 9 | 形を増やす | 出来る | レイヤー・物の設定 | [scene_screen](../crates/app/src/ui/scene.rs) |
 | 10 | 重なった奥の物を選ぶ | 出来る | レイヤー・物の設定 | [scene_screen](../crates/app/src/ui/scene.rs) |
 | 11 | 複数をまとめて直す | 出来る | レイヤー・物の設定 | [scene_screen](../crates/app/src/ui/scene.rs) |

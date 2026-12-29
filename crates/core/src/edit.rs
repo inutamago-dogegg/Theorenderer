@@ -245,7 +245,8 @@ impl Project {
                 self.workspace.selected = l.id;
             }
             Op::Remove(id) if id.0 == Kind::Layer => {
-                if self.layers.len() == 1 {
+                let stage = self.layer(*id)?.stage;
+                if self.layers_in(stage).count() == 1 {
                     return Err("最後のレイヤーは削除できません。");
                 }
                 let n = self
@@ -255,7 +256,12 @@ impl Project {
                     .ok_or(MISSING)?;
                 self.layers.remove(n);
                 if self.workspace.selected == id.1 {
-                    self.workspace.selected = self.layers[n.min(self.layers.len() - 1)].id
+                    self.workspace.selected = self.layers[n..]
+                        .iter()
+                        .chain(self.layers[..n].iter().rev())
+                        .find(|l| l.stage == stage)
+                        .ok_or(MISSING)?
+                        .id
                 }
             }
             Op::Remove(id) => {
@@ -345,6 +351,7 @@ impl Project {
                 layer.content = Content::Vector(lines.clone());
             }
             Op::TimedPixels(id, patch) => {
+                let (width, height) = self.stage_size(self.layer(*id)?.stage);
                 let [start, end] = patch.times;
                 ensure(start.is_finite() && end.is_finite() && start < end)?;
                 ensure(
@@ -352,7 +359,7 @@ impl Project {
                         && patch
                             .pixels
                             .iter()
-                            .all(|&(x, y, _)| x < self.width && y < self.height),
+                            .all(|&(x, y, _)| x < width && y < height),
                 )?;
                 let l = self
                     .layers
@@ -363,6 +370,7 @@ impl Project {
                 l.timed_pixels.push(patch.clone());
             }
             Op::PatchTiles(id, patch) => {
+                let (w, h) = self.stage_size(self.layer(*id)?.stage);
                 let l = self
                     .layers
                     .iter_mut()
@@ -372,8 +380,8 @@ impl Project {
                 for (&pos, t) in patch {
                     ensure(
                         t.len() == 4096
-                            && (pos as u32) < self.width.div_ceil(SIDE)
-                            && (pos >> 32) < self.height.div_ceil(SIDE) as u64,
+                            && (pos as u32) < w.div_ceil(SIDE)
+                            && (pos >> 32) < h.div_ceil(SIDE) as u64,
                     )?;
                     if t.iter().any(|x| *x != [0; 4]) {
                         l.tiles.insert(pos, t.clone());

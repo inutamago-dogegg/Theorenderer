@@ -50,6 +50,17 @@ pub(super) struct State {
     focus: Option<Addr>,
     hovered: Option<Addr>,
 }
+impl State {
+    pub(super) fn leave_stage(&mut self) {
+        self.active = None;
+        self.drag = None;
+        self.overlay = None;
+        self.rows = None;
+        self.operations.clear();
+        self.focus = None;
+        self.hovered = None;
+    }
+}
 pub(super) fn register(r: &mut Registry) {
     r.screen("compare", "案を比べる", show);
     r.command(registry::Command {
@@ -329,7 +340,7 @@ impl State {
         self.picks.retain(|id, set| {
             ids.contains(id) && p.variant(*id).is_ok_and(|v| v.required(set).is_ok())
         });
-        if self.active.is_none() {
+        if self.active.is_none_or(|id| !ids.contains(&id)) {
             self.active = ids.first().copied()
         }
         ui.horizontal(|ui| {
