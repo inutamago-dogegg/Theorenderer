@@ -27,8 +27,8 @@ const plain=mode.endsWith('plain');
 if(!live&&(walk ? args.length>2 || (args.length===2 && args[1]!=='--keep-failure') :
  play ? args.length>2 || (args.length===2 && args[1]!=='build') :
  selected==='input' ? args.length>2 || (args.length===2 && args[1]!=='text') :
- (brush?!['','build','plain','short','short plain','short poll'].includes(mode):args.length>1) || (args.length && !brush && !play && selected!=='input' && !features.includes(selected)))){
- throw Error('機能を一つ指定してください。'+features.join(', ')+', input [text], brush, play [build], research, walk [--keep-failure] または F1〜F6');
+ (brush?!['','build','plain','short','short plain','short poll'].includes(mode):args.length>1) || (args.length && !brush && !play && selected!=='input' && selected!=='ask' && !features.includes(selected)))){
+ throw Error('機能を一つ指定してください。'+features.join(', ')+', input [text], brush, play [build], research, ask, walk [--keep-failure] または F1〜F6');
 }
 if((walk||selected==='input') && process.platform!=='win32') throw Error('入力試験には Windows が必要です');
 fs.mkdirSync('target/replay',{recursive:true});
@@ -113,7 +113,7 @@ async function replay(optLevel){
 
 async function run(root,env,feature){
  // 入力キューの処理中は step が変わらない。Run::tick の60秒判定と終了処理を待つ。
- const stepTimeoutMs=60_000+5_000;
+ const stepTimeoutMs=(feature==='ask'?300_000:60_000)+5_000;
  const p0=feature==='p0';
  for(const phase of p0?['edit','saved','pending','final']:[feature]){
   const file=s=>path.join(root,phase+'-'+s);
@@ -160,6 +160,7 @@ async function run(root,env,feature){
     child.kill();
     await exit;
    }
+   if(phase==='ask'&&fs.existsSync(path.join(root,'ask.txt'))) console.log(fs.readFileSync(path.join(root,'ask.txt'),'utf8'));
    if(phase==='input'&&fs.existsSync(file('results.txt'))) console.log(fs.readFileSync(file('results.txt'),'utf8'));
   }
  }

@@ -124,6 +124,8 @@ pub(super) struct Run {
     walk: walk::State,
 }
 // Every mark in the landscape goes through the same controls and pointer events.
+#[cfg(not(test))]
+mod ask;
 pub(super) mod brush;
 pub(super) mod compare;
 mod drawing;
@@ -173,6 +175,8 @@ impl Run {
             "research" => research::steps(&mut steps),
             "references" => references::steps(&mut steps),
             "compare" => compare::steps(&mut steps),
+            #[cfg(not(test))]
+            "ask" => ask::steps(&mut steps),
             _ => steps = p0::steps(&phase, steps),
         }
         Some(Self {
@@ -383,7 +387,9 @@ impl Run {
         if self.is_input_probe() && !self.ensure_front() {
             return;
         }
-        if self.phase != "research" && self.start.elapsed() > Duration::from_secs(60) {
+        // 本物のCodexの返事は、一度に五分まで待つ。
+        let limit = if self.phase == "ask" { 300 } else { 60 };
+        if self.phase != "research" && self.start.elapsed() > Duration::from_secs(limit) {
             panic!(
                 "timeout {step:?} {} {:?}",
                 s.error,
@@ -395,13 +401,17 @@ impl Run {
         #[cfg(windows)]
         if let Some(expected) = self.probe.tool {
             let d = s.doc.as_ref().unwrap();
+            // 資料の言葉は、変換が終わるとメモになり、作品の版が一つ進む。
+            let noted = matches!(step, Input(input::Action::Verify("資料の言葉")))
+                && !s.ime
+                && d.revision == expected.3 + 1;
             assert_eq!(
                 expected,
                 (
                     d.state.drawing.mode,
                     d.editor.project().workspace.brush.erase,
                     d.state.playing,
-                    d.revision
+                    d.revision - u64::from(noted)
                 )
             );
             if let Input(input::Action::Verify(label)) = step {
@@ -514,7 +524,7 @@ impl Run {
                     )
                 } else {
                     let l = rect("レイヤーの不透明度").left_center();
-                    (l + vec2(132., 0.), l + vec2(52., 0.))
+                    (l + vec2(118., 0.), l + vec2(45., 0.))
                 };
                 self.drag(a, b, PointerButton::Primary);
             }
@@ -600,7 +610,7 @@ impl Run {
                 // 画面を切り替えた直後は、パネルの配置が次の描画で変わる。
                 // 今の中心に移動し、ボタン自身が反応してから押す。
                 // 追加メニューも初回のサイズ計測後に表示位置が変わる。
-                if matches!(self.phase.as_str(), "nodes" | "research" | "walk")
+                if matches!(self.phase.as_str(), "nodes" | "research" | "walk" | "ask")
                     || matches!(name, "layer-add-menu" | "add")
                 {
                     let hovered =
@@ -613,8 +623,10 @@ impl Run {
                 self.drag(a, a, PointerButton::Primary);
             }
             Text(t) => {
-                if matches!(t, "Undo" | "道具を表示")
-                    && (s.dialog != Some(Dialog::Commands) || s.focus)
+                if matches!(
+                    t,
+                    "Undo" | "道具を表示" | "保存時の状態に戻す" | "案を捨てる"
+                ) && (s.dialog != Some(Dialog::Commands) || s.focus)
                 {
                     return;
                 }
@@ -714,7 +726,9 @@ impl Run {
                 if name.starts_with("work-") && !doc.is_some_and(ready) {
                     return;
                 }
+                // 比べる画面にはレイヤーの縮小図がなく、待っても増えない。
                 if let Some(d) = doc
+                    && d.state.screen != Some("compare")
                     && d.thumbs.images.len() != d.editor.project().layers().len()
                 {
                     return;

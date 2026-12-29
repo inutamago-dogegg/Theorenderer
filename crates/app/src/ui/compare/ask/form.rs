@@ -388,7 +388,9 @@ impl Ask {
     fn provider(&mut self) -> Option<Box<dyn Provider + Send>> {
         let conversation = self.conversation()?;
         #[cfg(all(feature = "replay", not(test)))]
-        if std::env::var_os("THEORENDERER_REPLAY").is_some() {
+        if std::env::var_os("THEORENDERER_REPLAY").is_some()
+            && std::env::var("REPLAY_PHASE").as_deref() != Ok("ask")
+        {
             return Some(Box::new(crate::ui::replay::compare::Reply));
         }
         #[cfg(test)]
@@ -525,13 +527,17 @@ impl Ask {
         // 作り方の返事には、送った一枚のほかに見せる絵がない。
         if let Some(path) = &self.latest
             && self.steps.is_none()
-            && let Some(texture) = thumbnail(ui, &mut self.thumbnails, path)
+            && let texture = thumbnail(ui, &mut self.thumbnails, path)
+            && (texture.is_some() || self.pending_image.is_some())
         {
+            // 絵が届く前から場所を空け、届いた時に下のボタンを動かさない。
             let (w, h) = d.editor.project().size();
             let size = vec2(w as f32, h as f32);
             let size = size * (ui.available_width() / size.x).min(140. / size.y).min(1.);
             let (rect, preview) = ui.allocate_exact_size(size, Sense::hover());
-            Image::new(texture).paint_at(ui, rect);
+            if let Some(texture) = texture {
+                Image::new(texture).paint_at(ui, rect);
+            }
             #[cfg(feature = "replay")]
             crate::ui::replay::mark("返事の絵", &preview);
             let _ = preview;
@@ -659,7 +665,10 @@ impl Ask {
             .variant
             .is_some_and(|id| d.editor.project().variant(id).is_ok());
         if (made || self.steps.is_some()) && !self.follow_up {
-            if !ui.button("次の案を頼む").clicked() {
+            let next = ui.button("次の案を頼む");
+            #[cfg(feature = "replay")]
+            crate::ui::replay::mark("次の案を頼む", &next);
+            if !next.clicked() {
                 return;
             }
             self.next_request();

@@ -1321,30 +1321,7 @@ impl Studio {
                                                         Layout::right_to_left(Align::Center),
                                                         |ui| {
                                                             ui.add_space(6.);
-                                                            let visible = ui.rect_contains_pointer(
-                                                                Rect::from_min_size(
-                                                                    rect.min,
-                                                                    vec2(width, row_height),
-                                                                ),
-                                                            );
-                                                            let b = ui.add(Button::new(
-                                                                RichText::new("…").color(
-                                                                    if visible {
-                                                                        DARK
-                                                                    } else {
-                                                                        Color32::TRANSPARENT
-                                                                    },
-                                                                ),
-                                                            ));
-                                                            if b.has_focus() {
-                                                                ui.painter().text(
-                                                                    b.rect.center(),
-                                                                    Align2::CENTER_CENTER,
-                                                                    "…",
-                                                                    FontId::proportional(16.),
-                                                                    DARK,
-                                                                );
-                                                            }
+                                                            let b = ui.button("…");
                                                             let b =
                                                                 b.on_hover_text("作品のメニュー");
                                                             ui.ctx().accesskit_node_builder(
@@ -1767,7 +1744,13 @@ impl Studio {
         }
     }
     fn modal(&mut self, ctx: &Context, kind: Dialog) {
-        Modal::new(Id::unique(format!("{kind:?}"))).show(ctx, |ui| {
+        let id = Id::unique(format!("{kind:?}"));
+        let mut modal = Modal::new(id);
+        if kind == Dialog::Commands {
+            // 候補の数が変わっても、打っている欄を動かさない。
+            modal = modal.area(Modal::default_area(id).anchor(Align2::CENTER_TOP, vec2(0., 40.)));
+        }
+        modal.show(ctx, |ui| {
             if self.picker.busy() {
                 ui.disable()
             }

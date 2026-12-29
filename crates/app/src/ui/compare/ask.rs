@@ -475,6 +475,10 @@ impl Ask {
         self.input_focused = false;
         self.follow_up = true;
     }
+    #[cfg(all(feature = "replay", not(test)))]
+    pub(in crate::ui) fn replay_state(&self) -> (bool, &str) {
+        (self.job.is_some(), &self.message)
+    }
     #[cfg(test)]
     pub(in crate::ui) fn stopped_with(&self, message: &str) -> bool {
         self.job.is_none() && self.pending.is_none() && self.message == message

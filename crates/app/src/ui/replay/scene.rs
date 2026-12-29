@@ -48,7 +48,9 @@ pub(super) fn picture(steps: &mut Vec<Step>, script: &'static str) {
                     .any(|v| p.variant(v.id).is_ok_and(|v| !v.batch.ops.is_empty()))
         }),
         Shot("pair"),
-        Click("捨てる"),
+        Press(Key::K),
+        Text("案を捨てる"),
+        Press(Key::Enter),
         Shot("discarded"),
         Click("作品に戻る"),
         Check("現在の作品を残す", |d| {

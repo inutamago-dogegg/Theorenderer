@@ -633,13 +633,22 @@ impl Run {
                 assert!(p.recorded);
                 CHECKING_IME.set(false);
                 assert_eq!(field, Some((label, "空".to_owned())));
+                let noted = label == "資料の言葉";
+                if noted {
+                    let mut notes = d.editor.project().items(theo_core::Kind::Note);
+                    assert!(notes.any(|n| {
+                        n.values
+                            .values()
+                            .any(|v| v == &theo_core::Value::Text("空".into()))
+                    }));
+                }
                 assert_eq!(
                     p.tool,
                     Some((
                         d.state.drawing.mode,
                         w.brush.erase,
                         d.state.playing,
-                        d.revision
+                        d.revision - u64::from(noted)
                     ))
                 );
                 if label == "依頼" {
