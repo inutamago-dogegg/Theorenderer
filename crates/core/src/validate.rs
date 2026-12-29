@@ -147,6 +147,14 @@ impl Project {
                         < self.read_value(&id.at("far"))?.number()?,
                 )?,
                 K::Object => {
+                    if let Some(mix) = motion_mix::read(i)? {
+                        for src in mix.0.iter().filter_map(|c| c.source) {
+                            ensure(
+                                self.item(src)?.values.get("type")
+                                    == Some(&Value::Choice("glb".into())),
+                            )?;
+                        }
+                    }
                     if let Some(p) = i.link("parent") {
                         edges.entry(id).or_default().insert(p);
                     }

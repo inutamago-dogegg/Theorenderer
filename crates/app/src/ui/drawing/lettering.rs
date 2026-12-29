@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 use render::lettering as art;
 use std::collections::BTreeMap;
 use theo_core::{Id, Item};
@@ -119,11 +120,12 @@ fn number(
     ui.horizontal(|ui| {
         ui.label(label);
         if ui
-            .add(
+            .add(crate::ui::widgets::number(
+                label,
                 DragValue::new(&mut n)
                     .speed(if k == "saturation" { 0.01 } else { 0.5 })
                     .range(range),
-            )
+            ))
             .changed()
         {
             v.insert(k.into(), Value::Number(n));
@@ -191,10 +193,7 @@ fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
         })
         .show_ui(ui, |ui| {
             for name in art::fonts() {
-                if ui
-                    .selectable_label(name == font, face_label(name))
-                    .clicked()
-                {
+                if ui.choice(name == font, face_label(name)).clicked() {
                     font = name.into();
                     v.insert("font".into(), Value::Text(font.clone()));
                 }
@@ -216,10 +215,7 @@ fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
             ["左揃え", "中央", "右揃え"]
         };
         for (label, caption) in ["先頭", "中央", "末尾"].into_iter().zip(labels) {
-            if ui
-                .selectable_value(&mut align, label.into(), caption)
-                .changed()
-            {
+            if ui.choose(&mut align, label.into(), caption).changed() {
                 v.insert("align".into(), Value::Text(align.clone()));
             }
         }
@@ -334,7 +330,7 @@ impl Doc {
     }
     pub(in crate::ui) fn place_photo(&mut self) {
         if let Some(path) = rfd::FileDialog::new()
-            .add_filter("写真", &["png", "jpg", "jpeg"])
+            .add_filter("画像", &["png", "jpg", "jpeg", "psd", "psb"])
             .pick_file()
         {
             self.import_file(path, "image", place, Pos2::ZERO);
@@ -383,7 +379,7 @@ impl Doc {
                 {
                     ui.horizontal_wrapped(|ui| {
                         for (j, label) in names.into_iter().enumerate() {
-                            ui.selectable_value(&mut pin[i], j as f64 / 2., label);
+                            ui.choose(&mut pin[i], j as f64 / 2., label);
                         }
                     });
                 }

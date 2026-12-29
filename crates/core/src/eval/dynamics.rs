@@ -127,6 +127,8 @@ fn advance(
         transforms: Map::new(),
         layers: vec![],
         assets: vec![],
+        motion_mixes: Map::new(),
+        motion_files: Map::new(),
     };
     let mut counts = Counts::default();
     let todo = Set::new();

@@ -37,6 +37,9 @@ enum Action {
     Reset,
     Pane(&'static Tab),
     Add,
+    ObjectMenu,
+    ObjectSection(&'static str),
+    Spark(usize),
     Delete,
     Toggle,
     Move(bool),
@@ -332,10 +335,15 @@ impl Studio {
                     && d.screen_id() != id
                     && !self.bindings.rows().iter().any(|r| r.id == id)
                 {
-                    add(Screen(id), name, "", "画面");
+                    let words = if id == "nodes" {
+                        "画面 並べ方 一つだけ直す 形 列 間隔 曲線 格子 円"
+                    } else {
+                        "画面"
+                    };
+                    add(Screen(id), name, "", words);
                 }
             }
-            add(PlacePhoto, "画像を配置", "", "写真");
+            add(PlacePhoto, "画像を配置", "", "写真 PSD PSB");
             add(Past, "前の形", "", "履歴 戻す");
             add(Compare, "案を比べる", "", "見比べ 変えた所");
             let mut scopes = d.scopes(&ctx);
@@ -409,6 +417,38 @@ impl Studio {
                 "",
                 "新規 新しい層 筆で描く layer add",
             );
+            if d.screen_id() == "scene" && !scene::selected(d).is_empty() {
+                add(
+                    ObjectMenu,
+                    "物を追加",
+                    "",
+                    "立体 3D 球 箱 平面 円柱 円錐 輪",
+                );
+            }
+            if !d.state.selection.is_empty()
+                && d.state
+                    .selection
+                    .iter()
+                    .all(|id| id.0 == theo_core::Kind::Object)
+                && matches!(d.screen_id(), "canvas" | "scene")
+            {
+                for (title, words) in [
+                    ("色", "明るい色 暗い色 枠の中を二色にする RGBA"),
+                    ("形の細部", "細部の量"),
+                    ("姿勢", "姿勢の控え"),
+                    ("その他", "物の設定"),
+                ] {
+                    add(ObjectSection(title), title, "", words);
+                }
+            }
+            for (index, name) in sparks::NAMES.iter().enumerate() {
+                add(
+                    Spark(index),
+                    name,
+                    "",
+                    "飛沫 火花 粒 パーティクル レイヤーを追加",
+                );
+            }
             if layers.len() > 1 {
                 add(
                     Delete,
@@ -499,6 +539,9 @@ impl Studio {
                         let hit = ui
                             .add_enabled(enabled, row)
                             .on_hover_text(format!("{name}  {key}").trim_end());
+                        if let Spark(index) = act {
+                            sparks::sample(ui, &hit, index);
+                        }
                         // 左右に分けた操作名とキーを、読み上げでは一つの名前にする。
                         ctx.accesskit_node_builder(hit.id, |node| {
                             node.set_label(if key.is_empty() {
@@ -552,7 +595,16 @@ impl Studio {
                     Fit => d.fit_view(),
                     Reset => d.reset(),
                     Pane(tab) => d.show_pane(tab.clone()),
+                    ObjectMenu => {
+                        d.show_pane(Tab::Layers);
+                        d.state.scene.open_add = true;
+                    }
+                    ObjectSection(title) => {
+                        d.show_pane(Tab::Settings);
+                        d.state.scene.reveal_section(title);
+                    }
                     Add => d.new_paint_layer(false),
+                    Spark(index) => d.add_spark(index),
                     Layer(action) => d.run_layer_action(action),
                     Vector => d.add_drawing_layer(true),
                     Light => d.new_paint_layer(true),

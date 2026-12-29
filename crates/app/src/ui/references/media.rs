@@ -564,7 +564,7 @@ pub(super) fn original(d: &Doc, s: &mut State, i: &Item, ui: &mut Ui) {
             n.to_string_lossy()
                 .ends_with(|ch: char| ch.is_ascii_digit())
         })
-        && ui.small_button("連番として追加").clicked()
+        && ui.button("連番として追加").clicked()
     {
         let progress = Progress::start(&mut s.imports);
         s.pending.push_back(sequence(progress, p.into()));
@@ -573,7 +573,7 @@ pub(super) fn original(d: &Doc, s: &mut State, i: &Item, ui: &mut Ui) {
         ui.label("原本が見つかりません。写しと記録は残っています。");
     }
 
-    if ui.small_button("原本を選び直す").on_hover_text(p).clicked() {
+    if ui.button("原本を選び直す").on_hover_text(p).clicked() {
         let id = i.id;
         let sequence = text(i, "type") == "sequence";
         let ids = if sequence {

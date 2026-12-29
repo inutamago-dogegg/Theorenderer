@@ -243,6 +243,7 @@ mod motion;
 mod nodes;
 mod p0;
 mod past;
+mod psd;
 mod references;
 mod scene;
 mod works_ui;

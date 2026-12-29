@@ -159,11 +159,7 @@ impl Pictures {
             self.split = 0.5
         }
         for (wipe, label) in [(false, "左右に並べる"), (true, "境目を動かす")] {
-            let text = choice_text(self.wipe == wipe, label);
-            if ui
-                .selectable_label(!self.flip && self.wipe == wipe, text)
-                .clicked()
-            {
+            if ui.choice(!self.flip && self.wipe == wipe, label).clicked() {
                 self.flip = false;
                 self.wipe = wipe;
             }
@@ -179,13 +175,14 @@ impl Pictures {
             self.zoom = 1.;
             self.pan = Vec2::ZERO;
         }
-        ui.add(
+        ui.add(crate::ui::widgets::number(
+            "拡大率",
             DragValue::new(&mut self.zoom)
                 .range(0.1..=40.)
                 .speed(0.01)
                 .fixed_decimals(2)
                 .suffix(" 倍"),
-        );
+        ));
     }
     #[allow(clippy::too_many_arguments)]
     pub(super) fn show(

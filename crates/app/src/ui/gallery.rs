@@ -1,6 +1,7 @@
 #[cfg(test)]
 pub(super) mod tests;
 use super::*;
+use crate::ui::widgets::Choices as _;
 use std::{io, path::Path, thread};
 use works::{Entry, MoveIssue, MoveJob};
 
@@ -361,7 +362,7 @@ impl Studio {
                     // 印も押せる所も、行の端から端まで。
                     ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
                         for (n, &label) in items.iter().enumerate() {
-                            let b = ui.selectable_label(n == m.choice, label);
+                            let b = ui.choice(n == m.choice, label);
                             if n == m.choice {
                                 b.request_focus()
                             }
