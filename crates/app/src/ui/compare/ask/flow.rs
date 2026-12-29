@@ -655,12 +655,12 @@ fn ask_for_point(range: Option<[f64; 2]>) {
     click(&mut h, "AIに頼む");
     h.event(eframe::egui::Event::Text("囲んだ所に青い点".into()));
     h.step();
-    scroll_click(&mut h, "送るものを選ぶ");
-    scroll_click(&mut h, "普段の会話に渡す文をコピー");
+    scroll_click(&mut h, "送る物を選ぶ");
+    scroll_click(&mut h, "依頼文をコピー");
     h.state_mut().doc.as_mut().unwrap().state.compare.ask.answer =
         r#"{"edits":[{"op":"set","target":"m1","field":"pixels","value":[[160,100,0,0,255,255],[0,0,255,0,0,255]],"seconds":null}]}"#.into();
     h.step();
-    scroll_click(&mut h, "返事を案にする");
+    scroll_click(&mut h, "返事から案を作る");
     click(&mut h, "本編と並べる");
     wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
     h.get_by_label("範囲外を除外");
