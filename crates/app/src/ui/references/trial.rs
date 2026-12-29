@@ -345,7 +345,7 @@ impl Study {
                 for f in fields::fields_for(id.0) {
                     for k in p.keys(&id.at(f.name)) {
                         if ui
-                            .small_button(format!("{}のキー {:.3} 秒", f.label, k.time.seconds()))
+                            .button(format!("{}のキー {:.3} 秒", f.label, k.time.seconds()))
                             .clicked()
                         {
                             d.select([id]);

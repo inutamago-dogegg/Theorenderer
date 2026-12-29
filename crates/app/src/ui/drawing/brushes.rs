@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 use std::collections::BTreeMap;
 use theo_core::{Brush, Media};
 
@@ -246,17 +247,14 @@ impl Shelf {
             ui.horizontal(|ui| {
                 for (square, label) in [(false, "丸"), (true, "角")] {
                     if ui
-                        .selectable_label(m.tip.is_empty() && m.square == square, label)
+                        .choice(m.tip.is_empty() && m.square == square, label)
                         .clicked()
                     {
                         m.tip.clear();
                         m.square = square;
                     }
                 }
-                if ui
-                    .selectable_label(!m.tip.is_empty(), "先端の画像を選ぶ")
-                    .clicked()
-                {
+                if ui.choice(!m.tip.is_empty(), "先端の画像を選ぶ").clicked() {
                     let (tx, rx) = std::sync::mpsc::channel();
                     self.tip = Some(rx);
                     let ctx = ui.ctx().clone();
@@ -464,7 +462,7 @@ pub(in crate::ui) fn wheel(ui: &mut Ui, ws: &mut theo_core::Workspace, hue: &mut
         for (label, v) in ["R", "G", "B"].into_iter().zip(rgb.iter_mut()) {
             ui.add_sized(
                 [((ui.max_rect().width() - 16.) / 3.).clamp(32., 62.), 24.],
-                DragValue::new(v).prefix(format!("{label} ")),
+                crate::ui::widgets::number(label, DragValue::new(v).prefix(format!("{label} "))),
             );
         }
     });
@@ -477,7 +475,7 @@ pub(in crate::ui) fn wheel(ui: &mut Ui, ws: &mut theo_core::Workspace, hue: &mut
     ui.horizontal_wrapped(|ui| {
         for &[r, g, b] in &ws.palette {
             if ui
-                .add_sized([23., 23.], Button::new("").fill(Color32::from_rgb(r, g, b)))
+                .add_sized([24., 24.], Button::new("").fill(Color32::from_rgb(r, g, b)))
                 .on_hover_text(format!("#{r:02X}{g:02X}{b:02X}"))
                 .clicked()
             {

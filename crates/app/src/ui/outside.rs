@@ -330,10 +330,8 @@ struct Reader<'a> {
     revision: u64,
     last: &'a RefCell<Option<String>>,
 }
-// 状態欄は暗いので、白い文字には暗い地を付ける。
 pub(super) fn status(text: &str) -> egui::Button<'_> {
-    egui::Button::new(egui::RichText::new(text).color(super::WHITE))
-        .fill(egui::Color32::from_gray(76))
+    egui::Button::new(text)
 }
 pub(super) fn arrival(d: &mut Doc, ui: &mut egui::Ui) {
     if let Some(id) = d.outside.arrived {
