@@ -2469,7 +2469,8 @@ fn large_lists_allow_picking_a_brush_drawing_and_opening_ideas() {
     let start = Instant::now();
     h.step();
     h.get_by_label("筆を選ぶ").click();
-    h.step();
+    // 窓は、大きさを測る一コマの後に出る。
+    h.run_steps(3);
     h.get_by_label("細筆100").scroll_to_me();
     let _ = h.run_ok();
     h.get_by_label("細筆100").click();

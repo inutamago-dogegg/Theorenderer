@@ -545,7 +545,7 @@ impl Doc {
             self.letter_settings(ui);
             return true;
         }
-        let layer = &self.displayed().layers()[self.selected_index()];
+        let layer = &self.displayed().layers()[self.displayed_index()];
         if matches!(layer.content, Content::Image | Content::Text) {
             self.letter_settings(ui);
             return true;

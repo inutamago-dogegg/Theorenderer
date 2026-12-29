@@ -173,6 +173,15 @@ impl Doc {
             .position(|l| l.id == p.workspace.selected)
             .unwrap_or(0)
     }
+    /// 打っている途中の文字などの下書きは、作品より層が少ないことがある。
+    pub(in crate::ui) fn displayed_index(&self) -> usize {
+        let selected = self.editor.project().workspace.selected;
+        self.displayed()
+            .layers()
+            .iter()
+            .position(|l| l.id == selected)
+            .unwrap_or(0)
+    }
     pub(in crate::ui) fn layers(&mut self, ui: &mut Ui) {
         if !self.painting {
             self.thumbs
@@ -597,7 +606,7 @@ impl Doc {
                 self.reveal = true;
                 if matches!(self.screen_id(), "canvas" | "scene") {
                     self.state.screen = matches!(
-                        self.displayed().layers()[self.selected_index()].content,
+                        self.displayed().layers()[self.displayed_index()].content,
                         theo_core::Content::Scene3D
                     )
                     .then_some("scene");

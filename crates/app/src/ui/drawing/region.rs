@@ -612,7 +612,7 @@ impl Doc {
         }
         if self.state.drawing.mode == "囲む"
             && (self.warping() || !self.state.drawing.area.outline.is_empty())
-            && self.displayed().layers()[self.selected_index()].content == Content::Raster
+            && self.displayed().layers()[self.displayed_index()].content == Content::Raster
         {
             for action in WARPS {
                 out.selected(
@@ -628,7 +628,7 @@ impl Doc {
         if self.state.drawing.mode != "囲む" || self.warping() {
             return;
         }
-        let layer = &self.displayed().layers()[self.selected_index()];
+        let layer = &self.displayed().layers()[self.displayed_index()];
         if self.editor.selection.is_some() && !self.state.drawing.area.outline.is_empty() {
             if layer.content == Content::Raster {
                 out.selected("中に描く", "選択範囲", |d| d.tool(Key::B));
