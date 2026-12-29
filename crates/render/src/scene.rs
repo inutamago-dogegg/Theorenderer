@@ -12,7 +12,7 @@ mod gpu;
 mod lighting;
 mod modeling;
 mod preview;
-pub use preview::{PreviewScene, with_preview};
+pub use preview::{PreviewScene, StopShape, with_preview};
 pub mod procedural;
 mod shape;
 pub mod surface;

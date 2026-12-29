@@ -521,17 +521,15 @@ impl Painter {
                 cache.instances.push((instances, b));
             } else {
                 let (old, b) = &mut cache.instances[idx];
-                for (j, (a, c)) in old
-                    .as_chunks_mut::<44>()
-                    .0
-                    .iter_mut()
-                    .zip(instances.as_chunks::<44>().0)
-                    .enumerate()
-                {
-                    if a != c {
-                        q.write_buffer(b, j as u64 * 176, bytemuck::cast_slice(c));
-                        a.copy_from_slice(c);
-                    }
+                // 1000個の複製が動くとき、一つずつ送ると命令が1000回になる。変わった範囲を一度に送る。
+                let changed = |(a, c): (&[f32; 44], &[f32; 44])| a != c;
+                let rows = instances.as_chunks::<44>().0;
+                let before = old.as_chunks::<44>().0;
+                if let Some(start) = before.iter().zip(rows).position(changed) {
+                    let end = before.iter().zip(rows).rposition(changed).unwrap() + 1;
+                    let slice = bytemuck::cast_slice(&rows[start..end]);
+                    q.write_buffer(b, start as u64 * 176, slice);
+                    *old = instances;
                 }
             }
             batches.push((

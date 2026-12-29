@@ -292,7 +292,7 @@ fn stamp(path: &std::path::Path) -> String {
 }
 
 // 形を編集中も直前の絵を残す。待ち行列には古いドラッグ位置をためない。
-type StopShape = std::sync::Arc<std::sync::atomic::AtomicBool>;
+use render::scene::StopShape;
 type ShapeResult = (
     std::io::Result<wgpu::Texture>,
     Option<render::scene::PreviewScene>,
@@ -318,7 +318,7 @@ impl Drop for ShapePreview {
 impl ShapePreview {
     fn cancel(&mut self) {
         if let Some((_, stop)) = &self.pending {
-            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            stop.cancel();
         }
         self.ready = None;
     }
@@ -334,7 +334,7 @@ impl ShapePreview {
                 let result = render::scene::with_preview(stage, stop.clone(), || {
                     renderer.screen_quality(&p, stage, p.workspace.time.into(), draft)
                 });
-                if result.0.is_err() || stop.load(std::sync::atomic::Ordering::Relaxed) {
+                if result.0.is_err() || stop.is_cancelled() {
                     renderer.release_images();
                 }
                 if results.send(result).is_err() {
@@ -360,11 +360,11 @@ impl ShapePreview {
         };
         if let Some((previous, stop)) = &self.pending {
             if *previous != key {
-                stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                stop.cancel();
             }
             match self.receive.try_recv() {
                 Ok((result, scene)) => {
-                    let current = !stop.load(std::sync::atomic::Ordering::Relaxed);
+                    let current = !stop.is_cancelled();
                     self.pending = None;
                     if current {
                         let texture = result?;
@@ -606,7 +606,6 @@ impl Studio {
         }
     }
     fn enter(&mut self, mut doc: Doc) {
-        doc.check_shapes = self.gpu.is_some();
         self.elsewhere = None;
         doc.load_brushes(&self.config);
         self.dialog = None;
@@ -1111,7 +1110,6 @@ impl Studio {
         if let Some(d) = &mut self.doc
             && d.color_group.is_none()
             && (d.needs_write || d.painting)
-            && d.shape_failed != Some(d.editor.project().render_stamp())
             && !d.waiting()
             && !self.after_save
             && self.dialog != Some(Dialog::Blocked)
@@ -1447,49 +1445,26 @@ impl Studio {
                 .or_else(|| d.opacity.map(|v| p.preview_opacity(v)));
             let mut retry = false;
             if let Some(g) = &self.gpu {
-                let shown = preview.as_ref().unwrap_or(p);
-                // 比較や試し描きの絵が開いていても、保存するのは確定した寸法。
-                let checking = d.shape_write.is_some()
-                    && shown.render_stamp() != d.editor.project().render_stamp()
-                    && (!d.previewing() || self.after_save);
-                let stamp = if checking {
-                    d.editor.project().render_stamp()
-                } else {
-                    shown.render_stamp()
-                };
                 #[cfg(feature = "replay")]
                 let timing = self
                     .replay
                     .as_ref()
                     .and_then(replay::Run::play_image_start)
                     .map(|start| (p.workspace.time, start));
-                let image = if checking {
-                    g.shapes
-                        .borrow_mut()
-                        .get_or_insert_with(|| ShapePreview::start(&g.state))
-                        .poll(d.editor.project(), false)
-                        .map(|image| image.is_some())
-                } else {
-                    g.image(
-                        shown,
-                        (d.screen_id() == "scene" && d.previewing()) || d.state.sparks.draft,
-                        &mut texture,
-                    )
-                };
-                if !matches!(image, Ok(false)) {
-                    d.shape_result(stamp, image.is_ok());
-                    if image.is_err() && self.after_save && d.shape_failed == Some(stamp) {
-                        self.after_save = false;
-                        self.leaving = None;
-                        self.alternate = None;
-                    }
+                let image = g.image(
+                    preview.as_ref().unwrap_or(p),
+                    (d.screen_id() == "scene" && d.previewing()) || d.state.sparks.draft,
+                    &mut texture,
+                );
+                if matches!(image, Ok(true)) && d.error.contains(doc::SHAPE_STOPPED) {
+                    d.error.clear();
                 }
                 match image {
-                    Ok(done) if !done || checking => {
+                    Ok(false) => {
                         retry = true;
                         ui.ctx().request_repaint();
                     }
-                    Ok(_) => {
+                    Ok(true) => {
                         #[cfg(feature = "replay")]
                         if let Some((time, start)) = timing {
                             self.replay
@@ -1507,7 +1482,7 @@ impl Studio {
                     }
                     Err(e)
                         if e.to_string().starts_with("「面を押し出す」")
-                            || e.to_string().contains("形の足し引きを止めました") =>
+                            || e.to_string().contains(doc::SHAPE_STOPPED) =>
                     {
                         d.error = e.to_string()
                     }

@@ -1,4 +1,8 @@
 use super::*;
+use manifold_rust::{
+    manifold::Manifold,
+    types::{BooleanEngine, Error, MeshGL, OpType},
+};
 use std::collections::BTreeMap;
 use theo_core::placement::{generator, number, value};
 
@@ -219,7 +223,6 @@ pub(super) fn extrude(f: &Frame, node: Id, p: &mut Part) {
 
 // 平面で両方の面を分ける。境界が一致した場合は片方だけを残す。
 type Polygon = Vec<Vertex>;
-mod stitch;
 const MAX_POLYGONS: usize = 500_000;
 fn polygons(parts: &[&Part], space: Mat4) -> Vec<Polygon> {
     let mut out = vec![];
@@ -252,282 +255,60 @@ fn polygons(parts: &[&Part], space: Mat4) -> Vec<Polygon> {
     }
     out
 }
-// 両側から別々に求める交線を、辺をつなぐ前に単精度へ丸めない。
-type Corner = [f64; 8];
-type Facet = Vec<Corner>;
-fn precise(v: Corner) -> glam::DVec3 {
-    glam::DVec3::from_slice(&v)
-}
-#[cfg(test)]
-thread_local! {
-    static SPLITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-fn split(
-    poly: Facet,
-    origin: glam::DVec3,
-    n: glam::DVec3,
-    coplanar: Option<(bool, bool)>,
-    bins: &mut [Vec<Facet>; 2],
-) {
-    #[cfg(test)]
-    SPLITS.with(|count| count.set(count.get() + 1));
-    let distance = |v| {
-        let offset = precise(v) - origin;
-        let d = n.dot(offset);
-        // 平行な薄板の厚みを、斜面の内積の丸め誤差と区別する。
-        let error = 4. * f64::EPSILON * n.abs().dot(offset.abs());
-        if d.abs() <= error { 0. } else { d }
+// 同じ位置の頂点を一つにまとめ、法線と色の境目は別の頂点のまま残す。
+fn solid(faces: Vec<Polygon>) -> Manifold {
+    let mut mesh = MeshGL {
+        num_prop: 8,
+        ..Default::default()
     };
-    let front = poly.iter().any(|&v| distance(v) > 0.);
-    let back = poly.iter().any(|&v| distance(v) < 0.);
-    if !front || !back {
-        let side = if front || back {
-            front
-        } else {
-            let Some((same, opposite)) = coplanar else {
-                return;
-            };
-            let o = precise(poly[0]);
-            let dir = poly[1..]
-                .windows(2)
-                .map(|w| (precise(w[0]) - o).cross(precise(w[1]) - o))
-                .find(|d| *d != glam::DVec3::ZERO)
-                .unwrap_or_default();
-            if dir.dot(n) > 0. { same } else { opposite }
-        };
-        bins[usize::from(side)].push(poly);
-        return;
+    let mut corners = HashMap::new();
+    let mut places = HashMap::new();
+    for v in faces.into_iter().flatten() {
+        let next = corners.len() as u32;
+        let index = *corners.entry(v.map(|x| (x + 0.).to_bits())).or_insert(next);
+        if index == next {
+            mesh.vert_properties.extend(v);
+            let first = *places.entry(point_key(v)).or_insert(index);
+            if first != index {
+                mesh.merge_from_vert.push(index);
+                mesh.merge_to_vert.push(first);
+            }
+        }
+        mesh.tri_verts.push(index);
     }
-    let mut halves = [vec![], vec![]];
-    for i in 0..poly.len() {
-        let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
-        let (x, y) = (distance(a), distance(b));
-        if x <= 0. {
-            halves[0].push(a)
-        }
-        if x >= 0. {
-            halves[1].push(a)
-        }
-        if (x < 0. && y > 0.) || (x > 0. && y < 0.) {
-            // 隣の面が逆向きに辺をたどっても同じ交点を作る。
-            let mut v: Corner = std::array::from_fn(|j| {
-                if a[j] == b[j] {
-                    a[j]
-                } else {
-                    (x * b[j] - y * a[j]) / (x - y)
-                }
-            });
-            for axis in 0..3 {
-                if n[axis].abs() == 1. && n[(axis + 1) % 3] == 0. && n[(axis + 2) % 3] == 0. {
-                    v[axis] = origin[axis];
-                }
-            }
-            for h in &mut halves {
-                h.push(v)
-            }
-        }
-    }
-    for (bin, h) in bins.iter_mut().zip(halves) {
-        if h.len() >= 3 {
-            bin.push(h)
-        }
-    }
-}
-fn clip(
-    subject: Vec<Facet>,
-    solid: Vec<Facet>,
-    bounds: (Vec3, Vec3),
-    outside: bool,
-    coplanar: (bool, bool),
-) -> Option<Vec<Facet>> {
-    // 相手の範囲に届かない面は、延長した平面で切らず元の三角形を保つ。
-    let (lo, hi) = (bounds.0.as_dvec3(), bounds.1.as_dvec3());
-    let mut result = vec![];
-    let mut near = Vec::with_capacity(subject.len());
-    for (i, p) in subject.into_iter().enumerate() {
-        if i % 1024 == 0 && preview::cancelled() {
-            return None;
-        }
-        if (0..3).any(|k| p.iter().all(|v| v[k] < lo[k]) || p.iter().all(|v| v[k] > hi[k])) {
-            if outside {
-                result.push(p);
-            }
-        } else {
-            near.push(p);
-        }
-    }
-    if near.is_empty() {
-        return Some(result);
-    }
-    let subject_count = near.len() + solid.len();
-    let mut stack = vec![(near, solid)];
-    let mut budget = 32_000_000usize;
-    let mut pending = subject_count;
-    let mut vertex_budget = 128_000_000usize;
-    while let Some((faces, mut cutters)) = stack.pop() {
-        if preview::cancelled() {
-            return None;
-        }
-        pending -= faces.len() + cutters.len();
-        budget = budget.checked_sub(faces.len() + cutters.len())?;
-        // 一枚が何度も切られて頂点だけが増える場合も作業量を制限する。
-        vertex_budget =
-            vertex_budget.checked_sub(faces.iter().chain(&cutters).map(Vec::len).sum::<usize>())?;
-        if pending + faces.len() + cutters.len() + result.len() > MAX_POLYGONS {
-            return None;
-        }
-        let plane = cutters.pop()?;
-        let o = precise(plane[0]);
-        let n = plane[1..]
-            .windows(2)
-            .map(|w| {
-                (precise(w[0]) - o)
-                    .cross(precise(w[1]) - o)
-                    .normalize_or_zero()
-            })
-            .find(|v| *v != glam::DVec3::ZERO)?;
-        let mut sides = [vec![], vec![]];
-        let mut walls = [vec![], vec![]];
-        for (i, p) in faces.into_iter().enumerate() {
-            if i % 1024 == 0 && preview::cancelled() {
-                return None;
-            }
-            split(p, o, n, Some(coplanar), &mut sides)
-        }
-        for (i, p) in cutters.into_iter().enumerate() {
-            if i % 1024 == 0 && preview::cancelled() {
-                return None;
-            }
-            split(p, o, n, None, &mut walls)
-        }
-        for (i, (f, c)) in sides.into_iter().zip(walls).enumerate() {
-            if f.is_empty() {
-                continue;
-            }
-            if !c.is_empty() {
-                pending += f.len() + c.len();
-                stack.push((f, c))
-            } else if (i == 1) == outside {
-                result.extend(f)
-            }
-        }
-    }
-    Some(result)
+    Manifold::from_mesh_gl_robust(&mesh)
 }
 fn boolean(a: Vec<Polygon>, b: Vec<Polygon>, op: &str) -> Option<Vec<Vertex>> {
-    // 開いた面で内外を取り違えた結果を表示しない。
-    let solid = |polys: &[Polygon]| {
-        let origin = pos(polys[0][0]);
-        let mut balance = glam::DVec3::ZERO;
-        let mut area = 0.;
-        let mut volume = 0f64;
-        for (i, p) in polys.iter().enumerate() {
-            if i % 1024 == 0 && preview::cancelled() {
-                return false;
-            }
-            let (a, b, c) = (pos(p[0]) - origin, pos(p[1]) - origin, pos(p[2]) - origin);
-            let cross = (b - a).cross(c - a);
-            balance += cross.as_dvec3();
-            area += f64::from(cross.length());
-            volume += f64::from(a.dot(b.cross(c)));
-        }
-        volume.is_finite() && volume.abs() > 0. && balance.length() <= area * 1e-4
+    let op = match op {
+        "union" => OpType::Add,
+        "cut" => OpType::Subtract,
+        _ => OpType::Intersect,
     };
-    if preview::cancelled() || a.is_empty() || b.is_empty() || !solid(&a) || !solid(&b) {
+    if preview::cancelled() || a.is_empty() || b.is_empty() {
         return None;
     }
-    if a == b {
-        return Some(if op == "cut" {
-            vec![]
-        } else {
-            a.into_iter().flatten().collect()
-        });
-    }
-    let bounds = |polys: &[Polygon]| {
-        polys.iter().flatten().fold(
-            (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
-            |(lo, hi), &v| (lo.min(pos(v)), hi.max(pos(v))),
-        )
-    };
-    let (lo, hi) = bounds(&a);
-    let (other_lo, other_hi) = bounds(&b);
-    let overlap = hi.min(other_hi) - lo.max(other_lo);
-    if overlap.min_element() < 0. || (op != "union" && overlap.min_element() == 0.) {
-        return Some(match op {
-            "cut" => a.into_iter().flatten().collect(),
-            "union" => a.into_iter().chain(b).flatten().collect(),
-            _ => vec![],
-        });
-    }
-    // 相手の外接箱が全平面の内側なら、細かな面を一枚ずつ切る必要がない。
-    // 穴の内壁は元の三角形と法線を一度だけ反転する。
-    let surrounds = |walls: &[Polygon], low: Vec3, high: Vec3| {
-        let center = (high + low) * 0.5;
-        let half = (high - low) * 0.5;
-        walls.iter().all(|p| {
-            let o = pos(p[0]);
-            let n = (pos(p[1]) - o).cross(pos(p[2]) - o);
-            n.dot(center - o) + n.abs().dot(half) < 0.
-        })
-    };
-    if lo.cmplt(other_lo).all() && hi.cmpgt(other_hi).all() && surrounds(&a, other_lo, other_hi) {
-        return Some(match op {
-            "union" => a.into_iter().flatten().collect(),
-            "cut" => a
-                .into_iter()
-                .flatten()
-                .chain(b.into_iter().flat_map(|p| {
-                    p.into_iter().rev().map(|mut v| {
-                        for x in &mut v[3..6] {
-                            *x = -*x;
-                        }
-                        v
-                    })
-                }))
-                .collect(),
-            _ => b.into_iter().flatten().collect(),
-        });
-    }
-    if other_lo.cmplt(lo).all() && other_hi.cmpgt(hi).all() && surrounds(&b, lo, hi) {
-        return Some(match op {
-            "union" => b.into_iter().flatten().collect(),
-            "cut" => vec![],
-            _ => a.into_iter().flatten().collect(),
-        });
-    }
-    // 同じ平面の重なりは左側だけで決める。右側は向きに関係なく
-    // 重なった部分を捨て、平面の外へはみ出した部分だけを切り分ける。
-    let union = op == "union";
-    if preview::cancelled() {
+    // 計算の中で止まっても、作品を開いたまま相手を選び直せるようにする。
+    let mesh = std::panic::catch_unwind(|| {
+        let (a, b) = (solid(a), solid(b));
+        // 開いた面で内外を取り違えた結果を表示しない。
+        if a.is_empty() || b.is_empty() {
+            return None;
+        }
+        let stop = preview::stop();
+        let made = a.boolean_with_engine_and_token(&b, op, BooleanEngine::Auto, stop.as_ref());
+        (made.status() == Error::NoError).then(|| made.get_mesh_gl(0))
+    })
+    .ok()??;
+    let corners = mesh.vert_properties.as_chunks::<8>().0;
+    if mesh.num_tri() > MAX_POLYGONS {
         return None;
     }
-    let widen = |faces: Vec<Polygon>| -> Vec<Facet> {
-        faces
-            .into_iter()
-            .map(|p| p.into_iter().map(|v| v.map(f64::from)).collect())
-            .collect()
-    };
-    let (a, b) = (widen(a), widen(b));
-    let mut left = clip(
-        a.clone(),
-        b.clone(),
-        (other_lo, other_hi),
-        op != "common",
-        (union, !union),
-    )?;
-    let mut right = clip(b, a, (lo, hi), union, (!union, !union))?;
-    if op == "cut" {
-        for p in &mut right {
-            p.reverse();
-            for v in p {
-                for x in &mut v[3..6] {
-                    *x = -*x
-                }
-            }
-        }
-    }
-    left.extend(right);
-    stitch::triangles(left)
+    Some(
+        mesh.tri_verts
+            .iter()
+            .map(|&i| corners[i as usize])
+            .collect(),
+    )
 }
 fn mode(f: &Frame, node: Id, key: &str) -> &'static str {
     match value(f, node, key) {
@@ -567,6 +348,10 @@ pub(super) fn finish(scene: &mut Scene, f: &Frame) -> Result<()> {
         let a = parts(id);
         let b = parts(other);
         let Some(first) = a.first() else { continue };
+        // 相手を隠したら、元の形をそのまま見せる。
+        if b.is_empty() {
+            continue;
+        }
         let mut part = (**first).clone();
         let space = matrix(f.transforms[&id]).inverse();
         // 複製を展開して切断面を作る前に、作業領域を制限する。
@@ -582,7 +367,7 @@ pub(super) fn finish(scene: &mut Scene, f: &Frame) -> Result<()> {
                 Some(Value::Text(s)) if !s.is_empty() => s.as_str(),
                 _ => "選んだ物",
             };
-            return Err(Error::other(format!(
+            return Err(std::io::Error::other(format!(
                 "「{name}」の形の足し引きを止めました。相手の形を選び直してください。"
             )));
         };
@@ -824,19 +609,6 @@ mod tests {
         assert!((after + removed - before).abs() <= 1e-6);
     }
     #[test]
-    fn overlapping_boxes_do_not_need_more_plane_comparisons() {
-        let a = part(shape::primitive("box"), Vec3::ONE, Vec3::ZERO);
-        let b = part(shape::primitive("box"), Vec3::ONE, Vec3::X * 0.25);
-        SPLITS.with(|n| n.set(0));
-        closed(&combine(&a, &b, "union"), 1.25, 1e-6);
-        // 旧順序は両方向とも奥・手前・左右・上下。切る側は毎回二面ずつ減る。
-        // 左は奥と手前で各二面を取り出す。右の同一平面は内側へ送り、最後に捨てる。
-        let previous = (12 + 10 + 8 + 6 + 6 + 4)
-            + (12 + 12 + 12 + 12 + 10 + 10)
-            + 2 * (11 + 9 + 7 + 5 + 3 + 1);
-        assert!(SPLITS.with(std::cell::Cell::get) <= previous);
-    }
-    #[test]
     fn hollow_sphere_keeps_both_closed_surfaces() {
         let outer = part(shape::primitive("sphere"), Vec3::ONE, Vec3::ZERO);
         let inner = part(shape::primitive("sphere"), Vec3::splat(0.5), Vec3::ZERO);
@@ -924,11 +696,9 @@ mod tests {
                 "cut",
             )
         };
-        let (old, _) = crate::scene::with_preview(
-            FIRST,
-            Arc::new(std::sync::atomic::AtomicBool::new(true)),
-            || cut(3.),
-        );
+        let stop = crate::scene::StopShape::new();
+        stop.cancel();
+        let (old, _) = crate::scene::with_preview(FIRST, stop, || cut(3.));
         assert!(old.is_none());
         let mesh = cut(2.).unwrap();
         assert_eq!(mesh.len() / 3, 12 + 46 * 48 * 46);

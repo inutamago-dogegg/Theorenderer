@@ -494,6 +494,14 @@ mod arrangement {
         wait(&mut h, |s| s.doc.is_some());
         h
     }
+    // レイヤーの一覧にも同じ名前が並ぶので、開いた欄と左端がそろう方を選ぶ。
+    fn pick_operand(h: &mut H, name: &str) {
+        let field = h.get_by_label("相手の形").rect();
+        h.query_all_by_label(name)
+            .find(|n| (n.rect().left() - field.left()).abs() < 12.)
+            .expect(name)
+            .click();
+    }
     #[test]
     fn resize_before_the_previous_shape_arrives_discards_its_result() {
         use std::sync::mpsc::sync_channel;
@@ -519,10 +527,10 @@ mod arrangement {
             .send((Err(std::io::Error::other("古い寸法")), None))
             .unwrap();
         assert!(preview.poll(e.project(), false).unwrap().is_none());
-        assert!(stop.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(stop.is_cancelled());
         let (latest, _, stop) = requests.try_recv().unwrap();
         assert_eq!(latest.render_stamp(), e.project().render_stamp());
-        assert!(!stop.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(!stop.is_cancelled());
     }
     #[test]
     fn save_and_export_a_resized_sphere_lens_then_undo_twice() {
@@ -548,7 +556,7 @@ mod arrangement {
         click(&mut h, "形");
         reveal(&mut h, "相手の形", bounds);
         click(&mut h, "相手の形");
-        h.query_all_by_label("球").last().unwrap().click();
+        pick_operand(&mut h, "球");
         h.run_steps(4);
         let operation = "重なりだけ残す";
         reveal(&mut h, operation, bounds);
@@ -619,6 +627,8 @@ mod arrangement {
                 .into_raw(),
             pixels
         );
+        h.state_mut().doc.as_mut().unwrap().export.open = false;
+        h.run_steps(3);
         click(&mut h, "形");
         for size in [vec2(1280., 800.), vec2(860., 600.)] {
             h.set_size(size);
@@ -628,7 +638,6 @@ mod arrangement {
             wait(&mut h, ready);
             assert!(bounds.contains_rect(h.get_by_label(operation).rect()));
             h.state_mut().doc.as_mut().unwrap().saved_at = "2026/01/01 09:00".into();
-            h.hover_at(Pos2::ZERO);
             h.step();
             drain(&h);
             h.render()
@@ -669,7 +678,7 @@ mod arrangement {
         click(&mut h, "形");
         reveal(&mut h, "相手の形", bounds);
         click(&mut h, "相手の形");
-        h.query_all_by_label("箱").last().unwrap().click();
+        pick_operand(&mut h, "箱");
         h.run_steps(4);
         reveal(&mut h, "合わせる", bounds);
         click(&mut h, "合わせる");
@@ -713,7 +722,7 @@ mod arrangement {
         wait(&mut h, ready);
         idle(&mut h);
         assert_eq!(width(&h), changed);
-        // 相手が消えて計算できない寸法は、前の絵にも保存済みの作品にも上書きしない。
+        // 厚みのない相手では計算できない。前の絵を残し、作業はそのまま保存する。
         let valid = frame(doc(&h).displayed()).render_stamp();
         let dir = doc(&h).path.clone();
         h.state_mut()
@@ -721,8 +730,8 @@ mod arrangement {
             .as_mut()
             .unwrap()
             .apply_ops(vec![theo_core::Op::Set(
-                other.at("visible"),
-                Value::Bool(false),
+                other.at("shape"),
+                Value::Choice("plane".into()),
             )]);
         ctrl(&mut h, Key::S);
         wait(&mut h, |s| {
@@ -730,9 +739,9 @@ mod arrangement {
             !d.refresh && !d.waiting() && d.error.contains("形の足し引きを止めました")
         });
         assert!(doc(&h).state.scene.current_scene(valid).is_some());
-        assert_ne!(
-            placement::value(&frame(&storage::open(&dir).unwrap()), other, "visible"),
-            Some(&Value::Bool(false))
+        assert_eq!(
+            placement::value(&frame(&storage::open(&dir).unwrap()), other, "shape"),
+            Some(&Value::Choice("plane".into()))
         );
         ctrl(&mut h, Key::Z);
         wait(&mut h, ready);

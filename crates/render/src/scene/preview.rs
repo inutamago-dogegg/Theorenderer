@@ -1,8 +1,6 @@
 use super::*;
-use std::{
-    cell::RefCell,
-    sync::atomic::{AtomicBool, Ordering},
-};
+pub use manifold_rust::cancel::CancelToken as StopShape;
+use std::cell::RefCell;
 
 pub struct PreviewScene {
     key: (u64, Id, theo_core::Time),
@@ -14,7 +12,7 @@ impl PreviewScene {
     }
 }
 struct Capture {
-    stop: Arc<AtomicBool>,
+    stop: StopShape,
     stage: Id,
     result: Option<PreviewScene>,
 }
@@ -24,7 +22,7 @@ thread_local! {
 }
 pub fn with_preview<T>(
     stage: Id,
-    stop: Arc<AtomicBool>,
+    stop: StopShape,
     draw: impl FnOnce() -> T,
 ) -> (T, Option<PreviewScene>) {
     ACTIVE.replace(Some(Capture {
@@ -36,7 +34,10 @@ pub fn with_preview<T>(
     (result, ACTIVE.take().and_then(|c| c.result))
 }
 pub(super) fn cancelled() -> bool {
-    ACTIVE.with_borrow(|c| c.as_ref().is_some_and(|c| c.stop.load(Ordering::Relaxed)))
+    ACTIVE.with_borrow(|c| c.as_ref().is_some_and(|c| c.stop.is_cancelled()))
+}
+pub(super) fn stop() -> Option<StopShape> {
+    ACTIVE.with_borrow(|c| c.as_ref().map(|c| c.stop.clone()))
 }
 pub(super) fn remember(f: &Frame, scene: &Scene) {
     ACTIVE.with_borrow_mut(|c| {
