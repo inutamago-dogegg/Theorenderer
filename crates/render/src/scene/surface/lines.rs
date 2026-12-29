@@ -43,6 +43,7 @@ struct Point {
     uv: Vec2,
     lift: f32,
     original: Vec3,
+    weight: f32,
 }
 impl Point {
     fn at(self, mesh: &[Face]) -> Option<Vec3> {
@@ -88,6 +89,7 @@ fn nearest(
                     index,
                     uv,
                     lift,
+                    weight: 1.,
                     original,
                 });
             }
@@ -123,7 +125,7 @@ fn encode(lines: &[Stroke]) -> Value {
                 [p.index as f64, p.lift as f64],
                 [p.uv.x as f64, p.uv.y as f64],
                 [p.original.x as f64, p.original.y as f64],
-                [p.original.z as f64, 0.],
+                [p.original.z as f64, f64::from(p.weight) - 1.],
             ]);
         }
     }
@@ -161,7 +163,7 @@ fn read(item: &Item) -> Result<Vec<Stroke>> {
         let (data, next) = tail.split_at_checked(count * 4).ok_or_else(bad)?;
         rest = next;
         let mut points = Vec::with_capacity(count);
-        for &[[index, lift], [u, v], [x, y], [z, _]] in data.as_chunks::<4>().0 {
+        for &[[index, lift], [u, v], [x, y], [z, delta]] in data.as_chunks::<4>().0 {
             if index.fract() != 0.
                 || !(0.0..FACES as f64).contains(&index)
                 || lift.abs() > 1.
@@ -172,6 +174,7 @@ fn read(item: &Item) -> Result<Vec<Stroke>> {
                 return Err(bad());
             }
             points.push(Point {
+                weight: (1. + delta as f32).clamp(0., 1.),
                 index: index as usize,
                 uv: Vec2::new(u as f32, v as f32),
                 lift: lift as f32,
@@ -188,24 +191,82 @@ fn read(item: &Item) -> Result<Vec<Stroke>> {
     Ok(lines)
 }
 
-fn hit(s: &Scene, id: Id, q: Vec2, lift: f32, mesh: &[Face]) -> Option<Point> {
-    if q.min_element() < 0. || q.max_element() > 1. {
-        return None;
-    }
-    let inv = s.view_projection().inverse();
-    let ray = |z| inv.project_point3(Vec3::new(q.x * 2. - 1., 1. - q.y * 2., z));
-    let origin = ray(0.);
-    let direction = ray(1.) - origin;
-    let mut index = 0;
-    let mut best = 1.;
-    let mut result = None;
-    for (obj, part) in &s.parts {
-        for tri in part.mesh.as_chunks::<3>().0 {
-            let current = index;
-            if *obj == id {
-                index += 1
+// 筆先が通る区画の三角形だけを調べる。奥の物を拾わないよう他の物も含める。
+struct Picker {
+    inverse: Mat4,
+    faces: Vec<(Option<usize>, Face)>,
+    bins: Vec<Vec<usize>>,
+    large: Vec<usize>,
+}
+impl Picker {
+    fn new(s: &Scene, id: Id) -> Self {
+        let view = s.view_projection();
+        let mut result = Self {
+            inverse: view.inverse(),
+            faces: vec![],
+            bins: vec![vec![]; 64 * 64],
+            large: vec![],
+        };
+        let mut index = 0;
+        for (obj, part) in &s.parts {
+            for tri in part.mesh.as_chunks::<3>().0 {
+                let current = (*obj == id).then(|| {
+                    index += 1;
+                    index - 1
+                });
+                let face = tri.map(|v| part.world.transform_point3(Vec3::from_slice(&v)));
+                let clip = face.map(|p| view * p.extend(1.));
+                if clip.iter().all(|v| v.w <= 0.) {
+                    continue;
+                }
+                let i = result.faces.len();
+                result.faces.push((current, face));
+                if clip.iter().any(|v| v.w <= 0.) {
+                    result.large.push(i);
+                    continue;
+                }
+                let [a, b, c] = clip.map(|v| screen(v, 64, 64).truncate());
+                let lo = a
+                    .min(b)
+                    .min(c)
+                    .clamp(Vec2::ZERO, Vec2::splat(63.))
+                    .as_uvec2();
+                let hi = a
+                    .max(b)
+                    .max(c)
+                    .clamp(Vec2::ZERO, Vec2::splat(63.))
+                    .as_uvec2();
+                if (hi.x - lo.x + 1) * (hi.y - lo.y + 1) > 64 {
+                    result.large.push(i);
+                    continue;
+                }
+                for y in lo.y..=hi.y {
+                    for x in lo.x..=hi.x {
+                        result.bins[(64 * y + x) as usize].push(i);
+                    }
+                }
             }
-            let [a, b, c] = tri.map(|v| part.world.transform_point3(Vec3::from_slice(&v)));
+        }
+        result
+    }
+    fn hit(&self, q: Vec2, lift: f32, mesh: &[Face]) -> Option<Point> {
+        if !q.is_finite() || q.min_element() < 0. || q.max_element() > 1. {
+            return None;
+        }
+        let ray = |z| {
+            self.inverse
+                .project_point3(Vec3::new(q.x * 2. - 1., 1. - q.y * 2., z))
+        };
+        let origin = ray(0.);
+        let direction = ray(1.) - origin;
+        let bin = (q * 64.).min(Vec2::splat(63.)).as_uvec2();
+        let mut best = 1.;
+        let mut result = None;
+        for &i in self.bins[(bin.y * 64 + bin.x) as usize]
+            .iter()
+            .chain(&self.large)
+        {
+            let (current, [a, b, c]) = self.faces[i];
             let u = b - a;
             let v = c - a;
             let h = direction.cross(v);
@@ -219,12 +280,13 @@ fn hit(s: &Scene, id: Id, q: Vec2, lift: f32, mesh: &[Face]) -> Option<Point> {
             if uv.min_element() >= 0. && uv.element_sum() <= 1. && t >= 0. && t < best {
                 best = t;
                 result = None;
-                if *obj == id {
+                if let Some(index) = current {
                     let mut p = Point {
-                        index: current,
+                        index,
                         uv,
                         lift: 0.,
                         original: Vec3::ZERO,
+                        weight: 1.,
                     };
                     p.original = p.at(mesh)?;
                     p.lift = lift;
@@ -232,8 +294,8 @@ fn hit(s: &Scene, id: Id, q: Vec2, lift: f32, mesh: &[Face]) -> Option<Point> {
                 }
             }
         }
+        result
     }
-    result
 }
 
 /// 作品上の座標を描いた時刻の面に留める。新しい加筆用の空の層で使う。
@@ -244,6 +306,18 @@ pub struct Pen {
 }
 pub fn append(s: &Scene, item: &Item, size: (u32, u32), path: &[[f32; 2]], pen: Pen) -> Result<Op> {
     let id = item.link("object").ok_or_else(bad)?;
+    let picker = Picker::new(s, id);
+    append_hits(&picker, &faces(s, id)?, item, size, path, &[], pen)
+}
+fn append_hits(
+    picker: &Picker,
+    mesh: &[Face],
+    item: &Item,
+    size: (u32, u32),
+    path: &[[f32; 2]],
+    weights: &[f32],
+    pen: Pen,
+) -> Result<Op> {
     if path.is_empty()
         || path.len() > LIMIT
         || !(1.0..=256.).contains(&pen.width)
@@ -257,39 +331,271 @@ pub fn append(s: &Scene, item: &Item, size: (u32, u32), path: &[[f32; 2]], pen: 
     }
     let mut lines = read(item)?;
     let left = LIMIT - lines.iter().map(|l| l.points.len()).sum::<usize>();
-    let mesh = faces(s, id)?;
     let mut points = Vec::new();
     let mut budget = 64_000_000usize;
-    let cost = s.parts.iter().map(|(_, p)| p.mesh.len() / 3).sum::<usize>();
+
     let mut last = Vec2::from(path[0]);
-    for &xy in path {
+    let initial = lines.len();
+    let mut remaining = left;
+    for (i, &xy) in path.iter().enumerate() {
         let next = Vec2::from(xy);
         let steps = last.distance(next).ceil().max(1.) as usize;
-        if !next.is_finite() || steps > left - points.len() {
+        if !next.is_finite() || steps > LIMIT {
             return Err(bad());
         }
         for k in 1..=steps {
-            budget = budget.checked_sub(cost).ok_or_else(bad)?;
             let q = last.lerp(next, k as f32 / steps as f32);
-            points.push(
-                hit(
-                    s,
-                    id,
-                    q / Vec2::new(size.0 as f32, size.1 as f32),
-                    pen.lift,
-                    &mesh,
-                )
-                .ok_or_else(|| Error::other("線が面を外れています。面の内側に描いてください。"))?,
-            );
+            let uv = q / Vec2::new(size.0 as f32, size.1 as f32);
+            let cell = (uv * 64.).clamp(Vec2::ZERO, Vec2::splat(63.)).as_uvec2();
+            let cost = 1 + picker.large.len() + picker.bins[(cell.y * 64 + cell.x) as usize].len();
+            budget = budget.checked_sub(cost).ok_or_else(bad)?;
+            if let Some(p) = picker.hit(uv, pen.lift, mesh) {
+                remaining = remaining.checked_sub(1).ok_or_else(bad)?;
+                let weight = if let Some(&next) = weights.get(i) {
+                    let last = weights[i.saturating_sub(1)];
+                    last + (next - last) * (k as f32 / steps as f32)
+                } else {
+                    1.
+                };
+                points.push(Point { weight, ..p });
+            } else if !points.is_empty() {
+                lines.push(Stroke {
+                    width: pen.width,
+                    color: pen.color,
+                    missing: false,
+                    points: std::mem::take(&mut points),
+                });
+            }
         }
         last = next;
     }
-    lines.push(Stroke {
-        width: pen.width,
-        color: pen.color,
-        missing: false,
-        points,
-    });
+    if !points.is_empty() {
+        lines.push(Stroke {
+            width: pen.width,
+            color: pen.color,
+            missing: false,
+            points,
+        });
+    }
+    if lines.len() == initial {
+        return Err(Error::other("物の上に描いてください。"));
+    }
+    Ok(Op::Set(item.id.at(KEY), encode(&lines)))
+}
+
+/// 同じ姿勢の間は面と変換を使い回す。
+pub struct Pose {
+    picker: Picker,
+    scene: Scene,
+    mesh: Vec<Face>,
+    id: Id,
+    matrix: Mat4,
+    size: (u32, u32),
+}
+impl Pose {
+    pub fn new(p: &Project, f: &Frame, id: Id) -> Result<Self> {
+        let scene = scene(p, f)?;
+        let matrix = transform(&scene, f, id).ok_or_else(bad)?;
+        let mesh = faces(&scene, id)?;
+        Ok(Self {
+            picker: Picker::new(&scene, id),
+            scene,
+            mesh,
+            id,
+            matrix,
+            size: p.size(),
+        })
+    }
+    pub fn scene(&self) -> &Scene {
+        &self.scene
+    }
+    pub fn append(&self, item: &Item, path: &[[f32; 2]], weights: &[f32], pen: Pen) -> Result<Op> {
+        if item.link("object") != Some(self.id) {
+            return Err(bad());
+        }
+        append_hits(
+            &self.picker,
+            &self.mesh,
+            item,
+            self.size,
+            path,
+            weights,
+            pen,
+        )
+    }
+    pub fn touches(&self, xy: [f32; 2]) -> bool {
+        self.picker
+            .hit(
+                Vec2::from(xy) / Vec2::new(self.size.0 as f32, self.size.1 as f32),
+                0.,
+                &self.mesh,
+            )
+            .is_some()
+    }
+    pub fn ring(&self, xy: [f32; 2], radius: f32) -> Option<Vec<[f32; 2]>> {
+        let (w, h) = self.size;
+        let p = self.picker.hit(
+            Vec2::from(xy) / Vec2::new(w as f32, h as f32),
+            0.,
+            &self.mesh,
+        )?;
+        let [a, b, c] = self.mesh[p.index];
+        let n = (b - a).cross(c - a).try_normalize()?;
+        let u = n.any_orthonormal_vector();
+        let v = n.cross(u);
+        let q = self.matrix * p.original.extend(1.);
+        let tangent = |axis: Vec3| {
+            let t = self.matrix * axis.extend(0.);
+            (t - q * (t.w / q.w)).truncate().truncate() * Vec2::new(w as f32, -(h as f32)) / q.w
+        };
+        let (x, y) = (tangent(u), tangent(v));
+        let scale = radius / x.length().max(y.length()).max(1e-6);
+        Some(
+            (0..32)
+                .map(|i| {
+                    let (s, c) = (i as f32 * std::f32::consts::TAU / 32.).sin_cos();
+                    (Vec2::from(xy) + (x * c + y * s) * scale).to_array()
+                })
+                .collect(),
+        )
+    }
+    fn position(&self, p: Point, missing: bool) -> Option<Vec3> {
+        let point = if missing {
+            p.original
+        } else {
+            p.at(&self.mesh)?
+        };
+        let clip = self.matrix * point.extend(1.);
+        (clip.w > 0. && clip.is_finite()).then(|| screen(clip, self.size.0, self.size.1))
+    }
+    pub fn outline(&self, item: &Item, index: usize) -> Result<Vec<[f32; 2]>> {
+        let lines = read(item)?;
+        let line = lines.get(index).ok_or_else(bad)?;
+        Ok(line
+            .points
+            .iter()
+            .filter_map(|&p| {
+                self.position(p, line.missing || p.index >= self.mesh.len())
+                    .map(|v| v.truncate().to_array())
+            })
+            .collect())
+    }
+    pub fn pick(&self, item: &Item, xy: [f32; 2]) -> Result<Option<usize>> {
+        let lines = read(item)?;
+        Ok(lines.iter().rposition(|line| {
+            line.points.iter().any(|&p| {
+                self.position(p, line.missing)
+                    .is_some_and(|v| v.truncate().distance(Vec2::from(xy)) <= line.width * 0.5 + 3.)
+            })
+        }))
+    }
+    pub fn erase(&self, item: &Item, path: &[[f32; 2]], radius: f32) -> Result<Option<Op>> {
+        let lines = read(item)?;
+        let (w, h) = self.size;
+        let mut mask = std::collections::HashMap::<(i32, i32), Vec<Vec2>>::new();
+        let cell = radius.max(1.);
+        let mut last = Vec2::from(*path.first().ok_or_else(bad)?);
+        for &xy in path {
+            let next = Vec2::from(xy);
+            let count = (last.distance(next) / cell * 2.).ceil().max(1.) as usize;
+            if count > LIMIT {
+                return Err(bad());
+            }
+            for i in 1..=count {
+                let q = last.lerp(next, i as f32 / count as f32);
+                mask.entry(((q.x / cell).floor() as i32, (q.y / cell).floor() as i32))
+                    .or_default()
+                    .push(q);
+            }
+            last = next;
+        }
+        let z = depth(&self.scene, self.id, self.matrix, self.size, true);
+        let mut changed = false;
+        let mut out = vec![];
+        for line in lines {
+            let mut run = vec![];
+            for &p in &line.points {
+                let remove = !line.missing
+                    && self.position(p, false).is_some_and(|q| {
+                        if q.x < 0. || q.y < 0. || q.x >= w as f32 || q.y >= h as f32 {
+                            return false;
+                        }
+                        let (near, hit) = z[q.y as usize * w as usize + q.x as usize];
+                        hit.is_some() && q.z <= near + 0.0001 && {
+                            let x = (q.x / cell).floor() as i32;
+                            let y = (q.y / cell).floor() as i32;
+                            (y - 1..=y + 1).any(|j| {
+                                (x - 1..=x + 1).any(|i| {
+                                    mask.get(&(i, j)).is_some_and(|points| {
+                                        points.iter().any(|&p| {
+                                            q.truncate().distance_squared(p) <= radius * radius
+                                        })
+                                    })
+                                })
+                            })
+                        }
+                    });
+                if remove {
+                    changed = true;
+                    if !run.is_empty() {
+                        out.push(Stroke {
+                            points: std::mem::take(&mut run),
+                            ..line
+                        });
+                    }
+                } else {
+                    run.push(p)
+                }
+            }
+            if !run.is_empty() {
+                out.push(Stroke {
+                    points: run,
+                    ..line
+                });
+            }
+        }
+        Ok(changed.then(|| Op::Set(item.id.at(KEY), encode(&out))))
+    }
+}
+pub fn missing(item: &Item) -> Result<Vec<usize>> {
+    let Some(Value::Points(rows)) = item.values.get(KEY) else {
+        return Err(bad());
+    };
+    let mut rest = rows.as_slice();
+    let mut index = 0;
+    let mut lost = vec![];
+    while !rest.is_empty() {
+        let &[[count, _], [_, missing], ref tail @ ..] = rest else {
+            return Err(bad());
+        };
+        if !(1.0..=LIMIT as f64).contains(&count) {
+            return Err(bad());
+        }
+        if missing == 1. {
+            lost.push(index)
+        }
+        rest = tail.get(count as usize * 4..).ok_or_else(bad)?;
+        index += 1;
+    }
+    Ok(lost)
+}
+pub fn style(item: &Item, index: usize) -> Result<Pen> {
+    let lines = read(item)?;
+    let line = lines.get(index).ok_or_else(bad)?;
+    Ok(Pen {
+        width: line.width,
+        color: line.color,
+        lift: line.points[0].lift,
+    })
+}
+pub fn restyle(item: &Item, index: usize, pen: Pen) -> Result<Op> {
+    let mut lines = read(item)?;
+    let line = lines.get_mut(index).ok_or_else(bad)?;
+    line.color = pen.color;
+    line.width = pen.width.clamp(1., 256.);
+    for point in &mut line.points {
+        point.lift = pen.lift;
+    }
     Ok(Op::Set(item.id.at(KEY), encode(&lines)))
 }
 
@@ -320,7 +626,10 @@ pub fn rebind(
             let Some(q) = nearest(&new, p.original, tolerance, p.lift, &mut budget)? else {
                 break;
             };
-            changed.push(q);
+            changed.push(Point {
+                weight: p.weight,
+                ..q
+            });
         }
         line.missing = changed.len() != line.points.len();
         if line.missing {
@@ -370,10 +679,11 @@ pub(super) fn draw(
         if line.missing || line.points.iter().any(|p| p.at(&mesh).is_none()) {
             continue;
         }
-        let radius = line.width * 0.5;
-        let pad = Vec2::splat(radius + 0.5);
+
         let mut previous = None;
         for point in line.points {
+            let radius = (line.width * point.weight).max(1.) * 0.5;
+            let pad = Vec2::splat(radius + 0.5);
             let Some(p) = point.at(&mesh) else {
                 previous = None;
                 continue;

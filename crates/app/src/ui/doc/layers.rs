@@ -254,6 +254,10 @@ impl Doc {
             for i in (0..n).rev() {
                 let p = self.editor.project();
                 let l = &p.layers()[i];
+                if drawing::face::backing(p, l) {
+                    boundaries.push(ui.cursor().top());
+                    continue;
+                }
                 let scene_layer = !shown
                     && l.stage == p.selected_stage()
                     && l.content == theo_core::Content::Scene3D;

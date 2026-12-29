@@ -1696,3 +1696,160 @@ fn drawing_clip_blend_group_reopen() {
         d.editor.project().layers()
     );
 }
+
+#[test]
+fn moving_cloth_draw_erase_undo_reopen_and_export() {
+    use theo_core::{Kind, Op};
+    mod model {
+        include!("../../../../render/src/scene/surface/lines/cloth.rs");
+        pub fn bytes() -> Vec<u8> {
+            cloth()
+        }
+    }
+    let path = root();
+    let dir = path.join("布");
+    let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/surface-lines");
+    fs::create_dir_all(&shots).unwrap();
+    let p = Project::new("布".into(), 320, 200).unwrap();
+    storage::Writer::new(dir.clone())
+        .submit(&p, Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let state = p0::screen_state();
+    let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state.clone());
+    let mut h = Harness::builder()
+        .renderer(gpu)
+        .with_size(vec2(1280., 800.))
+        .with_theme(Theme::Light)
+        .with_context_setup(style)
+        .build_ui_state(
+            studio_ui,
+            Studio::new(path.join("config"), path.join("projects"), Some(state)),
+        );
+    h.state_mut().open(dir.clone());
+    wait(&mut h, |s| s.doc.is_some());
+    let file = path.join("布.glb");
+    fs::write(&file, model::bytes()).unwrap();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    assert!(REG.route(
+        d,
+        &incoming::Target::Screen("scene"),
+        incoming::Input::File(file),
+        Pos2::ZERO
+    ));
+    wait(&mut h, |s| {
+        s.doc.as_ref().is_some_and(|d| {
+            d.editor
+                .project()
+                .items(Kind::Object)
+                .any(|i| i.link("model").is_some())
+        })
+    });
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let p = d.editor.project();
+    let obj = p
+        .items(Kind::Object)
+        .find(|i| i.link("model").is_some())
+        .unwrap();
+    assert_eq!(obj.values.get("useMorph"), Some(&Value::Bool(true)));
+    let id = obj.id;
+    let camera = p.item(p.selected_stage()).unwrap().link("camera").unwrap();
+    d.apply_ops(vec![Op::Set(camera.at("position.z"), Value::Number(3.))]);
+    d.editor.workspace().brush.color = [220, 42, 24];
+    d.editor.workspace().brush.diameter = 4.;
+    d.select([id]);
+    key(&mut h, Key::B);
+    click(&mut h, "物に描く");
+    let ink = |p: &Project| {
+        let items: Vec<_> = p
+            .items(Kind::Paint)
+            .filter(|i| i.link("object") == Some(id))
+            .collect();
+        assert_eq!(items.len(), 1);
+        items[0].values["faceLines"].clone()
+    };
+    drag(&mut h, vec2(-16., 0.), Vec2::ZERO);
+    let first = ink(doc(&h).editor.project());
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.editor.workspace().time = 0.5;
+    d.refresh = true;
+    h.step();
+    drag(&mut h, vec2(0., 12.), vec2(16., 12.));
+    let both = ink(doc(&h).editor.project());
+    assert_ne!(first, both);
+    key(&mut h, Key::E);
+    drag(&mut h, vec2(0., 12.), vec2(16., 12.));
+    assert_ne!(ink(doc(&h).editor.project()), both);
+    ctrl(&mut h, Key::Z);
+    assert_eq!(ink(doc(&h).editor.project()), both);
+    key(&mut h, Key::B);
+    idle(&mut h);
+    for (name, size) in [("wide", vec2(1280., 800.)), ("narrow", vec2(860., 600.))] {
+        h.set_size(size);
+        h.step();
+        let toggle = h.get_by_label("物に描く").rect();
+        assert!(Rect::from_min_size(Pos2::ZERO, size).contains_rect(toggle));
+        let center = doc(&h).rect.center();
+        h.hover_at(center);
+        h.step();
+        drain(&h);
+        h.render()
+            .unwrap()
+            .save(shots.join(format!("{name}.png")))
+            .unwrap();
+    }
+    click(&mut h, "絵に描く");
+    click(&mut h, "物に描く");
+    h.state_mut().doc.as_mut().unwrap().write(Mode::Save);
+    idle(&mut h);
+    drop(h);
+    let saved = storage::open(&dir).unwrap();
+    assert_eq!(ink(&saved), both);
+    let state = p0::screen_state();
+    let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state.clone());
+    let mut h = Harness::builder()
+        .renderer(gpu)
+        .with_size(vec2(1280., 800.))
+        .with_theme(Theme::Light)
+        .with_context_setup(style)
+        .build_ui_state(
+            studio_ui,
+            Studio::new(path.join("config"), path.join("projects"), Some(state)),
+        );
+    h.state_mut().open(dir.clone());
+    wait(&mut h, |s| s.doc.is_some());
+    let picture = doc(&h).editor.project().clone();
+    click(&mut h, "書き出す");
+    wait(&mut h, |s| s.doc.as_ref().unwrap().export.picture_ready());
+    click(&mut h, "書き出す");
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().export.label() == "書き出し完了"
+    });
+    let out = dir.join("書き出し/作品-001");
+    let png = fs::read_dir(out)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|ext| ext == "png"))
+        .unwrap();
+    let pixels = image::open(png).unwrap().into_rgba8().into_raw();
+    assert!(
+        pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|&[r, g, b, _]| r > 180 && g < 80 && b < 80)
+    );
+    assert!(
+        pixels
+            == render::Renderer::new()
+                .unwrap()
+                .frame_at(
+                    &picture,
+                    picture.selected_stage(),
+                    picture.workspace.time.into()
+                )
+                .unwrap()
+    );
+}

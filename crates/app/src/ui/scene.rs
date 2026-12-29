@@ -141,6 +141,12 @@ fn insert(d: &mut Doc, item: Item, replace: Option<Obj>) {
 pub(super) fn insert_generated(d: &mut Doc, item: Item, ops: Vec<Op>) {
     insert_with(d, item, None, ops, false)
 }
+#[cfg(feature = "replay")]
+pub(super) fn brush_trial(d: &mut Doc) {
+    primitive(d, "箱", "box", None);
+    d.activate(REG.tools.iter().find(|t| t.key == Key::B).unwrap());
+    d.state.drawing.surface.enabled = true;
+}
 fn primitive(d: &mut Doc, label: &str, shape: &str, replace: Option<Obj>) {
     let p = d.editor.project();
     let item = Item::new(p.next_id(Kind::Object), Some(p.selected_stage()))
@@ -235,6 +241,36 @@ fn behind_drawing(p: &Project, mut index: usize) -> Option<usize> {
     }
 }
 
+fn rebind_lines(p: &Project, id: Obj, ops: &mut Vec<Op>) -> Result<(), String> {
+    use render::scene::surface;
+    let mut paints = p
+        .items(Kind::Paint)
+        .filter(|i| i.link("object") == Some(id) && i.values.contains_key("faceLines"))
+        .peekable();
+    if paints.peek().is_none() {
+        return Ok(());
+    }
+    let pose = |project: &Project| -> Result<Scene, String> {
+        let mut cache = theo_core::Cache::default();
+        let f = theo_core::evaluate(
+            project,
+            project.selected_stage(),
+            p.workspace.time.into(),
+            &mut cache,
+        )?;
+        surface::scene(project, f).map_err(|e| e.to_string())
+    };
+    let mut after = theo_core::Editor::new(p.clone());
+    after.manual(ops.clone())?;
+    let before = pose(p)?;
+    let next = pose(after.project())?;
+    for item in paints {
+        let (op, _) =
+            surface::lines::rebind(item, &before, &next, 0.01).map_err(|e| e.to_string())?;
+        ops.push(op);
+    }
+    Ok(())
+}
 fn insert_with(
     d: &mut Doc,
     mut item: Item,
@@ -270,6 +306,13 @@ fn insert_with(
                     },
                 ))
             }
+        }
+        if item.link("model").is_some() {
+            ops.push(Op::Set(old.at("useMorph"), Value::Bool(true)));
+        }
+        if let Err(e) = rebind_lines(p, old, &mut ops) {
+            d.error = e;
+            return;
         }
         apply(d, ops, vec![old]);
         return;
@@ -394,6 +437,7 @@ fn model_object(p: &Project, asset: Obj, title: &str) -> Item {
     Item::new(p.next_id(Kind::Object), Some(p.selected_stage()))
         .with("name", Value::Text(title.into()))
         .with("shape", Value::Choice("glb".into()))
+        .with("useMorph", Value::Bool(true))
         .with("model", Value::Ref(Some(asset)))
 }
 fn place_asset(d: &mut Doc, input: incoming::Input, old: Option<Obj>) {
@@ -1127,6 +1171,9 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
             }
         });
         r.on_hover_text(title);
+        if !d.state.scene.folded.contains(&id) {
+            d.face_row(ui, id);
+        }
     }
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.;

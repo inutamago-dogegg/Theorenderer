@@ -126,7 +126,7 @@ pub(super) struct Doc {
     layout_ready: bool,
     pub saved: bool,
 
-    pressure: Option<f32>,
+    pub(super) pressure: Option<f32>,
     panning: bool,
     pub(super) fit: bool,
     pub(super) thumbs: preview::LayerImages,
@@ -177,6 +177,9 @@ impl Doc {
                 let mut view = registry::View::for_project(&p);
                 view.motion = motion::State::load(layout);
                 view.scene.load_view(layout);
+                view.drawing.surface.enabled = layout["onObject"].as_bool().unwrap_or(false);
+                view.drawing.surface.object =
+                    serde_json::from_value(layout["brushObject"].clone()).unwrap_or_default();
                 view.drawing.load_captions(layout);
                 view
             },
@@ -380,6 +383,7 @@ impl Doc {
         self.editor.workspace().layout = self.layout();
     }
     pub(super) fn finish_stroke(&mut self) {
+        self.finish_face();
         self.finish_vector();
         if self.painting {
             self.painting = false;
@@ -390,6 +394,8 @@ impl Doc {
     }
     fn layout(&self) -> serde_json::Value {
         let mut layout = serde_json::json!({"dock":self.dock,"hand":self.hand,"places":self.places,"other":self.other});
+        layout["brushObject"] = serde_json::json!(self.state.drawing.surface.object);
+        layout["onObject"] = self.state.drawing.surface.enabled.into();
         layout["autoHeight"] = self.auto_height.into();
         motion::save(self, &mut layout);
         self.state.drawing.save_captions(&mut layout);
@@ -409,7 +415,11 @@ impl Doc {
             self.finish_stroke();
             self.finish_letters();
         }
-        if mode == Mode::Recovery && (self.renaming || self.state.drawing.drag.is_some()) {
+        if mode == Mode::Recovery
+            && (self.renaming
+                || self.state.drawing.drag.is_some()
+                || self.state.drawing.surface.drawing())
+        {
             // 直前の編集の自動保存で、入力中の名前や線を途中で確定しない。
             self.editor.workspace().layout = self.layout();
         } else {
@@ -658,6 +668,7 @@ impl Doc {
             scene::escape(self);
         }
         self.cancel_region();
+        self.state.drawing.surface.cancel();
         self.state.drawing.drag = None;
         self.cancel_preview();
         self.cancel_mark();
@@ -1074,6 +1085,19 @@ impl Doc {
             return;
         }
         if self.screen_id() == "scene" && mode.active() {
+            return;
+        }
+        if !self.hand
+            && !mode.active()
+            && self.face_input(
+                &painter,
+                image,
+                pos,
+                inside && !self.panning,
+                inside && pressed && !self.panning && image.contains(pos),
+                down,
+            )
+        {
             return;
         }
         if !self.hand
