@@ -94,6 +94,9 @@ use theo_core::{
 };
 #[derive(Default)]
 pub(super) struct State {
+    one_frame: bool,
+    edit_cel: Option<u64>,
+    pub(super) also_selected: Vec<(u64, u64)>,
     pub surface: face::Surface,
     sheet: Option<sequence::Sheet>,
     caption: Option<cels::Caption>,
@@ -132,6 +135,23 @@ fn line_width(ui: &mut Ui, width: &mut f64) -> bool {
         DragValue::new(width).prefix("線幅 ").range(0.0..=300.),
     ))
     .changed()
+}
+
+fn animated_layer(layer: &Layer) -> bool {
+    layer.values.contains_key("start") || layer.values.contains_key("frames")
+}
+
+fn over_animation(p: &theo_core::Project, index: usize) -> bool {
+    let layer = &p.layers()[index];
+    (animated_layer(layer)
+        || matches!(layer.content, Content::Vector(_))
+        || layer.content == Content::Raster
+            && layer.dot_size(p.size()).is_none()
+            && !layer.values.contains_key("text")
+            && !geo::moving(layer))
+        && p.layers()[..=index]
+            .iter()
+            .any(|l| l.stage == layer.stage && animated_layer(l))
 }
 
 fn vector(l: &Layer) -> Option<&Vec<Line>> {
@@ -787,7 +807,10 @@ impl Doc {
                         && l.visible
                         && l.values.contains_key("mechanism")
                         && vector(l).is_some_and(|lines| {
-                            geo::pixel(lines, geo::pose(p, l, None).local(xy))[3] > 0
+                            geo::pixel(
+                                &geo::at_frame(lines, geo::frame_number(p, p.workspace.time)),
+                                geo::pose(p, l, None).local(xy),
+                            )[3] > 0
                         })
                 });
                 if let Some(l) = part
@@ -835,7 +858,16 @@ impl Doc {
         let project = self.editor.project();
         let index = self.selected_index();
         let layer = &project.layers()[index];
+        let frame = geo::frame_number(project, project.workspace.time);
+        let animated = over_animation(project, index);
+        let overlay = animated
+            && self.state.drawing.mode != "grid"
+            && self.state.drawing.edit_cel != Some(layer.id)
+            && !project.workspace.brush.erase
+            && self.editor.selection.is_none()
+            && matches!(layer.content, Content::Image | Content::Raster);
         if pressed
+            && !overlay
             && matches!(layer.content, Content::Image | Content::Text)
             && matches!(self.state.drawing.mode, "" | "grid")
         {
@@ -866,6 +898,7 @@ impl Doc {
             && matches!(mode, "" | "grid")
             && !brush.erase
             && lines.is_some_and(|v| v.is_empty())
+            && !animated
             && project.reusable_drawing(index)
         {
             return false;
@@ -876,7 +909,7 @@ impl Doc {
             }
             return false;
         }
-        if mode.is_empty() && lines.is_none() && layer.content != Content::Scene3D {
+        if !overlay && mode.is_empty() && lines.is_none() && layer.content != Content::Scene3D {
             return false;
         }
         let zoom = image.width() / project.size().0 as f32;
@@ -888,9 +921,11 @@ impl Doc {
             let p = pose.screen(p);
             view.point(image, image.min + vec2(p[0] as f32, p[1] as f32) * zoom)
         };
-        let selected = state
-            .selected
-            .and_then(|(id, n)| lines?.iter().find(|l| id == layer.id && l.id == n));
+        let selected = state.selected.and_then(|(id, n)| {
+            lines?
+                .iter()
+                .find(|l| id == layer.id && l.id == n && l.style.frame.is_none_or(|f| f == frame))
+        });
         let ask = &self.state.compare.ask;
         if ask.open
             && !ask.whole
@@ -900,6 +935,19 @@ impl Doc {
             let points: Vec<_> = geo::flatten(line).iter().map(|p| screen(p.xy)).collect();
             painter.add(Shape::line(points.clone(), Stroke::new(3., Color32::BLACK)));
             painter.add(Shape::line(points, Stroke::new(1., WHITE)));
+        }
+        if mode == "選択"
+            && let Some(lines) = lines
+        {
+            for line in lines.iter().filter(|l| {
+                state.also_selected.contains(&(layer.id, l.id))
+                    && l.style.frame.is_none_or(|n| n == frame)
+            }) {
+                for pt in &line.points {
+                    painter.circle_filled(screen(pt.xy), 4., WHITE);
+                    painter.circle_stroke(screen(pt.xy), 4., Stroke::new(1.5, RED));
+                }
+            }
         }
         let mut handle = None;
         if mode == "選択"
@@ -941,8 +989,31 @@ impl Doc {
                 let target = if handle.is_some() {
                     selected
                 } else {
-                    lines.and_then(|v| v.iter().rev().find(|l| geo::hit(l, xy, 5. / zoom as f64)))
+                    lines.and_then(|v| {
+                        v.iter().rev().find(|l| {
+                            l.style.frame.is_none_or(|f| f == frame)
+                                && geo::hit(l, xy, 5. / zoom as f64)
+                        })
+                    })
                 };
+                if painter
+                    .ctx()
+                    .input(|i| i.modifiers.ctrl || i.modifiers.command)
+                    && let Some(target) = target
+                {
+                    let key = (layer.id, target.id);
+                    if state.selected == Some(key) {
+                        state.selected = state.also_selected.pop();
+                    } else if state.also_selected.contains(&key) {
+                        state.also_selected.retain(|k| *k != key);
+                    } else if let Some(old) = state.selected.replace(key)
+                        && old.0 == layer.id
+                    {
+                        state.also_selected.push(old);
+                    }
+                    return true;
+                }
+                state.also_selected.clear();
                 state.selected = target.map(|l| (layer.id, l.id));
                 if target.is_none() {
                     return true;
@@ -974,6 +1045,9 @@ impl Doc {
                 };
                 if mode == "長方形" {
                     line.style.rectangle = Some(0.)
+                }
+                if state.one_frame && (animated || list.iter().any(|l| l.style.frame.is_some())) {
+                    line.style.frame = Some(frame);
                 }
                 list.push(line);
                 Action::Draw
@@ -1040,11 +1114,12 @@ impl Doc {
                 let steps = (geo::len(delta) / r.max(0.5)).ceil().clamp(1., 2048.) as usize;
                 if pressed || xy != d.last {
                     for j in 1..=steps {
-                        geo::erase(
+                        geo::erase_at(
                             &mut d.lines,
                             geo::add(d.last, delta.map(|x| x * j as f64 / steps as f64)),
                             r,
                             state.erase,
+                            Some(frame),
                         )
                     }
                 }
@@ -1098,6 +1173,7 @@ impl Doc {
             self.new_vector(d.lines)
         }
         if let Some(id) = selected {
+            self.state.drawing.also_selected.clear();
             self.state.drawing.selected = Some((self.editor.project().workspace.selected, id))
         }
         if previous != d.layer {

@@ -756,6 +756,11 @@ impl State {
         let mut take = None;
         ui.horizontal_wrapped(|ui| {
             ui.strong("変えた所");
+            if p.item(id).is_ok_and(|item| {
+                item.extra.get("outsideOmitted").and_then(|v| v.as_bool()) == Some(true)
+            }) {
+                ui.label("範囲外を除外");
+            }
             let selected = !self.picks.is_empty();
             let label = if selected {
                 "選択した変更を採用"

@@ -581,3 +581,83 @@ fn unfinished_reply_gives_only_finished_changes() {
         }
     }
 }
+
+#[test]
+fn adopt_only_enclosed_pixels_even_inside_the_same_tile() {
+    let mut e = editor();
+    e.begin([8., 8.]).unwrap();
+    e.finish(false);
+    let before = e.project().layer(L).unwrap().rgba(16, 16);
+    let area = region::Region::make((16, 16), |x, y| if x == 7 || y == 7 { 255 } else { 0 });
+    let mut d = draft(&e, &[L]);
+    d.restrict(Some(&area), None);
+    let r = d.prepare().unwrap();
+    let changes = reply(vec![
+        edit(
+            "set",
+            "m1",
+            "pixels",
+            json!([
+                [7, 8, 23, 45, 67, 255],
+                [8, 8, 255, 0, 0, 255],
+                [1, 1, 255, 0, 0, 255]
+            ]),
+        ),
+        edit("set", "m1", "opacity", json!(0)),
+        edit("set", "m2", "visible", json!(false)),
+    ]);
+    let report = r.propose(&mut e, &changes, &Map::new()).unwrap();
+    let id = report.variant.unwrap();
+    assert_eq!(report.usable, [0]);
+    assert_eq!(
+        e.project().item(id).unwrap().extra["outsideOmitted"],
+        json!(true)
+    );
+    let mut expected = before.clone();
+    expected.as_chunks_mut::<4>().0[8 * 16 + 7] = [23, 45, 67, 255];
+    let check = |p: &Project| {
+        let layer = p.layer(L).unwrap();
+        assert_eq!(layer.rgba(16, 16), expected);
+        assert_eq!(layer.opacity, 255);
+        assert!(layer.visible);
+    };
+    check(&e.project().variant(id).unwrap().overlay().unwrap());
+    assert_eq!(e.project().layer(L).unwrap().rgba(16, 16), before);
+    e.accept(id, Set::from([1]), "囲みの中".into(), &Grant::manual())
+        .unwrap();
+    check(e.project());
+    e.undo();
+    assert_eq!(e.project().layer(L).unwrap().rgba(16, 16), before);
+}
+
+#[test]
+fn selected_time_keeps_only_keys_from_start_until_end() {
+    let mut e = editor();
+    let object = Id(Kind::Object, 1);
+    e.manual(vec![Op::Create(Item::new(object, Some(FIRST)))])
+        .unwrap();
+    let mut d = draft(&e, &[object]);
+    d.restrict(None, Some([1., 2.]));
+    let r = d.prepare().unwrap();
+    let mut edits = vec![edit("set", "m1", "position.x", json!(8))];
+    for t in [0.9, 1., 1.5, 2.] {
+        let mut k = edit("key", "m1", "position.x", json!(4));
+        k["seconds"] = json!(t);
+        edits.push(k);
+    }
+    let report = r.propose(&mut e, &reply(edits), &Map::new()).unwrap();
+    let p = e
+        .project()
+        .variant(report.variant.unwrap())
+        .unwrap()
+        .overlay()
+        .unwrap();
+    assert_eq!(
+        p.keys(&object.at("position.x"))
+            .iter()
+            .map(|k| k.time.seconds())
+            .collect::<Vec<_>>(),
+        [1., 1.5]
+    );
+    assert_eq!(report.usable, [2, 3]);
+}

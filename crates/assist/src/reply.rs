@@ -1,4 +1,5 @@
 use super::*;
+const OUTSIDE: &str = "範囲外を除外";
 const LIMIT: usize = 128;
 const BAD: &str = "返事の項目が合いません。送った内容に合わせて直してください。";
 const ACTIONS: &[&str] = &[
@@ -140,6 +141,7 @@ impl Request {
             .map(|id| (format!("{:?}:{}", id.0, id.1), id))
             .collect();
         Ok(Self {
+            limits: None,
             base: draft.base,
             stage,
             grant: draft.grant,
@@ -304,7 +306,9 @@ impl Request {
                         return Err("ファイルや式は指定できません。");
                     }
                 }
-                let id = *self.marks.get(&e.target).ok_or(if external.is_some() {
+                let id = *self.marks.get(&e.target).ok_or(if self.limits.is_some() {
+                    OUTSIDE
+                } else if external.is_some() {
                     "許した範囲の外です。"
                 } else {
                     MISSING
@@ -320,6 +324,16 @@ impl Request {
                 if !ACTIONS.contains(&e.op.as_str()) || (e.op != "key" && !e.seconds.is_null()) {
                     return Err(BAD);
                 }
+                let area = self.limits.as_ref().and_then(|l| l.area.as_ref());
+                if let Some(limits) = &self.limits
+                    && (e.op == "add"
+                        || area.is_some() && (e.op != "set" || e.field != "pixels")
+                        || limits.times.is_some_and(|[a, b]| {
+                            e.op != "key" || !e.seconds.as_f64().is_some_and(|t| t >= a && t < b)
+                        }))
+                {
+                    return Err(OUTSIDE);
+                }
                 if matches!(e.op.as_str(), "hlsl" | "expression") || e.field == "source" {
                     report.review.push(ReviewOnly {
                         index,
@@ -330,7 +344,44 @@ impl Request {
                     return Ok(());
                 }
                 let mut candidate = grant.clone();
-                let op = if e.op == "add" {
+                let mut clipped = false;
+                let op = if let Some(area) = area {
+                    let layer = preview.layer(id)?;
+                    if layer.content != Content::Raster
+                        || layer.dot_size(preview.size()).is_some()
+                        || drawing::moving(layer)
+                        || area.size() != preview.size()
+                        || self.base.size() != preview.size()
+                        || self.excluded_fields.contains(&id.at("pixels"))
+                    {
+                        return Err(OUTSIDE);
+                    }
+                    let mut tiles = Tiles::new();
+                    for row in e.value.as_array().ok_or(BAD)? {
+                        let (x, y, r, g, b, a): (u32, u32, u8, u8, u8, u8) = decode(row)?;
+                        if area.at(x, y) == 0 {
+                            clipped = true;
+                            continue;
+                        }
+                        if self.base.layer(id)?.pixel(x, y) != current.layer(id)?.pixel(x, y) {
+                            return Err("待つ間に変わった画素");
+                        }
+                        let key = (u64::from(y / SIDE) << 32) | u64::from(x / SIDE);
+                        let tile = tiles.entry(key).or_insert_with(|| {
+                            layer
+                                .tiles()
+                                .get(&key)
+                                .cloned()
+                                .unwrap_or_else(|| vec![[0; 4]; (SIDE * SIDE) as usize].into())
+                        });
+                        std::sync::Arc::make_mut(tile)[((y % SIDE) * SIDE + x % SIDE) as usize] =
+                            [r, g, b, a];
+                    }
+                    if tiles.is_empty() {
+                        return Err(OUTSIDE);
+                    }
+                    Op::PatchTiles(id, tiles)
+                } else if e.op == "add" {
                     let (new, op) = self.add(&preview, &e)?;
                     candidate.scope.as_mut().ok_or(LOCKED)?.insert(new);
                     op
@@ -421,6 +472,9 @@ impl Request {
                 preview = variant.overlay()?;
                 grant = candidate;
                 batch = trial;
+                if clipped {
+                    report.rejected.push((index, OUTSIDE));
+                }
                 report.usable.push(index);
                 Ok(())
             })();
@@ -432,6 +486,9 @@ impl Request {
             return Ok((report, None));
         }
         if report.conflicts.is_empty() && !batch.ops.is_empty() {
+            if report.rejected.iter().any(|(_, reason)| *reason == OUTSIDE) {
+                meta.extra.insert("outsideOmitted".into(), Json::Bool(true));
+            }
             report.variant = Some(meta.id);
             return Ok((report, Some((meta, batch, grant))));
         }

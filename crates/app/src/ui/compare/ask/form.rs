@@ -798,6 +798,9 @@ impl Ask {
         }
         let request = || {
             let mut draft = self.draft.take().unwrap().draft;
+            if !self.whole {
+                draft.restrict(d.editor.selection.as_ref(), d.state.motion.range);
+            }
             draft.words = self.picture.request_words(&self.words);
             draft.included.retain(|id| !self.omitted.contains(id));
             draft.excluded_fields = self

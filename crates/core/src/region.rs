@@ -1,11 +1,27 @@
 use super::*;
 use drawing::XY;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "SavedRegion")]
 pub struct Region {
     w: u32,
     h: u32,
     data: Vec<u8>,
+}
+#[derive(Deserialize)]
+struct SavedRegion {
+    w: u32,
+    h: u32,
+    data: Vec<u8>,
+}
+impl TryFrom<SavedRegion> for Region {
+    type Error = &'static str;
+    fn try_from(SavedRegion { w, h, data }: SavedRegion) -> Result<Self, Self::Error> {
+        if w.checked_mul(h).map(|n| n as usize) != Some(data.len()) {
+            return Err(INVALID);
+        }
+        Ok(Self { w, h, data })
+    }
 }
 impl Region {
     pub fn make((w, h): (u32, u32), mut pixel: impl FnMut(u32, u32) -> u8) -> Self {
@@ -356,7 +372,12 @@ impl Composite {
                     for l in [Some(l), mask].into_iter().flatten() {
                         if let std::collections::btree_map::Entry::Vacant(slot) = inputs.entry(l.id)
                         {
-                            let part = Part::new(l, p.size(), parts.remove(&l.id));
+                            let part = Part::new(
+                                l,
+                                p.size(),
+                                drawing::frame_number(p, f.time.seconds()),
+                                parts.remove(&l.id),
+                            );
                             if l.values.contains_key("pivot.rotation") {
                                 let pose = drawing::pose(p, l, Some(f));
                                 let (w, h) = p.size();
@@ -404,9 +425,9 @@ impl Composite {
     }
 }
 impl Part {
-    fn new(l: &Layer, size: (u32, u32), old: Option<Self>) -> Self {
+    fn new(l: &Layer, size: (u32, u32), frame: u64, old: Option<Self>) -> Self {
         let source = match &l.content {
-            Content::Vector(lines) => Source::Lines(lines.clone()),
+            Content::Vector(lines) => Source::Lines(drawing::at_frame(lines, frame).into_owned()),
             _ if l.dot_size(size).is_some() => Source::Dots(
                 l.tiles.clone(),
                 ["resolution", "filter"].map(|k| l.values.get(k).cloned()),

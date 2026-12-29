@@ -259,7 +259,15 @@ fn trace(p: &Project, [x, y]: [f64; 2]) -> Vec<KeyId> {
         }
         let hit = match &l.content {
             Content::Raster => l.pixel((at[0] as u32).min(w - 1), (at[1] as u32).min(h - 1))[3] > 0,
-            Content::Vector(lines) => theo_core::drawing::pixel(lines, at)[3] > 0,
+            Content::Vector(lines) => {
+                theo_core::drawing::pixel(
+                    &theo_core::drawing::at_frame(
+                        lines,
+                        theo_core::drawing::frame_number(p, p.workspace.time),
+                    ),
+                    at,
+                )[3] > 0
+            }
             Content::Scene3D => true,
             _ => false,
         };

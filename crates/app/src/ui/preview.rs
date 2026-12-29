@@ -104,6 +104,7 @@ pub(super) fn thumbnail(p: &Project, size: [usize; 2]) -> ColorImage {
     reduce(
         p.size(),
         p.white,
+        theo_core::drawing::frame_number(p, p.workspace.time),
         size,
         p.screen_layers(p.workspace.time).unwrap_or_default(),
     )
@@ -111,6 +112,7 @@ pub(super) fn thumbnail(p: &Project, size: [usize; 2]) -> ColorImage {
 fn reduce<'a>(
     (w, h): (u32, u32),
     white: bool,
+    frame: u64,
     [dw, dh]: [usize; 2],
     layers: impl IntoIterator<Item = (&'a theo_core::Layer, u8)>,
 ) -> ColorImage {
@@ -124,7 +126,11 @@ fn reduce<'a>(
     for (l, alpha) in layers {
         let opacity = alpha as f32 / 65025.;
         let expanded = match &l.content {
-            theo_core::Content::Vector(lines) => Some(theo_core::drawing::raster(lines, w, h)),
+            theo_core::Content::Vector(lines) => Some(theo_core::drawing::raster(
+                &theo_core::drawing::at_frame(lines, frame),
+                w,
+                h,
+            )),
             _ => l.expanded_dots((w, h)),
         };
         if let Some(pixels) = expanded {
@@ -277,7 +283,7 @@ impl LayerImages {
             let (tx, rx) = mpsc::channel();
             self.worker = Some(rx);
             std::thread::spawn(move || {
-                let image = reduce(dims, false, size, [(&layer, 255)]);
+                let image = reduce(dims, false, 0, size, [(&layer, 255)]);
                 let _ = tx.send((layer.id, image));
                 ctx.request_repaint();
             });

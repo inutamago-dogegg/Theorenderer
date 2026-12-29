@@ -425,6 +425,7 @@ impl Doc {
         self.apply_ops(ops);
         if self.editor.project().workspace.selected == id.1 {
             self.tool(Key::B);
+            self.state.drawing.edit_cel = Some(id.1);
             self.reveal = true;
         }
     }

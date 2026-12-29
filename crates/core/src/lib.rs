@@ -426,7 +426,10 @@ impl Project {
                 None => (l, opacity),
             };
             let src = match &l.content {
-                Content::Vector(lines) => drawing::pixel(lines, [x as f64 + 0.5, y as f64 + 0.5]),
+                Content::Vector(lines) => drawing::pixel(
+                    &drawing::at_frame(lines, drawing::frame_number(self, self.workspace.time)),
+                    [x as f64 + 0.5, y as f64 + 0.5],
+                ),
                 _ => l.screen_pixel(self.size(), x, y),
             };
             let a = u32::from(src[3]) * u32::from(opacity);
