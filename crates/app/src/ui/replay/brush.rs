@@ -202,7 +202,7 @@ impl Sample {
     }
 }
 
-#[derive(Default, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 enum Stage {
     #[default]
     Setup,
@@ -231,6 +231,7 @@ pub(super) struct Bench {
     thumbnail: Option<Instant>,
     previous: Option<Instant>,
     poller: Option<std::sync::mpsc::Sender<()>>,
+    noted: Option<Instant>,
 }
 
 impl Bench {
@@ -407,6 +408,27 @@ impl Bench {
                 .poll(wgpu::PollType::Poll);
         }
         assert!(self.selected < CONDITIONS);
+        // 時間切れで止められても、どこで待っていたかを残す。
+        if self.noted.is_none_or(|t| t.elapsed().as_secs() >= 1) {
+            self.noted = Some(Instant::now());
+            let doc = s.doc.as_ref();
+            let waiting = |f: &&Arc<Sample>| f.present.is_some() && f.done.get().is_none();
+            let note = json!({
+                "stage": format!("{:?}", self.stage),
+                "frames": self.frames.len(),
+                "sinceInput": self.frames.last().map(|f| f.input.elapsed().as_millis() as u64),
+                "phase": self.frames.last().map(|f| f.phase),
+                "unfinished": self.frames.iter().filter(waiting).count(),
+                "saved": self.saved.is_some(),
+                "thumbnail": self.thumbnail.is_some(),
+                "creating": s.creating.is_some(),
+                "ready": doc.map(ready),
+                "painting": doc.map(|d| d.painting),
+                "refresh": doc.map(|d| d.refresh),
+                "images": doc.map(|d| d.thumbs.images.len()),
+            });
+            fs::write(root.join("brush-waiting"), note.to_string()).unwrap();
+        }
         let (w, h, layers, diameter, actual, batch) = self.condition();
         let masked = self.index() == 19;
         let surface = self.index() == 20;
