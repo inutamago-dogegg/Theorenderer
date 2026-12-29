@@ -247,12 +247,9 @@ fn ask_landscape(hide_layer: bool) {
     click(&mut h, "依頼文を編集");
     scroll_click(&mut h, "送る物を選ぶ");
     capture(&mut h, "ask-options");
-    scroll_click(&mut h, "送る絵を確認");
+    scroll_click(&mut h, "今の絵を添える");
     let start = Instant::now();
-    while h
-        .query_by_label("選んだ物の周りも含め、この絵を送る")
-        .is_none()
-    {
+    while h.query_by_label("絵を外す").is_none() {
         assert!(start.elapsed() < Duration::from_secs(60));
         std::thread::sleep(Duration::from_millis(10));
         h.step();
@@ -342,9 +339,9 @@ fn motion_sheet_after_reopen() {
     d.state.compare.ask.fake = Some(Box::new(SheetReply));
     click(&mut h, "AIに頼む");
     scroll_click(&mut h, "送る物を選ぶ");
-    scroll_click(&mut h, "キーの絵を確認する");
+    scroll_click(&mut h, "動きのコマを添える");
     let start = Instant::now();
-    let label = "選んだ物の周りも含め、この絵を送る";
+    let label = "絵を外す";
     while h.query_by_label(label).is_none() {
         assert!(start.elapsed() < Duration::from_secs(60));
         std::thread::sleep(Duration::from_millis(10));
@@ -354,7 +351,6 @@ fn motion_sheet_after_reopen() {
     let last = h.get_by_label("1.000秒").rect();
     assert!(first.right() <= last.left());
     assert_eq!(doc(&h).editor.project().workspace.time, 0.4);
-    scroll_click(&mut h, label);
     scroll_click(&mut h, "送る物を閉じる");
     let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/compare");
     fs::create_dir_all(&shots).unwrap();

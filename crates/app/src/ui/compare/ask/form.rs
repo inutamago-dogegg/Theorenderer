@@ -200,6 +200,8 @@ impl Preview {
                     just_loaded = true;
                     let result = result.unwrap_or(Err(PREVIEW_FAILED));
                     self.error = result.as_ref().err().copied();
+                    // 送る前にここで見て、違えば外せる。
+                    self.attach = result.is_ok();
                     self.ready = result.ok().map(|(png, im, frames)| {
                         (
                             png,
@@ -249,18 +251,8 @@ impl Preview {
                         .max_height(92.),
                 )
             };
-            ui.checkbox(
-                &mut self.attach,
-                if self.reference.is_some() {
-                    "この資料の一コマを送る"
-                } else {
-                    "選んだ物の周りも含め、この絵を送る"
-                },
-            );
-            if self.reference.is_some() && self.attach {
+            if self.reference.is_some() {
                 ui.checkbox(&mut self.steps, "作り方を手順ごとに聞く");
-            } else {
-                self.steps = false;
             }
             let remove = ui.button("絵を外す");
             if just_loaded && remove.rect.bottom() > ui.clip_rect().bottom() {
@@ -277,12 +269,12 @@ impl Preview {
                 return;
             }
             let single = if references.is_some() {
-                ui.add_enabled(pixels.is_some(), Button::new("今の資料を確認する"))
+                ui.add_enabled(pixels.is_some(), Button::new("今の資料の絵を添える"))
                     .clicked()
             } else {
-                ui.button("送る絵を確認").clicked()
+                ui.button("今の絵を添える").clicked()
             };
-            let motion = allowed && ui.button("キーの絵を確認する").clicked();
+            let motion = allowed && ui.button("動きのコマを添える").clicked();
             if single || motion {
                 self.motion = motion;
                 let objects = motion.then(|| included.clone());
@@ -438,7 +430,10 @@ impl Ask {
             self.research.show(d, ui, &self.folder);
             return;
         }
-        if self.job.is_none() && self.pending.is_none() && ui.button("別分野の例を探す").clicked()
+        if self.job.is_none()
+            && self.pending.is_none()
+            && !(self.steps.is_some() && !self.follow_up)
+            && ui.button("別分野の例を探す").clicked()
         {
             let selection = d
                 .selection()
@@ -594,10 +589,11 @@ impl Ask {
                 });
             });
         }
-        if let Some(id) = self.report.variant
-            && d.editor.project().variant(id).is_ok()
-            && !self.follow_up
-        {
+        let made = self
+            .report
+            .variant
+            .is_some_and(|id| d.editor.project().variant(id).is_ok());
+        if (made || self.steps.is_some()) && !self.follow_up {
             if !ui.button("次の案を頼む").clicked() {
                 return;
             }
