@@ -123,7 +123,8 @@ fn ask_landscape(hide_layer: bool) {
     });
     let previous = doc(&h).selection();
     let before = doc(&h).editor.project().layers().len();
-    click(&mut h, "Close window");
+    h.run_steps(5);
+    click(&mut h, "「別の案を頼む」を閉じる");
     assert!(!doc(&h).state.compare.ask.open);
     click(&mut h, "新しい層の種類");
     click(&mut h, "レイヤーを追加");
@@ -391,7 +392,24 @@ fn retry_and_paste_after_service_failure() {
         h.state_mut().doc.as_mut().unwrap().state.compare.ask.fake =
             Some(Box::new(Unavailable(login)));
         h.run_steps(4);
-        scroll_click(&mut h, "Codex に頼む");
+        if login {
+            h.event(eframe::egui::Event::Ime(ImeEvent::Preedit {
+                text: "そら".into(),
+                active_range_chars: None,
+            }));
+            h.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
+            h.step();
+            assert!(doc(&h).state.compare.ask.words.contains("そら"));
+            h.event(eframe::egui::Event::Ime(ImeEvent::Preedit {
+                text: String::new(),
+                active_range_chars: None,
+            }));
+            h.run_steps(2);
+            h.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
+            h.step();
+        } else {
+            scroll_click(&mut h, "Codex に頼む");
+        }
         wait(&mut h, |s| {
             let ask = &s.doc.as_ref().unwrap().state.compare.ask;
             ask.stopped_with(error.message())

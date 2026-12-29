@@ -36,13 +36,31 @@ pub fn fixes(f: &Frame, node: Id) -> BTreeMap<i64, Id> {
         .collect()
 }
 pub fn poses(f: &Frame, node: Id) -> Vec<CopyPose> {
+    let count = number(f, node, "copies").round().clamp(1., 10000.) as i64;
+    layout_poses(f, node, count, None)
+}
+
+pub fn text_unit(f: &Frame, node: Id) -> Option<&str> {
+    match value(f, node, "textUnit") {
+        Some(Value::Choice(unit)) if matches!(unit.as_str(), "letter" | "word" | "line") => {
+            Some(unit)
+        }
+        _ => None,
+    }
+}
+
+pub fn text_poses(f: &Frame, node: Id, count: usize, min_step: f64) -> Vec<CopyPose> {
+    layout_poses(f, node, count.min(4096) as i64, Some(min_step))
+}
+
+fn layout_poses(f: &Frame, node: Id, count: i64, min_step: Option<f64>) -> Vec<CopyPose> {
     let n = |k| number(f, node, k);
-    let count = n("copies").round().clamp(1., 10000.) as i64;
     let start = match value(f, node, "first") {
+        _ if min_step.is_some() => 0,
         Some(Value::Int(x)) => (*x).clamp(-1000000000, 1000000000),
         _ => 0,
     };
-    let step = n("spacing");
+    let step = min_step.map_or_else(|| n("spacing"), |min| n("spacing").max(min));
     let bend = n("bend").to_radians();
     let cols = n("columns").round().max(1.) as i64;
     let layout = match value(f, node, "layout") {

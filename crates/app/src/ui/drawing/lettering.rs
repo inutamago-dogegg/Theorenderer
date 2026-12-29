@@ -7,6 +7,11 @@ type Values = BTreeMap<String, Value>;
 #[derive(Default)]
 pub(super) struct State {
     edit: Option<(u64, String)>,
+    settings: Option<Settings>,
+    preview: Option<Project>,
+    selecting: bool,
+    settings_rect: Option<Rect>,
+    wrap: Option<(u64, u32)>,
     finish: bool,
     save: bool,
     pending: Option<(Layer, usize)>,
@@ -40,7 +45,7 @@ fn setup(l: &mut Layer, (w, h): (u32, u32), point: [f64; 2]) {
         .insert("pin_base".into(), Value::Vec2([w as f64, h as f64]));
     l.values.insert("pin".into(), Value::Vec2([0.; 2]));
 }
-fn picture(mut layer: Layer, id: Id, size: (u32, u32), (w, h): (u32, u32)) -> Layer {
+pub(super) fn picture(mut layer: Layer, id: Id, size: (u32, u32), (w, h): (u32, u32)) -> Layer {
     let ratio = (size.0 as f64 / w as f64)
         .min(size.1 as f64 / h as f64)
         .min(1.);
@@ -108,25 +113,37 @@ pub(super) fn place(d: &mut Doc, input: incoming::Input, _: Pos2) {
         _ => {}
     }
 }
-fn number(
-    ui: &mut Ui,
-    v: &mut Values,
-    k: &str,
-    label: &str,
-    default: f64,
-    range: std::ops::RangeInclusive<f64>,
-) {
+const SWITCHES: [(&str, &str); 3] = [("bold", "太字"), ("vertical", "縦書き"), ("shadow", "影")];
+type NumberField = (
+    &'static str,
+    &'static str,
+    f64,
+    std::ops::RangeInclusive<f64>,
+);
+const NUMBERS: [NumberField; 11] = [
+    ("size", "大きさ", 58., 2.0..=2048.),
+    ("leading", "行間", 6., -100.0..=500.),
+    ("tracking", "字間", 0., -100.0..=500.),
+    ("stroke", "縁取り", 0., 0.0..=32.),
+    ("width", "幅", 1., 1.0..=65536.),
+    ("height", "高さ", 1., 1.0..=65536.),
+    ("rotation", "回転（度）", 0., -360.0..=360.),
+    ("lightness", "明るさ", 0., -255.0..=255.),
+    ("saturation", "鮮やかさ", 1., 0.0..=3.),
+    ("position.x", "左右", 0., -65536.0..=65536.),
+    ("position.y", "上下", 0., -65536.0..=65536.),
+];
+fn number(ui: &mut Ui, v: &mut Values, (k, label, default, range): NumberField) {
     let mut n = num(v, k, default);
     crate::ui::widgets::setting(ui, label, |ui, _| {
-        if ui
-            .add(crate::ui::widgets::number(
-                label,
-                DragValue::new(&mut n)
-                    .speed(if k == "saturation" { 0.01 } else { 0.5 })
-                    .range(range),
-            ))
-            .changed()
-        {
+        let r = ui.add(crate::ui::widgets::number(
+            label,
+            DragValue::new(&mut n)
+                .speed(if k == "saturation" { 0.01 } else { 0.5 })
+                .range(range),
+        ));
+        commands::focus_field(&r);
+        if r.changed() {
             v.insert(k.into(), Value::Number(n));
         }
     });
@@ -143,7 +160,12 @@ fn fill(ui: &mut Ui, v: &mut Values, k: &str, label: &str) {
         _ => [0; 3],
     };
     crate::ui::widgets::setting(ui, label, |ui, _| {
-        if ui.color_edit_button_srgb(&mut rgb).changed() {
+        let button = ui.color_edit_button_srgb(&mut rgb);
+        if k == "color" {
+            ui.ctx()
+                .accesskit_node_builder(button.id, |n| n.set_label("塗りの色"));
+        }
+        if button.changed() {
             let [r, g, b] = rgb.map(|n| n as f64 / 255.);
             v.insert(k.into(), Value::Color([r, g, b, 1.]));
         }
@@ -173,94 +195,303 @@ fn text_choices(v: &Values) -> (String, String) {
     (font, align)
 }
 
+fn alignment(v: &Values) -> [&'static str; 3] {
+    if v.get("vertical") == Some(&Value::Bool(true)) {
+        ["上揃え", "中央", "下揃え"]
+    } else {
+        ["左揃え", "中央", "右揃え"]
+    }
+}
+use std::ops::Range;
+use theo_core::typography::{Latin, Settings, Span, Style as LetterStyle, characters};
+
+fn effective(v: &Values, s: &Settings, i: usize) -> Values {
+    let mut out = Values::new();
+    for (k, default) in [
+        ("font", Value::Text(text_choices(v).0)),
+        ("size", Value::Number(58.)),
+        ("bold", Value::Bool(false)),
+        ("color", Value::Color([0., 0., 0., 1.])),
+        ("tracking", Value::Number(0.)),
+        ("shift", Value::Number(0.)),
+        ("ruby", Value::Text(String::new())),
+    ] {
+        if k == "ruby" {
+            out.insert(k.into(), default);
+        } else {
+            out.insert(k.into(), v.get(k).cloned().unwrap_or(default));
+        }
+    }
+    for span in s.spans.iter().filter(|x| x.range.contains(&i)) {
+        let t = &span.style;
+        for (k, val) in [
+            ("font", t.font.clone().map(Value::Text)),
+            ("size", t.size.map(|n| Value::Number(n.into()))),
+            ("bold", t.bold.map(Value::Bool)),
+            (
+                "color",
+                t.color.map(|c| Value::Color(c.map(|n| n as f64 / 255.))),
+            ),
+            ("tracking", t.tracking.map(|n| Value::Number(n.into()))),
+            ("shift", t.shift.map(|n| Value::Number(n.into()))),
+            ("ruby", t.ruby.clone().map(Value::Text)),
+        ] {
+            if let Some(x) = val {
+                out.insert(k.into(), x);
+            }
+        }
+    }
+    out
+}
+
+fn change_span(s: &mut Settings, r: Range<usize>, key: &str, value: Option<&Value>) {
+    if r.is_empty() {
+        return;
+    }
+    let mut next = vec![];
+    for span in s.spans.drain(..) {
+        let a = span.range.start.max(r.start);
+        let b = span.range.end.min(r.end);
+        if a >= b {
+            next.push(span);
+            continue;
+        }
+        let mut style = span.style.clone();
+        match key {
+            "font" => style.font = None,
+            "size" => style.size = None,
+            "color" => style.color = None,
+            "bold" => style.bold = None,
+            "tracking" => style.tracking = None,
+            "shift" => style.shift = None,
+            "ruby" => style.ruby = None,
+            _ => style = LetterStyle::default(),
+        }
+        if style == span.style {
+            next.push(span);
+            continue;
+        }
+        for part in [span.range.start..a, a..b, b..span.range.end] {
+            if part.is_empty() {
+                continue;
+            }
+            let mut t = if part.start == a {
+                style.clone()
+            } else {
+                span.style.clone()
+            };
+            if let Some(reading) = &t.ruby {
+                let at =
+                    |i| (i - span.range.start) * characters(reading).count() / span.range.len();
+                let first = at(part.start);
+                t.ruby = Some(
+                    characters(reading)
+                        .skip(first)
+                        .take(at(part.end) - first)
+                        .collect(),
+                );
+            }
+            if t != LetterStyle::default() {
+                next.push(Span {
+                    range: part,
+                    style: t,
+                });
+            }
+        }
+    }
+    s.spans = next;
+    let mut t = LetterStyle::default();
+    match (key, value) {
+        ("font", Some(Value::Text(x))) => t.font = Some(x.clone()),
+        ("ruby", Some(Value::Text(x))) if !x.is_empty() => t.ruby = Some(x.clone()),
+        ("color", Some(Value::Color(x))) => t.color = Some(x.map(|n| (n * 255.).round() as u8)),
+        ("size", Some(Value::Number(x))) => t.size = Some(*x as f32),
+        ("tracking", Some(Value::Number(x))) => t.tracking = Some(*x as f32),
+        ("shift", Some(Value::Number(x))) => t.shift = Some(*x as f32),
+        ("bold", Some(Value::Bool(x))) => t.bold = Some(*x),
+        _ => return,
+    }
+    s.spans.push(Span { range: r, style: t });
+}
+
 fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
-    let (mut font, mut align) = text_choices(v);
-    if !font.is_empty() && !art::fonts().any(|n| n == font) {
+    let Ok(mut s) = Settings::read(v) else { return };
+    let before = s.value();
+    let len = characters(s.text()).count();
+    let range = selection
+        .map(|[a, b]| a as usize..(b as usize).min(len))
+        .filter(|r| !r.is_empty());
+    let mut vertical = v.get("vertical") == Some(&Value::Bool(true));
+    let old_vertical = vertical;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.;
+        ui.choose(&mut vertical, false, "横書き");
+        ui.choose(&mut vertical, true, "縦書き");
+    });
+    if vertical != old_vertical {
+        v.insert("vertical".into(), Value::Bool(vertical));
+    }
+    if vertical {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.;
+            ui.spacing_mut().button_padding.x = 3.;
+            for (choice, label) in [
+                (Latin::Upright, "立てる"),
+                (Latin::Sideways, "寝かせる"),
+                (Latin::Pair, "縦中横"),
+            ] {
+                ui.choose(&mut s.latin, choice, label);
+            }
+        });
+    }
+    let mut part = effective(v, &s, range.as_ref().map_or(len, |r| r.start));
+    let mut mixed = std::collections::BTreeSet::new();
+    if let Some(r) = &range {
+        for i in s
+            .spans
+            .iter()
+            .flat_map(|x| [x.range.start, x.range.end])
+            .filter(|i| r.contains(i))
+        {
+            for (k, x) in effective(v, &s, i) {
+                if part.get(&k) != Some(&x) {
+                    mixed.insert(k);
+                }
+            }
+        }
+    } else if let Some(t) = s
+        .spans
+        .iter()
+        .rev()
+        .find(|x| x.range == (0..len) && x.style.ruby.is_some())
+    {
+        part.insert(
+            "ruby".into(),
+            Value::Text(t.style.ruby.clone().unwrap_or_default()),
+        );
+    }
+    let mut original = part.clone();
+    let (_, mut align) = text_choices(v);
+    let font = string(&part, "font");
+    if !mixed.contains("font") && !font.is_empty() && !art::fonts().any(|n| n == font) {
         ui.label(format!(
             "「{font}」の代わりに{}で表示中",
             face_label(art::fallback())
         ));
     }
     crate::ui::widgets::setting(ui, "書体", |ui, _| {
-        ComboBox::from_id_salt("face")
+        let face = ComboBox::from_id_salt("face")
             .width(ui.available_width())
-            .selected_text(if font.is_empty() {
-                "書体を読み込めません"
+            .selected_text(if mixed.contains("font") {
+                "—"
             } else {
                 face_label(&font)
             })
             .show_ui(ui, |ui| {
                 for name in art::fonts() {
-                    if ui.choice(name == font, face_label(name)).clicked() {
-                        font = name.into();
-                        v.insert("font".into(), Value::Text(font.clone()));
+                    if ui
+                        .choice(!mixed.contains("font") && name == font, face_label(name))
+                        .clicked()
+                    {
+                        part.insert("font".into(), Value::Text(name.into()));
+                        original.remove("font");
                     }
                 }
             });
+        ui.ctx()
+            .accesskit_node_builder(face.response.id, |n| n.set_label("文字の書体"));
     });
-    check(ui, v, "bold", "太字");
-    check(ui, v, "vertical", "縦書き");
-    check(ui, v, "shadow", "影");
-    number(ui, v, "size", "大きさ", 58., 2.0..=2048.);
-    fill(ui, v, "color", "塗り");
+    ui.horizontal_wrapped(|ui| {
+        if mixed.contains("bold") {
+            if ui.button("太字　—").clicked() {
+                part.insert("bold".into(), Value::Bool(true));
+                original.remove("bold");
+            }
+        } else {
+            check(ui, &mut part, "bold", "太字");
+        }
+        check(ui, v, "shadow", "影");
+    });
+    for (k, label, limits) in [
+        ("size", "大きさ", 2.0..=2048.),
+        ("tracking", "字間", -100.0..=500.),
+        ("shift", "上下のずらし", -2048.0..=2048.),
+    ] {
+        let mut n = num(&part, k, 0.);
+        crate::ui::widgets::setting(ui, label, |ui, _| {
+            let mut drag = DragValue::new(&mut n).speed(0.5).range(limits);
+            if mixed.contains(k) {
+                drag = drag.custom_formatter(|_, _| "—".into());
+            }
+            if ui.add(crate::ui::widgets::number(label, drag)).changed() {
+                part.insert(k.into(), Value::Number(n));
+                original.remove(k);
+            }
+        });
+    }
+    if mixed.contains("color") {
+        ui.horizontal(|ui| {
+            ui.label("塗り");
+            ui.menu_button("—", |ui| {
+                fill(ui, &mut part, "color", "塗り");
+            });
+        });
+    } else {
+        fill(ui, &mut part, "color", "塗り");
+    }
+    ui.label("ふりがな");
+    let mut ruby = if mixed.contains("ruby") {
+        String::new()
+    } else {
+        string(&part, "ruby")
+    };
+    let reading = ui.add(
+        TextEdit::singleline(&mut ruby).hint_text(if mixed.contains("ruby") { "—" } else { "" }),
+    );
+    ui.ctx()
+        .accesskit_node_builder(reading.id, |n| n.set_label("ふりがなの入力"));
+    if reading.changed() {
+        part.insert("ruby".into(), Value::Text(ruby));
+        original.remove("ruby");
+    }
+    for (k, x) in part {
+        if original.get(&k) == Some(&x) {
+            continue;
+        }
+        if range.is_some() || k == "ruby" {
+            change_span(&mut s, range.clone().unwrap_or(0..len), &k, Some(&x));
+        } else {
+            v.insert(k, x);
+        }
+    }
+    if !s.spans.is_empty() && ui.button("全体と同じに戻す").clicked() {
+        change_span(&mut s, range.unwrap_or(0..len), "", None);
+    }
+    if let Ok(value) = s.value()
+        && (before.as_ref().ok() != Some(&value) || vertical != old_vertical)
+    {
+        v.insert("typesetting".into(), value);
+    }
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 3.;
         ui.spacing_mut().button_padding.x = 4.;
-        let labels = if v.get("vertical") == Some(&Value::Bool(true)) {
-            ["上揃え", "中央", "下揃え"]
-        } else {
-            ["左揃え", "中央", "右揃え"]
-        };
+        let labels = alignment(v);
         for (label, caption) in ["先頭", "中央", "末尾"].into_iter().zip(labels) {
             if ui.choose(&mut align, label.into(), caption).changed() {
                 v.insert("align".into(), Value::Text(align.clone()));
             }
         }
     });
-    number(ui, v, "leading", "行間", 6., -100.0..=500.);
-    number(ui, v, "tracking", "字間", 0., -100.0..=500.);
-    number(ui, v, "stroke", "縁取り", 0., 0.0..=32.);
+    number(ui, v, NUMBERS[1].clone());
+    number(ui, v, NUMBERS[3].clone());
     fill(ui, v, "outline", "縁の色");
-    if let Some(range) = selection
-        && ui.button("選んだ文字だけ変える").clicked()
-    {
-        v.insert("accent_range".into(), Value::Vec2(range));
-        v.insert("accent_bold".into(), Value::Bool(true));
-        let ink = v
-            .get("color")
-            .cloned()
-            .unwrap_or(Value::Color([0., 0., 0., 1.]));
-        v.insert("accent_color".into(), ink);
-    }
-    let [a, b] = pair(v, "accent_range");
-    if a < b {
-        let part: String = string(v, "text")
-            .chars()
-            .skip(a as usize)
-            .take((b - a) as usize)
-            .collect();
-        ui.label(format!("「{part}」"));
-        check(ui, v, "accent_bold", "ここだけ太字");
-        fill(ui, v, "accent_color", "ここの色");
-        if ui.button("全体と同じに戻す").clicked() {
-            v.insert("accent_range".into(), Value::Vec2([0.; 2]));
-        }
-    }
-    let mut ruby = string(v, "ruby");
-    if crate::ui::widgets::setting(ui, "ふりがな", |ui, label| {
-        ui.text_edit_singleline(&mut ruby).labelled_by(label.id)
-    })
-    .changed()
-    {
-        v.insert("ruby".into(), Value::Text(ruby));
-    }
 }
 fn format_photo(ui: &mut Ui, v: &mut Values) {
-    number(ui, v, "width", "幅", 1., 1.0..=65536.);
-    number(ui, v, "height", "高さ", 1., 1.0..=65536.);
-    number(ui, v, "rotation", "回転（度）", 0., -360.0..=360.);
-    number(ui, v, "lightness", "明るさ", 0., -255.0..=255.);
-    number(ui, v, "saturation", "鮮やかさ", 1., 0.0..=3.);
+    number(ui, v, NUMBERS[4].clone());
+    number(ui, v, NUMBERS[5].clone());
+    number(ui, v, NUMBERS[6].clone());
+    number(ui, v, NUMBERS[7].clone());
+    number(ui, v, NUMBERS[8].clone());
     ui.label("切り抜き（％）");
     let mut rect = match v.get("crop") {
         Some(Value::Points(p)) if p.len() == 2 => p.clone(),
@@ -280,9 +511,117 @@ fn format_photo(ui: &mut Ui, v: &mut Values) {
     }
 }
 
+fn boxes(v: &Values, size: (u32, u32), image: Rect) -> Vec<Rect> {
+    let z = image.width() / size.0 as f32;
+    art::letter_boxes(v, size)
+        .into_iter()
+        .map(|[x, y, w, h]| Rect::from_min_size(image.min + vec2(x, y) * z, vec2(w, h) * z))
+        .collect()
+}
+fn word(body: &str, i: usize) -> Range<usize> {
+    let class = |g: &str| match g.chars().next().unwrap_or_default() {
+        'ぁ'..='ゖ' => 0,
+        'ァ'..='ヺ' | 'ー' => 1,
+        '一'..='鿿' | '々' => 2,
+        c if c.is_alphanumeric() => 3,
+        _ => 4,
+    };
+    let list: Vec<_> = characters(body).map(class).collect();
+    let mut r = i..i + 1;
+    if list[i] != 4 {
+        while r.start > 0 && list[r.start - 1] == list[i] {
+            r.start -= 1;
+        }
+        while r.end < list.len() && list[r.end] == list[i] {
+            r.end += 1;
+        }
+    }
+    r
+}
+fn cursor(body: &str, n: usize) -> text::CCursor {
+    text::CCursor::new(
+        characters(body)
+            .take(n)
+            .map(|g| g.chars().count())
+            .sum::<usize>(),
+    )
+}
+fn index_at(body: &str, n: usize) -> usize {
+    let mut end = 0;
+    characters(body)
+        .take_while(|g| {
+            end += g.chars().count();
+            end <= n
+        })
+        .count()
+}
+fn paint_range(ui: &Ui, image: Rect, rects: &[Rect], r: Range<usize>) {
+    let painter = ui.painter().with_clip_rect(image.intersect(ui.clip_rect()));
+    for rect in rects.iter().skip(r.start).take(r.len()) {
+        painter.rect_filled(
+            *rect,
+            0,
+            ui.visuals().selection.bg_fill.gamma_multiply(0.38),
+        );
+    }
+}
 impl Doc {
+    #[cfg(test)]
+    pub(in crate::ui) fn selected_letters(&self) -> Option<[f64; 2]> {
+        let id = self.editor.project().layers()[self.selected_index()].id;
+        self.state
+            .drawing
+            .lettering
+            .range
+            .filter(|(n, _)| *n == id)
+            .map(|(_, r)| r)
+    }
+    pub(in crate::ui) fn letter_preview(&self) -> Option<&Project> {
+        self.state.drawing.lettering.preview.as_ref()
+    }
+    fn refresh_letters(&mut self) {
+        let state = &mut self.state.drawing.lettering;
+        let p = self.editor.project();
+        let Some((id, _)) = &state.edit else {
+            return;
+        };
+        let ops = if let Some((l, i)) = &state.pending {
+            if string(&l.values, "text").is_empty() {
+                state.preview = None;
+                self.refresh = true;
+                return;
+            }
+            p.drawing_ops(l.clone(), *i)
+        } else {
+            let Some(s) = &state.settings else { return };
+            let Ok(ops) = s.edit_ops(Id(Kind::Layer, *id)) else {
+                return;
+            };
+            ops
+        };
+        let mut trial = Editor::new(p.clone());
+        match trial.manual(ops) {
+            Ok(()) => {
+                state.preview = Some(trial.project().clone());
+                self.refresh = true;
+            }
+            Err(e) => self.error = e.into(),
+        }
+    }
+
     pub(in crate::ui) fn editing_letters(&self) -> bool {
         self.state.drawing.lettering.edit.is_some()
+    }
+    pub(in crate::ui) fn edit_arranged_text(&mut self, id: Id) {
+        let Ok(layer) = self.editor.project().layer(id) else {
+            return;
+        };
+        if layer.fixed || layer.content != Content::Text {
+            return;
+        }
+        let text = string(&layer.values, "text");
+        self.state.drawing.lettering.edit = Some((id.1, text));
+        self.state.drawing.lettering.focus = true;
     }
     pub(in crate::ui) fn letter_action(&mut self, id: &str) {
         let s = &mut self.state.drawing.lettering;
@@ -299,6 +638,11 @@ impl Doc {
             return;
         };
         state.focus = false;
+        state.selecting = false;
+        let settings = state.settings.take();
+        if state.preview.take().is_some() {
+            self.refresh = true;
+        }
         let p = self.editor.project();
         if let Some((mut layer, index)) = state.pending.take() {
             if draft.is_empty() {
@@ -315,10 +659,13 @@ impl Doc {
         } else if let Some(target) = p.layers().iter().find(|l| l.id == id)
             && draft != string(&target.values, "text")
         {
-            self.apply_ops(vec![Op::Set(
-                Id(Kind::Layer, id).at("text"),
-                Value::Text(draft),
-            )]);
+            if let Some(s) = settings
+                && let Ok(ops) = s.edit_ops(target.uid())
+            {
+                self.apply_ops(ops);
+            } else {
+                self.apply_ops(vec![Op::Set(target.uid().at("text"), Value::Text(draft))]);
+            }
         }
     }
 
@@ -336,13 +683,115 @@ impl Doc {
             self.import_file(path, "image", place, Pos2::ZERO);
         }
     }
+    pub(in crate::ui) fn letter_choices(&self, out: &mut commands::Choices) {
+        let l = &self.editor.project().layers()[self.selected_index()];
+        if l.fixed || !matches!(l.content, Content::Text | Content::Image) {
+            return;
+        }
+        let id = l.uid();
+        let text = l.content == Content::Text;
+        let group = if text { "文字" } else { "画像" };
+        for field in NUMBERS {
+            let (key, label, _, _) = field;
+            if !key.starts_with("position.")
+                && text != matches!(key, "size" | "tracking" | "leading" | "stroke")
+            {
+                continue;
+            }
+            out.edit(&format!("{group}の{label}"), key, move |d, ui, focus| {
+                let Ok(l) = d.editor.project().layer(id) else {
+                    return;
+                };
+                let mut v = l.values.clone();
+                if focus {
+                    ui.data_mut(|data| {
+                        data.insert_temp(eframe::egui::Id::unique("search-field-focus"), true)
+                    });
+                }
+                number(ui, &mut v, field.clone());
+                if let Some(value) = v.get(key)
+                    && l.values.get(key) != Some(value)
+                {
+                    d.apply_ops(vec![Op::Set(id.at(key), value.clone())]);
+                }
+            });
+        }
+        if text {
+            for font in art::fonts() {
+                let name = font.to_owned();
+                out.selected(
+                    &format!("書体　{}", face_label(font)),
+                    "font",
+                    move |d| d.apply_ops(vec![Op::Set(id.at("font"), Value::Text(name))]),
+                );
+            }
+            for (key, label) in ["先頭", "中央", "末尾"]
+                .into_iter()
+                .zip(alignment(&l.values))
+            {
+                out.selected(&format!("文字　{label}"), "align", move |d| {
+                    d.apply_ops(vec![Op::Set(id.at("align"), Value::Text(key.into()))])
+                });
+            }
+            for (key, label) in SWITCHES {
+                let enabled = l.values.get(key) == Some(&Value::Bool(true));
+                out.selected(label, key, move |d| {
+                    d.apply_ops(vec![Op::Set(id.at(key), Value::Bool(!enabled))])
+                });
+            }
+            out.edit("ふりがな", "ruby ルビ", move |d, ui, focus| {
+                let Ok(l) = d.editor.project().layer(id) else {
+                    return;
+                };
+                let mut ruby = string(&l.values, "ruby");
+                ui.label("ふりがな");
+                let r = ui.text_edit_singleline(&mut ruby);
+                if focus {
+                    creation::select(&r, ruby.chars().count());
+                }
+                if r.changed() {
+                    d.apply_ops(vec![Op::Set(id.at("ruby"), Value::Text(ruby))]);
+                }
+            });
+            out.selected("文字を打ち替える", "text", move |d| {
+                let Ok(l) = d.editor.project().layer(id) else {
+                    return;
+                };
+                let value = string(&l.values, "text");
+                d.draw_tool("文字");
+                d.state.drawing.lettering.edit = Some((id.1, value));
+                d.state.drawing.lettering.focus = true;
+            });
+        } else {
+            out.selected("切り抜きを戻す", "crop reset", move |d| {
+                d.apply_ops(vec![Op::Set(
+                    id.at("crop"),
+                    Value::Points(vec![[0., 0.], [1., 1.]]),
+                )])
+            });
+        }
+    }
     pub(super) fn letter_settings(&mut self, ui: &mut Ui) {
         let p = self.editor.project();
-        let layer = &p.layers()[self.selected_index()];
+        let pending = self.state.drawing.lettering.pending.as_ref();
+        let layer = pending.map_or_else(|| &p.layers()[self.selected_index()], |(l, _)| l);
         let id = layer.uid();
         let is_text = layer.content == Content::Text;
         let size = p.size();
-        let old = layer.values.clone();
+        let mut old = layer.values.clone();
+        if let Some(s) = self.state.drawing.lettering.settings.as_ref().filter(|_| {
+            self.state
+                .drawing
+                .lettering
+                .edit
+                .as_ref()
+                .is_some_and(|(n, _)| *n == id.1)
+        }) {
+            old.insert("text".into(), Value::Text(s.text().into()));
+            if let Ok(val) = s.value() {
+                old.insert("typesetting".into(), val);
+            }
+        }
         let mut v = old.clone();
         let mut edit = false;
         let mut swap = false;
@@ -353,8 +802,9 @@ impl Doc {
             .range
             .filter(|(n, _)| *n == layer.id)
             .map(|(_, r)| r);
+        let arranged = old.get("pattern").and_then(|v| v.id()).is_some();
         let max = ui.available_height();
-        ScrollArea::vertical()
+        let panel = ScrollArea::vertical()
             .id_salt(("letter", id.1))
             .max_height(max)
             .auto_shrink([false, true])
@@ -363,13 +813,22 @@ impl Doc {
                     ui.disable();
                 }
                 if is_text {
-                    edit = ui.button("文字を打ち替える").clicked();
+                    // 並べた文字は、並べ方の欄に同じボタンがある。
+                    if pending.is_none() && !arranged {
+                        edit = ui.button("文字を打ち替える").clicked();
+                    }
                     format_text(ui, &mut v, selection);
                 } else {
                     format_photo(ui, &mut v);
                 }
-                number(ui, &mut v, "position.x", "左右", 0., -65536.0..=65536.);
-                number(ui, &mut v, "position.y", "上下", 0., -65536.0..=65536.);
+                if pending.is_some() {
+                    return;
+                }
+                number(ui, &mut v, NUMBERS[9].clone());
+                number(ui, &mut v, NUMBERS[10].clone());
+                if layer.parent.is_some() {
+                    return;
+                }
                 ui.label("画面のどこに留める？");
                 let mut pin = pair(&v, "pin");
                 let before = pin;
@@ -402,6 +861,22 @@ impl Doc {
                     );
                 }
             });
+        self.state.drawing.lettering.settings_rect = Some(panel.inner_rect);
+        if pending.is_some() {
+            if v != old {
+                let state = &mut self.state.drawing.lettering;
+                state.settings = Settings::read(&v).ok();
+                if let Some((l, _)) = &mut state.pending {
+                    l.values = v;
+                }
+                state.focus = !self.composing && state.range.is_none();
+                self.refresh_letters();
+            }
+            return;
+        }
+        if v != old && self.editing_letters() {
+            self.finish_letters();
+        }
         if swap {
             match self.editor.swap_canvas_axes() {
                 Ok(()) => {
@@ -440,7 +915,11 @@ impl Doc {
         let index = self.selected_index();
         let layer = &p.layers()[index];
         let mode = self.state.drawing.mode;
+        let arranging = self.screen_id() == "nodes";
         let state = &mut self.state.drawing.lettering;
+        if !down && !pressed && state.wrap.is_some_and(|(n, _)| n != layer.id) {
+            state.wrap = None;
+        }
         if mode != "選択" || ui.input(|i| i.key_pressed(Key::Escape) || !i.focused) {
             state.moving = None;
         }
@@ -453,64 +932,263 @@ impl Doc {
             else {
                 return true;
             };
-            let origin = art::origin(&target.values, size);
+            let mut v = target.values.clone();
+            let mut settings = state
+                .settings
+                .take()
+                .unwrap_or_else(|| Settings::read(&v).unwrap_or_default());
+            v.insert("text".into(), Value::Text(draft.clone()));
+            if let Ok(value) = settings.value() {
+                v.insert("typesetting".into(), value);
+            }
+            let vertical = v.get("vertical") == Some(&Value::Bool(true));
+            let rects = boxes(&v, size, image);
+            let origin = art::origin(&v, size);
             let at = image.min + vec2(origin[0] as f32, origin[1] as f32) * zoom;
-            let visible = ui.clip_rect().intersect(image);
-            let font = (num(&target.values, "size", 58.) as f32 * zoom).clamp(14., 96.);
-            let at = pos2(
-                at.x.max(visible.left())
-                    .min((visible.right() - 96.).max(visible.left())),
-                at.y.max(visible.top())
-                    .min((visible.bottom() - font * 1.6 - 12.).max(visible.top())),
-            );
-            let rect = Rect::from_min_size(
-                at,
-                vec2((visible.right() - at.x).max(96.), (font * 2.6).max(55.)),
-            );
             let widget = eframe::egui::Id::unique(("type_on_art", id));
+            let mut input = TextEdit::load_state(ui.ctx(), widget).unwrap_or_default();
+            // 変換中に書式を押しても、未確定の文字と変換範囲を保つ。
+            let formatting = self.composing
+                && state.settings_rect.is_some_and(|rect| {
+                    ui.input(|i| {
+                        i.focused
+                            && (i.pointer.primary_down() || i.pointer.primary_released())
+                            && i.pointer.interact_pos().is_some_and(|p| rect.contains(p))
+                    })
+                });
             if state.focus {
                 state.range = None;
+                input.clear_undoer();
+                input
+                    .cursor
+                    .set_char_range(Some(text::CCursorRange::one(cursor(&draft, rects.len()))));
                 ui.memory_mut(|m| m.request_focus(widget));
             }
+            let old = input
+                .cursor
+                .char_range()
+                .unwrap_or_else(|| text::CCursorRange::one(cursor(&draft, 0)));
+            let mut head = index_at(&draft, old.primary.index.0);
+            let mut anchor = index_at(&draft, old.secondary.index.0);
+            let double = ui.input(|i| i.pointer.button_double_clicked(PointerButton::Primary));
+            if pressed {
+                state.selecting = true;
+            }
+            let selecting = state.selecting;
+            if selecting
+                && !self.composing
+                && let Some((i, r)) = rects.iter().enumerate().min_by(|(_, a), (_, b)| {
+                    a.distance_sq_to_pos(pos)
+                        .total_cmp(&b.distance_sq_to_pos(pos))
+                })
+            {
+                head = i + usize::from(if vertical {
+                    pos.y > r.center().y
+                } else {
+                    pos.x > r.center().x
+                });
+                if (pressed || state.focus) && !ui.input(|i| i.modifiers.shift) {
+                    anchor = head;
+                }
+                if double {
+                    let w = word(&draft, i);
+                    anchor = w.start;
+                    head = w.end;
+                }
+                input.cursor.set_char_range(Some(text::CCursorRange::two(
+                    cursor(&draft, anchor),
+                    cursor(&draft, head),
+                )));
+            }
+            if !down {
+                state.selecting = false;
+            }
+            if !self.composing && ui.memory(|m| m.has_focus(widget)) {
+                ui.input_mut(|i| {
+                    i.events.retain(|event| {
+                        let Event::Key {
+                            key,
+                            pressed: true,
+                            modifiers,
+                            ..
+                        } = event
+                        else {
+                            return true;
+                        };
+                        if modifiers.command || modifiers.alt {
+                            return true;
+                        }
+                        let forward = match (vertical, key) {
+                            (true, Key::ArrowDown) | (false, Key::ArrowRight) => true,
+                            (true, Key::ArrowUp) | (false, Key::ArrowLeft) => false,
+                            _ => return true,
+                        };
+                        head = if !modifiers.shift && head != anchor {
+                            if forward {
+                                head.max(anchor)
+                            } else {
+                                head.min(anchor)
+                            }
+                        } else if forward {
+                            (head + 1).min(rects.len())
+                        } else {
+                            head.saturating_sub(1)
+                        };
+                        if !modifiers.shift {
+                            anchor = head;
+                        }
+                        input.cursor.set_char_range(Some(text::CCursorRange::two(
+                            cursor(&draft, anchor),
+                            cursor(&draft, head),
+                        )));
+                        false
+                    })
+                });
+            }
+            input.store(ui.ctx(), widget);
             let finish = std::mem::take(&mut state.finish);
             let save = std::mem::take(&mut state.save);
+            let rect = Rect::from_min_size(at, vec2(96., 28.));
+            // 入力欄の外を押すと変換が終わるので、書式を押す間だけ入力先を手放さない。
+            let release = ui.options(|o| o.input_options.surrender_focus_on);
+            if formatting {
+                ui.options_mut(|o| {
+                    o.input_options.surrender_focus_on = eframe::egui::SurrenderFocusOn::Never
+                });
+            }
             let output = ui
                 .scope_builder(UiBuilder::new().max_rect(rect), |ui| {
+                    ui.set_clip_rect(Rect::NOTHING);
                     TextEdit::multiline(&mut draft)
                         .id(widget)
-                        .font(FontId::proportional(font))
-                        .desired_width(rect.width())
+                        .desired_width(f32::INFINITY)
                         .desired_rows(1)
-                        .hint_text("文字を入力")
                         .show(ui)
                 })
                 .inner;
-            if state.focus {
-                // 置き始めのクリックはキャンバス宛て。離した時に egui が
-                // 入力欄の外をクリックしたと判定するので、判定後に戻す。
+            ui.options_mut(|o| o.input_options.surrender_focus_on = release);
+            if state.focus
+                || selecting
+                || (state.pending.is_some()
+                    && draft.is_empty()
+                    && !ui.memory(|m| m.focused().is_some()))
+            {
                 output.response.request_focus();
                 state.focus = state.pending.is_some() && down;
             }
-            if output.response.has_focus() && !self.composing {
-                state.range = output.cursor_range.filter(|r| !r.is_empty()).map(|range| {
-                    let r = range.as_sorted_char_range();
-                    (id, [r.start.0 as f64, r.end.0 as f64])
-                });
+            let changed = draft != settings.text();
+            if changed {
+                let old_chars: Vec<_> = characters(settings.text()).collect();
+                let new_chars: Vec<_> = characters(&draft).collect();
+                let prefix = old_chars
+                    .iter()
+                    .zip(&new_chars)
+                    .take_while(|(a, b)| a == b)
+                    .count()
+                    .min(anchor.min(head))
+                    .min(
+                        output
+                            .cursor_range
+                            .as_ref()
+                            .map_or(new_chars.len(), |c| index_at(&draft, c.primary.index.0)),
+                    );
+                let suffix = old_chars[prefix..]
+                    .iter()
+                    .rev()
+                    .zip(new_chars[prefix..].iter().rev())
+                    .take_while(|(a, b)| a == b)
+                    .count()
+                    .min(old_chars.len() - head.max(anchor));
+                let end = old_chars.len() - suffix;
+                if settings
+                    .replace(
+                        prefix..end,
+                        &new_chars[prefix..new_chars.len() - suffix].concat(),
+                    )
+                    .is_err()
+                {
+                    self.error = "文字数を減らしてください。".into();
+                    draft = settings.text().into();
+                }
+                v.insert("text".into(), Value::Text(draft.clone()));
+                if let Ok(value) = settings.value() {
+                    v.insert("typesetting".into(), value);
+                }
+                if let Some((l, _)) = &mut state.pending {
+                    l.values = v.clone();
+                }
             }
+            let rects = if changed {
+                boxes(&v, size, image)
+            } else {
+                rects
+            };
+            if let Some(c) = output.cursor_range {
+                let r = c.as_sorted_char_range();
+                let r = index_at(&draft, r.start.0)..index_at(&draft, r.end.0);
+                if output.response.has_focus() || selecting {
+                    state.range = (!r.is_empty()).then_some((id, [r.start as f64, r.end as f64]));
+                }
+                paint_range(ui, image, &rects, r);
+                let n = index_at(&draft, c.primary.index.0);
+                let cell = rects
+                    .get(n)
+                    .copied()
+                    .or_else(|| {
+                        rects.last().map(|b| {
+                            b.translate(if vertical {
+                                vec2(0., b.height())
+                            } else {
+                                vec2(b.width(), 0.)
+                            })
+                        })
+                    })
+                    .unwrap_or_else(|| {
+                        Rect::from_min_size(at, Vec2::splat(num(&v, "size", 58.) as f32 * zoom))
+                    });
+                let end = if vertical {
+                    cell.right_top()
+                } else {
+                    cell.left_bottom()
+                };
+                ui.painter()
+                    .with_clip_rect(image.intersect(ui.clip_rect()))
+                    .line_segment(
+                        [cell.min, end],
+                        Stroke::new(1.5, ui.visuals().selection.stroke.color),
+                    );
+                if output.response.has_focus() {
+                    ui.output_mut(|o| {
+                        o.ime = Some(eframe::egui::output::IMEOutput {
+                            purpose: IMEPurpose::Normal,
+                            rect: image,
+                            cursor_rect: Rect::from_two_pos(cell.min, end).expand(1.),
+                            should_interrupt_composition: false,
+                        })
+                    });
+                }
+            }
+            state.settings = Some(settings);
             let cancel = ui.input(|i| i.key_pressed(Key::Escape));
             if !cancel
-                && mode == "文字"
+                && (mode == "文字" || arranging)
                 && (state.pending.is_some() || layer.id == id)
-                && output.response.has_focus()
+                && (output.response.has_focus() || (state.pending.is_some() && draft.is_empty()))
                 && !finish
                 && !save
             {
                 state.edit = Some((id, draft));
+                if changed {
+                    self.refresh_letters();
+                }
                 return true;
             }
             ui.memory_mut(|m| m.surrender_focus(widget));
             if cancel {
                 state.pending = None;
+                state.settings = None;
+                state.preview = None;
+                self.refresh = true;
                 state.range = None;
             } else {
                 state.edit = Some((id, draft));
@@ -523,6 +1201,104 @@ impl Doc {
         }
         if state.moving.is_none() && ui.input(|i| i.modifiers.alt) {
             return false;
+        }
+        if layer.content == Content::Text
+            && layer.visible
+            && !layer.fixed
+            && matches!(mode, "文字" | "選択")
+        {
+            let rects = boxes(&layer.values, size, image);
+            if let Some((_, [a, b])) = state.range.filter(|(id, _)| *id == layer.id) {
+                paint_range(ui, image, &rects, a as usize..b as usize);
+            }
+            let vertical = layer.values.get("vertical") == Some(&Value::Bool(true));
+            let [x, y] = art::origin(&layer.values, size);
+            let start = image.min + vec2(x as f32, y as f32) * zoom;
+            if let Ok(mut settings) = Settings::read(&layer.values)
+                && !rects.is_empty()
+            {
+                let bounds = rects.iter().copied().fold(Rect::NOTHING, Rect::union);
+                let axis = |p: Pos2| if vertical { p.y } else { p.x };
+                let mut edge = if vertical {
+                    bounds.center_bottom()
+                } else {
+                    bounds.right_center()
+                };
+                let align = match string(&layer.values, "align").as_str() {
+                    "中央" => 0.5,
+                    "末尾" => 1.,
+                    _ => 0.,
+                };
+                let extent = state
+                    .wrap
+                    .filter(|(id, _)| *id == layer.id)
+                    .map_or(settings.wrap, |(_, w)| w);
+                if extent > 0 {
+                    let end = axis(start) + extent as f32 * zoom * (1. - align);
+                    if vertical {
+                        edge.y = end;
+                    } else {
+                        edge.x = end;
+                    }
+                }
+                if align == 1. {
+                    edge = if vertical {
+                        bounds.center_top()
+                    } else {
+                        bounds.left_center()
+                    };
+                }
+                let handle = Rect::from_center_size(
+                    edge,
+                    if vertical {
+                        vec2(18., 5.)
+                    } else {
+                        vec2(5., 18.)
+                    },
+                );
+                let painter = ui.painter().with_clip_rect(image.intersect(ui.clip_rect()));
+                painter.rect_stroke(
+                    bounds,
+                    0,
+                    Stroke::new(1., ui.visuals().selection.stroke.color),
+                    StrokeKind::Outside,
+                );
+                painter.rect_filled(handle, 2, ui.visuals().selection.stroke.color);
+                if handle.expand(4.).contains(pos) {
+                    ui.ctx().set_cursor_icon(if vertical {
+                        CursorIcon::ResizeVertical
+                    } else {
+                        CursorIcon::ResizeHorizontal
+                    });
+                    if pressed {
+                        state.wrap = Some((layer.id, settings.wrap));
+                    }
+                }
+                if let Some((id, _)) = state.wrap
+                    && id == layer.id
+                {
+                    let width = ((axis(pos) - axis(start)).abs() / zoom
+                        * if align == 0.5 { 2. } else { 1. })
+                    .round()
+                    .clamp(1., 65536.) as u32;
+                    if down {
+                        state.wrap = Some((id, width));
+                    } else {
+                        state.wrap = None;
+                        settings.wrap = width;
+                        if let Ok(op) = settings.op(layer.uid()) {
+                            self.apply_ops(vec![op]);
+                        }
+                    }
+                    return true;
+                }
+                if mode == "文字" && pressed && rects.iter().any(|r| r.contains(pos)) {
+                    state.edit = Some((layer.id, string(&layer.values, "text")));
+                    state.focus = true;
+                    state.selecting = true;
+                    return true;
+                }
+            }
         }
         if mode == "文字" {
             if pressed {
@@ -544,6 +1320,7 @@ impl Doc {
                 ] {
                     l.values.insert(k.into(), v);
                 }
+                state.range = None;
                 state.edit = Some((l.id, String::new()));
                 state.focus = true;
                 state.pending = Some((l, index + 1));

@@ -1,5 +1,169 @@
 use super::*;
 use theo_core::{Curve, Id as Target, Item, Kind, Op, Value};
+
+// 揺れを途中で見直し、元を変えて固定し直し、手で直した位置を一枚に残す。
+#[test]
+fn freeze_spring_edit_one_key_and_export() {
+    use theo_core::eval::dynamics::range;
+    let path = root();
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/motion-fixed");
+    fs::create_dir_all(&out).unwrap();
+    let id = Target(Kind::Node, 1);
+    let ball = Target(Kind::Object, 1);
+    let addr = id.at("fixedValue");
+    for (w, height) in [(1280., 800.), (860., 600.)] {
+        let state = p0::screen_state();
+        let mut app = Studio::new(
+            path.join(format!("config{w}")),
+            path.clone(),
+            Some(state.clone()),
+        );
+        let dir = path.join(format!("揺れ{w}"));
+        let mut d = Doc::new(
+            dir.clone(),
+            Project::new("揺れ".into(), 160, 100).unwrap(),
+            false,
+        );
+        let stage = d.editor.project().selected_stage();
+        ball_scene(&mut d, ball, stage);
+        d.editor
+            .manual(vec![
+                Op::Create(
+                    Item::new(id, Some(stage))
+                        .with("op", Value::Choice("spring".into()))
+                        .with("input", Value::Number(1.)),
+                ),
+                Op::Create(
+                    Item::new(Target(Kind::Wire, 1), Some(stage))
+                        .with("from", Value::Address(id.at("out")))
+                        .with("to", Value::Address(ball.at("position.x"))),
+                ),
+                Op::Set(stage.at("duration"), Value::Time(1.0.into())),
+            ])
+            .unwrap();
+        storage::Writer::new(dir.clone())
+            .submit(d.editor.project(), Mode::Create)
+            .recv()
+            .unwrap()
+            .unwrap();
+        app.open(dir.clone());
+        let mut h = Harness::builder()
+            .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+                state.clone(),
+            ))
+            .with_theme(Theme::Light)
+            .with_context_setup(style)
+            .with_size(vec2(w, height))
+            .build_ui_state(studio_ui, app);
+        h.step();
+        click(&mut h, "時間");
+        crate::ui::motion::seek(h.state_mut().doc.as_mut().unwrap(), 0.5);
+        h.step();
+        let menu = |h: &mut H| {
+            h.get_by_label("揺れ 1").click_secondary();
+            h.run_steps(3);
+        };
+        menu(&mut h);
+        click(&mut h, "固定");
+        wait(&mut h, |s| {
+            range::status(s.doc.as_ref().unwrap().editor.project(), id)
+                .unwrap()
+                .is_some()
+        });
+        let d = h.state_mut().doc.as_mut().unwrap();
+        d.apply_ops(vec![Op::Set(id.at("input"), Value::Number(-1.))]);
+        assert!(
+            range::status(d.editor.project(), id)
+                .unwrap()
+                .unwrap()
+                .stale
+        );
+        d.saved_at = "2026/01/01 09:00".into();
+        h.hover_at(pos2(1., 1.));
+        h.step();
+        drain(&h);
+        h.render()
+            .unwrap()
+            .save(out.join(format!("spring-{w}.png")))
+            .unwrap();
+        click(&mut h, "揺れ 1");
+        wait(&mut h, |s| {
+            range::status(s.doc.as_ref().unwrap().editor.project(), id)
+                .unwrap()
+                .is_some_and(|v| !v.stale)
+        });
+        if w < 1000. {
+            continue;
+        }
+        menu(&mut h);
+        click(&mut h, "キーにする");
+        let count = doc(&h).displayed().keys(&addr).len();
+        assert!(count > 2);
+        assert!(doc(&h).editor.project().keys(&addr).is_empty());
+        click(&mut h, "キーにする");
+        let d = h.state_mut().doc.as_mut().unwrap();
+        assert_eq!(d.editor.project().keys(&addr).len(), count);
+        let value = |h: &H| {
+            let p = doc(h).editor.project();
+            theo_core::evaluate(p, stage, 0.5.into(), &mut Default::default())
+                .unwrap()
+                .values[&id.at("out")]
+                .value
+                .number()
+                .unwrap()
+        };
+        let before = value(&h);
+        let at = h.get_by_label("揺れ 1").rect().center() + vec2(0., 25.);
+        h.hover_at(at);
+        h.step();
+        h.drag_at(at);
+        h.step();
+        h.drop_at(at);
+        let start = Instant::now();
+        while h.query_by_label("キーの位置").is_none() {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            h.step();
+        }
+        let handle = h.get_by_label("キーの位置").rect().center();
+        drag(&mut h, handle, handle + vec2(55., 0.));
+        let edited = value(&h);
+        assert_ne!(edited, before);
+        menu(&mut h);
+        click(&mut h, "固定した動きに戻す");
+        assert_eq!(value(&h), before);
+        menu(&mut h);
+        click(&mut h, "キーを使う");
+        assert_eq!(value(&h), edited);
+        menu(&mut h);
+        click(&mut h, "固定を外す");
+        let p = doc(&h).editor.project();
+        assert!(range::status(p, id).unwrap().is_none());
+        assert_eq!(p.keys(&addr).len(), count);
+        command(&mut h, "固定　揺れ 1");
+        wait(&mut h, |s| {
+            range::status(s.doc.as_ref().unwrap().editor.project(), id)
+                .unwrap()
+                .is_some()
+        });
+        menu(&mut h);
+        click(&mut h, "キーを使う");
+        assert_eq!(value(&h), edited);
+        let p = doc(&h).editor.project();
+        let expected = render::Renderer::new()
+            .unwrap()
+            .frame_at(p, stage, 0.5.into())
+            .unwrap();
+        click(&mut h, "書き出す");
+        click(&mut h, "書き出す");
+        wait(&mut h, |s| {
+            s.doc.as_ref().unwrap().export.label() == "書き出し完了"
+        });
+        let image = image::open(dir.join("書き出し/作品-001/000000.png"))
+            .unwrap()
+            .into_rgba8();
+        assert!(image.into_raw() == expected);
+    }
+}
 pub(super) fn drag(h: &mut H, a: Pos2, b: Pos2) {
     h.hover_at(a);
     h.step();

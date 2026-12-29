@@ -179,7 +179,6 @@ fn drop_move_reload_and_export_psd() {
             .unwrap();
     }
     click(&mut h, "書き出す");
-    wait(&mut h, |s| s.doc.as_ref().unwrap().export.picture_ready());
     click(&mut h, "書き出す");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().export.label() == "書き出し完了"

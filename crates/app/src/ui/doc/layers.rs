@@ -207,8 +207,14 @@ impl Doc {
             .horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.;
                 self.layer_mix(ui);
-                ui.label(RichText::new("不透明度").size(11.))
-                    .accessible_name("レイヤーの不透明度");
+                let title = ui
+                    .add(Label::new(RichText::new("不透明度").size(11.)).sense(Sense::click()))
+                    .on_hover_text("計算で動かす");
+                ui.ctx()
+                    .accesskit_node_builder(title.id, |n| n.set_value("レイヤーの不透明度"));
+                if title.clicked() {
+                    nodes::open_target(self, opacity.clone());
+                }
                 ui.spacing_mut().slider_width = (ui.available_width() - 45.).clamp(16., 160.);
                 percent_slider(ui, &mut alpha, None, "レイヤーの不透明度")
             })
@@ -249,11 +255,16 @@ impl Doc {
             let mut commit = false;
             let mut rename = None;
             let mut context = None;
+            let mut drop_target = None;
             let mut boundaries = vec![top];
             let mut shown = false;
             for i in (0..n).rev() {
                 let p = self.editor.project();
                 let l = &p.layers()[i];
+                if drawing::face::backing(p, l) {
+                    boundaries.push(ui.cursor().top());
+                    continue;
+                }
                 let scene_layer = !shown
                     && l.stage == p.selected_stage()
                     && l.content == theo_core::Content::Scene3D;
@@ -426,6 +437,9 @@ impl Doc {
                             replay::mark("row", &hit);
                         }
                     }
+                    if hit.contains_pointer() {
+                        drop_target = Some((hit.clone(), l.id));
+                    }
                     if hit.secondary_clicked() || (selected && context.is_none()) {
                         context = Some(hit.clone());
                     }
@@ -588,6 +602,9 @@ impl Doc {
                     )
                     .then_some("scene");
                 }
+            }
+            if let Some((hit, id)) = drop_target {
+                calculations::drop_on(self, ui, &hit, theo_core::Id(theo_core::Kind::Layer, id));
             }
             if let Some(hit) = context {
                 hit.context_menu(|ui| self.layer_actions(ui));

@@ -59,8 +59,17 @@ pub(super) fn landscape() -> Project {
 }
 #[test]
 fn search_opens_the_active_idea_menu_without_discarding_it() {
+    check_idea_menu_search("捨てる");
+}
+
+#[test]
+fn search_for_rename_opens_the_active_idea_menu() {
+    check_idea_menu_search("案の名前を変更");
+}
+
+fn check_idea_menu_search(term: &str) {
     let mut h = ready();
-    for query in ["案を比べる", "別の案を作る", "捨てる"] {
+    for query in ["案を比べる", "別の案を作る", term] {
         ctrl(&mut h, Key::K);
         h.event(Event::Text(query.into()));
         wait(&mut h, |s| s.command == query);
@@ -107,9 +116,16 @@ fn compare_flow() {
             .id
             .1
     );
+    assert_ne!(
+        h.get_by_label(&tab)
+            .accesskit_node()
+            .description()
+            .as_deref(),
+        Some("先頭に固定")
+    );
     h.get_by_label(&tab).click_secondary();
     h.run_steps(3);
-    click(&mut h, "印を付ける");
+    click(&mut h, "先頭に固定");
     if h.query_by_label("捨てる").is_some() {
         key(&mut h, Key::Escape);
     }
@@ -152,7 +168,26 @@ fn compare_flow() {
             .ops
             .is_empty()
     );
-    h.get_by_label(&format!("★ {tab}")).click_secondary();
+    // 留め印を押しても固定は外れず、同じ案の右クリックから操作できる。
+    let mark = h.get_by_label(&tab).rect().left_center() + vec2(10., 0.);
+    h.event(Event::PointerMoved(mark));
+    for pressed in [true, false] {
+        h.event(Event::PointerButton {
+            pos: mark,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.step();
+    }
+    assert_eq!(
+        h.get_by_label(&tab)
+            .accesskit_node()
+            .description()
+            .as_deref(),
+        Some("先頭に固定")
+    );
+    h.get_by_label(&tab).click_secondary();
     h.run_steps(3);
     h.query_all_by_label("案の名前")
         .find(|n| n.accesskit_node().role() == accesskit::Role::TextInput)
@@ -247,6 +282,7 @@ fn compare_flow() {
     h.render().unwrap().save(shots.join("wipe.png")).unwrap();
     click(&mut h, "表示");
     click(&mut h, "レイヤー1　不透明度 60%");
+    assert!(h.query_by_label("すべて採用").is_none());
     click(&mut h, "選択した変更を採用");
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 153);
     assert!(doc(&h).editor.project().layers()[0].visible);
@@ -264,7 +300,12 @@ fn compare_flow() {
     h.state_mut().open(dir.clone());
     h.run_steps(5);
     click(&mut h, "案を比べる");
-    h.get_by_label("★ 淡い夕暮れ").click_secondary();
+    let saved_tab = h.get_by_label("淡い夕暮れ");
+    assert_eq!(
+        saved_tab.accesskit_node().description().as_deref(),
+        Some("先頭に固定")
+    );
+    saved_tab.click_secondary();
     h.run_steps(3);
     click(&mut h, "捨てる");
     assert!(doc(&h).editor.project().variant(id).is_err());

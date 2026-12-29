@@ -79,6 +79,12 @@ impl Library {
         self.write(group, None)
     }
 
+    pub fn remove(&self, key: &str) -> Result<Group, String> {
+        let group = self.read(key)?;
+        fs::remove_file(self.path(key)?).map_err(|_| IO)?;
+        Ok(group)
+    }
+
     pub fn replace(&self, key: &str, group: &Group) -> Result<(), String> {
         self.read(key)?;
         self.write(group, Some(key)).map(drop)

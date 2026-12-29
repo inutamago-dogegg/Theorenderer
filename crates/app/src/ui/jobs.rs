@@ -25,7 +25,9 @@ impl Progress {
     }
 }
 type ImportAction = Box<dyn FnOnce(&mut Doc, incoming::Input, Pos2) + Send>;
+type SequenceAction = Box<dyn FnOnce(&mut Doc, Vec<Op>) + Send>;
 pub(super) enum Import {
+    Sequence(SequenceAction),
     Model,
     Psd {
         anchor: theo_core::Id,
@@ -33,6 +35,7 @@ pub(super) enum Import {
         group: Option<u64>,
         ready: mpsc::Receiver<theo_core::psd::Prepared>,
     },
+    Motion(theo_core::Id, f64, bool),
     Place(ImportAction, Pos2),
     Assign(Vec<theo_core::Addr>),
 }
@@ -110,6 +113,7 @@ impl Doc {
             .with("type", Value::Choice(kind.into()))
             .with("source", Value::Text(path.to_string_lossy().into_owned()))
             .with("name", Value::Text(name.clone()));
+        let motion = matches!(&action, Import::Motion(..));
         self.enqueue(
             &format!("「{name}」の取り込み"),
             Some(action),
@@ -124,6 +128,7 @@ impl Doc {
                 }
                 let op = task.finish().map_err(|e| e.to_string())?;
                 if kind == "glb"
+                    && !motion
                     && let Op::Imported(_, file) = &op
                 {
                     scene::validate_glb(file)?;
@@ -135,7 +140,7 @@ impl Doc {
             },
         )
     }
-    fn enqueue(
+    pub(super) fn enqueue(
         &mut self,
         name: &str,
         import: Option<Import>,
@@ -188,6 +193,12 @@ impl Doc {
                     self.error = format!("「{name}」の反映に失敗しました。別の作品を開いています。")
                 }
                 Ok(mut ops) => {
+                    if matches!(job.import, Some(Import::Sequence(_))) {
+                        if let Some(Import::Sequence(place)) = job.import.take() {
+                            place(self, ops);
+                        }
+                        continue;
+                    }
                     if let Some(Import::Psd {
                         anchor,
                         stage,
@@ -217,7 +228,12 @@ impl Doc {
                         item.id = self.editor.project().next_id(theo_core::Kind::Asset);
                         let id = item.id;
                         match action {
+                            Import::Sequence(_) => unreachable!(),
                             Import::Psd { .. } => unreachable!(),
+                            Import::Motion(target, time, above) => {
+                                motion::bands::imported(self, target, time, above, ops.remove(0));
+                                continue;
+                            }
                             Import::Model => {
                                 scene::place_model(self, ops);
                                 continue;

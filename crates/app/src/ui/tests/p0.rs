@@ -990,7 +990,8 @@ fn review_cards() {
             let mut bytes = 0;
             for (_, id) in &ids {
                 let t = renderer.texture(id).unwrap().texture.as_ref().unwrap();
-                let width = (Studio::GRID_WIDTH - 3. * Studio::CARD_GAP - Studio::GRID_INSET) / 4.;
+                let width =
+                    (Studio::GRID_WIDTH - 3. * Studio::CARD_GAP - Studio::GRID_INSET) / 4. - 2.;
                 assert_eq!(t.width(), (width * scale).ceil() as u32);
                 assert_eq!(t.height(), (width * 9. / 16. * scale).ceil() as u32);
                 bytes += t.width() * t.height() * 4;
@@ -1750,6 +1751,9 @@ fn new_title_roundtrip() {
     key(&mut h, Key::Enter);
     wait(&mut h, |s| !s.title.busy());
     assert!(h.state().error.contains("別のウィンドウ"));
+    click(&mut h, "春");
+    assert_eq!(h.state().title.value, "夏");
+    key(&mut h, Key::Escape);
     drop(lock);
     let moved = base.join("別名");
     fs::rename(&dir, &moved).unwrap();
@@ -1887,8 +1891,7 @@ fn audit_band() {
             let opacity: Vec<_> = h.query_all_by_label("不透明度").map(|n| n.rect()).collect();
             let in_band = opacity.iter().filter(|r| r.bottom() < 90.).count();
             assert_eq!(in_band, usize::from(key_code != Key::H));
-            // もう一つは、レイヤーの一覧にある不透明度。
-            assert_eq!(opacity.len(), in_band + 1);
+            assert_eq!(opacity.len(), in_band);
             let layer_labels = h
                 .query_all_by_role(accesskit::Role::Slider)
                 .filter(|n| n.accesskit_node().label().as_deref() == Some("レイヤーの不透明度"))
@@ -2234,4 +2237,149 @@ fn draw_immediately_after_double_clicking_pixel_canvas() {
     assert_eq!(doc(&h).editor.project().size(), (320, 240));
     stroke(&mut h);
     assert_eq!(doc(&h).editor.project().layers()[0].pixel(160, 120)[3], 255);
+}
+
+// 道具を登録したら、検索にも同じ操作名と割り当て中のキーが出る。
+#[test]
+fn every_registered_tool_is_reachable_from_search() {
+    let mut h = ready();
+    ctrl(&mut h, Key::K);
+    for tool in &REG.tools {
+        h.state_mut().command = tool.name.to_owned();
+        h.step();
+        let row = h
+            .state()
+            .bindings
+            .rows()
+            .iter()
+            .find(|row| row.id == tool.id)
+            .unwrap();
+        let keys = row
+            .keys
+            .iter()
+            .map(|key| key.label.as_str())
+            .collect::<Vec<_>>()
+            .join(" / ");
+        let label = if keys.is_empty() {
+            row.name.clone()
+        } else {
+            format!("{}    {keys}", row.name)
+        };
+        assert!(
+            h.query_all_by_label(&label).next().is_some(),
+            "{} が検索にありません",
+            tool.name
+        );
+    }
+    for name in crate::ui::drawing::setting_names() {
+        h.state_mut().command = name.to_owned();
+        h.step();
+        assert!(
+            h.query_all_by_label(name).next().is_some(),
+            "{name} が検索にありません"
+        );
+    }
+}
+
+// メニューを開かずに重ね方を変え、続けて筆の値をキーボードだけで入力する。
+#[test]
+fn apply_blend_and_type_brush_setting_from_search() {
+    let mut h = ready();
+    ctrl(&mut h, Key::K);
+    h.event(Event::Text("multiply".into()));
+    h.step();
+    key(&mut h, Key::Enter);
+    assert_eq!(
+        doc(&h).editor.project().layers()[0].blend,
+        theo_core::Blend::Multiply
+    );
+    assert!(h.state().dialog.is_none());
+    ctrl(&mut h, Key::K);
+    h.event(Event::Text("てぶれほせい".into()));
+    h.step();
+    key(&mut h, Key::Enter);
+    h.event(Event::Text("0.75".into()));
+    h.step();
+    key(&mut h, Key::Enter);
+    assert_eq!(doc(&h).editor.project().workspace.brush.media.smooth, 0.75);
+}
+
+#[test]
+fn long_stroke_recovers_before_pen_up_and_undo_still_removes_the_whole_line() {
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let ctx = Context::default();
+    let start = std::time::Instant::now();
+    d.clock = Some(start);
+    d.editor.begin([80., 100.]).unwrap();
+    d.painting = true;
+    d.recover_stroke(&ctx);
+    d.editor.line([150., 100.]).unwrap();
+    d.clock = Some(start + Duration::from_secs(2));
+    d.recover_stroke(&ctx);
+    d.editor.line([210., 100.]).unwrap();
+    while d.waiting() {
+        assert!(start.elapsed() < Duration::from_secs(20));
+        d.poll(&ctx);
+        std::thread::yield_now();
+    }
+    let recovered = storage::resume(&d.path).unwrap().project;
+    assert_ne!(recovered.layers()[0].pixel(110, 100)[3], 0);
+    d.finish_stroke();
+    assert_ne!(d.editor.project().layers()[0].pixel(190, 100)[3], 0);
+    d.history(true);
+    for x in [110, 190] {
+        assert_eq!(d.editor.project().layers()[0].pixel(x, 100)[3], 0);
+    }
+}
+
+#[test]
+fn reopening_unsent_words_does_not_submit_them() {
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let path = d.path.clone();
+    d.state.compare.ask.words = "影を短く".into();
+    h.state_mut().leave(Exit::Home);
+    wait(&mut h, |s| s.doc.is_none());
+    h.state_mut().open(path);
+    assert_eq!(doc(&h).state.compare.ask.words, "影を短く");
+    assert!(!doc(&h).state.compare.ask.open);
+}
+
+#[test]
+fn delayed_frame_keeps_every_turn_and_all_pixels() {
+    let mut h = ready();
+    let p = doc(&h).rect.center();
+    let path = [
+        p + vec2(38., -23.),
+        p + vec2(-42., -25.),
+        p + vec2(-41., 29.),
+        p,
+    ];
+    let mut draw = |batch: bool| {
+        h.hover_at(p);
+        h.step();
+        h.drag_at(p);
+        h.step();
+        assert!(doc(&h).painting);
+        for at in path {
+            h.event(Event::PointerMoved(at));
+            if !batch {
+                h.step();
+            }
+        }
+        if batch {
+            h.step();
+        }
+        h.drop_at(p);
+        h.step();
+        assert!(!doc(&h).painting);
+        let pixels = doc(&h).editor.project().layers()[0].tiles().clone();
+        h.state_mut().doc.as_mut().unwrap().history(true);
+        h.step();
+        pixels
+    };
+    let separate = draw(false);
+    assert!(!separate.is_empty());
+    assert_eq!(draw(true), separate);
 }

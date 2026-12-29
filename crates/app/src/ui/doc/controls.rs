@@ -34,6 +34,7 @@ impl Doc {
             return;
         }
         ui.separator();
+        self.face_controls(ui);
         if !self.editor.project().workspace.brush.erase {
             self.brush_menu(ui);
             let brush = &self.editor.project().workspace.brush;
@@ -69,7 +70,7 @@ impl Doc {
             let diameter = ui.label(name);
             let size = tool_slider(
                 ui,
-                Slider::new(&mut b.diameter, 1.0..=500.0)
+                Slider::new(&mut b.diameter, 1.0..=500.)
                     .logarithmic(true)
                     .suffix(" px"),
             )
