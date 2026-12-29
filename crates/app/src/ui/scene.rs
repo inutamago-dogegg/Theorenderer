@@ -294,17 +294,16 @@ fn insert_with(
         if old.0 != Kind::Object || p.item(old).is_err() {
             return;
         }
-        for key in ["motionClip", "motionStart", "motionHold"] {
-            if p.item(old).unwrap().values.contains_key(key) {
-                ops.push(Op::Set(
-                    old.at(key),
-                    Value::Number(if key == "motionHold" { -1. } else { 0. }),
-                ));
-            }
-        }
         for k in ["shape", "part", "model"] {
             if let Some(v) = item.values.get(k) {
-                ops.push(Op::Set(old.at(k), v.clone()))
+                let a = old.at(k);
+                if !p.keys(&a).is_empty() {
+                    let time = p.workspace.time * p.motion_factor(old, "motion.speed");
+                    let mut key = theo_core::Key::new(0, a.clone(), time.into(), v.clone());
+                    key.curve = theo_core::Curve::Hold;
+                    ops.push(Op::PutKey(key));
+                }
+                ops.push(Op::Set(a, v.clone()))
             } else if p.item(old).unwrap().values.contains_key(k) {
                 ops.push(Op::Set(
                     old.at(k),
@@ -323,7 +322,22 @@ fn insert_with(
             d.error = e;
             return;
         }
-        apply(d, ops, vec![old]);
+        if let Some(model) = item.link("model")
+            && let Some((mix, missing)) = super::motion::bands::transfer(p, old, model, &ops)
+        {
+            match d.editor.replace_with_motion(old, ops, mix) {
+                Ok(()) => {
+                    d.changed();
+                    d.select(vec![old]);
+                    if !missing.is_empty() {
+                        d.error = format!("動きが合わない部位　{}", missing.join("、"));
+                    }
+                }
+                Err(e) => d.error = e.into(),
+            }
+        } else {
+            apply(d, ops, vec![old]);
+        }
         return;
     }
     let mut resume = None;
@@ -1542,6 +1556,25 @@ fn menu(d: &mut Doc, ui: &mut Ui, old: Option<Obj>) {
     let p = d.editor.project();
     let s = p.selected_stage();
     let id = p.next_id(Kind::Object);
+    if let Some(target) = old {
+        let candidates: Vec<_> = p.items(Kind::Object)
+            .filter(|i| i.stage == Some(s) && i.id != target
+                && matches!(i.values.get("shape"), Some(Value::Choice(shape)) if shape != "group"))
+            .cloned().collect();
+        if !candidates.is_empty() {
+            ui.menu_button("作品の中から", |ui| {
+                ScrollArea::vertical().max_height(240.).show(ui, |ui| {
+                    for item in candidates {
+                        if ui.button(name(&item)).clicked() {
+                            insert(d, item, old);
+                            ui.close();
+                            break;
+                        }
+                    }
+                });
+            });
+        }
+    }
 
     ui.horizontal_wrapped(|ui| {
         for (label, shape) in SHAPES {

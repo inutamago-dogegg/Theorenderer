@@ -139,6 +139,56 @@ fn existing(p: &Project, id: Obj, state: &State) -> Mix {
     mix
 }
 
+pub(in crate::ui) fn transfer(
+    p: &Project,
+    id: Obj,
+    next: Obj,
+    ops: &[Op],
+) -> Option<(Mix, Vec<String>)> {
+    let old = p.item(id).ok()?.link("model")?;
+    if old == next {
+        return None;
+    }
+    let state = load(p, id)?;
+    let mut mix = existing(p, id, &state);
+    if mix.0.is_empty() {
+        return None;
+    }
+    let file = p.asset_file(next).ok().or_else(|| {
+        ops.iter().find_map(|op| match op {
+            Op::Imported(item, file) if item.id == next => Some(file),
+            _ => None,
+        })
+    })?;
+    let target = bytes(file)?;
+    let source = bytes(model(p, id)?)?;
+    let report = inspect_motion(&target, Some(&source)).ok()?;
+    let mut missing = Vec::new();
+    mix.0.retain_mut(|clip| {
+        if clip.source.is_none() {
+            clip.source = Some(old);
+            if let Some((_, names)) = report.animated.get(clip.index) {
+                missing.extend(names.iter().cloned());
+            }
+        }
+        if let Some((bone, _)) = &mut clip.overlay
+            && *bone != ALL_BONES
+        {
+            let Some((_, mapped)) = report.matched.iter().find(|(from, _)| from == bone) else {
+                if let Some((_, name)) = report.source_only.iter().find(|(from, _)| from == bone) {
+                    missing.push(name.clone());
+                }
+                return false;
+            };
+            *bone = *mapped;
+        }
+        true
+    });
+    missing.sort();
+    missing.dedup();
+    Some((mix, missing))
+}
+
 fn commit(d: &mut Doc, id: Obj, mix: Mix, op: Option<Op>) {
     d.state.motion.bands.display = None;
     d.state.motion.bands.audition = None;
