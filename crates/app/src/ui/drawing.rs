@@ -239,7 +239,12 @@ impl Doc {
             "線と形".into(),
             Content::Vector(lines),
         );
-        self.apply_ops(vec![Op::Layer(Box::new(l), i + 1)]);
+        let ops = if matches!(&l.content, Content::Vector(v) if v.is_empty()) {
+            vec![Op::Layer(Box::new(l), i + 1)]
+        } else {
+            p.drawing_ops(l, i + 1)
+        };
+        self.apply_ops(ops);
     }
     pub(super) fn duplicate_drawing(&mut self, linked: bool) {
         let i = self.selected_index();
@@ -718,7 +723,8 @@ impl Doc {
             return true;
         }
         let project = self.editor.project();
-        let layer = &project.layers()[self.selected_index()];
+        let index = self.selected_index();
+        let layer = &project.layers()[index];
         if pressed
             && matches!(layer.content, Content::Image | Content::Text)
             && matches!(self.state.drawing.mode, "" | "grid")
@@ -746,6 +752,14 @@ impl Doc {
         let lines = vector(layer);
         let state = &mut self.state.drawing;
         let mode = state.mode;
+        if pressed
+            && matches!(mode, "" | "grid")
+            && !brush.erase
+            && lines.is_some_and(|v| v.is_empty())
+            && project.reusable_drawing(index)
+        {
+            return false;
+        }
         if mode == "grid" {
             if (lines.is_some() || layer.content == Content::Scene3D) && pressed {
                 self.add_layer()
