@@ -672,9 +672,7 @@ impl Ask {
     fn progress(&mut self, ui: &mut Ui) {
         if let Some(j) = &self.job {
             ui.spinner();
-            if self.asking_steps
-                && let Some((activity, elapsed)) = j.progress
-            {
+            if let Some((activity, elapsed)) = j.progress {
                 ui.label(format!("{activity}　{}秒", elapsed.as_secs()));
             }
             let stopping = j.cancel.load(Ordering::Acquire);

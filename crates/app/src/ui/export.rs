@@ -537,11 +537,15 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                 ui.spacing_mut().item_spacing.x = 3.;
                 ui.spacing_mut().interact_size.x = 30.;
                 ui.spacing_mut().button_padding.x = 2.;
-                // 動画を選んでいる間に、前に書き出した絵の名前を並べない。
-                let kind = state.options.as_ref().map(|o| o.kind == Kind::Movie);
-                if state.job.as_ref().is_some_and(|job| {
-                    !matches!(job.result, Some(Ok(_)))
-                        || kind.is_none_or(|movie| movie == job.movie)
+                // 選んだ種類と違う物を前に書き出していても、その名前は並べない。
+                let kind = state.options.as_ref().map(|o| o.kind);
+                if state.job.as_ref().is_some_and(|job| match &job.result {
+                    Some(Ok(saved)) => kind.is_none_or(|kind| match kind {
+                        Kind::Movie => job.movie,
+                        Kind::Sequence => saved.is_none(),
+                        Kind::Still => !job.movie && saved.is_some(),
+                    }),
+                    _ => true,
                 }) {
                     state.progress(ui);
                 }
