@@ -167,13 +167,18 @@ fn only_confirmed_picture_reaches_work_folder() {
         "場所は /home/example/art.png",
         "D:/art/sky.png",
         "ここを見て FILE:///art.png",
-        "青印の絵を見て",
-        "観察した箇所外した絵",
     ] {
         let mut d = draft(&e, &[]);
         d.words = words.into();
         assert!(d.prepare().is_err());
     }
+    // 資料に残した言葉を自分で依頼に書いた時は、止めずに書いたまま渡す。
+    let mut d = draft(&e, &[]);
+    d.words = "観察した箇所のように、外した絵の色で".into();
+    let request = d.prepare().unwrap();
+    let sent = request.prompt();
+    assert!(sent.contains("観察した箇所のように、外した絵の色で"));
+    assert!(!sent.contains("個別の評価"));
 }
 
 #[test]

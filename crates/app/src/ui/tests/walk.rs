@@ -287,6 +287,7 @@ impl Walk<'_> {
             .compare
             .ask
             .fake = Some(Box::new(compare_ask_flow::Fake(rx, true)));
+        self.press("淡くしたい波を選ぶ", "レイヤー1");
         self.press("別案を作る", "AIに頼む");
         self.text_area("依頼欄");
         self.input("残した言葉で頼む", &request);
@@ -401,8 +402,9 @@ fn walk_three_pictures() {
         "道\t手\tしたい事\t押した物\t押した回数\tキー回数\t変化した範囲（左上–右下）"
     )
     .unwrap();
-    let state = p0::screen_state();
-    for route in 1..=3 {
+    let only = std::env::var("WALK").ok().and_then(|n| n.parse().ok());
+    for route in (1..=3).filter(|n| only.is_none_or(|k: i32| k == *n)) {
+        let state = p0::screen_state();
         let path = root();
         let mut studio = Studio::new(
             path.join("config"),
