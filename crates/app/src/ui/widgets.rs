@@ -295,7 +295,9 @@ impl StyleProvider<ButtonStyle> for Controls {
     fn style(&mut self, args: &StyleArgs<'_>) -> ButtonStyle {
         let mut button: ButtonStyle = DefaultStyle.style(args);
         let layout = &mut button.atom_layout;
-        layout.min_size = layout.min_size.max(Vec2::splat(24.));
+        // 三軸を横に並べる狭い行だけは、欄に収まる幅まで詰める。
+        let width = args.style.spacing.interact_size.x.clamp(16., 24.);
+        layout.min_size = layout.min_size.max(vec2(width, 24.));
         if args.classes.has_class(&DragValue::CLASS) {
             let v = &args.style.visuals;
             layout.frame.fill = v.extreme_bg_color;
@@ -437,7 +439,9 @@ pub(super) fn slider<T: emath::Numeric>(
                 .speed(speed)
                 .suffix(suffix),
         ));
-        ui.spacing_mut().slider_width = ui.available_width().clamp(24., 110.);
+        // 折り返しの行では、数値の右に残った幅だけを使い、欄を広げない。
+        ui.spacing_mut().slider_width =
+            (ui.available_size_before_wrap().x - ui.spacing().item_spacing.x).clamp(24., 110.);
         let rail = ui
             .add(Slider::new(value, range).show_value(false))
             .labelled_by(label.id);

@@ -166,6 +166,33 @@ impl View {
         }
     }
 }
+// 選んだ層の絵が変わる項目だけを出す。名前や重ね方は層の一覧で直す。
+fn applies(p: &Project, id: Item, name: &str) -> bool {
+    use theo_core::Content;
+    if id.0 != Kind::Layer {
+        return true;
+    }
+    let Some(l) = p.layers().iter().find(|l| l.uid() == id) else {
+        return true;
+    };
+    match name {
+        "visible" | "opacity" | "blend" | "rotation" => true,
+        _ if name.starts_with("position.") || name.starts_with("scale.") => true,
+        "width" | "height" => matches!(l.content, Content::Text | Content::Shape | Content::Image),
+        "text" | "font" | "align" | "ruby" | "vertical" | "bold" | "shadow" | "accent_bold"
+        | "accent_color" | "leading" | "shift" | "tracking" | "size" => l.content == Content::Text,
+        "color" | "outline" | "stroke" => matches!(l.content, Content::Text | Content::Shape),
+        "radius" => l.content == Content::Shape,
+        "image" | "lightness" | "saturation" | "frame_rate" | "frame_offset" => {
+            l.content == Content::Image
+        }
+        "opening" => l.values.contains_key("mechanism"),
+        _ if name.starts_with("spark_") => l.values.contains_key("spark_origin"),
+        _ if name.starts_with("follow") => l.values.contains_key("follow"),
+        _ => false,
+    }
+}
+
 impl Doc {
     pub(super) fn visit(&mut self, id: &'static str) {
         self.finish_field_change();
@@ -440,6 +467,10 @@ impl Doc {
             return;
         }
         let mut rows = self.rows();
+        let p = self.displayed();
+        rows.retain(|r| {
+            r.source != "置いた値" || r.ids.iter().all(|&id| applies(p, id, r.field.name))
+        });
         if self.state.motion.open {
             motion::prepare(&mut rows);
         }
@@ -534,28 +565,39 @@ impl Doc {
         }
     }
     pub(super) fn transform_row(&mut self, ui: &mut Ui, title: &str, rows: [&Row; 3]) {
+        // 狭い欄では見出しを上に置き、三つの向きを必ず横に並べる。
+        let narrow = ui.available_width() < 220.;
+        if narrow {
+            ui.label(title);
+        }
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.;
+            ui.spacing_mut().item_spacing.x = if narrow { 1. } else { 2. };
             ui.spacing_mut().button_padding.x = 1.;
-            // 狭い欄でも三つの向きが切れずに並ぶ幅を分ける。
-            ui.add_sized([40., 21.], Label::new(title).wrap());
-            let cell = (ui.available_width() / 3. - 34.).clamp(16., 70.);
-            ui.spacing_mut().interact_size.x = cell.min(18.);
+            let key = if narrow { 16. } else { 24. };
+            ui.spacing_mut().interact_size = vec2(key, 24.);
+            if !narrow {
+                ui.add_sized([40., 24.], Label::new(title).wrap());
+            }
+            // 軸の名前、記録のボタン、すき間を除いた残りを数値に使う。
+            let gap = ui.spacing().item_spacing.x;
+            let cell = ((ui.available_width() + gap) / 3. - 9. - key - 3. * gap)
+                .floor()
+                .clamp(16., 70.);
             for (axis, row) in ["X", "Y", "Z"].into_iter().zip(rows) {
                 ui.push_id((&row.ids, row.field.name), |ui| {
                     let Value::Number(mut value) = row.value else {
                         return;
                     };
                     let label = ui
-                        .add_sized([10., 21.], Label::new(axis))
+                        .add_sized([9., 24.], Label::new(axis))
                         .on_hover_text(row.field.label);
                     ui.ctx()
                         .accesskit_node_builder(label.id, |n| n.set_value(row.field.label));
                     let mut dragging = false;
-                    let speed = if self.state.motion.open && row.field.unit == "m" {
-                        0.1
-                    } else {
-                        1.
+                    let speed = match row.field.unit {
+                        "m" => 0.1,
+                        "度" => 1.,
+                        _ => 0.01,
                     };
                     if number(
                         ui,
@@ -876,7 +918,7 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     let mut response = if matches!(row.field.kind, Kind::Object | Kind::Light | Kind::Camera)
         && scene::axis(row.field.name).is_some()
     {
-        ui.add_sized([width, 21.], widgets::number(row.field.label, drag))
+        ui.add_sized([width, 24.], widgets::number(row.field.label, drag))
     } else {
         ui.add(widgets::number(row.field.label, drag))
     };

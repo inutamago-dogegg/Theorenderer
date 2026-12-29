@@ -162,7 +162,7 @@ fn ready() -> H {
 }
 pub(super) fn aligned_numbers<S>(h: &Harness<'_, S>, names: &[&str]) {
     let fields = names.iter().map(|name| {
-        h.query_all_by_label(*name)
+        h.query_all_by_label(name)
             .filter(|n| n.accesskit_node().role() == accesskit::Role::SpinButton)
             .map(|n| n.rect())
             .max_by(|a, b| a.left().total_cmp(&b.left()))

@@ -1070,6 +1070,8 @@ fn join_picture() {
     let row = h.get_by_label("浮標を隠す").rect();
     assert!(row.top() >= doc(&h).layer_rows_rect.top());
     assert!(row.bottom() <= h.get_by_label("タイムライン").rect().top());
+    h.get_by_label("ずれ（度）").scroll_to_me();
+    let _ = h.run_ok();
     assert!(h.get_by_label("ずれ（度）").rect().bottom() < boundary(&h));
     click(&mut h, "…");
     h.get_by_label("付け直す");

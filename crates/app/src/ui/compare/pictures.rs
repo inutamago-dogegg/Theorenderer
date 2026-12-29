@@ -383,7 +383,12 @@ impl Pictures {
                 && p.variant(key)
                     .is_ok_and(|v| v.history.is_empty() && v.batch.origin == Origin::Screen)
             {
-                paint.rect_stroke(clip, 0., Stroke::new(1., RED), StrokeKind::Inside);
+                paint.rect_stroke(
+                    clip,
+                    0.,
+                    Stroke::new(2., Color32::from_gray(200)),
+                    StrokeKind::Inside,
+                );
             }
             paint.text(
                 band.center(),

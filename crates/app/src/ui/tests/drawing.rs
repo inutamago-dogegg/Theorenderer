@@ -24,7 +24,7 @@ fn toolbar_changes_selected_outline_without_changing_next_brush() {
     let mut h = ready();
     key(&mut h, Key::O);
     drag(&mut h, vec2(-24., -24.), vec2(24., 24.));
-    aligned_numbers(&h, &["幅", "高さ", "線幅"]);
+    aligned_numbers(&h, &["幅", "高さ"]);
     let width = |h: &H| {
         let Content::Vector(lines) = &doc(h).editor.project().layers()[0].content else {
             panic!()
@@ -34,11 +34,8 @@ fn toolbar_changes_selected_outline_without_changing_next_brush() {
     let before = width(&h);
     let brush = doc(&h).editor.project().workspace.brush.diameter;
     let color = h.get_by_label("線の色").rect();
-    let field = h
-        .query_all_by_label("線幅")
-        .map(|n| n.rect())
-        .find(|r| r.y_range().contains(color.center().y))
-        .unwrap();
+    let field = h.get_by_label("線幅").rect();
+    assert!(field.y_range().contains(color.center().y));
     assert!(color.right() <= field.left());
     assert!(field.right() <= h.get_by_label("選択を解除").rect().left());
     let start = field.center() - doc(&h).rect.center();
@@ -446,6 +443,29 @@ fn drawing_images() {
             drag(&mut h, a.into(), b.into());
         }
         assert_eq!(count(&h), 3);
+        let shot_size = if name == "normal" {
+            size
+        } else {
+            vec2(860., 600.)
+        };
+        h.set_size(shot_size);
+        h.hover_at(Pos2::ZERO);
+        h.step();
+        idle(&mut h);
+        let ink = h.get_by_label("線の色").rect();
+        let field = h.get_by_label("線幅").rect();
+        let end = h.get_by_label("選択を解除").rect();
+        let bounds = Rect::from_min_size(Pos2::ZERO, shot_size);
+        assert!(bounds.contains_rect(ink.union(field).union(end)));
+        assert!(ink.right() <= field.left() && field.right() <= end.left());
+        assert!(field.y_range().contains(ink.center().y));
+        drain(&h);
+        h.render()
+            .unwrap()
+            .save(root().join(format!("line-{name}.png")))
+            .unwrap();
+        h.set_size(size);
+        h.step();
         key(&mut h, Key::Q);
         drag(&mut h, vec2(-100., -65.), vec2(115., 65.));
         idle(&mut h);

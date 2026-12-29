@@ -551,9 +551,6 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                             dragging |= response.dragged();
                         });
                         row(ui, "範囲", |ui| {
-                            if let Ok(n) = opt.count() {
-                                ui.label(format!("{n} 枚"));
-                            }
                             let response = ui.add(widgets::number(
                                 "1秒あたりの枚数",
                                 DragValue::new(&mut opt.fps).range(1..=120).suffix(" 枚/秒"),
@@ -561,6 +558,9 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                             if state.requested == Some("fps") {
                                 response.request_focus();
                                 state.requested = None;
+                            }
+                            if let Ok(n) = opt.count() {
+                                ui.label(format!("{n} 枚"));
                             }
                         });
                         if missing {

@@ -859,18 +859,6 @@ impl Doc {
         resize_line(&mut l, new_size, rounded);
         if !l.style.cut && !l.style.unite {
             {
-                let mut width = l.points[0].width;
-                if widgets::setting(ui, "線幅", |ui, _| {
-                    ui.add(widgets::number(
-                        "線幅",
-                        DragValue::new(&mut width).range(0.0..=300.),
-                    ))
-                    .changed()
-                }) {
-                    for pt in &mut l.points {
-                        pt.width = width
-                    }
-                }
                 widgets::toggle(ui, "四角い筆先", &mut l.style.square);
                 if l.closed {
                     let mut fill = l.fill.is_some();
@@ -889,7 +877,9 @@ impl Doc {
             }
             let color = |ui: &mut Ui, label: &str, c: &mut [u8; 4], name: &mut String| {
                 widgets::setting(ui, label, |ui, _| {
-                    widgets::swatch(ui, label, c);
+                    if label == "塗り" {
+                        widgets::swatch(ui, label, c);
+                    }
                     if ui.button("描画色を使う").clicked() {
                         c[..3].copy_from_slice(&brush)
                     }
