@@ -366,7 +366,7 @@ impl Studio {
                     "{id} {} {}",
                     row.words.join(" "),
                     match id {
-                        "compare.menu" => "案を捨てる 印を付ける 写しを作る 案の名前を変更",
+                        "compare.menu" => "捨てる 印を付ける 写しを作る 案の名前を変更",
                         "references.add" => "画像・動画・曲を選ぶ",
                         "undo" => "取消 戻る",
                         "redo" => "やり直し",

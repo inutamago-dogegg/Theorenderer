@@ -177,6 +177,10 @@ impl Project {
             .find(|l| l.uid() == a.0)
             .ok_or(MISSING)?;
         match (a.1.as_str(), v) {
+            ("text", Value::Text(x)) => {
+                typography::update(&mut l.values, &x)?;
+                l.values.insert("text".into(), Value::Text(x));
+            }
             ("name", Value::Text(x)) => l.name = x,
             ("opacity", Value::Number(x)) => {
                 l.opacity = x.round() as u8;
@@ -303,8 +307,10 @@ impl Project {
             }
             Op::Clear(a) => {
                 ensure(
-                    matches!(a.0.0, Kind::Binding | Kind::EffectUse)
-                        && fields::inherit(self.item(a.0)?, &a.1).is_some(),
+                    (matches!(a.0.0, Kind::Binding | Kind::EffectUse)
+                        && fields::inherit(self.item(a.0)?, &a.1).is_some())
+                        || (a.0.0 == Kind::Node
+                            && matches!(a.1.as_str(), "fixedRange" | "fixedSource")),
                 )?;
                 self.item_mut(a.0)?.values.remove(&a.1);
             }
@@ -409,7 +415,7 @@ impl Project {
                     && p.read_value(a)
                         .is_ok_and(|old| std::mem::discriminant(v) != std::mem::discriminant(&old)))
                 && a.1 != "fixed"
-                && !(id.0 == Kind::Node && a.1 == "source")
+                && !(id.0 == Kind::Node && matches!(a.1.as_str(), "source" | "fixedSource"))
             {
                 dirty.push(a.clone());
             } else {
@@ -575,6 +581,16 @@ impl Editor {
         let a = Id(Kind::Layer, id).at("visible");
         let visible = self.project.layer(a.0)?.visible;
         self.manual(vec![Op::Set(a, Value::Bool(!visible))])
+    }
+    /// 同じ記録に続けて書いた言葉は、入力前まで一度で戻す。
+    pub fn write_note(&mut self, id: Id, memo: String, continuing: bool) -> Checked<()> {
+        ensure(id.0 == Kind::Note)?;
+        let depth = self.undo.len();
+        self.manual(vec![Op::Set(id.at("memo"), Value::Text(memo))])?;
+        if continuing && depth > 0 && self.undo.len() > depth {
+            self.undo.pop();
+        }
+        Ok(())
     }
     pub fn manual(&mut self, ops: Vec<Op>) -> Checked<()> {
         self.apply(&self.project.batch(Origin::Screen, ops), &Grant::manual())

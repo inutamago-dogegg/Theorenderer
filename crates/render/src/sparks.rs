@@ -1,6 +1,6 @@
 use super::*;
 use std::io::Read;
-use theo_core::{Frame, Kind, Value, sparks};
+use theo_core::{Frame, Kind, sparks};
 
 pub fn spark_scene(p: &Project, f: &Frame) -> theo_core::Checked<scene::Scene> {
     let (w, h) = p.size();
@@ -58,6 +58,7 @@ pub(super) fn prepare(p: &Project, stage: Id, f: &Frame, draft: bool) -> Result<
 
 #[test]
 fn sparks_seek_and_export() {
+    use theo_core::Value;
     use theo_core::{Editor, FIRST, Key, Op};
     let r = Renderer::new().unwrap();
     let mut e = Editor::new(Project::new("光".into(), 96, 96).unwrap());

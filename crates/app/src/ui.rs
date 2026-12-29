@@ -20,6 +20,7 @@ use theo_core::{
     Edit, Editor, Project,
     storage::{self, Mode},
 };
+mod elsewhere;
 mod export;
 mod incoming;
 mod jobs;
@@ -335,6 +336,7 @@ struct Studio {
     quit: bool,
     ime: bool,
     ime_commit: Option<f64>,
+    close_after_focus: bool,
     search: String,
     command: String,
     choice: usize,
@@ -350,6 +352,7 @@ struct Studio {
     height: u32,
     white: bool,
     error: String,
+    elsewhere: Option<elsewhere::Pending>,
     creating: Option<Doc>,
     focus: bool,
 }
@@ -360,6 +363,7 @@ impl eframe::App for Studio {
             self.capture_location = true;
         }
         self.show(ui);
+        self.poll_elsewhere(ui.ctx());
         #[cfg(feature = "replay")]
         if let Some(mut r) = self.replay.take() {
             r.tick(self, ui.ctx());
@@ -423,6 +427,7 @@ impl Studio {
             quit: false,
             ime: false,
             ime_commit: None,
+            close_after_focus: false,
             search: String::new(),
             command: String::new(),
             choice: 0,
@@ -438,11 +443,13 @@ impl Studio {
             height: 1080,
             white: true,
             error,
+            elsewhere: None,
             creating: None,
             focus: false,
         }
     }
     fn enter(&mut self, mut doc: Doc) {
+        self.elsewhere = None;
         doc.load_brushes(&self.config);
         self.dialog = None;
         self.error.clear();
@@ -458,6 +465,7 @@ impl Studio {
         self.doc = Some(doc);
     }
     fn open(&mut self, path: PathBuf) {
+        self.elsewhere = None;
         let path = if path.ends_with("project.json") {
             path.parent().unwrap().to_owned()
         } else {
@@ -468,7 +476,6 @@ impl Studio {
         }
         match storage::Writer::open(path.clone()) {
             Err(e) => {
-                self.dialog = Some(Dialog::Open);
                 let name = self
                     .recent
                     .iter()
@@ -480,9 +487,11 @@ impl Studio {
                             .to_string_lossy()
                             .into_owned()
                     });
-                self.error = if e.kind() == std::io::ErrorKind::WouldBlock {
-                    format!("「{name}」は別のウィンドウで開いています。閉じてから開いてください。")
-                } else if e.kind() == std::io::ErrorKind::NotFound
+                if e.kind() == std::io::ErrorKind::WouldBlock {
+                    return self.open_elsewhere(path, name);
+                }
+                self.dialog = Some(Dialog::Open);
+                self.error = if e.kind() == std::io::ErrorKind::NotFound
                     && !path.join("project.json").exists()
                 {
                     self.missing = Some((path, name.clone()));
@@ -521,6 +530,7 @@ impl Studio {
         }
     }
     fn create(&mut self) -> Result<(), String> {
+        self.elsewhere = None;
         let name = &self.name;
         let path = self.location.join(creation::folder_name(name));
         let mut p = Project::new(name.into(), self.width, self.height)?;
@@ -781,7 +791,22 @@ impl Studio {
         if self.picker.busy() {
             ctx.request_repaint_after(Duration::from_millis(20));
         }
-        if ctx.input(|i| i.viewport().close_requested())
+        // 終了と同時に届いた文字は、欄が受け取ってから保存する。
+        let finishing = std::mem::take(&mut self.close_after_focus);
+        let close_after_input = (finishing || ctx.input(|i| i.viewport().close_requested()))
+            && (self.title.editing.is_some() || self.doc.is_some())
+            && !self.after_save
+            && !self.picker.busy()
+            && !self.title.busy();
+        if close_after_input {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            if finishing {
+                // 数の欄はフォーカスを失った回に文字列を数値に変える。
+                ctx.memory_mut(|m| m.stop_text_input());
+            }
+        }
+        if !close_after_input
+            && ctx.input(|i| i.viewport().close_requested())
             && (self.title.editing.is_some() || self.title.busy())
         {
             self.title.commit = self.title.editing.is_some();
@@ -794,7 +819,8 @@ impl Studio {
             self.title.closing = false;
             self.leave(Exit::Quit);
         }
-        if ctx.input(|i| i.viewport().close_requested())
+        if !close_after_input
+            && ctx.input(|i| i.viewport().close_requested())
             && !self.title.busy()
             && !self.quit
             && (self.doc.is_some() || self.creating.is_some())
@@ -892,6 +918,19 @@ impl Studio {
         }
         if let Some(dialog) = self.dialog {
             self.modal(&ctx, dialog)
+        }
+        if close_after_input {
+            if self.title.editing.is_some() || self.title.busy() {
+                self.title.commit = self.title.editing.is_some();
+                self.title.closing = true;
+                ctx.request_repaint();
+            } else if !finishing && ctx.memory(|m| m.focused().is_some()) {
+                self.close_after_focus = true;
+                ctx.request_repaint();
+            } else {
+                self.leave(Exit::Quit);
+                ctx.request_repaint();
+            }
         }
         if let Some(d) = &mut self.doc
             && d.needs_write

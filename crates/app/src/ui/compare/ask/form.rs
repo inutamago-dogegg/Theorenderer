@@ -629,8 +629,8 @@ impl Ask {
                 ui.radio_value(&mut self.whole, true, "舞台全体");
             });
             ui.horizontal_wrapped(|ui| {
-                ui.radio_value(&mut self.automatic, false, "確かめてから採る");
-                ui.radio_value(&mut self.automatic, true, "自動で本編に採る");
+                ui.radio_value(&mut self.automatic, false, "確かめてから採用");
+                ui.radio_value(&mut self.automatic, true, "自動で本編に採用");
             });
         } else if self.automatic {
             ui.strong("採用先　本編（自動）");

@@ -55,6 +55,20 @@ pub(super) fn register(r: &mut Registry) {
         run: |d| d.state.compare.overlay(),
     });
     r.command(registry::Command {
+        id: "compare.pair",
+        name: "左右に並べる",
+        screen: Some("compare"),
+        key: None,
+        run: |d| d.state.compare.pictures.side_by_side(),
+    });
+    r.command(registry::Command {
+        id: "compare.wipe",
+        name: "境目を動かす",
+        screen: Some("compare"),
+        key: None,
+        run: |d| d.state.compare.pictures.boundary(),
+    });
+    r.command(registry::Command {
         id: "compare.ask",
         name: "AIに頼む",
         screen: Some("compare"),
@@ -275,9 +289,9 @@ impl State {
                                 }
                                 ui.close();
                             }
-                            let discard = ui.button("案を捨てる");
+                            let discard = ui.button("捨てる");
                             #[cfg(feature = "replay")]
-                            replay::mark("案を捨てる", &discard);
+                            replay::mark("捨てる", &discard);
                             if discard.clicked() {
                                 d.apply_ops(vec![Op::Remove(id)]);
                             }
@@ -530,12 +544,10 @@ fn control(ui: &mut Ui, f: &fields::Field, v: &mut Value, title: &str) -> bool {
         Value::Bool(x) => ui.checkbox(x, title).changed(),
         Value::Number(x) if f.name == "opacity" && f.kind == Kind::Layer => {
             let mut percent = (*x * 100. / 255.).round();
-            let slider = ui.add(
-                Slider::new(&mut percent, 0.0..=100.)
-                    .integer()
-                    .suffix("%")
-                    .text(title),
-            );
+            let label = ui.label(title);
+            let slider = ui
+                .add(Slider::new(&mut percent, 0.0..=100.).integer().suffix("%"))
+                .labelled_by(label.id);
             #[cfg(feature = "replay")]
             replay::mark("案の濃さ", &slider);
             let changed = slider.changed();
@@ -728,14 +740,14 @@ impl State {
         ui.horizontal_wrapped(|ui| {
             ui.strong("変えた所");
             if ui
-                .add_enabled(!self.picks.is_empty(), Button::new("選んだ所を採る"))
+                .add_enabled(!self.picks.is_empty(), Button::new("選択した変更を採用"))
                 .clicked()
             {
                 take = Some(self.picks.clone())
             }
-            let accept = ui.add_enabled(!all.is_empty(), Button::new("この案を全部採る"));
+            let accept = ui.add_enabled(!all.is_empty(), Button::new("すべて採用"));
             #[cfg(feature = "replay")]
-            crate::ui::replay::mark("この案を全部採る", &accept);
+            crate::ui::replay::mark("すべて採用", &accept);
             if accept.clicked() {
                 take = Some(Picks::from([(id, all.clone())]))
             }
