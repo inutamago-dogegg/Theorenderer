@@ -51,10 +51,18 @@ pub(super) fn steps(v: &mut Vec<Step>) {
                 Check("資料", |d| d.screen_id() == "references"),
                 PasteReference,
                 Check("貼り付け", |d| d.state.references.picture_ready()),
+                Click("言葉を添える"),
                 Click("資料の言葉"),
             ],
         ),
-        ("依頼", vec![Click("AIに頼む"), Click("依頼文")]),
+        (
+            "依頼",
+            vec![
+                Click("AIに頼む"),
+                Check("依頼欄", |d| d.state.compare.ask.open),
+                Click("依頼文"),
+            ],
+        ),
     ] {
         v.extend(open);
         v.extend([
@@ -187,8 +195,7 @@ impl Run {
             let mut name = [0; 256];
             let n = unsafe { GetClassNameW(GetForegroundWindow(), &mut name) };
             let class = String::from_utf16_lossy(&name[..n as usize]);
-            eprintln!("前面の窓の種類 {class}");
-            panic!("前面の窓の種類 {class}");
+            panic!("試験窓を前面に出せませんでした。前面の窓の種類 {class}");
         }
         if self.gate.attempts < 3
             && elapsed >= Duration::from_secs(20 * u64::from(self.gate.attempts))

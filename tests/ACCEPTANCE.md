@@ -249,4 +249,4 @@ one_stroke_does_not_rewrite_the_whole_work は、一筆の控えと変えない�
 
 ### ペンと日本語入力
 
-- ペンの強弱と日本語変換中の操作は `ui/replay/input.rs` で確認する。描画間の折れ点は `pen_keeps_a_corner_between_two_redraws` で確認する。いずれも未実行。
+- ペンの強弱と日本語変換中の操作は `ui/replay/input.rs` で確認する。筆の測定と同じ版で6欄の入力を確認し、試験窓を前面に出せない場合は理由を区別する。`brush-series.test.mjs` で95%点と最大の読み分け、`pen_keeps_a_corner_between_two_redraws` で描画間の折れ点を確認する。いずれも未実行。

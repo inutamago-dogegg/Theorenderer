@@ -35,12 +35,12 @@ export async function series(root,ids,execute,metadata={}){
  function save(){
   const lines=['時間は ms。押してから離すまでの各コマを集計。CPU は描画スレッドの使用時間。',
    '入力はアプリへの引き渡し、提示はその点を含む最初の表示指示の戻り。送信は命令作成と submit を含む。','',
-   '|条件|状態|項目|件数|中央値|最大|','|---|---|---|---:|---:|---:|'];
+   '|条件|状態|項目|件数|中央値|95%点|最大|','|---|---|---|---:|---:|---:|---:|'];
   for(const c of conditions){
-   if(!c.summary) lines.push('|'+c.name+'|'+c.status+'|—|—|—|—|');
+   if(!c.summary) lines.push('|'+c.name+'|'+c.status+'|—|—|—|—|—|');
    else for(const [key,s] of Object.entries(c.summary)){
     if(metadata.plain&&key!=='interval') continue;
-    lines.push('|'+[c.name,c.status,labels[key],s.n,...[s.median,s.max].map(v=>v?.toFixed(2)??'測れない')].join('|')+'|');
+    lines.push('|'+[c.name,c.status,labels[key],s.n,...[s.median,s.p95,s.max].map(v=>v?.toFixed(2)??'測れない')].join('|')+'|');
    }
   }
   for(const [file,data] of [['brush.json',JSON.stringify({...metadata,conditions})],['brush.md',lines.join('\n')+'\n']]){
@@ -56,7 +56,10 @@ export async function series(root,ids,execute,metadata={}){
    const summary=summarize(run);
    if(run.condition!==c.id||!summary.interval.n) throw Error();
    Object.assign(c,{run,summary,status:metadata.plain||summary.display.n?'完了':'提示未確認'});
-  }catch(e){c.status=e.code==='TIMEOUT'?'時間切れ':'失敗'}
+  }catch(e){
+   c.status=e.code==='TIMEOUT'?'時間切れ':'失敗';
+   if(e.message) console.error(c.name,e.message);
+  }
   save();
  }
  return conditions.filter(c=>c.status!=='完了').map(c=>c.name);
