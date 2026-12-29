@@ -365,7 +365,9 @@ impl eframe::App for Studio {
             && !self.front_window(ctx)
             && !self.ime
             && !input.events.iter().any(|e| matches!(e, Event::Ime(_)));
-        incoming::clipboard(ctx, input, work, &self.bindings, self.doc.as_ref());
+        if self.dialog != Some(Dialog::Commands) || !self.bindings.waiting() {
+            incoming::clipboard(ctx, input, work, &self.bindings, self.doc.as_ref());
+        }
         #[cfg(feature = "replay")]
         if let Some(r) = &mut self.replay {
             r.input(input)
@@ -592,6 +594,10 @@ impl Studio {
         }
         if let Some(d) = &mut self.doc {
             d.composing = blocked;
+        }
+        if self.dialog == Some(Dialog::Commands) && self.bindings.waiting() {
+            self.bindings.capture(ctx, blocked);
+            return;
         }
         if blocked {
             ctx.input_mut(|i| {
@@ -1342,7 +1348,11 @@ impl Studio {
             if self.picker.busy() {
                 ui.disable()
             }
-            ui.set_width(410.);
+            ui.set_width(if kind == Dialog::Commands {
+                (ctx.content_rect().width() - 40.).clamp(1., 410.)
+            } else {
+                410.
+            });
             ui.add_space(6.);
             match kind {
                 Dialog::New => {
