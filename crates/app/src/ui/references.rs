@@ -421,6 +421,9 @@ fn full(d: &mut Doc, ui: &mut Ui) {
     d.state.references = s;
 }
 fn detail(d: &mut Doc, s: &mut State, ui: &mut Ui) {
+    if s.reading.as_mut().is_some_and(|r| !r.visible(ui)) {
+        return;
+    }
     if s.reading.is_some() {
         if s.song.previewing() {
             song::show(d, s, None, ui);
