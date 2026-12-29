@@ -234,3 +234,7 @@ walk_crossfade_and_wave_export は自作の腰と手の骨で、歩きからの�
 ### 103・104 手書きの式（未実行）
 
 数式ノードの試し描きと計算の棚を使う。bad_edit_shows_the_line_and_keeps_the_previous_picture で誤入力、paint_from_blank_to_shelf_reopen_and_export で棚から取り出した式の取り消し、再開とPNG、paint_shelf_screens で棚から物への適用を確認する。
+
+## 別分野の例を探す（112）
+
+[依頼と選択](../crates/app/src/ui/references/research.rs)と[白紙から書き出す試験](../crates/app/src/ui/tests/research.rs)。明示した検索だけを偽の接続先で受け、描画を続け、一件を追加して取り消し、保存後に棚と返事を開き直す。未実行。

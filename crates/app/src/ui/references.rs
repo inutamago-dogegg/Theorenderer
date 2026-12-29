@@ -7,6 +7,7 @@ mod board;
 mod external;
 mod find;
 mod media;
+pub(super) mod research;
 mod song;
 pub(super) fn receive_song(d: &mut Doc, input: Input, pos: Pos2) {
     media::receive(d, input, pos);
@@ -677,7 +678,7 @@ fn preview(d: &Doc, s: &mut State, ui: &mut Ui, area: Rect) {
             s.select(i.id);
         }
         s.play = false;
-        if storage::clips::song::clip(i).is_none() {
+        if storage::clips::song::clip(i).is_none() && text(i, "type") != "web" {
             media::update(d, s, i, ui);
             if let Some(pic) = &s.frame {
                 let size = pic.texture.resolution_vec2();
@@ -823,6 +824,10 @@ fn detail(d: &mut Doc, s: &mut State, ui: &mut Ui) {
         return;
     }
     ScrollArea::vertical().id_salt("detail").show(ui, |ui| {
+        if text(i, "type") == "web" {
+            research::detail(ui, i);
+            return;
+        }
         if s.unfinished.get(&i.id).is_some_and(|v| !v.is_empty())
             && ui.button("書きかけに戻る").clicked()
         {

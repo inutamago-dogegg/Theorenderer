@@ -314,6 +314,7 @@ mod p0;
 mod past;
 mod psd;
 mod references;
+mod research;
 mod scene;
 mod sequence;
 mod works_ui;

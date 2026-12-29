@@ -29,7 +29,7 @@ const KINDS: &[Kind] = &[
     Kind::Cell,
     Kind::Correction,
 ];
-fn contains_local_path(s: &str) -> bool {
+pub fn contains_local_path(s: &str) -> bool {
     s.as_bytes().windows(3).enumerate().any(|(i, w)| {
         w[0].is_ascii_alphabetic()
             && w[1] == b':'
