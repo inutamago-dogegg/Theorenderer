@@ -750,44 +750,7 @@ impl Painter {
         self.read(&t, s.clear_sky)
     }
     pub(super) fn read(&self, t: &Texture, clear_sky: bool) -> Result<Vec<u8>> {
-        let (w, h) = (t.size().width, t.size().height);
-        let row = (w * 4).next_multiple_of(256);
-        let size = row as u64 * h as u64;
-        if size > self.d.limits().max_buffer_size {
-            return Err(Error::other("画像が大きすぎます"));
-        }
-        let read = self.d.create_buffer(&BufferDescriptor {
-            label: None,
-            size,
-            usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let mut enc = self.d.create_command_encoder(&Default::default());
-        enc.copy_texture_to_buffer(
-            t.as_image_copy(),
-            TexelCopyBufferInfo {
-                buffer: &read,
-                layout: TexelCopyBufferLayout {
-                    bytes_per_row: Some(row),
-                    ..Default::default()
-                },
-            },
-            t.size(),
-        );
-        self.q.submit([enc.finish()]);
-        let (tx, rx) = std::sync::mpsc::channel();
-        read.slice(..).map_async(MapMode::Read, move |r| {
-            let _ = tx.send(r);
-        });
-        self.d
-            .poll(PollType::wait_indefinitely())
-            .map_err(Error::other)?;
-        rx.recv().map_err(Error::other)?.map_err(Error::other)?;
-        let bytes = read.slice(..).get_mapped_range().map_err(Error::other)?;
-        let mut pixels = Vec::with_capacity(w as usize * h as usize * 4);
-        for line in bytes.chunks_exact(row as usize) {
-            pixels.extend_from_slice(&line[..w as usize * 4])
-        }
+        let mut pixels = self.read_area(t, [0, 0, t.size().width, t.size().height])?;
         if clear_sky {
             // 作業視点も完成画面と同じく、線形光の乗算済みの縁を戻す。
             for [red, green, blue, a] in pixels.as_chunks_mut::<4>().0 {
@@ -810,6 +773,54 @@ impl Painter {
                     *channel = (srgb * 255.).round() as u8;
                 }
             }
+        }
+        Ok(pixels)
+    }
+    pub(super) fn read_area(&self, t: &Texture, [l, top, r, b]: [u32; 4]) -> Result<Vec<u8>> {
+        let (w, h) = (r - l, b - top);
+        let row = (w * 4).next_multiple_of(256);
+        let size = row as u64 * h as u64;
+        if size > self.d.limits().max_buffer_size {
+            return Err(Error::other("画像が大きすぎます"));
+        }
+        let read = self.d.create_buffer(&BufferDescriptor {
+            label: None,
+            size,
+            usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut enc = self.d.create_command_encoder(&Default::default());
+        enc.copy_texture_to_buffer(
+            TexelCopyTextureInfo {
+                origin: Origin3d { x: l, y: top, z: 0 },
+                ..t.as_image_copy()
+            },
+            TexelCopyBufferInfo {
+                buffer: &read,
+                layout: TexelCopyBufferLayout {
+                    bytes_per_row: Some(row),
+                    ..Default::default()
+                },
+            },
+            Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.q.submit([enc.finish()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        read.slice(..).map_async(MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        self.d
+            .poll(PollType::wait_indefinitely())
+            .map_err(Error::other)?;
+        rx.recv().map_err(Error::other)?.map_err(Error::other)?;
+        let bytes = read.slice(..).get_mapped_range().map_err(Error::other)?;
+        let mut pixels = Vec::with_capacity(w as usize * h as usize * 4);
+        for line in bytes.chunks_exact(row as usize) {
+            pixels.extend_from_slice(&line[..w as usize * 4])
         }
         Ok(pixels)
     }

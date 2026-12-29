@@ -1219,6 +1219,7 @@ pub(super) fn tree(
         .filter_map(|(path, ..)| path.iter().rev().nth(1).copied())
         .collect();
     let sel = selected(d);
+    let drawing = d.painting_surface();
     let current = sel.last().copied();
     // 同じ物を選んだまま欄を縮めても、その行が一覧の外に残らないようにする。
     let height = ui.clip_rect().height().round();
@@ -1249,7 +1250,9 @@ pub(super) fn tree(
         }
         if active {
             painter.rect_filled(rect, 0, Color32::from_rgb(255, 229, 202));
-            painter.rect_filled(Rect::from_min_size(rect.min, vec2(3., row_h)), 0, RED);
+            if !drawing {
+                painter.rect_filled(Rect::from_min_size(rect.min, vec2(3., row_h)), 0, RED);
+            }
         }
         painter.hline(
             rect.x_range(),
@@ -2271,6 +2274,16 @@ fn draw_image(d: &mut Doc, ui: &mut Ui, keys: bool) {
                 Color32::WHITE,
             );
         }
+    }
+    // 構図の線は完成画面に重ねる。シーンを回して見ている間は、小さい完成画面に出す。
+    if !side || show_small {
+        let rect = if side { small } else { r };
+        d.state.compare.view.guides.paint(
+            &ui.painter().with_clip_rect(rect.intersect(ui.clip_rect())),
+            rect,
+            (w, h),
+            false,
+        );
     }
     let resp = ui.interact(r, ui.scope_id().with("picture"), Sense::click_and_drag());
     if show_small {

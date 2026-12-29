@@ -1,7 +1,7 @@
 use super::*;
 use drawing::XY;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "SavedRegion")]
 pub struct Region {
     w: u32,

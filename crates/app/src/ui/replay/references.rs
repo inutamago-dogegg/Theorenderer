@@ -22,6 +22,18 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
         Check("二つ目の記録", |d| {
             d.editor.project().items(theo_core::Kind::Note).count() == 2
         }),
+        Tap("絵を測る"),
+        Check("配色と明るさ", |d| d.state.references.measured()),
+        Shot("measure"),
+        Tap("測った値を残す"),
+        Check("測った値", |d| {
+            ready(d)
+                && d.editor
+                    .project()
+                    .items(theo_core::Kind::Measurement)
+                    .count()
+                    == 1
+        }),
         Click("似た資料"),
         Shot("start"),
         Click("記録を開く"),

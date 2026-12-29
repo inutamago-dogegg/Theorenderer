@@ -170,6 +170,7 @@ async function run(root,env,feature){
  }
  if(brush||play) return;
  const required=p0?['edit-brush','edit-erase','edit-settings','edit-create','edit-work-100','edit-work-150','final-list','saved-opened']:feature==='ask'?['ask-contour','ask-line','ask-ball','ask-done']:[feature+'-start'];
+ if(feature==='motion') required.push(...['svg','grade','hdr','gloss','mark','reopened'].map(n=>'motion-'+n));
  if(feature==='compare'){
   for(const name of ['ask-before','ask','ask-narrow','ask-wait','ask-wait-narrow','ask-reply','ask-reply-narrow','ask-pair-narrow']) required.push('compare-'+name);
  }
@@ -178,6 +179,7 @@ async function run(root,env,feature){
   required.push(...(feature==='scene'?['scene-20-sphere','scene-21-orbit','scene-27-turn','scene-32-return','scene-33-night','scene-35-stars']:
    ['drawing-23-sunset','drawing-24-reeds','drawing-28-leaves','drawing-31-bank','drawing-34-birds','drawing-36-ripples']));
  }
+ if(feature==='motion') console.log(fs.readFileSync(path.join(root,'motion-pace'),'utf8'));
  for(const shot of required){
   if(!fs.existsSync(path.join(root,shot+'.png'))) throw Error('missing '+shot);
  }

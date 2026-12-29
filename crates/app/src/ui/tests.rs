@@ -670,3 +670,21 @@ fn tool_keys_and_timeline_change_the_document_view() {
     key(&mut h, Key::Space);
     assert!(!doc(&h).state.playing);
 }
+
+// 保存が押している間に終わり、未保存の丸が消えても、押したボタンは効く。
+#[test]
+fn header_press_survives_the_end_of_a_save() {
+    let mut h = ready();
+    stroke(&mut h);
+    assert!(doc(&h).dirty);
+    let at = h.get_by_label("書き出す").rect().center();
+    h.hover_at(at);
+    h.step();
+    h.drag_at(at);
+    h.step();
+    h.state_mut().doc.as_mut().unwrap().dirty = false;
+    h.step();
+    h.drop_at(at);
+    h.run_steps(2);
+    assert!(doc(&h).export.open);
+}

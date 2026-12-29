@@ -52,6 +52,45 @@ fn screen(v: Vec4, w: u32, h: u32) -> Vec3 {
         n.z,
     )
 }
+/// 画素の範囲。左、上、右、下。
+pub(crate) type Area = [u32; 4];
+fn meet(a: Area, b: Area) -> Area {
+    let (x, y) = (a[0].max(b[0]), a[1].max(b[1]));
+    [x, y, a[2].min(b[2]).max(x), a[3].min(b[3]).max(y)]
+}
+type Hit = (f32, Option<Vec3>);
+/// 範囲の外は、面が無いものとして扱う。
+struct Depth {
+    area: Area,
+    pixels: Vec<Hit>,
+}
+impl Depth {
+    fn at(&self, x: u32, y: u32) -> Hit {
+        let [l, t, r, b] = self.area;
+        if x < l || y < t || x >= r || y >= b {
+            return (1., None);
+        }
+        self.pixels[((y - t) * (r - l) + x - l) as usize]
+    }
+}
+struct Face {
+    points: [Vec3; 3],
+    corners: [Vec3; 3],
+    weight: [f32; 3],
+    local: Mat4,
+    own: bool,
+}
+fn bounds(corners: &[Vec3; 3], (w, h): (u32, u32)) -> Area {
+    let [a, b, c] = *corners;
+    let lo = a.min(b).min(c);
+    let hi = a.max(b).max(c);
+    [
+        lo.x as u32,
+        lo.y as u32,
+        (hi.x.ceil() as u32).min(w),
+        (hi.y.ceil() as u32).min(h),
+    ]
+}
 // Perspective-correct interpolation of object coordinates.
 fn depth(
     scene: &Scene,
@@ -59,9 +98,9 @@ fn depth(
     m: Mat4,
     size: (u32, u32),
     others: bool,
-) -> Vec<(f32, Option<Vec3>)> {
-    let (w, h) = size;
-    let mut pixels = vec![(1., None); w as usize * h as usize];
+    within: Option<Area>,
+) -> Depth {
+    let mut faces = vec![];
     for (obj, part) in &scene.parts {
         if *obj != id && !others {
             continue;
@@ -77,52 +116,125 @@ fn depth(
             if q.iter().any(|p| p.w <= 0.) {
                 continue;
             }
-            let [a, b, c] = q.map(|p| screen(p, w, h));
-            let lo = a.min(b).min(c);
-            let hi = a.max(b).max(c);
-            let u = (b - a).truncate();
-            let v = (c - a).truncate();
-            let area = u.perp_dot(v);
-            if area.abs() < 1e-7 {
-                continue;
+            faces.push(Face {
+                points,
+                corners: q.map(|p| screen(p, size.0, size.1)),
+                weight: q.map(|p| p.w),
+                local: part.local,
+                own: *obj == id,
+            });
+        }
+    }
+    // 範囲があれば、物が映る所だけを調べる。ほかの物は、そこに重なる分だけ描く。
+    let area = within.map_or([0, 0, size.0, size.1], |within| {
+        faces
+            .iter()
+            .filter(|f| f.own)
+            .map(|f| bounds(&f.corners, size))
+            .filter(|a| a[0] < a[2] && a[1] < a[3])
+            .reduce(|a, b| {
+                [
+                    a[0].min(b[0]),
+                    a[1].min(b[1]),
+                    a[2].max(b[2]),
+                    a[3].max(b[3]),
+                ]
+            })
+            .map_or([0; 4], |a| meet(a, within))
+    });
+    let width = (area[2] - area[0]) as usize;
+    let rows = (area[3] - area[1]) as usize;
+    let mut pixels = vec![(1., None); width * rows];
+    if pixels.is_empty() {
+        return Depth { area, pixels };
+    }
+    faces.retain(|f| {
+        let a = meet(bounds(&f.corners, size), area);
+        a[0] < a[2] && a[1] < a[3]
+    });
+    let bands = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    let height = rows.div_ceil(bands);
+    std::thread::scope(|scope| {
+        for (i, band) in pixels.chunks_mut(width * height).enumerate() {
+            let top = area[1] + (i * height) as u32;
+            let part = [area[0], top, area[2], top + (band.len() / width) as u32];
+            let faces = &faces;
+            let mut run = move || {
+                for f in faces {
+                    f.draw(band, part, size, others);
+                }
+            };
+            if rows <= height {
+                run()
+            } else {
+                scope.spawn(run);
             }
-            // 元の視点では画素中心から投影点までの深度差を面の傾きで補う。
-            let slope = Vec3::new(
-                ((b.z - a.z) * v.y - (c.z - a.z) * u.y) / area,
-                ((c.z - a.z) * u.x - (b.z - a.z) * v.x) / area,
-                0.,
-            );
-            for y in lo.y as u32..(hi.y.ceil() as u32).min(h) {
-                for x in lo.x as u32..(hi.x.ceil() as u32).min(w) {
-                    let d = glam::Vec2::new(x as f32 + 0.5, y as f32 + 0.5) - a.truncate();
-                    let j = d.perp_dot(v) / area;
-                    let k = u.perp_dot(d) / area;
-                    let i = 1. - j - k;
-                    if i.min(j).min(k) < -1e-5 {
-                        continue;
-                    }
-                    let z = i * a.z + j * b.z + k * c.z;
-                    let dst = &mut pixels[(y * w + x) as usize];
-                    if z >= 0. && z < dst.0 {
-                        *dst = (
-                            z,
-                            (*obj == id).then(|| {
-                                if !others {
-                                    return slope;
-                                }
-                                let t = Vec3::new(i / q[0].w, j / q[1].w, k / q[2].w);
-                                part.local.transform_point3(
-                                    (points[0] * t.x + points[1] * t.y + points[2] * t.z)
-                                        / t.element_sum(),
-                                )
-                            }),
-                        );
-                    }
+        }
+    });
+    Depth { area, pixels }
+}
+impl Face {
+    fn draw(&self, pixels: &mut [Hit], part: Area, size: (u32, u32), others: bool) {
+        let [a, b, c] = self.corners;
+        let u = (b - a).truncate();
+        let v = (c - a).truncate();
+        let area = u.perp_dot(v);
+        if area.abs() < 1e-7 {
+            return;
+        }
+        // 元の視点では画素中心から投影点までの深度差を面の傾きで補う。
+        let slope = Vec3::new(
+            ((b.z - a.z) * v.y - (c.z - a.z) * u.y) / area,
+            ((c.z - a.z) * u.x - (b.z - a.z) * v.x) / area,
+            0.,
+        );
+        let [left, top, right, bottom] = meet(bounds(&self.corners, size), part);
+        for y in top..bottom {
+            for x in left..right {
+                let d = glam::Vec2::new(x as f32 + 0.5, y as f32 + 0.5) - a.truncate();
+                let j = d.perp_dot(v) / area;
+                let k = u.perp_dot(d) / area;
+                let i = 1. - j - k;
+                if i.min(j).min(k) < -1e-5 {
+                    continue;
+                }
+                let z = i * a.z + j * b.z + k * c.z;
+                let dst = &mut pixels[((y - part[1]) * (part[2] - part[0]) + x - part[0]) as usize];
+                if z >= 0. && z < dst.0 {
+                    *dst = (
+                        z,
+                        self.own.then(|| {
+                            if !others {
+                                return slope;
+                            }
+                            let [p, q, r] = self.points;
+                            let w = self.weight;
+                            let t = Vec3::new(i / w[0], j / w[1], k / w[2]);
+                            self.local
+                                .transform_point3((p * t.x + q * t.y + r * t.z) / t.element_sum())
+                        }),
+                    );
                 }
             }
         }
     }
-    pixels
+}
+/// 色のある画素を囲む範囲。
+fn inked(src: &[Pixel], w: u32) -> Area {
+    let mut area = [u32::MAX, u32::MAX, 0, 0];
+    for (y, row) in src.chunks_exact(w as usize).enumerate() {
+        let Some(left) = row.iter().position(|p| p[3] > 0) else {
+            continue;
+        };
+        let right = row.iter().rposition(|p| p[3] > 0).unwrap();
+        area = [
+            area[0].min(left as u32),
+            area[1].min(y as u32),
+            area[2].max(right as u32 + 1),
+            y as u32 + 1,
+        ];
+    }
+    if area[2] == 0 { [0; 4] } else { area }
 }
 pub fn pin(scene: &Scene, f: &Frame, id: Id, size: (u32, u32), xy: [u32; 2]) -> Option<Value> {
     let [x, y] = xy;
@@ -197,36 +309,43 @@ fn project_in(
         }
         return Ok(out);
     }
+    let ink = inked(src, w);
     if now == old {
-        for ((dst, px), (_, hit)) in out
-            .iter_mut()
-            .zip(src)
-            .zip(depth(scene, id, now, size, true))
-        {
-            if hit.is_some() {
-                *dst = *px
+        let hit = depth(scene, id, now, size, true, Some(ink));
+        let [l, t, r, b] = hit.area;
+        for y in t..b {
+            for x in l..r {
+                if hit.at(x, y).1.is_some() {
+                    let i = (y * w + x) as usize;
+                    out[i] = src[i]
+                }
             }
         }
         return Ok(out);
     }
-    let original = depth(scene, id, old, size, false);
-    for (dst, (_, point)) in out.iter_mut().zip(depth(scene, id, now, size, true)) {
-        let Some(point) = point else { continue };
-        let q = old * point.extend(1.);
-        if q.w <= 0. {
-            continue;
-        }
-        let a = screen(q, w, h);
-        if a.x < 0. || a.y < 0. || a.x >= w as f32 || a.y >= h as f32 {
-            continue;
-        }
-        let i = (a.y as u32 * w + a.x as u32) as usize;
-        let (z, Some(slope)) = original[i] else {
-            continue;
-        };
-        let expected = z + slope.x * (a.x.fract() - 0.5) + slope.y * (a.y.fract() - 0.5);
-        if (a.z - expected).abs() < 0.00002 {
-            *dst = src[i]
+    let original = depth(scene, id, old, size, false, Some(ink));
+    let current = depth(scene, id, now, size, true, Some([0, 0, w, h]));
+    let [l, t, r, b] = current.area;
+    for y in t..b {
+        for x in l..r {
+            let (_, Some(point)) = current.at(x, y) else {
+                continue;
+            };
+            let q = old * point.extend(1.);
+            if q.w <= 0. {
+                continue;
+            }
+            let a = screen(q, w, h);
+            if a.x < 0. || a.y < 0. {
+                continue;
+            }
+            let (z, Some(slope)) = original.at(a.x as u32, a.y as u32) else {
+                continue;
+            };
+            let expected = z + slope.x * (a.x.fract() - 0.5) + slope.y * (a.y.fract() - 0.5);
+            if (a.z - expected).abs() < 0.00002 {
+                out[(y * w + x) as usize] = src[(a.y as u32 * w + a.x as u32) as usize]
+            }
         }
     }
     Ok(out)
