@@ -294,58 +294,47 @@ impl Run {
                     return false;
                 }
                 let (_, _, expected) = self.walk.saved.as_ref().unwrap();
-                let png = theo_media::picture(
-                    &folder.join(if movie { "000015.png" } else { "作品1.png" }),
-                    &Default::default(),
-                )
-                .unwrap();
-                assert_eq!(png.pixels.dimensions(), (320, 240));
-                compare_pixels("PNG", expected, png.pixels.as_raw(), false);
                 let files = fs::read_dir(&folder)
                     .unwrap()
                     .flatten()
                     .filter(|e| e.path().extension().is_some_and(|x| x == "png"))
                     .count();
-                println!("PNG 320×240 {files}枚");
-                assert_eq!(files, self.walk.count as usize);
-                if movie {
+                println!("PNG {files}枚");
+                assert_eq!(files, usize::from(!movie));
+                if !movie {
+                    let png = theo_media::picture(&folder.join("作品1.png"), &Default::default())
+                        .unwrap();
+                    assert_eq!(png.pixels.dimensions(), (320, 240));
+                    compare_pixels("PNG", expected, png.pixels.as_raw(), false);
+                } else {
                     let mut video =
-                        theo_media::Video::open(&folder.join("作品.mp4"), Default::default())
+                        theo_media::Video::open(&folder.join("作品1.mp4"), Default::default())
                             .unwrap();
                     assert_eq!((video.info.width, video.info.height), (320, 240));
                     assert!(
                         (video.info.fps - 30.).abs() < 0.01
                             && (video.info.duration - 6.).abs() < 0.5 / 30.
                     );
-                    let first =
-                        theo_media::picture(&folder.join("000000.png"), &Default::default())
-                            .unwrap();
-                    assert!(
-                        first.pixels.as_raw() != expected,
-                        "先頭から絵が動いていません"
-                    );
+                    let error = |picture: &[u8]| {
+                        picture
+                            .iter()
+                            .zip(expected)
+                            .map(|(a, b)| u64::from(a.abs_diff(*b)))
+                            .sum::<u64>()
+                    };
+                    let mut first = 0;
                     let mut count = 0;
                     while let Some(frame) = video.next_frame().unwrap() {
                         assert_eq!(frame.pixels.dimensions(), (320, 240));
-                        if count == 0 || count == 15 {
-                            let (same, other) = if count == 0 {
-                                (first.pixels.as_raw(), expected)
-                            } else {
-                                (expected, first.pixels.as_raw())
-                            };
-                            let error = |picture: &[u8]| {
-                                frame
-                                    .pixels
-                                    .as_raw()
-                                    .iter()
-                                    .zip(picture)
-                                    .map(|(a, b)| u64::from(a.abs_diff(*b)))
-                                    .sum::<u64>()
-                            };
-                            assert!(error(same) < error(other), "動画の動きが違います");
+                        if count == 0 {
+                            first = error(frame.pixels.as_raw());
                         }
                         if count == 15 {
                             assert!((frame.seconds - 0.5).abs() < 0.5 / 30.);
+                            assert!(
+                                error(frame.pixels.as_raw()) < first,
+                                "先頭から絵が動いていません"
+                            );
                             compare_pixels("動画", expected, frame.pixels.as_raw(), true);
                         }
                         count += 1;

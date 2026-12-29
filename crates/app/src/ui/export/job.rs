@@ -169,7 +169,7 @@ fn save_png(path: &Path, size: (u32, u32), bytes: &[u8]) -> io::Result<()> {
     result
 }
 
-fn still_name(name: &str) -> String {
+fn file_name(name: &str, extension: &str) -> String {
     let stem: String = name
         .trim()
         .chars()
@@ -190,7 +190,7 @@ fn still_name(name: &str) -> String {
         .trim_end()
         .to_ascii_uppercase();
     if stem.is_empty() {
-        return "作品.png".into();
+        return format!("作品.{extension}");
     }
     if matches!(
         base.as_str(),
@@ -199,9 +199,9 @@ fn still_name(name: &str) -> String {
         base.strip_prefix(*prefix)
             .is_some_and(|n| n.chars().count() == 1 && "0123456789¹²³".contains(n))
     }) {
-        return format!("_{stem}.png");
+        return format!("_{stem}.{extension}");
     }
-    format!("{stem}.png")
+    format!("{stem}.{extension}")
 }
 
 impl Plan {
@@ -209,7 +209,7 @@ impl Plan {
         let opt = &self.opt;
         let path = |i| {
             self.dir.join(if opt.kind == Kind::Still {
-                still_name(&self.p.name)
+                file_name(&self.p.name, "png")
             } else {
                 format!("{i:06}.png")
             })
@@ -253,7 +253,7 @@ impl Plan {
             if tmp.try_exists()? {
                 return Err(io::Error::other("変換中.mp4 を別の場所に移してください。"));
             }
-            let movie = self.dir.join("作品.mp4");
+            let movie = self.dir.join(file_name(&self.p.name, "mp4"));
             let result = theo_media::movie(&tmp, size, opt.fps, self.count, |i| {
                 progress.check()?;
                 let data = read_frame(&path(i), size)?;
@@ -267,6 +267,10 @@ impl Plan {
             });
             let _ = fs::remove_file(tmp);
             result?;
+            // 途中のコマは続きから書き出すための物。動画ができたら場所を取るだけなので消す。
+            for i in 0..self.count {
+                let _ = fs::remove_file(path(i));
+            }
             output = Some(movie);
         }
         Ok(output)
@@ -412,18 +416,23 @@ mod tests {
             for i in 0..job.total {
                 let time = f64::from(i) / f64::from(opt.fps);
                 let expected = renderer.frame_at(&clean, clean.selected_stage(), time.into())?;
-                let actual = read_frame(
-                    &job.dir.join(if kind == Kind::Still {
-                        still_name(&clean.name)
-                    } else {
-                        format!("{i:06}.png")
-                    }),
-                    opt.size,
-                )?;
-                assert_eq!(actual, expected);
-                if kind == Kind::Movie {
-                    let frame =
-                        theo_media::frame_at(&job.dir.join("作品.mp4"), time, &Default::default())?;
+                if kind != Kind::Movie {
+                    let actual = read_frame(
+                        &job.dir.join(if kind == Kind::Still {
+                            file_name(&clean.name, "png")
+                        } else {
+                            format!("{i:06}.png")
+                        }),
+                        opt.size,
+                    )?;
+                    assert_eq!(actual, expected);
+                } else {
+                    assert!(!job.dir.join(format!("{i:06}.png")).exists());
+                    let frame = theo_media::frame_at(
+                        &job.dir.join(file_name(&clean.name, "mp4")),
+                        time,
+                        &Default::default(),
+                    )?;
                     assert_eq!(frame.pixels.dimensions(), opt.size);
                     let (pixels, remainder) = expected.as_chunks::<4>();
                     assert!(remainder.is_empty());
@@ -479,9 +488,10 @@ mod tests {
     }
     #[test]
     fn still_uses_the_work_title_without_leaving_the_output_folder() {
-        assert_eq!(still_name("朝の空"), "朝の空.png");
-        assert_eq!(still_name("../空"), ".._空.png");
-        assert_eq!(still_name("NUL"), "_NUL.png");
+        assert_eq!(file_name("朝の空", "png"), "朝の空.png");
+        assert_eq!(file_name("../空", "png"), ".._空.png");
+        assert_eq!(file_name("NUL", "png"), "_NUL.png");
+        assert_eq!(file_name("朝の空", "mp4"), "朝の空.mp4");
     }
 
     #[test]

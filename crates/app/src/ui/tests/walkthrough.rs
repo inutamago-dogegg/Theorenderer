@@ -909,7 +909,7 @@ fn one_picture_roundtrip() {
         h.step();
     }
     assert_eq!(doc(&h).export.label(), "書き出し完了");
-    let movie = dir.join("書き出し/作品-001/作品.mp4");
+    let movie = exported(&dir, "mp4");
     let at = h.get_by_label("書き出しの始まり").rect().center();
     motion::drag(&mut h, at, at + vec2(50., 0.));
     let at = h.get_by_label("書き出しの終わり").rect().center();
@@ -940,15 +940,8 @@ fn one_picture_roundtrip() {
     assert!(pictures[0] != pictures[1] && pictures[1] != pictures[2]);
     let penultimate = frame(&h, 184. / 30.);
     assert!(penultimate != pictures[3]);
-    let folder = movie.parent().unwrap();
-    assert!(
-        image::open(folder.join("000185.png"))
-            .unwrap()
-            .into_rgba8()
-            .as_raw()
-            == &pictures[3]
-    );
-    assert!(!folder.join("000186.png").exists());
+    // 動画ができたら、途中で使ったコマは残さない。
+    assert!(!movie.with_file_name("000185.png").exists());
     let renderer = &h.state().gpu.as_ref().unwrap().renderer;
     let light = |id| {
         let overlay = before.variant(id).unwrap().overlay().unwrap();
