@@ -489,6 +489,33 @@ enum Change {
     Paint(Id, Tiles, u64),
     Batch(Box<Project>),
 }
+/// 一つの操作で試した変更を、最初の一手にまとめる。
+pub struct EditGroup {
+    depth: usize,
+    redo: Vec<Change>,
+}
+impl EditGroup {
+    pub fn begin(editor: &mut Editor) -> Self {
+        Self {
+            depth: editor.undo.len(),
+            redo: std::mem::take(&mut editor.redo),
+        }
+    }
+    pub fn compact(&self, editor: &mut Editor) {
+        editor.undo.truncate(self.depth + 1);
+    }
+    pub fn finish(self, editor: &mut Editor, cancel: bool) -> bool {
+        self.compact(editor);
+        let changed = editor.undo.len() > self.depth;
+        if cancel && changed {
+            editor.undo();
+        }
+        if cancel || !changed {
+            editor.redo = self.redo;
+        }
+        cancel && changed
+    }
+}
 pub struct Editor {
     pub selection: Option<region::Region>,
     project: Project,

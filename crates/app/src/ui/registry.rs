@@ -697,14 +697,13 @@ impl Doc {
                     Value::Color(c) => {
                         let mut rgba = c.map(|x| x as f32);
                         let before = rgba;
-                        let response = ui
-                            .color_edit_button_rgba_unmultiplied(&mut rgba)
+                        let response = crate::ui::widgets::swatch(ui, row.field.label, &mut rgba)
                             .labelled_by(label);
                         if row.mixed {
                             ui.weak("混在");
                         }
                         if response.changed() {
-                            dragging = ui.input(|i| i.pointer.primary_down());
+                            dragging = false;
                             for i in 0..4 {
                                 if rgba[i] != before[i] {
                                     c[i] = f64::from(rgba[i]);

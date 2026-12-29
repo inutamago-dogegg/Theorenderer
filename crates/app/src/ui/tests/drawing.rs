@@ -47,6 +47,43 @@ fn toolbar_changes_selected_outline_without_changing_next_brush() {
 }
 
 #[test]
+fn selected_line_color_can_be_tried_twice_and_undone_once() {
+    let mut h = ready();
+    key(&mut h, Key::O);
+    drag(&mut h, vec2(-24., -24.), vec2(24., 24.));
+    let ink = |h: &H| {
+        let Content::Vector(lines) = &doc(h).editor.project().layers()[0].content else {
+            panic!()
+        };
+        lines[0].ink.color
+    };
+    let original = ink(&h);
+    let existing: Vec<_> = h.query_all_by_label("色相環").map(|n| n.rect()).collect();
+    for finish in [Key::Escape, Key::Enter] {
+        click(&mut h, "線の色");
+        let ring = h
+            .query_all_by_label("色相環")
+            .map(|n| n.rect())
+            .find(|r| !existing.contains(r))
+            .unwrap();
+        assert!(h.query_by_label("Click to copy color values").is_none());
+        for side in [-1., 1.] {
+            let start =
+                ring.center() + vec2(side * ring.width() * 0.15, 0.) - doc(&h).rect.center();
+            drag(&mut h, start, start + vec2(0., 6.));
+            assert_ne!(ink(&h), original);
+        }
+        key(&mut h, finish);
+        assert_eq!(h.query_all_by_label("色相環").count(), existing.len());
+        if finish == Key::Enter {
+            assert_ne!(ink(&h), original);
+            ctrl(&mut h, Key::Z);
+        }
+        assert_eq!(ink(&h), original);
+    }
+}
+
+#[test]
 fn first_circle_uses_the_only_row_and_undo_restores_the_blank() {
     let mut h = ready();
     let blank = doc(&h).editor.project().layers().to_vec();

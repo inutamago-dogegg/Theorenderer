@@ -18,6 +18,8 @@ pub(super) struct Caption {
     text: String,
     size: f32,
     color: [u8; 3],
+    #[serde(skip)]
+    color_history: Vec<[u8; 3]>,
     center: [u32; 2],
     #[serde(skip)]
     focus: bool,
@@ -331,6 +333,7 @@ impl Doc {
                 number("position.x", w as f64 / 2.) as u32,
                 number("position.y", h as f64 / 2.) as u32,
             ],
+            color_history: Vec::new(),
             color: match l.values.get("color") {
                 Some(Value::Color([r, g, b, _])) if edit => {
                     [*r, *g, *b].map(|v| (v * 255.).round() as u8)
@@ -378,7 +381,21 @@ impl Doc {
                     c.focus = false;
                 }
                 ui.horizontal(|ui| {
-                    ui.color_edit_button_srgb(&mut c.color);
+                    let before = c.color;
+                    let sample = crate::ui::widgets::swatch(ui, "文字の色", &mut c.color);
+                    if sample.clicked() && crate::ui::widgets::color_open(ui.ctx()) {
+                        c.color_history.push(before);
+                    }
+                    if !crate::ui::widgets::color_open(ui.ctx()) && !field.has_focus() {
+                        while c.color_history.last() == Some(&c.color) {
+                            c.color_history.pop();
+                        }
+                        if !c.color_history.is_empty()
+                            && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z))
+                        {
+                            c.color = c.color_history.pop().unwrap();
+                        }
+                    }
                     ui.label("文字の大きさ");
                     ui.add(crate::ui::widgets::number(
                         "文字の大きさ",

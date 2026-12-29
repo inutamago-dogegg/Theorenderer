@@ -50,7 +50,7 @@ pub(super) fn fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj], keys: &[&str]) {
                     ui.add(Label::new(row.field.label).sense(Sense::click()))
                         .context_menu(|ui| crate::ui::nodes::drive(d, ui, row));
                     let mut rgb = [c[0] as f32, c[1] as f32, c[2] as f32];
-                    if ui.color_edit_button_rgb(&mut rgb).changed() {
+                    if crate::ui::widgets::swatch(ui, row.field.label, &mut rgb).changed() {
                         let ops: Vec<Op> = ids
                             .iter()
                             .zip(&row.values)
@@ -62,16 +62,7 @@ pub(super) fn fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj], keys: &[&str]) {
                                 ))
                             })
                             .collect();
-                        if crate::ui::nodes::correct(
-                            d,
-                            &ops,
-                            ui.input(|i| i.pointer.primary_down()),
-                        ) {
-                            return;
-                        }
-                        if ui.input(|i| i.pointer.primary_down()) {
-                            d.preview_ops(ops)
-                        } else {
+                        if !crate::ui::nodes::correct(d, &ops, false) {
                             d.apply_ops(ops)
                         }
                     }

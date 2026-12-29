@@ -486,7 +486,8 @@ impl State {
             ui.label("固定中");
             return;
         }
-        let dragging = ui.input(|i| i.pointer.primary_down());
+        let dragging =
+            !crate::ui::widgets::color_open(ui.ctx()) && ui.input(|i| i.pointer.primary_down());
         let mut apply = |op: Op| {
             if dragging {
                 let mut trial = Editor::new(d.editor.project().clone());
@@ -582,7 +583,7 @@ fn control(ui: &mut Ui, f: &fields::Field, v: &mut Value, title: &str) -> bool {
         Value::Color(x) => {
             ui.label(title);
             let mut rgba = x.map(|n| n as f32);
-            if ui.color_edit_button_rgba_unmultiplied(&mut rgba).changed() {
+            if crate::ui::widgets::swatch(ui, title, &mut rgba).changed() {
                 *x = rgba.map(f64::from);
                 true
             } else {

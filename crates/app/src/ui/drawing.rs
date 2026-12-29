@@ -10,7 +10,7 @@ pub(super) enum LayerAction {
 
 use super::*;
 use crate::ui::widgets::Choices as _;
-pub(super) use brushes::wheel;
+pub(super) use brushes::{wheel, wheel_rgb};
 mod canal;
 mod cels;
 pub(super) mod face;
@@ -578,8 +578,7 @@ impl Doc {
         }
         ui.label("線");
         let mut color = line.ink.color;
-        let ink = ui.color_edit_button_srgba_unmultiplied(&mut color);
-        ink.widget_info(|| WidgetInfo::labeled(Role::Button, true, "線の色"));
+        crate::ui::widgets::swatch(ui, "線の色", &mut color);
         let mut width = line.points[0].width;
         let resized = line_width(ui, &mut width);
         if resized || color != line.ink.color {
@@ -718,7 +717,7 @@ impl Doc {
             let color = |ui: &mut Ui, label: &str, c: &mut [u8; 4], name: &mut String| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(label);
-                    ui.color_edit_button_srgba_unmultiplied(c);
+                    crate::ui::widgets::swatch(ui, label, c);
                     if ui.button("描画色を使う").clicked() {
                         c[..3].copy_from_slice(&brush)
                     }
