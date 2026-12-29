@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 use std::io;
 mod job;
 mod picture;
@@ -276,7 +277,6 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) -> bool
             .anchor(Align2::RIGHT_TOP, vec2(-12., 54.))
             .show(ctx, |ui| {
                 Frame::window(ui.style()).show(ui, |ui| {
-                    flat_controls(ui);
                     ui.set_width((ctx.content_rect().width() - 60.).clamp(220., 380.));
                     state.progress(ui);
                 });
@@ -308,7 +308,6 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) -> bool
         .default_height((ctx.content_rect().height() - 64.).clamp(200., 560.))
         .vscroll(true)
         .show(ctx, |ui| {
-            flat_controls(ui);
             if state.job.is_some() {
                 ui.horizontal_wrapped(|ui| state.progress(ui));
             }
@@ -341,9 +340,9 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) -> bool
                         white: p.white,
                     });
                     ui.horizontal_wrapped(|ui| {
-                        ui.selectable_value(&mut opt.kind, Kind::Still, "今の一枚（PNG）");
-                        ui.selectable_value(&mut opt.kind, Kind::Sequence, "連番（PNG）");
-                        ui.selectable_value(&mut opt.kind, Kind::Movie, "動画（MP4）");
+                        ui.choose(&mut opt.kind, Kind::Still, "今の一枚（PNG）");
+                        ui.choose(&mut opt.kind, Kind::Sequence, "連番（PNG）");
+                        ui.choose(&mut opt.kind, Kind::Movie, "動画（MP4）");
                     });
                     if opt.kind == Kind::Still {
                         ui.label(format!("今の位置　{:.3} 秒", p.workspace.time));
@@ -362,33 +361,29 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) -> bool
                         let mut dragging = false;
                         ui.horizontal_wrapped(|ui| {
                             ui.label("始まり");
-                            let response = ui.add(
+                            ui.add(crate::ui::widgets::number(
+                                "書き出しの始まり",
                                 DragValue::new(&mut opt.start)
                                     .speed(0.01)
                                     .clamp_existing_to_range(false)
                                     .range(0.0..=86400.)
                                     .suffix(" 秒"),
-                            );
+                            ));
                             dragging |= response.dragged();
-                            ui.ctx().accesskit_node_builder(response.id, |n| {
-                                n.set_label("書き出しの始まり")
-                            });
                             ui.label("終わり");
-                            let response = ui.add(
+                            ui.add(crate::ui::widgets::number(
+                                "書き出しの終わり",
                                 DragValue::new(&mut opt.end)
                                     .speed(0.01)
                                     .clamp_existing_to_range(false)
                                     .range(0.0..=86400.)
                                     .suffix(" 秒"),
-                            );
+                            ));
                             dragging |= response.dragged();
-                            ui.ctx().accesskit_node_builder(response.id, |n| {
-                                n.set_label("書き出しの終わり")
-                            });
-                            let fps = ui
-                                .add(DragValue::new(&mut opt.fps).range(1..=120).suffix(" 枚/秒"));
-                            ui.ctx()
-                                .accesskit_node_builder(fps.id, |n| n.set_label("1秒あたりの枚数"));
+                            ui.add(crate::ui::widgets::number(
+                                "1秒あたりの枚数",
+                                DragValue::new(&mut opt.fps).range(1..=120).suffix(" 枚/秒"),
+                            ));
                         });
                         if missing {
                             ui.label("資料の長さを読み取れません。");
@@ -416,13 +411,15 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) -> bool
                     }
                     ui.horizontal_wrapped(|ui| {
                         ui.label("大きさ");
-                        let width = ui.add(DragValue::new(&mut opt.size.0).range(1..=8192));
-                        ui.ctx()
-                            .accesskit_node_builder(width.id, |n| n.set_label("書き出しの幅"));
+                        ui.add(crate::ui::widgets::number(
+                            "書き出しの幅",
+                            DragValue::new(&mut opt.size.0).range(1..=8192),
+                        ));
                         ui.label("×");
-                        let height = ui.add(DragValue::new(&mut opt.size.1).range(1..=8192));
-                        ui.ctx()
-                            .accesskit_node_builder(height.id, |n| n.set_label("書き出しの高さ"));
+                        ui.add(crate::ui::widgets::number(
+                            "書き出しの高さ",
+                            DragValue::new(&mut opt.size.1).range(1..=8192),
+                        ));
                         if ui.button("原寸").clicked() {
                             opt.size = p.size()
                         }
@@ -436,8 +433,8 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) -> bool
                     } else {
                         ui.horizontal(|ui| {
                             ui.label("背景");
-                            ui.selectable_value(&mut opt.white, false, "透明");
-                            ui.selectable_value(&mut opt.white, true, "白");
+                            ui.choose(&mut opt.white, false, "透明");
+                            ui.choose(&mut opt.white, true, "白");
                         });
                     }
                     ui.separator();
@@ -466,14 +463,11 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) -> bool
                         }
                         Ok(_) => {
                             if ui
-                                .add(
-                                    Button::new(match opt.kind {
-                                        Kind::Still => "一枚を書き出す",
-                                        Kind::Sequence => "連番を書き出す",
-                                        Kind::Movie => "動画を書き出す",
-                                    })
-                                    .frame(true),
-                                )
+                                .add(crate::ui::widgets::primary_button(match opt.kind {
+                                    Kind::Still => "一枚を書き出す",
+                                    Kind::Sequence => "連番を書き出す",
+                                    Kind::Movie => "動画を書き出す",
+                                }))
                                 .clicked()
                             {
                                 let mut settings = *opt;

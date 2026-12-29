@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 use eframe::egui;
 
 mod sheet;
@@ -847,7 +848,7 @@ impl Ask {
                 let mine = matches!(choice, Some(ai::Choice::Mine));
                 let theirs = matches!(choice, Some(ai::Choice::Theirs));
                 if ui
-                    .selectable_label(
+                    .choice(
                         mine,
                         format!(
                             "手直し　{}",
@@ -859,7 +860,7 @@ impl Ask {
                     self.choices.insert(c.index, ai::Choice::Mine);
                 }
                 if ui
-                    .selectable_label(theirs, format!("案　{}", value(&c.proposed)))
+                    .choice(theirs, format!("案　{}", value(&c.proposed)))
                     .clicked()
                 {
                     self.choices.insert(c.index, ai::Choice::Theirs);

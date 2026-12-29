@@ -152,7 +152,7 @@ impl Side {
                     ui.label("長辺384 px以内、最大48枚。色か不透明度が8/255以上変わった所");
                     for &([a, b], area) in &self.changes {
                         if ui
-                            .small_button(format!("{a:.3} ～ {b:.3} 秒　{area:.2}%"))
+                            .button(format!("{a:.3} ～ {b:.3} 秒　{area:.2}%"))
                             .clicked()
                         {
                             jump = Some(b);
@@ -358,7 +358,7 @@ fn curve(ui: &mut Ui, m: &a::Motion) -> Option<f64> {
         }
         for s in &m.curve {
             if ui
-                .small_button(format!(
+                .button(format!(
                     "{:.3} 秒　{:.1} px/秒",
                     s.times[0], s.px_per_second
                 ))

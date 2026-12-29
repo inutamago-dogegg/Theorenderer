@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 use doc::Tab;
 use theo_core::{
     Id as Item, Kind, Op, Source, Time, Value,
@@ -442,7 +443,7 @@ impl Doc {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.;
             ui.spacing_mut().button_padding.x = 1.;
-            ui.spacing_mut().interact_size.x = 14.;
+            ui.spacing_mut().interact_size.x = 24.;
             ui.label(title);
             for (axis, row) in ["X", "Y", "Z"].into_iter().zip(rows) {
                 ui.push_id((&row.ids, row.field.name), |ui| {
@@ -538,7 +539,7 @@ impl Doc {
                                 .selected_text(if row.mixed { "—" } else { s.as_str() })
                                 .show_ui(ui, |ui| {
                                     for &o in options {
-                                        if ui.selectable_label(!row.mixed && s == o, o).clicked() {
+                                        if ui.choice(!row.mixed && s == o, o).clicked() {
                                             *s = o.into();
                                             chosen = true;
                                         }
@@ -673,26 +674,29 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     // 先頭と同じ値を明示的に入力した場合も、残りの選択に反映する。
     let parsed = std::cell::Cell::new(false);
     let mut response = if mixed || opacity {
-        ui.add(drag.custom_parser(|s| {
-            let n = s
-                .trim()
-                .trim_end_matches('%')
-                .trim()
-                .replace('−', "-")
-                .parse::<f64>()
-                .ok()
-                .filter(|n| n.is_finite())?;
-            parsed.set(mixed);
-            Some(if !opacity {
-                n
-            } else if !mixed && n == (original * 100. / 255.).round() {
-                original
-            } else {
-                n * 255. / 100.
-            })
-        }))
+        ui.add(crate::ui::widgets::number(
+            row.field.label,
+            drag.custom_parser(|s| {
+                let n = s
+                    .trim()
+                    .trim_end_matches('%')
+                    .trim()
+                    .replace('−', "-")
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|n| n.is_finite())?;
+                parsed.set(mixed);
+                Some(if !opacity {
+                    n
+                } else if !mixed && n == (original * 100. / 255.).round() {
+                    original
+                } else {
+                    n * 255. / 100.
+                })
+            }),
+        ))
     } else {
-        ui.add(drag)
+        ui.add(crate::ui::widgets::number(row.field.label, drag))
     };
     if parsed.get() {
         response.mark_changed()
@@ -807,7 +811,7 @@ impl Doc {
             };
             let active = self.screen_id() == id;
             let screen = if active {
-                ui.selectable_label(true, name)
+                ui.choice(true, name)
             } else {
                 dark_button(ui, name)
             };

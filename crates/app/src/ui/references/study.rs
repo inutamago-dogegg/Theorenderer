@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 use image::RgbaImage;
 use std::sync::{
     Arc,
@@ -215,10 +216,7 @@ pub(super) fn actions(s: &mut State, ui: &mut Ui) {
             },
             |ui| {
                 for (value, label) in [(false, "全体"), (true, "囲んだ所")] {
-                    if ui
-                        .selectable_value(&mut s.study.part, value, label)
-                        .changed()
-                    {
+                    if ui.choose(&mut s.study.part, value, label).changed() {
                         s.study.clear();
                         ui.close();
                     }
@@ -251,7 +249,7 @@ pub(super) fn actions(s: &mut State, ui: &mut Ui) {
             .iter()
             .enumerate()
         {
-            if ui.selectable_value(&mut s.compare, j, *label).clicked() {
+            if ui.choose(&mut s.compare, j, *label).clicked() {
                 ui.close();
             }
         }
@@ -268,7 +266,7 @@ pub(super) fn actions(s: &mut State, ui: &mut Ui) {
             if mode == 4 && f.duration == 0. {
                 continue;
             }
-            if ui.selectable_label(s.study.mode == mode, label).clicked() {
+            if ui.choice(s.study.mode == mode, label).clicked() {
                 s.study.next_mode = Some(mode);
                 ui.close();
             }
@@ -306,12 +304,13 @@ pub(super) fn controls(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
             ui.label("作品の時刻");
             let mut t = d.editor.project().workspace.time;
             if ui
-                .add(
+                .add(crate::ui::widgets::number(
+                    "作品の時刻",
                     DragValue::new(&mut t)
                         .speed(0.01)
                         .range(0.0..=86400.)
                         .suffix(" 秒"),
-                )
+                ))
                 .changed()
             {
                 d.editor.workspace().time = t;
@@ -383,14 +382,11 @@ pub(super) fn results(d: &mut Doc, s: &mut State, ui: &mut Ui) {
     }
     if study.tab != 4 {
         ui.horizontal_wrapped(|ui| {
-            if s.writing {
-                ui.visuals_mut().selection.bg_fill = Color32::from_gray(88);
-            }
             for (j, l) in ["配色を見る", "光を見る", "構図を見る", "質感を見る"]
                 .iter()
                 .enumerate()
             {
-                ui.selectable_value(&mut study.tab, j, *l);
+                ui.choose(&mut study.tab, j, *l);
             }
             if study.tab != 3 && (study.tab == 0 || out.right.is_some()) {
                 trial::choices(d, ui, out, study.tab, &mut study.msg);

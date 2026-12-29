@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 use std::collections::{BTreeMap, BTreeSet};
 use theo_core::{Addr, Grant, Id as Object, Item, Kind, Op, Origin, Value, fields};
 mod ask;
@@ -7,15 +8,6 @@ mod pictures;
 pub(super) use ask::consult;
 mod view;
 type Picks = BTreeMap<Object, BTreeSet<u64>>;
-
-fn choice_text(selected: bool, label: impl Into<String>) -> RichText {
-    let text = RichText::new(label);
-    if selected {
-        text.color(Color32::WHITE)
-    } else {
-        text
-    }
-}
 
 #[derive(Default)]
 pub(super) struct State {
@@ -169,10 +161,7 @@ impl State {
                             title += &format!("  ({})", set.len())
                         }
                         let selected = self.active == Some(id);
-                        if ui
-                            .selectable_label(selected, choice_text(selected, title))
-                            .clicked()
-                        {
+                        if ui.choice(selected, title).clicked() {
                             self.active = Some(id);
                             self.focus = None;
                         }
@@ -259,13 +248,14 @@ impl State {
                 }
                 let mut time = d.editor.project().workspace.time;
                 if ui
-                    .add(
+                    .add(crate::ui::widgets::number(
+                        "時刻",
                         DragValue::new(&mut time)
                             .range(0.0..=86400.)
                             .speed(0.01)
                             .fixed_decimals(2)
                             .suffix(" 秒"),
-                    )
+                    ))
                     .changed()
                 {
                     motion::seek(d, time);
@@ -358,7 +348,7 @@ impl State {
                         .filter(|x| x.stage.is_none() || x.stage == Some(stage))
                         .map(|x| x.id),
                     ) {
-                        if ui.selectable_value(&mut target, x, name(p, x)).clicked() {
+                        if ui.choose(&mut target, x, name(p, x)).clicked() {
                             d.select([x]);
                         }
                     }
@@ -459,7 +449,9 @@ fn control(ui: &mut Ui, f: &fields::Field, v: &mut Value, title: &str) -> bool {
             if let Some((a, b)) = f.range {
                 drag = drag.range(a..=b)
             }
-            ui.add(drag).labelled_by(label.id).changed()
+            ui.add(crate::ui::widgets::number(title, drag))
+                .labelled_by(label.id)
+                .changed()
         }
         Value::Color(x) => {
             ui.label(title);
@@ -483,10 +475,7 @@ fn control(ui: &mut Ui, f: &fields::Field, v: &mut Value, title: &str) -> bool {
                 ("Screen", "スクリーン"),
             ] {
                 let selected = x == key;
-                if ui
-                    .selectable_label(selected, choice_text(selected, text))
-                    .clicked()
-                {
+                if ui.choice(selected, text).clicked() {
                     *x = key.into();
                     changed = true
                 }
@@ -501,7 +490,12 @@ fn axes(ui: &mut Ui, title: &str, x: &mut [f64]) -> bool {
     ui.label(title);
     let mut changed = false;
     for (n, axis) in x.iter_mut().zip(["X", "Y", "Z"]) {
-        changed |= ui.add(DragValue::new(n).prefix(axis).speed(0.05)).changed();
+        changed |= ui
+            .add(crate::ui::widgets::number(
+                format!("{title} {axis}"),
+                DragValue::new(n).prefix(axis).speed(0.05),
+            ))
+            .changed();
     }
     changed
 }
@@ -670,7 +664,7 @@ impl State {
                         && !row.operations.is_empty();
                     let clicked = if row.operations.is_empty() {
                         let selected = self.focus.as_ref() == Some(a);
-                        ui.selectable_label(selected, choice_text(selected, text.as_str()))
+                        ui.choice(selected, text.as_str())
                             .on_hover_text(text)
                             .clicked()
                     } else {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 use render::hand;
 type Trial = std::thread::JoinHandle<std::io::Result<ColorImage>>;
 #[derive(Default)]
@@ -36,7 +37,7 @@ impl Draft {
             ui.label("下書きと試し描きはこの画面だけ");
             ui.horizontal_wrapped(|ui| {
                 for (i, (name, _)) in EXAMPLES.iter().enumerate() {
-                    ui.selectable_value(&mut self.selected, i, *name);
+                    ui.choose(&mut self.selected, i, *name);
                 }
             });
             let i = self.selected;

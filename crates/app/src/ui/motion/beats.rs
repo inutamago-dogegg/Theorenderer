@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
     let keys = selected(d);
     ui.horizontal_wrapped(|ui| {
@@ -49,11 +50,12 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
         } else {
             ui.strong(&ac.name);
             let mut frame = (shown_time * f).round();
-            let r = ui.add(
+            let r = ui.add(crate::ui::widgets::number(
+                "コマ",
                 DragValue::new(&mut frame)
                     .range(0.0..=f64::INFINITY)
                     .suffix(" コマ"),
-            );
+            ));
             if r.changed() || r.dragged() {
                 shift = Some(frame / f - t);
                 preview = r.dragged();
@@ -69,7 +71,7 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
             if let Some(b) = &other.accent
                 && !b.name.is_empty()
                 && ui
-                    .selectable_label(ac.after == Some(other.id), format!("{} に合わせる", b.name))
+                    .choice(ac.after == Some(other.id), format!("{} に合わせる", b.name))
                     .clicked()
             {
                 ac.after = Some(other.id)
@@ -83,20 +85,15 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
                 .enumerate()
             {
                 let amount = &mut ac.amounts[i];
-                if ui
-                    .selectable_label(
-                        amount.is_some(),
-                        RichText::new(*label).color(if amount.is_some() { WHITE } else { DARK }),
-                    )
-                    .clicked()
-                {
+                if ui.choice(amount.is_some(), *label).clicked() {
                     *amount = if amount.is_some() { None } else { Some(1.) };
                     ac.muted = false;
                 }
                 if let Some(v) = amount {
-                    let r = ui.add(DragValue::new(v).speed(0.02).prefix("強さ "));
-                    ui.ctx()
-                        .accesskit_node_builder(r.id, |n| n.set_label(format!("{label}の強さ")));
+                    let r = ui.add(crate::ui::widgets::number(
+                        format!("{label}の強さ"),
+                        DragValue::new(v).speed(0.02).prefix("強さ "),
+                    ));
                     preview |= r.dragged();
                 }
             }
@@ -109,9 +106,10 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
                 .find(|(at, _)| (*at - dt).abs() < 1e-7)
                 .map_or(0., |x| x.1);
             ui.label("このコマだけ");
-            let r = ui.add(DragValue::new(&mut v).speed(0.02));
-            ui.ctx()
-                .accesskit_node_builder(r.id, |n| n.set_label("このコマの手直し"));
+            let r = ui.add(crate::ui::widgets::number(
+                "このコマの手直し",
+                DragValue::new(&mut v).speed(0.02),
+            ));
             if r.changed() {
                 ac.fixes.retain(|(at, _)| (*at - dt).abs() >= 1e-7);
                 if v != 0. {
@@ -235,8 +233,7 @@ fn poses(d: &mut Doc, ui: &mut Ui) {
             .pose
             .as_ref()
             .is_some_and(|p| p.name == label);
-        let text = RichText::new(&label).color(if active { WHITE } else { DARK });
-        if ui.add(Button::new(text).selected(active)).clicked() {
+        if ui.choice(active, label.as_str()).clicked() {
             // 試写で列を固定するときも、作品側の結び付きは残す。
             let mut ops = vec![];
             for k in p.motion_keys() {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 use std::sync::mpsc::{Receiver, Sender, channel};
 struct Job {
     p: Project,
@@ -152,8 +153,7 @@ impl Pictures {
             self.split = 0.5
         }
         for (wipe, label) in [(false, "左右に並べる"), (true, "境目を動かす")] {
-            let text = choice_text(self.wipe == wipe, label);
-            ui.selectable_value(&mut self.wipe, wipe, text);
+            ui.choose(&mut self.wipe, wipe, label);
         }
         if small {
             return;
@@ -166,13 +166,14 @@ impl Pictures {
             self.zoom = 1.;
             self.pan = Vec2::ZERO;
         }
-        ui.add(
+        ui.add(crate::ui::widgets::number(
+            "拡大率",
             DragValue::new(&mut self.zoom)
                 .range(0.1..=40.)
                 .speed(0.01)
                 .fixed_decimals(2)
                 .suffix(" 倍"),
-        );
+        ));
     }
     #[allow(clippy::too_many_arguments)]
     pub(super) fn show(

@@ -9,6 +9,7 @@ pub(super) enum LayerAction {
 }
 
 use super::*;
+use crate::ui::widgets::Choices as _;
 pub(super) use brushes::wheel;
 mod canal;
 mod cels;
@@ -503,7 +504,7 @@ impl Doc {
                     (Erase::Crossing, "交点まで"),
                     (Erase::Touch, "なぞった所"),
                 ] {
-                    ui.selectable_value(&mut self.state.drawing.erase, m, label);
+                    ui.choose(&mut self.state.drawing.erase, m, label);
                 }
             });
             return true;
@@ -581,15 +582,19 @@ impl Doc {
         ui.horizontal_wrapped(|ui| {
             for (i, label) in ["幅 ", "高さ "].into_iter().enumerate() {
                 if size[i] > 0. {
-                    ui.add(
+                    ui.add(crate::ui::widgets::number(
+                        label,
                         DragValue::new(&mut new_size[i])
                             .prefix(label)
                             .range(0.1..=65536.),
-                    );
+                    ));
                 }
             }
             if let Some(r) = &mut l.style.rectangle {
-                ui.add(DragValue::new(r).prefix("角丸 ").range(0.0..=65536.));
+                ui.add(crate::ui::widgets::number(
+                    "角丸",
+                    DragValue::new(r).prefix("角丸 ").range(0.0..=65536.),
+                ));
             }
         });
         if let Some(r) = l.style.rectangle
@@ -613,7 +618,10 @@ impl Doc {
             ui.horizontal_wrapped(|ui| {
                 let mut width = l.points[0].width;
                 if ui
-                    .add(DragValue::new(&mut width).prefix("線幅 ").range(0.0..=300.))
+                    .add(crate::ui::widgets::number(
+                        "線幅",
+                        DragValue::new(&mut width).prefix("線幅 ").range(0.0..=300.),
+                    ))
                     .changed()
                 {
                     for pt in &mut l.points {

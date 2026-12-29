@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 use std::{path::Path, sync::mpsc};
 const DUP: &str = "同じ名前のフォルダがあります。作品名を変えてください。";
 const MISSING: &str = "保存先が見つかりません。";
@@ -287,7 +288,7 @@ impl Studio {
         }
         ui.spacing_mut().interact_size.y = 28.;
         ui.spacing_mut().item_spacing = vec2(8., 6.);
-        flat_controls(ui);
+
         ui.heading("新しい作品");
         ui.separator();
         let submit = ctx.input(|i| i.key_pressed(Key::Enter))
@@ -302,8 +303,12 @@ impl Studio {
             )
             .labelled_by(label.id);
         if r.has_focus() {
-            ui.painter()
-                .rect_stroke(r.rect, 2, Stroke::new(2., RED), StrokeKind::Inside);
+            ui.painter().rect_stroke(
+                r.rect,
+                2,
+                ui.visuals().widgets.active.bg_stroke,
+                StrokeKind::Inside,
+            );
         }
         let submit = submit
             && (r.has_focus()
@@ -426,7 +431,7 @@ impl Studio {
                 })
                 .show_ui(ui, |ui| {
                     for pair in sizes {
-                        if ui.selectable_label(pair == current, size(pair)).clicked() {
+                        if ui.choice(pair == current, size(pair)).clicked() {
                             (self.width, self.height) = pair;
                         }
                     }
@@ -438,17 +443,11 @@ impl Studio {
                 ("高さ（px）", &mut self.height),
             ] {
                 let l = ui.label(label);
-                let number = ui
-                    .add_sized([61., 28.], DragValue::new(v).range(1..=99999))
-                    .labelled_by(l.id);
-                if number.has_focus() {
-                    ui.painter().rect_stroke(
-                        number.rect,
-                        2,
-                        Stroke::new(2., RED),
-                        StrokeKind::Inside,
-                    );
-                }
+                ui.add_sized(
+                    [61., 28.],
+                    crate::ui::widgets::number(label, DragValue::new(v).range(1..=99999)),
+                )
+                .labelled_by(l.id);
             }
         });
         self.form.size = self.too_large();
@@ -479,7 +478,7 @@ impl Studio {
                 + 30.)
                 .max(110.);
             ui.add_space((w - button - 96.).max(0.));
-            let b = ui.add_sized([button, 30.], Button::new(&action).frame(true));
+            let b = ui.add_sized([button, 30.], crate::ui::widgets::primary_button(&action));
             #[cfg(feature = "replay")]
             replay::mark(&action, &b);
             if b.clicked() || submit {
@@ -522,7 +521,7 @@ impl Studio {
 }
 
 pub(super) fn folder_button(ui: &mut Ui, name: &str) -> Response {
-    let b = ui.add_sized([38., 30.], Button::new("").frame(false));
+    let b = ui.add_sized([38., 30.], Button::new(""));
     ui.ctx().accesskit_node_builder(b.id, |n| n.set_label(name));
     let p = ui.painter();
     let a = b.rect.center() - vec2(9., 6.);

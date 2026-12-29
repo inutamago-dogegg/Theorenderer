@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 use Value::{Choice, Color, Number, Ref, Text};
 
 pub(super) fn set(d: &mut Doc, ids: &[Obj], key: &str, v: Value) {
@@ -83,7 +84,10 @@ pub(super) fn fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj], keys: &[&str]) {
                     let mut a = 1. - c[3];
                     ui.horizontal_wrapped(|ui| {
                         ui.label("透明度");
-                        let r = ui.add(DragValue::new(&mut a).speed(0.01).range(0.0..=1.));
+                        let r = ui.add(crate::ui::widgets::number(
+                            "不透明度",
+                            DragValue::new(&mut a).speed(0.01).range(0.0..=1.),
+                        ));
                         if row.different[3] {
                             ui.weak("混在");
                         }
@@ -154,10 +158,7 @@ pub(super) fn fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj], keys: &[&str]) {
                         ui.weak("混在");
                     }
                     for &(v, label) in options {
-                        if ui
-                            .selectable_label(!row.mixed && current == v, label)
-                            .clicked()
-                        {
+                        if ui.choice(!row.mixed && current == v, label).clicked() {
                             set(d, ids, key, Choice(v.into()))
                         }
                     }
