@@ -1552,6 +1552,9 @@ impl Studio {
                     if dot.secondary_clicked() && !d.waiting() {
                         d.restore();
                     }
+                } else {
+                    // 保存が終わって丸が消えても、右のボタンを同じ物として扱う。
+                    ui.skip_ahead_auto_ids(1);
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let search = ui.allocate_response(vec2(28., 26.), Sense::click());
