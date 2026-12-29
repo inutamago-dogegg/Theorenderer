@@ -157,6 +157,7 @@ pub(super) fn place(
             continue;
         }
         let mut part = p.clone();
+        part.slot = pose.slot;
         let [x, z, y] = pose.offset.map(|v| v as f32);
         let delta = frame
             .copy_transforms

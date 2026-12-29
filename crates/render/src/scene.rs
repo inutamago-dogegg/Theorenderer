@@ -10,6 +10,7 @@ pub mod coast;
 mod glb;
 mod gpu;
 mod lighting;
+mod modeling;
 pub mod procedural;
 mod shape;
 pub mod surface;
@@ -35,6 +36,8 @@ struct Lamp {
 }
 #[derive(Clone)]
 struct Part {
+    piece: usize,
+    slot: i64,
     bounds: (Vec3, Vec3),
     maps: [Option<Arc<image::RgbaImage>>; 4],
     uv: Vec4,
@@ -51,6 +54,8 @@ struct Part {
 impl Default for Part {
     fn default() -> Self {
         Self {
+            piece: 0,
+            slot: 0,
             bounds: Default::default(),
             maps: Default::default(),
             uv: Vec4::new(1., 1., 0., 0.),
@@ -154,6 +159,9 @@ pub fn arranged_poses(f: &Frame, id: Id, node: Id) -> Vec<theo_core::placement::
     let Some(source) = value(f, node, "scatterFace").and_then(Value::id) else {
         return result;
     };
+    if value(f, node, "wholeSurface") == Some(&Value::Bool(true)) {
+        return result;
+    }
     let Some(face) = generator(f, source) else {
         return result;
     };
@@ -404,7 +412,11 @@ impl Scene {
                     ..Default::default()
                 }],
             };
-            for mut p in parts {
+            for (piece, mut p) in parts.into_iter().enumerate() {
+                p.piece = piece;
+                if let Some(n) = node {
+                    modeling::extrude(f, n, &mut p);
+                }
                 p.local = Mat4::from_scale(size) * p.world;
                 p.world = world * p.local;
                 if let Some(&b) = bindings.get(&id) {
@@ -473,11 +485,17 @@ impl Scene {
                 }
             }
         }
+        modeling::finish(&mut s, f)?;
         Ok(s)
     }
     /// 物体の位置・回転・倍率だけを編集したとき、親から受け継いだ変換も更新する。
     /// 形、寸法、表示、材質、カメラ、光、GLBの時刻が変わる場合は from_frame で再評価する。
     pub fn update_transforms(&mut self, frame: &Frame) -> Result<()> {
+        if frame.values.iter().any(|(a, v)| {
+            matches!(a.1.as_str(), "operand" | "scatterFace") && v.value.id().is_some()
+        }) {
+            return Err(Error::other("舞台を再評価してください"));
+        }
         let transform =
             |(id, p): &(Id, Part)| frame.transforms.get(id).map(|rows| matrix(*rows) * p.local);
         if !self
@@ -534,7 +552,7 @@ impl Scene {
         self.pick_point(x, y, skip).map(|(id, _)| id)
     }
     fn pick_point(&self, x: f32, y: f32, skip: &[Id]) -> Option<(Id, Vec3)> {
-        self.hit(x, y, skip, false)
+        self.hit(x, y, skip, false).map(|(id, p, _)| (id, p))
     }
     pub fn pivot_at(&self, x: f32, y: f32, pixels: glam::Vec2) -> Option<Vec3> {
         let m = self.view_projection();
@@ -560,9 +578,9 @@ impl Scene {
             );
             part.points().for_each(&mut consider);
         }
-        snapped.or_else(|| self.hit(x, y, &[], true).map(|(_, v)| v))
+        snapped.or_else(|| self.hit(x, y, &[], true).map(|(_, v, _)| v))
     }
-    fn hit(&self, x: f32, y: f32, skip: &[Id], world: bool) -> Option<(Id, Vec3)> {
+    fn hit(&self, x: f32, y: f32, skip: &[Id], world: bool) -> Option<(Id, Vec3, (usize, usize))> {
         if !(0.0..=1.).contains(&x) || !(0.0..=1.).contains(&y) {
             return None;
         }
@@ -597,7 +615,7 @@ impl Scene {
             if near > far {
                 continue;
             }
-            for tri in p.mesh.as_chunks::<3>().0 {
+            for (index, tri) in p.mesh.as_chunks::<3>().0.iter().enumerate() {
                 let point = |i: usize| p.world.transform_point3(Vec3::from_slice(&tri[i]));
                 let a = point(0);
                 let b = point(1) - a;
@@ -621,6 +639,7 @@ impl Scene {
                         } else {
                             p.local.transform_point3(point)
                         },
+                        (p.piece, index),
                     ))
                 }
             }

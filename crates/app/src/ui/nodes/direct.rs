@@ -106,6 +106,140 @@ impl Selection {
         }
         let id = self.id;
         let key = self.key;
+        let mut centers = None;
+        let whole = |n| {
+            matches!(value(f,n,"layout"),Some(Value::Choice(s)) if s=="surface")
+                && value(f, n, "wholeSurface") == Some(&Value::Bool(true))
+        };
+        if let Some(node) =
+            placement::generator(f, id).filter(|n| Some(*n) == d.state.nodes.faces || whole(*n))
+        {
+            let stamp = (f.render_stamp(), f.time.seconds().to_bits());
+            if d.state
+                .nodes
+                .face_job
+                .as_ref()
+                .is_some_and(std::thread::JoinHandle::is_finished)
+            {
+                match d.state.nodes.face_job.take().unwrap().join() {
+                    Ok((s, Ok(scene))) if s == stamp => {
+                        d.state.nodes.face_scene = Some((s, scene));
+                        d.state.nodes.face_error = None;
+                    }
+                    Ok((s, Err(_))) => d.state.nodes.face_error = Some(s),
+                    Err(_) => d.state.nodes.face_error = Some(stamp),
+                    _ => {}
+                }
+            }
+            let current = d
+                .state
+                .nodes
+                .face_scene
+                .as_ref()
+                .is_some_and(|(s, _)| *s == stamp);
+            if !current && d.state.nodes.face_error != Some(stamp) {
+                if d.state.nodes.face_job.is_none() {
+                    let project = d.displayed().clone();
+                    let frame = f.clone();
+                    d.state.nodes.face_job = Some(std::thread::spawn(move || {
+                        (stamp, render::scene::surface::scene(&project, &frame))
+                    }));
+                }
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(16));
+            }
+            if d.state.nodes.face_error == Some(stamp) {
+                d.error = "面を読み込めません。形を選び直してください。".into();
+            }
+            let Some((_, scene)) = &d.state.nodes.face_scene else {
+                return;
+            };
+
+            if Some(node) != d.state.nodes.faces {
+                centers = Some((scene.view_projection(), scene.copy_centers(id)));
+            } else {
+                let painter = ui.painter_at(image);
+                let project = |v| {
+                    let p = scene.view_projection().project_point3(v);
+                    image.center() + vec2(p.x, -p.y) * image.size() * 0.5
+                };
+                let mut knob = None;
+                let q = ui.input(|i| i.pointer.interact_pos()).unwrap_or(image.min);
+                let start = ui.input(|i| i.pointer.press_origin()).unwrap_or(q);
+                for tri in scene.face_triangles(f, id, node) {
+                    let points = tri.map(project);
+                    let center = project((tri[0] + tri[1] + tri[2]) / 3.);
+                    if image.contains(center) {
+                        painter.add(Shape::convex_polygon(
+                            points.to_vec(),
+                            Color32::from_rgba_unmultiplied(255, 120, 40, 88),
+                            Stroke::new(1., RED),
+                        ));
+                        if knob.is_none() {
+                            knob = Some(center);
+                        }
+                    }
+                }
+                if let Some(center) = knob {
+                    let tip = center - vec2(0., 30.);
+                    painter.line_segment([center, tip], Stroke::new(2., RED));
+                    painter.circle_filled(tip, 6., RED);
+                    let mark = ui.interact(
+                        Rect::from_center_size(tip, vec2(18., 18.)),
+                        key.with("depth"),
+                        Sense::hover(),
+                    );
+                    ui.ctx()
+                        .accesskit_node_builder(mark.id, |n| n.set_label("面を押し出す"));
+                    mark.on_hover_text("面を押し出す");
+                    if current && response.drag_started() && start.distance(tip) < 12. {
+                        d.state.nodes.face_drag = Some((node, start, number(f, node, "faceDepth")));
+                    }
+                }
+                if ui.input(|i| i.key_pressed(Key::Escape)) {
+                    if d.state.nodes.face_drag.take().is_some() {
+                        d.cancel_preview()
+                    } else {
+                        d.state.nodes.faces = None
+                    }
+                } else if let Some((n, from, base)) = d.state.nodes.face_drag
+                    && n == node
+                {
+                    if response.dragged() || response.drag_stopped() {
+                        controls::change(
+                            d,
+                            vec![Op::Set(
+                                node.at("faceDepth"),
+                                Value::Number(
+                                    (base + f64::from(from.y - q.y) * 0.01).clamp(-10000., 10000.),
+                                ),
+                            )],
+                            true,
+                        );
+                    }
+                    if response.drag_stopped() {
+                        d.state.nodes.face_drag = None;
+                        d.commit_preview();
+                    }
+                } else if current && response.clicked() {
+                    let uv = (q - image.min) / image.size();
+                    if let Some(face) = scene.pick_face(id, uv.x, uv.y) {
+                        let mut faces = Set::new();
+                        if ui.input(|i| i.modifiers.shift)
+                            && let Some(Value::Text(old)) = value(f, node, "pickedFaces")
+                        {
+                            faces.extend(old.split_whitespace().map(str::to_owned));
+                        }
+                        faces.insert(face);
+                        d.apply_ops(vec![Op::Set(
+                            node.at("pickedFaces"),
+                            Value::Text(faces.into_iter().collect::<Vec<_>>().join(" ")),
+                        )]);
+                    }
+                }
+                return;
+            }
+        }
         let projection = render::scene::projection_for(f, id, w, h);
         let node = placement::generator(f, id).unwrap_or(id);
         let points = node == id;
@@ -153,6 +287,15 @@ impl Selection {
                     .get(&(id, pose.slot))
                     .map_or(origin, |v| vec2(v[0] as f32, v[1] as f32));
                 image.min + (origin + vec2(x, y)) * scale
+            } else if let Some((view, points)) = &centers {
+                let Some(center) = points.get(&pose.slot) else {
+                    continue;
+                };
+                let q = *view * center.extend(1.);
+                if q.w <= 0. {
+                    continue;
+                }
+                image.center() + vec2(q.x, -q.y) * image.size() / (2. * q.w)
             } else if let Some(m) = projection {
                 let world = |rows: &[[f64; 4]; 4]| {
                     glam::Mat4::from_cols_array_2d(&rows.map(|r| r.map(|v| v as f32))).transpose()
