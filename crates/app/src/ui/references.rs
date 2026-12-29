@@ -474,7 +474,7 @@ fn side(d: &mut Doc, ui: &mut Ui) {
                                 Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
                                 Color32::WHITE,
                             );
-                            if hit.clicked() {
+                            if hit.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                                 d.visit("references");
                             }
                         }

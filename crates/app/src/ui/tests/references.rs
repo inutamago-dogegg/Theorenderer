@@ -109,6 +109,33 @@ fn paste_art(h: &mut H, image: ColorImage) {
     wait(h, |app| app.doc.as_ref().unwrap().state.references.loaded());
 }
 #[test]
+fn open_reference_by_clicking_the_picture_beside_the_canvas() {
+    let mut h = ready();
+    key(&mut h, Key::Num2);
+    pasted(&mut h);
+    key(&mut h, Key::Escape);
+    h.state_mut()
+        .doc
+        .as_mut()
+        .unwrap()
+        .show_pane(crate::ui::references::tab());
+    h.step();
+    // 「大きく見る」の下にある縮小画を直接押す。
+    let at = h.get_by_label("大きく見る").rect().center_bottom() + vec2(0., 64.);
+    h.hover_at(at);
+    h.step();
+    assert_eq!(
+        h.output().platform_output.cursor_icon,
+        CursorIcon::PointingHand
+    );
+    h.drag_at(at);
+    h.step();
+    h.drop_at(at);
+    h.step();
+    assert_eq!(doc(&h).screen_id(), "references");
+}
+
+#[test]
 fn escape_closes_references_before_cancelling_drawing() {
     let mut h = ready();
     key(&mut h, Key::Num2);
