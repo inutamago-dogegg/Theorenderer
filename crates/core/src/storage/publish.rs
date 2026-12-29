@@ -79,7 +79,7 @@ pub(super) fn publish(
                         let bytes = fs::read(root.join("recovery.json"))?;
                         if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
                             if let Ok(m) = manifest(&bytes)
-                                && m.version == 2
+                                && m.version >= 2
                                 && m.generation > current.generation
                             {
                                 let mut candidate = m.project.clone();
@@ -105,7 +105,7 @@ pub(super) fn publish(
                             if manifest(&bytes).is_err() && value["version"].as_u64().is_some() {
                                 return Err(Error::other(NEW));
                             }
-                            if value["version"].as_u64().is_some_and(|v| v > 2) {
+                            if value["version"].as_u64().is_some_and(|v| v > 3) {
                                 return Err(Error::other(NEW));
                             }
                             if let Some(n) = value["generation"].as_u64() {
@@ -176,7 +176,16 @@ pub(super) fn publish(
                             };
                             let (project, files) = parts::save_parts(root, &projected)?;
                             let m = Manifest {
-                                version: 2,
+                                version: if p
+                                    .items(Kind::Paint)
+                                    .any(|i| i.values.contains_key("faceLines"))
+                                    || p.items(Kind::Object)
+                                        .any(|i| i.values.contains_key("useMorph"))
+                                {
+                                    3
+                                } else {
+                                    2
+                                },
                                 files,
                                 extra: p.manifest_extra.clone(),
                                 checkpoint: if mode == Mode::Recovery {
