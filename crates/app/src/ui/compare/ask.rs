@@ -206,6 +206,7 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
             .title_bar(false)
             .frame(Frame::new().fill(PANEL))
             .show(ui.ctx(), |ui| {
+                ui.set_min_height(area.height());
                 crate::ui::widgets::overlay_pane(ui, "別の案を頼む", |ui| a.form(d, ui))
             });
         a.open &= open;
