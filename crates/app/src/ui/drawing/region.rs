@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 use theo_core::{
     Blend,
     region::{Region, Warp},
@@ -394,7 +395,7 @@ impl Doc {
                         if shape == "近い色" && !raster {
                             continue;
                         }
-                        if ui.selectable_value(&mut a.shape, shape, shape).changed() {
+                        if ui.choose(&mut a.shape, shape, shape).changed() {
                             a.path.clear();
                         }
                     }
@@ -405,7 +406,7 @@ impl Doc {
                 ui.horizontal_wrapped(|ui| {
                     for op in ["新しく", "足す", "引く", "重なり"] {
                         if selected || !matches!(op, "引く" | "重なり") {
-                            ui.selectable_value(&mut a.combine, op, op);
+                            ui.choose(&mut a.combine, op, op);
                         }
                     }
                 });
@@ -481,7 +482,7 @@ impl Doc {
                     for action in ["移す", "大きさ", "回す", "斜め", "遠近", "曲げる"]
                     {
                         if ui
-                            .selectable_label(
+                            .choice(
                                 self.warping() && self.state.drawing.area.action == action,
                                 action,
                             )
@@ -613,7 +614,7 @@ impl Doc {
         Popup::menu(&mix).id(Id::unique("layer-mix")).show(|ui| {
             if l.content != Content::Folder {
                 for (mode, name) in modes {
-                    if ui.selectable_label(mode == l.blend, name).clicked() {
+                    if ui.choice(mode == l.blend, name).clicked() {
                         ops.push(Op::Set(id.at("blend"), Value::Choice(format!("{mode:?}"))));
                     }
                 }

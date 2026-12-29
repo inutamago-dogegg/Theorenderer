@@ -283,6 +283,7 @@ impl Settings {
     fn visit(
         &self,
         t: f64,
+        draft: bool,
         seed: u64,
         src: &Source,
         mut draw: impl FnMut(Grain) -> Checked<()>,
@@ -299,10 +300,17 @@ impl Settings {
             .floor()
             .max(0.) as u64;
         let mut count = 0;
+        let candidates = (end - first).saturating_add(self.burst as u64).min(200_000);
+        let stride = if draft {
+            candidates.div_ceil(4096).max(1) as usize
+        } else {
+            1
+        };
         for i in (first + 1..=end)
             .rev()
             .chain((0..self.burst as u64).map(|i| i | (1 << 63)))
             .take(200_000)
+            .step_by(stride)
         {
             let age = if i >> 63 == 1 {
                 t
@@ -347,6 +355,6 @@ impl Settings {
 }
 
 mod paint;
-pub use paint::at_time;
+pub use paint::{at_quality, at_time};
 #[cfg(test)]
 mod tests;

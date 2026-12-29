@@ -65,7 +65,7 @@ pub(super) fn bar(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) {
     let p = ch.p;
     ui.horizontal_wrapped(|ui| {
         for (k, name) in ["値", "形", "材質", "効果"].into_iter().enumerate() {
-            if ui.selectable_label(s.purpose == k, name).clicked() {
+            if ui.choice(s.purpose == k, name).clicked() {
                 s.switch(k)
             }
         }
@@ -134,10 +134,7 @@ fn fade(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) {
     };
     ui.menu_button(title, |ui| {
         let mut pick = |ui: &mut Ui, to: Option<KeyId>, name: String| {
-            if ui
-                .selectable_label(active.is_some() && current == to, name)
-                .clicked()
-            {
+            if ui.choice(active.is_some() && current == to, name).clicked() {
                 let id = if let Some(i) = active {
                     ch.ops.push(Op::Set(i.id.at("layer"), V::Ref(to)));
                     i.id

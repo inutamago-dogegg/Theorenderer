@@ -25,7 +25,7 @@ fn burst_expires_while_regular_drops_fall() {
     s.variation = 0.;
     let positions = |t| {
         let mut ys = vec![];
-        s.visit(t, 0, &src, |g| {
+        s.visit(t, false, 0, &src, |g| {
             ys.push(g.at[1]);
             Ok(())
         })
@@ -48,12 +48,26 @@ fn crowded_long_running_emitter_stays_bounded() {
     s.rate = 50000.;
     s.life = 30.;
     let mut n = 0;
-    s.visit(7200., 0, &src, |_| {
+    s.visit(7200., false, 0, &src, |_| {
         n += 1;
         Ok(())
     })
     .unwrap();
     assert_eq!(n, LIMIT);
+    // 再生中だけ間引き、同じ時刻で止めると全粒に戻る。
+    for draft in [true, false] {
+        n = 0;
+        s.visit(7200., draft, 0, &src, |_| {
+            n += 1;
+            Ok(())
+        })
+        .unwrap();
+        if draft {
+            assert!((1..=4096).contains(&n));
+        } else {
+            assert_eq!(n, LIMIT);
+        }
+    }
 }
 
 #[test]

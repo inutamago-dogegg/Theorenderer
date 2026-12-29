@@ -128,7 +128,7 @@ fn choices(ui: &mut Ui, name: &str, current: &mut &'static str, values: &[&'stat
         ui.label(name);
         for &v in values {
             let response = if name == "好み" {
-                ui.selectable_label(
+                ui.choice(
                     *current == v,
                     match v {
                         "好き" => "★",
@@ -201,12 +201,7 @@ impl Search {
             ui.label("ツール");
             for name in tools {
                 if ui
-                    .add(
-                        Button::new(name.as_str())
-                            .selected(self.tool.as_ref() == Some(&name))
-                            .frame(true)
-                            .wrap(),
-                    )
+                    .choice(self.tool.as_ref() == Some(&name), name.as_str())
                     .clicked()
                 {
                     self.tool = Some(name);
@@ -289,7 +284,7 @@ impl Search {
                     text(n, "category"),
                     text(n, "memo")
                 ));
-                if ui.small_button("元の記録を見る").clicked() {
+                if ui.button("元の記録を見る").clicked() {
                     return Some(id);
                 }
                 if opposite

@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 use incoming::{Input, Receiver, Target};
 use std::{collections::VecDeque, path::Path, thread};
 use theo_core::{Id as KeyId, Item, Kind as K, Op, Value as V, fields::references::CATEGORIES};
@@ -503,7 +504,7 @@ fn side(d: &mut Doc, ui: &mut Ui) {
                                 Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
                                 Color32::WHITE,
                             );
-                            if hit.clicked() {
+                            if hit.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                                 d.visit("references");
                             }
                         }
@@ -657,9 +658,8 @@ fn notes(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
             s.draft.points.len(),
         );
         ui.horizontal_wrapped(|ui| {
-            ui.visuals_mut().selection.bg_fill = Color32::from_gray(88);
             for (j, c) in CATEGORIES.iter().enumerate() {
-                ui.selectable_value(&mut s.draft.category, j, *c);
+                ui.choose(&mut s.draft.category, j, *c);
             }
         });
         ScrollArea::vertical()
@@ -785,9 +785,7 @@ fn source(d: &mut Doc, i: &Item, ui: &mut Ui) {
             if k == "preference" {
                 ui.horizontal_wrapped(|ui| {
                     for value in ["好き", "苦手"] {
-                        if ui.selectable_label(text(i, k) == value, value).clicked()
-                            && text(i, k) != value
-                        {
+                        if ui.choice(text(i, k) == value, value).clicked() && text(i, k) != value {
                             d.apply_ops(vec![Op::Set(i.id.at(k), V::Text(value.into()))]);
                         }
                     }
@@ -1218,7 +1216,7 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
 
                 ui.horizontal_wrapped(|ui| {
                     if ui
-                        .small_button(if s.link == Some(n.id) {
+                        .button(if s.link == Some(n.id) {
                             "つなぐのをやめる"
                         } else {
                             "ここからつなぐ"
@@ -1235,7 +1233,7 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                         .link
                         .filter(|k| *k != n.id)
                         .and_then(|k| notes.iter().find(|a| a.id == k))
-                        && ui.small_button("ここへ").clicked()
+                        && ui.button("ここへ").clicked()
                     {
                         let mut ids = list(first, "related");
                         if !ids.contains(&n.id) {
@@ -1590,7 +1588,7 @@ fn shared(
                         Some((&item.id, thumbnails::Source::Other(entry.audio))),
                     )
                 } else if item.removed || item.structure_clip {
-                    ui.selectable_label(false, label)
+                    ui.button(label)
                 } else {
                     s.thumbs.row(
                         ui,
