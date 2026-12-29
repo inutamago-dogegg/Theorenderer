@@ -70,7 +70,7 @@ pub(in crate::ui) struct Ask {
     pending_image: Option<Receiver<()>>,
     options: bool,
     follow_up: bool,
-    whole: bool,
+    pub(in crate::ui) whole: bool,
     include_material: bool,
     automatic: bool,
     omitted: BTreeSet<Object>,

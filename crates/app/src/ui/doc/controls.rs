@@ -5,8 +5,7 @@ fn swatch(rgb: [u8; 3]) -> Color32 {
 }
 
 impl Doc {
-    pub(super) fn controls(&mut self, ui: &mut Ui) {
-        ui.spacing_mut().item_spacing.x = ui.spacing().item_spacing.x.min(5.);
+    pub(super) fn pane_menu(&mut self, ui: &mut Ui) {
         ui.menu_button("表示", |ui| {
             for t in Tab::panes() {
                 let label = t.show_label();
@@ -16,6 +15,9 @@ impl Doc {
                 }
             }
         });
+    }
+    pub(super) fn controls(&mut self, ui: &mut Ui) {
+        ui.spacing_mut().item_spacing.x = ui.spacing().item_spacing.x.min(5.);
         if self.editing_line() && self.state.drawing.mode != "囲む" {
             if ui.button("次の線の色と太さ").clicked() {
                 self.state.drawing.selected = None;
@@ -51,6 +53,13 @@ impl Doc {
         }
         let brush = &self.editor.project().workspace.brush;
         if !brush.erase {
+            let (sample, _) = ui.allocate_exact_size(vec2(46., 24.), Sense::hover());
+            let y = sample.center().y;
+            let color = swatch(brush.color).gamma_multiply(f32::from(brush.opacity) / 255.);
+            ui.painter().line_segment(
+                [pos2(sample.left() + 8., y), pos2(sample.right() - 8., y)],
+                Stroke::new(brush.diameter.clamp(1., 16.), color),
+            );
             let hit = ui.add_sized(
                 [39., 26.],
                 Button::new("")

@@ -77,6 +77,7 @@ fn ask_landscape(hide_layer: bool) {
             assert!(doc(h).state.compare.ask.open);
             let name = format!("{name}{}", if hide_layer { "-two-edits" } else { "" });
             let file = shots.join(format!("{name}{suffix}.png"));
+            drain(h);
             let image = h.render().unwrap();
             if !hide_layer || !matches!(name.as_str(), "ask-two-edits" | "ask-wait-two-edits") {
                 image.save(file).unwrap();
@@ -404,4 +405,63 @@ fn automatic_reply_can_be_undone() {
     let layer = &doc(&h).editor.project().layers()[0];
     assert!(layer.visible);
     assert_eq!(layer.opacity, 255);
+}
+
+#[test]
+fn connection_choices_are_reachable_from_the_request_without_connecting() {
+    let root = root();
+    let path = root.join("空");
+    let p = Project::new("空".into(), 240, 150).unwrap();
+    storage::Writer::new(path.clone())
+        .submit(&p, Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let state = p0::screen_state();
+    let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state.clone());
+    let mut h = Harness::builder()
+        .renderer(gpu)
+        .with_size(vec2(1280., 800.))
+        .with_theme(Theme::Light)
+        .with_context_setup(style)
+        .build_ui_state(
+            studio_ui,
+            Studio::new(root.join("config"), root.clone(), Some(state)),
+        );
+    h.state_mut().open(path);
+    wait(&mut h, |s| s.doc.is_some());
+    h.step();
+    click(&mut h, "AIに頼む");
+    click(&mut h, "送るものを選ぶ");
+    click(&mut h, "いつものAIソフトをつなぐ");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/look");
+    fs::create_dir_all(&dir).unwrap();
+    for (w, height) in [(1280., 800.), (860., 600.)] {
+        h.set_size(vec2(w, height));
+        h.step();
+        settle(
+            &mut h,
+            "接続設定をコピー",
+            Rect::from_min_size(Pos2::ZERO, vec2(w, height)),
+            |h| h.get_by_label("接続設定をコピー").rect(),
+        );
+        for label in [
+            "選んだ物だけ",
+            "作品全体",
+            "この作品をつなぐ",
+            "接続設定をコピー",
+        ] {
+            let rect = h.get_by_label(label).rect();
+            assert!(
+                Rect::from_min_size(Pos2::ZERO, vec2(w, height)).contains_rect(rect),
+                "{label}"
+            );
+        }
+        assert!(!doc(&h).outside.connected());
+        drain(&h);
+        h.render()
+            .unwrap()
+            .save(dir.join(format!("connect-{w}.png")))
+            .unwrap();
+    }
 }

@@ -9,6 +9,13 @@ enum Action {
     Bound(usize, Option<Pos2>),
     Restore,
     Past,
+    Ask,
+    Outside,
+    Folder,
+    CopyProject,
+    Export,
+    PlacePhoto,
+    CopyLayer,
     Solo,
     Fit,
     Reset,
@@ -62,6 +69,19 @@ impl Studio {
         add(Open, "作品フォルダを開く", "", "作品を開く open");
         if let Some(d) = &self.doc {
             add(Title, "作品名を変更", "", "改名 rename");
+            add(
+                Outside,
+                "いつものAIソフトをつなぐ",
+                "",
+                "外部からの操作 接続 切断 CLI MCP",
+            );
+            add(Folder, "フォルダを表示", "", "場所");
+            add(CopyProject, "別の場所にコピーを保存", "", "別名");
+            if matches!(d.screen_id(), "canvas" | "scene") {
+                add(Ask, "AIに頼む", "", "依頼 Codex");
+            }
+            add(Export, "書き出す", "", "書き出し PNG 動画");
+            add(PlacePhoto, "画像を配置", "", "写真");
             add(Past, "前の形", "", "履歴 戻す");
             let mut scopes = d.scopes(&ctx);
             // 検索結果にマウスを移しても、開いた場所の操作を選ぶ。
@@ -120,6 +140,12 @@ impl Studio {
             let layers = d.editor.project().layers();
             let l = &layers[i];
             let name = &l.name;
+            if matches!(
+                l.content,
+                theo_core::Content::Raster | theo_core::Content::Vector(_)
+            ) {
+                add(CopyLayer, "選んだレイヤーを複製", "", "層 コピー");
+            }
             add(Add, "レイヤーを追加", "", "新規 layer add");
             if layers.len() > 1 {
                 add(
@@ -231,6 +257,17 @@ impl Studio {
                     }
                     Bound(index, graph) => d.run_key(&self.bindings.rows()[index].id, graph),
                     Restore => d.restore(),
+                    Export => d.export.open = true,
+                    PlacePhoto => d.place_photo(),
+                    CopyLayer => d.duplicate_drawing(false),
+                    Outside => d.outside.open = true,
+                    Ask => d.state.compare.ask.open = true,
+                    CopyProject => self.picker.start(Purpose::Copy, self.projects.clone()),
+                    Folder => {
+                        if let Err(e) = gallery::reveal(&d.path) {
+                            d.error = reason(&e);
+                        }
+                    }
                     Past => d.visit("past"),
                     Solo => d.solo = !d.solo,
                     Fit => d.fit_view(),

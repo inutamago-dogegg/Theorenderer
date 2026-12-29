@@ -176,7 +176,7 @@ impl Doc {
             ui.ctx().request_repaint();
         }
     }
-    pub(super) fn cel_settings(&mut self, ui: &mut Ui) {
+    pub(in crate::ui) fn cel_settings(&mut self, ui: &mut Ui) {
         let p = self.editor.project();
         let i = self.selected_index();
         let layer = &p.layers()[i];
@@ -184,17 +184,6 @@ impl Doc {
         let (w, h) = p.size();
         let dots = layer.dot_size((w, h));
         let linear = matches!(layer.values.get("filter"),Some(Value::Text(s)) if s=="linear");
-        let fps = p.fps.map_or(30., |t| t.seconds());
-        let frame = (p.workspace.time * fps + 1e-8).floor().max(0.) as u64;
-        let end = match layer.values.get("end") {
-            Some(Value::Time(t)) => Some(t.seconds()),
-            _ => None,
-        };
-        let start = match layer.values.get("start") {
-            Some(Value::Time(t)) => Some(t.seconds()),
-            _ => None,
-        };
-        let mut jump = None;
         if let Some((x, y)) = dots {
             ui.horizontal_wrapped(|ui| {
                 ui.label(format!("{x} × {y} px"));
@@ -210,16 +199,41 @@ impl Doc {
                 }
             });
         }
+        let l = &self.editor.project().layers()[self.selected_index()];
+        if l.values.contains_key("text")
+            && l.content == Content::Raster
+            && ui.button("文字を直す").clicked()
+        {
+            self.open_caption(true);
+        }
+        self.caption_window(ui.ctx());
+    }
+
+    pub(in crate::ui) fn cel_time(&mut self, ui: &mut Ui) {
+        let p = self.editor.project();
+        let layer = &p.layers()[self.selected_index()];
+        let uid = layer.uid();
+        let fps = p.fps.map_or(30., |t| t.seconds());
+        let frame = (p.workspace.time * fps + 1e-8).floor().max(0.) as u64;
+        let end = match layer.values.get("end") {
+            Some(Value::Time(t)) => Some(t.seconds()),
+            _ => None,
+        };
+        let start = match layer.values.get("start") {
+            Some(Value::Time(t)) => Some(t.seconds()),
+            _ => None,
+        };
+        let mut jump = None;
         if let Some(t) = start {
-            ui.horizontal_wrapped(|ui| {
+            {
                 if ui.add_enabled(frame > 0, Button::new("前のコマ")).clicked() {
                     jump = Some(frame.saturating_sub(1) as f64 / fps)
                 }
                 if ui.button("次のコマ").clicked() {
                     jump = Some((frame as f64 + 1.) / fps)
                 }
-            });
-            ui.horizontal_wrapped(|ui| {
+            }
+            {
                 if ui.button("描いたコマへ").clicked() {
                     jump = Some(t)
                 }
@@ -239,7 +253,7 @@ impl Doc {
                         )]);
                     }
                 }
-            });
+            }
         }
         if let Some(t) = jump {
             self.state.playing = false;
@@ -250,14 +264,6 @@ impl Doc {
             self.refresh = true;
             ui.ctx().request_repaint();
         }
-        let l = &self.editor.project().layers()[self.selected_index()];
-        if l.values.contains_key("text")
-            && l.content == Content::Raster
-            && ui.button("文字を直す").clicked()
-        {
-            self.open_caption(true);
-        }
-        self.caption_window(ui.ctx());
     }
 
     fn open_caption(&mut self, edit: bool) {
