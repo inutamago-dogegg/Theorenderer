@@ -1238,6 +1238,38 @@ fn drawing_brush_edges() {
 }
 
 #[test]
+fn backspace_between_repeated_letters_preserves_the_last_letters_style() {
+    let mut h = ready();
+    key(&mut h, Key::T);
+    drag(&mut h, Vec2::ZERO, Vec2::ZERO);
+    h.event(Event::Text("日日日".into()));
+    h.step();
+    h.key_press_modifiers(Modifiers::SHIFT, Key::ArrowLeft);
+    h.step();
+    ctrl(&mut h, Key::Enter);
+    h.state_mut()
+        .doc
+        .as_mut()
+        .unwrap()
+        .style_selected_title(36., [0.8, 0.1, 0.1, 1.]);
+    h.step();
+    scroll_click(&mut h, "文字を打ち替える");
+    key(&mut h, Key::ArrowLeft);
+    key(&mut h, Key::Backspace);
+    ctrl(&mut h, Key::Enter);
+    let d = doc(&h);
+    let layer = &d.editor.project().layers()[d.selected_index()];
+    let settings = theo_core::typography::Settings::read(&layer.values).unwrap();
+    assert_eq!(settings.text(), "日日");
+    assert!(
+        settings
+            .spans
+            .iter()
+            .any(|s| s.range == (1..2) && s.style.size == Some(36.))
+    );
+}
+
+#[test]
 fn vertical_title_keeps_the_selected_word_through_insertion_move_and_export() {
     use theo_core::typography::Settings;
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/typography");
