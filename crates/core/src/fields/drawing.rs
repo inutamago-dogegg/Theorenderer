@@ -1,5 +1,7 @@
 use super::*;
+mod sparks;
 pub(super) fn fields(m: &mut Fields) {
+    sparks::register(m);
     add(
         m,
         [

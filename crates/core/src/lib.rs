@@ -1,6 +1,7 @@
 pub mod drawing;
 pub mod placement;
 pub mod region;
+pub mod sparks;
 mod stroke;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
