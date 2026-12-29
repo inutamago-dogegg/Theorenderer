@@ -176,7 +176,18 @@ pub(in crate::ui) fn canvas(d: &mut Doc, ui: &Ui, response: &Response, image: Re
     let base: Vec<_> = ids.iter().map(|&id| Drawing::read(f, id)).collect();
     let active = mode(p, &ids);
     let center = layer_center(p, &base, active);
-    let o = image.center() + center * zoom;
+    let Ok(layer) = p.layer(ids[0]) else {
+        return false;
+    };
+    let Some(map) = render::scene::surface::follow::projection(p, layer) else {
+        return true;
+    };
+    let half = image.size() / (2. * zoom);
+    let xy = map.screen(<[f32; 2]>::from(center + half).map(f64::from));
+    if !map.visible(xy) && d.state.scene.layer_drag.is_none() {
+        return true;
+    }
+    let o = image.min + Vec2::from(xy.map(|v| v as f32)) * zoom;
     let paint = ui.painter_at(response.rect);
     mark(&paint, o);
     let end = o + vec2(54., 0.);
@@ -197,7 +208,10 @@ pub(in crate::ui) fn canvas(d: &mut Doc, ui: &Ui, response: &Response, image: Re
         } else {
             start.distance(end) < 8.
         };
-        if (placing || hit) && base.iter().all(|b| b.scale.x != 0. && b.scale.y != 0.) {
+        if (placing || hit)
+            && map.visible(<[f32; 2]>::from((start - image.min) / zoom).map(f64::from))
+            && base.iter().all(|b| b.scale.x != 0. && b.scale.y != 0.)
+        {
             d.state.scene.layer_drag = Some(LayerDrag {
                 base,
                 center,
@@ -210,7 +224,10 @@ pub(in crate::ui) fn canvas(d: &mut Doc, ui: &Ui, response: &Response, image: Re
         let mut ops = vec![];
         let p = d.displayed();
         if drag.placing {
-            let cursor = (q - image.center()) / zoom;
+            let cursor = Vec2::from(
+                map.local(<[f32; 2]>::from((q - image.min) / zoom).map(f64::from))
+                    .map(|v| v as f32),
+            ) - half;
             let mut target = cursor;
             let mut distance = 7. / zoom;
             let mut snap = |v: Vec2| {
@@ -220,7 +237,7 @@ pub(in crate::ui) fn canvas(d: &mut Doc, ui: &Ui, response: &Response, image: Re
                     target = v;
                 }
             };
-            let half = image.size() / (2. * zoom);
+
             for l in p.layers_in(p.selected_stage()).filter(|l| l.visible) {
                 let b = Drawing::read(f, l.uid());
                 snap(b.origin);

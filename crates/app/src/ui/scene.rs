@@ -1052,7 +1052,13 @@ fn object_names_follow_the_layer_thumbnail_and_leave_room_to_unfold() {
     assert!(name.left() < child.left() && row.right() >= child.right());
 }
 
-pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
+pub(super) fn tree(
+    d: &mut Doc,
+    ui: &mut Ui,
+    row_h: f32,
+    layer_id: u64,
+    mut layer_row: impl FnMut(&mut Doc, &mut Ui, usize, usize),
+) {
     let ids = roots(d);
     let can_group = !ids.is_empty() && ids.iter().all(|x| x.0 == Kind::Object);
 
@@ -1271,52 +1277,19 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
         if !d.state.scene.folded.contains(&id) {
             d.face_row(ui, id);
             let attached: Vec<_> = d
-                .displayed()
-                .layers_in(s)
-                .filter(|l| l.values.get("follow").and_then(Value::id) == Some(id))
-                .map(|l| (l.uid(), l.name.clone()))
+                .editor
+                .project()
+                .layers()
+                .iter()
+                .enumerate()
+                .rev()
+                .filter(|(_, l)| {
+                    l.stage == s && l.values.get("follow").and_then(Value::id) == Some(id)
+                })
+                .map(|(i, _)| i)
                 .collect();
-            for (uid, label) in attached {
-                ui.horizontal(|ui| {
-                    let layer = d
-                        .editor
-                        .project()
-                        .layer(uid)
-                        .ok()
-                        .map(|l| (l.visible, l.fixed));
-                    if let Some((shown, locked)) = layer {
-                        let eye = if shown { "隠す" } else { "表示" };
-                        if doc::layers::icon(
-                            ui,
-                            doc::layers::Icon::Eye(shown),
-                            &format!("『{label}』を{eye}"),
-                            true,
-                        )
-                        .clicked()
-                        {
-                            d.toggle(uid.1);
-                        }
-                        let lock = if locked { "解除" } else { "固定" };
-                        if doc::layers::icon(
-                            ui,
-                            doc::layers::Icon::Lock(locked),
-                            &format!("『{label}』を{lock}"),
-                            true,
-                        )
-                        .clicked()
-                        {
-                            d.apply_ops(vec![Op::Set(uid.at("fixed"), Value::Bool(!locked))]);
-                        }
-                    }
-                    ui.add_space(path.len() as f32 * 10.);
-                    let row =
-                        ui.selectable_label(d.editor.project().workspace.selected == uid.1, label);
-                    if row.clicked() || row.secondary_clicked() {
-                        d.select([uid]);
-                        d.state.screen = Some("canvas");
-                    }
-                    row.context_menu(|ui| d.layer_actions(ui));
-                });
+            for i in attached {
+                layer_row(d, ui, i, path.len());
             }
         }
     }
