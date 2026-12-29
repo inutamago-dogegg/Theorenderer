@@ -2,7 +2,7 @@
 
 [目的](Theorenderer-Purpose.md)から、[今できることと残る仕事](Theorenderer-Feature-List.md)、[画面と文の決まり](Theorenderer-UX.md#見た目と文の決まり)、[判断の所在](Theorenderer-Implementation.md)、[構造](Theorenderer-Architecture.md)、[試験の範囲](../tests/ACCEPTANCE.md)をたどれる。
 
-すべての機能、画面、文言は、軸から考える。軸は [Theorenderer-Purpose.md](Theorenderer-Purpose.md)。機能の一覧は、抜けに気づくための控えで、埋めることを目標にしない。各機能は、絵を作る人のどの瞬間に要るかで、作り方と順番を決める。
+[画面の言葉](Screen-Words.md)は、絵を見ながら次にしたい操作に合わせる。機能の一覧は、抜けに気づくための控えで、埋めることを目標にしない。各機能は、絵を作る人のどの瞬間に要るかで、作り方と順番を決める。
 
 ## 0　順番の見直し
 
@@ -42,7 +42,7 @@
 
 ## 3　残りの仕事
 
-[一覧](Theorenderer-Feature-List.md)の「一部」「まだ」を参照。PSDの分解、粒の描画、計算の棚は内部処理まであり、作品を開いたまま使う入口が残る。
+[一覧](Theorenderer-Feature-List.md)の「一部」「まだ」を参照。作品に残る範囲は各項目のリンク先で、実行の有無は[検証記録](../tests/VALIDATION.md)で確認する。
 
 ## 4　仕上がりの確かめ方
 
