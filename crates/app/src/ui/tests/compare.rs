@@ -372,7 +372,7 @@ fn view_flow() {
         .unwrap()
         .save(shots.join("view-menu.png"))
         .unwrap();
-    click(&mut h, "左右逆 M");
+    click(&mut h, "左右逆");
     h.hover_at(pos2(3., 3.));
     h.step();
     assert!(doc(&h).state.compare.view.mode().active());

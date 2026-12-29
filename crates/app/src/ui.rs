@@ -1281,10 +1281,19 @@ impl Studio {
                     if !d.export.settings_open() && dark_button(ui, d.export.label()).clicked() {
                         d.export.open = true;
                     }
-                    if !matches!(d.screen_id(), "compare" | "past" | "references")
-                        && dark_button(ui, "AIに頼む").clicked()
-                    {
-                        d.state.compare.ask.open = true;
+                    if !matches!(d.screen_id(), "compare" | "past" | "references") {
+                        let open = d.state.compare.ask.open;
+                        let (ink, fill) = if open { (DARK, WHITE) } else { (WHITE, DARK) };
+                        let ask = ui.add(
+                            Button::new(RichText::new("AIに頼む").color(ink))
+                                .fill(fill)
+                                .stroke(Stroke::NONE),
+                        );
+                        #[cfg(feature = "replay")]
+                        replay::mark("AIに頼む", &ask);
+                        if ask.clicked() {
+                            d.state.compare.ask.open = true;
+                        }
                     }
                     d.switch_screen(ui, &REG);
                 });
@@ -1378,13 +1387,8 @@ impl Studio {
                         ui.add_space(10.);
                         ui.visuals_mut().override_text_color = Some(WHITE);
                         outside::arrival(d, ui);
-                        if d.outside.connected()
-                            && ui
-                                .add(outside::status("接続中"))
-                                .on_hover_text("いつものAIソフトをつなぐ")
-                                .clicked()
-                        {
-                            d.outside.open = true;
+                        if d.outside.connected() {
+                            ui.label("接続中");
                         }
                         if d.screen_id() != "references" {
                             motion::toggle(d, ui);

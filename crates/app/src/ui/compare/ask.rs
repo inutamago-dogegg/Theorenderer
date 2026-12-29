@@ -67,6 +67,7 @@ struct Pending {
 pub(in crate::ui) struct Ask {
     notes: Vec<(Object, String)>,
     pub(in crate::ui) open: bool,
+    input_focused: bool,
     pub(in crate::ui) words: String,
     pub(in crate::ui) camera: Option<(Vec2, f32, Vec2)>,
     target: String,
@@ -141,6 +142,15 @@ fn archive_dir(config: &Path, p: &Project) -> PathBuf {
     p.project_id.hash(&mut h);
     config.join("answers").join(format!("{:016x}", h.finish()))
 }
+pub(in crate::ui) fn ask_frame(painter: &Painter, rect: Rect) {
+    let frame = rect.shrink(2.);
+    if frame.is_positive() {
+        for (width, color) in [(3., Color32::BLACK), (1., Color32::WHITE)] {
+            painter.rect_stroke(frame, 0, Stroke::new(width, color), StrokeKind::Middle);
+        }
+    }
+}
+
 pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
     let mut a = std::mem::take(&mut d.state.compare.ask);
     if a.folder.as_os_str().is_empty() {
@@ -170,13 +180,22 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
     }
     if a.open {
         let mut open = true;
-        let width = (ui.available_width() * 0.29).clamp(268., 360.);
-        let area = Panel::right("ask_space")
-            .exact_size(width)
-            .resizable(false)
-            .frame(Frame::NONE)
-            .show(ui, |ui| ui.max_rect())
-            .inner;
+        let mut area = ui.available_rect_before_wrap();
+        if matches!(d.screen_id(), "references" | "compare" | "past") {
+            // 右に編集欄のない画面では、資料や比較の操作を覆わない。
+            area = Panel::right("ask_space")
+                .exact_size((area.width() * 0.29).clamp(268., 360.))
+                .resizable(false)
+                .frame(Frame::NONE)
+                .show(ui, |ui| ui.max_rect())
+                .inner;
+        } else {
+            let width = (area.right() - d.rect.right())
+                .clamp(240., 360.)
+                .min(area.width());
+            area.set_left(area.right() - width);
+        }
+
         Window::new("別の案を頼む")
             .open(&mut open)
             .fixed_rect(area)
@@ -192,6 +211,7 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
     }
     if !a.open {
         a.camera = None;
+        a.input_focused = false;
     }
     d.state.compare.ask = a;
 }

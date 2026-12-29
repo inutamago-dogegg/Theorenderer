@@ -66,8 +66,29 @@ fn ask_landscape(hide_layer: bool) {
     let (tx, rx) = std::sync::mpsc::channel();
     let a = &mut h.state_mut().doc.as_mut().unwrap().state.compare.ask;
     a.fake = Some(Box::new(Fake(rx, hide_layer)));
-    a.words = "夕方の光に合わせて、少し淡くして".into();
+    let canvas = doc(&h).rect;
     click(&mut h, "AIに頼む");
+    assert_eq!(doc(&h).rect, canvas);
+    let words = "夕方の光に合わせて、少し淡くして";
+    h.event(eframe::egui::Event::Text(words.into()));
+    h.step();
+    assert_eq!(doc(&h).state.compare.ask.words, words);
+    h.event(eframe::egui::Event::Ime(ImeEvent::Preedit {
+        text: "そら".into(),
+        active_range_chars: None,
+    }));
+    h.step();
+    assert!(doc(&h).state.compare.ask.words.contains("そら"));
+    key(&mut h, Key::Escape);
+    h.event(eframe::egui::Event::Ime(ImeEvent::Preedit {
+        text: String::new(),
+        active_range_chars: None,
+    }));
+    h.step();
+    assert!(doc(&h).state.compare.ask.open);
+    assert_eq!(doc(&h).state.compare.ask.words, words);
+    let send = h.get_by_label("Codex に頼む").rect();
+    assert!(send.top() >= 0. && send.bottom() <= 800. && send.right() <= 1280.);
     let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/compare");
     fs::create_dir_all(&shots).unwrap();
     let capture = |h: &mut H, name: &str| {
@@ -102,8 +123,11 @@ fn ask_landscape(hide_layer: bool) {
     });
     let previous = doc(&h).selection();
     let before = doc(&h).editor.project().layers().len();
+    click(&mut h, "Close window");
+    assert!(!doc(&h).state.compare.ask.open);
     click(&mut h, "＋ 追加");
     click(&mut h, "レイヤーを追加");
+    click(&mut h, "依頼を見る");
     assert_eq!(doc(&h).editor.project().layers().len(), before + 1);
     let added = doc(&h).selection();
     assert_ne!(added, previous);

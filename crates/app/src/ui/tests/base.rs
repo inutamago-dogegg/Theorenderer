@@ -101,6 +101,28 @@ fn feature_registration() {
 }
 
 #[test]
+fn reopen_layers_after_loading_an_empty_layout_in_a_narrow_window() {
+    let mut h = ready();
+    h.set_size(vec2(860., 600.));
+    let mut project = doc(&h).editor.project().clone();
+    let empty = egui_dock::DockState::<doc::Tab>::new(Vec::new());
+    project.workspace.layout = serde_json::json!({"dock": empty});
+    h.state_mut().doc = Some(Doc::new(root(), project, false));
+    h.step();
+    let tab = doc::Tab::Layers;
+    let path = doc(&h).dock.find_tab(&tab).unwrap();
+    h.state_mut().doc.as_mut().unwrap().dock.remove_tab(path);
+    h.step();
+    command(&mut h, "レイヤーを表示");
+    assert!(doc(&h).layer_rows_rect.is_positive());
+    assert!(
+        doc(&h)
+            .layer_rows_rect
+            .contains(h.get_by_label("レイヤー1").rect().center())
+    );
+}
+
+#[test]
 fn unavailable_pane_keeps_its_place() {
     let mut h = ready();
     let d = h.state_mut().doc.as_mut().unwrap();
