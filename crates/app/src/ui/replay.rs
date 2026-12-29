@@ -123,6 +123,7 @@ pub(super) struct Run {
     settled: (f32, u32),
     aim: Option<Rect>,
     files: Vec<PathBuf>,
+    played: Vec<Instant>,
     width: f32,
     done: bool,
     #[cfg(windows)]
@@ -204,6 +205,7 @@ impl Run {
             settled: (0., 0),
             aim: None,
             files: vec![],
+            played: vec![],
             width: 0.,
             done: false,
             #[cfg(windows)]
@@ -383,6 +385,14 @@ impl Run {
         };
         if matches!(self.phase.as_str(), "motion" | "references") {
             motion::listen(c);
+        }
+        if self.phase == "motion" {
+            if s.doc.as_ref().is_some_and(|d| d.state.playing) {
+                self.played.push(Instant::now());
+            } else if !self.played.is_empty() {
+                fs::write(self.path("pace"), motion::pace(&self.played)).unwrap();
+                self.played.clear();
+            }
         }
         if matches!(step, Close)
             && let Some(b) = &mut self.play

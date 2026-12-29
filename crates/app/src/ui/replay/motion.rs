@@ -71,6 +71,31 @@ fn kinds(d: &Doc, test: fn(&Content) -> bool) -> usize {
     let p = d.editor.project();
     p.layers().iter().filter(|l| test(&l.content)).count()
 }
+fn keys(d: &Doc) -> usize {
+    let p = d.editor.project();
+    p.items(Kind::Object)
+        .map(|b| p.keys(&b.id.at("position.y")).len())
+        .sum()
+}
+/// 空、立体の筆跡、HDRを重ねた絵を再生した時の、コマの間隔。
+pub(super) fn pace(times: &[Instant]) -> String {
+    let mut gaps: Vec<_> = times
+        .windows(2)
+        .map(|t| (t[1] - t[0]).as_secs_f64() * 1000.)
+        .collect();
+    gaps.sort_by(f64::total_cmp);
+    let at = |k: f64| {
+        gaps.get((gaps.len() as f64 * k) as usize)
+            .copied()
+            .unwrap_or(0.)
+    };
+    format!(
+        "再生 {}コマ 中央値{:.1}ms 95%{:.1}ms",
+        gaps.len(),
+        at(0.5),
+        at(0.95)
+    )
+}
 
 pub(super) fn steps(steps: &mut Vec<Step>) {
     new_work(steps);
@@ -135,9 +160,18 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
         Tap("印を付ける"),
         Press(Key::Enter),
         Shot("mark"),
+        Tap("効果"),
+        Tap("高さをここから記録"),
+        Check("最初のキー", |d| keys(d) == 1),
+    ]);
+    steps.extend([Press(Key::ArrowRight); 20]);
+    steps.extend([
+        Pull("高さ", 14.),
+        Check("球を持ち上げる", |d| keys(d) == 2),
+        Press(Key::Home),
         Tap("再生"),
         Check("再生", |d| {
-            d.state.playing && d.editor.project().workspace.time > 0.5
+            d.state.playing && d.editor.project().workspace.time > 2.
         }),
         Tap("停止"),
         Tap("前の印"),

@@ -179,6 +179,7 @@ async function run(root,env,feature){
   required.push(...(feature==='scene'?['scene-20-sphere','scene-21-orbit','scene-27-turn','scene-32-return','scene-33-night','scene-35-stars']:
    ['drawing-23-sunset','drawing-24-reeds','drawing-28-leaves','drawing-31-bank','drawing-34-birds','drawing-36-ripples']));
  }
+ if(feature==='motion') console.log(fs.readFileSync(path.join(root,'motion-pace'),'utf8'));
  for(const shot of required){
   if(!fs.existsSync(path.join(root,shot+'.png'))) throw Error('missing '+shot);
  }
