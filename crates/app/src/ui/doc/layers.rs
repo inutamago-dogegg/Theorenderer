@@ -696,7 +696,7 @@ impl Doc {
                 self.new_paint_layer(false);
             }
             let add = ui
-                .small_button("▼")
+                .add(Button::new("▼").small().frame_when_inactive(false))
                 .accessible_name("追加するレイヤーを選ぶ")
                 .on_hover_text("追加するレイヤーを選ぶ");
             #[cfg(feature = "replay")]
@@ -716,7 +716,7 @@ impl Doc {
             }
             self.layer_shortcuts(ui);
             let more = ui
-                .button("…")
+                .add(Button::new("…").frame_when_inactive(false))
                 .accessible_name("選択したレイヤーを編集")
                 .on_hover_text("選択したレイヤーを編集");
             Popup::menu(&more)

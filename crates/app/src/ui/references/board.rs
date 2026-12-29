@@ -182,7 +182,7 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui, below: boo
         .response
         .on_hover_text("ドラッグで囲む　クリックで色を拾う　ホイールで拡大　右ドラッグで移動");
         ui.separator();
-        let _words = ui.toggle_value(&mut s.writing, "メモを書く");
+        let _words = crate::ui::widgets::switch(ui, &mut s.writing, "メモを書く");
         #[cfg(feature = "replay")]
         replay::mark("メモを書く", &_words);
         if !s.writing {
@@ -231,7 +231,7 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui, below: boo
         if s.writing && below { 178. } else { 10. } + if f.duration > 0. { 124. } else { 0. };
     if s.compare == 2 {
         ui.horizontal(|ui| {
-            ui.toggle_value(&mut s.hide_overlay, "資料を隠す");
+            crate::ui::widgets::switch(ui, &mut s.hide_overlay, "資料を隠す");
             let opacity = s.opacity.get_or_insert(135);
             let mut percent = f32::from(*opacity) * 100. / 255.;
             if ui

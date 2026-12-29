@@ -201,6 +201,9 @@ impl Side {
                     }
                 });
                 if let Ok(edges) = &v.boundaries {
+                    if !edges.is_empty() {
+                        ui.label("色の違い");
+                    }
                     for e in edges.iter().take(5) {
                         ui.horizontal(|ui| {
                             let [a, b] = e.pair.map(|i| {
@@ -212,26 +215,21 @@ impl Side {
                             left.max.x = pair.center().x;
                             ui.painter().rect_filled(pair, 0., b);
                             ui.painter().rect_filled(left, 0., a);
-                            ui.label("似た色");
+                            // 測った長さだけを塗り、つまみに見える点は置かない。
+                            let delta = e.delta.clamp(0., 1.);
                             let (track, response) = ui.allocate_exact_size(
-                                vec2((ui.available_width() - 42.).max(12.), 12.),
+                                vec2((ui.available_width() - 42.).max(12.), 10.),
                                 Sense::hover(),
                             );
-                            let x = track.left() + track.width() * e.delta.clamp(0., 1.);
-                            ui.painter().hline(
-                                track.x_range(),
-                                track.center().y,
-                                (2., ui.visuals().text_color()),
-                            );
-                            ui.painter().circle_filled(
-                                pos2(x, track.center().y),
-                                4.,
-                                ui.visuals().text_color(),
-                            );
+                            let mut bar = track;
+                            bar.max.x = track.left() + (track.width() * delta).max(1.);
+                            let ink = ui.visuals().text_color();
+                            ui.painter().rect_filled(track, 0, ink.gamma_multiply(0.12));
+                            ui.painter().rect_filled(bar, 0, ink);
                             let label =
                                 format!("色 {} と色 {} の違い", e.pair[0] + 1, e.pair[1] + 1);
                             response.accessible_name(label.clone()).on_hover_text(label);
-                            ui.label("違う色");
+                            ui.label(format!("{:.0}%", delta * 100.));
                         });
                     }
                 }

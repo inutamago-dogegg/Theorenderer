@@ -430,7 +430,7 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
         .accessible_name("動きを追加")
         .on_hover_text("動きを追加");
         ui.separator();
-        if ui.add(Button::new("キーとポーズ").frame(false)).clicked() {
+        if ui.add(Button::new("キーとポーズ")).clicked() {
             d.state.motion.beats = true;
             d.state.motion.graph = 0;
         }

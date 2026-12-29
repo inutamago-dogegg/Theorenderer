@@ -456,7 +456,7 @@ pub(super) fn results(d: &mut Doc, s: &mut State, ui: &mut Ui) {
             }
             if study.tab == 2 {
                 for (j, label) in ["三分割", "対角線", "目立つ部分"].iter().enumerate() {
-                    if ui.toggle_value(&mut out.left.guides[j], *label).changed()
+                    if crate::ui::widgets::switch(ui, &mut out.left.guides[j], label).changed()
                         && let Some(right) = &mut out.right
                     {
                         right.guides = out.left.guides;

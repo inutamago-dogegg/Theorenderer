@@ -369,7 +369,7 @@ fn look_find_commands_and_recover_from_errors() {
     wait(&mut h, |s| s.doc.as_ref().unwrap().failed);
     both(&mut h, "save-error");
     drop(lock);
-    click(&mut h, "もう一度");
+    click(&mut h, "もう一度保存");
     idle(&mut h);
     assert_eq!(storage::open(&path).unwrap(), *doc(&h).editor.project());
 }

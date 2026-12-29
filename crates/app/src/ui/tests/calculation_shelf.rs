@@ -295,7 +295,7 @@ fn whole_picture_shelf_to_png() {
             h.step();
         }
         reveal(&mut h, "効果を写す", bounds);
-        for label in ["残した式", "効果を写す", "効果を貼る"] {
+        for label in ["残した式を使う", "効果を写す", "効果を貼る"] {
             assert!(bounds.contains_rect(h.get_by_label(label).rect()));
         }
         drain(&h);
@@ -306,7 +306,7 @@ fn whole_picture_shelf_to_png() {
         if suffix == "narrow" {
             continue;
         }
-        h.get_by_label("残した式").click();
+        h.get_by_label("残した式を使う").click();
         h.step();
         reveal(&mut h, &name, bounds);
         h.get_by_label(&name).click();

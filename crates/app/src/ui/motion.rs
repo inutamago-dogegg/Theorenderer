@@ -456,7 +456,14 @@ fn diamond(d: &mut Doc, ui: &mut Ui, row: &Row) {
         "ここから記録"
     };
     let b = ui
-        .button(RichText::new(if on { "◆" } else { "◇" }).color(if on { RED } else { DARK }))
+        .add(
+            Button::new(RichText::new(if on { "◆" } else { "◇" }).color(if on {
+                RED
+            } else {
+                DARK
+            }))
+            .frame_when_inactive(false),
+        )
         .on_hover_text(label);
     b.widget_info(|| {
         WidgetInfo::labeled(
@@ -699,7 +706,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
         });
 }
 fn motion_toggle(ui: &mut Ui, active: &mut bool, label: &str) -> bool {
-    ui.toggle_value(active, label).clicked()
+    crate::ui::widgets::switch(ui, active, label).clicked()
 }
 
 fn settings(d: &mut Doc, ui: &mut Ui) {
