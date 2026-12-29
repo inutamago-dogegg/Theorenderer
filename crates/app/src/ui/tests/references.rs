@@ -3192,7 +3192,7 @@ fn references_three_cels_sampling_and_export_png() {
     assert!(png.into_raw() == expected);
 }
 
-struct ProcessReply;
+struct ProcessReply(Arc<image::RgbaImage>);
 
 impl theo_assist::Provider for ProcessReply {
     fn run(
@@ -3207,15 +3207,21 @@ impl theo_assist::Provider for ProcessReply {
         let frame = image::load_from_memory(&request.images()[0])
             .unwrap()
             .into_rgba8();
-        assert_eq!(frame.dimensions(), (640, 360));
+        assert_eq!(frame.dimensions(), (64, 48));
+        assert_eq!(&frame, self.0.as_ref());
         assert_eq!(request.marks().len(), 1);
         let answer = theo_assist::Answer {
             thread: None,
             text: serde_json::json!({"edits":[
                 {"op":"set","target":"m1","field":"visible","seconds":null,
                     "value":["輪郭を隠す","境目が淡い","線を隠した","","false"]},
-                {"op":"set","target":"m1","field":"opacity","seconds":null,
-                    "value":["影を薄くする","影が淡い","光を重ねた","不透明度を下げる","153"]},
+                {"op":"set","target":"m1","field":"edits","seconds":null,
+                    "value":["影を薄くする","影が淡い","光を重ねた","不透明度を下げる",serde_json::json!([
+                        {"op":"set","target":"m1","field":"opacity","value":153,"seconds":null},
+                        {"op":"set","target":"m1","field":"name","value":"影","seconds":null},
+                        {"op":"add","target":"m1","field":"Effect","value":"モノクロ","seconds":null},
+                        {"op":"add","target":"m1","field":"Text","value":"{\"text\":\"光\"}","seconds":null}
+                    ]).to_string()]},
                 {"op":"set","target":"m1","field":"","seconds":null,
                     "value":["波を散らす","波が不規則","粒を散らした","",""]}
             ]})
@@ -3231,7 +3237,9 @@ fn reference_steps_skip_to_shadow_compare_undo_reopen_and_export_png() {
     let mut p = Project::new("夕暮れ".into(), 320, 200).unwrap();
     p.white = true;
     let mut h = picture_window(&p);
-    pasted(&mut h);
+    let movie = root().join("色面.mp4");
+    fs::write(&movie, include_bytes!("../../../../media/fixtures/gap.mp4")).unwrap();
+    add_path(&mut h, &movie);
     click(&mut h, "作品に戻る");
     key(&mut h, Key::B);
     drawing::drag(&mut h, vec2(-50., 0.), vec2(50., 0.));
@@ -3240,7 +3248,23 @@ fn reference_steps_skip_to_shadow_compare_undo_reopen_and_export_png() {
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().state.references.loaded()
     });
-    h.state_mut().doc.as_mut().unwrap().state.compare.ask.fake = Some(Box::new(ProcessReply));
+    click(&mut h, "次のコマ");
+    at(&mut h, 0.1);
+    wait(&mut h, |s| {
+        let d = s.doc.as_ref().unwrap();
+        d.state
+            .references
+            .preview_pixels(d.editor.project())
+            .is_some()
+    });
+    let frame = doc(&h)
+        .state
+        .references
+        .preview_pixels(doc(&h).editor.project())
+        .unwrap()
+        .clone();
+    h.state_mut().doc.as_mut().unwrap().state.compare.ask.fake =
+        Some(Box::new(ProcessReply(frame)));
     click(&mut h, "AIに頼む");
     scroll_click(&mut h, "今の資料を確認する");
     wait(&mut h, |s| {
@@ -3291,7 +3315,7 @@ fn reference_steps_skip_to_shadow_compare_undo_reopen_and_export_png() {
     for (w, height) in [(860., 600.), (1280., 800.)] {
         h.set_size(vec2(w, height));
         h.hover_at(pos2(2., 2.));
-        h.step();
+        h.run_steps(3);
         let bounds = Rect::from_min_size(Pos2::ZERO, vec2(w, height));
         settle(&mut h, "この手順を試す", bounds, |h| {
             h.get_by_label("この手順を試す").rect()
@@ -3305,13 +3329,33 @@ fn reference_steps_skip_to_shadow_compare_undo_reopen_and_export_png() {
     }
     click(&mut h, "この手順を試す");
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 255);
+    assert_eq!(doc(&h).editor.project().items(Kind::Variant).count(), 1);
+    assert_eq!(doc(&h).editor.project().layers().len(), 1);
     click(&mut h, "本編と並べる");
     wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
     click(&mut h, "すべて採用");
     let layer = &doc(&h).editor.project().layers()[0];
     assert!(layer.visible);
     assert_eq!(layer.opacity, 153);
+    assert_eq!(layer.name, "影");
+    assert_eq!(doc(&h).editor.project().layers().len(), 2);
+    assert_eq!(
+        doc(&h)
+            .editor
+            .project()
+            .items(Kind::EffectUse)
+            .next()
+            .unwrap()
+            .link("layer"),
+        Some(layer.uid())
+    );
     ctrl(&mut h, Key::Z);
+    assert_eq!(doc(&h).editor.project().layers().len(), 1);
+    assert_eq!(
+        doc(&h).editor.project().layers()[0].name,
+        p.layers()[0].name
+    );
+    assert_eq!(doc(&h).editor.project().items(Kind::EffectUse).count(), 0);
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 255);
     ctrl(&mut h, Key::Y);
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 153);
@@ -3329,9 +3373,12 @@ fn reference_steps_skip_to_shadow_compare_undo_reopen_and_export_png() {
     });
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 153);
     click(&mut h, "AIに頼む");
+    assert_eq!(doc(&h).editor.project().layers().len(), 2);
+    assert_eq!(doc(&h).editor.project().items(Kind::EffectUse).count(), 1);
     click(&mut h, "1　輪郭を隠す");
     h.get_by_label("この手順を試す");
     click(&mut h, "2　影を薄くする");
+    assert!(h.query_by_label("この手順を試す").is_none());
     click(&mut h, "この手順だけ頼み直す");
     let words = &doc(&h).state.compare.ask.words;
     assert!(words.contains("影を薄くする") && !words.contains("輪郭を隠す"));
