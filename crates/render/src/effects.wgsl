@@ -1,15 +1,16 @@
-struct Params { w:u32,h:u32,stride:u32,kind:u32,strength:f32,time:f32,masked:u32,pad:u32 }
+struct Params { w:u32,h:u32,stride:u32,kind:u32,strength:f32,time:f32,masked:u32,pad:u32,origin:vec2u,end:vec2u }
 @group(0) @binding(0) var<uniform> p:Params;
 @group(0) @binding(1) var<storage,read> src:array<u32>;
 @group(0) @binding(2) var<storage,read_write> dst:array<u32>;
 @group(0) @binding(3) var<storage,read> coverage:array<u32>;
+@group(0) @binding(4) var<storage,read> aperture:array<u32>;
 fn indexAt(q:vec2i)->u32 {
  let pos=vec2u(clamp(q,vec2i(0),vec2i(i32(p.w)-1,i32(p.h)-1)));
  return pos.y*p.stride+pos.x;
 }
 fn pixel(q:vec2i)->vec4f{return unpack4x8unorm(src[indexAt(q)]);}
 fn maskAt(q:vec2i)->f32{
- if p.masked==0u{return 1.;}
+ if p.masked!=1u{return 1.;}
  return pow(unpack4x8unorm(coverage[indexAt(q)]).r,2.2);
 }
 fn lum(c:vec3f)->f32{return dot(c,vec3f(.28,.6,.12));}
@@ -17,9 +18,15 @@ fn toLinear(c:vec3f)->vec3f{return select(pow((c+.055)/1.055,vec3f(2.4)),c/12.92
 fn encode(c:vec3f)->vec3f{return select(1.055*pow(c,vec3f(1./2.4))-.055,12.92*c,c<=vec3f(.0031308));}
 fn noise(q:vec2f)->f32{return fract(sin(dot(q,vec2f(12.9898,78.233)))*43758.5453);}
 @compute @workgroup_size(8,8)
-fn main(@builtin(global_invocation_id) gid:vec3u){
- if gid.x>=p.w || gid.y>=p.h{return;}
+fn main(@builtin(global_invocation_id) local:vec3u){
+ let gid=local+vec3u(p.origin,0u);
+ if any(gid.xy>=p.end){return;}
  let q=vec2i(gid.xy);
+ var window=1.;
+ if p.masked==2u{
+   window=unpack4x8unorm(aperture[indexAt(q)]).a;
+   if window==0.{dst[indexAt(q)]=src[indexAt(q)];return;}
+ }
  let uv=vec2f(q)/vec2f(f32(p.w),f32(p.h));
  let t=p.time;
  let v=pixel(q);
@@ -60,13 +67,20 @@ fn main(@builtin(global_invocation_id) gid:vec3u){
  case 12u:{let r=uv*2.-1.;let n=vec3f(r,sqrt(max(0.,1.-dot(r,r))));let ray=reflect(vec3f(0,0,-1),n);b=pixel(vec2i((ray.xy*.5+.5)*vec2f(f32(p.w),f32(p.h)))).rgb;}
  case 13u:{b=c+edge*vec3f(1,.49,.1);}
  case 14u:{b=round(c*4.)*.25;}
- case 15u:{b=mix(vec3f(.04,.09,.24),vec3f(1,.61,.24),l);}
+ case 15u,28u:{b=mix(vec3f(.04,.09,.24),vec3f(1,.61,.24),l);}
+ case 27u:{
+ let shift=vec2i(round(vec2f(9.*sin(f32(q.y)*.17+t*3.+.8),3.*cos(f32(q.x)*.09+t*2.))));
+ let s=pixel(q+shift);
+ alpha=mix(v.a,s.a,amount);
+ b=mix(c*v.a,s.rgb*s.a,amount)/max(alpha,.00001);
+ amount=1.;
+ }
  case 16u:{b=c*select(1.,.46,q.y%4==0);}
  case 17u:{b=(.5+.5*cos(6.283185*(vec3f(0,.33,.67)+uv.x+uv.y+t)))*(.4+l);}
  case 18u:{b=c*(1.+.42*sin(6.283185*t+2.*uv.y));}
  case 19u:{b=1.-c;}
  case 20u:{b=pixel(q/9*9+4).rgb;}
- case 21u,24u:{
+ case 21u,24u,26u:{
  var sum=vec3f(0);var total=0.;var opacity=0.;
  for(var j=-3;j<=3;j++){for(var k=-3;k<=3;k++){
  let pos=q+vec2i(j,k)*select(1,4,p.kind==21u);
@@ -84,7 +98,7 @@ fn main(@builtin(global_invocation_id) gid:vec3u){
  b=encode((toLinear(c)*v.a+halo)/max(alpha,.00001));
  amount=1.;
  }
- }else if p.masked==0u{
+ }else if p.masked!=1u{
  let a=mix(v.a,opacity/total,amount);
  if a>0.{
  b=encode(mix(toLinear(c)*v.a,sum/total,amount)/a);
@@ -97,5 +111,11 @@ fn main(@builtin(global_invocation_id) gid:vec3u){
  case 25u:{b=c+(noise(vec2f(q)+floor(t*24.))-.5)*.16;}
  default:{}
  }
- dst[indexAt(q)]=pack4x8unorm(vec4f(mix(c,clamp(b,vec3f(0),vec3f(1)),amount),alpha));
+ var rgb=mix(c,clamp(b,vec3f(0),vec3f(1)),amount);
+ if window<1.{
+ let opacity=mix(v.a,alpha,window);
+ rgb=mix(c*v.a,rgb*alpha,window)/max(opacity,.00001);
+ alpha=opacity;
+ }
+ dst[indexAt(q)]=pack4x8unorm(vec4f(rgb,alpha));
 }

@@ -86,7 +86,7 @@ fn transparent_sequence_gap_retime_repaint_save_and_export() {
     assert!(d.editor.project().layer(uid).is_err());
     d.editor.redo();
     d.changed();
-    click(&mut h, "時間");
+    click(&mut h, "タイムライン");
     let band = doc(&h).state.motion.exposure.unwrap();
     let edge = band.right_center();
     let end = edge + vec2(band.width(), 0.);

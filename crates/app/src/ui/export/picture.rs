@@ -22,6 +22,7 @@ pub(super) struct Picture {
 fn worker() -> mpsc::Sender<FrameRequest> {
     let (send, requests) = mpsc::channel::<FrameRequest>();
     std::thread::spawn(move || {
+        theo_core::priority::background();
         let Ok(renderer) = render::Renderer::new() else {
             return;
         };

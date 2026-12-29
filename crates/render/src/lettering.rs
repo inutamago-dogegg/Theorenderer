@@ -136,12 +136,23 @@ pub fn encode(path: &std::path::Path, w: u32, h: u32, rgba: &[u8]) -> std::io::R
     }
     result
 }
-fn paint(input: &Input, g: &mut Gpu, texture: &wgpu::Texture) -> crate::Result<()> {
+pub(crate) fn paint(input: &Input, g: &mut Gpu, texture: &wgpu::Texture) -> crate::Result<()> {
     let (w, h) = input.project.size();
     let v = resolved(input);
     let mut out = image::RgbaImage::new(w, h);
     if input.layer.unwrap().content == Content::Text {
-        letters(&mut out, &v);
+        let id = input.layer.unwrap().uid();
+        if let Some(node) = theo_core::placement::generator(input.frame, id)
+            && let Some(unit) = theo_core::placement::text_unit(input.frame, node)
+        {
+            let settings = theo_core::typography::Settings::read(&v).map_err(|_| {
+                std::io::Error::other("文字を並べられません。本文を短くしてください")
+            })?;
+            let shapes = typeset::arranged(input.project, input.frame, node, unit, &v, &settings);
+            finish(&mut out, &v, shapes, num(&v, "size", 58.) as f32);
+        } else {
+            letters(&mut out, &v);
+        }
     } else if let Some(file) = asset(input, &v) {
         let cache = g.store(|_| (String::new(), image::RgbaImage::default()));
         if cache.0 != file.sha256() {
@@ -304,6 +315,7 @@ pub fn fallback() -> &'static str {
 #[derive(Default)]
 struct Path {
     keep_horizontal: bool,
+    opacity: Option<f32>,
     start: [f32; 2],
     last: [f32; 2],
     edges: Vec<([f32; 2], [f32; 2])>,
@@ -411,7 +423,7 @@ fn glyph(out: &mut image::RgbaImage, path: &Path, g: Glyph, radius: f32) {
     }
 }
 mod typeset;
-pub use typeset::letter_boxes;
+pub use typeset::{letter_boxes, letter_positions};
 fn letters(out: &mut image::RgbaImage, v: &Values) {
     if !text(v, "typesetting").is_empty()
         && let Ok(settings) = theo_core::typography::Settings::read(v)
@@ -523,7 +535,7 @@ fn finish(out: &mut image::RgbaImage, v: &Values, shapes: Vec<(Path, Glyph)>, si
         for (path, g) in &shapes {
             let mut shadow = *g;
             shadow.p = shadow.p.map(|a| a + size * 0.07);
-            shadow.ink = [0, 0, 0, 140];
+            shadow.ink = [0, 0, 0, (140. * path.opacity.unwrap_or(1.)).round() as u8];
             glyph(out, path, shadow, 0.);
         }
     }
@@ -534,7 +546,11 @@ fn finish(out: &mut image::RgbaImage, v: &Values, shapes: Vec<(Path, Glyph)>, si
                 out,
                 path,
                 Glyph {
-                    ink: color(v, "outline"),
+                    ink: {
+                        let mut ink = color(v, "outline");
+                        ink[3] = (f32::from(ink[3]) * path.opacity.unwrap_or(1.)).round() as u8;
+                        ink
+                    },
                     ..*g
                 },
                 stroke,

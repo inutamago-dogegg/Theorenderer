@@ -51,20 +51,10 @@ pub(super) fn render_sheet(p: &Project, times: &[f64]) -> Option<Shot> {
     let mut writer = encoder.write_header().ok()?;
     writer.write_image_data(&pixels).ok()?;
     writer.finish().ok()?;
-    let caption = format!(
-        "キーのある{}コマから{}コマ　左上から順に{}秒",
-        times.len(),
-        frames.len(),
-        frames
-            .iter()
-            .map(|t| format!("{t:.3}"))
-            .collect::<Vec<_>>()
-            .join("、")
-    );
     Some((
         bytes,
         ColorImage::from_rgba_unmultiplied([width, height], &pixels),
-        caption,
+        frames,
     ))
 }
 
