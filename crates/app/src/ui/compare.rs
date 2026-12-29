@@ -156,7 +156,6 @@ fn show(d: &mut Doc, ui: &mut Ui) {
     Frame::new().inner_margin(10).show(ui, |ui| s.draw(d, ui));
     d.state.compare = s;
 }
-const PIN: &str = "印を付ける";
 const COPY: &str = "写しを作る";
 pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
     if matches!(d.screen_id(), "canvas" | "scene" | "compare" | "references") {
