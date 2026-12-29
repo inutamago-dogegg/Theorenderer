@@ -37,6 +37,23 @@ pub const NAMES: [&str; 31] = [
     "色を調整",
 ];
 pub const PAINT: usize = NAMES.len();
+/// 広がりを選べる効果。
+pub fn spreads(k: usize) -> bool {
+    matches!(k, 21 | 24)
+}
+fn spread(f: &Frame, i: &Item, k: usize) -> f32 {
+    // 広がりを持たない古い作品は、作った時の見た目のまま描く。
+    if !i.values.contains_key("spread") {
+        return if k == 21 { 12. } else { 3. };
+    }
+    f.values
+        .get(&i.id.at("spread"))
+        .map(|v| &v.value)
+        .or_else(|| i.values.get("spread"))
+        .and_then(|v| v.number().ok())
+        .unwrap_or(12.)
+        .clamp(1., 128.) as f32
+}
 pub fn supports(owner: Id, k: usize) -> bool {
     match k {
         ADJUST.. => true,
@@ -314,8 +331,9 @@ fn process_region(
         if window.is_none() && (26..=28).contains(&k) {
             continue;
         }
+        let item = i.project.item(current).map_err(Error::other)?;
         let grade = if k == ADJUST {
-            adjustments(i.frame, i.project.item(current).map_err(Error::other)?)
+            adjustments(i.frame, item)
         } else {
             [0.; 5]
         };
@@ -384,11 +402,29 @@ fn process_region(
                 }
             }
         }
-        let passes = if k == 8 { history.len() } else { 1 };
-        for n in 0..passes {
-            let (aux, amount) = history
-                .get(n)
-                .map_or((mask.unwrap_or(&src), a), |(b, v)| (b, *v));
+        let wide = spread(i.frame, item, k);
+        // 広がる効果は、集めた色を横、縦の順にぼかしてから、最後に一度だけ重ねる。
+        let mut runs: Vec<(u32, f32)> = match k {
+            8 => history.iter().map(|h| (8, h.1)).collect(),
+            _ => vec![(k as u32, a)],
+        };
+        if spreads(k) {
+            runs.splice(0..0, [(if k == 21 { 40 } else { 41 }, a), (42, a)]);
+        }
+        let mut gathered: Option<Buffer> = None;
+        for (n, (kind, amount)) in runs.into_iter().enumerate() {
+            let input = gathered.as_ref().filter(|_| kind == 42).unwrap_or(&src);
+            let shape = mask.unwrap_or(&src);
+            let aux = match (&gathered, history.get(n)) {
+                (Some(done), _) if mask.is_none() || window.is_some() => done,
+                (_, Some((old, _))) => old,
+                _ => shape,
+            };
+            let aperture = match (&window, &gathered) {
+                (Some(region), _) => region.mask,
+                (None, Some(done)) => done,
+                _ => &src,
+            };
             let dst = scratch(g, src.size());
             let mut bounds = [0, 0, w, h];
             if let Some(region) = &window
@@ -413,7 +449,7 @@ fn process_region(
                 w,
                 h,
                 stride,
-                k as u32,
+                kind,
                 amount.to_bits(),
                 (i.frame.time.seconds() as f32).to_bits(),
                 if window.is_some() {
@@ -421,7 +457,7 @@ fn process_region(
                 } else {
                     mask.is_some() as u32
                 },
-                0,
+                wide.to_bits(),
                 bounds[0],
                 bounds[1],
                 bounds[2],
@@ -440,13 +476,7 @@ fn process_region(
                 contents: bytemuck::cast_slice(&data),
                 usage: BufferUsages::UNIFORM,
             });
-            let entries = [
-                &params,
-                &src,
-                &dst,
-                aux,
-                window.as_ref().map_or(&src, |region| region.mask),
-            ];
+            let entries = [&params, input, &dst, aux, aperture];
             let group = g.device.create_bind_group(&BindGroupDescriptor {
                 label: None,
                 layout: &pipe.get_bind_group_layout(0),
@@ -465,7 +495,11 @@ fn process_region(
                     1,
                 );
             }
-            src = dst;
+            if kind >= 40 {
+                gathered = Some(dst);
+            } else {
+                src = dst;
+            }
         }
     }
     Ok(src)
@@ -531,9 +565,19 @@ fn bloom_keeps_the_color_of_the_light() {
         Op::Create(Item::new(usage, Some(FIRST)).with("effect", Value::Ref(Some(def)))),
     ])
     .unwrap();
-    let pixels = Renderer::new().unwrap().frame(e.project(), 0.).unwrap();
-    let center = (32 * 64 + 32) * 4;
-    assert_eq!(pixels[center..center + 3], [255, 241, 200]);
+    let renderer = Renderer::new().unwrap();
+    let mut far = vec![];
+    for spread in [4., 30.] {
+        e.manual(vec![Op::Set(usage.at("spread"), Value::Number(spread))])
+            .unwrap();
+        let pixels = renderer.frame(e.project(), 0.).unwrap();
+        let at = |x: usize| &pixels[(32 * 64 + x) * 4..][..4];
+        assert_eq!(at(32)[..3], [255, 241, 200]);
+        far.push(at(60)[3]);
+    }
+    // 広げると、離れた所まで光が届く。
+    assert_eq!(far[0], 0);
+    assert!(far[1] > 20);
 }
 
 #[test]
