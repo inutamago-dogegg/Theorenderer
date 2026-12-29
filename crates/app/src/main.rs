@@ -1,4 +1,5 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod launch;
 mod ui;
 use std::{env, fs::File, io::Write, path::Path, process::ExitCode};
 
