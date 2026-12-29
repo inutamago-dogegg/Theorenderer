@@ -5,6 +5,7 @@ fn select_saved() -> H {
     let mut h = ready();
     h.set_size(vec2(860., 600.));
     h.run_steps(3);
+    click(&mut h, "試験");
     click(&mut h, "前の形");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().past.labels() == Some(vec![])

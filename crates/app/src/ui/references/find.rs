@@ -125,7 +125,40 @@ fn choices(ui: &mut Ui, name: &str, current: &mut &'static str, values: &[&'stat
     ui.horizontal_wrapped(|ui| {
         ui.label(name);
         for &v in values {
-            if ui.selectable_label(*current == v, v).clicked() {
+            let response = if name == "好み" {
+                ui.selectable_label(
+                    *current == v,
+                    match v {
+                        "好き" => "★",
+                        "苦手" => "×",
+                        _ => "○",
+                    },
+                )
+            } else {
+                let rgb = match v {
+                    "赤" => [218, 66, 53],
+                    "橙" => [241, 140, 38],
+                    "黄" => [243, 219, 66],
+                    "緑" => [62, 166, 98],
+                    "水色" => [88, 201, 230],
+                    "青" => [62, 98, 209],
+                    "紫" => [156, 87, 195],
+                    "暗い" => [0; 3],
+                    "明るい" => [255; 3],
+                    _ => [128; 3],
+                };
+                let [r, g, b] = rgb;
+                let (rect, res) = ui.allocate_exact_size(vec2(21., 22.), Sense::click());
+                ui.painter()
+                    .rect_filled(rect, 0., Color32::from_rgb(r, g, b));
+                if *current == v {
+                    ui.painter()
+                        .rect_stroke(rect, 0., (2., RED), StrokeKind::Inside);
+                }
+                res
+            };
+            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, v));
+            if response.on_hover_text(v).clicked() {
                 *current = if *current == v { "" } else { v };
             }
         }
@@ -202,18 +235,34 @@ impl Search {
     }
 
     pub(super) fn words(&mut self, ui: &mut Ui) {
-        let field = ui.add(
-            TextEdit::singleline(&mut self.words)
-                .hint_text("名前・言葉・ツール・非表示")
-                .desired_width(f32::INFINITY),
-        );
-        ui.ctx()
-            .accesskit_node_builder(field.id, |n| n.set_label("資料を探す"));
-        field.on_hover_text(
-            "作品名、作者、出所、分類、言葉、ツール名で検索。隠した資料は「非表示」で探せます。",
-        );
+        ui.horizontal(|ui| {
+            let field = ui.add(
+                TextEdit::singleline(&mut self.words)
+                    .hint_text("資料を探す")
+                    .desired_width((ui.available_width() - 60.).max(50.)),
+            );
+            ui.ctx()
+                .accesskit_node_builder(field.id, |n| n.set_label("資料を探す"));
+            let filter = ui.menu_button("絞る", |ui| {
+                choices(
+                    ui,
+                    "色",
+                    &mut self.hue,
+                    &["赤", "橙", "黄", "緑", "水色", "青", "紫", "無彩色"],
+                );
+                choices(ui, "明るさ", &mut self.light, &["暗い", "中間", "明るい"]);
+                choices(
+                    ui,
+                    "好み",
+                    &mut self.preference,
+                    &["好き", "苦手", "未入力"],
+                );
+            });
+            ui.ctx().accesskit_node_builder(filter.response.id, |n| {
+                n.set_label("色・明るさ・好みで絞る")
+            });
+        });
     }
-
     pub(super) fn controls(&mut self, ui: &mut Ui, p: &Project) -> Option<KeyId> {
         if let Some((id, opposite)) = self.anchor {
             if let Ok(n) = p.item(id) {
@@ -244,22 +293,6 @@ impl Search {
                 self.anchor = None;
             }
         }
-        ui.collapsing("色・明るさ・好みで絞る", |ui| {
-            choices(
-                ui,
-                "色",
-                &mut self.hue,
-                &["赤", "橙", "黄", "緑", "水色", "青", "紫", "無彩色"],
-            );
-            choices(ui, "明るさ", &mut self.light, &["暗い", "中間", "明るい"]);
-            choices(
-                ui,
-                "好み",
-                &mut self.preference,
-                &["好き", "苦手", "未入力"],
-            );
-            ui.weak("採った色や、記録した配色・光の値から探します。");
-        });
         let filters = [self.hue, self.light, self.preference]
             .into_iter()
             .filter(|v| !v.is_empty())

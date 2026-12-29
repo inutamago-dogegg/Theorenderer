@@ -237,14 +237,14 @@ pub(super) fn show(d: &mut Doc, ctx: &egui::Context, dir: &Path) {
     let p = d.editor.project();
     let mut open = true;
     let width = (ctx.content_rect().width() - 48.).clamp(100., 360.);
-    let window = egui::Window::new("外部からの操作")
+    let window = egui::Window::new("いつものAIソフトをつなぐ")
         .open(&mut open)
         .collapsible(false)
         // 中身の大きさに合わせ、題の帯の幅と下の空きをそろえる。
         .auto_sized()
-        // 開いたボタンのある設定欄の左に出し、上の「‹ 作品一覧」や道具を隠さない。
+        // 右端の依頼欄に寄せる。
         .pivot(egui::Align2::RIGHT_TOP)
-        .default_pos(ctx.content_rect().right_top() + egui::vec2(-280., 96.));
+        .default_pos(ctx.content_rect().right_top() + egui::vec2(-12., 86.));
     let height = (ctx.content_rect().height() - 150.).max(80.);
     window.show(ctx, |ui| {
         ui.set_width(width);
@@ -275,7 +275,7 @@ pub(super) fn show(d: &mut Doc, ctx: &egui::Context, dir: &Path) {
                     ui.radio_value(&mut panel.whole, false, "選んだ物だけ");
                     ui.radio_value(&mut panel.whole, true, "作品全体");
                     ui.checkbox(&mut panel.allow, "案を置くことも許す");
-                    if ui.button("この作品をつなぐ").clicked() {
+                    if super::primary(ui, "この作品をつなぐ").clicked() {
                         match Session::connect(dir, p, ctx.clone()) {
                             Ok(s) => {
                                 panel.session = Some(s);
@@ -286,7 +286,13 @@ pub(super) fn show(d: &mut Doc, ctx: &egui::Context, dir: &Path) {
                     }
                 }
                 ui.separator();
-                if ui.button("接続設定をコピー").clicked() {
+                if ui
+                    .button("接続設定をコピー")
+                    .on_hover_text(
+                        "初回だけ、AIソフトのMCPサーバー設定で、このアプリの欄に貼り付けます。",
+                    )
+                    .clicked()
+                {
                     if let Some(exe) = env::current_exe()
                         .ok()
                         .and_then(|p| p.into_os_string().into_string().ok())
@@ -299,7 +305,7 @@ pub(super) fn show(d: &mut Doc, ctx: &egui::Context, dir: &Path) {
                                 .into();
                     }
                 }
-                ui.label("初回だけ、AIソフトのMCPサーバー設定で、このアプリの欄に貼り付けます。");
+
                 if !panel.notice.is_empty() {
                     ui.label(&panel.notice);
                 }
@@ -421,7 +427,9 @@ impl Tool for Reader<'_> {
     fn message(error: &Error) -> String {
         match error {
             // 作品を開いていても、つないでいなければここへ来る。
-            Error::AppRequired => "アプリで作品を開き、「外部からの操作」でつないでください",
+            Error::AppRequired => {
+                "アプリで作品を開き、「いつものAIソフトをつなぐ」でつないでください"
+            }
             Error::Invalid { .. } => "入力を確認してください",
             Error::Unknown { .. } => "操作がありません",
             Error::Stale { .. } => "作品が変更されています",

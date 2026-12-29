@@ -102,6 +102,7 @@ pub(super) struct Doc {
     pub checkpoint: Project,
     pub continued: bool,
     pub failed: bool,
+    pub save_failure: Option<(Mode, String)>,
     pub conflict: bool,
     pub status: String,
     pub refresh: bool,
@@ -198,6 +199,7 @@ impl Doc {
             checkpoint: p.clone(),
             continued: recovered,
             failed: false,
+            save_failure: None,
             outside: Default::default(),
             status: String::new(),
             editor: Editor::new(p),
@@ -499,6 +501,7 @@ impl Doc {
                         || self.error == storage::clips::PENDING_MESSAGE
                     {
                         self.error.clear();
+                        self.save_failure = None;
                     }
                     if let Some(p) = checkpoint {
                         self.checkpoint = p.clone();
@@ -510,11 +513,7 @@ impl Doc {
                     if matches!(mode, Mode::Save | Mode::Create) {
                         self.saved_at = stamp(&self.path);
                     }
-                    self.status = if *mode == Mode::Save {
-                        format!("最終保存　{}", self.saved_at)
-                    } else {
-                        String::new()
-                    };
+                    self.status.clear();
                 }
                 Err(e) => {
                     let title = &self.editor.project().name;
@@ -548,6 +547,17 @@ impl Doc {
                             }
                         )
                     };
+                    let retry = if *mode == Mode::Recovery
+                        && self
+                            .save_failure
+                            .as_ref()
+                            .is_some_and(|(m, _)| *m == Mode::Save)
+                    {
+                        Mode::Save
+                    } else {
+                        *mode
+                    };
+                    self.save_failure = Some((retry, self.error.clone()));
                     if *mode == Mode::Save && self.continued && !self.conflict {
                         self.needs_write = true
                     }
@@ -718,13 +728,13 @@ impl Doc {
             && (split.fraction - self.auto_height).abs() < f32::EPSILON
         {
             self.auto_height = if self.screen_id() == "scene" && !scene::selected(self).is_empty() {
-                // タブ、余白、境目に加え、描画設定、追加、不透明度、計算の高さを取る。
-                // 一覧の高さは行単位で切り捨てるため、文字が高い環境でも5行分を先に残す。
+                // タブ、余白、境目に加え、追加、不透明度、計算の高さを取る。
+                // 文字が高い環境でも一覧の六行分を先に残す。
                 let line = ui
                     .text_style_height(&TextStyle::Body)
                     .max(ui.text_style_height(&TextStyle::Button))
                     .ceil();
-                let layers = 5. * 28. + 4. * (line + 2.).max(22.) + 56.;
+                let layers = 6. * 28. + 3. * (line + 2.).max(22.) + 56.;
                 // 時間を開いたときは、設定タブと分類の下に操作できる一行を残す。
                 let height = split.rect.height().max(1.);
                 let settings = if self.state.motion.open { 124. } else { 0. };
@@ -805,18 +815,9 @@ impl Doc {
                 }
             }
             ui.separator();
-            if !matches!(self.screen_id(), "compare" | "past") {
-                let ask = ui.button("AIに頼む");
-                #[cfg(feature = "replay")]
-                replay::mark("AIに頼む", &ask);
-                if ask.clicked() {
-                    self.state.compare.ask.open = true;
-                }
+            if matches!(self.screen_id(), "compare" | "past") {
+                self.state.compare.view.menu(ui, self.state.motion.open);
             }
-            if matches!(self.screen_id(), "canvas" | "scene") {
-                scene::add_menu(self, ui);
-            }
-            self.state.compare.view.menu(ui, self.state.motion.open);
             if self.screen_id() == "past" {
                 if ui
                     .button("全体を表示")
@@ -831,14 +832,6 @@ impl Doc {
             if self.screen_id() == "compare" {
                 self.state.compare.toolbar(ui);
                 return;
-            }
-            if !self.state.compare.view.mode().small()
-                && ui
-                    .button("全体を表示")
-                    .on_hover_text(bindings::label(ui.ctx(), "fit"))
-                    .clicked()
-            {
-                self.fit()
             }
             if self.screen_id() == "scene" {
                 scene::toolbar(self, ui);
@@ -989,6 +982,20 @@ impl Doc {
         {
             painter.image(id, image, mode.uv(), Color32::WHITE);
         }
+        if asking
+            && (self.state.compare.ask.whole
+                || self
+                    .selection()
+                    .iter()
+                    .all(|id| id.0 == theo_core::Kind::Layer))
+        {
+            painter.rect_stroke(
+                image.expand(2.),
+                0,
+                Stroke::new(1., WHITE),
+                StrokeKind::Outside,
+            );
+        }
         let source = mode.point(image, pos);
         if !self.hand
             && self.letter_input(
@@ -1135,6 +1142,8 @@ impl Doc {
         }
     }
     fn settings(&mut self, ui: &mut Ui) {
+        self.part_settings(ui);
+        self.cel_settings(ui);
         if ui.button("外部からの操作").clicked() {
             self.outside.open = true;
         }
@@ -1262,8 +1271,9 @@ fn tool_slider(ui: &mut Ui, slider: Slider<'_>) -> Response {
     // egui はレールとつまみに共通の背景色を使う。変更をスライダー内に限る。
     let original = ui.style().clone();
     let visuals = ui.visuals_mut();
-    visuals.widgets.inactive.bg_fill = Color32::from_gray(22);
-    visuals.slider_trailing_fill = true;
+    visuals.widgets.inactive.bg_fill = Color32::from_gray(80);
+    visuals.slider_trailing_fill = false;
+    ui.spacing_mut().interact_size.y = 18.;
     let response = ui.add(slider);
     ui.set_style(original);
     response
@@ -1342,13 +1352,49 @@ pub(super) fn register(r: &mut Registry) {
     });
     r.pane(Tab::Layers, "レイヤー", |d, ui| {
         Frame::new().inner_margin(5).show(ui, |ui| {
-            d.drawing_settings(ui);
             d.layers(ui);
         });
     });
 }
 impl Doc {
+    fn view_actions(&mut self, ui: &mut Ui) {
+        let full = bindings::hint(ui.ctx(), "全画面 ", "solo");
+        if icon(ui, Icon::Full, "全画面", true)
+            .on_hover_text(full)
+            .clicked()
+        {
+            self.solo = true;
+        }
+        let fit = bindings::hint(ui.ctx(), "全体を表示 ", "fit");
+        if !self.state.compare.view.mode().small()
+            && icon(ui, Icon::Fit, "全体を表示", true)
+                .on_hover_text(fit)
+                .clicked()
+        {
+            self.fit();
+        }
+        self.pane_menu(ui);
+        self.state.compare.view.menu(ui, self.state.motion.open);
+        scene::add_menu(self, ui);
+    }
     fn screen(&mut self, ui: &mut Ui) {
+        if !self.solo && matches!(self.screen_id(), "canvas" | "scene") {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 3.;
+                ui.spacing_mut().button_padding.x = 3.;
+                let scene = self.screen_id() == "scene";
+                if scene {
+                    scene::view_switch(self, ui);
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.available_width() < 290. {
+                        ui.menu_button("…", |ui| self.view_actions(ui));
+                    } else {
+                        self.view_actions(ui);
+                    }
+                });
+            });
+        }
         if self.screen_id() == "scene" && self.state.compare.view.mode().active() {
             self.canvas(ui);
             return;
@@ -1419,17 +1465,15 @@ impl Doc {
                         false
                     };
                     let response = ui
-                        .add_sized(
-                            [ui.available_width().min(55.), row],
-                            Button::new("")
-                                .fill(if active {
-                                    RED
-                                } else {
-                                    Color32::from_rgb(66, 66, 63)
-                                })
-                                .stroke(Stroke::new(1., Color32::from_gray(32))),
-                        )
+                        .add_sized([ui.available_width().min(55.), row], Button::new(""))
                         .on_hover_text(&label);
+                    if active {
+                        ui.painter().vline(
+                            response.rect.left() + 1.,
+                            response.rect.y_range(),
+                            Stroke::new(2., RED),
+                        );
+                    }
                     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
                     let c = response.rect.center();
                     let painter = ui.painter();

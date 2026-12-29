@@ -53,6 +53,9 @@ fn harbor(name: &str, i: usize) -> Project {
 fn capture(h: &mut H, name: &str) {
     h.hover_at(pos2(4., 4.));
     h.step();
+    if matches!(name, "still" | "movie" | "done" | "export-error") {
+        wait(h, |s| s.doc.as_ref().unwrap().export.picture_ready());
+    }
     let _ = h.run_ok();
     drain(h);
     let image = h.render().unwrap();
@@ -100,7 +103,7 @@ fn look_find_and_resume_a_picture() {
             .with_size(size)
             .build_ui_state(studio_ui, app);
         capture(&mut h, "empty");
-        h.state_mut().new_dialog();
+        click(&mut h, "新しい作品");
         wait(&mut h, |s| s.form.pending.is_none());
         capture(&mut h, "new");
         key(&mut h, Key::Escape);
@@ -146,12 +149,14 @@ fn look_export_a_picture() {
     click(&mut h, "今の一枚（PNG）");
     fs::write(&dest, []).unwrap();
     click(&mut h, "一枚を書き出す");
+    assert!(!dest.is_dir());
     both(&mut h, "export-error");
-    fs::remove_file(dest).unwrap();
+    fs::remove_file(&dest).unwrap();
     click(&mut h, "一枚を書き出す");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().export.label() == "書き出し完了"
     });
+    assert!(dest.join("作品-001/000000.png").is_file());
     both(&mut h, "done");
     h.state_mut()
         .doc
@@ -229,16 +234,22 @@ fn look_find_commands_and_recover_from_errors() {
     h.state_mut().doc.as_mut().unwrap().error.clear();
     h.state_mut().doc.as_mut().unwrap().edit(Edit::Opacity(225));
     idle(&mut h);
+    let path = doc(&h).path.clone();
     let lock = fs::File::options()
         .write(true)
-        .open(doc(&h).path.join(".write.lock"))
+        .open(path.join(".write.lock"))
         .unwrap();
     lock.lock().unwrap();
     ctrl(&mut h, Key::S);
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().error.contains("保存できません")
     });
+    wait(&mut h, |s| s.doc.as_ref().unwrap().failed);
     both(&mut h, "save-error");
+    drop(lock);
+    click(&mut h, "保存を再試行");
+    idle(&mut h);
+    assert_eq!(storage::open(&path).unwrap(), *doc(&h).editor.project());
 }
 
 #[test]

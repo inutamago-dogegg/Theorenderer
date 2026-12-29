@@ -9,6 +9,7 @@ use std::{
 #[derive(Default)]
 pub(super) struct Progress {
     stop: AtomicBool,
+    first: std::sync::OnceLock<ColorImage>,
     done: AtomicU32,
     encoded: AtomicU32,
 }
@@ -99,6 +100,9 @@ impl Job {
                     .unwrap_or_else(|_| Err(io::Error::other("書き出しが止まりました。"))),
             );
         }
+    }
+    pub fn first(&self) -> Option<&ColorImage> {
+        self.progress.first.get()
     }
     pub fn status(&self) -> (u32, bool) {
         let n = self.progress.done.load(Relaxed);
@@ -193,6 +197,19 @@ impl Plan {
             let pixels = resize(pixels, self.p.size(), size)?;
             progress.check()?;
             save_png(&path(i), size, &pixels)?;
+            if i == 0 {
+                let scale = 96. / size.0.max(size.1) as f32;
+                let (w, h) = (
+                    (size.0 as f32 * scale).max(1.) as u32,
+                    (size.1 as f32 * scale).max(1.) as u32,
+                );
+                if let Ok(bytes) = resize(pixels, size, (w, h)) {
+                    let _ = progress.first.set(ColorImage::from_rgba_unmultiplied(
+                        [w as usize, h as usize],
+                        &bytes,
+                    ));
+                }
+            }
             if i >= first {
                 progress.done.store(i + 1, Relaxed);
             }
@@ -223,7 +240,7 @@ impl Plan {
 }
 
 // 半透明の輪郭に透明画素の色が混ざらないよう、補間の間だけαを掛ける。
-fn resize(bytes: Vec<u8>, from: (u32, u32), to: (u32, u32)) -> io::Result<Vec<u8>> {
+pub(super) fn resize(bytes: Vec<u8>, from: (u32, u32), to: (u32, u32)) -> io::Result<Vec<u8>> {
     if from == to {
         return Ok(bytes);
     }

@@ -957,14 +957,7 @@ fn one_picture_roundtrip() {
         let decoded = theo_media::frame_at(&movie, t, &Default::default()).unwrap();
         assert_eq!(decoded.pixels.dimensions(), (w, height_px));
         // MP4の圧縮による色のずれを許し、動きが止まった動画や順序の逆転を検出する。
-        let error_for = |picture: &Vec<u8>| {
-            decoded
-                .pixels
-                .pixels()
-                .zip(picture.as_chunks::<4>().0)
-                .map(|(a, b)| (0..3).map(|c| u64::from(a[c].abs_diff(b[c]))).sum::<u64>())
-                .sum::<u64>()
-        };
+        let error_for = |picture: &Vec<u8>| rgb_error(&decoded.pixels, picture);
         let errors = pictures.each_ref().map(error_for);
         if i == 3 {
             assert!(
@@ -1012,4 +1005,12 @@ fn one_picture_roundtrip() {
     );
     let count = ((6.2 - start) * 30. - 1e-9).ceil() as u32;
     h.get_by_label(&format!("終わりの時刻を含めず {count} 枚"));
+}
+
+pub(super) fn rgb_error(decoded: &image::RgbaImage, picture: &[u8]) -> u64 {
+    decoded
+        .pixels()
+        .zip(picture.as_chunks::<4>().0)
+        .map(|(a, b)| (0..3).map(|c| u64::from(a[c].abs_diff(b[c]))).sum::<u64>())
+        .sum::<u64>()
 }
