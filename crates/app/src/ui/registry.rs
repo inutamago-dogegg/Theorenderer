@@ -867,6 +867,8 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
             "%"
         } else if compact {
             ""
+        } else if row.field.name == "fog" {
+            " /m"
         } else {
             row.field.unit
         })
@@ -878,9 +880,7 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     } else if ratio {
         drag = drag.custom_formatter(|v, _| format!("{:.0}", v * 100.));
     } else if row.field.name == "fog" {
-        drag = drag
-            .suffix(" /m")
-            .custom_formatter(|v, _| format!("{v:.3}"));
+        drag = drag.custom_formatter(|v, _| format!("{v:.3}"));
     } else if opacity {
         drag = drag.custom_formatter(|v, _| format!("{:.0}", v * 100. / 255.));
     }
