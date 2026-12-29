@@ -1,5 +1,4 @@
 use super::*;
-use crate::ui::widgets::Choices as _;
 use theo_core::{SIDE, Tiles};
 
 fn frame_end(start: f64, length: u32, fps: f64) -> f64 {

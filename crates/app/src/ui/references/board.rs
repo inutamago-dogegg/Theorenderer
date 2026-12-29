@@ -1,5 +1,4 @@
 use super::*;
-use crate::ui::widgets::Choices as _;
 fn fit(area: Rect, size: Vec2) -> Rect {
     Rect::from_center_size(
         area.center(),

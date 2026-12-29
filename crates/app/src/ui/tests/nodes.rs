@@ -336,7 +336,10 @@ fn nodes_function_and_fade() {
         h.run_steps(4);
         let first = h.state().editor.project().layers()[0].name.clone();
         for label in ["値", "効果", "見出し", &format!("層　{first}")] {
-            h.get_by_label(label).click();
+            h.query_all_by_label(label)
+                .find(|n| n.accesskit_node().role() != eframe::egui::accesskit::Role::SpinButton)
+                .unwrap()
+                .click();
             h.run_steps(5);
         }
         assert_eq!(

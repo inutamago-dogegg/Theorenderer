@@ -1,5 +1,4 @@
 use super::*;
-use crate::ui::widgets::Choices as _;
 use theo_core::{Content, Frame, formula};
 pub(super) const KEYS: [&str; 4] = ["motion", "geometry", "material", "composite"];
 #[derive(Default)]

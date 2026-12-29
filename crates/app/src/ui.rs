@@ -43,6 +43,7 @@ pub(crate) mod outside;
 mod preview;
 mod references;
 mod scene;
+mod sparks;
 mod title;
 use doc::Doc;
 use folder::{Picker, Purpose};
@@ -1229,17 +1230,20 @@ impl Studio {
             d.state.scene.prepare(&g.renderer);
         }
         d.view_refresh(ui);
+        d.spark_refresh(ui.ctx());
         if d.refresh {
             #[cfg(all(feature = "replay", not(feature = "brush-plain")))]
             let _composition = replay::brush::timer(1);
             let mut texture = d.texture;
             let p = d.displayed();
-            let preview = d.opacity.map(|v| p.preview_opacity(v));
+            let preview = d
+                .spark_trial()
+                .or_else(|| d.opacity.map(|v| p.preview_opacity(v)));
             let mut retry = false;
             if let Some(g) = &self.gpu {
                 match g.image(
                     preview.as_ref().unwrap_or(p),
-                    d.screen_id() == "scene" && d.previewing(),
+                    (d.screen_id() == "scene" && d.previewing()) || d.state.sparks.draft,
                     &mut texture,
                 ) {
                     Ok(false) => {

@@ -192,7 +192,8 @@ impl Doc {
         let p = self.editor.project();
         let zoom = image.width() * scale / p.size().0 as f32;
         let clip = image.intersect(painter.clip_rect());
-        if p.layers().iter().any(geo::moving)
+        if p.layers().iter().any(theo_core::sparks::enabled)
+            || p.layers().iter().any(geo::moving)
             || p.items(Kind::Paint).next().is_some()
             || self.previewing()
             || zoom <= 1.001
@@ -243,7 +244,7 @@ impl Doc {
 }
 
 impl Doc {
-    fn draw_tool(&mut self, mode: &'static str) {
+    pub(super) fn draw_tool(&mut self, mode: &'static str) {
         self.tool(Key::B);
         self.state.drawing.mode = mode;
     }
@@ -429,6 +430,7 @@ impl Doc {
             self.add_drawing_layer(!is_vec);
             ui.close();
         }
+        self.spark_menu(ui);
         self.place_photo_button(ui);
         self.part_add(ui);
         self.cel_add(ui);
@@ -458,6 +460,18 @@ impl Doc {
 
         let delete =
             (self.editor.project().layers().len() > 1).then(|| format!("『{}』を削除", layer.name));
+        if let Some(source) = layer
+            .extra
+            .get("psdSource")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            && let Some(group) = layer.extra.get("psdGroup").and_then(|v| v.as_u64())
+            && ui.button("読み直す").clicked()
+        {
+            self.import_psd(PathBuf::from(source), Some(group));
+            ui.close();
+            return;
+        }
         if raster || is_vec {
             if ui.button("複製").clicked() {
                 self.duplicate_drawing(false);
