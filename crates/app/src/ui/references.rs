@@ -1192,13 +1192,9 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                             ui.colored_label(Color32::from_rgb(r, g, b), "■");
                         }
                         ui.add(
-                            Button::new(RichText::new(label).size(if expanded {
-                                15.
-                            } else {
-                                13.
-                            }))
-                            .selected(s.draft.source == Some(n.id))
-                            .wrap(),
+                            Button::new(label)
+                                .selected(s.draft.source == Some(n.id))
+                                .wrap(),
                         )
                     })
                     .inner;

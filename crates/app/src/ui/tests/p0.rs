@@ -1515,6 +1515,14 @@ fn narrow_tools_and_header() {
         drag(&mut h, start, start + vec2(45., 0.));
         let expanded = doc(&h).rect;
         assert!(expanded.left() > original.left() + 30.);
+        let brush = h.get_by_label("ブラシ").rect();
+        let dropper = h.get_by_label("スポイト").rect();
+        assert!(brush.width() >= 24. && dropper.width() >= 24.);
+        assert!(!brush.intersects(dropper));
+        if expanded.left() >= 106. {
+            assert_eq!(brush.top(), dropper.top());
+            assert!(brush.right() <= dropper.left());
+        }
         let from = expanded.left_center() - vec2(3., 0.);
         drag(&mut h, from, from - vec2(90., 0.));
         println!(

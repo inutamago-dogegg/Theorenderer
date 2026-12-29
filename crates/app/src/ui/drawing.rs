@@ -124,6 +124,14 @@ fn group(l: &Layer) -> Option<&Value> {
         .get("drawing_group")
         .filter(|v| matches!(v,Value::Text(s) if !s.is_empty()))
 }
+fn line_width(ui: &mut Ui, width: &mut f64) -> bool {
+    ui.add(crate::ui::widgets::number(
+        "線幅",
+        DragValue::new(width).prefix("線幅 ").range(0.0..=300.),
+    ))
+    .changed()
+}
+
 fn vector(l: &Layer) -> Option<&Vec<Line>> {
     if let Content::Vector(v) = &l.content {
         Some(v)
@@ -544,6 +552,37 @@ impl Doc {
         }
         false
     }
+    pub(super) fn line_controls(&mut self, ui: &mut Ui) {
+        let Some((_, id)) = self.state.drawing.selected else {
+            return;
+        };
+        let layer = &self.editor.project().layers()[self.selected_index()];
+        let Some(lines) = vector(layer) else { return };
+        let Some(n) = lines.iter().position(|l| l.id == id) else {
+            return;
+        };
+        let line = &lines[n];
+        if line.style.cut || line.style.unite || line.points.is_empty() {
+            return;
+        }
+        ui.label("線");
+        let mut color = line.ink.color;
+        let ink = ui.color_edit_button_srgba_unmultiplied(&mut color);
+        ink.widget_info(|| WidgetInfo::labeled(Role::Button, true, "線の色"));
+        let mut width = line.points[0].width;
+        let resized = line_width(ui, &mut width);
+        if resized || color != line.ink.color {
+            let mut next = lines.clone();
+            next[n].ink.color = color;
+            if resized {
+                for point in &mut next[n].points {
+                    point.width = width;
+                }
+            }
+            self.save_lines(next);
+        }
+    }
+
     fn shape_settings(&mut self, ui: &mut Ui, id: u64) {
         let Some((layer_id, line_id)) = self.state.drawing.selected else {
             return;
@@ -644,18 +683,12 @@ impl Doc {
         if !l.style.cut && !l.style.unite {
             ui.horizontal_wrapped(|ui| {
                 let mut width = l.points[0].width;
-                if ui
-                    .add(crate::ui::widgets::number(
-                        "線幅",
-                        DragValue::new(&mut width).prefix("線幅 ").range(0.0..=300.),
-                    ))
-                    .changed()
-                {
+                if line_width(ui, &mut width) {
                     for pt in &mut l.points {
                         pt.width = width
                     }
                 }
-                ui.checkbox(&mut l.style.square, "四角い筆で描く");
+                ui.checkbox(&mut l.style.square, "四角い筆先");
                 if l.closed {
                     let mut fill = l.fill.is_some();
                     let filled = ui.checkbox(&mut fill, "塗り");
@@ -675,14 +708,14 @@ impl Doc {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(label);
                     ui.color_edit_button_srgba_unmultiplied(c);
-                    if ui.button("描画色に").clicked() {
+                    if ui.button("描画色を使う").clicked() {
                         c[..3].copy_from_slice(&brush)
                     }
                     if ui
                         .add(
                             TextEdit::singleline(name)
-                                .desired_width(70.)
-                                .hint_text("色の名前"),
+                                .desired_width(96.)
+                                .hint_text("共有する色名"),
                         )
                         .changed()
                         && let Some(v) = palette.get(name)

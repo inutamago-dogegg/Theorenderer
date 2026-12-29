@@ -1270,6 +1270,19 @@ fn motion_beat_drag_screen() {
 }
 
 #[test]
+fn dragging_frame_number_moves_the_picture_in_whole_frames() {
+    let mut h = ready();
+    click(&mut h, "時間");
+    let seconds = h.get_by_label("現在の時刻").rect();
+    let frame = h.get_by_label("現在のコマ").rect();
+    assert!(seconds.right() <= frame.left());
+    assert_eq!(seconds.height(), frame.height());
+    drag(&mut h, frame.center(), frame.center() + vec2(12., 0.));
+    let frames = doc(&h).editor.project().workspace.time * 30.;
+    assert!(frames > 0. && (frames.round() - frames).abs() < 1e-8);
+}
+
+#[test]
 fn end_matches_the_last_exported_frame() {
     let mut h = ready();
     let d = h.state_mut().doc.as_mut().unwrap();

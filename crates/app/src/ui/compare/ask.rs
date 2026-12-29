@@ -203,9 +203,11 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
             .open(&mut open)
             .fixed_rect(area)
             .constrain_to(area)
-            .collapsible(false)
-            .vscroll(true)
-            .show(ui.ctx(), |ui| a.form(d, ui));
+            .title_bar(false)
+            .frame(Frame::new().fill(PANEL))
+            .show(ui.ctx(), |ui| {
+                crate::ui::widgets::overlay_pane(ui, "別の案を頼む", |ui| a.form(d, ui))
+            });
         a.open &= open;
         if !a.open {
             a.picture = Default::default();

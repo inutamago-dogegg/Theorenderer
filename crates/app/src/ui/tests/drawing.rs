@@ -20,6 +20,33 @@ fn count(h: &H) -> usize {
     lines.len()
 }
 #[test]
+fn toolbar_changes_selected_outline_without_changing_next_brush() {
+    let mut h = ready();
+    key(&mut h, Key::O);
+    drag(&mut h, vec2(-24., -24.), vec2(24., 24.));
+    let width = |h: &H| {
+        let Content::Vector(lines) = &doc(h).editor.project().layers()[0].content else {
+            panic!()
+        };
+        lines[0].points[0].width
+    };
+    let before = width(&h);
+    let brush = doc(&h).editor.project().workspace.brush.diameter;
+    let color = h.get_by_label("線の色").rect();
+    let field = h
+        .query_all_by_label("線幅")
+        .map(|n| n.rect())
+        .find(|r| r.y_range().contains(color.center().y))
+        .unwrap();
+    assert!(color.right() <= field.left());
+    assert!(field.right() <= h.get_by_label("選択を解除").rect().left());
+    let start = field.center() - doc(&h).rect.center();
+    drag(&mut h, start, start + vec2(15., 0.));
+    assert!(width(&h) > before);
+    assert_eq!(doc(&h).editor.project().workspace.brush.diameter, brush);
+}
+
+#[test]
 fn first_circle_uses_the_only_row_and_undo_restores_the_blank() {
     let mut h = ready();
     let blank = doc(&h).editor.project().layers().to_vec();
