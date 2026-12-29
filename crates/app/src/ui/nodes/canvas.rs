@@ -543,7 +543,7 @@ fn pasted_calculation_still_reads_the_renamed_number() {
         placement::number(f, a, "out")
     );
 }
-fn copy_selected(selected: &Set<KeyId>, p: &Project) -> Vec<Item> {
+pub(super) fn copy_selected(selected: &Set<KeyId>, p: &Project) -> Vec<Item> {
     p.items(K::Node)
         .filter(|n| selected.contains(&n.id))
         .chain(p.items(K::Wire).filter(|w| {

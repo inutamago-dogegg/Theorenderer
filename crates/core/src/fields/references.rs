@@ -29,7 +29,7 @@ pub(super) fn fields(m: &mut Fields) {
                 Reference,
                 "type",
                 "種類",
-                Type::Choice(&["image", "video", "sequence", "gif"]),
+                Type::Choice(&["image", "video", "sequence", "gif", "web"]),
             ),
             field(Reference, "order", "並び順", Type::Int),
             field(Reference, "fps", "毎秒のコマ数", Type::Number)
@@ -40,6 +40,7 @@ pub(super) fn fields(m: &mut Fields) {
             text(Reference, "readability", "見やすさ"),
             text(Reference, "author", "作者"),
             text(Reference, "source", "取得元"),
+            text(Reference, "insight", "どこが効くか"),
             text(Reference, "version", "版"),
             link(Note, "reference", "資料", Reference),
             text(Note, "version", "版"),

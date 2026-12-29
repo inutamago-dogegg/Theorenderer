@@ -1,4 +1,4 @@
-# 気に入った式を別の絵でも使う（D05、動作確認待ち）
+# 気に入った式を別の絵でも使う（D05）
 
 色や模様の位置だけを変えて、別の絵にも合うか試したい。数式ノードの「今の絵で HLSL を試す」を開き、作例か「式を開く」で選んだ関数を直す。入力が止まると試し描きを更新する。誤りがあれば直前の絵を残し、行番号を示す。下書きはアプリを閉じると消える。
 
@@ -23,6 +23,12 @@ imageAt と behind は同じ入力画像を読み、位置が外なら端の値�
 
 ## DXC の配布確認
 
-[Microsoft の v1.10.2611](https://github.com/microsoft/DirectXShaderCompiler/releases/tag/v1.10.2611) を tests/dxc.mjs が dxc_2026_11_26.zip の SHA-256 c3a3a2ae487b80907671eb2b141749a875fe316f50de228d1bf20eb96374f113 で固定している。開発時は target/dxc/bin/x64/dxc.exe を探す。Windows は cs_6_0 の DXIL、それ以外は SPIR-V を wgpu に渡す。製品では実行ファイルの隣の dxc/bin/x64/dxc.exe または dxc/bin/dxc を探す。
+変換には Microsoft DirectX Shader Compiler(DXC)を使う。`node tests/dxc.mjs` が、Windows では [v1.10.2611](https://github.com/microsoft/DirectXShaderCompiler/releases/tag/v1.10.2611)、Linux では [v1.9.2602](https://github.com/microsoft/DirectXShaderCompiler/releases/tag/v1.9.2602) を SHA-256 で照合して `target/dxc` に置く。Windows は DXIL、それ以外は SPIR-V を wgpu に渡す。製品は実行ファイルの隣の `dxc` から探す。
 
-[ソースのライセンス](https://github.com/microsoft/DirectXShaderCompiler/blob/v1.10.2611/LICENSE.TXT) と Windows 配布物の条件を区別する。手元の target/dxc には LICENCE-MIT.txt、LICENSE-LLVM.txt、LICENSE-MS.txt がある。MIT の著作権・許諾表示、LLVM の著作権・条件・免責表示を保持する。LICENSE-MS.txt の INSTALLATION AND USE RIGHTS は Windows 限定。DISTRIBUTABLE CODE は一覧にあるオブジェクトコードに限定し、配布者・利用者への同等以上の保護条件、補償、商標やソース公開に関する制限を定める。単体配布も不可。展開先に再配布対象一覧が見当たらず、dxc.exe、dxcompiler.dll、dxil.dll のどれにどの条件が及ぶか未確認。製品へのコピーは保留。現行の release.yml は tests/dist.mjs の前に DXC を用意していない。オフライン梱包を維持するには事前の取得工程も必要。
+配布版に入れる物は、変換の本体(Windows は dxc.exe と dxcompiler.dll、Linux は dxc と libdxcompiler.so)と許諾文だけにする。
+
+- 本体のソースは [University of Illinois/NCSA](https://github.com/microsoft/DirectXShaderCompiler/blob/v1.10.2611/LICENSE.TXT) で、著作権表示、条件、免責を添えれば配れる。Microsoft が出す [NuGet の同じ版](https://www.nuget.org/packages/Microsoft.Direct3D.DXC) も、許諾文に LICENSE-LLVM.txt を指定している。
+- Windows 限定などの条件が付く LICENSE-MS.txt は、同梱物のうちどれに及ぶかが配布物に書かれていない。署名用の dxil.dll と libdxil.so は入れない。[1.9 から](https://github.com/microsoft/DirectXShaderCompiler/blob/v1.10.2611/docs/ReleaseNotes.md) 検証は本体の中で行い、外の dxil.dll を探さない。
+- 梱包の時に、入れた物だけで小さな式を変換できることを確かめる。
+
+Mac で動く DXC は公式の配布がない。Mac の配布版では、手書きの式の変換だけが使えない。

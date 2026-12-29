@@ -912,18 +912,11 @@ impl crate::Editor {
     /// 絵の画素を回転させずに、作品の縦横だけを入れ替える。
     pub fn swap_canvas_axes(&mut self) -> Result<(), &'static str> {
         let mut next = self.project().clone();
-        if next.width == next.height {
+        let (w, h) = next.size();
+        if w == h {
             return Ok(());
         }
-        std::mem::swap(&mut next.width, &mut next.height);
-        if next.layers.iter().any(|layer| {
-            layer.tiles().keys().any(|&k| {
-                k as u32 >= next.width.div_ceil(crate::SIDE)
-                    || (k >> 32) >= u64::from(next.height.div_ceil(crate::SIDE))
-            })
-        }) {
-            return Err("縦横を交換できません。端の線を内側に移してください。");
-        }
+        next.set_stage_size(next.selected_stage(), (h, w))?;
         next.validate()?;
         next.touch(None);
         self.commit(next);

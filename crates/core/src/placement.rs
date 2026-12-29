@@ -132,6 +132,9 @@ fn layout_poses(f: &Frame, node: Id, count: i64, min_step: Option<f64>) -> Vec<C
         _ => "curve",
     };
     let surface = (layout == "surface").then_some(node).and_then(|node| {
+        if value(f, node, "wholeSurface") == Some(&Value::Bool(true)) {
+            return None;
+        }
         let source = generator(f, value(f, node, "scatterFace")?.id()?)?;
         let shape = f.outlines.get(&source)?;
         if shape.faces.is_empty() {
@@ -160,7 +163,12 @@ fn layout_poses(f: &Frame, node: Id, count: i64, min_step: Option<f64>) -> Vec<C
         Some(Value::Int(x)) => *x as u64,
         _ => 0,
     };
-    let spread = n("spread");
+    let spread =
+        if layout == "surface" && value(f, node, "wholeSurface") == Some(&Value::Bool(true)) {
+            0.
+        } else {
+            n("spread")
+        };
     let turn = n("turn").to_radians();
     (start..start + count)
         .map(|slot| {

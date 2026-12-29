@@ -140,16 +140,18 @@ pub fn preview(source: &str, pic: Picture<'_>) -> Result<Vec<u8>> {
 pub fn check(source: &str) -> Result<()> {
     compiled(source).map(drop)
 }
+/// アプリの隣に置く、式の変換の道具。
+const DXC: &str = if cfg!(windows) {
+    "dxc/bin/x64/dxc.exe"
+} else {
+    "dxc/bin/dxc"
+};
 fn compiled(source: &str) -> Result<Vec<u8>> {
     let exe = std::env::current_exe()?;
     let folder = exe
         .parent()
         .ok_or_else(|| Error::other("アプリの場所が分かりません。"))?;
-    let path = if cfg!(windows) {
-        "dxc/bin/x64/dxc.exe"
-    } else {
-        "dxc/bin/dxc"
-    };
+    let path = DXC;
     let dxc = folder.join(path);
     #[cfg(debug_assertions)]
     let dxc = if dxc.exists() {
@@ -525,13 +527,16 @@ mod tests {
         );
     }
     #[test]
-    #[cfg_attr(not(all(windows, has_dxc)), ignore = "Windows 版 DXC が必要")]
+    #[cfg_attr(
+        not(has_dxc),
+        ignore = "SKIP: node tests/dxc.mjs で DXC を取得してください"
+    )]
     fn hand_images() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../target")
             .canonicalize()
             .unwrap();
-        let dxc = root.join("dxc/bin/x64/dxc.exe");
+        let dxc = root.join(DXC);
         let r = Renderer::new().unwrap();
         let mut mask = vec![0u8; 256 * 128 * 4];
         for y in 24..104 {

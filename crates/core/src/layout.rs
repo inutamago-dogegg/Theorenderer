@@ -602,7 +602,8 @@ impl Project {
         let Some(layout) = self.screen_layout()? else {
             return Ok(None);
         };
-        let view = [self.width as f64, self.height as f64];
+        let (w, h) = self.stage_size(f.stage);
+        let view = [w as f64, h as f64];
         let plan = layout.preview(self, f, view)?;
         let mut p = self.clone();
         let mut frame = f.clone();
@@ -668,8 +669,6 @@ impl Project {
                 {
                     let mut tiles = Tiles::new();
                     if !factor.contains(&0.) {
-                        let w = self.width;
-                        let h = self.height;
                         budget = budget
                             .checked_sub(u64::from(w) * u64::from(h))
                             .ok_or(INVALID)?;
