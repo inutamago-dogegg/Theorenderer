@@ -11,7 +11,7 @@ impl Provider for Fake {
     ) -> Result<Answer, Failure> {
         assert!(r.prompt().contains("夕方の光"));
         notify(Progress {
-            activity: "返事を作っています",
+            activity: "返事を書いています",
             elapsed: Duration::ZERO,
             part: None,
             received: Some("途中".into()),
@@ -416,7 +416,7 @@ impl Provider for Halfway {
         notify: &mut dyn FnMut(Progress),
     ) -> Result<Answer, Failure> {
         notify(Progress {
-            activity: "返事を作っています",
+            activity: "返事を書いています",
             elapsed: Duration::ZERO,
             part: Some(
                 r#"{"edits":[{"op":"set","target":"m1","field":"opacity","value":153,"seconds":null},{"op":"set","target":"m1","fie"#
