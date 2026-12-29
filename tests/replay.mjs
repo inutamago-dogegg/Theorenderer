@@ -9,7 +9,7 @@ import {runWalk} from './replay-walk.mjs';
 import {research,photoPath} from './replay-research.mjs';
 process.chdir(fileURLToPath(new URL('..',import.meta.url)));
 
-const features=['p0','scene','drawing','motion','nodes','references','compare'];
+const features=['p0','scene','drawing','motion','craft','piece','nodes','references','compare'];
 const args=process.argv.slice(2);
 const name=args[0]?.toLowerCase();
 const selected=/^f[1-6]$/.test(name)?features[Number(name[1])]:name;
@@ -113,7 +113,7 @@ async function replay(optLevel){
 
 async function run(root,env,feature){
  // 入力キューの処理中は step が変わらない。Run::tick の60秒判定と終了処理を待つ。
- const stepTimeoutMs=(feature==='ask'?300_000:60_000)+5_000;
+ const stepTimeoutMs=(['ask','craft','piece'].includes(feature)?300_000:60_000)+5_000;
  const p0=feature==='p0';
  for(const phase of p0?['edit','saved','pending','final']:[feature]){
   const file=s=>path.join(root,phase+'-'+s);

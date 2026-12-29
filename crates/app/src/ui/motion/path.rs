@@ -213,6 +213,12 @@ fn position(p: &Project, id: Target, t: Time, xy: Axes) -> Vec2 {
         (number(p, &id.at(xy[1]), t) + p.motion_factor(id, "motion.y")) as f32,
     )
 }
+fn pivot(p: &Project, id: Target) -> Vec2 {
+    p.layer(id)
+        .ok()
+        .and_then(theo_core::drawing::pivot)
+        .map_or(Vec2::ZERO, |[x, y]| vec2(x as f32, y as f32))
+}
 pub(in crate::ui) fn layer_point(p: &Project, layer: &theo_core::Layer, point: Vec2) -> [f32; 2] {
     if layer.values.contains_key("pivot.rotation") {
         return theo_core::drawing::pose(p, layer, None)
@@ -263,7 +269,8 @@ fn segment(
 }
 fn grips(p: &Project, id: Target, r: Rect, ts: &[Time], xy: Axes) -> Vec<Grip> {
     let unit = units(p, id, r);
-    let at = |t| r.center() + position(p, id, t, xy) * unit;
+    let start = r.center() + pivot(p, id) * unit;
+    let at = |t| start + position(p, id, t, xy) * unit;
     let mut v: Vec<_> = ts
         .iter()
         .map(|&time| Grip {
@@ -422,7 +429,8 @@ pub(super) fn paint(d: &Doc, g: &Painter, r: Rect, ghosts: bool) {
     let unit = units(p, id, r);
     let speed = p.motion_factor(id, "motion.speed");
     let f = fps(p);
-    let at = |t| r.center() + position(p, id, t, xy) * unit;
+    let start = r.center() + pivot(p, id) * unit;
+    let at = |t| start + position(p, id, t, xy) * unit;
     if ghosts {
         let range = d
             .state
@@ -455,7 +463,7 @@ pub(super) fn paint(d: &Doc, g: &Painter, r: Rect, ghosts: bool) {
                             ((key >> 32) as u32 * side) as f32,
                         );
                         let s = vec2(scale[0], scale[1]);
-                        let min = center + (xy * unit - r.size() * 0.5) * s;
+                        let min = center + ((xy - pivot(p, id)) * unit - r.size() * 0.5) * s;
                         let max = min + unit * side as f32 * s;
                         let rect = Rect::from_two_pos(min, max);
                         if !g.clip_rect().intersects(rect) {

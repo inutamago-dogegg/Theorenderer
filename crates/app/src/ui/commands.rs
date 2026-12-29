@@ -747,7 +747,6 @@ impl Studio {
                     Reset => d.reset(),
                     Pane(tab) => d.show_pane(tab.clone()),
                     ObjectMenu => {
-                        d.show_pane(Tab::Layers);
                         d.state.scene.open_add = true;
                     }
                     ObjectSection(title) => {
@@ -841,6 +840,17 @@ impl Choices {
             selection: false,
             target: Target::Edit(std::sync::Arc::new(draw)),
         });
+    }
+    /// 名前が当てはまる物を、別の一まとまりへ分ける。
+    pub(super) fn split(&mut self, belongs: impl Fn(&str) -> bool) -> Self {
+        let (taken, rest) = std::mem::take(&mut self.0)
+            .into_iter()
+            .partition(|c| belongs(&c.name));
+        self.0 = rest;
+        Self(taken)
+    }
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
     pub(super) fn buttons(self, d: &mut Doc, ui: &mut Ui) {
         for item in self.0 {

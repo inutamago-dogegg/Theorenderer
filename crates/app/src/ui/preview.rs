@@ -65,8 +65,13 @@ impl Load {
                 let image = storage::resume(&path).ok().map(|p| {
                     let p = &p.project;
                     if p.layers_in(p.selected_stage()).any(|l| {
-                        l.content == theo_core::Content::Scene3D
-                            || l.is_gradient()
+                        matches!(
+                            l.content,
+                            theo_core::Content::Scene3D
+                                | theo_core::Content::Image
+                                | theo_core::Content::Text
+                                | theo_core::Content::Shape
+                        ) || l.is_gradient()
                             || l.stage_source().is_some()
                     }) && let Some((device, queue)) = handles
                         && let Some(card) =
@@ -92,13 +97,16 @@ pub(super) fn scene_card(
     let (w, h) = p.size();
     let rgba = renderer.frame(p, p.workspace.time).ok()?;
     let frame = image::RgbaImage::from_raw(w, h, rgba)?;
-    let card = image::imageops::resize(
-        &frame,
+    Some(shrink(&frame, size))
+}
+fn shrink(frame: &image::RgbaImage, size: [usize; 2]) -> ColorImage {
+    let small = image::imageops::resize(
+        frame,
         size[0] as u32,
         size[1] as u32,
         image::imageops::FilterType::Triangle,
     );
-    Some(ColorImage::from_rgba_unmultiplied(size, card.as_raw()))
+    ColorImage::from_rgba_unmultiplied(size, small.as_raw())
 }
 
 // Integrate premultiplied sRGB over each card pixel. Empty tiles need no work.
@@ -132,7 +140,14 @@ fn reduce<'a>(
             _ if l.is_gradient() => {
                 theo_core::gradient::Gradient::read(|k| l.values.get(k)).map(|g| {
                     (0..w * h)
-                        .map(|i| g.pixel(i % w, i / w, l.gradient_area.as_deref()))
+                        .map(|i| {
+                            g.pixel(
+                                i % w,
+                                i / w,
+                                theo_core::drawing::placed(l, None, (w, h)),
+                                l.gradient_area.as_deref(),
+                            )
+                        })
                         .collect::<Vec<_>>()
                 })
             }
@@ -255,11 +270,16 @@ impl LayerImages {
         let stage = p.selected_stage();
         for layer in p.layers().iter().rev().filter(|l| l.stage == stage) {
             let tiles = layer.tiles();
+            let placed = matches!(
+                layer.content,
+                theo_core::Content::Image | theo_core::Content::Text
+            );
             let unchanged = if layer.is_gradient()
+                || placed
                 || matches!(&layer.content, theo_core::Content::Vector(_))
                 || layer.dot_size(p.size()).is_some()
             {
-                let stamp = if layer.is_gradient() {
+                let stamp = if layer.is_gradient() || placed {
                     format!("{:?}", layer.values).into_bytes()
                 } else if let theo_core::Content::Vector(lines) = &layer.content {
                     theo_core::drawing::stamp(lines)
@@ -293,12 +313,18 @@ impl LayerImages {
             self.seen.insert(layer.id, tiles.clone());
             let layer = layer.clone();
             let dims = p.size();
+            let project = placed.then(|| p.clone());
             let ctx = ctx.clone();
             let (tx, rx) = mpsc::channel();
             self.worker = Some(rx);
             std::thread::spawn(move || {
                 theo_core::priority::background();
-                let image = reduce(dims, false, 0, size, [(&layer, 255)]);
+                let image = project
+                    .and_then(|p| {
+                        render::lettering::frame_pixels(&layer, &p, p.workspace.time)
+                            .map(|pixels| shrink(&pixels, size))
+                    })
+                    .unwrap_or_else(|| reduce(dims, false, 0, size, [(&layer, 255)]));
                 let _ = tx.send((layer.id, image));
                 ctx.request_repaint();
             });

@@ -95,6 +95,13 @@ impl Doc {
 
     fn start_part_drawing(&mut self, mode: &'static str) {
         self.finish_field_change();
+        // 描く間は、立体の設定ではなく筆の太さと色を出す。
+        if matches!(mode, "surface" | "") {
+            let chosen = std::mem::take(&mut self.state.selection);
+            if !chosen.is_empty() {
+                self.state.scene.previous = chosen;
+            }
+        }
         self.state.screen = Some("canvas");
         self.draw_tool(mode);
         if mode == "surface" {
@@ -159,6 +166,17 @@ impl Doc {
         if next != current {
             pen.channel = next;
             pen.surface.enabled = false;
+            // 暗い色の光は絵に出ない。描けば見える色で始め、離れたら元の色に戻す。
+            let ink = &mut self.editor.workspace().brush.color;
+            if next == "emission" && ink.iter().all(|v| *v < 128) {
+                const GLOW: [u8; 3] = [255, 214, 140];
+                pen.lit = Some((*ink, GLOW));
+                *ink = GLOW;
+            } else if let Some((before, glow)) = pen.lit.take()
+                && *ink == glow
+            {
+                *ink = before;
+            }
             self.draw_tool("surface");
         }
     }

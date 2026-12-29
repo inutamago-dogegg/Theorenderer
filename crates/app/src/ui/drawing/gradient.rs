@@ -19,7 +19,15 @@ impl Doc {
         let zoom = image.width() / self.editor.project().size().0 as f32;
         let view = self.state.compare.view.mode();
         let xy = <[f32; 2]>::from((view.point(image, pos) - image.min) / zoom).map(f64::from);
-        let screen = |p: XY| view.point(image, image.min + vec2(p[0] as f32, p[1] as f32) * zoom);
+        // 動かした後も、端の印は見えている色の端に置く。
+        let pose = layer
+            .is_gradient()
+            .then(|| theo_core::drawing::pose(self.editor.project(), layer, None));
+        let screen = |p: XY| {
+            let p = pose.map_or(p, |pose| pose.screen(p));
+            view.point(image, image.min + vec2(p[0] as f32, p[1] as f32) * zoom)
+        };
+        let grip = pose.map_or(xy, |pose| pose.local(xy));
         let ends = if layer.is_gradient() {
             let rows = self.rows_for(vec![id]);
             Gradient::read(|k| rows.iter().find(|r| r.field.name == k).map(|r| &r.value))
@@ -40,10 +48,10 @@ impl Doc {
         if let Some((start, handle)) = drag {
             if let Some(i) = handle {
                 if let Some(pair) = &mut points {
-                    pair[i] = xy;
+                    pair[i] = grip;
                 }
             } else {
-                points = Some([start, xy]);
+                points = Some([start, xy].map(|p| pose.map_or(p, |pose| pose.local(p))));
             }
         }
         if let Some(pair) = points {
@@ -84,7 +92,8 @@ impl Doc {
         }
         if let Some(i) = handle {
             let key = ["gradient_start", "gradient_end"][i];
-            if let Some(ops) = motion::transform(self, vec![Op::Set(id.at(key), Value::Vec2(xy))]) {
+            if let Some(ops) = motion::transform(self, vec![Op::Set(id.at(key), Value::Vec2(grip))])
+            {
                 self.preview_ops(ops);
             }
         } else {
@@ -119,7 +128,9 @@ impl Doc {
                     .insert(color.into(), Value::Color([r, g, b, 1. - i as f64]));
                 l.values.insert(t.into(), Value::Number(i as f64 * 100.));
             }
-            self.preview_ops(vec![Op::Layer(Box::new(l), index + 1)]);
+            // 空のレイヤーを選んで引いた時は、そのレイヤーに入れる。
+            let ops = p.drawing_ops(l, index + 1);
+            self.preview_ops(ops);
         }
         if !down {
             self.commit_preview();

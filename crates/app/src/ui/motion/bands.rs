@@ -383,7 +383,6 @@ pub(in crate::ui) fn list(d: &mut Doc, ui: &mut Ui, id: Obj) -> bool {
         return true;
     }
     if let Some(Choice(_, src, index)) = choose {
-        d.state.motion.open = true;
         d.state.motion.bands.audition = None;
         d.state.motion.bands.display = None;
         if mixed {

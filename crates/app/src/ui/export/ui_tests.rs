@@ -178,6 +178,11 @@ fn painted_window_from_blank_to_png() {
         let bounds = Rect::from_min_size(Pos2::ZERO, size);
         reveal(&mut h, "効果", bounds);
         click(&mut h, "効果");
+        // 欄が低い窓では、効果が種類ごとの一覧に畳まれている。
+        if h.query_by_label("後ろをぼかす").is_none() {
+            reveal(&mut h, "後ろに掛ける", bounds);
+            click(&mut h, "後ろに掛ける");
+        }
         reveal(&mut h, "後ろをぼかす", bounds);
         h.get_by_label("後ろをぼかす").click();
         h.step();

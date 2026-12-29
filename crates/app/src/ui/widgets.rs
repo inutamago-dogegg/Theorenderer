@@ -184,6 +184,11 @@ impl Picker {
                             ui.set_max_height(size.y - 20.);
                             let old = (self.rgb, self.alpha);
                             drawing::wheel_rgb(ui, &mut self.rgb, &mut self.hue);
+                            // 透明なままでは、選んだ色が絵に出ない。
+                            if self.alpha == 0 && self.rgb != old.0 {
+                                self.alpha = 255;
+                            }
+                            let typed = if self.alpha == 0 { 255 } else { self.alpha };
                             if alpha {
                                 ui.horizontal(|ui| {
                                     ui.label("不透明度");
@@ -203,7 +208,7 @@ impl Picker {
                                 });
                                 if field.changed()
                                     && let Some([r, g, b, a]) =
-                                        parse_hex(&self.hex, alpha.then_some(self.alpha))
+                                        parse_hex(&self.hex, alpha.then_some(typed))
                                 {
                                     self.rgb = [r, g, b];
                                     self.alpha = a;
@@ -736,6 +741,23 @@ mod swatch_tests {
             assert_eq!(h.state().editor.project().workspace.brush.color, initial);
             assert!(!h.state().editor.can_undo());
         }
+    }
+    #[test]
+    fn choosing_a_color_for_a_transparent_end_makes_it_visible() {
+        let mut h = Harness::builder()
+            .with_size(vec2(480., 360.))
+            .with_context_setup(crate::ui::style)
+            .build_ui_state(
+                |ui, color: &mut [u8; 4]| {
+                    swatch(ui, "端の色", color);
+                },
+                [11, 22, 54, 0],
+            );
+        h.get_by_label("端の色").click();
+        h.run();
+        h.get_by_label("色相環").click();
+        h.run();
+        assert_eq!(h.state()[3], 255);
     }
     #[test]
     fn narrow_window_switches_from_stroke_to_fill_and_closes_outside() {

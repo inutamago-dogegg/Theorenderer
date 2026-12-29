@@ -1,4 +1,5 @@
 mod brushes;
+mod fill;
 mod gradient;
 mod lettering;
 mod svg;
@@ -53,6 +54,13 @@ pub(super) fn register(r: &mut Registry) {
         ("eraser", "消しゴム", Key::E, "eraser", |d| {
             d.tool(Key::E)
         }),
+        (
+            "fill",
+            "塗りつぶし",
+            Key::K,
+            "バケツ fill bucket",
+            |d| d.draw_tool("fill"),
+        ),
         (
             "gradient",
             "グラデーション",
@@ -112,10 +120,14 @@ pub(super) struct State {
     gradient_stop: usize,
     pub(super) drag_stop: Option<usize>,
     one_frame: bool,
+    /// 次に描く閉じた形を塗る。
+    pub(super) filled: bool,
     edit_cel: Option<u64>,
     pub(super) also_selected: Vec<(u64, u64)>,
     pub surface: face::Surface,
     channel: &'static str,
+    /// 光を描き始める前の筆の色と、代わりに置いた色。
+    lit: Option<([u8; 3], [u8; 3])>,
     matte: bool,
     raised: bool,
     new_surface: Option<u64>,
@@ -124,6 +136,9 @@ pub(super) struct State {
     caption_drafts: Vec<cels::Caption>,
     area: region::Area,
     sample_at: Option<(u32, u32)>,
+    fill_at: Option<(u32, u32)>,
+    /// 塗りつぶしで同じ所とみなす色の差。
+    pub(super) tolerance: Option<u8>,
     lettering: lettering::State,
     shelf: brushes::Shelf,
     show_brushes: bool,
@@ -133,6 +148,9 @@ pub(super) struct State {
     pub(super) moving: Option<(u64, Vec2, arrange::Snap)>,
     pub(super) selected: Option<(u64, u64)>,
     erase: Erase,
+}
+pub(super) fn closes(mode: &str) -> bool {
+    matches!(mode, "長方形" | "楕円" | "多角形")
 }
 pub(super) struct Drag {
     layer: u64,
@@ -161,7 +179,7 @@ fn line_width(ui: &mut Ui, width: &mut f64) -> bool {
     .changed()
 }
 
-fn animated_layer(layer: &Layer) -> bool {
+pub(super) fn animated_layer(layer: &Layer) -> bool {
     layer.values.contains_key("start") || layer.values.contains_key("frames")
 }
 
@@ -517,6 +535,18 @@ impl Doc {
     }
     pub(super) fn layer_shortcuts(&mut self, ui: &mut Ui) {
         use super::doc::layers::{Icon, icon};
+        if self.screen_id() == "scene" && !super::scene::roots(self).is_empty() {
+            for (kind, title, key) in [
+                (Icon::Duplicate, "物を複製", "duplicate"),
+                (Icon::Trash, "物を削除", "delete"),
+            ] {
+                let hint = bindings::hint(ui.ctx(), title, key);
+                if icon(ui, kind, &hint, true).clicked() {
+                    super::scene::copies(self, key == "delete");
+                }
+            }
+            return;
+        }
         let layer = &self.editor.project().layers()[self.selected_index()];
         let can_copy = layer.content == Content::Raster || vector(layer).is_some();
         let can_delete = self.editor.project().layers().len() > 1;
@@ -569,6 +599,10 @@ impl Doc {
         }
     }
     pub(super) fn layer_actions(&mut self, ui: &mut Ui) {
+        if ui.button("名前を変える").clicked() {
+            self.rename_layer();
+            ui.close();
+        }
         crate::ui::scene::effect_menu(self, ui);
         if self.follow_menu(ui) || self.sequence_menu(ui) {
             return;
@@ -579,7 +613,14 @@ impl Doc {
             (self.editor.project().layers().len() > 1).then(|| format!("『{}』を削除", layer.name));
         let mut choices = commands::Choices::default();
         self.layer_choices(&mut choices);
+        let align = choices.split(|name| name.ends_with("そろえる") || name.ends_with("等間隔"));
+        choices
+            .split(|name| name.ends_with("複製"))
+            .buttons(self, ui);
         choices.buttons(self, ui);
+        if !align.is_empty() {
+            ui.menu_button("そろえる", |ui| align.buttons(self, ui));
+        }
         super::nodes::button(self, ui, theo_core::Id(Kind::Layer, id).at("opacity"));
         self.reattach_button(ui);
         if ui.button(ASK_LAYER).clicked() {
@@ -841,15 +882,39 @@ impl Doc {
         crate::ui::widgets::swatch(ui, "線の色", &mut color);
         let mut width = line.points[0].width;
         let resized = line_width(ui, &mut width);
-        if resized || color != line.ink.color {
+        let mut fill = line.fill;
+        if line.closed {
+            let mut on = fill.is_some();
+            if ui.checkbox(&mut on, "塗り").changed() {
+                fill = on.then_some(color);
+            }
+            if let Some(c) = &mut fill {
+                widgets::swatch(ui, "塗りの色", c);
+            }
+        }
+        if resized || color != line.ink.color || fill != line.fill {
+            let toggled = fill.is_some() != line.fill.is_some();
+            // 最後に決めた色を、次に描く色にする。
+            let picked = if color != line.ink.color {
+                Some(color)
+            } else {
+                fill.filter(|_| fill != line.fill && !toggled)
+            };
             let mut next = lines.clone();
             next[n].ink.color = color;
+            next[n].fill = fill;
             if resized {
                 for point in &mut next[n].points {
                     point.width = width;
                 }
             }
             self.save_lines(next);
+            if toggled {
+                self.state.drawing.filled = fill.is_some();
+            }
+            if let Some([r, g, b, _]) = picked {
+                self.editor.workspace().brush.color = [r, g, b];
+            }
         }
     }
 
@@ -871,6 +936,7 @@ impl Doc {
             return;
         }
         let mut l = lines[n].clone();
+        let had_fill = l.fill.is_some();
         let mut order = n;
         let brush = p.workspace.brush.color;
         let mut palette = std::collections::BTreeMap::new();
@@ -980,8 +1046,12 @@ impl Doc {
         if l != lines[n] || order != n {
             let mut next = lines.clone();
             next[n] = l;
+            let filled = next[n].fill.is_some();
             next.swap(n, order);
-            self.save_lines(next)
+            self.save_lines(next);
+            if filled != had_fill {
+                self.state.drawing.filled = filled;
+            }
         }
     }
 
@@ -1300,8 +1370,8 @@ impl Doc {
                         xy,
                         brush.diameter as f64 * pressure.unwrap_or(1.) as f64,
                     )],
-                    closed: matches!(mode, "長方形" | "楕円" | "多角形"),
-                    fill: None,
+                    closed: closes(mode),
+                    fill: (state.filled && closes(mode)).then_some([r, g, b, brush.opacity]),
                     ink: Ink {
                         version: 1,
                         tip: "round".into(),
@@ -1501,6 +1571,8 @@ impl Doc {
             self.new_vector(d.lines)
         }
         if let Some(id) = selected {
+            // 描いた形の設定を、色の欄で隠さない。
+            self.color_open = false;
             self.state.drawing.also_selected.clear();
             self.state.drawing.selected = Some((self.editor.project().workspace.selected, id))
         }

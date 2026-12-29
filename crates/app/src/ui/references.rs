@@ -1396,6 +1396,19 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                         if let Some(V::Time(t)) = n.values.get("start") {
                             label.push_str(&format!("　{:.3} 秒", t.seconds()));
                         }
+                        // 言葉のない記録は、残した範囲と測ったかどうかで見分ける。
+                        if song.is_none() && text(n, "memo").is_empty() {
+                            let whole = !matches!(
+                                n.values.get("region"),
+                                Some(V::Points(points)) if !points.is_empty()
+                            );
+                            if whole && !n.values.contains_key("start") {
+                                label.push_str("　画面全体");
+                            }
+                            if measurements.contains_key(&n.id) {
+                                label.push_str("　測った値");
+                            }
+                        }
                         let editing = expanded
                             && s.writing
                             && s.draft.source == Some(n.id)

@@ -456,7 +456,12 @@ impl Doc {
             }
             band
         };
-        if !trial && !self.painting && self.state.owner.is_none() {
+        // 筆や形を端から描き始めた時に、作品の大きさを変えない。
+        if !trial
+            && !self.painting
+            && self.state.owner.is_none()
+            && self.state.drawing.mode == "選択"
+        {
             for i in 0..4 {
                 let line = edge(image.expand(5.), i, 6.);
                 if line.contains(pos) {

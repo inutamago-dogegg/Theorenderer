@@ -81,7 +81,11 @@ pub(super) fn table(reg: &Registry) -> keys::Table {
         let mut a = action(
             t.id,
             t.name,
-            if t.id == "gradient" { "" } else { t.key.name() },
+            if matches!(t.id, "fill" | "gradient") {
+                ""
+            } else {
+                t.key.name()
+            },
             if matches!(t.id, "eraser" | "長方形") {
                 "canvas nodes"
             } else {

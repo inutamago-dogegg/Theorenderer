@@ -570,6 +570,7 @@ fn sheet_grid_and_reading_order() {
             .all(|p| p[3] == 0 || p[0].abs_diff(140) <= 1)
     );
     click(&mut h, "書き出す");
+    click(&mut h, "一枚");
     click(&mut h, "書き出す");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().export.label() == "書き出し完了"

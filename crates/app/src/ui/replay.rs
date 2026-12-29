@@ -63,6 +63,8 @@ enum Step {
     /// 画面の言葉で押す所を探す。
     Tap(&'static str),
     Slide(&'static str, f32),
+    /// 右クリックで一覧を開く。
+    Right(&'static str),
     Bring(&'static str),
     Keep,
     Same,
@@ -138,12 +140,14 @@ pub(super) struct Run {
 mod ask;
 pub(super) mod brush;
 pub(super) mod compare;
+mod craft;
 mod drawing;
 #[cfg(windows)]
 mod input;
 mod motion;
 mod nodes;
 mod p0;
+mod piece;
 mod play;
 mod references;
 pub(super) mod research;
@@ -181,6 +185,11 @@ impl Run {
             "scene" => scene::steps(&mut steps),
             "drawing" => drawing::steps(&mut steps),
             "motion" => motion::steps(&mut steps),
+            "craft" => craft::steps(&mut steps),
+            "piece" => {
+                steps.push(AskSize(1280, 800));
+                piece::steps(&mut steps)
+            }
             "nodes" => nodes::steps(&mut steps),
             "research" => research::steps(&mut steps),
             "references" => references::steps(&mut steps),
@@ -383,7 +392,10 @@ impl Run {
         let Some(&step) = self.steps.front() else {
             return;
         };
-        if matches!(self.phase.as_str(), "motion" | "references") {
+        if matches!(
+            self.phase.as_str(),
+            "motion" | "references" | "craft" | "piece"
+        ) {
             motion::listen(c);
         }
         if self.phase == "motion" {
@@ -417,15 +429,30 @@ impl Run {
         if self.is_input_probe() && !self.ensure_front() {
             return;
         }
-        // 本物のCodexの返事は、一度に五分まで待つ。
-        let limit = if self.phase == "ask" { 300 } else { 60 };
+        // 本物のCodexの返事と書き出しは、一度に五分まで待つ。
+        let limit = if let Ok(limit) = env::var("REPLAY_LIMIT") {
+            limit.parse().unwrap()
+        } else if matches!(self.phase.as_str(), "ask" | "craft" | "piece") {
+            300
+        } else {
+            60
+        };
         if self.phase != "research" && self.start.elapsed() > Duration::from_secs(limit) {
             panic!(
-                "timeout {step:?} {} {:?}",
+                "timeout {step:?} {} {:?} {:?}",
                 s.error,
-                s.doc
-                    .as_ref()
-                    .map(|d| (&d.error, d.renaming, &d.editor.project().workspace.brush))
+                motion::words(c),
+                s.doc.as_ref().map(|d| (
+                    &d.error,
+                    d.renaming,
+                    &d.editor.project().workspace.brush,
+                    d.editor
+                        .project()
+                        .layers()
+                        .iter()
+                        .map(|l| &l.name)
+                        .collect::<Vec<_>>()
+                ))
             );
         }
         #[cfg(windows)]
@@ -542,7 +569,7 @@ impl Run {
                     self.drag(pos, pos, PointerButton::Primary);
                 }
             }
-            Tap(name) | Slide(name, _) => {
+            Tap(name) | Slide(name, _) | Right(name) => {
                 // 出たばかりの欄は次の描画で動くので、同じ所に二度見えてから押す。
                 let seen = motion::find(c, name);
                 if seen.is_none() || self.aim != seen {
@@ -558,11 +585,23 @@ impl Run {
                     a
                 };
                 self.queue.push_back(vec![Event::PointerMoved(a)]);
-                self.drag(a, b, PointerButton::Primary);
+                let button = if matches!(step, Right(_)) {
+                    PointerButton::Secondary
+                } else {
+                    PointerButton::Primary
+                };
+                self.drag(a, b, button);
+                // 押した後の並びが落ち着くまで待つ。
+                self.queue.extend([vec![], vec![], vec![]]);
             }
             Bring(name) => {
-                let path = self.root.join(name);
-                fs::write(&path, motion::material(name)).unwrap();
+                let path = if name.ends_with("mp4") {
+                    craft::exported(&doc.unwrap().path, name).expect(name)
+                } else {
+                    let path = self.root.join(name);
+                    fs::write(&path, craft::material(name)).unwrap();
+                    path
+                };
                 self.queue
                     .push_back(vec![Event::PointerMoved(doc.unwrap().rect.center())]);
                 self.files.push(path);
@@ -801,6 +840,13 @@ impl Run {
                 }
             }
             Shot(name) => {
+                // 開いた一覧が現れきるのを待つ。
+                if matches!(self.phase.as_str(), "motion" | "craft" | "piece")
+                    && self.start.elapsed() < Duration::from_millis(400)
+                {
+                    c.request_repaint();
+                    return;
+                }
                 if name.starts_with("work-") && !doc.is_some_and(ready) {
                     return;
                 }

@@ -975,12 +975,16 @@ fn spheres(d: &Doc, painter: &Painter, image: Rect) {
     }
 }
 
-pub(super) fn prepare(rows: &mut Vec<Row>) {
+/// いま持っている道具で変える値を先に並べる。
+pub(super) fn prepare(rows: &mut Vec<Row>, tool: Option<usize>) {
     rows.retain(|r| r.field.key);
     rows.sort_by_key(|r| match r.field.name {
-        "position.y" | "opacity" => 0,
-        "position.x" | "position.z" => 1,
-        _ => 2,
+        "rotation" if tool == Some(1) => 0,
+        name if tool == Some(2) && name.starts_with("scale.") => 0,
+        "position.y" | "opacity" => 1,
+        "position.x" | "position.z" => 2,
+        "rotation" => 3,
+        _ => 4,
     });
 }
 pub(super) fn image(d: &Doc, ui: &mut Ui, current: &mut Option<theo_core::Id>) -> bool {

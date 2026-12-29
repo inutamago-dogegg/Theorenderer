@@ -1,97 +1,11 @@
 use super::*;
 use theo_core::Value;
 
-// 自作の夕景。描き直しでは手前の山を残し、雲を月の下に足す。
-fn evening(changed: bool) -> Vec<u8> {
-    fn block(out: &mut Vec<u8>, bytes: &[u8]) {
-        out.extend((bytes.len() as u32).to_be_bytes());
-        out.extend(bytes);
-    }
-    let mut file = b"8BPS\0\x01\0\0\0\0\0\0\0\x03".to_vec();
-    file.extend(100u32.to_be_bytes());
-    file.extend(160u32.to_be_bytes());
-    file.extend([0, 8, 0, 3]);
-    file.extend([0; 8]);
-    let mut info = vec![0, 3];
-    let mut pixels = vec![];
-    for (id, name) in [
-        (1u32, "夕空"),
-        if changed { (4, "雲") } else { (2, "山") },
-        (3, "月"),
-    ] {
-        for n in [0u32, 0, 100, 160] {
-            info.extend(n.to_be_bytes());
-        }
-        info.extend(4u16.to_be_bytes());
-        for channel in [0i16, 1, 2, -1] {
-            info.extend(channel.to_be_bytes());
-            info.extend(16002u32.to_be_bytes());
-            pixels.extend([0, 0]);
-            for y in 0i32..100 {
-                for x in 0i32..160 {
-                    let color: [u8; 4] = match id {
-                        1 => [65 + (y * 18 / 10) as u8, 66 + y as u8, 135, 255],
-                        2 => [
-                            32,
-                            40,
-                            71,
-                            if y > 55 + (x - 40).abs() / 3 || y > 63 + (x - 128).abs() / 2 {
-                                255
-                            } else {
-                                0
-                            },
-                        ],
-                        3 => [
-                            255,
-                            if changed { 244 } else { 175 },
-                            if changed { 189 } else { 88 },
-                            if (x - 80).pow(2) + (y - 50).pow(2) < 17 * 17 {
-                                255
-                            } else {
-                                0
-                            },
-                        ],
-                        _ => [
-                            255,
-                            204,
-                            181,
-                            if (x - 44).pow(2) + 35 * (y - 37).pow(2) < 800 {
-                                150
-                            } else {
-                                0
-                            },
-                        ],
-                    };
-                    pixels.push(color[channel.rem_euclid(4) as usize]);
-                }
-            }
-        }
-        info.extend(b"8BIMnorm");
-        info.extend([255, 0, 0, 0]);
-        let mut extra = vec![0; 12];
-        extra.extend(b"8BIMlyid");
-        block(&mut extra, &id.to_be_bytes());
-        extra.extend(b"8BIMluni");
-        let mut text = (name.encode_utf16().count() as u32).to_be_bytes().to_vec();
-        for c in name.encode_utf16() {
-            text.extend(c.to_be_bytes());
-        }
-        block(&mut extra, &text);
-        block(&mut info, &extra);
-    }
-    info.extend(pixels);
-    let mut section = vec![];
-    block(&mut section, &info);
-    section.extend([0; 4]);
-    block(&mut file, &section);
-    file
-}
-
 #[test]
 fn deleting_the_destination_during_psd_import_leaves_other_layers_intact() {
     let mut h = ready();
     let source = root().join("夕景.psd");
-    fs::write(&source, evening(false)).unwrap();
+    fs::write(&source, samples::evening(false)).unwrap();
     let d = h.state_mut().doc.as_mut().unwrap();
     d.add_layer();
     d.import_psd(source, None);
@@ -109,7 +23,7 @@ fn drop_move_reload_and_export_psd() {
     let path = root();
     let dir = path.join("夕景");
     let source = path.join("夕景.psd");
-    fs::write(&source, evening(false)).unwrap();
+    fs::write(&source, samples::evening(false)).unwrap();
     storage::Writer::new(dir.clone())
         .submit(
             &Project::new("夕景".into(), 320, 200).unwrap(),
@@ -172,7 +86,7 @@ fn drop_move_reload_and_export_psd() {
     d.edit(theo_core::Edit::Key(0., 0.8));
     let keys = d.editor.project().keys(&moon.at("opacity")).to_vec();
     assert_eq!(keys.len(), 1);
-    fs::write(&source, evening(true)).unwrap();
+    fs::write(&source, samples::evening(true)).unwrap();
     h.get_by_label("月").click_secondary();
     let start = std::time::Instant::now();
     while h.query_by_label("読み直す").is_none() {
@@ -214,6 +128,7 @@ fn drop_move_reload_and_export_psd() {
             .unwrap();
     }
     click(&mut h, "書き出す");
+    click(&mut h, "一枚");
     click(&mut h, "書き出す");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().export.label() == "書き出し完了"

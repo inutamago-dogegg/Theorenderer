@@ -122,9 +122,34 @@ pub(super) fn shape(line: &theo_core::Line, pose: geo::Pose) -> Rect {
     r
 }
 
+/// 動きを掛ける前の、描いた物の中央。
+pub(super) fn middle(p: &Project, l: &Layer) -> Option<Pos2> {
+    let mut l = l.clone();
+    for k in [
+        "position.x",
+        "position.y",
+        "scale.x",
+        "scale.y",
+        "pivot.rotation",
+    ] {
+        l.values.remove(k);
+    }
+    bounds(p, &l).map(|r| r.center())
+}
 fn bounds(p: &Project, l: &Layer) -> Option<Rect> {
     let mut r = Rect::NOTHING;
     match &l.content {
+        _ if l.is_gradient() => {
+            let (w, h) = p.size();
+            let [a, b] = match &l.gradient_area {
+                Some(area) => area.bounds()?,
+                None => [[0.; 2], [w as f64, h as f64]],
+            };
+            let pose = geo::pose(p, l, None);
+            for at in [a, [b[0], a[1]], b, [a[0], b[1]]] {
+                r.extend_with(Pos2::from(pose.screen(at).map(|n| n as f32)));
+            }
+        }
         Content::Shape => {
             let mut cache = Default::default();
             let f = theo_core::evaluate(p, l.stage, p.workspace.time.into(), &mut cache).ok()?;
@@ -376,7 +401,7 @@ pub(super) fn changes(
     };
     let set = |key: &str, v| Op::Set(id.at(key), Value::Number(v));
     let mut ops = vec![];
-    let drawing = matches!(l.content, Content::Raster | Content::Vector(_));
+    let drawing = l.is_gradient() || matches!(l.content, Content::Raster | Content::Vector(_));
     let angle = n("rotation", 0.);
     let start = n("pivot.rotation", angle);
     if let Some((axis, center)) = flip {
@@ -399,7 +424,7 @@ pub(super) fn changes(
         }
         let key = ["scale.x", "scale.y"][axis];
         ops.push(set(key, -n(key, 1.)));
-        if l.content == Content::Shape && angle != 0. {
+        if l.content == Content::Shape && !drawing && angle != 0. {
             ops.push(set("rotation", -angle))
         }
         if drawing {
@@ -407,8 +432,9 @@ pub(super) fn changes(
             if angle != start {
                 ops.push(set("rotation", 2. * start - angle))
             }
-            let origin =
-                canvas(p).center()[axis] + n(["position.x", "position.y"][axis], 0.) as f32;
+            let origin = canvas(p).center()[axis]
+                + (n(["position.x", "position.y"][axis], 0.)
+                    + geo::pivot(l).map_or(0., |v| v[axis])) as f32;
             delta[axis] = 2. * (center[axis] - origin);
         }
     }

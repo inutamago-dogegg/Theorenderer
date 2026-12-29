@@ -475,6 +475,8 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
             }
         }
     }
+    // 時間を開いて欄が低い時は、足せる効果を種類ごとの一覧に畳む。
+    let short = ui.clip_rect().height() < 220.;
     super::super::calculations::paint_menu(d, ui, &owners);
     if owners == [stage] {
         ui.horizontal_wrapped(|ui| stack_menu(d, ui, &owners));
@@ -603,33 +605,49 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
         d.state.scene.side = false;
         d.state.scene.last = None;
     }
-    for (title, group) in GROUPS {
-        let choices = group
-            .iter()
-            .map(|&k| (k, add(p, &owners, k)))
-            .filter(|(_, ops)| !ops.is_empty())
-            .collect::<Vec<_>>();
-        if choices.is_empty() {
-            continue;
-        }
-        ui.strong(title);
-        ui.horizontal_wrapped(|ui| {
-            for (k, ops) in choices {
-                let r = if owners[0].0 == Kind::Layer || !scene {
-                    ui.button(NAMES[k])
-                } else {
-                    look::tile(d, ui, Obj(Kind::Effect, k as u64), &ops, NAMES[k])
-                };
-                if r.clicked() {
-                    action = ops
-                } else if (!scene || !d.state.scene.side)
-                    && r.hovered()
-                    && ui.input(|i| i.focused && !i.key_down(Key::Escape))
-                {
-                    hover = Some((Audition::Effect(k), ops))
-                }
+    let mut list = |ui: &mut Ui| {
+        for (title, group) in GROUPS {
+            let choices = group
+                .iter()
+                .map(|&k| (k, add(d.editor.project(), &owners, k)))
+                .filter(|(_, ops)| !ops.is_empty())
+                .collect::<Vec<_>>();
+            if choices.is_empty() {
+                continue;
             }
-        });
+            let buttons = |ui: &mut Ui| {
+                for (k, ops) in choices {
+                    let r = if short || owners[0].0 == Kind::Layer || !scene {
+                        ui.button(NAMES[k])
+                    } else {
+                        look::tile(d, ui, Obj(Kind::Effect, k as u64), &ops, NAMES[k])
+                    };
+                    if r.clicked() {
+                        action = ops;
+                        if short {
+                            ui.close();
+                        }
+                    } else if (!scene || !d.state.scene.side)
+                        && r.hovered()
+                        && ui.input(|i| i.focused && !i.key_down(Key::Escape))
+                    {
+                        hover = Some((Audition::Effect(k), ops))
+                    }
+                }
+            };
+            if short {
+                ui.menu_button(title, buttons);
+            } else {
+                ui.strong(title);
+                ui.horizontal_wrapped(buttons);
+            }
+        }
+    };
+    if short {
+        ui.strong("効果を足す");
+        ui.horizontal_wrapped(list);
+    } else {
+        list(ui);
     }
     finish(d, action, None, hover);
 }

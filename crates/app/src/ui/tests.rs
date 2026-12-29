@@ -688,3 +688,37 @@ fn header_press_survives_the_end_of_a_save() {
     h.run_steps(2);
     assert!(doc(&h).export.open);
 }
+
+// 全体が見えていた絵は、タイムラインを開いても切れず、閉じると元の大きさに戻る。
+#[test]
+fn whole_picture_stays_visible_when_the_timeline_opens() {
+    let mut h = ready();
+    let zoom = |h: &H| doc(h).editor.project().workspace.zoom;
+    let whole = |h: &H| {
+        let p = doc(h).editor.project();
+        let (w, hh) = p.size();
+        let area = doc(h).rect.size();
+        w as f32 * zoom(h) <= area.x && hh as f32 * zoom(h) <= area.y
+    };
+    h.state_mut().doc.as_mut().unwrap().fit();
+    h.run_steps(4);
+    let fitted = zoom(&h);
+    click(&mut h, "タイムライン");
+    h.run_steps(4);
+    assert!(whole(&h) && zoom(&h) < fitted);
+    click(&mut h, "タイムラインを閉じる");
+    h.run_steps(4);
+    assert!((zoom(&h) - fitted).abs() < 1e-3);
+    // 自分で決めた倍率も、閉じれば戻る。拡大して一部だけ見ている時は動かさない。
+    for (own, moves) in [(fitted * 0.95, true), (fitted * 3., false)] {
+        h.state_mut().doc.as_mut().unwrap().editor.workspace().zoom = own;
+        h.run_steps(4);
+        click(&mut h, "タイムライン");
+        h.run_steps(4);
+        assert_eq!(whole(&h), moves);
+        assert_eq!(zoom(&h) != own, moves);
+        click(&mut h, "タイムラインを閉じる");
+        h.run_steps(4);
+        assert_eq!(zoom(&h), own);
+    }
+}

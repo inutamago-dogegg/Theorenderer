@@ -120,6 +120,8 @@ fn initial() -> DockState<Tab> {
     dock
 }
 pub(super) const SHAPE_STOPPED: &str = "形の足し引きを止めました";
+/// 絵の表示倍率と位置。
+type View = (f32, Vec2);
 pub(super) struct Doc {
     stage_form: Option<stages::Form>,
     stage_start: usize,
@@ -175,6 +177,8 @@ pub(super) struct Doc {
     hue: f32,
     pub(super) color_open: bool,
     auto_height: f32,
+    /// 前に絵を置いた広さと作品の大きさ、全体を収める前の倍率と位置。
+    whole: Option<(Vec2, Vec2, Option<View>)>,
     beside: beside::Beside,
     last_scale: Option<f32>,
     other: (f32, u8),
@@ -253,6 +257,7 @@ impl Doc {
             attempted: Pos2::ZERO,
             hue: 0.,
             color_open: false,
+            whole: None,
             auto_height: layout["autoHeight"].as_f64().unwrap_or(0.49) as f32,
             beside: serde_json::from_value(layout["beside"].clone()).unwrap_or_default(),
             last_scale: None,
@@ -1007,6 +1012,43 @@ impl Doc {
             self.reset();
         }
     }
+    /// 絵の全体が見えていた時は、欄を開いて狭くなっても全体を収め、閉じたら元の倍率に戻す。
+    pub(super) fn keep_whole(&mut self, area: Vec2, size: Vec2) {
+        let ws = self.editor.workspace();
+        let (zoom, pan) = (ws.zoom, Vec2::from(ws.pan));
+        let fit = |area: Vec2| {
+            ((area.x - 16.) / size.x)
+                .min((area.y - 16.) / size.y)
+                .clamp(0.01, 64.)
+        };
+        let shown = |area: Vec2, zoom: f32, pan: Vec2| {
+            let edge = size * zoom * 0.5 + pan.abs();
+            edge.x <= area.x * 0.5 + 0.5 && edge.y <= area.y * 0.5 + 0.5
+        };
+        let mut before = None;
+        if let Some((old, last, saved)) = self.whole
+            && last == size
+        {
+            let fitted = (zoom / fit(old) - 1.).abs() < 1e-3 && pan.length() < 1.;
+            before = saved.filter(|_| fitted);
+            if old != area && !self.fit && self.layout_ready {
+                if fitted {
+                    if let Some((zoom, pan)) = before.filter(|&(zoom, pan)| shown(area, zoom, pan))
+                    {
+                        let ws = self.editor.workspace();
+                        (ws.zoom, ws.pan) = (zoom, pan.into());
+                        before = None;
+                    } else {
+                        self.fit = true;
+                    }
+                } else if shown(old, zoom, pan) && !shown(area, zoom, pan) {
+                    before = Some((zoom, pan));
+                    self.fit = true;
+                }
+            }
+        }
+        self.whole = Some((area, size, before));
+    }
     pub fn toolbar(&mut self, ui: &mut Ui) {
         ui.horizontal_centered(|ui| {
             if self.screen_id() == "canvas" && ui.available_width() < 1000. {
@@ -1114,6 +1156,9 @@ impl Doc {
         let pos = pointer.unwrap_or(rect.center());
         self.state.compare.view.pointer(ui, inside);
         let mode = self.state.compare.view.mode();
+        if !mode.active() && !self.state.compare.ask.open && temporary.is_none() {
+            self.keep_whole(rect.size(), size);
+        }
         let ws = self.editor.workspace();
         let (mut magnification, mut pan) = self
             .state
@@ -1288,6 +1333,12 @@ impl Doc {
                 return;
             }
         }
+        if !self.hand && self.state.drawing.mode == "fill" {
+            if !asking && inside && pressed && !self.panning {
+                self.fill_input((source - image.min) / zoom);
+            }
+            return;
+        }
         if !self.hand && self.state.drawing.mode == "gradient" {
             if asking {
                 return;
@@ -1328,7 +1379,9 @@ impl Doc {
         {
             return;
         }
+        // 再生中は絵だけを見せ、触った時に枠を出す。
         if !self.hand
+            && !(self.state.playing && !pressed && !down && !self.editing_letters())
             && self.letter_input(
                 ui,
                 image,
@@ -1576,6 +1629,7 @@ impl Doc {
     }
     pub(super) fn rename_layer(&mut self) {
         self.show_pane(Tab::Layers);
+        self.rename_target = self.editor.project().workspace.selected;
         self.rename = self.editor.project().layers()[self.selected_index()]
             .name
             .clone();
@@ -1616,12 +1670,14 @@ impl Doc {
     pub(super) fn open_color(&mut self) {
         self.close_brush_menu();
         self.show_pane(Tab::Settings);
+        let layer = &self.editor.project().layers()[self.selected_index()];
         self.color_open = self.state.motion.open
+            || layer.is_gradient()
             || self.screen_id() == "scene"
             || self.editing_line()
             || self.state.drawing.mode == "囲む"
             || matches!(
-                self.editor.project().layers()[self.selected_index()].content,
+                layer.content,
                 theo_core::Content::Image | theo_core::Content::Text
             );
     }
@@ -1689,6 +1745,10 @@ impl Doc {
             scene::pivot::switch(self, ui, &ids);
         }
         if self.screen_id() == "canvas" && scene::drawing_effects(self, ui) {
+            return;
+        }
+        // 文字の道具を持つ間は、時間を開いていても字の大きさと色を変えられる。
+        if self.typing() && self.drawing_properties(ui) {
             return;
         }
         if self.state.motion.open {
@@ -2178,6 +2238,12 @@ impl Doc {
                             }
                         } else {
                             match key {
+                                Key::K => {
+                                    line(&[(-1., -8.), (8., 1.), (0., 9.), (-9., 0.), (-1., -8.)]);
+                                    line(&[(-7., 1.), (7., 1.)]);
+                                    line(&[(-4., -10.), (0., -6.)]);
+                                    painter.circle_filled(c + vec2(9., 7.) * scale, 2., WHITE);
+                                }
                                 Key::G => {
                                     for i in 0..18 {
                                         let x = c.x + (i as f32 - 8.5) * scale;

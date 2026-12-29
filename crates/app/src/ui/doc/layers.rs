@@ -722,11 +722,21 @@ impl Doc {
             Popup::menu(&add)
                 .id(Id::unique("layer-types"))
                 .show(|ui| self.layer_add_menu(ui));
+            let objects_chosen = self.screen_id() == "scene" && !scene::roots(self).is_empty();
             for (kind, action) in [
                 (Icon::Folder, drawing::LayerAction::Folder),
                 (Icon::Clip, drawing::LayerAction::Clip),
                 (Icon::Mask, drawing::LayerAction::Mask),
             ] {
+                // 立体の物を選んでいる間は、同じ並びのボタンがその物に効く。
+                if objects_chosen && matches!(action, drawing::LayerAction::Folder) {
+                    let enabled = scene::can_group(self, false);
+                    let hint = bindings::hint(ui.ctx(), "グループにする", "group");
+                    if icon(ui, kind, &hint, enabled).clicked() && enabled {
+                        scene::group(self, false);
+                    }
+                    continue;
+                }
                 let enabled = self.layer_enabled(action);
                 if icon(ui, kind, self.layer_action_name(action), enabled).clicked() && enabled {
                     self.run_layer_action(action);

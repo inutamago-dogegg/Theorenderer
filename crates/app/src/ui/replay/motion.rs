@@ -45,10 +45,24 @@ pub(super) fn listen(c: &Context) {
 pub(super) fn find(c: &Context, name: &str) -> Option<Rect> {
     let seen = c.data_mut(|d| d.get_temp::<std::sync::Arc<Seen>>(Id::unique("replay-labels")))?;
     let screen = c.content_rect();
+    // 道具と同じ名前のレイヤーがある時は、左の帯にある方を押す。
+    if let Some(name) = name.strip_prefix("道具　") {
+        return seen
+            .iter()
+            .filter(|(label, r)| label == name && r.is_positive() && r.right() < 90.)
+            .map(|(_, r)| *r)
+            .next();
+    }
     seen.iter()
         .rev()
         .find(|(label, r)| label == name && r.is_positive() && screen.contains(r.center()))
         .map(|(_, r)| *r)
+}
+/// 止まった時に、画面に出ていた言葉を残す。
+pub(super) fn words(c: &Context) -> Vec<String> {
+    c.data_mut(|d| d.get_temp::<std::sync::Arc<Seen>>(Id::unique("replay-labels")))
+        .map(|seen| seen.iter().map(|(label, _)| label.clone()).collect())
+        .unwrap_or_default()
 }
 pub(super) fn material(name: &str) -> Vec<u8> {
     if name.ends_with("svg") {
@@ -121,6 +135,7 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
             kinds(d, |c| matches!(c, Content::Vector(l) if l.len() == 3)) == 1
         }),
         Tap("表示を変える"),
+        Shot("guides"),
         Tap("三分割"),
         Press(Key::Escape),
         Shot("svg"),
@@ -164,11 +179,18 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
             ready(d) && d.editor.project().items(Kind::Paint).count() >= 1
         }),
         Shot("gloss"),
+        Tap("効果"),
+        Tap("光"),
+        Line((400, 60), (480, -60)),
+        Check("光を描く", |d| {
+            ready(d) && d.editor.project().items(Kind::Paint).count() >= 2
+        }),
+        Shot("light"),
+        Tap("球"),
         Click("タイムライン"),
         Tap("印を付ける"),
         Press(Key::Enter),
         Shot("mark"),
-        Tap("効果"),
         Tap("高さをここから記録"),
         Check("最初のキー", |d| keys(d) == 1),
     ]);

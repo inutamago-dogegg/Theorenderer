@@ -152,7 +152,7 @@ pub(in crate::ui) fn place_svg(d: &mut Doc, anchor: Id, mut ops: Vec<Op>, pic: m
     let mut layer = Layer::screen(
         p.next_id(Kind::Layer).1,
         stage,
-        "線と形".into(),
+        super::lettering::file_title(&ops).unwrap_or_else(|| "線と形".into()),
         Content::Vector(lines),
     );
     layer
