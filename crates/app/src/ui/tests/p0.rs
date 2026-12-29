@@ -63,7 +63,7 @@ fn stroke_layers_and_keys() {
     stroke(&mut h);
     assert!(doc(&h).error.contains("非表示"));
     click(&mut h, "『レイヤー1』を表示");
-    click(&mut h, "＋ 追加");
+    click(&mut h, "新しい層の種類");
     click(&mut h, "レイヤーを追加");
     assert_eq!(doc(&h).editor.project().layers().len(), 2);
     command(&mut h, "『レイヤー2』を一つ下へ");
@@ -178,6 +178,20 @@ fn pixel(h: &H) -> u8 {
     doc(h).editor.project().layers()[0].pixel(160, 100)[3]
 }
 #[test]
+fn duplicate_from_title_keeps_unsaved_paint_in_a_separate_project() {
+    let mut h = ready();
+    let original = doc(&h).editor.project().project_id.clone();
+    stroke(&mut h);
+    idle(&mut h);
+    click(&mut h, "試験");
+    click(&mut h, "複製");
+    wait(&mut h, |s| s.doc.is_none() && s.recent.len() == 2);
+    let copy = storage::resume(&h.state().recent[0].path).unwrap().project;
+    assert_ne!(copy.project_id, original);
+    assert_eq!(copy.layers()[0].pixel(160, 100)[3], 255);
+}
+
+#[test]
 fn switch_and_create_resume() {
     let mut h = ready();
     let first = doc(&h).path.clone();
@@ -198,6 +212,7 @@ fn switch_and_create_resume() {
     stroke(&mut h);
     let d = h.state_mut().doc.as_mut().unwrap();
     d.editor.workspace().brush.diameter = 37.;
+    click(&mut h, "試験");
     click(&mut h, "新しい作品");
     wait(&mut h, |s| s.dialog == Some(Dialog::New));
     (h.state_mut().width, h.state_mut().height) = (640, 360);
@@ -256,15 +271,14 @@ fn restore_undo_even_after_exit_and_corrupt_fallback() {
     stroke(&mut h);
     idle(&mut h);
     assert_eq!(pixel(&h), 0);
-    click(&mut h, "前の形");
     let label = doc(&h).restore_label();
-    click(&mut h, &label);
+    command(&mut h, &label);
     assert_eq!(pixel(&h), 255);
     ctrl(&mut h, Key::Z);
     idle(&mut h);
     assert_eq!(pixel(&h), 0);
     let label = doc(&h).restore_label();
-    click(&mut h, &label);
+    command(&mut h, &label);
     h.state_mut().leave(Exit::Quit);
     wait(&mut h, |s| s.quit);
     let mut h = harness(path.parent().unwrap());
@@ -332,6 +346,8 @@ fn crash_and_recover() {
     h.state_mut().open(dir.clone());
     h.run_steps(5);
     assert_eq!(h.state().dialog, None);
+    let name = doc(&h).editor.project().name.clone();
+    click(&mut h, &name);
     click(&mut h, "前の形");
     h.get_by_label(&doc(&h).restore_label());
     assert_eq!(doc(&h).editor.project().layers()[0].pixel(160, 100)[3], 255);
@@ -645,7 +661,7 @@ fn text_field_and_window_close() {
 fn search_and_workspace_roundtrip() {
     let mut h = ready();
     let path = doc(&h).path.clone();
-    click(&mut h, "＋ 追加");
+    click(&mut h, "新しい層の種類");
     click(&mut h, "レイヤーを追加");
     key(&mut h, Key::E);
     {
@@ -808,7 +824,7 @@ fn review_exclusive() {
     stroke(&mut a);
     idle(&mut a);
     if b.state().doc.is_some() {
-        click(&mut b, "＋ 追加");
+        click(&mut b, "新しい層の種類");
         click(&mut b, "レイヤーを追加");
         idle(&mut b);
     }
@@ -1127,7 +1143,7 @@ fn review_name_order_visibility() {
     assert!(!doc(&h).editor.project().layers()[0].visible);
     ctrl(&mut h, Key::Z);
     assert!(doc(&h).editor.project().layers()[0].visible);
-    click(&mut h, "＋ 追加");
+    click(&mut h, "新しい層の種類");
     click(&mut h, "レイヤーを追加");
     command(&mut h, "『レイヤー2』を一つ下へ");
     assert_eq!(doc(&h).editor.project().layers()[0].id, 2);
@@ -1149,7 +1165,7 @@ fn review_changed_recovery() {
         storage::resume(&doc(&h).path).unwrap().project.name,
         "別の続き"
     );
-    click(&mut h, "＋ 追加");
+    click(&mut h, "新しい層の種類");
     click(&mut h, "レイヤーを追加");
     idle(&mut h);
     assert_eq!(h.state().dialog, Some(Dialog::Blocked));
@@ -1184,7 +1200,7 @@ fn layer_drag_and_history() {
     h.get_by_label("複製");
     assert!(h.query_by_label("『レイヤー1』を削除").is_none());
     key(&mut h, Key::Escape);
-    click(&mut h, "＋ 追加");
+    click(&mut h, "新しい層の種類");
     click(&mut h, "レイヤーを追加");
     let a = h.get_by_label("レイヤー2").rect().center();
     let b = h.get_by_label("レイヤー1").rect().center_bottom() - vec2(0., 4.);
@@ -1219,7 +1235,7 @@ fn layer_edge_scroll() {
     h.set_size(vec2(1280., 600.));
     h.step();
     for _ in 0..10 {
-        click(&mut h, "＋ 追加");
+        click(&mut h, "新しい層の種類");
         click(&mut h, "レイヤーを追加");
     }
     let rows = doc(&h).layer_rows_rect;
@@ -1325,7 +1341,7 @@ fn rename_composition_shortcuts() {
 #[test]
 fn thumbnails_only_changed() {
     let mut h = ready();
-    click(&mut h, "＋ 追加");
+    click(&mut h, "新しい層の種類");
     click(&mut h, "レイヤーを追加");
     wait(&mut h, |s| s.doc.as_ref().unwrap().thumbs.images.len() == 2);
     let ids = |h: &H| [1, 2].map(|id| doc(h).thumbs.images[&id].id());
@@ -1386,7 +1402,7 @@ fn pick_and_recent_colors() {
     };
     tint(&mut h, [255, 0, 0]);
     stroke(&mut h);
-    click(&mut h, "＋ 追加");
+    click(&mut h, "新しい層の種類");
     click(&mut h, "レイヤーを追加");
     tint(&mut h, [0, 0, 255]);
     stroke(&mut h);
@@ -1759,7 +1775,7 @@ fn near_yellows() {
 #[test]
 fn audit_eye_and_hidden() {
     let mut h = ready();
-    click(&mut h, "＋ 追加");
+    click(&mut h, "新しい層の種類");
     click(&mut h, "レイヤーを追加");
     click(&mut h, "『レイヤー1』を隠す");
     assert_eq!(doc(&h).selected_index(), 1);
@@ -1867,13 +1883,13 @@ fn audit_color_and_panes() {
     drag(&mut h, border, border - vec2(60., 0.));
     let orig = doc(&h).rect;
     close_pane(&mut h, Tab::Settings);
-    assert!(h.query_by_label("色相").is_none());
+    assert!(h.query_by_label("色相環").is_none());
     click(&mut h, "色を選ぶ");
     assert_eq!(doc(&h).rect, orig);
-    let bar = h.get_by_label("色相").rect();
-    drag(&mut h, bar.left_center() + vec2(2., 0.), bar.center());
-    let plane = h.get_by_label("色の鮮やかさと明るさ").rect();
-    drag(&mut h, plane.min + vec2(4., 4.), plane.center());
+    let ring = h.get_by_label("色相環").rect();
+    let cyan = ring.left_center() + vec2(ring.width() * 0.047, 0.);
+    drag(&mut h, cyan + vec2(0., 2.), cyan);
+    drag(&mut h, ring.center() - vec2(4., 4.), ring.center());
     let rgb = doc(&h).editor.project().workspace.brush.color;
     assert!(rgb[1] > rgb[0] && rgb[2] > rgb[0]);
     assert!(doc(&h).editor.project().workspace.colors.is_empty());
@@ -1949,14 +1965,14 @@ fn audit_home() {
 #[test]
 fn audit_names_and_status() {
     let mut h = ready();
-    click(&mut h, "＋ 追加");
+    click(&mut h, "新しい層の種類");
     click(&mut h, "レイヤーを追加");
-    click(&mut h, "＋ 追加");
+    click(&mut h, "新しい層の種類");
     click(&mut h, "レイヤーを追加");
     click(&mut h, "レイヤー2");
     click(&mut h, "…");
     click(&mut h, "『レイヤー2』を削除");
-    click(&mut h, "＋ 追加");
+    click(&mut h, "新しい層の種類");
     click(&mut h, "レイヤーを追加");
     let p = doc(&h).editor.project();
     assert_eq!(
@@ -1972,6 +1988,8 @@ fn audit_names_and_status() {
     let label = doc(&h).restore_label();
     assert!(label.contains(&date()[..10]));
     stroke(&mut h);
+    assert!(h.query_by_label(&label).is_none());
+    click(&mut h, "試験");
     click(&mut h, "前の形");
     h.get_by_label(&label);
     idle(&mut h);
@@ -2117,7 +2135,7 @@ fn layer_context_and_manual_settings_height() {
     drag(&mut h, expanded, expanded - vec2(0., 42.));
     let manual = boundary(&h);
     assert!(manual.y < expanded.y - 20.);
-    click(&mut h, "＋ 追加");
+    click(&mut h, "新しい層の種類");
     click(&mut h, "＋ 線や形を描く");
     assert_eq!(doc(&h).screen_id(), "canvas");
     assert!((boundary(&h).y - manual.y).abs() < 2.);

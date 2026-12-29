@@ -8,6 +8,8 @@
 |---|---|---|---|
 |惹かれる|絵、動画、連番を残し、好きな所に言葉を付け、後で探せる|references_roundtrip、references_follow_interest_png、references_gallery_png、references_movie、references_sequence|曲の区間と記録の再開（未検証）|
 |置いてみる|線、写真、文字、3Dの物を一枚に混ぜる|one_picture_roundtrip、drawing_photo_and_title、placement_workflow|本物のペンの筆圧、日本語の変換、OSからのドロップ|
+|置いてみる|レイヤー欄で光を重ねる層を追加して一度で取り消す。検索からフォルダを作る|add_light_from_layer_types_and_undo_once、search_can_add_a_layer_folder、narrow_layer_actions_fit_one_row|変更後の実行と狭い幅での見え方|
+|変えてみる|描いた途中で作品名から複製し、別の作品として続きを開く|duplicate_from_title_keeps_unsaved_paint_in_a_separate_project|変更後の実行|
 |眺める|作品を大きく、白黒や左右逆で見直す|view_flow、zoom_pan_layout_commands_ime|画面の色の見え方|
 |変えてみる|つかんで動かし、効果や光を試し、必ず戻れる|scene_screen、drawing_workflow、drawing_cancel_and_edit、`replay.mjs brush`（筆の追従）、`brush-report.test.mjs`（条件別の集計）|通常・plain・poll の比較と中断時の集計試験は未実行。実機のペンと物の移動は未測定|
 |見比べる|二つの案を同じ見え方で並べ、一部だけ採る|compare_flow、take_only_opacity_from_two_changes||

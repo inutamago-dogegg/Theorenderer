@@ -218,6 +218,7 @@ fn both(h: &mut H, name: &str) {
 #[test]
 fn look_compare_with_saved_picture() {
     let mut h = picture();
+    click(&mut h, "赤い帆");
     click(&mut h, "前の形");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().past.labels() == Some(vec![])

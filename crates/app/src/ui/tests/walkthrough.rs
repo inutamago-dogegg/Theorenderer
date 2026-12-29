@@ -277,12 +277,12 @@ fn run_picture(work: Option<(&str, &str)>) {
                 let screen = h.render().unwrap();
                 screen.save(out.join(format!("{value}-ui.png"))).unwrap();
                 if matches!(value, "pearl-34-start" | "pearl-35-moving" | "pearl-36-end") {
-                    click(&mut h, "＋ 追加");
+                    click(&mut h, "新しい層の種類");
                     let text = h.get_by_label("文字を重ねる").rect();
                     let cel = h.get_by_label("このコマだけ描く").rect();
                     assert!(text.y_range().contains(cel.center().y), "{text:?} {cel:?}");
                     assert!(text.right() <= cel.left());
-                    click(&mut h, "＋ 追加");
+                    click(&mut h, "新しい層の種類");
                 }
                 if matches!(
                     value,
@@ -623,7 +623,7 @@ fn add_above_scene_and_return_to_object() {
         key(&mut h, Key::W);
         assert_eq!(doc(&h).selection(), object);
         assert_eq!(doc(&h).selected_index(), 0);
-        click(&mut h, "＋ 追加");
+        click(&mut h, "新しい層の種類");
         click(&mut h, button);
         assert_eq!(doc(&h).screen_id(), "canvas");
         assert_eq!(doc(&h).selected_index(), 2);

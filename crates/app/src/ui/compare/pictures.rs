@@ -222,7 +222,7 @@ impl Pictures {
             self.rect = Some(area);
         }
         let painter = ui.painter_at(area);
-        painter.rect_filled(area, 3., DARK);
+        painter.rect_filled(area, 3., SURROUND);
         let half = area.width() / 2.;
         let flip = !past && self.flip;
         let width = if self.wipe || flip {

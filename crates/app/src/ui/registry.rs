@@ -438,6 +438,54 @@ impl Doc {
             }
         }
     }
+    pub(super) fn transform_row(&mut self, ui: &mut Ui, title: &str, rows: [&Row; 3]) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.;
+            ui.spacing_mut().button_padding.x = 1.;
+            ui.spacing_mut().interact_size.x = 14.;
+            ui.label(title);
+            for (axis, row) in ["X", "Y", "Z"].into_iter().zip(rows) {
+                ui.push_id((&row.ids, row.field.name), |ui| {
+                    let Value::Number(mut value) = row.value else {
+                        return;
+                    };
+                    let label = ui.label(axis).on_hover_text(row.field.label);
+                    let mut dragging = false;
+                    let speed = if row.field.unit == "m" { 0.1 } else { 1. };
+                    if number(
+                        ui,
+                        &mut value,
+                        row,
+                        row.mixed,
+                        speed,
+                        (label.id, self),
+                        &mut dragging,
+                    ) && !ui.input(|i| i.key_pressed(Key::Escape))
+                    {
+                        self.change_field(row, row.ops(Value::Number(value)), dragging);
+                    }
+                    for (name, action) in &REG.actions {
+                        if *name == "motion" {
+                            action(self, ui, row);
+                        }
+                    }
+                });
+            }
+        });
+    }
+    fn change_field(&mut self, row: &Row, ops: Vec<Op>, dragging: bool) {
+        if nodes::correct(self, &ops, dragging) {
+            return;
+        }
+        let Some(ops) = motion::record(self, row, ops) else {
+            return;
+        };
+        if dragging {
+            self.preview_ops(ops)
+        } else {
+            self.apply_ops(ops)
+        }
+    }
     pub(super) fn show_row(&mut self, ui: &mut Ui, row: &Row, reg: &Registry) {
         ui.push_id((&row.ids, row.field.name), |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -448,9 +496,25 @@ impl Doc {
                 };
                 let label = if let Some((letter, color)) = axis {
                     ui.add_sized([14., 21.], Label::new(RichText::new(letter).color(color)));
-                    ui.add_sized([62., 21.], Label::new(row.field.label)).id
+                    {
+                        let title = ui.add_sized(
+                            [62., 21.],
+                            Label::new(row.field.label).sense(Sense::click()),
+                        );
+                        if row.ids.len() == 1 && row.field.wire {
+                            title.context_menu(|ui| nodes::drive(self, ui, row));
+                        }
+                        title.id
+                    }
                 } else {
-                    ui.label(row.field.label).id
+                    let title = ui.add(Label::new(row.field.label).sense(Sense::click()));
+                    if row.ids.len() == 1
+                        && row.field.wire
+                        && matches!(row.value, Value::Number(_) | Value::Color(_))
+                    {
+                        title.context_menu(|ui| nodes::drive(self, ui, row));
+                    }
+                    title.id
                 };
                 let mut value = row.value.clone();
                 let mut part = None;
@@ -463,9 +527,11 @@ impl Doc {
                             (Kind::Material | Kind::Binding | Kind::Sky | Kind::Light, _) => 0.01,
                             _ => 1.,
                         };
-                        number(ui, x, row, row.mixed, speed, label, &mut dragging)
+                        number(ui, x, row, row.mixed, speed, (label, self), &mut dragging)
                     }
-                    Value::Int(x) => number(ui, x, row, row.mixed, 1., label, &mut dragging),
+                    Value::Int(x) => {
+                        number(ui, x, row, row.mixed, 1., (label, self), &mut dragging)
+                    }
                     Value::Ref(id) if row.field.name == "image" => motion::image(self, ui, id),
                     Value::Bool(x) => ui
                         .add(Checkbox::without_text(x).indeterminate(row.mixed))
@@ -512,7 +578,15 @@ impl Doc {
                             let axis = ui.label(labels[i]).id;
                             if ui
                                 .push_id(i, |ui| {
-                                    number(ui, x, row, row.different[i], 0.01, axis, &mut dragging)
+                                    number(
+                                        ui,
+                                        x,
+                                        row,
+                                        row.different[i],
+                                        0.01,
+                                        (axis, self),
+                                        &mut dragging,
+                                    )
                                 })
                                 .inner
                             {
@@ -528,17 +602,7 @@ impl Doc {
                     } else {
                         row.ops(value)
                     };
-                    if nodes::correct(self, &ops, dragging) {
-                        return;
-                    }
-                    let Some(ops) = motion::record(self, row, ops) else {
-                        return;
-                    };
-                    if dragging {
-                        self.preview_ops(ops)
-                    } else {
-                        self.apply_ops(ops)
-                    }
+                    self.change_field(row, ops, dragging);
                 }
                 if axis.is_none()
                     && row.source != "置いた値"
@@ -557,8 +621,10 @@ impl Doc {
                     };
                     ui.label(source);
                 }
-                for (_, action) in &reg.actions {
-                    action(self, ui, row)
+                for (name, action) in &reg.actions {
+                    if *name != "nodes.drive" {
+                        action(self, ui, row)
+                    }
                 }
             });
             nodes::height(self, ui, row);
@@ -598,7 +664,7 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     row: &Row,
     mixed: bool,
     speed: f64,
-    label: Id,
+    (label, doc): (Id, &mut Doc),
     dragging: &mut bool,
 ) -> bool {
     let opacity = row.field.kind == Kind::Layer && row.field.name == "opacity";
@@ -659,6 +725,12 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
         response.mark_changed()
     }
     let r = response.labelled_by(label);
+    if row.ids.len() == 1
+        && row.field.wire
+        && matches!(row.value, Value::Number(_) | Value::Color(_))
+    {
+        r.context_menu(|ui| nodes::drive(doc, ui, row));
+    }
     *dragging |= r.dragged();
     let active = r.dragged() || r.has_focus();
     ui.data_mut(|d| {

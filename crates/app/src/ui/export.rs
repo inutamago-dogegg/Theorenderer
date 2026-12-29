@@ -150,12 +150,8 @@ pub(super) struct PanelState {
     focus_location: bool,
 }
 impl PanelState {
-    pub(super) fn assets(&mut self, copy: bool, picker: &mut Picker, projects: PathBuf) {
-        if copy {
-            picker.start(Purpose::Copy, projects);
-        } else {
-            self.cleanup = true;
-        }
+    pub(super) fn cleanup(&mut self) {
+        self.cleanup = true;
     }
     pub fn label(&self) -> &'static str {
         match self.job.as_ref().map(|j| &j.result) {

@@ -46,7 +46,7 @@ pub(super) fn register(r: &mut Registry) {
             run,
         });
     }
-    r.screen("references", "資料", full);
+    r.screen("references", "資料一覧", full);
     r.command(registry::Command {
         id: "references.find",
         name: "資料を探す",
