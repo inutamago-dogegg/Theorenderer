@@ -187,3 +187,7 @@ scene.rs で新しい3Dの層を線の後ろに入れる。draw_over_new_ball_an
 ## 白紙から書き出した絵を見直す
 
 制作中に選んだ光の変化、カメラの動き、別案から採った波の濃さが出力に残るかを、画面試験 walk_three_pictures で調べる。操作と判定は[検証記録](VALIDATION.md#白紙から書き出した絵を見直す)を参照。未実行。
+
+### 資料の言葉と囲み（未実行）
+
+資料の絵と入力欄は references/board.rs と references.rs で扱う。references_follow_interest_png で欄を閉じた後の言葉、references_write_beside_region_at_860 で入力位置と変換、references_png で囲みを直した後の件数を確認する。

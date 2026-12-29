@@ -27,6 +27,8 @@ pub(super) struct State {
     operations: BTreeSet<u64>,
     overlay: Option<(Object, u64, Project)>,
     active: Option<Object>,
+    new_requested: bool,
+    menu_requested: bool,
     picks: Picks,
     pictures: pictures::Pictures,
     focus: Option<Addr>,
@@ -34,6 +36,37 @@ pub(super) struct State {
 }
 pub(super) fn register(r: &mut Registry) {
     r.screen("compare", "案を比べる", show);
+    let actions: &[(&str, &str, registry::Run)] = &[
+        ("compare.create", "別の案を作る", |d| {
+            d.state.compare.new_requested = true
+        }),
+        (
+            "compare.menu",
+            "案の名前・印を付ける・写しを作る・案を捨てる",
+            |d| d.state.compare.menu_requested = true,
+        ),
+        ("compare.pair", "左右に並べる", |d| {
+            d.state.compare.pictures.side_by_side()
+        }),
+        ("compare.wipe", "境目を動かす", |d| {
+            d.state.compare.pictures.boundary()
+        }),
+        ("compare.flip", "重ねて切り替え", |d| {
+            d.state.compare.flip_variants()
+        }),
+        ("compare.ask", "AIに頼む", |d| {
+            d.state.compare.ask.open = true
+        }),
+    ];
+    for &(id, name, run) in actions {
+        r.command(registry::Command {
+            id,
+            name,
+            run,
+            screen: Some("compare"),
+            key: None,
+        });
+    }
     r.screen("past", "前の形", past::show);
 }
 pub(super) fn name(p: &Project, id: Object) -> String {
@@ -97,6 +130,11 @@ impl State {
             self.pictures.zoom
         }
     }
+    fn flip_variants(&mut self) {
+        self.pictures.side_by_side();
+        self.pictures.flip = true;
+        self.pictures.original_only = false;
+    }
     pub(super) fn toolbar(&mut self, ui: &mut Ui) {
         if self.active.is_some() {
             self.pictures.review(self.view.reviewing());
@@ -105,9 +143,7 @@ impl State {
                 .selectable_label(self.pictures.flip, "重ねて切り替え")
                 .clicked()
             {
-                self.pictures.side_by_side();
-                self.pictures.flip = true;
-                self.pictures.original_only = false;
+                self.flip_variants();
             }
             if self.pictures.flip {
                 ui.selectable_value(&mut self.pictures.original_only, true, "本編");
@@ -165,7 +201,15 @@ impl State {
                         }
                         let selected = self.active == Some(id);
                         let tab = ui.selectable_label(selected, choice_text(selected, title));
-                        tab.context_menu(|ui| {
+                        let popup = if selected && std::mem::take(&mut self.menu_requested) {
+                            tab.scroll_to_me(None);
+                            Popup::open_id(ui.ctx(), Popup::default_response_id(&tab));
+                            Popup::menu(&tab)
+                        } else {
+                            Popup::context_menu(&tab)
+                        }
+                        .anchor(tab.rect);
+                        popup.show(|ui| {
                             let mut title = match p.read_value(&id.at("name")) {
                                 Ok(Value::Text(t)) => t,
                                 _ => String::new(),
@@ -226,7 +270,7 @@ impl State {
                         .accesskit_node_builder(create.id, |n| n.set_label("別の案を作る"));
                     #[cfg(feature = "replay")]
                     replay::mark("別の案を作る", &create);
-                    if create.clicked() {
+                    if std::mem::take(&mut self.new_requested) || create.clicked() {
                         let id = p.next_id(Kind::Variant);
                         let meta = Item::new(id, Some(stage));
                         match d.editor.propose(
@@ -477,12 +521,10 @@ fn control(ui: &mut Ui, f: &fields::Field, v: &mut Value, title: &str) -> bool {
         Value::Bool(x) => ui.checkbox(x, title).changed(),
         Value::Number(x) if f.name == "opacity" && f.kind == Kind::Layer => {
             let mut percent = (*x * 100. / 255.).round();
-            let slider = ui.add(
-                Slider::new(&mut percent, 0.0..=100.)
-                    .integer()
-                    .suffix("%")
-                    .text(title),
-            );
+            let label = ui.label(title);
+            let slider = ui
+                .add(Slider::new(&mut percent, 0.0..=100.).integer().suffix("%"))
+                .labelled_by(label.id);
             #[cfg(feature = "replay")]
             replay::mark("案の濃さ", &slider);
             let changed = slider.changed();

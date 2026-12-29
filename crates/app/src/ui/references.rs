@@ -26,6 +26,54 @@ pub(super) fn tab() -> doc::Tab {
 }
 pub(super) fn register(r: &mut Registry) {
     r.pane(tab(), "資料", side);
+    macro_rules! action {
+        ($id:literal,$name:literal,$run:expr) => {
+            r.command(registry::Command {
+                id: concat!("references.", $id),
+                name: $name,
+                screen: Some("references"),
+                key: None,
+                run: |d| ($run)(&mut d.state.references),
+            });
+        };
+    }
+    action!("words", "言葉を添える", |s: &mut State| s.writing =
+        !s.writing);
+    action!("box", "四角で囲む", |s: &mut State| s.free = false);
+    action!("free", "自由に囲む", |s: &mut State| s.free = true);
+    action!("original", "元の絵", |s: &mut State| s.study.view(0));
+    action!("gray", "白黒", |s: &mut State| s.study.view(1));
+    action!("blur", "大きな形", |s: &mut State| s.study.view(2));
+    action!("colors", "色だけ", |s: &mut State| s.study.view(3));
+    action!("steps", "三段階", |s: &mut State| s.study.view(6));
+    action!("mirror", "左右反転", |s: &mut State| s.study.view(7));
+    action!("measure", "資料を測る", |s: &mut State| s
+        .study
+        .view(5));
+    action!("all", "すべての資料に戻る", |s: &mut State| s
+        .search =
+        Default::default());
+    action!("similar", "似た資料", |s: &mut State| {
+        if let Some(id) = s.draft.source {
+            s.search.start(id, false);
+        }
+    });
+    action!("opposite", "反対の資料", |s: &mut State| {
+        if let Some(id) = s.draft.source {
+            s.search.start(id, true);
+        }
+    });
+    action!("solo", "資料だけ", |s: &mut State| s.compare = 0);
+    action!("pair", "左右に並べる", |s: &mut State| s.compare = 1);
+    action!("overlay", "作品に重ねる", |s: &mut State| s.compare =
+        2);
+    action!("reload", "資料棚を読み直す", |s: &mut State| {
+        s.shelf = None;
+        s.listing = None;
+    });
+    if storage::clips::can_choose_shelf() {
+        action!("shelf", "資料棚の場所を選び直す", choose_shelf);
+    }
     r.screen("references", "資料", full);
     for kind in [
         incoming::Kind::Image,
@@ -116,6 +164,7 @@ impl State {
         self.pan = Vec2::ZERO;
     }
     pub(super) fn leave(&mut self) {
+        self.cancel_composition();
         self.song.cancel_drag();
         self.rename = None;
         self.moving = None;
@@ -134,6 +183,7 @@ pub(super) struct State {
     column_width: f32,
     thumbs: thumbnails::Thumbnails,
     shelf: Option<std::io::Result<storage::clips::Listing>>,
+    choosing: Option<thread::JoinHandle<std::io::Result<bool>>>,
     listing: Option<thread::JoinHandle<std::io::Result<external::Catalog>>>,
     other: external::Entries,
     reading: Option<external::Reading>,
@@ -141,7 +191,13 @@ pub(super) struct State {
     study: study::Study,
     opacity: Option<u8>,
     hide_overlay: bool,
-    flash: Option<(KeyId, f64)>,
+    composing: Option<String>,
+    typing: Option<(KeyId, u64)>,
+    word_session: u64,
+    #[cfg(test)]
+    pub(super) picture_rect: Option<Rect>,
+    retry_note: bool,
+    failed_notes: std::collections::BTreeSet<KeyId>,
     current: Option<KeyId>,
     queue: VecDeque<PathBuf>,
     video: Option<media::Player>,
@@ -179,18 +235,7 @@ struct Draft {
     start: Option<f64>,
     end: Option<f64>,
 }
-fn record_button(ui: &mut Ui, writing: &mut bool, changed: bool) -> bool {
-    ui.toggle_value(writing, "言葉を添える");
-    if *writing || changed {
-        dark_button(ui, "ここを残す")
-    } else {
-        let button = ui.button("ここを残す");
-        #[cfg(feature = "replay")]
-        replay::mark("ここを残す", &button);
-        button
-    }
-    .clicked()
-}
+
 fn text<'a>(i: &'a Item, k: &str) -> &'a str {
     match i.values.get(k) {
         Some(V::Text(t) | V::Choice(t)) => t,
@@ -231,7 +276,43 @@ impl State {
         self.pending.clear();
         self.queue.clear();
     }
+    pub(super) fn after_history(&mut self, project: &Project) {
+        self.typing = None;
+        self.word_session += 1;
+        for (key, (draft, free, _)) in &mut self.drafts {
+            if self.failed_notes.contains(key) {
+                continue;
+            }
+            if let Some(id) = draft.source {
+                if let Ok(note) = project.item(id) {
+                    *draft = Draft::from_note(note);
+                    *free = text(note, "shape") == "freehand";
+                } else {
+                    *draft = Draft::default();
+                }
+            }
+        }
+        if self.retry_note || self.song_open() {
+            return;
+        }
+        self.cancel_composition();
+        if let Some(id) = self.draft.source {
+            if let Ok(note) = project.item(id) {
+                self.draft = Draft::from_note(note);
+                self.free = text(note, "shape") == "freehand";
+            } else {
+                self.draft = Draft::default();
+            }
+        }
+    }
+    fn cancel_composition(&mut self) {
+        if let Some(memo) = self.composing.take() {
+            self.draft.memo = memo;
+        }
+    }
     fn select(&mut self, id: KeyId) {
+        self.cancel_composition();
+        self.typing = None;
         if self.current != Some(id) || self.reading.is_some() {
             self.put_aside();
         }
@@ -252,6 +333,7 @@ impl State {
         self.zoom = 1.;
         self.pan = Vec2::ZERO;
         (self.draft, self.free, self.at) = self.drafts.remove(&id).unwrap_or_default();
+        self.retry_note = self.failed_notes.contains(&id);
         self.writing = self.draft != Draft::default();
         self.frame = None;
         self.drag = None;
@@ -262,6 +344,7 @@ impl State {
         };
         self.select(id);
         self.keep_draft(p, id);
+        self.word_session += 1;
         self.draft = Draft::from_note(n);
         if p.item(id)
             .is_ok_and(|i| storage::clips::song::clip(i).is_some())
@@ -468,42 +551,42 @@ fn detail(d: &mut Doc, s: &mut State, ui: &mut Ui) {
                     ui.add(Label::new(message).wrap());
                 });
         }
-        if ui.available_width() >= 610. {
+        let show_notes = s.writing
+            || s.study.showing_results()
+            || d.editor
+                .project()
+                .items(K::Note)
+                .any(|n| n.link("reference") == Some(i.id));
+        if !show_notes {
+            board::show(d, s, i, ui, false);
+        } else if ui.available_width() >= 610. {
             ui.horizontal_top(|ui| {
                 let size = vec2(ui.available_width() - 262., ui.available_height());
                 ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
-                    board::show(d, s, i, ui)
+                    board::show(d, s, i, ui, false)
                 });
                 ui.separator();
                 ui.vertical(|ui| notes(d, s, i, ui));
             });
         } else {
-            board::show(d, s, i, ui);
+            board::show(d, s, i, ui, true);
             notes(d, s, i, ui);
         }
     });
 }
 fn notes(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
     ui.vertical(|ui| {
-        if let Some((id, until)) = s.flash {
-            let remaining = until - ui.input(|i| i.time);
-            if remaining > 0. {
-                if let Ok(n) = d.editor.project().item(id) {
-                    ui.colored_label(
-                        Color32::from_gray((160. + remaining.min(1.) * 95.) as u8),
-                        text(n, "category"),
-                    );
-                    ui.ctx().request_repaint();
-                }
-            } else {
-                s.flash = None;
-            }
-        }
-        study::results(d, s, ui);
-        let before = (s.draft.memo.clone(), s.draft.category);
         if !s.writing {
+            s.typing = None;
+            s.cancel_composition();
+            study::results(d, s, ui);
             return;
         }
+        let before = (
+            s.composing.clone().unwrap_or_else(|| s.draft.memo.clone()),
+            s.draft.category,
+            s.draft.points.len(),
+        );
         ui.horizontal_wrapped(|ui| {
             ui.visuals_mut().selection.bg_fill = Color32::from_gray(88);
             for (j, c) in CATEGORIES.iter().enumerate() {
@@ -514,13 +597,40 @@ fn notes(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
             .id_salt(("memo", i.id))
             .max_height(74.)
             .show(ui, |ui| {
-                ui.add(
+                let field = ui.add(
                     TextEdit::multiline(&mut s.draft.memo)
-                        .id_salt(("words", i.id))
+                        .id_salt(("words", i.id, s.word_session))
                         .desired_rows(2)
                         .desired_width(f32::INFINITY)
                         .hint_text("言葉（任意）"),
                 );
+                if field.has_focus() || field.lost_focus() {
+                    let ime = ui.input(|input| {
+                        input.events.iter().rev().find_map(|e| match e {
+                            Event::Ime(ImeEvent::Preedit { text, .. }) => {
+                                Some(Some(text.is_empty()))
+                            }
+                            Event::Ime(ImeEvent::Commit(_)) => Some(None),
+                            _ => None,
+                        })
+                    });
+                    match ime {
+                        Some(Some(true)) => s.cancel_composition(),
+                        Some(Some(false)) => {
+                            s.composing.get_or_insert_with(|| before.0.clone());
+                        }
+                        Some(None) => s.composing = None,
+                        None => (),
+                    }
+                    // 組み立て中の文字を別の記録に持ち越さない。
+
+                    if field.lost_focus() {
+                        s.cancel_composition();
+                    }
+                }
+                if !field.has_focus() {
+                    s.typing = None;
+                }
             });
         ui.horizontal_wrapped(|ui| {
             if ui
@@ -534,23 +644,40 @@ fn notes(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
                 board::swatch(d, ui, color)
             }
         });
-        if before != (s.draft.memo.clone(), s.draft.category)
-            && let Some(id) = s.draft.source
-            && d.editor
-                .project()
-                .item(id)
-                .is_ok_and(|n| n.link("reference") == Some(i.id))
-            && s.link.is_none()
-        {
-            d.apply_ops(vec![
-                Op::Set(id.at("memo"), V::Text(s.draft.memo.clone())),
-                Op::Set(
-                    id.at("category"),
-                    V::Text(CATEGORIES[s.draft.category].into()),
-                ),
-            ]);
-            s.study.note_changed(d.revision);
+        if s.composing.is_none() && s.drag.is_none() {
+            if before.2 != s.draft.points.len()
+                || (before.1 != s.draft.category && s.draft.source.is_some())
+            {
+                save(d, s, i, false);
+            } else if before.0 != s.draft.memo {
+                if let Some(id) = s.draft.source
+                    && d.editor
+                        .project()
+                        .item(id)
+                        .is_ok_and(|n| n.link("reference") == Some(i.id))
+                {
+                    let continuing = s.typing == Some((id, d.revision));
+                    match d.editor.write_note(id, s.draft.memo.clone(), continuing) {
+                        Ok(()) => {
+                            d.changed();
+                            s.typing = Some((id, d.revision));
+                            s.study.note_changed(d.revision);
+                            s.retry_note = false;
+                            s.failed_notes.remove(&i.id);
+                        }
+                        Err(error) => {
+                            d.error = error.into();
+                            s.retry_note = true;
+                            s.failed_notes.insert(i.id);
+                        }
+                    }
+                } else {
+                    save(d, s, i, false);
+                    s.typing = s.draft.source.map(|id| (id, d.revision));
+                }
+            }
         }
+        study::results(d, s, ui);
     });
     if let Some(id) = s.draft.source.or_else(|| {
         d.editor
@@ -565,7 +692,10 @@ fn notes(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
 fn related(ui: &mut Ui, s: &mut State, id: KeyId) {
     ui.horizontal_wrapped(|ui| {
         for (label, opposite) in [("似た資料", false), ("反対の資料", true)] {
-            if ui.small_button(label).clicked() {
+            let button = ui.small_button(label);
+            #[cfg(feature = "replay")]
+            replay::mark(label, &button);
+            if button.clicked() {
                 s.search.start(id, opposite);
             }
         }
@@ -626,7 +756,8 @@ fn replace_fields(ops: &mut Vec<Op>, old: &Item, new: Item, optional: &[&str]) {
         }
     }
 }
-fn save(d: &mut Doc, s: &mut State, i: &Item) {
+fn save(d: &mut Doc, s: &mut State, i: &Item, measured: bool) {
+    s.typing = None;
     let a = &s.draft;
     let original = a
         .source
@@ -661,7 +792,9 @@ fn save(d: &mut Doc, s: &mut State, i: &Item) {
     } else {
         ops.push(Op::Create(n));
     }
-    if let Some(Op::Create(measured)) = s.study.measurement(d.editor.project(), i, id, a) {
+    if measured
+        && let Some(Op::Create(measured)) = s.study.measurement(d.editor.project(), i, id, a)
+    {
         if let Some(old) =
             d.editor.project().items(K::Measurement).find(|m| {
                 m.link("note") == Some(id) && text(m, "method") == text(&measured, "method")
@@ -686,14 +819,17 @@ fn save(d: &mut Doc, s: &mut State, i: &Item) {
         let revision = d.editor.project().revision;
         d.apply_ops(ops);
         if d.editor.project().revision == revision {
+            s.retry_note = true;
+            s.failed_notes.insert(i.id);
             return;
         }
     }
-    if d.editor.project().item(id).is_ok() {
-        s.draft = Default::default();
-        s.writing = false;
+    if let Ok(saved) = d.editor.project().item(id) {
+        s.draft = Draft::from_note(saved);
+        s.retry_note = false;
+        s.failed_notes.remove(&i.id);
         s.link = None;
-        s.message = "記録しました".into()
+        s.study.note_changed(d.revision);
     }
 }
 fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
@@ -714,14 +850,7 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
         ui.label("取り込み中…");
     }
     let items = refs(d);
-    if items.is_empty()
-        && !s
-            .shelf
-            .as_ref()
-            .is_some_and(|l| l.as_ref().is_ok_and(|l| !l.items.is_empty()))
-    {
-        ui.weak("資料");
-    }
+
     let p = d.editor.project();
     let shelf = s.shelf.as_ref().and_then(|v| v.as_ref().ok());
     s.search.tools(ui, shelf);
@@ -761,7 +890,7 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
         .filter(|i| !storage::clips::song::hidden(i))
         .cloned()
         .collect();
-    let start = ui.cursor().min;
+
     let mut groups = std::collections::BTreeMap::new();
     let mut measurements = std::collections::BTreeMap::new();
     for m in p.items(K::Measurement) {
@@ -978,7 +1107,15 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                         if let Some(V::Time(t)) = n.values.get("start") {
                             label.push_str(&format!("　{:.3} 秒", t.seconds()));
                         }
-                        if !text(n, "memo").is_empty() {
+                        if expanded
+                            && s.writing
+                            && s.draft.source == Some(n.id)
+                            && !s.search.comparing()
+                            && song.is_none()
+                            && s.draft.memo == text(n, "memo")
+                        {
+                            label.insert_str(0, "選択中　");
+                        } else if !text(n, "memo").is_empty() {
                             label.push('　');
                             label.push_str(text(n, "memo"));
                         }
@@ -992,13 +1129,16 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                             } else {
                                 13.
                             }))
+                            .selected(s.draft.source == Some(n.id))
                             .wrap(),
                         )
                     })
                     .inner;
                 #[cfg(feature = "replay")]
                 replay::mark("記録を開く", &open);
-                open.context_menu(|ui| related(ui, s, n.id));
+                if !expanded || song.is_some() {
+                    open.context_menu(|ui| related(ui, s, n.id));
+                }
                 if open.clicked() {
                     s.recall(d.editor.project(), n);
                     d.visit("references")
@@ -1006,17 +1146,7 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                 if !reason.is_empty() {
                     ui.label(reason.as_str());
                 }
-                ui.horizontal_wrapped(|ui| {
-                    for (label, opposite) in [("似た例", false), ("反対の例", true)] {
-                        let action = ui.small_button(label);
-                        #[cfg(feature = "replay")]
-                        replay::mark(label, &action);
-                        if action.clicked() {
-                            s.search.start(n.id, opposite);
-                            ui.scroll_to_rect(Rect::from_pos(start), Some(Align::Min));
-                        }
-                    }
-                });
+
                 if let Some(values) = measurements.get(&n.id) {
                     ui.collapsing("測った値を見る", |ui| {
                         for value in values {
@@ -1053,7 +1183,13 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                         s.link = None;
                     }
                     ui.menu_button("…", |ui| {
-                        edit(d, ui, n, "memo", "言葉");
+                        if song.is_some() {
+                            edit(d, ui, n, "memo", "言葉");
+                        } else if ui.button("言葉を添える").clicked() {
+                            s.recall(d.editor.project(), n);
+                            d.visit("references");
+                            ui.close();
+                        }
                         if ui.button("記録を削除").clicked() {
                             remove_note(d, s, n);
                             ui.close();
@@ -1144,11 +1280,7 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
     {
         ui.label("一致する資料や記録はありません");
     } else if !found && !items.is_empty() {
-        ui.label(if notes.is_empty() {
-            "記録はまだありません。絵の上で場所を選び「ここを残す」を押してください。"
-        } else {
-            "一致する資料や記録はありません"
-        });
+        ui.label("一致する資料や記録はありません");
     }
 }
 
@@ -1258,7 +1390,36 @@ pub(super) fn check_opposite(p: &Project, notes: &[Item]) {
     assert_eq!(results[0].0.id, notes[1].id);
     assert!(results[0].1.contains("色が近い"));
 }
+fn choose_shelf(s: &mut State) {
+    if s.choosing.is_none() && storage::clips::can_choose_shelf() {
+        s.choosing = Some(thread::spawn(|| {
+            let Some(dir) = rfd::FileDialog::new().pick_folder() else {
+                return Ok(false);
+            };
+            storage::clips::choose_shelf(&dir)?;
+            Ok(true)
+        }));
+    }
+}
 fn refresh_shelf(s: &mut State, ui: &Ui) {
+    if let Some(job) = &s.choosing {
+        if !job.is_finished() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(100));
+            return;
+        }
+        match s.choosing.take().unwrap().join() {
+            Ok(Ok(false)) => (),
+            Ok(Ok(true)) => {
+                s.listing = None;
+                s.shelf = None;
+                s.other = Default::default();
+                s.thumbs = Default::default();
+                s.reading = None;
+            }
+            _ => s.shelf = Some(Err(std::io::Error::other("資料棚を開けません"))),
+        }
+    }
     let now = ui.input(|i| i.time);
     if s.listing.as_ref().is_some_and(|job| job.is_finished()) {
         let job = s.listing.take().unwrap();
@@ -1297,6 +1458,10 @@ fn shared(
     let Some(Ok(list)) = &s.shelf else {
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(RED, "資料棚を開けません");
+            if storage::clips::can_choose_shelf() && ui.button("資料棚の場所を選び直す").clicked()
+            {
+                choose_shelf(s);
+            }
             if ui.button("読み直す").clicked() {
                 s.shelf = None;
                 s.listing = None;
@@ -1439,4 +1604,10 @@ fn remove_note(d: &mut Doc, s: &mut State, n: &Item) {
     );
     ops.push(Op::Remove(n.id));
     d.apply_ops(ops);
+    if s.draft.source == Some(n.id) && d.editor.project().item(n.id).is_err() {
+        s.draft = Draft::default();
+        s.typing = None;
+        s.writing = false;
+        s.composing = None;
+    }
 }

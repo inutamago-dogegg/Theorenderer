@@ -153,7 +153,7 @@ fn references_revise_same_note() {
     let mut h = ready();
     key(&mut h, Key::Num2);
     pasted(&mut h);
-    click(&mut h, "ここを残す");
+    click(&mut h, "全体を残す");
     let d = h.state_mut().doc.as_mut().unwrap();
     let p = d.editor.project();
     let note = p.items(Kind::Note).next().unwrap().clone();
@@ -161,7 +161,7 @@ fn references_revise_same_note() {
     d.state.references.revise(p, &note);
     d.wait_for_reference_save(rx);
     h.run_steps(3);
-    click(&mut h, "ここを残す");
+    click(&mut h, "範囲を更新");
     assert!(doc(&h).saving());
     tx.send(Ok(())).unwrap();
     h.run_steps(3);
@@ -382,7 +382,7 @@ fn references_roundtrip() {
     h.drop_at(b);
     h.run_steps(3);
     click(&mut h, "光");
-    click(&mut h, "ここを残す");
+
     let n = doc(&h).editor.project().items(Kind::Note).next().unwrap();
     assert!(matches!(n.values.get("region"),Some(Value::Points(v)) if v.len()==2));
     assert_eq!(
@@ -404,7 +404,7 @@ fn references_roundtrip() {
     h.drop_at(a);
     h.run_steps(3);
     click(&mut h, "形");
-    click(&mut h, "ここを残す");
+
     // 別の保存先に写す前に、元の作品の書き込みを終える。
     h.state_mut().doc.as_mut().unwrap().write(Mode::Save);
     wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
@@ -477,7 +477,8 @@ pub(super) fn opposite_pair(h: &mut H) {
     click(h, "色・明るさ・好みで絞る");
     h.run_steps(15);
     assert!(h.query_by_label("光　灯台").is_none());
-    click(h, "反対の例");
+    click(h, "光　夕映え");
+    click(h, "反対の資料");
     assert!(h.query_by_label("光　灯台").is_some());
     assert!(
         h.query_by_label("色が近い・明るさが近い・好き ↔ 苦手")
@@ -505,7 +506,14 @@ fn references_opposite_after_reopen() {
     });
     view(&mut h, "作品に重ねる");
     click(&mut h, "すべての資料に戻る");
-    assert!(h.query_by_label("光　夕映え").is_some());
+    h.get_by_label("選択中　光");
+    assert_eq!(
+        h.get_by_role(accesskit::Role::MultilineTextInput)
+            .accesskit_node()
+            .value()
+            .as_deref(),
+        Some("夕映え")
+    );
     idle(&mut h);
     assert!(doc(&h).error.is_empty(), "{}", doc(&h).error);
     let path = root().join("好み");
@@ -587,7 +595,7 @@ fn references_two_windows_png() {
     let mut left = picture_harness_with(image);
     click(&mut left, "言葉を添える");
     click(&mut left, "光");
-    click(&mut left, "ここを残す");
+    click(&mut left, "全体を残す");
     ctrl(&mut left, Key::S);
     idle(&mut left);
     let mut right = picture_window(doc(&left).editor.project());
@@ -728,6 +736,13 @@ fn references_save_notices_png() {
             let rect = h.get_by_label(message).rect();
             assert!(rect.left() >= 0. && rect.right() <= 620. && rect.bottom() <= 800.);
             assert!(rect.height() > 23., "{name}: {rect:?}");
+            assert_eq!(
+                h.get_by_role(accesskit::Role::MultilineTextInput)
+                    .accesskit_node()
+                    .value()
+                    .as_deref(),
+                Some("水面に映る光")
+            );
         }
         drain(&h);
         h.render()
@@ -802,9 +817,10 @@ fn references_png() {
     let mut h = picture_harness();
     click(&mut h, "言葉を添える");
     click(&mut h, "光");
-    click(&mut h, "ここを残す");
-    let a = pos2(800., 260.);
-    let b = pos2(928., 397.);
+    click(&mut h, "全体を残す");
+    let picture = doc(&h).state.references.picture_rect.unwrap();
+    let a = picture.center() - vec2(50., 34.);
+    let b = picture.center() + vec2(64., 54.);
     h.hover_at(a);
     h.step();
     h.drag_at(a);
@@ -813,6 +829,28 @@ fn references_png() {
     h.step();
     h.drop_at(b);
     h.run_steps(3);
+    let first = doc(&h)
+        .editor
+        .project()
+        .items(Kind::Note)
+        .next()
+        .unwrap()
+        .clone();
+    let picture = doc(&h).state.references.picture_rect.unwrap();
+    let a = picture.center();
+    let b = a + vec2(65., 54.);
+    h.hover_at(a);
+    h.step();
+    h.drag_at(a);
+    h.step();
+    h.hover_at(b);
+    h.step();
+    h.drop_at(b);
+    h.step();
+    assert_ne!(
+        doc(&h).editor.project().item(first.id).unwrap().values["region"],
+        first.values["region"]
+    );
     let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
     fs::create_dir_all(&out).unwrap();
     for (name, width) in [("wide", 1280.), ("narrow", 620.)] {
@@ -986,7 +1024,7 @@ fn references_measure_and_save() {
         a.doc.as_ref().unwrap().state.references.measured()
     });
     click(&mut h, "光を見る");
-    click(&mut h, "ここを残す");
+    click(&mut h, "測った値を残す");
     // 別の保存先に写す前に、元の作品の書き込みを終える。
     h.state_mut().doc.as_mut().unwrap().write(Mode::Save);
     idle(&mut h);
@@ -1189,10 +1227,9 @@ fn references_sequence() {
     wait(&mut h, |app| {
         app.doc.as_ref().unwrap().state.references.has_changes()
     });
-    // 動きの測定結果が増えると、記録ボタンが表示範囲の下に出る。
-    h.get_by_label("ここを残す").scroll_to_me();
-    h.run_steps(15);
-    click(&mut h, "ここを残す");
+    h.get_by_label("測った値を残す").scroll_to_me();
+    h.step();
+    click(&mut h, "測った値を残す");
     let m = doc(&h)
         .editor
         .project()
@@ -1255,7 +1292,7 @@ fn references_movie() {
     click(&mut h, "この瞬間");
     click(&mut h, "次のコマ");
     at(&mut h, 0.2);
-    click(&mut h, "ここを残す");
+    click(&mut h, "時間を残す");
     click(&mut h, "次のコマ");
     at(&mut h, 0.3);
     view(&mut h, "動きだけ");
@@ -1303,10 +1340,11 @@ fn references_movie() {
     fs::write(&other, vec![0; file.bytes() as usize]).unwrap();
     assert!(!file.matches_original(&other).unwrap());
     h.run_steps(3);
-    assert!(
-        h.query_by_label("原本が見つかりません。写しと記録は残っています。")
-            .is_some()
-    );
+    click(&mut h, "選択中　配色　0.100 秒");
+    at(&mut h, 0.1);
+    click(&mut h, "次のコマ");
+    at(&mut h, 0.2);
+    assert_eq!(doc(&h).editor.project().items(Kind::Note).count(), 1);
 }
 #[test]
 fn references_folder() {
@@ -1405,13 +1443,13 @@ fn references_folder() {
         };
         name.clone()
     };
-    click(&mut h, "ここを残す");
+    click(&mut h, "全体を残す");
     click(&mut h, "ここからつなぐ");
     click(&mut h, &name);
     wait(&mut h, |app| {
         app.doc.as_ref().unwrap().state.references.loaded()
     });
-    click(&mut h, "ここを残す");
+    click(&mut h, "全体を残す");
     let notes: Vec<_> = doc(&h).editor.project().items(Kind::Note).collect();
     assert_eq!(notes.len(), 2);
     assert_ne!(notes[0].link("reference"), notes[1].link("reference"));
@@ -1535,6 +1573,17 @@ fn references_follow_interest_png() {
         let memo = "山の向こうに残る丸い光が、水面では細く途切れている";
         h.step();
         h.event(Event::Text(memo.into()));
+        h.step();
+        assert_eq!(
+            doc(&h)
+                .editor
+                .project()
+                .items(Kind::Note)
+                .next()
+                .unwrap()
+                .values["memo"],
+            Value::Text(memo.into())
+        );
         shot(&mut h, "2-words");
         click(&mut h, "言葉を添える");
         assert!(
@@ -1542,16 +1591,26 @@ fn references_follow_interest_png() {
                 .is_none()
         );
         click(&mut h, "言葉を添える");
-        click(&mut h, "ここを残す");
+
         let note = doc(&h).editor.project().items(Kind::Note).next().unwrap();
         assert_eq!(note.values["memo"], Value::Text(memo.into()));
         assert!(matches!(&note.values["region"],Value::Points(v) if v.len()==2));
+        if size == "wide" {
+            let id = note.id;
+            ctrl(&mut h, Key::S);
+            idle(&mut h);
+            let reopened = storage::open(&doc(&h).path).unwrap();
+            assert_eq!(
+                reopened.item(id).unwrap().values["memo"],
+                Value::Text(memo.into())
+            );
+        }
         if width < 650. {
             click(&mut h, "資料と記録を探す");
             h.run_steps(18);
         }
         shot(&mut h, "3-saved");
-        scroll_click(&mut h, &format!("光　{memo}"));
+        scroll_click(&mut h, "選択中　光");
         wait(&mut h, |app| {
             app.doc.as_ref().unwrap().state.references.loaded()
         });
@@ -1592,33 +1651,96 @@ fn references_follow_interest_png() {
 }
 
 #[test]
-fn references_record_button_is_distinct_from_writing() {
-    let mut img = art();
-    img[(0, 0)] = Color32::from_rgb(44, 81, 218);
-    let mut h = picture_harness_with(img);
-    for writing in [true, false] {
-        click(&mut h, "言葉を添える");
-        h.hover_at(pos2(2., 2.));
-        h.run_steps(6);
-        let words = h.get_by_label("言葉を添える").rect();
-        let record = h.get_by_label("ここを残す").rect();
-        drain(&h);
-        let frame = h.render().unwrap();
-        let red = |r: Rect| {
-            (r.top() as u32..r.bottom() as u32).any(|y| {
-                (r.left() as u32..r.right() as u32).any(|x| {
-                    let [r, g, b, _] = frame.get_pixel(x, y).0;
-                    r > 170 && g < 90 && b < 80
-                })
-            })
-        };
-        assert_eq!(red(words), writing);
-        assert!(!red(record));
-        if writing {
-            let fill = frame.get_pixel((record.left() + 4.) as u32, record.center().y as u32);
-            assert!(fill.0[..3].iter().all(|&v| v < 110));
-        }
-    }
+fn references_write_beside_region_at_860() {
+    let mut h = picture_harness();
+    h.set_size(vec2(860., 600.));
+    h.step();
+    let area = doc(&h).state.references.picture_rect.unwrap();
+    let a = area.center() - vec2(28., 24.);
+    let b = area.center() + vec2(28., 24.);
+    h.hover_at(a);
+    h.step();
+    h.drag_at(a);
+    h.step();
+    h.hover_at(b);
+    h.step();
+    h.drop_at(b);
+    h.step();
+    wait(&mut h, |app| {
+        app.doc
+            .as_ref()
+            .unwrap()
+            .editor
+            .project()
+            .items(Kind::Note)
+            .count()
+            == 1
+    });
+    h.step();
+    let field = h.get_by_role(accesskit::Role::MultilineTextInput);
+    let picture = doc(&h).state.references.picture_rect.unwrap();
+    assert!(picture.is_positive() && picture.top() >= 0. && picture.bottom() <= field.rect().top());
+    assert!(field.rect().bottom() <= 600.);
+    field.click();
+    h.step();
+    h.event(Event::Ime(ImeEvent::Preedit {
+        text: "ひ".into(),
+        active_range_chars: None,
+    }));
+    h.step();
+    let memo = |h: &H| {
+        doc(h)
+            .editor
+            .project()
+            .items(Kind::Note)
+            .next()
+            .unwrap()
+            .values["memo"]
+            .clone()
+    };
+    assert_eq!(memo(&h), Value::Text(String::new()));
+    h.event(Event::Ime(ImeEvent::Commit("光".into())));
+    h.step();
+    assert_eq!(memo(&h), Value::Text("光".into()));
+    h.event(Event::Text("の縁".into()));
+    h.step();
+    assert_eq!(memo(&h), Value::Text("光の縁".into()));
+    click(&mut h, "言葉を添える");
+    key(&mut h, Key::Num2);
+    key(&mut h, Key::Num2);
+    assert_eq!(memo(&h), Value::Text("光の縁".into()));
+    ctrl(&mut h, Key::Z);
+    assert_eq!(memo(&h), Value::Text(String::new()));
+    ctrl(&mut h, Key::Y);
+    assert_eq!(memo(&h), Value::Text("光の縁".into()));
+    let first = doc(&h)
+        .editor
+        .project()
+        .items(Kind::Note)
+        .next()
+        .unwrap()
+        .id;
+    let picture = doc(&h).state.references.picture_rect.unwrap();
+    let a = picture.left_top() + vec2(12., 12.);
+    let b = a + vec2(30., 28.);
+    h.hover_at(a);
+    h.step();
+    h.drag_at(a);
+    h.step();
+    h.hover_at(b);
+    h.step();
+    h.drop_at(b);
+    h.step();
+    let p = doc(&h).editor.project();
+    assert_eq!(p.items(Kind::Note).count(), 2);
+    assert_eq!(
+        p.item(first).unwrap().values["memo"],
+        Value::Text("光の縁".into())
+    );
+    assert!(
+        p.items(Kind::Note)
+            .any(|n| n.id != first && n.values["memo"] == Value::Text(String::new()))
+    );
 }
 
 #[test]
@@ -1824,13 +1946,20 @@ fn references_gallery_png() {
             assert_eq!(search, h.get_by_label("資料を探す").rect());
             assert_eq!(add, h.get_by_label("資料を追加").rect());
             let first_visible = h.get_by_label(&rows[97].1).rect();
-            let above = if label == "narrow" {
-                "採った色や、記録した配色・光の値から探します。"
-            } else {
-                "色・明るさ・好みで絞る"
-            };
+            let above = "色・明るさ・好みで絞る";
             assert!(first_visible.top() >= h.get_by_label(above).rect().bottom());
             assert!(h.get_by_label(last).rect().bottom() <= 800.);
+            if label == "narrow" {
+                click(&mut h, last);
+                wait(&mut h, |app| {
+                    app.doc
+                        .as_ref()
+                        .unwrap()
+                        .state
+                        .references
+                        .showing(rows[99].0)
+                });
+            }
         }
         drain(&h);
         let image = h.render().unwrap();
