@@ -51,6 +51,8 @@ pub struct Motion {
 }
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Layer {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timed_pixels: Vec<TimedPixels>,
     pub id: u64,
     pub name: String,
     pub visible: bool,
@@ -78,6 +80,40 @@ pub struct Layer {
     #[serde(skip)]
     tiles: Tiles,
 }
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct TimedPixels {
+    pub times: [f64; 2],
+    pub pixels: Vec<(u32, u32, Pixel)>,
+}
+impl Project {
+    pub fn with_pixels_at(&self, seconds: f64) -> Option<Self> {
+        let active = |p: &TimedPixels| p.times[0] <= seconds && seconds < p.times[1];
+        if !self
+            .layers
+            .iter()
+            .any(|l| l.timed_pixels.iter().any(active))
+        {
+            return None;
+        }
+        let mut frame = self.clone();
+        for layer in &mut frame.layers {
+            for patch in layer.timed_pixels.drain(..).filter(|p| active(p)) {
+                for (x, y, color) in patch.pixels {
+                    if x >= self.width || y >= self.height {
+                        continue;
+                    }
+                    let (key, index) = offset(x, y);
+                    let tile = layer
+                        .tiles
+                        .entry(key)
+                        .or_insert_with(|| vec![[0; 4]; (SIDE * SIDE) as usize].into());
+                    std::sync::Arc::make_mut(tile)[index] = color;
+                }
+            }
+        }
+        Some(frame)
+    }
+}
 impl Layer {
     fn new(id: u64, name: String) -> Self {
         Self {
@@ -86,6 +122,7 @@ impl Layer {
             visible: true,
             opacity: 255,
             tiles: Tiles::new(),
+            timed_pixels: Vec::new(),
             stage: FIRST,
             content: Content::Raster,
             parent: None,
@@ -404,6 +441,9 @@ impl Project {
     pub fn sample(&self, x: u32, y: u32) -> Option<[u8; 3]> {
         if x >= self.width || y >= self.height {
             return None;
+        }
+        if let Some(frame) = self.with_pixels_at(self.workspace.time) {
+            return frame.sample(x, y);
         }
         let mut dst = if self.white { [255u32; 4] } else { [0; 4] };
         let stage = self.selected_stage();

@@ -557,7 +557,17 @@ fn connection_choices_are_reachable_from_the_request_without_connecting() {
 
 #[test]
 fn enclose_ask_and_adopt_without_painting_outside() {
+    ask_for_point(None);
+}
+
+#[test]
+fn enclose_and_limit_time_then_compare_and_adopt() {
+    ask_for_point(Some([0., 1.]));
+}
+
+fn ask_for_point(range: Option<[f64; 2]>) {
     let mut h = ready();
+    h.state_mut().doc.as_mut().unwrap().state.motion.range = range;
     key(&mut h, Key::Q);
     drawing::drag(&mut h, vec2(-30., -30.), vec2(30., 30.));
     let area = doc(&h).editor.selection.as_ref().unwrap();
@@ -576,7 +586,13 @@ fn enclose_ask_and_adopt_without_painting_outside() {
     wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
     h.get_by_label("範囲外を除外");
     click(&mut h, "すべて採用");
-    let layer = &doc(&h).editor.project().layers()[0];
+    let p = doc(&h).editor.project();
+    let inside = p.with_pixels_at(0.);
+    if range.is_some() {
+        assert_eq!(p.layers()[0].pixel(160, 100), [0; 4]);
+        assert!(p.with_pixels_at(1.).is_none());
+    }
+    let layer = &inside.as_ref().unwrap_or(p).layers()[0];
     assert_eq!(layer.pixel(160, 100), [0, 0, 255, 255]);
     assert_eq!(layer.pixel(0, 0), [0; 4]);
 }

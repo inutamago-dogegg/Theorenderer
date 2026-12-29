@@ -631,6 +631,77 @@ fn adopt_only_enclosed_pixels_even_inside_the_same_tile() {
 }
 
 #[test]
+fn cannot_send_a_region_to_a_layer_outside_its_display_time() {
+    let mut e = editor();
+    e.manual(vec![Op::Set(L.at("start"), Value::Time(Time::from(2.)))])
+        .unwrap();
+    let area = region::Region::make((16, 16), |_, _| 255);
+    let mut d = draft(&e, &[L]);
+    d.restrict(Some(&area), Some([1., 2.]));
+    assert!(matches!(d.prepare(), Err(NEED_RASTER)));
+}
+
+#[test]
+fn preview_and_adopt_only_the_requested_pixels_and_frames() {
+    for (enclosed, timed) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut e = editor();
+        e.begin([8., 8.]).unwrap();
+        e.finish(false);
+        let before = e.project().clone();
+        let mask = region::Region::make((16, 16), |x, y| if x == 7 || y == 7 { 255 } else { 0 });
+        let mut d = draft(&e, &[L]);
+        d.restrict(enclosed.then_some(&mask), timed.then_some([1., 2.]));
+        let request = d.prepare().unwrap();
+        let change = if enclosed {
+            assert!(!request.prompt().contains("key のみ。"));
+            edit(
+                "set",
+                "m1",
+                "pixels",
+                json!([[7, 8, 23, 45, 67, 255], [8, 8, 255, 0, 0, 255]]),
+            )
+        } else if timed {
+            let mut k = edit("key", "m1", "opacity", json!(0));
+            k["seconds"] = json!(1.5);
+            k
+        } else {
+            edit("set", "m1", "opacity", json!(0))
+        };
+        let mut edits = vec![change];
+        if enclosed && timed {
+            edits.push(edit("set", "m1", "opacity", json!(0)));
+        }
+        let report = request.propose(&mut e, &reply(edits), &Map::new()).unwrap();
+        assert_eq!(report.usable, [0]);
+        let id = report.variant.unwrap();
+        let preview = e.project().variant(id).unwrap().overlay().unwrap();
+        e.accept(id, Set::from([1]), "色を変える".into(), &Grant::manual())
+            .unwrap();
+        for mut p in [preview, e.project().clone()] {
+            for frame in 0..=6 {
+                let time = frame as f64 / 2.;
+                p.workspace.time = time;
+                let active = !timed || (1.0..2.0).contains(&time);
+                let mut changed = false;
+                for y in 0..16 {
+                    for x in 0..16 {
+                        let old = before.sample(x, y);
+                        let new = p.sample(x, y);
+                        if !active || enclosed && (x, y) != (7, 8) {
+                            assert_eq!(new, old, "{time} ({x},{y})");
+                        } else if enclosed {
+                            assert_eq!(new, Some([23, 45, 67]));
+                        }
+                        changed |= old != new;
+                    }
+                }
+                assert_eq!(changed, active);
+            }
+        }
+    }
+}
+
+#[test]
 fn selected_time_keeps_only_keys_from_start_until_end() {
     let mut e = editor();
     let object = Id(Kind::Object, 1);

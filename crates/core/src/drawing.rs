@@ -784,6 +784,8 @@ impl Canvas {
 }
 
 pub fn magnify(project: &Project, origin: XY, scale: f64, w: u32, h: u32) -> Option<Vec<Pixel>> {
+    let resolved = project.with_pixels_at(project.workspace.time);
+    let project = resolved.as_ref().unwrap_or(project);
     let layers = project.screen_layers(project.workspace.time).ok()?;
     if !layers
         .iter()

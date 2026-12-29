@@ -93,6 +93,24 @@ pub struct Request {
     prompt: String,
     images: Vec<Vec<u8>>,
 }
+pub const NEED_RASTER: &str = "囲んだ所を変えられません。描けるレイヤーを選んでください。";
+pub fn can_paint(p: &Project, id: Id, times: Option<[f64; 2]>) -> bool {
+    let Ok(l) = p.layer(id) else { return false };
+    l.content == Content::Raster
+        && !l.fixed
+        && l.dot_size(p.size()).is_none()
+        && !drawing::moving(l)
+        && !p
+            .items(Kind::Paint)
+            .any(|i| i.link("layer") == Some(id) && i.values.contains_key("view"))
+        && times.is_none_or(|[a, b]| {
+            a.is_finite()
+                && b.is_finite()
+                && a < b
+                && !matches!(l.values.get("start"), Some(Value::Time(t)) if t.seconds() >= b)
+                && !matches!(l.values.get("end"), Some(Value::Time(t)) if t.seconds() <= a)
+        })
+}
 impl Draft {
     pub fn new(
         p: &Project,
@@ -154,6 +172,21 @@ impl Draft {
         }
         let scope = self.grant.scope.as_mut().ok_or(INVALID)?;
         scope.retain(|i| self.included.contains(i));
+        let region = self.limits.as_ref().filter(|l| l.area.is_some());
+        if let Some(limits) = region {
+            scope.retain(|&id| {
+                can_paint(&self.base, id, limits.times)
+                    && !self.excluded_fields.contains(&id.at("pixels"))
+            });
+            if scope.is_empty()
+                || limits
+                    .area
+                    .as_ref()
+                    .is_none_or(|area| area.size() != self.base.size() || area.bounds().is_none())
+            {
+                return Err(NEED_RASTER);
+            }
+        }
         let hidden_names: Vec<_> = objects(&self.base, self.stage)
             .into_iter()
             .chain(
@@ -325,7 +358,13 @@ impl Draft {
                 prompt.push_str(&format!("\n囲みの外接範囲 {}。set の field=pixels のみ。value は左上原点の整数 [x,y,r,g,b,a] の配列。色は0〜255。", json!(area.bounds())));
             }
             if let Some([a, b]) = limits.times {
-                prompt.push_str(&format!("\nkey のみ。{a}秒以上{b}秒未満。"));
+                if limits.area.is_some() {
+                    prompt.push_str(&format!(
+                        "\n指定画素は{a}秒以上{b}秒未満だけ表示。seconds=null。"
+                    ));
+                } else {
+                    prompt.push_str(&format!("\nkey のみ。{a}秒以上{b}秒未満。"));
+                }
             }
         }
         if prompt.encode_utf16().count() > 30000 {

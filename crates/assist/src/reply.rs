@@ -1,5 +1,5 @@
 use super::*;
-const OUTSIDE: &str = "範囲外を除外";
+pub const OUTSIDE: &str = "範囲外を除外";
 const LIMIT: usize = 128;
 const BAD: &str = "返事の項目が合いません。送った内容に合わせて直してください。";
 const ACTIONS: &[&str] = &[
@@ -313,6 +313,11 @@ impl Request {
                 } else {
                     MISSING
                 })?;
+                if self.limits.as_ref().is_some_and(|l| l.area.is_some())
+                    && !grant.scope.as_ref().is_some_and(|s| s.contains(&id))
+                {
+                    return Err(OUTSIDE);
+                }
                 if !grant.scope.as_ref().is_some_and(|s| s.contains(&id))
                     || grant.fixed.contains(&id)
                 {
@@ -328,9 +333,11 @@ impl Request {
                 if let Some(limits) = &self.limits
                     && (e.op == "add"
                         || area.is_some() && (e.op != "set" || e.field != "pixels")
-                        || limits.times.is_some_and(|[a, b]| {
-                            e.op != "key" || !e.seconds.as_f64().is_some_and(|t| t >= a && t < b)
-                        }))
+                        || area.is_none()
+                            && limits.times.is_some_and(|[a, b]| {
+                                e.op != "key"
+                                    || !e.seconds.as_f64().is_some_and(|t| t >= a && t < b)
+                            }))
                 {
                     return Err(OUTSIDE);
                 }
@@ -347,15 +354,16 @@ impl Request {
                 let mut clipped = false;
                 let op = if let Some(area) = area {
                     let layer = preview.layer(id)?;
-                    if layer.content != Content::Raster
-                        || layer.dot_size(preview.size()).is_some()
-                        || drawing::moving(layer)
+                    let times = self.limits.as_ref().and_then(|l| l.times);
+                    if !can_paint(&preview, id, times)
+                        || self.base.layer(id)?.timed_pixels != current.layer(id)?.timed_pixels
                         || area.size() != preview.size()
                         || self.base.size() != preview.size()
                         || self.excluded_fields.contains(&id.at("pixels"))
                     {
                         return Err(OUTSIDE);
                     }
+                    let mut pixels = Vec::new();
                     let mut tiles = Tiles::new();
                     for row in e.value.as_array().ok_or(BAD)? {
                         let (x, y, r, g, b, a): (u32, u32, u8, u8, u8, u8) = decode(row)?;
@@ -365,6 +373,10 @@ impl Request {
                         }
                         if self.base.layer(id)?.pixel(x, y) != current.layer(id)?.pixel(x, y) {
                             return Err("待つ間に変わった画素");
+                        }
+                        if times.is_some() {
+                            pixels.push((x, y, [r, g, b, a]));
+                            continue;
                         }
                         let key = (u64::from(y / SIDE) << 32) | u64::from(x / SIDE);
                         let tile = tiles.entry(key).or_insert_with(|| {
@@ -377,10 +389,17 @@ impl Request {
                         std::sync::Arc::make_mut(tile)[((y % SIDE) * SIDE + x % SIDE) as usize] =
                             [r, g, b, a];
                     }
-                    if tiles.is_empty() {
-                        return Err(OUTSIDE);
+                    if let Some(times) = times {
+                        if pixels.is_empty() {
+                            return Err(OUTSIDE);
+                        }
+                        Op::TimedPixels(id, TimedPixels { times, pixels })
+                    } else {
+                        if tiles.is_empty() {
+                            return Err(OUTSIDE);
+                        }
+                        Op::PatchTiles(id, tiles)
                     }
-                    Op::PatchTiles(id, tiles)
                 } else if e.op == "add" {
                     let (new, op) = self.add(&preview, &e)?;
                     candidate.scope.as_mut().ok_or(LOCKED)?.insert(new);
@@ -447,8 +466,21 @@ impl Request {
                     }
                     if let Some(t) = time {
                         let mut k = key(&preview, &a, t).unwrap_or_else(|| {
-                            Key::new(preview.next_id(Kind::Key).1, a, t, v.clone())
+                            Key::new(preview.next_id(Kind::Key).1, a.clone(), t, v.clone())
                         });
+                        if let Some(times) = self.limits.as_ref().and_then(|l| l.times) {
+                            if current.keys(&a).iter().any(|key| key.accent.is_some())
+                                || current.motion_factor(id, "motion.speed") != 1.
+                                || k.active_range
+                                    .as_ref()
+                                    .is_some_and(|(range, _)| *range != times)
+                            {
+                                return Err(OUTSIDE);
+                            }
+                            k.active_range.get_or_insert_with(|| {
+                                (times, key(current, &a, t).map(|old| Box::new(old.value)))
+                            });
+                        }
                         k.value = v;
                         k.manual = false;
                         Op::PutKey(k)

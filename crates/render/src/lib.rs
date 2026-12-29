@@ -403,6 +403,8 @@ impl Renderer {
                 theo_core::evaluate(project, stage, time, &mut evaluation).map_err(Error::other)?
             }
         };
+        let resolved = project.with_pixels_at(frame.time.seconds());
+        let project = resolved.as_ref().unwrap_or(project);
         let arranged = project.arranged_screen(frame).map_err(Error::other)?;
         let (project, frame) = arranged.as_ref().map_or((project, frame), |(p, f)| (p, f));
         let generated = sparks::prepare(project, stage, frame, draft)?;

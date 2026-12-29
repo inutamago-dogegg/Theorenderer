@@ -679,6 +679,17 @@ impl Ask {
                     Err(e) => self.message = e.to_string(),
                 }
             }
+        } else if p.request.limits().is_some()
+            && self.report.review.is_empty()
+            && self
+                .report
+                .rejected
+                .iter()
+                .all(|(_, why)| *why == ai::OUTSIDE)
+        {
+            self.message =
+                "指定範囲に収まる変更がありません。「Codex に頼む」で頼み直してください。".into();
+            self.report.rejected.clear();
         } else if let Some((_, why)) = self.report.rejected.first() {
             self.message = format!(
                 "返事を読めません\n{}",

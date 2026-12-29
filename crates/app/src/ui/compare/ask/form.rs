@@ -562,7 +562,19 @@ impl Ask {
         self.words_input(ui);
         let missing =
             selection.is_empty() || (d.screen_id() == "scene" && d.state.selection.is_empty());
-        let enabled = (self.whole || !missing)
+        let unavailable = !self.whole
+            && !missing
+            && d.editor.selection.is_some()
+            && !selection.iter().any(|&id| {
+                !self.omitted.contains(&id)
+                    && !self.hidden.contains(&id.at("pixels"))
+                    && ai::can_paint(p, id, d.state.motion.range)
+            });
+        if unavailable {
+            ui.label(ai::NEED_RASTER);
+        }
+        let enabled = !unavailable
+            && (self.whole || !missing)
             && !self.words.trim().is_empty()
             && !d.composing
             && self

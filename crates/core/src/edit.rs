@@ -20,6 +20,7 @@ pub enum Op {
     PutKey(Key),
     DropKey(u64),
     PatchTiles(Id, Tiles),
+    TimedPixels(Id, TimedPixels),
     Lines(Id, Vec<Line>),
     Stop(Addr, Time),
     #[serde(rename = "Asset")]
@@ -343,6 +344,24 @@ impl Project {
                 ensure(matches!(layer.content, Content::Vector(_)))?;
                 layer.content = Content::Vector(lines.clone());
             }
+            Op::TimedPixels(id, patch) => {
+                let [start, end] = patch.times;
+                ensure(start.is_finite() && end.is_finite() && start < end)?;
+                ensure(
+                    !patch.pixels.is_empty()
+                        && patch
+                            .pixels
+                            .iter()
+                            .all(|&(x, y, _)| x < self.width && y < self.height),
+                )?;
+                let l = self
+                    .layers
+                    .iter_mut()
+                    .find(|l| l.uid() == *id)
+                    .ok_or(MISSING)?;
+                ensure(l.content == Content::Raster)?;
+                l.timed_pixels.push(patch.clone());
+            }
             Op::PatchTiles(id, patch) => {
                 let l = self
                     .layers
@@ -546,6 +565,7 @@ impl Op {
             Self::Create(i) | Self::Imported(i, _) => i.id,
             Self::Remove(id)
             | Self::Lines(id, _)
+            | Self::TimedPixels(id, _)
             | Self::PatchTiles(id, _)
             | Self::Move(id, ..) => *id,
             Self::Layer(l, _) => l.uid(),
