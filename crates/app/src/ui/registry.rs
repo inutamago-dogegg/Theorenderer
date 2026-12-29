@@ -176,6 +176,9 @@ fn applies(p: &Project, id: Item, name: &str) -> bool {
         return true;
     };
     match name {
+        "faceDepth" | "pickedFaces" | "operand" | "combine" | "wholeSurface" | "sizeVariation" => {
+            false
+        }
         "visible" | "opacity" | "blend" | "rotation" => true,
         _ if name.starts_with("position.") || name.starts_with("scale.") => true,
         "width" | "height" => matches!(l.content, Content::Text | Content::Shape | Content::Image),

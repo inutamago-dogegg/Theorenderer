@@ -190,8 +190,14 @@ pub(super) fn open_pending(d: &mut Doc) {
         d.state.nodes.fit = true;
     }
 }
+type FaceJob = std::thread::JoinHandle<((u64, u64), std::io::Result<render::scene::Scene>)>;
 #[derive(Default)]
 pub(super) struct State {
+    faces: Option<Obj>,
+    pub(in crate::ui) face_scene: Option<((u64, u64), render::scene::Scene)>,
+    face_job: Option<FaceJob>,
+    face_error: Option<(u64, u64)>,
+    face_drag: Option<(Obj, Pos2, f64)>,
     pub(super) action: Option<(String, Pos2)>,
     rect: Option<Rect>,
     purpose: usize,
@@ -796,7 +802,7 @@ fn placement_choices(d: &Doc, out: &mut commands::Choices) {
     }
     let key = Id::unique(("placement-slot", &p.project_id, id));
     let shape = if id.0 == Kind::Object {
-        "元の形 街灯 管 押し出し 回転 分岐 描いた線 輪郭 線から面を作る"
+        "面を押し出す 押し出す長さ 合わせる 抜く 重なりだけ残す 元の形 街灯 管 押し出し 回転 分岐 描いた線 輪郭 線から面を作る"
     } else if p.layer(id).is_ok_and(|l| l.content == Content::Text) {
         "文字 文字サイズ"
     } else {
@@ -939,6 +945,20 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
                 ui.horizontal_wrapped(|ui| {
                     ui.label("並べ方");
                     let layouts = if is_text { &letters::LAYOUTS[..] } else { &controls::LAYOUTS[..] };
+                    if id.0 == Kind::Object {
+                        let push = ui.button("面を押し出す").clicked();
+                        let other = d.displayed().items(Kind::Object).any(|o| {
+                            o.id != id && o.stage == Some(f.stage)
+                                && matches!(value(f,o.id,"shape"),Some(Value::Choice(s)) if s != "group")
+                        });
+                        if push || (other && ui.button("形の足し引き").clicked()) {
+                            let p = d.editor.project();
+                            let node = p.next_id(Kind::Node);
+                            let rule = pattern(node,p.selected_stage(),"grid",1.).with("copies", Value::Number(1.));
+                            d.apply_ops(vec![Op::Create(rule), Op::Set(id.at("pattern"),Value::Ref(Some(node)))]);
+                            d.state.nodes.faces = push.then_some(node);
+                        }
+                    }
                     for &(label, layout) in layouts {
                         if ui.button(label).clicked() {
                             let p = d.editor.project();
