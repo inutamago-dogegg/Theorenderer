@@ -1258,7 +1258,7 @@ fn drawing_region_reference_compare_and_export() {
     click(&mut h, "案を比べる");
     click(&mut h, "別の案を作る");
     click(&mut h, "表示");
-    h.get_by_label("レイヤー1　表示　オン → オフ");
+    h.get_by_label("レイヤー1　隠す");
     assert_eq!(doc(&h).editor.project().layers()[0], original);
     click(&mut h, "案を捨てる");
     click(&mut h, "作品に戻る");

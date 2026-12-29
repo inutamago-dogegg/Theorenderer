@@ -10,6 +10,7 @@ enum Action {
     Bound(usize, Option<Pos2>),
     Restore,
     Past,
+    Compare,
     Solo,
     Fit,
     Reset,
@@ -65,6 +66,7 @@ impl Studio {
             add(Title, "作品名を変更", "", "改名 rename");
             add(Outside, "外部からの操作", "", "接続 切断 AI CLI MCP");
             add(Past, "前の形", "", "履歴 戻す");
+            add(Compare, "案を比べる", "", "見比べ 変えた所");
             let mut scopes = d.scopes(&ctx);
             // 検索結果にマウスを移しても、開いた場所の操作を選ぶ。
             scopes.retain(|&scope| scope != "graph");
@@ -74,7 +76,9 @@ impl Studio {
             }
             for (index, row) in self.bindings.rows().iter().enumerate() {
                 let id = row.id.as_str();
-                if matches!(id, "new" | "commands" | "solo" | "fit")
+                if matches!(id, "compare.menu" | "compare.overlay")
+                    && !d.state.compare.has_variant()
+                    || matches!(id, "new" | "commands" | "solo" | "fit")
                     || id == "undo" && !d.can_undo()
                     || id == "redo" && !d.editor.can_redo()
                     || id == "paste" && !graph && !scopes.contains(&"clipboard")
@@ -100,6 +104,8 @@ impl Studio {
                     "{id} {} {}",
                     row.words.join(" "),
                     match id {
+                        "compare.menu" => "案を捨てる 印を付ける 写しを作る 案の名前を変更",
+                        "references.add" => "画像・動画・曲を選ぶ",
                         "undo" => "取消 戻る",
                         "redo" => "やり直し",
                         _ => "",
@@ -235,6 +241,7 @@ impl Studio {
                     Restore => d.restore(),
                     Outside => d.outside.open = true,
                     Past => d.visit("past"),
+                    Compare => d.visit("compare"),
                     Solo => d.solo = !d.solo,
                     Fit => d.fit_view(),
                     Reset => d.reset(),
