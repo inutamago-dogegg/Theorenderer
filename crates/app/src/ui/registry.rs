@@ -177,6 +177,11 @@ pub(super) fn applies(p: &Project, id: Item, name: &str) -> bool {
             .item(id)
             .is_ok_and(|i| render::effects::kind(p, i) == Some(render::effects::ADJUST));
     }
+    if id.0 == Kind::EffectUse && name == "spread" {
+        return p
+            .item(id)
+            .is_ok_and(|i| render::effects::kind(p, i).is_some_and(render::effects::spreads));
+    }
     if name == "channel" {
         return id.0 == Kind::Paint
             && p.item(id).is_ok_and(|i| {
@@ -761,7 +766,8 @@ impl Doc {
                     }
                     Value::Number(x)
                         if row.field.kind == Kind::EffectUse
-                            && render::effects::ADJUST_FIELDS.contains(&row.field.name)
+                            && (row.field.name == "spread"
+                                || render::effects::ADJUST_FIELDS.contains(&row.field.name))
                             && row.field.range.is_some() =>
                     {
                         let edited =

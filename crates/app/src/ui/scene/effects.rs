@@ -2,7 +2,7 @@ use super::*;
 use crate::ui::transfer::{Inputs, effect_links, remap};
 use Value::{Bool, Number, Ref, Text};
 use eframe::egui::{Button, DragValue};
-use render::effects::{ADJUST, ADJUST_FIELDS, NAMES, kind, stack};
+use render::effects::{ADJUST, ADJUST_FIELDS, NAMES, kind, spreads, stack};
 
 const SCOPES: [&str; 3] = ["絵全体", "レイヤー", "物"];
 const GROUPS: [(&str, &[usize]); 6] = [
@@ -39,6 +39,9 @@ pub(in crate::ui) fn add(p: &Project, owners: &[Obj], k: usize) -> Vec<Op> {
             .with("phase", Value::Choice("image".into()))
             .with("strength", Number(if k == 29 { 0.5 } else { 1. }))
             .with("enabled", Bool(true));
+        if spreads(k) {
+            i = i.with("spread", Number(if k == 21 { 48. } else { 8. }));
+        }
         if o.0 != Kind::Stage {
             i = i.with(
                 if o.0 == Kind::Layer {
@@ -569,6 +572,9 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
             }
         });
         look::fields(d, ui, &ids, &["strength"]);
+        if spreads(k) {
+            look::fields(d, ui, &ids, &["spread"]);
+        }
         if k == ADJUST {
             look::fields(d, ui, &ids, &ADJUST_FIELDS);
         }

@@ -20,6 +20,7 @@ pub(super) fn fields(m: &mut Fields) {
             num(EffectUse, "hue", "色相", "度", 0.).range(-180., 180.),
             num(EffectUse, "saturation", "鮮やかさ", "%", 0.).range(-100., 100.),
             num(EffectUse, "temperature", "色温度", "%", 0.).range(-100., 100.),
+            num(EffectUse, "spread", "広がり", "px", 12.).range(1., 128.),
             num(EffectUse, "paintX", "入力 x", "", 0.),
             num(EffectUse, "paintU", "点 X", "", 0.5),
             num(EffectUse, "paintV", "点 Y", "", 0.5),
