@@ -25,6 +25,8 @@ struct Job {
 
 #[derive(Serialize, Deserialize)]
 struct Sent {
+    #[serde(default)]
+    notes: Vec<(Object, String)>,
     stage: Object,
     words: String,
     ids: BTreeSet<Object>,
@@ -50,7 +52,7 @@ impl Sent {
         )
         .ok()?;
         draft.excluded_fields = self.hidden.clone();
-        let r = draft.prepare().ok()?;
+        let r = draft.prepare_with_notes(&self.notes).ok()?;
         (r.prompt() == self.prompt).then_some(r)
     }
 }
@@ -61,6 +63,7 @@ struct Pending {
 }
 #[derive(Default)]
 pub(in crate::ui) struct Ask {
+    notes: Vec<(Object, String)>,
     pub(in crate::ui) open: bool,
     pub(in crate::ui) words: String,
     pub(in crate::ui) camera: Option<(Vec2, f32, Vec2)>,
@@ -160,6 +163,7 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
         a.open &= open;
         if !a.open {
             a.picture = Default::default();
+            a.notes.clear();
         }
     }
     if !a.open {
@@ -168,6 +172,10 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
     d.state.compare.ask = a;
 }
 impl Ask {
+    #[cfg(test)]
+    pub(in crate::ui) fn stopped_with(&self, message: &str) -> bool {
+        self.job.is_none() && self.pending.is_none() && self.message == message
+    }
     #[cfg(test)]
     pub(in crate::ui) fn confirmed_picture(&self) -> Option<bool> {
         self.picture.confirmed()
@@ -210,6 +218,7 @@ impl Ask {
         ));
         let ids: BTreeSet<_> = r.marks().values().copied().collect();
         let sent = Sent {
+            notes: self.notes.clone(),
             stage,
             words: self.picture.request_words(&self.words),
             hidden: self
@@ -231,6 +240,7 @@ impl Ask {
             return false;
         }
         self.follow_up = false;
+        self.notes.clear();
         self.options = false;
         self.latest = None;
         self.message.clear();

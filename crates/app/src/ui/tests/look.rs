@@ -56,6 +56,7 @@ fn capture(h: &mut H, name: &str) {
     if matches!(name, "still" | "movie" | "done" | "export-error") {
         wait(h, |s| s.doc.as_ref().unwrap().export.picture_ready());
     }
+    let _ = h.run_ok();
     drain(h);
     let image = h.render().unwrap();
     let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/look");
@@ -198,8 +199,39 @@ fn both(h: &mut H, name: &str) {
 }
 
 #[test]
-fn look_retry_save_without_leaving_picture() {
+fn look_compare_with_saved_picture() {
     let mut h = picture();
+    click(&mut h, "前の形");
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().past.labels() == Some(vec![])
+    });
+    h.state_mut().doc.as_mut().unwrap().write(Mode::Save);
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().past.labels() == Some(vec!["保存した時", "開いた時"])
+    });
+    h.state_mut().doc.as_mut().unwrap().edit(Edit::Opacity(145));
+    idle(&mut h);
+    both(&mut h, "past");
+    click(&mut h, "今日 12時00分 保存した時");
+    wait(&mut h, |s| s.doc.as_ref().unwrap().past.paired());
+    both(&mut h, "past-view");
+}
+
+#[test]
+fn look_find_commands_and_recover_from_errors() {
+    let mut h = picture();
+    both(&mut h, "settings");
+    ctrl(&mut h, Key::K);
+    assert_eq!(h.state().dialog, Some(Dialog::Commands));
+    both(&mut h, "keys");
+    h.state_mut().command = "保存".into();
+    both(&mut h, "search");
+    key(&mut h, Key::Escape);
+    // 画像の読み込みに失敗した時の通知だけを再現する。
+    h.state_mut().doc.as_mut().unwrap().error =
+        "画像を読めません。別のPNGかJPEGを選んでください".into();
+    both(&mut h, "image-error");
+    h.state_mut().doc.as_mut().unwrap().error.clear();
     h.state_mut().doc.as_mut().unwrap().edit(Edit::Opacity(225));
     idle(&mut h);
     let path = doc(&h).path.clone();
@@ -209,10 +241,28 @@ fn look_retry_save_without_leaving_picture() {
         .unwrap();
     lock.lock().unwrap();
     ctrl(&mut h, Key::S);
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().error.contains("保存できません")
+    });
     wait(&mut h, |s| s.doc.as_ref().unwrap().failed);
     both(&mut h, "save-error");
     drop(lock);
     click(&mut h, "保存を再試行");
     idle(&mut h);
     assert_eq!(storage::open(&path).unwrap(), *doc(&h).editor.project());
+}
+
+#[test]
+fn look_repair_unusable_reply() {
+    let mut h = picture();
+    click(&mut h, "AIに頼む");
+    h.state_mut().doc.as_mut().unwrap().state.compare.ask.words = "帆の色を薄く".into();
+    scroll_click(&mut h, "送るものを選ぶ");
+    scroll_click(&mut h, "普段の会話に渡す文をコピー");
+    h.state_mut().doc.as_mut().unwrap().state.compare.ask.answer = "{".into();
+    h.step();
+    scroll_click(&mut h, "返事を案にする");
+    h.get_by_label("AIからの返事");
+    h.get_by_label("返事を貼り付ける").scroll_to_me();
+    both(&mut h, "reply-error");
 }

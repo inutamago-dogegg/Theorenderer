@@ -1131,9 +1131,11 @@ impl State {
         {
             pic.outlines.clear();
             if let Some(tex) = &mut pic.tex {
-                let pixels = g
-                    .rgba(&pic.side, w, tex.resolution()[1] as u32)
-                    .map_err(|e| e.to_string())?;
+                let Some(pixels) = g.try_rgba(&pic.side, w, tex.resolution()[1] as u32) else {
+                    ui.ctx().request_repaint();
+                    return Ok(());
+                };
+                let pixels = pixels.map_err(|e| e.to_string())?;
                 tex.set(
                     ColorImage::from_rgba_unmultiplied(tex.resolution(), &pixels),
                     Default::default(),
@@ -1196,7 +1198,11 @@ impl State {
             scene.clone()
         };
         let tex = if w > 1 {
-            let pixels = g.rgba(&side, w, h).map_err(|e| e.to_string())?;
+            let Some(pixels) = g.try_rgba(&side, w, h) else {
+                ui.ctx().request_repaint();
+                return Ok(());
+            };
+            let pixels = pixels.map_err(|e| e.to_string())?;
             Some(ui.ctx().load_texture(
                 "シーン",
                 ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &pixels),
@@ -3078,12 +3084,12 @@ mod tests {
         assert_eq!(bounds(h.state().doc.as_ref().unwrap()), pose);
         let stopped = h.state().doc.as_ref().unwrap().displayed().workspace.time;
         h.get_by_label("ここから動かす").click();
+        // GPUがない時は、ほかの描画が空くまで前の絵が残る。
         wait(&mut h, |s| {
-            s.doc.as_ref().unwrap().displayed().workspace.time > stopped
+            let d = s.doc.as_ref().unwrap();
+            d.displayed().workspace.time > stopped && bounds(d).0.y > pose.0.y
         });
         let p = h.state().doc.as_ref().unwrap().displayed();
-        assert!(p.workspace.time > stopped);
-        assert!(bounds(h.state().doc.as_ref().unwrap()).0.y > pose.0.y);
         let start = p.item(id).unwrap().values["motionStart"].number().unwrap();
         assert!((stopped - start - held).abs() < 1e-6);
         h.get_by_label("作品を止める").click();

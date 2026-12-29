@@ -380,7 +380,10 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) -> bool
                             ui.ctx().accesskit_node_builder(response.id, |n| {
                                 n.set_label("書き出しの終わり")
                             });
-                            ui.add(DragValue::new(&mut opt.fps).range(1..=120).suffix(" 枚/秒"));
+                            let fps =
+                                ui.add(DragValue::new(&mut opt.fps).range(1..=120).suffix(" 枚/秒"));
+                            ui.ctx()
+                                .accesskit_node_builder(fps.id, |n| n.set_label("1秒あたりの枚数"));
                         });
                         if missing {
                             ui.label("資料の長さを読み取れません。");
@@ -408,9 +411,13 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) -> bool
                     }
                     ui.horizontal_wrapped(|ui| {
                         ui.label("大きさ");
-                        ui.add(DragValue::new(&mut opt.size.0).range(1..=8192));
+                        let width = ui.add(DragValue::new(&mut opt.size.0).range(1..=8192));
+                        ui.ctx()
+                            .accesskit_node_builder(width.id, |n| n.set_label("書き出しの幅"));
                         ui.label("×");
-                        ui.add(DragValue::new(&mut opt.size.1).range(1..=8192));
+                        let height = ui.add(DragValue::new(&mut opt.size.1).range(1..=8192));
+                        ui.ctx()
+                            .accesskit_node_builder(height.id, |n| n.set_label("書き出しの高さ"));
                         if ui.button("原寸").clicked() {
                             opt.size = p.size()
                         }
