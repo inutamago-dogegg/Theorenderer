@@ -252,18 +252,30 @@ fn polygons(parts: &[&Part], space: Mat4) -> Vec<Polygon> {
     }
     out
 }
+// 両側から別々に求める交線を、辺をつなぐ前に単精度へ丸めない。
+type Corner = [f64; 8];
+type Facet = Vec<Corner>;
+fn precise(v: Corner) -> glam::DVec3 {
+    glam::DVec3::from_slice(&v)
+}
+#[cfg(test)]
+thread_local! {
+    static SPLITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 fn split(
-    poly: Polygon,
-    origin: Vec3,
-    n: Vec3,
+    poly: Facet,
+    origin: glam::DVec3,
+    n: glam::DVec3,
     coplanar: Option<(bool, bool)>,
-    bins: &mut [Vec<Polygon>; 2],
+    bins: &mut [Vec<Facet>; 2],
 ) {
+    #[cfg(test)]
+    SPLITS.with(|count| count.set(count.get() + 1));
     let distance = |v| {
-        let offset = pos(v) - origin;
+        let offset = precise(v) - origin;
         let d = n.dot(offset);
         // 平行な薄板の厚みを、斜面の内積の丸め誤差と区別する。
-        let error = 4. * f32::EPSILON * n.abs().dot(offset.abs());
+        let error = 4. * f64::EPSILON * n.abs().dot(offset.abs());
         if d.abs() <= error { 0. } else { d }
     };
     let front = poly.iter().any(|&v| distance(v) > 0.);
@@ -275,11 +287,11 @@ fn split(
             let Some((same, opposite)) = coplanar else {
                 return;
             };
-            let o = pos(poly[0]);
+            let o = precise(poly[0]);
             let dir = poly[1..]
                 .windows(2)
-                .map(|w| (pos(w[0]) - o).cross(pos(w[1]) - o))
-                .find(|d| *d != Vec3::ZERO)
+                .map(|w| (precise(w[0]) - o).cross(precise(w[1]) - o))
+                .find(|d| *d != glam::DVec3::ZERO)
                 .unwrap_or_default();
             if dir.dot(n) > 0. { same } else { opposite }
         };
@@ -298,10 +310,12 @@ fn split(
         }
         if (x < 0. && y > 0.) || (x > 0. && y < 0.) {
             // 隣の面が逆向きに辺をたどっても同じ交点を作る。
-            let signed = |v| n.as_dvec3().dot(pos(v).as_dvec3() - origin.as_dvec3());
-            let (x, y) = (signed(a), signed(b));
-            let mut v: Vertex = std::array::from_fn(|j| {
-                ((x * f64::from(b[j]) - y * f64::from(a[j])) / (x - y)) as f32
+            let mut v: Corner = std::array::from_fn(|j| {
+                if a[j] == b[j] {
+                    a[j]
+                } else {
+                    (x * b[j] - y * a[j]) / (x - y)
+                }
             });
             for axis in 0..3 {
                 if n[axis].abs() == 1. && n[(axis + 1) % 3] == 0. && n[(axis + 2) % 3] == 0. {
@@ -320,14 +334,33 @@ fn split(
     }
 }
 fn clip(
-    subject: Vec<Polygon>,
-    solid: Vec<Polygon>,
+    subject: Vec<Facet>,
+    solid: Vec<Facet>,
+    bounds: (Vec3, Vec3),
     outside: bool,
     coplanar: (bool, bool),
-) -> Option<Vec<Polygon>> {
-    let subject_count = subject.len() + solid.len();
-    let mut stack = vec![(subject, solid)];
+) -> Option<Vec<Facet>> {
+    // 相手の範囲に届かない面は、延長した平面で切らず元の三角形を保つ。
+    let (lo, hi) = (bounds.0.as_dvec3(), bounds.1.as_dvec3());
     let mut result = vec![];
+    let mut near = Vec::with_capacity(subject.len());
+    for (i, p) in subject.into_iter().enumerate() {
+        if i % 1024 == 0 && preview::cancelled() {
+            return None;
+        }
+        if (0..3).any(|k| p.iter().all(|v| v[k] < lo[k]) || p.iter().all(|v| v[k] > hi[k])) {
+            if outside {
+                result.push(p);
+            }
+        } else {
+            near.push(p);
+        }
+    }
+    if near.is_empty() {
+        return Some(result);
+    }
+    let subject_count = near.len() + solid.len();
+    let mut stack = vec![(near, solid)];
     let mut budget = 32_000_000usize;
     let mut pending = subject_count;
     let mut vertex_budget = 128_000_000usize;
@@ -344,11 +377,15 @@ fn clip(
             return None;
         }
         let plane = cutters.pop()?;
-        let o = pos(plane[0]);
+        let o = precise(plane[0]);
         let n = plane[1..]
             .windows(2)
-            .map(|w| (pos(w[0]) - o).cross(pos(w[1]) - o).normalize_or_zero())
-            .find(|v| *v != Vec3::ZERO)?;
+            .map(|w| {
+                (precise(w[0]) - o)
+                    .cross(precise(w[1]) - o)
+                    .normalize_or_zero()
+            })
+            .find(|v| *v != glam::DVec3::ZERO)?;
         let mut sides = [vec![], vec![]];
         let mut walls = [vec![], vec![]];
         for (i, p) in faces.into_iter().enumerate() {
@@ -464,8 +501,21 @@ fn boolean(a: Vec<Polygon>, b: Vec<Polygon>, op: &str) -> Option<Vec<Vertex>> {
     if preview::cancelled() {
         return None;
     }
-    let mut left = clip(a.clone(), b.clone(), op != "common", (union, !union))?;
-    let mut right = clip(b, a, union, (!union, !union))?;
+    let widen = |faces: Vec<Polygon>| -> Vec<Facet> {
+        faces
+            .into_iter()
+            .map(|p| p.into_iter().map(|v| v.map(f64::from)).collect())
+            .collect()
+    };
+    let (a, b) = (widen(a), widen(b));
+    let mut left = clip(
+        a.clone(),
+        b.clone(),
+        (other_lo, other_hi),
+        op != "common",
+        (union, !union),
+    )?;
+    let mut right = clip(b, a, (lo, hi), union, (!union, !union))?;
     if op == "cut" {
         for p in &mut right {
             p.reverse();
@@ -663,6 +713,14 @@ mod tests {
     // 同じ座標を実際に共有する二面が、辺を逆向きにたどれること。
     #[track_caller]
     fn closed(mesh: &[Vertex], expected: f64, tolerance: f64) {
+        let volume = closed_volume(mesh);
+        assert!(
+            (volume - expected).abs() <= tolerance,
+            "{volume} != {expected}"
+        );
+    }
+    #[track_caller]
+    fn closed_volume(mesh: &[Vertex]) -> f64 {
         assert!(mesh.len() >= 12 && mesh.len().is_multiple_of(3));
         let mut edges = HashMap::new();
         let mut volume = 0.;
@@ -680,10 +738,7 @@ mod tests {
         for (key, uses) in edges {
             assert_eq!(uses, [1, 1], "{key:?}");
         }
-        assert!(
-            (volume - expected).abs() <= tolerance,
-            "{volume} != {expected}"
-        );
+        volume
     }
     fn part(mesh: Vec<Vertex>, scale: Vec3, offset: Vec3) -> Part {
         Part {
@@ -699,6 +754,87 @@ mod tests {
             op,
         )
         .unwrap()
+    }
+    fn ball(radius: f32, center: Vec3) -> Part {
+        part(shape::primitive("sphere"), Vec3::splat(2. * radius), center)
+    }
+    fn sphere_volume(r: f64) -> f64 {
+        std::f64::consts::TAU * 2. * r.powi(3) / 3.
+    }
+    fn lens(r: f64, s: f64, d: f64) -> f64 {
+        assert!((r - s).abs() < d && d < r + s);
+        std::f64::consts::PI
+            * (r + s - d).powi(2)
+            * (d * d + 2. * d * (r + s) - 3. * (r - s).powi(2))
+            / (12. * d)
+    }
+    fn input_volume(p: &Part) -> f64 {
+        closed_volume(
+            &polygons(&[p], Mat4::IDENTITY)
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>(),
+        )
+    }
+    #[test]
+    fn partial_spheres_join_cut_and_keep_the_lens_across_the_seam_and_pole() {
+        let a = ball(0.5, Vec3::ZERO);
+        let va = input_volume(&a);
+        let full = sphere_volume(0.5);
+        for (radius, center) in [
+            (0.5, Vec3::Z * 0.5),                // 経度の継ぎ目を横切る
+            (0.375, Vec3::new(0., 0.5, -0.375)), // 北極が相手の赤道と継ぎ目の交点
+            (0.625, Vec3::new(-0.35, 0.21, -0.32)),
+        ] {
+            let b = ball(radius, center);
+            let vb = input_volume(&b);
+            let other = sphere_volume(radius.into());
+            let overlap = lens(0.5, radius.into(), center.as_dvec3().length());
+            let union = closed_volume(&combine(&a, &b, "union"));
+            let common = closed_volume(&combine(&a, &b, "common"));
+            let cut = closed_volume(&combine(&a, &b, "cut"));
+            // 内接多面体で失うのは各球とその多面体の差の範囲だけ。
+            // 差集合は左の欠けで減り、右の欠けで増える。座標の丸めは別に判定。
+            let eps = 1e-6;
+            let missing = full - va + other - vb;
+            for (got, exact) in [(union, full + other - overlap), (common, overlap)] {
+                assert!(
+                    (exact - missing - eps..=exact + eps).contains(&got),
+                    "{center:?} {got} {exact}"
+                );
+            }
+            assert!((va - overlap - eps..=full - overlap + other - vb + eps).contains(&cut));
+            assert!((union + common - va - vb).abs() <= eps);
+            assert!((cut + common - va).abs() <= eps);
+        }
+    }
+    #[test]
+    fn a_third_ball_cuts_the_other_end_of_a_joined_pair() {
+        let a = ball(0.5, Vec3::ZERO);
+        let b = ball(0.5, Vec3::X * 0.625);
+        let c = ball(0.5, Vec3::NEG_X * 0.625);
+        let joined = part(combine(&a, &b, "union"), Vec3::ONE, Vec3::ZERO);
+        let before = closed_volume(&joined.mesh);
+        let after = closed_volume(&combine(&joined, &c, "cut"));
+        let removed = closed_volume(&combine(&a, &c, "common"));
+        // 両端は交わらず、右で足して左で抜く二つの球冠の組は同じ体積。
+        let exact = 2. * (sphere_volume(0.5) - lens(0.5, 0.5, 0.625));
+        let loss = 3. * sphere_volume(0.5) - input_volume(&a) - input_volume(&b) - input_volume(&c);
+        assert!((after - exact).abs() <= loss + 1e-6);
+        assert!((after + removed - before).abs() <= 1e-6);
+    }
+    #[test]
+    fn overlapping_boxes_do_not_need_more_plane_comparisons() {
+        let a = part(shape::primitive("box"), Vec3::ONE, Vec3::ZERO);
+        let b = part(shape::primitive("box"), Vec3::ONE, Vec3::X * 0.25);
+        SPLITS.with(|n| n.set(0));
+        closed(&combine(&a, &b, "union"), 1.25, 1e-6);
+        // 旧順序は両方向とも奥・手前・左右・上下。切る側は毎回二面ずつ減る。
+        // 左は奥と手前で各二面を取り出す。右の同一平面は内側へ送り、最後に捨てる。
+        let previous = (12 + 10 + 8 + 6 + 6 + 4)
+            + (12 + 12 + 12 + 12 + 10 + 10)
+            + 2 * (11 + 9 + 7 + 5 + 3 + 1);
+        assert!(SPLITS.with(std::cell::Cell::get) <= previous);
     }
     #[test]
     fn hollow_sphere_keeps_both_closed_surfaces() {

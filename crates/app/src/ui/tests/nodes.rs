@@ -470,8 +470,7 @@ mod arrangement {
         theo_core::evaluate(p, p.selected_stage(), 0.0.into(), &mut cache).unwrap();
         cache.into_frame().unwrap()
     }
-    #[test]
-    fn combine_boxes_resize_undo_and_export_the_saved_shape() {
+    fn blank_modeling_work() -> H {
         let path = root();
         let state = p0::screen_state();
         let mut h = Harness::builder()
@@ -493,6 +492,172 @@ mod arrangement {
         h.state_mut().height = 180;
         click(&mut h, "「作品1」を作成");
         wait(&mut h, |s| s.doc.is_some());
+        h
+    }
+    #[test]
+    fn resize_before_the_previous_shape_arrives_discards_its_result() {
+        use std::sync::mpsc::sync_channel;
+        let (send, requests) = sync_channel(1);
+        let (results, receive) = sync_channel(1);
+        let mut preview = crate::ui::ShapePreview {
+            send,
+            receive,
+            pending: None,
+            ready: None,
+        };
+        let mut e = buoy();
+        assert!(preview.poll(e.project(), false).unwrap().is_none());
+        let (_, _, stop) = requests.try_recv().unwrap();
+        let ball = theo_core::Id(Kind::Object, 1);
+        e.manual(vec![theo_core::Op::Set(
+            ball.at("size"),
+            Value::Vec3([1.; 3]),
+        )])
+        .unwrap();
+        // 前の寸法の失敗が受信直前に届いても、次の絵を止めない。
+        results
+            .send((Err(std::io::Error::other("古い寸法")), None))
+            .unwrap();
+        assert!(preview.poll(e.project(), false).unwrap().is_none());
+        assert!(stop.load(std::sync::atomic::Ordering::Relaxed));
+        let (latest, _, stop) = requests.try_recv().unwrap();
+        assert_eq!(latest.render_stamp(), e.project().render_stamp());
+        assert!(!stop.load(std::sync::atomic::Ordering::Relaxed));
+    }
+    #[test]
+    fn save_and_export_a_resized_sphere_lens_then_undo_twice() {
+        let mut h = blank_modeling_work();
+        let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/modeling");
+        fs::create_dir_all(&out).unwrap();
+        let bounds = Rect::from_min_size(Pos2::ZERO, vec2(1280., 800.));
+        command(&mut h, "球を追加");
+        let other = doc(&h).selection()[0];
+        command(&mut h, "球を追加");
+        let id = doc(&h).selection()[0];
+        click(&mut h, "配置");
+        reveal(&mut h, "左右", bounds);
+        click(&mut h, "左右");
+        h.event(Event::Text("0.5".into()));
+        h.step();
+        key(&mut h, Key::Enter);
+        let f = frame(doc(&h).displayed());
+        let distance = (placement::number(&f, id, "position.x")
+            - placement::number(&f, other, "position.x"))
+        .abs();
+        assert!(distance > 0. && distance < 1., "{distance}");
+        click(&mut h, "形");
+        reveal(&mut h, "相手の形", bounds);
+        click(&mut h, "相手の形");
+        h.query_all_by_label("球").last().unwrap().click();
+        h.run_steps(4);
+        let operation = "重なりだけ残す";
+        reveal(&mut h, operation, bounds);
+        click(&mut h, operation);
+        let ready = |s: &Studio| {
+            let d = s.doc.as_ref().unwrap();
+            !d.refresh
+                && d.state
+                    .scene
+                    .current_scene(d.displayed().render_stamp())
+                    .is_some()
+        };
+        wait(&mut h, ready);
+        let node = placement::generator(&frame(doc(&h).displayed()), id).unwrap();
+        let extent = |h: &H| {
+            let d = doc(h);
+            let scene = d
+                .state
+                .scene
+                .current_scene(d.displayed().render_stamp())
+                .unwrap();
+            assert!(scene.bounds(other).is_none());
+            let (lo, hi) = scene.bounds(id).unwrap();
+            hi.x - lo.x
+        };
+        let initial = extent(&h);
+        let before = frame(doc(&h).displayed());
+        assert!(initial > 0. && initial < 1.);
+        click(&mut h, "配置");
+        reveal(&mut h, "倍率 X", bounds);
+        let at = h.get_by_label("倍率 X").rect().center();
+        super::super::motion::drag(&mut h, at, at + vec2(16., 0.));
+        ctrl(&mut h, Key::S);
+        click(&mut h, "書き出す");
+        click(&mut h, "書き出す");
+        wait(&mut h, |s| {
+            s.doc.as_ref().unwrap().export.label() != "書き出し中"
+        });
+        assert_eq!(doc(&h).export.label(), "書き出し完了");
+        wait(&mut h, ready);
+        idle(&mut h);
+        assert!(extent(&h) > initial);
+        let dir = &doc(&h).path;
+        let saved = storage::open(dir).unwrap();
+        let f = frame(&saved);
+        assert_eq!(
+            placement::value(&f, node, "combine"),
+            Some(&Value::Choice("common".into()))
+        );
+        let scale = placement::number(&f, id, "scale.x");
+        assert!(scale > 1.);
+        assert_eq!(
+            scale,
+            placement::number(&frame(doc(&h).displayed()), id, "scale.x")
+        );
+        let pixels = h
+            .state()
+            .gpu
+            .as_ref()
+            .unwrap()
+            .renderer
+            .frame(&saved, 0.)
+            .unwrap();
+        assert_eq!(
+            image::open(crate::ui::tests::exported_still(dir))
+                .unwrap()
+                .into_rgba8()
+                .into_raw(),
+            pixels
+        );
+        click(&mut h, "形");
+        for size in [vec2(1280., 800.), vec2(860., 600.)] {
+            h.set_size(size);
+            h.run_steps(4);
+            let bounds = Rect::from_min_size(Pos2::ZERO, size);
+            reveal(&mut h, operation, bounds);
+            wait(&mut h, ready);
+            assert!(bounds.contains_rect(h.get_by_label(operation).rect()));
+            h.state_mut().doc.as_mut().unwrap().saved_at = "2026/01/01 09:00".into();
+            h.hover_at(Pos2::ZERO);
+            h.step();
+            drain(&h);
+            h.render()
+                .unwrap()
+                .save(out.join(format!("lens-{}x{}.png", size.x, size.y)))
+                .unwrap();
+        }
+        ctrl(&mut h, Key::Z);
+        assert_eq!(
+            placement::value(&frame(doc(&h).displayed()), id, "scale.x"),
+            placement::value(&before, id, "scale.x")
+        );
+        assert_eq!(
+            placement::value(&frame(doc(&h).displayed()), node, "combine"),
+            placement::value(&before, node, "combine")
+        );
+        ctrl(&mut h, Key::Z);
+        wait(&mut h, ready);
+        let d = doc(&h);
+        let scene = d
+            .state
+            .scene
+            .current_scene(d.displayed().render_stamp())
+            .unwrap();
+        assert!(scene.bounds(other).is_some() && scene.bounds(id).is_some());
+    }
+    #[test]
+    fn combine_boxes_resize_undo_and_export_the_saved_shape() {
+        let mut h = blank_modeling_work();
         let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/modeling");
         fs::create_dir_all(&out).unwrap();
         let bounds = Rect::from_min_size(Pos2::ZERO, vec2(1280., 800.));
