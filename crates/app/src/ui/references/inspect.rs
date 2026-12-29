@@ -21,7 +21,7 @@ fn histogram(ui: &mut Ui, label: &str, bins: &[f32], step: f32, unit: &str) {
                 pos2(x + dx - 1., r.bottom()),
             ),
             0.,
-            RED,
+            GOLD,
         );
     }
     if let Some(pt) = response.hover_pos() {
@@ -86,12 +86,17 @@ impl Side {
             }
             2 => {
                 for j in [0, 1, 2, 3, 10, 11] {
+                    if !self.guides[usize::from(j >= 10)] {
+                        continue;
+                    }
                     p.line_segment(
                         v.guides[j].ends.map(at),
                         (1., Color32::from_white_alpha(155)),
                     );
                 }
-                spots(&v.spots, GOLD)
+                if self.guides[2] {
+                    spots(&v.spots, GOLD)
+                }
             }
             3 => {
                 for &(pt, _) in v
@@ -122,9 +127,7 @@ impl Side {
             ui.label(e);
         }
         if !self.changes.is_empty() {
-            ui.label(format!(
-                "黄色は変化した所です。棒の高さは変化した面積の割合です（目盛りの上限 {scale:.2}%）"
-            ));
+            ui.label(format!("変化した面積　0 ～ {scale:.2}%"));
             let (r, res) = ui.allocate_exact_size(vec2(ui.available_width(), 48.), Sense::click());
             let first = self.changes.first()?.0[0];
             let last = self.changes.last()?.0[1];
@@ -136,7 +139,7 @@ impl Side {
                 ui.painter().rect_filled(
                     Rect::from_min_max(pos2(x(a) + gap, top), pos2(x(b) - gap, r.bottom())),
                     0.,
-                    RED,
+                    GOLD,
                 );
                 if res.clicked()
                     && res
@@ -146,7 +149,7 @@ impl Side {
                     jump = Some(b);
                 }
             }
-            ui.label("棒を押すとそのコマへ。カメラの動きも含みます。物の速さを測るには、背景を少し残して物を囲みます。");
+
             ui.push_id(label, |ui| {
                 ui.collapsing("数字を見る", |ui| {
                     ui.label("長辺384 px以内、最大48枚。色か不透明度が8/255以上変わった所");
@@ -178,16 +181,34 @@ impl Side {
                                 Stroke::new(1., Color32::GRAY)
                             },
                         );
-                        if ui.add(button).on_hover_text("この色の場所を見る").clicked() {
+                        let response = ui
+                            .add(button)
+                            .on_hover_text(format!("#{r:02X}{g:02X}{b:02X}"));
+                        response.widget_info(|| {
+                            WidgetInfo::labeled(
+                                Role::Button,
+                                true,
+                                format!("色 {} #{r:02X}{g:02X}{b:02X}", j + 1),
+                            )
+                        });
+                        if response.is_pointer_button_down_on()
+                            || response.clicked() && self.color != j
+                        {
                             self.color = j;
-                            self.mask = None
+                            self.pressing = response.is_pointer_button_down_on();
+                            self.mask = None;
                         }
                     }
                 });
+                let pressed = ui.input(|i| i.pointer.primary_down()) && self.pressing;
+                if !pressed && self.pressing {
+                    self.mask = None;
+                    self.pressing = false;
+                }
                 if self.mask.is_none()
                     && let Some(c) = v.palette.get(self.color)
                 {
-                    let img = color_mask([v.preview.width, v.preview.height], &c.mask);
+                    let img = color_mask([v.preview.width, v.preview.height], &c.mask, pressed);
                     self.mask = Some(ui.ctx().load_texture(
                         "色の場所",
                         img,
@@ -227,8 +248,6 @@ impl Side {
                     *palette_bottom = (*palette_bottom).max(numbers.response.rect.bottom());
                     if let Ok(h) = v.hue {
                         histogram(ui, "色相ごとの面積（有彩色）", &h, 30., "°");
-                    } else {
-                        ui.label("色みがないため色相は測れません。");
                     }
                     histogram(ui, "鮮やかさごとの面積", &v.chroma, 0.04, "");
                     if let Ok(edges) = &v.boundaries {
@@ -247,8 +266,6 @@ impl Side {
                     ui.label(format!("平均の明るさ {:.1}%", v.mean * 100.));
                     if let Ok(diff) = v.contrast {
                         ui.label(format!("囲みの外との差 {:+.1} ポイント", diff * 100.));
-                    } else {
-                        ui.label("背景との差は一部を囲むと測れます。");
                     }
                 }
                 2 => {
@@ -278,8 +295,6 @@ impl Side {
                     }
                     if let Ok(n) = v.texture.grain {
                         ui.label(format!("粒の強さ（明るさの差） {:.2}%", n * 100.));
-                    } else {
-                        ui.label("平らな所を含めると粒を測れます。");
                     }
                 }
             })
@@ -287,25 +302,41 @@ impl Side {
         None
     }
 }
-fn color_mask(size: [usize; 2], mask: &[bool]) -> ColorImage {
+fn color_mask(size: [usize; 2], mask: &[bool], pressed: bool) -> ColorImage {
     let mut img = ColorImage::filled(size, Color32::TRANSPARENT);
-    for (px, &inside) in img.pixels_mut().iter_mut().zip(mask) {
-        if !inside {
-            *px = Color32::from_black_alpha(150);
+    let [w, h] = size;
+    for (i, px) in img.pixels_mut().iter_mut().enumerate() {
+        if !mask[i] {
+            continue;
+        }
+        let x = i % w;
+        if x == 0
+            || x + 1 == w
+            || i < w
+            || i + w >= w * h
+            || !mask[i - 1]
+            || !mask[i + 1]
+            || !mask[i - w]
+            || !mask[i + w]
+        {
+            *px = GOLD;
+        } else if pressed {
+            *px = Color32::from_rgba_unmultiplied(255, 211, 83, 110);
         }
     }
     img
 }
 
 #[test]
-fn color_mask_only_darkens_unselected_pixels() {
-    let img = color_mask([2, 1], &[true, false]);
-    assert_eq!(
-        img.pixels(),
-        &[Color32::TRANSPARENT, Color32::from_black_alpha(150)]
-    );
+fn selected_color_leaves_picture_visible_and_only_fills_while_pressed() {
+    let mask = [true, true, true, false].repeat(3);
+    for pressed in [false, true] {
+        let img = color_mask([4, 3], &mask, pressed);
+        assert_eq!(img.pixels()[7], Color32::TRANSPARENT);
+        assert_eq!(img.pixels()[6], GOLD);
+        assert_eq!(img.pixels()[5] != Color32::TRANSPARENT, pressed);
+    }
 }
-
 fn curve(ui: &mut Ui, m: &a::Motion) -> Option<f64> {
     let mut jump = None;
     if !m.issues.is_empty() {
@@ -320,13 +351,13 @@ fn curve(ui: &mut Ui, m: &a::Motion) -> Option<f64> {
     let first = m.curve.first()?.times[0];
     let last = m.curve.last()?.times[1];
     let max = m.curve.iter().map(|s| s.px_per_second).fold(0., f64::max);
-    ui.label("速さの線を押してその瞬間へ");
+    ui.label("速さ（px/秒）");
     let (r, res) = ui.allocate_exact_size(vec2(ui.available_width(), 54.), Sense::click());
     let x = |t: f64| r.left() + r.width() * ((t - first) / (last - first)) as f32;
     for s in &m.curve {
         let y = r.bottom() - r.height() * (s.px_per_second / max.max(0.001)) as f32;
         ui.painter()
-            .line_segment(s.times.map(|t| pos2(x(t), y)), (3., RED));
+            .line_segment(s.times.map(|t| pos2(x(t), y)), (3., GOLD));
     }
     if res.clicked()
         && let Some(pt) = res.interact_pointer_pos()
@@ -353,8 +384,6 @@ fn curve(ui: &mut Ui, m: &a::Motion) -> Option<f64> {
         ui.label(format!("{first:.3} ～ {last:.3} 秒　最高 {max:.1} px/秒"));
         if let Ok(t) = m.period {
             ui.label(format!("繰り返し {t:.3} 秒"));
-        } else {
-            ui.label("周期は不明です。繰り返しを含めてください。");
         }
         for s in &m.curve {
             if ui

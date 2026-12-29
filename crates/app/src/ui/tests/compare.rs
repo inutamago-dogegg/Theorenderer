@@ -82,7 +82,23 @@ fn compare_flow() {
     h.run_steps(6);
     click(&mut h, "案を比べる");
     click(&mut h, "別の案を作る");
+    let tab = format!(
+        "案 {}",
+        doc(&h)
+            .editor
+            .project()
+            .items(Kind::Variant)
+            .next()
+            .unwrap()
+            .id
+            .1
+    );
+    h.get_by_label(&tab).click_secondary();
+    h.run_steps(3);
     click(&mut h, "印を付ける");
+    if h.query_by_label("案を捨てる").is_some() {
+        key(&mut h, Key::Escape);
+    }
     wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
     assert!(!doc(&h).failed, "{}", doc(&h).error);
     click(&mut h, "表示");
@@ -110,6 +126,7 @@ fn compare_flow() {
     assert!(doc(&h).state.compare.highlighted());
     click(&mut h, "表示");
     assert!(!doc(&h).state.compare.highlighted());
+    assert!(h.query_by_label("レイヤー1　表示　オン → オフ").is_none());
     assert!(
         h.get_by_label("この案を全部採る")
             .accesskit_node()
@@ -125,6 +142,8 @@ fn compare_flow() {
             .ops
             .is_empty()
     );
+    h.get_by_label(&format!("★ {tab}")).click_secondary();
+    h.run_steps(3);
     h.query_all_by_label("案の名前")
         .find(|n| n.accesskit_node().role() == accesskit::Role::TextInput)
         .unwrap()
@@ -135,6 +154,9 @@ fn compare_flow() {
     h.event(Event::Text("淡い夕暮れ".into()));
     h.run_steps(4);
     key(&mut h, Key::Enter);
+    if h.query_by_label("案を捨てる").is_some() {
+        key(&mut h, Key::Escape);
+    }
     assert_eq!(
         doc(&h).editor.project().read_value(&id.at("name")),
         Ok(Value::Text("淡い夕暮れ".into()))
@@ -230,7 +252,8 @@ fn compare_flow() {
     h.state_mut().open(dir.clone());
     h.run_steps(5);
     click(&mut h, "案を比べる");
-    h.get_by_label("★ 淡い夕暮れ");
+    h.get_by_label("★ 淡い夕暮れ").click_secondary();
+    h.run_steps(3);
     click(&mut h, "案を捨てる");
     assert!(doc(&h).editor.project().variant(id).is_err());
     assert!(h.query_by_label("案の名前").is_none());
