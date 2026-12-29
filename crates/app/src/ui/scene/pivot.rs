@@ -175,19 +175,7 @@ pub(in crate::ui) fn canvas(d: &mut Doc, ui: &Ui, response: &Response, image: Re
     let zoom = image.width() / p.size().0 as f32;
     let base: Vec<_> = ids.iter().map(|&id| Drawing::read(f, id)).collect();
     let active = mode(p, &ids);
-    let center = base
-        .iter()
-        .map(|b| {
-            if active == "placed"
-                && let Some(v) = local(p, b.id)
-            {
-                b.map(vec2(v.x, v.y))
-            } else {
-                b.origin
-            }
-        })
-        .fold(Vec2::ZERO, |a, b| a + b)
-        / base.len() as f32;
+    let center = layer_center(p, &base, active);
     let o = image.center() + center * zoom;
     let paint = ui.painter_at(response.rect);
     mark(&paint, o);
@@ -289,6 +277,21 @@ pub(in crate::ui) fn canvas(d: &mut Doc, ui: &Ui, response: &Response, image: Re
     true
 }
 
+fn layer_center(p: &Project, base: &[Drawing], active: &str) -> Vec2 {
+    base.iter()
+        .map(|b| {
+            if active == "placed"
+                && let Some(v) = local(p, b.id)
+            {
+                b.map(vec2(v.x, v.y))
+            } else {
+                b.origin
+            }
+        })
+        .fold(Vec2::ZERO, |a, b| a + b)
+        / base.len() as f32
+}
+
 // 数値欄のドラッグも、押した時点の絵から毎回計算する。
 pub(in crate::ui) fn numeric(d: &Doc, ids: &[Obj], ops: &[Op]) -> Option<Vec<Op>> {
     let p = d.editor.project();
@@ -296,30 +299,24 @@ pub(in crate::ui) fn numeric(d: &Doc, ids: &[Obj], ops: &[Op]) -> Option<Vec<Op>
     let mut cache = Default::default();
     let f = theo_core::evaluate(p, p.selected_stage(), p.workspace.time.into(), &mut cache).ok()?;
     let mut result = vec![];
+    let mut center = None;
+    let mut shared = None;
     for op in ops {
         let Op::Set(a, Value::Number(value)) = op else {
             return None;
         };
         let id = a.0;
         if id.0 == Kind::Layer {
-            layers(d)?;
+            if center.is_none() {
+                layers(d)?;
+                let base: Vec<_> = ids.iter().map(|&i| Drawing::read(f, i)).collect();
+                center = Some(layer_center(p, &base, active));
+            }
             let b = Drawing::read(f, id);
             if b.scale.x == 0. || b.scale.y == 0. {
                 return None;
             }
-            let anchor = match active {
-                "placed" => {
-                    let v = local(p, id)?;
-                    b.map(vec2(v.x, v.y))
-                }
-                "each" => b.origin,
-                _ => {
-                    ids.iter()
-                        .map(|&i| Drawing::read(f, i).origin)
-                        .fold(Vec2::ZERO, |a, b| a + b)
-                        / ids.len() as f32
-                }
-            };
+            let anchor = if active == "each" { b.origin } else { center? };
             let mut scale = b.scale;
             let mut angle = b.angle;
             match a.1.as_str() {
@@ -330,9 +327,20 @@ pub(in crate::ui) fn numeric(d: &Doc, ids: &[Obj], ops: &[Op]) -> Option<Vec<Op>
             }
             result.extend(b.change(anchor, angle, scale));
         } else if id.0 == Kind::Object && active == "placed" {
-            let v = local(p, id)?;
+            if shared.is_none() {
+                shared = Some(placed(p, f, ids)?);
+            }
             let inv = parent(p, id).map_or(Mat4::IDENTITY, |up| world(f, up).inverse());
             let before = inv * world(f, id);
+            let anchor = inv.transform_point3(shared?);
+            let v = if ids.len() == 1 {
+                local(p, id)?
+            } else {
+                before.inverse().transform_point3(anchor)
+            };
+            if !v.is_finite() {
+                return None;
+            }
             let read = |keys: [&str; 3]| {
                 Vec3::from_array(keys.map(|k| {
                     if k == a.1 {
@@ -347,7 +355,7 @@ pub(in crate::ui) fn numeric(d: &Doc, ids: &[Obj], ops: &[Op]) -> Option<Vec<Op>
             };
             let angles = read(ROT) * std::f32::consts::PI / 180.;
             let rot = Quat::from_euler(EulerRot::ZYX, angles.z, angles.y, angles.x);
-            let next = before.transform_point3(v) - rot * (read(SCALE) * v);
+            let next = anchor - rot * (read(SCALE) * v);
             result.push(op.clone());
             for (i, k) in POS.into_iter().enumerate() {
                 if (next[i] - before.w_axis[i]).abs() > 1e-6 {
