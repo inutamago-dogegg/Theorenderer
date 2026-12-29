@@ -489,6 +489,15 @@ fn local_ops(id: Obj, m: Mat4) -> Vec<Op> {
     }
     ops
 }
+pub(super) fn can_group(d: &Doc, split: bool) -> bool {
+    let ids = roots(d);
+    !ids.is_empty()
+        && ids.iter().all(|id| id.0 == Kind::Object)
+        && (!split
+            || d.displayed()
+                .items(Kind::Object)
+                .any(|item| item.link("parent").is_some_and(|id| ids.contains(&id))))
+}
 pub(super) fn group(d: &mut Doc, split: bool) {
     let p = d.editor.project();
     let ids = roots(d);
@@ -674,6 +683,8 @@ pub struct State {
     // 新しい3Dの層と、筆に戻る先。切り抜きの土台とは限らない。
     pub(super) resume_drawing: Option<(u64, u64)>,
     scope: usize,
+    drawing_effects: bool,
+    copied_effects: Vec<effects::Copied>,
     warning: Option<Obj>,
     highlight: Vec<Obj>,
     folded: std::collections::BTreeSet<Obj>,
@@ -791,6 +802,27 @@ pub(super) fn add_menu(d: &mut Doc, ui: &mut Ui) {
         .show(|ui| menu(d, ui, None));
     #[cfg(feature = "replay")]
     super::replay::mark("追加", &button);
+}
+pub(super) fn drawing_effects(d: &mut Doc, ui: &mut Ui) -> bool {
+    if ui.choice(d.state.scene.drawing_effects, "効果").clicked() {
+        d.state.scene.drawing_effects ^= true;
+        if d.state.scene.drawing_effects {
+            d.state.scene.scope = 1;
+        } else if d.state.scene.audition.take().is_some() {
+            d.cancel_preview();
+        }
+    }
+    if !d.state.scene.drawing_effects {
+        return false;
+    }
+    ScrollArea::vertical()
+        .id_salt("drawing.effects")
+        .min_scrolled_height(0.)
+        .show(ui, |ui| effects::panel(d, ui, vec![]));
+    true
+}
+pub(super) fn effect_menu(d: &mut Doc, ui: &mut Ui) {
+    effects::clipboard(d, ui);
 }
 pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
     ui.spacing_mut().interact_size.y = 24.;
@@ -939,21 +971,7 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                     if row.field.name == "name" && ids.len() == 1 {
                         continue;
                     }
-                    if !matches!(
-                        row.field.name,
-                        "shape"
-                            | "part"
-                            | "model"
-                            | "motionClip"
-                            | "motionStart"
-                            | "motionHold"
-                            | "parent"
-                            | "fixed"
-                            | "visible"
-                            | "dark"
-                            | "bright"
-                            | "duotone"
-                    ) {
+                    if placement_field(row.field.name) {
                         let heading = if POS.contains(&row.field.name) {
                             "位置"
                         } else if ROT.contains(&row.field.name) {
@@ -1320,13 +1338,174 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
         }
     });
 }
+fn placement_field(key: &str) -> bool {
+    !matches!(
+        key,
+        "shape"
+            | "part"
+            | "model"
+            | "motionClip"
+            | "motionStart"
+            | "motionHold"
+            | "parent"
+            | "fixed"
+            | "visible"
+            | "dark"
+            | "bright"
+            | "duotone"
+    )
+}
+const LIGHT: &str = "光";
+const CAMERA: &str = "カメラ";
+fn add_light(d: &mut Doc) {
+    let p = d.editor.project();
+    let s = p.selected_stage();
+    let light = p.next_id(Kind::Light);
+    insert(
+        d,
+        Item::new(light, Some(s))
+            .with("name", Value::Text("光".into()))
+            .with("type", Value::Choice("point".into()))
+            .with("position.y", Value::Number(2.)),
+        None,
+    );
+}
+fn add_camera(d: &mut Doc) {
+    let p = d.editor.project();
+    let item = camera(p.next_id(Kind::Camera), p.selected_stage());
+    insert(d, item, None);
+}
+const GLB: &str = "GLBを選ぶ…";
+fn pick_glb(d: &mut Doc, old: Option<Obj>) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    d.state.scene.file = Some(rx);
+    d.state.scene.replacing = old;
+    std::thread::spawn(move || {
+        let _ = tx.send(
+            rfd::FileDialog::new()
+                .add_filter("GLB", &["glb"])
+                .pick_file(),
+        );
+    });
+}
+pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
+    if d.state.scene.file.is_none() {
+        out.run(GLB, "3d model import モデル", |d| pick_glb(d, None));
+    }
+    for (i, v) in coast::catalog().iter().enumerate() {
+        out.run(&format!("{}を追加", v.name), v.category, move |d| {
+            let p = d.editor.project();
+            let item = coast::catalog()[i].object(p.next_id(Kind::Object), p.selected_stage());
+            insert(d, item, None);
+        });
+    }
+
+    let ids = selected(d);
+    for (label, shape) in SHAPES {
+        out.run(
+            &format!("{label}を追加"),
+            &format!("立体 mesh add {shape}"),
+            move |d| primitive(d, label, shape, None),
+        );
+        if let [id] = ids.as_slice()
+            && id.0 == Kind::Object
+        {
+            let id = *id;
+            out.selected(&format!("{label}に差し替える"), shape, move |d| {
+                primitive(d, label, shape, Some(id))
+            });
+        }
+    }
+    out.run(&format!("{LIGHT}を追加"), "light 光源", add_light);
+    out.run(&format!("{CAMERA}を追加"), "camera", add_camera);
+    if d.screen_id() != "scene" {
+        return;
+    }
+    if d.state.scene.side {
+        out.run("視点を戻す", "reset view", reset_view);
+        out.run("完成画面で効果を見る", "effects", |d| {
+            set_view(d, false)
+        });
+    }
+    if !d.state.groups.is_empty() {
+        out.run("組の外へ", "group", escape);
+    }
+    if !ids.is_empty() && matches!(d.state.scene.mode, 1 | 2) {
+        pivot::choices(d, out, &ids);
+    }
+    if !ids.is_empty() {
+        out.selected("選んだ物の案を頼む", "AI", |d| {
+            d.state.compare.ask.open = true
+        });
+    }
+    if let [id] = ids.as_slice()
+        && id.0 == Kind::Camera
+    {
+        let id = *id;
+        let stage = d.displayed().selected_stage();
+        if d.displayed()
+            .item(stage)
+            .ok()
+            .and_then(|i| i.link("camera"))
+            != Some(id)
+        {
+            out.selected("このカメラで撮る", "active camera", move |d| {
+                d.apply_ops(vec![Op::Set(stage.at("camera"), Value::Ref(Some(id)))])
+            });
+        }
+    }
+    if let Some(first) = ids.first() {
+        for field in theo_core::fields::fields_for(first.0) {
+            use theo_core::fields::Type;
+            if placement_field(field.name)
+                && matches!(
+                    field.ty,
+                    Type::Number
+                        | Type::Int
+                        | Type::Text
+                        | Type::Choice(_)
+                        | Type::Bool
+                        | Type::Color
+                        | Type::Vec2
+                        | Type::Vec3
+                )
+                && ids
+                    .iter()
+                    .all(|id| d.displayed().read_value(&id.at(field.name)).is_ok())
+            {
+                out.field(ids.clone(), field.name, "配置");
+            }
+        }
+    }
+    if let [id] = ids.as_slice()
+        && id.0 == Kind::Object
+    {
+        motion::choices(d, out, *id);
+        let id = *id;
+        out.selected("GLBに差し替える", "model", move |d| {
+            pick_glb(d, Some(id))
+        });
+        for v in coast::catalog() {
+            out.selected(
+                &format!("{}に差し替える", v.name),
+                v.category,
+                move |d| {
+                    let p = d.editor.project();
+                    let item = v.object(p.next_id(Kind::Object), p.selected_stage());
+                    insert(d, item, Some(id));
+                },
+            );
+        }
+    }
+    look::choices(d, out, &ids);
+    effects::choices(d, out, ids);
+}
 fn menu(d: &mut Doc, ui: &mut Ui, old: Option<Obj>) {
     ui.set_width(268.);
     let p = d.editor.project();
     let s = p.selected_stage();
     let id = p.next_id(Kind::Object);
-    let light = p.next_id(Kind::Light);
-    let cam = p.next_id(Kind::Camera);
+
     ui.horizontal_wrapped(|ui| {
         for (label, shape) in SHAPES {
             let button = ui.button(label);
@@ -1338,33 +1517,17 @@ fn menu(d: &mut Doc, ui: &mut Ui, old: Option<Obj>) {
             }
         }
         if old.is_none() {
-            if ui.button("光").clicked() {
-                insert(
-                    d,
-                    Item::new(light, Some(s))
-                        .with("name", Value::Text("光".into()))
-                        .with("type", Value::Choice("point".into()))
-                        .with("position.y", Value::Number(2.)),
-                    None,
-                );
+            if ui.button(LIGHT).clicked() {
+                add_light(d);
                 ui.close()
             }
-            if ui.button("カメラ").clicked() {
-                insert(d, camera(cam, s), None);
+            if ui.button(CAMERA).clicked() {
+                add_camera(d);
                 ui.close()
             }
         }
-        if ui.button("GLBを選ぶ…").clicked() {
-            let (tx, rx) = std::sync::mpsc::channel();
-            d.state.scene.file = Some(rx);
-            d.state.scene.replacing = old;
-            std::thread::spawn(move || {
-                let _ = tx.send(
-                    rfd::FileDialog::new()
-                        .add_filter("GLB", &["glb"])
-                        .pick_file(),
-                );
-            });
+        if ui.button(GLB).clicked() {
+            pick_glb(d, old);
             ui.close()
         }
     });
@@ -1784,6 +1947,11 @@ pub(super) fn set_view(d: &mut Doc, side: bool) {
         d.state.scene.last = None;
     }
 }
+fn reset_view(d: &mut Doc) {
+    d.state.scene.orbit = None;
+    d.state.scene.last = None;
+    d.state.scene.focus = None;
+}
 pub(super) fn toolbar(d: &mut Doc, ui: &mut Ui) {
     if (d.state.scene.has_motion() || d.state.compare.view.mode().active())
         && !d.state.motion.open
@@ -1795,9 +1963,7 @@ pub(super) fn toolbar(d: &mut Doc, ui: &mut Ui) {
     }
 
     if d.state.scene.side && ui.button("視点を戻す").clicked() {
-        d.state.scene.orbit = None;
-        d.state.scene.last = None;
-        d.state.scene.focus = None
+        reset_view(d);
     }
     if !d.state.groups.is_empty() && ui.button("組の外へ").clicked() {
         escape(d)
@@ -2257,6 +2423,39 @@ mod tests {
             .join(format!("{}-{n}", p.project_id));
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         Doc::new(path, p, false)
+    }
+
+    #[test]
+    fn numeric_rotation_of_two_objects_uses_the_displayed_pivot() {
+        let mut d = doc(Project::new("両翼".into(), 64, 64).unwrap());
+        let mut ids = vec![];
+        for x in [-1., 1.] {
+            primitive(&mut d, "球", "sphere", None);
+            let id = selected(&d)[0];
+            ids.push(id);
+            d.apply_ops(vec![
+                Op::Set(id.at("position.x"), Value::Number(x)),
+                Op::Set(id.at("position.y"), Value::Number(0.)),
+                pivot::set_mode(id, "placed"),
+                Op::Set(id.at("pivot.x"), Value::Number(0.)),
+                Op::Set(id.at("pivot.y"), Value::Number(0.)),
+                Op::Set(id.at("pivot.z"), Value::Number(0.)),
+            ]);
+        }
+        d.select(ids.iter().copied());
+        let ops: Vec<_> = ids
+            .iter()
+            .map(|id| Op::Set(id.at("rotation.z"), Value::Number(90.)))
+            .collect();
+        let change = pivot::numeric(&d, &ids, &ops).unwrap();
+        d.apply_ops(change);
+        let p = d.displayed();
+        let mut cache = Default::default();
+        let f = theo_core::evaluate(p, p.selected_stage(), 0.0.into(), &mut cache).unwrap();
+        for (id, y) in ids.into_iter().zip([-1., 1.]) {
+            let pos = world(f, id).w_axis;
+            assert!(pos.x.abs() < 0.001 && (pos.y - y).abs() < 0.001);
+        }
     }
 
     #[test]

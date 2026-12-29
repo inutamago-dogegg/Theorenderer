@@ -1247,12 +1247,16 @@ fn backspace_between_repeated_letters_preserves_the_last_letters_style() {
     h.key_press_modifiers(Modifiers::SHIFT, Key::ArrowLeft);
     h.step();
     ctrl(&mut h, Key::Enter);
-    h.state_mut()
-        .doc
-        .as_mut()
+    h.query_all_by_label("大きさ")
+        .last()
         .unwrap()
-        .style_selected_title(36., [0.8, 0.1, 0.1, 1.]);
+        .scroll_to_me();
+    let _ = h.run_ok();
+    h.query_all_by_label("大きさ").last().unwrap().click();
     h.step();
+    h.event(Event::Text("36".into()));
+    h.step();
+    key(&mut h, Key::Enter);
     scroll_click(&mut h, "文字を打ち替える");
     key(&mut h, Key::ArrowLeft);
     key(&mut h, Key::Backspace);

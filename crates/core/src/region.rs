@@ -293,12 +293,19 @@ struct Step {
     clip: bool,
     blend: Blend,
 }
+// Per selected run: at most 2048 pairs of 64 x 64 RGBA tiles (64 MiB).
+struct Backing {
+    below: Vec<Pixel>,
+    above: Option<Vec<Pixel>>,
+}
 struct Run {
     size: (u32, u32),
     white: bool,
     steps: Vec<Step>,
     inputs: BTreeMap<u64, Tiles>,
     flat: Tiles,
+    focus: u64,
+    backing: BTreeMap<u64, Backing>,
 }
 /// 特別な合成の結果。筆を動かす間は、変わったタイルだけを重ね直す。
 #[derive(Default)]
@@ -322,16 +329,28 @@ impl Composite {
         stage: Id,
         f: &Frame,
     ) -> Checked<BTreeMap<u64, Option<Layer>>> {
+        self.update_separate(p, stage, f, |_| false)
+    }
+    pub fn update_separate(
+        &mut self,
+        p: &Project,
+        stage: Id,
+        f: &Frame,
+        separate: impl Fn(&Layer) -> bool,
+    ) -> Checked<BTreeMap<u64, Option<Layer>>> {
         let mut out = BTreeMap::new();
         let mut parts = std::mem::take(&mut self.parts);
         let mut runs = std::mem::take(&mut self.runs);
         let layers: Vec<_> = p.layers_in(stage).collect();
-        for run in layers.split(|l| {
-            !matches!(
-                l.content,
-                Content::Raster | Content::Vector(_) | Content::Folder
-            )
-        }) {
+        for run in layers
+            .split(|l| {
+                !matches!(
+                    l.content,
+                    Content::Raster | Content::Vector(_) | Content::Folder
+                )
+            })
+            .flat_map(|run| run.chunk_by(|a, b| !separate(a) && !separate(b)))
+        {
             if !run
                 .iter()
                 .any(|l| l.mask.is_some() || l.clip || l.blend != Blend::Normal)
@@ -393,8 +412,16 @@ impl Composite {
             }
             let Some(l) = first else { continue };
             let old = runs.remove(&l.id);
-            let white = p.white && run[0].id == layers[0].id;
-            let run = Run::new(p.size(), white, steps, inputs, old, self.only);
+            let white = p.white && run[0].id == layers[0].id && !separate(run[0]);
+            let run = Run::new(
+                p.size(),
+                white,
+                steps,
+                inputs,
+                old,
+                self.only,
+                p.workspace.selected,
+            );
             let mut flat = Layer::screen(l.id, stage, l.name.clone(), Content::Raster);
             flat.tiles = run.flat.clone();
             out.insert(l.id, Some(flat));
@@ -454,6 +481,7 @@ impl Run {
         inputs: BTreeMap<u64, Tiles>,
         old: Option<Self>,
         only: Option<u64>,
+        focus: u64,
     ) -> Self {
         let old = old.filter(|o| o.size == size && o.white == white && o.steps == steps);
         let mut run = Self {
@@ -462,11 +490,34 @@ impl Run {
             steps,
             inputs,
             flat: Tiles::new(),
+            focus,
+            backing: BTreeMap::new(),
         };
+        let mut prior = None;
         let keys: Vec<u64> = if let Some(k) = only {
             vec![k]
-        } else if let Some(old) = old {
+        } else if let Some(mut old) = old {
             let keys = run.changed(&old);
+            if old.focus == focus {
+                run.backing = old.backing;
+                for (&id, tiles) in &run.inputs {
+                    if id == focus {
+                        continue;
+                    }
+                    let before = old.inputs.get(&id);
+                    for &k in &keys {
+                        let same = match (tiles.get(&k), before.and_then(|t| t.get(&k))) {
+                            (None, None) => true,
+                            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                            _ => false,
+                        };
+                        if !same {
+                            run.backing.remove(&k);
+                        }
+                    }
+                }
+                prior = old.inputs.remove(&focus);
+            }
             run.flat = old.flat;
             keys
         } else {
@@ -480,10 +531,6 @@ impl Run {
                 trace.extend_from_slice(&keys);
             }
         });
-        // 濃さを変えた時などの全面の重ね直しは、手分けする。
-        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-        let share = keys.len().div_ceil(threads).max(32);
-        // 直上の同じ親の層が切り抜く時だけ、濃さを残す。全タイルで共通。
         let mut keep = Vec::new();
         if run.steps.iter().any(|s| s.clip) {
             keep.resize(run.steps.len(), false);
@@ -492,22 +539,64 @@ impl Run {
                 keep[i] = next.insert(s.parent, s.clip).unwrap_or(false);
             }
         }
-        let compose =
-            |keys: &[u64]| -> Vec<_> { keys.iter().map(|&k| (k, run.tile(k, &keep))).collect() };
-        let done = if keys.len() <= share {
-            compose(&keys)
-        } else {
-            std::thread::scope(|s| {
-                let work: Vec<_> = keys
-                    .chunks(share)
-                    .map(|k| s.spawn(move || compose(k)))
-                    .collect();
-                work.into_iter()
-                    .flat_map(|w| w.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
-                    .collect()
-            })
-        };
-        for (k, tile) in done {
+        // Do not cross a clip dependency or reuse a layer that is also a mask.
+        let split = run
+            .steps
+            .iter()
+            .position(|s| s.layer == focus)
+            .filter(|&i| {
+                !run.steps[i].clip
+                    && run
+                        .steps
+                        .iter()
+                        .all(|s| s.parent == run.steps[i].parent && s.mask != Some(focus))
+            });
+        for k in keys {
+            let tile = if let Some(i) = split
+                && only.is_none()
+                && (run.backing.contains_key(&k) || run.backing.len() < 2048)
+            {
+                let cached = run.backing.contains_key(&k);
+                if !cached {
+                    let below = run.stack(k, &keep, 0..i, None, None);
+                    // Only flatten an opaque normal cover. Combining translucent layers
+                    // before applying them changes integer rounding.
+                    let above = run
+                        .steps
+                        .iter()
+                        .enumerate()
+                        .skip(i + 1)
+                        .rev()
+                        .find(|(_, s)| {
+                            !s.clip
+                                && s.mask.is_none()
+                                && s.opacity == 255
+                                && s.blend == Blend::Normal
+                                && run
+                                    .inputs
+                                    .get(&s.layer)
+                                    .and_then(|t| t.get(&k))
+                                    .is_some_and(|t| t.iter().all(|p| p[3] == 255))
+                        })
+                        .map(|(j, _)| run.stack(k, &keep, j..run.steps.len(), None, None));
+                    run.backing.insert(k, Backing { below, above });
+                }
+                let b = &run.backing[&k];
+                let pixels = if let Some(top) = &b.above {
+                    top.clone()
+                } else {
+                    let diff = cached.then(|| {
+                        (
+                            prior.as_ref().and_then(|t| t.get(&k)),
+                            run.inputs.get(&focus).and_then(|t| t.get(&k)),
+                        )
+                    });
+                    run.stack(k, &keep, i..run.steps.len(), Some(&b.below), diff)
+                };
+                Self::visible(pixels)
+            } else {
+                Self::visible(run.stack(k, &keep, 0..run.steps.len(), None, None))
+            };
             match tile {
                 None => {
                     run.flat.remove(&k);
@@ -534,7 +623,14 @@ impl Run {
         keys.into_iter().collect()
     }
     // タイル一枚を下から重ねる。何も残らなければNone。
-    fn tile(&self, k: u64, keep: &[bool]) -> Option<Vec<Pixel>> {
+    fn stack(
+        &self,
+        k: u64,
+        keep: &[bool],
+        range: std::ops::Range<usize>,
+        base: Option<&[Pixel]>,
+        diff: Option<(Option<&Tile>, Option<&Tile>)>,
+    ) -> Vec<Pixel> {
         let columns = (self.size.0 - k as u32 * SIDE).min(SIDE);
         let rows = (self.size.1 - (k >> 32) as u32 * SIDE).min(SIDE);
         let inside = (0..rows).flat_map(|y| (0..columns).map(move |x| (y * SIDE + x) as usize));
@@ -543,7 +639,8 @@ impl Run {
         let cover = keep
             .is_empty()
             .then(|| {
-                self.steps.iter().rposition(|s| {
+                range.clone().rev().find(|&index| {
+                    let s = &self.steps[index];
                     s.opacity == 255
                         && s.mask.is_none()
                         && s.blend == Blend::Normal
@@ -551,21 +648,40 @@ impl Run {
                 })
             })
             .flatten();
-        let mut result = vec![[0; 4]; (SIDE * SIDE) as usize];
+        let mut result = base
+            .map(<[Pixel]>::to_vec)
+            .unwrap_or_else(|| vec![[0; 4]; (SIDE * SIDE) as usize]);
         if let Some(index) = cover {
             let pixels = get(self.steps[index].layer).unwrap();
             for i in inside.clone() {
                 result[i] = pixels[i];
             }
-        } else if self.white {
+        } else if base.is_none() && self.white {
             for i in inside.clone() {
                 result[i] = [255; 4];
             }
         }
         // 切り抜きは、同じまとまりのすぐ下の層に残った濃さに従う。
         let mut previous: BTreeMap<_, Vec<u8>> = BTreeMap::new();
-        let start = cover.map_or(0, |i| i + 1);
-        for (index, s) in self.steps.iter().enumerate().skip(start) {
+        let start = cover.map_or(range.start, |i| i + 1);
+        let mut dirty = Vec::new();
+        if let Some((old, new)) = diff {
+            dirty.reserve((rows * columns) as usize);
+            let last = self.flat.get(&k);
+            for i in inside.clone() {
+                if old.map_or([0; 4], |t| t[i]) == new.map_or([0; 4], |t| t[i]) {
+                    result[i] = last.map_or([0; 4], |t| t[i]);
+                } else {
+                    dirty.push(i);
+                }
+            }
+        }
+        if diff.is_none() {
+            dirty.extend(inside);
+        } else if dirty.is_empty() {
+            return result;
+        }
+        for (index, s) in self.steps.iter().enumerate().take(range.end).skip(start) {
             let cut = previous.remove(&s.parent);
             let mask = s.mask.map(get);
             let Some(pixels) = get(s.layer) else { continue };
@@ -573,7 +689,7 @@ impl Run {
                 continue;
             }
             let mut alpha = (keep.get(index) == Some(&true)).then(|| vec![0; result.len()]);
-            for i in inside.clone() {
+            for &i in &dirty {
                 let mut src = pixels[i];
                 if src[3] == 0 {
                     continue;
@@ -595,6 +711,9 @@ impl Run {
                 previous.insert(s.parent, a);
             }
         }
+        result
+    }
+    fn visible(mut result: Vec<Pixel>) -> Option<Vec<Pixel>> {
         let mut left = false;
         for c in &mut result {
             if c[3] == 0 {
@@ -720,6 +839,56 @@ mod tests {
         assert_eq!(e.project().sample(6, 8), Some([255, 80, 70]));
         e.undo();
         assert_eq!(e.project().sample(6, 8), None);
+    }
+    #[test]
+    fn masked_turns_match_full_stack_even_after_undo() {
+        let mut e = Editor::new(Project::new("Ink".into(), 97, 47).unwrap());
+        for i in 0..5 {
+            if i > 0 {
+                e.edit(Edit::Add(format!("Ink {i}"))).unwrap();
+            }
+            e.workspace().brush.diameter = 43.;
+            e.workspace().brush.color = [40 * i, 90, 201];
+            e.workspace().brush.opacity = 113;
+            e.begin([0., 22.]).unwrap();
+            e.line([96., 22.]).unwrap();
+            e.finish(false);
+        }
+        let top = e.project().layers()[2].uid();
+        e.manual(vec![Op::Set(top.at("clip"), Value::Bool(true))])
+            .unwrap();
+        let area = Region::make((97, 47), |x, _| if x < 61 { 120 } else { 0 });
+        e.manual(area.mask_ops(e.project(), 0, false)).unwrap();
+        e.workspace().selected = e.project().layers()[1].id;
+        let mut look = Composite::default();
+        let mut check = |p: &Project| {
+            let stage = p.selected_stage();
+            let mut cache = Cache::default();
+            let f = evaluate(p, stage, 0_f64.into(), &mut cache).unwrap();
+            let flat = |c: &mut Composite| {
+                c.update(p, stage, f)
+                    .unwrap()
+                    .into_values()
+                    .flatten()
+                    .next()
+                    .unwrap()
+                    .tiles
+            };
+            let actual = flat(&mut look);
+            let mut expected = flat(&mut Composite::around(0, 0));
+            expected.extend(flat(&mut Composite::around(64, 0)));
+            assert_eq!(actual, expected);
+        };
+        check(e.project());
+        e.workspace().brush.diameter = 9.;
+        e.begin([2., 3.]).unwrap();
+        for pt in [[95., 44.], [65., 3.], [6., 39.]] {
+            e.line(pt).unwrap();
+            check(e.project());
+        }
+        e.finish(false);
+        e.undo();
+        check(e.project());
     }
     #[test]
     fn stroke_recomposes_only_touched_tiles() {

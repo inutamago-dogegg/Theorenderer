@@ -16,6 +16,48 @@ enum Event {
     Progress(ai::Progress),
     Done(Result<ai::Answer, ai::Failure>),
 }
+const SCOPES: [(bool, &str); 2] = [(false, "選んだ所"), (true, "舞台全体")];
+const ADOPTION: [(bool, &str); 2] = [(false, "確かめてから採用"), (true, "自動で本編に採用")];
+const THREADS: [&str; 3] = ["今回だけ", "新しい会話", "前の続き"];
+const OPTIONS: &str = "送るものを選ぶ";
+pub(super) fn choices_for(d: &Doc, out: &mut commands::Choices) {
+    let ask = &d.state.compare.ask;
+    if ask.job.is_some() || ask.pending.is_some() {
+        return;
+    }
+    out.run(OPTIONS, "AI 送る内容を確認", |d| {
+        let a = &mut d.state.compare.ask;
+        a.open = true;
+        a.options = true;
+    });
+    for (whole, name) in SCOPES {
+        out.run(&format!("AIに頼む　{name}"), "依頼範囲", move |d| {
+            let a = &mut d.state.compare.ask;
+            a.open = true;
+            a.options = true;
+            a.whole = whole;
+        });
+    }
+    for (auto, name) in ADOPTION {
+        out.run(&format!("AIの案　{name}"), "採用先", move |d| {
+            let a = &mut d.state.compare.ask;
+            a.open = true;
+            a.options = true;
+            a.automatic = auto;
+        });
+    }
+    for (i, name) in THREADS.into_iter().enumerate() {
+        if i == 2 && ask.thread.is_none() {
+            continue;
+        }
+        out.run(&format!("AIに頼む　{name}"), "会話", move |d| {
+            let a = &mut d.state.compare.ask;
+            a.open = true;
+            a.options = true;
+            a.mode = i as u8;
+        });
+    }
+}
 struct Job {
     sent: String,
     events: Receiver<Event>,

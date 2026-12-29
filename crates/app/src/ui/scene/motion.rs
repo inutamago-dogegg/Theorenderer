@@ -1,5 +1,105 @@
 use super::*;
 
+fn apply(d: &mut Doc, ops: Vec<Op>) {
+    let play = ops
+        .iter()
+        .any(|op| matches!(op,Op::Set(a,Value::Number(v)) if a.1=="motionHold"&&*v<0.));
+    d.apply_ops(ops);
+    if play && !d.state.playing {
+        crate::ui::motion::play(d);
+    }
+}
+pub(super) fn choices(d: &Doc, out: &mut commands::Choices, id: Obj) {
+    let Some(info) = d
+        .state
+        .scene
+        .picture
+        .as_ref()
+        .and_then(|p| p.scene.motions.get(&id))
+    else {
+        return;
+    };
+    let p = d.displayed();
+    let Ok(item) = p.item(id) else { return };
+    let read = |k: &str, fallback: f64| {
+        item.values
+            .get(k)
+            .and_then(|v| v.number().ok())
+            .unwrap_or(fallback)
+    };
+    let clip = read("motionClip", 0.).round() as usize;
+    let hold = read("motionHold", -1.);
+    let now = p.workspace.time;
+    let start = read("motionStart", 0.);
+
+    for (i, (name, _)) in info.clips.iter().enumerate() {
+        if i != clip {
+            out.selected(&format!("動き　{name}"), "animation clip", move |d| {
+                apply(
+                    d,
+                    vec![
+                        Op::Set(id.at("motionClip"), Value::Number(i as f64)),
+                        Op::Set(id.at("motionStart"), Value::Number(now)),
+                        Op::Set(id.at("motionHold"), Value::Number(-1.)),
+                    ],
+                )
+            });
+        }
+    }
+    let Some((_, end)) = info.clips.get(clip) else {
+        return;
+    };
+    let end = f64::from(*end);
+    if end <= 0. {
+        return;
+    }
+    let elapsed = if hold >= 0. { hold } else { now - start }.clamp(0., end);
+    out.edit("姿勢", "pose", move |d, ui, focus| {
+        let mut t = d
+            .displayed()
+            .item(id)
+            .ok()
+            .and_then(|i| i.values.get("motionHold"))
+            .and_then(|v| v.number().ok())
+            .filter(|&v| v >= 0.)
+            .unwrap_or(elapsed);
+        ui.label("姿勢");
+        let r = ui.add(
+            DragValue::new(&mut t)
+                .range(0.0..=end)
+                .suffix(" 秒")
+                .update_while_editing(false),
+        );
+        if focus {
+            r.request_focus()
+        }
+        if r.changed() {
+            apply(d, vec![Op::Set(id.at("motionHold"), Value::Number(t))]);
+        }
+    });
+    if elapsed < end && hold < 0. {
+        out.selected("この姿勢で止める", "pause", move |d| {
+            apply(
+                d,
+                vec![Op::Set(id.at("motionHold"), Value::Number(elapsed))],
+            )
+        });
+    }
+    for (name, at) in [("ここから動かす", now - elapsed), ("最初から動かす", now)] {
+        if name == "ここから動かす" && (elapsed >= end || hold < 0.) {
+            continue;
+        }
+        out.selected(name, "play", move |d| {
+            apply(
+                d,
+                vec![
+                    Op::Set(id.at("motionStart"), Value::Number(at)),
+                    Op::Set(id.at("motionHold"), Value::Number(-1.)),
+                ],
+            )
+        });
+    }
+}
 pub(super) fn panel(d: &mut Doc, ui: &mut Ui, id: Obj) {
     let Some(info) = d
         .state
@@ -100,13 +200,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, id: Obj) {
         }
     }
     if !ops.is_empty() {
-        let play = ops
-            .iter()
-            .any(|op| matches!(op, Op::Set(a, Value::Number(v)) if a.1 == "motionHold" && *v < 0.));
-        d.apply_ops(ops);
-        if play && !d.state.playing {
-            crate::ui::motion::play(d);
-        }
+        apply(d, ops);
     }
 }
 

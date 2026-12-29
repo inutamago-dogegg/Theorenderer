@@ -6,6 +6,7 @@ use std::{
 
 #[derive(Default)]
 pub struct Work {
+    pub region_cpu: Option<f64>,
     pub write: Duration,
     pub submit: Duration,
     pub uploads: usize,

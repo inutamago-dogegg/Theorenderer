@@ -27,7 +27,7 @@ fn delete_one_selected_idea_and_get_it_back() {
     assert_eq!(doc(&h).editor.project().items(Kind::Variant).count(), 1);
     ctrl(&mut h, Key::Z);
     assert!(doc(&h).editor.project().variant(id).is_ok());
-    search(&mut h, "印を付ける");
+    search(&mut h, "先頭に固定");
     assert_eq!(
         doc(&h).editor.project().read_value(&id.at("pinned")),
         Ok(theo_core::Value::Bool(true))

@@ -223,6 +223,67 @@ impl Study {
         }
     }
 }
+fn modes() -> [(usize, &'static str); 7] {
+    [
+        (0, "元の絵"),
+        (1, "白黒"),
+        (2, "大きな形"),
+        (3, "色だけ"),
+        (4, "動きだけ"),
+        (6, "三段階"),
+        (7, "左右反転"),
+    ]
+}
+const VIEWS: [&str; 3] = ["資料だけ", "左右に並べる", "作品に重ねる"];
+pub(super) fn search_choices(s: &State, out: &mut commands::Choices) {
+    for (i, name) in VIEWS.into_iter().enumerate() {
+        out.selected(name, "資料 見方を変える", move |d| {
+            d.state.references.compare = i
+        });
+    }
+    for (mode, label) in modes() {
+        if mode == 4 && !s.frame.as_ref().is_some_and(|f| f.duration > 0.) {
+            continue;
+        }
+        out.selected(
+            &format!("資料　{label}"),
+            "見方を変える",
+            move |d| d.state.references.study.next_mode = Some(mode),
+        );
+    }
+    if s.draft.points.len() >= 2 {
+        for (part, label) in [(false, "全体"), (true, "囲んだ所")] {
+            out.selected(&format!("測る範囲　{label}"), "資料", move |d| {
+                let study = &mut d.state.references.study;
+                if study.part != part {
+                    study.part = part;
+                    study.clear();
+                }
+            });
+        }
+    }
+    if s.study.job.is_some() {
+        return;
+    }
+    if !s.study.showing_results() {
+        out.selected("資料を測る", "分析 測定", |d| {
+            let study = &mut d.state.references.study;
+            study.next_mode = Some(5);
+            study.tab = 0;
+        });
+    } else {
+        out.selected("測定を閉じる", "資料", |d| {
+            d.state.references.study.clear()
+        });
+    }
+    if s.frame.as_ref().is_some_and(|f| f.duration > 0.) {
+        out.selected("動きを測る", "資料", |d| {
+            let study = &mut d.state.references.study;
+            study.next_mode = Some(5);
+            study.tab = 4;
+        });
+    }
+}
 pub(super) fn actions(s: &mut State, ui: &mut Ui) {
     let Some(f) = &s.frame else { return };
     if s.draft.points.len() < 2 {
@@ -268,24 +329,13 @@ pub(super) fn actions(s: &mut State, ui: &mut Ui) {
         s.study.tab = 4;
     }
     ui.menu_button("見方を変える", |ui| {
-        for (j, label) in ["資料だけ", "左右に並べる", "作品に重ねる"]
-            .iter()
-            .enumerate()
-        {
+        for (j, label) in VIEWS.iter().enumerate() {
             if ui.choose(&mut s.compare, j, *label).clicked() {
                 ui.close();
             }
         }
         ui.separator();
-        for (mode, label) in [
-            (0, "元の絵"),
-            (1, "白黒"),
-            (2, "大きな形"),
-            (3, "色だけ"),
-            (4, "動きだけ"),
-            (6, "三段階"),
-            (7, "左右反転"),
-        ] {
+        for (mode, label) in modes() {
             if mode == 4 && f.duration == 0. {
                 continue;
             }

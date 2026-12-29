@@ -132,7 +132,325 @@ fn sample(b: &Brush) -> ColorImage {
     let pixels: Vec<_> = (0..5120).map(|i| layer.pixel(i % 128, i / 128)).collect();
     ColorImage::from_rgba_unmultiplied([128, 40], pixels.as_flattened())
 }
+
+const TIPS: [(bool, &str); 2] = [(false, "丸"), (true, "角")];
+struct Setting {
+    name: &'static str,
+    words: &'static str,
+    range: std::ops::RangeInclusive<f32>,
+    value: fn(&mut Brush) -> &mut f32,
+}
+const SETTINGS: [Setting; 13] = [
+    Setting {
+        name: "筆圧の強弱",
+        words: "pressure ひつあつ",
+        range: -1.0..=1.,
+        value: |b| &mut b.media.curve,
+    },
+    Setting {
+        name: "入り",
+        words: "いり taper start",
+        range: 0.0..=120.,
+        value: |b| &mut b.media.start,
+    },
+    Setting {
+        name: "抜き",
+        words: "ぬき taper end",
+        range: 0.0..=120.,
+        value: |b| &mut b.media.end,
+    },
+    Setting {
+        name: "手ぶれ補正",
+        words: "てぶれほせい smoothing stabilizer",
+        range: 0.0..=1.,
+        value: |b| &mut b.media.smooth,
+    },
+    Setting {
+        name: "速いほど細く",
+        words: "speed",
+        range: 0.0..=1.,
+        value: |b| &mut b.media.speed,
+    },
+    Setting {
+        name: "縁の柔らかさ",
+        words: "やわらかさ hardness softness",
+        range: 0.0..=1.,
+        value: |b| &mut b.media.softness,
+    },
+    Setting {
+        name: "間隔",
+        words: "かんかく spacing",
+        range: 0.0..=1.,
+        value: |b| &mut b.media.spacing,
+    },
+    Setting {
+        name: "散布",
+        words: "さんぷ scatter",
+        range: 0.0..=1.,
+        value: |b| &mut b.media.scatter,
+    },
+    Setting {
+        name: "紙目",
+        words: "かみめ grain texture",
+        range: 0.0..=1.,
+        value: |b| &mut b.media.grain,
+    },
+    Setting {
+        name: "下の色と混ぜる",
+        words: "mix blend",
+        range: 0.0..=1.,
+        value: |b| &mut b.media.mix,
+    },
+    Setting {
+        name: "水彩の縁",
+        words: "watercolor edge",
+        range: 0.0..=1.,
+        value: |b| &mut b.media.rim,
+    },
+    Setting {
+        name: "にじみ",
+        words: "bleed",
+        range: 0.0..=1.,
+        value: |b| &mut b.media.bleed,
+    },
+    Setting {
+        name: "ぼかし",
+        words: "blur",
+        range: 0.0..=1.,
+        value: |b| &mut b.media.blur,
+    },
+];
+type Switch = (&'static str, &'static str, fn(&mut Brush) -> &mut bool);
+const SWITCHES: [Switch; 2] = [
+    ("筆圧を使わない", "ひつあつ pressure", |b| {
+        &mut b.media.ignore_pressure
+    }),
+    (
+        "力に合わせて濃さも変える",
+        "density 筆圧",
+        |b| &mut b.media.density,
+    ),
+];
+impl Doc {
+    pub(in crate::ui) fn brush_choices(&self, out: &mut commands::Choices, ctx: &Context) {
+        let brush = &self.editor.project().workspace.brush;
+        let shelf = &self.state.drawing.shelf;
+
+        let ctx = ctx.clone();
+        if shelf.tip.is_none() {
+            out.run("先端の画像を選ぶ", "brush tip png", move |d| {
+                d.tool(Key::B);
+                d.state.drawing.shelf.pick_tip(ctx);
+            });
+        }
+        out.run("筆を選ぶ", "ブラシ プリセット", |d| {
+            d.tool(Key::B);
+            d.solo = false;
+            d.show_pane(doc::Tab::Settings);
+            d.state.drawing.show_brushes = true;
+        });
+        if let Some((_, base)) = &shelf.base
+            && brush != base
+        {
+            out.run("筆を元に戻す", "brush reset", |d| {
+                if let Some((_, base)) = &d.state.drawing.shelf.base {
+                    d.editor.workspace().brush = base.clone();
+                }
+            });
+        }
+        out.edit(
+            "筆の名前",
+            "別の名前で残す register brush",
+            |d, ui, focus| {
+                let shelf = &mut d.state.drawing.shelf;
+                let b = &d.editor.project().workspace.brush;
+                ui.label("筆の名前");
+                let r = ui.add(TextEdit::singleline(&mut shelf.name).char_limit(32));
+                if focus {
+                    creation::select(&r, shelf.name.chars().count());
+                }
+                let name = shelf.name.trim().to_owned();
+                let taken = shelf.saved.contains_key(&name)
+                    || presets(b.color).iter().any(|(n, _)| *n == name);
+                if ui
+                    .add_enabled(
+                        !shelf.blocked && !taken && !name.is_empty(),
+                        Button::new("別の名前で残す"),
+                    )
+                    .clicked()
+                {
+                    shelf.save(name, b);
+                }
+                if !shelf.warning.is_empty() {
+                    ui.colored_label(RED, &shelf.warning);
+                }
+            },
+        );
+        if let Some((name, base)) = &shelf.base
+            && shelf.saved.contains_key(name)
+            && brush != base
+            && shelf.name.trim().is_empty()
+            && !shelf.blocked
+        {
+            let name = name.clone();
+            out.run(&format!("「{name}」に上書き"), "筆", move |d| {
+                d.state
+                    .drawing
+                    .shelf
+                    .save(name, &d.editor.project().workspace.brush)
+            });
+        }
+        for (i, label) in ["R", "G", "B"].into_iter().enumerate() {
+            out.edit(
+                &format!("描画色　{label}"),
+                "RGB",
+                move |d, ui, focus| {
+                    let r = ui.add(
+                        DragValue::new(&mut d.editor.workspace().brush.color[i])
+                            .prefix(format!("{label} "))
+                            .update_while_editing(false),
+                    );
+                    if focus {
+                        r.request_focus()
+                    }
+                },
+            );
+        }
+        let ws = &self.editor.project().workspace;
+        if !ws.palette.contains(&brush.color) {
+            out.run("作品の色に追加", "palette swatch", |d| {
+                let ws = d.editor.workspace();
+                ws.palette.push(ws.brush.color);
+            });
+        }
+        for &[r, g, b] in &ws.palette {
+            out.run(
+                &format!("作品の色　#{r:02X}{g:02X}{b:02X}"),
+                "palette swatch",
+                move |d| d.editor.workspace().brush.color = [r, g, b],
+            );
+        }
+        for (name, brush) in shelf.available(brush.color) {
+            out.run(
+                &format!("筆　{name}"),
+                "brush preset プリセット",
+                move |d| {
+                    d.state
+                        .drawing
+                        .shelf
+                        .choose(&mut d.editor.workspace().brush, name, brush);
+                    d.tool(Key::B);
+                },
+            );
+        }
+        for (square, name) in TIPS {
+            out.run(&format!("筆の先端　{name}"), "brush tip", move |d| {
+                let m = &mut d.editor.workspace().brush.media;
+                m.tip.clear();
+                m.square = square;
+            });
+        }
+        let erase = brush.erase;
+        let layer = &self.editor.project().layers()[self.selected_index()];
+        if layer.dot_size(self.editor.project().size()).is_none()
+            || !matches!(self.state.drawing.mode, "" | "grid")
+        {
+            out.edit(
+                if erase {
+                    "消しゴムの太さ"
+                } else {
+                    "ブラシの太さ"
+                },
+                "筆 ふとさ size diameter",
+                |d, ui, focus| {
+                    let b = &mut d.editor.workspace().brush;
+                    ui.label(if b.erase {
+                        "消しゴムの太さ"
+                    } else {
+                        "ブラシの太さ"
+                    });
+                    let r = ui.add(
+                        DragValue::new(&mut b.diameter)
+                            .range(1.0..=500.)
+                            .suffix(" px")
+                            .update_while_editing(false),
+                    );
+                    if focus {
+                        r.request_focus()
+                    }
+                },
+            );
+        }
+        out.edit(
+            if erase {
+                "消しゴムの不透明度"
+            } else {
+                "ブラシの不透明度"
+            },
+            "筆 opacity",
+            |d, ui, focus| {
+                let b = &mut d.editor.workspace().brush;
+                ui.label(if b.erase {
+                    "消しゴムの不透明度"
+                } else {
+                    "ブラシの不透明度"
+                });
+                let mut percent = (f64::from(b.opacity) * 100. / 255.).round();
+                let r = ui.add(
+                    DragValue::new(&mut percent)
+                        .range(0.0..=100.)
+                        .suffix("%")
+                        .update_while_editing(false),
+                );
+                if focus {
+                    r.request_focus()
+                }
+                if r.changed() {
+                    b.opacity = (percent * 255. / 100.).round() as u8;
+                }
+            },
+        );
+        for (name, words, value) in SWITCHES {
+            out.run(name, &format!("筆 ブラシ brush {words}"), move |d| {
+                let v = value(&mut d.editor.workspace().brush);
+                *v = !*v;
+            });
+        }
+        for setting in SETTINGS {
+            out.edit(
+                setting.name,
+                &format!("筆 ブラシ brush {}", setting.words),
+                move |d, ui, focus| {
+                    let b = &mut d.editor.workspace().brush;
+                    let label = ui.label(setting.name);
+                    let response = ui
+                        .add(
+                            DragValue::new((setting.value)(b))
+                                .range(setting.range.clone())
+                                .speed(0.01)
+                                .update_while_editing(false),
+                        )
+                        .labelled_by(label.id);
+                    if focus {
+                        response.request_focus()
+                    }
+                },
+            );
+        }
+    }
+}
 impl Shelf {
+    fn available(&self, color: [u8; 3]) -> impl Iterator<Item = (String, Brush)> + use<> {
+        self.saved
+            .clone()
+            .into_iter()
+            .chain(presets(color).into_iter().map(|(n, b)| (n.to_owned(), b)))
+    }
+    fn choose(&mut self, b: &mut Brush, name: String, brush: Brush) {
+        self.tip = None;
+        *b = brush.clone();
+        self.base = Some((name, brush));
+    }
     fn load(file: PathBuf) -> Self {
         let mut shelf = Self {
             file,
@@ -207,7 +525,9 @@ impl Shelf {
         ui.horizontal_wrapped(|ui| {
             self.preview(ui, "", b);
             if let Some((name, base)) = &self.base {
-                ui.label(format!("選択中　{name}"));
+                let brush = ui.label(name.as_str());
+                ui.ctx()
+                    .accesskit_node_builder(brush.id, |n| n.set_description("選択中"));
                 if b != base && ui.button("元に戻す").clicked() {
                     *b = base.clone();
                 }
@@ -217,39 +537,38 @@ impl Shelf {
         });
     }
 
+    fn pick_tip(&mut self, ctx: Context) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.tip = Some(rx);
+
+        std::thread::spawn(move || {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("PNG", &["png"])
+                .pick_file()
+            {
+                let _ = tx.send(render::brush_tip(&path));
+            }
+            ctx.request_repaint();
+        });
+    }
     fn panel(&mut self, ui: &mut Ui, b: &mut Brush) -> bool {
         let mut picked = false;
         ui.collapsing("筆を調整", |ui| {
-            let m = &mut b.media;
-            ui.checkbox(&mut m.ignore_pressure, "筆圧を使わない");
-            ui.checkbox(&mut m.density, "力に合わせて濃さも変える");
-            ui.add(Slider::new(&mut m.curve, -1.0..=1.0).text("筆圧の強弱"));
-            ui.add(
-                Slider::new(&mut m.start, 0.0..=120.)
-                    .text("入り")
-                    .suffix(" px"),
-            );
-            ui.add(
-                Slider::new(&mut m.end, 0.0..=120.)
-                    .text("抜き")
-                    .suffix(" px"),
-            );
-            for (value, label) in [
-                (&mut m.smooth, "手ぶれ補正"),
-                (&mut m.speed, "速いほど細く"),
-                (&mut m.softness, "縁の柔らかさ"),
-                (&mut m.spacing, "間隔"),
-                (&mut m.scatter, "散布"),
-                (&mut m.grain, "紙目"),
-                (&mut m.mix, "下の色と混ぜる"),
-                (&mut m.rim, "水彩の縁"),
-                (&mut m.bleed, "にじみ"),
-                (&mut m.blur, "ぼかし"),
-            ] {
-                ui.add(Slider::new(value, 0.0..=1.).text(label));
+            for (name, _, value) in SWITCHES {
+                ui.checkbox(value(b), name);
             }
+            for setting in SETTINGS {
+                let slider =
+                    Slider::new((setting.value)(b), setting.range.clone()).text(setting.name);
+                ui.add(if setting.range.end() == &120. {
+                    slider.suffix(" px")
+                } else {
+                    slider
+                });
+            }
+            let m = &mut b.media;
             ui.horizontal(|ui| {
-                for (square, label) in [(false, "丸"), (true, "角")] {
+                for (square, label) in TIPS {
                     if ui
                         .choice(m.tip.is_empty() && m.square == square, label)
                         .clicked()
@@ -259,18 +578,7 @@ impl Shelf {
                     }
                 }
                 if ui.choice(!m.tip.is_empty(), "先端の画像を選ぶ").clicked() {
-                    let (tx, rx) = std::sync::mpsc::channel();
-                    self.tip = Some(rx);
-                    let ctx = ui.ctx().clone();
-                    std::thread::spawn(move || {
-                        if let Some(path) = rfd::FileDialog::new()
-                            .add_filter("PNG", &["png"])
-                            .pick_file()
-                        {
-                            let _ = tx.send(render::brush_tip(&path));
-                        }
-                        ctx.request_repaint();
-                    });
+                    self.pick_tip(ui.ctx().clone());
                 }
             });
         });
@@ -310,11 +618,7 @@ impl Shelf {
             ui.colored_label(RED, &self.warning);
         }
         ui.separator();
-        let list = self
-            .saved
-            .clone()
-            .into_iter()
-            .chain(presets(b.color).into_iter().map(|(n, b)| (n.to_owned(), b)));
+        let list = self.available(b.color);
         for (name, brush) in list {
             ui.horizontal(|ui| {
                 let row = ui.scope(|ui| self.preview(ui, &name, &brush)).response;
@@ -322,9 +626,7 @@ impl Shelf {
                 if ui.add(Button::selectable(selected, &name).wrap()).clicked()
                     || row.interact(Sense::click()).clicked()
                 {
-                    self.tip = None;
-                    *b = brush.clone();
-                    self.base = Some((name, brush));
+                    self.choose(b, name, brush);
                     picked = true;
                 }
             });
@@ -487,6 +789,14 @@ pub(in crate::ui) fn wheel(ui: &mut Ui, ws: &mut theo_core::Workspace, hue: &mut
             }
         }
     });
+}
+
+#[cfg(test)]
+pub(in crate::ui) fn setting_names() -> impl Iterator<Item = &'static str> {
+    SETTINGS
+        .into_iter()
+        .map(|setting| setting.name)
+        .chain(SWITCHES.into_iter().map(|(name, _, _)| name))
 }
 
 #[cfg(test)]
