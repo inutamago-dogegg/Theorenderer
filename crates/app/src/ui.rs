@@ -1465,6 +1465,7 @@ impl Studio {
                         ui.label(message);
                     });
             }
+            d.sheet_window(ui.ctx());
             Panel::bottom("status")
                 .exact_size(30.)
                 .resizable(false)

@@ -44,7 +44,7 @@ fn setup(l: &mut Layer, (w, h): (u32, u32), point: [f64; 2]) {
         .insert("pin_base".into(), Value::Vec2([w as f64, h as f64]));
     l.values.insert("pin".into(), Value::Vec2([0.; 2]));
 }
-fn picture(mut layer: Layer, id: Id, size: (u32, u32), (w, h): (u32, u32)) -> Layer {
+pub(super) fn picture(mut layer: Layer, id: Id, size: (u32, u32), (w, h): (u32, u32)) -> Layer {
     let ratio = (size.0 as f64 / w as f64)
         .min(size.1 as f64 / h as f64)
         .min(1.);

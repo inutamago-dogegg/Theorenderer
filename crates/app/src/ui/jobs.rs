@@ -25,7 +25,9 @@ impl Progress {
     }
 }
 type ImportAction = Box<dyn FnOnce(&mut Doc, incoming::Input, Pos2) + Send>;
+type SequenceAction = Box<dyn FnOnce(&mut Doc, Vec<Op>) + Send>;
 pub(super) enum Import {
+    Sequence(SequenceAction),
     Model,
     Psd {
         anchor: theo_core::Id,
@@ -135,7 +137,7 @@ impl Doc {
             },
         )
     }
-    fn enqueue(
+    pub(super) fn enqueue(
         &mut self,
         name: &str,
         import: Option<Import>,
@@ -188,6 +190,12 @@ impl Doc {
                     self.error = format!("「{name}」の反映に失敗しました。別の作品を開いています。")
                 }
                 Ok(mut ops) => {
+                    if matches!(job.import, Some(Import::Sequence(_))) {
+                        if let Some(Import::Sequence(place)) = job.import.take() {
+                            place(self, ops);
+                        }
+                        continue;
+                    }
                     if let Some(Import::Psd {
                         anchor,
                         stage,
@@ -217,6 +225,7 @@ impl Doc {
                         item.id = self.editor.project().next_id(theo_core::Kind::Asset);
                         let id = item.id;
                         match action {
+                            Import::Sequence(_) => unreachable!(),
                             Import::Psd { .. } => unreachable!(),
                             Import::Model => {
                                 scene::place_model(self, ops);
