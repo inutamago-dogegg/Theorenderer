@@ -212,10 +212,6 @@ scene.rs で新しい3Dの層を線の後ろに入れる。draw_over_new_ball_an
 
 資料の絵と入力欄は references/board.rs と references.rs で扱う。references_follow_interest_png で欄を閉じた後の言葉、references_write_beside_region_at_860 で入力位置と変換、references_png で囲みを直した後の件数を確認する。
 
-### 揺れの固定（100）
-
-揺れの一部を保存し、元を変えて途中に戻り、固定を外して取り消す。crates/core/src/eval/dynamics/range.rs と range/tests.rs。
-
 ## 仕様の参照を確かめる
 
 リポジトリの先頭で `node tools/check-docs.mjs` と `node tests/check-spec.mjs` を実行する。後者は機能番号、判断の所在、文書内の相対リンクと画像、見出しを調べる。
