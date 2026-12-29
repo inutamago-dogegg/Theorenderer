@@ -56,6 +56,8 @@ struct Side {
     changes: Vec<([f64; 2], f64)>,
     mask: Option<TextureHandle>,
     color: usize,
+    pressing: bool,
+    guides: [bool; 3],
     size: [f32; 2],
     error: Option<&'static str>,
 }
@@ -131,6 +133,28 @@ impl Study {
                 .with("end", V::Time(t.into()));
         }
         Some(Op::Create(item))
+    }
+    pub(super) fn note_changed(&mut self, revision: u64) {
+        if let Some(stamp) = &mut self.stamp {
+            stamp.1 = revision;
+        }
+    }
+    pub(super) fn view(&mut self, mode: usize) {
+        self.next_mode = Some(mode);
+        if mode == 5 {
+            self.tab = 0;
+        }
+    }
+    pub(super) fn enclosed(&mut self) {
+        self.clear();
+        self.part = true;
+        self.next_mode = Some(5);
+        self.tab = 0;
+    }
+    pub(super) fn bars(&self) -> &[([f64; 2], f64)] {
+        self.output
+            .as_ref()
+            .map_or(&[], |out| out.left.changes.as_slice())
     }
     pub(super) fn cancel(&mut self) {
         if let Some(j) = self.job.take() {
@@ -329,7 +353,6 @@ pub(super) fn controls(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
                 pair = true;
                 study.tab = 4;
             }
-            ui.label("右の絵をクリックして作り方をたどる");
         });
     }
     if let Some(mode) = start {
@@ -357,12 +380,7 @@ pub(super) fn controls(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
             });
         }
     }
-    if study.mirrored() {
-        ui.weak("左右反転中です。色を拾うときや囲むときは元の絵に戻してください。");
-    }
-    if study.mode == 4 {
-        ui.weak("明るい所は次のコマとの差です。カメラの動きも含みます。");
-    }
+
     if !study.msg.is_empty() {
         ui.label(&study.msg);
     }
@@ -391,12 +409,16 @@ pub(super) fn results(d: &mut Doc, s: &mut State, ui: &mut Ui) {
             if study.tab != 3 && (study.tab == 0 || out.right.is_some()) {
                 trial::choices(d, ui, out, study.tab, &mut study.msg);
             }
-            match study.tab {
-                1 => ui.label("黄色は明るい所、水色は暗い所"),
-                2 => ui.label("白線は構図、黄枠は目立つ所"),
-                3 => ui.label("黄色の点は輪郭の幅を測った所"),
-                _ => ui.label("色を押すと絵の中の場所が分かります"),
-            };
+            if study.tab == 2 {
+                for (j, label) in ["三分割", "対角線", "差の大きい所"].iter().enumerate()
+                {
+                    if ui.toggle_value(&mut out.left.guides[j], *label).changed()
+                        && let Some(right) = &mut out.right
+                    {
+                        right.guides = out.left.guides;
+                    }
+                }
+            }
         });
     }
     let tab = study.tab;

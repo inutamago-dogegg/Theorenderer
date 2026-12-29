@@ -165,8 +165,15 @@ impl View {
 }
 impl Doc {
     pub(super) fn visit(&mut self, id: &'static str) {
+        self.finish_field_change();
+        self.finish_stroke();
+        self.commit_opacity();
+        if !self.composing {
+            self.commit_name();
+            self.finish_letters();
+        }
         if id == "past" {
-            self.past.refresh = true;
+            self.past.open();
         }
         self.cancel_mark();
         self.cancel_region();
@@ -191,6 +198,7 @@ impl Doc {
     }
     pub fn activate(&mut self, t: &Tool) {
         if self.screen_id() == "scene" {
+            self.finish_field_change();
             self.cancel_preview();
             self.state.screen = None;
             self.state.scene.previous = std::mem::take(&mut self.state.selection);
@@ -223,6 +231,12 @@ impl Doc {
         (t.activate)(self)
     }
     pub fn select(&mut self, ids: impl IntoIterator<Item = Item>) {
+        self.finish_field_change();
+        self.finish_stroke();
+        self.commit_opacity();
+        if !self.composing {
+            self.commit_name();
+        }
         self.cancel_preview();
         let mut seen = std::collections::BTreeSet::new();
         self.state.selection = ids.into_iter().filter(|id| seen.insert(*id)).collect();
@@ -443,14 +457,19 @@ impl Doc {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.;
             ui.spacing_mut().button_padding.x = 1.;
-            ui.spacing_mut().interact_size.x = 24.;
-            ui.label(title);
+            // 狭い欄でも三つの向きが切れずに並ぶ幅を分ける。
+            ui.add_sized([40., 21.], Label::new(title));
+            let cell = (ui.available_width() / 3. - 32.).clamp(30., 70.);
             for (axis, row) in ["X", "Y", "Z"].into_iter().zip(rows) {
                 ui.push_id((&row.ids, row.field.name), |ui| {
                     let Value::Number(mut value) = row.value else {
                         return;
                     };
-                    let label = ui.label(axis).on_hover_text(row.field.label);
+                    let label = ui
+                        .add_sized([10., 21.], Label::new(axis))
+                        .on_hover_text(row.field.label);
+                    ui.ctx()
+                        .accesskit_node_builder(label.id, |n| n.set_value(row.field.label));
                     let mut dragging = false;
                     let speed = if row.field.unit == "m" { 0.1 } else { 1. };
                     if number(
@@ -459,7 +478,7 @@ impl Doc {
                         row,
                         row.mixed,
                         speed,
-                        (label.id, self),
+                        (label.id, self, cell),
                         &mut dragging,
                     ) && !ui.input(|i| i.key_pressed(Key::Escape))
                     {
@@ -490,14 +509,33 @@ impl Doc {
     pub(super) fn show_row(&mut self, ui: &mut Ui, row: &Row, reg: &Registry) {
         ui.push_id((&row.ids, row.field.name), |ui| {
             ui.horizontal_wrapped(|ui| {
-                let title = ui.add(Label::new(row.field.label).sense(Sense::click()));
-                let label = title.id;
-                if row.ids.len() == 1
-                    && row.field.wire
-                    && matches!(row.value, Value::Number(_) | Value::Color(_))
-                {
-                    title.context_menu(|ui| nodes::drive(self, ui, row));
-                }
+                let axis = if matches!(row.field.kind, Kind::Object | Kind::Light | Kind::Camera) {
+                    scene::axis(row.field.name)
+                } else {
+                    None
+                };
+                let label = if let Some((letter, color)) = axis {
+                    ui.add_sized([14., 21.], Label::new(RichText::new(letter).color(color)));
+                    {
+                        let title = ui.add_sized(
+                            [62., 21.],
+                            Label::new(row.field.label).sense(Sense::click()),
+                        );
+                        if row.ids.len() == 1 && row.field.wire {
+                            title.context_menu(|ui| nodes::drive(self, ui, row));
+                        }
+                        title.id
+                    }
+                } else {
+                    let title = ui.add(Label::new(row.field.label).sense(Sense::click()));
+                    if row.ids.len() == 1
+                        && row.field.wire
+                        && matches!(row.value, Value::Number(_) | Value::Color(_))
+                    {
+                        title.context_menu(|ui| nodes::drive(self, ui, row));
+                    }
+                    title.id
+                };
                 let mut value = row.value.clone();
                 let mut part = None;
                 let mut dragging = false;
@@ -509,10 +547,18 @@ impl Doc {
                             (Kind::Material | Kind::Binding | Kind::Sky | Kind::Light, _) => 0.01,
                             _ => 1.,
                         };
-                        number(ui, x, row, row.mixed, speed, (label, self), &mut dragging)
+                        number(
+                            ui,
+                            x,
+                            row,
+                            row.mixed,
+                            speed,
+                            (label, self, 70.),
+                            &mut dragging,
+                        )
                     }
                     Value::Int(x) => {
-                        number(ui, x, row, row.mixed, 1., (label, self), &mut dragging)
+                        number(ui, x, row, row.mixed, 1., (label, self, 70.), &mut dragging)
                     }
                     Value::Ref(id) if row.field.name == "image" => motion::image(self, ui, id),
                     Value::Bool(x) => ui
@@ -566,7 +612,7 @@ impl Doc {
                                         row,
                                         row.different[i],
                                         0.01,
-                                        (axis, self),
+                                        (axis, self, 70.),
                                         &mut dragging,
                                     )
                                 })
@@ -586,7 +632,9 @@ impl Doc {
                     };
                     self.change_field(row, ops, dragging);
                 }
-                if row.source != "置いた値" && !(self.state.motion.open && row.source == "キー")
+                if axis.is_none()
+                    && row.source != "置いた値"
+                    && !(self.state.motion.open && row.source == "キー")
                 {
                     let source = if row.field.kind == Kind::Object && row.field.name == "position.y"
                     {
@@ -644,7 +692,7 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     row: &Row,
     mixed: bool,
     speed: f64,
-    (label, doc): (Id, &mut Doc),
+    (label, doc, width): (Id, &mut Doc, f32),
     dragging: &mut bool,
 ) -> bool {
     let opacity = row.field.kind == Kind::Layer && row.field.name == "opacity";
@@ -696,7 +744,13 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
             }),
         ))
     } else {
-        ui.add(crate::ui::widgets::number(row.field.label, drag))
+        if matches!(row.field.kind, Kind::Object | Kind::Light | Kind::Camera)
+            && scene::axis(row.field.name).is_some()
+        {
+            ui.add_sized([width, 21.], widgets::number(row.field.label, drag))
+        } else {
+            ui.add(widgets::number(row.field.label, drag))
+        }
     };
     if parsed.get() {
         response.mark_changed()
@@ -865,6 +919,12 @@ impl Doc {
     pub fn previewing(&self) -> bool {
         self.state.preview.is_some()
     }
+    // 直接操作と範囲変形には専用の確定操作がある。試し表示も作品に入れない。
+    pub(super) fn finish_field_change(&mut self) {
+        if self.state.scene.audition.is_none() && self.state.owner.is_none() && !self.warping() {
+            self.commit_preview();
+        }
+    }
     pub(super) fn finish_field_drag(&mut self, ctx: &Context) {
         if self.state.scene.audition.is_some() {
             if ctx.input(|i| !i.focused || i.key_pressed(Key::Escape))
@@ -876,8 +936,11 @@ impl Doc {
             return;
         }
         if self.previewing() && self.state.owner.is_none() && !self.warping() {
-            if ctx.input(|i| i.key_pressed(Key::Escape) || !i.focused) {
+            if ctx.input(|i| i.key_pressed(Key::Escape)) {
                 self.cancel_preview();
+                ctx.stop_dragging();
+            } else if ctx.input(|i| !i.focused) {
+                self.commit_preview();
                 ctx.stop_dragging();
             } else if ctx.input(|i| !i.pointer.primary_down()) {
                 self.commit_preview()

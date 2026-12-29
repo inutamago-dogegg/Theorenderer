@@ -27,12 +27,12 @@ impl Doc {
             .map(|(_, t)| t.clone())
             .filter(|t| *t != Tab::Canvas)
         {
-            let Some(path) = dock.find_tab(&tab) else {
+            let Some((n, _)) = tree.find_tab(&tab) else {
                 continue;
             };
-            let n = path.node;
             let mut place = None;
-            if let Some(anchor) = tree[n].tabs().unwrap().iter().find(|x| **x != tab) {
+            let Some(tabs) = tree[n].tabs() else { continue };
+            if let Some(anchor) = tabs.iter().find(|x| **x != tab) {
                 place = Some(Place {
                     tab: tab.clone(),
                     anchor: anchor.clone(),
@@ -46,10 +46,13 @@ impl Doc {
                     parent.left()
                 };
                 let mut node = sibling;
-                while tree[node].tabs().is_none() {
+                while node.0 < tree.len() && tree[node].tabs().is_none() {
                     node = node.left();
                 }
-                let Some(anchor) = tree[node].tabs().unwrap().first() else {
+                if node.0 >= tree.len() {
+                    continue;
+                }
+                let Some(anchor) = tree[node].tabs().and_then(|tabs| tabs.first()) else {
                     continue;
                 };
                 let (side, fraction) = match &tree[parent] {
@@ -82,9 +85,18 @@ impl Doc {
     }
     pub(in crate::ui) fn show_pane(&mut self, t: Tab) {
         self.solo = false;
+        // 欄の描画中は DockArea が配置を借りている。描画後に元の配置へ戻す。
+        if let Some(pending) = &mut self.pending_panes {
+            pending.push(t);
+            return;
+        }
+        if self.dock.main_surface().find_tab(&Tab::Canvas).is_none() {
+            self.dock.main_surface_mut().push_to_first_leaf(Tab::Canvas);
+        }
         if self.dock.find_tab(&t).is_none() {
             let tree = self.dock.main_surface_mut();
             if let Some(p) = self.places.iter().find(|p| p.tab == t)
+                && (p.side.is_none() || (0.0..=1.0).contains(&p.fraction))
                 && let Some((node, _)) = tree.find_tab(&p.anchor)
             {
                 if let Some(side) = &p.side {
@@ -99,7 +111,9 @@ impl Doc {
                     tree[node].append_tab(t.clone());
                 }
             } else {
-                let canvas = tree.find_tab(&Tab::Canvas).unwrap().0;
+                let Some((canvas, _)) = tree.find_tab(&Tab::Canvas) else {
+                    return;
+                };
                 if t == nodes::tab() {
                     tree.split_below(canvas, 0.56, vec![t.clone()]);
                 } else if t == Tab::Tools {

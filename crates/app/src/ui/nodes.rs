@@ -71,14 +71,44 @@ pub(super) fn button(d: &mut Doc, ui: &mut Ui, a: Addr) {
         .project()
         .items(K::Wire)
         .any(|w| w.address("to") == Ok(&a));
-    if ui
-        .button(if linked {
-            "計算を見る"
-        } else {
-            "計算で動かす"
-        })
-        .clicked()
-    {
+    let open = if linked {
+        ui.button("計算を見る")
+    } else {
+        ui.button("計算で動かす")
+    };
+    if linked {
+        let mut edits = vec![];
+        let p = d.displayed();
+        for correction in p
+            .items(K::Correction)
+            .filter(|i| i.address("target") == Ok(&a))
+        {
+            let id = correction.id;
+            let mut enabled = p.read_value(&id.at("enabled")) == Ok(V::Bool(true));
+            if let Ok(delta) = p.read_value(&id.at("delta")) {
+                let text = match delta {
+                    V::Number(x) => format!("{x:+.3}"),
+                    V::Color(c) => c
+                        .iter()
+                        .map(|v| format!("{v:+.2}"))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    _ => continue,
+                };
+                if ui
+                    .checkbox(&mut enabled, text)
+                    .on_hover_text("手直しを加える")
+                    .changed()
+                {
+                    edits.push(Op::Set(id.at("enabled"), V::Bool(enabled)));
+                }
+            }
+        }
+        if !edits.is_empty() {
+            d.apply_ops(edits);
+        }
+    }
+    if open.clicked() {
         open_target(d, a);
         ui.close();
     }
@@ -88,6 +118,16 @@ pub(super) fn open_target(d: &mut Doc, a: Addr) {
     let purpose = purpose::of_target(p, &a);
     d.state.nodes.switch(purpose);
     d.state.nodes.editing = None;
+    if let Some(node) = p
+        .items(K::Wire)
+        .find(|w| w.address("to") == Ok(&a))
+        .and_then(|w| w.address("from").ok())
+        .map(|from| from.0)
+    {
+        d.state.nodes.selected.clear();
+        d.state.nodes.selected.insert(node);
+        d.state.nodes.fit = true;
+    }
     d.state.nodes.target = Some(a);
     d.state.nodes.pending = true;
 }
@@ -806,12 +846,14 @@ pub(super) fn height(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
             ] {
                 if let Ok(Value::Number(mut v)) = p.read_value(&node.at(key)) {
                     ui.horizontal(|ui| {
-                        ui.label(label);
+                        let caption = ui.label(label);
                         let mut control = DragValue::new(&mut v).speed(0.05);
                         if key == "period" {
                             control = control.range(0.01..=86400.);
                         }
-                        let response = ui.add(crate::ui::widgets::number(label, control));
+                        let response = ui
+                            .add(widgets::number(label, control))
+                            .labelled_by(caption.id);
                         if key == "phase" {
                             let key = response.id.with("height");
                             let height = ui.clip_rect().height().round();

@@ -58,6 +58,20 @@ pub(super) fn landscape() -> Project {
     p
 }
 #[test]
+fn search_opens_the_active_idea_menu_without_discarding_it() {
+    let mut h = ready();
+    for query in ["案を比べる", "別の案を作る", "捨てる"] {
+        ctrl(&mut h, Key::K);
+        h.event(Event::Text(query.into()));
+        wait(&mut h, |s| s.command == query);
+        key(&mut h, Key::Enter);
+    }
+    h.get_by_label("案の名前");
+    h.get_by_label("写しを作る");
+    h.get_by_label("捨てる");
+    assert_eq!(doc(&h).editor.project().items(Kind::Variant).count(), 1);
+}
+#[test]
 fn compare_flow() {
     let path = root();
     let dir = path.join("夕暮れの岬");
@@ -66,9 +80,9 @@ fn compare_flow() {
         .recv()
         .unwrap()
         .unwrap();
-    let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
-        egui_kittest::wgpu::create_render_state(setup(), egui_wgpu::RendererOptions::PREDICTABLE),
-    );
+    let state =
+        egui_kittest::wgpu::create_render_state(setup(), egui_wgpu::RendererOptions::PREDICTABLE);
+    let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state.clone());
     let mut h = Harness::builder()
         .renderer(gpu)
         .with_size(vec2(1280., 800.))
@@ -76,13 +90,29 @@ fn compare_flow() {
         .with_context_setup(style)
         .build_ui_state(
             studio_ui,
-            Studio::new(path.join("config"), path.join("projects"), None),
+            Studio::new(path.join("config"), path.join("projects"), Some(state)),
         );
     h.state_mut().open(dir.clone());
     h.run_steps(6);
     click(&mut h, "案を比べる");
     click(&mut h, "別の案を作る");
+    let tab = format!(
+        "案 {}",
+        doc(&h)
+            .editor
+            .project()
+            .items(Kind::Variant)
+            .next()
+            .unwrap()
+            .id
+            .1
+    );
+    h.get_by_label(&tab).click_secondary();
+    h.run_steps(3);
     click(&mut h, "印を付ける");
+    if h.query_by_label("捨てる").is_some() {
+        key(&mut h, Key::Escape);
+    }
     wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
     assert!(!doc(&h).failed, "{}", doc(&h).error);
     click(&mut h, "表示");
@@ -106,15 +136,12 @@ fn compare_flow() {
             .layers()[0]
             .visible
     );
-    click(&mut h, "レイヤー1　表示　オン → オフ");
+    click(&mut h, "レイヤー1　隠す");
     assert!(doc(&h).state.compare.highlighted());
     click(&mut h, "表示");
     assert!(!doc(&h).state.compare.highlighted());
-    assert!(
-        h.get_by_label("この案を全部採る")
-            .accesskit_node()
-            .is_disabled()
-    );
+    assert!(h.query_by_label("レイヤー1　隠す").is_none());
+    assert!(h.get_by_label("すべて採用").accesskit_node().is_disabled());
     assert!(
         doc(&h)
             .editor
@@ -125,6 +152,8 @@ fn compare_flow() {
             .ops
             .is_empty()
     );
+    h.get_by_label(&format!("★ {tab}")).click_secondary();
+    h.run_steps(3);
     h.query_all_by_label("案の名前")
         .find(|n| n.accesskit_node().role() == accesskit::Role::TextInput)
         .unwrap()
@@ -135,6 +164,9 @@ fn compare_flow() {
     h.event(Event::Text("淡い夕暮れ".into()));
     h.run_steps(4);
     key(&mut h, Key::Enter);
+    if h.query_by_label("捨てる").is_some() {
+        key(&mut h, Key::Escape);
+    }
     assert_eq!(
         doc(&h).editor.project().read_value(&id.at("name")),
         Ok(Value::Text("淡い夕暮れ".into()))
@@ -164,6 +196,7 @@ fn compare_flow() {
     wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
     h.hover_at(pos2(4., 4.));
     h.run_steps(3);
+    drain(&h);
     h.render().unwrap().save(shots.join("side.png")).unwrap();
     let start = doc(&h).state.compare.center() - vec2(200., 0.);
     h.hover_at(start);
@@ -210,15 +243,16 @@ fn compare_flow() {
     h.drop_at(pos + vec2(77., 0.));
     h.run_steps(4);
     assert!(doc(&h).state.compare.split() > 0.55);
+    drain(&h);
     h.render().unwrap().save(shots.join("wipe.png")).unwrap();
     click(&mut h, "表示");
-    click(&mut h, "レイヤー1　不透明度　100% → 60%");
-    click(&mut h, "選んだ所を採る");
+    click(&mut h, "レイヤー1　不透明度 60%");
+    click(&mut h, "選択した変更を採用");
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 153);
     assert!(doc(&h).editor.project().layers()[0].visible);
     ctrl(&mut h, Key::Z);
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 255);
-    click(&mut h, "この案を全部採る");
+    click(&mut h, "すべて採用");
     assert!(!doc(&h).editor.project().layers()[0].visible);
     ctrl(&mut h, Key::Z);
     wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
@@ -230,18 +264,19 @@ fn compare_flow() {
     h.state_mut().open(dir.clone());
     h.run_steps(5);
     click(&mut h, "案を比べる");
-    h.get_by_label("★ 淡い夕暮れ");
-    click(&mut h, "案を捨てる");
+    h.get_by_label("★ 淡い夕暮れ").click_secondary();
+    h.run_steps(3);
+    click(&mut h, "捨てる");
     assert!(doc(&h).editor.project().variant(id).is_err());
     assert!(h.query_by_label("案の名前").is_none());
     ctrl(&mut h, Key::Z);
     assert!(doc(&h).editor.project().variant(id).is_ok());
-    click(&mut h, "レイヤー1　不透明度　100% → 60%");
+    click(&mut h, "レイヤー1　不透明度 60%");
     click(&mut h, "別の案を作る");
     h.get_by_label("「淡い夕暮れ」からも1件選択中");
     click(&mut h, "乗算");
-    click(&mut h, "レイヤー1　合成方法　通常 → 乗算");
-    click(&mut h, "選んだ所を採る");
+    click(&mut h, "レイヤー1　合成方法 乗算");
+    click(&mut h, "選択した変更を採用");
     let layer = &doc(&h).editor.project().layers()[0];
     assert_eq!(layer.opacity, 153);
     assert_eq!(layer.blend, theo_core::Blend::Multiply);
@@ -294,6 +329,7 @@ fn view_flow() {
         let z = d.editor.project().workspace.zoom;
         println!("{name} {:?} 絵 {} x {}", d.rect, z * 480., z * 300.);
         assert!(z * 300. > width * 0.33);
+        drain(&h);
         h.render()
             .unwrap()
             .save(shots.join(format!("view-{name}.png")))
@@ -327,6 +363,7 @@ fn view_flow() {
     let rev = doc(&h).revision;
     let export = render::png(doc(&h).editor.project(), 0.).unwrap();
     click(&mut h, "眺める");
+    drain(&h);
     h.render()
         .unwrap()
         .save(shots.join("view-menu.png"))
@@ -339,6 +376,7 @@ fn view_flow() {
     key(&mut h, Key::J);
     key(&mut h, Key::N);
     wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.filtered());
+    drain(&h);
     h.render()
         .unwrap()
         .save(shots.join("view-small.png"))
@@ -388,6 +426,7 @@ fn view_flow() {
     key(&mut h, Key::G);
     key(&mut h, Key::J);
     wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
+    drain(&h);
     h.render()
         .unwrap()
         .save(shots.join("view-pair.png"))

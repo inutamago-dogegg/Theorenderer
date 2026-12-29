@@ -91,7 +91,9 @@ pub fn load(_skip: usize) -> FontDefinitions {
                     names.name_record().iter().any(|n| {
                         n.name_id() == NameId::FAMILY_NAME
                             && n.string(names.string_data())
-                                .is_ok_and(|v| v.to_string().contains("JP"))
+                                .map(|v| v.to_string())
+                                // 等幅の「Noto Sans Mono CJK JP」は選ばない。
+                                .is_ok_and(|v| v.contains("JP") && !v.contains("Mono"))
                     })
                 });
                 let slot = if f.os2().is_ok_and(|os| os.us_weight_class() >= 600) {

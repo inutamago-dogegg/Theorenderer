@@ -31,19 +31,13 @@ impl Draft {
         input: f32,
     ) {
         ui.collapsing("今の絵で HLSL を試す", |ui| {
-            ui.label(format!(
-                "入力 x = {input:.3}　画像と背景は今の絵、深度は 0.5"
-            ));
-            ui.label("下書きと試し描きはこの画面だけ");
+            ui.label(format!("入力 x = {input:.3}"));
             ui.horizontal_wrapped(|ui| {
                 for (i, (name, _)) in EXAMPLES.iter().enumerate() {
                     ui.choose(&mut self.selected, i, *name);
                 }
             });
             let i = self.selected;
-            if i == 2 {
-                ui.label("対象　今の絵の不透明な部分");
-            }
             let editor = Id::unique(("nodes.hand", &f.project, id, i));
             self.examples[i].show(ui, p, f, input, editor, EXAMPLES[i].1);
         });

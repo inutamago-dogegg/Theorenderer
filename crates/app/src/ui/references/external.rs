@@ -2,6 +2,7 @@ use super::*;
 use std::{io, sync::Arc};
 use theocore::shelf::{Listing, Shelf};
 pub(super) mod audio;
+mod text;
 
 pub(super) type Entries = std::collections::BTreeMap<String, Arc<Entry>>;
 pub(super) type Catalog = (Listing, Entries);
@@ -31,6 +32,7 @@ pub(super) fn display(s: &str) -> String {
 pub(super) struct Entry {
     pub(super) kind: String,
     pub(super) audio: bool,
+    text: bool,
     ext: String,
     shelf: Arc<Shelf>,
 }
@@ -57,6 +59,8 @@ fn classify(shelf: Shelf, list: Listing) -> Catalog {
             continue;
         }
         let audio = !item.structure_clip && matches!(ext, "wav" | "mp3" | "ogg" | "flac" | "m4a");
+        let text = !item.structure_clip
+            && (ext.eq_ignore_ascii_case("txt") || ext.eq_ignore_ascii_case("md"));
         let kind = if audio {
             v["durationMs"]
                 .as_f64()
@@ -72,7 +76,7 @@ fn classify(shelf: Shelf, list: Listing) -> Catalog {
                 .filter(|s| !s.trim().is_empty())
                 .map(short)
                 .unwrap_or_else(|| match ext {
-                    "txt" | "md" => "文章".into(),
+                    _ if text => "文章".into(),
                     "" if item.structure_clip => "構造".into(),
                     "" => "種類不明".into(),
                     _ => short(ext).to_uppercase(),
@@ -83,6 +87,7 @@ fn classify(shelf: Shelf, list: Listing) -> Catalog {
             Arc::new(Entry {
                 kind,
                 audio,
+                text,
                 ext: short(ext),
                 shelf: shelf.clone(),
             }),
@@ -96,9 +101,7 @@ pub(super) struct Reading {
     pub(super) id: String,
     entry: Arc<Entry>,
     loading: Option<thread::JoinHandle<Content>>,
-    title: String,
-    duration: Option<String>,
-    pages: Vec<String>,
+    content: Content,
     index: usize,
     opening: Option<Job>,
     error: Option<&'static str>,
@@ -106,14 +109,18 @@ pub(super) struct Reading {
     opened: Option<PathBuf>,
 }
 
-type Content = (String, Option<String>, Vec<String>);
+#[derive(Default)]
+struct Content {
+    title: String,
+    duration: Option<String>,
+    pages: Vec<String>,
+    hidden: bool,
+    text: Option<text::Text>,
+}
+
 fn pages(entry: &Entry, id: &str) -> Content {
     let Ok(v) = entry.shelf.info(id) else {
-        return (
-            "資料の情報を読めません。棚から選び直してください。".into(),
-            None,
-            vec![],
-        );
+        return Content::default();
     };
     let mut body = String::new();
     let mut append = |s: &str| {
@@ -174,7 +181,19 @@ fn pages(entry: &Entry, id: &str) -> Content {
     if !rest.is_empty() {
         pages.push(rest.to_owned());
     }
-    (title, duration, pages)
+    Content {
+        title,
+        duration,
+        pages,
+        hidden: ["spoiler", "permission", "answer", "snapshot"]
+            .iter()
+            .any(|&key| v.get(key).is_some()),
+        text: if entry.text {
+            text::read(&entry.shelf, id)
+        } else {
+            None
+        },
+    }
 }
 
 impl Reading {
@@ -185,9 +204,7 @@ impl Reading {
             id: id.into(),
             entry,
             loading: Some(thread::spawn(move || pages(&source, &key))),
-            title: String::new(),
-            duration: None,
-            pages: vec![],
+            content: Content::default(),
             index: 0,
             opening: None,
             error: None,
@@ -195,27 +212,35 @@ impl Reading {
             opened: None,
         }
     }
-    pub(super) fn impressions(&mut self, ui: &mut Ui) {
+    pub(super) fn visible(&mut self, ui: &mut Ui) -> bool {
         if self.loading.as_ref().is_some_and(|j| j.is_finished()) {
-            (self.title, self.duration, self.pages) =
-                self.loading.take().unwrap().join().unwrap_or_default();
+            self.content = self.loading.take().unwrap().join().unwrap_or_default();
         }
         if self.loading.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(50));
+            ui.label("資料を読んでいます…");
+            return false;
         }
-        for page in &self.pages {
+        if self.content.title.is_empty() {
+            ui.label("読めません");
+            return false;
+        }
+        if self.content.hidden {
+            ui.add(Label::new(RichText::new(&self.content.title).heading().strong()).wrap());
+            if ui.button("中身を見る").clicked() {
+                self.content.hidden = false;
+                ui.ctx().request_repaint();
+            }
+            return false;
+        }
+        true
+    }
+    pub(super) fn impressions(&mut self, ui: &mut Ui) {
+        for page in &self.content.pages {
             ui.add(Label::new(page).wrap());
         }
     }
     pub(super) fn show(&mut self, ui: &mut Ui) {
-        if self.loading.as_ref().is_some_and(|j| j.is_finished()) {
-            (self.title, self.duration, self.pages) = self
-                .loading
-                .take()
-                .unwrap()
-                .join()
-                .unwrap_or_else(|_| ("資料を選び直してください。".into(), None, vec![]));
-        }
         if self.opening.as_ref().is_some_and(|j| j.is_finished()) {
             match self
                 .opening
@@ -233,18 +258,12 @@ impl Reading {
                 Err(e) => self.error = Some(e),
             }
         }
-        if self.loading.is_some() {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(50));
-            ui.label("資料を読んでいます…");
-            return;
-        }
         ScrollArea::vertical()
             .id_salt((&self.id, self.index))
             .show(ui, |ui| {
                 ui.set_max_width(ui.available_width().min(640.));
-                ui.add(Label::new(RichText::new(&self.title).heading().strong()).wrap());
-                if let Some(duration) = &self.duration {
+                ui.add(Label::new(RichText::new(&self.content.title).heading().strong()).wrap());
+                if let Some(duration) = &self.content.duration {
                     ui.label(duration);
                 }
                 if self.entry.audio {
@@ -274,7 +293,7 @@ impl Reading {
                     ui.ctx()
                         .request_repaint_after(std::time::Duration::from_millis(50));
                 }
-                if self.pages.len() > 1 {
+                if self.content.pages.len() > 1 {
                     ui.horizontal_wrapped(|ui| {
                         if ui
                             .add_enabled(self.index > 0, Button::new("前へ"))
@@ -282,19 +301,26 @@ impl Reading {
                         {
                             self.index -= 1;
                         }
-                        ui.label(format!("{} / {}", self.index + 1, self.pages.len()));
+                        ui.label(format!("{} / {}", self.index + 1, self.content.pages.len()));
                         if ui
-                            .add_enabled(self.index + 1 < self.pages.len(), Button::new("次へ"))
+                            .add_enabled(
+                                self.index + 1 < self.content.pages.len(),
+                                Button::new("次へ"),
+                            )
                             .clicked()
                         {
                             self.index += 1;
                         }
                     });
                 }
-                if let Some(page) = self.pages.get(self.index) {
+                if let Some(page) = self.content.pages.get(self.index) {
                     ui.add(Label::new(RichText::new(page).size(15.)).wrap());
                 }
-                if !self.entry.audio {
+                if let Some(text) = &mut self.content.text {
+                    text.show(ui);
+                } else if self.entry.text {
+                    ui.label("読めません");
+                } else if !self.entry.audio {
                     ui.add(Label::new(format!("{}　ここでは開けません", self.entry.kind)).wrap());
                 }
             });

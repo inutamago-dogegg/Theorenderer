@@ -11,7 +11,7 @@ impl Provider for Fake {
     ) -> Result<Answer, Failure> {
         assert!(r.prompt().contains("夕方の光"));
         notify(Progress {
-            activity: "返事を作っています",
+            activity: "返事を書いています",
             elapsed: Duration::ZERO,
             part: None,
             received: Some("途中".into()),
@@ -66,8 +66,29 @@ fn ask_landscape(hide_layer: bool) {
     let (tx, rx) = std::sync::mpsc::channel();
     let a = &mut h.state_mut().doc.as_mut().unwrap().state.compare.ask;
     a.fake = Some(Box::new(Fake(rx, hide_layer)));
-    a.words = "夕方の光に合わせて、少し淡くして".into();
+    let canvas = doc(&h).rect;
     click(&mut h, "AIに頼む");
+    assert_eq!(doc(&h).rect, canvas);
+    let words = "夕方の光に合わせて、少し淡くして";
+    h.event(eframe::egui::Event::Text(words.into()));
+    h.step();
+    assert_eq!(doc(&h).state.compare.ask.words, words);
+    h.event(eframe::egui::Event::Ime(ImeEvent::Preedit {
+        text: "そら".into(),
+        active_range_chars: None,
+    }));
+    h.step();
+    assert!(doc(&h).state.compare.ask.words.contains("そら"));
+    // 変換を取り消すと、窓からは空の変換中だけが届く。
+    h.event(eframe::egui::Event::Ime(ImeEvent::Preedit {
+        text: String::new(),
+        active_range_chars: None,
+    }));
+    h.step();
+    assert!(doc(&h).state.compare.ask.open);
+    assert_eq!(doc(&h).state.compare.ask.words, words);
+    let send = h.get_by_label("Codex に頼む").rect();
+    assert!(send.top() >= 0. && send.bottom() <= 800. && send.right() <= 1280.);
     let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/compare");
     fs::create_dir_all(&shots).unwrap();
     let capture = |h: &mut H, name: &str| {
@@ -102,8 +123,11 @@ fn ask_landscape(hide_layer: bool) {
     });
     let previous = doc(&h).selection();
     let before = doc(&h).editor.project().layers().len();
-    click(&mut h, "＋ 追加");
+    click(&mut h, "Close window");
+    assert!(!doc(&h).state.compare.ask.open);
+    click(&mut h, "新しい層の種類");
     click(&mut h, "レイヤーを追加");
+    click(&mut h, "依頼を見る");
     assert_eq!(doc(&h).editor.project().layers().len(), before + 1);
     let added = doc(&h).selection();
     assert_ne!(added, previous);
@@ -145,17 +169,24 @@ fn ask_landscape(hide_layer: bool) {
     }
     click(&mut h, "本編と並べる");
     let extra = if hide_layer { "-two-edits" } else { "" };
-    click(&mut h, "レイヤー1　不透明度　100% → 60%");
+    if hide_layer {
+        let hide = h.get_by_label("レイヤー1　隠す").rect();
+        let opacity = h.get_by_label("レイヤー1　不透明度 60%").rect();
+        assert!(hide.y_range().intersects(opacity.y_range()) && !hide.intersects(opacity));
+        h.get_by_label("（元は100%）");
+    }
+    click(&mut h, "レイヤー1　不透明度 60%");
     wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
     for (width, height, suffix) in [(860., 600., "-narrow"), (1280., 800., "")] {
         h.set_size(vec2(width, height));
         h.run_steps(8);
+        drain(&h);
         h.render()
             .unwrap()
             .save(shots.join(format!("ask-selected{extra}{suffix}.png")))
             .unwrap();
     }
-    click(&mut h, "選んだ所を採る");
+    click(&mut h, "選択した変更を採用");
     let layer = doc(&h).editor.project().layer(p.layers()[0].uid()).unwrap();
     assert_eq!(layer.opacity, 153);
     assert!(layer.visible);
@@ -163,6 +194,7 @@ fn ask_landscape(hide_layer: bool) {
         for (width, height, suffix) in [(860., 600., "-narrow"), (1280., 800., "")] {
             h.set_size(vec2(width, height));
             h.run_steps(8);
+            drain(&h);
             h.render()
                 .unwrap()
                 .save(shots.join(format!("ask-applied{suffix}.png")))
@@ -312,6 +344,7 @@ fn motion_sheet_after_reopen() {
     for (w, height, suffix) in [(860., 600., "-narrow"), (1280., 800., "")] {
         h.set_size(vec2(w, height));
         h.run_steps(8);
+        drain(&h);
         h.render()
             .unwrap()
             .save(shots.join(format!("ask-motion{suffix}.png")))
@@ -390,7 +423,7 @@ fn automatic_reply_can_be_undone() {
     ask.fake = Some(Box::new(Fake(rx, true)));
     click(&mut h, "AIに頼む");
     scroll_click(&mut h, "送るものを選ぶ");
-    click(&mut h, "自動で本編に採る");
+    click(&mut h, "自動で本編に採用");
     scroll_click(&mut h, "Codex に頼む");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().state.compare.ask.answer == "途中"
@@ -417,7 +450,7 @@ impl Provider for Halfway {
         notify: &mut dyn FnMut(Progress),
     ) -> Result<Answer, Failure> {
         notify(Progress {
-            activity: "返事を作っています",
+            activity: "返事を書いています",
             elapsed: Duration::ZERO,
             part: Some(
                 r#"{"edits":[{"op":"set","target":"m1","field":"opacity","value":153,"seconds":null},{"op":"set","target":"m1","fie"#

@@ -48,9 +48,9 @@ pub(super) fn fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj], keys: &[&str]) {
         ui.push_id((ids, key), |ui| match &row.value {
             Color(c) => {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(row.field.label);
+                    ui.add(Label::new(row.field.label).sense(Sense::click()))
+                        .context_menu(|ui| crate::ui::nodes::drive(d, ui, row));
                     let mut rgb = [c[0] as f32, c[1] as f32, c[2] as f32];
-                    crate::ui::nodes::drive(d, ui, row);
                     if ui.color_edit_button_rgb(&mut rgb).changed() {
                         let ops: Vec<Op> = ids
                             .iter()
@@ -76,6 +76,9 @@ pub(super) fn fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj], keys: &[&str]) {
                             d.apply_ops(ops)
                         }
                     }
+                    if ids[0].0 == Kind::Binding && ui.button("共有の色に戻す").clicked() {
+                        d.apply_ops(ids.iter().map(|id| Op::Clear(id.at("color"))).collect());
+                    }
                     if row.mixed {
                         ui.weak("混在");
                     }
@@ -83,11 +86,13 @@ pub(super) fn fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj], keys: &[&str]) {
                 if matches!(ids[0].0, Kind::Material | Kind::Binding) {
                     let mut a = 1. - c[3];
                     ui.horizontal_wrapped(|ui| {
-                        ui.label("透明度");
-                        let r = ui.add(crate::ui::widgets::number(
-                            "不透明度",
-                            DragValue::new(&mut a).speed(0.01).range(0.0..=1.),
-                        ));
+                        let label = ui.label("透明度");
+                        let r = ui
+                            .add(crate::ui::widgets::number(
+                                "透明度",
+                                DragValue::new(&mut a).speed(0.01).range(0.0..=1.),
+                            ))
+                            .labelled_by(label.id);
                         if row.different[3] {
                             ui.weak("混在");
                         }
@@ -169,7 +174,7 @@ pub(super) fn fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj], keys: &[&str]) {
     }
 }
 
-fn materials(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
+pub(super) fn materials(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
     if ids.is_empty() || ids.iter().any(|id| id.0 != Kind::Object) {
         ui.label("色を変える物を選ぶ");
         return;
@@ -187,6 +192,14 @@ fn materials(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
     let complete = mats.len() == ids.len();
     mats.sort();
     mats.dedup();
+    let users: std::collections::BTreeSet<_> = p
+        .items(Kind::Binding)
+        .filter(|b| {
+            b.link("material").is_some_and(|id| mats.contains(&id))
+                && b.values.get("detached") != Some(&Value::Bool(true))
+        })
+        .filter_map(|b| b.link("object"))
+        .collect();
     let title = match mats.as_slice() {
         [m] if complete => name(p.item(*m).unwrap()),
         [] => "材質を選ぶ",
@@ -200,7 +213,7 @@ fn materials(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
                     for m in p.items(Kind::Material) {
                         let ops = assign(&p, ids, Some(m.id));
                         ui.horizontal(|ui| {
-                            if sample(d, ui, m.id, &ops) | ui.button(name(m)).clicked() {
+                            if sample(d, ui, m.id, &ops).clicked() | ui.button(name(m)).clicked() {
                                 d.apply_ops(ops);
                                 ui.close()
                             }
@@ -209,6 +222,25 @@ fn materials(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
                 });
             });
         }
+        if complete
+            && ui
+                .small_button(users.len().to_string())
+                .accessible_name(format!("この材質を使う物 {}個", users.len()))
+                .on_hover_text(
+                    users
+                        .iter()
+                        .filter_map(|&id| p.item(id).ok().map(name))
+                        .collect::<Vec<_>>()
+                        .join("、"),
+                )
+                .clicked()
+        {
+            d.state.scene.highlight = if d.state.scene.highlight.is_empty() {
+                users.iter().copied().collect()
+            } else {
+                vec![]
+            };
+        }
         if ui.button("新しい材質").clicked() {
             d.apply_ops(assign(&p, ids, None))
         }
@@ -216,22 +248,6 @@ fn materials(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
     if !complete {
         return;
     }
-    let users: std::collections::BTreeSet<_> = p
-        .items(Kind::Binding)
-        .filter(|b| {
-            b.link("material").is_some_and(|id| mats.contains(&id))
-                && b.values.get("detached") != Some(&Value::Bool(true))
-        })
-        .filter_map(|b| b.link("object"))
-        .collect();
-    ui.label(format!("{}個が使用中", users.len()))
-        .on_hover_text(
-            users
-                .iter()
-                .filter_map(|&id| p.item(id).ok().map(name))
-                .collect::<Vec<_>>()
-                .join("、"),
-        );
     let individual: Vec<_> = bs
         .iter()
         .filter(|b| b.values.contains_key("color"))
@@ -271,14 +287,6 @@ fn materials(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
     if count > 0 {
         ui.strong(format!("個別の色　{count}個"));
         fields(d, ui, &individual, &["color"]);
-        if ui.button("共有の色に戻す").clicked() {
-            d.apply_ops(
-                individual
-                    .iter()
-                    .map(|id| Op::Clear(id.at("color")))
-                    .collect(),
-            )
-        }
     }
     ui.separator();
     ui.strong(if mats.len() > 1 {
@@ -395,10 +403,15 @@ fn preset(p: &Project, n: usize) -> Vec<Op> {
     ops
 }
 
-fn sample(d: &Doc, ui: &mut Ui, id: Obj, ops: &[Op]) -> bool {
+fn sample(d: &Doc, ui: &mut Ui, id: Obj, ops: &[Op]) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(50., 29.), Sense::click());
+    paint_sample(d, ui, id, ops, rect);
+    response
+}
+
+fn paint_sample(d: &Doc, ui: &mut Ui, id: Obj, ops: &[Op], rect: Rect) {
     if !ui.is_rect_visible(rect) {
-        return false;
+        return;
     }
     let key = ui
         .scope_id()
@@ -456,14 +469,46 @@ fn sample(d: &Doc, ui: &mut Ui, id: Obj, ops: &[Op]) -> bool {
             }
         }
     }
-    tex.is_some_and(|t| {
+    if let Some(t) = tex {
         paint_image(ui, &t, rect);
-        response.clicked()
+    }
+}
+
+pub(super) fn tile(d: &Doc, ui: &mut Ui, id: Obj, ops: &[Op], title: &str) -> Response {
+    // 入れ子にした枠は自分では折り返さないので、欄からはみ出す前に次の段へ送る。
+    if ui.available_size_before_wrap().x < 66. {
+        ui.end_row();
+    }
+    ui.push_id((id, d.state.scene.scope), |ui| {
+        let (rect, r) = ui.allocate_exact_size(vec2(66., 52.), Sense::click());
+        r.widget_info(|| WidgetInfo::labeled(Role::Button, true, title));
+        if ui.is_rect_visible(rect) {
+            let image = Rect::from_min_size(rect.min + vec2(8., 1.), vec2(50., 29.));
+            paint_sample(d, ui, id, ops, image);
+            ui.painter().text(
+                rect.center_bottom() - vec2(0., 11.),
+                Align2::CENTER_CENTER,
+                fitted(ui, title, rect.width(), 12.),
+                FontId::proportional(12.),
+                DARK,
+            );
+            if r.hovered() {
+                ui.painter()
+                    .rect_stroke(rect, 2., (1., DARK), StrokeKind::Inside);
+            }
+        }
+        r.on_hover_text(title)
     })
+    .inner
 }
 
 pub(super) fn panel(d: &mut Doc, ui: &mut Ui, ids: Vec<Obj>) {
-    let p = d.displayed().clone();
+    let p = if d.state.scene.audition.is_some() {
+        d.editor.project()
+    } else {
+        d.displayed()
+    }
+    .clone();
     let stage = p.selected_stage();
     let s = p.item(stage).unwrap();
     match d.state.scene.panel {
@@ -473,20 +518,21 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, ids: Vec<Obj>) {
                 ui.label("形かカメラを追加");
                 return;
             }
+            let mut hover = None;
+            let mut action = vec![];
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.;
                 for (i, title) in ["朝", "昼", "夕方"].iter().enumerate() {
-                    let ops = preset(&p, i);
-                    ui.vertical(|ui| {
-                        ui.set_width(50.);
-                        if sample(d, ui, Obj(Kind::Sky, i as u64), &ops)
-                            | ui.add_sized([50., 21.], Button::new(*title)).clicked()
-                        {
-                            d.apply_ops(ops)
-                        }
-                    });
+                    let ops = preset(d.editor.project(), i);
+                    let r = tile(d, ui, Obj(Kind::Sky, i as u64), &ops, title);
+                    if r.clicked() {
+                        action = ops;
+                    } else if r.hovered() && ui.input(|i| i.focused && !i.key_down(Key::Escape)) {
+                        hover = Some((Audition::Light(i), ops));
+                    }
                 }
             });
+            effects::finish(d, action, None, hover);
             {
                 ui.separator();
                 ui.strong("空と霧");

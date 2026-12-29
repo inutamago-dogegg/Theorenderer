@@ -19,7 +19,7 @@ fn select_saved() -> H {
     let d = h.state_mut().doc.as_mut().unwrap();
     d.edit(Edit::Opacity(100));
     wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
-    click(&mut h, "今日 12時00分 保存した時");
+    // 最新の札を押さずに今の絵と比べられる。
     wait(&mut h, |s| s.doc.as_ref().unwrap().past.paired());
     h
 }

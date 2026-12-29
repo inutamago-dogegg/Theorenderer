@@ -120,6 +120,8 @@ pub(super) struct Pictures {
     pub(super) zoom: f32,
     pub(super) pan: Vec2,
     wipe: bool,
+    pub(super) flip: bool,
+    pub(super) original_only: bool,
     pub(super) split: f32,
     pub(super) drag: Option<(Vec2, f32)>,
     previous: Option<(f32, Vec2, f32, bool)>,
@@ -131,8 +133,13 @@ impl Pictures {
     pub(super) fn paired(&self) -> bool {
         self.frames.pending.is_none() && self.frames.textures.as_ref().is_some_and(|t| t.len() == 2)
     }
+    pub(super) fn boundary(&mut self) {
+        self.wipe = true;
+        self.flip = false;
+    }
     pub(super) fn side_by_side(&mut self) {
         self.wipe = false;
+        self.flip = false;
     }
 
     pub(super) fn review(&mut self, active: bool) {
@@ -153,7 +160,10 @@ impl Pictures {
             self.split = 0.5
         }
         for (wipe, label) in [(false, "左右に並べる"), (true, "境目を動かす")] {
-            ui.choose(&mut self.wipe, wipe, label);
+            if ui.choice(!self.flip && self.wipe == wipe, label).clicked() {
+                self.flip = false;
+                self.wipe = wipe;
+            }
         }
         if small {
             return;
@@ -216,7 +226,12 @@ impl Pictures {
         let painter = ui.painter_at(area);
         painter.rect_filled(area, 3., SURROUND);
         let half = area.width() / 2.;
-        let width = if self.wipe { area.width() } else { half };
+        let flip = !past && self.flip;
+        let width = if self.wipe || flip {
+            area.width()
+        } else {
+            half
+        };
         view.pointer(ui, response.hovered());
         if response.hovered() && !mode.small() {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
@@ -268,6 +283,8 @@ impl Pictures {
                 Align2::CENTER_CENTER,
                 if self.frames.pending.is_some() {
                     "絵を描いています…"
+                } else if !past {
+                    "絵を表示できません。別の案を選んでください。"
                 } else {
                     "絵を表示できません。"
                 },
@@ -293,7 +310,11 @@ impl Pictures {
         for (i, texture) in pair.into_iter().enumerate() {
             let size = if i == 0 { size } else { other };
             let mut clip = area;
-            if i == 0 {
+            if flip {
+                if (i == 0) != self.original_only {
+                    continue;
+                }
+            } else if i == 0 {
                 clip.max.x = boundary
             } else {
                 clip.min.x = boundary
@@ -352,27 +373,48 @@ impl Pictures {
                     );
                 }
             }
+            if past {
+                continue;
+            }
             let band = Rect::from_min_size(clip.min, vec2(clip.width(), 26.));
             paint.rect_filled(band, 0., DARK);
+            if i == 1
+                && let Source::Item(key) = id
+                && p.variant(key)
+                    .is_ok_and(|v| v.history.is_empty() && v.batch.origin == Origin::Screen)
+            {
+                paint.hline(band.x_range(), band.bottom() - 1., (1., RED));
+            }
             paint.text(
                 band.center(),
                 Align2::CENTER_CENTER,
                 &labels[i],
-                FontId::proportional(if !past {
-                    15.
-                } else {
-                    (clip.width() / labels[i].chars().count() as f32).min(15.)
-                }),
+                FontId::proportional(15.),
                 WHITE,
+            );
+        }
+        if flip {
+            return;
+        }
+        if self.wipe {
+            painter.vline(
+                boundary,
+                divider.y_range(),
+                Stroke::new(4., Color32::from_gray(32)),
             );
         }
         painter.vline(
             boundary,
             divider.y_range(),
-            Stroke::new(2., if self.wipe { RED } else { PANEL }),
+            Stroke::new(2., if self.wipe { Color32::WHITE } else { PANEL }),
         );
         if self.wipe {
-            painter.circle_filled(pos2(boundary, area.center().y), 6., RED);
+            painter.circle(
+                pos2(boundary, area.center().y),
+                6.,
+                Color32::WHITE,
+                Stroke::new(1., Color32::from_gray(32)),
+            );
         }
     }
 }

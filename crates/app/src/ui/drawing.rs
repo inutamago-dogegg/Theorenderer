@@ -93,6 +93,7 @@ use theo_core::{
 #[derive(Default)]
 pub(super) struct State {
     caption: Option<cels::Caption>,
+    caption_drafts: Vec<cels::Caption>,
     area: region::Area,
     sample_at: Option<(u32, u32)>,
     lettering: lettering::State,
@@ -247,7 +248,12 @@ impl Doc {
             "線と形".into(),
             Content::Vector(lines),
         );
-        self.apply_ops(vec![Op::Layer(Box::new(l), i + 1)]);
+        let ops = if matches!(&l.content, Content::Vector(v) if v.is_empty()) {
+            vec![Op::Layer(Box::new(l), i + 1)]
+        } else {
+            p.drawing_ops(l, i + 1)
+        };
+        self.apply_ops(ops);
     }
     pub(super) fn duplicate_drawing(&mut self, linked: bool) {
         let i = self.selected_index();
@@ -757,7 +763,8 @@ impl Doc {
             return true;
         }
         let project = self.editor.project();
-        let layer = &project.layers()[self.selected_index()];
+        let index = self.selected_index();
+        let layer = &project.layers()[index];
         if pressed
             && matches!(layer.content, Content::Image | Content::Text)
             && matches!(self.state.drawing.mode, "" | "grid")
@@ -785,6 +792,14 @@ impl Doc {
         let lines = vector(layer);
         let state = &mut self.state.drawing;
         let mode = state.mode;
+        if pressed
+            && matches!(mode, "" | "grid")
+            && !brush.erase
+            && lines.is_some_and(|v| v.is_empty())
+            && project.reusable_drawing(index)
+        {
+            return false;
+        }
         if mode == "grid" {
             if (lines.is_some() || layer.content == Content::Scene3D) && pressed {
                 self.add_layer()
@@ -806,6 +821,16 @@ impl Doc {
         let selected = state
             .selected
             .and_then(|(id, n)| lines?.iter().find(|l| id == layer.id && l.id == n));
+        let ask = &self.state.compare.ask;
+        if ask.open
+            && !ask.whole
+            && self.editor.selection.is_none()
+            && let Some(line) = selected
+        {
+            let points: Vec<_> = geo::flatten(line).iter().map(|p| screen(p.xy)).collect();
+            painter.add(Shape::line(points.clone(), Stroke::new(3., Color32::BLACK)));
+            painter.add(Shape::line(points, Stroke::new(1., WHITE)));
+        }
         let mut handle = None;
         if mode == "選択"
             && let Some(l) = selected
@@ -895,7 +920,7 @@ impl Doc {
             return true;
         };
         if layer.id != d.layer {
-            state.drag = None;
+            self.finish_vector();
             return true;
         }
         let delta = geo::sub(xy, d.last);
@@ -969,21 +994,45 @@ impl Doc {
             ));
         }
         if !down {
-            let d = state.drag.take().unwrap();
-            if matches!(d.action, Action::Draw) && !mode.is_empty() && d.start == xy {
-                return true;
-            }
-            let selected = matches!(d.action, Action::Draw).then(|| d.lines.last().unwrap().id);
-            if lines.is_some() {
-                self.save_lines(d.lines)
-            } else {
-                self.new_vector(d.lines)
-            }
-            if let Some(id) = selected {
-                self.state.drawing.selected = Some((self.editor.project().workspace.selected, id))
-            }
+            self.finish_vector();
         }
         true
+    }
+
+    pub(super) fn finish_vector(&mut self) {
+        let Some(d) = self.state.drawing.drag.take() else {
+            return;
+        };
+        if matches!(d.action, Action::Draw)
+            && !self.state.drawing.mode.is_empty()
+            && d.start == d.last
+        {
+            return;
+        }
+        let Some(layer) = self
+            .editor
+            .project()
+            .layers()
+            .iter()
+            .find(|l| l.id == d.layer)
+        else {
+            return;
+        };
+        let existing = vector(layer).is_some();
+        let previous = self.editor.project().workspace.selected;
+        self.editor.workspace().selected = d.layer;
+        let selected = matches!(d.action, Action::Draw).then(|| d.lines.last().unwrap().id);
+        if existing {
+            self.save_lines(d.lines)
+        } else {
+            self.new_vector(d.lines)
+        }
+        if let Some(id) = selected {
+            self.state.drawing.selected = Some((self.editor.project().workspace.selected, id))
+        }
+        if previous != d.layer {
+            self.editor.workspace().selected = previous;
+        }
     }
 }
 

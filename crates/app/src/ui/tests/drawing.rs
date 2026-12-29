@@ -20,6 +20,120 @@ fn count(h: &H) -> usize {
     lines.len()
 }
 #[test]
+fn first_circle_uses_the_only_row_and_undo_restores_the_blank() {
+    let mut h = ready();
+    let blank = doc(&h).editor.project().layers().to_vec();
+    key(&mut h, Key::O);
+    drag(&mut h, vec2(-24., -24.), vec2(24., 24.));
+    let drawn = doc(&h).editor.project().layers().to_vec();
+    assert_eq!(drawn.len(), 1);
+    assert_eq!(drawn[0].name, blank[0].name);
+    assert_eq!(count(&h), 1);
+    ctrl(&mut h, Key::Z);
+    assert_eq!(doc(&h).editor.project().layers(), blank.as_slice());
+    ctrl(&mut h, Key::Y);
+    assert_eq!(doc(&h).editor.project().layers(), drawn.as_slice());
+}
+
+#[test]
+fn drawing_above_an_animated_blank_keeps_its_key() {
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.editor.edit(theo_core::Edit::Key(0., 0.5)).unwrap();
+    let blank = d.editor.project().layers()[0].clone();
+    key(&mut h, Key::O);
+    drag(&mut h, vec2(-24., -24.), vec2(24., 24.));
+    let p = doc(&h).editor.project();
+    assert_eq!(p.layers().len(), 2);
+    assert_eq!(p.layers()[0], blank);
+    assert_eq!(p.keys(&blank.uid().at("opacity")).len(), 1);
+    assert_eq!(count(&h), 1);
+}
+
+#[test]
+fn leaving_mid_rectangle_keeps_the_shape_and_one_undo_removes_it() {
+    let mut h = ready();
+    key(&mut h, Key::R);
+    let c = doc(&h).rect.center();
+    h.hover_at(c);
+    h.step();
+    h.drag_at(c);
+    h.step();
+    h.hover_at(c + vec2(40., 40.));
+    h.step();
+    h.state_mut().doc.as_mut().unwrap().visit("compare");
+    assert_eq!(count(&h), 1);
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.history(true);
+    assert_eq!(d.editor.project().layers().len(), 1);
+}
+
+#[test]
+fn reopening_a_caption_draft_does_not_place_it_until_requested() {
+    let mut h = ready();
+    let path = doc(&h).path.clone();
+    click(&mut h, "新しい層の種類");
+    click(&mut h, "文字を重ねる");
+    h.event(Event::Text("夕空".into()));
+    h.step();
+    h.state_mut().leave(Exit::Quit);
+    wait(&mut h, |s| s.quit);
+    drop(h);
+    let mut h = harness(path.parent().unwrap());
+    h.state_mut().open(path);
+    h.step();
+    assert_eq!(doc(&h).editor.project().layers().len(), 1);
+    click(&mut h, "新しい層の種類");
+    click(&mut h, "文字を重ねる");
+    click(&mut h, "文字を置く");
+    assert_eq!(
+        doc(&h).editor.project().layers()[1].values["text"],
+        Value::Text("夕空".into())
+    );
+}
+
+#[test]
+fn a_finished_job_does_not_replace_a_line_being_drawn() {
+    use theo_core::Op;
+    let mut h = ready();
+    stroke(&mut h);
+    key(&mut h, Key::L);
+    let c = doc(&h).rect.center();
+    h.hover_at(c);
+    h.step();
+    h.drag_at(c);
+    h.step();
+    h.hover_at(c + vec2(55., 0.));
+    h.step();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let id = d.editor.project().layers()[0].uid();
+    d.start_job("名前を変更", move |_| {
+        Ok(vec![Op::Set(id.at("name"), Value::Text("背景".into()))])
+    });
+    h.drop_at(c + vec2(55., 0.));
+    wait(&mut h, |s| s.doc.as_ref().unwrap().jobs.is_empty());
+    assert_eq!(doc(&h).editor.project().layers()[0].name, "背景");
+    assert_eq!(count(&h), 1);
+}
+
+#[test]
+fn brush_on_an_empty_vector_row_undoes_in_one_step() {
+    let mut h = ready();
+    click(&mut h, "新しい層の種類");
+    click(&mut h, "＋ 線や形を描く");
+    let blank = doc(&h).editor.project().layers().to_vec();
+    assert_eq!(count(&h), 0);
+    stroke(&mut h);
+    let drawn = doc(&h).editor.project().layers().to_vec();
+    assert_eq!(drawn.len(), blank.len());
+    assert!(!drawn.last().unwrap().tiles().is_empty());
+    ctrl(&mut h, Key::Z);
+    assert_eq!(doc(&h).editor.project().layers(), blank.as_slice());
+    ctrl(&mut h, Key::Y);
+    assert_eq!(doc(&h).editor.project().layers(), drawn.as_slice());
+}
+
+#[test]
 fn drawing_cancel_and_edit() {
     let mut h = ready();
     key(&mut h, Key::R);
@@ -35,13 +149,13 @@ fn drawing_cancel_and_edit() {
     drag(&mut h, vec2(-50., -40.), vec2(50., 40.));
     assert_eq!(count(&h), 1);
     key(&mut h, Key::V);
-    let before = doc(&h).editor.project().layers()[1].content.clone();
+    let before = doc(&h).editor.project().layers()[0].content.clone();
     drag(&mut h, vec2(-48., -40.), vec2(-48., -40.));
-    assert_eq!(doc(&h).editor.project().layers()[1].content, before);
+    assert_eq!(doc(&h).editor.project().layers()[0].content, before);
     drag(&mut h, vec2(-50., -40.), vec2(-30., -20.));
-    assert_ne!(doc(&h).editor.project().layers()[1].content, before);
+    assert_ne!(doc(&h).editor.project().layers()[0].content, before);
     ctrl(&mut h, Key::Z);
-    assert_eq!(doc(&h).editor.project().layers()[1].content, before);
+    assert_eq!(doc(&h).editor.project().layers()[0].content, before);
 }
 #[test]
 fn drawing_sample_and_release_with_alt() {
@@ -441,6 +555,7 @@ fn drawing_dot_caption_flash_images() {
             .build_ui_state(drawing_screen, app);
         h.run_steps(6);
         let capture = |h: &mut H, step: &str| {
+            drain(h);
             h.render()
                 .unwrap()
                 .save(dir.join(format!("{name}-{step}.png")))
@@ -501,6 +616,7 @@ fn drawing_dot_caption_flash_images() {
             .workspace()
             .selected = dots.id;
         h.run_steps(2);
+        h.get_by_label("変更する");
         capture(&mut h, "edit");
         click(&mut h, "変更する");
         let p = doc(&h).editor.project();
@@ -743,6 +859,7 @@ fn drawing_turn_replace_and_pin() {
             h.set_size(size);
             h.run_steps(5);
             click(h, "全体を表示");
+            drain(h);
             h.render()
                 .unwrap()
                 .save(dir.join(format!("{name}{suffix}.png")))
@@ -945,9 +1062,9 @@ fn drawing_title_cancel_undo_and_leave() {
     assert_eq!(doc(&h).editor.project().layers()[0].pixel(160, 100)[3], 0);
     type_title(&mut h);
     ctrl(&mut h, Key::Enter);
-    assert_eq!(doc(&h).editor.project().layers().len(), 2);
+    assert_eq!(doc(&h).editor.project().layers().len(), 1);
     assert_eq!(
-        doc(&h).editor.project().layers()[1].values["text"],
+        doc(&h).editor.project().layers()[0].values["text"],
         Value::Text("夕凪".into())
     );
     ctrl(&mut h, Key::Z);
@@ -955,7 +1072,7 @@ fn drawing_title_cancel_undo_and_leave() {
     type_title(&mut h);
     let folder = doc(&h).path.clone();
     ctrl(&mut h, Key::S);
-    assert_eq!(doc(&h).editor.project().layers().len(), 2);
+    assert_eq!(doc(&h).editor.project().layers().len(), 1);
     h.state_mut().doc.as_mut().unwrap().flush(None);
     idle(&mut h);
     drop(h);
@@ -963,7 +1080,7 @@ fn drawing_title_cancel_undo_and_leave() {
     h.state_mut().open(folder);
     h.run_steps(6);
     assert_eq!(
-        doc(&h).editor.project().layers()[1].values["text"],
+        doc(&h).editor.project().layers()[0].values["text"],
         Value::Text("夕凪".into())
     );
 }
@@ -1161,14 +1278,15 @@ fn drawing_photo_and_title() {
             ColorImage::from_rgba_unmultiplied([480, 320], &rgba),
         )));
         wait(&mut h, |s| {
-            s.doc.as_ref().unwrap().editor.project().layers().len() == 2
+            s.doc.as_ref().unwrap().editor.project().layers()[0].content == Content::Image
         });
         idle(&mut h);
         h.render()
             .unwrap()
             .save(dir.join(format!("photo-{name}.png")))
             .unwrap();
-        let photo = doc(&h).editor.project().layers()[1].clone();
+        assert_eq!(doc(&h).editor.project().layers().len(), 1);
+        let photo = doc(&h).editor.project().layers()[0].clone();
         assert_eq!(photo.content, Content::Image);
         let asset = photo.values["image"].id().unwrap();
         key(&mut h, Key::I);
@@ -1209,8 +1327,8 @@ fn drawing_photo_and_title() {
         // 変換確定のEnterを無視する期間を過ぎてから、別の操作で入力を終える。
         h.run_steps(12);
         ctrl(&mut h, Key::Enter);
-        assert_eq!(doc(&h).editor.project().layers().len(), 3);
-        let title = doc(&h).editor.project().layers()[2].clone();
+        assert_eq!(doc(&h).editor.project().layers().len(), 2);
+        let title = doc(&h).editor.project().layers()[1].clone();
         assert_eq!(title.values["text"], Value::Text("海辺".into()));
         scroll_click(&mut h, "文字を打ち替える");
         // egui の全選択は Windows の Ctrl+A でも command フラグを見る。
@@ -1220,7 +1338,7 @@ fn drawing_photo_and_title() {
         h.run_steps(2);
         ctrl(&mut h, Key::Enter);
         assert_eq!(
-            doc(&h).editor.project().layers()[2].values["text"],
+            doc(&h).editor.project().layers()[1].values["text"],
             Value::Text("潮風".into())
         );
         click(&mut h, "全体を表示");
@@ -1233,12 +1351,12 @@ fn drawing_photo_and_title() {
             .save(dir.join(format!("vertical-{name}.png")))
             .unwrap();
         assert_eq!(
-            doc(&h).editor.project().layers()[2].values["vertical"],
+            doc(&h).editor.project().layers()[1].values["vertical"],
             Value::Bool(true)
         );
         ctrl(&mut h, Key::Z);
         assert_ne!(
-            doc(&h).editor.project().layers()[2].values.get("vertical"),
+            doc(&h).editor.project().layers()[1].values.get("vertical"),
             Some(&Value::Bool(true))
         );
         idle(&mut h);
@@ -1248,12 +1366,12 @@ fn drawing_photo_and_title() {
             .unwrap();
         scroll_click(&mut h, "右");
         let point =
-            render::lettering::origin(&doc(&h).editor.project().layers()[2].values, (480, 320));
+            render::lettering::origin(&doc(&h).editor.project().layers()[1].values, (480, 320));
         scroll_click(&mut h, "作品を縦長にする");
         let p = doc(&h).editor.project();
         assert_eq!(p.size(), (320, 480));
         assert_eq!(
-            render::lettering::origin(&p.layers()[2].values, p.size()),
+            render::lettering::origin(&p.layers()[1].values, p.size()),
             [point[0] - 160., point[1]]
         );
         h.render()
@@ -1268,7 +1386,7 @@ fn drawing_photo_and_title() {
         h.state_mut().open(folder);
         wait(&mut h, |s| s.doc.is_some());
         let p = doc(&h).editor.project();
-        let after = &p.layers()[2];
+        let after = &p.layers()[1];
         assert_eq!(after.id, title.id);
         assert_eq!(after.values["text"], Value::Text("潮風".into()));
         assert_eq!(after.values["bold"], Value::Bool(true));
@@ -1332,9 +1450,11 @@ fn drawing_region_reference_compare_and_export() {
     click(&mut h, "案を比べる");
     click(&mut h, "別の案を作る");
     click(&mut h, "表示");
-    h.get_by_label("レイヤー1　表示　オン → オフ");
+    h.get_by_label("レイヤー1　隠す");
     assert_eq!(doc(&h).editor.project().layers()[0], original);
-    click(&mut h, "案を捨てる");
+    h.get_by_label("案 1").click_secondary();
+    h.run_steps(3);
+    click(&mut h, "捨てる");
     click(&mut h, "作品に戻る");
     assert_eq!(doc(&h).selection(), selected);
     ctrl(&mut h, Key::S);
@@ -1344,7 +1464,7 @@ fn drawing_region_reference_compare_and_export() {
     assert_eq!(saved.layers()[0], original);
     assert_eq!(saved.items(theo_core::Kind::Reference).count(), 1);
     click(&mut h, "書き出す");
-    click(&mut h, "一枚を書き出す");
+    click(&mut h, "書き出す");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().export.label() == "書き出し完了"
     });

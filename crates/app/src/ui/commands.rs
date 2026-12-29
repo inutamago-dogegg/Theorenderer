@@ -1,5 +1,6 @@
 use super::*;
 use doc::Tab;
+use theocore::keys::{self, Error, Platform, Replace};
 #[derive(Clone, Copy)]
 enum Action {
     New,
@@ -30,6 +31,7 @@ enum Action {
     Export,
     PlacePhoto,
     CopyLayer,
+    Compare,
     Solo,
     Fit,
     Reset,
@@ -38,40 +40,134 @@ enum Action {
     Delete,
     Toggle,
     Move(bool),
+    AddMotion(theo_core::Id, &'static str),
 }
 impl Studio {
+    fn key_button(&mut self, ui: &mut Ui, id: &str, idx: usize, f2: bool) {
+        let ctx = ui.ctx().clone();
+        if f2 {
+            self.bindings.listen(id.into());
+        }
+        let Some(edit) = self.bindings.edit.as_ref().filter(|e| e.id == id) else {
+            let key = bindings::label(&ctx, id);
+            if ui
+                .button(if key.is_empty() {
+                    "キーを割り当てる"
+                } else {
+                    key.as_str()
+                })
+                .clicked()
+            {
+                self.choice = idx;
+                self.bindings.listen(id.into());
+            }
+            return;
+        };
+        let changed = self.bindings.rows().iter().any(|r| r.id == id && r.changed);
+        let mut take = None;
+        let mut reset = false;
+        ui.with_layout(Layout::top_down(Align::Max), |ui| {
+            ui.set_max_width(ui.available_width().min(220.));
+            match &edit.error {
+                Some(Error::Taken { key, by }) => {
+                    let name = self.bindings.rows().iter().find(|r| r.id == *by).unwrap();
+                    ui.label(format!(
+                        "{}　「{}」",
+                        key.label(Platform::current()),
+                        name.name
+                    ));
+                    if ui.button("置き換える").clicked() {
+                        take = Some(key.clone());
+                    }
+                }
+                Some(Error::Busy | Error::Newer | Error::Write) => {
+                    ui.label("キーを保存できません");
+                }
+                Some(_) => {
+                    ui.label("使えないキーです");
+                }
+                None => {
+                    ui.label("キーを入力");
+                }
+            }
+            if keys::common(id).is_some() {
+                ui.small("全ツール");
+            }
+            if changed {
+                reset = ui.button("初めのキーに戻す").clicked();
+            }
+        });
+        if reset || take.is_some() {
+            self.bindings.change(&ctx, take, Replace::Take);
+        }
+    }
+
     pub(super) fn commands(&mut self, ui: &mut Ui) {
         use Action::*;
         let ctx = ui.ctx().clone();
         ui.heading("操作を検索")
             .on_hover_text(bindings::label(&ctx, "commands"));
-        let (up, down, enter) = ctx.input_mut(|i| {
+        let (up, down, enter, f2) = ctx.input_mut(|i| {
             let mut key = |key| i.consume_key(Modifiers::NONE, key);
-            (key(Key::ArrowUp), key(Key::ArrowDown), key(Key::Enter))
+            (
+                key(Key::ArrowUp),
+                key(Key::ArrowDown),
+                key(Key::Enter),
+                key(Key::F2),
+            )
         });
         let hint = "操作名やキーで検索（例　保存）";
         let r = ui.add(
             TextEdit::singleline(&mut self.command)
                 .align(Align2::LEFT_CENTER)
                 .hint_text(hint)
-                .desired_width(400.),
+                .desired_width((ui.available_width() - 10.).max(1.)),
         );
         ctx.accesskit_node_builder(r.id, |n| n.set_label(hint));
         if self.focus || r.changed() {
             self.choice = 0;
+            self.bindings.edit = None;
+            self.bindings.pinned = None;
         }
-        if self.focus || up || down || enter {
+        if self.bindings.waiting() {
+            // 文字欄に置いたままだと、日本語入力が押したキーを先に受け取る。
+            r.surrender_focus();
+        } else if self.focus || up || down || enter || ctx.memory(|m| m.focused().is_none()) {
             r.request_focus();
             self.focus = false;
         }
         let query = self.command.trim().to_lowercase();
+        let additions = match &mut self.doc {
+            Some(d) if !query.is_empty() && d.state.motion.open => motion::additions(d),
+            _ => Vec::new(),
+        };
         let mut list = Vec::new();
         let mut add = |act: Action, name: &str, key: &str, aliases: &str| {
+            let id = match act {
+                New => Some("new"),
+                Solo => Some("solo"),
+                Fit => Some("fit"),
+                Bound(i, _) => Some(self.bindings.rows()[i].id.as_str()),
+                _ => None,
+            };
             if format!("{name} {key} {aliases}")
                 .to_lowercase()
                 .contains(&query)
+                || id.is_some() && id == self.bindings.pinned.as_deref()
             {
-                list.push((act, name.to_owned(), key.to_owned()));
+                let enabled = match (act, id, &self.doc) {
+                    (Restore, _, Some(d)) => !d.waiting(),
+                    (_, Some("undo"), Some(d)) => d.can_undo(),
+                    (_, Some("redo"), Some(d)) => d.editor.can_redo(),
+                    _ => true,
+                };
+                list.push((
+                    act,
+                    name.to_owned(),
+                    key.to_owned(),
+                    id.map(str::to_owned),
+                    enabled,
+                ));
             }
         };
         add(
@@ -99,6 +195,14 @@ impl Studio {
                     );
                 }
             }
+        }
+        for (id, field, label) in additions {
+            add(
+                AddMotion(id, field),
+                &format!("{label}にキーを追加"),
+                "",
+                "動きを追加",
+            );
         }
         if let Some(d) = &self.doc {
             add(
@@ -225,6 +329,7 @@ impl Studio {
             }
             add(PlacePhoto, "画像を配置", "", "写真");
             add(Past, "前の形", "", "履歴 戻す");
+            add(Compare, "案を比べる", "", "見比べ 変えた所");
             let mut scopes = d.scopes(&ctx);
             // 検索結果にマウスを移しても、開いた場所の操作を選ぶ。
             scopes.retain(|&scope| scope != "graph");
@@ -234,9 +339,9 @@ impl Studio {
             }
             for (index, row) in self.bindings.rows().iter().enumerate() {
                 let id = row.id.as_str();
-                if matches!(id, "new" | "commands" | "solo" | "fit")
-                    || id == "undo" && !d.can_undo()
-                    || id == "redo" && !d.editor.can_redo()
+                if matches!(id, "compare.menu" | "compare.overlay")
+                    && !d.state.compare.has_variant()
+                    || matches!(id, "new" | "commands" | "solo" | "fit")
                     || id == "paste" && !graph && !scopes.contains(&"clipboard")
                     || graph && !d.state.nodes.available(id)
                     || !graph
@@ -260,6 +365,8 @@ impl Studio {
                     "{id} {} {}",
                     row.words.join(" "),
                     match id {
+                        "compare.menu" => "捨てる 印を付ける 写しを作る 案の名前を変更",
+                        "references.add" => "画像・動画・曲を選ぶ",
                         "undo" => "取消 戻る",
                         "redo" => "やり直し",
                         _ => "",
@@ -357,38 +464,52 @@ impl Studio {
         if up {
             self.choice = (self.choice + list.len() - 1) % list.len();
         }
-        let mut execute = enter.then_some(list[self.choice].0);
+        if std::mem::take(&mut self.bindings.reselect)
+            && let Some(id) = &self.bindings.pinned
+            && !up
+            && !down
+            && let Some(idx) = list.iter().position(|row| row.3.as_ref() == Some(id))
+        {
+            self.choice = idx;
+        }
+        let mut execute = None;
         let height = (ctx.content_rect().height() - 164.).clamp(80., 390.);
         ScrollArea::vertical().max_height(height).show(ui, |ui| {
-            for (idx, (act, name, key)) in list.into_iter().enumerate() {
-                let enabled = !matches!(act, Restore) || !self.doc.as_ref().unwrap().waiting();
-                let row = Button::selectable(idx == self.choice, &name)
-                    .right_text(&key)
-                    .min_size(vec2(ui.available_width(), 0.))
-                    .truncate();
-                let hit = ui
-                    .add_enabled(enabled, row)
-                    .on_hover_text(format!("{name}  {key}").trim_end());
-                // 左右に分けた操作名とキーを、読み上げでは一つの名前にする。
-                ctx.accesskit_node_builder(hit.id, |node| {
-                    node.set_label(if key.is_empty() {
-                        name
-                    } else {
-                        format!("{name}    {key}")
-                    });
-                });
-                if idx == self.choice && (up || down || r.changed()) {
-                    hit.scroll_to_me(None);
-                }
-                if hit.clicked() {
-                    execute = Some(act);
-                }
+            for (idx, (act, name, key, id, enabled)) in list.into_iter().enumerate() {
+                let selected = idx == self.choice;
+                ui.allocate_ui_with_layout(
+                    vec2(ui.available_width(), ui.spacing().interact_size.y),
+                    Layout::right_to_left(Align::Min),
+                    |ui| {
+                        if let Some(id) = &id {
+                            self.key_button(ui, id, idx, f2 && selected);
+                        }
+                        let row = Button::selectable(idx == self.choice, &name)
+                            .right_text("") // 名前を左に寄せる。
+                            .min_size(vec2(ui.available_width().max(0.), 0.))
+                            .truncate();
+                        let hit = ui
+                            .add_enabled(enabled, row)
+                            .on_hover_text(format!("{name}  {key}").trim_end());
+                        // 左右に分けた操作名とキーを、読み上げでは一つの名前にする。
+                        ctx.accesskit_node_builder(hit.id, |node| {
+                            node.set_label(if key.is_empty() {
+                                name
+                            } else {
+                                format!("{name}    {key}")
+                            });
+                        });
+                        if selected && (up || down || r.changed() || f2) {
+                            hit.scroll_to_me(None);
+                        }
+                        if enabled && (hit.clicked() || selected && enter) {
+                            execute = Some(act);
+                        }
+                    },
+                );
             }
         });
         let Some(action) = execute else { return };
-        if matches!(action, Restore) && self.doc.as_ref().unwrap().waiting() {
-            return;
-        }
         self.dialog = None;
         match action {
             New => self.leave(Exit::New),
@@ -418,6 +539,7 @@ impl Studio {
                         }
                     }
                     Past => d.visit("past"),
+                    Compare => d.visit("compare"),
                     Solo => d.solo = !d.solo,
                     Fit => d.fit_view(),
                     Reset => d.reset(),
@@ -450,6 +572,7 @@ impl Studio {
                     Delete => d.edit(Edit::Delete),
                     Toggle => d.toggle(d.editor.project().workspace.selected),
                     Move(up) => d.move_selected(up),
+                    AddMotion(id, field) => motion::add_motion(d, id.at(field)),
                     _ => unreachable!(),
                 }
             }

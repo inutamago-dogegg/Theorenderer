@@ -361,6 +361,63 @@ fn composition_keeps_command_choice_and_dialog() {
     h.event(Event::Ime(ImeEvent::Commit("か".into())));
     h.run_steps(2);
     assert!(h.state().command.contains('か'));
+    key(&mut h, Key::Escape);
+    ctrl(&mut h, Key::K);
+    h.event(Event::Text("元に戻す".into()));
+    h.run_steps(3);
+    key(&mut h, Key::Enter);
+    assert_eq!(h.state().dialog, Some(Dialog::Commands));
+    assert_eq!(h.state().command, "元に戻す");
+}
+
+#[test]
+fn change_command_key_in_search() {
+    let mut h = ready();
+    ctrl(&mut h, Key::K);
+    h.event(Event::Text("作品だけを表示".into()));
+    h.run_steps(4);
+    click(&mut h, "Tab");
+    key(&mut h, Key::Escape);
+    assert_eq!(h.state().dialog, Some(Dialog::Commands));
+    click(&mut h, "Tab");
+    key(&mut h, Key::F8);
+    h.get_by_label("作品だけを表示    F8");
+    assert_eq!(h.state().command, "作品だけを表示");
+    key(&mut h, Key::Escape);
+    key(&mut h, Key::Tab);
+    assert!(!doc(&h).solo);
+    key(&mut h, Key::F8);
+    assert!(doc(&h).solo);
+}
+
+#[test]
+fn replace_and_reset_command_key() {
+    let mut h = ready();
+    ctrl(&mut h, Key::K);
+    h.event(Event::Text("消しゴム".into()));
+    h.run_steps(4);
+    key(&mut h, Key::F2);
+    key(&mut h, Key::Tab);
+    h.get_by_label("Tab　「作品だけを表示」");
+    let label = |h: &H, id: &str| {
+        h.state()
+            .bindings
+            .rows()
+            .iter()
+            .find(|r| r.id == id)
+            .unwrap()
+            .keys
+            .first()
+            .map(|k| k.label.clone())
+    };
+    assert_eq!(label(&h, "eraser").as_deref(), Some("E"));
+    assert_eq!(label(&h, "solo").as_deref(), Some("Tab"));
+    click(&mut h, "置き換える");
+    assert_eq!(label(&h, "eraser").as_deref(), Some("Tab"));
+    assert_eq!(label(&h, "solo"), None);
+    click(&mut h, "Tab");
+    click(&mut h, "初めのキーに戻す");
+    h.get_by_label("消しゴム    E");
 }
 
 #[test]

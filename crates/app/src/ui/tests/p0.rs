@@ -34,7 +34,7 @@ fn management_create_and_missing() {
     h.run_steps(4);
     assert!(h.state().error.contains("見つかりません"));
     h.state_mut().picker.answers.push_back(Some(new.clone()));
-    click(&mut h, "「あさ」の場所を指定し直す");
+    click(&mut h, "場所を選ぶ");
     assert_eq!(h.state().recent.len(), 1);
     assert_eq!(doc(&h).path, new);
 }
@@ -232,6 +232,18 @@ fn switch_and_create_resume() {
     h.state_mut().new_dialog();
     assert_eq!((h.state().width, h.state().height), (640, 360));
 }
+#[test]
+fn switching_screens_finishes_the_stroke_on_its_original_layer() {
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.editor.begin([160., 100.]).unwrap();
+    d.painting = true;
+    d.visit("compare");
+    assert_eq!(d.editor.project().layers()[0].pixel(160, 100)[3], 255);
+    d.history(true);
+    assert_eq!(d.editor.project().layers()[0].pixel(160, 100)[3], 0);
+}
+
 #[test]
 fn quit_drains_old_writes_and_last_stroke() {
     let mut h = ready();
@@ -508,7 +520,8 @@ fn shots() {
             }
             if name == "empty" {
                 let heading = h.get_by_label("最近開いた作品").rect().left();
-                let empty = h.get_by_label("最近開いた作品はありません").rect().left();
+                assert!(h.query_by_label("最近開いた作品はありません").is_none());
+                let empty = h.get_by_label("新しい作品").rect().left();
                 assert_eq!(heading, empty);
                 println!("scale={scale} heading={heading} empty={empty}");
             }
@@ -628,6 +641,32 @@ fn dock_and_session() {
     assert!(doc(&h).hand);
     assert!(doc(&h).dock.find_tab(&doc::Tab::Tools).is_none());
 }
+#[test]
+fn ime_commit_arriving_with_close_is_in_the_reopened_layer_name() {
+    let mut h = ready();
+    rename_first(&mut h);
+    let path = doc(&h).path.clone();
+    h.event(Event::Ime(ImeEvent::Preedit {
+        text: "そら".into(),
+        active_range_chars: None,
+    }));
+    h.step();
+    h.event(Event::Ime(ImeEvent::Commit("空".into())));
+    h.input_mut()
+        .viewports
+        .get_mut(&ViewportId::ROOT)
+        .unwrap()
+        .events
+        .push(ViewportEvent::Close);
+    h.step();
+    wait(&mut h, |s| s.quit);
+    assert!(
+        storage::resume(&path).unwrap().project.layers()[0]
+            .name
+            .contains('空')
+    );
+}
+
 #[test]
 fn text_field_and_window_close() {
     let mut h = ready();
@@ -951,8 +990,9 @@ fn review_cards() {
             let mut bytes = 0;
             for (_, id) in &ids {
                 let t = renderer.texture(id).unwrap().texture.as_ref().unwrap();
-                assert_eq!(t.width(), (254. * scale) as u32);
-                assert_eq!(t.height(), (142.875 * scale).ceil() as u32);
+                let width = (Studio::GRID_WIDTH - 3. * Studio::CARD_GAP - Studio::GRID_INSET) / 4.;
+                assert_eq!(t.width(), (width * scale).ceil() as u32);
+                assert_eq!(t.height(), (width * 9. / 16. * scale).ceil() as u32);
                 bytes += t.width() * t.height() * 4;
             }
             println!(
@@ -961,6 +1001,7 @@ fn review_cards() {
                 ids.iter().map(|v| v.0).collect::<Vec<_>>()
             );
             assert!(!ids.is_empty() && ids.len() <= 20);
+            assert!(bytes <= 16 * 1024 * 1024);
             if n == 0 {
                 assert_eq!(ids[0].0, 0);
                 first = Some(ids[0].1);
@@ -1229,26 +1270,59 @@ fn layer_drag_and_history() {
 #[test]
 fn layer_edge_scroll() {
     let mut h = ready();
+    h.set_size(vec2(1280., 600.));
+    h.step();
     for _ in 0..10 {
         click(&mut h, "新しい層の種類");
         click(&mut h, "レイヤーを追加");
     }
-    h.run_steps(12);
+    let rows = doc(&h).layer_rows_rect;
     let a = h.get_by_label("レイヤー11").rect().center();
-    let b = pos2(a.x, 758.);
+    assert!(rows.contains(a));
+    let b = pos2(a.x, rows.bottom() - 2.);
+    assert!(h.get_by_label("レイヤー1").rect().center().y > b.y);
     h.hover_at(a);
     h.step();
     h.drag_at(a);
     h.step();
     h.hover_at(b);
-    h.run_steps(46);
+    let start = Instant::now();
+    while h.get_by_label("レイヤー1").rect().center().y > b.y {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "最下行まで送れない"
+        );
+        h.step();
+    }
     h.drop_at(b);
-    h.run_steps(4);
-    println!("drag {:?} {:?} index {}", a, b, doc(&h).selected_index());
+    h.step();
     assert_eq!(doc(&h).editor.project().layers()[0].id, 11);
     ctrl(&mut h, Key::Z);
     assert_eq!(doc(&h).editor.project().layers()[10].id, 11);
 }
+#[test]
+fn layer_name_survives_a_visibility_change_before_confirming() {
+    let mut h = ready();
+    rename_first(&mut h);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.step();
+    h.event(Event::Text("遠景".into()));
+    h.step();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let id = d.editor.project().workspace.selected;
+    d.toggle(id);
+    d.add_layer();
+    let original = d
+        .editor
+        .project()
+        .layers()
+        .iter()
+        .find(|l| l.id == id)
+        .unwrap();
+    assert_eq!(original.name, "遠景");
+    assert!(!original.visible);
+}
+
 #[test]
 fn recovery_keeps_layer_name_editable_until_enter() {
     let mut h = ready();
@@ -1421,7 +1495,7 @@ fn pick_and_recent_colors() {
         doc(&h).editor.project().workspace.colors,
         [[255, 0, 0], [0, 0, 255]]
     );
-    click(&mut h, "#0000FF を描画色にする");
+    scroll_click(&mut h, "#0000FF を描画色にする");
     assert_eq!(doc(&h).editor.project().workspace.brush.color, [0, 0, 255]);
     let p = Project::new("透明".into(), 320, 200).unwrap();
     h.state_mut().doc.as_mut().unwrap().editor = Editor::new(p);
@@ -1496,6 +1570,25 @@ fn new_enter_and_number() {
     stroke(&mut h);
     assert!(doc(&h).editor.can_undo());
 }
+#[test]
+fn enter_confirms_width_without_creating_project() {
+    let base = root();
+    let mut h = harness(&base);
+    form(&mut h);
+    for _ in 0..8 {
+        key(&mut h, Key::Tab);
+    }
+    assert!(h.query_all_by_label("幅（px）").any(|n| n.is_focused()));
+    enter_text(&mut h, "320");
+    key(&mut h, Key::Enter);
+    assert_eq!(h.state().width, 320);
+    assert_eq!(h.state().dialog, Some(Dialog::New));
+    assert!(h.state().creating.is_none() && h.state().doc.is_none());
+    click(&mut h, "「作品1」を作成");
+    wait(&mut h, |s| s.doc.is_some());
+    assert_eq!(doc(&h).editor.project().size().0, 320);
+}
+
 #[test]
 fn new_locations() {
     let base = root();
@@ -1786,10 +1879,11 @@ fn audit_band() {
             let opacity: Vec<_> = h.query_all_by_label("不透明度").map(|n| n.rect()).collect();
             let in_band = opacity.iter().filter(|r| r.bottom() < 90.).count();
             assert_eq!(in_band, usize::from(key_code != Key::H));
-            assert_eq!(opacity.len(), in_band);
+            // もう一つは、レイヤーの一覧にある不透明度。
+            assert_eq!(opacity.len(), in_band + 1);
             let layer_labels = h
-                .query_all_by_label("レイヤーの不透明度")
-                .filter(|n| n.accesskit_node().role() == accesskit::Role::Label)
+                .query_all_by_role(accesskit::Role::Slider)
+                .filter(|n| n.accesskit_node().label().as_deref() == Some("レイヤーの不透明度"))
                 .map(|n| n.rect())
                 .collect::<Vec<_>>();
             assert_eq!(layer_labels.len(), 1);
@@ -1807,7 +1901,7 @@ fn audit_band() {
                     for r in sliders {
                         let rect = r.rect();
                         assert!(
-                            rect.left() > positions[2].right()
+                            rect.left() > positions[1].right()
                                 && rect.right() <= 1280. / scale
                                 && rect.bottom() < 90.,
                             "{rect:?}"
@@ -1954,7 +2048,8 @@ fn audit_names_and_status() {
     ctrl(&mut h, Key::S);
     idle(&mut h);
     let label = doc(&h).restore_label();
-    assert!(label.contains(&date()[..10]));
+    assert!(doc(&h).saved_at.contains(&date()[..10]));
+    assert_eq!(label, "保存した時点に戻す");
     stroke(&mut h);
     assert!(h.query_by_label(&label).is_none());
     click(&mut h, "試験");

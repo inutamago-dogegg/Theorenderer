@@ -2,8 +2,8 @@ use super::*;
 use crate::ui::widgets::Choices as _;
 use theo_core::Frame;
 const W: f32 = 184.;
-const BLUE: Color32 = Color32::from_rgb(99, 196, 255);
-const RED: Color32 = Color32::from_rgb(255, 152, 117);
+const BLUE: Color32 = Color32::from_rgb(32, 104, 154);
+const RED: Color32 = Color32::from_rgb(117, 78, 146);
 fn tint(color: bool) -> Color32 {
     if color { RED } else { BLUE }
 }
@@ -13,7 +13,7 @@ fn label(p: &Painter, at: Pos2, text: impl ToString, z: f32) {
         Align2::LEFT_CENTER,
         text,
         FontId::proportional(13. * z),
-        Color32::WHITE,
+        crate::ui::DARK,
     );
 }
 fn value(v: &V) -> String {
@@ -173,11 +173,11 @@ fn search(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame, origin: P
             }
         }
         // すでに置いた計算は動かさず、空いている左側に新しい式を置く。
-        let size = vec2(W, 57. + sp.3.len() as f32 * 24.);
+        let size = vec2(W, 57. + sp.3.len() as f32 * 30.);
         let mut occupied: Vec<_> = ch.p.items(K::Node)
             .filter(|i| i.stage == Some(ch.stage) && purpose::of_node(i) == s.purpose)
             .filter(|i| !matches!(i.values.get("op"), Some(V::Choice(k)) if k == "array" || k == "adjust"))
-            .map(|i| Rect::from_min_size(pos(i), vec2(W, 57. + spec(i).3.len() as f32 * 24.)))
+            .map(|i| Rect::from_min_size(pos(i), vec2(W, 57. + spec(i).3.len() as f32 * 30.)))
             .collect();
         occupied.sort_by(|a, b| b.min.x.total_cmp(&a.min.x));
         for r in occupied {
@@ -466,7 +466,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
     let bg = ui.allocate_rect(rect, Sense::click_and_drag());
     ui.set_clip_rect(rect.intersect(ui.clip_rect()));
     let p = ui.painter_at(rect);
-    p.rect_filled(rect, 5., Color32::from_rgb(24, 31, 43));
+    p.rect_filled(rect, 5., ui.visuals().panel_fill);
     let pointer = ui
         .input(|i| i.pointer.interact_pos())
         .unwrap_or(rect.center());
@@ -509,7 +509,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
             focus: true,
         })
     }
-    let size = |i: &Item| vec2(W, 57. + spec(i).3.len() as f32 * 24.);
+    let size = |i: &Item| vec2(W, 57. + spec(i).3.len() as f32 * 30.);
     let end = |j: usize| pos2(295., j as f32 * 96.);
     if s.fit {
         let mut bounds = Rect::NOTHING;
@@ -572,7 +572,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
                 ports.insert(
                     i.id.at(k),
                     (
-                        r.min + vec2(0., 44. + 24. * j as f32) * z,
+                        r.min + vec2(0., 44. + 30. * j as f32) * z,
                         false,
                         matches!(k, "color" | "end"),
                     ),
@@ -594,8 +594,8 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
     for (mut name, (r, ids)) in groups {
         let mut r = r.expand(10. * z);
         r.min.y -= 26. * z;
-        p.rect_filled(r, 6., Color32::from_rgb(42, 61, 79));
-        if z > 0.6
+        p.rect_filled(r, 6., ui.visuals().extreme_bg_color);
+        if 26. * z >= 22.
             && ui
                 .place(
                     Rect::from_min_size(r.min, vec2(160., 22.)),
@@ -618,7 +618,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
                 u,
                 v,
                 if s.selected_wire == Some(*wire) {
-                    Color32::WHITE
+                    crate::ui::DARK
                 } else {
                     tint(c)
                 },
@@ -652,7 +652,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
                 && (1..20).any(|j| r.contains(path.sample(j as f32 / 20.)))
             {
                 insert = Some((a.clone(), id.at(k), b.clone()));
-                line(&p, u, v, Color32::WHITE);
+                line(&p, u, v, crate::ui::DARK);
             } else {
                 p.add(path);
             }
@@ -670,9 +670,9 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
             hit = Some(id)
         }
         let selected = s.selected.contains(&id);
-        p.rect_filled(r, 6., Color32::from_rgb(49, 61, 79));
+        p.rect_filled(r, 6., ui.visuals().extreme_bg_color);
         if selected {
-            p.rect_stroke(r, 6., Stroke::new(1.5, BLUE), StrokeKind::Outside);
+            p.rect_stroke(r, 6., Stroke::new(1.5, crate::ui::RED), StrokeKind::Outside);
         }
         if z < 0.25 {
             continue;
@@ -700,7 +700,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
         label(&p, r.left_bottom() + vec2(56., -13.) * z, sp.2, z * 0.82);
         for (j, &k) in sp.3.iter().enumerate() {
             let a = id.at(k);
-            let point = r.min + vec2(12., 44. + 24. * j as f32) * z;
+            let point = r.min + vec2(12., 44. + 30. * j as f32) * z;
             let Some(v) = f.values.get(&a) else { continue };
             let name = match (sp.0, k) {
                 ("coordinate", "input") => wires
@@ -723,7 +723,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
                 label(&p, at, format!("{:.2} 秒", f.time.seconds()), z);
                 continue;
             }
-            if wires.contains_key(&a) || z < 0.54 {
+            if wires.contains_key(&a) || 30. * z < ui.spacing().interact_size.y.max(21.) + 2. {
                 label(&p, at, value(&v.value), z);
                 continue;
             }
@@ -770,7 +770,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
         if !rect.intersects(r) {
             continue;
         }
-        p.rect_filled(r, 6., Color32::from_rgb(42, 78, 79));
+        p.rect_filled(r, 6., ui.visuals().extreme_bg_color);
         let name = match project.read_value(&a.0.at("name")) {
             Ok(V::Text(t)) => t,
             _ => String::new(),

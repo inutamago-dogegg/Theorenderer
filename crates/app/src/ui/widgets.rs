@@ -30,7 +30,7 @@ pub(super) fn theme(v: &mut Visuals) {
     let ink = gray(25, 252);
     v.override_text_color = None;
     v.button_frame = true;
-    v.disabled_alpha = 0.80;
+    v.disabled_alpha = 0.90;
     v.weak_text_color = Some(gray(66, 205));
     v.widgets.noninteractive.fg_stroke.color = gray(54, 222);
     v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
@@ -63,7 +63,9 @@ pub(super) fn dark(ui: &mut Ui) {
 const PRIMARY: Color32 = Color32::from_gray(68);
 
 pub(super) fn primary_button(name: &str) -> Button<'_> {
-    Button::new(RichText::new(name).color(Color32::WHITE)).fill(PRIMARY)
+    Button::new(RichText::new(name).color(Color32::WHITE))
+        .frame(true)
+        .fill(PRIMARY)
 }
 
 pub(super) fn number<'a>(name: impl Into<String>, value: DragValue<'a>) -> impl Widget + 'a {
@@ -198,6 +200,10 @@ fn distinguish_values_actions_and_choices_on_both_surfaces() {
                         );
                         readable(v.selection.stroke.color, v.selection.bg_fill);
                         readable(Color32::WHITE, PRIMARY);
+                        readable(
+                            PRIMARY.lerp_to_gamma(Color32::WHITE, v.disabled_alpha),
+                            surface.lerp_to_gamma(PRIMARY, v.disabled_alpha),
+                        );
                         readable(surface.lerp_to_gamma(ink, v.disabled_alpha), surface);
                         ui.set_min_width(440.);
                         ui.horizontal(|ui| {
@@ -215,6 +221,7 @@ fn distinguish_values_actions_and_choices_on_both_surfaces() {
                             let _ = ui.button("先頭に追加");
                             ui.add_enabled(false, Button::new("末尾を減らす"));
                             ui.add(primary_button("書き出す"));
+                            ui.add_enabled(false, primary_button("書き出す"));
                         });
                     });
             }

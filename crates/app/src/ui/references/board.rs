@@ -33,7 +33,7 @@ pub(super) fn swatch(d: &mut Doc, ui: &mut Ui, c: [f64; 4]) {
         });
     }
 }
-pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
+pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui, below: bool) {
     media::update(d, s, i, ui);
     let mut record = false;
     ui.horizontal_wrapped(|ui| {
@@ -54,11 +54,43 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
         .response
         .on_hover_text("ドラッグで囲む　クリックで色を拾う　ホイールで拡大　右ドラッグで移動");
         ui.separator();
-        record = super::record_button(
-            ui,
-            &mut s.writing,
-            s.draft != Draft::default() || s.study.showing_results(),
-        );
+        ui.toggle_value(&mut s.writing, "言葉を添える");
+        if !s.writing {
+            s.cancel_composition();
+        }
+        let changed = s
+            .draft
+            .source
+            .and_then(|id| d.editor.project().item(id).ok())
+            .is_some_and(|n| {
+                let original = Draft::from_note(n);
+                original.points != s.draft.points
+                    || original.start != s.draft.start
+                    || original.end != s.draft.end
+            });
+        let label = if s.retry_note {
+            Some("記録を再試行")
+        } else if changed && s.drag.is_none() {
+            Some("範囲を更新")
+        } else if s.study.showing_results() {
+            Some("測った値を残す")
+        } else if s.draft.source.is_none() {
+            Some(if s.draft.color.is_some() {
+                "色を残す"
+            } else if s.draft.start.is_some() {
+                "時間を残す"
+            } else {
+                "全体を残す"
+            })
+        } else {
+            None
+        };
+        if let Some(label) = label {
+            let button = ui.button(label);
+            #[cfg(feature = "replay")]
+            replay::mark(label, &button);
+            record = button.clicked();
+        }
         ui.separator();
         study::actions(s, ui);
         ui.menu_button("資料の情報", |ui| {
@@ -79,8 +111,13 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
     });
     study::controls(d, s, i, ui);
     // コマや範囲の変更で古くなった測定値を除いてから記録する。
-    if record {
-        save(d, s, i);
+    if record && s.composing.is_none() {
+        let whole = s.draft == Draft::default() && !s.study.showing_results();
+        let measured = s.study.showing_results();
+        save(d, s, i, measured);
+        if whole && !s.retry_note {
+            s.draft = Draft::default();
+        }
     }
     let Some(f) = &s.frame else {
         if s.request.is_some() {
@@ -91,20 +128,20 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
         media::original(d, s, i, ui);
         return;
     };
-    // 前の描画で折り返した最後の色まで確保し、以降のグラフはスクロールで見る。
-    let palette_height = s.study.palette_height;
-    let reserve = 10.
-        + if s.writing { 148. } else { 0. }
-        + if f.duration > 0. { 96. } else { 0. }
-        + if s.study.showing_results() {
-            palette_height.max(if f.duration > 0. { 164. } else { 140. })
-        } else {
-            0.
-        };
+    let reserve =
+        if s.writing && below { 178. } else { 10. } + if f.duration > 0. { 124. } else { 0. };
+    if s.compare == 2 {
+        ui.horizontal(|ui| {
+            ui.toggle_value(&mut s.hide_overlay, "資料を隠す");
+            ui.add(Slider::new(s.opacity.get_or_insert(135), 0..=255).text("濃さ"));
+        });
+    }
+    let mut outline = None;
+    let mut picked = false;
     let (area, res) = ui.allocate_exact_size(
         vec2(
             ui.available_width(),
-            (ui.available_height() - reserve).max(136.),
+            (ui.available_height() - reserve).max(80.),
         ),
         Sense::click_and_drag(),
     );
@@ -124,6 +161,9 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
         let (w, h) = d.editor.project().size();
         let work = fit(right, vec2(w as f32, h as f32));
         painter.image(id, work, uv, Color32::WHITE);
+        if s.compare == 2 {
+            outline = Some(work);
+        }
         if s.compare == 1 {
             s.study.work_overlay(&painter, work);
             if res.clicked()
@@ -155,18 +195,41 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
         r,
         uv,
         if s.compare == 2 {
-            Color32::from_white_alpha(135)
+            Color32::from_white_alpha(if s.hide_overlay {
+                0
+            } else {
+                s.opacity.unwrap_or(135)
+            })
         } else {
             Color32::WHITE
         },
     );
-    s.study.overlay(&p, r);
+    if s.compare != 2 || !s.hide_overlay {
+        s.study.overlay(&p, r);
+    }
+    if let Some(work) = outline {
+        painter.rect_stroke(work, 0., (1., Color32::WHITE), StrokeKind::Inside);
+        painter.text(
+            work.left_top(),
+            Align2::LEFT_TOP,
+            "作品",
+            FontId::proportional(13.),
+            Color32::WHITE,
+        );
+    }
+    #[cfg(test)]
+    {
+        s.picture_rect = Some(r.intersect(left));
+    }
     if !s.study.mirrored()
         && let Some(pos) = res.interact_pointer_pos()
     {
         if res.clicked() && left.contains(pos) && r.contains(pos) {
+            picked = s.draft.source.is_some();
             let pt = xy(r, pos);
-            s.draft.points = vec![pt];
+            if s.draft.points.len() < 2 {
+                s.draft.points = vec![pt];
+            }
             let (w, h) = f.pixels.dimensions();
             let col = f.pixels.get_pixel(
                 ((pt[0] * w as f64) as u32).min(w - 1),
@@ -191,9 +254,8 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
             s.draft.points.push(xy(r, pos));
         }
     }
-    if !ui.input(|i| i.pointer.primary_down()) && s.drag.take().is_some() {
-        s.writing = true;
-    }
+    let enclosed = !ui.input(|i| i.pointer.primary_down())
+        && finish_drag(&mut s.drag, &mut s.draft, s.link.is_some(), r);
     let mut points: Vec<_> = s
         .draft
         .points
@@ -257,10 +319,29 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
                 s.draft.end = Some(f.time)
             }
         });
-        let (line, t) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 22.), Sense::click_and_drag());
+        let (line, t) = ui.allocate_exact_size(
+            vec2(
+                ui.available_width(),
+                if s.study.bars().is_empty() { 22. } else { 58. },
+            ),
+            Sense::click_and_drag(),
+        );
         let x = |v: f64| line.left() + line.width() * (v / f.duration) as f32;
-        let y = line.center().y;
+        let y = line.bottom() - 11.;
+        let bars = s.study.bars();
+        let max = bars.iter().map(|b| b.1).fold(0.1, f64::max);
+        for &([a, b], value) in bars {
+            ui.painter().rect_filled(
+                Rect::from_two_pos(
+                    pos2(x(a), y - 6.),
+                    pos2(x(b), y - 6. - 34. * (value / max) as f32),
+                ),
+                0.,
+                Color32::LIGHT_GRAY,
+            );
+        }
+        ui.painter()
+            .vline(x(f.time), line.y_range(), (1., Color32::WHITE));
         ui.painter().hline(line.x_range(), y, (3., DARK));
         ui.painter().line_segment(
             [
@@ -278,14 +359,61 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
             s.at = xy(line, pos)[0] * f.duration;
         }
     }
-    ScrollArea::vertical()
-        .id_salt("results")
-        .max_height(palette_height.max(154.))
-        .show(ui, |ui| study::results(d, s, ui));
-    if palette_height != s.study.palette_height {
+    if picked {
+        save(d, s, i, false);
+    }
+    if enclosed {
+        s.word_session += 1;
+        s.play = false;
+        s.study.enclosed();
+        s.writing = true;
+        save(d, s, i, false);
         ui.ctx().request_repaint();
     }
     if !text(i, "path").is_empty() && !Path::new(text(i, "path")).is_file() {
-        ui.label("原本が見つかりません。写しと記録は残っています。");
+        ui.label("原本を開けません。資料の情報");
+    }
+}
+
+// 離すまで元の記録を退避し、Esc ならそのまま戻せるようにする。
+fn finish_drag(drag: &mut Option<Draft>, draft: &mut Draft, linking: bool, r: Rect) -> bool {
+    let Some(old) = drag.take() else { return false };
+    if draft.points.len() < 2 {
+        *draft = old;
+        return false;
+    }
+    if old.source.is_some() && (linking || !inside(&old.points, draft.points[0], r)) {
+        *draft = Draft {
+            points: std::mem::take(&mut draft.points),
+            ..Default::default()
+        };
+    }
+    true
+}
+fn inside(points: &[[f64; 2]], start: [f64; 2], r: Rect) -> bool {
+    let pixel = |a: &[f64; 2]| r.min + r.size() * vec2(a[0] as f32, a[1] as f32);
+    let p = pixel(&start);
+    match points {
+        [] => true,
+        [a] => pixel(a).distance(p) <= 6.,
+        [a, b] => Rect::from_two_pos(pixel(a), pixel(b))
+            .expand(5.)
+            .contains(p),
+        _ => {
+            let mut a = pixel(points.last().unwrap());
+            let mut hit = false;
+            for b in points.iter().map(pixel) {
+                let edge = b - a;
+                let t = ((p - a).dot(edge) / edge.length_sq().max(f32::EPSILON)).clamp(0., 1.);
+                if (a + edge * t).distance(p) <= 5. {
+                    return true;
+                }
+                if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) * edge.x / edge.y {
+                    hit = !hit;
+                }
+                a = b;
+            }
+            hit
+        }
     }
 }

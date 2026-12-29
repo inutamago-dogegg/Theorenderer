@@ -255,8 +255,10 @@ impl Doc {
             painter.line_segment(seg, Stroke::new(2.5, Color32::BLACK));
             painter.line_segment(seg, Stroke::new(1., WHITE));
         };
-        for &[x, y] in &a.outline {
-            line(x, y);
+        if !(self.state.compare.ask.open && self.state.compare.ask.whole) {
+            for &[x, y] in &a.outline {
+                line(x, y);
+            }
         }
         if self.state.drawing.mode != "囲む" {
             return false;

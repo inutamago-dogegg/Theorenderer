@@ -238,6 +238,7 @@ impl Doc {
             .auto_shrink([false, false])
             .min_scrolled_height(0.)
             .max_height(height);
+        let viewport = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height));
         let _rows = rows.show(ui, |ui| {
             let n = self.editor.project().layers().len();
             let top = ui.cursor().top();
@@ -484,7 +485,7 @@ impl Doc {
                 && src < n
                 && let Some(pos) = ui.input(|i| i.pointer.interact_pos())
             {
-                let clip = ui.clip_rect();
+                let clip = ui.clip_rect().intersect(viewport);
                 if clip.height() < 3. {
                     self.drag_layer = None;
                     return;
@@ -504,16 +505,17 @@ impl Doc {
                 ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
                 if ui.input(|i| i.pointer.primary_released()) {
                     self.drag_layer = None;
-                    if clip.expand(4.).contains(pos) && pos.y <= boundaries[n] + 4. && src != dest {
+                    if clip.expand(4.).contains(pos) && src != dest {
                         select = Some(self.editor.project().layers()[src].id);
                         edit = Some(Edit::Move(dest));
                     }
                 } else if !ui.input(|i| i.pointer.primary_down()) {
                     self.drag_layer = None;
                 } else {
-                    let dy = if pos.y < clip.top() + 19. {
+                    let edge = row_h.min(clip.height() * 0.5);
+                    let dy = if pos.y < clip.top() + edge {
                         10.
-                    } else if pos.y > clip.bottom() - 19. {
+                    } else if pos.y > clip.bottom() - edge {
                         -10.
                     } else {
                         0.
@@ -559,6 +561,7 @@ impl Doc {
                 hit.context_menu(|ui| self.layer_actions(ui));
             }
             if let Some(name) = rename {
+                self.rename_target = self.editor.project().workspace.selected;
                 self.rename = name;
                 self.renaming = true;
                 self.focus_name = true;
@@ -575,7 +578,7 @@ impl Doc {
                 self.new_paint_layer(false);
             }
             let add = ui
-                .button("▾")
+                .small_button("▼")
                 .accessible_name("新しい層の種類")
                 .on_hover_text("新しい層の種類");
             #[cfg(feature = "replay")]
