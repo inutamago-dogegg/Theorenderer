@@ -824,6 +824,13 @@ fn continue_with_the_new_layer_from_blank_to_export() {
             .history_thumbnail_ready()
     });
     click(&mut h, "「別の案を頼む」を閉じる");
+    // 資料の画面から開くと、前の案を閉じなくても次を頼める。
+    key(&mut h, Key::Num2);
+    click(&mut h, "AIに頼む");
+    h.get_by_label("Codex に頼む");
+    assert!(h.query_by_label("次の案を頼む").is_none());
+    click(&mut h, "「別の案を頼む」を閉じる");
+    click(&mut h, "作品に戻る");
     click(&mut h, "追加するレイヤーを選ぶ");
     click(&mut h, "レイヤーを追加");
     let second = doc(&h).selection()[0];
@@ -831,7 +838,6 @@ fn continue_with_the_new_layer_from_blank_to_export() {
     key(&mut h, Key::B);
     drawing::drag(&mut h, vec2(55., 0.), vec2(88., 0.));
     click(&mut h, "AIに頼む");
-    scroll_click(&mut h, "次の案を頼む");
     h.event(eframe::egui::Event::Text("こちらも薄く".into()));
     h.step();
     wait(&mut h, |s| {

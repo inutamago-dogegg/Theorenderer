@@ -1591,7 +1591,7 @@ impl Studio {
                         #[cfg(feature = "replay")]
                         replay::mark("AIに頼む", &ask);
                         if ask.clicked() {
-                            d.state.compare.ask.open = true;
+                            d.ask_ai();
                         }
                     }
                     d.switch_screen(ui, &REG);

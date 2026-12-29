@@ -733,7 +733,7 @@ impl Studio {
                     PlacePhoto => d.place_photo(),
                     Disconnect => d.outside.disconnect(),
                     Outside => d.outside.open = true,
-                    Ask => d.state.compare.ask.open = true,
+                    Ask => d.ask_ai(),
                     CopyProject => self.picker.start(Purpose::Copy, self.projects.clone()),
                     Folder => {
                         if let Err(e) = gallery::reveal(&d.path) {
