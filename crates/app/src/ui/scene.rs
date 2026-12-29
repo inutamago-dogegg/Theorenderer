@@ -710,11 +710,14 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                         ui.menu_button("形を差し替える", |ui| menu(d, ui, Some(*id)));
                     }
                 });
-                if id.0 == Kind::Camera && ui.button("このカメラで撮る").clicked() {
-                    d.apply_ops(vec![Op::Set(
-                        d.displayed().selected_stage().at("camera"),
-                        Value::Ref(Some(*id)),
-                    )])
+                if id.0 == Kind::Camera {
+                    let p = d.displayed();
+                    let stage = p.selected_stage();
+                    let active = p.item(stage).ok().and_then(|i| i.link("camera")) == Some(*id);
+                    if ui.selectable_label(active, "このカメラで撮る").clicked() && !active
+                    {
+                        d.apply_ops(vec![Op::Set(stage.at("camera"), Value::Ref(Some(*id)))])
+                    }
                 }
                 if id.0 == Kind::Object {
                     ui.scope(|ui| motion::panel(d, ui, *id));
