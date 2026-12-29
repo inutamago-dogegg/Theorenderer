@@ -102,6 +102,7 @@ pub(super) struct Doc {
     pub checkpoint: Project,
     pub continued: bool,
     pub failed: bool,
+    pub save_failure: Option<(Mode, String)>,
     pub conflict: bool,
     pub status: String,
     pub refresh: bool,
@@ -198,6 +199,7 @@ impl Doc {
             checkpoint: p.clone(),
             continued: recovered,
             failed: false,
+            save_failure: None,
             outside: Default::default(),
             status: String::new(),
             editor: Editor::new(p),
@@ -499,6 +501,7 @@ impl Doc {
                         || self.error == storage::clips::PENDING_MESSAGE
                     {
                         self.error.clear();
+                        self.save_failure = None;
                     }
                     if let Some(p) = checkpoint {
                         self.checkpoint = p.clone();
@@ -548,6 +551,17 @@ impl Doc {
                             }
                         )
                     };
+                    let retry = if *mode == Mode::Recovery
+                        && self
+                            .save_failure
+                            .as_ref()
+                            .is_some_and(|(m, _)| *m == Mode::Save)
+                    {
+                        Mode::Save
+                    } else {
+                        *mode
+                    };
+                    self.save_failure = Some((retry, self.error.clone()));
                     if *mode == Mode::Save && self.continued && !self.conflict {
                         self.needs_write = true
                     }
