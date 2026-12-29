@@ -144,7 +144,7 @@ fn thumbnail_requires_exact_pixel_data() {
 }
 
 impl Preview {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "replay"))]
     pub(in crate::ui) fn confirmed(&self) -> Option<bool> {
         self.ready.as_ref().map(|_| self.attach)
     }
