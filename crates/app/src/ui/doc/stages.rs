@@ -156,17 +156,9 @@ impl Doc {
                             return;
                         }
                         let name = p.stage_name(id);
-                        ui.visuals_mut().widgets.hovered.weak_bg_fill = RED.gamma_multiply(0.12);
-                        let mut button = Button::new(if active {
-                            RichText::new(&name).color(Color32::WHITE)
-                        } else {
-                            RichText::new(&name)
-                        })
-                        .truncate()
-                        .sense(Sense::click_and_drag());
-                        if active {
-                            button = button.fill(RED).selected(true);
-                        }
+                        let button = Button::selectable(active, &name)
+                            .truncate()
+                            .sense(Sense::click_and_drag());
                         let r = ui.add_sized([width, 23.], button).on_hover_text(&name);
                         if r.double_clicked() {
                             rename = true;
