@@ -79,6 +79,8 @@ pub enum Curve {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Key {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_range: Option<([f64; 2], Option<Box<Value>>)>,
     pub id: u64,
     pub target: Id,
     pub property: String,
@@ -103,6 +105,7 @@ impl Key {
             value,
             curve: Curve::Linear,
             manual: true,
+            active_range: None,
             accent: None,
             extra: Extra::new(),
         }
@@ -203,6 +206,30 @@ impl Motion {
     }
     pub(crate) fn raw_sample(&self, a: &Addr, time: Time) -> Checked<Option<(Value, Vec<u64>)>> {
         let keys = self.track(a);
+        let outside = |k: &Key| {
+            k.active_range
+                .as_ref()
+                .is_some_and(|([start, end], _)| time.seconds() < *start || time.seconds() >= *end)
+        };
+        let filtered;
+        let keys = if keys.iter().any(outside) {
+            filtered = keys
+                .iter()
+                .filter_map(|k| {
+                    if !outside(k) {
+                        return Some(k.clone());
+                    }
+                    let original = k.active_range.as_ref()?.1.as_deref()?;
+                    Some(Key {
+                        value: original.clone(),
+                        ..k.clone()
+                    })
+                })
+                .collect::<Vec<_>>();
+            filtered.as_slice()
+        } else {
+            keys
+        };
         let n = keys.partition_point(|k| k.time.compare(time).is_le());
         let Some(left) = keys.get(n.saturating_sub(1)) else {
             return Ok(None);

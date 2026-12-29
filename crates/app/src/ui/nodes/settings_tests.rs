@@ -66,7 +66,7 @@ fn letter_choices_touch_and_setting_names_start_at_the_same_edge() {
                 && (middle.center().y - align_left.center().y).abs() < 0.5
         }));
         let left = h.get_by_label("始まる順").rect().left();
-        for name in ["間隔 px", "隣との角度 °", "回転角 °"] {
+        for name in ["間隔", "隣との角度", "回転角"] {
             let x = h
                 .query_all_by_label(name)
                 .map(|n| n.rect().left())

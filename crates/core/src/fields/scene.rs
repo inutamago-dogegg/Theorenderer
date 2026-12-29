@@ -63,7 +63,7 @@ pub(super) fn fields(m: &mut Fields) {
             num(Light, "softness", "影の柔らかさ", "", 1.).range(0., 4.),
             flag(Light, "visible", "表示", true).animated(),
             num(Object, "motionClip", "動きの番号", "", 0.).range(0., 1000000.),
-            num(Object, "motionHold", "止めた姿勢", "秒", -1.),
+            num(Object, "motionHold", "止めたポーズ", "秒", -1.),
             num(Object, "motionStart", "動きの開始", "秒", 0.),
             flag(Object, "useMorph", "形の変化を使う", false),
             num(Object, "detail", "細部の量", "倍", 1.).range(0.1, 2.),
@@ -87,9 +87,10 @@ pub(super) fn fields(m: &mut Fields) {
                     "group", "sphere", "box", "plane", "cylinder", "cone", "torus", "glb", "coast",
                 ]),
             )
-            .default_value(Value::Choice("group".into())),
+            .default_value(Value::Choice("group".into()))
+            .animated(),
             field(Object, "size", "寸法", Type::Vec3).animated(),
-            text(Object, "part", "部品"),
+            text(Object, "part", "部品").animated(),
             link(Object, "model", "モデル", Asset),
             link(Binding, "object", "物体", Object),
             link(Binding, "material", "材質", Material),

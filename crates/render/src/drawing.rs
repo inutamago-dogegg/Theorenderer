@@ -2,16 +2,20 @@ use super::*;
 use theo_core::{Content, drawing::Canvas};
 use theo_core::{Kind, Layer, Pixel, Value, drawing as geo};
 pub(super) fn attached(p: &Project, l: &Layer) -> bool {
-    (matches!(l.content, Content::Raster | Content::Vector(_))
-        && scene::surface::follow::owner(p, l).is_some())
+    (matches!(l.content, Content::Vector(_))
+        && p.items(Kind::Node).any(
+            |i| matches!(i.values.get("element"),Some(Value::Element(owner,_)) if *owner==l.uid()),
+        ))
+        || (matches!(l.content, Content::Raster | Content::Vector(_))
+            && scene::surface::follow::owner(p, l).is_some())
         || l.dot_size(p.size()).is_some()
         || geo::moving(l)
         || p.items(Kind::Paint)
             .any(|i| i.link("layer") == Some(l.uid()) && i.values.contains_key("view"))
 }
-fn source(l: &Layer, w: u32, h: u32) -> Vec<Pixel> {
+fn source(frame: u64, l: &Layer, w: u32, h: u32) -> Vec<Pixel> {
     if let Content::Vector(lines) = &l.content {
-        return geo::raster(lines, w, h);
+        return geo::raster(&geo::at_frame(lines, frame), w, h);
     }
     if let Some(pixels) = l.expanded_dots((w, h)) {
         return pixels;
@@ -31,7 +35,17 @@ fn source(l: &Layer, w: u32, h: u32) -> Vec<Pixel> {
 pub(super) fn compose(input: &Input, l: &Layer) -> Result<Vec<Pixel>> {
     let p = input.project;
     let (w, h) = p.size();
-    let src = source(l, w, h);
+    let frame = geo::frame_number(p, input.frame.time.seconds());
+    let pixels = |layer: &Layer| {
+        if matches!(layer.content, Content::Vector(_))
+            && !theo_core::placement::fixes(input.frame, layer.uid()).is_empty()
+        {
+            geo::raster_layer(layer, input.frame, frame, w, h)
+        } else {
+            source(frame, layer, w, h)
+        }
+    };
+    let src = pixels(l);
     if l.dot_size((w, h)).is_some() && !geo::moving(l) {
         return Ok(src);
     }
@@ -46,7 +60,7 @@ pub(super) fn compose(input: &Input, l: &Layer) -> Result<Vec<Pixel>> {
     if base.id != l.id && p.layer_opacity(input.frame, base).map_err(Error::other)? == 0 {
         return Ok(vec![[0; 4]; src.len()]);
     }
-    let mask = clip.then(|| source(base, w, h));
+    let mask = clip.then(|| pixels(base));
     let pose = geo::pose(p, l, Some(input.frame));
     let mut out = vec![[0; 4]; src.len()];
     for (i, dst) in out.iter_mut().enumerate() {
@@ -96,7 +110,10 @@ pub(super) fn drawing(input: &Input, steps: &mut Vec<Step>) -> Result<()> {
     {
         steps.push(Step {
             name: "drawing",
-            key: theo_core::drawing::stamp(lines),
+            key: geo::stamp(&geo::at_frame(
+                lines,
+                geo::frame_number(input.project, input.frame.time.seconds()),
+            )),
             pass: Pass::Draw(paint),
         });
     }
@@ -122,7 +139,11 @@ fn paint(input: &Input, g: &mut Gpu, texture: &Texture) -> Result<()> {
         && let Content::Vector(lines) = &l.content
     {
         let queue = g.queue.clone();
-        let pixels = g.store(|_| Canvas::default()).update(lines, w, h);
+        let lines = geo::at_frame(
+            lines,
+            geo::frame_number(input.project, input.frame.time.seconds()),
+        );
+        let pixels = g.store(|_| Canvas::default()).update(&lines, w, h);
         queue.write_texture(
             texture.as_image_copy(),
             pixels.as_flattened(),

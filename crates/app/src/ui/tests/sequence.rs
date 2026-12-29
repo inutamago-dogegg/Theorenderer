@@ -474,3 +474,65 @@ fn sheet_grid_and_reading_order() {
         assert_eq!(img.get_pixel(32, 24)[0], 40 + 50 * i);
     }
 }
+
+#[test]
+fn draw_over_sequence_change_two_lines_together_and_reopen() {
+    let path = root();
+    let mut h = studio(&path);
+    let files = [1, 2].map(|n| {
+        let file = path.join(format!("紙{n}.png"));
+        image::RgbaImage::from_pixel(64, 48, image::Rgba([0u8; 4]))
+            .save(&file)
+            .unwrap();
+        file
+    });
+    drop_files(&mut h, files.to_vec());
+    key(&mut h, Key::B);
+    let render = render::Renderer::new().unwrap();
+    let picture = |p: &Project, n: u32| {
+        render
+            .frame(p, f64::from(n) / p.fps.map_or(30., |t| t.seconds()))
+            .unwrap()
+    };
+    let empty = picture(doc(&h).editor.project(), 0);
+    let zoom = doc(&h).editor.project().workspace.zoom;
+    let gap = 10. * zoom;
+    let line = |h: &mut H, y| drawing::drag(h, vec2(-16. * zoom, y), vec2(16. * zoom, y));
+    line(&mut h, -gap);
+    let first = picture(doc(&h).editor.project(), 0);
+    assert_ne!(first, empty);
+    assert_eq!(picture(doc(&h).editor.project(), 1), first);
+    click(&mut h, "このコマだけ");
+    line(&mut h, gap);
+    let both = picture(doc(&h).editor.project(), 0);
+    assert_ne!(both, first);
+    assert_eq!(picture(doc(&h).editor.project(), 1), empty);
+    click(&mut h, "次のコマ");
+    assert!(doc(&h).editor.project().workspace.time > 0.);
+    click(&mut h, "描いたコマへ");
+    assert_eq!(doc(&h).editor.project().workspace.time, 0.);
+    key(&mut h, Key::V);
+    drawing::drag(&mut h, vec2(0., gap), vec2(0., gap));
+    let pos = doc(&h).rect.center() - vec2(0., gap);
+    h.hover_at(pos);
+    h.step();
+    h.event(Event::ModifiersChanged(Modifiers::CTRL));
+    for pressed in [true, false] {
+        h.event(Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::CTRL,
+        });
+        h.step();
+    }
+    h.event(Event::ModifiersChanged(Modifiers::NONE));
+    click(&mut h, "全コマ");
+    assert_eq!(picture(doc(&h).editor.project(), 1), both);
+    ctrl(&mut h, Key::Z);
+    assert_eq!(picture(doc(&h).editor.project(), 1), empty);
+    drawing::save_for_reopen(&mut h);
+    let saved = storage::open(&path.join("動く絵")).unwrap();
+    assert_eq!(picture(&saved, 0), both);
+    assert_eq!(picture(&saved, 1), empty);
+}

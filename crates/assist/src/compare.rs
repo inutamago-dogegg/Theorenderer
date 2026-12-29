@@ -25,6 +25,9 @@ fn snapshot(p: &Project, stage: Id) -> Map<Addr, Json> {
         }
         if let Ok(l) = p.layer(id) {
             out.insert(id.at("$content"), json!(l.content));
+            if !l.timed_pixels.is_empty() {
+                out.insert(id.at("$tile.timed"), json!(l.timed_pixels));
+            }
             for (tile, pixels) in l.tiles() {
                 out.insert(
                     id.at(&format!("$tile.{tile}")),
@@ -58,6 +61,7 @@ fn applies(op: &Op, a: &Addr, base: &Project) -> bool {
         Op::DropKey(n) => a.1 == format!("$key.{n}"),
         Op::Layer(l, _) => l.uid() == a.0,
         Op::Lines(id, _) => *id == a.0 && a.1 == "$content",
+        Op::TimedPixels(id, _) => *id == a.0 && a.1 == "$tile.timed",
         Op::Create(i) | Op::Imported(i, _) => i.id == a.0,
         Op::Remove(id) => *id == a.0,
         Op::Move(id, ..) => *id == a.0 && matches!(a.1.as_str(), "parent" | "$order"),

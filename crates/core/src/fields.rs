@@ -181,7 +181,7 @@ impl Field {
                 .iter()
                 .all(|(id, t)| id.0 == Asset && t.valid() && t.seconds() > 0.),
             (Type::Palette, V::Palette(p)) => p.iter().all(|(x, c)| x.is_finite() && color(c)),
-            (Type::Element, V::Element(id, k)) => id.0 == Node && !k.is_empty(),
+            (Type::Element, V::Element(id, k)) => matches!(id.0, Node | Layer) && !k.is_empty(),
             (Type::Dynamic, V::Vec2(v)) => v.iter().all(|x| x.is_finite()),
             (Type::Dynamic, V::Vec3(v)) => v.iter().all(|x| x.is_finite()),
             (Type::Dynamic, V::Number(x)) => x.is_finite(),
@@ -202,6 +202,15 @@ pub fn lookup(a: &Addr) -> Checked<&'static Field> {
     fields_for(a.0.0)
         .find(|f| f.name == a.1)
         .ok_or("未対応の項目です。アプリを更新してください。")
+}
+/// 計算の値を何倍して項目に入れるか。レイヤーの不透明度は0〜255で保存するが、
+/// 割合やほかの不透明度と同じ0〜1で計算できるようにする。
+pub fn wire_scale(a: &Addr) -> f64 {
+    if a.0.0 == Kind::Layer && a.1 == "opacity" {
+        255.
+    } else {
+        1.
+    }
 }
 impl Project {
     pub fn read_value(&self, a: &Addr) -> Checked<Value> {

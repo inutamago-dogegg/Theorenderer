@@ -249,6 +249,7 @@ impl Doc {
         pos: Pos2,
         pressed: bool,
         down: bool,
+        map: &render::scene::surface::follow::Projection,
     ) -> bool {
         self.check_area_size();
         let i = self.selected_index();
@@ -257,7 +258,12 @@ impl Doc {
         let zoom = image.width() / p.size().0 as f32;
         let view = self.state.compare.view.mode();
         let pt = <[f32; 2]>::from((view.point(image, pos) - image.min) / zoom).map(f64::from);
-        let screen = |p: XY| view.point(image, image.min + vec2(p[0] as f32, p[1] as f32) * zoom);
+        let pressed = pressed && map.visible(pt);
+        let pt = map.local(pt);
+        let screen = |p: XY| {
+            let p = map.screen(p);
+            view.point(image, image.min + vec2(p[0] as f32, p[1] as f32) * zoom)
+        };
         let a = &mut self.state.drawing.area;
         let line = |x: XY, y: XY| {
             let seg = [screen(x), screen(y)];

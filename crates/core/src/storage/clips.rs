@@ -71,6 +71,96 @@ fn test_root() -> Option<PathBuf> {
     };
     Some(profile.join(name))
 }
+/// 取り込みの途中の写しは、棚に入った後は要らない。前に閉じるまでに残った分を消す。
+/// ほかの窓が使っている間は触らない。棚に無い物は残す。
+pub fn tidy_cache() -> Result<Option<thread::JoinHandle<Result<()>>>> {
+    static USING: std::sync::OnceLock<File> = std::sync::OnceLock::new();
+    let dir = staging()?;
+    let (lock, alone) = set_aside(&dir)?;
+    let _ = USING.set(lock);
+    if !alone {
+        return Ok(None);
+    }
+    Ok(Some(thread::Builder::new().spawn(move || {
+        crate::priority::background();
+        drop_shelved(&dir.join("old"), &open_shelf()?)
+    })?))
+}
+fn set_aside(dir: &Path) -> Result<(File, bool)> {
+    tiles::local(dir)?;
+    let lock = File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join(".use"))?;
+    let alone = lock.try_lock().is_ok();
+    let old = dir.join("old");
+    if alone {
+        fs::create_dir_all(&old)?;
+        for entry in fs::read_dir(dir)?.flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if name.starts_with("transfer-") && entry.file_type()?.is_dir() {
+                let _ = fs::remove_dir_all(entry.path());
+            } else if name.starts_with(".paste-") && entry.file_type()?.is_file() {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+        for entry in fs::read_dir(dir.join("assets"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            if !entry.file_type()?.is_file() {
+                continue;
+            }
+            if entry.file_name().to_string_lossy().starts_with(".import-") {
+                let _ = fs::remove_file(entry.path());
+            } else {
+                let _ = fs::rename(entry.path(), old.join(entry.file_name()));
+            }
+        }
+        lock.unlock()?;
+    }
+    lock.lock_shared()?;
+    Ok((lock, alone))
+}
+fn drop_shelved(old: &Path, shelf: &Shelf) -> Result<()> {
+    let mut sizes = BTreeMap::<u64, BTreeSet<String>>::new();
+    for entry in fs::read_dir(old)?.flatten() {
+        if let Ok(name) = entry.file_name().into_string() {
+            sizes
+                .entry(entry.metadata()?.len())
+                .or_default()
+                .insert(name);
+        }
+    }
+    if sizes.is_empty() {
+        return Ok(());
+    }
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    for clip in shelf.list().map_err(problem)?.items {
+        let Ok((count, missing)) = shelf.frames(&clip.id) else {
+            continue;
+        };
+        for n in (0..count).filter(|n| missing.binary_search(n).is_err()) {
+            let Ok(mut file) = shelf.frame(&clip.id, n) else {
+                continue;
+            };
+            let Some(names) = sizes.get_mut(&file.metadata()?.len()) else {
+                continue;
+            };
+            if names.is_empty() {
+                continue;
+            }
+            let (hash, _) = asset::stream(&mut file, io::sink(), &stop)?;
+            if names.remove(&hash) {
+                fs::remove_file(old.join(hash))?;
+            }
+        }
+    }
+    Ok(())
+}
 pub fn staging() -> Result<PathBuf> {
     let dir = data()?.join("reference-cache");
     fs::create_dir_all(&dir)?;
@@ -335,6 +425,14 @@ fn scratch() -> Result<Scratch> {
     fs::create_dir(&path)?;
     Ok(Scratch(path))
 }
+// 棚へ渡す間だけの置き場には、写しを書かず同じ中身を指す。できない所だけ写す。
+fn lend(file: &AssetFile, to: &Path) -> Result<()> {
+    let mut input = file.open_verified()?;
+    if fs::hard_link(file.path(), to).is_err() {
+        io::copy(&mut input, &mut File::create_new(to)?)?;
+    }
+    Ok(())
+}
 fn publish_clip(s: &Shelf, file: &AssetFile, mut info: Json) -> Result<String> {
     let hash = digest(&serde_json::to_vec(&info)?);
     for n in 0..32 {
@@ -351,21 +449,11 @@ fn publish_clip(s: &Shelf, file: &AssetFile, mut info: Json) -> Result<String> {
         }
         let tmp = scratch()?;
         info["id"] = json!(id);
-        let mut req = json!({"id":id,"offset":0,"info":info});
-        let mut input = file.open_verified()?;
-        let mut buf = vec![0; stream::PART];
-        let mut offset = 0u64;
-        loop {
-            let len = input.read(&mut buf)?;
-            if len == 0 {
-                break;
-            }
-            req["offset"] = json!(offset);
-            stream::chunk(&tmp.0, &req, &buf[..len]).map_err(problem)?;
-            offset += len as u64;
-        }
-        require(offset == file.bytes)?;
-        stream::finish(&tmp.0, &req).map_err(problem)?;
+        let dir = tmp.0.join(&id);
+        fs::create_dir(&dir)?;
+        write(&dir.join("info.json"), &bounded(&info)?)?;
+        let ext = info["ext"].as_str().ok_or_else(|| Error::other(BAD))?;
+        lend(file, &dir.join(format!("original.{ext}")))?;
         match retry(|| s.add(&tmp.0, &id, &id, None)) {
             Ok(()) => {}
             Err(shelf::Error::Exists(_) | shelf::Error::Unfinished(_)) => continue,
@@ -552,8 +640,7 @@ fn sequence_clip(s: &Shelf, files: &[&AssetFile], mut info: Json) -> Result<Stri
         let name = info["frames"][index]["name"]
             .as_str()
             .ok_or_else(|| Error::other(BAD))?;
-        let mut output = File::create_new(dir.join(name))?;
-        io::copy(&mut f.open_verified()?, &mut output)?;
+        lend(f, &dir.join(name))?;
     }
     retry(|| s.add(&tmp.0, &id, &id, None)).map_err(problem)?;
     Ok(id)
@@ -2099,6 +2186,43 @@ mod tests {
         let mut editor = Editor::new(p);
         editor.manual(ops).map_err(Error::other)?;
         assert_eq!(editor.project().items(Kind::Reference).count(), 2);
+        Ok(())
+    }
+    #[test]
+    fn leftover_copies_go_only_when_the_shelf_has_the_same_bytes() -> Result<()> {
+        let tmp = scratch()?;
+        let cache = tmp.0.join("cache");
+        let assets = cache.join("assets");
+        fs::create_dir_all(cache.join("transfer-1-2-3"))?;
+        fs::create_dir_all(&assets)?;
+        let shelf = Shelf::open(tmp.0.join("shelf"), TOOL).map_err(problem)?;
+        let put = |bytes: &[u8]| -> Result<AssetFile> {
+            let hash = digest(bytes);
+            fs::write(assets.join(&hash), bytes)?;
+            Ok(AssetFile::new(assets.join(&hash), hash, bytes.len() as u64))
+        };
+        let kept = put(b"only here")?;
+        let shelved = put(b"on shelf!")?;
+        let info = json!({"version":1,"title":"海","ext":"png","size":shelved.bytes,
+            "theorenderer":{"items":[],"asset":1,"hash":shelved.hash}});
+        let id = publish_clip(&shelf, &shelved, info)?;
+        let (first, alone) = set_aside(&cache)?;
+        assert!(alone);
+        // 使っている窓がある間は、写しに触らない。
+        let late = put(b"in use now")?;
+        assert!(!set_aside(&cache)?.1);
+        assert!(late.path().exists());
+        drop(first);
+        drop_shelved(&cache.join("old"), &shelf)?;
+        assert!(!cache.join("transfer-1-2-3").exists());
+        assert!(!cache.join("old").join(&shelved.hash).exists());
+        assert_eq!(fs::read(cache.join("old").join(&kept.hash))?, b"only here");
+        let mut bytes = vec![];
+        shelf
+            .source(&id)
+            .map_err(problem)?
+            .read_to_end(&mut bytes)?;
+        assert_eq!(bytes, b"on shelf!");
         Ok(())
     }
     #[test]

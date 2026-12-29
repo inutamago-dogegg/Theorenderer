@@ -370,6 +370,7 @@ fn view_flow() {
         );
     h.state_mut().open(dir.clone());
     let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/compare");
+    fs::create_dir_all(&shots).unwrap();
     for (name, width) in [("narrow", 1280.), ("normal", 1920.)] {
         h.set_size(vec2(width, width * 9. / 16.) / 1.5);
         h.run_steps(6);

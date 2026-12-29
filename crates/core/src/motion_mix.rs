@@ -55,6 +55,18 @@ pub fn read(item: &Item) -> Checked<Option<Mix>> {
 }
 
 impl Editor {
+    /// 差し替え前のモデルを動きの出所として、形と一緒に一手で残す。
+    pub fn replace_with_motion(&mut self, id: Id, ops: Vec<Op>, mix: Mix) -> Checked<()> {
+        if self.active.is_some() {
+            return Err(LOCKED);
+        }
+        let p = self.project();
+        let next = p.trial(&p.batch(Origin::Screen, ops), &Grant::manual(), false)?;
+        let next = Editor::new(next).motion_preview(id, mix, None)?;
+        self.commit(next);
+        Ok(())
+    }
+
     /// 一度の確定で一手。空の列で元の単独再生に戻す。
     pub fn set_motion_mix(&mut self, id: Id, mix: Mix) -> Checked<()> {
         self.place_motion(id, mix, None)

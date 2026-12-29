@@ -106,6 +106,7 @@ impl Project {
             }
         }
         let mut corrected = Set::new();
+        let mut names = Set::new();
         for (&id, i) in &self.world.items {
             ensure(
                 id.1 != 0
@@ -215,15 +216,34 @@ impl Project {
                         let Some(Value::Element(owner, key)) = i.values.get("element") else {
                             return Err(INVALID);
                         };
-                        let slot = key.parse::<i64>().map_err(|_| INVALID)?;
+                        let (index, extra) = key
+                            .split_once(':')
+                            .map_or((key.as_str(), None), |(a, b)| (a, Some(b)));
+                        let slot = index.parse::<i64>().map_err(|_| INVALID)?;
+                        if let Some(n) = extra {
+                            ensure(n == id.1.to_string())?;
+                        }
+                        if let Some(Value::Text(name)) = i.values.get("copyName")
+                            && !name.trim().is_empty()
+                        {
+                            ensure(names.insert((*owner, slot, name.trim())))?;
+                        } else {
+                            ensure(extra.is_none())?;
+                        }
                         ensure(
                             (-1000000000..=1000010000).contains(&slot)
-                                && key == &slot.to_string()
-                                && corrected.insert((*owner, slot)),
+                                && index == slot.to_string()
+                                && corrected.insert((*owner, key)),
                         )?;
-                        ensure(
-                            matches!(self.item(*owner)?.values.get("op"),Some(Value::Choice(kind)) if kind=="array"),
-                        )?;
+                        ensure(match owner.0 {
+                            K::Layer => {
+                                matches!(self.layer(*owner)?.content, crate::Content::Vector(_))
+                            }
+                            K::Node => {
+                                matches!(self.item(*owner)?.values.get("op"),Some(Value::Choice(kind)) if kind=="array")
+                            }
+                            _ => false,
+                        })?;
                     } else {
                         ensure(!i.values.contains_key("element"))?;
                     }
