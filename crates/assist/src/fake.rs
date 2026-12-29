@@ -14,7 +14,7 @@ fn schema() {
     for (name, methods) in [
         (
             "ClientRequest",
-            r#"["thread/start","thread/resume","turn/start","turn/interrupt","account/read","mcpServerStatus/list","account/rateLimits/read"]"#,
+            r#"["thread/start","thread/resume","turn/start","turn/interrupt","account/read","mcpServerStatus/list","account/rateLimits/read","config/read"]"#,
         ),
         (
             "ServerNotification",
@@ -55,9 +55,7 @@ fn main() {
     let dir = exe.parent().unwrap();
     let args: Vec<_> = env::args().skip(1).collect();
     let mode = || fs::read_to_string(dir.join("mode")).unwrap();
-    let kind = if args.ends_with(&["mcp".into(), "list".into(), "--json".into()]) {
-        "mcp list"
-    } else if args.get(1).is_some_and(|a| a == "generate-json-schema") {
+    let kind = if args.get(1).is_some_and(|a| a == "generate-json-schema") {
         "schema"
     } else {
         &args[0]
@@ -68,7 +66,6 @@ fn main() {
         "--version" => println!("codex-cli 0.170.0"),
         "schema" if mode() != "old" => schema(),
         "schema" | "exec" => std::process::exit(1),
-        "mcp list" => println!("[]"),
         "grandchild" => {
             fs::write(dir.join("ready"), "alive").unwrap();
             thread::sleep(Duration::from_secs(4));
@@ -103,6 +100,7 @@ fn serve(dir: &Path) {
             "initialized" => continue,
             "initialize" => println!(r#"{{"id":1,"result":{{}}}}"#),
             "account/read" => println!(r#"{{"id":6,"result":{{"account":{{}}}}}}"#),
+            "config/read" => println!(r#"{{"id":8,"result":{{"config":{{}},"origins":{{}}}}}}"#),
             "thread/start" | "thread/resume" => {
                 assert!(line.contains(r#""sandbox":"read-only""#));
                 if method == "thread/resume" {
