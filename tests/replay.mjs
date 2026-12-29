@@ -44,13 +44,18 @@ async function run(root,env,feature){
   const child=spawn(exe,[],{cwd:root,env:{...env,THEORENDERER_REPLAY:root,REPLAY_PHASE:phase,
   ...(phase==='pending'?{THEORENDERER_REPLAY_PENDING:path.join(root,'publishing')}:{})},stdio:['ignore','inherit','inherit']});
   const exit=new Promise((resolve,reject)=>{child.once('error',reject);child.once('exit',resolve)});
-  // 初期化は60秒。ドラッグ中は入力を送り終えるまで操作記録が変わらない。
+  // 入力試験は起動と前面待ちを別々に監視する。待機中の再描画では延長しない。
+  const startupTimeoutMs=phase==='input'?180_000:60_000;
   // Run::tick の60秒の判定とエラー記録を待ち、応答がない場合だけ外から止める。
-  let step='',deadline=performance.now()+60000,killed=false;
+  let step='',deadline=performance.now()+startupTimeoutMs,killed=false;
   while(child.exitCode===null&&child.signalCode===null){
    if(fs.existsSync(file('step'))){
     const next=fs.readFileSync(file('step'),'utf8');
-    if(next&&step!==next){step=next;deadline=performance.now()+stepTimeoutMs;console.log(phase,step)}
+    if(next&&step!==next){
+     step=next;
+     deadline=performance.now()+(step==='試験窓が前面になるのを待機中'?startupTimeoutMs:stepTimeoutMs);
+     console.log(phase,step);
+    }
    }
    if(kill&&fs.existsSync(file('kill'))){killed=child.kill();break}
    if(performance.now()>deadline){child.kill();await exit;throw Error(phase+' timeout '+(step||'最初の操作記録を待機中'))}

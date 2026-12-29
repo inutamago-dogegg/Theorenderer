@@ -93,6 +93,8 @@ impl Drop for Device {
 
 #[derive(Default)]
 pub(super) struct Probe {
+    pub(super) window_ready: bool,
+    pub(super) waiting_for_window: bool,
     pub(super) native: bool,
     device: Option<Device>,
     sent: usize,

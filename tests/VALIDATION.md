@@ -262,6 +262,7 @@ draw_over_new_ball_and_continue は320×200の白紙に赤い線を引き、球�
 
 線の強弱を描き分け、変換中も描いている絵や入力欄を保てるかを見る。
 `node tests/replay.mjs input` は release・replay の試験窓を使う。結果は `target/replay/run-*/input/input-results.txt` に残す。
+起動と試験窓が初めて前面になるまでの待ち時間はそれぞれ最大180秒。前面になってから最初の操作の60秒を計る。
 
 - WM_POINTER → winit の GetPointerPenInfo → Touch.force → egui の Touch と主ボタン → Doc::canvas → begin_pressure / pen_sample → Media::weight。層の不透明度が半分以上の画素で弱・強・弱の幅、連続性、マウスの径を調べる。浮かせた位置、速い線の送信・受信・筆の点数、横ボタンと反対側の挙動も記録する。
 - WM_IME_COMPOSITION → winit の Preedit / Commit → egui の Ime → Studio::shortcut と TextEdit。作品名、層名、絵の文字、依頼、操作検索、資料の言葉で確定後の文字とフォーカス、欄とカーソルの矩形を調べる。egui-winit はカーソル矩形を物理画素に換算して set_ime_cursor_area に渡す。

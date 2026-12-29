@@ -304,6 +304,18 @@ impl Run {
         let Some(&step) = self.steps.front() else {
             return;
         };
+        #[cfg(windows)]
+        if self.is_input_probe() && !self.probe.window_ready {
+            if input::active_test_window().is_none() {
+                if !self.probe.waiting_for_window {
+                    fs::write(self.path("step"), "試験窓が前面になるのを待機中").unwrap();
+                    self.probe.waiting_for_window = true;
+                }
+                return;
+            }
+            self.probe.window_ready = true;
+            self.start = Instant::now();
+        }
         if self.start.elapsed() > Duration::from_secs(60) {
             panic!(
                 "timeout {step:?} {} {:?}",
