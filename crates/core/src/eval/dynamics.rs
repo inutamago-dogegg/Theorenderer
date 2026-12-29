@@ -1,4 +1,5 @@
 use super::*;
+pub mod range;
 
 // 作品の表示速度と独立した固定刻み。位置と速度を一緒に残す。
 pub const HZ: f64 = 60.;
@@ -81,6 +82,9 @@ impl History {
 pub(super) fn sample(w: &mut Work<'_>, id: Id) -> Checked<f64> {
     let at = tick(w.time.seconds()).min(LIMIT);
     let i = w.p.item(id)?;
+    if let Some(x) = range::position(w.p, i, at)? {
+        return Ok(x);
+    }
     let past = saved(i, "bake");
     if let Some(pair) = past.get(at) {
         return Ok(pair[0]);
