@@ -1278,7 +1278,7 @@ impl Studio {
                         self.command.clear();
                         self.focus = true;
                     }
-                    if dark_button(ui, d.export.label()).clicked() {
+                    if !d.export.settings_open() && dark_button(ui, d.export.label()).clicked() {
                         d.export.open = true;
                     }
                     if !matches!(d.screen_id(), "compare" | "past" | "references")
