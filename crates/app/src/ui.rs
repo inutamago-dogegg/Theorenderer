@@ -355,7 +355,11 @@ impl Gpu {
                 .get_or_insert_with(|| ShapePreview::start(&self.state))
                 .poll(p, draft)?
         } else {
-            self.renderer.try_screen(p, draft).transpose()?
+            let slot = match *id {
+                Some(TextureId::User(id)) => Some(id),
+                _ => None,
+            };
+            self.renderer.try_screen_for(p, draft, slot).transpose()?
         };
         let Some(tex) = texture else { return Ok(false) };
         let view = tex.create_view(&Default::default());
@@ -373,7 +377,12 @@ impl Gpu {
                 *id,
             )
         } else {
-            *id = Some(r.register_native_texture_with_sampler_options(&self.state.device, &view, f))
+            let registered =
+                r.register_native_texture_with_sampler_options(&self.state.device, &view, f);
+            if !modeling && let TextureId::User(slot) = registered {
+                self.renderer.bind_screen(&tex, slot);
+            }
+            *id = Some(registered);
         }
         Ok(true)
     }
