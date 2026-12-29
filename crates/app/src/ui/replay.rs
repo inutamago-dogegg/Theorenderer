@@ -105,6 +105,8 @@ pub(super) struct Run {
     done: bool,
     #[cfg(windows)]
     probe: input::Probe,
+    #[cfg(windows)]
+    gate: input::Gate,
 }
 // Every mark in the landscape goes through the same controls and pointer events.
 pub(super) mod compare;
@@ -164,6 +166,8 @@ impl Run {
             done: false,
             #[cfg(windows)]
             probe: Default::default(),
+            #[cfg(windows)]
+            gate: Default::default(),
         })
     }
     #[cfg(windows)]
@@ -174,14 +178,17 @@ impl Run {
         #[cfg(windows)]
         if self.phase == "input" {
             if self.probe.native {
-                input::foreground();
                 self.probe.receive(i);
                 return;
             }
             // 前面になるまで操作を取り出さず、実際の入力も混ぜない。
-            if !self.queue.is_empty() && input::active_test_window().is_none() {
+            if !self.gate.ready || input::active_test_window().is_none() {
                 i.events.clear();
                 return;
+            }
+            if !self.gate.started && !self.queue.is_empty() {
+                self.input_time("最初の操作");
+                self.gate.started = true;
             }
         }
         i.events = self.queue.pop_front().unwrap_or_default();
@@ -305,16 +312,8 @@ impl Run {
             return;
         };
         #[cfg(windows)]
-        if self.is_input_probe() && !self.probe.window_ready {
-            if input::active_test_window().is_none() {
-                if !self.probe.waiting_for_window {
-                    fs::write(self.path("step"), "試験窓が前面になるのを待機中").unwrap();
-                    self.probe.waiting_for_window = true;
-                }
-                return;
-            }
-            self.probe.window_ready = true;
-            self.start = Instant::now();
+        if self.is_input_probe() && !self.ensure_front() {
+            return;
         }
         if self.start.elapsed() > Duration::from_secs(60) {
             panic!(
@@ -324,10 +323,6 @@ impl Run {
                     .as_ref()
                     .map(|d| (&d.error, d.renaming, &d.editor.project().workspace.brush))
             );
-        }
-        #[cfg(windows)]
-        if self.is_input_probe() && !self.probe.native && input::active_test_window().is_none() {
-            return;
         }
         #[cfg(windows)]
         if let Some(expected) = self.probe.tool {

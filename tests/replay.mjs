@@ -41,9 +41,11 @@ async function run(root,env,feature){
  for(const phase of p0?['edit','saved','pending','final']:[feature]){
   const file=s=>path.join(root,phase+'-'+s);
   const kill=['saved','pending'].includes(phase);
+  if(phase==='input') console.log(Date.now(),'ms UTC 起動');
   const child=spawn(exe,[],{cwd:root,env:{...env,THEORENDERER_REPLAY:root,REPLAY_PHASE:phase,
   ...(phase==='pending'?{THEORENDERER_REPLAY_PENDING:path.join(root,'publishing')}:{})},stdio:['ignore','inherit','inherit']});
   const exit=new Promise((resolve,reject)=>{child.once('error',reject);child.once('exit',resolve)});
+  try {
   // 入力試験は起動と前面待ちを別々に監視する。待機中の再描画では延長しない。
   const startupTimeoutMs=phase==='input'?180_000:60_000;
   // Run::tick の60秒の判定とエラー記録を待ち、応答がない場合だけ外から止める。
@@ -53,7 +55,7 @@ async function run(root,env,feature){
     const next=fs.readFileSync(file('step'),'utf8');
     if(next&&step!==next){
      step=next;
-     deadline=performance.now()+(step==='試験窓が前面になるのを待機中'?startupTimeoutMs:stepTimeoutMs);
+     deadline=performance.now()+stepTimeoutMs;
      console.log(phase,step);
     }
    }
@@ -64,6 +66,12 @@ async function run(root,env,feature){
   const code=await exit;
   if(kill?!killed:code!==0||!fs.existsSync(file('close')))throw Error(phase+' '+step+' exit '+code);
   console.log(phase,fs.readFileSync(file('gpu'),'utf8'),Date.now()-start,'ms');
+  } finally {
+   if(child.pid && child.exitCode===null && child.signalCode===null){
+    child.kill();
+    await exit;
+   }
+  }
  }
  if(feature==='input'){
   console.log(fs.readFileSync(path.join(root,'input-results.txt'),'utf8'));

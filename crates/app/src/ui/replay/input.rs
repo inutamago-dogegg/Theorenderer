@@ -1,6 +1,6 @@
 use super::*;
 use ::windows::Win32::{
-    Foundation::{HWND, LPARAM, POINT, WPARAM},
+    Foundation::{HWND, LPARAM, POINT, RECT, WPARAM},
     Graphics::Gdi::ClientToScreen,
     UI::{
         Controls::{
@@ -9,9 +9,10 @@ use ::windows::Win32::{
         },
         Input::{Ime::*, KeyboardAndMouse::*, Pointer::*},
         WindowsAndMessaging::{
-            GetForegroundWindow, GetWindowThreadProcessId, PEN_FLAG_BARREL, PEN_FLAG_ERASER,
-            PEN_FLAG_INVERTED, PEN_MASK_PRESSURE, PT_PEN, PostMessageW, WM_KEYDOWN, WM_KEYUP,
-            WindowFromPoint,
+            GW_HWNDNEXT, GetClassNameW, GetForegroundWindow, GetTopWindow, GetWindow,
+            GetWindowRect, GetWindowThreadProcessId, HTCAPTION, IsWindowVisible, PEN_FLAG_BARREL,
+            PEN_FLAG_ERASER, PEN_FLAG_INVERTED, PEN_MASK_PRESSURE, PT_PEN, PT_TOUCH, PostMessageW,
+            SendMessageW, WM_KEYDOWN, WM_KEYUP, WM_NCHITTEST, WindowFromPoint,
         },
     },
 };
@@ -80,8 +81,122 @@ pub(super) fn active_test_window() -> Option<HWND> {
     }
 }
 
-pub(super) fn foreground() -> HWND {
-    active_test_window().expect("試験窓が前面にありません")
+fn own(w: HWND) -> bool {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(w, Some(&mut pid)) };
+    pid == std::process::id()
+}
+
+fn caption() -> Option<(HWND, POINT)> {
+    unsafe {
+        let mut w = GetTopWindow(None).ok()?;
+        loop {
+            if own(w) && IsWindowVisible(w).as_bool() {
+                let mut rect = RECT::default();
+                let mut origin = POINT::default();
+                GetWindowRect(w, &mut rect).ok()?;
+                ClientToScreen(w, &mut origin).ok()?;
+                let pt = POINT {
+                    x: (rect.left + rect.right) / 2,
+                    y: (rect.top + origin.y) / 2,
+                };
+                let packed = LPARAM(((pt.y as isize) << 16) | (pt.x as isize & 0xffff));
+                if SendMessageW(w, WM_NCHITTEST, None, Some(packed)).0 == HTCAPTION as isize {
+                    return Some((w, pt));
+                }
+            }
+            w = GetWindow(w, GW_HWNDNEXT).ok()?;
+        }
+    }
+}
+
+// マウスを動かさず、題の帯だけを一度押す。
+fn tap_caption(w: HWND, pt: POINT) -> Option<Device> {
+    unsafe {
+        let device = Device(CreateSyntheticPointerDevice(PT_TOUCH, 1, POINTER_FEEDBACK_NONE).ok()?);
+        let target = WindowFromPoint(pt);
+        if target != w || !own(target) {
+            return None;
+        }
+        for flags in [
+            POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT,
+            POINTER_FLAG_UP,
+        ] {
+            let touch = POINTER_TOUCH_INFO {
+                pointerInfo: POINTER_INFO {
+                    pointerType: PT_TOUCH,
+                    pointerId: 1,
+                    pointerFlags: flags,
+                    ptPixelLocation: pt,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let info = POINTER_TYPE_INFO {
+                r#type: PT_TOUCH,
+                Anonymous: POINTER_TYPE_INFO_0 { touchInfo: touch },
+            };
+            InjectSyntheticPointerInput(device.0, &[info]).ok()?;
+        }
+        Some(device)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Gate {
+    waiting: Option<Instant>,
+    pub(super) ready: bool,
+    pub(super) started: bool,
+    attempts: u32,
+    tap: Option<Device>,
+}
+
+impl Run {
+    pub(super) fn input_time(&self, event: &str) {
+        let ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis();
+        let line = format!("{ms} ms UTC {event}");
+        eprintln!("{line}");
+        self.log_input(line);
+    }
+
+    pub(super) fn ensure_front(&mut self) -> bool {
+        if active_test_window().is_some() {
+            if !self.gate.ready {
+                self.gate.ready = true;
+                self.gate.waiting = None;
+                self.gate.attempts = 0;
+                self.gate.tap = None;
+                self.start = Instant::now();
+                self.input_time("前に出た");
+                fs::write(self.path("step"), "試験窓が前面").unwrap();
+            }
+            return true;
+        }
+        self.gate.ready = false;
+        if self.gate.waiting.is_none() {
+            self.gate.waiting = Some(Instant::now());
+            fs::write(self.path("step"), "試験窓が前面になるのを待機中").unwrap();
+        }
+        let elapsed = self.gate.waiting.unwrap().elapsed();
+        if elapsed >= Duration::from_secs(60) {
+            let mut name = [0; 256];
+            let n = unsafe { GetClassNameW(GetForegroundWindow(), &mut name) };
+            let class = String::from_utf16_lossy(&name[..n as usize]);
+            eprintln!("前面の窓の種類 {class}");
+            panic!("前面の窓の種類 {class}");
+        }
+        if self.gate.attempts < 3
+            && elapsed >= Duration::from_secs(20 * u64::from(self.gate.attempts))
+            && let Some((w, pt)) = caption()
+        {
+            self.gate.attempts += 1;
+            self.gate.tap = tap_caption(w, pt);
+        }
+        false
+    }
 }
 
 struct Device(HSYNTHETICPOINTERDEVICE);
@@ -93,8 +208,8 @@ impl Drop for Device {
 
 #[derive(Default)]
 pub(super) struct Probe {
-    pub(super) window_ready: bool,
-    pub(super) waiting_for_window: bool,
+    scale: f32,
+    ime: Option<JapaneseInput>,
     pub(super) native: bool,
     device: Option<Device>,
     sent: usize,
@@ -137,14 +252,14 @@ impl Probe {
         });
     }
 
-    fn inject(&mut self, pos: Pos2, flags: POINTER_FLAGS, pressure: u32, buttons: u32) {
+    fn inject(&mut self, pos: Pos2, flags: POINTER_FLAGS, pressure: u32, buttons: u32) -> bool {
         unsafe {
-            let w = foreground();
-            let mut pt = POINT {
-                x: pos.x.round() as i32,
-                y: pos.y.round() as i32,
+            let Some(w) = active_test_window() else {
+                return false;
             };
-            ClientToScreen(w, &mut pt).ok().unwrap();
+            let mut origin = POINT::default();
+            ClientToScreen(w, &mut origin).ok().unwrap();
+            let pt = screen_point(origin, pos, self.scale);
             let pen = POINTER_PEN_INFO {
                 pointerInfo: POINTER_INFO {
                     pointerType: PT_PEN,
@@ -162,10 +277,20 @@ impl Probe {
                 r#type: PT_PEN,
                 Anonymous: POINTER_TYPE_INFO_0 { penInfo: pen },
             };
-            assert_eq!(WindowFromPoint(pt), w);
-            assert_eq!(foreground(), w);
+            if WindowFromPoint(pt) != w || active_test_window() != Some(w) {
+                return false;
+            }
             InjectSyntheticPointerInput(self.device.as_ref().unwrap().0, &[info]).unwrap();
+            true
         }
+    }
+}
+
+// egui の倍率には OS の DPI とアプリのズームが両方含まれる。
+fn screen_point(origin: POINT, pos: Pos2, scale: f32) -> POINT {
+    POINT {
+        x: origin.x + (pos.x * scale).round() as i32,
+        y: origin.y + (pos.y * scale).round() as i32,
     }
 }
 
@@ -181,11 +306,11 @@ fn key_events(key: Key, modifiers: Modifiers) -> Vec<Event> {
         .to_vec()
 }
 
-fn post(key: VIRTUAL_KEY, scan: usize) {
+fn post(w: HWND, key: VIRTUAL_KEY, scan: usize) {
     for (msg, bits) in [(WM_KEYDOWN, 0), (WM_KEYUP, 0xc0000000usize)] {
         unsafe {
             PostMessageW(
-                Some(foreground()),
+                Some(w),
                 msg,
                 WPARAM(key.0 as usize),
                 LPARAM((bits | scan << 16 | 1) as isize),
@@ -195,19 +320,65 @@ fn post(key: VIRTUAL_KEY, scan: usize) {
     }
 }
 
-fn japanese_open() -> bool {
-    unsafe {
-        let w = foreground();
-        if GetKeyboardLayout(0).0 as usize & 0xffff != 0x411 {
-            return false;
+// インストール済みの配列だけをこのスレッドで使う。既定の配列は変更しない。
+struct JapaneseInput {
+    window: HWND,
+    previous: Option<HKL>,
+    opened: bool,
+}
+
+impl JapaneseInput {
+    fn begin(window: HWND) -> Option<Self> {
+        unsafe {
+            let mut guard = Self {
+                window,
+                previous: None,
+                opened: false,
+            };
+            if GetKeyboardLayout(0).0 as usize & 0xffff != 0x411 {
+                let mut layouts = vec![GetKeyboardLayout(0); GetKeyboardLayoutList(None) as usize];
+                let count = GetKeyboardLayoutList(Some(&mut layouts));
+                let japanese = layouts
+                    .into_iter()
+                    .take(count as usize)
+                    .find(|layout| layout.0 as usize & 0xffff == 0x411)?;
+                if active_test_window() != Some(window) {
+                    return None;
+                }
+                guard.previous =
+                    Some(ActivateKeyboardLayout(japanese, ACTIVATE_KEYBOARD_LAYOUT_FLAGS(0)).ok()?);
+            }
+            if active_test_window() != Some(window) {
+                return None;
+            }
+            let im = ImmGetContext(window);
+            if im.0.is_null() {
+                return None;
+            }
+            if !ImmGetOpenStatus(im).as_bool() {
+                guard.opened = ImmSetOpenStatus(im, true).as_bool();
+            }
+            let open = ImmGetOpenStatus(im).as_bool();
+            let _ = ImmReleaseContext(window, im);
+            open.then_some(guard)
         }
-        let im = ImmGetContext(w);
-        if im.0.is_null() {
-            return false;
+    }
+}
+
+impl Drop for JapaneseInput {
+    fn drop(&mut self) {
+        unsafe {
+            if self.opened && own(self.window) {
+                let im = ImmGetContext(self.window);
+                if !im.0.is_null() {
+                    let _ = ImmSetOpenStatus(im, false);
+                    let _ = ImmReleaseContext(self.window, im);
+                }
+            }
+            if let Some(previous) = self.previous {
+                let _ = ActivateKeyboardLayout(previous, ACTIVATE_KEYBOARD_LAYOUT_FLAGS(0));
+            }
         }
-        let open = ImmGetOpenStatus(im).as_bool();
-        assert!(ImmReleaseContext(w, im).as_bool());
-        open
     }
 }
 
@@ -250,24 +421,27 @@ impl Run {
                 assert!(n.abs_diff(w.brush.diameter.round() as usize) <= 1);
             }
             Pen(y, buttons) => {
+                p.scale = c.pixels_per_point();
                 let fast = y == -100;
                 let at = |i: usize| center + vec2(i as f32 * 4. - 80., y as f32 * w.zoom);
                 if p.device.is_none() {
                     if !ready(d) {
                         return false;
                     }
-                    assert!((c.pixels_per_point() - 1.).abs() < 0.001);
                     assert!(d.rect.contains(at(0)) && d.rect.contains(at(40)));
                     p.device = Some(Device(unsafe {
                         CreateSyntheticPointerDevice(PT_PEN, 1, POINTER_FEEDBACK_NONE).unwrap()
                     }));
                     p.native = true;
-                    p.inject(
+                    if !p.inject(
                         at(0),
                         POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE,
                         0,
                         buttons,
-                    );
+                    ) {
+                        p.device = None;
+                        p.native = false;
+                    }
                     return false;
                 }
                 if p.stage == 0 {
@@ -294,12 +468,14 @@ impl Run {
                         } else {
                             POINTER_FLAG_UPDATE
                         };
-                        p.inject(
+                        if !p.inject(
                             at(i),
                             phase | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT,
                             if (13..28).contains(&i) { 1024 } else { 256 },
                             buttons,
-                        );
+                        ) {
+                            return false;
+                        }
                         p.sent += 1;
                     }
                     return false;
@@ -308,7 +484,9 @@ impl Run {
                     if !fast && p.received < p.sent {
                         return false;
                     }
-                    p.inject(at(40), POINTER_FLAG_UP, 0, buttons);
+                    if !p.inject(at(40), POINTER_FLAG_UP, 0, buttons) {
+                        return false;
+                    }
                     p.stage = 2;
                     return false;
                 }
@@ -341,18 +519,27 @@ impl Run {
                 if field.as_ref().is_none_or(|f| f.0 != label) || !c.output(|o| o.ime.is_some()) {
                     return false;
                 }
+                let Some(hwnd) = active_test_window() else {
+                    return false;
+                };
                 CHECKING_IME.set(true);
                 if !p.tried {
                     p.tried = true;
-                    if japanese_open() {
+                    p.ime = JapaneseInput::begin(hwnd);
+                    if active_test_window() != Some(hwnd) {
+                        p.ime = None;
+                        p.tried = false;
+                        return false;
+                    }
+                    if p.ime.is_some() {
                         p.native = true;
-                        post(VK_A, 0x1e);
+                        post(hwnd, VK_A, 0x1e);
                         return false;
                     }
                 }
                 if p.native {
                     if p.preedit && p.stage == 0 {
-                        post(VK_RETURN, 0x1c);
+                        post(hwnd, VK_RETURN, 0x1c);
                         p.stage = 1;
                         return false;
                     }
@@ -360,6 +547,7 @@ impl Run {
                         return false;
                     }
                     assert!(!p.preedit || p.committed, "IMEの確定が届きません");
+                    p.ime = None;
                     p.native = false;
                 }
                 let native = p.preedit && p.committed;
@@ -435,4 +623,11 @@ impl Run {
         }
         true
     }
+}
+
+#[cfg(test)]
+#[test]
+fn pen_hits_canvas_on_scaled_monitor_left_of_primary() {
+    let pt = screen_point(POINT { x: -1600, y: -120 }, Pos2::new(200., 100.), 1.5);
+    assert_eq!((pt.x, pt.y), (-1300, 30));
 }
