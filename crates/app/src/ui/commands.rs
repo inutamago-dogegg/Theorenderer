@@ -47,6 +47,7 @@ enum Action {
     Toggle,
     Move(bool),
     AddMotion(theo_core::Id, &'static str),
+    Freeze(theo_core::Id),
 }
 impl Studio {
     fn key_button(&mut self, ui: &mut Ui, id: &str, idx: usize, f2: bool) {
@@ -209,6 +210,13 @@ impl Studio {
                 "",
                 "動きを追加",
             );
+        }
+        if !query.is_empty()
+            && let Some(d) = &self.doc
+        {
+            for (id, label) in motion::fixed::targets(d.editor.project()) {
+                add(Freeze(id), &format!("固定　{label}"), "", "動きを固定");
+            }
         }
         if let Some(d) = &self.doc {
             add(
@@ -661,6 +669,7 @@ impl Studio {
                     Toggle => d.toggle(d.editor.project().workspace.selected),
                     Move(up) => d.move_selected(up),
                     AddMotion(id, field) => motion::add_motion(d, id.at(field)),
+                    Freeze(id) => motion::fixed::start(d, id),
                     _ => unreachable!(),
                 }
             }
