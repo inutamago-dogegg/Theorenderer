@@ -17,7 +17,7 @@
 | 5 | 今の絵を一枚で渡す | 出来る | 書き出し | [一枚と連番](../crates/app/src/ui/export/ui_tests.rs) |
 | 6 | その場だけ相談するか次回も続けるか選ぶ | 出来る | AIに頼む | [依頼と採用](../tests/ACCEPTANCE.md#f6送る物を選び返事の一部を残す) |
 | 7 | 依頼できない時も絵を守る | 出来る | AIに頼む | [依頼と採用](../tests/ACCEPTANCE.md#f6送る物を選び返事の一部を残す) |
-| 8 | 同じ作品で舞台を行き来する | 一部。大きさと長さが違う舞台を行き来し、別の舞台の絵をレイヤーに置く。保存後の操作と書き出しは実行確認待ち。 | パネル・舞台の管理 | [舞台から書き出す](../crates/app/src/ui/export/ui_tests.rs) |
+| 8 | 同じ作品でキャンバスを行き来する | 一部。大きさと長さが違うキャンバスを行き来し、別のキャンバスの絵をレイヤーに置く。保存後の操作と書き出しは実行確認待ち。 | 絵の上のタブと寸法欄 | [キャンバスから書き出す](../crates/app/src/ui/export/ui_tests.rs) |
 | 9 | 形を増やす | 出来る | レイヤー・物の設定 | [scene_screen](../crates/app/src/ui/scene.rs) |
 | 10 | 重なった奥の物を選ぶ | 出来る | レイヤー・物の設定 | [scene_screen](../crates/app/src/ui/scene.rs) |
 | 11 | 複数をまとめて直す | 出来る | レイヤー・物の設定 | [scene_screen](../crates/app/src/ui/scene.rs) |
@@ -94,7 +94,7 @@
 | 82 | 立体の前後に絵を重ねる | 出来る | 描画道具・レイヤー | [描画](../crates/app/src/ui/tests/drawing.rs) |
 | 83 | 縦の題字を組み、選んだ語だけ整える | 出来る。部分ごとに書体や色を変え、ふりがなを付けられる | 文字・縦書き・範囲選択 | [vertical_title_keeps_the_selected_word_through_insertion_move_and_export](../crates/app/src/ui/tests/drawing.rs) |
 | 84 | PSDの層を動かし、原画の修正を取り込む | 出来る。位置とキーを残して読み直せる。[一枚にまとめる場合と色の制限](Theorenderer-Drawing.md#別のソフトで描いた絵を層ごとに動かす)がある | 画像を配置・層の右クリック「読み直す」 | [drop_move_reload_and_export_psd](../crates/app/src/ui/tests/psd.rs) |
-| 85 | 画面表示を組み立てる | 出来る。棒と円のゲージ、数字、枠、横に並ぶ枠を置き、値や絵を変える。組の並びと画面比率を試せる。ばらした部品も保存と書き出しに残る。 | 追加・画面表示、設定・作品の大きさ | [blank_to_export_with_a_keyed_meter](../crates/app/src/ui/tests/panels.rs)、[portrait_reveals_a_long_title_before_exporting_the_corrected_picture](../crates/app/src/ui/tests/fitting.rs) |
+| 85 | 画面表示を組み立てる | 出来る。棒と円のゲージ、数字、枠、横に並ぶ枠を置き、値や絵を変える。組の並びと画面比率を試せる。ばらした部品も保存と書き出しに残る。 | 追加・画面表示、絵の上の比率 | [blank_to_export_with_a_keyed_meter](../crates/app/src/ui/tests/panels.rs)、[portrait_reveals_a_long_title_before_exporting_the_corrected_picture](../crates/app/src/ui/tests/fitting.rs) |
 | 86 | 絵や文字を立体に追従させる | 出来る。絵、文字、目印を物の上の点に付け、画面を向く、視点を向く、板から選べる。物の後ろに隠すこともできる | 層の行の右クリック・選択 | [draw_on_blank_attach_to_ball_release_undo_and_export](../crates/app/src/ui/tests/drawing.rs) |
 | 87 | 状態や登場物を入れ替えて試写する | 出来る。選んだ物の見た目をまとめて替え、基本形や色の切り替えをコマに置ける。立体を作品内から選べる。 | レイヤー | [switch_shape_on_a_frame_keep_the_path_and_export](../crates/app/src/ui/tests/motion.rs) |
 | 88 | 時間の範囲と速さを決める | 出来る | 時間の帯 | [動き](../crates/app/src/ui/tests/motion.rs) |

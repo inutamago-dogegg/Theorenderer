@@ -411,7 +411,8 @@ impl Ask {
             self.saved = None;
             self.review(d);
         } else {
-            self.message = "舞台か内容が変わりました。今の絵でもう一度頼んでください。".into();
+            self.message =
+                "キャンバスか内容が変わりました。今の絵でもう一度頼んでください。".into();
         }
     }
     pub(super) fn leave_reply(&mut self, discard: bool) {
@@ -612,7 +613,7 @@ impl Ask {
             .collect::<Vec<_>>()
             .join("と");
         let target = if self.whole {
-            "舞台全体"
+            "キャンバス全体"
         } else if names.is_empty() {
             "選んだ物"
         } else {
@@ -870,7 +871,7 @@ impl Ask {
             };
             let Ok(draft) = ai::Draft::new(p, stage, &scope, grant, String::new()) else {
                 self.picture = Default::default();
-                ui.label("この舞台で変えたい物を選び直す");
+                ui.label("このキャンバスで変えたい物を選び直す");
                 return;
             };
             self.draft = Some(CachedDraft {
