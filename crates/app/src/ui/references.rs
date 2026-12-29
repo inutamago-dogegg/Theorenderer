@@ -1254,15 +1254,13 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                         if let Some(V::Time(t)) = n.values.get("start") {
                             label.push_str(&format!("　{:.3} 秒", t.seconds()));
                         }
-                        if expanded
+                        let editing = expanded
                             && s.writing
                             && s.draft.source == Some(n.id)
                             && !s.search.comparing()
                             && song.is_none()
-                            && s.draft.memo == text(n, "memo")
-                        {
-                            label.insert_str(0, "選択中　");
-                        } else if !text(n, "memo").is_empty() {
+                            && s.draft.memo == text(n, "memo");
+                        if !editing && !text(n, "memo").is_empty() {
                             label.push('　');
                             label.push_str(text(n, "memo"));
                         }
@@ -1270,11 +1268,17 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                             let [r, g, b, _] = c.map(|x| (x * 255.).round() as u8);
                             ui.colored_label(Color32::from_rgb(r, g, b), "■");
                         }
-                        ui.add(
+                        let spoken = editing.then(|| format!("選択中　{label}"));
+                        let record = ui.add(
                             Button::new(label)
                                 .selected(s.draft.source == Some(n.id))
                                 .wrap(),
-                        )
+                        );
+                        if let Some(name) = spoken {
+                            ui.ctx()
+                                .accesskit_node_builder(record.id, |n| n.set_label(name));
+                        }
+                        record
                     })
                     .inner;
                 #[cfg(feature = "replay")]

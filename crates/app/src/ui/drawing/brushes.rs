@@ -521,7 +521,9 @@ impl Shelf {
         ui.horizontal_wrapped(|ui| {
             self.preview(ui, "", b);
             if let Some((name, base)) = &self.base {
-                ui.label(format!("選択中　{name}"));
+                let brush = ui.label(name.as_str());
+                ui.ctx()
+                    .accesskit_node_builder(brush.id, |n| n.set_description("選択中"));
                 if b != base && ui.button("元に戻す").clicked() {
                     *b = base.clone();
                 }
