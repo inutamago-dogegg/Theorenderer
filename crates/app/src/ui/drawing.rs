@@ -291,6 +291,16 @@ impl Doc {
                 .insert("layer".into(), Value::Ref(Some(copy_id)));
             ops.push(Op::Create(paint));
         }
+        if source.values.contains_key("pivot.x") || source.values.contains_key("pivot.rotation") {
+            for name in ["position.x", "position.y", "rotation", "scale.x", "scale.y"] {
+                for k in p.keys(&source.uid().at(name)) {
+                    let mut key = k.clone();
+                    key.id = 0;
+                    key.target = copy_id;
+                    ops.push(Op::PutKey(key));
+                }
+            }
+        }
         self.apply_ops(ops)
     }
     fn save_lines(&mut self, lines: Vec<Line>) {

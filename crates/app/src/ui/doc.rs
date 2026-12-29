@@ -632,6 +632,7 @@ impl Doc {
         self.pending.iter().any(|p| p.0 == Mode::Save)
     }
     pub fn tool(&mut self, key: Key) {
+        self.state.scene.layer_mode = None;
         self.cancel_region();
         self.finish_stroke();
         self.state.drawing.mode = "";
@@ -647,6 +648,7 @@ impl Doc {
         }
     }
     pub fn cancel(&mut self) {
+        self.state.scene.layer_drag = None;
         if self.screen_id() == "references" {
             references::escape(self);
             return;
@@ -1034,6 +1036,15 @@ impl Doc {
         {
             compare::ask_frame(&painter, image.intersect(rect));
         }
+        if !mode.active()
+            && !asking
+            && !self.panning
+            && !space
+            && !middle
+            && scene::pivot::canvas(self, ui, &response, image)
+        {
+            return;
+        }
         let source = mode.point(image, pos);
         if !self.hand
             && self.letter_input(
@@ -1237,6 +1248,11 @@ impl Doc {
         if self.screen_id() == "scene" {
             scene::settings(self, ui);
             return;
+        }
+        if self.state.scene.layer_mode.is_some()
+            && let Some(ids) = scene::pivot::layers(self)
+        {
+            scene::pivot::switch(self, ui, &ids);
         }
         if self.state.motion.open {
             motion::target(self, ui);
@@ -1559,6 +1575,8 @@ impl Doc {
                     };
                     let active = if scene {
                         tool.is_none() && self.state.scene.mode == mode
+                    } else if let Some(active) = self.state.scene.layer_mode {
+                        tool.is_none() && active == mode
                     } else if let Some(tool) = tool {
                         if !self.state.drawing.mode.is_empty() {
                             self.state.drawing.mode == tool.id
@@ -1760,6 +1778,11 @@ impl Doc {
                     if response.clicked() {
                         if let Some(tool) = tool {
                             self.activate(tool)
+                        } else if !scene && mode != 0 && scene::pivot::layers(self).is_some() {
+                            self.finish_stroke();
+                            self.cancel_mark();
+                            self.hand = false;
+                            self.state.scene.layer_mode = Some(mode);
                         } else {
                             scene::activate(self, mode)
                         }

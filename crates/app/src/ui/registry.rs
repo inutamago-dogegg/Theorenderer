@@ -196,6 +196,7 @@ impl Doc {
         self.state.screen.unwrap_or("canvas")
     }
     pub fn activate(&mut self, t: &Tool) {
+        self.state.scene.layer_mode = None;
         if self.screen_id() == "scene" {
             self.finish_field_change();
             self.cancel_preview();
@@ -351,6 +352,7 @@ impl Doc {
             return vec![];
         };
         fields_for(first.0)
+            .filter(|field| !field.name.starts_with("pivot."))
             .filter_map(|field| {
                 let mut values = ids.iter().map(|id| frame.values.get(&id.at(field.name)));
                 let v = values.next()??;
@@ -560,7 +562,25 @@ impl Doc {
         if nodes::correct(self, &ops, dragging) {
             return;
         }
-        let Some(ops) = motion::record(self, row, ops) else {
+        let change = if matches!(
+            row.field.name,
+            "rotation"
+                | "rotation.x"
+                | "rotation.y"
+                | "rotation.z"
+                | "scale.x"
+                | "scale.y"
+                | "scale.z"
+        ) {
+            scene::pivot::numeric(self, &row.ids, &ops)
+        } else {
+            None
+        };
+        let Some(ops) = (if let Some(change) = change {
+            motion::transform(self, change)
+        } else {
+            motion::record(self, row, ops)
+        }) else {
             return;
         };
         if dragging {
