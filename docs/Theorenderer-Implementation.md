@@ -8,7 +8,7 @@
 
 - [表現](Theorenderer-Visual-Systems.md) D01〜D07、[資料](Theorenderer-References-and-Preferences.md) D08〜D15、[案と保存形式](Theorenderer-AI-and-Project-Format.md) D16〜D24
 - [計算](Theorenderer-Procedural-Nodes.md) D25〜D33、[構造](Theorenderer-Architecture.md) D34〜D41、[描画](Theorenderer-Drawing.md) D50〜D61
-- [画面](Theorenderer-UX.md) 冒頭のD46、第4節のD42〜D45・D47〜D49・D86〜D88、第5.2節のD62〜D71
+- [画面](Theorenderer-UX.md) 冒頭のD46、第4節のD42〜D45・D47〜D49・D86〜D90、第5.2節のD62〜D71
 - [動き](Theorenderer-Motion.md) D72〜D74、[保存と初期値](Theorenderer-P0.md) 第5節のD80〜D83、[形式の移行](Theorenderer-Core.md) D84、[動く物の色](Theorenderer-Walkthrough.md) D85
 
 - D01〜D07、D25〜D33、D50〜D61を制作機能の基準にする。旧スコープ表の「拡張候補」と決定事項が重なる場合は決定事項を優先する。3D空間、画面内の描画、独立した2D作品を同じ作品形式で扱う。

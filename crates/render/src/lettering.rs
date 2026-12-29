@@ -2,6 +2,8 @@ use crate::{Gpu, Input, Pass, Step};
 use skrifa::{FontRef, MetadataProvider, instance::Size, outline::OutlinePen};
 use std::{collections::BTreeMap, io::BufReader, path::PathBuf, sync::OnceLock};
 use theo_core::{Content, Value, storage::AssetFile};
+mod panels;
+pub use theo_core::layout::panel_number;
 type Values = BTreeMap<String, Value>;
 fn num(v: &Values, k: &str, d: f64) -> f64 {
     v.get(k).and_then(|x| x.number().ok()).unwrap_or(d)
@@ -37,6 +39,10 @@ fn resolved(input: &Input) -> Values {
         if addr.0 == l.uid() {
             v.insert(addr.1.clone(), x.value.clone());
         }
+    }
+    if text(&v, "panel_kind") == "number" {
+        let word = panel_number(&v);
+        v.insert("text".into(), Value::Text(word));
     }
     if v.contains_key("frame_size") {
         select_frame(&mut v, input.frame.time.seconds());
@@ -84,6 +90,12 @@ pub fn frame_pixels(
         frame,
         layer: Some(layer),
     });
+    if panels::enabled(&v) {
+        let (w, h) = project.size();
+        let mut out = image::RgbaImage::new(w, h);
+        panels::paint(&mut out, project, &v);
+        return Some(out);
+    }
     let file = project.asset_file(v.get("image")?.id()?).ok()?;
     let src = reader(file)?.decode().ok()?.into_rgba8();
     let (w, h) = project.size();
@@ -103,11 +115,11 @@ pub(crate) fn register(input: &Input, steps: &mut Vec<Step>) {
         }
         let v = resolved(input);
         let hash = asset(input, &v).map_or("", AssetFile::sha256);
-        if l.content == Content::Image && hash.is_empty() {
+        if l.content == Content::Image && hash.is_empty() && !panels::enabled(&v) {
             return;
         }
         let mut key = format!("{:?}{v:?}{hash}", l.content).into_bytes();
-        if crate::scene::surface::follow::owner(input.project, l).is_some() {
+        if panels::enabled(&v) || crate::scene::surface::follow::owner(input.project, l).is_some() {
             key.extend(input.frame.render_stamp().to_le_bytes());
             key.extend(input.frame.time.seconds().to_le_bytes());
         }
@@ -158,6 +170,8 @@ pub(crate) fn paint(input: &Input, g: &mut Gpu, texture: &wgpu::Texture) -> crat
         } else {
             letters(&mut out, &v);
         }
+    } else if panels::enabled(&v) {
+        panels::paint(&mut out, input.project, &v);
     } else if let Some(file) = asset(input, &v) {
         let cache = g.store(|_| (String::new(), image::RgbaImage::default()));
         if cache.0 != file.sha256() {

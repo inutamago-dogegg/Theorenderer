@@ -20,6 +20,7 @@ pub enum Op {
     PutKey(Key),
     DropKey(u64),
     PatchTiles(Id, Tiles),
+    TimedPixels(Id, TimedPixels),
     Lines(Id, Vec<Line>),
     Stop(Addr, Time),
     #[serde(rename = "Asset")]
@@ -343,6 +344,24 @@ impl Project {
                 ensure(matches!(layer.content, Content::Vector(_)))?;
                 layer.content = Content::Vector(lines.clone());
             }
+            Op::TimedPixels(id, patch) => {
+                let [start, end] = patch.times;
+                ensure(start.is_finite() && end.is_finite() && start < end)?;
+                ensure(
+                    !patch.pixels.is_empty()
+                        && patch
+                            .pixels
+                            .iter()
+                            .all(|&(x, y, _)| x < self.width && y < self.height),
+                )?;
+                let l = self
+                    .layers
+                    .iter_mut()
+                    .find(|l| l.uid() == *id)
+                    .ok_or(MISSING)?;
+                ensure(l.content == Content::Raster)?;
+                l.timed_pixels.push(patch.clone());
+            }
             Op::PatchTiles(id, patch) => {
                 let l = self
                     .layers
@@ -426,6 +445,21 @@ impl Project {
                 && let Some(owner) = p.stage_of(id).or_else(|_| self.stage_of(id))?
             {
                 ensure(s == owner)?
+            }
+        }
+        // 線を開いたり交差させたりした後も、最後に面が作れた輪郭を作品に残す。
+        if !simple && touched.iter().any(|id| id.0 == Kind::Layer) {
+            let saved: Vec<_> = p.items(Kind::Node).filter(|item| {
+                item.link("outlineLayer").is_some_and(|layer| touched.contains(&layer))
+                    && matches!(item.values.get("form"), Some(Value::Choice(form)) if matches!(form.as_str(), "face" | "solid"))
+            }).filter_map(|item| {
+                let outline = crate::placement::Outline::linked(&p, item)?;
+                let value = Value::Points(outline.points);
+                (item.values.get("outlinePoints") != Some(&value)).then_some((item.id, value))
+            }).collect();
+            for (id, value) in saved {
+                p.item_mut(id)?.values.insert("outlinePoints".into(), value);
+                touched.insert(id);
             }
         }
         if !simple {
@@ -546,6 +580,7 @@ impl Op {
             Self::Create(i) | Self::Imported(i, _) => i.id,
             Self::Remove(id)
             | Self::Lines(id, _)
+            | Self::TimedPixels(id, _)
             | Self::PatchTiles(id, _)
             | Self::Move(id, ..) => *id,
             Self::Layer(l, _) => l.uid(),
@@ -622,6 +657,26 @@ impl Editor {
                         .filter(|i| i.link("layer") == Some(id) && i.values.contains_key("view"))
                         .map(|i| Op::Remove(i.id)),
                 );
+                let fixes:Set<_>=p.items(Kind::Node).filter(|i|matches!(i.values.get("element"),Some(Value::Element(owner,_)) if *owner==id)).map(|i|i.id).collect();
+                if !fixes.is_empty() {
+                    ops.extend(
+                        p.motion
+                            .keys
+                            .iter()
+                            .filter(|k| fixes.contains(&k.target))
+                            .map(|k| Op::DropKey(k.id)),
+                    );
+                    ops.extend(
+                        p.items(Kind::Wire)
+                            .filter(|i| {
+                                ["from", "to"]
+                                    .iter()
+                                    .any(|k| i.address(k).is_ok_and(|a| fixes.contains(&a.0)))
+                            })
+                            .map(|i| Op::Remove(i.id)),
+                    );
+                    ops.extend(fixes.into_iter().map(Op::Remove));
+                }
                 ops.push(Op::Remove(id));
                 return self.manual(ops);
             }

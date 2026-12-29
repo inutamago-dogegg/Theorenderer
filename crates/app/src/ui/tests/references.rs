@@ -822,7 +822,6 @@ fn references_search_png() {
     wait(&mut h, |app| {
         app.doc.as_ref().unwrap().state.references.measured()
     });
-    compare_layout(&mut h, "wide");
     click(&mut h, "測定を閉じる");
     view(&mut h, "左右に並べる");
     capture(&mut h, "search-wide");
@@ -902,9 +901,6 @@ fn references_png() {
         assert!(h.state().dialog.is_none());
         assert_eq!(doc(&h).editor.project().items(Kind::Note).count(), 1);
         h.set_size(vec2(width, 800.));
-        if name == "narrow" {
-            compare_layout(&mut h, name);
-        }
         h.run_steps(6);
         drain(&h);
         h.render()
@@ -1611,23 +1607,6 @@ fn references_close_during_paste() {
         storage::open(&dir).unwrap().items(Kind::Reference).count(),
         1
     );
-}
-
-fn compare_layout(h: &mut H, size: &str) {
-    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/references");
-    h.hover_at(pos2(2., 2.));
-    h.run_steps(8);
-    let old = image::open(out.join(format!("before-{size}.png")))
-        .unwrap()
-        .into_rgba8();
-    drain(h);
-    let new = h.render().unwrap();
-    assert_eq!(old.dimensions(), new.dimensions());
-    let (w, height) = new.dimensions();
-    let mut pair = image::RgbaImage::new(w * 2 + 8, height);
-    image::imageops::replace(&mut pair, &old, 0, 0);
-    image::imageops::replace(&mut pair, &new, i64::from(w + 8), 0);
-    pair.save(out.join(format!("compare-{size}.png"))).unwrap();
 }
 
 #[test]

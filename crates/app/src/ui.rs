@@ -42,6 +42,7 @@ mod fonts;
 mod motion;
 mod nodes;
 pub(crate) mod outside;
+mod panels;
 mod preview;
 mod references;
 mod scene;
@@ -135,6 +136,8 @@ pub fn run() -> eframe::Result {
             }
             let settings = outside::config();
             theo_core::storage::clips::configure(settings.clone());
+            // 片付けられなくても作品は作れる。次に開いた時にもう一度試す。
+            let _ = theo_core::storage::clips::tidy_cache();
             let projects = env::var_os("THEORENDERER_PROJECTS")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| {
@@ -581,6 +584,9 @@ impl Studio {
     }
     fn finish_leave(&mut self) {
         if let Some(mut d) = self.doc.take() {
+            if let Some(g) = &self.gpu {
+                d.state.nodes.release_probes(g);
+            }
             creation::Last::keep_brush(&self.config, &d.editor.project().workspace.brush);
             if let (Some(g), Some(id)) = (&self.gpu, d.texture.take()) {
                 g.renderer.release_images();
@@ -1254,6 +1260,9 @@ impl Studio {
     fn work(&mut self, ui: &mut Ui) {
         let d = self.doc.as_mut().unwrap();
         motion::tick(d, ui);
+        if let Some(g) = &self.gpu {
+            d.state.nodes.update_probes(g, ui.ctx());
+        }
         if d.screen_id() == "scene"
             && let Some(g) = &self.gpu
         {

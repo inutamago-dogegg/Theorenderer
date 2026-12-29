@@ -5,6 +5,19 @@ pub(super) fn fields(m: &mut Fields) {
     add(
         m,
         [
+            field(Layer, "panel_kind", "画面の部品", Type::Text),
+            field(Layer, "panel_part", "部分", Type::Text),
+            field(Layer, "panel_value", "値", Type::Number).animated(),
+            field(Layer, "panel_max", "最大値", Type::Number)
+                .range(1., 1e12)
+                .animated(),
+            field(Layer, "panel_ticks", "目盛りの数", Type::Int).range(1., 256.),
+            field(Layer, "panel_digits", "桁数", Type::Int).range(1., 16.),
+            field(Layer, "panel_prefix", "前の字", Type::Text),
+            field(Layer, "panel_unit", "単位", Type::Text),
+            field(Layer, "panel_suffix", "後ろの字", Type::Text),
+            field(Layer, "panel_fill", "中身の絵", Type::Ref(Layer)),
+            field(Layer, "panel_border", "枠の絵", Type::Ref(Layer)),
             text(Layer, "name", "名前"),
             flag(Layer, "visible", "表示", true).animated(),
             flag(Layer, "fixed", "固定", false),

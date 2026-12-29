@@ -127,10 +127,11 @@ fn layout(
             pose.offset = [x + (u - x) * k - ox, y + (w - y) * k - oy, 0.];
             pose.angle = n("turn").to_radians() + if follow { (w - y).atan2(u - x) } else { 0. };
         }
-        let time = f.time.seconds() - n("textStart") - ranks[index] as f64 * n("textDelay");
+        let time =
+            f.time.seconds() - pose.delay - n("textStart") - ranks[index] as f64 * n("textDelay");
         let remaining = 1. - (time / n("textDuration").max(0.001)).clamp(0., 1.);
-        let scale = 1. + remaining * (n("textScale") / 100. - 1.);
-        let alpha = 1. + remaining * (n("textAlpha") / 100. - 1.);
+        let scale = pose.scale * (1. + remaining * (n("textScale") / 100. - 1.));
+        let alpha = pose.alpha * (1. + remaining * (n("textAlpha") / 100. - 1.));
         pose.angle += (num(v, "rotation", 0.) + remaining * n("textTurn")).to_radians();
         if vertical && follow {
             pose.angle -= std::f64::consts::FRAC_PI_2;

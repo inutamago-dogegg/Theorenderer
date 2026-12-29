@@ -160,6 +160,7 @@ impl Variant {
             }
             Op::DropKey(n) => key(current, *n) != key(&self.base, *n),
             Op::Lines(id, _) => current.layer(*id)?.content != self.base.layer(*id)?.content,
+            Op::TimedPixels(id, _) => changed(*id),
             Op::PatchTiles(id, patch) => {
                 let base = self.base.layer(*id)?;
                 let layer = current.layer(*id)?;
