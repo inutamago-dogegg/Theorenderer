@@ -981,16 +981,16 @@ fn graph(d: &mut Doc, ui: &mut Ui) {
         rect.left_top() + vec2(6., 2.),
         Align2::LEFT_TOP,
         format!(
-            "{}　{:.2} → {:.2} 秒　{}",
+            "{}　{:.2} → {:.2} 秒{}",
             name(p, &k.addr()),
             key_time(p, &start),
             key_time(p, end),
             if discrete {
-                "切り替え"
+                "　切り替え"
             } else if speed {
-                "平均の速さを1とした倍率（上端は3倍）"
+                "　平均の速さを1とした倍率（上端は3倍）"
             } else {
-                "始めから終わりまでの変化"
+                ""
             }
         ),
         FontId::proportional(12.),

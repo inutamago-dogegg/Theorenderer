@@ -1986,7 +1986,8 @@ fn audit_names_and_status() {
     ctrl(&mut h, Key::S);
     idle(&mut h);
     let label = doc(&h).restore_label();
-    assert!(label.contains(&date()[..10]));
+    assert!(doc(&h).saved_at.contains(&date()[..10]));
+    assert_eq!(label, "保存した時点に戻す");
     stroke(&mut h);
     assert!(h.query_by_label(&label).is_none());
     click(&mut h, "試験");

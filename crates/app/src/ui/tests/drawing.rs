@@ -489,6 +489,7 @@ fn drawing_dot_caption_flash_images() {
             .build_ui_state(drawing_screen, app);
         h.run_steps(6);
         let capture = |h: &mut H, step: &str| {
+            drain(h);
             h.render()
                 .unwrap()
                 .save(dir.join(format!("{name}-{step}.png")))
@@ -549,6 +550,7 @@ fn drawing_dot_caption_flash_images() {
             .workspace()
             .selected = dots.id;
         h.run_steps(2);
+        h.get_by_label("変更する");
         capture(&mut h, "edit");
         click(&mut h, "変更する");
         let p = doc(&h).editor.project();
@@ -791,6 +793,7 @@ fn drawing_turn_replace_and_pin() {
             h.set_size(size);
             h.run_steps(5);
             click(h, "全体を表示");
+            drain(h);
             h.render()
                 .unwrap()
                 .save(dir.join(format!("{name}{suffix}.png")))

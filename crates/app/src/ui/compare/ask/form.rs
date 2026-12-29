@@ -167,7 +167,6 @@ impl Preview {
             *self = Self::default();
         }
         if !allowed {
-            ui.weak("送る内容　文のみ");
             return;
         }
         let mut just_loaded = false;
@@ -337,7 +336,6 @@ impl Ask {
         }
         if self.job.is_some() {
             ui.horizontal_wrapped(|ui| self.progress(ui));
-            ui.strong("頼んだこと");
             ui.label(&self.words);
             return;
         }
@@ -849,7 +847,7 @@ impl Ask {
             self.target = target;
             ui.ctx().copy_text(prompt);
             self.pending.as_mut().unwrap().automatic = false;
-            self.message = "文だけをコピーしました。".into();
+            self.message = "コピーしました。".into();
         }
     }
     fn conflicts(&mut self, d: &mut Doc, ui: &mut Ui) {

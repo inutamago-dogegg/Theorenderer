@@ -462,7 +462,7 @@ impl Ask {
                         d.changed();
                         self.message = "本編に自動で採用".into();
                     }
-                    Err(e) => self.message = format!("{e} 「案を比べる」に保存"),
+                    Err(e) => self.message = e.to_string(),
                 }
             }
         } else if let Some((_, why)) = self.report.rejected.first() {

@@ -67,11 +67,6 @@ impl Doc {
             .and_then(|x| x.number().ok())
             .unwrap_or(0.);
         let mut spill = l.values.get("spill") == Some(&Value::Bool(true));
-        let detached = p
-            .items(Kind::Paint)
-            .find(|i| i.link("layer") == Some(id) && i.values.contains_key("view"))
-            .is_some_and(|i| i.values.get("detached") == Some(&Value::Bool(true)));
-        let scene = p.layers_in(stage).any(|l| l.content == Content::Scene3D);
         if !parts.is_empty() {
             ui.strong("部品");
             ui.horizontal_wrapped(|ui| {
@@ -121,9 +116,6 @@ impl Doc {
                     });
                 }
             }
-        }
-        if scene && detached {
-            ui.label("描いた絵が立体から外れています。");
         }
     }
     fn add_detail(&mut self, target: Obj, vector: bool) {
