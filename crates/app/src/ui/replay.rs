@@ -381,7 +381,7 @@ impl Run {
         let Some(&step) = self.steps.front() else {
             return;
         };
-        if self.phase == "motion" {
+        if matches!(self.phase.as_str(), "motion" | "references") {
             motion::listen(c);
         }
         if matches!(step, Close)

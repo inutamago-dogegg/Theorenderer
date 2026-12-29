@@ -546,6 +546,9 @@ impl State {
             .as_ref()
             .is_some_and(|o| o.right.is_some())
     }
+}
+#[cfg(any(test, feature = "replay"))]
+impl State {
     pub(in crate::ui) fn measured(&self) -> bool {
         self.study
             .output
