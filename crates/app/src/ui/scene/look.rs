@@ -178,7 +178,7 @@ fn materials(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
         p.item(id)
             .is_ok_and(|o| !matches!(o.values.get("shape"),Some(Choice(v)) if v!="group"))
     }) {
-        ui.label("組をダブルクリックして、中の物を選ぶ");
+        ui.label("組の中の物を選ぶ");
         return;
     }
     let bs: Vec<_> = ids.iter().filter_map(|&id| binding(&p, id)).collect();
@@ -469,7 +469,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, ids: Vec<Obj>) {
         1 => materials(d, ui, &ids),
         2 => {
             if s.link("camera").is_none() {
-                ui.label("「追加」から形かカメラを置く");
+                ui.label("形かカメラを追加");
                 return;
             }
             ui.horizontal_wrapped(|ui| {
@@ -568,7 +568,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, ids: Vec<Obj>) {
                     ],
                 );
             } else {
-                ui.label("「追加」からカメラを置く");
+                ui.label("カメラを追加");
             }
         }
     }

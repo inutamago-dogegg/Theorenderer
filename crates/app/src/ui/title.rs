@@ -117,19 +117,23 @@ impl Studio {
                     self.error.clear();
                     self.title.pending = Some(rx);
                     std::thread::spawn(move || {
-                        let result=(|| {
- let writer=match writer{
- Some(w)=>w,
- None=>storage::Writer::open(path.clone())?.0,
- };
- writer.rename(&name)
- })().map(|_|(path,name)).map_err(|e|{
- if e.kind()==std::io::ErrorKind::WouldBlock{
- format!("「{old}」は別のウィンドウで開いています。閉じてから名前を変えてください。")
- }else{
- format!("作品名を変更できません。{}",reason(&e))
- }
- });
+                        let result = (|| {
+                            let writer = match writer {
+                                Some(w) => w,
+                                None => storage::Writer::open(path.clone())?.0,
+                            };
+                            writer.rename(&name)
+                        })()
+                        .map(|_| (path, name))
+                        .map_err(|e| {
+                            if e.kind() == std::io::ErrorKind::WouldBlock {
+                                format!(
+                                    "「{old}」を別のウィンドウで閉じてから名前を変えてください。"
+                                )
+                            } else {
+                                format!("作品名を変更できません。{}", reason(&e))
+                            }
+                        });
                         let _ = tx.send(result);
                     });
                 }
@@ -157,9 +161,7 @@ impl Studio {
                 other => {
                     self.title.closing = false;
                     self.error = other
-                        .unwrap_or_else(|_| {
-                            Err("作品名を変更できません。もう一度試してください。".into())
-                        })
+                        .unwrap_or_else(|_| Err("作品名の変更に失敗しました。".into()))
                         .unwrap_err();
                     if let Some(d) = &mut self.doc {
                         d.error = self.error.clone();

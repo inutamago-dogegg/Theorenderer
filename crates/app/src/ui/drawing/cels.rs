@@ -326,7 +326,7 @@ impl Doc {
             .resizable(false)
             .show(ctx, |ui| {
                 if c.edit && !edit {
-                    ui.label("元の文字が見つかりません。新しい層に置けます。");
+                    ui.label("文字の置き先　新しいレイヤー");
                 } else if edit && l.id != p.workspace.selected {
                     ui.label(format!("「{}」の文字を編集中", l.name));
                 }
@@ -376,9 +376,7 @@ impl Doc {
         }
         let mut tiles = c.pixels(ctx, (w, h));
         if tiles.is_empty() {
-            self.error =
-                "文字が作品に入りません。位置か大きさを変えてください。元の絵は残っています。"
-                    .into();
+            self.error = "文字が作品の外にあります。位置か大きさを変えてください。".into();
             self.state.drawing.caption = Some(c);
             return;
         }

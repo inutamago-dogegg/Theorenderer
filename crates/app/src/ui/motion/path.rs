@@ -49,7 +49,7 @@ fn target_id(d: &Doc) -> Option<Target> {
 }
 pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
     let Some(id) = target_id(d) else {
-        ui.label("動かす物体かレイヤーを一つ選びます");
+        ui.label("動かす物体かレイヤーを一つ選ぶ");
         return;
     };
     ui.horizontal_wrapped(|ui| {
@@ -93,7 +93,6 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
             }
         }
     });
-    let ready = times(d.displayed(), id, axes(d, id)).len() >= 2;
     ui.horizontal_wrapped(|ui| {
         let m = &mut d.state.motion.view;
         ui.checkbox(&mut m.ghosts, "前後の残像");
@@ -106,9 +105,6 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
             ui.add(Slider::new(&mut m.fade, 0.0..=1.0).show_value(false));
             ui.colored_label(BLUE, "前");
             ui.colored_label(GOLD, "後");
-        }
-        if !ready {
-            ui.label("別の時刻にも位置を記録します");
         }
     });
 }

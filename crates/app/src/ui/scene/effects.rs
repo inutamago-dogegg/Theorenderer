@@ -87,7 +87,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
                 if d.state.scene.audition.take().is_some() {
                     d.cancel_preview();
                 }
-                ui.label("「重なり」で層を選ぶ");
+                ui.label("レイヤーを選ぶ");
                 return;
             };
             ui.label(&l.name);
@@ -98,7 +98,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
                 if d.state.scene.audition.take().is_some() {
                     d.cancel_preview();
                 }
-                ui.label("絵か「物の一覧」で選ぶ");
+                ui.label("物を選ぶ");
                 return;
             }
             ui.label(
@@ -120,7 +120,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
                     keys.push(k)
                 }
             } else {
-                ui.label("この効果は表示できません。設定は残っています。");
+                ui.label("効果の表示に失敗しました。");
             }
         }
     }
@@ -210,13 +210,9 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
         });
         ui.separator();
     }
-    if d.state.scene.side {
-        if ui.button("完成画面で効果を見る").clicked() {
-            d.state.scene.side = false;
-            d.state.scene.last = None;
-        }
-    } else {
-        ui.label("カーソルで試し、押して重ねる");
+    if d.state.scene.side && ui.button("完成画面で効果を見る").clicked() {
+        d.state.scene.side = false;
+        d.state.scene.last = None;
     }
     for (title, group) in GROUPS {
         let choices = group
@@ -241,9 +237,6 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
                 }
             }
         });
-        if group.contains(&11) {
-            ui.label("画面の外や物の裏は映りません。");
-        }
     }
     if !action.is_empty() {
         d.cancel_preview();

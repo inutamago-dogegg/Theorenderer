@@ -213,9 +213,13 @@ pub(super) fn edit(
             ui.push_id(fix, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(format!("行き先がない直し　元の{}番目", missing - start + 1));
-                    if fixes.contains_key(slot) {
-                        ui.label("直していないものを選んでください");
-                    } else if ui.button("選んだものに付け直す").clicked() {
+                    if ui
+                        .add_enabled(
+                            !fixes.contains_key(slot),
+                            eframe::egui::Button::new("選んだものに付け直す"),
+                        )
+                        .clicked()
+                    {
                         set(d, fix, "element", Value::Element(node, slot.to_string()))
                     }
                 });

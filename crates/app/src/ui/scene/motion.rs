@@ -20,14 +20,6 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, id: Obj) {
                     ui.add(Label::new(w).wrap());
                 }
             }
-            ui.label("読めた部分は残っています。");
-            if info.warnings.iter().all(|w| w == "KHR_materials_unlit") {
-                ui.label(
-                    "元の色に近づけるには「効果」で「物」を選び、「陰影なし」を試してください。",
-                );
-            } else {
-                ui.label("圧縮を切り、画像を含めて書き出し直し、形を差し替えてください。");
-            }
         });
     }
     if info.clips.is_empty() {

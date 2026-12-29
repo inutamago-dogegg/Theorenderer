@@ -26,7 +26,9 @@ fn old_list_is_imported_once() {
     let new = config.join("works.json");
     fs::write(&new, b"bad").unwrap();
     let fresh = app();
-    assert!(fresh.error.contains("一覧が壊れていたので"));
+    assert!(!fresh.error.is_empty());
+    assert!(!fresh.list_error);
+    assert_eq!(fs::read(&file).unwrap(), b"bad");
     assert!(fresh.recent.is_empty());
     assert!(app().error.is_empty());
     fs::remove_file(&new).unwrap();
@@ -152,7 +154,7 @@ fn gallery_before_and_after() {
             .unwrap()
             .save(out.join(format!("{label}-moved.png")))
             .unwrap();
-        let bar = h.get_by_label("「春 のコピー」をごみ箱に移動しました");
+        let bar = h.get_by_label("ごみ箱　「春 のコピー」");
         assert!((bar.rect().left() - h.get_by_label("最近開いた作品").rect().left()).abs() < 2.);
         click(&mut h, "元に戻す");
         assert_eq!(h.state().recent[0].name, "春 のコピー");
@@ -261,13 +263,13 @@ fn notices_leave_cards_in_place() {
         assert!(notice.right() <= undo.left());
     };
     gallery::tests::show_moved(h.state_mut(), 0);
-    check(&mut h, "をごみ箱に移動しました");
+    check(&mut h, "ごみ箱　「");
     h.render()
         .unwrap()
         .save(out.join("long-moved.png"))
         .unwrap();
     gallery::tests::show_moved(h.state_mut(), 0);
-    check(&mut h, "「春」をごみ箱に移動しました");
+    check(&mut h, "ごみ箱　「春」");
     h.state_mut().error = "失敗の知らせ。".repeat(30);
     check(&mut h, "失敗の知らせ");
     h.render().unwrap().save(out.join("error.png")).unwrap();

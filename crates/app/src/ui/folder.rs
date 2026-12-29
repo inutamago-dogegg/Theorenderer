@@ -29,8 +29,7 @@ impl Picker {
         #[cfg(not(test))]
         std::thread::spawn(move || {
             let _ = tx.send(
-                native::choose(_initial)
-                    .map_err(|_| "フォルダ選択画面を開けません。もう一度試してください。".into()),
+                native::choose(_initial).map_err(|_| "フォルダ選択画面を開けません。".into()),
             );
         });
     }
@@ -39,7 +38,7 @@ impl Picker {
         let answer = match rx.try_recv() {
             Ok(v) => v,
             Err(mpsc::TryRecvError::Empty) => return None,
-            Err(_) => Err("フォルダ選択画面を開けません。もう一度試してください。".into()),
+            Err(_) => Err("フォルダ選択画面を開けません。".into()),
         };
         let kind = *kind;
         self.pending = None;

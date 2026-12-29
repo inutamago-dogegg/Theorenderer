@@ -358,18 +358,13 @@ fn retry_and_paste_after_service_failure() {
             Some(Box::new(Unavailable(login)));
         h.run_steps(4);
         scroll_click(&mut h, "Codex に頼む");
-        let message = format!("{} 依頼文は残っています。", error.message());
-        let start = Instant::now();
-        // 同じ文が下部にも出るので、依頼画面の中で確認する。
-        while !h
-            .query_all_by_label("別の案を頼む")
-            .any(|window| window.query_by_label(message.as_str()).is_some())
-        {
-            assert!(start.elapsed() < Duration::from_secs(60));
-            std::thread::sleep(Duration::from_millis(10));
-            h.step();
-        }
-        assert_eq!(doc(&h).state.compare.ask.words, words);
+        wait(&mut h, |s| {
+            let ask = &s.doc.as_ref().unwrap().state.compare.ask;
+            ask.stopped_with(error.message())
+        });
+        let ask = &doc(&h).state.compare.ask;
+        assert_eq!(ask.words, words);
+        assert!(ask.answer.is_empty());
     }
     scroll_click(&mut h, "普段の会話に渡す文をコピー");
     h.state_mut().doc.as_mut().unwrap().state.compare.ask.answer = "途中".into();
