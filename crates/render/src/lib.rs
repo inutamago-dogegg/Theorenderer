@@ -523,6 +523,9 @@ impl Renderer {
         let mut changed = std::collections::BTreeSet::new();
         let mut reuse = images.steps.len();
         let mut filtered = false;
+        let mut local_change = true;
+        let mut windows = 0;
+        let mut transforms = HashMap::new();
         #[cfg(feature = "replay")]
         let mut work = measuring.map(|_| {
             theo_core::region::trace_tiles(true);
@@ -536,7 +539,9 @@ impl Renderer {
         } else {
             self.merged
                 .borrow_mut()
-                .update(project, stage, frame)
+                .update_separate(project, stage, frame, |l| {
+                    effects::window(project, frame, l.uid())
+                })
                 .map_err(Error::other)?
         };
         #[cfg(feature = "replay")]
@@ -545,11 +550,65 @@ impl Renderer {
         if let Some(metrics) = &mut work {
             metrics.rebuilt = theo_core::region::trace_tiles(false);
         }
+        // 効果のある組だけを透明な面にまとめる。子の不透明度には親の分も入っている。
+        let folders: Vec<_> = project
+            .layers_in(stage)
+            .filter(|l| {
+                l.content == Content::Folder
+                    && selection.is_none_or(|(_, ids)| ids.contains(&l.uid()))
+                    && effects::active(project, frame, l.uid())
+            })
+            .map(|l| l.uid())
+            .collect();
+        let under = |l: &theo_core::Layer, folder: Id| {
+            std::iter::successors(l.parent, |id| project.layer(*id).ok()?.parent)
+                .any(|id| id == folder)
+        };
         for layer in project.layers_in(stage).map(Some).chain([None]) {
             if let Some((_, ids)) = selection
                 && !layer.is_some_and(|l| ids.contains(&l.uid()))
             {
                 continue;
+            }
+            if let Some(l) = layer {
+                if folders.iter().any(|&folder| under(l, folder)) {
+                    continue;
+                }
+                if folders.contains(&l.uid()) {
+                    let mut ids: Vec<_> = project
+                        .layers_in(stage)
+                        .filter(|child| under(child, l.uid()))
+                        .map(|child| child.uid())
+                        .collect();
+                    if ids.is_empty() {
+                        continue;
+                    }
+                    ids.push(stage); // 組の内側では作品全体の薄さを掛けない。
+                    let mut isolated = project.clone();
+                    isolated.white = false;
+                    let nested = Renderer::init(d.clone(), q.clone());
+                    let pixels = nested.compose(
+                        &isolated,
+                        stage,
+                        time,
+                        false,
+                        draft,
+                        Some((frame, &ids)),
+                    )?;
+                    let tex = create().texture;
+                    nodes::copy_frame(&mut enc, &pixels, &tex, width);
+                    reuse = reuse.min(steps.len());
+                    local_change = false;
+                    steps.push(passes::Stamp {
+                        layer: Some(l.id),
+                        name: "folder",
+                        key: vec![],
+                        effect: false,
+                        opacity: 255,
+                    });
+                    commands.push((Some(tex), None, layer));
+                    continue;
+                }
             }
             let replacement = layer.and_then(|l| merged.get(&l.id));
             let layer = match replacement {
@@ -700,13 +759,31 @@ impl Renderer {
                 commands.push(command);
             }
         }
-        for (step, (tex, _, layer)) in steps.iter_mut().zip(&commands) {
+        for (index, (step, (tex, _, layer))) in steps.iter_mut().zip(&commands).enumerate() {
+            if step.name.is_empty() && !step.key.is_empty() {
+                local_change = false;
+                transforms.insert(index, step.key.clone());
+            }
             if tex.is_some()
                 && let Some(l) = layer
                 && effects::active(project, frame, l.uid())
             {
                 filtered = true;
-                step.key.extend(frame.render_stamp().to_le_bytes());
+                if effects::window(project, frame, l.uid()) {
+                    windows += 1;
+                    step.key.extend(b"window");
+                    for (id, k, a) in effects::settings(project, frame, l.uid()) {
+                        if k < 26 {
+                            local_change = false;
+                        }
+                        step.key.extend(id.1.to_le_bytes());
+                        step.key.extend(k.to_le_bytes());
+                        step.key.extend(a.to_le_bytes());
+                    }
+                } else {
+                    local_change = false;
+                    step.key.extend(frame.render_stamp().to_le_bytes());
+                }
                 step.key.extend(frame.time.seconds().to_le_bytes());
             }
         }
@@ -780,6 +857,12 @@ impl Renderer {
                 branch = "full";
             }
             let result = allocate();
+            let partial = local_change
+                && windows > 0
+                && !changed.is_empty()
+                && steps == images.steps
+                && !steps.iter().any(|s| s.effect);
+            let previous = partial.then(|| images.effects.clone());
             images.effects.retain(|&i, _| i < reuse);
             let start = if let Some((&i, previous)) = images.effects.iter().max_by_key(|(i, _)| **i)
             {
@@ -792,8 +875,55 @@ impl Renderer {
                 }
                 0
             };
+            let mut margin = 0;
             for (i, (texture, effect, layer)) in commands.into_iter().enumerate().skip(start) {
                 if let Some(tex) = texture {
+                    let transform = transforms.get(&i).map_or(&[][..], Vec::as_slice);
+                    if let Some(l) = layer
+                        && effects::window(project, frame, l.uid())
+                    {
+                        let mask = allocate();
+                        enc.clear_buffer(&mask, 0, None);
+                        dispatch(&mut enc, &mask, &tex, steps[i].opacity, 0, transform);
+                        // ぼかしは半径3、波は最大9画素。タイルの境も一緒に描き直す。
+                        let settings = effects::settings(project, frame, l.uid());
+                        margin += settings.len() as u32 * 9;
+                        let mut bounds = [width, height, 0, 0];
+                        for &tile in &changed {
+                            let x = tile as u32 * SIDE;
+                            let y = (tile >> 32) as u32 * SIDE;
+                            bounds[0] = bounds[0].min(x.saturating_sub(margin));
+                            bounds[1] = bounds[1].min(y.saturating_sub(margin));
+                            bounds[2] = bounds[2].max((x + SIDE + margin).min(width));
+                            bounds[3] = bounds[3].max((y + SIDE + margin).min(height));
+                        }
+                        let out = effects::backdrop(
+                            &Input {
+                                draft,
+                                project,
+                                frame,
+                                layer,
+                            },
+                            &mut Gpu {
+                                resources: &mut self.resources.borrow_mut(),
+                                device: d,
+                                queue: q,
+                                encoder: &mut enc,
+                                stride,
+                            },
+                            &result,
+                            l.uid(),
+                            effects::Window {
+                                mask: &mask,
+                                last: settings.last().unwrap().0,
+                                previous: previous.as_ref().and_then(|cache| cache.get(&i)),
+                                bounds,
+                            },
+                        )?;
+                        enc.copy_buffer_to_buffer(&out, 0, &result, 0, size);
+                        images.effects.insert(i, out);
+                        continue;
+                    }
                     let tex = if let Some(l) = layer
                         && effects::active(project, frame, l.uid())
                     {
@@ -826,11 +956,7 @@ impl Renderer {
                         &tex,
                         steps[i].opacity,
                         if steps[i].name == "scene" { 4 } else { 0 },
-                        if steps[i].name.is_empty() {
-                            &steps[i].key
-                        } else {
-                            &[]
-                        },
+                        transform,
                     );
                 }
                 if let Some(effect) = effect {
@@ -863,7 +989,11 @@ impl Renderer {
         images.output = Some(result.clone());
         self.images.replace(images);
         // 合成した一枚にだけ掛ける。再利用する元の絵には書き込まない。
-        let alpha = (project.fade_alpha(frame, None) * 255.).round() as u8;
+        let alpha = if selection.is_some_and(|(_, ids)| ids.contains(&stage)) {
+            255
+        } else {
+            (project.fade_alpha(frame, None) * 255.).round() as u8
+        };
         let result = if alpha < 255 {
             let tex = create().texture;
             nodes::copy_frame(&mut enc, &result, &tex, stride);

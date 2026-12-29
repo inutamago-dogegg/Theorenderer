@@ -1382,6 +1382,9 @@ impl Doc {
         {
             scene::pivot::switch(self, ui, &ids);
         }
+        if self.screen_id() == "canvas" && scene::drawing_effects(self, ui) {
+            return;
+        }
         if self.state.motion.open {
             motion::target(self, ui);
             // 時間を開いて設定欄が低いときも、見えている高さの中央に項目を送る。

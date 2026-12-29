@@ -504,6 +504,7 @@ impl Doc {
         }
     }
     pub(super) fn layer_actions(&mut self, ui: &mut Ui) {
+        crate::ui::scene::effect_menu(self, ui);
         if self.sequence_menu(ui) {
             return;
         }
