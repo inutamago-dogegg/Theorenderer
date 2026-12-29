@@ -339,10 +339,6 @@ impl Ask {
             ui.horizontal_wrapped(|ui| self.progress(ui));
             ui.strong("頼んだこと");
             ui.label(&self.words);
-            if !self.answer.is_empty() {
-                ui.strong("届いた返事");
-                ui.label(&self.answer);
-            }
             return;
         }
         if !self.message.is_empty() {

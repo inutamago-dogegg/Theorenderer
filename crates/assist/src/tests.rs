@@ -556,3 +556,23 @@ fn fake_process() {
 mod boundaries;
 #[path = "real.rs"]
 mod real;
+
+#[test]
+fn unfinished_reply_gives_only_finished_changes() {
+    let one = r#"{"op":"set","target":"m1","field":"名前","value":"],{","seconds":null}"#;
+    for (text, count) in [
+        (String::new(), 0),
+        ("途中".into(), 0),
+        (r#"{"edits":["#.into(), 0),
+        (format!(r#"{{"edits":[{}"#, &one[..one.len() - 1]), 0),
+        (format!(r#"{{"edits":[{one}"#), 1),
+        (format!(r#"{{"edits": [{one}, {one},{{"op""#), 2),
+        (format!(r#"{{"edits":[{one}]}}"#), 1),
+    ] {
+        let found = arrived(&text);
+        assert_eq!(found.as_ref().map_or(0, |f| f.0), count, "{text}");
+        if let Some((_, whole)) = found {
+            assert!(parse(&whole).is_ok());
+        }
+    }
+}
