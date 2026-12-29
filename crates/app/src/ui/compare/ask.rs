@@ -414,7 +414,7 @@ impl Ask {
             Ok(r) => self.report = r,
         }
         if !self.report.conflicts.is_empty() {
-            self.message = "待つ間に変えた所があります。どちらを採りますか？".into();
+            self.message = "待つ間に変えた所があります。どちらを採用しますか？".into();
             return;
         }
         if let Some(id) = self.report.variant {
@@ -437,7 +437,7 @@ impl Ask {
                 match d.editor.accept_together(&BTreeMap::from([(id, selected)])) {
                     Ok(()) => {
                         d.changed();
-                        self.message = "本編に自動で採用".into();
+                        self.message = "自動で本編に採用".into();
                     }
                     Err(e) => self.message = format!("{e} 「案を比べる」に保存"),
                 }

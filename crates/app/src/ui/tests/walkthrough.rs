@@ -59,12 +59,12 @@ fn run_picture(work: Option<(&str, &str)>) {
             Ok("night") => format!(
                 "{}{}",
                 include_str!("../../../../../tests/night.txt"),
-                "click 案を比べる\nclick 別の案を作る\nopacity 58\nshot 07\nclick 案を捨てる\nclick 作品に戻る\nctrl S\nopen\nshot 08"
+                "click 案を比べる\nclick 別の案を作る\nopacity 58\nshot 07\nclick 捨てる\nclick 作品に戻る\nctrl S\nopen\nshot 08"
             ),
             Ok("birds") => format!(
                 "{}{}",
                 include_str!("../../../../../tests/birds.txt"),
-                "click 案を比べる\nclick 別の案を作る\nopacity 58\nshot 11\nclick 案を捨てる\nclick 作品に戻る\nctrl S\nopen\nshot 12"
+                "click 案を比べる\nclick 別の案を作る\nopacity 58\nshot 11\nclick 捨てる\nclick 作品に戻る\nctrl S\nopen\nshot 12"
             ),
             Ok("narrow") => "sample 天窓海岸\nshot 15".to_string(),
             _ => "sample 天窓海岸\nshot 14".to_string(),
@@ -560,7 +560,7 @@ fn mixed_selection_cancel_and_order() {
     let ws = doc(&h).displayed().workspace.clone();
     click(&mut h, "案を比べる");
     click(&mut h, "別の案を作る");
-    click(&mut h, "案を捨てる");
+    click(&mut h, "捨てる");
     click(&mut h, "作品に戻る");
     assert_eq!(doc(&h).selection(), initial);
     assert_eq!(doc(&h).screen_id(), "scene");

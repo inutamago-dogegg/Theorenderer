@@ -162,7 +162,7 @@ fn ask_landscape(hide_layer: bool) {
             .save(shots.join(format!("ask-selected{extra}{suffix}.png")))
             .unwrap();
     }
-    click(&mut h, "選んだ所を採る");
+    click(&mut h, "選択した変更を採用");
     let layer = doc(&h).editor.project().layer(p.layers()[0].uid()).unwrap();
     assert_eq!(layer.opacity, 153);
     assert!(layer.visible);
@@ -399,7 +399,7 @@ fn automatic_reply_can_be_undone() {
     ask.fake = Some(Box::new(Fake(rx, true)));
     click(&mut h, "AIに頼む");
     scroll_click(&mut h, "送るものを選ぶ");
-    click(&mut h, "自動で本編に採る");
+    click(&mut h, "自動で本編に採用");
     scroll_click(&mut h, "Codex に頼む");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().state.compare.ask.answer == "途中"
