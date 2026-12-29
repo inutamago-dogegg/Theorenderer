@@ -69,7 +69,7 @@ pub(in crate::ui) fn place_photo_asset(
 ) {
     let p = d.editor.project();
     let Some(index) = p.layers().iter().position(|l| l.uid() == anchor) else {
-        d.error = "置き先の層を選び直してください。".into();
+        d.error = "置き先のレイヤーを選び直してください。".into();
         return;
     };
     let size = p.size();

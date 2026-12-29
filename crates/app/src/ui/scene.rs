@@ -4192,7 +4192,7 @@ mod tests {
     fn scene_layer_order() {
         let _guard = scene_gpu_guard();
         let mut h = sphere(1280.);
-        h.get_by_label("追加する層を選ぶ").click();
+        h.get_by_label("追加するレイヤーを選ぶ").click();
         h.step();
         show(&mut h, "レイヤーを追加", 1280.);
         h.get_by_label("レイヤーを追加").click();

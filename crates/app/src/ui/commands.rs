@@ -310,13 +310,13 @@ impl Studio {
             if matches!(d.screen_id(), "canvas" | "scene") {
                 add(
                     Menu("layer-types"),
-                    "追加する層を選ぶ",
+                    "追加するレイヤーを選ぶ",
                     "",
                     "追加 ドット絵 文字を重ねる このコマだけ描く 立体に描く 目印を置く 錆を描く 番号を描く",
                 );
                 add(
                     Menu("layer-more"),
-                    "選択した層を編集",
+                    "選択したレイヤーを編集",
                     "",
                     "一緒に直す複製 切り離す このレイヤーの案を頼む",
                 );
@@ -326,8 +326,8 @@ impl Studio {
                     "",
                     "3D 球 箱 平面 円柱 円錐 輪 光 カメラ GLB",
                 );
-                add(Light, "加算の層を追加", "", "新しい層 光だけ");
-                add(Vector, "線や形を描く層を追加", "", "ベクター");
+                add(Light, "加算のレイヤーを追加", "", "新しい層 光だけ");
+                add(Vector, "線や形を描くレイヤーを追加", "", "ベクター");
                 add(Color, "色を選ぶ", "", "色相環 色番号 パレット");
                 if d.screen_id() == "scene" {
                     let side = d.state.scene.side;

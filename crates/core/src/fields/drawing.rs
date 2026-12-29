@@ -81,7 +81,7 @@ pub(super) fn fields(m: &mut Fields) {
             field(Layer, "crop", "切り抜き", Type::Points),
             text(Layer, "filter", "補間"),
             link(Paint, "object", "物体", Object),
-            link(Paint, "layer", "描く層", Layer),
+            link(Paint, "layer", "描くレイヤー", Layer),
             link(Paint, "cell", "セル", Cell),
             link(Paint, "mask", "マスク", Layer),
             link(Cell, "drawing", "絵", Layer),

@@ -575,7 +575,7 @@ impl Doc {
         match action {
             LayerAction::Folder => "新しいフォルダ",
             LayerAction::Clip if l.clip => "切り抜きを解除",
-            LayerAction::Clip => "下の層で切り抜く",
+            LayerAction::Clip => "下のレイヤーで切り抜く",
             LayerAction::Mask if self.editor.selection.is_some() => "選択範囲をマスクで隠す",
             LayerAction::Mask if l.mask.is_none() => "マスク",
             LayerAction::Mask if l.values.get("mask_off") == Some(&Value::Bool(true)) => {
@@ -767,7 +767,7 @@ impl Doc {
                 .find(|b| b.stage == l.stage && b.parent == l.parent);
             let below = below.filter(|b| matches!(b.content, Content::Raster | Content::Vector(_)));
             if let Some(b) = below
-                && pick("下の層とまとめる", Mix::Button)
+                && pick("下のレイヤーとまとめる", Mix::Button)
             {
                 let folder = p.next_id(Kind::Layer);
                 let mut f = Layer::screen(folder.1, l.stage, "組".into(), Content::Folder);

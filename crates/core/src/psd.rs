@@ -17,7 +17,7 @@ use std::{
 };
 pub type Result<T> = std::result::Result<T, &'static str>;
 const BAD: &str = "PSD のデータが欠けているか、形式が正しくありません。";
-const LIMIT: &str = "絵の大きさか層の数を減らしてください。";
+const LIMIT: &str = "絵の大きさかレイヤーの数を減らしてください。";
 const MAX: usize = 256 * 1024 * 1024;
 #[derive(Clone, Copy, Default)]
 struct Rect {
@@ -539,7 +539,9 @@ fn decode(data: &[u8], stop: Arc<AtomicBool>) -> Result<Document> {
     }
     let flat = missing || d.layers.is_empty();
     if flat && r.0.is_empty() {
-        return Err("層の画像も全体の画像もありません。互換性を優先して保存し直してください。");
+        return Err(
+            "レイヤーの画像も全体の画像もありません。互換性を優先して保存し直してください。",
+        );
     }
     if !r.0.is_empty() {
         let planes = r.planes(canvas, count, &f, &mut budget)?;

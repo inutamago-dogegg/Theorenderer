@@ -2,7 +2,7 @@ use super::*;
 use theo_core::{Content, Curve, Grant, Origin, fields};
 fn name(p: &Project, id: KeyId) -> String {
     let kind = match id.0 {
-        K::Layer => "層",
+        K::Layer => "レイヤー",
         K::Object => "物",
         K::Camera => "カメラ",
         K::Binding => "割り当て",

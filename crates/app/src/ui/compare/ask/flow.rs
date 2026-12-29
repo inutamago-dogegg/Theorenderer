@@ -139,7 +139,7 @@ fn ask_landscape(hide_layer: bool) {
     h.run_steps(5);
     click(&mut h, "「別の案を頼む」を閉じる");
     assert!(!doc(&h).state.compare.ask.open);
-    click(&mut h, "追加する層を選ぶ");
+    click(&mut h, "追加するレイヤーを選ぶ");
     click(&mut h, "レイヤーを追加");
     click(&mut h, "依頼を見る");
     assert_eq!(doc(&h).editor.project().layers().len(), before + 1);

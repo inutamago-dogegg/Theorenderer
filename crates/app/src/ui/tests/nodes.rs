@@ -335,7 +335,7 @@ fn nodes_function_and_fade() {
         }
         h.run_steps(4);
         let first = h.state().editor.project().layers()[0].name.clone();
-        for label in ["値", "効果", "見出し", &format!("層　{first}")] {
+        for label in ["値", "効果", "見出し", &format!("レイヤー　{first}")] {
             h.query_all_by_label(label)
                 .find(|n| n.accesskit_node().role() != eframe::egui::accesskit::Role::SpinButton)
                 .unwrap()
@@ -927,7 +927,7 @@ fn join_picture() {
     click(&mut h, "全体を表示");
     h.run_steps(6);
     assert!(doc(&h).editor.project().workspace.zoom > 1.);
-    click(&mut h, "追加する層を選ぶ");
+    click(&mut h, "追加するレイヤーを選ぶ");
     click(&mut h, "立体に描く");
     assert_eq!(doc(&h).screen_id(), "canvas");
     assert_eq!(doc(&h).state.drawing.mode, "surface");
@@ -1078,7 +1078,7 @@ fn join_picture() {
     h.get_by_label("ずれ（度）").scroll_to_me();
     let _ = h.run_ok();
     assert!(h.get_by_label("ずれ（度）").rect().bottom() < boundary(&h));
-    click(&mut h, "選択した層を編集");
+    click(&mut h, "選択したレイヤーを編集");
     h.get_by_label("付け直す");
     let action = "このレイヤーの案を頼む";
     assert!(h.query_by_label(action).is_some());
@@ -1086,7 +1086,7 @@ fn join_picture() {
     h.run_steps(5);
     assert!(h.query_by_label(action).is_none());
     assert!(h.get_by_label("振れ幅").rect().bottom() < boundary(&h));
-    assert!(h.get_by_label("追加する層を選ぶ").rect().top() > boundary(&h));
+    assert!(h.get_by_label("追加するレイヤーを選ぶ").rect().top() > boundary(&h));
     h.set_size(vec2(1280., 800.));
     h.run_steps(5);
     key(&mut h, Key::Num2);
@@ -1389,7 +1389,7 @@ fn nodes_layer_opacity_preview_and_return() {
     d.history(true);
     assert_eq!(read(d), Value::Number(100.));
     h.run_steps(6);
-    click(&mut h, "選択した層を編集");
+    click(&mut h, "選択したレイヤーを編集");
     click(&mut h, "計算を見る");
     h.run_steps(6);
     click(&mut h, "線を外す");

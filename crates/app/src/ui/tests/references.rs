@@ -3166,12 +3166,12 @@ fn references_three_cels_sampling_and_export_png() {
             click(&mut h, "次のコマ");
             visible(&h);
         }
-        click(&mut h, "追加する層を選ぶ");
+        click(&mut h, "追加するレイヤーを選ぶ");
         visible(&h);
         click(&mut h, "このコマだけ描く");
         assert_eq!(doc(&h).editor.project().layers().len(), n + 2);
         let r = visible(&h);
-        assert!(r.bottom() < h.get_by_label("追加する層を選ぶ").rect().top());
+        assert!(r.bottom() < h.get_by_label("追加するレイヤーを選ぶ").rect().top());
     }
     click(&mut h, "色を選ぶ");
     visible(&h);
@@ -3228,7 +3228,7 @@ fn references_short_window_keeps_layers_reachable_png() {
     let r = picture(&h);
     assert_eq!(canvas, doc(&h).rect);
     assert!(canvas.contains_rect(r) && !r.contains(canvas.center()));
-    assert!(h.get_by_label("追加する層を選ぶ").rect().left() >= canvas.right());
+    assert!(h.get_by_label("追加するレイヤーを選ぶ").rect().left() >= canvas.right());
     h.hover_at(pos2(10., 10.));
     h.step();
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/reference-beside");
@@ -3246,6 +3246,6 @@ fn references_short_window_keeps_layers_reachable_png() {
     let color = doc(&h).editor.project().workspace.brush.color;
     drawing::drag(&mut h, Vec2::ZERO, vec2(24., 0.));
     assert_eq!(doc(&h).editor.project().workspace.brush.color, color);
-    click(&mut h, "追加する層を選ぶ");
+    click(&mut h, "追加するレイヤーを選ぶ");
     h.get_by_label("このコマだけ描く");
 }

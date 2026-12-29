@@ -412,7 +412,7 @@ impl Doc {
                     StrokeKind::Inside,
                 );
                 let mark = if l.extra.contains_key("psdMissing") {
-                    Some("元のファイルにない層")
+                    Some("元のファイルにないレイヤー")
                 } else {
                     l.extra
                         .get("psdMark")
@@ -656,13 +656,13 @@ impl Doc {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 1.;
             ui.spacing_mut().button_padding.x = 1.;
-            if icon(ui, Icon::New, "新しい層", true).clicked() {
+            if icon(ui, Icon::New, "新しいレイヤー", true).clicked() {
                 self.new_paint_layer(false);
             }
             let add = ui
                 .small_button("▼")
-                .accessible_name("追加する層を選ぶ")
-                .on_hover_text("追加する層を選ぶ");
+                .accessible_name("追加するレイヤーを選ぶ")
+                .on_hover_text("追加するレイヤーを選ぶ");
             #[cfg(feature = "replay")]
             replay::mark("layer-add-menu", &add);
             Popup::menu(&add)
@@ -681,8 +681,8 @@ impl Doc {
             self.layer_shortcuts(ui);
             let more = ui
                 .button("…")
-                .accessible_name("選択した層を編集")
-                .on_hover_text("選択した層を編集");
+                .accessible_name("選択したレイヤーを編集")
+                .on_hover_text("選択したレイヤーを編集");
             Popup::menu(&more)
                 .id(Id::unique("layer-more"))
                 .show(|ui| self.layer_actions(ui));

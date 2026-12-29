@@ -171,7 +171,7 @@ fn painted_window_from_blank_to_png() {
         });
         if wide {
             stroke(&mut h);
-            click(&mut h, "追加する層を選ぶ");
+            click(&mut h, "追加するレイヤーを選ぶ");
             click(&mut h, "レイヤーを追加");
             stroke(&mut h);
         }
