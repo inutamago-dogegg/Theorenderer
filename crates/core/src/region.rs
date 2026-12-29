@@ -307,7 +307,14 @@ fn over_any(dst: Pixel, src: Pixel, a: u32, mode: Blend) -> Pixel {
 // 一枚の層を、重ねる時に使うタイルにした物。線と粗い点の絵は、元が変わった時だけ描き直す。
 struct Part {
     source: Source,
-    tiles: Tiles,
+    tiles: Arc<Tiles>,
+}
+// 描いていないレイヤーを、一コマごとに写し直さないために見分ける。
+fn same_tiles(a: &Tiles, b: &Tiles) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b)
+            .all(|((i, a), (j, b))| i == j && Arc::ptr_eq(a, b))
 }
 #[derive(PartialEq)]
 enum Source {
@@ -334,7 +341,7 @@ struct Run {
     size: (u32, u32),
     white: bool,
     steps: Vec<Step>,
-    inputs: BTreeMap<u64, Tiles>,
+    inputs: BTreeMap<u64, Arc<Tiles>>,
     flat: Tiles,
     focus: u64,
     backing: BTreeMap<u64, Backing>,
@@ -410,7 +417,7 @@ impl Composite {
                         if let std::collections::btree_map::Entry::Vacant(slot) = inputs.entry(l.id)
                         {
                             if let Some(pixels) = projected(l)? {
-                                slot.insert(Part::tiles_from_pixels(p.size(), pixels));
+                                slot.insert(Part::tiles_from_pixels(p.size(), pixels).into());
                                 continue;
                             }
                             let part = Part::new(
@@ -436,7 +443,7 @@ impl Composite {
                                         }
                                     }
                                 }
-                                slot.insert(transformed);
+                                slot.insert(transformed.into());
                             } else {
                                 slot.insert(part.tiles.clone());
                             }
@@ -482,9 +489,16 @@ impl Part {
                 ["resolution", "filter"].map(|k| l.values.get(k).cloned()),
             ),
             _ => {
-                return Self {
-                    source: Source::Plain,
-                    tiles: l.tiles.clone(),
+                return match old {
+                    Some(old)
+                        if old.source == Source::Plain && same_tiles(&old.tiles, &l.tiles) =>
+                    {
+                        old
+                    }
+                    _ => Self {
+                        source: Source::Plain,
+                        tiles: l.tiles.clone().into(),
+                    },
                 };
             }
         };
@@ -499,7 +513,7 @@ impl Part {
         };
         Self {
             source,
-            tiles: Self::tiles_from_pixels(size, pixels),
+            tiles: Self::tiles_from_pixels(size, pixels).into(),
         }
     }
     fn tiles_from_pixels(size: (u32, u32), pixels: Vec<Pixel>) -> Tiles {
@@ -527,7 +541,7 @@ impl Run {
         size: (u32, u32),
         white: bool,
         steps: Vec<Step>,
-        inputs: BTreeMap<u64, Tiles>,
+        inputs: BTreeMap<u64, Arc<Tiles>>,
         old: Option<Self>,
         only: Option<u64>,
         focus: u64,
@@ -681,7 +695,10 @@ impl Run {
         let mut keys = std::collections::BTreeSet::new();
         let none = Tiles::new();
         for (id, new) in &self.inputs {
-            let old = old.inputs.get(id).unwrap_or(&none);
+            let old = old.inputs.get(id).map_or(&none, |t| &**t);
+            if std::ptr::eq(old, &**new) {
+                continue;
+            }
             let same = |a: &Tiles, k, t| a.get(k).is_some_and(|o| Arc::ptr_eq(o, t));
             keys.extend(new.iter().filter(|(k, t)| !same(old, k, t)).map(|t| *t.0));
             keys.extend(old.keys().filter(|k| !new.contains_key(k)));
