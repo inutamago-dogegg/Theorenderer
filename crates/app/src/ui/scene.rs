@@ -905,7 +905,9 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
             (4, "効果"),
         ] {
             if i != 5 || shape.is_some() {
-                ui.choose(&mut d.state.scene.panel, i, title);
+                let _tab = ui.choose(&mut d.state.scene.panel, i, title);
+                #[cfg(feature = "replay")]
+                crate::ui::replay::mark(title, &_tab);
             }
         }
         if d.state.scene.panel != 5 || d.state.nodes.faces != shape {

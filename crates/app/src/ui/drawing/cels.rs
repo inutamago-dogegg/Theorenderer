@@ -260,7 +260,10 @@ impl Doc {
                 jump = Some((number - 1) as f64 / fps);
             }
             ui.horizontal(|ui| {
-                if ui.button(CAPTION).clicked() {
+                let caption = ui.button(CAPTION);
+                #[cfg(feature = "replay")]
+                crate::ui::replay::mark(CAPTION, &caption);
+                if caption.clicked() {
                     self.open_caption(false);
                     ui.close();
                 }
@@ -495,6 +498,8 @@ impl Doc {
                         .desired_width(210.)
                         .hint_text("ここに入力"),
                 );
+                #[cfg(feature = "replay")]
+                crate::ui::replay::field("文字を重ねる入力欄", &field, &c.text);
                 if c.focus {
                     field.request_focus();
                     c.focus = false;
@@ -531,16 +536,17 @@ impl Doc {
                         DragValue::new(&mut c.center[1]).range(0..=h).prefix("Y "),
                     ));
                 });
-                apply = ui
-                    .add_enabled(
-                        !c.text.trim().is_empty(),
-                        Button::new(if edit {
-                            "文字を更新"
-                        } else {
-                            "文字を置く"
-                        }),
-                    )
-                    .clicked();
+                let place = ui.add_enabled(
+                    !c.text.trim().is_empty(),
+                    Button::new(if edit {
+                        "文字を更新"
+                    } else {
+                        "文字を置く"
+                    }),
+                );
+                #[cfg(feature = "replay")]
+                crate::ui::replay::mark("文字を置く", &place);
+                apply = place.clicked();
             });
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             return;

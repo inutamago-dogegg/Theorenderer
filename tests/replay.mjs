@@ -5,6 +5,7 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {brushBuild} from './brush-hook.mjs';
 import {series,names} from './brush-series.mjs';
+import {runWalk} from './replay-walk.mjs';
 process.chdir(fileURLToPath(new URL('..',import.meta.url)));
 
 const features=['p0','scene','drawing','motion','nodes','references','compare'];
@@ -12,18 +13,20 @@ const args=process.argv.slice(2);
 const name=args[0]?.toLowerCase();
 const selected=/^f[1-6]$/.test(name)?features[Number(name[1])]:name;
 const brush=selected==='brush';
+const walk=selected==='walk';
+const deadline=performance.now()+295000;
 const requested=args.slice(1).filter(a=>names.includes(a));
 if(brush&&args[1]==='list'){console.log(names.join('\n'));process.exit(0)}
 const mode=args.slice(1).filter(a=>!names.includes(a)).join(' ');
 const short=mode.startsWith('short');
 const plain=mode.endsWith('plain');
-if((brush?!['','build','plain','short','short plain','short poll'].includes(mode):args.length>1) || (args.length && !brush && selected!=='input' && !features.includes(selected))){
- throw Error('機能を一つ指定してください。'+features.join(', ')+', input, brush または F1〜F6');
+if(walk ? args.length>2 || !['','--keep-failure'].includes(args.slice(1).join(' ')) : (brush?!['','build','plain','short','short plain','short poll'].includes(mode):args.length>1) || (args.length && !brush && selected!=='input' && !features.includes(selected))){
+ throw Error('機能を一つ指定してください。'+features.join(', ')+', input, brush, walk [--keep-failure] または F1〜F6');
 }
-if(selected==='input' && process.platform!=='win32') throw Error('入力試験には Windows が必要です');
+if((walk||selected==='input') && process.platform!=='win32') throw Error('入力試験には Windows が必要です');
 fs.mkdirSync('target/replay',{recursive:true});
 const root=fs.mkdtempSync(path.resolve('target/replay/run-'));
-const measured=brush||selected==='input';
+const measured=brush||walk||selected==='input';
 const exe=path.join(root,'theorenderer.exe');
 const buildDir=path.resolve('target/replay/build');
 let start;
@@ -32,6 +35,9 @@ try {
  fs.mkdirSync(buildDir,{recursive:true});
  const optLevel=compile(plain);
  if(mode!=='build') await replay(optLevel);
+}catch(error){
+ if(walk && !start) console.log('組み立て',Math.round(performance.now()-deadline+295000),'ms 失敗',error.code==='ETIMEDOUT'?'時間切れ':'起動前');
+ throw error;
 }finally{
  if(measured) fs.rmSync(root,{recursive:true,force:true,maxRetries:5});
 }
@@ -41,7 +47,8 @@ function compile(bare){
  const env={...process.env,TEMP:buildDir,TMP:buildDir,APPDATA:buildDir,LOCALAPPDATA:buildDir};
  const output=execFileSync('cargo',['build','--release','--offline','--locked','--features',bare?'brush-plain':'replay',
   '--message-format=json-render-diagnostics',...(measured&&!bare?brushBuild(buildDir):[])],
-  {env,stdio:['ignore','pipe','inherit'],encoding:'utf8',maxBuffer:32*1024*1024,windowsHide:true});
+  {env,stdio:['ignore','pipe','inherit'],encoding:'utf8',maxBuffer:32*1024*1024,windowsHide:true,
+   ...(walk?{timeout:Math.max(1,Math.floor(deadline-performance.now()))}:{})});
  const artifact=output.trim().split('\n').map(line=>JSON.parse(line))
   .find(m=>m.reason==='compiler-artifact' && m.target.name==='theorenderer' && m.executable);
  if(!artifact) throw Error('実行ファイルが見つかりません');
@@ -59,7 +66,10 @@ async function replay(optLevel){
  if(mode==='short poll') buildEnv.BRUSH_POLL='1';
  if(!fs.readFileSync(exe).includes('THEORENDERER_REPLAY'))throw Error('replay feature missing');
  start=Date.now();
- if(brush){
+ if(walk){
+  fs.mkdirSync(path.join(root,'projects'));
+  await runWalk(exe,root,environment(root),deadline,mode==='--keep-failure');
+ }else if(brush){
   const ids=requested.length?[...new Set(requested.map(n=>names.indexOf(n)))]:short?[1,4,3,2,19,20]:names.map((_,i)=>i);
   const failed=await series(root,ids,async id=>{
    const dir=path.join(root,names[id]);

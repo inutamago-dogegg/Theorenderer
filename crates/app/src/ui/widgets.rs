@@ -410,6 +410,10 @@ pub(super) fn number<'a>(name: impl Into<String>, value: DragValue<'a>) -> impl 
     let name = name.into();
     move |ui: &mut Ui| {
         let r = ui.add(value);
+        #[cfg(feature = "replay")]
+        if name == "高さ" {
+            crate::ui::replay::mark("高さ", &r);
+        }
         ui.ctx().accesskit_node_builder(r.id, |n| n.set_label(name));
         if r.has_focus() {
             ui.painter().rect_stroke(

@@ -56,6 +56,8 @@ pub(super) fn click_position(c: &Context, name: &str, doc: Option<&Doc>) -> Opti
 enum Step {
     #[cfg(windows)]
     Input(input::Action),
+    #[cfg(windows)]
+    Walk(walk::Action),
     Double(&'static str),
     PasteReference,
     Reorder,
@@ -117,6 +119,8 @@ pub(super) struct Run {
     probe: input::Probe,
     #[cfg(windows)]
     gate: input::Gate,
+    #[cfg(windows)]
+    walk: walk::State,
 }
 // Every mark in the landscape goes through the same controls and pointer events.
 pub(super) mod brush;
@@ -129,6 +133,8 @@ mod nodes;
 mod p0;
 mod references;
 mod scene;
+#[cfg(windows)]
+mod walk;
 
 fn new_work(steps: &mut Vec<Step>) {
     steps.extend([
@@ -155,6 +161,8 @@ impl Run {
             "brush" => steps.push(Close),
             #[cfg(windows)]
             "input" => input::steps(&mut steps),
+            #[cfg(windows)]
+            "walk" => walk::steps(&mut steps),
             "scene" => scene::steps(&mut steps),
             "drawing" => drawing::steps(&mut steps),
             "motion" => motion::steps(&mut steps),
@@ -181,15 +189,17 @@ impl Run {
             probe: Default::default(),
             #[cfg(windows)]
             gate: Default::default(),
+            #[cfg(windows)]
+            walk: Default::default(),
         })
     }
     #[cfg(windows)]
     pub(super) fn is_input_probe(&self) -> bool {
-        self.phase == "input"
+        matches!(self.phase.as_str(), "input" | "walk")
     }
     pub(super) fn input(&mut self, i: &mut RawInput) {
         #[cfg(windows)]
-        if self.phase == "input" {
+        if self.is_input_probe() {
             if self.probe.native {
                 self.probe.receive(i);
                 return;
@@ -316,6 +326,14 @@ impl Run {
         Some(())
     }
     pub(super) fn tick(&mut self, s: &mut Studio, c: &Context) {
+        #[cfg(windows)]
+        if self.phase == "walk" {
+            self.walk_tick(s, c);
+            return;
+        }
+        self.advance(s, c);
+    }
+    fn advance(&mut self, s: &mut Studio, c: &Context) {
         c.request_repaint_after(Duration::from_millis(15));
         if s.quit && self.steps.is_empty() {
             fs::write(self.path("close"), "").unwrap();
@@ -401,6 +419,12 @@ impl Run {
             .unwrap();
         }
         match step {
+            #[cfg(windows)]
+            Walk(action) => {
+                if !self.walk_step(action, s, c) {
+                    return;
+                }
+            }
             #[cfg(windows)]
             Input(action) => {
                 if !self.input_step(action, s, c) {
@@ -557,7 +581,9 @@ impl Run {
                 // 画面を切り替えた直後は、パネルの配置が次の描画で変わる。
                 // 今の中心に移動し、ボタン自身が反応してから押す。
                 // 追加メニューも初回のサイズ計測後に表示位置が変わる。
-                if self.phase == "nodes" || matches!(name, "layer-add-menu" | "add") {
+                if matches!(self.phase.as_str(), "nodes" | "walk")
+                    || matches!(name, "layer-add-menu" | "add")
+                {
                     let hovered =
                         c.data_mut(|d| d.remove_temp::<bool>(Id::unique(("replay-hover", name))));
                     if hovered != Some(true) || c.pointer_hover_pos() != Some(a) {
