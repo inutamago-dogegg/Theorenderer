@@ -575,6 +575,100 @@ mod arrangement {
         }
     }
     #[test]
+    fn change_only_the_second_shape_on_the_picture_and_export_it() {
+        for (width, height) in [(1280., 800.), (860., 600.)] {
+            let path = root();
+            let state = p0::screen_state();
+            let mut h = Harness::builder()
+                .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+                    state.clone(),
+                ))
+                .with_size(vec2(width, height))
+                .with_theme(Theme::Light)
+                .with_context_setup(style)
+                .build_ui_state(
+                    studio_ui,
+                    Studio::new(path.join("config"), path.join("projects"), Some(state)),
+                );
+            h.state_mut().capture_location = true;
+            h.step();
+            click(&mut h, "新しい作品");
+            wait(&mut h, |s| s.form.pending.is_none());
+            h.state_mut().width = 320;
+            h.state_mut().height = 180;
+            click(&mut h, "「作品1」を作成");
+            wait(&mut h, |s| s.doc.is_some());
+            let bounds = Rect::from_min_size(Pos2::ZERO, vec2(width, height));
+            for name in ["並べる", "図形を追加"] {
+                reveal(&mut h, name, bounds);
+                click(&mut h, name);
+            }
+            let id = doc(&h).selection()[0];
+            let f = frame(doc(&h).displayed());
+            let node = placement::generator(&f, id).unwrap();
+            let poses = |h: &H| placement::poses(&frame(doc(h).displayed()), node);
+            let before = poses(&h);
+            let rect = doc(&h).rect;
+            let scale = (rect.width() / 320.).min(rect.height() / 180.);
+            let point =
+                rect.center() + vec2(48. + before[1].offset[0] as f32 - 160., 54. - 90.) * scale;
+            h.hover_at(point);
+            h.step();
+            h.drag_at(point);
+            h.step();
+            h.drop_at(point);
+            h.step();
+            reveal(&mut h, "濃さ %", bounds);
+            let at = h.get_by_label("濃さ %").rect().center();
+            assert!(bounds.contains(at));
+            super::super::motion::drag(&mut h, at, at - vec2(32., 0.));
+            let after = poses(&h);
+            assert!(after[1].alpha < 1. && after[1].alpha > 0.);
+            assert_eq!(before[0], after[0]);
+            assert_eq!(before[2..], after[2..]);
+            let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/placement");
+            fs::create_dir_all(&out).unwrap();
+            drain(&h);
+            h.render()
+                .unwrap()
+                .save(out.join(format!("opacity-{width}x{height}.png")))
+                .unwrap();
+            if width < 1000. {
+                continue;
+            }
+            ctrl(&mut h, Key::Z);
+            assert_eq!(poses(&h), before);
+            super::super::motion::drag(&mut h, at, at - vec2(32., 0.));
+            assert_eq!(poses(&h), after);
+            ctrl(&mut h, Key::S);
+            idle(&mut h);
+            let dir = doc(&h).path.clone();
+            let saved = storage::open(&dir).unwrap();
+            assert_eq!(placement::poses(&frame(&saved), node), after);
+            click(&mut h, "書き出す");
+            click(&mut h, "書き出す");
+            wait(&mut h, |s| {
+                s.doc.as_ref().unwrap().export.label() != "書き出し中"
+            });
+            assert_eq!(doc(&h).export.label(), "書き出し完了");
+            let png = image::open(dir.join("書き出し/作品-001/000000.png"))
+                .unwrap()
+                .into_rgba8();
+            assert_ne!(png.get_pixel(48, 54), png.get_pixel(88, 54));
+            assert_eq!(
+                png.into_raw(),
+                h.state()
+                    .gpu
+                    .as_ref()
+                    .unwrap()
+                    .renderer
+                    .frame(&saved, 0.)
+                    .unwrap()
+            );
+        }
+    }
+
+    #[test]
     fn placement_workflow() {
         for width in [1280., 820.] {
             let path = root();

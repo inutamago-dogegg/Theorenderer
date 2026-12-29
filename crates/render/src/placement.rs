@@ -115,9 +115,18 @@ fn draw(input: &Input, g: &mut Gpu, target: &Texture) -> Result<()> {
     let (ox, oy, rot) = (n("position.x"), n("position.y"), n("rotation").to_radians());
     let (sx, sy) = (n("scale.x"), n("scale.y"));
     for pose in poses(f, generator(f, id).unwrap()) {
+        let [ox, oy, rot, sx, sy] = f
+            .copy_layers
+            .get(&(id, pose.slot))
+            .map(|&[x, y, r, u, v]| [x, y, r.to_radians(), u, v])
+            .unwrap_or([ox, oy, rot, sx, sy]);
         if sx == 0. || sy == 0. || width <= 0. || height <= 0. {
-            break;
+            continue;
         }
+        if pose.scale == 0. || pose.alpha == 0. {
+            continue;
+        }
+        let (sx, sy) = (sx * pose.scale, sy * pose.scale);
         let (s, c) = (rot + pose.angle).sin_cos();
         let [x, y, _] = pose.offset;
         let (cx, cy) = (ox + x, oy + y);
@@ -146,7 +155,8 @@ fn draw(input: &Input, g: &mut Gpu, target: &Texture) -> Result<()> {
                         .clamp(0., 1.)
                 } else {
                     (0.5 + (width / 2. - u.abs()).min(height / 2. - v.abs())).clamp(0., 1.)
-                } * col[3];
+                } * col[3]
+                    * pose.alpha;
                 if alpha <= 0. {
                     continue;
                 }

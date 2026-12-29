@@ -66,6 +66,41 @@ fn keep_adjustment_through_prepend_loss_and_reopen() {
     assert!(read(e.project()).iter().all(|p| p.color.is_none()));
 }
 #[test]
+fn a_named_number_drives_only_the_selected_shapes_size_and_opacity() {
+    let mut e = Editor::new(Project::new("窓".into(), 160, 90).unwrap());
+    let rule = Item::new(RULE, Some(FIRST)).with("op", Value::Choice("array".into()));
+    let fix = Item::new(FIX, Some(FIRST))
+        .with("op", Value::Choice("adjust".into()))
+        .with("element", Value::Element(RULE, "1".into()))
+        .with("copyName", Value::Text("明るさ".into()))
+        .with("copyValue", Value::Number(45.));
+    let wire = |id, key: &str| {
+        Op::Create(
+            Item::new(Id(Kind::Wire, id), Some(FIRST))
+                .with("from", Value::Address(FIX.at("copyValue")))
+                .with("to", Value::Address(FIX.at(key))),
+        )
+    };
+    e.manual(vec![
+        Op::Create(rule),
+        Op::Create(fix),
+        wire(1, "copyAlpha"),
+        wire(2, "copyScale"),
+    ])
+    .unwrap();
+    for v in [45., 70.] {
+        if v != 45. {
+            e.manual(vec![Op::Set(FIX.at("copyValue"), Value::Number(v))])
+                .unwrap();
+        }
+        for pose in read(e.project()) {
+            let expected = if pose.slot == 1 { v / 100. } else { 1. };
+            assert_eq!((pose.alpha, pose.scale), (expected, expected));
+        }
+    }
+}
+
+#[test]
 fn spacing_heading_and_limits() {
     let mut e = Editor::new(Project::new("列".into(), 320, 200).unwrap());
     e.manual(vec![Op::Create(
@@ -91,4 +126,123 @@ fn spacing_heading_and_limits() {
         e.manual(vec![Op::Set(RULE.at("copies"), Value::Number(10001.))])
             .is_err()
     );
+}
+
+#[test]
+fn accepting_a_delay_moves_only_one_copy_back_in_time_and_undo_restores_it() {
+    use crate::{Grant, Key, Origin};
+    let mut e = Editor::new(Project::new("行列".into(), 160, 90).unwrap());
+    let object = Id(Kind::Object, 1);
+    let key = |time: f64, x| {
+        Op::PutKey(Key::new(
+            0,
+            object.at("position.x"),
+            time.into(),
+            Value::Number(x),
+        ))
+    };
+    e.manual(vec![
+        Op::Create(Item::new(RULE, Some(FIRST)).with("op", Value::Choice("array".into()))),
+        Op::Create(
+            Item::new(FIX, Some(FIRST))
+                .with("op", Value::Choice("adjust".into()))
+                .with("element", Value::Element(RULE, "1".into())),
+        ),
+        Op::Create(
+            Item::new(object, Some(FIRST))
+                .with("shape", Value::Choice("cylinder".into()))
+                .with("pattern", Value::Ref(Some(RULE))),
+        ),
+        key(0., 1.),
+        key(1., 4.),
+    ])
+    .unwrap();
+    let variant = e.project().next_id(Kind::Variant);
+    e.propose(
+        Item::new(variant, Some(FIRST)),
+        e.project().batch(
+            Origin::Screen,
+            vec![Op::Set(FIX.at("copyDelay"), Value::Number(1.))],
+        ),
+        &Grant::manual(),
+    )
+    .unwrap();
+    let positions = |p: &Project| {
+        let mut cache = Cache::default();
+        let f = evaluate(p, FIRST, 1.0.into(), &mut cache).unwrap();
+        [0, 1, 2].map(|slot| {
+            f.copy_transforms
+                .get(&(object, slot))
+                .unwrap_or(&f.transforms[&object])[0][3]
+        })
+    };
+    assert_eq!(positions(e.project()), [4.; 3]);
+    e.accept_together(&BTreeMap::from([(
+        variant,
+        std::collections::BTreeSet::from([1]),
+    )]))
+    .unwrap();
+    assert_eq!(positions(e.project()), [4., 1., 4.]);
+    e.undo();
+    assert_eq!(positions(e.project()), [4.; 3]);
+}
+
+#[test]
+fn crossing_the_line_keeps_the_last_valid_face_and_repair_resumes_updates() {
+    use crate::{Content, Ink, Layer, Line, drawing::point};
+    let mut e = Editor::new(Project::new("折り紙".into(), 160, 90).unwrap());
+    let line = |corner| Line {
+        id: 7,
+        style: Default::default(),
+        points: [[0., 0.], [20., 0.], corner, [0., 20.]]
+            .map(|xy| point(xy, 2.))
+            .to_vec(),
+        closed: true,
+        fill: None,
+        ink: Ink {
+            version: 1,
+            tip: "round".into(),
+            image: None,
+            color: [0, 0, 0, 255],
+            spacing: 1.,
+            pressure: vec![],
+            scatter: 0.,
+            mix: 0.,
+            seed: 0,
+        },
+    };
+    let layer = Layer::screen(
+        2,
+        FIRST,
+        "輪郭".into(),
+        Content::Vector(vec![line([20., 20.])]),
+    );
+    let id = layer.uid();
+    e.manual(vec![
+        Op::Layer(Box::new(layer), 1),
+        Op::Create(
+            Item::new(RULE, Some(FIRST))
+                .with("op", Value::Choice("array".into()))
+                .with("form", Value::Choice("face".into()))
+                .with("outlineLayer", Value::Ref(Some(id)))
+                .with("outlineLine", Value::Text("7".into())),
+        ),
+    ])
+    .unwrap();
+    let face = |p: &Project| {
+        let mut cache = Cache::default();
+        let f = evaluate(p, FIRST, 0.0.into(), &mut cache).unwrap();
+        (f.outlines[&RULE].clone(), f.broken_outlines.contains(&RULE))
+    };
+    let first = face(e.project());
+    e.manual(vec![Op::Lines(id, vec![line([12., 20.])])])
+        .unwrap();
+    let valid = face(e.project());
+    assert_ne!(first.0, valid.0);
+    e.manual(vec![Op::Lines(id, vec![line([-5., 10.])])])
+        .unwrap();
+    assert_eq!(face(e.project()), (valid.0, true));
+    e.manual(vec![Op::Lines(id, vec![line([20., 20.])])])
+        .unwrap();
+    assert_eq!(face(e.project()), first);
 }

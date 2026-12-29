@@ -428,6 +428,21 @@ impl Project {
                 ensure(s == owner)?
             }
         }
+        // 線を開いたり交差させたりした後も、最後に面が作れた輪郭を作品に残す。
+        if !simple && touched.iter().any(|id| id.0 == Kind::Layer) {
+            let saved: Vec<_> = p.items(Kind::Node).filter(|item| {
+                item.link("outlineLayer").is_some_and(|layer| touched.contains(&layer))
+                    && matches!(item.values.get("form"), Some(Value::Choice(form)) if matches!(form.as_str(), "face" | "solid"))
+            }).filter_map(|item| {
+                let outline = crate::placement::Outline::linked(&p, item)?;
+                let value = Value::Points(outline.points);
+                (item.values.get("outlinePoints") != Some(&value)).then_some((item.id, value))
+            }).collect();
+            for (id, value) in saved {
+                p.item_mut(id)?.values.insert("outlinePoints".into(), value);
+                touched.insert(id);
+            }
+        }
         if !simple {
             p.validate()?
         }
