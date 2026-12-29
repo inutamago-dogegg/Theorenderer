@@ -232,12 +232,15 @@ fn ctrl(h: &mut H, key: Key) {
 }
 
 mod base;
+mod calculation_shelf;
+mod clicks;
 mod compare;
 #[path = "compare/ask/flow.rs"]
 mod compare_ask_flow;
 mod drawing;
 #[path = "export/ui_tests.rs"]
 mod export_flow;
+mod fitting;
 mod look;
 mod motion;
 mod nodes;

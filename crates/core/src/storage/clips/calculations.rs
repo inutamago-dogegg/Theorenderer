@@ -30,6 +30,10 @@ pub struct Group {
     pub name: String,
     pub controls: Vec<Control>,
     items: Vec<Item>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    keys: Vec<crate::Key>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    frames: Vec<V>,
     sample: V,
 }
 
@@ -52,12 +56,26 @@ fn remap(item: &mut Item, ids: &BTreeMap<Id, Id>) -> Result<(), String> {
 }
 
 impl Group {
+    pub fn capture_motion(p: &Project, start: Id) -> Result<Self, String> {
+        Self::capture_inner(p, start, p.workspace.time.into(), vec![], true)
+    }
+
     /// 選んだ計算から線を両方向にたどる。絵や形の先へは進まない。
     pub fn capture(
         p: &Project,
         start: Id,
         at: Time,
+        controls: Vec<Control>,
+    ) -> Result<Self, String> {
+        Self::capture_inner(p, start, at, controls, false)
+    }
+
+    fn capture_inner(
+        p: &Project,
+        start: Id,
+        at: Time,
         mut controls: Vec<Control>,
+        animated: bool,
     ) -> Result<Self, String> {
         if controls.len() > 128 {
             return Err("公開する値は128個までです。".into());
@@ -84,12 +102,6 @@ impl Group {
             if before == selected.len() {
                 break;
             }
-        }
-        if p.motion_keys()
-            .iter()
-            .any(|k| selected.contains(&k.addr().0))
-        {
-            return Err("キーの付いた計算は棚に残せません。".into());
         }
         let mut ids = BTreeMap::new();
         let mut items = vec![];
@@ -136,6 +148,24 @@ impl Group {
         for item in &mut items {
             remap(item, &ids)?;
         }
+        let mut keys = vec![];
+        let mut key_ids = BTreeMap::new();
+        for key in p
+            .motion_keys()
+            .iter()
+            .filter(|k| selected.contains(&k.target))
+        {
+            let mut key = key.clone();
+            key.target = ids[&key.target];
+            key_ids.insert(key.id, keys.len() as u64 + 1);
+            key.id = keys.len() as u64 + 1;
+            keys.push(key);
+        }
+        for k in &mut keys {
+            if let Some(a) = k.accent.as_mut() {
+                a.after = a.after.and_then(|id| key_ids.get(&id).copied());
+            }
+        }
         for c in &mut controls {
             c.input.0 = *ids.get(&c.input.0).ok_or(BAD)?;
         }
@@ -146,13 +176,70 @@ impl Group {
             .ok_or(BAD)?
             .value
             .clone();
-        let group = Self {
+        let mut group = Self {
             version: VERSION,
             name,
             controls,
             items,
+            keys,
+            frames: vec![],
             sample,
         };
+        if animated {
+            let wired: BTreeSet<_> = group
+                .items
+                .iter()
+                .filter_map(|i| i.address("to").ok().cloned())
+                .chain(group.keys.iter().map(crate::Key::addr))
+                .collect();
+            for node in group.items.iter().filter(|i| i.id.0 == K::Node) {
+                let wave =
+                    matches!(node.values.get("op"),Some(V::Choice(s)) if s=="wave" || s=="cycle");
+                for field in [
+                    "period", "input", "offset", "phase", "other", "speed", "ratio", "low", "high",
+                    "min", "max",
+                ] {
+                    let input = node.id.at(field);
+                    if wired.contains(&input)
+                        || !(node.values.contains_key(field) || wave && field == "period")
+                    {
+                        continue;
+                    }
+                    let label = match field {
+                        "period" if wave => "速さ",
+                        "input" => match node.values.get("op") {
+                            Some(V::Choice(op)) => match op.as_str() {
+                                "wave" => "振れ幅",
+                                "cycle" => "開き幅",
+                                "flow" => "速さ",
+                                "spring" => "目標",
+                                "noise" => "量",
+                                _ => "値",
+                            },
+                            _ => "値",
+                        },
+                        _ => lookup(&input)?.label,
+                    };
+                    group.controls.push(Control {
+                        input,
+                        name: label.into(),
+                        min: if field == "period" {
+                            f64::MIN_POSITIVE
+                        } else {
+                            -f64::MAX
+                        },
+                        max: f64::MAX,
+                    });
+                }
+            }
+            for n in 0..32 {
+                if let Ok(frame) = evaluate(p, stage, (n as f64 / 12.).into(), &mut cache)
+                    && let Some(v) = frame.values.get(&output)
+                {
+                    group.frames.push(v.value.clone());
+                }
+            }
+        }
         group.check()?;
         Ok(group)
     }
@@ -199,6 +286,34 @@ impl Group {
             || count(K::Graph) > 128
         {
             return Err(BAD.into());
+        }
+        if self.frames.len() > 48
+            || self
+                .frames
+                .iter()
+                .any(|v| !matches!(v, V::Number(_) | V::Color(_)))
+        {
+            return Err(BAD.into());
+        }
+        for (index, key) in self.keys.iter().enumerate() {
+            if key.id != index as u64 + 1
+                || key
+                    .accent
+                    .as_ref()
+                    .and_then(|a| a.after)
+                    .is_some_and(|id| id == 0 || id > self.keys.len() as u64)
+            {
+                return Err(BAD.into());
+            }
+            if key.target.0 != K::Node
+                || !ids.contains(&key.target)
+                || !key.time.valid()
+                || !key.value.refs().is_empty()
+                || !key.extra.is_empty()
+            {
+                return Err(BAD.into());
+            }
+            lookup(&key.addr())?.check(&key.value)?;
         }
         let mut used = BTreeSet::new();
         for i in &self.items {
@@ -308,6 +423,16 @@ impl Group {
         }
         let mut ops = Vec::new();
         for mut i in items {
+            if i.id.0 == K::Node {
+                let controls: Vec<_> = self.controls.iter().filter(|c| c.input.0 == i.id).collect();
+                i.values.remove("shelfControls");
+                if !controls.is_empty() {
+                    i.values.insert(
+                        "shelfControls".into(),
+                        V::Text(serde_json::to_string(&controls).map_err(|_| BAD)?),
+                    );
+                }
+            }
             remap(&mut i, &ids)?;
             i.stage = Some(stage);
             if i.id.0 == K::Wire && p.items(K::Wire).any(|w| w.address("to") == i.address("to")) {
@@ -315,14 +440,34 @@ impl Group {
             }
             ops.push(Op::Create(i));
         }
+        let mut last = p.motion.last_id;
+        let base = last;
+        for mut key in self.keys.clone() {
+            if let Some(a) = key.accent.as_mut()
+                && let Some(id) = a.after
+            {
+                a.after = Some(base.checked_add(id).ok_or(BAD)?);
+            }
+            last = last.checked_add(1).ok_or(BAD)?;
+            key.id = last;
+            key.target = ids[&key.target];
+            ops.push(Op::PutKey(key));
+        }
         editor.manual(ops)?;
         Ok(nodes)
     }
 
     /// 保存したコマの出力。色は色面、数は中心から左右に伸びる棒で表す。
     pub fn thumbnail(&self) -> Vec<crate::Pixel> {
+        self.thumbnail_at(0)
+    }
+    pub fn thumbnail_at(&self, index: usize) -> Vec<crate::Pixel> {
         let mut pixels = vec![[29, 34, 44, 255]; 96 * 48];
-        match self.sample {
+        match *self
+            .frames
+            .get(index % self.frames.len().max(1))
+            .unwrap_or(&self.sample)
+        {
             V::Color(c) => pixels.fill(c.map(|x| (x.clamp(0., 1.) * 255.).round() as u8)),
             V::Number(n) => {
                 let end = (48. + 45. * (n.asinh() / 4.).tanh()).round() as usize;

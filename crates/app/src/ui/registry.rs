@@ -132,6 +132,7 @@ pub struct View {
     pub drawing: drawing::State,
     pub compare: compare::State,
     pub nodes: nodes::State,
+    pub(super) calculations: calculations::State,
     // 各機能はここに pub scene: scene::State, のように一行追加する。State は機能内で Default を実装する。
     pub screen: Option<&'static str>,
     pub tool: Option<&'static str>,
@@ -140,6 +141,7 @@ pub struct View {
     pub playing: bool,
     pub motion: motion::State,
     pub owner: Option<(MarkInput, Rect)>,
+    typing_number: Option<Id>,
     preview: Option<Preview>,
     cache: theo_core::Cache,
 }
@@ -176,6 +178,9 @@ impl Doc {
         if id == "past" {
             self.past.open();
         }
+        if self.fitting.cancel() {
+            self.refresh = true;
+        }
         self.cancel_mark();
         self.cancel_region();
         self.cancel_preview();
@@ -198,11 +203,17 @@ impl Doc {
         self.state.screen.unwrap_or("canvas")
     }
     pub fn activate(&mut self, t: &Tool) {
+        self.finish_field_change();
+        self.state.scene.layer_mode = None;
         if self.screen_id() == "scene" {
-            self.finish_field_change();
             self.cancel_preview();
             self.state.screen = None;
             self.state.scene.previous = std::mem::take(&mut self.state.selection);
+            let target = match self.state.scene.previous.as_slice() {
+                [id] => Some(*id),
+                _ => None,
+            };
+            self.face_target(target);
             if let Some(i) = self.displayed().layers().iter().position(|l| {
                 l.content == theo_core::Content::Scene3D
                     && l.stage == self.displayed().selected_stage()
@@ -221,6 +232,7 @@ impl Doc {
                             ) && l.stage == p.selected_stage()
                                 && l.visible
                                 && !l.fixed
+                                && !drawing::face::backing(p, l)
                         })
                         .min_by_key(|l| resume != Some((scene, l.id)))
                         .map(|l| l.id);
@@ -240,6 +252,7 @@ impl Doc {
         }
         self.cancel_preview();
         let mut seen = std::collections::BTreeSet::new();
+        self.face_target(None);
         self.state.selection = ids.into_iter().filter(|id| seen.insert(*id)).collect();
         if let Some(Item(Kind::Layer, id)) = self.state.selection.first().copied()
             && self.editor.project().layers().iter().any(|l| l.id == id)
@@ -353,6 +366,7 @@ impl Doc {
             return vec![];
         };
         fields_for(first.0)
+            .filter(|field| !field.name.starts_with("pivot."))
             .filter_map(|field| {
                 let mut values = ids.iter().map(|id| frame.values.get(&id.at(field.name)));
                 let v = values.next()??;
@@ -524,7 +538,7 @@ impl Doc {
             ui.spacing_mut().button_padding.x = 1.;
             // 狭い欄でも三つの向きが切れずに並ぶ幅を分ける。
             ui.add_sized([40., 21.], Label::new(title));
-            let cell = (ui.available_width() / 3. - 32.).clamp(30., 70.);
+            let cell = (ui.available_width() / 3. - 44.).clamp(28., 70.);
             for (axis, row) in ["X", "Y", "Z"].into_iter().zip(rows) {
                 ui.push_id((&row.ids, row.field.name), |ui| {
                     let Value::Number(mut value) = row.value else {
@@ -562,7 +576,25 @@ impl Doc {
         if nodes::correct(self, &ops, dragging) {
             return;
         }
-        let Some(ops) = motion::record(self, row, ops) else {
+        let change = if matches!(
+            row.field.name,
+            "rotation"
+                | "rotation.x"
+                | "rotation.y"
+                | "rotation.z"
+                | "scale.x"
+                | "scale.y"
+                | "scale.z"
+        ) {
+            scene::pivot::numeric(self, &row.ids, &ops)
+        } else {
+            None
+        };
+        let Some(ops) = (if let Some(change) = change {
+            motion::transform(self, change)
+        } else {
+            motion::record(self, row, ops)
+        }) else {
             return;
         };
         if dragging {
@@ -798,7 +830,7 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     let mut drag = DragValue::new(x)
         .speed(speed)
         .suffix(if opacity { "%" } else { row.field.unit })
-        .update_while_editing(false);
+        .update_while_editing(true);
     if opacity {
         drag = drag.custom_formatter(|v, _| format!("{:.0}", v * 100. / 255.));
     }
@@ -860,7 +892,10 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     {
         r.context_menu(|ui| nodes::drive(doc, ui, row));
     }
-    *dragging |= r.dragged();
+    *dragging |= r.dragged() || r.has_focus();
+    if r.has_focus() && r.changed() {
+        doc.state.typing_number = Some(r.id);
+    }
     let active = r.dragged() || r.has_focus();
     ui.data_mut(|d| {
         d.insert_temp(ui.unique_id().with("active"), active);
@@ -982,6 +1017,9 @@ struct Preview {
 }
 impl Doc {
     pub fn displayed(&self) -> &Project {
+        if let Some(p) = &self.state.calculations.trial {
+            return p;
+        }
         if let Some(p) = self.letter_preview() {
             return p;
         }
@@ -1007,24 +1045,38 @@ impl Doc {
         }
     }
     pub fn cancel_preview(&mut self) {
+        self.state.typing_number = None;
         if self.state.preview.take().is_some() {
             self.refresh = true;
         }
     }
     pub fn commit_preview(&mut self) {
+        self.state.typing_number = None;
         if let Some(p) = self.state.preview.take() {
             self.refresh = true;
             self.apply_ops(p.ops);
         }
     }
+    pub(super) fn previewing_range(&self) -> bool {
+        self.state.preview.as_ref().is_some_and(|p| {
+            matches!(p.ops.as_slice(),
+            [Op::Set(addr, _)] if addr.1 == "exportRange")
+        })
+    }
     pub fn previewing(&self) -> bool {
         self.state.preview.is_some()
     }
-    // 直接操作と範囲変形には専用の確定操作がある。試し表示も作品に入れない。
     pub(super) fn finish_field_change(&mut self) {
-        if self.state.scene.audition.is_none() && self.state.owner.is_none() && !self.warping() {
+        if self.state.scene.audition.is_some() {
+            return;
+        }
+        if self.warping() {
+            self.decide_warp();
+        } else {
             self.commit_preview();
         }
+        self.cancel_mark();
+        scene::end_drag(self);
     }
     pub(super) fn finish_field_drag(&mut self, ctx: &Context) {
         if self.state.scene.audition.is_some() {
@@ -1045,9 +1097,13 @@ impl Doc {
                 self.cancel_preview();
                 ctx.stop_dragging();
             } else if ctx.input(|i| !i.focused) {
-                self.commit_preview();
+                self.finish_field_change();
                 ctx.stop_dragging();
-            } else if ctx.input(|i| !i.pointer.primary_down()) {
+            } else if ctx.input(|i| !i.pointer.primary_down())
+                && !self.state.typing_number.is_some_and(|id| {
+                    ctx.memory(|m| m.has_focus(id)) && ctx.read_response(id).is_some()
+                })
+            {
                 self.commit_preview()
             }
         }

@@ -308,8 +308,8 @@ fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
     let old_vertical = vertical;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.;
-        ui.selectable_value(&mut vertical, false, "横書き");
-        ui.selectable_value(&mut vertical, true, "縦書き");
+        ui.choose(&mut vertical, false, "横書き");
+        ui.choose(&mut vertical, true, "縦書き");
     });
     if vertical != old_vertical {
         v.insert("vertical".into(), Value::Bool(vertical));
@@ -323,7 +323,7 @@ fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
                 (Latin::Sideways, "寝かせる"),
                 (Latin::Pair, "縦中横"),
             ] {
-                ui.selectable_value(&mut s.latin, choice, label);
+                ui.choose(&mut s.latin, choice, label);
             }
         });
     }
@@ -712,6 +712,9 @@ impl Doc {
                 }
                 number(ui, &mut v, "position.x", "左右", 0., -65536.0..=65536.);
                 number(ui, &mut v, "position.y", "上下", 0., -65536.0..=65536.);
+                if layer.parent.is_some() {
+                    return;
+                }
                 ui.label("画面のどこに留める？");
                 let mut pin = pair(&v, "pin");
                 let before = pin;

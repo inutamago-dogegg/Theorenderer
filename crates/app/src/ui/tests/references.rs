@@ -513,8 +513,15 @@ pub(super) fn opposite_pair(h: &mut H) {
     assert!(h.query_by_label("光　灯台").is_none());
     click(h, "光　夕映え");
     h.run_steps(8);
-    click(h, "反対の資料");
-    h.run_steps(8);
+    // 資料の読み込みで欄が動く間は、押す所が定まるまで待つ。
+    for _ in 0..20 {
+        click(h, "反対の資料");
+        h.run_steps(8);
+        if h.query_by_label("光　灯台").is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
     assert!(h.query_by_label("光　灯台").is_some());
     assert!(
         h.query_by_label("色が近い・明るさが近い・好き ↔ 苦手")
@@ -1559,7 +1566,7 @@ fn compare_layout(h: &mut H, size: &str) {
 #[test]
 fn references_follow_interest_png() {
     let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/references");
-    for (size, width) in [("wide", 1280.), ("narrow", 620.)] {
+    for (size, width, height) in [("wide", 1280., 800.), ("narrow", 860., 600.)] {
         // 一時棚は画像の内容で資料を識別する。測定範囲外の一点で他の試験と各幅を分ける。
         let mut image = art();
         image[(0, 0)] = Color32::from_rgb(83, 102, if size == "wide" { 151 } else { 152 });
@@ -1575,13 +1582,13 @@ fn references_follow_interest_png() {
                 Value::Color([0.12, 0.24, 0.55, 1.]),
             )]);
         let before = doc(&h).editor.project().read_value(&sky.at("top")).unwrap();
-        h.set_size(vec2(width, 800.));
+        h.set_size(vec2(width, height));
         let shot = |h: &mut H, step: &str| {
             h.hover_at(pos2(2., 2.));
-            h.run_steps(8);
+            h.step();
             drain(h);
             let frame = h.render().unwrap();
-            assert_eq!(frame.dimensions(), (width as u32, 800));
+            assert_eq!(frame.dimensions(), (width as u32, height as u32));
             frame
                 .save(out.join(format!("interest-{size}-{step}.png")))
                 .unwrap();
@@ -1593,11 +1600,9 @@ fn references_follow_interest_png() {
         h.step();
         h.drop_at(pos2(2., 2.));
         h.run_steps(5);
-        let (a, b) = if width > 650. {
-            (pos2(845., 275.), pos2(1010., 435.))
-        } else {
-            (pos2(357., 352.), pos2(456., 450.))
-        };
+        let picture = doc(&h).state.references.picture_rect.unwrap();
+        let point = |x: f32, y: f32| picture.min + vec2(picture.width() * x, picture.height() * y);
+        let (a, b) = (point(0.58, 0.23), point(0.75, 0.53));
         h.hover_at(a);
         h.step();
         h.drag_at(a);
@@ -1643,18 +1648,25 @@ fn references_follow_interest_png() {
                 Value::Text(memo.into())
             );
         }
-        if width < 650. {
-            click(&mut h, "資料と記録を探す");
-            h.run_steps(18);
-        }
+        assert!(h.query_by_label(&format!("光　{memo}")).is_none());
+        h.get_by_label("囲みを外す");
+        assert!(h.query_by_label("記録しました").is_none());
+        assert!(h.query_by_label("ここを残す").is_none());
         shot(&mut h, "3-saved");
+        if size == "narrow" {
+            // 一覧が折りたたまれる幅でも記録を選び直せる。
+            h.set_size(vec2(620., 800.));
+            h.step();
+            click(&mut h, "資料と記録を探す");
+        }
         scroll_click(&mut h, "選択中　光");
         wait(&mut h, |app| {
             app.doc.as_ref().unwrap().state.references.loaded()
         });
-        if width < 650. {
+        if size == "narrow" {
             click(&mut h, "資料と記録を探す");
-            h.run_steps(18);
+            h.set_size(vec2(width, height));
+            h.step();
         }
         click(&mut h, "全体");
         click(&mut h, "囲んだ所");
@@ -1675,16 +1687,40 @@ fn references_follow_interest_png() {
         let variant = p
             .variant(p.items(Kind::Variant).next().unwrap().id)
             .unwrap();
-        assert_ne!(
-            variant
-                .overlay()
-                .unwrap()
-                .read_value(&sky.at("top"))
-                .unwrap(),
-            before
-        );
+        let proposed = variant
+            .overlay()
+            .unwrap()
+            .read_value(&sky.at("top"))
+            .unwrap();
+        assert_ne!(proposed, before);
         wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
         shot(&mut h, "5-trial");
+        let accept = h.get_by_label("すべて採用").rect();
+        assert!(accept.right() <= width && accept.bottom() <= height);
+        if size == "wide" {
+            // 資料の色だけを採り、案で隠した層は本編に残す。
+            click(&mut h, "表示");
+            h.get_by_label("3D　隠す");
+            h.get_by_label_contains("夕方　天頂の色").click();
+            let start = std::time::Instant::now();
+            while h.query_by_label("選択した変更を採用").is_none() {
+                assert!(start.elapsed() < std::time::Duration::from_secs(20));
+                h.step();
+            }
+            assert!(h.query_by_label("すべて採用").is_none());
+            click(&mut h, "選択した変更を採用");
+            let p = doc(&h).editor.project();
+            assert_eq!(p.read_value(&sky.at("top")).unwrap(), proposed);
+            assert!(p.layers().last().unwrap().visible);
+            ctrl(&mut h, Key::Z);
+            let p = doc(&h).editor.project();
+            assert_eq!(p.read_value(&sky.at("top")).unwrap(), before);
+            assert_eq!(
+                p.items(Kind::Note).next().unwrap().values["memo"],
+                Value::Text(memo.into())
+            );
+            assert!(p.items(Kind::Variant).next().is_some());
+        }
     }
 }
 

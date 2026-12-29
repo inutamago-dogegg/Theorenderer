@@ -225,6 +225,11 @@ fn private(path: &Path) -> windows::core::Result<fs::File> {
 }
 
 impl Panel {
+    pub(super) fn disconnect(&mut self) {
+        self.session = None;
+        self.allow = false;
+        self.notice.clear();
+    }
     pub(super) fn connected(&self) -> bool {
         self.session.is_some()
     }
@@ -267,9 +272,7 @@ pub(super) fn show(d: &mut Doc, ctx: &egui::Context, dir: &Path) {
                     });
                     ui.label(s.last.borrow().as_deref().unwrap_or("まだ読まれていません"));
                     if ui.button("切断").clicked() {
-                        panel.session = None;
-                        panel.allow = false;
-                        panel.notice.clear();
+                        panel.disconnect();
                     }
                 } else {
                     ui.radio_value(&mut panel.whole, false, "選んだ物だけ");

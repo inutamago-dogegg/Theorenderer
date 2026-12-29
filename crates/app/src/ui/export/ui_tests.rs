@@ -36,7 +36,13 @@ fn current_picture_and_transparent_sequence() {
     stroke(&mut h);
     let picture = doc(&h).editor.project().clone();
     click(&mut h, "書き出す");
+    h.get_by_label("時刻");
+    assert!(!doc(&h).export.picture_ready());
+    let other = if picture.white { "透明" } else { "白" };
+    click(&mut h, other);
     wait(&mut h, |s| s.doc.as_ref().unwrap().export.picture_ready());
+    click(&mut h, if picture.white { "白" } else { "透明" });
+    assert!(!doc(&h).export.picture_ready());
     capture(&mut h, "書き出し画面.png");
     click(&mut h, "書き出す");
     wait(&mut h, |s| {

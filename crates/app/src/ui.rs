@@ -28,6 +28,7 @@ mod registry;
 mod widgets;
 use registry::{REG, Registry};
 mod bindings;
+mod calculations;
 mod commands;
 mod compare;
 mod creation;
@@ -35,6 +36,7 @@ mod gallery;
 use theocore::works;
 mod doc;
 mod drawing;
+mod fitting;
 mod folder;
 mod fonts;
 mod motion;
@@ -919,13 +921,16 @@ impl Studio {
             }
         }
         if let Some(d) = &mut self.doc
-            && d.needs_write
-            && !d.painting
+            && (d.needs_write || d.painting)
             && !d.waiting()
             && !self.after_save
             && self.dialog != Some(Dialog::Blocked)
         {
-            d.write(Mode::Recovery)
+            if d.painting {
+                d.recover_stroke(&ctx);
+            } else {
+                d.write(Mode::Recovery)
+            }
         }
         if self.picker.busy()
             || self.creating.is_some()
@@ -1002,7 +1007,8 @@ impl Studio {
                     }
                 }
                 ui.spacing_mut().item_spacing = vec2(Self::CARD_GAP, 6.);
-                let row_height = (width * 9. / 16. + 64.)
+                let row_height = (width * 9. / 16. + 72.)
+                    .ceil()
                     .max((ui.available_height() / 3. - ui.spacing().item_spacing.y).min(240.));
                 let mut scroll = ScrollArea::vertical();
                 if self.gallery.focus.is_some() {
@@ -1026,7 +1032,7 @@ impl Studio {
                                         let w = width;
                                         let new = ui
                                             .add_sized(
-                                                [w, row_height - 6.],
+                                                [w, row_height],
                                                 Button::new(RichText::new("新しい作品").size(19.))
                                                     .fill(PAPER)
                                                     .stroke(Stroke::NONE),
@@ -1037,6 +1043,8 @@ impl Studio {
                                         create = new.clicked();
                                         continue;
                                     };
+                                    // 枠を含む外寸を「新しい作品」とそろえる。
+                                    let width = width - 2.;
                                     let busy = self.gallery.busy(&r.path);
                                     let mut button = None;
                                     let card = Frame::new()
@@ -1047,6 +1055,7 @@ impl Studio {
                                         .show(ui, |ui| {
                                             ui.vertical(|ui| {
                                                 ui.set_width(width);
+                                                ui.set_min_height(row_height - 2.);
                                                 if busy.is_some() {
                                                     ui.disable();
                                                 }
@@ -1178,6 +1187,13 @@ impl Studio {
                                     {
                                         self.gallery.card(ui, &card.response, &b, r);
                                     }
+                                    #[cfg(test)]
+                                    ui.ctx().data_mut(|data| {
+                                        data.insert_temp(
+                                            Id::unique(("recent-card", &r.name)),
+                                            card.response.rect,
+                                        )
+                                    });
                                     card.response.on_hover_text(format!(
                                         "{}\n{}",
                                         r.name,
@@ -1225,6 +1241,8 @@ impl Studio {
             let _composition = replay::brush::timer(1);
             let mut texture = d.texture;
             let p = d.displayed();
+            let trial = d.fitting.view(p);
+            let p = trial.as_ref().unwrap_or(p);
             let preview = d
                 .spark_trial()
                 .or_else(|| d.opacity.map(|v| p.preview_opacity(v)));
@@ -1319,8 +1337,17 @@ impl Studio {
                     });
                 }
                 if d.dirty {
-                    ui.label(RichText::new("●").color(WHITE).size(9.))
-                        .on_hover_text("未保存");
+                    let dot = ui
+                        .add(
+                            Label::new(RichText::new("●").color(WHITE).size(9.))
+                                .sense(Sense::click()),
+                        )
+                        .on_hover_text("未保存　右クリックで保存した時点に戻す");
+                    ui.ctx()
+                        .accesskit_node_builder(dot.id, |n| n.set_value("未保存"));
+                    if dot.secondary_clicked() && !d.waiting() {
+                        d.restore();
+                    }
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let search = ui.allocate_response(vec2(28., 26.), Sense::click());
@@ -1448,8 +1475,13 @@ impl Studio {
                         ui.add_space(10.);
                         widgets::dark(ui);
                         outside::arrival(d, ui);
-                        if d.outside.connected() {
-                            ui.label("接続中");
+                        if d.outside.connected()
+                            && ui
+                                .add(outside::status("接続中"))
+                                .on_hover_text("切断")
+                                .clicked()
+                        {
+                            d.outside.open = true;
                         }
                         if d.screen_id() != "references" {
                             motion::toggle(d, ui);
