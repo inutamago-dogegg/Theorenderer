@@ -63,9 +63,8 @@ fn index(root: &Path, m: &Manifest, prefix: &str) -> Result<Index> {
 pub(super) fn load(root: &Path, m: &Manifest, prefix: &str, p: &mut Project) -> Result<()> {
     let mut files = HashMap::new();
     for ((id, k), a) in index(root, m, prefix)? {
-        require(
-            (k as u32) < p.width.div_ceil(SIDE) && (k >> 32) < u64::from(p.height.div_ceil(SIDE)),
-        )?;
+        let (w, h) = p.stage_size(p.layer(Id(Kind::Layer, id)).map_err(Error::other)?.stage);
+        require((k as u32) < w.div_ceil(SIDE) && (k >> 32) < u64::from(h.div_ceil(SIDE)))?;
         let l = p
             .layers
             .iter_mut()

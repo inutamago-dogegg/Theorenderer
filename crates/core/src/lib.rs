@@ -16,6 +16,7 @@ mod model;
 pub mod storage;
 use storage::AssetFile;
 mod restore;
+mod stages;
 mod validate;
 mod variant;
 pub use edit::*;
@@ -80,6 +81,8 @@ pub struct Layer {
     pub extra: Extra,
     #[serde(skip)]
     tiles: Tiles,
+    #[serde(skip)]
+    pub stage_pixels: Option<Arc<Vec<u8>>>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct TimedPixels {
@@ -98,9 +101,10 @@ impl Project {
         }
         let mut frame = self.clone();
         for layer in &mut frame.layers {
+            let (width, height) = self.stage_size(layer.stage);
             for patch in layer.timed_pixels.drain(..).filter(|p| active(p)) {
                 for (x, y, color) in patch.pixels {
-                    if x >= self.width || y >= self.height {
+                    if x >= width || y >= height {
                         continue;
                     }
                     let (key, index) = offset(x, y);
@@ -123,6 +127,7 @@ impl Layer {
             visible: true,
             opacity: 255,
             tiles: Tiles::new(),
+            stage_pixels: None,
             timed_pixels: Vec::new(),
             stage: FIRST,
             content: Content::Raster,
@@ -189,6 +194,8 @@ fn one() -> u32 {
 }
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Workspace {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) stage_views: BTreeMap<Id, stages::View>,
     #[serde(default = "one")]
     pub version: u32,
     pub selected: u64,
@@ -205,6 +212,7 @@ pub struct Workspace {
 impl Workspace {
     fn new(selected: u64) -> Self {
         Self {
+            stage_views: Default::default(),
             version: 1,
             selected,
             brush: Brush::default(),
@@ -368,10 +376,10 @@ impl Project {
             && self.fps == other.fps
             && self.seed == other.seed
             && self.white == other.white
-            && self.size() == other.size()
+            && (self.width, self.height) == (other.width, other.height)
     }
     pub fn size(&self) -> (u32, u32) {
-        (self.width, self.height)
+        self.stage_size(self.selected_stage())
     }
     pub fn layers(&self) -> &[Layer] {
         &self.layers
@@ -440,7 +448,7 @@ impl Project {
     }
     // Match blend.hlsl source-over, including its rounding after each layer.
     pub fn sample(&self, x: u32, y: u32) -> Option<[u8; 3]> {
-        if x >= self.width || y >= self.height {
+        if x >= self.size().0 || y >= self.size().1 {
             return None;
         }
         if let Some(frame) = self.with_pixels_at(self.workspace.time) {
@@ -630,7 +638,26 @@ impl Editor {
             }
             Change::Batch(old) => {
                 let selected = old.workspace.selected;
-                old.workspace = p.workspace.clone();
+                if old.selected_stage() != p.selected_stage() {
+                    let dest = old.selected_stage();
+                    let previous = old.workspace.clone();
+                    let selection = p.stage_selection();
+                    p.remember_stage(selection);
+                    old.workspace = p.workspace.clone();
+                    let known = old.workspace.stage_views.contains_key(&dest);
+                    if !known {
+                        if let Some(view) = previous.stage_views.get(&dest) {
+                            old.workspace.stage_views.insert(dest, view.clone());
+                        }
+                        old.workspace.time = previous.time;
+                        old.workspace.zoom = previous.zoom;
+                        old.workspace.pan = previous.pan;
+                    } else {
+                        let _ = old.visit(dest);
+                    }
+                } else {
+                    old.workspace = p.workspace.clone();
+                }
                 old.workspace.selected = selected;
                 old.name.clone_from(&p.name);
                 std::mem::swap(p, old.as_mut());

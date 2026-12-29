@@ -64,6 +64,10 @@ jobs:
           sudo apt-get install -yq mesa-vulkan-drivers libvulkan1 libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 fonts-noto-cjk xvfb libasound2-dev pkg-config
       # dist.mjsは通信せずにビルドするので、先に部品をそろえる。
       - run: cargo fetch --locked
+      # Macで動くDXCは公式の配布がない。Macの配布版では、手書きの式の変換だけが使えない。
+      - name: 手書きの式を変換する道具
+        if: runner.os != 'macOS'
+        run: node tests/dxc.mjs
       - name: 配布版を作る(Windows)
         if: runner.os == 'Windows'
         run: |

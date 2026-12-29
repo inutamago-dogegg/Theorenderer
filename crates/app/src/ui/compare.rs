@@ -50,6 +50,17 @@ pub(super) struct State {
     focus: Option<Addr>,
     hovered: Option<Addr>,
 }
+impl State {
+    pub(super) fn leave_stage(&mut self) {
+        self.active = None;
+        self.drag = None;
+        self.overlay = None;
+        self.rows = None;
+        self.operations.clear();
+        self.focus = None;
+        self.hovered = None;
+    }
+}
 pub(super) fn register(r: &mut Registry) {
     r.screen("compare", "案を比べる", show);
     r.command(registry::Command {

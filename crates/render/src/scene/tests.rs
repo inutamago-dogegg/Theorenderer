@@ -400,8 +400,7 @@ fn coast_speed() {
         times[296]
     );
 }
-#[test]
-fn glb_and_damage() {
+pub(super) fn translated_triangle() -> Vec<u8> {
     let mut json=br#"{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"translation":[2,0,0],"children":[1]},{"mesh":0,"translation":[0,3,0]}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],"buffers":[{"byteLength":36}],"bufferViews":[{"buffer":0,"byteLength":36}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}]}"#.to_vec();
     while !json.len().is_multiple_of(4) {
         json.push(32)
@@ -422,6 +421,11 @@ fn glb_and_damage() {
     for x in [0f32, 0., 0., 1., 0., 0., 0., 1., 0.] {
         glb.extend(x.to_le_bytes())
     }
+    glb
+}
+#[test]
+fn glb_and_damage() {
+    let glb = translated_triangle();
     let model = Model::read(&glb, 0, 0.);
     assert_eq!(model.len(), 1);
     assert_eq!(model.parts[0].world.w_axis, Vec4::new(2., 3., 0., 1.));

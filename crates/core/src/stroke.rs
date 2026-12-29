@@ -264,10 +264,11 @@ impl Editor {
         let snap = |v: f32| s.grid.map_or(v, |g| ((v / g).floor() + 0.5) * g);
         let p = &mut self.project;
         let (w, h) = p.layers[s.layer].dot_size(p.size()).unwrap_or(p.size());
+        let whole = p.size();
         let local = |[x, y]: [f32; 2]| {
             [
-                x * (w as f32 / p.width as f32),
-                y * (h as f32 / p.height as f32),
+                x * (w as f32 / whole.0 as f32),
+                y * (h as f32 / whole.1 as f32),
             ]
             .map(snap)
         };
@@ -323,7 +324,7 @@ impl Editor {
         // 一筆の中で、これより濃く重なる所はない。
         let full = if m.rim > 0. { 255 } else { s.brush.opacity };
         let selection = &self.selection;
-        let (project_w, project_h) = (p.width, p.height);
+        let (project_w, project_h) = whole;
         let area = &*tiles;
         let stroke = &*s;
         // 線分からの距離で塗り、一筆の中では被覆率の最大値だけを使う。
