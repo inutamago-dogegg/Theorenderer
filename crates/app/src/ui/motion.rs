@@ -7,12 +7,14 @@ mod path;
 pub(super) use path::layer_point;
 mod beats;
 pub(super) mod fixed;
+mod markers;
 mod tracks;
 pub(super) use tracks::picture_end;
 use tracks::*;
 pub(super) use tracks::{add_motion, additions};
 #[derive(Default)]
 pub struct State {
+    marker: Option<markers::Edit>,
     fixed: fixed::State,
     bands: bands::State,
     pub open: bool,
@@ -335,6 +337,7 @@ fn record_button(m: &mut State, ui: &mut Ui, color: Color32) {
     }
 }
 fn close_timeline(d: &mut Doc) {
+    markers::finish(d);
     d.state.motion.drag = None;
     if !d.warping() && !d.previewing_range() {
         d.finish_field_change();
@@ -550,7 +553,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
     };
     Panel::bottom("motion")
         .resizable(false)
-        .exact_size(height)
+        .exact_size(height + 27.)
         .frame(Frame::new().fill(PAPER).inner_margin(6))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(4., 3.);

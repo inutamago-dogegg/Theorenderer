@@ -283,3 +283,8 @@ one_stroke_does_not_rewrite_the_whole_work は、一筆の控えと変えない�
 ### 117　同じ会話で次の線だけを直す
 
 「AIに頼む」の form.rs が今の選択から送る絵と依頼を作る。ask.rs が返事の会話番号を保持し、送信時の依頼で案を作る。外部からの読み取りは outside/read.rs と outside/picture.rs。continue_with_the_new_layer_from_blank_to_export で画像、変更先、比較、取り消し、再開、書き出しを確かめる。未実行。
+
+## 動きの節目とコマの境目
+
+- 133　named_marks_return_to_the_frame_without_changing_export で白紙に絵を置き、無名と名前付きの印を往復し、保存後に開いた絵と書き出したPNGを元の画素と照合する。手動では旗の移動、改名、削除ごとに一度で取り消せること、キーと帯の吸着、別キャンバスとの独立、複製先の印を確認する。
+- 134　sheet_grid_and_reading_order で白紙に置いた画像を二行二列に分け、各コマの色と順を確認する。拡大して保存し、開き直した元画像と書き出したコマを照合する。横か縦が割り切れなければ確定できないことも確認する。

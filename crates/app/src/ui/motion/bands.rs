@@ -536,6 +536,20 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui, id: Obj, area: Rect, origin: f32, p
         mix = pull.before.clone();
         let c = &mut mix.0[pull.index];
         let delta = f64::from((q.x - pull.from.x) / px);
+        let snap = |edge: f64| markers::snap(d.editor.project(), edge + delta, px) - edge;
+        let delta = match pull.edit {
+            EditBand::Edge(false, _) => snap(c.start + c.length),
+            EditBand::Move => {
+                let first = snap(c.start);
+                let last = snap(c.start + c.length);
+                if (first - delta).abs() < 1e-10 {
+                    last
+                } else {
+                    first
+                }
+            }
+            _ => snap(c.start),
+        };
         match pull.edit {
             EditBand::Move => {
                 c.start = (c.start + delta).clamp(0., 86400.);
