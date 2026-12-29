@@ -4,7 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
-replay = ["theo-core/replay"]
+brush-plain = ["replay"]
+replay = ["windows/Win32_System_Threading", "theo-core/replay", "render/replay"]
 
 [dependencies]
 theocore = { path = "../theocore", features = ["keys", "bridge"] }
