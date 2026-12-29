@@ -97,35 +97,42 @@ fn sweep() {
         }
         Some(dir.to_owned())
     });
-    for dir in [Some(target.join("tmp")), Some(target), profile]
-        .into_iter()
-        .flatten()
+    let scenes = target.join("scene-tests");
+    for dir in [
+        Some(target.join("tmp")),
+        Some(scenes.clone()),
+        Some(target),
+        profile,
+    ]
+    .into_iter()
+    .flatten()
     {
-        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
             let name = entry.file_name();
             let ours = name.to_str().is_some_and(|name| {
-                [
-                    "ui-",
-                    "test-clips-",
-                    "placement-",
-                    "motion-spring-",
-                    "motion-flow-",
-                    "range-",
-                    "psd-render-",
-                    "psd-flat-",
-                    "coast-project-",
-                    "assist-private-project-",
-                    "assist-saved-",
-                    "assist-cli-",
-                    "writes-",
-                ]
-                .iter()
-                .filter_map(|prefix| name.strip_prefix(prefix))
-                .any(|run| {
-                    run.split('-')
-                        .next()
-                        .is_some_and(|pid| pid.parse::<u32>().is_ok())
-                })
+                dir == scenes
+                    || [
+                        "ui-",
+                        "test-clips-",
+                        "placement-",
+                        "motion-spring-",
+                        "motion-flow-",
+                        "range-",
+                        "psd-render-",
+                        "psd-flat-",
+                        "coast-project-",
+                        "assist-private-project-",
+                        "assist-saved-",
+                        "assist-cli-",
+                        "writes-",
+                    ]
+                    .iter()
+                    .filter_map(|prefix| name.strip_prefix(prefix))
+                    .any(|run| {
+                        run.split('-')
+                            .next()
+                            .is_some_and(|pid| pid.parse::<u32>().is_ok())
+                    })
             });
             let old = entry
                 .metadata()
@@ -344,7 +351,8 @@ fn ctrl(h: &mut H, key: Key) {
         if cfg!(target_os = "macos") {
             Modifiers::COMMAND
         } else {
-            Modifiers::CTRL
+            // 本物の窓から届くCtrlと同じ組。
+            Modifiers::CTRL | Modifiers::COMMAND
         },
         key,
     );
@@ -369,6 +377,7 @@ mod panels;
 mod past;
 mod psd;
 mod references;
+mod research;
 mod scene;
 mod sequence;
 mod works_ui;

@@ -471,6 +471,181 @@ mod arrangement {
         cache.into_frame().unwrap()
     }
     #[test]
+    fn push_a_face_on_the_picture_and_export_the_saved_shape() {
+        let path = root();
+        let state = p0::screen_state();
+        let mut h = Harness::builder()
+            .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+                state.clone(),
+            ))
+            .with_size(vec2(1280., 800.))
+            .with_theme(Theme::Light)
+            .with_context_setup(style)
+            .build_ui_state(
+                studio_ui,
+                Studio::new(path.join("config"), path.join("projects"), Some(state)),
+            );
+        h.state_mut().capture_location = true;
+        h.step();
+        click(&mut h, "新しい作品");
+        wait(&mut h, |s| s.form.pending.is_none());
+        h.state_mut().width = 320;
+        h.state_mut().height = 180;
+        click(&mut h, "「作品1」を作成");
+        wait(&mut h, |s| s.doc.is_some());
+        let bounds = Rect::from_min_size(Pos2::ZERO, vec2(1280., 800.));
+        for name in ["並べて複製", "街灯を追加", "元の形", "面を押し出す"] {
+            reveal(&mut h, name, bounds);
+            click(&mut h, name);
+        }
+        let id = doc(&h).selection()[0];
+        let f = frame(doc(&h).displayed());
+        let node = placement::generator(&f, id).unwrap();
+        let ready = |s: &Studio| {
+            let d = s.doc.as_ref().unwrap();
+            d.state
+                .nodes
+                .face_scene
+                .as_ref()
+                .is_some_and(|((stamp, _), _)| *stamp == frame(d.displayed()).render_stamp())
+        };
+        wait(&mut h, ready);
+        let scene = &doc(&h).state.nodes.face_scene.as_ref().unwrap().1;
+        let r = doc(&h).rect;
+        let image = vec2(320., 180.) * (r.width() / 320.).min(r.height() / 180.);
+        let point = scene
+            .projected_triangles(id)
+            .filter_map(|[a, b, c]| {
+                let p = (a + b + c) / 3.;
+                let q = r.center() + vec2(p.x, -p.y) * image * 0.5;
+                (p.abs().max_element() < 0.9).then_some((q, (b - a).perp_dot(c - a).abs()))
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap()
+            .0;
+        let uv = (point - r.center()) / image + vec2(0.5, 0.5);
+        let (wanted, _) = scene.pick_face(id, uv.x, uv.y).unwrap();
+        assert!(wanted.split_whitespace().count() >= 2);
+        let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/modeling");
+        fs::create_dir_all(&out).unwrap();
+        h.hover_at(point);
+        h.step();
+        wait(&mut h, |s| ready(s) && !s.doc.as_ref().unwrap().refresh);
+        drain(&h);
+        h.render()
+            .unwrap()
+            .save(out.join("hover-1280x800.png"))
+            .unwrap();
+        h.drag_at(point);
+        h.step();
+        h.drop_at(point);
+        h.step();
+        wait(&mut h, |s| {
+            ready(s)
+                && matches!(placement::value(&frame(s.doc.as_ref().unwrap().displayed()),node,"pickedFaces"),Some(Value::Text(v)) if !v.is_empty())
+        });
+        let picked = frame(doc(&h).displayed());
+        let Some(Value::Text(keys)) = placement::value(&picked, node, "pickedFaces") else {
+            panic!()
+        };
+        assert_eq!(
+            keys.split_whitespace()
+                .collect::<std::collections::BTreeSet<_>>(),
+            wanted
+                .split_whitespace()
+                .collect::<std::collections::BTreeSet<_>>()
+        );
+        let label = "押し出す長さ";
+        reveal(&mut h, label, bounds);
+        let at = h
+            .get_by_role_and_label(accesskit::Role::SpinButton, label)
+            .rect()
+            .center();
+        super::super::motion::drag(&mut h, at, at + vec2(18., 0.));
+        let depth = |h: &H| placement::number(&frame(doc(h).displayed()), node, "faceDepth");
+        assert!(depth(&h) > 0.);
+        ctrl(&mut h, Key::Z);
+        assert_eq!(depth(&h), 0.);
+        ctrl(&mut h, Key::Y);
+        assert!(depth(&h) > 0.);
+        for (width, height) in [(1280., 800.), (860., 600.)] {
+            let size = vec2(width, height);
+            h.set_size(size);
+            h.step();
+            let bounds = Rect::from_min_size(Pos2::ZERO, size);
+            reveal(&mut h, label, bounds);
+            wait(&mut h, |s| ready(s) && !s.doc.as_ref().unwrap().refresh);
+            assert!(
+                bounds.contains_rect(
+                    h.get_by_role_and_label(accesskit::Role::SpinButton, label)
+                        .rect()
+                )
+            );
+            drain(&h);
+            h.render()
+                .unwrap()
+                .save(out.join(format!("faces-{width}x{height}.png")))
+                .unwrap();
+        }
+        h.set_size(vec2(1280., 800.));
+        h.step();
+        ctrl(&mut h, Key::S);
+        idle(&mut h);
+        let dir = doc(&h).path.clone();
+        let saved = storage::open(&dir).unwrap();
+        let before = h
+            .state()
+            .gpu
+            .as_ref()
+            .unwrap()
+            .renderer
+            .frame(&saved, 0.)
+            .unwrap();
+        assert_eq!(
+            placement::number(&frame(&saved), node, "faceDepth"),
+            depth(&h)
+        );
+        click(&mut h, "書き出す");
+        click(&mut h, "書き出す");
+        wait(&mut h, |s| {
+            s.doc.as_ref().unwrap().export.label() != "書き出し中"
+        });
+        assert_eq!(doc(&h).export.label(), "書き出し完了");
+        assert_eq!(
+            image::open(crate::ui::tests::exported_still(&dir))
+                .unwrap()
+                .into_rgba8()
+                .into_raw(),
+            before
+        );
+        let pasted = crate::ui::nodes::pasted_pattern(&saved, id, node);
+        assert_eq!(
+            h.state()
+                .gpu
+                .as_ref()
+                .unwrap()
+                .renderer
+                .frame(&pasted, 0.)
+                .unwrap(),
+            before
+        );
+        click(&mut h, "案を比べる");
+        click(&mut h, "別の案を作る");
+        let project = doc(&h).editor.project();
+        let idea = project.items(Kind::Variant).next().unwrap().id;
+        let overlay = project.variant(idea).unwrap().overlay().unwrap();
+        assert_eq!(
+            h.state()
+                .gpu
+                .as_ref()
+                .unwrap()
+                .renderer
+                .frame(&overlay, 0.)
+                .unwrap(),
+            before
+        );
+    }
+    #[test]
     fn arrange_a_title_on_the_picture_and_export_the_saved_letters() {
         for (width, height) in [(1280., 800.), (860., 600.)] {
             let path = root();
@@ -1573,7 +1748,7 @@ fn nodes_layer_opacity_preview_and_return() {
         Op::Create(
             Item::new(node, Some(FIRST))
                 .with("op", Value::Choice("constant".into()))
-                .with("input", Value::Number(100.)),
+                .with("input", Value::Number(0.4)),
         ),
         Op::Create(
             Item::new(wire, Some(FIRST))
@@ -1588,16 +1763,16 @@ fn nodes_layer_opacity_preview_and_return() {
             .unwrap()
             .value
     };
-    assert_eq!(read(d), Value::Number(100.));
+    assert_eq!(read(d), Value::Number(102.));
     let edit = Op::Set(a.clone(), Value::Number(120.));
     assert!(waves::correct(d, std::slice::from_ref(&edit), true));
     assert_eq!(read(d), Value::Number(120.));
     d.cancel();
-    assert_eq!(read(d), Value::Number(100.));
+    assert_eq!(read(d), Value::Number(102.));
     assert!(waves::correct(d, &[edit], false));
     assert_eq!(read(d), Value::Number(120.));
     d.history(true);
-    assert_eq!(read(d), Value::Number(100.));
+    assert_eq!(read(d), Value::Number(102.));
     h.run_steps(6);
     click(&mut h, "選択したレイヤーを編集");
     click(&mut h, "計算を見る");
@@ -1609,7 +1784,7 @@ fn nodes_layer_opacity_preview_and_return() {
     ctrl(&mut h, Key::Z);
     assert_eq!(
         read(h.state_mut().doc.as_mut().unwrap()),
-        Value::Number(100.)
+        Value::Number(102.)
     );
 }
 
@@ -1942,7 +2117,7 @@ fn nodes_inspect_from_blank_to_export() {
         Op::Create(
             Item::new(start, Some(FIRST))
                 .with("op", Value::Choice("constant".into()))
-                .with("input", Value::Number(192.))
+                .with("input", Value::Number(0.8))
                 .with("x", Value::Number(-240.)),
         ),
         Op::Create(
@@ -1962,7 +2137,7 @@ fn nodes_inspect_from_blank_to_export() {
     let point = doc(&h).state.nodes.first_output.unwrap();
     h.hover_at(point);
     h.step();
-    h.get_by_label("192");
+    h.get_by_label("0.8");
     click(&mut h, "留める");
     h.hover_at(pos2(10., 10.));
     h.step();

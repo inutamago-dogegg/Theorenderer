@@ -27,12 +27,8 @@ impl Worker {
             for job in jobs {
                 let stage = job.p.selected_stage();
                 let frame = |p: &Project| {
-                    let (w, h) = p.size();
-                    let stage = if p.item(stage).is_ok() {
-                        stage
-                    } else {
-                        p.selected_stage()
-                    };
+                    p.item(stage).ok()?;
+                    let (w, h) = p.stage_size(stage);
                     let bytes = renderer
                         .as_ref()
                         .ok()?
@@ -293,7 +289,7 @@ impl Pictures {
             );
             return;
         };
-        let (rw, rh) = right.size();
+        let (rw, rh) = right.stage_size(p.selected_stage());
         let other = vec2(rw as f32, rh as f32);
         let scale = ((width - 20.) / size.x.max(other.x))
             .min((area.height() - 48.) / size.y.max(other.y))

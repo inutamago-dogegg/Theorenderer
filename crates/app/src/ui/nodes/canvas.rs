@@ -28,6 +28,18 @@ fn value(v: &V) -> String {
         _ => String::new(),
     }
 }
+pub(super) fn percent(a: &Addr, x: f64) -> Option<f64> {
+    let share = matches!(a.0.0, K::Layer | K::EffectUse)
+        && matches!(a.1.as_str(), "opacity" | "strength")
+        || a.0.0 == K::Material && lookup(a).is_ok_and(|f| f.unit == "比率");
+    share.then(|| x * 100. / wire_scale(a))
+}
+fn target_value(a: &Addr, v: &V) -> String {
+    match v {
+        V::Number(x) => percent(a, *x).map_or_else(|| value(v), |x| format!("{x:.0}%")),
+        _ => value(v),
+    }
+}
 fn curve(a: Pos2, b: Pos2, c: Color32) -> epaint::CubicBezierShape {
     let d = vec2((b.x - a.x).abs().max(50.) * 0.45, 0.);
     epaint::CubicBezierShape::from_points_stroke(
@@ -94,7 +106,7 @@ fn insert_spec(s: &mut State, ch: &mut Changes<'_>, f: &Frame, origin: Pos2, q: 
         at.x -= W;
         at.y -= 42.;
         if let Some(V::Number(v)) = f.values.get(&start.addr).map(|r| &r.value) {
-            base = *v
+            base = *v / wire_scale(&start.addr)
         }
     }
     // すでに置いた計算は動かさず、空いている左側に新しい式を置く。
@@ -136,6 +148,7 @@ fn insert_spec(s: &mut State, ch: &mut Changes<'_>, f: &Frame, origin: Pos2, q: 
             ch.ops.push(Op::Set(id.at("input"), V::Number(15.)))
         }
         if let Some((lo, hi)) = field.range {
+            let (lo, hi) = (lo / wire_scale(&a.addr), hi / wire_scale(&a.addr));
             let amp = ((hi - lo) * 0.1).min(1.);
             ch.ops.push(Op::Set(id.at("input"), V::Number(amp)));
             ch.ops.push(Op::Set(
@@ -202,6 +215,14 @@ fn port_name(sp: &Spec, k: &str, a: &Addr, source: Option<&Addr>) -> &'static st
         ("noise", "input") => "量",
         ("cycle", "input") => "開き幅",
         ("if", "ratio") => "条件",
+        ("if", "input") => "0より大きいとき",
+        ("if", "other") => "それ以外",
+        ("mix", "input") => "0のとき",
+        ("mix", "other") => "1のとき",
+        ("add", "other") => "足す数",
+        ("subtract", "other") => "引く数",
+        ("multiply", "other") => "掛ける数",
+        ("divide", "other") => "割る数",
         (_, "input") => "値",
         _ => lookup(a).unwrap().label,
     }
@@ -522,7 +543,7 @@ fn pasted_calculation_still_reads_the_renamed_number() {
         placement::number(f, a, "out")
     );
 }
-fn copy_selected(selected: &Set<KeyId>, p: &Project) -> Vec<Item> {
+pub(super) fn copy_selected(selected: &Set<KeyId>, p: &Project) -> Vec<Item> {
     p.items(K::Node)
         .filter(|n| selected.contains(&n.id))
         .chain(p.items(K::Wire).filter(|w| {
@@ -1056,7 +1077,12 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
         } else {
             label(&p, at + vec2(12., 16.) * z, title, z);
         }
-        label(&p, at + vec2(12., 41.) * z, value(&f.values[a].value), z);
+        label(
+            &p,
+            at + vec2(12., 41.) * z,
+            target_value(a, &f.values[a].value),
+            z,
+        );
         if let Some((w, _)) = wires.get(a)
             && z >= 0.95
             && toolbar_wire != Some(*w)

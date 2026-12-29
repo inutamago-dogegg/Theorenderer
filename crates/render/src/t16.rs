@@ -224,3 +224,28 @@ fn f42_fade_after_composition() {
         .unwrap();
     assert_eq!(r.frame(e.project(), 0.).unwrap(), [255; 24]);
 }
+
+#[test]
+fn placed_picture_follows_source_edits_and_can_disappear_at_its_end() {
+    let mut e = Editor::new(Project::new("点".into(), 4, 3).unwrap());
+    let source = e.add_stage(false, vec![]).unwrap();
+    e.configure_stage("印", (2, 2), 1.).unwrap();
+    let id = Id(Kind::Layer, e.workspace().selected);
+    e.switch_stage(FIRST, vec![]).unwrap();
+    e.place_stage(source, true).unwrap();
+    let r = Renderer::new().unwrap();
+    assert_eq!(r.frame(e.project(), 0.).unwrap(), vec![0; 48]);
+    e.switch_stage(source, vec![]).unwrap();
+    let mut tile = vec![[0; 4]; 4096];
+    tile[0] = [255, 0, 0, 255];
+    e.manual(vec![Op::PatchTiles(
+        id,
+        theo_core::Tiles::from([(0, std::sync::Arc::new(tile))]),
+    )])
+    .unwrap();
+    e.switch_stage(FIRST, vec![]).unwrap();
+    assert_eq!(&r.frame(e.project(), 1.).unwrap()[..4], &[255, 0, 0, 255]);
+    e.set_stage_hold(false).unwrap();
+    assert_eq!(r.frame(e.project(), 1.).unwrap(), vec![0; 48]);
+    assert_eq!(&r.frame(e.project(), 0.).unwrap()[..4], &[255, 0, 0, 255]);
+}

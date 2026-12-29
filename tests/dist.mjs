@@ -86,5 +86,18 @@ for(const [id,dir] of manifests){
 }
 fs.writeFileSync(path.join(stage,'licenses','index.txt'),index.sort().join('\n'));
 fs.copyFileSync(exe,path.join(stage,'theorenderer.exe'));
+// 手書きの式を変換する道具。DXC 1.9から検証も中で行うので、条件の違う dxil.dll は入れない。
+const dxc=path.join(stage,'dxc/bin/x64');
+fs.mkdirSync(dxc,{recursive:true});
+for(const f of ['dxc.exe','dxcompiler.dll'])fs.copyFileSync('target/dxc/bin/x64/'+f,path.join(dxc,f));
+const notices=path.join(stage,'licenses','DirectXShaderCompiler');
+fs.mkdirSync(notices);
+for(const f of ['LICENSE-LLVM.txt','LICENCE-MIT.txt'])fs.copyFileSync('target/dxc/'+f,path.join(notices,f));
+fs.copyFileSync('tests/licenses/DXC-ThirdPartyNotices.txt',path.join(notices,'ThirdPartyNotices.txt'));
+const sample=path.join(tmp,'dist-sample');
+fs.writeFileSync(sample+'.hlsl','RWTexture2D<float4> o:register(u0);[numthreads(1,1,1)]void main(uint3 p:SV_DispatchThreadID){o[p.xy]=1;}');
+execFileSync(path.join(dxc,'dxc.exe'),['-T','cs_6_0','-WX',sample+'.hlsl','-Fo',sample+'.dxil'],{env,windowsHide:true,stdio:'inherit'});
+assert.equal(fs.readFileSync(sample+'.dxil').toString('ascii',0,4),'DXBC');
+assert(fs.readFileSync(sample+'.dxil').subarray(4,20).some(x=>x),'DXILの署名なし');
 fs.renameSync(stage,out);
 console.log(out,index.length);

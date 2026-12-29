@@ -62,7 +62,10 @@ pub(super) fn field(d: &mut Doc, ui: &mut Ui, f: &Stage, id: Obj, k: &str, label
     let r = crate::ui::widgets::setting(ui, label, |ui, _| {
         ui.add(crate::ui::widgets::number(label, drag.suffix(unit)))
     });
-    if matches!(k, "length" | "thickness" | "sides" | "branches") {
+    if matches!(
+        k,
+        "length" | "thickness" | "sides" | "branches" | "faceDepth" | "sizeVariation"
+    ) {
         r.context_menu(|ui| super::button(d, ui, a.clone()));
     }
     if r.changed() && !ui.input(|i| i.key_pressed(Key::Escape)) {
@@ -112,10 +115,10 @@ pub(super) fn edit(
                     .items(Kind::Object)
                     .filter(|o| o.stage == Some(f.stage) && o.id != id)
                     .filter_map(|o| {
-                        let source = placement::generator(f, o.id)?;
-                        if !f.outlines.contains_key(&source)
-                            || source == node
-                            || choice(f, source, "layout") == "surface"
+                        let source = placement::generator(f, o.id);
+                        if matches!(choice(f, o.id, "shape"), "" | "group")
+                            || source
+                                .is_some_and(|n| n == node || choice(f, n, "layout") == "surface")
                         {
                             return None;
                         }
@@ -146,6 +149,13 @@ pub(super) fn edit(
                                 {
                                     d.apply_ops(vec![
                                         Op::Set(node.at("scatterFace"), Value::Ref(Some(source))),
+                                        Op::Set(
+                                            node.at("wholeSurface"),
+                                            Value::Bool(
+                                                !placement::generator(f, source)
+                                                    .is_some_and(|n| f.outlines.contains_key(&n)),
+                                            ),
+                                        ),
                                         Op::Set(node.at("layout"), Value::Choice("surface".into())),
                                     ]);
                                     ui.close();
@@ -155,6 +165,39 @@ pub(super) fn edit(
                     ui.ctx().accesskit_node_builder(choice.response.id, |n| {
                         n.set_label("面にばらまく")
                     });
+                }
+            }
+            if layout == "surface" && id.0 == Kind::Object {
+                let whole = value(f, node, "wholeSurface") == Some(&Value::Bool(true));
+                if value(f, node, "scatterFace")
+                    .and_then(Value::id)
+                    .and_then(|i| placement::generator(f, i))
+                    .is_some_and(|n| f.outlines.contains_key(&n))
+                {
+                    ui.horizontal_wrapped(|ui| {
+                        for (on, name) in [(false, "上面"), (true, "立体全体")] {
+                            if ui.choice(whole == on, name).clicked() {
+                                set(d, node, "wholeSurface", Value::Bool(on));
+                            }
+                        }
+                    });
+                }
+                if whole {
+                    field(d, ui, f, node, "sizeVariation", "大きさのばらつき %");
+                }
+                let mut seed = match value(f, node, "seed") {
+                    Some(Value::Int(i)) => *i,
+                    _ => 0,
+                };
+                let r = crate::ui::widgets::setting(ui, "種", |ui, _| {
+                    ui.add(crate::ui::widgets::number("種", DragValue::new(&mut seed)))
+                });
+                if r.changed() {
+                    change(
+                        d,
+                        vec![Op::Set(node.at("seed"), Value::Int(seed))],
+                        r.dragged(),
+                    )
                 }
             }
             field(d, ui, f, node, "copies", "数");
@@ -257,7 +300,65 @@ pub(super) fn edit(
     ui.separator();
     ui.strong("形");
     if id.0 == Kind::Object {
-        forms(d, ui, f, node)
+        forms(d, ui, f, node);
+        let active = d.state.nodes.faces == Some(node);
+        if ui.choice(active, "面を押し出す").clicked() {
+            d.state.nodes.faces = (!active).then_some(node);
+        }
+        if active || matches!(value(f,node,"pickedFaces"),Some(Value::Text(s)) if !s.is_empty()) {
+            field(d, ui, f, node, "faceDepth", "押し出す長さ m");
+        }
+        let other = value(f, node, "operand").and_then(Value::id);
+        let candidates: Vec<_> = d
+            .displayed()
+            .items(Kind::Object)
+            .filter(|o| {
+                o.stage == Some(f.stage)
+                    && o.id != id
+                    && choice(f, o.id, "shape") != "group"
+                    && placement::generator(f, o.id) != Some(node)
+            })
+            .map(|o| {
+                (
+                    o.id,
+                    match value(f, o.id, "name") {
+                        Some(Value::Text(s)) if !s.is_empty() => s.clone(),
+                        _ => "物体".into(),
+                    },
+                )
+            })
+            .collect();
+        if !candidates.is_empty() || other.is_some() {
+            ComboBox::from_id_salt(("operand", node))
+                .selected_text(
+                    candidates
+                        .iter()
+                        .find(|(i, _)| Some(*i) == other)
+                        .map_or("相手の形", |(_, s)| s.as_str()),
+                )
+                .show_ui(ui, |ui| {
+                    for (i, name) in &candidates {
+                        if ui.choice(Some(*i) == other, name.as_str()).clicked() {
+                            set(d, node, "operand", Value::Ref(Some(*i)));
+                            ui.close();
+                        }
+                    }
+                });
+            if other.is_some() {
+                ui.horizontal_wrapped(|ui| {
+                    for (k, name) in [
+                        ("none", "別々に戻す"),
+                        ("union", "合わせる"),
+                        ("cut", "抜く"),
+                        ("common", "重なりだけ残す"),
+                    ] {
+                        if ui.choice(choice(f, node, "combine") == k, name).clicked() {
+                            set(d, node, "combine", Value::Choice(k.into()));
+                        }
+                    }
+                });
+            }
+        }
     } else if d
         .displayed()
         .layer(id)

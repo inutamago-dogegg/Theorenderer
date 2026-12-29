@@ -203,6 +203,15 @@ pub fn lookup(a: &Addr) -> Checked<&'static Field> {
         .find(|f| f.name == a.1)
         .ok_or("未対応の項目です。アプリを更新してください。")
 }
+/// 計算の値を何倍して項目に入れるか。レイヤーの不透明度は0〜255で保存するが、
+/// 割合やほかの不透明度と同じ0〜1で計算できるようにする。
+pub fn wire_scale(a: &Addr) -> f64 {
+    if a.0.0 == Kind::Layer && a.1 == "opacity" {
+        255.
+    } else {
+        1.
+    }
+}
 impl Project {
     pub fn read_value(&self, a: &Addr) -> Checked<Value> {
         let f = lookup(a)?;

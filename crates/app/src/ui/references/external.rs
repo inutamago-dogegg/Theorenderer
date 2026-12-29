@@ -77,6 +77,7 @@ fn classify(shelf: Shelf, list: Listing) -> Catalog {
                 .map(short)
                 .unwrap_or_else(|| match ext {
                     _ if text => "文章".into(),
+                    "" if item.structure_clip && web_item(&v).is_some() => "公式ページ".into(),
                     "" if item.structure_clip => "構造".into(),
                     "" => "種類不明".into(),
                     _ => short(ext).to_uppercase(),
@@ -111,11 +112,22 @@ pub(super) struct Reading {
 
 #[derive(Default)]
 struct Content {
+    web: Option<Item>,
     title: String,
     duration: Option<String>,
     pages: Vec<String>,
     hidden: bool,
     text: Option<text::Text>,
+}
+
+fn web_item(v: &serde_json::Value) -> Option<Item> {
+    v["theorenderer"]["items"]
+        .as_array()?
+        .iter()
+        .find_map(|pair| {
+            let i = serde_json::from_value::<Item>(pair[0].clone()).ok()?;
+            (i.id.0 == K::Reference && text(&i, "type") == "web").then_some(i)
+        })
 }
 
 fn pages(entry: &Entry, id: &str) -> Content {
@@ -182,6 +194,7 @@ fn pages(entry: &Entry, id: &str) -> Content {
         pages.push(rest.to_owned());
     }
     Content {
+        web: web_item(&v),
         title,
         duration,
         pages,
@@ -266,6 +279,11 @@ impl Reading {
             .show(ui, |ui| {
                 ui.set_max_width(ui.available_width().min(640.));
                 ui.add(Label::new(RichText::new(&self.content.title).heading().strong()).wrap());
+                if let Some(i) = &self.content.web {
+                    ui.label(text(i, "author"));
+                    ui.add(Label::new(text(i, "insight")).wrap());
+                    research::page(ui, text(i, "source"));
+                }
                 if let Some(duration) = &self.content.duration {
                     ui.label(duration);
                 }
