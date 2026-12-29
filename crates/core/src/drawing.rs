@@ -190,6 +190,8 @@ pub fn pose(p: &Project, l: &Layer, f: Option<&Frame>) -> Pose {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Style {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame: Option<u64>,
     pub cut: bool,
     pub unite: bool,
     pub square: bool,
@@ -197,6 +199,19 @@ pub struct Style {
     pub fill_name: String,
     pub rectangle: Option<f64>,
 }
+pub fn frame_number(p: &Project, seconds: f64) -> u64 {
+    (seconds * p.fps.map_or(30., |t| t.seconds()) + 1e-8).floor() as u64
+}
+
+pub fn at_frame(lines: &[Line], frame: u64) -> std::borrow::Cow<'_, [Line]> {
+    let visible = |l: &Line| l.style.frame.is_none_or(|n| n == frame);
+    if lines.iter().all(visible) {
+        lines.into()
+    } else {
+        std::borrow::Cow::Owned(lines.iter().filter(|l| visible(l)).cloned().collect())
+    }
+}
+
 pub fn add(a: XY, b: XY) -> XY {
     [a[0] + b[0], a[1] + b[1]]
 }
@@ -333,17 +348,25 @@ pub fn bounds(points: &[Point]) -> [XY; 2] {
     [lo, hi]
 }
 pub fn flatten(line: &Line) -> Vec<Point> {
+    flatten_with(line, |_, _| {})
+}
+fn flatten_with(line: &Line, mut visit: impl FnMut(usize, f64)) -> Vec<Point> {
     let mut out = vec![];
     let Some(first) = line.points.first() else {
         return out;
     };
     out.push(first.clone());
-    for (a, b) in line.points.iter().zip(
-        line.points
-            .iter()
-            .skip(1)
-            .chain(line.closed.then_some(first)),
-    ) {
+    for (j, (a, b)) in line
+        .points
+        .iter()
+        .zip(
+            line.points
+                .iter()
+                .skip(1)
+                .chain(line.closed.then_some(first)),
+        )
+        .enumerate()
+    {
         let c = add(a.xy, a.handles[1]);
         let d = add(b.xy, b.handles[0]);
         let n = if c == a.xy && d == b.xy {
@@ -355,6 +378,7 @@ pub fn flatten(line: &Line) -> Vec<Point> {
         };
         for i in 1..=n {
             let t = i as f64 / n as f64;
+            visit(j, t);
             let e = mix(c, d, t);
             let mut p = point(
                 mix(mix(mix(a.xy, c, t), e, t), mix(e, mix(d, b.xy, t), t), t),
@@ -465,11 +489,63 @@ pub fn pixel(lines: &[Line], p: XY) -> Pixel {
 }
 
 pub fn raster(lines: &[Line], w: u32, h: u32) -> Vec<Pixel> {
+    raster_colors(lines, w, h, &[])
+}
+pub fn raster_layer(layer: &Layer, f: &Frame, frame: u64, w: u32, h: u32) -> Vec<Pixel> {
+    let Content::Vector(lines) = &layer.content else {
+        return vec![];
+    };
+    let poses = crate::placement::point_poses(f, layer);
+    let mut lines = lines.clone();
+    for (p, pose) in lines.iter_mut().flat_map(|l| &mut l.points).zip(&poses) {
+        p.xy = [pose.offset[0], pose.offset[1]];
+        p.width *= pose.scale;
+        p.density *= pose.alpha;
+    }
+    // 値は隠れた線の点も数えるので、このコマの線と一緒に選び分ける。
+    let shown = |l: &Line| l.style.frame.is_none_or(|n| n == frame);
+    let mut rest = poses.as_slice();
+    let mut poses = vec![];
+    for l in &lines {
+        let (own, next) = rest.split_at(l.points.len().min(rest.len()));
+        rest = next;
+        if shown(l) {
+            poses.extend_from_slice(own);
+        }
+    }
+    lines.retain(shown);
+    raster_colors(&lines, w, h, &poses)
+}
+fn raster_colors(
+    lines: &[Line],
+    w: u32,
+    h: u32,
+    mut poses: &[crate::placement::CopyPose],
+) -> Vec<Pixel> {
     let mut out = vec![[0; 4]; w as usize * h as usize];
+    let mut colors = if poses.is_empty() {
+        vec![]
+    } else {
+        vec![[0; 4]; out.len()]
+    };
     let mut mask = vec![0f32; out.len()];
     let mut touched = Vec::new();
     for l in silhouettes(lines).iter() {
-        let path = flatten(l);
+        let mut shades = vec![];
+        let path = if poses.is_empty() || l.points.is_empty() {
+            flatten(l)
+        } else {
+            let (group, rest) = poses.split_at(l.points.len());
+            poses = rest;
+            let color = |i: usize| group[i % group.len()].color.unwrap();
+            shades.push(color(0));
+            let path = flatten_with(l, |j, t| {
+                let (a, b) = (color(j), color(j + 1));
+                shades.push(std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t));
+            });
+            shades.resize(path.len(), color(0));
+            path
+        };
         if path.is_empty() {
             continue;
         }
@@ -512,7 +588,7 @@ pub fn raster(lines: &[Line], w: u32, h: u32) -> Vec<Pixel> {
         if l.style.cut || l.ink.color[3] == 0 {
             continue;
         }
-        for s in path.windows(2) {
+        for (j, s) in path.windows(2).enumerate() {
             let [a, b] = s[0].xy;
             let [c, d] = s[1].xy;
             let r = s[0].width.max(s[1].width) * 0.75 + 1.;
@@ -535,13 +611,29 @@ pub fn raster(lines: &[Line], w: u32, h: u32) -> Vec<Pixel> {
                         if mask[i] == 0. {
                             touched.push(i)
                         }
+                        if !shades.is_empty() {
+                            let t = projection([x as f64 + 0.5, y as f64 + 0.5], s[0].xy, s[1].xy)
+                                .clamp(0., 1.);
+                            colors[i] = std::array::from_fn(|k| {
+                                ((shades[j][k] * (1. - t) + shades[j + 1][k] * t) * 255.).round()
+                                    as u8
+                            });
+                        }
                         mask[i] = k;
                     }
                 }
             }
         }
         for i in touched.drain(..) {
-            over(&mut out[i], l.ink.color, mask[i] as f64);
+            over(
+                &mut out[i],
+                if shades.is_empty() {
+                    l.ink.color
+                } else {
+                    colors[i]
+                },
+                mask[i] as f64,
+            );
             mask[i] = 0.;
         }
     }
@@ -574,8 +666,20 @@ pub fn line_ids(lines: &[Line]) -> impl Iterator<Item = u64> + use<> {
         .chain((1..=max).filter(move |n| used.as_ref().is_some_and(|ids| !ids.contains(n))))
 }
 pub fn erase(lines: &mut Vec<Line>, p: XY, r: f64, mode: Erase) {
+    erase_at(lines, p, r, mode, None)
+}
+pub fn erase_at(lines: &mut Vec<Line>, p: XY, r: f64, mode: Erase, frame: Option<u64>) {
     let mut ids = line_ids(lines);
-    let paths: Vec<_> = lines.iter().map(flatten).collect();
+    let paths: Vec<_> = lines
+        .iter()
+        .map(|l| {
+            if matches!((frame, l.style.frame), (Some(a), Some(b)) if a != b) {
+                vec![]
+            } else {
+                flatten(l)
+            }
+        })
+        .collect();
     let mut result = vec![];
     for (i, l) in lines.drain(..).enumerate() {
         if l.style.cut || l.points.iter().all(|p| p.width == 0.) {
@@ -756,6 +860,8 @@ impl Canvas {
 }
 
 pub fn magnify(project: &Project, origin: XY, scale: f64, w: u32, h: u32) -> Option<Vec<Pixel>> {
+    let resolved = project.with_pixels_at(project.workspace.time);
+    let project = resolved.as_ref().unwrap_or(project);
     let layers = project.screen_layers(project.workspace.time).ok()?;
     if !layers
         .iter()
@@ -775,7 +881,8 @@ pub fn magnify(project: &Project, origin: XY, scale: f64, w: u32, h: u32) -> Opt
     for (layer, alpha) in layers {
         let opacity = alpha as f64 / 255.;
         if let Content::Vector(lines) = &layer.content {
-            let mut scaled = lines.clone();
+            let mut scaled =
+                at_frame(lines, frame_number(project, project.workspace.time)).into_owned();
             for line in &mut scaled {
                 for p in &mut line.points {
                     p.xy = sub(mul(p.xy, scale), origin);

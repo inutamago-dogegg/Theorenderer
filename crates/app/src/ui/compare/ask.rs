@@ -115,6 +115,8 @@ struct Job {
 #[derive(Serialize, Deserialize)]
 struct Sent {
     #[serde(default)]
+    limits: Option<ai::Limits>,
+    #[serde(default)]
     notes: Vec<(Object, String)>,
     stage: Object,
     words: String,
@@ -140,6 +142,7 @@ impl Sent {
             self.words.clone(),
         )
         .ok()?;
+        draft.limits = self.limits.clone();
         draft.excluded_fields = self.hidden.clone();
         let r = draft.prepare_with_notes(&self.notes).ok()?;
         (r.prompt() == self.prompt).then_some(r)
@@ -529,6 +532,7 @@ impl Ask {
         ));
         let ids: BTreeSet<_> = r.marks().values().copied().collect();
         let sent = Sent {
+            limits: r.limits().cloned(),
             notes: self.notes.clone(),
             stage,
             words: self.picture.request_words(&self.words),
@@ -765,6 +769,17 @@ impl Ask {
                     Err(e) => self.message = e.to_string(),
                 }
             }
+        } else if p.request.limits().is_some()
+            && self.report.review.is_empty()
+            && self
+                .report
+                .rejected
+                .iter()
+                .all(|(_, why)| *why == ai::OUTSIDE)
+        {
+            self.message =
+                "指定範囲に収まる変更がありません。「Codex に頼む」で頼み直してください。".into();
+            self.report.rejected.clear();
         } else if let Some((_, why)) = self.report.rejected.first() {
             self.message = format!(
                 "返事を読めません\n{}",

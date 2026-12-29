@@ -215,6 +215,13 @@ impl Picker {
         self.rect = out.response.rect;
     }
 }
+// 「間隔 px」のように名前へ添えた単位を、数字の後ろへ回す。
+pub(super) fn unit(label: &str) -> (&str, &str) {
+    match label.rfind(' ') {
+        Some(i) if matches!(&label[i + 1..], "px" | "m" | "秒" | "°" | "%") => label.split_at(i),
+        _ => (label, ""),
+    }
+}
 pub(super) fn swatch<T: Channel, const N: usize>(
     ui: &mut Ui,
     name: &str,

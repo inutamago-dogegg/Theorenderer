@@ -26,7 +26,7 @@ pub struct State {
     pose_name: String,
     pose: Option<PosePreview>,
     anchor: Option<(f64, f64)>,
-    range: Option<[f64; 2]>,
+    pub(super) range: Option<[f64; 2]>,
     selected: Vec<u64>,
     reveal: Option<Addr>,
     copy: Vec<Point>,

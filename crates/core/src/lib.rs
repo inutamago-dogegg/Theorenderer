@@ -53,6 +53,8 @@ pub struct Motion {
 }
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Layer {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timed_pixels: Vec<TimedPixels>,
     pub id: u64,
     pub name: String,
     pub visible: bool,
@@ -82,6 +84,41 @@ pub struct Layer {
     #[serde(skip)]
     pub stage_pixels: Option<Arc<Vec<u8>>>,
 }
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct TimedPixels {
+    pub times: [f64; 2],
+    pub pixels: Vec<(u32, u32, Pixel)>,
+}
+impl Project {
+    pub fn with_pixels_at(&self, seconds: f64) -> Option<Self> {
+        let active = |p: &TimedPixels| p.times[0] <= seconds && seconds < p.times[1];
+        if !self
+            .layers
+            .iter()
+            .any(|l| l.timed_pixels.iter().any(active))
+        {
+            return None;
+        }
+        let mut frame = self.clone();
+        for layer in &mut frame.layers {
+            let (width, height) = self.stage_size(layer.stage);
+            for patch in layer.timed_pixels.drain(..).filter(|p| active(p)) {
+                for (x, y, color) in patch.pixels {
+                    if x >= width || y >= height {
+                        continue;
+                    }
+                    let (key, index) = offset(x, y);
+                    let tile = layer
+                        .tiles
+                        .entry(key)
+                        .or_insert_with(|| vec![[0; 4]; (SIDE * SIDE) as usize].into());
+                    std::sync::Arc::make_mut(tile)[index] = color;
+                }
+            }
+        }
+        Some(frame)
+    }
+}
 impl Layer {
     fn new(id: u64, name: String) -> Self {
         Self {
@@ -91,6 +128,7 @@ impl Layer {
             opacity: 255,
             tiles: Tiles::new(),
             stage_pixels: None,
+            timed_pixels: Vec::new(),
             stage: FIRST,
             content: Content::Raster,
             parent: None,
@@ -413,6 +451,9 @@ impl Project {
         if x >= self.size().0 || y >= self.size().1 {
             return None;
         }
+        if let Some(frame) = self.with_pixels_at(self.workspace.time) {
+            return frame.sample(x, y);
+        }
         let mut dst = if self.white { [255u32; 4] } else { [0; 4] };
         let stage = self.selected_stage();
         let mut cache = Cache::default();
@@ -434,7 +475,10 @@ impl Project {
                 None => (l, opacity),
             };
             let src = match &l.content {
-                Content::Vector(lines) => drawing::pixel(lines, [x as f64 + 0.5, y as f64 + 0.5]),
+                Content::Vector(lines) => drawing::pixel(
+                    &drawing::at_frame(lines, drawing::frame_number(self, self.workspace.time)),
+                    [x as f64 + 0.5, y as f64 + 0.5],
+                ),
                 _ => l.screen_pixel(self.size(), x, y),
             };
             let a = u32::from(src[3]) * u32::from(opacity);

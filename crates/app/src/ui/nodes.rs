@@ -1,7 +1,10 @@
 use super::*;
 use crate::ui::widgets::Choices as _;
 use std::collections::{BTreeMap as Map, BTreeSet as Set};
-use theo_core::{Addr, Id as KeyId, Item, Kind as K, Op, Value as V, fields::lookup};
+use theo_core::{
+    Addr, Id as KeyId, Item, Kind as K, Op, Value as V,
+    fields::{lookup, wire_scale},
+};
 mod controls;
 mod letters;
 #[cfg(test)]
@@ -17,6 +20,7 @@ mod canvas;
 mod dynamics;
 mod gate;
 mod hand;
+mod inspect;
 #[cfg(test)]
 pub(super) use hand::save_by_typing;
 mod purpose;
@@ -125,7 +129,8 @@ pub(super) fn button(d: &mut Doc, ui: &mut Ui, a: Addr) {
             let mut enabled = p.read_value(&id.at("enabled")) == Ok(V::Bool(true));
             if let Ok(delta) = p.read_value(&id.at("delta")) {
                 let text = match delta {
-                    V::Number(x) => format!("{x:+.3}"),
+                    V::Number(x) => canvas::percent(&a, x)
+                        .map_or_else(|| format!("{x:+.3}"), |x| format!("{x:+.0}%")),
                     V::Color(c) => c
                         .iter()
                         .map(|v| format!("{v:+.2}"))
@@ -154,6 +159,9 @@ pub(super) fn button(d: &mut Doc, ui: &mut Ui, a: Addr) {
 pub(super) fn open_target(d: &mut Doc, a: Addr) {
     let p = d.editor.project();
     let purpose = purpose::of_target(p, &a);
+    if a.0.0 == K::Node {
+        d.state.screen = Some("canvas");
+    }
     d.state.nodes.switch(purpose);
     d.state.nodes.editing = None;
     if let Some(node) = p
@@ -171,6 +179,7 @@ pub(super) fn open_target(d: &mut Doc, a: Addr) {
 }
 pub(super) fn open_pending(d: &mut Doc) {
     if !std::mem::take(&mut d.state.nodes.drawn) {
+        d.state.nodes.probe.close();
         d.state.nodes.rect = None;
         d.state.nodes.action = None;
         d.state.nodes.quick_add = None;
@@ -189,6 +198,7 @@ pub(super) fn open_pending(d: &mut Doc) {
 }
 #[derive(Default)]
 pub(super) struct State {
+    probe: inspect::Probe,
     pub(super) action: Option<(String, Pos2)>,
     rect: Option<Rect>,
     purpose: usize,
@@ -216,6 +226,8 @@ pub(super) struct State {
     message: String,
     #[cfg(test)]
     pub(super) socket: Option<Pos2>,
+    #[cfg(test)]
+    pub(super) first_output: Option<Pos2>,
 }
 enum Drag {
     Link(Port),
@@ -272,10 +284,20 @@ const SPECS: &[Spec] = &[
     Spec("time", "時間", "今の秒数", &[]),
     Spec("constant", "数", "一つの値を何か所にも", &["input"]),
     Spec("color", "色", "一色を共有", &["color"]),
-    Spec("add", "足す", "左右の和", &["input", "other"]),
-    Spec("subtract", "引く", "左から右を引く", &["input", "other"]),
+    Spec("add", "足す", "二つの数の和", &["input", "other"]),
+    Spec(
+        "subtract",
+        "引く",
+        "値から引く数を引く",
+        &["input", "other"],
+    ),
     Spec("multiply", "掛ける", "大きさを変える", &["input", "other"]),
-    Spec("divide", "割る", "右がゼロならゼロ", &["input", "other"]),
+    Spec(
+        "divide",
+        "割る",
+        "割る数がゼロならゼロ",
+        &["input", "other"],
+    ),
     Spec(
         "range",
         "範囲を変える",
@@ -291,13 +313,13 @@ const SPECS: &[Spec] = &[
     Spec(
         "if",
         "条件",
-        "正なら左、それ以外は右",
+        "条件の値で二つの数を切り替える",
         &["ratio", "input", "other"],
     ),
     Spec(
         "mix",
         "混ぜる",
-        "割合で左から右へ",
+        "二つの数の間を割合で選ぶ",
         &["ratio", "input", "other"],
     ),
     Spec(
@@ -463,7 +485,14 @@ impl<'a> Changes<'a> {
         for w in clip.iter().filter(|i| i.id.0 == K::Wire) {
             let mut a = w.address("from").unwrap().clone();
             let mut b = w.address("to").unwrap().clone();
-            a.0 = ids[&a.0];
+            if let Some(&id) = ids.get(&a.0) {
+                a.0 = id;
+            } else if !self.p.item(a.0).is_ok_and(|item| {
+                item.stage == Some(self.stage)
+                    && matches!(item.values.get("op"),Some(V::Choice(op)) if op=="adjust")
+            }) {
+                continue;
+            }
             b.0 = ids[&b.0];
             self.link(a, b)
         }
@@ -534,7 +563,14 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
         }
     } else {
         playing = false;
-        ui.label("この時刻の計算に失敗しました。");
+        if let Some(a) = &cache.counts.failed_at {
+            ui.colored_label(
+                ui.visuals().error_fg_color,
+                format!("{}で計算が止まりました", inspect::name(p, a)),
+            );
+        } else {
+            ui.label("この時刻の計算に失敗しました。");
+        }
         if action(ui, "先頭へ") {
             seek = Some(0.)
         }
@@ -738,7 +774,12 @@ fn sources(d: &mut Doc, ui: &mut Ui) {
         }
         list.extend(
             p.layers_in(stage)
-                .filter(|l| matches!(l.content, Content::Text | Content::Shape))
+                .filter(|l| {
+                    matches!(
+                        l.content,
+                        Content::Text | Content::Shape | Content::Vector(_)
+                    )
+                })
                 .map(|l| (l.uid(), l.name.clone())),
         );
         if !list.is_empty() {
@@ -786,14 +827,14 @@ fn placement_choices(d: &Doc, out: &mut commands::Choices) {
     let Some(node) = placement::generator(f, id) else {
         return;
     };
-    let poses = placement::poses(f, node);
+    let poses = render::scene::arranged_poses(f, id, node);
     // 一字ずつ並べた文字は、並べる画面の専用の欄で直す。
     if poses.is_empty() || placement::text_unit(f, node).is_some() {
         return;
     }
     let key = Id::unique(("placement-slot", &p.project_id, id));
     let shape = if id.0 == Kind::Object {
-        "元の形 街灯 管 押し出し 回転 分岐"
+        "元の形 街灯 管 押し出し 回転 分岐 描いた線 輪郭 線から面を作る"
     } else if p.layer(id).is_ok_and(|l| l.content == Content::Text) {
         "文字 文字サイズ"
     } else {
@@ -803,11 +844,11 @@ fn placement_choices(d: &Doc, out: &mut commands::Choices) {
         ("並べた物の形", shape),
         (
             "並べ方",
-            "数 間隔 向き ばらつき 曲がり 列数 曲線 格子 円 道に沿う 先頭に追加 末尾を減らす",
+            "数 間隔 向き ばらつき 曲がり 列数 曲線 格子 円 面にばらまく 道に沿う 先頭に追加 末尾を減らす",
         ),
         (
             "一つだけ直す",
-            "何番目 最後を選ぶ 位置 左右 上下 高さ 奥行き 色 朱色 直しを外す 選んだものに付け直す",
+            "何番目 最後を選ぶ 位置 左右 上下 高さ 奥行き 向き 色 大きさ 濃さ 時間のずれ 数の名前 計算 直しを外す 選んだものに付け直す",
         ),
     ] {
         out.edit(label, words, move |d, ui, _| {
@@ -824,7 +865,7 @@ fn placement_choices(d: &Doc, out: &mut commands::Choices) {
             if placement::generator(f, id) != Some(node) {
                 return;
             }
-            let poses = placement::poses(f, node);
+            let poses = render::scene::arranged_poses(f, id, node);
             if poses.is_empty() {
                 return;
             }
@@ -872,7 +913,7 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
                 if !matches!(p.item(id).ok().and_then(|i| i.values.get("shape")), Some(Value::Choice(s)) if s != "group") {
                     return;
                 }
-            } else if !p.layer(id).is_ok_and(|l| matches!(l.content, Content::Text | Content::Shape)) {
+            } else if !p.layer(id).is_ok_and(|l| matches!(l.content, Content::Text | Content::Shape | Content::Vector(_))) {
                 return;
             }
             if p.fixed().contains(&id) {
@@ -888,7 +929,20 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
                 );
                 return;
             };
-            let generator = placement::generator(f, id);
+            if let Ok(layer)=p.layer(id) && matches!(layer.content,Content::Vector(_)){
+let mut poses=placement::point_poses(f,layer);
+if poses.is_empty(){return;}
+let pose=theo_core::drawing::pose(p,layer,Some(f));
+for point in &mut poses{
+let [x,y]=pose.screen([point.offset[0],point.offset[1]]);
+point.offset=[x,y,0.];
+}
+let key=Id::unique(("placement-slot",&p.project_id,id));
+let slot=edit_placement(d,ui,f,id,id,&poses,(key,Some("一つだけ直す")));
+focus=Some(direct::Selection{key,id,slot,poses,cache});
+return;
+}
+let generator = placement::generator(f, id);
             let is_text = p.layer(id).is_ok_and(|l| l.content == Content::Text);
             let move_y = if is_text {
                 "文字全体を上下に動かす"
@@ -913,7 +967,7 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
                 let letters = is_text && placement::text_unit(f,node).is_some();
                 let poses = if letters {
                     render::lettering::letter_positions(p,f,id)
-                } else { placement::poses(f, node) };
+                } else { render::scene::arranged_poses(f, id, node) };
                 let slot = if letters {
                     let mut slot = ui
                         .data(|data| data.get_temp::<i64>(key))

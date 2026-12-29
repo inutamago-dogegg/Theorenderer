@@ -499,6 +499,24 @@ mod tests {
         assert_eq!(storage::open(&dir).unwrap().stage_ids(), [FIRST, second]);
     }
     #[test]
+    fn timed_stroke_reaches_the_edge_of_a_wider_stage() {
+        let mut e = Editor::new(Project::new("点".into(), 32, 24).unwrap());
+        e.add_stage(false, vec![]).unwrap();
+        e.configure_stage("横長", (130, 24), 2.).unwrap();
+        let target = Id(Kind::Layer, e.workspace().selected);
+        let color = [14, 22, 170, 255];
+        e.manual(vec![Op::TimedPixels(
+            target,
+            TimedPixels {
+                times: [0., 1.],
+                pixels: vec![(129, 0, color)],
+            },
+        )])
+        .unwrap();
+        let frame = e.project().with_pixels_at(0.5).unwrap();
+        assert_eq!(frame.layer(target).unwrap().pixel(129, 0), color);
+    }
+    #[test]
     fn duplicate_keeps_its_own_motion_and_rejects_indirect_loops() {
         let mut e = Editor::new(Project::new("点".into(), 24, 24).unwrap());
         e.edit(Edit::Key(1., 42.)).unwrap();

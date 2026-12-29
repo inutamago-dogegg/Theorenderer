@@ -139,6 +139,56 @@ fn existing(p: &Project, id: Obj, state: &State) -> Mix {
     mix
 }
 
+pub(in crate::ui) fn transfer(
+    p: &Project,
+    id: Obj,
+    next: Obj,
+    ops: &[Op],
+) -> Option<(Mix, Vec<String>)> {
+    let old = p.item(id).ok()?.link("model")?;
+    if old == next {
+        return None;
+    }
+    let state = load(p, id)?;
+    let mut mix = existing(p, id, &state);
+    if mix.0.is_empty() {
+        return None;
+    }
+    let file = p.asset_file(next).ok().or_else(|| {
+        ops.iter().find_map(|op| match op {
+            Op::Imported(item, file) if item.id == next => Some(file),
+            _ => None,
+        })
+    })?;
+    let target = bytes(file)?;
+    let source = bytes(model(p, id)?)?;
+    let report = inspect_motion(&target, Some(&source)).ok()?;
+    let mut missing = Vec::new();
+    mix.0.retain_mut(|clip| {
+        if clip.source.is_none() {
+            clip.source = Some(old);
+            if let Some((_, names)) = report.animated.get(clip.index) {
+                missing.extend(names.iter().cloned());
+            }
+        }
+        if let Some((bone, _)) = &mut clip.overlay
+            && *bone != ALL_BONES
+        {
+            let Some((_, mapped)) = report.matched.iter().find(|(from, _)| from == bone) else {
+                if let Some((_, name)) = report.source_only.iter().find(|(from, _)| from == bone) {
+                    missing.push(name.clone());
+                }
+                return false;
+            };
+            *bone = *mapped;
+        }
+        true
+    });
+    missing.sort();
+    missing.dedup();
+    Some((mix, missing))
+}
+
 fn commit(d: &mut Doc, id: Obj, mix: Mix, op: Option<Op>) {
     d.state.motion.bands.display = None;
     d.state.motion.bands.audition = None;
@@ -547,13 +597,6 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui, id: Obj, area: Rect, origin: f32, p
         g.rect_filled(r, 2, PANEL);
         g.rect_stroke(r, 2, Stroke::new(1., color), StrokeKind::Inside);
         let ink = g.with_clip_rect(visible);
-        ink.text(
-            r.left_center() + vec2(7., 0.),
-            Align2::LEFT_CENTER,
-            title,
-            font.clone(),
-            DARK,
-        );
         if let Some(end) = overlap
             && c.blend
             && end > c.start
@@ -578,6 +621,15 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui, id: Obj, area: Rect, origin: f32, p
         if let Some(y) = line {
             ink.hline(r.x_range(), y, Stroke::new(2., color));
         }
+        // 強さや重なりの線が通っても、動きの名前を読めるようにする。
+        let words = ink.layout_no_wrap(title.to_string(), font.clone(), DARK);
+        let at = r.left_center() + vec2(7., -words.size().y / 2.);
+        ink.rect_filled(
+            Rect::from_min_size(at, words.size()).expand2(vec2(2., 0.)),
+            0,
+            PANEL,
+        );
+        ink.galley(at, words, DARK);
         let missing = &report.animated[c.index].1;
         let mark = r.right_center() - vec2(10., 0.);
         if !missing.is_empty() {

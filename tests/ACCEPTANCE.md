@@ -231,6 +231,18 @@ scene.rs で新しい3Dの層を線の後ろに入れる。draw_over_new_ball_an
 
 walk_crossfade_and_wave_export は自作の腰と手の骨で、歩きからのつなぎ、上段への移動、強さの変更と取り消し、同じ時刻のPNG書き出しを照合する。画面は1280×800と860×600で target/motion-mix に保存する。未実行。
 
-### 103・104 手書きの式（未実行）
+### 103・104 手書きの式
 
 数式ノードの試し描きと計算の棚を使う。bad_edit_shows_the_line_and_keeps_the_previous_picture で誤入力、paint_from_blank_to_shelf_reopen_and_export で棚から取り出した式の取り消し、再開とPNG、paint_shelf_screens で棚から物への適用を確認する。
+
+### 画面の部品（85）
+
+白紙に帯を置き、値を変えてコピー、分解、取り消し、キー、案、保存、再読込、PNGまでを [blank_to_export_with_a_keyed_meter](../crates/app/src/ui/tests/panels.rs) で確認する。自作の角の伸縮と円の残量は描画側、数字の計算とキーの独立は画面の部品の試験に分けた。
+
+### 書き込む量
+
+one_stroke_does_not_rewrite_the_whole_work は、一筆の控えと変えない保存が作品全体を書き直さないことを、Linuxが数える書き込み量で確かめる。leftover_copies_go_only_when_the_shelf_has_the_same_bytes は、棚に同じ中身がある写しだけを消し、使っている窓がある間と棚に無い物には触らないことを確かめる。
+
+### 文書の写真
+
+画面の試験は写真を target/screens に書く。`node tests/doc-images.mjs` は、文書が示す写真だけを docs/images に写し、どの文書にも出ない写真を知らせる。

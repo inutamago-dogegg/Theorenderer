@@ -215,9 +215,16 @@ fn covers_paper(p: &Project, layer: &Layer) -> bool {
             })
         }
         Content::Vector(lines) if lines.iter().any(|l| l.closed && l.fill.is_some()) => {
-            theo_core::drawing::raster(lines, w, h)
-                .iter()
-                .all(|c| c[3] == 255)
+            theo_core::drawing::raster(
+                &theo_core::drawing::at_frame(
+                    lines,
+                    theo_core::drawing::frame_number(p, p.workspace.time),
+                ),
+                w,
+                h,
+            )
+            .iter()
+            .all(|c| c[3] == 255)
         }
         _ => false,
     }
@@ -287,17 +294,16 @@ fn insert_with(
         if old.0 != Kind::Object || p.item(old).is_err() {
             return;
         }
-        for key in ["motionClip", "motionStart", "motionHold"] {
-            if p.item(old).unwrap().values.contains_key(key) {
-                ops.push(Op::Set(
-                    old.at(key),
-                    Value::Number(if key == "motionHold" { -1. } else { 0. }),
-                ));
-            }
-        }
         for k in ["shape", "part", "model"] {
             if let Some(v) = item.values.get(k) {
-                ops.push(Op::Set(old.at(k), v.clone()))
+                let a = old.at(k);
+                if !p.keys(&a).is_empty() {
+                    let time = p.workspace.time * p.motion_factor(old, "motion.speed");
+                    let mut key = theo_core::Key::new(0, a.clone(), time.into(), v.clone());
+                    key.curve = theo_core::Curve::Hold;
+                    ops.push(Op::PutKey(key));
+                }
+                ops.push(Op::Set(a, v.clone()))
             } else if p.item(old).unwrap().values.contains_key(k) {
                 ops.push(Op::Set(
                     old.at(k),
@@ -316,7 +322,22 @@ fn insert_with(
             d.error = e;
             return;
         }
-        apply(d, ops, vec![old]);
+        if let Some(model) = item.link("model")
+            && let Some((mix, missing)) = super::motion::bands::transfer(p, old, model, &ops)
+        {
+            match d.editor.replace_with_motion(old, ops, mix) {
+                Ok(()) => {
+                    d.changed();
+                    d.select(vec![old]);
+                    if !missing.is_empty() {
+                        d.error = format!("動きが合わない部位　{}", missing.join("、"));
+                    }
+                }
+                Err(e) => d.error = e.into(),
+            }
+        } else {
+            apply(d, ops, vec![old]);
+        }
         return;
     }
     let mut resume = None;
@@ -796,7 +817,7 @@ pub(super) fn activate(d: &mut Doc, mode: usize) {
     }
 }
 pub(super) fn add_menu(d: &mut Doc, ui: &mut Ui) {
-    let button = ui.button("追加").on_hover_text("立体を追加");
+    let button = ui.button("追加").on_hover_text("立体・画面の部品を追加");
     Popup::menu(&button)
         .id(Id::unique("scene-add"))
         .show(|ui| menu(d, ui, None));
@@ -1052,7 +1073,13 @@ fn object_names_follow_the_layer_thumbnail_and_leave_room_to_unfold() {
     assert!(name.left() < child.left() && row.right() >= child.right());
 }
 
-pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
+pub(super) fn tree(
+    d: &mut Doc,
+    ui: &mut Ui,
+    row_h: f32,
+    layer_id: u64,
+    mut layer_row: impl FnMut(&mut Doc, &mut Ui, usize, usize),
+) {
     let ids = roots(d);
     let can_group = !ids.is_empty() && ids.iter().all(|x| x.0 == Kind::Object);
 
@@ -1272,52 +1299,19 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
         if !d.state.scene.folded.contains(&id) {
             d.face_row(ui, id);
             let attached: Vec<_> = d
-                .displayed()
-                .layers_in(s)
-                .filter(|l| l.values.get("follow").and_then(Value::id) == Some(id))
-                .map(|l| (l.uid(), l.name.clone()))
+                .editor
+                .project()
+                .layers()
+                .iter()
+                .enumerate()
+                .rev()
+                .filter(|(_, l)| {
+                    l.stage == s && l.values.get("follow").and_then(Value::id) == Some(id)
+                })
+                .map(|(i, _)| i)
                 .collect();
-            for (uid, label) in attached {
-                ui.horizontal(|ui| {
-                    let layer = d
-                        .editor
-                        .project()
-                        .layer(uid)
-                        .ok()
-                        .map(|l| (l.visible, l.fixed));
-                    if let Some((shown, locked)) = layer {
-                        let eye = if shown { "隠す" } else { "表示" };
-                        if doc::layers::icon(
-                            ui,
-                            doc::layers::Icon::Eye(shown),
-                            &format!("『{label}』を{eye}"),
-                            true,
-                        )
-                        .clicked()
-                        {
-                            d.toggle(uid.1);
-                        }
-                        let lock = if locked { "解除" } else { "固定" };
-                        if doc::layers::icon(
-                            ui,
-                            doc::layers::Icon::Lock(locked),
-                            &format!("『{label}』を{lock}"),
-                            true,
-                        )
-                        .clicked()
-                        {
-                            d.apply_ops(vec![Op::Set(uid.at("fixed"), Value::Bool(!locked))]);
-                        }
-                    }
-                    ui.add_space(path.len() as f32 * 10.);
-                    let row =
-                        ui.selectable_label(d.editor.project().workspace.selected == uid.1, label);
-                    if row.clicked() || row.secondary_clicked() {
-                        d.select([uid]);
-                        d.state.screen = Some("canvas");
-                    }
-                    row.context_menu(|ui| d.layer_actions(ui));
-                });
+            for i in attached {
+                layer_row(d, ui, i, path.len());
             }
         }
     }
@@ -1562,6 +1556,25 @@ fn menu(d: &mut Doc, ui: &mut Ui, old: Option<Obj>) {
     let p = d.editor.project();
     let s = p.selected_stage();
     let id = p.next_id(Kind::Object);
+    if let Some(target) = old {
+        let candidates: Vec<_> = p.items(Kind::Object)
+            .filter(|i| i.stage == Some(s) && i.id != target
+                && matches!(i.values.get("shape"), Some(Value::Choice(shape)) if shape != "group"))
+            .cloned().collect();
+        if !candidates.is_empty() {
+            ui.menu_button("作品の中から", |ui| {
+                ScrollArea::vertical().max_height(240.).show(ui, |ui| {
+                    for item in candidates {
+                        if ui.button(name(&item)).clicked() {
+                            insert(d, item, old);
+                            ui.close();
+                            break;
+                        }
+                    }
+                });
+            });
+        }
+    }
 
     ui.horizontal_wrapped(|ui| {
         for (label, shape) in SHAPES {
@@ -1589,6 +1602,9 @@ fn menu(d: &mut Doc, ui: &mut Ui, old: Option<Obj>) {
         }
     });
     ui.separator();
+    if old.is_none() {
+        d.panel_menu(ui);
+    }
     ui.add(TextEdit::singleline(&mut d.state.scene.search).hint_text("名前・分類で検索"));
     ScrollArea::vertical().max_height(320.).show(ui, |ui| {
         let mut cat = "";
@@ -4353,7 +4369,7 @@ mod tests {
                 .is_some_and(|held| held > 0.)
         };
         for _ in 0..20 {
-            let name = ["この姿勢で止める", "最初から動かす"]
+            let name = ["このポーズで止める", "最初から動かす"]
                 .into_iter()
                 .find(|name| h.query_by_label(name).is_some())
                 .unwrap();

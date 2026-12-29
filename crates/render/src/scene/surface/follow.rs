@@ -193,25 +193,94 @@ pub fn freeze(s: &Scene, f: &Frame, l: &Layer, size: (u32, u32)) -> Option<Value
     ))
 }
 
-pub(crate) fn warp(input: &crate::Input, src: &[Pixel]) -> Result<Option<Vec<Pixel>>> {
-    let Some(l) = input.layer.and_then(|l| owner(input.project, l)) else {
-        return Ok(None);
+type DepthSample = (f32, Option<Vec3>);
+
+pub struct Projection {
+    map: Mat3,
+    inv: Mat3,
+    z: Vec3,
+    size: (u32, u32),
+    depths: Option<Vec<DepthSample>>,
+    attached: bool,
+}
+
+impl Projection {
+    pub fn attached(&self) -> bool {
+        self.attached
+    }
+    pub fn screen(&self, xy: [f64; 2]) -> [f64; 2] {
+        Self::point(self.map, xy)
+    }
+    pub fn local(&self, xy: [f64; 2]) -> [f64; 2] {
+        Self::point(self.inv, xy)
+    }
+    fn point(m: Mat3, [x, y]: [f64; 2]) -> [f64; 2] {
+        if m == Mat3::IDENTITY {
+            return [x, y];
+        }
+        let v = m * Vec3::new(x as f32, y as f32, 1.);
+        [f64::from(v.x / v.z), f64::from(v.y / v.z)]
+    }
+    fn exposed(&self, t: Vec3, i: usize) -> bool {
+        t.z > 0.
+            && !self
+                .depths
+                .as_ref()
+                .is_some_and(|d| d[i].0 + 0.00002 < self.z.dot(t))
+    }
+    fn sample(&self, i: usize) -> Option<Vec3> {
+        let w = self.size.0;
+        let t = self.inv * Vec3::new((i as u32 % w) as f32 + 0.5, (i as u32 / w) as f32 + 0.5, 1.);
+        self.exposed(t, i).then(|| t / t.z)
+    }
+    pub fn visible(&self, [x, y]: [f64; 2]) -> bool {
+        if !self.attached {
+            return true;
+        }
+        let (w, h) = self.size;
+        if !(x >= 0. && y >= 0. && x < w as f64 && y < h as f64) {
+            return false;
+        }
+        let (x, y) = (x as u32, y as u32);
+        self.sample((y * w + x) as usize)
+            .is_some_and(|v| v.x >= 0. && v.y >= 0. && v.x < w as f32 && v.y < h as f32)
+    }
+}
+
+pub fn projection(p: &Project, l: &Layer) -> Option<Projection> {
+    let child = l;
+    let Some(l) = owner(p, l) else {
+        return Some(Projection {
+            map: Mat3::IDENTITY,
+            inv: Mat3::IDENTITY,
+            z: Vec3::ZERO,
+            size: p.size(),
+            depths: None,
+            attached: false,
+        });
     };
-    let size = input.project.size();
-    let (w, h) = size;
-    let mut out = vec![[0; 4]; src.len()];
+    let mut cache = theo_core::Cache::default();
+    let frame = theo_core::evaluate(p, l.stage, p.workspace.time.into(), &mut cache).ok()?;
+    if p.layer_opacity(frame, child).ok()? == 0 {
+        return None;
+    }
+    projected(p, frame, l).ok()?
+}
+
+fn projected(p: &Project, frame: &Frame, l: &Layer) -> Result<Option<Projection>> {
+    let size = p.size();
     let mut depths = None;
     let v = &l.values;
     let (map, z) = if let Some(id) = v.get("follow").and_then(Value::id) {
-        let s = scene(input.project, input.frame)?;
-        let Some(a) = plane(&s, input.frame, l, size) else {
-            return Ok(Some(out));
+        let s = scene(p, frame)?;
+        let Some(a) = plane(&s, frame, l, size) else {
+            return Ok(None);
         };
         if a.outside || !s.parts.iter().any(|(obj, _)| *obj == id) {
-            return Ok(Some(out));
+            return Ok(None);
         }
         if v.get("followHide") == Some(&Value::Bool(true))
-            && let Some(m) = transform(&s, input.frame, id)
+            && let Some(m) = transform(&s, frame, id)
         {
             depths = Some(depth(&s, id, m, size, true));
         }
@@ -222,15 +291,36 @@ pub(crate) fn warp(input: &crate::Input, src: &[Pixel]) -> Result<Option<Vec<Pix
         return Ok(None);
     };
     if map.determinant() == 0. {
-        return Ok(Some(out));
+        return Ok(None);
     }
     let inv = map.inverse();
+    if !inv.is_finite() {
+        return Ok(None);
+    }
+    Ok(Some(Projection {
+        map,
+        inv,
+        z,
+        size,
+        depths,
+        attached: true,
+    }))
+}
+
+pub(crate) fn warp(input: &crate::Input, src: &[Pixel]) -> Result<Option<Vec<Pixel>>> {
+    let Some(l) = input.layer.and_then(|l| owner(input.project, l)) else {
+        return Ok(None);
+    };
+    let size = input.project.size();
+    let (w, h) = size;
+    let mut out = vec![[0; 4]; src.len()];
+    let Some(projection) = projected(input.project, input.frame, l)? else {
+        return Ok(Some(out));
+    };
     for (i, dst) in out.iter_mut().enumerate() {
-        let t = inv * Vec3::new((i as u32 % w) as f32 + 0.5, (i as u32 / w) as f32 + 0.5, 1.);
-        if t.z <= 0. || depths.as_ref().is_some_and(|d| d[i].0 + 0.00002 < z.dot(t)) {
+        let Some(xy) = projection.sample(i) else {
             continue;
-        }
-        let xy = t / t.z;
+        };
         if xy.x >= 0. && xy.y >= 0. && xy.x < w as f32 && xy.y < h as f32 {
             *dst = src[(xy.y as u32 * w + xy.x as u32) as usize];
         }
@@ -242,8 +332,7 @@ pub(crate) fn warp(input: &crate::Input, src: &[Pixel]) -> Result<Option<Vec<Pix
 mod tests {
     use super::*;
     use theo_core::{Cache, Editor, FIRST, Op, evaluate};
-    #[test]
-    fn mark_tracks_box_and_camera_then_stays_where_released() {
+    fn pinned_box() -> Editor {
         let mut editor = Editor::new(Project::new("箱".into(), 100, 100).unwrap());
         let camera = Id(Kind::Camera, 1);
         let object = Id(Kind::Object, 1);
@@ -274,6 +363,81 @@ mod tests {
                 Op::Set(layer.at("followView"), capture(&s, frame, object).unwrap()),
             ])
             .unwrap();
+        editor
+    }
+
+    #[test]
+    fn projected_corners_match_drawn_pixels_halfway_through_motion() {
+        let mut editor = pinned_box();
+        let object = Id(Kind::Object, 1);
+        let camera = Id(Kind::Camera, 1);
+        let layer = editor.project().layers()[0].uid();
+        for (addr, start, end) in [
+            (object.at("position.x"), 0., 0.4),
+            (object.at("rotation.y"), 0., 24.),
+            (camera.at("position.z"), 4., 5.),
+        ] {
+            editor
+                .manual(vec![
+                    Op::PutKey(theo_core::Key::new(
+                        0,
+                        addr.clone(),
+                        0.0.into(),
+                        Value::Number(start),
+                    )),
+                    Op::PutKey(theo_core::Key::new(0, addr, 1.0.into(), Value::Number(end))),
+                ])
+                .unwrap();
+        }
+        editor.workspace().time = 0.5;
+        for facing in ["screen", "camera", "board"] {
+            editor
+                .manual(vec![Op::Set(
+                    layer.at("followFacing"),
+                    Value::Choice(facing.into()),
+                )])
+                .unwrap();
+            let p = editor.project();
+            let l = p.layer(layer).unwrap();
+            let view = projection(p, l).unwrap();
+            let mut cache = Cache::default();
+            let frame = evaluate(p, FIRST, 0.5.into(), &mut cache).unwrap();
+            let corners = [[36, 38], [64, 38], [64, 62], [36, 62]];
+            let mut src = vec![[0; 4]; 10000];
+            for (n, [x, y]) in corners.into_iter().enumerate() {
+                for row in y - 1..=y + 1 {
+                    src[row * 100 + x - 1..=row * 100 + x + 1].fill([n as u8 + 1, 0, 0, 255]);
+                }
+            }
+            let pixels = warp(
+                &crate::Input {
+                    draft: false,
+                    project: p,
+                    frame,
+                    layer: Some(l),
+                },
+                &src,
+            )
+            .unwrap()
+            .unwrap();
+            for (n, [x, y]) in corners.into_iter().enumerate() {
+                let [u, v] = view.screen([x as f64 + 0.5, y as f64 + 0.5]);
+                assert_eq!(
+                    pixels[v as usize * 100 + u as usize][0],
+                    n as u8 + 1,
+                    "{facing}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn mark_tracks_box_and_camera_then_stays_where_released() {
+        let mut editor = pinned_box();
+        let camera = Id(Kind::Camera, 1);
+        let object = Id(Kind::Object, 1);
+        let layer = editor.project().layers()[0].uid();
+        let mut cache = Cache::default();
         let draw = |p: &Project| {
             let mut c = Cache::default();
             let frame = evaluate(p, FIRST, 0.0.into(), &mut c).unwrap();
@@ -304,6 +468,8 @@ mod tests {
             .manual(vec![Op::Set(layer.at("followHide"), Value::Bool(true))])
             .unwrap();
         assert!(draw(editor.project()).iter().all(|c| c[3] == 0));
+        let p = editor.project();
+        assert!(projection(p, p.layer(layer).unwrap()).is_none_or(|m| !m.visible([50.5, 50.5])));
         editor.undo();
         editor.undo();
         editor
@@ -352,6 +518,8 @@ mod tests {
             .manual(vec![Op::Set(object.at("position.x"), Value::Number(12.))])
             .unwrap();
         assert_eq!(count(&draw(editor.project())), 0);
+        let p = editor.project();
+        assert!(projection(p, p.layer(layer).unwrap()).is_none());
         editor
             .manual(vec![Op::Set(layer.at("followEdge"), Value::Bool(true))])
             .unwrap();

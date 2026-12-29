@@ -46,6 +46,7 @@ impl Doc {
             self.line_controls(ui);
             if ui.button("選択を解除").clicked() {
                 self.state.drawing.selected = None;
+                self.state.drawing.also_selected.clear();
                 self.show_pane(Tab::Settings);
             }
             return;

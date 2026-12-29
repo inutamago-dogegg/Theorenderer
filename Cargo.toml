@@ -1,3 +1,10 @@
 [workspace]
 members = ["crates/render", "crates/core", "crates/app", "crates/analysis", "crates/media", "crates/assist", "crates/theocore", "crates/song"]
 resolver = "3"
+
+# 組み立てた物の大半は、使わないデバッグ情報だった。行番号だけ残し、置き場と書き込みを減らす。
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
