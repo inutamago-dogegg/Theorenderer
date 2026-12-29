@@ -20,6 +20,7 @@ use theo_core::{
     Edit, Editor, Project,
     storage::{self, Mode},
 };
+mod elsewhere;
 mod export;
 mod incoming;
 mod jobs;
@@ -350,6 +351,7 @@ struct Studio {
     height: u32,
     white: bool,
     error: String,
+    elsewhere: Option<elsewhere::Pending>,
     creating: Option<Doc>,
     focus: bool,
 }
@@ -360,6 +362,7 @@ impl eframe::App for Studio {
             self.capture_location = true;
         }
         self.show(ui);
+        self.poll_elsewhere(ui.ctx());
         #[cfg(feature = "replay")]
         if let Some(mut r) = self.replay.take() {
             r.tick(self, ui.ctx());
@@ -439,11 +442,13 @@ impl Studio {
             height: 1080,
             white: true,
             error,
+            elsewhere: None,
             creating: None,
             focus: false,
         }
     }
     fn enter(&mut self, mut doc: Doc) {
+        self.elsewhere = None;
         doc.load_brushes(&self.config);
         self.dialog = None;
         self.error.clear();
@@ -459,6 +464,7 @@ impl Studio {
         self.doc = Some(doc);
     }
     fn open(&mut self, path: PathBuf) {
+        self.elsewhere = None;
         let path = if path.ends_with("project.json") {
             path.parent().unwrap().to_owned()
         } else {
@@ -469,7 +475,6 @@ impl Studio {
         }
         match storage::Writer::open(path.clone()) {
             Err(e) => {
-                self.dialog = Some(Dialog::Open);
                 let name = self
                     .recent
                     .iter()
@@ -481,9 +486,11 @@ impl Studio {
                             .to_string_lossy()
                             .into_owned()
                     });
-                self.error = if e.kind() == std::io::ErrorKind::WouldBlock {
-                    format!("「{name}」は別のウィンドウで開いています。閉じてから開いてください。")
-                } else if e.kind() == std::io::ErrorKind::NotFound
+                if e.kind() == std::io::ErrorKind::WouldBlock {
+                    return self.open_elsewhere(path, name);
+                }
+                self.dialog = Some(Dialog::Open);
+                self.error = if e.kind() == std::io::ErrorKind::NotFound
                     && !path.join("project.json").exists()
                 {
                     self.missing = Some((path, name.clone()));
@@ -522,6 +529,7 @@ impl Studio {
         }
     }
     fn create(&mut self) -> Result<(), String> {
+        self.elsewhere = None;
         let name = &self.name;
         let path = self.location.join(creation::folder_name(name));
         let mut p = Project::new(name.into(), self.width, self.height)?;

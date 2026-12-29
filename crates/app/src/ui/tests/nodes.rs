@@ -919,7 +919,6 @@ fn join_picture() {
     click(&mut h, "全体を表示");
     assert!(doc(&h).editor.project().workspace.zoom > 1.);
     click(&mut h, "時間を閉じる");
-    h.render().unwrap().save("/tmp/jp.png").unwrap();
     height_menu(&mut h);
     click(&mut h, "高さを波で動かす");
     let d = h.state_mut().doc.as_mut().unwrap();

@@ -65,6 +65,7 @@ pub(super) fn fields(m: &mut Fields) {
             num(Object, "motionClip", "動きの番号", "", 0.).range(0., 1000000.),
             num(Object, "motionHold", "止めた姿勢", "秒", -1.),
             num(Object, "motionStart", "動きの開始", "秒", 0.),
+            flag(Object, "useMorph", "形の変化を使う", false),
             num(Object, "detail", "細部の量", "倍", 1.).range(0.1, 2.),
             flag(Object, "duotone", "枠の中を二色にする", false),
             color(Object, "dark", "暗い色"),
