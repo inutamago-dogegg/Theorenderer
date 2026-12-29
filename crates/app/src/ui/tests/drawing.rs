@@ -1550,6 +1550,9 @@ fn drawing_region_reference_compare_and_export() {
     key(&mut h, Key::Escape);
     assert_eq!(doc(&h).screen_id(), "canvas");
     assert_eq!(doc(&h).selection(), selected);
+    // 移した所は、画面を移っても残り、一度で戻せる。
+    assert_ne!(doc(&h).editor.project().layers()[0], original);
+    ctrl(&mut h, Key::Z);
     assert_eq!(doc(&h).editor.project().layers()[0], original);
     click(&mut h, "移す");
     drag(&mut h, Vec2::ZERO, vec2(0., 38.));
@@ -1560,6 +1563,8 @@ fn drawing_region_reference_compare_and_export() {
     assert!(!doc(&h).previewing());
     click(&mut h, "作品に戻る");
     assert_eq!(doc(&h).selection(), selected);
+    assert_ne!(doc(&h).editor.project().layers()[0], original);
+    ctrl(&mut h, Key::Z);
     assert_eq!(doc(&h).editor.project().layers()[0], original);
     click(&mut h, "移す");
     drag(&mut h, Vec2::ZERO, vec2(0., 38.));

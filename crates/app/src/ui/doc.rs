@@ -355,7 +355,11 @@ impl Doc {
             return;
         }
         if undo && self.editor.can_undo() {
-            self.editor.undo()
+            let area = self.moved_from();
+            self.editor.undo();
+            if let Some(area) = area {
+                self.return_area(area);
+            }
         } else if !undo && self.editor.can_redo() {
             self.editor.redo()
         } else {

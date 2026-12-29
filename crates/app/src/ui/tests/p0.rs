@@ -1882,8 +1882,7 @@ fn audit_band() {
             let opacity: Vec<_> = h.query_all_by_label("不透明度").map(|n| n.rect()).collect();
             let in_band = opacity.iter().filter(|r| r.bottom() < 90.).count();
             assert_eq!(in_band, usize::from(key_code != Key::H));
-            // もう一つは、レイヤーの一覧にある不透明度。
-            assert_eq!(opacity.len(), in_band + 1);
+            assert_eq!(opacity.len(), in_band);
             let layer_labels = h
                 .query_all_by_role(accesskit::Role::Slider)
                 .filter(|n| n.accesskit_node().label().as_deref() == Some("レイヤーの不透明度"))
