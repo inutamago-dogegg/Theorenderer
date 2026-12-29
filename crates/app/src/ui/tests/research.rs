@@ -74,16 +74,9 @@ impl assist::Provider for Reply {
 #[test]
 fn only_the_chosen_example_joins_the_shelf_while_drawing_and_exporting() {
     let root = root();
-    let dir = root.join("光の線");
+    let dir = root.join("projects/作品1");
     let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/research");
     fs::create_dir_all(&shots).unwrap();
-    let mut p = Project::new("光の線".into(), 160, 100).unwrap();
-    p.white = true;
-    storage::Writer::new(dir.clone())
-        .submit(&p, Mode::Create)
-        .recv()
-        .unwrap()
-        .unwrap();
     let state = p0::screen_state();
     let mut h = Harness::builder()
         .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
@@ -96,8 +89,14 @@ fn only_the_chosen_example_joins_the_shelf_while_drawing_and_exporting() {
             studio_ui,
             Studio::new(root.join("config"), root.join("projects"), Some(state)),
         );
-    h.state_mut().open(dir.clone());
+    click(&mut h, "新しい作品");
+    wait(&mut h, |s| s.form.pending.is_none());
+    h.state_mut().width = 160;
+    h.state_mut().height = 100;
+    key(&mut h, Key::Enter);
     wait(&mut h, |s| s.doc.is_some());
+    assert_eq!(doc(&h).path, dir);
+    assert!(doc(&h).editor.project().white);
     let fake = Arc::new(Reply::default());
     h.state_mut()
         .doc
@@ -140,7 +139,7 @@ fn only_the_chosen_example_joins_the_shelf_while_drawing_and_exporting() {
     for (w, height) in [(1280., 800.), (860., 600.)] {
         h.set_size(vec2(w, height));
         h.hover_at(pos2(4., 4.));
-        h.step();
+        h.run_steps(3);
         let bounds = Rect::from_min_size(Pos2::ZERO, vec2(w, height));
         settle(&mut h, "Codex でWeb検索", bounds, |h| {
             h.get_by_label("Codex でWeb検索").rect()
@@ -198,8 +197,11 @@ fn only_the_chosen_example_joins_the_shelf_while_drawing_and_exporting() {
         img.get_pixel(0, 0),
         img.get_pixel(img.width() / 2, img.height() / 2)
     );
-    h.state_mut().doc = None;
-    h.state_mut().open(dir.clone());
+    click(&mut h, "‹ 作品一覧");
+    wait(&mut h, |s| {
+        s.doc.is_none() && s.recent.iter().any(|r| r.preview.is_some())
+    });
+    click(&mut h, "『作品1』を開く");
     wait(&mut h, |s| s.doc.is_some());
     click(&mut h, "AIに頼む");
     click(&mut h, "別分野の例を探す");

@@ -500,7 +500,7 @@ impl Ask {
         if self.job.is_none()
             && self.pending.is_none()
             && !(self.steps.is_some() && !self.follow_up)
-            && ui.button("別分野の例を探す").clicked()
+            && crate::ui::dark_button(ui, "別分野の例を探す").clicked()
         {
             let selection = d
                 .selection()

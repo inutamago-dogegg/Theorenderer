@@ -105,9 +105,9 @@ trait Transport {
     fn lookup(&self, site: &str, until: Instant) -> Option<Vec<IpAddr>>;
     fn request(&self, url: &str, ip: IpAddr, max: usize, until: Instant) -> Option<Vec<u8>>;
 }
-#[cfg(not(any(test, feature = "replay")))]
+#[cfg(not(test))]
 struct Curl;
-#[cfg(not(any(test, feature = "replay")))]
+#[cfg(not(test))]
 impl Transport for Curl {
     fn lookup(&self, site: &str, until: Instant) -> Option<Vec<IpAddr>> {
         use std::net::ToSocketAddrs;
@@ -282,16 +282,43 @@ fn decode(mime: &str, bytes: &[u8]) -> Option<RgbaImage> {
     Some(reader().decode().ok()?.thumbnail(640, 400).into_rgba8())
 }
 fn load(t: &impl Transport, url: &str, until: Instant) -> Option<RgbaImage> {
-    let (page, mime, html) = fetch(t, url.into(), HTML, until)?;
+    let missing = |reason: &'static str| {
+        #[cfg(feature = "replay")]
+        crate::ui::replay::research::record(
+            if Instant::now() >= until {
+                "期限"
+            } else {
+                reason
+            },
+            1,
+        );
+        #[cfg(not(feature = "replay"))]
+        let _ = reason;
+        None
+    };
+    let Some((page, mime, html)) = fetch(t, url.into(), HTML, until) else {
+        return missing("ページ取得");
+    };
     if mime != "text/html" {
-        return None;
+        return missing("ページ形式");
     }
-    let target = picture(&String::from_utf8_lossy(&html))?;
-    let (_, mime, bytes) = fetch(t, absolute(&page, &target)?, IMAGE, until)?;
-    decode(&mime, &bytes)
+    let Some(target) = picture(&String::from_utf8_lossy(&html)) else {
+        return missing("画像指定なし");
+    };
+    let Some(url) = absolute(&page, &target) else {
+        return missing("画像URL");
+    };
+    let Some((_, mime, bytes)) = fetch(t, url, IMAGE, until) else {
+        return missing("画像取得");
+    };
+    decode(&mime, &bytes).or_else(|| missing("画像形式"))
 }
 pub(super) fn get(url: &str, until: Instant) -> Option<RgbaImage> {
-    #[cfg(not(any(test, feature = "replay")))]
+    #[cfg(all(feature = "replay", not(test)))]
+    if !crate::ui::replay::research::live() {
+        return None;
+    }
+    #[cfg(not(test))]
     let transport = Curl;
     #[cfg(test)]
     let transport = Fake;
