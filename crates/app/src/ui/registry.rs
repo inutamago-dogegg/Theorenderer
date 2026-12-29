@@ -731,8 +731,10 @@ impl Doc {
         if reg.screens.len() < 2 {
             return;
         }
-        for &(id, _, name) in &reg.screens {
-            if id == "scene" || (id == "canvas" && matches!(self.screen_id(), "canvas" | "scene")) {
+        for &(id, _, name) in reg.screens.iter().rev() {
+            if matches!(id, "scene" | "past")
+                || (id == "canvas" && matches!(self.screen_id(), "canvas" | "scene"))
+            {
                 continue;
             }
             let name = if id == "canvas" {

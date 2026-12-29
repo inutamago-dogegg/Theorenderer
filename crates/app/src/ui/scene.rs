@@ -1428,10 +1428,15 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
     let keys = std::mem::take(&mut d.state.scene.focus_selection);
     draw_image(d, ui, keys);
 }
-pub(super) fn toolbar(d: &mut Doc, ui: &mut Ui) {
+pub(super) fn view_switch(d: &mut Doc, ui: &mut Ui) {
     let old_side = d.state.scene.side;
     ui.selectable_value(&mut d.state.scene.side, false, "完成画面");
     ui.selectable_value(&mut d.state.scene.side, true, "シーン");
+    if old_side != d.state.scene.side {
+        d.state.scene.last = None;
+    }
+}
+pub(super) fn toolbar(d: &mut Doc, ui: &mut Ui) {
     if d.state.scene.has_motion()
         && !d.state.motion.open
         && ui
@@ -1444,9 +1449,7 @@ pub(super) fn toolbar(d: &mut Doc, ui: &mut Ui) {
     {
         super::motion::play(d);
     }
-    if old_side != d.state.scene.side {
-        d.state.scene.last = None;
-    }
+
     if d.state.scene.side && ui.button("視点を戻す").clicked() {
         d.state.scene.orbit = None;
         d.state.scene.last = None;

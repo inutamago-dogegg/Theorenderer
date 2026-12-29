@@ -74,9 +74,11 @@ fn narrow_layer_actions_fit_one_row() {
     let mut h = ready();
     h.set_size(vec2(1280., 800.) / 1.5);
     h.run_steps(5);
-    for name in ["重ね方・組　通常", "画像を配置"] {
-        assert!(h.get_by_label(name).rect().is_positive());
-    }
+    assert!(h.get_by_label("重ね方・組　通常").rect().is_positive());
+    click(&mut h, "＋ 追加");
+    assert!(h.get_by_label("画像を配置").rect().is_positive());
+    h.key_press(Key::Escape);
+    h.run_steps(2);
     let add = h.get_by_label("＋ 追加").rect();
     let more = h.get_by_label("…").rect();
     assert!(add.y_range().contains(more.center().y));
@@ -517,7 +519,7 @@ fn drawing_canal_images() {
     fs::create_dir_all(&dir).unwrap();
     for (name, size) in [
         ("canal", vec2(1280., 800.)),
-        ("canal-narrow", vec2(900., 650.)),
+        ("canal-narrow", vec2(860., 600.)),
     ] {
         let path = root();
         let state = p0::screen_state();
@@ -582,6 +584,21 @@ fn drawing_canal_images() {
         h.state_mut().doc.as_mut().unwrap().apply_ops(ops);
         h.run_steps(5);
         save_for_reopen(&mut h);
+        if name == "canal" {
+            let area = doc(&h).layer_rows_rect;
+            let visible = doc(&h)
+                .editor
+                .project()
+                .layers()
+                .iter()
+                .filter(|l| {
+                    h.query_all_by_label(l.name.as_str())
+                        .any(|n| area.contains(n.rect().center()))
+                })
+                .count();
+            assert!(visible >= 6, "一覧に見える層は{visible}行");
+        }
+        drain(&h);
         h.render()
             .unwrap()
             .save(dir.join(format!("{name}.png")))

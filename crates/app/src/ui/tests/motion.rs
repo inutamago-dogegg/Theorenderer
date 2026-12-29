@@ -41,6 +41,23 @@ fn delete_selected_keys(h: &mut H) {
 }
 
 #[test]
+fn first_height_key_from_empty_value_timeline() {
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let id = Target(Kind::Object, 1);
+    let stage = d.editor.project().selected_stage();
+    ball_scene(d, id, stage);
+    d.select([id]);
+    click(&mut h, "時間");
+    click(&mut h, "値");
+    click(&mut h, "高さにキーを追加");
+    let p = doc(&h).editor.project();
+    let keys = p.keys(&id.at("position.y"));
+    assert_eq!(keys.len(), 1);
+    assert_eq!(keys[0].time.seconds(), p.workspace.time);
+}
+
+#[test]
 fn motion_screen() {
     let path = root();
     let make_state = || {

@@ -224,7 +224,7 @@ impl Gallery {
         }
     }
 }
-fn reveal(path: &Path) -> io::Result<()> {
+pub(super) fn reveal(path: &Path) -> io::Result<()> {
     use std::process::Command;
     #[cfg(windows)]
     let child = Command::new("explorer").arg("/select,").arg(path).spawn()?;

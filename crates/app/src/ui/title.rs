@@ -2,6 +2,7 @@ use super::*;
 use std::sync::mpsc;
 #[derive(Default)]
 pub(super) struct Title {
+    pub header: Option<Response>,
     pub editing: Option<PathBuf>,
     pub value: String,
     focus: bool,
@@ -70,6 +71,9 @@ impl Title {
             #[cfg(feature = "replay")]
             if !card {
                 replay::mark("project-title", &r);
+            }
+            if !card {
+                self.header = Some(r.clone());
             }
             if card && r.clicked() && !path.join("project.json").is_file() {
                 return true;
