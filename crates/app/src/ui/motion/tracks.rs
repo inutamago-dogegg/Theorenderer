@@ -515,6 +515,7 @@ fn start(d: &mut Doc, available: &[Row], a: Addr) {
     }
 }
 pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
+    let model = bands::prepare(d);
     let available = if points(d.editor.project()).next().is_none() {
         d.rows()
     } else {
@@ -573,7 +574,8 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
         g.hline(band.x_range(), r.top() + 1., Stroke::new(2., DARK));
     }
     let font = FontId::proportional(12.);
-    let y = r.top() + 21.;
+    let ruler = r.top() + 21.;
+    let y = ruler + if model.is_some() { 48. } else { 0. };
     let step = (total / (w / 70.) as f64 / m.zoom.max(1.) as f64 * f)
         .ceil()
         .max(1.)
@@ -605,7 +607,7 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
     if res.hovered() {
         scroll -= ui.input(|i| i.smooth_scroll_delta.y)
     }
-    scroll = scroll.clamp(0., (rows.len() as f32 * 25. - r.height() + 21.).max(0.));
+    scroll = scroll.clamp(0., (rows.len() as f32 * 25. - (r.bottom() - y)).max(0.));
     ui.data_mut(|s| s.insert_temp(scroll_id, scroll));
     let mut clip = r;
     clip.min.y = y;
@@ -749,17 +751,23 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
     let (lo, hi) = bounds(p, &selected(d));
     // 秒数にかからない位置に置き、伸縮の取っ手と重なるときは取っ手を優先する。
     if lo >= hi || [lo, hi].iter().all(|&t| (x(t) - cursor).abs() >= 8.) {
-        g.circle_filled(pos2(cursor, y - 3.), 3., DARK);
+        g.circle_filled(pos2(cursor, ruler - 3.), 3., DARK);
     }
     if lo < hi {
         for t in [lo, hi] {
             g.rect_filled(
-                Rect::from_center_size(pos2(x(t), y - 3.), vec2(8., 7.)),
+                Rect::from_center_size(pos2(x(t), ruler - 3.), vec2(8., 7.)),
                 1,
                 RED,
             );
         }
     }
+    if let Some(id) = model {
+        let area = Rect::from_min_max(pos2(r.left(), ruler), pos2(r.right(), y));
+        bands::draw(d, ui, id, area, origin, px);
+        g.vline(cursor, ruler..=y, Stroke::new(1.5, DARK));
+    }
+    let p = d.editor.project();
     let menu_key = res.id.with("curve-key");
     if res.secondary_clicked() {
         let id = res.interact_pointer_pos().and_then(|q| {
@@ -826,7 +834,7 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
             hit.is_none()
                 && lo < hi
                 && (x(*t) - start.x).abs() < 7.
-                && (start.y - y + 3.).abs() < 6.
+                && (start.y - ruler + 3.).abs() < 6.
         });
         m.drag = Some(if let Some((_, pivot)) = edge {
             Drag::Move(start, Some(pivot), false)

@@ -183,3 +183,14 @@ fn saved_external_hand_motion_keeps_the_walk_and_undo_restores_single_playback()
     assert_eq!(item.values["motionHold"], Value::Number(0.25));
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn only_moving_bones_decide_whether_a_clip_can_be_placed() {
+    let target = rig("腰", "手");
+    let partial = inspect_motion(&target, Some(&rig("腰", "指"))).unwrap();
+    assert_eq!(partial.animated[1].0, vec![0]);
+    assert_eq!(partial.animated[1].1, vec!["指"]);
+    // 腕と布の名前が合っていても、その二つは動かない。
+    let unrelated = inspect_motion(&target, Some(&rig("背", "指"))).unwrap();
+    assert!(unrelated.animated.iter().all(|(bones, _)| bones.is_empty()));
+}
