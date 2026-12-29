@@ -122,7 +122,6 @@ near_yellows で青だけが1違う2色を交互に描き、Altで取った色�
 |F・G・H|core と ui.rs。削除後の命名、書き込み中の復帰項目、復帰後の案内、Tab の表示|audit_names_and_status|
 |入力と幅|ui/creation.rs と ui/doc.rs。入力枠、初期幅、倍率と幅の保持|audit_width_and_focus|
 
-
 ## 上の帯とスライダー
 
 - audit_band の確認範囲は[道具の帯と画面点検](#道具の帯と画面点検)を参照。
@@ -150,7 +149,6 @@ near_yellows で青だけが1違う2色を交互に描き、Altで取った色�
 途中の構図を記録する walkthrough は通常実行から外れている。作品一覧の縮小図は gallery_before_and_after で調べる。
 
 折り返した線の角と幅を保てるかは freehand_keeps_corners_and_pressure で調べる。
-
 
 ### 資料を手元に残して作品を渡す
 
@@ -252,3 +250,7 @@ one_stroke_does_not_rewrite_the_whole_work は、一筆の控えと変えない�
 ## 別分野の例を探す（112）
 
 [依頼と選択](../crates/app/src/ui/references/research.rs)と[白紙から書き出す試験](../crates/app/src/ui/tests/research.rs)。明示した検索だけを偽の接続先で受け、描画を続け、一件を追加して取り消し、保存後に棚と返事を開き直す。未実行。
+
+## 箱の一面を伸ばす（97）
+
+[面の選択と押し出し](../crates/render/src/scene/modeling.rs)と[絵の上の操作](../crates/app/src/ui/nodes/direct.rs)を、[白紙からの試験](../crates/app/src/ui/tests/nodes.rs)で確かめる。押す前に示した面を選び、長さを一度で元に戻せること、保存して開いた絵と案、計算の箱を写して貼った絵、書き出した絵が一致することを調べる。未実行。

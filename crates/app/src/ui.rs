@@ -273,16 +273,79 @@ fn stamp(path: &std::path::Path) -> String {
         .map(display_time)
         .unwrap_or_default()
 }
+
+// 形を編集中も直前の絵を残す。待ち行列には古いドラッグ位置をためない。
+struct ShapePreview {
+    send: std::sync::mpsc::Sender<(Project, bool)>,
+    receive: std::sync::mpsc::Receiver<(Project, bool, std::io::Result<wgpu::Texture>)>,
+    pending: bool,
+}
+impl ShapePreview {
+    fn start(state: &egui_wgpu::RenderState) -> Self {
+        let (send, requests) = std::sync::mpsc::channel::<(Project, bool)>();
+        let (results, receive) = std::sync::mpsc::channel();
+        let device = state.device.clone();
+        let queue = state.queue.clone();
+        std::thread::spawn(move || {
+            let renderer = render::Renderer::init(device, queue);
+            while let Ok((p, draft)) = requests.recv() {
+                let result =
+                    renderer.screen_quality(&p, p.selected_stage(), p.workspace.time.into(), draft);
+                if results.send((p, draft, result)).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            send,
+            receive,
+            pending: false,
+        }
+    }
+    fn poll(&mut self, p: &Project, draft: bool) -> std::io::Result<Option<wgpu::Texture>> {
+        let stopped =
+            || std::io::Error::other("形の計算が止まりました。作品を開き直してください。");
+        if self.pending {
+            match self.receive.try_recv() {
+                Ok((previous, quality, result)) => {
+                    self.pending = false;
+                    if quality == draft && &previous == p {
+                        return result.map(Some);
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => return Ok(None),
+                Err(_) => return Err(stopped()),
+            }
+        }
+        self.send.send((p.clone(), draft)).map_err(|_| stopped())?;
+        self.pending = true;
+        Ok(None)
+    }
+}
 struct Gpu {
+    shapes: std::cell::RefCell<Option<ShapePreview>>,
     state: egui_wgpu::RenderState,
     renderer: render::Renderer,
 }
 impl Gpu {
     fn image(&self, p: &Project, draft: bool, id: &mut Option<TextureId>) -> std::io::Result<bool> {
-        let Some(tex) = self.renderer.try_screen(p, draft) else {
-            return Ok(false);
+        let modeling = p.items(theo_core::Kind::Node).any(|n| {
+            matches!(n.values.get("pickedFaces"),Some(theo_core::Value::Text(s)) if !s.is_empty())
+                || matches!(n.values.get("combine"),Some(theo_core::Value::Choice(s)) if s!="none")
+                || matches!(
+                    n.values.get("wholeSurface"),
+                    Some(theo_core::Value::Bool(true))
+                )
+        });
+        let texture = if modeling {
+            self.shapes
+                .borrow_mut()
+                .get_or_insert_with(|| ShapePreview::start(&self.state))
+                .poll(p, draft)?
+        } else {
+            self.renderer.try_screen(p, draft).transpose()?
         };
-        let tex = tex?;
+        let Some(tex) = texture else { return Ok(false) };
         let view = tex.create_view(&Default::default());
         let mut r = self.state.renderer.write();
         let f = wgpu::SamplerDescriptor {
@@ -395,6 +458,7 @@ impl Studio {
     fn new(config: PathBuf, projects: PathBuf, state: Option<egui_wgpu::RenderState>) -> Self {
         std::sync::LazyLock::force(&REG);
         let gpu = state.map(|state| Gpu {
+            shapes: Default::default(),
             renderer: render::Renderer::init(state.device.clone(), state.queue.clone()),
             state,
         });
@@ -1294,6 +1358,9 @@ impl Studio {
                     Ok(true) => {
                         #[cfg(all(feature = "replay", not(feature = "brush-plain")))]
                         replay::brush::composed();
+                    }
+                    Err(e) if e.to_string().starts_with("「面を押し出す」") => {
+                        d.error = e.to_string()
                     }
                     Err(e) => d.error = format!("作品を表示できません。{}", reason(&e)),
                 }
