@@ -2495,3 +2495,166 @@ fn large_lists_allow_picking_a_brush_drawing_and_opening_ideas() {
     assert_eq!(p.layers().len(), 500);
     eprintln!("一覧を開いて描き、案に移るまで {:?}", start.elapsed());
 }
+
+#[test]
+fn drag_ink_onto_ball_and_undo_keeps_original_stroke() {
+    let mut h = ready();
+    key(&mut h, Key::B);
+    drag(&mut h, vec2(-48., 0.), vec2(-24., 0.));
+    let layer = doc(&h).editor.project().layers()[0].clone();
+    key(&mut h, Key::W);
+    click(&mut h, "追加");
+    click(&mut h, "球");
+    let ball = doc(&h).selection()[0];
+    click(&mut h, "レイヤー1");
+    key(&mut h, Key::V);
+    drag(&mut h, vec2(-36., 0.), Vec2::ZERO);
+    assert_eq!(
+        doc(&h)
+            .editor
+            .project()
+            .read_value(&layer.uid().at("follow"))
+            .unwrap(),
+        Value::Ref(Some(ball))
+    );
+    ctrl(&mut h, Key::Z);
+    assert_eq!(doc(&h).editor.project().layer(layer.uid()).unwrap(), &layer);
+}
+
+#[test]
+fn draw_on_blank_attach_to_ball_release_undo_and_export() {
+    let path = root();
+    let folder = path.join("絵");
+    let p = Project::new("絵".into(), 320, 200).unwrap();
+    storage::Writer::new(folder.clone())
+        .submit(&p, Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let state = p0::screen_state();
+    let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state.clone());
+    let mut h = Harness::builder()
+        .renderer(gpu)
+        .with_step_dt(1. / 30.)
+        .with_size(vec2(1280., 800.))
+        .with_theme(Theme::Light)
+        .with_context_setup(style)
+        .build_ui_state(
+            studio_ui,
+            Studio::new(path.join("config"), path.join("projects"), Some(state)),
+        );
+    h.state_mut().open(folder.clone());
+    wait(&mut h, |s| s.doc.is_some());
+    h.step();
+    key(&mut h, Key::O);
+    drag(&mut h, vec2(-48., -15.), vec2(-18., 15.));
+    key(&mut h, Key::W);
+    click(&mut h, "追加");
+    click(&mut h, "球");
+    h.get_by_label("レイヤー1").click_secondary();
+    h.run_steps(3);
+    click(&mut h, "物に付ける");
+    drag(&mut h, Vec2::ZERO, Vec2::ZERO);
+    // 白紙に形を描くと、空の層は形の層に置き換わる。
+    let uid = doc(&h).selection()[0];
+    let attached = |h: &H| {
+        doc(h)
+            .editor
+            .project()
+            .read_value(&uid.at("follow"))
+            .unwrap()
+            .id()
+    };
+    let ball = attached(&h).expect("球に付く");
+    for label in [
+        "画面を向く",
+        "視点を向く",
+        "板",
+        "物の後ろに隠れる",
+        "その他",
+        "物に付ける",
+        "外す",
+        "消える",
+        "端に止まる",
+    ] {
+        assert!(
+            include_str!("../../../../../docs/Screen-Words.md").contains(label),
+            "{label}"
+        );
+    }
+    click(&mut h, "その他");
+    click(&mut h, "端に止まる");
+    assert_eq!(
+        doc(&h)
+            .editor
+            .project()
+            .read_value(&uid.at("followEdge"))
+            .unwrap(),
+        Value::Bool(true)
+    );
+    click(&mut h, "板");
+    assert_eq!(
+        doc(&h)
+            .editor
+            .project()
+            .read_value(&uid.at("followHide"))
+            .unwrap(),
+        Value::Bool(true)
+    );
+    click(&mut h, "視点を向く");
+    click(&mut h, "物の後ろに隠れる");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/follow");
+    fs::create_dir_all(&dir).unwrap();
+    for (name, size) in [("wide", vec2(1280., 800.)), ("narrow", vec2(860., 600.))] {
+        h.set_size(size);
+        h.step();
+        click(&mut h, "全体を表示");
+        for label in [
+            "画面を向く",
+            "視点を向く",
+            "板",
+            "物の後ろに隠れる",
+            "その他",
+        ] {
+            let rect = h.get_by_label(label).rect();
+            assert!(
+                Rect::from_min_size(Pos2::ZERO, size).contains_rect(rect),
+                "{label}"
+            );
+        }
+        drain(&h);
+        h.render()
+            .unwrap()
+            .save(dir.join(format!("{name}.png")))
+            .unwrap();
+    }
+    click(&mut h, "画面を向く");
+    h.set_size(vec2(1280., 800.));
+    h.step();
+    h.get_by_label("レイヤー1").click_secondary();
+    h.run_steps(3);
+    click(&mut h, "外す");
+    assert_eq!(attached(&h), None);
+    ctrl(&mut h, Key::Z);
+    assert_eq!(attached(&h), Some(ball));
+    ctrl(&mut h, Key::S);
+    idle(&mut h);
+    let saved = storage::open(&folder).unwrap();
+    assert_eq!(
+        saved.read_value(&uid.at("follow")).unwrap().id(),
+        Some(ball)
+    );
+    click(&mut h, "書き出す");
+    click(&mut h, "書き出す");
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().export.label() == "書き出し完了"
+    });
+    let png = image::open(folder.join("書き出し/作品-001/000000.png"))
+        .unwrap()
+        .into_rgba8();
+    let expected = render::Renderer::new()
+        .unwrap()
+        .frame(&saved, saved.workspace.time)
+        .unwrap();
+    assert!(png.into_raw() == expected);
+}

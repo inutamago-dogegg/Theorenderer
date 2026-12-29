@@ -270,7 +270,15 @@ impl Doc {
             for i in (0..n).rev() {
                 let p = self.editor.project();
                 let l = &p.layers()[i];
-                if drawing::face::backing(p, l) {
+                if drawing::face::backing(p, l)
+                    || (l.stage == p.selected_stage()
+                        && l.values
+                            .get("follow")
+                            .and_then(theo_core::Value::id)
+                            .is_some_and(|target| p.item(target).is_ok())
+                        && p.layers_in(l.stage)
+                            .any(|v| v.content == theo_core::Content::Scene3D))
+                {
                     boundaries.push(ui.cursor().top());
                     continue;
                 }
@@ -560,7 +568,17 @@ impl Doc {
                 ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
                 if ui.input(|i| i.pointer.primary_released()) {
                     self.drag_layer = None;
-                    if clip.expand(4.).contains(pos) && src != dest {
+                    if self.rect.contains(pos)
+                        && self.follow_image.contains(pos)
+                        && matches!(self.screen_id(), "canvas" | "scene")
+                    {
+                        let id = self.editor.project().layers()[src].id;
+                        if let Err(e) =
+                            self.follow_at(id, self.follow_xy(self.follow_image, pos), None)
+                        {
+                            self.error = e;
+                        }
+                    } else if clip.expand(4.).contains(pos) && src != dest {
                         select = Some(self.editor.project().layers()[src].id);
                         edit = Some(Edit::Move(dest));
                     }

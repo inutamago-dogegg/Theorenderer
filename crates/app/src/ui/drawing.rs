@@ -14,6 +14,7 @@ pub(super) use brushes::{wheel, wheel_rgb};
 mod canal;
 mod cels;
 pub(super) mod face;
+mod follow;
 mod parts;
 mod sequence;
 pub(super) fn register(r: &mut Registry) {
@@ -199,6 +200,9 @@ impl Doc {
         if p.layers().iter().any(theo_core::sparks::enabled)
             || p.screen_layout().ok().flatten().is_some()
             || p.layers().iter().any(geo::moving)
+            || p.layers()
+                .iter()
+                .any(|l| l.values.contains_key("followView") || l.values.contains_key("followRest"))
             || p.items(Kind::Paint).next().is_some()
             || self.previewing()
             || self.editing_letters()
@@ -505,7 +509,7 @@ impl Doc {
     }
     pub(super) fn layer_actions(&mut self, ui: &mut Ui) {
         crate::ui::scene::effect_menu(self, ui);
-        if self.sequence_menu(ui) {
+        if self.follow_menu(ui) || self.sequence_menu(ui) {
             return;
         }
         let layer = &self.editor.project().layers()[self.selected_index()];
@@ -920,6 +924,17 @@ impl Doc {
         down: bool,
         pressure: Option<f32>,
     ) -> bool {
+        if self.state.drawing.mode == "follow" {
+            if pressed {
+                let xy = self.follow_xy(image, pos);
+                let id = self.editor.project().workspace.selected;
+                match self.follow_at(id, xy, None) {
+                    Ok(()) => self.draw_tool("選択"),
+                    Err(e) => self.error = e,
+                }
+            }
+            return true;
+        }
         if matches!(self.state.drawing.mode, "surface" | "pin" | "reattach") {
             if pressed {
                 let zoom = image.width() / self.editor.project().size().0 as f32;

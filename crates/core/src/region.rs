@@ -329,13 +329,15 @@ impl Composite {
         stage: Id,
         f: &Frame,
     ) -> Checked<BTreeMap<u64, Option<Layer>>> {
-        self.update_separate(p, stage, f, |_| false)
+        self.update_with(p, stage, f, |_| Ok(None), |_| false)
     }
-    pub fn update_separate(
+    /// マスクや合成をかける前に、物に付けた絵を現在の視点へ移す。
+    pub fn update_with(
         &mut self,
         p: &Project,
         stage: Id,
         f: &Frame,
+        mut projected: impl FnMut(&Layer) -> Checked<Option<Vec<Pixel>>>,
         separate: impl Fn(&Layer) -> bool,
     ) -> Checked<BTreeMap<u64, Option<Layer>>> {
         let mut out = BTreeMap::new();
@@ -375,6 +377,10 @@ impl Composite {
                     for l in [Some(l), mask].into_iter().flatten() {
                         if let std::collections::btree_map::Entry::Vacant(slot) = inputs.entry(l.id)
                         {
+                            if let Some(pixels) = projected(l)? {
+                                slot.insert(Part::tiles_from_pixels(p.size(), pixels));
+                                continue;
+                            }
                             let part = Part::new(l, p.size(), parts.remove(&l.id));
                             if l.values.contains_key("pivot.rotation") {
                                 let pose = drawing::pose(p, l, Some(f));
@@ -454,13 +460,19 @@ impl Part {
             Source::Lines(lines) => drawing::raster(lines, size.0, size.1),
             _ => l.expanded_dots(size).unwrap_or_default(),
         };
+        Self {
+            source,
+            tiles: Self::tiles_from_pixels(size, pixels),
+        }
+    }
+    fn tiles_from_pixels(size: (u32, u32), pixels: Vec<Pixel>) -> Tiles {
         let mut tiles = Tiles::new();
         for (i, c) in pixels.into_iter().enumerate() {
             if c[3] != 0 {
                 put(&mut tiles, None, i as u32 % size.0, i as u32 / size.0, c)
             }
         }
-        Self { source, tiles }
+        tiles
     }
 }
 #[cfg(feature = "replay")]
