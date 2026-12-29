@@ -61,6 +61,7 @@ impl Load {
             });
             let handles = gpu.map(|g| (g.state.device.clone(), g.state.queue.clone()));
             std::thread::spawn(move || {
+                theo_core::priority::background();
                 let image = storage::resume(&path).ok().map(|p| {
                     let p = &p.project;
                     if p.layers_in(p.selected_stage())
@@ -283,6 +284,7 @@ impl LayerImages {
             let (tx, rx) = mpsc::channel();
             self.worker = Some(rx);
             std::thread::spawn(move || {
+                theo_core::priority::background();
                 let image = reduce(dims, false, 0, size, [(&layer, 255)]);
                 let _ = tx.send((layer.id, image));
                 ctx.request_repaint();

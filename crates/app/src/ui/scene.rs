@@ -496,6 +496,15 @@ fn local_ops(id: Obj, m: Mat4) -> Vec<Op> {
     }
     ops
 }
+pub(super) fn can_group(d: &Doc, split: bool) -> bool {
+    let ids = roots(d);
+    !ids.is_empty()
+        && ids.iter().all(|id| id.0 == Kind::Object)
+        && (!split
+            || d.displayed()
+                .items(Kind::Object)
+                .any(|item| item.link("parent").is_some_and(|id| ids.contains(&id))))
+}
 pub(super) fn group(d: &mut Doc, split: bool) {
     let p = d.editor.project();
     let ids = roots(d);
@@ -681,6 +690,8 @@ pub struct State {
     // 新しい3Dの層と、筆に戻る先。切り抜きの土台とは限らない。
     pub(super) resume_drawing: Option<(u64, u64)>,
     scope: usize,
+    drawing_effects: bool,
+    copied_effects: Vec<effects::Copied>,
     warning: Option<Obj>,
     highlight: Vec<Obj>,
     folded: std::collections::BTreeSet<Obj>,
@@ -799,6 +810,53 @@ pub(super) fn add_menu(d: &mut Doc, ui: &mut Ui) {
     #[cfg(feature = "replay")]
     super::replay::mark("追加", &button);
 }
+pub(super) fn drawing_effects(d: &mut Doc, ui: &mut Ui) -> bool {
+    if ui.choice(d.state.scene.drawing_effects, "効果").clicked() {
+        d.state.scene.drawing_effects ^= true;
+        if d.state.scene.drawing_effects {
+            d.state.scene.scope = 1;
+        } else if d.state.scene.audition.take().is_some() {
+            d.cancel_preview();
+        }
+    }
+    if !d.state.scene.drawing_effects {
+        return false;
+    }
+    ScrollArea::vertical()
+        .id_salt("drawing.effects")
+        .min_scrolled_height(0.)
+        .show(ui, |ui| effects::panel(d, ui, vec![]));
+    true
+}
+pub(super) fn effect_menu(d: &mut Doc, ui: &mut Ui) {
+    effects::clipboard(d, ui);
+}
+
+pub(super) fn transform_rows(d: &mut Doc, ui: &mut Ui, rows: &mut Vec<registry::Row>) {
+    let mut shown = Vec::new();
+    for (title, names) in [("位置", POS), ("回転", ROT), ("大きさ", SCALE)] {
+        let axes = names.map(|name| {
+            rows.iter()
+                .find(|r| r.field.name == name && matches!(r.value, Value::Number(_)))
+        });
+        if let [Some(x), Some(y), Some(z)] = axes {
+            ui.scope(|ui| {
+                if ui.available_width() < 258. {
+                    ui.style_mut().override_font_id = Some(FontId::proportional(12.));
+                }
+                d.transform_row(ui, title, [x, y, z]);
+            });
+            shown.extend(names);
+        }
+    }
+    if shown.contains(&"position.y")
+        && let Some(y) = rows.iter().find(|r| r.field.name == "position.y")
+    {
+        nodes::height(d, ui, y);
+    }
+    rows.retain(|r| !shown.contains(&r.field.name));
+}
+
 pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
     ui.spacing_mut().interact_size.y = 24.;
     ui.spacing_mut().button_padding.y = 1.;
@@ -894,25 +952,7 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
             ui.spacing_mut().item_spacing.x = 4.;
             ui.spacing_mut().button_padding.x = 3.;
             let mut rows = d.rows();
-            if d.state.motion.open && ui.available_width() >= 216. {
-                let mut shown = Vec::new();
-                for (title, names) in [("位置", POS), ("回転", ROT), ("大きさ", SCALE)] {
-                    let axes = names.map(|name| {
-                        rows.iter()
-                            .find(|r| r.field.name == name && matches!(r.value, Value::Number(_)))
-                    });
-                    if let [Some(x), Some(y), Some(z)] = axes {
-                        d.transform_row(ui, title, [x, y, z]);
-                        shown.extend(names);
-                    }
-                }
-                if shown.contains(&"position.y")
-                    && let Some(y) = rows.iter().find(|r| r.field.name == "position.y")
-                {
-                    nodes::height(d, ui, y);
-                }
-                rows.retain(|r| !shown.contains(&r.field.name));
-            }
+            transform_rows(d, ui, &mut rows);
             if ids.iter().all(|id| id.0 == Kind::Object) {
                 rows.retain(|r| {
                     !matches!(
@@ -946,21 +986,7 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                     if row.field.name == "name" && ids.len() == 1 {
                         continue;
                     }
-                    if !matches!(
-                        row.field.name,
-                        "shape"
-                            | "part"
-                            | "model"
-                            | "motionClip"
-                            | "motionStart"
-                            | "motionHold"
-                            | "parent"
-                            | "fixed"
-                            | "visible"
-                            | "dark"
-                            | "bright"
-                            | "duotone"
-                    ) {
+                    if placement_field(row.field.name) {
                         let heading = if POS.contains(&row.field.name) {
                             "位置"
                         } else if ROT.contains(&row.field.name) {
@@ -1212,6 +1238,7 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
         }
         calculations::drop_on(d, ui, &r, id);
         r.context_menu(|ui| {
+            effect_menu(d, ui);
             if let Some(node) = calculations::source(d, &[id]) {
                 calculations::menu(d, ui, node);
             }
@@ -1251,6 +1278,54 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
         r.on_hover_text(title);
         if !d.state.scene.folded.contains(&id) {
             d.face_row(ui, id);
+            let attached: Vec<_> = d
+                .displayed()
+                .layers_in(s)
+                .filter(|l| l.values.get("follow").and_then(Value::id) == Some(id))
+                .map(|l| (l.uid(), l.name.clone()))
+                .collect();
+            for (uid, label) in attached {
+                ui.horizontal(|ui| {
+                    let layer = d
+                        .editor
+                        .project()
+                        .layer(uid)
+                        .ok()
+                        .map(|l| (l.visible, l.fixed));
+                    if let Some((shown, locked)) = layer {
+                        let eye = if shown { "隠す" } else { "表示" };
+                        if doc::layers::icon(
+                            ui,
+                            doc::layers::Icon::Eye(shown),
+                            &format!("『{label}』を{eye}"),
+                            true,
+                        )
+                        .clicked()
+                        {
+                            d.toggle(uid.1);
+                        }
+                        let lock = if locked { "解除" } else { "固定" };
+                        if doc::layers::icon(
+                            ui,
+                            doc::layers::Icon::Lock(locked),
+                            &format!("『{label}』を{lock}"),
+                            true,
+                        )
+                        .clicked()
+                        {
+                            d.apply_ops(vec![Op::Set(uid.at("fixed"), Value::Bool(!locked))]);
+                        }
+                    }
+                    ui.add_space(path.len() as f32 * 10.);
+                    let row =
+                        ui.selectable_label(d.editor.project().workspace.selected == uid.1, label);
+                    if row.clicked() || row.secondary_clicked() {
+                        d.select([uid]);
+                        d.state.screen = Some("canvas");
+                    }
+                    row.context_menu(|ui| d.layer_actions(ui));
+                });
+            }
         }
     }
     ui.horizontal_wrapped(|ui| {
@@ -1327,13 +1402,174 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
         }
     });
 }
+fn placement_field(key: &str) -> bool {
+    !matches!(
+        key,
+        "shape"
+            | "part"
+            | "model"
+            | "motionClip"
+            | "motionStart"
+            | "motionHold"
+            | "parent"
+            | "fixed"
+            | "visible"
+            | "dark"
+            | "bright"
+            | "duotone"
+    )
+}
+const LIGHT: &str = "光";
+const CAMERA: &str = "カメラ";
+fn add_light(d: &mut Doc) {
+    let p = d.editor.project();
+    let s = p.selected_stage();
+    let light = p.next_id(Kind::Light);
+    insert(
+        d,
+        Item::new(light, Some(s))
+            .with("name", Value::Text("光".into()))
+            .with("type", Value::Choice("point".into()))
+            .with("position.y", Value::Number(2.)),
+        None,
+    );
+}
+fn add_camera(d: &mut Doc) {
+    let p = d.editor.project();
+    let item = camera(p.next_id(Kind::Camera), p.selected_stage());
+    insert(d, item, None);
+}
+const GLB: &str = "GLBを選ぶ…";
+fn pick_glb(d: &mut Doc, old: Option<Obj>) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    d.state.scene.file = Some(rx);
+    d.state.scene.replacing = old;
+    std::thread::spawn(move || {
+        let _ = tx.send(
+            rfd::FileDialog::new()
+                .add_filter("GLB", &["glb"])
+                .pick_file(),
+        );
+    });
+}
+pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
+    if d.state.scene.file.is_none() {
+        out.run(GLB, "3d model import モデル", |d| pick_glb(d, None));
+    }
+    for (i, v) in coast::catalog().iter().enumerate() {
+        out.run(&format!("{}を追加", v.name), v.category, move |d| {
+            let p = d.editor.project();
+            let item = coast::catalog()[i].object(p.next_id(Kind::Object), p.selected_stage());
+            insert(d, item, None);
+        });
+    }
+
+    let ids = selected(d);
+    for (label, shape) in SHAPES {
+        out.run(
+            &format!("{label}を追加"),
+            &format!("立体 mesh add {shape}"),
+            move |d| primitive(d, label, shape, None),
+        );
+        if let [id] = ids.as_slice()
+            && id.0 == Kind::Object
+        {
+            let id = *id;
+            out.selected(&format!("{label}に差し替える"), shape, move |d| {
+                primitive(d, label, shape, Some(id))
+            });
+        }
+    }
+    out.run(&format!("{LIGHT}を追加"), "light 光源", add_light);
+    out.run(&format!("{CAMERA}を追加"), "camera", add_camera);
+    if d.screen_id() != "scene" {
+        return;
+    }
+    if d.state.scene.side {
+        out.run("視点を戻す", "reset view", reset_view);
+        out.run("完成画面で効果を見る", "effects", |d| {
+            set_view(d, false)
+        });
+    }
+    if !d.state.groups.is_empty() {
+        out.run("組の外へ", "group", escape);
+    }
+    if !ids.is_empty() && matches!(d.state.scene.mode, 1 | 2) {
+        pivot::choices(d, out, &ids);
+    }
+    if !ids.is_empty() {
+        out.selected("選んだ物の案を頼む", "AI", |d| {
+            d.state.compare.ask.open = true
+        });
+    }
+    if let [id] = ids.as_slice()
+        && id.0 == Kind::Camera
+    {
+        let id = *id;
+        let stage = d.displayed().selected_stage();
+        if d.displayed()
+            .item(stage)
+            .ok()
+            .and_then(|i| i.link("camera"))
+            != Some(id)
+        {
+            out.selected("このカメラで撮る", "active camera", move |d| {
+                d.apply_ops(vec![Op::Set(stage.at("camera"), Value::Ref(Some(id)))])
+            });
+        }
+    }
+    if let Some(first) = ids.first() {
+        for field in theo_core::fields::fields_for(first.0) {
+            use theo_core::fields::Type;
+            if placement_field(field.name)
+                && matches!(
+                    field.ty,
+                    Type::Number
+                        | Type::Int
+                        | Type::Text
+                        | Type::Choice(_)
+                        | Type::Bool
+                        | Type::Color
+                        | Type::Vec2
+                        | Type::Vec3
+                )
+                && ids
+                    .iter()
+                    .all(|id| d.displayed().read_value(&id.at(field.name)).is_ok())
+            {
+                out.field(ids.clone(), field.name, "配置");
+            }
+        }
+    }
+    if let [id] = ids.as_slice()
+        && id.0 == Kind::Object
+    {
+        motion::choices(d, out, *id);
+        let id = *id;
+        out.selected("GLBに差し替える", "model", move |d| {
+            pick_glb(d, Some(id))
+        });
+        for v in coast::catalog() {
+            out.selected(
+                &format!("{}に差し替える", v.name),
+                v.category,
+                move |d| {
+                    let p = d.editor.project();
+                    let item = v.object(p.next_id(Kind::Object), p.selected_stage());
+                    insert(d, item, Some(id));
+                },
+            );
+        }
+    }
+    look::choices(d, out, &ids);
+    effects::choices(d, out, ids);
+}
 fn menu(d: &mut Doc, ui: &mut Ui, old: Option<Obj>) {
     ui.set_width(268.);
     let p = d.editor.project();
     let s = p.selected_stage();
     let id = p.next_id(Kind::Object);
-    let light = p.next_id(Kind::Light);
-    let cam = p.next_id(Kind::Camera);
+
     ui.horizontal_wrapped(|ui| {
         for (label, shape) in SHAPES {
             let button = ui.button(label);
@@ -1345,33 +1581,17 @@ fn menu(d: &mut Doc, ui: &mut Ui, old: Option<Obj>) {
             }
         }
         if old.is_none() {
-            if ui.button("光").clicked() {
-                insert(
-                    d,
-                    Item::new(light, Some(s))
-                        .with("name", Value::Text("光".into()))
-                        .with("type", Value::Choice("point".into()))
-                        .with("position.y", Value::Number(2.)),
-                    None,
-                );
+            if ui.button(LIGHT).clicked() {
+                add_light(d);
                 ui.close()
             }
-            if ui.button("カメラ").clicked() {
-                insert(d, camera(cam, s), None);
+            if ui.button(CAMERA).clicked() {
+                add_camera(d);
                 ui.close()
             }
         }
-        if ui.button("GLBを選ぶ…").clicked() {
-            let (tx, rx) = std::sync::mpsc::channel();
-            d.state.scene.file = Some(rx);
-            d.state.scene.replacing = old;
-            std::thread::spawn(move || {
-                let _ = tx.send(
-                    rfd::FileDialog::new()
-                        .add_filter("GLB", &["glb"])
-                        .pick_file(),
-                );
-            });
+        if ui.button(GLB).clicked() {
+            pick_glb(d, old);
             ui.close()
         }
     });
@@ -1791,6 +2011,11 @@ pub(super) fn set_view(d: &mut Doc, side: bool) {
         d.state.scene.last = None;
     }
 }
+fn reset_view(d: &mut Doc) {
+    d.state.scene.orbit = None;
+    d.state.scene.last = None;
+    d.state.scene.focus = None;
+}
 pub(super) fn toolbar(d: &mut Doc, ui: &mut Ui) {
     if (d.state.scene.has_motion() || d.state.compare.view.mode().active())
         && !d.state.motion.open
@@ -1802,9 +2027,7 @@ pub(super) fn toolbar(d: &mut Doc, ui: &mut Ui) {
     }
 
     if d.state.scene.side && ui.button("視点を戻す").clicked() {
-        d.state.scene.orbit = None;
-        d.state.scene.last = None;
-        d.state.scene.focus = None
+        reset_view(d);
     }
     if !d.state.groups.is_empty() && ui.button("組の外へ").clicked() {
         escape(d)
@@ -1983,9 +2206,12 @@ fn interact(
             calculations::drop_on(d, ui, &resp, id);
         }
     }
-    if let Some(node) = calculations::source(d, &d.state.selection) {
-        resp.context_menu(|ui| calculations::menu(d, ui, node));
-    }
+    resp.context_menu(|ui| {
+        if let Some(node) = calculations::source(d, &d.state.selection) {
+            calculations::menu(d, ui, node);
+        }
+        effect_menu(d, ui);
+    });
     let start = ui.input(|i| i.pointer.press_origin()).unwrap_or(q);
     let mods = ui.input(|i| i.modifiers);
     let ids = roots(d);
@@ -2264,6 +2490,39 @@ mod tests {
             .join(format!("{}-{n}", p.project_id));
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         Doc::new(path, p, false)
+    }
+
+    #[test]
+    fn numeric_rotation_of_two_objects_uses_the_displayed_pivot() {
+        let mut d = doc(Project::new("両翼".into(), 64, 64).unwrap());
+        let mut ids = vec![];
+        for x in [-1., 1.] {
+            primitive(&mut d, "球", "sphere", None);
+            let id = selected(&d)[0];
+            ids.push(id);
+            d.apply_ops(vec![
+                Op::Set(id.at("position.x"), Value::Number(x)),
+                Op::Set(id.at("position.y"), Value::Number(0.)),
+                pivot::set_mode(id, "placed"),
+                Op::Set(id.at("pivot.x"), Value::Number(0.)),
+                Op::Set(id.at("pivot.y"), Value::Number(0.)),
+                Op::Set(id.at("pivot.z"), Value::Number(0.)),
+            ]);
+        }
+        d.select(ids.iter().copied());
+        let ops: Vec<_> = ids
+            .iter()
+            .map(|id| Op::Set(id.at("rotation.z"), Value::Number(90.)))
+            .collect();
+        let change = pivot::numeric(&d, &ids, &ops).unwrap();
+        d.apply_ops(change);
+        let p = d.displayed();
+        let mut cache = Default::default();
+        let f = theo_core::evaluate(p, p.selected_stage(), 0.0.into(), &mut cache).unwrap();
+        for (id, y) in ids.into_iter().zip([-1., 1.]) {
+            let pos = world(f, id).w_axis;
+            assert!(pos.x.abs() < 0.001 && (pos.y - y).abs() < 0.001);
+        }
     }
 
     #[test]
@@ -2987,10 +3246,11 @@ mod tests {
         wait(&mut h, |s| {
             s.doc.as_ref().unwrap().export.label() == "書き出し完了"
         });
-        let image = image::open(project_path.join("書き出し/作品-001/000000.png"))
+        let image = image::open(crate::ui::tests::exported_still(&project_path))
             .unwrap()
             .into_rgba8();
         assert!(image.into_raw() == expected);
+        super::super::tests::check_motion_variant(&mut h, 3.);
     }
     fn moving_glb(with_extension: bool) -> Vec<u8> {
         rig_glb(with_extension, false)
@@ -3608,6 +3868,68 @@ mod tests {
     }
 
     #[test]
+    fn placement_axes_fit_with_and_without_time() {
+        let _guard = scene_gpu_guard();
+        let out = root();
+        let mut h = sphere_at(vec2(1280., 800.));
+        h.get_by_label("配置").click();
+        h.step();
+        for open in [false, true] {
+            if open {
+                h.get_by_label("タイムライン").click();
+                h.step();
+            }
+            for size in [vec2(1280., 800.), vec2(860., 600.)] {
+                h.set_size(size);
+                h.hover_at(Pos2::ZERO);
+                h.step();
+                let bounds = Rect::from_min_size(Pos2::ZERO, size);
+                super::super::tests::settle(&mut h, "高さ", bounds, |h| {
+                    h.get_by_label("高さ").rect()
+                });
+                let d = h.state_mut().doc.as_mut().unwrap();
+                assert_eq!(d.state.motion.open, open);
+                d.saved_at = "2026/01/01 09:00".into();
+                h.step();
+                let clip = h
+                    .state()
+                    .doc
+                    .as_ref()
+                    .unwrap()
+                    .height_record_clip
+                    .intersect(bounds);
+                let mut bottom = clip.top();
+                for labels in [
+                    ["左右", "高さ", "奥行き"],
+                    ["回転 X", "回転 Y", "回転 Z"],
+                    ["倍率 X", "倍率 Y", "倍率 Z"],
+                ] {
+                    let [x, y, z] = labels.map(|label| h.get_by_label(label).rect());
+                    let row = x.union(y).union(z);
+                    // 低い画面では縦にめくる。横は三軸とも切れない。
+                    assert!(
+                        clip.x_range().contains(row.left())
+                            && clip.x_range().contains(row.right())
+                            && (size.x < 1000. || clip.contains_rect(row))
+                            && bottom <= row.top(),
+                        "{labels:?} {row:?} {clip:?}"
+                    );
+                    assert!(x.right() <= y.left() && y.right() <= z.left());
+                    assert!(
+                        x.y_range().contains(y.center().y) && z.y_range().contains(y.center().y)
+                    );
+                    bottom = row.bottom();
+                }
+                super::super::tests::drain(&h);
+                h.render()
+                    .unwrap()
+                    .save(out.join(format!("axes-{}-{open}.png", size.x)))
+                    .unwrap();
+            }
+        }
+    }
+
+    #[test]
     fn scene_inspect_panels() {
         let _guard = scene_gpu_guard();
         let out =
@@ -3778,6 +4100,7 @@ mod tests {
             wait(&mut h, |s| !s.doc.as_ref().unwrap().previewing());
         }
         assert_eq!(effect_order(h.state()), ["輪郭光", "モノクロ"]);
+        super::super::tests::aligned_rects(h.query_all_by_label("強さ").map(|n| n.rect()));
         fn monochrome_eye(h: &Screen) -> egui_kittest::Node<'_> {
             h.query_all_by_label("モノクロ")
                 .find(|n| {
@@ -3876,7 +4199,7 @@ mod tests {
     fn scene_layer_order() {
         let _guard = scene_gpu_guard();
         let mut h = sphere(1280.);
-        h.get_by_label("新しい層の種類").click();
+        h.get_by_label("追加する層を選ぶ").click();
         h.step();
         show(&mut h, "レイヤーを追加", 1280.);
         h.get_by_label("レイヤーを追加").click();
@@ -3896,6 +4219,69 @@ mod tests {
             "{}",
             d.error
         );
+        super::super::tests::drain(&h);
+    }
+    #[test]
+    fn light_and_sky_numbers_share_a_column() {
+        let mut d = doc(buoy().project().clone());
+        let stage = d.displayed().selected_stage();
+        let sky = d.displayed().item(stage).unwrap().link("sky").unwrap();
+        let light = d.displayed().next_id(Kind::Light);
+        d.editor
+            .manual(vec![Op::Create(Item::new(light, Some(stage)))])
+            .unwrap();
+        let h = Harness::builder()
+            .with_size(vec2(236., 460.))
+            .with_context_setup(style)
+            .build_ui(|ui| {
+                look::fields(&mut d, ui, &[sky], &["brightness", "fog"]);
+                look::fields(&mut d, ui, &[light], &["intensity", "softness"]);
+            });
+        super::super::tests::aligned_numbers(&h, &["明るさ", "霧の濃さ", "強さ", "影の柔らかさ"]);
+    }
+
+    #[test]
+    fn settings_keep_three_axes_in_view_with_or_without_time() {
+        let _guard = scene_gpu_guard();
+        let mut h = sphere_at(vec2(1280., 800.));
+        for size in [vec2(1280., 800.), vec2(860., 600.)] {
+            h.set_size(size);
+            for open in [false, true] {
+                h.state_mut().doc.as_mut().unwrap().state.motion.open = open;
+                h.step();
+                let _ = h.run_ok();
+                let clip = h.state().doc.as_ref().unwrap().height_record_clip;
+                let mut columns = [Vec::new(), Vec::new(), Vec::new()];
+                for names in [
+                    ["左右", "高さ", "奥行き"],
+                    ["回転 X", "回転 Y", "回転 Z"],
+                    ["倍率 X", "倍率 Y", "倍率 Z"],
+                ] {
+                    let row = names.map(|name| {
+                        let button = h.get_by_label(&format!("{name}をここから記録")).rect();
+                        assert!(
+                            button.left() >= clip.left() && button.right() <= clip.right(),
+                            "{name} {button:?} {clip:?}"
+                        );
+                        h.query_all_by_label(name)
+                            .find(|n| n.accesskit_node().role() == accesskit::Role::SpinButton)
+                            .expect(name)
+                            .rect()
+                    });
+                    for (col, r) in columns.iter_mut().zip(row) {
+                        assert!(
+                            r.left() >= clip.left() && r.right() <= clip.right(),
+                            "{size:?} {r:?} {clip:?}"
+                        );
+                        assert!((r.center().y - row[0].center().y).abs() < 1.);
+                        col.push(r);
+                    }
+                }
+                for col in columns {
+                    super::super::tests::aligned_rects(col);
+                }
+            }
+        }
         super::super::tests::drain(&h);
     }
     #[test]

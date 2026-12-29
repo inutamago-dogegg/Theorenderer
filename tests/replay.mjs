@@ -4,7 +4,7 @@ import {spawn,execFileSync} from 'node:child_process';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {brushBuild} from './brush-hook.mjs';
-import {cpu,report} from './brush-report.mjs';
+import {series,names} from './brush-series.mjs';
 process.chdir(fileURLToPath(new URL('..',import.meta.url)));
 
 const features=['p0','scene','drawing','motion','nodes','references','compare'];
@@ -12,7 +12,9 @@ const args=process.argv.slice(2);
 const name=args[0]?.toLowerCase();
 const selected=/^f[1-6]$/.test(name)?features[Number(name[1])]:name;
 const brush=selected==='brush';
-const mode=args.slice(1).join(' ');
+const requested=args.slice(1).filter(a=>names.includes(a));
+if(brush&&args[1]==='list'){console.log(names.join('\n'));process.exit(0)}
+const mode=args.slice(1).filter(a=>!names.includes(a)).join(' ');
 const short=mode.startsWith('short');
 const plain=mode.endsWith('plain');
 if((brush?!['','build','plain','short','short plain','short poll'].includes(mode):args.length>1) || (args.length && !brush && !features.includes(selected))){
@@ -20,14 +22,14 @@ if((brush?!['','build','plain','short','short plain','short poll'].includes(mode
 }
 fs.mkdirSync('target/replay',{recursive:true});
 const root=fs.mkdtempSync(path.resolve('target/replay/run-'));
-console.log(root);
+console.log(brush?path.relative(process.cwd(),root):root);
 const buildEnv={...process.env,TEMP:root,TMP:root,APPDATA:root,LOCALAPPDATA:root,
  THEORENDERER_SHELF:path.join(root,'clips'),THEORENDERER_KEYS:path.join(root,'Theo'),THEORENDERER_CONFIG:path.join(root,'config'),THEORENDERER_PROJECTS:path.join(root,'projects')};
 delete buildEnv.THEORENDERER_WARP;
 delete buildEnv.THEORENDERER_REPLAY_PENDING;
 const exe=path.join(root,'theorenderer.exe');
 const commit=brush?execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8',windowsHide:true}).trim():'';
-const cache=path.resolve('target/replay',commit);
+const cache=path.resolve('target/replay',commit+'-timing-v2');
 function compile(bare){
  const output=execFileSync('cargo',['build','--release','--offline','--locked','--features',bare?'brush-plain':'replay',
   '--message-format=json-render-diagnostics',...(brush&&!bare?brushBuild(root):[])],
@@ -51,34 +53,30 @@ if(brush){
  if(!fs.existsSync(source)||!fs.existsSync(source+'.json')) compile(plain);
  fs.copyFileSync(source,exe);
  optLevel=JSON.parse(fs.readFileSync(source+'.json','utf8')).opt_level;
- delete buildEnv.BRUSH_SHORT;
  delete buildEnv.BRUSH_POLL;
- if(short) buildEnv.BRUSH_SHORT='1';
  if(mode==='short poll') buildEnv.BRUSH_POLL='1';
 }else compile(false);
 if(!fs.readFileSync(exe).includes('THEORENDERER_REPLAY'))throw Error('replay feature missing');
-let interrupted=false;
 const start=Date.now();
-for(const feature of selected?[selected]:features){
- const dir=feature==='p0'||brush?root:path.join(root,feature);
+if(brush){
+ const ids=requested.length?[...new Set(requested.map(n=>names.indexOf(n)))]:short?[1,4,3,2,19,20]:names.map((_,i)=>i);
+ const failed=await series(root,ids,async id=>{
+  const dir=path.join(root,names[id]);
+  fs.mkdirSync(path.join(dir,'projects'),{recursive:true});
+  await run(dir,{...environment(dir),BRUSH_CONDITION:String(id)},'brush');
+  const trial=JSON.parse(fs.readFileSync(path.join(dir,'trial-0.json'),'utf8'));
+  trial.warp=fs.readFileSync(path.join(dir,'brush-warp'),'utf8')==='true';
+  return trial;
+ },{commit,optLevel,plain,mode});
+ if(failed.length){console.error('未完了',failed.join(', '));process.exitCode=1}
+}else for(const feature of selected?[selected]:features){
+ const dir=feature==='p0'?root:path.join(root,feature);
  fs.mkdirSync(dir,{recursive:true});
- const env={...buildEnv,THEORENDERER_SHELF:path.join(dir,'clips'),THEORENDERER_KEYS:path.join(dir,'Theo'),THEORENDERER_CONFIG:path.join(dir,'config'),
-  THEORENDERER_PROJECTS:path.join(dir,'projects')};
- if(brush){
-  // 筆の計測は新規作成画面を通らず、作品を直接保存する。
-  fs.mkdirSync(env.THEORENDERER_PROJECTS,{recursive:true});
-  const begin=cpu();
-  let reason;
-  const stop=()=>{interrupted=true};
-  process.on('SIGINT',stop);
-  process.on('SIGTERM',stop);
-  try { reason=await run(dir,env,feature); }
-  catch(e){ reason=e.message; throw e; }
-  finally {
-   process.off('SIGINT',stop);
-   process.off('SIGTERM',stop);
-   report(dir,begin,reason,commit,optLevel,{short,plain,mode}); }
- } else await run(dir,env,feature);
+ await run(dir,environment(dir),feature);
+}
+function environment(dir){
+ return {...buildEnv,THEORENDERER_SHELF:path.join(dir,'clips'),THEORENDERER_KEYS:path.join(dir,'Theo'),
+  THEORENDERER_CONFIG:path.join(dir,'config'),THEORENDERER_PROJECTS:path.join(dir,'projects')};
 }
 fs.writeFileSync(path.join(root,'elapsed-ms'),String(Date.now()-start));
 
@@ -91,19 +89,19 @@ async function run(root,env,feature){
   const kill=['saved','pending'].includes(phase);
   const child=spawn(exe,[],{cwd:root,env:{...env,THEORENDERER_REPLAY:root,REPLAY_PHASE:phase,
   ...(phase==='pending'?{THEORENDERER_REPLAY_PENDING:path.join(root,'publishing')}:{})},stdio:['ignore','inherit','inherit']});
-  const exit=new Promise((resolve,reject)=>{child.once('error',reject);child.once('exit',resolve)});
+  const exit=new Promise(resolve=>{child.once('error',()=>resolve(-1));child.once('exit',resolve)});
   // 初期化は60秒。ドラッグ中は入力を送り終えるまで操作記録が変わらない。
   // Run::tick の60秒の判定とエラー記録を待ち、応答がない場合だけ外から止める。
   let step='',deadline=performance.now()+60000,killed=false;
-  while(child.exitCode===null&&child.signalCode===null){
-   if(fs.existsSync(file('step'))){
+  while(child.pid&&child.exitCode===null&&child.signalCode===null){
+   if((!brush||!step.includes(' / '))&&fs.existsSync(file('step'))){
     const next=fs.readFileSync(file('step'),'utf8');
-    if(next&&step!==next){step=next;deadline=performance.now()+stepTimeoutMs;console.log(phase,step)}
+    if(next&&step!==next){step=next;deadline=performance.now()+(brush?60000:stepTimeoutMs);console.log(phase,step)}
    }
    if(kill&&fs.existsSync(file('kill'))){killed=child.kill();break}
-   if(brush && (interrupted || Date.now()-start>=(short?10:25)*60_000)){
+   if(brush&&performance.now()>deadline){
     child.kill();await exit;
-    return (interrupted?'中断。':'時間上限。')+'最後の進行状況 '+step;
+    throw Object.assign(Error('timeout'),{code:'TIMEOUT'});
    }
    if(!brush&&performance.now()>deadline){child.kill();await exit;throw Error(phase+' timeout '+(step||'最初の操作記録を待機中'))}
    await sleep(20);

@@ -419,7 +419,7 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
         .accessible_name("動きを追加")
         .on_hover_text("動きを追加");
         ui.separator();
-        if ui.add(Button::new("節目と姿勢").frame(false)).clicked() {
+        if ui.add(Button::new("キーとポーズ").frame(false)).clicked() {
             d.state.motion.beats = true;
             d.state.motion.graph = 0;
         }
@@ -451,13 +451,7 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
             .any(|k| interpolates(&k.value) && d.editor.project().keys(&k.addr()).len() > 1);
         ui.add_enabled_ui(continuous, |ui| {
             let ease = bindings::hint(ui.ctx(), "緩急  ", "ease");
-            for (label, c) in [
-                ("保持", Curve::Hold),
-                ("直線", Curve::Linear),
-                (ease.as_str(), EASE),
-                ("ゆっくり出る", Curve::Bezier([[0.42, 0.], [1., 1.]])),
-                ("ゆっくり止まる", Curve::Bezier([[0., 0.], [0.58, 1.]])),
-            ] {
+            for (label, c) in curves(&ease) {
                 if curve_button(ui, label, &c) {
                     curve(d, c)
                 }
@@ -500,20 +494,20 @@ fn zoom(d: &mut Doc, ui: &mut Ui) {
     ui.painter().circle_stroke(center, 5., pen);
     ui.painter()
         .line_segment([center + vec2(3.5, 3.5), center + vec2(8., 8.)], pen);
-    lens.on_hover_text("時間軸を拡大");
+    lens.on_hover_text("タイムラインを拡大");
     ui.add(
         Slider::new(&mut m.zoom, 1.0..=64.)
             .logarithmic(true)
             .show_value(false),
     )
-    .accessible_name("時間軸を拡大")
-    .on_hover_text("時間軸を拡大");
+    .accessible_name("タイムラインを拡大")
+    .on_hover_text("タイムラインを拡大");
     if ui.button("全体").clicked() {
         m.zoom = 1.;
         m.offset = 0.;
     }
 }
-fn name(p: &Project, a: &Addr) -> String {
+pub(super) fn name(p: &Project, a: &Addr) -> String {
     let title = match p.read_value(&a.0.at("name")) {
         Ok(Value::Text(s)) if !s.is_empty() => s,
         _ => format!(
@@ -641,11 +635,13 @@ fn exposure(d: &mut Doc, ui: &mut Ui) {
             .interact(hit, ui.scope_id().with((uid.1, right)), Sense::drag())
             .on_hover_cursor(CursorIcon::ResizeHorizontal);
         let cancel = response.id.with("cancel");
+        let origin_id = response.id.with("press-x");
         if response.drag_started() {
-            let alt = ui.input(|i| i.modifiers.alt);
+            let (alt, origin) = ui.input(|i| (i.modifiers.alt, i.pointer.press_origin()));
             ui.data_mut(|s| {
                 s.insert_temp(cancel, false);
                 s.insert_temp(response.id.with("stretch"), alt);
+                s.insert_temp(origin_id, origin.map(|p| p.x));
             });
         }
         if response.dragged() || response.drag_stopped() {
@@ -655,22 +651,13 @@ fn exposure(d: &mut Doc, ui: &mut Ui) {
             if ui.data(|s| s.get_temp::<bool>(cancel).unwrap_or(false)) {
                 continue;
             }
-            let dx = ui
-                .input(|i| {
-                    i.pointer
-                        .interact_pos()
-                        .zip(i.pointer.press_origin())
-                        .map(|(a, b)| a.x - b.x)
-                })
-                .or_else(|| response.total_drag_delta().map(|v| v.x));
-            let delta_id = response.id.with("delta");
-            if let Some(dx) = dx {
-                ui.data_mut(|s| s.insert_temp(delta_id, dx));
-            }
-            let delta = (ui.data(|s| s.get_temp::<f32>(delta_id).unwrap_or(0.)) as f64 / px as f64
-                * f)
-                .round()
-                / f;
+            let Some(from) = ui.data(|s| s.get_temp::<Option<f32>>(origin_id)).flatten() else {
+                continue;
+            };
+            let Some(pos) = ui.input(|i| i.pointer.interact_pos()) else {
+                continue;
+            };
+            let delta = (f64::from(pos.x - from) / f64::from(px) * f).round() / f;
             if right {
                 hi = (end + delta).max(start + 1. / f)
             } else {
@@ -1058,13 +1045,7 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
         let mut choice = None;
         res.context_menu(|ui| {
             let ease = bindings::hint(ui.ctx(), "緩急  ", "ease");
-            for (name, shape) in [
-                ("保持", Curve::Hold),
-                ("直線", Curve::Linear),
-                (ease.as_str(), EASE),
-                ("ゆっくり出る", Curve::Bezier([[0.42, 0.], [1., 1.]])),
-                ("ゆっくり止まる", Curve::Bezier([[0., 0.], [0.58, 1.]])),
-            ] {
+            for (name, shape) in curves(&ease) {
                 if ui.button(name).clicked() {
                     choice = Some(shape);
                     ui.close();
@@ -1088,10 +1069,15 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
         return;
     }
     let m = &mut d.state.motion;
-    if res.drag_stopped() || ui.input(|i| !i.focused || i.key_pressed(Key::Escape)) {
-        m.drag = None
+    if ui.input(|i| !i.focused || i.key_pressed(Key::Escape)) {
+        m.drag = None;
+        return;
     }
+    let released = res.drag_stopped_by(PointerButton::Primary);
     let Some(q) = res.interact_pointer_pos() else {
+        if res.drag_stopped() {
+            m.drag = None;
+        }
         return;
     };
     if res.clicked() || res.drag_started_by(PointerButton::Primary) {
@@ -1141,7 +1127,7 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
             Drag::Box(start, m.selected.clone())
         });
     }
-    if res.dragged_by(PointerButton::Primary) || res.clicked() {
+    if res.dragged_by(PointerButton::Primary) || released || res.clicked() {
         match &m.drag {
             Some(Drag::Scrub) => seek(d, (((q.x - origin) / px) as f64 * f).round() / f),
             Some(Drag::Box(start, old)) => {
@@ -1184,6 +1170,9 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
             _ => {}
         }
     }
+    if res.drag_stopped() || res.clicked() {
+        d.state.motion.drag = None;
+    }
 }
 
 fn interpolates(value: &Value) -> bool {
@@ -1196,7 +1185,7 @@ fn interpolates(value: &Value) -> bool {
 fn graph(d: &mut Doc, ui: &mut Ui) {
     let p = timeline(d);
     let Some(k) = points(p).find(|k| d.state.motion.selected.contains(&k.id)) else {
-        if ui.button("時間軸でキーを選ぶ").clicked() {
+        if ui.button("タイムラインでキーを選ぶ").clicked() {
             d.state.motion.graph = 0;
         }
         return;
@@ -1222,12 +1211,19 @@ fn graph(d: &mut Doc, ui: &mut Ui) {
     plot.min.y += 9.;
     let g = ui.painter_at(rect);
     g.rect_filled(rect, 3, WHITE);
-    for n in 0..=4 {
-        g.hline(
-            plot.x_range(),
-            plot.top() + plot.height() * n as f32 / 4.,
-            Stroke::new(1., PANEL),
-        );
+    let divisions = if speed { 3 } else { 4 };
+    for n in 0..=divisions {
+        let y = plot.top() + plot.height() * n as f32 / divisions as f32;
+        if speed {
+            g.text(
+                pos2(plot.left() - 2., y),
+                Align2::RIGHT_CENTER,
+                format!("{}倍", divisions - n),
+                FontId::proportional(11.),
+                DARK,
+            );
+        }
+        g.hline(plot.x_range(), y, Stroke::new(1., PANEL));
     }
     let at = |x: f64, y: f64| {
         pos2(
@@ -1266,13 +1262,7 @@ fn graph(d: &mut Doc, ui: &mut Ui) {
             name(p, &k.addr()),
             key_time(p, &start),
             key_time(p, end),
-            if discrete {
-                "　切り替え"
-            } else if speed {
-                "　平均の速さを1とした倍率（上端は3倍）"
-            } else {
-                ""
-            }
+            if discrete { "　切り替え" } else { "" }
         ),
         FontId::proportional(12.),
         DARK,
@@ -1289,7 +1279,7 @@ fn graph(d: &mut Doc, ui: &mut Ui) {
             ui.scope_id().with(("handle", i)),
             Sense::drag(),
         );
-        if r.dragged()
+        if (r.dragged() || r.drag_stopped_by(PointerButton::Primary))
             && let Some(q) = r.interact_pointer_pos()
         {
             let x = ((q.x - plot.left()) / plot.width()).clamp(0., 1.) as f64;
@@ -1319,4 +1309,32 @@ pub(super) fn paste(d: &mut Doc) {
     let keys = d.state.motion.copy.clone();
     let delta = d.editor.project().workspace.time - bounds(d.editor.project(), &keys).0;
     transform(d, keys, delta, None, true, false, false)
+}
+
+fn curves(ease: &str) -> impl IntoIterator<Item = (&str, Curve)> {
+    [
+        ("保持", Curve::Hold),
+        ("直線", Curve::Linear),
+        (ease, EASE),
+        ("ゆっくり出る", Curve::Bezier([[0.42, 0.], [1., 1.]])),
+        ("ゆっくり止まる", Curve::Bezier([[0., 0.], [0.58, 1.]])),
+    ]
+}
+pub(super) fn curve_choices(d: &Doc, out: &mut commands::Choices) {
+    if !selected(d)
+        .iter()
+        .any(|k| interpolates(&k.value) && d.editor.project().keys(&k.addr()).len() > 1)
+    {
+        return;
+    }
+    for (name, shape) in curves("緩急") {
+        if name == "緩急" {
+            continue;
+        }
+        out.selected(
+            &format!("緩急　{name}"),
+            "easing interpolation",
+            move |d| curve(d, shape),
+        );
+    }
 }

@@ -3,6 +3,11 @@ use crate::ui::widgets::Choices as _;
 use std::collections::{BTreeMap as Map, BTreeSet as Set};
 use theo_core::{Addr, Id as KeyId, Item, Kind as K, Op, Value as V, fields::lookup};
 mod controls;
+mod letters;
+#[cfg(test)]
+mod settings_tests;
+pub(super) use letters::delay_band;
+pub(super) use letters::delay_node;
 mod direct;
 use theo_core::{
     Content, Id as Obj, Kind, Layer, Value,
@@ -12,12 +17,14 @@ mod canvas;
 mod dynamics;
 mod gate;
 mod hand;
+#[cfg(test)]
+pub(super) use hand::save_by_typing;
 mod purpose;
 pub(super) fn tab() -> doc::Tab {
     doc::Tab::Extra("nodes.graph".into())
 }
 pub(super) fn register(r: &mut Registry) {
-    r.screen("nodes", "並べる", arrangement);
+    r.screen("nodes", "並べて複製", arrangement);
     r.sample(registry::Sample {
         name: "水門",
         build: gate::build,
@@ -46,6 +53,7 @@ pub(super) fn register(r: &mut Registry) {
     r.pane(tab(), "計算で動かす", draw);
 }
 pub(super) fn drive(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
+    super::scene::effect_menu(d, ui);
     if row.ids.len() != 1 || !row.field.wire || !matches!(row.value, V::Number(_) | V::Color(_)) {
         return;
     }
@@ -165,6 +173,7 @@ pub(super) fn open_pending(d: &mut Doc) {
     if !std::mem::take(&mut d.state.nodes.drawn) {
         d.state.nodes.rect = None;
         d.state.nodes.action = None;
+        d.state.nodes.quick_add = None;
         d.state.nodes.checking = None;
         d.state.nodes.baking = None;
         d.state.nodes.cancel_drag();
@@ -202,6 +211,7 @@ pub(super) struct State {
     drag: Option<Drag>,
     before_drag: Option<(Set<KeyId>, Vec2)>,
     search: Option<Search>,
+    quick_add: Option<&'static Spec>,
     pub(super) cache: theo_core::Cache,
     message: String,
     #[cfg(test)]
@@ -536,6 +546,7 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
             |id| matches!(ops.as_slice(), [Op::Set(a, V::Text(_))] if *a == id.at("source")),
         );
         if applying.is_none()
+            && !crate::ui::widgets::color_open(ui.ctx())
             && ui.input(|i| i.pointer.primary_down())
             && ops
                 .iter()
@@ -657,8 +668,12 @@ fn create(d: &mut Doc, name: &str) {
     ] {
         l.values.insert(key.into(), v);
     }
+    let mut rule = pattern(node, stage, "curve", width / 8.);
+    if name == "文字" {
+        rule = letters::rule(rule, size);
+    }
     d.apply_ops(vec![
-        Op::Create(pattern(node, stage, "curve", width / 8.)),
+        Op::Create(rule),
         Op::Layer(Box::new(l), p.layers().len()),
     ]);
     if d.editor.project().layer(id).is_ok() {
@@ -670,6 +685,41 @@ fn action(ui: &mut Ui, label: &str) -> bool {
     #[cfg(feature = "replay")]
     replay::mark(label, &response);
     response.clicked()
+}
+const SOURCES: [&str; 3] = ["街灯", "図形", "文字"];
+pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
+    let state = &d.state.nodes;
+    if state.rect.is_some() && state.editing.is_none() && d.screen_id() != "references" {
+        let p = d.displayed();
+        for spec in SPECS {
+            if !canvas::available(spec, p, state) {
+                continue;
+            }
+            out.run(
+                &format!("計算を追加　{}", spec.1),
+                &format!("{} {}", spec.0, spec.2),
+                move |d| d.state.nodes.quick_add = Some(spec),
+            );
+        }
+        canvas::choices(state, p, out);
+    }
+    if d.screen_id() != "nodes" && state.rect.is_none() {
+        return;
+    }
+    for (i, name) in purpose::PURPOSES.into_iter().enumerate() {
+        out.run(&format!("計算　{name}"), purpose::KEYS[i], move |d| {
+            d.state.nodes.switch(i)
+        });
+    }
+    if d.screen_id() != "nodes" {
+        return;
+    }
+    placement_choices(d, out);
+    for name in SOURCES {
+        out.run(&format!("{name}を追加"), "並べる", move |d| {
+            create(d, name)
+        });
+    }
 }
 fn sources(d: &mut Doc, ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
@@ -696,7 +746,7 @@ fn sources(d: &mut Doc, ui: &mut Ui) {
                 .iter()
                 .find(|(i, _)| Some(*i) == selected)
                 .map_or("並べるものを選ぶ", |(_, name)| name.as_str());
-            ComboBox::from_id_salt("sources")
+            let combo = ComboBox::from_id_salt("sources")
                 .selected_text(label)
                 .width(148.)
                 .show_ui(ui, |ui| {
@@ -706,8 +756,10 @@ fn sources(d: &mut Doc, ui: &mut Ui) {
                         }
                     }
                 });
+            ui.ctx()
+                .accesskit_node_builder(combo.response.id, |n| n.set_label("並べる物"));
         }
-        for name in ["街灯", "図形", "文字"] {
+        for name in SOURCES {
             let add = ui.button(format!("{name}を追加"));
             #[cfg(feature = "replay")]
             replay::mark(name, &add);
@@ -718,6 +770,87 @@ fn sources(d: &mut Doc, ui: &mut Ui) {
     });
 }
 
+fn placement_choices(d: &Doc, out: &mut commands::Choices) {
+    let Some(id) = d.selection().first().copied() else {
+        return;
+    };
+    let p = d.displayed();
+    if p.fixed().contains(&id) || p.stage_of(id).ok().flatten() != Some(p.selected_stage()) {
+        return;
+    }
+    let mut cache = theo_core::Cache::default();
+    let Ok(f) = theo_core::evaluate(p, p.selected_stage(), p.workspace.time.into(), &mut cache)
+    else {
+        return;
+    };
+    let Some(node) = placement::generator(f, id) else {
+        return;
+    };
+    let poses = placement::poses(f, node);
+    // 一字ずつ並べた文字は、並べる画面の専用の欄で直す。
+    if poses.is_empty() || placement::text_unit(f, node).is_some() {
+        return;
+    }
+    let key = Id::unique(("placement-slot", &p.project_id, id));
+    let shape = if id.0 == Kind::Object {
+        "元の形 街灯 管 押し出し 回転 分岐"
+    } else if p.layer(id).is_ok_and(|l| l.content == Content::Text) {
+        "文字 文字サイズ"
+    } else {
+        "図形 四角 丸 幅 高さ"
+    };
+    for (label, words) in [
+        ("並べた物の形", shape),
+        (
+            "並べ方",
+            "数 間隔 向き ばらつき 曲がり 列数 曲線 格子 円 道に沿う 先頭に追加 末尾を減らす",
+        ),
+        (
+            "一つだけ直す",
+            "何番目 最後を選ぶ 位置 左右 上下 高さ 奥行き 色 朱色 直しを外す 選んだものに付け直す",
+        ),
+    ] {
+        out.edit(label, words, move |d, ui, _| {
+            if d.selection().first() != Some(&id) {
+                return;
+            }
+            let p = d.displayed();
+            let mut cache = theo_core::Cache::default();
+            let Ok(f) =
+                theo_core::evaluate(p, p.selected_stage(), p.workspace.time.into(), &mut cache)
+            else {
+                return;
+            };
+            if placement::generator(f, id) != Some(node) {
+                return;
+            }
+            let poses = placement::poses(f, node);
+            if poses.is_empty() {
+                return;
+            }
+            ScrollArea::vertical().max_height(320.).show(ui, |ui| {
+                edit_placement(d, ui, f, id, node, &poses, (key, Some(label)));
+            });
+        });
+    }
+}
+fn edit_placement(
+    d: &mut Doc,
+    ui: &mut Ui,
+    f: &theo_core::Frame,
+    id: Obj,
+    node: Obj,
+    poses: &[theo_core::placement::CopyPose],
+    (key, section): (Id, Option<&str>),
+) -> i64 {
+    let mut slot = ui
+        .data(|data| data.get_temp::<i64>(key))
+        .filter(|slot| poses.iter().any(|v| v.slot == *slot))
+        .unwrap_or(poses[0].slot);
+    controls::edit(d, ui, f, id, node, poses, (&mut slot, section));
+    ui.data_mut(|data| data.insert_temp(key, slot));
+    slot
+}
 fn arrangement(d: &mut Doc, ui: &mut Ui) {
     let width = ui.available_width();
     let mut focus = None;
@@ -755,7 +888,18 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
                 );
                 return;
             };
-            if action(ui,"列の高さを動かす") {
+            let generator = placement::generator(f, id);
+            let is_text = p.layer(id).is_ok_and(|l| l.content == Content::Text);
+            let move_y = if is_text {
+                "文字全体を上下に動かす"
+            } else if generator.is_some() {
+                "列の高さを動かす"
+            } else if id.0 == Kind::Object {
+                "立体を上下に動かす"
+            } else {
+                "図形を上下に動かす"
+            };
+            if action(ui, move_y) {
                 let target=id.at("position.y");
                 let purpose=purpose::of_target(p,&target); d.state.nodes.switch(purpose);
                 d.state.nodes.target=Some(target);
@@ -764,17 +908,23 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
                 d.state.screen=Some("canvas");
                 return;
             }
-            let key = ui.make_persistent_id((&p.project_id, id));
-            if let Some(node) = placement::generator(f, id) {
-                let poses = placement::poses(f, node);
-                let mut slot = ui
-                    .data(|data| data.get_temp::<i64>(key))
-                    .unwrap_or(poses[0].slot);
-                if !poses.iter().any(|v| v.slot == slot) {
-                    slot = poses[0].slot
-                }
-                controls::edit(d, ui, f, id, node, &poses, &mut slot);
-                ui.data_mut(|data| data.insert_temp(key, slot));
+            let key = Id::unique(("placement-slot",&p.project_id,id));
+            if let Some(node) = generator {
+                let letters = is_text && placement::text_unit(f,node).is_some();
+                let poses = if letters {
+                    render::lettering::letter_positions(p,f,id)
+                } else { placement::poses(f, node) };
+                let slot = if letters {
+                    let mut slot = ui
+                        .data(|data| data.get_temp::<i64>(key))
+                        .filter(|slot| poses.iter().any(|v| v.slot == *slot))
+                        .unwrap_or_else(|| poses.first().map_or(0, |p| p.slot));
+                    letters::controls(d,ui,f,id,node,&poses,&mut slot);
+                    ui.data_mut(|data| data.insert_temp(key, slot));
+                    slot
+                } else {
+                    edit_placement(d,ui,f,id,node,&poses,(key,None))
+                };
                 focus = Some(direct::Selection {
                     key,
                     id,
@@ -785,7 +935,8 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
             } else {
                 ui.horizontal_wrapped(|ui| {
                     ui.label("並べ方");
-                    for (label, layout) in controls::LAYOUTS {
+                    let layouts = if is_text { &letters::LAYOUTS[..] } else { &controls::LAYOUTS[..] };
+                    for &(label, layout) in layouts {
                         if ui.button(label).clicked() {
                             let p = d.editor.project();
                             let node = p.next_id(Kind::Node);
@@ -794,8 +945,12 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
                             } else {
                                 1.
                             };
+                            let mut rule = pattern(node, p.selected_stage(), layout, step);
+                            if is_text {
+                                rule = letters::rule(rule, number(f,id,"size"));
+                            }
                             d.apply_ops(vec![
-                                Op::Create(pattern(node, p.selected_stage(), layout, step)),
+                                Op::Create(rule),
                                 Op::Set(id.at("pattern"), Value::Ref(Some(node))),
                             ]);
                         }
@@ -820,7 +975,9 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
             Color32::WHITE,
         );
     }
-    if let Some(selection) = focus {
+    if let Some(selection) = focus
+        && !letters::input(d, ui, &selection, &response, image)
+    {
         selection.interact(d, ui, &response, image)
     }
 }
@@ -894,8 +1051,7 @@ pub(super) fn height(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
                 ("phase", "ずれ（度）"),
             ] {
                 if let Ok(Value::Number(mut v)) = p.read_value(&node.at(key)) {
-                    ui.horizontal(|ui| {
-                        let caption = ui.label(label);
+                    widgets::setting(ui, label, |ui, caption| {
                         let mut control = DragValue::new(&mut v).speed(0.05);
                         if key == "period" {
                             control = control.range(0.01..=86400.);

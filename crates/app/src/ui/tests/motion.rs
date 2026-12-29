@@ -56,13 +56,30 @@ fn freeze_spring_edit_one_key_and_export() {
             .with_size(vec2(w, height))
             .build_ui_state(studio_ui, app);
         h.step();
-        click(&mut h, "時間");
+        click(&mut h, "タイムライン");
         crate::ui::motion::seek(h.state_mut().doc.as_mut().unwrap(), 0.5);
         h.step();
         let menu = |h: &mut H| {
             h.get_by_label("揺れ 1").click_secondary();
             h.run_steps(3);
         };
+        if w > 1000. {
+            // 計算の受け取り前に入力を変えても、前の揺れで固定されない。
+            let d = h.state_mut().doc.as_mut().unwrap();
+            crate::ui::motion::fixed::start(d, id);
+            d.apply_ops(vec![Op::Set(id.at("input"), Value::Number(2.))]);
+            h.step();
+            let until = Instant::now() + Duration::from_secs(5);
+            while h.query_by_label("中止").is_some() {
+                assert!(Instant::now() < until);
+                h.step();
+            }
+            assert!(
+                range::status(doc(&h).editor.project(), id)
+                    .unwrap()
+                    .is_none()
+            );
+        }
         menu(&mut h);
         click(&mut h, "固定");
         wait(&mut h, |s| {
@@ -94,6 +111,38 @@ fn freeze_spring_edit_one_key_and_export() {
         });
         if w < 1000. {
             continue;
+        }
+        {
+            let rect = h.get_by_label("揺れ 1").rect();
+            let edge = rect.left_center() + vec2(rect.width() * 59. / 60., 0.);
+            h.hover_at(edge);
+            h.step();
+            h.drag_at(edge);
+            h.step();
+            h.hover_at(edge + (rect.center() - edge) * 0.5);
+            h.step();
+            // 離した直後にカーソルが消えても、最後の座標で範囲を決める。
+            h.input_mut().events.extend([
+                Event::PointerButton {
+                    pos: rect.center(),
+                    button: PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Modifiers::NONE,
+                },
+                Event::PointerGone,
+            ]);
+            h.step();
+            wait(&mut h, |s| {
+                range::status(s.doc.as_ref().unwrap().editor.project(), id)
+                    .unwrap()
+                    .is_some_and(|v| (29..=30).contains(&v.range.end))
+            });
+            crate::ui::motion::fixed::start(h.state_mut().doc.as_mut().unwrap(), id);
+            wait(&mut h, |s| {
+                range::status(s.doc.as_ref().unwrap().editor.project(), id)
+                    .unwrap()
+                    .is_some_and(|v| v.range.end == theo_core::eval::dynamics::HZ as usize - 1)
+            });
         }
         menu(&mut h);
         click(&mut h, "キーにする");
@@ -158,12 +207,30 @@ fn freeze_spring_edit_one_key_and_export() {
         wait(&mut h, |s| {
             s.doc.as_ref().unwrap().export.label() == "書き出し完了"
         });
-        let image = image::open(dir.join("書き出し/作品-001/000000.png"))
-            .unwrap()
-            .into_rgba8();
+        let image = image::open(
+            dir.join("書き出し/作品-001")
+                .join(format!("{}.png", doc(&h).editor.project().name)),
+        )
+        .unwrap()
+        .into_rgba8();
         assert!(image.into_raw() == expected);
+        let d = h.state_mut().doc.as_mut().unwrap();
+        let ops = range::use_keys(d.editor.project(), id, false).unwrap();
+        d.apply_ops(ops);
+        check_motion_variant(&mut h, 0.5);
     }
 }
+fn quick_drag(h: &mut H, a: Pos2, b: Pos2) {
+    h.hover_at(a);
+    h.step();
+    h.drag_at(a);
+    h.step();
+    h.hover_at(a + (b - a) * 0.5);
+    h.step();
+    h.drop_at(b);
+    h.step();
+}
+
 pub(super) fn drag(h: &mut H, a: Pos2, b: Pos2) {
     h.hover_at(a);
     h.step();
@@ -212,7 +279,7 @@ fn first_height_key_from_empty_value_timeline() {
     let stage = d.editor.project().selected_stage();
     ball_scene(d, id, stage);
     d.select([id]);
-    click(&mut h, "時間");
+    click(&mut h, "タイムライン");
     click(&mut h, "値");
     click(&mut h, "高さにキーを追加");
     assert!(h.query_by_label("左右にキーを追加").is_none());
@@ -267,7 +334,7 @@ fn motion_screen() {
             .with_size(vec2(w, height))
             .build_ui_state(studio_ui, app);
         h.run_steps(5);
-        click(&mut h, "時間");
+        click(&mut h, "タイムライン");
         let save = |h: &mut H, tag: &str| {
             h.state_mut().doc.as_mut().unwrap().saved_at = "2026/01/01 09:00".into();
             h.step();
@@ -338,8 +405,12 @@ fn motion_screen() {
         save(&mut h, "curve");
         let old = doc(&h).editor.project().keys(&a)[0].curve;
         let at = pos2(28. + (w - 56.) * 0.33, height - 20.);
-        drag(&mut h, at, at + vec2(34., -22.));
+        quick_drag(&mut h, at, at + vec2(34., -22.));
         assert_ne!(doc(&h).editor.project().keys(&a)[0].curve, old);
+        let Curve::Bezier(handles) = doc(&h).editor.project().keys(&a)[0].curve else {
+            panic!()
+        };
+        assert!((handles[0][0] - 0.33 - 34. / f64::from(w - 56.)).abs() < 0.006);
         click(&mut h, "速さ");
         save(&mut h, "speed");
         click(&mut h, "キー");
@@ -352,12 +423,12 @@ fn motion_screen() {
             doc(&h).editor.project().keys(&a)[1].time.seconds(),
             89. / 30.
         );
-        drag(&mut h, pos2(left, y), pos2(left + span / 6., y));
+        quick_drag(&mut h, pos2(left, y), pos2(left + span / 6., y));
         let keys = doc(&h).editor.project().keys(&a);
         assert_eq!(keys[0].time.seconds(), 1.);
         assert_eq!(keys[1].time.seconds(), 119. / 30.);
         click(&mut h, "長さと繰り返し");
-        click(&mut h, "選んだキーを繰り返す");
+        click(&mut h, "選択区間をループ再生");
         assert_eq!(doc(&h).editor.project().workspace.time, 1.);
         let mut layout = serde_json::json!({});
         crate::ui::motion::save(doc(&h), &mut layout);
@@ -535,7 +606,7 @@ fn motion_values_and_storage() {
 fn timeline_shortcuts_only_edit_motion_keys() {
     for remove in [Key::Delete, Key::Backspace] {
         let mut h = ready();
-        click(&mut h, "時間");
+        click(&mut h, "タイムライン");
         let layer = doc(&h).editor.project().layers()[0].uid();
         let opacity = layer.at("opacity");
         click(&mut h, "不透明度をここから記録");
@@ -571,9 +642,66 @@ fn timeline_shortcuts_only_edit_motion_keys() {
 }
 
 #[test]
+fn recording_during_playback_keeps_the_frame_being_edited() {
+    let mut h = ready();
+    click(&mut h, "タイムライン");
+    click(&mut h, "自動記録");
+    let a = doc(&h).editor.project().layers()[0].uid().at("opacity");
+    key(&mut h, Key::Space);
+    assert!(doc(&h).state.playing);
+    let at = h
+        .get_by_label("不透明度をここから記録")
+        .rect()
+        .left_center()
+        - vec2(24., 0.);
+    h.hover_at(at);
+    h.step();
+    h.drag_at(at);
+    h.step();
+    h.hover_at(at - vec2(25., 0.));
+    h.step();
+    let time = doc(&h).editor.project().workspace.time;
+    assert!(doc(&h).previewing());
+    h.hover_at(at - vec2(35., 0.));
+    h.step();
+    h.drop_at(at - vec2(35., 0.));
+    h.step();
+    let keys = doc(&h).editor.project().keys(&a);
+    assert_eq!(keys.len(), 1);
+    assert_eq!(keys[0].time.seconds(), time);
+}
+
+#[test]
+fn timeline_can_seek_with_ten_thousand_keys_on_a_thousand_objects() {
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let stage = d.editor.project().selected_stage();
+    let mut ops = Vec::new();
+    for i in 1..=1000 {
+        let id = Target(Kind::Object, i);
+        ops.push(Op::Create(Item::new(id, Some(stage))));
+        for j in 0..10 {
+            ops.push(Op::PutKey(theo_core::Key::new(
+                0,
+                id.at("position.x"),
+                (f64::from(j) / 2.).into(),
+                Value::Number(f64::from(j)),
+            )));
+        }
+    }
+    d.editor.manual(ops).unwrap();
+    assert_eq!(d.editor.project().motion_keys().len(), 10_000);
+    let start = Instant::now();
+    click(&mut h, "タイムライン");
+    key(&mut h, Key::K);
+    assert_eq!(doc(&h).editor.project().workspace.time, 0.5);
+    eprintln!("時間を開いて次のキーへ {:?}", start.elapsed());
+}
+
+#[test]
 fn motion_recording() {
     let mut h = ready();
-    click(&mut h, "時間");
+    click(&mut h, "タイムライン");
     let id = doc(&h).editor.project().layers()[0].uid();
     let a = id.at("opacity");
     let at = h
@@ -584,9 +712,11 @@ fn motion_recording() {
     drag(&mut h, at, at - vec2(30., 0.));
     assert!(doc(&h).editor.project().keys(&a).is_empty());
     assert!(doc(&h).editor.project().layers()[0].opacity < 255);
-    click(&mut h, "時間を閉じる");
+    click(&mut h, "タイムラインを閉じる");
+    assert!(h.query_by_label("自動記録").is_none());
+    click(&mut h, "タイムライン");
     click(&mut h, "自動記録");
-    assert!(h.query_by_label("時間を閉じる").is_some());
+    assert!(h.query_by_label("タイムラインを閉じる").is_some());
     key(&mut h, Key::ArrowLeft);
     assert_eq!(doc(&h).editor.project().workspace.time, 179. / 30.);
     drag(&mut h, at, at - vec2(30., 0.));
@@ -594,7 +724,7 @@ fn motion_recording() {
     key(&mut h, Key::ArrowRight);
     assert_eq!(doc(&h).editor.project().workspace.time, 0.);
     click(&mut h, "値");
-    click(&mut h, "時間軸でキーを選ぶ");
+    click(&mut h, "タイムラインでキーを選ぶ");
     click(&mut h, "不透明度を今の値で固定して全キーを削除");
     assert!(doc(&h).editor.project().keys(&a).is_empty());
     ctrl(&mut h, Key::Z);
@@ -673,7 +803,7 @@ fn motion_path_screen() {
             .with_size(vec2(w, height))
             .build_ui_state(studio_ui, app);
         h.run_steps(5);
-        click(&mut h, "時間");
+        click(&mut h, "タイムライン");
         let save = |h: &mut H, tag: &str| {
             h.state_mut().doc.as_mut().unwrap().saved_at = "2026/01/01 09:00".into();
             h.step();
@@ -683,7 +813,7 @@ fn motion_path_screen() {
                 .unwrap()
         };
 
-        click(&mut h, "道筋");
+        click(&mut h, "移動経路");
         click(&mut h, "前後の残像");
         let center = doc(&h).rect.center();
         let unit = doc(&h).editor.project().workspace.zoom * 25.;
@@ -698,13 +828,14 @@ fn motion_path_screen() {
         h.drop_at(center - vec2(0., unit));
         h.run_steps(3);
         assert!(doc(&h).displayed().keys(&a).is_empty());
-        drag(&mut h, center, center - vec2(0., unit * 1.6));
+        quick_drag(&mut h, center, center - vec2(0., unit * 1.6));
         let keys = doc(&h).editor.project().keys(&a);
         assert_eq!(keys.len(), 3, "{}", doc(&h).error);
         assert_eq!(keys[0].value, Value::Number(0.));
         assert_eq!(keys[2].value, Value::Number(0.));
+        assert!((keys[1].value.number().unwrap() - 1.6).abs() < 0.01);
         let handle = center - vec2(2., 1.6 / 3.) * unit;
-        drag(&mut h, handle, handle - vec2(0., unit));
+        quick_drag(&mut h, handle, handle - vec2(0., unit));
         assert!(matches!(
             doc(&h).editor.project().keys(&a)[0].curve,
             Curve::Bezier(_)
@@ -869,7 +1000,7 @@ fn motion_beats_screen() {
             .with_size(vec2(w, height))
             .build_ui_state(studio_ui, app);
         h.run_steps(5);
-        click(&mut h, "時間");
+        click(&mut h, "タイムライン");
         let save = |h: &mut H, tag: &str| {
             h.state_mut().doc.as_mut().unwrap().saved_at = "2026/01/01 09:00".into();
             h.step();
@@ -887,7 +1018,7 @@ fn motion_beats_screen() {
         h.step();
         h.drop_at(at);
         h.run_steps(4);
-        click(&mut h, "節目と姿勢");
+        click(&mut h, "キーとポーズ");
         click(&mut h, "姿勢を残す");
         click(&mut h, "節目にする");
         key(&mut h, Key::K);
@@ -915,11 +1046,16 @@ fn motion_beats_screen() {
             doc(&h).displayed().read_value(&a).unwrap(),
             Value::Number(-1.)
         );
-        click(&mut h, "試写を終える");
+        click(&mut h, "元の姿勢に戻す");
         key(&mut h, Key::Home);
         key(&mut h, Key::K);
-        for label in ["揺れて収まる", "溜め", "行き過ぎ", "後を追う", "前後の残像"]
-        {
+        for label in [
+            "揺れて収まる",
+            "予備動作",
+            "オーバーシュート",
+            "遅れて追従",
+            "前後の残像",
+        ] {
             click(&mut h, label)
         }
         key(&mut h, Key::ArrowRight);
@@ -949,7 +1085,7 @@ fn motion_beats_screen() {
         h.drop_at(pos2(at.x, y));
         h.run_steps(4);
         click(&mut h, "止まる に合わせる");
-        click(&mut h, "後を追う");
+        click(&mut h, "遅れて追従");
         let p = doc(&h).editor.project();
         let Value::Number(v) = p.animated_at(&x, 1.0.into()).unwrap() else {
             panic!()
@@ -996,7 +1132,7 @@ fn motion_beats_screen() {
         click(&mut h, "閉");
         assert!(doc(&h).displayed().keys(&a).is_empty());
         assert_eq!(doc(&h).displayed().keys(&flag_y), unrelated);
-        click(&mut h, "試写を終える");
+        click(&mut h, "元の姿勢に戻す");
         let p = doc(&h).editor.project();
         assert_eq!(p.keys(&a)[1].time.seconds(), 31. / 30.);
         assert_eq!(p.keys(&x)[0].time.seconds(), 31. / 30.);
@@ -1098,7 +1234,7 @@ fn motion_beat_drag_screen() {
             .with_size(vec2(w, height))
             .build_ui_state(studio_ui, app);
         h.run_steps(5);
-        click(&mut h, "時間");
+        click(&mut h, "タイムライン");
         let save = |h: &mut H, tag: &str| {
             h.state_mut().doc.as_mut().unwrap().saved_at = "2026/01/01 09:00".into();
             h.step();
@@ -1272,7 +1408,7 @@ fn motion_beat_drag_screen() {
 #[test]
 fn dragging_frame_number_moves_the_picture_in_whole_frames() {
     let mut h = ready();
-    click(&mut h, "時間");
+    click(&mut h, "タイムライン");
     let seconds = h.get_by_label("現在の時刻").rect();
     let frame = h.get_by_label("現在のコマ").rect();
     assert!(seconds.right() <= frame.left());
@@ -1291,7 +1427,7 @@ fn end_matches_the_last_exported_frame() {
         stage.at("duration"),
         theo_core::Value::Time((31. / 30.).into()),
     )]);
-    click(&mut h, "時間");
+    click(&mut h, "タイムライン");
     key(&mut h, Key::End);
     assert_eq!(doc(&h).displayed().workspace.time, 1.);
     key(&mut h, Key::ArrowRight);

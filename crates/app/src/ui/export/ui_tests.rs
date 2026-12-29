@@ -36,7 +36,8 @@ fn current_picture_and_transparent_sequence() {
     stroke(&mut h);
     let picture = doc(&h).editor.project().clone();
     click(&mut h, "書き出す");
-    h.get_by_label("時刻");
+    assert!(h.query_by_label("時刻").is_none());
+    assert!(h.query_by_label("範囲").is_none());
     assert!(!doc(&h).export.picture_ready());
     let other = if picture.white { "透明" } else { "白" };
     click(&mut h, other);
@@ -48,7 +49,9 @@ fn current_picture_and_transparent_sequence() {
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().export.label() == "書き出し完了"
     });
-    let png = dir.join("書き出し/作品-001/000000.png");
+    let png = dir
+        .join("書き出し/作品-001")
+        .join(format!("{}.png", picture.name));
     let rgba = image::open(png).unwrap().into_rgba8().into_raw();
     let expected = render::Renderer::new()
         .unwrap()
@@ -120,11 +123,95 @@ fn current_picture_and_transparent_sequence() {
             .is_some_and(|d| d.path == coast && !d.waiting() && d.jobs.is_empty())
     });
     ctrl(&mut h, Key::K);
-    scroll_click(&mut h, "使っていない素材を片付ける");
+    scroll_click(&mut h, "未使用の素材を「退避した素材」に移す");
     scroll_click(&mut h, "使っていない素材を見る");
     capture(&mut h, "素材の片付け.png");
     click(&mut h, "書き出す");
     scroll_click(&mut h, "動画");
     h.set_size(vec2(820., 600.));
     capture(&mut h, "動画-820.png");
+}
+
+#[test]
+fn painted_window_from_blank_to_png() {
+    let path = root();
+    let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/effects");
+    fs::create_dir_all(&shots).unwrap();
+    for size in [vec2(1280., 800.), vec2(860., 600.)] {
+        let state = egui_kittest::wgpu::create_render_state(
+            setup(),
+            egui_wgpu::RendererOptions::PREDICTABLE,
+        );
+        let wide = size.x == 1280.;
+        let dir = path.join(if wide { "窓" } else { "小窓" });
+        let mut p = Project::new("窓".into(), 320, 200).unwrap();
+        p.white = true;
+        storage::Writer::new(dir.clone())
+            .submit(&p, Mode::Create)
+            .recv()
+            .unwrap()
+            .unwrap();
+        let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state.clone());
+        let mut h = Harness::builder()
+            .renderer(gpu)
+            .with_size(size)
+            .with_theme(Theme::Light)
+            .with_context_setup(style)
+            .build_ui_state(
+                studio_ui,
+                Studio::new(
+                    path.join("config"),
+                    path.join("projects"),
+                    Some(state.clone()),
+                ),
+            );
+        h.state_mut().open(dir.clone());
+        wait(&mut h, |s| {
+            s.doc.as_ref().is_some_and(|d| d.rect.width() > 0.)
+        });
+        if wide {
+            stroke(&mut h);
+            click(&mut h, "追加する層を選ぶ");
+            click(&mut h, "レイヤーを追加");
+            stroke(&mut h);
+        }
+        let bounds = Rect::from_min_size(Pos2::ZERO, size);
+        reveal(&mut h, "効果", bounds);
+        click(&mut h, "効果");
+        reveal(&mut h, "後ろをぼかす", bounds);
+        h.get_by_label("後ろをぼかす").click();
+        h.step();
+        h.hover_at(pos2(4., 4.));
+        wait(&mut h, |s| {
+            let d = s.doc.as_ref().unwrap();
+            let p = d.editor.project();
+            !d.previewing()
+                && !render::effects::stack(p, p.layers().last().unwrap().uid()).is_empty()
+        });
+        reveal(&mut h, "強さ", bounds);
+        drain(&h);
+        h.render()
+            .unwrap()
+            .save(shots.join(if wide { "wide.png" } else { "narrow.png" }))
+            .unwrap();
+        if !wide {
+            continue;
+        }
+        let picture = doc(&h).editor.project().clone();
+        click(&mut h, "書き出す");
+        click(&mut h, "書き出す");
+        wait(&mut h, |s| {
+            s.doc.as_ref().unwrap().export.label() == "書き出し完了"
+        });
+        let png = image::open(crate::ui::tests::exported_still(&dir))
+            .unwrap()
+            .into_rgba8()
+            .into_raw();
+        assert!(
+            png == render::Renderer::new()
+                .unwrap()
+                .frame(&picture, 0.)
+                .unwrap()
+        );
+    }
 }

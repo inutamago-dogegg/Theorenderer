@@ -116,6 +116,13 @@ fn compare_flow() {
             .id
             .1
     );
+    assert_ne!(
+        h.get_by_label(&tab)
+            .accesskit_node()
+            .description()
+            .as_deref(),
+        Some("先頭に固定")
+    );
     h.get_by_label(&tab).click_secondary();
     h.run_steps(3);
     click(&mut h, "先頭に固定");
@@ -145,11 +152,11 @@ fn compare_flow() {
             .layers()[0]
             .visible
     );
-    click(&mut h, "レイヤー1　隠す");
+    click(&mut h, "レイヤー1　非表示にする");
     assert!(doc(&h).state.compare.highlighted());
     click(&mut h, "表示");
     assert!(!doc(&h).state.compare.highlighted());
-    assert!(h.query_by_label("レイヤー1　隠す").is_none());
+    assert!(h.query_by_label("レイヤー1　非表示にする").is_none());
     assert!(h.get_by_label("すべて採用").accesskit_node().is_disabled());
     assert!(
         doc(&h)
@@ -161,8 +168,26 @@ fn compare_flow() {
             .ops
             .is_empty()
     );
-    h.get_by_label(&format!("先頭に固定　{tab}"))
-        .click_secondary();
+    // 留め印を押しても固定は外れず、同じ案の右クリックから操作できる。
+    let mark = h.get_by_label(&tab).rect().left_center() + vec2(10., 0.);
+    h.event(Event::PointerMoved(mark));
+    for pressed in [true, false] {
+        h.event(Event::PointerButton {
+            pos: mark,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.step();
+    }
+    assert_eq!(
+        h.get_by_label(&tab)
+            .accesskit_node()
+            .description()
+            .as_deref(),
+        Some("先頭に固定")
+    );
+    h.get_by_label(&tab).click_secondary();
     h.run_steps(3);
     h.query_all_by_label("案の名前")
         .find(|n| n.accesskit_node().role() == accesskit::Role::TextInput)
@@ -207,6 +232,10 @@ fn compare_flow() {
     h.hover_at(pos2(4., 4.));
     h.run_steps(3);
     drain(&h);
+    let accept = h.get_by_label("すべて採用").rect();
+    let heading = h.get_by_label("変えた所").rect();
+    assert!(Rect::from_min_size(Pos2::ZERO, vec2(1280., 800.)).contains_rect(accept));
+    assert!(!heading.intersects(accept));
     h.render().unwrap().save(shots.join("side.png")).unwrap();
     let start = doc(&h).state.compare.center() - vec2(200., 0.);
     h.hover_at(start);
@@ -254,6 +283,10 @@ fn compare_flow() {
     h.run_steps(4);
     assert!(doc(&h).state.compare.split() > 0.55);
     drain(&h);
+    let accept = h.get_by_label("すべて採用").rect();
+    let heading = h.get_by_label("変えた所").rect();
+    assert!(Rect::from_min_size(Pos2::ZERO, vec2(860., 600.)).contains_rect(accept));
+    assert!(!heading.intersects(accept));
     h.render().unwrap().save(shots.join("wipe.png")).unwrap();
     click(&mut h, "表示");
     click(&mut h, "レイヤー1　不透明度 60%");
@@ -275,7 +308,12 @@ fn compare_flow() {
     h.state_mut().open(dir.clone());
     h.run_steps(5);
     click(&mut h, "案を比べる");
-    h.get_by_label("先頭に固定　淡い夕暮れ").click_secondary();
+    let saved_tab = h.get_by_label("淡い夕暮れ");
+    assert_eq!(
+        saved_tab.accesskit_node().description().as_deref(),
+        Some("先頭に固定")
+    );
+    saved_tab.click_secondary();
     h.run_steps(3);
     click(&mut h, "捨てる");
     assert!(doc(&h).editor.project().variant(id).is_err());
@@ -373,7 +411,7 @@ fn view_flow() {
     let before = doc(&h).editor.project().workspace.clone();
     let rev = doc(&h).revision;
     let export = render::png(doc(&h).editor.project(), 0.).unwrap();
-    click(&mut h, "眺める");
+    click(&mut h, "絵を見直す");
     drain(&h);
     h.render()
         .unwrap()

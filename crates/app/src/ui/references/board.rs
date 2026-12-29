@@ -9,13 +9,17 @@ fn xy(r: Rect, p: Pos2) -> [f64; 2] {
     let v = (r.clamp(p) - r.min) / r.size();
     [v.x as f64, v.y as f64]
 }
+pub(super) fn drawing_color(d: &mut Doc, c: [f64; 4]) {
+    let [r, g, b, _] = c.map(|x| (x * 255.).round() as u8);
+    d.editor.workspace().brush.color = [r, g, b];
+}
 pub(super) fn swatch(d: &mut Doc, ui: &mut Ui, c: [f64; 4]) {
     let [r, g, b, _] = c.map(|x| (x * 255.).round() as u8);
     let (rect, _) = ui.allocate_exact_size(vec2(30., 20.), Sense::hover());
     ui.painter()
         .rect_filled(rect, 3., Color32::from_rgb(r, g, b));
-    if ui.button("描画色に").clicked() {
-        d.editor.workspace().brush.color = [r, g, b]
+    if ui.button("この色で描く").clicked() {
+        drawing_color(d, c)
     }
     let mats: Vec<_> = d.editor.project().items(K::Material).cloned().collect();
     if !mats.is_empty() {
@@ -32,6 +36,131 @@ pub(super) fn swatch(d: &mut Doc, ui: &mut Ui, c: [f64; 4]) {
         });
     }
 }
+const OUTLINES: [(bool, &str); 2] = [(false, "四角で囲む"), (true, "自由に囲む")];
+
+#[derive(Clone, Copy)]
+enum Clip {
+    Play,
+    Previous,
+    Next,
+    Start,
+    End,
+    Still,
+}
+fn clip_actions(playing: bool) -> [(&'static str, Clip); 6] {
+    use Clip::*;
+    [
+        (if playing { "一時停止" } else { "再生" }, Play),
+        ("前のコマ", Previous),
+        ("次のコマ", Next),
+        ("ここから", Start),
+        ("ここまで", End),
+        ("この瞬間", Still),
+    ]
+}
+fn clip_action(s: &mut State, action: Clip, sequence: bool) {
+    let Some(f) = &s.frame else { return };
+    match action {
+        Clip::Play => {
+            s.play = !s.play;
+            if s.play && (f.time >= f.duration || (!sequence && f.time + f.interval >= f.duration))
+            {
+                s.at = 0.;
+            }
+        }
+        Clip::Previous | Clip::Next => {
+            s.play = false;
+            s.step = if matches!(action, Clip::Previous) {
+                -1
+            } else {
+                1
+            };
+        }
+        Clip::Start => {
+            s.draft.start = Some(f.time);
+            s.draft.end = None;
+        }
+        Clip::End => {
+            s.play = false;
+            s.draft.end = Some(f.time);
+        }
+        Clip::Still => {
+            s.play = false;
+            s.draft.start = Some(f.time);
+            s.draft.end = Some(f.time);
+        }
+    }
+}
+pub(super) fn search_choices(s: &State, i: &Item, out: &mut commands::Choices) {
+    if s.frame.as_ref().is_some_and(|f| f.duration > 0.) {
+        let sequence = text(i, "type") == "sequence";
+        for (label, action) in clip_actions(s.play) {
+            out.selected(&format!("資料　{label}"), "動画 clip", move |d| {
+                clip_action(&mut d.state.references, action, sequence)
+            });
+        }
+    }
+
+    for (free, label) in OUTLINES {
+        out.selected(label, "資料 範囲", move |d| {
+            d.state.references.free = free
+        });
+    }
+    if s.compare == 2 {
+        out.selected("資料を隠す", "overlay", |d| {
+            let s = &mut d.state.references;
+            s.hide_overlay = !s.hide_overlay;
+        });
+        out.edit("資料の濃さ", "opacity", |d, ui, focus| {
+            ui.label("濃さ");
+            let r = ui.add(
+                DragValue::new(d.state.references.opacity.get_or_insert(135))
+                    .range(0..=255)
+                    .update_while_editing(false),
+            );
+            if focus {
+                r.request_focus()
+            }
+        });
+    }
+}
+pub(super) fn record_label(d: &Doc, s: &State) -> Option<&'static str> {
+    let changed = s
+        .draft
+        .source
+        .and_then(|id| d.editor.project().item(id).ok())
+        .is_some_and(|n| {
+            let original = Draft::from_note(n);
+            original.points != s.draft.points
+                || original.start != s.draft.start
+                || original.end != s.draft.end
+        });
+    if s.retry_note {
+        Some("記録を再試行")
+    } else if changed && s.drag.is_none() {
+        Some("範囲を更新")
+    } else if s.study.showing_results() {
+        Some("測った値を残す")
+    } else if s.draft.source.is_none() {
+        Some(if s.draft.color.is_some() {
+            "色を残す"
+        } else if s.draft.start.is_some() {
+            "時間を残す"
+        } else {
+            "全体を残す"
+        })
+    } else {
+        None
+    }
+}
+pub(super) fn record_note(d: &mut Doc, s: &mut State, i: &Item) {
+    let whole = s.draft == Draft::default() && !s.study.showing_results();
+    let measured = s.study.showing_results();
+    save(d, s, i, measured);
+    if whole && !s.retry_note {
+        s.draft = Draft::default();
+    }
+}
 pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui, below: bool) {
     media::update(d, s, i, ui);
     let mut record = false;
@@ -43,7 +172,7 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui, below: boo
                 "四角で囲む"
             },
             |ui| {
-                for (free, label) in [(false, "四角で囲む"), (true, "自由に囲む")] {
+                for (free, label) in OUTLINES {
                     if ui.choose(&mut s.free, free, label).clicked() {
                         ui.close();
                     }
@@ -57,33 +186,7 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui, below: boo
         if !s.writing {
             s.cancel_composition();
         }
-        let changed = s
-            .draft
-            .source
-            .and_then(|id| d.editor.project().item(id).ok())
-            .is_some_and(|n| {
-                let original = Draft::from_note(n);
-                original.points != s.draft.points
-                    || original.start != s.draft.start
-                    || original.end != s.draft.end
-            });
-        let label = if s.retry_note {
-            Some("記録を再試行")
-        } else if changed && s.drag.is_none() {
-            Some("範囲を更新")
-        } else if s.study.showing_results() {
-            Some("測った値を残す")
-        } else if s.draft.source.is_none() {
-            Some(if s.draft.color.is_some() {
-                "色を残す"
-            } else if s.draft.start.is_some() {
-                "時間を残す"
-            } else {
-                "全体を残す"
-            })
-        } else {
-            None
-        };
+        let label = record_label(d, s);
         if let Some(label) = label {
             let button = ui.button(label);
             #[cfg(feature = "replay")]
@@ -111,12 +214,7 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui, below: boo
     study::controls(d, s, i, ui);
     // コマや範囲の変更で古くなった測定値を除いてから記録する。
     if record && s.composing.is_none() {
-        let whole = s.draft == Draft::default() && !s.study.showing_results();
-        let measured = s.study.showing_results();
-        save(d, s, i, measured);
-        if whole && !s.retry_note {
-            s.draft = Draft::default();
-        }
+        record_note(d, s, i);
     }
     let Some(f) = &s.frame else {
         if s.request.is_some() {
@@ -284,40 +382,21 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui, below: boo
         }
     }
     if f.duration > 0. {
+        let mut picked = None;
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .button(if s.play { "一時停止" } else { "再生" })
-                .clicked()
-            {
-                s.play = !s.play;
-                if s.play
-                    && (f.time >= f.duration
-                        || (text(i, "type") != "sequence" && f.time + f.interval >= f.duration))
-                {
-                    s.at = 0.;
+            for (label, action) in clip_actions(s.play) {
+                if matches!(action, Clip::Start) {
+                    ui.label(format!("{:.3} 秒", f.time));
                 }
-            }
-            for (label, step) in [("前のコマ", -1), ("次のコマ", 1)] {
                 if ui.button(label).clicked() {
-                    s.play = false;
-                    s.step = step;
+                    picked = Some(action);
                 }
-            }
-            ui.label(format!("{:.3} 秒", f.time));
-            if ui.button("ここから").clicked() {
-                s.draft.start = Some(f.time);
-                s.draft.end = None
-            }
-            if ui.button("ここまで").clicked() {
-                s.play = false;
-                s.draft.end = Some(f.time)
-            }
-            if ui.button("この瞬間").clicked() {
-                s.play = false;
-                s.draft.start = Some(f.time);
-                s.draft.end = Some(f.time)
             }
         });
+        if let Some(action) = picked {
+            clip_action(s, action, text(i, "type") == "sequence");
+        }
+        let Some(f) = &s.frame else { return };
         let (line, t) = ui.allocate_exact_size(
             vec2(
                 ui.available_width(),

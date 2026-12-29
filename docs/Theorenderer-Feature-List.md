@@ -2,9 +2,11 @@
 
 開発版の画面から使える範囲を示す。番号は[全体計画](Theorenderer-Full-Plan.md)と各課題からたどるためのもの。試験の範囲は[受け入れ項目](../tests/ACCEPTANCE.md)を参照。
 
-「出来る」は画面から操作できる範囲。「一部」は残る操作や検証を併記した。「まだ」は目的の操作に入口がない。試験欄は関連する試験の所在で、各行の全条件の合格を示さない。[検証記録](../tests/VALIDATION.md)で実測と未検証の範囲を確認できる。
+残っている項目だけは[残っていること](Theorenderer-Remaining.md)にまとめた。
 
-[資料の曲](Theorenderer-Guide.md#曲から浮かんだ画を残す)は区間を繰り返し聴きながら描ける。前の絵に戻りたいときは[前の形](../README.md#今の状態)から探せる。
+「出来る」は画面から使え、作品に加えた変更が保存と書き出しに反映される範囲。資料・表示・履歴は制作の補助で、絵に含めない。「一部」は残る操作や検証を併記した。「まだ」は目的の操作に入口がない。試験欄は確認する箇所を示す。実装の判定と試験の合否は分けている。とくに26・31・41・44・47・83〜86・93・94・100・102は、現行版での一連の操作の合否を未確認。[検証記録](../tests/VALIDATION.md)で実測と未検証の範囲を確認できる。
+
+[資料の曲](Theorenderer-Guide.md#曲から浮かんだ画を残す)は区間を繰り返し聴きながら描ける。前の絵に戻りたいときは[前の形](Theorenderer-Guide.md#絵を見ながら案を頼む)から探せる。
 
 | 番号 | 作る人がしたいこと | 今できる範囲 | 入口 | 確認に使う試験 |
 |---:|---|---|---|---|
@@ -33,12 +35,12 @@
 | 23 | 線を一本ずつ消す | 出来る | 筆・消しゴム | [描画](../crates/app/src/ui/tests/drawing.rs) |
 | 24 | 線の一部を消す | 出来る | 筆・消しゴム | [描画](../crates/app/src/ui/tests/drawing.rs) |
 | 25 | 下地を傷めず隠す | 出来る | 筆・消しゴム | [描画](../crates/app/src/ui/tests/drawing.rs) |
-| 26 | 動く部品に描き足す | 出来る。曲がる面にも線が付いて動く。描いた線の点を後から動かすのは残る。 | レイヤー・加筆 | [描画](../crates/app/src/ui/tests/drawing.rs) |
+| 26 | 動く物に筆で描き、線を後から曲げる | 出来る。面に沿って点や取っ手を動かし、線の一部を消せる | 物に描く・選択 | [moving_cloth_draw_erase_undo_reopen_and_export](../crates/app/src/ui/tests/drawing.rs) |
 | 27 | よく使う筆を呼び戻す | 出来る | 筆・色 | [描画](../crates/app/src/ui/tests/drawing.rs) |
 | 28 | 色を選び絵から拾う | 出来る | 筆・色 | [描画](../crates/app/src/ui/tests/drawing.rs) |
 | 29 | 図形を置き直す | 出来る | 描画道具・レイヤー | [描画](../crates/app/src/ui/tests/drawing.rs) |
 | 30 | 文字を重ねる | 出来る | 描画道具・レイヤー | [描画](../crates/app/src/ui/tests/drawing.rs) |
-| 31 | 写真を絵に使う | 出来る | 描画道具・レイヤー | [描画](../crates/app/src/ui/tests/drawing.rs) |
+| 31 | 写真や連番を作品に置く | 出来る。連番の長さを変え、一コマだけ取り出して描き直せる | 絵へドロップ・層の右クリック | [transparent_sequence_gap_retime_repaint_save_and_export](../crates/app/src/ui/tests/sequence.rs) |
 | 32 | 描く層と重ね順を決める | 出来る | 描画道具・レイヤー | [描画](../crates/app/src/ui/tests/drawing.rs) |
 | 33 | 同じ絵を少しずらして使う | 出来る | 描画道具・レイヤー | [描画](../crates/app/src/ui/tests/drawing.rs) |
 | 34 | 細部を見て全体に戻す | 出来る | 作品の表示・取り消し | [基本操作](../crates/app/src/ui/tests/p0.rs) |
@@ -48,13 +50,13 @@
 | 38 | 複数の物を動かす | 出来る | 時間の帯 | [動き](../crates/app/src/ui/tests/motion.rs) |
 | 39 | 動き全体をずらす | 出来る | 時間の帯 | [動き](../crates/app/src/ui/tests/motion.rs) |
 | 40 | 水門を周期で動かす | 出来る | 計算 | [配線](../crates/app/src/ui/tests/nodes.rs) |
-| 41 | 資料と絵を並べて色を使う | 出来る | 資料 | [資料](../crates/app/src/ui/tests/references.rs) |
+| 41 | 資料を見ながら描き、色を拾う | 出来る。高さが足りないときは資料を絵に重ね、移動・拡縮できる。資料は出力に入らない | [資料と作品](Theorenderer-UX.md#資料を見ながら描く) | [references_three_cels_sampling_and_export_png](../crates/app/src/ui/tests/references.rs) |
 | 42 | 好きな箇所を何度も残す | 出来る | 資料 | [資料](../crates/app/src/ui/tests/references.rs) |
 | 43 | 記録から元の資料に戻る | 出来る | 資料 | [資料](../crates/app/src/ui/tests/references.rs) |
-| 44 | 本編を守り部分採用する | 出来る | 案を比べる | [比較](../crates/app/src/ui/tests/compare.rs) |
+| 44 | 案の一部を採り、採る前の手直しに戻る | 出来る。採用前の絵を開き直した後も選べる | 案を比べる・前の形の「採用前」 | [compare_flow](../crates/app/src/ui/tests/compare.rs)・[adopting_after_a_manual_edit_can_restore_that_edit_after_reopening](../crates/app/src/ui/tests/past.rs) |
 | 45 | 送る情報を先に見る | 出来る | AIに頼む | [依頼と採用](../tests/ACCEPTANCE.md#f6送る物を選び返事の一部を残す) |
 | 46 | 提案の中身を確かめて使う | 出来る | AIに頼む | [依頼と採用](../tests/ACCEPTANCE.md#f6送る物を選び返事の一部を残す) |
-| 47 | 昨日の作品を見つける | 出来る | 作品一覧・作業画面 | [基本操作](../crates/app/src/ui/tests/p0.rs) |
+| 47 | 前の作品を探し、写しで試す | 出来る。名前で絞って複製できる。実機のごみ箱は別途確認 | 作品一覧・… | [gallery_before_and_after](../crates/app/src/ui/tests/works_ui.rs) |
 | 48 | 新作を作るか既存作品を開く | 出来る | 作品一覧・作業画面 | [基本操作](../crates/app/src/ui/tests/p0.rs) |
 | 49 | 作業中の場所に戻る | 出来る | 作品一覧・作業画面 | [基本操作](../crates/app/src/ui/tests/p0.rs) |
 | 50 | 欄を動かし広さを変える | 出来る | 作品一覧・作業画面 | [基本操作](../crates/app/src/ui/tests/p0.rs) |
@@ -90,29 +92,29 @@
 | 80 | 粗い背景に鮮明な文字を置く | 出来る | 描画道具・レイヤー | [描画](../crates/app/src/ui/tests/drawing.rs) |
 | 81 | 一瞬だけ別の絵にする | 出来る | 描画道具・レイヤー | [描画](../crates/app/src/ui/tests/drawing.rs) |
 | 82 | 立体の前後に絵を重ねる | 出来る | 描画道具・レイヤー | [描画](../crates/app/src/ui/tests/drawing.rs) |
-| 83 | 縦の題字を組み、読みを添える | 出来る。文字を選んでふりがなを付ける | 文字の設定 | [描画](../crates/app/src/ui/tests/drawing.rs) |
-| 84 | PSDを層ごとに開く | 出来る。組と層を保ったまま開き、動きを残して読み直せる。 | 画像を配置・作品一覧 | [PSD](../crates/app/src/ui/tests/psd.rs) |
-| 85 | 画面表示を組み立てる | 一部。組の並びと付く所を決め、ほかの比率を試せる。ゲージなどの既製の部品は残る。 | 設定・作品の大きさ | [配置](../crates/app/src/ui/tests/fitting.rs) |
-| 86 | 目印を立体に追従させる | 一部。立体に輪の目印を付けられる。空間内の板は残る。 | レイヤー | [描画](../crates/app/src/ui/tests/drawing.rs) |
+| 83 | 縦の題字を組み、選んだ語だけ整える | 出来る。部分ごとに書体や色を変え、ふりがなを付けられる | 文字・縦書き・範囲選択 | [vertical_title_keeps_the_selected_word_through_insertion_move_and_export](../crates/app/src/ui/tests/drawing.rs) |
+| 84 | PSDの層を動かし、原画の修正を取り込む | 出来る。位置とキーを残して読み直せる。[一枚にまとめる場合と色の制限](Theorenderer-Drawing.md#別のソフトで描いた絵を層ごとに動かす)がある | 画像を配置・層の右クリック「読み直す」 | [drop_move_reload_and_export_psd](../crates/app/src/ui/tests/psd.rs) |
+| 85 | 画面表示を組み立てる | 一部。組の並びと画面に留める位置を決め、ほかの比率を試せる。ゲージなどの既製の部品は残る。 | 設定・作品の大きさ | [portrait_reveals_a_long_title_before_exporting_the_corrected_picture](../crates/app/src/ui/tests/fitting.rs) |
+| 86 | 絵や文字を立体に追従させる | 出来る。絵、文字、目印を物の上の点に付け、画面を向く、視点を向く、板から選べる。物の後ろに隠すこともできる | 層の行の右クリック・選択 | [draw_on_blank_attach_to_ball_release_undo_and_export](../crates/app/src/ui/tests/drawing.rs) |
 | 87 | 状態や登場物を入れ替えて試写する | 一部。案を切り替えて見比べられる。状態と登場物を組み替える試写は残る。 | レイヤー | [描画](../crates/app/src/ui/tests/drawing.rs) |
 | 88 | 時間の範囲と速さを決める | 出来る | 時間の帯 | [動き](../crates/app/src/ui/tests/motion.rs) |
 | 89 | 動く道筋を絵の上で直す | 出来る | 時間の帯 | [動き](../crates/app/src/ui/tests/motion.rs) |
 | 90 | 光や色、表示にも動きを付ける | 出来る | 時間の帯 | [動き](../crates/app/src/ui/tests/motion.rs) |
 | 91 | 止まる瞬間をまとめてずらす | 出来る | 時間の帯 | [動き](../crates/app/src/ui/tests/motion.rs) |
 | 92 | 揺れと追従を残して手直しする | 一部。波による変化とキーを使える。追従を保ったまま補正する全手順は未確認。 | 時間の帯 | [動き](../crates/app/src/ui/tests/motion.rs) |
-| 93 | 外で作った動きを重ねる | 一部。GLBの動きを選んで再生・停止できる。複数の動きの合成は残る。 | 時間の帯 | [動き](../crates/app/src/ui/tests/motion.rs) |
-| 94 | 飛沫や火花を散らす | 出来る | 追加・設定 | [時刻移動と出力](../crates/render/src/sparks.rs) |
+| 93 | 歩きながら腕を振る | 出来る。GLBの動きをつなぎ、選んだ部位に重ねて強さを変えられる。骨格差の補正はない | 立体の動き一覧・時間欄の上下段 | [walk_crossfade_and_wave_export](../crates/app/src/ui/scene.rs) |
+| 94 | 飛沫や火花を散らす | 出来る。点・線・囲み・立体の投影面から散らす。停止時と出力時は再生用の間引きをしない | レイヤー追加・粒の詳細 | [sparks_seek_and_export](../crates/render/src/sparks.rs) |
 | 95 | 用途を変えて同じ操作で組む | 出来る | 計算と配線 | [配線](../crates/app/src/ui/tests/nodes.rs) |
-| 96 | 同じ規則で形や文字を並べる | 一部。形を規則的に並べられる。文字列の配置は残る。 | 計算 | [配線](../crates/app/src/ui/tests/nodes.rs) |
+| 96 | 同じ規則で形や文字を並べる | 出来る。文字は一字・語・行ごとに、線・円・描いた線に沿わせて順に動かせる。 | 計算・文字の設定 | [配線](../crates/app/src/ui/tests/nodes.rs) |
 | 97 | 形状を計算で作る | 一部。既存の形の寸法を計算できる。任意の形状の生成は残る。 | 計算 | [配線](../crates/app/src/ui/tests/nodes.rs) |
 | 98 | 要素ごとに属性を変える | 一部。並べた物の位置や向きを計算できる。任意の属性の指定は残る。 | 計算 | [配線](../crates/app/src/ui/tests/nodes.rs) |
 | 99 | 生成した一本だけ直す | 出来る | 配置の計算 | [配線](../crates/app/src/ui/tests/nodes.rs) |
-| 100 | 揺れの一部を固定して元の動きと比べる | 出来る | 計算・時間の帯 | [固定後の再生と取り消し](../crates/core/src/eval/dynamics/range/tests.rs) |
+| 100 | 揺れの一部を固定して直す | 出来る。元の値を変えても区間内を保ち、キーに変えて直せる | 時間欄・帯の右クリック | [freeze_spring_edit_one_key_and_export](../crates/app/src/ui/tests/motion.rs) |
 | 101 | 処理の途中を調べる | 一部。式の入力と結果を見られる。配線の途中を自由に調べる操作は残る。 | 計算 | [配線](../crates/app/src/ui/tests/nodes.rs) |
-| 102 | 別の作品で計算を使い回す | 出来る | 計算・資料の棚 | [計算の棚](../crates/app/src/ui/tests/calculation_shelf.rs) |
-| 103 | 自分の関数を組み込む | 一部。式を作品に反映できる。手書きのHLSLは[試し描き](Theorenderer-Hand-HLSL.md)まで。 | 数式ノード → 今の絵で HLSL を試す | [配線](../crates/app/src/ui/tests/nodes.rs) |
-| 104 | 自作の式を材質や効果として保存する | まだ。手書きの関数は[試し描き](Theorenderer-Hand-HLSL.md)まで | なし | 未確認 |
-| 105 | 文字にも画面にも同じ効果を掛ける | 一部。文字、層、全画面を薄くできる。背後を読む効果の共用は残る。 | 計算 | [配線](../crates/app/src/ui/tests/nodes.rs) |
+| 102 | 別の作品に同じ動きを付ける | 出来る。計算とキーを棚に残し、別の物で試して速さを直せる | 棚に入れる・資料の棚 | [change_swing_speed_in_another_picture_and_export](../crates/app/src/ui/tests/calculation_shelf.rs) |
+| 103 | 自分の関数を組み込む | 一部。手書きの関数の反映と誤りの表示は動作確認待ち | 数式ノード → 今の絵で HLSL を試す | [式の編集](../crates/app/src/ui/nodes/hand.rs) |
+| 104 | 自作の式を材質や効果として保存する | 一部。棚への保存と材質・効果への適用は動作確認待ち | [棚の式](Theorenderer-Hand-HLSL.md) | [保存と書き出し](../crates/app/src/ui/tests/calculation_shelf.rs) |
+| 105 | 文字にも画面にも同じ効果を掛ける | 出来る。文字や線の形を窓にして後ろの絵を変え、同じ効果を別の層へ貼れる。[操作](#層の形から後ろの絵を変える) | 効果 | [効果](../crates/app/src/ui/scene.rs) |
 | 106 | 資料の出所と原本を保つ | 出来る | 資料 | [資料](../crates/app/src/ui/tests/references.rs) |
 | 107 | 動画の気になる瞬間を残す | 出来る | 資料 | [資料](../crates/app/src/ui/tests/references.rs) |
 | 108 | 好きな範囲と前後関係を囲む | 出来る | 資料 | [資料](../crates/app/src/ui/tests/references.rs) |
@@ -124,7 +126,7 @@
 | 114 | 先に自分の言葉で理由を残す | 出来る | 資料 | [資料](../crates/app/src/ui/tests/references.rs) |
 | 115 | 好きな一要素を別案で試す | 出来る | 資料 | [資料](../crates/app/src/ui/tests/references.rs) |
 | 116 | 別の制作ソフトの工程を完成画面から復元する | まだ。資料と作品を並べて見るところまで | なし | 未確認 |
-| 117 | 普段の会話から今の選択を直す | 一部。許可した範囲を読み案を置ける。制作画面から接続中の会話への直接送信は未対応 | いつものAIソフトをつなぐ | [接続範囲](../tests/ACCEPTANCE.md) |
+| 117 | 普段の会話から今の選択を直す | 一部。許可した範囲を読み案を置ける。制作画面から接続中の会話への直接送信は未対応 | 外部AIの接続設定 | [接続範囲](../tests/ACCEPTANCE.md) |
 | 118 | 頼める範囲と反映の許可を決める | 出来る | AIに頼む | [依頼と採用](../tests/ACCEPTANCE.md#f6送る物を選び返事の一部を残す) |
 | 119 | 待ちながら手を動かす | 出来る | AIに頼む | [依頼と採用](../tests/ACCEPTANCE.md#f6送る物を選び返事の一部を残す) |
 | 120 | 別の案の良い所を組み合わせる | 出来る | 案を比べる | [比較](../crates/app/src/ui/tests/compare.rs) |
@@ -140,3 +142,11 @@
 | 130 | 動画を渡す | 出来る | 書き出し | [動画の再読込](../crates/media/src/encode.rs) |
 | 131 | 大きな絵を動かしながら見る | 一部。差分を描き直す。大きな作品での再生速度は環境別の確認が残る | 再生 | 未確認 |
 | 132 | 各OSで単体で絵を作る | 一部。配布版ごとの起動と操作の確認範囲は[今の状態](../README.md#今の状態)を参照 | 作品一覧 | [OS別](../tests/ACCEPTANCE.md) |
+
+## 層の形から後ろの絵を変える
+
+文字や線の輪郭を残したまま、下の絵がどう見えるかを比べたい。層を選び「効果」を開き、「後ろをぼかす」「後ろをゆがめる」「後ろを二色にする」の一つを押す。元の塗りは窓の形に使う。効果を隠すと元の塗りに戻る。絵全体と立体の物にはこの三つを出さない。
+
+[Sketch](https://www.sketch.com/docs/components-and-styles/styling/effects/layer-and-background/) は効果の追加と背景ぼかしの選択の二手。塗りを透かし、効果の印から強さを開く。[Adobe XD](https://helpx.adobe.com/id_en/xd/desktop/design/masking-and-effects/background-blur.html) は背景ぼかしを選び、量、明るさ、不透明度を調整する。比較した説明では共通の初期数値を確認できない。ここでは層の選択後に二手で塗りを窓にし、既存の効果と同じ強さ100%から始める。強さの横でキーを付け、右クリックで計算を選ぶ。
+
+レイヤーの右クリックで「効果を写す」「効果を貼る」。同じ種類があるときは貼り先の値を残す。「薄くする」は従来と同じく初期値50%で、層の不透明度または最後の合成に反映する。背後の効果だけを重ねた場合は、変わったタイルを囲む範囲と周囲を計算し直す。ほかの画像効果や組の合成などで範囲を限定できないときは全体を描き直す。動作、旧作品の画素、筆の速度、二つの画面幅は未検証。

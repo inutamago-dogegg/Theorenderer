@@ -2,13 +2,14 @@ use super::*;
 use eframe::egui;
 
 mod sheet;
+const SEND: egui::KeyboardShortcut = egui::KeyboardShortcut::new(Modifiers::COMMAND, Key::Enter);
 const PREVIEW_FAILED: &str = "絵の準備に失敗しました。";
-type Shot = (Vec<u8>, ColorImage, String);
+type Shot = (Vec<u8>, ColorImage, Vec<f64>);
 #[derive(Default)]
 pub(super) struct Preview {
     key: Option<(u64, Object, f64, BTreeSet<Object>)>,
     loading: Option<Receiver<Result<Shot, &'static str>>>,
-    ready: Option<(Vec<u8>, TextureHandle, String)>,
+    ready: Option<(Vec<u8>, TextureHandle, Vec<f64>)>,
     attach: bool,
     error: Option<&'static str>,
     motion: bool,
@@ -29,7 +30,7 @@ fn reference_shot(pixels: &image::RgbaImage) -> Option<Shot> {
         .write_image(&pixels, w, h, image::ExtendedColorType::Rgba8)
         .ok()?;
     let im = ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &pixels);
-    Some((png, im, String::new()))
+    Some((png, im, Vec::new()))
 }
 
 fn render_shot(p: &Project) -> Option<Shot> {
@@ -40,17 +41,17 @@ fn render_shot(p: &Project) -> Option<Shot> {
     let mut buf = vec![0; reader.output_buffer_size()?];
     let info = reader.next_frame(&mut buf).ok()?;
     let im = ColorImage::from_rgba_unmultiplied([info.width as usize, info.height as usize], &buf);
-    Some((bytes, im, String::new()))
+    Some((bytes, im, Vec::new()))
 }
 #[cfg(test)]
 #[test]
 fn confirmed_frame_is_reencoded_without_original_metadata() {
     let mut pixels = image::RgbaImage::from_pixel(8, 8, image::Rgba([15, 127, 33, 255]));
     pixels.put_pixel(0, 0, image::Rgba([255, 16, 76, 0]));
-    let (png, preview, caption) = reference_shot(&pixels).unwrap();
+    let (png, preview, frames) = reference_shot(&pixels).unwrap();
     pixels.put_pixel(0, 0, image::Rgba([0; 4]));
     assert_eq!(preview.resolution(), [8, 8]);
-    assert!(caption.is_empty());
+    assert!(frames.is_empty());
     assert_eq!(image::load_from_memory(&png).unwrap().into_rgba8(), pixels);
     let mut rest = &png[8..];
     while !rest.is_empty() {
@@ -64,6 +65,7 @@ fn confirmed_frame_is_reencoded_without_original_metadata() {
 pub(super) fn save_thumbnail(project: Project, path: PathBuf) -> Receiver<()> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
+        theo_core::priority::background();
         if let Some((_, image, _)) = render_shot(&project) {
             let (w, h) = (image.width(), image.height());
             let scale = (240.0 / w as f32).min(150.0 / h as f32);
@@ -135,10 +137,15 @@ impl Preview {
 
     pub(super) fn request_words(&self, words: &str) -> String {
         if self.attach
-            && let Some((_, _, caption)) = &self.ready
-            && !caption.is_empty()
+            && let Some((_, _, frames)) = &self.ready
+            && !frames.is_empty()
         {
-            return format!("{words}\n{caption}");
+            let times = frames
+                .iter()
+                .map(|t| format!("{t:.3}"))
+                .collect::<Vec<_>>()
+                .join("、");
+            return format!("{words}\n左上から順に{times}秒");
         }
         words.to_owned()
     }
@@ -189,25 +196,55 @@ impl Preview {
                     just_loaded = true;
                     let result = result.unwrap_or(Err(PREVIEW_FAILED));
                     self.error = result.as_ref().err().copied();
-                    self.ready = result.ok().map(|(png, im, caption)| {
+                    self.ready = result.ok().map(|(png, im, frames)| {
                         (
                             png,
                             ui.ctx().load_texture("送る絵", im, TextureOptions::LINEAR),
-                            caption,
+                            frames,
                         )
                     });
                 }
             }
         }
-        if let Some((_, texture, caption)) = &self.ready {
-            let preview = ui.add(
-                Image::new(texture)
-                    .max_width(ui.available_width())
-                    .max_height(92.),
-            );
-            if !caption.is_empty() {
-                ui.label(caption);
-            }
+        if let Some((_, texture, frames)) = &self.ready {
+            let preview = if !frames.is_empty() {
+                let cols = if frames.len() <= 4 { 2 } else { 3 };
+                let rows = frames.len().div_ceil(cols);
+                let size = texture.resolution_vec2();
+                let step = vec2((size.x + 4.) / cols as f32, (size.y + 4.) / rows as f32);
+                let tile = step - vec2(4., 4.);
+                let width = (ui.available_width()
+                    - (cols - 1) as f32 * ui.spacing().item_spacing.x)
+                    / cols as f32;
+                let scale = (width / tile.x).min(92. / rows as f32 / tile.y);
+                ui.vertical(|ui| {
+                    for (row, times) in frames.chunks(cols).enumerate() {
+                        ui.horizontal_top(|ui| {
+                            for (col, t) in times.iter().enumerate() {
+                                let origin = vec2(col as f32 * step.x, row as f32 * step.y);
+                                let uv = Rect::from_min_max(
+                                    (origin / size).to_pos2(),
+                                    ((origin + tile) / size).to_pos2(),
+                                );
+                                ui.vertical(|ui| {
+                                    ui.set_width(width);
+                                    ui.add(
+                                        Image::new(texture).uv(uv).fit_to_exact_size(tile * scale),
+                                    );
+                                    ui.label(format!("{t:.3}秒"));
+                                });
+                            }
+                        });
+                    }
+                })
+                .response
+            } else {
+                ui.add(
+                    Image::new(texture)
+                        .max_width(ui.available_width())
+                        .max_height(92.),
+                )
+            };
             ui.checkbox(
                 &mut self.attach,
                 if self.reference.is_some() {
@@ -234,9 +271,9 @@ impl Preview {
                 ui.add_enabled(pixels.is_some(), Button::new("今の資料を確認する"))
                     .clicked()
             } else {
-                ui.button("今の絵を確認する").clicked()
+                ui.button("送る絵を確認").clicked()
             };
-            let motion = ui.button("動きの節目を並べる").clicked();
+            let motion = ui.button("キーの絵を確認する").clicked();
             if single || motion {
                 self.motion = motion;
                 let objects = motion.then(|| included.clone());
@@ -310,7 +347,8 @@ impl Ask {
             }))
         }
     }
-    fn words_input(&mut self, ui: &mut Ui) {
+    /// 頼み文の欄。Ctrl+Enterで送るよう押されたら真を返す。
+    fn words_input(&mut self, ui: &mut Ui) -> bool {
         let question = if self.thread.is_some() && self.mode == 2 {
             "もう少しどうしたい？"
         } else {
@@ -324,10 +362,15 @@ impl Ask {
                 }
             }
         });
+        let id = Id::unique("ask-words");
+        let send = self.job.is_none()
+            && !self.unsent.composing
+            && ui.memory(|m| m.has_focus(id))
+            && ui.input_mut(|i| i.consume_shortcut(&SEND));
         let input = ui
             .add(
                 TextEdit::multiline(&mut self.words)
-                    .id(Id::unique("ask-words"))
+                    .id(id)
                     .background_color(Color32::WHITE)
                     .frame(
                         Frame::new()
@@ -349,8 +392,37 @@ impl Ask {
         if input.changed() && !self.unsent.composing {
             self.keep_words();
         }
+        send
     }
 
+    pub(super) fn saved_reply(&mut self, d: &mut Doc) {
+        let Some((sent, path)) = &self.saved else {
+            return;
+        };
+        if let Some(request) = sent.request(d.editor.project()) {
+            self.pending = Some(Pending {
+                request: Arc::new(request),
+                automatic: false,
+                archive: path.clone(),
+            });
+            self.saved = None;
+            self.review(d);
+        } else {
+            self.message = "舞台か内容が変わりました。今の絵でもう一度頼んでください。".into();
+        }
+    }
+    pub(super) fn leave_reply(&mut self, discard: bool) {
+        self.pending = None;
+        if discard {
+            self.report = Default::default();
+        }
+        self.message.clear();
+    }
+    pub(super) fn use_reply(&mut self, d: &mut Doc) {
+        if self.save_paste() {
+            self.review(d);
+        }
+    }
     pub(super) fn form(&mut self, d: &mut Doc, ui: &mut Ui) {
         ui.set_width(ui.available_width().max(220.));
         if let Some(rx) = &self.pending_image {
@@ -361,7 +433,7 @@ impl Ask {
             }
         }
         if !self.target.is_empty() && (self.job.is_some() || self.latest.is_some()) {
-            ui.strong(format!("頼んだ所　{}", self.target));
+            ui.strong(format!("送った対象　{}", self.target));
         }
         if let Some(path) = &self.latest
             && let Some(texture) = thumbnail(ui, &mut self.thumbnails, path)
@@ -415,14 +487,12 @@ impl Ask {
         if !self.report.conflicts.is_empty() {
             self.conflicts(d, ui);
             if self.pending.is_some() && ui.button("変更を見送る").clicked() {
-                self.pending = None;
-                self.report = Default::default();
-                self.message.clear();
+                self.leave_reply(true);
             }
             return;
         }
         if self.pending.is_some() {
-            ui.label("返事を貼り付ける");
+            ui.label("AIの返事を貼り付ける");
             let answer = ui.add(
                 TextEdit::multiline(&mut self.answer)
                     .desired_width(f32::INFINITY)
@@ -434,34 +504,20 @@ impl Ask {
                 if ui
                     .add_enabled(
                         !self.answer.trim().is_empty(),
-                        Button::new("返事を案にする"),
+                        Button::new("返事から案を作る"),
                     )
                     .clicked()
-                    && self.save_paste()
                 {
-                    self.review(d);
+                    self.use_reply(d);
                 }
-                if ui.button("依頼に戻る").clicked() {
-                    self.pending = None;
-                    self.message.clear();
+                if ui.button("依頼文を編集").clicked() {
+                    self.leave_reply(false);
                 }
             });
             return;
         }
-        if let Some((sent, path)) = &self.saved
-            && ui.button("保存した返事を案にする").clicked()
-        {
-            if let Some(request) = sent.request(d.editor.project()) {
-                self.pending = Some(Pending {
-                    request: Arc::new(request),
-                    automatic: false,
-                    archive: path.clone(),
-                });
-                self.saved = None;
-                self.review(d);
-            } else {
-                self.message = "舞台か内容が変わりました。今の絵でもう一度頼んでください。".into();
-            }
+        if self.saved.is_some() && ui.button("保存した返事を案にする").clicked() {
+            self.saved_reply(d);
             return;
         }
         if !self.history.is_empty() {
@@ -513,7 +569,7 @@ impl Ask {
             if !ui.button("次の案を頼む").clicked() {
                 return;
             }
-            self.follow_up = true;
+            self.next_request();
         }
         if !self.history.is_empty() || !self.message.is_empty() {
             ui.separator();
@@ -533,17 +589,87 @@ impl Ask {
             &names
         };
         let options_name = if self.options {
-            "送るものを閉じる"
+            "送る物を閉じる"
         } else {
-            "送るものを選ぶ"
+            super::OPTIONS
         };
         ui.horizontal(|ui| {
-            let more = ui.button("…").accessible_name(options_name);
-            if more.on_hover_text(options_name).clicked() {
+            let more = ui.button("送る物").accessible_name(options_name);
+            let mut toggle = more.on_hover_text(options_name).clicked();
+            let included = self
+                .draft
+                .as_ref()
+                .filter(|c| {
+                    c.revision == d.revision
+                        && c.stage == p.selected_stage()
+                        && if self.whole {
+                            c.scope.is_empty()
+                        } else {
+                            !selection.is_empty()
+                                && selection.is_subset(&c.scope)
+                                && c.scope
+                                    .difference(&selection)
+                                    .all(|id| id.0 == Kind::Binding)
+                        }
+                })
+                .map_or(&selection, |c| &c.draft.included);
+            let items: Vec<_> = included
+                .iter()
+                .filter(|id| !self.omitted.contains(*id))
+                .map(|&id| name(p, id))
+                .collect();
+            let mut summary = items.join("、");
+            let use_target =
+                (self.whole && self.omitted.is_empty()) || (!self.whole && selection.is_empty());
+            if use_target {
+                summary = target.to_owned();
+            }
+            let font = TextStyle::Body.resolve(ui.style());
+            let compact = items.len() > 1
+                && !use_target
+                && ui
+                    .painter()
+                    .layout_no_wrap(summary.clone(), font, ui.visuals().text_color())
+                    .size()
+                    .x
+                    > ui.available_width();
+            if compact {
+                let count = format!("ほか{}つ", items.len() - 1);
+                let font = TextStyle::Button.resolve(ui.style());
+                let width = ui.available_width()
+                    - (ui
+                        .painter()
+                        .layout_no_wrap(count.clone(), font, ui.visuals().text_color())
+                        .size()
+                        .x
+                        + 2. * ui.spacing().button_padding.x
+                        + ui.spacing().item_spacing.x
+                        + 4.);
+                let caption = items[0].as_str();
+                toggle |= ui
+                    .add_sized(
+                        [width.max(1.), 22.],
+                        Label::new(caption)
+                            .truncate()
+                            .halign(Align::Min)
+                            .sense(Sense::click()),
+                    )
+                    .on_hover_text(caption)
+                    .clicked();
+                toggle |= ui.button(count).on_hover_text(options_name).clicked();
+            } else {
+                toggle |= ui
+                    .add(
+                        Label::new(summary.as_str())
+                            .truncate()
+                            .sense(Sense::click()),
+                    )
+                    .on_hover_text(summary.as_str())
+                    .clicked();
+            }
+            if toggle {
                 self.options = !self.options;
             }
-            ui.add(Label::new(RichText::new(target).strong()).truncate())
-                .on_hover_text(target);
         });
         // 資料や確認済みの添付画像と、作品の表示用テクスチャを混ぜない。
         if d.screen_id() == "canvas"
@@ -559,7 +685,7 @@ impl Ask {
                 self.options = true;
             }
         }
-        self.words_input(ui);
+        let by_key = self.words_input(ui);
         let missing =
             selection.is_empty() || (d.screen_id() == "scene" && d.state.selection.is_empty());
         let unavailable = !self.whole
@@ -586,11 +712,13 @@ impl Ask {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.add_enabled_ui(enabled, |ui| primary(ui, "Codex に頼む"))
                         .inner
+                        .on_hover_text(ui.ctx().format_shortcut(&SEND))
                         .clicked()
                 })
                 .inner
             })
-            .inner;
+            .inner
+            || by_key && enabled;
         let mut notes = p
             .items(Kind::Note)
             .filter_map(|note| {
@@ -649,16 +777,18 @@ impl Ask {
             });
         }
         if self.options {
-            if ui.button("いつものAIソフトをつなぐ").clicked() {
+            if ui.button("外部AIの接続設定").clicked() {
                 d.outside.open = true;
             }
             ui.horizontal_wrapped(|ui| {
-                ui.radio_value(&mut self.whole, false, "選んだ所");
-                ui.radio_value(&mut self.whole, true, "舞台全体");
+                for (v, name) in super::SCOPES {
+                    ui.radio_value(&mut self.whole, v, name);
+                }
             });
             ui.horizontal_wrapped(|ui| {
-                ui.radio_value(&mut self.automatic, false, "確かめてから採用");
-                ui.radio_value(&mut self.automatic, true, "自動で本編に採用");
+                for (v, name) in super::ADOPTION {
+                    ui.radio_value(&mut self.automatic, v, name);
+                }
             });
         } else if self.automatic {
             ui.strong("採用先　本編（自動）");
@@ -792,10 +922,11 @@ impl Ask {
         );
         if self.options {
             ui.horizontal_wrapped(|ui| {
-                ui.radio_value(&mut self.mode, 0, "今回だけ");
-                ui.radio_value(&mut self.mode, 1, "新しい会話");
+                ui.label("会話");
+                ui.radio_value(&mut self.mode, 0, super::THREADS[0]);
+                ui.radio_value(&mut self.mode, 1, super::THREADS[1]);
                 if self.thread.is_some() {
-                    ui.radio_value(&mut self.mode, 2, "前の続き");
+                    ui.radio_value(&mut self.mode, 2, super::THREADS[2]);
                 }
             });
         }
@@ -804,7 +935,7 @@ impl Ask {
         }
         if self.words.trim().is_empty() || draft.included.is_subset(&self.omitted) {
             if self.options {
-                ui.add_enabled(false, Button::new("普段の会話に渡す文をコピー"));
+                ui.add_enabled(false, Button::new("依頼文をコピー"));
             }
             return;
         }
@@ -844,8 +975,7 @@ impl Ask {
             });
         }
 
-        let copy = (self.options || !self.message.is_empty())
-            && ui.button("普段の会話に渡す文をコピー").clicked();
+        let copy = (self.options || self.manual_fallback) && ui.button("依頼文をコピー").clicked();
         if !send && !copy && prepared.is_none() {
             return;
         }
@@ -867,7 +997,8 @@ impl Ask {
                     self.send(provider);
                 }
             } else {
-                self.message = ai::Failure::Missing.message().into();
+                self.manual_fallback = true;
+                self.message = trouble(&ai::Failure::Missing);
             }
         } else if copy {
             let request = request.without_images();
@@ -878,7 +1009,7 @@ impl Ask {
             self.target = target;
             ui.ctx().copy_text(prompt);
             self.pending.as_mut().unwrap().automatic = false;
-            self.message = "コピーしました。".into();
+            self.message = "依頼文をコピーしました。".into();
         }
     }
     fn conflicts(&mut self, d: &mut Doc, ui: &mut Ui) {

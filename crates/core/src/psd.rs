@@ -506,8 +506,13 @@ fn decode(data: &[u8], stop: Arc<AtomicBool>) -> Result<Document> {
                         && flags & 2 == 0
                         && !mask.is_empty()
                     {
-                        let u = x as i64 + a.rect.x as i64 - bounds.x as i64;
-                        let v = y as i64 + a.rect.y as i64 - bounds.y as i64;
+                        let (dx, dy) = if flags & 1 == 0 {
+                            (a.rect.x, a.rect.y)
+                        } else {
+                            (0, 0)
+                        };
+                        let u = x as i64 + dx as i64 - bounds.x as i64;
+                        let v = y as i64 + dy as i64 - bounds.y as i64;
                         m = if (0..bounds.w as i64).contains(&u)
                             && (0..bounds.h as i64).contains(&v)
                         {

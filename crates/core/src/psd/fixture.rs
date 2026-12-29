@@ -14,12 +14,23 @@ fn tag(b: &mut Vec<u8>, key: &[u8], v: &[u8]) {
     block(b, v)
 }
 pub fn sample(mode: u16, red: u8, zip: impl Fn(u8) -> Vec<u8>) -> Vec<u8> {
+    masked(mode, red, zip, 0, false)
+}
+
+pub fn masked(
+    mode: u16,
+    red: u8,
+    zip: impl Fn(u8) -> Vec<u8>,
+    offset: u8,
+    relative: bool,
+) -> Vec<u8> {
     let mut b = b"8BPS".to_vec();
     word(&mut b, 1);
     b.extend([0; 6]);
     word(&mut b, 3);
-    num(&mut b, 1);
-    num(&mut b, 1);
+    let size = 1 + u32::from(offset);
+    num(&mut b, size);
+    num(&mut b, size);
     word(&mut b, 8);
     word(&mut b, 3);
     num(&mut b, 0);
@@ -28,7 +39,8 @@ pub fn sample(mode: u16, red: u8, zip: impl Fn(u8) -> Vec<u8>) -> Vec<u8> {
     let mut data = vec![];
     for (i, section) in [3u32, 0, 0, 1].into_iter().enumerate() {
         let side = u32::from(section == 0);
-        for v in [0, 0, side, side] {
+        let start = side * u32::from(offset);
+        for v in [start, start, start + side, start + side] {
             num(&mut info, v)
         }
         let channels: &[(i16, u8)] = match i {
@@ -53,8 +65,12 @@ pub fn sample(mode: u16, red: u8, zip: impl Fn(u8) -> Vec<u8>) -> Vec<u8> {
         let mut e = vec![];
         if i == 2 {
             let mut mask = vec![0; 20];
-            mask[11] = 1;
-            mask[15] = 1;
+            let origin = if relative { 0 } else { offset };
+            mask[3] = origin;
+            mask[7] = origin;
+            mask[11] = origin + 1;
+            mask[15] = origin + 1;
+            mask[17] = u8::from(relative);
             block(&mut e, &mask)
         } else {
             num(&mut e, 0)
@@ -82,6 +98,10 @@ pub fn sample(mode: u16, red: u8, zip: impl Fn(u8) -> Vec<u8>) -> Vec<u8> {
     block(&mut outer, &info);
     num(&mut outer, 0);
     block(&mut b, &outer);
-    b.extend([0, 0, 64, 0, 191]);
+    word(&mut b, 0);
+    for value in [64, 0, 191] {
+        b.extend(std::iter::repeat_n(0, (size * size - 1) as usize));
+        b.push(value);
+    }
     b
 }

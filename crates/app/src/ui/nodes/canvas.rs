@@ -85,7 +85,276 @@ fn sample(p: &Painter, r: Rect, s: &Spec) {
         p.add(Shape::line(points, Stroke::new(1.6, BLUE)));
     }
 }
+fn insert_spec(s: &mut State, ch: &mut Changes<'_>, f: &Frame, origin: Pos2, q: Search, sp: &Spec) {
+    let mut at = (q.at - origin) / s.zoom;
+    let mut base = if sp.0 == "constant" { 1. } else { 0. };
+    if let Some(start) = &q.start
+        && !start.out
+    {
+        at.x -= W;
+        at.y -= 42.;
+        if let Some(V::Number(v)) = f.values.get(&start.addr).map(|r| &r.value) {
+            base = *v
+        }
+    }
+    // すでに置いた計算は動かさず、空いている左側に新しい式を置く。
+    let size = vec2(W, 57. + sp.3.len() as f32 * 30.);
+    let mut occupied: Vec<_> = ch
+        .p
+        .items(K::Node)
+        .filter(|i| i.stage == Some(ch.stage) && purpose::of_node(i) == s.purpose)
+        .filter(
+            |i| !matches!(i.values.get("op"), Some(V::Choice(k)) if k == "array" || k == "adjust"),
+        )
+        .map(|i| Rect::from_min_size(pos(i), vec2(W, 57. + spec(i).3.len() as f32 * 30.)))
+        .collect();
+    occupied.sort_by(|a, b| b.min.x.total_cmp(&a.min.x));
+    for r in occupied {
+        if r.expand(12.)
+            .intersects(Rect::from_min_size(at.to_pos2(), size))
+        {
+            at.x = r.min.x - W - 36.;
+        }
+    }
+    let id = ch.add(sp.0, at.to_pos2(), base);
+    if matches!(sp.0, "color" | "gradient")
+        && let Some(start) = &q.start
+        && !start.out
+        && let Some(V::Color(c)) = f.values.get(&start.addr).map(|v| &v.value)
+    {
+        ch.ops.push(Op::Set(id.at("color"), V::Color(*c)));
+        if sp.0 == "gradient" {
+            ch.ops.push(Op::Set(id.at("ratio"), V::Number(0.)));
+        }
+    }
+    if let Some(a) = &q.start
+        && !a.out
+        && matches!(sp.0, "wave" | "noise")
+        && let Ok(field) = lookup(&a.addr)
+    {
+        if field.unit == "度" {
+            ch.ops.push(Op::Set(id.at("input"), V::Number(15.)))
+        }
+        if let Some((lo, hi)) = field.range {
+            let amp = ((hi - lo) * 0.1).min(1.);
+            ch.ops.push(Op::Set(id.at("input"), V::Number(amp)));
+            ch.ops.push(Op::Set(
+                id.at("offset"),
+                V::Number(base.clamp(lo + amp, hi - amp)),
+            ));
+        }
+    }
+    if sp.0 == "coordinate" {
+        if let Some(a) = &s.target
+            && matches!(a.0.0, K::Object | K::Light | K::Camera)
+        {
+            let axis = if a.1 == "position.y" {
+                "position.x"
+            } else {
+                "position.y"
+            };
+            ch.link(a.0.at(axis), id.at("input"));
+        } else {
+            ch.ops.push(Op::Set(id.at("input"), V::Number(base)));
+        }
+    }
+    if let Some(a) = &q.start {
+        if a.out {
+            ch.link(a.addr.clone(), id.at(input(sp, a.color).unwrap()))
+        } else {
+            ch.link(id.at("out"), a.addr.clone())
+        }
+    }
+    if sp.0 == "hlsl" {
+        s.editing = Some(id);
+    }
+    s.selected = Set::from([id]);
+}
+pub(super) fn available(sp: &Spec, p: &Project, s: &State) -> bool {
+    sp.0 != "base"
+        && (sp.0 != "coordinate"
+            || p.items(K::Object)
+                .any(|i| i.stage == Some(p.selected_stage()))
+            || s.target
+                .as_ref()
+                .is_some_and(|a| matches!(a.0.0, K::Object | K::Camera | K::Light)))
+}
+fn arrange(s: &State, ch: &mut Changes<'_>) {
+    for (j, id) in s.selected.iter().enumerate() {
+        move_to(ch, *id, pos2(j as f32 * (W + 36.), 0.))
+    }
+}
+fn frame_nodes(s: &State, ch: &mut Changes<'_>) {
+    let group = format!("まとめ {}", s.selected.first().unwrap().1);
+    for id in &s.selected {
+        ch.ops.push(Op::Set(id.at("note"), V::Text(group.clone())))
+    }
+}
+fn port_name(sp: &Spec, k: &str, a: &Addr, source: Option<&Addr>) -> &'static str {
+    match (sp.0, k) {
+        ("coordinate", "input") => source
+            .and_then(|from| lookup(from).ok())
+            .map_or("座標", |field| field.label),
+        ("spring", "input") => "目標",
+        ("flow", "input") => "速さ",
+        ("spring" | "flow", "offset") => "初めの位置",
+        ("wave", "input") => "振れ幅",
+        ("noise", "input") => "量",
+        ("cycle", "input") => "開き幅",
+        ("if", "ratio") => "条件",
+        (_, "input") => "値",
+        _ => lookup(a).unwrap().label,
+    }
+}
+fn port_editor(
+    ui: &mut Ui,
+    k: &str,
+    name: &str,
+    val: &mut V,
+    slot: Option<Rect>,
+) -> Option<Response> {
+    let number = |ui: &mut Ui, drag: DragValue<'_>| {
+        let widget = crate::ui::widgets::number(name, drag);
+        if let Some(rect) = slot {
+            ui.place(rect, widget)
+        } else {
+            ui.add(widget)
+        }
+    };
+    let response = match val {
+        V::Number(n) => {
+            let mut drag = DragValue::new(n).speed(if ui.input(|i| i.modifiers.shift) {
+                0.01
+            } else {
+                0.1
+            });
+            if k == "period" {
+                drag = drag.range(0.001..=1e6).suffix(" 秒");
+            }
+            number(ui, drag)
+        }
+        V::Int(n) => number(ui, DragValue::new(n)),
+        V::Color(c) => {
+            let mut rgba = c.map(|v| v as f32);
+            let response = if let Some(rect) = slot {
+                ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
+                    crate::ui::widgets::swatch(ui, name, &mut rgba)
+                })
+                .inner
+            } else {
+                crate::ui::widgets::swatch(ui, name, &mut rgba)
+            };
+            *c = rgba.map(f64::from);
+            response
+        }
+        _ => return None,
+    };
+
+    Some(response)
+}
+fn port_choices(s: &State, p: &Project, id: KeyId, out: &mut commands::Choices) {
+    let Ok(item) = p.item(id) else {
+        return;
+    };
+    let sp = spec(item);
+    let Some(frame) = s.cache.last() else {
+        return;
+    };
+    for &k in sp.3 {
+        let a = id.at(k);
+        let Some(current) = frame.values.get(&a) else {
+            continue;
+        };
+        let wire = edges(p).find(|(_, _, to)| **to == a);
+        let name = port_name(sp, k, &a, wire.map(|(_, from, _)| from));
+        if let Some((w, _, _)) = wire {
+            if Some(w) != s.selected_wire {
+                out.selected(
+                    &format!("{name}の線を外す"),
+                    "計算 入力",
+                    move |d| d.apply_ops(vec![Op::Remove(w)]),
+                );
+            }
+            continue;
+        }
+        if k == "clock" || !matches!(current.value, V::Number(_) | V::Int(_) | V::Color(_)) {
+            continue;
+        }
+        out.edit(
+            &format!("計算の入力　{name}"),
+            k,
+            move |d, ui, focus| {
+                if !d.state.nodes.selected.contains(&id)
+                    || edges(d.editor.project()).any(|(_, _, to)| to == &a)
+                {
+                    return;
+                }
+                let Some(current) = d.state.nodes.cache.last().and_then(|f| f.values.get(&a))
+                else {
+                    return;
+                };
+                let mut val = current.value.clone();
+                ui.label(name);
+                let Some(response) = port_editor(ui, k, name, &mut val, None) else {
+                    return;
+                };
+                if focus {
+                    response.request_focus();
+                }
+                if response.changed() {
+                    d.apply_ops(vec![Op::Set(a.clone(), val)]);
+                }
+            },
+        );
+    }
+}
+pub(super) fn choices(s: &State, p: &Project, out: &mut commands::Choices) {
+    if s.selected.len() > 1 {
+        out.selected("整列", "計算 align", |d| {
+            let p = d.editor.project();
+            let mut ch = Changes::new(p, p.selected_stage());
+            arrange(&d.state.nodes, &mut ch);
+            d.apply_ops(ch.ops);
+        });
+    }
+    if let Some(&id) = s.selected.first() {
+        if s.selected.len() == 1 {
+            port_choices(s, p, id, out);
+        }
+        out.selected("枠でまとめる", "計算 frame", |d| {
+            let p = d.editor.project();
+            let mut ch = Changes::new(p, p.selected_stage());
+            frame_nodes(&d.state.nodes, &mut ch);
+            d.apply_ops(ch.ops);
+        });
+        if s.selected.len() == 1 && p.item(id).is_ok_and(|i| spec(i).0 == "hlsl") {
+            out.selected("関数を書く", "shader hlsl", move |d| {
+                d.state.nodes.editing = Some(id)
+            });
+        }
+    }
+    if let Some(w) = s.selected_wire {
+        out.selected("線を外す", "計算 wire", move |d| {
+            d.apply_ops(vec![Op::Remove(w)])
+        });
+    }
+}
 fn search(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame, origin: Pos2) {
+    if let Some(sp) = s.quick_add.take() {
+        if available(sp, ch.p, s) {
+            let at = s.rect.map_or(origin, |r| r.center());
+            let q = Search {
+                at,
+                start: None,
+                text: String::new(),
+                index: 0,
+                focus: false,
+            };
+            s.search = None;
+            insert_spec(s, ch, f, origin, q, sp);
+        }
+        return;
+    }
     let Some(q) = &mut s.search else { return };
     let mut picked = None;
     let area = Area::new(Id::unique("nodes.find"))
@@ -176,85 +445,8 @@ fn search(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame, origin: P
         return;
     }
     if let Some(sp) = picked {
-        let mut at = (q.at - origin) / s.zoom;
-        let mut base = if sp.0 == "constant" { 1. } else { 0. };
-        if let Some(start) = &q.start
-            && !start.out
-        {
-            at.x -= W;
-            at.y -= 42.;
-            if let Some(V::Number(v)) = f.values.get(&start.addr).map(|r| &r.value) {
-                base = *v
-            }
-        }
-        // すでに置いた計算は動かさず、空いている左側に新しい式を置く。
-        let size = vec2(W, 57. + sp.3.len() as f32 * 30.);
-        let mut occupied: Vec<_> = ch.p.items(K::Node)
-            .filter(|i| i.stage == Some(ch.stage) && purpose::of_node(i) == s.purpose)
-            .filter(|i| !matches!(i.values.get("op"), Some(V::Choice(k)) if k == "array" || k == "adjust"))
-            .map(|i| Rect::from_min_size(pos(i), vec2(W, 57. + spec(i).3.len() as f32 * 30.)))
-            .collect();
-        occupied.sort_by(|a, b| b.min.x.total_cmp(&a.min.x));
-        for r in occupied {
-            if r.expand(12.)
-                .intersects(Rect::from_min_size(at.to_pos2(), size))
-            {
-                at.x = r.min.x - W - 36.;
-            }
-        }
-        let id = ch.add(sp.0, at.to_pos2(), base);
-        if matches!(sp.0, "color" | "gradient")
-            && let Some(start) = &q.start
-            && !start.out
-            && let Some(V::Color(c)) = f.values.get(&start.addr).map(|v| &v.value)
-        {
-            ch.ops.push(Op::Set(id.at("color"), V::Color(*c)));
-            if sp.0 == "gradient" {
-                ch.ops.push(Op::Set(id.at("ratio"), V::Number(0.)));
-            }
-        }
-        if let Some(a) = &q.start
-            && !a.out
-            && matches!(sp.0, "wave" | "noise")
-            && let Ok(field) = lookup(&a.addr)
-        {
-            if field.unit == "度" {
-                ch.ops.push(Op::Set(id.at("input"), V::Number(15.)))
-            }
-            if let Some((lo, hi)) = field.range {
-                let amp = ((hi - lo) * 0.1).min(1.);
-                ch.ops.push(Op::Set(id.at("input"), V::Number(amp)));
-                ch.ops.push(Op::Set(
-                    id.at("offset"),
-                    V::Number(base.clamp(lo + amp, hi - amp)),
-                ));
-            }
-        }
-        if sp.0 == "coordinate" {
-            if let Some(a) = &s.target
-                && matches!(a.0.0, K::Object | K::Light | K::Camera)
-            {
-                let axis = if a.1 == "position.y" {
-                    "position.x"
-                } else {
-                    "position.y"
-                };
-                ch.link(a.0.at(axis), id.at("input"));
-            } else {
-                ch.ops.push(Op::Set(id.at("input"), V::Number(base)));
-            }
-        }
-        if let Some(a) = &q.start {
-            if a.out {
-                ch.link(a.addr.clone(), id.at(input(sp, a.color).unwrap()))
-            } else {
-                ch.link(id.at("out"), a.addr.clone())
-            }
-        }
-        if sp.0 == "hlsl" {
-            s.editing = Some(id);
-        }
-        s.selected = Set::from([id]);
+        let q = s.search.take().unwrap();
+        insert_spec(s, ch, f, origin, q, sp);
         s.search = None;
         s.fit = true;
     } else if area.response.clicked_elsewhere() {
@@ -395,9 +587,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
             s.fit = true
         }
         if s.selected.len() > 1 && ui.button("整列").clicked() {
-            for (j, id) in s.selected.iter().enumerate() {
-                move_to(ch, *id, pos2(j as f32 * (W + 36.), 0.))
-            }
+            arrange(s, ch);
         }
         if s.selected.len() == 1
             && let Some(&id) = s.selected.first()
@@ -449,10 +639,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
         }
         if !s.selected.is_empty() {
             if ui.button("枠でまとめる").clicked() {
-                let group = format!("まとめ {}", s.selected.first().unwrap().1);
-                for id in &s.selected {
-                    ch.ops.push(Op::Set(id.at("note"), V::Text(group.clone())))
-                }
+                frame_nodes(s, ch);
             }
             if ui
                 .button("複製")
@@ -717,21 +904,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
             let a = id.at(k);
             let point = r.min + vec2(12., 44. + 30. * j as f32) * z;
             let Some(v) = f.values.get(&a) else { continue };
-            let name = match (sp.0, k) {
-                ("coordinate", "input") => wires
-                    .get(&a)
-                    .and_then(|(_, from)| lookup(from).ok())
-                    .map_or("座標", |field| field.label),
-                ("spring", "input") => "目標",
-                ("flow", "input") => "速さ",
-                ("spring" | "flow", "offset") => "初めの位置",
-                ("wave", "input") => "振れ幅",
-                ("noise", "input") => "量",
-                ("cycle", "input") => "開き幅",
-                ("if", "ratio") => "条件",
-                (_, "input") => "値",
-                _ => lookup(&a).unwrap().label,
-            };
+            let name = port_name(sp, k, &a, wires.get(&a).map(|(_, from)| from));
             label(&p, point, name, z);
             let at = point + vec2(88., 0.) * z;
             if k == "clock" && !wires.contains_key(&a) {
@@ -748,30 +921,8 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
             }
             ui.push_id(&a, |ui| {
                 let mut val = v.value.clone();
-                let changed = match &mut val {
-                    V::Number(n) => {
-                        let mut drag = DragValue::new(n).speed(if mods.shift { 0.01 } else { 0.1 });
-                        if k == "period" {
-                            drag = drag.range(0.001..=1e6).suffix(" 秒")
-                        }
-                        ui.place(slot, crate::ui::widgets::number(name, drag))
-                            .changed()
-                    }
-                    V::Int(n) => ui
-                        .place(slot, crate::ui::widgets::number(name, DragValue::new(n)))
-                        .changed(),
-                    V::Color(c) => {
-                        let mut rgba = c.map(|n| n as f32);
-                        let changed = ui
-                            .scope_builder(UiBuilder::new().max_rect(slot), |ui| {
-                                ui.color_edit_button_rgba_unmultiplied(&mut rgba).changed()
-                            })
-                            .inner;
-                        *c = rgba.map(f64::from);
-                        changed
-                    }
-                    _ => false,
-                };
+                let changed =
+                    port_editor(ui, k, name, &mut val, Some(slot)).is_some_and(|r| r.changed());
                 if changed {
                     ch.ops.push(Op::Set(a.clone(), val))
                 }

@@ -58,6 +58,10 @@ fn import(d: &mut Doc, path: PathBuf) {
             );
         }
         Some(incoming::Kind::Image | incoming::Kind::Video) => {
+            if !d.state.references.pending.is_empty() {
+                d.state.references.queue.push_back(path);
+                return;
+            }
             let ty = if matches!(input.kind(), Some(incoming::Kind::Video)) {
                 "video"
             } else {

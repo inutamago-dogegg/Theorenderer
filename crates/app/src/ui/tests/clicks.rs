@@ -27,7 +27,7 @@ fn delete_one_selected_idea_and_get_it_back() {
     assert_eq!(doc(&h).editor.project().items(Kind::Variant).count(), 1);
     ctrl(&mut h, Key::Z);
     assert!(doc(&h).editor.project().variant(id).is_ok());
-    search(&mut h, "印を付ける");
+    search(&mut h, "先頭に固定");
     assert_eq!(
         doc(&h).editor.project().read_value(&id.at("pinned")),
         Ok(theo_core::Value::Bool(true))
@@ -48,14 +48,14 @@ fn restore_with_one_right_click_and_undo() {
     ctrl(&mut h, Key::Z);
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 100);
     idle(&mut h);
-    search(&mut h, "保存した時点に戻す");
+    search(&mut h, "作品を保存時の状態に戻す");
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 255);
 }
 
 #[test]
 fn disconnect_from_status_in_two_clicks() {
     let mut h = ready();
-    search(&mut h, "いつものAIソフトをつなぐ");
+    search(&mut h, "外部AIの接続設定");
     click(&mut h, "この作品をつなぐ");
     assert!(doc(&h).outside.connected());
     key(&mut h, Key::Escape);

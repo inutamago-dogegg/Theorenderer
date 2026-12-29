@@ -144,9 +144,7 @@ pub(super) fn register(r: &mut Registry) {
         key: Some(KeyboardShortcut::new(Modifiers::NONE, Key::F2)),
         run: |d| {
             let s = &mut d.state.references;
-            if s.reading.is_none()
-                && s.rename.is_none()
-                && !s.search.comparing()
+            if s.can_rename(d.editor.project())
                 && let Some(id) = s.current
                 && let Ok(i) = d.editor.project().item(id)
                 && !storage::clips::missing(i)
@@ -162,6 +160,186 @@ pub(super) fn register(r: &mut Registry) {
         key: Some(KeyboardShortcut::new(Modifiers::NONE, Key::Num2)),
         run: toggle,
     });
+}
+impl State {
+    pub(super) fn can_rename(&self, p: &Project) -> bool {
+        self.reading.is_none()
+            && self.rename.is_none()
+            && !self.search.comparing()
+            && self
+                .current
+                .is_some_and(|id| p.item(id).is_ok_and(|i| !storage::clips::missing(i)))
+    }
+    fn visibility(&mut self, id: String, show: bool) {
+        self.pending.push_back(media::visibility(id, show));
+    }
+}
+const HIDE: &str = "棚から隠す";
+const RESTORE: &str = "棚に戻す";
+pub(super) fn available(d: &Doc, id: &str) -> bool {
+    let s = &d.state.references;
+    match id {
+        "references.similar" | "references.opposite" => s.draft.source.is_some(),
+        "references.words"
+        | "references.box"
+        | "references.free"
+        | "references.original"
+        | "references.gray"
+        | "references.blur"
+        | "references.colors"
+        | "references.steps"
+        | "references.mirror"
+        | "references.measure"
+        | "references.solo"
+        | "references.pair"
+        | "references.overlay" => {
+            s.reading.is_none()
+                && s.frame.is_some()
+                && s.current.is_some_and(|id| {
+                    d.editor
+                        .project()
+                        .item(id)
+                        .is_ok_and(|i| !storage::clips::missing(i))
+                })
+        }
+        _ => true,
+    }
+}
+pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
+    if d.screen_id() != "references" {
+        return;
+    }
+    let s = &d.state.references;
+    find::search_choices(out);
+    if let Some(Ok(list)) = &s.shelf {
+        for item in list.items.iter().filter(|item| {
+            s.reading
+                .as_ref()
+                .is_some_and(|reading| reading.id == item.id)
+        }) {
+            let title = item
+                .title
+                .as_deref()
+                .filter(|v| !v.is_empty())
+                .unwrap_or("名前のない資料");
+            let show = item.removed;
+            let id = item.id.clone();
+            out.run(
+                &format!("{}　{}", if show { RESTORE } else { HIDE }, title),
+                "資料 shelf",
+                move |d| d.state.references.visibility(id, show),
+            );
+        }
+    }
+    if s.reading.is_none() && s.current.is_some() && s.frame.is_some() {
+        if let Some(i) = s.current.and_then(|id| d.editor.project().item(id).ok()) {
+            if storage::clips::missing(i) {
+                return;
+            }
+            board::search_choices(s, i, out);
+            if let Some(color) = s.draft.color {
+                out.selected("描画色に", "資料 色", move |d| {
+                    board::drawing_color(d, color)
+                });
+                if d.editor.project().items(K::Material).next().is_some() {
+                    out.edit("材質の色に", "資料 色", move |d, ui, _| {
+                        board::swatch(d, ui, color)
+                    });
+                }
+            }
+            let id = i.id;
+            out.edit(
+                "資料の情報",
+                "出所と今回の使い方 作品名 作者 版 好み 見やすさ",
+                move |d, ui, _| {
+                    with_reference(d, id, |d, _, i| source(d, i, ui));
+                },
+            );
+            if s.unfinished.get(&id).is_some_and(|v| !v.is_empty()) {
+                out.selected("書きかけに戻る", "資料 記録", move |d| {
+                    d.state.references.resume(d.editor.project(), id)
+                });
+            }
+            if s.composing.is_none() && s.drag.is_none() {
+                if let Some(note) = s
+                    .draft
+                    .source
+                    .and_then(|id| d.editor.project().item(id).ok())
+                    .filter(|n| n.link("reference") == Some(id))
+                {
+                    let target = note.id;
+                    out.selected(link_label(s, target), "資料 記録", move |d| {
+                        toggle_link(&mut d.state.references, target)
+                    });
+                    if let Some(first) = s
+                        .link
+                        .filter(|first| *first != target)
+                        .and_then(|id| d.editor.project().item(id).ok())
+                    {
+                        let first = first.clone();
+                        out.selected("ここへ", "資料 記録 つなぐ", move |d| {
+                            with_reference(d, id, |d, s, _| connect_notes(d, s, &first, target))
+                        });
+                    }
+                    let note = note.clone();
+                    out.selected("記録を削除", "資料", move |d| {
+                        with_reference(d, id, |d, s, _| remove_note(d, s, &note))
+                    });
+                }
+                if let Some(label) = board::record_label(d, s) {
+                    out.selected(label, "資料 記録 ここを残す", move |d| {
+                        with_reference(d, id, board::record_note);
+                    });
+                }
+                out.edit(
+                    "記録の言葉",
+                    "資料 言葉を添える メモ",
+                    move |d, ui, _| {
+                        with_reference(d, id, |d, s, i| {
+                            s.writing = true;
+                            notes(d, s, i, ui)
+                        });
+                    },
+                );
+                for (j, label) in CATEGORIES.iter().enumerate() {
+                    out.selected(&format!("記録の分類　{label}"), "資料", move |d| {
+                        with_reference(d, id, |d, s, i| {
+                            if s.draft.category != j {
+                                s.draft.category = j;
+                                if s.draft.source.is_some() {
+                                    save(d, s, i, false);
+                                }
+                            }
+                        });
+                    });
+                }
+                if !s.draft.points.is_empty() {
+                    out.selected("囲みを外す", "資料 範囲", move |d| {
+                        with_reference(d, id, |d, s, i| {
+                            clear_outline(s);
+                            save(d, s, i, false);
+                        })
+                    });
+                }
+            }
+        }
+        study::search_choices(s, out);
+    }
+}
+fn with_reference(d: &mut Doc, id: theo_core::Id, run: impl FnOnce(&mut Doc, &mut State, &Item)) {
+    if d.state.references.current != Some(id) {
+        return;
+    }
+    let Ok(item) = d.editor.project().item(id).cloned() else {
+        return;
+    };
+    let mut state = std::mem::take(&mut d.state.references);
+    run(d, &mut state, &item);
+    d.state.references = state;
+}
+fn clear_outline(s: &mut State) {
+    s.draft.points.clear();
+    s.draft.color = None;
 }
 pub(super) fn escape(d: &mut Doc) {
     let s = &mut d.state.references;
@@ -743,8 +921,7 @@ fn notes(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
             });
         ui.horizontal_wrapped(|ui| {
             if !s.draft.points.is_empty() && ui.button("囲みを外す").clicked() {
-                s.draft.points.clear();
-                s.draft.color = None;
+                clear_outline(s);
             }
             if let Some(color) = s.draft.color {
                 board::swatch(d, ui, color)
@@ -1118,7 +1295,7 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
         {
             shown.insert(id.clone());
             hit.context_menu(|ui| {
-                if ui.button("棚から隠す").clicked() {
+                if ui.button(HIDE).clicked() {
                     s.pending.push_back(media::visibility(id, false));
                     ui.close();
                 }
@@ -1212,15 +1389,13 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                         if let Some(V::Time(t)) = n.values.get("start") {
                             label.push_str(&format!("　{:.3} 秒", t.seconds()));
                         }
-                        if expanded
+                        let editing = expanded
                             && s.writing
                             && s.draft.source == Some(n.id)
                             && !s.search.comparing()
                             && song.is_none()
-                            && s.draft.memo == text(n, "memo")
-                        {
-                            label.insert_str(0, "選択中　");
-                        } else if !text(n, "memo").is_empty() {
+                            && s.draft.memo == text(n, "memo");
+                        if !editing && !text(n, "memo").is_empty() {
                             label.push('　');
                             label.push_str(text(n, "memo"));
                         }
@@ -1228,11 +1403,17 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                             let [r, g, b, _] = c.map(|x| (x * 255.).round() as u8);
                             ui.colored_label(Color32::from_rgb(r, g, b), "■");
                         }
-                        ui.add(
+                        let spoken = editing.then(|| format!("選択中　{label}"));
+                        let record = ui.add(
                             Button::new(label)
                                 .selected(s.draft.source == Some(n.id))
                                 .wrap(),
-                        )
+                        );
+                        if let Some(name) = spoken {
+                            ui.ctx()
+                                .accesskit_node_builder(record.id, |n| n.set_label(name));
+                        }
+                        record
                     })
                     .inner;
                 #[cfg(feature = "replay")]
@@ -1249,19 +1430,8 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                 }
 
                 ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .button(if s.link == Some(n.id) {
-                            "つなぐのをやめる"
-                        } else {
-                            "ここからつなぐ"
-                        })
-                        .clicked()
-                    {
-                        s.link = if s.link == Some(n.id) {
-                            None
-                        } else {
-                            Some(n.id)
-                        }
+                    if ui.button(link_label(s, n.id)).clicked() {
+                        toggle_link(s, n.id);
                     }
                     if let Some(first) = s
                         .link
@@ -1269,12 +1439,7 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                         .and_then(|k| notes.iter().find(|a| a.id == k))
                         && ui.button("ここへ").clicked()
                     {
-                        let mut ids = list(first, "related");
-                        if !ids.contains(&n.id) {
-                            ids.push(n.id);
-                            d.apply_ops(vec![Op::Set(first.id.at("related"), V::List(ids))])
-                        }
-                        s.link = None;
+                        connect_notes(d, s, first, n.id);
                     }
                     ui.menu_button("…", |ui| {
                         if song.is_some() {
@@ -1658,11 +1823,7 @@ fn shared(
         }
         response.context_menu(|ui| {
             if ui
-                .button(if item.removed {
-                    "棚に戻す"
-                } else {
-                    "棚から隠す"
-                })
+                .button(if item.removed { RESTORE } else { HIDE })
                 .clicked()
             {
                 s.pending
@@ -1688,6 +1849,24 @@ fn shared(
     found
 }
 
+fn link_label(s: &State, id: KeyId) -> &'static str {
+    if s.link == Some(id) {
+        "つなぐのをやめる"
+    } else {
+        "ここからつなぐ"
+    }
+}
+fn toggle_link(s: &mut State, id: KeyId) {
+    s.link = (s.link != Some(id)).then_some(id);
+}
+fn connect_notes(d: &mut Doc, s: &mut State, first: &Item, target: KeyId) {
+    let mut ids = list(first, "related");
+    if !ids.contains(&target) {
+        ids.push(target);
+        d.apply_ops(vec![Op::Set(first.id.at("related"), V::List(ids))]);
+    }
+    s.link = None;
+}
 fn remove_note(d: &mut Doc, s: &mut State, n: &Item) {
     if s.link == Some(n.id) {
         s.link = None;

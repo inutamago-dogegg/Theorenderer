@@ -40,7 +40,7 @@ test('途中で止まっても切り抜きの有無を分け、各回の合成�
  write('brush-warp','false');
  for(const [i,condition] of [1,19,1].entries()){
   write('trial-'+i+'.json',JSON.stringify({
-   condition,masked:condition===19,repeat:i===2?2:1,width:3840,height:2160,layers:8,diameter:200,batch:1,
+   condition,masked:condition===19,surface:condition===20,repeat:i===2?2:1,width:3840,height:2160,layers:8,diameter:200,batch:1,
    saved:20,thumbnail:21,frames:[{phase:'release',input:0,present:10,shown:1,compose:5,
     compositions:[{region:2,send:3,gpu:4,tiles:i+1,branch:'tiles'}]}]
   }));
@@ -57,23 +57,23 @@ test('途中で止まっても切り抜きの有無を分け、各回の合成�
  assert.deepEqual(result.conditions.map(c=>c.summary.find(s=>s.key==='display').total.n),[2,1]);
 });
 
-test('短い通常描画の測定で、表示通知がなくても5本のコマ間隔を比較できる',t=>{
+test('短い通常描画の測定で、表示通知がなくても6本のコマ間隔を比較できる',t=>{
  const root=new URL('../target/',import.meta.url);
  fs.mkdirSync(root,{recursive:true});
  const dir=fs.mkdtempSync(new URL('brush-plain-',root));
  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
- for(const [i,condition] of [1,4,3,2,19].entries()){
+ for(const [i,condition] of [1,4,3,2,19,20].entries()){
   fs.writeFileSync(path.join(dir,'trial-'+i+'.json'),JSON.stringify({
-   condition,masked:condition===19,actual:condition===3||condition===4,repeat:1,
-   width:3840,height:2160,layers:8,diameter:[200,200,12,500,200][i],batch:1,
+   condition,masked:condition===19,surface:condition===20,actual:condition===3||condition===4,repeat:1,
+   width:3840,height:2160,layers:8,diameter:[200,200,12,500,200,12][i],batch:1,
    frames:[{phase:'first',input:0,interval:10},{phase:'move',input:10,interval:23+i}]
   }));
  }
  report(dir,null,null,'abc','3',{short:true,plain:true,mode:'short plain'});
  const result=JSON.parse(fs.readFileSync(path.join(dir,'brush.json'),'utf8'));
- assert.deepEqual(result.conditions.map(c=>c.summary.find(s=>s.phase==='move'&&s.key==='frameInterval').total.median),[23,24,25,26,27]);
+ assert.deepEqual(result.conditions.map(c=>c.summary.find(s=>s.phase==='move'&&s.key==='frameInterval').total.median),[23,24,25,26,27,28]);
  const md=fs.readFileSync(path.join(dir,'brush.md'),'utf8');
- assert.match(md,/5 \/ 5 本/);
+ assert.match(md,/6 \/ 6 本/);
  assert.doesNotMatch(md,/GPU完了|表示指示/);
 });
 

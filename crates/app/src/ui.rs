@@ -74,6 +74,18 @@ fn setup() -> egui_wgpu::WgpuSetup {
         }));
     }
     setup.device_descriptor = Arc::new(|_| render::device_descriptor());
+    #[cfg(all(feature = "replay", not(feature = "brush-plain")))]
+    if std::env::var("REPLAY_PHASE").as_deref() == Ok("brush") {
+        setup.device_descriptor = Arc::new(|adapter| {
+            let mut desc = render::device_descriptor();
+            let flags =
+                wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
+            if adapter.features().contains(flags) {
+                desc.required_features |= flags;
+            }
+            desc
+        });
+    }
     egui_wgpu::WgpuSetup::CreateNew(setup)
 }
 pub fn run() -> eframe::Result {
@@ -588,7 +600,7 @@ impl Studio {
             Some(Exit::Quit) => self.quit = true,
             Some(Exit::Open(doc)) => self.enter(*doc),
             Some(Exit::New) => self.new_dialog(),
-            Some(Exit::Duplicate(entry)) => self.card_action(entry, "複製"),
+            Some(Exit::Duplicate(entry)) => self.card_action(entry, "同じ場所に作品を複製"),
             _ => (),
         }
     }
@@ -615,6 +627,10 @@ impl Studio {
         }
         if let Some(d) = &mut self.doc {
             d.composing = blocked;
+        }
+        if !blocked && widgets::color_open(ctx) {
+            widgets::color_input(ctx);
+            return;
         }
         if self.dialog == Some(Dialog::Commands) && self.bindings.waiting() {
             self.bindings.capture(ctx, blocked);
@@ -894,7 +910,13 @@ impl Studio {
             })
         });
         if self.doc.is_some() {
+            if let Some(d) = &mut self.doc {
+                widgets::before_color(&ctx, d);
+            }
             self.work(ui);
+            if let Some(d) = &mut self.doc {
+                widgets::after_color(&ctx, d);
+            }
             if let Some(d) = &mut self.doc {
                 d.finish_sample(self.gpu.as_ref(), &ctx);
                 d.finish_field_drag(&ctx)
@@ -922,6 +944,7 @@ impl Studio {
             }
         }
         if let Some(d) = &mut self.doc
+            && d.color_group.is_none()
             && (d.needs_write || d.painting)
             && !d.waiting()
             && !self.after_save
@@ -1258,7 +1281,10 @@ impl Studio {
                         retry = true;
                         ui.ctx().request_repaint();
                     }
-                    Ok(true) => {}
+                    Ok(true) => {
+                        #[cfg(all(feature = "replay", not(feature = "brush-plain")))]
+                        replay::brush::composed();
+                    }
                     Err(e) => d.error = format!("作品を表示できません。{}", reason(&e)),
                 }
             }
@@ -1311,13 +1337,16 @@ impl Studio {
                         {
                             d.write(Mode::Save);
                         }
-                        if ui.button("別の場所にコピーを保存").clicked() {
+                        if ui.button("別の場所に素材ごとコピー").clicked() {
                             self.picker.start(Purpose::Copy, self.projects.clone());
                         }
-                        if ui.add_enabled(!d.waiting(), Button::new("複製")).clicked() {
+                        if ui
+                            .add_enabled(!d.waiting(), Button::new("同じ場所に作品を複製"))
+                            .clicked()
+                        {
                             duplicate = true;
                         }
-                        if ui.button("フォルダを表示").clicked()
+                        if ui.button("作品の場所を表示").clicked()
                             && let Err(e) = gallery::reveal(&d.path)
                         {
                             d.error = reason(&e);
@@ -1328,10 +1357,8 @@ impl Studio {
                         }
                         ui.separator();
                         ui.add_enabled_ui(!d.saving() && !d.waiting() && d.jobs.is_empty(), |ui| {
-                            if ui.button("素材ごとコピー").clicked() {
-                                self.picker.start(Purpose::Copy, self.projects.clone());
-                            }
-                            if ui.button("使っていない素材を片付ける").clicked() {
+                            if ui.button("未使用の素材を「退避した素材」に移す").clicked()
+                            {
                                 d.export.cleanup();
                             }
                         });
@@ -1343,7 +1370,7 @@ impl Studio {
                             Label::new(RichText::new("●").color(WHITE).size(9.))
                                 .sense(Sense::click()),
                         )
-                        .on_hover_text("未保存　右クリックで保存した時点に戻す");
+                        .on_hover_text("未保存　右クリックで作品を保存時の状態に戻す");
                     ui.ctx()
                         .accesskit_node_builder(dot.id, |n| n.set_value("未保存"));
                     if dot.secondary_clicked() && !d.waiting() {
@@ -1418,7 +1445,7 @@ impl Studio {
                         })
                         .unwrap_or(&d.error);
                     let reason = if reason.contains("使用中") {
-                        "ほかの窓が使用中"
+                        "別の窓でこの作品を使用中"
                     } else {
                         reason
                     };
@@ -1584,7 +1611,7 @@ impl Studio {
                             .split_once('。')
                             .map_or(d.error.as_str(), |(_, reason)| reason),
                     );
-                    if primary(ui, "別の場所にコピーを保存").clicked() {
+                    if primary(ui, "別の場所に素材ごとコピー").clicked() {
                         self.picker.start(Purpose::Copy, self.projects.clone());
                     }
                     if ui.button("保存を再試行").clicked() {

@@ -63,12 +63,12 @@ fn stroke_layers_and_keys() {
     stroke(&mut h);
     assert!(doc(&h).error.contains("非表示"));
     click(&mut h, "『レイヤー1』を表示");
-    click(&mut h, "新しい層の種類");
+    click(&mut h, "追加する層を選ぶ");
     click(&mut h, "レイヤーを追加");
     assert_eq!(doc(&h).editor.project().layers().len(), 2);
     command(&mut h, "『レイヤー2』を一つ下へ");
     assert_eq!(doc(&h).editor.project().layers()[0].id, 2);
-    click(&mut h, "…");
+    click(&mut h, "選択した層を編集");
     click(&mut h, "『レイヤー2』を削除");
     assert_eq!(doc(&h).editor.project().layers().len(), 1);
     ctrl(&mut h, Key::Z);
@@ -152,11 +152,11 @@ fn save_failure_and_reopen() {
     fs::create_dir(&parent).unwrap();
     let copy = parent.join("試験 のコピー");
     h.state_mut().picker.answers.push_back(None);
-    click(&mut h, "別の場所にコピーを保存");
+    click(&mut h, "別の場所に素材ごとコピー");
     assert_eq!(h.state().dialog, Some(Dialog::Blocked));
     assert_eq!(pixel(&h), 255);
     h.state_mut().picker.answers.push_back(Some(parent));
-    click(&mut h, "別の場所にコピーを保存");
+    click(&mut h, "別の場所に素材ごとコピー");
     wait(&mut h, |s| s.doc.is_none());
     lock.unlock().unwrap();
     drop(lock);
@@ -184,7 +184,7 @@ fn duplicate_from_title_keeps_unsaved_paint_in_a_separate_project() {
     stroke(&mut h);
     idle(&mut h);
     click(&mut h, "試験");
-    click(&mut h, "複製");
+    click(&mut h, "同じ場所に作品を複製");
     wait(&mut h, |s| s.doc.is_none() && s.recent.len() == 2);
     let copy = storage::resume(&h.state().recent[0].path).unwrap().project;
     assert_ne!(copy.project_id, original);
@@ -699,7 +699,7 @@ fn text_field_and_window_close() {
 fn search_and_workspace_roundtrip() {
     let mut h = ready();
     let path = doc(&h).path.clone();
-    click(&mut h, "新しい層の種類");
+    click(&mut h, "追加する層を選ぶ");
     click(&mut h, "レイヤーを追加");
     key(&mut h, Key::E);
     {
@@ -862,7 +862,7 @@ fn review_exclusive() {
     stroke(&mut a);
     idle(&mut a);
     if b.state().doc.is_some() {
-        click(&mut b, "新しい層の種類");
+        click(&mut b, "追加する層を選ぶ");
         click(&mut b, "レイヤーを追加");
         idle(&mut b);
     }
@@ -886,10 +886,10 @@ fn review_external() {
     assert!(fs::read(&path).unwrap() == bytes);
     assert!(doc(&h).failed);
     assert_eq!(h.state().dialog, Some(Dialog::Blocked));
-    h.get_by_label("別の場所にコピーを保存");
+    h.get_by_label("別の場所に素材ごとコピー");
     let dest = root();
     h.state_mut().picker.answers.push_back(Some(dest.clone()));
-    click(&mut h, "別の場所にコピーを保存");
+    click(&mut h, "別の場所に素材ごとコピー");
     wait(&mut h, |s| s.doc.is_none());
     assert_eq!(
         storage::resume(&dest.join("試験 のコピー"))
@@ -1182,7 +1182,7 @@ fn review_name_order_visibility() {
     assert!(!doc(&h).editor.project().layers()[0].visible);
     ctrl(&mut h, Key::Z);
     assert!(doc(&h).editor.project().layers()[0].visible);
-    click(&mut h, "新しい層の種類");
+    click(&mut h, "追加する層を選ぶ");
     click(&mut h, "レイヤーを追加");
     command(&mut h, "『レイヤー2』を一つ下へ");
     assert_eq!(doc(&h).editor.project().layers()[0].id, 2);
@@ -1204,7 +1204,7 @@ fn review_changed_recovery() {
         storage::resume(&doc(&h).path).unwrap().project.name,
         "別の続き"
     );
-    click(&mut h, "新しい層の種類");
+    click(&mut h, "追加する層を選ぶ");
     click(&mut h, "レイヤーを追加");
     idle(&mut h);
     assert_eq!(h.state().dialog, Some(Dialog::Blocked));
@@ -1235,11 +1235,11 @@ fn review_unchanged_history() {
 #[test]
 fn layer_drag_and_history() {
     let mut h = ready();
-    click(&mut h, "…");
+    click(&mut h, "選択した層を編集");
     h.get_by_label("複製");
     assert!(h.query_by_label("『レイヤー1』を削除").is_none());
     key(&mut h, Key::Escape);
-    click(&mut h, "新しい層の種類");
+    click(&mut h, "追加する層を選ぶ");
     click(&mut h, "レイヤーを追加");
     let a = h.get_by_label("レイヤー2").rect().center();
     let b = h.get_by_label("レイヤー1").rect().center_bottom() - vec2(0., 4.);
@@ -1274,7 +1274,7 @@ fn layer_edge_scroll() {
     h.set_size(vec2(1280., 600.));
     h.step();
     for _ in 0..10 {
-        click(&mut h, "新しい層の種類");
+        click(&mut h, "追加する層を選ぶ");
         click(&mut h, "レイヤーを追加");
     }
     let rows = doc(&h).layer_rows_rect;
@@ -1403,7 +1403,7 @@ fn rename_composition_shortcuts() {
 #[test]
 fn thumbnails_only_changed() {
     let mut h = ready();
-    click(&mut h, "新しい層の種類");
+    click(&mut h, "追加する層を選ぶ");
     click(&mut h, "レイヤーを追加");
     wait(&mut h, |s| s.doc.as_ref().unwrap().thumbs.images.len() == 2);
     let ids = |h: &H| [1, 2].map(|id| doc(h).thumbs.images[&id].id());
@@ -1464,7 +1464,7 @@ fn pick_and_recent_colors() {
     };
     tint(&mut h, [255, 0, 0]);
     stroke(&mut h);
-    click(&mut h, "新しい層の種類");
+    click(&mut h, "追加する層を選ぶ");
     click(&mut h, "レイヤーを追加");
     tint(&mut h, [0, 0, 255]);
     stroke(&mut h);
@@ -1848,7 +1848,7 @@ fn near_yellows() {
 #[test]
 fn audit_eye_and_hidden() {
     let mut h = ready();
-    click(&mut h, "新しい層の種類");
+    click(&mut h, "追加する層を選ぶ");
     click(&mut h, "レイヤーを追加");
     click(&mut h, "『レイヤー1』を隠す");
     assert_eq!(doc(&h).selected_index(), 1);
@@ -1971,7 +1971,7 @@ fn audit_color_and_panes() {
     assert_eq!(doc(&h).editor.project().workspace.colors, [rgb]);
     assert_eq!(doc(&h).editor.project().sample(160, 100), Some(rgb));
     close_pane(&mut h, Tab::Layers);
-    click(&mut h, "表示");
+    click(&mut h, "パネル");
     click(&mut h, "レイヤーを表示");
     assert_eq!(doc(&h).rect, orig);
     close_pane(&mut h, Tab::Tools);
@@ -2038,14 +2038,14 @@ fn audit_home() {
 #[test]
 fn audit_names_and_status() {
     let mut h = ready();
-    click(&mut h, "新しい層の種類");
+    click(&mut h, "追加する層を選ぶ");
     click(&mut h, "レイヤーを追加");
-    click(&mut h, "新しい層の種類");
+    click(&mut h, "追加する層を選ぶ");
     click(&mut h, "レイヤーを追加");
     click(&mut h, "レイヤー2");
-    click(&mut h, "…");
+    click(&mut h, "選択した層を編集");
     click(&mut h, "『レイヤー2』を削除");
-    click(&mut h, "新しい層の種類");
+    click(&mut h, "追加する層を選ぶ");
     click(&mut h, "レイヤーを追加");
     let p = doc(&h).editor.project();
     assert_eq!(
@@ -2060,7 +2060,7 @@ fn audit_names_and_status() {
     idle(&mut h);
     let label = doc(&h).restore_label();
     assert!(doc(&h).saved_at.contains(&date()[..10]));
-    assert_eq!(label, "保存した時点に戻す");
+    assert_eq!(label, "作品を保存時の状態に戻す");
     stroke(&mut h);
     assert!(h.query_by_label(&label).is_none());
     click(&mut h, "試験");
@@ -2208,8 +2208,8 @@ fn layer_context_and_manual_settings_height() {
     drag(&mut h, expanded, expanded - vec2(0., 42.));
     let manual = boundary(&h);
     assert!(manual.y < expanded.y - 20.);
-    click(&mut h, "新しい層の種類");
-    click(&mut h, "＋ 線や形を描く");
+    click(&mut h, "追加する層を選ぶ");
+    click(&mut h, "＋ 線と形の層");
     assert_eq!(doc(&h).screen_id(), "canvas");
     assert!((boundary(&h).y - manual.y).abs() < 2.);
     key(&mut h, Key::W);
@@ -2237,6 +2237,141 @@ fn draw_immediately_after_double_clicking_pixel_canvas() {
     assert_eq!(doc(&h).editor.project().size(), (320, 240));
     stroke(&mut h);
     assert_eq!(doc(&h).editor.project().layers()[0].pixel(160, 120)[3], 255);
+}
+
+// 道具を登録したら、検索にも同じ操作名と割り当て中のキーが出る。
+#[test]
+fn every_registered_tool_is_reachable_from_search() {
+    let mut h = ready();
+    ctrl(&mut h, Key::K);
+    for tool in &REG.tools {
+        h.state_mut().command = tool.name.to_owned();
+        h.step();
+        let row = h
+            .state()
+            .bindings
+            .rows()
+            .iter()
+            .find(|row| row.id == tool.id)
+            .unwrap();
+        let keys = row
+            .keys
+            .iter()
+            .map(|key| key.label.as_str())
+            .collect::<Vec<_>>()
+            .join(" / ");
+        let label = if keys.is_empty() {
+            row.name.clone()
+        } else {
+            format!("{}    {keys}", row.name)
+        };
+        assert!(
+            h.query_all_by_label(&label).next().is_some(),
+            "{} が検索にありません",
+            tool.name
+        );
+    }
+    for name in crate::ui::drawing::setting_names() {
+        h.state_mut().command = name.to_owned();
+        h.step();
+        assert!(
+            h.query_all_by_label(name).next().is_some(),
+            "{name} が検索にありません"
+        );
+    }
+}
+
+#[test]
+fn common_words_find_the_intended_action_in_the_first_three() {
+    use theo_core::{Content, Id, Kind, Layer, Op, Value};
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let stage = d.editor.project().selected_stage();
+    let id = Id(Kind::Layer, 2);
+    d.apply_ops(vec![
+        Op::Layer(
+            Box::new(Layer::screen(2, stage, "題字".into(), Content::Text)),
+            1,
+        ),
+        Op::Set(id.at("text"), Value::Text("雨上がり".into())),
+    ]);
+    d.editor.workspace().selected = 2;
+    d.state.motion.open = true;
+    ctrl(&mut h, Key::K);
+    for (word, want) in [
+        ("線", "直線"),
+        ("太さ", "ブラシの太さ"),
+        ("色", "色を選ぶ"),
+        ("消す", "消しゴム"),
+        ("戻す", "戻す"),
+        ("書き出す", "書き出す"),
+        ("文字", "文字"),
+        ("縦書き", "縦書き"),
+        ("影", "影"),
+        ("光", "光を追加"),
+        ("火花", sparks::NAMES[0]),
+        ("コマ", "前のコマ"),
+        ("繰り返し", "区間を繰り返す"),
+        ("資料", "資料を開く・閉じる"),
+        ("比べる", "案を比べる"),
+        ("直線", "直線"),
+        ("楕円", "楕円"),
+        ("全体を表示", "全体を表示"),
+        ("手ぶれ補正", "手ぶれ補正"),
+        ("長方形", "長方形"),
+    ] {
+        h.state_mut().command = word.into();
+        h.step();
+        commands::SEARCH_ROWS.with(|rows| {
+            let rows = rows.borrow();
+            assert!(
+                rows.iter().take(3).any(|name| name.contains(want)),
+                "{word} → {want}: {:?}",
+                rows.iter().take(3).collect::<Vec<_>>()
+            );
+        });
+    }
+}
+
+#[test]
+fn all_registered_commands_have_searchable_names_and_bindings() {
+    let mut h = ready();
+    ctrl(&mut h, Key::K);
+    let rows = h.state().bindings.rows();
+    for (id, name) in REG
+        .commands
+        .iter()
+        .map(|c| (c.id, c.name))
+        .chain(REG.tools.iter().map(|t| (t.id, t.name)))
+    {
+        let mut hits = rows.iter().filter(|r| r.id == id);
+        let row = hits.next().unwrap_or_else(|| panic!("検索に未登録: {id}"));
+        assert!(hits.next().is_none(), "重複: {id}");
+        assert!(!name.trim().is_empty() && row.name == name, "操作名: {id}");
+    }
+}
+
+// メニューを開かずに重ね方を変え、続けて筆の値をキーボードだけで入力する。
+#[test]
+fn apply_blend_and_type_brush_setting_from_search() {
+    let mut h = ready();
+    ctrl(&mut h, Key::K);
+    h.event(Event::Text("multiply".into()));
+    h.step();
+    key(&mut h, Key::Enter);
+    assert_eq!(
+        doc(&h).editor.project().layers()[0].blend,
+        theo_core::Blend::Multiply
+    );
+    assert!(h.state().dialog.is_none());
+    ctrl(&mut h, Key::K);
+    h.event(Event::Text("てぶれほせい".into()));
+    h.step();
+    key(&mut h, Key::Enter);
+    h.event(Event::Text("0.75".into()));
+    h.step();
+    key(&mut h, Key::Enter);
+    assert_eq!(doc(&h).editor.project().workspace.brush.media.smooth, 0.75);
 }
 
 #[test]
@@ -2279,4 +2414,42 @@ fn reopening_unsent_words_does_not_submit_them() {
     h.state_mut().open(path);
     assert_eq!(doc(&h).state.compare.ask.words, "影を短く");
     assert!(!doc(&h).state.compare.ask.open);
+}
+
+#[test]
+fn delayed_frame_keeps_every_turn_and_all_pixels() {
+    let mut h = ready();
+    let p = doc(&h).rect.center();
+    let path = [
+        p + vec2(38., -23.),
+        p + vec2(-42., -25.),
+        p + vec2(-41., 29.),
+        p,
+    ];
+    let mut draw = |batch: bool| {
+        h.hover_at(p);
+        h.step();
+        h.drag_at(p);
+        h.step();
+        assert!(doc(&h).painting);
+        for at in path {
+            h.event(Event::PointerMoved(at));
+            if !batch {
+                h.step();
+            }
+        }
+        if batch {
+            h.step();
+        }
+        h.drop_at(p);
+        h.step();
+        assert!(!doc(&h).painting);
+        let pixels = doc(&h).editor.project().layers()[0].tiles().clone();
+        h.state_mut().doc.as_mut().unwrap().history(true);
+        h.step();
+        pixels
+    };
+    let separate = draw(false);
+    assert!(!separate.is_empty());
+    assert_eq!(draw(true), separate);
 }

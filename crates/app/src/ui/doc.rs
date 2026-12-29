@@ -97,6 +97,7 @@ pub(super) struct Doc {
     pub(super) export: export::PanelState,
     pub jobs: Vec<jobs::Job>,
     pub editor: Editor,
+    pub color_group: Option<theo_core::EditGroup>,
     pub(super) dock: DockState<Tab>,
     pub solo: bool,
     pub dirty: bool,
@@ -109,6 +110,7 @@ pub(super) struct Doc {
     pub refresh: bool,
     pub hand: bool,
     pub painting: bool,
+    priority: Option<theo_core::priority::Drawing>,
     pub rect: Rect,
     #[cfg(test)]
     pub tools_rect: Rect,
@@ -140,6 +142,7 @@ pub(super) struct Doc {
     last_scale: Option<f32>,
     other: (f32, u8),
     places: Vec<panes::Place>,
+    pub(super) settings_hidden: bool,
     pending_panes: Option<Vec<Tab>>,
     pub saved_at: String,
     pub restored: bool,
@@ -152,6 +155,8 @@ pub(super) struct Doc {
     pub attempted: Pos2,
     reset_requested: bool,
     drag_layer: Option<usize>,
+    follow_image: Rect,
+    follow_drag: Option<(u64, [f64; 2], Pos2)>,
     pub(super) reveal: bool,
     pub(super) renaming: bool,
     focus_name: bool,
@@ -210,6 +215,7 @@ impl Doc {
             beside: serde_json::from_value(layout["beside"].clone()).unwrap_or_default(),
             last_scale: None,
             places: serde_json::from_value(layout["places"].clone()).unwrap_or_default(),
+            settings_hidden: false,
             pending_panes: None,
             other: serde_json::from_value(layout["other"].clone()).unwrap_or((12., 255)),
             writer,
@@ -222,12 +228,14 @@ impl Doc {
             outside: Default::default(),
             status: String::new(),
             editor: Editor::new(p),
+            color_group: None,
             dock,
             solo: false,
             dirty: recovered,
             refresh: true,
             hand,
             painting: false,
+            priority: None,
             rect: Rect::NOTHING,
             #[cfg(test)]
             tools_rect: Rect::NOTHING,
@@ -251,6 +259,8 @@ impl Doc {
             hex: String::new(),
             reset_requested: false,
             drag_layer: None,
+            follow_image: Rect::NOTHING,
+            follow_drag: None,
             reveal: false,
             renaming: false,
             focus_name: false,
@@ -406,6 +416,7 @@ impl Doc {
         self.finish_vector();
         if self.painting {
             self.painting = false;
+            self.priority = None;
             if self.editor.finish(false) > 0 {
                 self.changed()
             }
@@ -685,7 +696,7 @@ impl Doc {
         }
     }
     pub fn restore_label(&self) -> String {
-        "保存した時点に戻す".to_string()
+        "作品を保存時の状態に戻す".to_string()
     }
     pub fn saving(&self) -> bool {
         self.pending.iter().any(|p| p.0 == Mode::Save)
@@ -736,6 +747,10 @@ impl Doc {
             self.brush_cancelled = true;
         }
         self.drag_layer = None;
+        self.follow_drag = None;
+        if self.state.drawing.mode == "follow" {
+            self.state.drawing.mode = "選択";
+        }
         self.renaming = false;
         self.cancelled = true;
         self.opacity = None;
@@ -745,6 +760,7 @@ impl Doc {
             self.needs_write = true;
         }
         self.painting = false;
+        self.priority = None;
         self.refresh = true;
     }
     pub fn body(&mut self, ui: &mut Ui) {
@@ -858,6 +874,9 @@ impl Doc {
         style.tab.hline_below_active_tab_name = true;
         style.main_surface_border_rounding = CornerRadius::ZERO;
         let initial_fit = self.fit && !self.layout_ready;
+        self.settings_hidden = !dock.iter_leaves().any(|(_, leaf)| {
+            !leaf.collapsed && leaf.tabs.get(leaf.active.0) == Some(&Tab::Settings)
+        });
         self.pending_panes = Some(Vec::new());
         if let Some((canvas, _)) = dock.main_surface().find_tab(&Tab::Canvas) {
             let node = &mut dock.main_surface_mut()[canvas];
@@ -976,6 +995,7 @@ impl Doc {
     }
     fn canvas(&mut self, ui: &mut Ui) {
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+        response.context_menu(|ui| scene::effect_menu(self, ui));
         self.rect = rect;
         let temporary = self.fitting.size();
         let (w, h) = temporary.unwrap_or_else(|| self.editor.project().size());
@@ -1114,6 +1134,7 @@ impl Doc {
         {
             compare::ask_frame(&painter, image.intersect(rect));
         }
+        self.follow_image = image;
         if !mode.active()
             && !asking
             && !self.panning
@@ -1124,6 +1145,47 @@ impl Doc {
             return;
         }
         let source = mode.point(image, pos);
+        if !mode.active() && !self.hand && !self.panning && !asking {
+            if pressed
+                && inside
+                && image.contains(pos)
+                && !self.editing_letters()
+                && self.state.drawing.mode == "選択"
+                && self.screen_id() == "canvas"
+                && !ui.input(|i| i.modifiers.alt || i.modifiers.shift)
+            {
+                let p = self.editor.project();
+                let l = &p.layers()[self.selected_index()];
+                let xy = self.follow_xy(image, pos);
+                if !l.fixed
+                    && p.items(theo_core::Kind::Object)
+                        .any(|i| i.stage == Some(l.stage))
+                    && render::scene::surface::follow::hit(p, l, xy)
+                {
+                    self.follow_drag = Some((l.id, xy, pos));
+                }
+            }
+            if let Some((id, grab, start)) = self.follow_drag {
+                if down {
+                    painter.line_segment(
+                        [start, pos],
+                        Stroke::new(1.5, ui.visuals().selection.stroke.color),
+                    );
+                    painter.circle_stroke(pos, 5., ui.visuals().selection.stroke);
+                } else {
+                    self.follow_drag = None;
+                    if ui.input(|i| i.pointer.primary_released())
+                        && image.contains(pos)
+                        && rect.contains(pos)
+                        && start.distance(pos) > 3.
+                        && let Err(e) = self.follow_at(id, self.follow_xy(image, pos), Some(grab))
+                    {
+                        self.error = e;
+                    }
+                }
+                return;
+            }
+        }
         if self.spark_selected() {
             if !mode.active() && !self.hand && !asking {
                 self.spark_canvas(
@@ -1228,20 +1290,51 @@ impl Doc {
             painter.circle_stroke(pos, radius, Stroke::new(3., Color32::BLACK));
             painter.circle_stroke(pos, radius, Stroke::new(1., Color32::WHITE));
         }
-        let point = || {
-            let p = self.editor.project();
+        let point = |doc: &Self, at| {
+            let p = doc.editor.project();
             motion::layer_point(
                 p,
-                &p.layers()[self.selected_index()],
-                (source - image.min) / zoom,
+                &p.layers()[doc.selected_index()],
+                (mode.point(image, at) - image.min) / zoom,
             )
         };
         #[cfg(all(feature = "replay", not(feature = "brush-plain")))]
         let _pen = super::replay::brush::timer(0);
         #[cfg(all(feature = "replay", not(feature = "brush-plain")))]
         let was_painting = self.painting;
-        if inside && pressed && !self.panning && image.contains(pos) {
-            let point = point();
+        let mut first = pos;
+        let mut moves = Vec::new();
+        if pressed || self.painting {
+            ui.input(|i| {
+                let mut active = self.painting;
+                for event in &i.events {
+                    match event {
+                        Event::PointerButton {
+                            button: PointerButton::Primary,
+                            pos: at,
+                            pressed: true,
+                            ..
+                        } => {
+                            first = *at;
+                            active = true;
+                        }
+                        Event::PointerButton {
+                            button: PointerButton::Primary,
+                            pos: at,
+                            pressed: false,
+                            ..
+                        } if active => {
+                            moves.push(*at);
+                            break;
+                        }
+                        Event::PointerMoved(at) if active => moves.push(*at),
+                        _ => {}
+                    }
+                }
+            });
+        }
+        if inside && pressed && !self.panning && image.contains(first) {
+            let point = point(self, first);
             self.commit_name();
             let l = &self.editor.project().layers()[self.selected_index()];
             if !l.visible {
@@ -1250,12 +1343,14 @@ impl Doc {
                 self.error = format!("「{}」は非表示です。", l.name);
                 return;
             }
+            let priority = theo_core::priority::drawing();
             match if self.state.drawing.mode == "grid" {
                 self.editor.begin_grid(point)
             } else {
                 self.editor.begin_pressure(point, self.pressure)
             } {
                 Ok(()) => {
+                    self.priority = Some(priority);
                     self.painting = true;
                     self.stroke_write = Some(self.now());
                     self.stroke_saved = false;
@@ -1264,28 +1359,46 @@ impl Doc {
                 }
                 Err(e) => self.error = e.into(),
             }
-        } else if self.painting && pointer.is_some() && delta != Vec2::ZERO {
-            if let Err(e) = self.editor.pen_sample(
-                point(),
-                self.pressure,
-                0.,
-                delta.length() / zoom / (ui.input(|i| i.stable_dt).max(0.001) * 1000.),
-            ) {
-                self.error = e.into()
+        }
+        #[cfg(all(feature = "replay", not(feature = "brush-plain")))]
+        let moved = !moves.is_empty() || delta != Vec2::ZERO;
+        let mut previous = if pressed { first } else { pos - delta };
+        if self.painting {
+            if moves.is_empty() && !pressed && pointer.is_some() && delta != Vec2::ZERO {
+                moves.push(pos);
             }
-            self.refresh = true;
+            moves.dedup();
+            if moves.first() == Some(&previous) {
+                moves.remove(0);
+            }
+            let dt = ui.input(|i| i.stable_dt).max(0.001) * 1000. / moves.len().max(1) as f32;
+            for at in moves {
+                let sample = point(self, at);
+                if let Err(e) = self.editor.pen_sample(
+                    sample,
+                    self.pressure,
+                    0.,
+                    at.distance(previous) / zoom / dt,
+                ) {
+                    self.error = e.into();
+                    break;
+                }
+                previous = at;
+                self.refresh = true;
+            }
         }
         if !down {
             self.pressure = None;
             if self.painting {
                 self.painting = false;
+                self.priority = None;
                 if self.editor.finish(false) > 0 {
                     self.changed()
                 }
             }
         }
         #[cfg(all(feature = "replay", not(feature = "brush-plain")))]
-        if was_painting != self.painting || (self.painting && delta != Vec2::ZERO) {
+        if was_painting != self.painting || (self.painting && moved) {
             super::replay::brush::accepted();
         }
         if self.refresh {
@@ -1355,12 +1468,28 @@ impl Doc {
             self.color_settings(ui);
             return;
         }
-        if self.spark_selected() {
+        let arranging = self.screen_id() == "nodes";
+        if arranging
+            && self
+                .selection()
+                .first()
+                .is_some_and(|id| id.0 == theo_core::Kind::Object)
+        {
+            ScrollArea::vertical().show(ui, |ui| self.field_rows(ui));
+            return;
+        }
+        if self.spark_selected()
+            || (arranging
+                && theo_core::sparks::enabled(
+                    &self.editor.project().layers()[self.selected_index()],
+                ))
+        {
             ScrollArea::vertical()
                 .min_scrolled_height(0.)
                 .show(ui, |ui| self.spark_settings(ui));
             return;
         }
+        self.follow_settings(ui);
         if self.screen_id() != "scene" {
             calculations::settings(self, ui);
         }
@@ -1381,6 +1510,9 @@ impl Doc {
             && let Some(ids) = scene::pivot::layers(self)
         {
             scene::pivot::switch(self, ui, &ids);
+        }
+        if self.screen_id() == "canvas" && scene::drawing_effects(self, ui) {
+            return;
         }
         if self.state.motion.open {
             motion::target(self, ui);
@@ -1621,6 +1753,33 @@ pub(super) fn register(r: &mut Registry) {
     });
 }
 impl Doc {
+    fn canvas_size_button(&mut self, ui: &mut Ui) {
+        let (w, h) = self.editor.project().size();
+        if w == h || self.fitting.trial() {
+            return;
+        }
+        let label = if w > h {
+            "作品を縦長にする"
+        } else {
+            "作品を横長にする"
+        };
+        let button = ui
+            .button("縦横を交換")
+            .accessible_name(label)
+            .on_hover_text(label);
+        if button.clicked() {
+            self.swap_axes();
+        }
+    }
+    pub(super) fn swap_axes(&mut self) {
+        match self.editor.swap_canvas_axes() {
+            Ok(()) => {
+                self.fit();
+                self.changed();
+            }
+            Err(e) => self.error = e.into(),
+        }
+    }
     fn view_actions(&mut self, ui: &mut Ui) {
         let full = bindings::hint(ui.ctx(), "全画面 ", "solo");
         if icon(ui, Icon::Full, "全画面", true)
@@ -1647,12 +1806,10 @@ impl Doc {
                 ui.spacing_mut().item_spacing.x = 3.;
                 ui.spacing_mut().button_padding.x = TAB_PAD;
                 ui.add_space(TAB_PAD);
-                if ui.available_width() > 360. {
-                    ui.label("作品");
-                }
                 let scene = self.screen_id() == "scene";
                 if !scene && !self.state.compare.view.mode().active() {
                     self.fit_menu(ui);
+                    self.canvas_size_button(ui);
                 }
                 if scene {
                     scene::view_switch(self, ui);
@@ -1663,7 +1820,10 @@ impl Doc {
                     {
                         scene::add_menu(self, ui);
                     } else if ui.available_width() < 290. {
-                        ui.menu_button("…", |ui| self.view_actions(ui));
+                        ui.menu_button("…", |ui| self.view_actions(ui))
+                            .response
+                            .accessible_name("表示と追加")
+                            .on_hover_text("表示と追加");
                     } else {
                         self.view_actions(ui);
                     }

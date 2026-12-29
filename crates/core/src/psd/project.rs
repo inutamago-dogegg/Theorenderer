@@ -82,7 +82,6 @@ impl Prepared {
             .layers
             .iter()
             .position(|l| l.uid() == anchor && l.stage == stage)
-            .or_else(|| next.layers.iter().rposition(|l| l.stage == stage))
             .ok_or("取り込み先の層がありません。")?;
         let ids: Vec<_> = next
             .layers

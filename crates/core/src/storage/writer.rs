@@ -178,6 +178,7 @@ impl Writer {
         let work = past.work.clone();
         let closing = std::sync::Arc::new(Closing(work.clone()));
         thread::spawn(move || {
+            crate::priority::background();
             loop {
                 let job = if recorder.untidy() {
                     match rx.recv_timeout(IDLE) {
