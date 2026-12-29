@@ -92,7 +92,7 @@ pub(super) fn save(d: &Doc, l: &mut serde_json::Value) {
         l["repeat"] = serde_json::json!(range)
     }
 }
-fn fps(p: &Project) -> f64 {
+pub(super) fn fps(p: &Project) -> f64 {
     p.fps.map_or(30., Time::seconds)
 }
 pub(super) fn duration(p: &Project) -> f64 {
