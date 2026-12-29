@@ -9,6 +9,31 @@ pub(super) use ask::{ask_frame, consult};
 mod view;
 type Picks = BTreeMap<Object, BTreeSet<u64>>;
 
+const PIN: &str = "先頭に固定";
+
+fn pin_mark() -> eframe::egui::Atom<'static> {
+    eframe::egui::Atom::paint([14., 16.], |ui, args| {
+        let c = args.rect.center();
+        let pen = Stroke::new(1.6, args.fallback_text_color);
+        let at = |x, y| c + vec2(x, y);
+        ui.painter().add(Shape::line(
+            vec![
+                at(-4., -6.),
+                at(4., -6.),
+                at(3., -4.),
+                at(3., -1.),
+                at(5., 2.),
+                at(-5., 2.),
+                at(-3., -1.),
+                at(-3., -4.),
+                at(-4., -6.),
+            ],
+            pen,
+        ));
+        ui.painter().line_segment([at(0., 2.), at(0., 7.)], pen);
+    })
+}
+
 #[derive(Default)]
 pub(super) struct State {
     pub(in crate::ui) ask: ask::Ask,
@@ -257,14 +282,16 @@ impl State {
                 ui.horizontal(|ui| {
                     for &id in &ids {
                         let mut title = name(&p, id);
-                        if pinned(&p, id) {
-                            title = format!("先頭に固定　{title}")
-                        }
                         if let Some(set) = self.picks.get(&id) {
                             title += &format!("  ({})", set.len())
                         }
                         let selected = self.active == Some(id);
-                        let tab = ui.choice(selected, title);
+                        let is_pinned = pinned(&p, id);
+                        let tab = if is_pinned {
+                            ui.choice(selected, (pin_mark(), title)).on_hover_text(PIN)
+                        } else {
+                            ui.choice(selected, title)
+                        };
                         let menu_id = Popup::default_response_id(&tab);
                         let rename = selected && std::mem::take(&mut self.menu_requested);
                         if rename {
@@ -297,8 +324,8 @@ impl State {
                             if field.changed() {
                                 d.apply_ops(vec![Op::Set(id.at("name"), Value::Text(title))]);
                             }
-                            let mut pin = pinned(&p, id);
-                            if ui.checkbox(&mut pin, "先頭に固定").changed() {
+                            let mut pin = is_pinned;
+                            if ui.checkbox(&mut pin, (pin_mark(), PIN)).changed() {
                                 d.apply_ops(vec![Op::Set(id.at("pinned"), Value::Bool(pin))]);
                             }
                             if ui.button("写しを作る").clicked()
