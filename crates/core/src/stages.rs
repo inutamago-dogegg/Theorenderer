@@ -300,7 +300,7 @@ impl Editor {
             p.layers.push(Layer::screen(
                 p.next,
                 id,
-                "レイヤー 1".into(),
+                "レイヤー1".into(),
                 Content::Raster,
             ));
             p.next = p.next.checked_add(1).ok_or(INVALID)?;
@@ -399,7 +399,7 @@ impl Editor {
                 p.layers.push(Layer::screen(
                     p.next,
                     other,
-                    "レイヤー 1".into(),
+                    "レイヤー1".into(),
                     Content::Raster,
                 ));
                 p.next = p.next.checked_add(1).ok_or(INVALID)?;

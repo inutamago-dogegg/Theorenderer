@@ -86,6 +86,7 @@ impl Doc {
             .collapsible(false)
             .resizable(false)
             .default_width(366.)
+            .default_pos(ctx.content_rect().center_top() + vec2(-183., 96.))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     if ui.button("舞台を追加").clicked() {
@@ -180,7 +181,13 @@ impl Doc {
                             .suffix(" 秒"),
                     ));
                 });
-                if ui.button("舞台に反映").clicked() {
+                let now = Form::current(p);
+                let changed =
+                    (&form.name, form.size, form.seconds) != (&now.name, now.size, now.seconds);
+                if ui
+                    .add_enabled(changed, widgets::primary_button("舞台に反映"))
+                    .clicked()
+                {
                     action = Some(Action::Save);
                 }
             });
