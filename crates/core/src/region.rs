@@ -46,6 +46,26 @@ impl Region {
     /// 画素の間の点は、隣の四つから滑らかに読む。
     pub fn smooth(&self, [x, y]: XY) -> f64 {
         let (x, y) = (x - 0.5, y - 0.5);
+        if x >= 0. && y >= 0. && x < f64::from(self.w) && y < f64::from(self.h) {
+            // 内側では切り捨てが床と同じになる。塗る画素の数だけ呼ばれるので、軽い道を通す。
+            let (left, top) = (x as usize, y as usize);
+            let (u, v) = (x - left as f64, y - top as f64);
+            let w = self.w as usize;
+            let row = |y: usize| {
+                let line = self.data.get(y * w..(y + 1) * w).unwrap_or(&[]);
+                let at = |x: usize| line.get(x).copied().unwrap_or(0);
+                (at(left), at(left + 1))
+            };
+            let (up, down) = (row(top), row(top + 1));
+            if up == (0, 0) && down == (0, 0) {
+                return 0.;
+            }
+            let line = |(a, b): (u8, u8)| {
+                let (a, b) = (f64::from(a), f64::from(b));
+                a + (b - a) * u
+            };
+            return line(up) + (line(down) - line(up)) * v;
+        }
         let (left, top) = (x.floor(), y.floor());
         let (u, v) = (x - left, y - top);
         let at = |x: f64, y: f64| {
@@ -112,12 +132,11 @@ impl Region {
     pub fn bounds(&self) -> Option<[XY; 2]> {
         let mut lo = [self.w, self.h];
         let mut hi = [0, 0];
-        for (i, &v) in self.data.iter().enumerate() {
-            if v != 0 {
-                let x = i as u32 % self.w;
-                let y = i as u32 / self.w;
-                lo = [lo[0].min(x), lo[1].min(y)];
-                hi = [hi[0].max(x + 1), hi[1].max(y + 1)];
+        for (y, row) in self.data.chunks_exact(self.w.max(1) as usize).enumerate() {
+            if let Some(left) = row.iter().position(|v| *v != 0) {
+                let right = row.iter().rposition(|v| *v != 0).unwrap_or(left);
+                lo = [lo[0].min(left as u32), lo[1].min(y as u32)];
+                hi = [hi[0].max(right as u32 + 1), y as u32 + 1];
             }
         }
         (hi[0] > 0).then(|| [lo.map(f64::from), hi.map(f64::from)])
@@ -439,6 +458,7 @@ struct Run {
 pub struct Composite {
     parts: BTreeMap<u64, Part>,
     runs: BTreeMap<u64, Run>,
+    painted: BTreeMap<u64, crate::gradient::Painted>,
     only: Option<u64>,
 }
 impl Composite {
@@ -470,6 +490,7 @@ impl Composite {
         let mut out = BTreeMap::new();
         let mut parts = std::mem::take(&mut self.parts);
         let mut runs = std::mem::take(&mut self.runs);
+        let mut painted = std::mem::take(&mut self.painted);
         let layers: Vec<_> = p.layers_in(stage).collect();
         for run in layers
             .split(|l| {
@@ -506,8 +527,15 @@ impl Composite {
                         if let std::collections::btree_map::Entry::Vacant(slot) = inputs.entry(l.id)
                         {
                             if l.is_gradient() {
-                                let pixels = crate::gradient::Gradient::pixels(l, f, p.size());
-                                slot.insert(Part::tiles_from_pixels(p.size(), pixels).into());
+                                let painted = crate::gradient::Gradient::tiles(
+                                    l,
+                                    f,
+                                    p.size(),
+                                    painted.remove(&l.id),
+                                    self.only,
+                                );
+                                slot.insert(painted.tiles.clone());
+                                self.painted.insert(l.id, painted);
                                 continue;
                             }
                             if let Some(pixels) = projected(l)? {

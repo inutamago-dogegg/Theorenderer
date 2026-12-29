@@ -129,9 +129,16 @@ pub(super) fn place(d: &mut Doc, input: incoming::Input, _: Pos2) {
         }
         incoming::Input::File(path) if incoming::is_psd(&path) => d.import_psd(path, None),
         incoming::Input::File(path) => {
+            let source = path.clone();
             d.import_checked(path, "image", action, move |file| {
-                tx.send(art::dimensions(file))
-                    .map_err(|_| "中止".to_owned())
+                let Some(size) = art::dimensions(file) else {
+                    return Err(incoming::refused(
+                        &source,
+                        Some(incoming::Kind::Image),
+                        None,
+                    ));
+                };
+                tx.send(Some(size)).map_err(|_| "中止".to_owned())
             });
         }
         incoming::Input::Image(img) => {

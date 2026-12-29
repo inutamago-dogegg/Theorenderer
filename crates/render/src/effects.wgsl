@@ -105,7 +105,8 @@ fn main(@builtin(global_invocation_id) local:vec3u){
  let gain=max(halo.x,max(halo.y,halo.z));
  if gain>0. {
  alpha=v.a+(1.-v.a)*gain;
- b=encode((toLinear(c)*v.a+halo)/max(alpha,.00001));
+ let lit=(toLinear(c)*v.a+halo)/max(alpha,.00001);
+ b=encode(lit/max(1.,max(lit.x,max(lit.y,lit.z))));
  amount=1.;
  }
  }else if p.masked!=1u{

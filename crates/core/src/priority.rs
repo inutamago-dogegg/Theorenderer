@@ -152,6 +152,40 @@ pub fn background() {
     }
 }
 
+/// このアプリの全スレッドが使ったCPU時間。ほかの処理で混んでいても、待ち時間は入らない。
+#[cfg(all(feature = "replay", windows))]
+pub fn app_cpu_ms() -> Option<f64> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut std::ffi::c_void;
+        fn GetProcessTimes(
+            process: *mut std::ffi::c_void,
+            created: *mut u64,
+            exit: *mut u64,
+            kernel: *mut u64,
+            user: *mut u64,
+        ) -> i32;
+    }
+    let [mut created, mut exit, mut kernel, mut user] = [0u64; 4];
+    let ok = unsafe {
+        GetProcessTimes(
+            GetCurrentProcess(),
+            &mut created,
+            &mut exit,
+            &mut kernel,
+            &mut user,
+        )
+    };
+    (ok != 0).then_some((kernel + user) as f64 / 10000.)
+}
+#[cfg(all(feature = "replay", not(windows)))]
+pub fn app_cpu_ms() -> Option<f64> {
+    // 終わったスレッドの分も入る。単位は100分の1秒。
+    let text = std::fs::read_to_string("/proc/self/stat").ok()?;
+    let mut ticks = text.rsplit_once(')')?.1.split_whitespace().skip(11);
+    let mut next = || ticks.next()?.parse::<f64>().ok();
+    Some((next()? + next()?) * 10.)
+}
 #[cfg(all(feature = "replay", windows))]
 pub fn cpu_ms() -> Option<f64> {
     #[link(name = "kernel32")]

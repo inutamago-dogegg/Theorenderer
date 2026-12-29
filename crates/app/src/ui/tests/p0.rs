@@ -1985,17 +1985,52 @@ fn audit_color_and_panes() {
 fn failure_shows_over_the_picture_without_moving_it() {
     let mut h = ready();
     let before = doc(&h).rect;
-    h.state_mut().doc.as_mut().unwrap().error =
-        "取り込めませんでした。画像や動画の場所と内容を確認してください。".into();
-    h.run_steps(3);
-    let message = h.get_by_label_contains("取り込めませんでした").rect();
-    assert_eq!(doc(&h).rect, before);
-    assert!(before.contains_rect(message) && message.top() < before.top() + 40.);
-    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens");
-    fs::create_dir_all(&out).unwrap();
-    h.render().unwrap().save(out.join("failure.png")).unwrap();
-    click(&mut h, "知らせを閉じる");
-    assert!(doc(&h).error.is_empty());
+    // どのファイルか、読めない理由、次にできることを、描いている絵の上で知る。
+    let broken = "ファイルが壊れているようです";
+    for (name, bytes, reason) in [
+        ("壊れた夜.mp4", &b"broken"[..], broken),
+        ("途中で切れた夜.mp4", b"\0\0\0\x10ftypisom\0\0\0\0", broken),
+        (
+            "別の圧縮の夜.mp4",
+            b"\0\0\0\x10ftypisom\0\0\0\0\0\0\0\x08moov",
+            "MP4(H.264)に変換",
+        ),
+        ("壊れた波.wav", b"broken", broken),
+        ("別の圧縮の波.wav", b"RIFF\0\0\0\0WAVE", "WAVかMP3に変換"),
+        ("壊れた絵.png", b"broken", broken),
+        ("譜面.mid", b"MThd", "開けない形式です。画像、動画、曲"),
+    ] {
+        let path = root().join(name);
+        fs::write(&path, bytes).unwrap();
+        h.hover_at(before.center());
+        h.step();
+        h.input_mut()
+            .dropped_files
+            .push(Arc::new(incoming::Pasted(path)));
+        h.step();
+        wait(&mut h, |a| !a.doc.as_ref().unwrap().error.is_empty());
+        let error = doc(&h).error.clone();
+        assert!(
+            error.starts_with(&format!("「{name}」")) && error.contains(reason),
+            "{error}"
+        );
+        h.run_steps(3);
+        let message = h.get_by_label_contains(reason).rect();
+        assert_eq!(doc(&h).rect, before);
+        // 読めない物を落としただけでは、右の欄は変わらない。
+        assert!(h.query_by_label("資料を追加").is_none());
+        assert!(before.contains_rect(message) && message.top() < before.top() + 40.);
+        click(&mut h, "知らせを閉じる");
+        assert!(doc(&h).error.is_empty());
+    }
+    assert_eq!(
+        doc(&h)
+            .editor
+            .project()
+            .items(theo_core::Kind::Reference)
+            .count(),
+        0
+    );
 }
 #[test]
 fn audit_commands() {

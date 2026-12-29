@@ -394,7 +394,7 @@ impl Run {
         };
         if matches!(
             self.phase.as_str(),
-            "motion" | "references" | "craft" | "piece"
+            "motion" | "references" | "craft" | "piece" | "ask"
         ) {
             motion::listen(c);
         }

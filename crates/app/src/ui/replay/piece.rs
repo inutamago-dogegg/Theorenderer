@@ -48,10 +48,15 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
                     steps.push(Press(key));
                 }
             }
+            // 描き上げた状態を、再生の計測で開けるように残す。
+            "保存" => steps.extend([Press(Key::S), Check("保存", |d| ready(d) && !d.dirty)]),
             "撮る" => steps.push(Shot(rest)),
+            "落とす" => steps.push(Bring(rest)),
             "待つ" => steps.push(Check("描き終わり", |d| ready(d) && d.jobs.is_empty())),
             "書き出しを待つ" => steps.push(Check("動画を書き出す", |d| {
-                d.export.label() == "書き出し完了" && craft::exported(&d.path, "mp4").is_some()
+                d.export.label() == "書き出し完了"
+                    && craft::exported(&d.path, "mp4").is_some()
+                    && d.export.film_ready()
             })),
             _ => panic!("{line}"),
         }

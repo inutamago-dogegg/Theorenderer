@@ -9,6 +9,7 @@ pub(super) fn material(name: &str) -> Vec<u8> {
         "歩く.glb" => samples::rig_glb(false, true),
         "花.png" => samples::sheet(),
         "夕方の空.png" => evening_sky(),
+        "壊れた夜.mov" => b"broken".to_vec(),
         "波.wav" => samples::tone(),
         _ => motion::material(name),
     }
@@ -78,11 +79,13 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
         Check("囲んだ所だけ移る", |d| {
             ready(d) && painted(d, 800, 640) && !painted(d, 800, 340) && painted(d, 1100, 340)
         }),
-        // 同じ囲みのまま、傾けて遠近も付ける。
+        // 同じ囲みのまま、傾け、遠近を付け、曲げる。
         Tap("傾ける"),
         Line((-200, 100), (-160, 100)),
         Tap("遠近変形"),
         Line((-160, 100), (-130, 100)),
+        Tap("曲げる"),
+        Line((-160, 100), (-160, 160)),
         Shot("warp"),
         Press(Key::Enter),
         Check("形を変える", |d| ready(d) && !d.previewing()),
@@ -151,6 +154,8 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
         Check("動画を書き出す", |d| {
             d.export.label() == "書き出し完了" && exported(&d.path, "mp4").is_some()
         }),
+        Check("できた動画を見せる", |d| d.export.film_ready()),
+        Shot("film"),
         Tap("「書き出し」を閉じる"),
         // 書き出した動画を資料にして、動きを測る。
         Press(Key::Num2),

@@ -23,8 +23,10 @@ pub(super) struct Job {
 }
 impl Job {
     /// 今の絵と設定のまま書き出し終えた動画。
-    pub fn film(&self, p: &Project, opt: Options) -> Option<&Path> {
+    pub fn film(&self, p: &Project, mut opt: Options) -> Option<&Path> {
         let plan = &self.plan;
+        // 動画の背景はいつも白。連番で選んだ透明は比べない。
+        opt.white = plan.opt.white;
         let same = self.movie
             && plan.opt == opt
             && plan.p.revision == p.revision

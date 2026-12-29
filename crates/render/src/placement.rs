@@ -111,6 +111,11 @@ fn draw(input: &Input, g: &mut Gpu, target: &Texture) -> Result<()> {
     let n = |k| number(f, id, k);
     let (w, h) = input.project.size();
     if l.is_gradient() {
+        if scene::surface::follow::owner(input.project, l).is_none() {
+            let (bounds, pixels) = theo_core::gradient::Gradient::patch(l, f, (w, h));
+            crate::drawing::write(g.queue, target, bounds, &pixels);
+            return Ok(());
+        }
         return upload(
             input,
             g,

@@ -448,7 +448,7 @@ pub(super) fn validate_glb(file: &storage::AssetFile) -> Result<(), String> {
         .and_then(|mut f| f.read_to_end(&mut bytes))
         .is_err()
     {
-        return Err("立体を読み込めません。GLBを選び直してください。".into());
+        return Err("GLBを書き出し直してください。".into());
     }
     let model = render::scene::Model::read(&bytes, 0, 0.);
     if model.is_empty() {
@@ -522,13 +522,13 @@ fn import_picture(d: &mut Doc, path: PathBuf, action: jobs::Import, sky: bool) {
             .and_then(|mut f| f.read_to_end(&mut bytes))
             .is_err()
         {
-            return Err("画像を読み込めません。別の画像を選んでください。".into());
+            return Err("別の画像を選んでください。".into());
         }
         if sky {
             return render::scene::check_environment(&bytes, hdr).map_err(|e| e.to_string());
         }
         if !render::scene::valid_image(&bytes) {
-            return Err("画像を読み込めません。別のPNGかJPEGを選んでください。".into());
+            return Err("PNGかJPEGの画像に保存し直してください。".into());
         }
         Ok(())
     })

@@ -9,7 +9,7 @@ pub(super) fn attached(p: &Project, l: &Layer) -> bool {
         || (matches!(l.content, Content::Raster | Content::Vector(_))
             && scene::surface::follow::owner(p, l).is_some())
         || l.dot_size(p.size()).is_some()
-        || geo::moving(l)
+        || (matches!(l.content, Content::Raster | Content::Vector(_)) && geo::moving(l))
         || p.items(Kind::Paint)
             .any(|i| i.link("layer") == Some(l.uid()) && i.values.contains_key("view"))
 }
@@ -36,7 +36,98 @@ pub(super) fn source(frame: u64, l: &Layer, w: u32, h: u32) -> Vec<Pixel> {
     }
     a
 }
+/// 絵のある四角と、その中の画素。左、上、右、下の順。
+struct Patch {
+    bounds: [u32; 4],
+    pixels: Vec<Pixel>,
+}
+impl Patch {
+    fn width(&self) -> usize {
+        (self.bounds[2] - self.bounds[0]) as usize
+    }
+    /// 透明な周りを落とす。
+    fn trimmed(pixels: Vec<Pixel>, w: u32) -> Self {
+        let mut bounds = [w, u32::MAX, 0, 0];
+        for (y, row) in pixels.chunks_exact(w as usize).enumerate() {
+            if let Some(left) = row.iter().position(|p| *p != [0; 4]) {
+                let right = row.iter().rposition(|p| *p != [0; 4]).unwrap();
+                bounds[0] = bounds[0].min(left as u32);
+                bounds[1] = bounds[1].min(y as u32);
+                bounds[2] = bounds[2].max(right as u32 + 1);
+                bounds[3] = y as u32 + 1;
+            }
+        }
+        if bounds[3] == 0 {
+            bounds = [0; 4];
+        }
+        let [x0, y0, x1, y1] = bounds.map(|v| v as usize);
+        let pixels = (y0..y1)
+            .flat_map(|y| &pixels[y * w as usize + x0..y * w as usize + x1])
+            .copied()
+            .collect();
+        Self { bounds, pixels }
+    }
+    /// 描いたタイルを囲む四角だけを写す。
+    fn tiles(l: &Layer, w: u32, h: u32) -> Self {
+        let mut bounds = [w, h, 0, 0];
+        let boxes = || {
+            l.tiles().iter().filter_map(move |(&k, tile)| {
+                let (x, y) = (k as u32 * SIDE, (k >> 32) as u32 * SIDE);
+                (x < w && y < h).then_some((x, y, (x + SIDE).min(w), (y + SIDE).min(h), tile))
+            })
+        };
+        for (x, y, right, bottom, _) in boxes() {
+            bounds = [
+                bounds[0].min(x),
+                bounds[1].min(y),
+                bounds[2].max(right),
+                bounds[3].max(bottom),
+            ];
+        }
+        if bounds[3] == 0 {
+            return Self::full(vec![], 0, 0);
+        }
+        let width = (bounds[2] - bounds[0]) as usize;
+        let mut pixels = vec![[0; 4]; width * (bounds[3] - bounds[1]) as usize];
+        for (x, y, right, bottom, tile) in boxes() {
+            let n = (right - x) as usize;
+            for row in y..bottom {
+                let from = ((row - y) * SIDE) as usize;
+                let to = (row - bounds[1]) as usize * width + (x - bounds[0]) as usize;
+                pixels[to..to + n].copy_from_slice(&tile[from..from + n]);
+            }
+        }
+        Self { bounds, pixels }
+    }
+    fn full(pixels: Vec<Pixel>, w: u32, h: u32) -> Self {
+        Self {
+            bounds: [0, 0, w, h],
+            pixels,
+        }
+    }
+    fn expand(self, w: u32, h: u32) -> Vec<Pixel> {
+        if self.bounds == [0, 0, w, h] {
+            return self.pixels;
+        }
+        let mut out = vec![[0; 4]; w as usize * h as usize];
+        if self.width() > 0 {
+            for (i, row) in self.pixels.chunks_exact(self.width()).enumerate() {
+                let at = (self.bounds[1] as usize + i) * w as usize + self.bounds[0] as usize;
+                out[at..at + row.len()].copy_from_slice(row);
+            }
+        }
+        out
+    }
+}
+/// 描いた線を画素に直した物。動かすだけの間は直し直さない。
+#[derive(Default)]
+struct Strokes(HashMap<Id, (Vec<u8>, std::sync::Arc<Patch>)>);
+
 pub(super) fn compose(input: &Input, l: &Layer) -> Result<Vec<Pixel>> {
+    let (w, h) = input.project.size();
+    Ok(patch(input, l, None)?.expand(w, h))
+}
+fn patch(input: &Input, l: &Layer, strokes: Option<&mut Strokes>) -> Result<Patch> {
     let p = input.project;
     let (w, h) = p.size();
     let frame = geo::frame_number(p, input.frame.time.seconds());
@@ -49,35 +140,105 @@ pub(super) fn compose(input: &Input, l: &Layer) -> Result<Vec<Pixel>> {
             source(frame, layer, w, h)
         }
     };
-    let src = pixels(l);
     if l.dot_size((w, h)).is_some() && !geo::moving(l) {
-        return Ok(src);
+        return Ok(Patch::full(pixels(l), w, h));
     }
     if let Some(item) = p
         .items(Kind::Paint)
         .find(|i| i.link("layer") == Some(l.uid()) && i.values.contains_key("view"))
     {
-        return scene::surface::project(input, item, &src);
+        return Ok(Patch::full(
+            scene::surface::project(input, item, &pixels(l))?,
+            w,
+            h,
+        ));
     }
     let base = geo::base(p, l);
     let clip = base.id != l.id && l.values.get("spill") != Some(&Value::Bool(true));
     if base.id != l.id && p.layer_opacity(input.frame, base).map_err(Error::other)? == 0 {
-        return Ok(vec![[0; 4]; src.len()]);
+        return Ok(Patch::full(vec![], 0, 0));
     }
-    let mask = clip.then(|| pixels(base));
-    let pose = geo::pose(p, l, Some(input.frame));
-    let mut out = vec![[0; 4]; src.len()];
-    for (i, dst) in out.iter_mut().enumerate() {
-        let [x, y] = pose.local([(i as u32 % w) as f64 + 0.5, (i as u32 / w) as f64 + 0.5]);
-        if x >= 0. && y >= 0. && x < w as f64 && y < h as f64 {
-            let j = (y as u32 * w + x as u32) as usize;
-            *dst = src[j];
-            if let Some(m) = &mask {
-                dst[3] = (u16::from(dst[3]) * u16::from(m[j][3]) / 255) as u8
+    let src = match (&l.content, strokes) {
+        (Content::Vector(lines), Some(cache))
+            if theo_core::placement::fixes(input.frame, l.uid()).is_empty() =>
+        {
+            let mut key = geo::stamp(&geo::at_frame(lines, frame));
+            key.extend(w.to_le_bytes());
+            key.extend(h.to_le_bytes());
+            match cache.0.get(&l.uid()) {
+                Some((old, src)) if *old == key => src.clone(),
+                _ => {
+                    let src = std::sync::Arc::new(Patch::trimmed(pixels(l), w));
+                    cache.0.insert(l.uid(), (key, src.clone()));
+                    src
+                }
             }
         }
+        (Content::Raster, _) if l.dot_size((w, h)).is_none() => Patch::tiles(l, w, h).into(),
+        _ => Patch::trimmed(pixels(l), w).into(),
+    };
+    let mask = clip.then(|| pixels(base));
+    let pose = geo::pose(p, l, Some(input.frame));
+    let [x0, y0, x1, y1] = src.bounds.map(f64::from);
+    let corners = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map(|c| pose.screen(c));
+    let range = |i: usize, limit: u32| {
+        let (lo, hi) = corners.iter().fold((f64::MAX, f64::MIN), |(lo, hi), c| {
+            (lo.min(c[i]), hi.max(c[i]))
+        });
+        // 丸めの分だけ外側も調べる。
+        let from = ((lo - 1.).floor().max(0.) as u32).min(limit);
+        from..((hi + 1.).ceil().max(0.) as u32).clamp(from, limit)
+    };
+    let (columns, lines) = (range(0, w), range(1, h));
+    if src.pixels.is_empty() || columns.is_empty() || lines.is_empty() {
+        return Ok(Patch::full(vec![], 0, 0));
     }
-    Ok(out)
+    let bounds = [columns.start, lines.start, columns.end, lines.end];
+    let mut out = vec![[0; 4]; columns.len() * lines.len()];
+    let rows = out.chunks_mut(columns.len() * 16).enumerate().collect();
+    theo_core::priority::spread(rows, 2, |(n, band): (usize, &mut [Pixel])| {
+        for (i, row) in band.chunks_exact_mut(columns.len()).enumerate() {
+            let line = f64::from(lines.start + (n * 16 + i) as u32) + 0.5;
+            for (col, dst) in columns.clone().zip(row) {
+                let [x, y] = pose.local([f64::from(col) + 0.5, line]);
+                if x >= x0 && y >= y0 && x < x1 && y < y1 {
+                    let (x, y) = (x as usize, y as usize);
+                    let [left, top] = [src.bounds[0] as usize, src.bounds[1] as usize];
+                    *dst = src.pixels[(y - top) * src.width() + x - left];
+                    if let Some(m) = &mask {
+                        let cover = m[y * w as usize + x][3];
+                        dst[3] = (u16::from(dst[3]) * u16::from(cover) / 255) as u8
+                    }
+                }
+            }
+        }
+    });
+    Ok(Patch {
+        bounds,
+        pixels: out,
+    })
+}
+/// 新しい面に、絵のある四角だけを書く。残りは透明のまま。
+pub(super) fn write(queue: &Queue, target: &Texture, bounds: [u32; 4], pixels: &[Pixel]) {
+    let [x, y, right, bottom] = bounds;
+    if right <= x || bottom <= y {
+        return;
+    }
+    let mut to = target.as_image_copy();
+    to.origin = Origin3d { x, y, z: 0 };
+    queue.write_texture(
+        to,
+        pixels.as_flattened(),
+        TexelCopyBufferLayout {
+            bytes_per_row: Some((right - x) * 4),
+            ..Default::default()
+        },
+        Extent3d {
+            width: right - x,
+            height: bottom - y,
+            depth_or_array_layers: 1,
+        },
+    );
 }
 pub(super) fn drawing(input: &Input, steps: &mut Vec<Step>) -> Result<()> {
     if let Some(l) = input.layer
@@ -133,17 +294,15 @@ fn paint(input: &Input, g: &mut Gpu, texture: &Texture) -> Result<()> {
     if let Some(l) = input.layer
         && attached(input.project, l)
     {
-        let pixels = compose(input, l)?;
+        let queue = g.queue;
+        let patch = patch(input, l, Some(g.store(|_| Strokes::default())))?;
+        if scene::surface::follow::owner(input.project, l).is_none() {
+            write(queue, texture, patch.bounds, &patch.pixels);
+            return Ok(());
+        }
+        let pixels = patch.expand(w, h);
         let pixels = scene::surface::follow::warp(input, &pixels)?.unwrap_or(pixels);
-        g.queue.write_texture(
-            texture.as_image_copy(),
-            pixels.as_flattened(),
-            TexelCopyBufferLayout {
-                bytes_per_row: Some(w * 4),
-                ..Default::default()
-            },
-            texture.size(),
-        );
+        write(queue, texture, [0, 0, w, h], &pixels);
     } else if let Some(l) = input.layer
         && let Content::Vector(lines) = &l.content
     {

@@ -546,7 +546,8 @@ fn registered_drop_assets_while_editing() {
     let b = root().join("同名.mov");
     fs::write(&a, b"abc").unwrap();
     fs::write(&b, b"def").unwrap();
-    assert!(!r.route(d, &target, Input::File(a.clone()), Pos2::ZERO));
+    let layers = Target::Pane(doc::Tab::Layers);
+    assert!(!r.route(d, &layers, Input::File(a.clone()), Pos2::ZERO));
     assert!(d.jobs.is_empty());
     r.receiver(Receiver {
         kind: Kind::Video,

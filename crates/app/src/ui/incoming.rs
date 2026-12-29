@@ -45,6 +45,118 @@ impl Input {
         })
     }
 }
+pub(super) fn file_name(path: &std::path::Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+/// 種類を示す先頭の印がない物と、索引のない動画は、変換しても読めない。
+fn damaged(path: &std::path::Path, kind: &Kind) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut head = Vec::new();
+    if file.by_ref().take(64).read_to_end(&mut head).is_err() {
+        return false;
+    }
+    let boxed = head
+        .get(4..8)
+        .is_some_and(|n| matches!(n, b"ftyp" | b"moov" | b"mdat" | b"wide" | b"free" | b"skip"));
+    match kind {
+        // 読めるはずの形式で開けない絵は壊れている。読めない形式だけ変換を頼む。
+        Kind::Image => {
+            let other = boxed
+                || head.starts_with(b"8BPS")
+                || head.starts_with(&[0x76, 0x2f, 0x31, 0x01])
+                || head.starts_with(b"<")
+                || head.starts_with(&[0xef, 0xbb, 0xbf]);
+            !other
+        }
+        Kind::Video if boxed => {
+            // 書き出しの途中で切れた動画には、コマの索引(moov)がない。
+            let mut at = 0u64;
+            let Ok(end) = file.metadata().map(|m| m.len()) else {
+                return false;
+            };
+            while at + 8 <= end {
+                let mut b = [0; 16];
+                if file.seek(SeekFrom::Start(at)).is_err() || file.read_exact(&mut b[..8]).is_err()
+                {
+                    return false;
+                }
+                if &b[4..8] == b"moov" {
+                    return false;
+                }
+                let size = match u32::from_be_bytes([b[0], b[1], b[2], b[3]]) {
+                    0 => return true,
+                    1 => {
+                        if file.read_exact(&mut b[8..]).is_err() {
+                            return true;
+                        }
+                        u64::from_be_bytes(b[8..].try_into().unwrap())
+                    }
+                    n => u64::from(n),
+                };
+                if size < 8 {
+                    return true;
+                }
+                at = at.saturating_add(size);
+            }
+            true
+        }
+        Kind::Video => !(head.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) || head.starts_with(b"RIFF")),
+        Kind::Song => {
+            !(boxed
+                || [&b"RIFF"[..], b"RF64", b"ID3", b"fLaC", b"OggS"]
+                    .iter()
+                    .any(|m| head.starts_with(m))
+                || head.len() > 1 && head[0] == 0xff && head[1] & 0xe0 == 0xe0)
+        }
+        _ => false,
+    }
+}
+/// 取り込めないファイルの名前と、読めない理由と、次にできること。
+pub(super) fn refused(
+    path: &std::path::Path,
+    kind: Option<Kind>,
+    e: Option<&std::io::Error>,
+) -> String {
+    use std::io::ErrorKind::*;
+    let name = file_name(path);
+    match e.map(std::io::Error::kind) {
+        Some(NotFound) => {
+            return format!("「{name}」が見つかりません。ファイルの場所を確認してください。");
+        }
+        Some(PermissionDenied) => {
+            return format!("「{name}」を開く許可がありません。ファイルの権限を確認してください。");
+        }
+        Some(StorageFull) => {
+            return format!(
+                "空き容量が足りず、「{name}」を取り込めません。空きを増やしてください。"
+            );
+        }
+        _ => {}
+    }
+    if kind.as_ref().is_some_and(|kind| damaged(path, kind)) {
+        return format!("「{name}」を読めません。ファイルが壊れているようです。");
+    }
+    let next = match kind {
+        Some(Kind::Image) => "PNGかJPEGで保存し直してください。",
+        Some(Kind::Video) => "MP4(H.264)に変換してください。",
+        Some(Kind::Song) => "WAVかMP3に変換してください。",
+        Some(Kind::Folder) => {
+            return format!("フォルダ「{name}」を取り込めません。中の画像か動画を選んでください。");
+        }
+        _ => {
+            return format!(
+                "「{name}」は開けない形式です。画像、動画、曲、立体(GLB)を選んでください。"
+            );
+        }
+    };
+    format!("「{name}」の中身を読めません。{next}")
+}
 #[derive(PartialEq)]
 pub enum Target {
     Screen(&'static str),
@@ -74,19 +186,27 @@ impl Registry {
             return false;
         }
         let kind = item.kind();
-        if kind == Some(Kind::Song) {
-            // 描いている絵を隠さず、右の欄で聴けるようにする。
+        let drawn = matches!(target, Target::Screen("canvas" | "scene"));
+        if let Input::File(path) = &item
+            && kind.is_none()
+            && (drawn || *target == Target::Pane(references::tab()))
+        {
+            d.error = refused(path, None, None);
+            return true;
+        }
+        let receiver = self
+            .receivers
+            .iter()
+            .find(|r| &r.target == target && Some(r.kind) == kind);
+        if kind == Some(Kind::Song) || kind == Some(Kind::Video) && drawn && receiver.is_none() {
+            // 描いている絵を隠さず、右の欄で聴いたり見たりできるようにする。
             if *target != Target::Screen("references") {
-                d.show_pane(references::tab());
+                d.state.references.open_beside();
             }
             references::receive_song(d, item, pos);
             return true;
         }
-        if let Some(r) = self
-            .receivers
-            .iter()
-            .find(|r| &r.target == target && Some(r.kind) == kind)
-        {
+        if let Some(r) = receiver {
             if *target == Target::Pane(references::tab()) || *target == Target::Screen("references")
             {
                 (r.run)(d, item, pos);

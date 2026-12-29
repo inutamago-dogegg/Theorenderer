@@ -923,9 +923,22 @@ impl Doc {
             split.fraction = if n.is_left() { width } else { 1. - width };
         }
         // 自動で置いた位置から境目が動いていれば、保存後も本人の配置を守る。
+        // 曲を選んで資料を開いた時は、再生、「残す」、残した言葉までを一度に見せる。
+        let song = self.state.references.song_beside(self.editor.project());
         let tree = dock.main_surface_mut();
+        let list = if song
+            && let Some((node, tab)) = tree.find_tab(&references::tab())
+            && matches!(&tree[node], egui_dock::Node::Leaf(l) if l.active == tab)
+            && tree
+                .find_tab(&Tab::Layers)
+                .is_some_and(|(layers, _)| layers == node)
+        {
+            references::tab()
+        } else {
+            Tab::Layers
+        };
         if let Some((top, a)) = tree.find_tab(&Tab::Settings)
-            && let Some((bottom, b)) = tree.find_tab(&Tab::Layers)
+            && let Some((bottom, b)) = tree.find_tab(&list)
             && let Some(parent) = top.parent()
             && parent.left() == top
             && parent.right() == bottom
@@ -934,7 +947,10 @@ impl Doc {
             && let egui_dock::Node::Vertical(split) = &mut tree[parent]
             && (split.fraction - self.auto_height).abs() < f32::EPSILON
         {
-            self.auto_height = if self.screen_id() == "scene" && !scene::selected(self).is_empty() {
+            self.auto_height = if list != Tab::Layers {
+                let height = split.rect.height().max(1.);
+                (1. - 380. / height).clamp(0.2, 0.49)
+            } else if self.screen_id() == "scene" && !scene::selected(self).is_empty() {
                 // 不透明度と下端の操作列の間に六行を残す。
                 let line = ui
                     .text_style_height(&TextStyle::Body)
@@ -1767,6 +1783,10 @@ impl Doc {
             }
         });
         if self.screen_id() == "canvas" && scene::drawing_effects(self, ui) {
+            return;
+        }
+        // 囲む道具を持つ間は、時間を開いていても囲み方を選び、囲んだ所を変形できる。
+        if self.screen_id() == "canvas" && self.region_settings(ui) {
             return;
         }
         // 文字の道具を持つ間は、時間を開いていても字の大きさと色を変えられる。

@@ -11,6 +11,7 @@ pub(super) enum Loaded {
     Shared(KeyId, Vec<Op>, Box<storage::clips::Binding>, Progress),
     Relink(KeyId, String),
     Mismatch,
+    Refused(String),
     Work(Vec<Op>, String),
     WorkError,
     Visibility(io::Result<()>),
@@ -30,10 +31,19 @@ fn load_song(p: Project, s: &mut State, path: Option<PathBuf>, missing: Option<K
         let Some(path) = path.or_else(|| rfd::FileDialog::new().pick_file()) else {
             return Ok(Loaded::None);
         };
+        let name = path.clone();
         let result = song::prepare(p, |editor| {
             storage::clips::song::import_with_status(editor, &path, missing, |n, total| {
                 progress.step(n as usize, total as usize)
             })
+        })
+        .map_err(|e| match e.kind() {
+            io::ErrorKind::WouldBlock | io::ErrorKind::InvalidInput => e,
+            _ => io::Error::other(incoming::refused(
+                &name,
+                Some(incoming::Kind::Song),
+                Some(&e),
+            )),
         });
         Ok(Loaded::Song(result, progress))
     }));
@@ -67,19 +77,24 @@ fn import(d: &mut Doc, path: PathBuf) {
             } else {
                 "image"
             };
+            let kind = input.kind();
             d.state.references.pending.push_back(thread::spawn(move || {
-                let name = path
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned();
+                // 読めない物を一覧に残さず、どのファイルかと次にできることを返す。
+                if let Err(e) = readable(&path, kind.as_ref()) {
+                    return Ok(Loaded::Refused(incoming::refused(&path, kind, Some(&e))));
+                }
+                let name = incoming::file_name(&path);
                 let source = path.to_string_lossy().into_owned();
                 let item = Item::new(KeyId(K::Asset, 1), None)
                     .with("type", V::Choice(ty.into()))
                     .with("name", V::Text(name.clone()))
                     .with("source", V::Text(source.clone()));
-                let op =
-                    storage::import_asset(&storage::clips::staging()?, &path, item)?.finish()?;
+                let op = match storage::clips::staging()
+                    .and_then(|dir| storage::import_asset(&dir, &path, item)?.finish())
+                {
+                    Ok(op) => op,
+                    Err(e) => return Ok(Loaded::Refused(incoming::refused(&path, kind, Some(&e)))),
+                };
                 Ok(Loaded::Single(
                     Box::new(op),
                     source,
@@ -89,10 +104,29 @@ fn import(d: &mut Doc, path: PathBuf) {
             }));
         }
         Some(incoming::Kind::Folder) => receive(d, input, Pos2::ZERO),
-        _ => {
-            d.state.references.message = "開けない形式です。画像、動画、曲を選んでください。".into()
-        }
+        _ => tell(d, incoming::refused(&path, None, None)),
     }
+}
+/// 絵の画面では絵の上に出し、資料の画面では一覧の上に出す。
+fn tell(d: &mut Doc, message: String) {
+    if d.screen_id() == "references" {
+        d.state.references.message = message;
+    } else {
+        d.error = message;
+    }
+}
+fn readable(path: &Path, kind: Option<&incoming::Kind>) -> io::Result<()> {
+    fs::File::open(path)?;
+    if kind == Some(&incoming::Kind::Video) {
+        match Video::open(path, Cancel::default()) {
+            // 動画を読む部品がこのパソコンに無い時は、資料として残せる。
+            Err(e) if e.kind() != io::ErrorKind::Unsupported => return Err(e),
+            _ => {}
+        }
+    } else {
+        theo_media::picture(path, &Cancel::default())?;
+    }
+    Ok(())
 }
 fn register(
     d: &mut Doc,
@@ -400,10 +434,26 @@ pub(super) fn poll(d: &mut Doc, ui: &Ui) {
         ui.ctx().request_repaint_after(Duration::from_millis(50))
     }
     if !s.pending.front().is_some_and(|j| j.is_finished()) {
+        if s.opening
+            .is_some_and(|at| at.elapsed() > Duration::from_millis(600))
+        {
+            s.opening = None;
+            d.show_pane(tab());
+        }
         return;
     }
+    let done = s_job(s);
+    let refused = matches!(
+        done,
+        None | Some(Loaded::Refused(_) | Loaded::Song(Err(_), _))
+    );
+    if !refused && s.opening.take().is_some() {
+        d.show_pane(tab());
+    } else if s.pending.is_empty() && s.queue.is_empty() {
+        s.opening = None;
+    }
 
-    match s_job(&mut d.state.references) {
+    match done {
         Some(Loaded::None) => (),
 
         Some(Loaded::Song(result, _)) => match result {
@@ -423,7 +473,7 @@ pub(super) fn poll(d: &mut Doc, ui: &Ui) {
             Ok(_) => d.state.references.message = "資料が変わりました".into(),
             Err(e) if e.kind()==io::ErrorKind::WouldBlock => d.state.references.message="ほかの窓で取り込み中です".into(),
             Err(e) if e.kind()==io::ErrorKind::InvalidInput => d.state.references.message="同じ原本か確認できません".into(),
-            Err(_) => d.state.references.message = "曲を追加できません".into(),
+            Err(e) => tell(d, e.to_string()),
         },
         Some(Loaded::Visibility(ok)) => {
             let s = &mut d.state.references;
@@ -502,13 +552,12 @@ pub(super) fn poll(d: &mut Doc, ui: &Ui) {
             }
             d.state.references.message = "原本の場所を更新しました".into();
         }
+        Some(Loaded::Refused(message)) => tell(d, message),
         Some(Loaded::Mismatch) => {
             d.state.references.message =
                 "写しと内容が違います。同じ原本を選んでください。".into()
         }
-        _ => d.state.references.message =
-            "取り込めませんでした。画像や動画の場所と内容を確認してください。"
-                .into(),
+        _ => tell(d, "資料を取り込めませんでした。もう一度追加してください。".into()),
     }
 }
 fn s_job(s: &mut State) -> Option<Loaded> {
@@ -796,7 +845,10 @@ pub(super) fn update(d: &Doc, s: &mut State, i: &Item, ui: &Ui) {
                 s.message = if error.kind() == io::ErrorKind::Unsupported {
                     error.to_string()
                 } else {
-                    "写しを開けません。ファイルの形式を確認してください。".into()
+                    format!(
+                        "「{}」を開けません。元のファイルを追加し直してください。",
+                        text(i, "name")
+                    )
                 };
                 s.step = 2;
             }

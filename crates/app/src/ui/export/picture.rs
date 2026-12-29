@@ -122,6 +122,10 @@ fn transparent(painter: &Painter, area: Rect) {
 }
 
 impl Picture {
+    #[cfg(feature = "replay")]
+    pub(super) fn film_ready(&self) -> bool {
+        self.texture.is_some() && self.key.as_ref().is_some_and(|k| k.2.is_some())
+    }
     pub(super) fn show(
         &mut self,
         ui: &mut Ui,

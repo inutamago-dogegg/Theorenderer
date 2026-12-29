@@ -128,6 +128,7 @@ pub(super) struct Bench {
     pending: Option<Sample>,
     shown: Vec<Sample>,
     finished: bool,
+    cpu: Option<f64>,
 }
 
 impl Run {
@@ -163,6 +164,7 @@ impl Bench {
             pending: None,
             shown: vec![],
             finished: false,
+            cpu: None,
         }
     }
     pub(super) fn running(&self) -> bool {
@@ -239,6 +241,7 @@ impl Bench {
             self.seconds = SECONDS.min(end - 1. / self.fps);
             super::super::motion::play(d);
             c.request_repaint();
+            self.cpu = theo_core::priority::app_cpu_ms();
             self.start = Some(Instant::now());
             return false;
         };
@@ -247,6 +250,10 @@ impl Bench {
         }
         if !self.finished {
             self.finished = true;
+            self.cpu = self
+                .cpu
+                .zip(theo_core::priority::app_cpu_ms())
+                .map(|(from, to)| to - from);
             super::super::motion::play(d);
             theo_core::eval::measure_values(false);
             render::brush::play_frame(false);
@@ -295,6 +302,8 @@ impl Bench {
             "setup": ms(start.duration_since(self.setup)),
             "fps": self.fps,
             "expected": expected,
+            "cpu": self.cpu,
+            "cores": std::thread::available_parallelism().map_or(1, |n| n.get()),
             "frames": frames
         });
         fs::write(root.join("play.json"), report.to_string()).unwrap();

@@ -345,7 +345,12 @@ impl Listening {
         let (rect, hit) = ui.allocate_exact_size(
             vec2(
                 ui.available_width(),
-                (ui.available_height() * 0.43).clamp(if beside { 48. } else { 88. }, 280.),
+                if beside {
+                    // 残した言葉の行も見えるよう、波形を低くする。
+                    (ui.available_height() * 0.3).clamp(48., 110.)
+                } else {
+                    (ui.available_height() * 0.43).clamp(88., 280.)
+                },
             ),
             Sense::click_and_drag(),
         );

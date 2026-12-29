@@ -199,6 +199,7 @@ pub struct Painter {
     sky: RenderPipeline,
     solid: RenderPipeline,
     blend: RenderPipeline,
+    paint: RenderPipeline,
 }
 impl Painter {
     pub fn new(renderer: &crate::Renderer) -> Self {
@@ -326,7 +327,30 @@ impl Painter {
                 cache: None,
             })
         };
+        let module = d.create_shader_module(include_wgsl!("paint.wgsl"));
+        let paint = d.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("paint"),
+            layout: None,
+            vertex: VertexState {
+                module: &module,
+                entry_point: Some("vs"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(FragmentState {
+                module: &module,
+                entry_point: Some("fs"),
+                targets: &[Some(COLOR.into())],
+                compilation_options: Default::default(),
+            }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
         Self {
+            paint,
             cache: Default::default(),
             sampler: d.create_sampler(&SamplerDescriptor {
                 address_mode_u: AddressMode::Repeat,
@@ -384,6 +408,13 @@ impl Painter {
     }
     /// 画面の色に変換済みのテクスチャ。読み戻さずに利用できる。
     pub fn draw(&self, s: &Scene, w: u32, h: u32) -> Result<Texture> {
+        self.draw_area(s, w, h, None)
+    }
+    /// 直前に描いた物と材質だけが違う絵を、範囲の中だけ描く。影は直前の物を使う。
+    pub(super) fn redraw(&self, s: &Scene, w: u32, h: u32, area: [u32; 4]) -> Result<Texture> {
+        self.draw_area(s, w, h, Some(area))
+    }
+    fn draw_area(&self, s: &Scene, w: u32, h: u32, area: Option<[u32; 4]>) -> Result<Texture> {
         let d = &self.d;
         let q = &self.q;
         let max = d.limits().max_texture_dimension_2d;
@@ -658,7 +689,8 @@ impl Painter {
                 store: StoreOp::Discard,
             },
         })];
-        for layer in 0..=maps.len() {
+        let first_pass = if area.is_some() { maps.len() } else { 0 };
+        for layer in first_pass..=maps.len() {
             let shadow = layer < maps.len();
             let target = if shadow {
                 shadow_tex.create_view(&TextureViewDescriptor {
@@ -701,6 +733,9 @@ impl Painter {
                 ..Default::default()
             });
             pass.set_bind_group(0, shadow_base.as_ref().unwrap_or(&base), &[]);
+            if let Some([l, t, r, b]) = area {
+                pass.set_scissor_rect(l, t, r - l, b - t);
+            }
             if shadow {
                 if !s.shadow || (layer == 0 && s.illustrated) {
                     continue;
@@ -776,19 +811,10 @@ impl Painter {
         }
         Ok(pixels)
     }
-    pub(super) fn read_area(&self, t: &Texture, area: [u32; 4]) -> Result<Vec<u8>> {
-        Ok(self.read_areas(&[t], area)?.swap_remove(0))
-    }
-    /// 何枚もの同じ範囲を一度に読む。GPUを待つのは一回で済む。
-    pub(super) fn read_areas(
-        &self,
-        list: &[&Texture],
-        [l, top, r, b]: [u32; 4],
-    ) -> Result<Vec<Vec<u8>>> {
+    fn read_area(&self, t: &Texture, [l, top, r, b]: [u32; 4]) -> Result<Vec<u8>> {
         let (w, h) = (r - l, b - top);
         let row = (w * 4).next_multiple_of(256);
-        let one = u64::from(row) * u64::from(h);
-        let size = one * list.len() as u64;
+        let size = u64::from(row) * u64::from(h);
         if size > self.d.limits().max_buffer_size {
             return Err(Error::other("画像が大きすぎます"));
         }
@@ -799,27 +825,25 @@ impl Painter {
             mapped_at_creation: false,
         });
         let mut enc = self.d.create_command_encoder(&Default::default());
-        for (t, offset) in list.iter().zip((0..).step_by(one as usize)) {
-            enc.copy_texture_to_buffer(
-                TexelCopyTextureInfo {
-                    origin: Origin3d { x: l, y: top, z: 0 },
-                    ..t.as_image_copy()
+        enc.copy_texture_to_buffer(
+            TexelCopyTextureInfo {
+                origin: Origin3d { x: l, y: top, z: 0 },
+                ..t.as_image_copy()
+            },
+            TexelCopyBufferInfo {
+                buffer: &read,
+                layout: TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row),
+                    ..Default::default()
                 },
-                TexelCopyBufferInfo {
-                    buffer: &read,
-                    layout: TexelCopyBufferLayout {
-                        offset,
-                        bytes_per_row: Some(row),
-                        ..Default::default()
-                    },
-                },
-                Extent3d {
-                    width: w,
-                    height: h,
-                    depth_or_array_layers: 1,
-                },
-            );
-        }
+            },
+            Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
         self.q.submit([enc.finish()]);
         let (tx, rx) = std::sync::mpsc::channel();
         read.slice(..).map_async(MapMode::Read, move |r| {
@@ -831,14 +855,87 @@ impl Painter {
         rx.recv().map_err(Error::other)?.map_err(Error::other)?;
         let bytes = read.slice(..).get_mapped_range().map_err(Error::other)?;
         Ok(bytes
-            .chunks_exact(one as usize)
-            .map(|image| {
-                image
-                    .chunks_exact(row as usize)
-                    .flat_map(|line| &line[..w as usize * 4])
-                    .copied()
-                    .collect()
-            })
+            .chunks_exact(row as usize)
+            .flat_map(|line| &line[..w as usize * 4])
+            .copied()
             .collect())
+    }
+    /// 描いた範囲の色を、GPUの中で絵に重ねる。
+    pub(super) fn paint(
+        &self,
+        output: &Texture,
+        [l, t, r, b]: [u32; 4],
+        ink: &[u8],
+        lit: Option<&Texture>,
+        settings: [f32; 8],
+    ) {
+        let d = &self.d;
+        let (w, h) = (r - l, b - t);
+        let extent = Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        };
+        let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
+        let before = self.texture(w, h, COLOR, 1, usage);
+        let source = self.texture(w, h, TextureFormat::Rgba8Unorm, 1, usage);
+        self.q.write_texture(
+            source.as_image_copy(),
+            ink,
+            TexelCopyBufferLayout {
+                bytes_per_row: Some(w * 4),
+                ..Default::default()
+            },
+            extent,
+        );
+        let uniform = d.create_buffer_init(&util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&settings),
+            usage: BufferUsages::UNIFORM,
+        });
+        let views =
+            [&before, &source, lit.unwrap_or(&source)].map(|t| t.create_view(&Default::default()));
+        let mut entries = vec![BindGroupEntry {
+            binding: 0,
+            resource: uniform.as_entire_binding(),
+        }];
+        entries.extend(views.iter().zip(1..).map(|(v, binding)| BindGroupEntry {
+            binding,
+            resource: BindingResource::TextureView(v),
+        }));
+        let bind = d.create_bind_group(&BindGroupDescriptor {
+            label: None,
+            layout: &self.paint.get_bind_group_layout(0),
+            entries: &entries,
+        });
+        let mut enc = d.create_command_encoder(&Default::default());
+        enc.copy_texture_to_texture(
+            TexelCopyTextureInfo {
+                origin: Origin3d { x: l, y: t, z: 0 },
+                ..output.as_image_copy()
+            },
+            before.as_image_copy(),
+            extent,
+        );
+        {
+            let view = output.create_view(&Default::default());
+            let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: Operations {
+                        load: LoadOp::Load,
+                        store: StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.paint);
+            pass.set_bind_group(0, &bind, &[]);
+            pass.set_scissor_rect(l, t, w, h);
+            pass.draw(0..3, 0..1);
+        }
+        self.q.submit([enc.finish()]);
     }
 }
