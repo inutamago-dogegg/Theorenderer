@@ -524,7 +524,7 @@ impl Doc {
             ui.spacing_mut().button_padding.x = 1.;
             // 狭い欄でも三つの向きが切れずに並ぶ幅を分ける。
             ui.add_sized([40., 21.], Label::new(title));
-            let cell = (ui.available_width() / 3. - 32.).clamp(30., 70.);
+            let cell = (ui.available_width() / 3. - 44.).clamp(28., 70.);
             for (axis, row) in ["X", "Y", "Z"].into_iter().zip(rows) {
                 ui.push_id((&row.ids, row.field.name), |ui| {
                     let Value::Number(mut value) = row.value else {
