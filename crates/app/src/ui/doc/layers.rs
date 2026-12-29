@@ -249,6 +249,7 @@ impl Doc {
             let mut commit = false;
             let mut rename = None;
             let mut context = None;
+            let mut drop_target = None;
             let mut boundaries = vec![top];
             let mut shown = false;
             for i in (0..n).rev() {
@@ -413,6 +414,9 @@ impl Doc {
                             replay::mark("row", &hit);
                         }
                     }
+                    if hit.contains_pointer() {
+                        drop_target = Some((hit.clone(), l.id));
+                    }
                     if hit.secondary_clicked() || (selected && context.is_none()) {
                         context = Some(hit.clone());
                     }
@@ -556,6 +560,9 @@ impl Doc {
                     )
                     .then_some("scene");
                 }
+            }
+            if let Some((hit, id)) = drop_target {
+                calculations::drop_on(self, ui, &hit, theo_core::Id(theo_core::Kind::Layer, id));
             }
             if let Some(hit) = context {
                 hit.context_menu(|ui| self.layer_actions(ui));

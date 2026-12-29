@@ -26,6 +26,7 @@ mod jobs;
 mod registry;
 use registry::{REG, Registry};
 mod bindings;
+mod calculations;
 mod commands;
 mod compare;
 mod creation;

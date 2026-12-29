@@ -232,6 +232,7 @@ fn ctrl(h: &mut H, key: Key) {
 }
 
 mod base;
+mod calculation_shelf;
 mod compare;
 #[path = "compare/ask/flow.rs"]
 mod compare_ask_flow;

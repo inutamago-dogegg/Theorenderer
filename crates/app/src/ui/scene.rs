@@ -759,6 +759,9 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
             eframe::egui::containers::scroll_area::ScrollBarVisibility::AlwaysVisible,
         )
         .show(ui, |ui| {
+            if d.state.scene.panel == 0 {
+                calculations::settings(d, ui);
+            }
             if d.state.scene.panel == 4 {
                 effects::panel(d, ui, ids);
                 return;
@@ -1092,7 +1095,11 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
             d.state.screen = Some("scene");
             d.select(vec![id]);
         }
+        calculations::drop_on(d, ui, &r, id);
         r.context_menu(|ui| {
+            if let Some(node) = calculations::source(d, &[id]) {
+                calculations::menu(d, ui, node);
+            }
             let mut draft = title.clone();
             if registry::draft(
                 ui,
@@ -1853,10 +1860,28 @@ fn interact(
     };
     let m = scene.view_projection();
     let q = ui.input(|i| i.pointer.interact_pos()).unwrap_or(r.min);
+    if resp.contains_pointer() && d.state.calculations.dragging() {
+        let uv = (q - r.min) / r.size();
+        if let Some(id) = scene.pick(uv.x, uv.y) {
+            calculations::drop_on(d, ui, &resp, id);
+        }
+    }
+    if let Some(node) = calculations::source(d, &d.state.selection) {
+        resp.context_menu(|ui| calculations::menu(d, ui, node));
+    }
     let start = ui.input(|i| i.pointer.press_origin()).unwrap_or(q);
     let mods = ui.input(|i| i.modifiers);
     let ids = roots(d);
     let c = center(f, &ids);
+    if let Some(id) = d.state.calculations.invalid.filter(|id| ids.contains(id)) {
+        ui.painter().text(
+            project(m, r, center(f, &[id])),
+            Align2::CENTER_CENTER,
+            "×",
+            FontId::proportional(24.),
+            RED,
+        );
+    }
     let eye = cam.w_axis.truncate();
     let focus = d
         .state

@@ -336,10 +336,13 @@ impl Doc {
     }
     /// 前の形へ戻している間の「元に戻す」は、戻すのをやめる。
     pub fn can_undo(&self) -> bool {
-        self.past.waiting() || self.editor.can_undo()
+        self.past.waiting() || self.editor.can_undo() || calculations::can_restore(self)
     }
     pub fn history(&mut self, undo: bool) {
         if undo && self.past.cancel() {
+            return;
+        }
+        if undo && calculations::restore(self) {
             return;
         }
         if undo && self.editor.can_undo() {
@@ -804,6 +807,7 @@ impl Doc {
             ui.ctx().request_repaint();
         }
         nodes::open_pending(self);
+        calculations::finish(self, ui);
         // 最初の配置で決まる幅や高さを、本人による変更と数えない。
         if self.revision == 0 && self.last_scale.is_some() && !self.layout_ready {
             self.opened.layout = self.layout();
@@ -1224,6 +1228,9 @@ impl Doc {
             });
             self.color_settings(ui);
             return;
+        }
+        if self.screen_id() != "scene" {
+            calculations::settings(self, ui);
         }
         self.part_settings(ui);
         self.cel_settings(ui);

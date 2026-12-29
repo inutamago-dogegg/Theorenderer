@@ -111,6 +111,7 @@ pub(super) fn fields(m: &mut Fields) {
             field(Node, "bake", "固定した動き", Type::Points),
             field(Node, "previousBake", "前の動き", Type::Points),
             text(Node, "note", "注釈"),
+            text(Node, "shelfControls", "棚の設定"),
             num(Node, "clock", "時間", "秒", 0.),
             num(Node, "offset", "中心", "", 0.),
             num(Node, "speed", "速さ", "", 1.),
