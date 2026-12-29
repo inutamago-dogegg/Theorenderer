@@ -112,8 +112,8 @@
 | 100 | 揺れの一部を固定して元の動きと比べる | 出来る | 計算・時間の帯 | [固定後の再生と取り消し](../crates/core/src/eval/dynamics/range/tests.rs) |
 | 101 | 処理の途中を調べる | 一部。式の入力と結果を見られる。配線の途中を自由に調べる操作は残る。 | 計算 | [配線](../crates/app/src/ui/tests/nodes.rs) |
 | 102 | 別の作品で計算を使い回す | 出来る | 計算・資料の棚 | [計算の棚](../crates/app/src/ui/tests/calculation_shelf.rs) |
-| 103 | 自分の関数を組み込む | 一部。式を作品に反映できる。手書きのHLSLは[試し描き](Theorenderer-Hand-HLSL.md)まで。 | 数式ノード → 今の絵で HLSL を試す | [配線](../crates/app/src/ui/tests/nodes.rs) |
-| 104 | 自作の式を材質や効果として保存する | まだ。手書きの関数は[試し描き](Theorenderer-Hand-HLSL.md)まで | なし | 未確認 |
+| 103 | 自分の関数を組み込む | 一部。手書きの関数の反映と誤りの表示は動作確認待ち | 数式ノード → 今の絵で HLSL を試す | [式の編集](../crates/app/src/ui/nodes/hand.rs) |
+| 104 | 自作の式を材質や効果として保存する | 一部。棚への保存と材質・効果への適用は動作確認待ち | [棚の式](Theorenderer-Hand-HLSL.md) | [保存と書き出し](../crates/app/src/ui/tests/calculation_shelf.rs) |
 | 105 | 文字にも画面にも同じ効果を掛ける | 出来る。文字や線の形を窓にして後ろの絵を変え、同じ効果を別の層へ貼れる。[操作](#層の形から後ろの絵を変える) | 効果 | [効果](../crates/app/src/ui/scene.rs) |
 | 106 | 資料の出所と原本を保つ | 出来る | 資料 | [資料](../crates/app/src/ui/tests/references.rs) |
 | 107 | 動画の気になる瞬間を残す | 出来る | 資料 | [資料](../crates/app/src/ui/tests/references.rs) |

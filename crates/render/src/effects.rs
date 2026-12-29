@@ -33,8 +33,10 @@ pub const NAMES: [&str; 30] = [
     "後ろを二色にする",
     "薄くする",
 ];
+pub const PAINT: usize = 30;
 pub fn supports(owner: Id, k: usize) -> bool {
     match k {
+        PAINT.. => true,
         26..=28 => owner.0 == Kind::Layer,
         29 => owner.0 != Kind::Object,
         _ => (1..=25).contains(&k),
@@ -45,6 +47,9 @@ pub fn kind(p: &Project, i: &Item) -> Option<usize> {
     let Value::Text(t) = def.values.get("type")? else {
         return None;
     };
+    if t == "paint" {
+        return PAINT.checked_add(usize::try_from(i.id.1).ok()?);
+    }
     if t == "fade" {
         return Some(29);
     }
@@ -82,10 +87,14 @@ pub(super) fn settings(p: &Project, f: &Frame, owner: Id) -> Vec<(Id, usize, f32
         .collect()
 }
 pub(crate) fn active(p: &Project, f: &Frame, owner: Id) -> bool {
-    !settings(p, f, owner).is_empty()
+    settings(p, f, owner)
+        .iter()
+        .any(|s| owner.0 != Kind::Object || s.1 < PAINT)
 }
 pub(super) fn window(p: &Project, f: &Frame, owner: Id) -> bool {
-    settings(p, f, owner).iter().any(|s| s.1 >= 26)
+    settings(p, f, owner)
+        .iter()
+        .any(|s| (26..=28).contains(&s.1))
 }
 
 pub(super) struct Window<'a> {
@@ -274,6 +283,14 @@ fn process_region(
     let mut halo = list.len() as u32 * 9;
     for (current, k, a) in list {
         halo -= 9;
+        if k >= PAINT {
+            if id.0 != Kind::Object {
+                let dst = scratch(g, src.size());
+                crate::hand::apply(i, g, current, a, &src, &dst, stride)?;
+                src = dst;
+            }
+            continue;
+        }
         if window.is_none() && k >= 26 {
             continue;
         }

@@ -780,7 +780,8 @@ impl Renderer {
                     windows += 1;
                     step.key.extend(b"window");
                     for (id, k, a) in effects::settings(project, frame, l.uid()) {
-                        if k < 26 {
+                        if !(26..=28).contains(&k) {
+                            step.key.extend(frame.render_stamp().to_le_bytes());
                             local_change = false;
                         }
                         step.key.extend(id.1.to_le_bytes());

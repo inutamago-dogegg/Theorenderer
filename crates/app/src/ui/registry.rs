@@ -642,7 +642,7 @@ impl Doc {
                             _ if self.state.motion.open && row.field.unit == "m" => 0.1,
                             (Kind::Layer, "spark_life" | "spark_drag") => 0.01,
                             (Kind::Sky, "fog") => 0.001,
-                            (Kind::EffectUse, "strength") => 0.01,
+                            (Kind::EffectUse, "strength" | "paintX" | "paintU" | "paintV") => 0.01,
                             (Kind::Material | Kind::Binding | Kind::Sky | Kind::Light, _) => 0.01,
                             _ => 1.,
                         };

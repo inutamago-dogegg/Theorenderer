@@ -298,6 +298,34 @@ pub(super) fn clipboard(d: &mut Doc, ui: &mut Ui) {
         ui.close();
     }
 }
+pub(super) fn paint_fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
+    let p = d.editor.project();
+    let Some(Text(source)) = ids
+        .first()
+        .and_then(|&id| p.item(id).ok())
+        .and_then(|i| i.link("effect"))
+        .and_then(|id| p.item(id).ok())
+        .and_then(|i| i.values.get("source"))
+    else {
+        return;
+    };
+    let uses = |key: &str| {
+        source
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .any(|token| token == key)
+    };
+    let (number, color, point) = (uses("x"), uses("paintColor"), uses("paintPoint"));
+    for row in d.rows_for(ids.to_vec()) {
+        if match row.field.name {
+            "paintX" => number,
+            "color" => color,
+            "paintU" | "paintV" => point,
+            _ => false,
+        } {
+            ui.push_id((ids, row.field.name), |ui| d.show_row(ui, &row, &REG));
+        }
+    }
+}
 pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
     objects.retain(|o| o.0 == Kind::Object);
     let p = d.editor.project();
@@ -359,6 +387,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
             }
         }
     }
+    super::super::calculations::paint_menu(d, ui, &owners);
     let mut action = vec![];
     let mut hover = None;
 
@@ -373,6 +402,14 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
             .filter(|i| kind(p, i) == Some(k))
             .collect::<Vec<_>>();
         let ids = uses.iter().map(|i| i.id).collect::<Vec<_>>();
+        let title = NAMES
+            .get(k)
+            .copied()
+            .or_else(|| {
+                let def = p.item(uses.first()?.link("effect")?).ok()?;
+                Some(name(def))
+            })
+            .unwrap_or("式");
         ui.push_id(k, |ui| {
             let enabled = |i: &&Item| i.values.get("enabled") != Some(&Bool(false));
             let on = uses.iter().all(enabled);
@@ -380,7 +417,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.;
                 ui.spacing_mut().button_padding.x = 1.;
-                let eye = doc::layers::icon(ui, doc::layers::Icon::Eye(on), NAMES[k], true);
+                let eye = doc::layers::icon(ui, doc::layers::Icon::Eye(on), title, true);
                 let toggle = if partial {
                     "一部だけ表示"
                 } else if on {
@@ -389,7 +426,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
                     "表示"
                 };
                 let width = (ui.available_width() - 108.).clamp(35., 145.);
-                let text = fitted(ui, NAMES[k], width, 13.);
+                let text = fitted(ui, title, width, 13.);
                 let (rect, name) =
                     ui.allocate_exact_size(vec2(width, 24.), Sense::click_and_drag());
                 ui.painter().text(
@@ -399,7 +436,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
                     FontId::proportional(13.),
                     DARK,
                 );
-                let name = name.on_hover_text(NAMES[k]);
+                let name = name.on_hover_text(title);
                 rows.push((k, name.rect.center().y));
                 if name.drag_stopped()
                     && let Some(at) = ui.input(|i| i.pointer.latest_pos())
@@ -441,6 +478,9 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
             }
         });
         look::fields(d, ui, &ids, &["strength"]);
+        if k >= render::effects::PAINT {
+            paint_fields(d, ui, &ids);
+        }
         ui.separator();
     }
     let p = d.editor.project();

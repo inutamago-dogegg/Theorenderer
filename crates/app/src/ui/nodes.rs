@@ -15,6 +15,8 @@ mod canvas;
 mod dynamics;
 mod gate;
 mod hand;
+#[cfg(test)]
+pub(super) use hand::save_by_typing;
 mod purpose;
 pub(super) fn tab() -> doc::Tab {
     doc::Tab::Extra("nodes.graph".into())

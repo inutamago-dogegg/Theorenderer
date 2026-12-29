@@ -5,6 +5,11 @@ use theo_core::{
     storage::clips::calculations::{Control, Group, Library},
 };
 
+use std::sync::atomic::{AtomicU64, Ordering};
+static CHANGES: AtomicU64 = AtomicU64::new(0);
+pub(super) fn invalidate() {
+    CHANGES.fetch_add(1, Ordering::Relaxed);
+}
 struct Entry {
     key: String,
     group: Group,
@@ -14,6 +19,7 @@ struct Entry {
 pub(super) struct State {
     entries: Vec<Entry>,
     loaded: bool,
+    generation: u64,
     edit: Option<(String, String, bool)>,
     deleted: Vec<(u64, Group)>,
     drag: Option<String>,
@@ -43,6 +49,7 @@ impl State {
         entries.sort_by(|a, b| a.group.name.cmp(&b.group.name).then(a.key.cmp(&b.key)));
         self.entries = entries;
         self.loaded = true;
+        self.generation = CHANGES.load(Ordering::Relaxed);
         error.map_or(Ok(()), Err)
     }
 }
@@ -105,7 +112,7 @@ pub(super) fn rows(d: &mut Doc, ui: &mut Ui, accept: impl Fn(&str) -> bool) {
         d.selection()
     };
     let s = &mut d.state.calculations;
-    if !s.loaded
+    if (!s.loaded || s.generation != CHANGES.load(Ordering::Relaxed))
         && let Err(e) = s.load()
     {
         d.error = e;
@@ -150,30 +157,39 @@ pub(super) fn rows(d: &mut Doc, ui: &mut Ui, accept: impl Fn(&str) -> bool) {
             continue;
         }
         ui.push_id(key, |ui| {
-            if entry.texture.as_ref().is_none_or(|(n, _)| *n != frame) {
-                let pixels = group.thumbnail_at(frame);
-                let image = ColorImage::from_rgba_unmultiplied([96, 48], pixels.as_flattened());
-                if let Some((n, t)) = &mut entry.texture {
-                    *n = frame;
-                    t.set(image, TextureOptions::LINEAR);
-                } else {
-                    entry.texture = Some((
-                        frame,
-                        ui.ctx().load_texture(key, image, TextureOptions::LINEAR),
-                    ));
+            let r = if group.function().is_some() {
+                ui.add(
+                    Button::new(group.name.as_str())
+                        .truncate()
+                        .sense(Sense::click_and_drag()),
+                )
+            } else {
+                if entry.texture.as_ref().is_none_or(|(n, _)| *n != frame) {
+                    let pixels = group.thumbnail_at(frame);
+                    let image = ColorImage::from_rgba_unmultiplied([96, 48], pixels.as_flattened());
+                    if let Some((n, t)) = &mut entry.texture {
+                        *n = frame;
+                        t.set(image, TextureOptions::LINEAR);
+                    } else {
+                        entry.texture = Some((
+                            frame,
+                            ui.ctx().load_texture(key, image, TextureOptions::LINEAR),
+                        ));
+                    }
                 }
-            }
-            let tex = &entry.texture.as_ref().unwrap().1;
-            let image = Image::new((tex.id(), vec2(64., 32.)));
-            let r = ui.add(
-                Button::new((image, group.name.as_str()))
-                    .frame(false)
-                    .truncate()
-                    .sense(Sense::click_and_drag()),
-            );
-            if r.visible() {
-                ui.ctx().request_repaint_after(Duration::from_millis(83));
-            }
+                let tex = &entry.texture.as_ref().unwrap().1;
+                let image = Image::new((tex.id(), vec2(64., 32.)));
+                let r = ui.add(
+                    Button::new((image, group.name.as_str()))
+                        .frame(false)
+                        .truncate()
+                        .sense(Sense::click_and_drag()),
+                );
+                if r.visible() {
+                    ui.ctx().request_repaint_after(Duration::from_millis(83));
+                }
+                r
+            };
             if r.drag_started() {
                 s.drag = Some(key.clone());
             }
@@ -365,4 +381,31 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
     } else if !ops.is_empty() {
         d.apply_ops(ops);
     }
+}
+
+pub(super) fn paint_menu(d: &mut Doc, ui: &mut Ui, owners: &[Obj]) {
+    if owners.is_empty() {
+        return;
+    }
+    ui.menu_button("棚の式", |ui| {
+        let state = &mut d.state.calculations;
+        if (!state.loaded || state.generation != CHANGES.load(Ordering::Relaxed))
+            && let Err(e) = state.load()
+        {
+            d.error = e;
+        }
+        let mut choice = None;
+        for entry in &state.entries {
+            if entry.group.function().is_some() && ui.button(&entry.group.name).clicked() {
+                choice = Some(entry.group.clone());
+                ui.close();
+            }
+        }
+        if let Some(group) = choice {
+            match group.place(&mut d.editor, owners, &[]) {
+                Ok(_) => d.changed(),
+                Err(e) => d.error = e,
+            }
+        }
+    });
 }

@@ -7,7 +7,7 @@ use std::{
 };
 pub const BLUR: &str = include_str!("blur.hlsl");
 pub const GLASS: &str = include_str!("glass.hlsl");
-pub const MATERIAL: &str = "float4 paint(float2 uv) {\n float v=sin(18*uv.x+6*sin(8*uv.y+seconds)+x);\n return float4(0.4+0.3*v,0.3,0.6-0.3*v,1);\n}";
+pub const MATERIAL: &str = "float4 paint(float2 uv) {\n uv += 0.5 - paintPoint;\n float v=sin(18*uv.x+6*sin(8*uv.y+seconds)+x);\n return paintColor * float4(0.4+0.3*v,0.3,0.6-0.3*v,1);\n}";
 pub struct Picture<'a> {
     pub size: (u32, u32),
     pub image: &'a [u8],
@@ -135,6 +135,9 @@ fn build(dxc: &Path, root: &Path, source: &str) -> Result<Vec<u8>> {
     result
 }
 pub fn preview(source: &str, pic: Picture<'_>) -> Result<Vec<u8>> {
+    Renderer::new()?.hand(&compiled(source)?, pic)
+}
+fn compiled(source: &str) -> Result<Vec<u8>> {
     let exe = std::env::current_exe()?;
     let folder = exe
         .parent()
@@ -151,16 +154,33 @@ pub fn preview(source: &str, pic: Picture<'_>) -> Result<Vec<u8>> {
     } else {
         folder.join("..").join(path)
     };
+    #[cfg(debug_assertions)]
+    let dxc = if dxc.exists() {
+        dxc
+    } else {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target")
+            .join(path)
+    };
     let root = std::env::var_os("THEORENDERER_CONFIG")
         .map(std::path::PathBuf::from)
         .filter(|p| p.is_dir())
         .unwrap_or_else(std::env::temp_dir);
-    let bytes = build(&dxc, &root, source)?;
-    Renderer::new()?.hand(&bytes, pic)
+    build(&dxc, &root, source)
 }
 impl Renderer {
     fn hand(&self, bytes: &[u8], pic: Picture<'_>) -> Result<Vec<u8>> {
         let _turn = crate::order::background(self.cpu);
+        let pipe = pipeline(&self.device, &self.layout, bytes);
+        self.paint_image(&pipe, pic, &Controls::default(), 0)
+    }
+    fn paint_image(
+        &self,
+        pipe: &ComputePipeline,
+        pic: Picture<'_>,
+        controls: &Controls,
+        mode: u32,
+    ) -> Result<Vec<u8>> {
         let (w, h) = pic.size;
         let d = &self.device;
         let q = &self.queue;
@@ -174,35 +194,7 @@ impl Renderer {
         if pic.image.len() != 4 * n || pic.background.len() != 4 * n || pic.depth.len() != n {
             return Err(Error::other("画像と深度の大きさを揃えてください。"));
         }
-        // このプロセスで固定の入口と配置から変換した結果だけを使う。
-        #[cfg(windows)]
-        let module = unsafe {
-            d.create_shader_module_passthrough(ShaderModuleDescriptorPassthrough {
-                dxil: Some(bytes.into()),
-                entry_points: vec![PassthroughShaderEntryPoint {
-                    name: "hand".into(),
-                    workgroup_size: (8, 8, 1),
-                }]
-                .into(),
-                ..Default::default()
-            })
-        };
-        #[cfg(not(windows))]
-        let module = d.create_shader_module(ShaderModuleDescriptor {
-            label: None,
-            source: util::make_spirv(bytes),
-        });
-        let pipeline = d.create_compute_pipeline(&ComputePipelineDescriptor {
-            label: None,
-            layout: Some(&d.create_pipeline_layout(&PipelineLayoutDescriptor {
-                bind_group_layouts: &[Some(&self.layout)],
-                ..Default::default()
-            })),
-            module: &module,
-            entry_point: Some("hand"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+
         let size = Extent3d {
             width: w,
             height: h * 3,
@@ -234,47 +226,283 @@ impl Renderer {
                 Extent3d { height: h, ..size },
             );
         }
-        let view = tex.create_view(&Default::default());
-        let params = [w, h, pic.input.to_bits(), pic.seconds.to_bits()];
-        let uniform = d.create_buffer_init(&util::BufferInitDescriptor {
-            label: None,
-            contents: bytemuck::cast_slice(&params),
-            usage: BufferUsages::UNIFORM,
-        });
         let result = d.create_buffer(&BufferDescriptor {
             label: None,
             size: (4 * n) as u64,
             usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
-        let group = d.create_bind_group(&BindGroupDescriptor {
-            label: None,
-            layout: &self.layout,
-            entries: &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: uniform.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: BindingResource::TextureView(&view),
-                },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: result.as_entire_binding(),
-                },
-            ],
-        });
         let mut enc = d.create_command_encoder(&Default::default());
-        {
-            let mut pass = enc.begin_compute_pass(&Default::default());
-            pass.set_pipeline(&pipeline);
-            pass.set_bind_group(0, &group, &[0]);
-            pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
-        }
+        dispatch(
+            d,
+            &mut enc,
+            &self.layout,
+            pipe,
+            &tex,
+            &result,
+            &controls.params(w, h, w, pic.input, pic.seconds, mode),
+        );
         q.submit([enc.finish()]);
         self.read_pixels(&result)
     }
+}
+
+fn pipeline(d: &Device, layout: &BindGroupLayout, bytes: &[u8]) -> ComputePipeline {
+    // このプロセスで固定の入口と配置から変換した結果だけを使う。
+    #[cfg(windows)]
+    let module = unsafe {
+        d.create_shader_module_passthrough(ShaderModuleDescriptorPassthrough {
+            dxil: Some(bytes.into()),
+            entry_points: vec![PassthroughShaderEntryPoint {
+                name: "hand".into(),
+                workgroup_size: (8, 8, 1),
+            }]
+            .into(),
+            ..Default::default()
+        })
+    };
+    #[cfg(not(windows))]
+    let module = d.create_shader_module(ShaderModuleDescriptor {
+        label: None,
+        source: util::make_spirv(bytes),
+    });
+    d.create_compute_pipeline(&ComputePipelineDescriptor {
+        label: None,
+        layout: Some(&d.create_pipeline_layout(&PipelineLayoutDescriptor {
+            bind_group_layouts: &[Some(layout)],
+            ..Default::default()
+        })),
+        module: &module,
+        entry_point: Some("hand"),
+        compilation_options: Default::default(),
+        cache: None,
+    })
+}
+fn dispatch(
+    d: &Device,
+    enc: &mut CommandEncoder,
+    layout: &BindGroupLayout,
+    pipeline: &ComputePipeline,
+    tex: &Texture,
+    result: &Buffer,
+    params: &[u32; 16],
+) {
+    let [w, h, ..] = *params;
+    let view = tex.create_view(&Default::default());
+    let uniform = d.create_buffer_init(&util::BufferInitDescriptor {
+        label: None,
+        contents: bytemuck::cast_slice(params),
+        usage: BufferUsages::UNIFORM,
+    });
+    let group = d.create_bind_group(&BindGroupDescriptor {
+        label: None,
+        layout,
+        entries: &[
+            BindGroupEntry {
+                binding: 0,
+                resource: uniform.as_entire_binding(),
+            },
+            BindGroupEntry {
+                binding: 1,
+                resource: BindingResource::TextureView(&view),
+            },
+            BindGroupEntry {
+                binding: 2,
+                resource: result.as_entire_binding(),
+            },
+        ],
+    });
+
+    {
+        let mut pass = enc.begin_compute_pass(&Default::default());
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &group, &[0]);
+        pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
+    }
+}
+struct Controls {
+    tint: [f32; 4],
+    point: [f32; 2],
+    strength: f32,
+}
+impl Default for Controls {
+    fn default() -> Self {
+        Self {
+            tint: [1.; 4],
+            point: [0.5; 2],
+            strength: 1.,
+        }
+    }
+}
+impl Controls {
+    fn params(&self, w: u32, h: u32, stride: u32, x: f32, time: f32, mode: u32) -> [u32; 16] {
+        let mut values = [0; 16];
+        values[..4].copy_from_slice(&[w, h, x.to_bits(), time.to_bits()]);
+        values[4..8].copy_from_slice(&self.tint.map(f32::to_bits));
+        values[8..10].copy_from_slice(&self.point.map(f32::to_bits));
+        values[10..13].copy_from_slice(&[stride, self.strength.to_bits(), mode]);
+        values
+    }
+}
+
+struct PaintCache {
+    renderer: Renderer,
+    programs: HashMap<String, ComputePipeline>,
+}
+fn program<'a>(
+    i: &Input,
+    g: &'a mut Gpu,
+    id: Id,
+    strength: f32,
+) -> Result<(&'a Renderer, ComputePipeline, Controls, f32)> {
+    use theo_core::Value;
+    let usage = i.project.item(id).map_err(Error::other)?;
+    let def = usage.link("effect").and_then(|d| i.project.item(d).ok());
+    let Some(Value::Text(source)) = def.and_then(|d| d.values.get("source")) else {
+        return Err(Error::other("式が見つかりません。"));
+    };
+    let get = |k: &str| {
+        i.frame
+            .values
+            .get(&id.at(k))
+            .map(|v| &v.value)
+            .or_else(|| usage.values.get(k))
+    };
+    let number = |k: &str, default: f32| {
+        get(k)
+            .and_then(|v| v.number().ok())
+            .map_or(default, |x| x as f32)
+    };
+    let controls = Controls {
+        tint: match get("color") {
+            Some(Value::Color(c)) => c.map(|x| x as f32),
+            _ => [1.; 4],
+        },
+        point: [number("paintU", 0.5), number("paintV", 0.5)],
+        strength,
+    };
+    let cache = g.store(|g| PaintCache {
+        renderer: Renderer::init(g.device.clone(), g.queue.clone()),
+        programs: HashMap::new(),
+    });
+    let renderer = &cache.renderer;
+    if !cache.programs.contains_key(source) {
+        let bytes = compiled(source)?;
+        if cache.programs.len() >= 32 {
+            cache.programs.clear();
+        }
+        cache.programs.insert(
+            source.clone(),
+            pipeline(&renderer.device, &renderer.layout, &bytes),
+        );
+    }
+    Ok((
+        renderer,
+        cache.programs[source].clone(),
+        controls,
+        number("paintX", 0.),
+    ))
+}
+pub(super) fn apply(
+    i: &Input,
+    g: &mut Gpu,
+    id: Id,
+    strength: f32,
+    src: &Buffer,
+    dst: &Buffer,
+    stride: u32,
+) -> Result<()> {
+    let (renderer, pipe, controls, x) = program(i, g, id, strength)?;
+    let layout = renderer.layout.clone();
+    let (w, h) = i.project.size();
+    if h > g.device.limits().max_texture_dimension_2d / 2 {
+        return Err(Error::other(
+            "式を掛ける画像の高さが装置の上限を超えています。",
+        ));
+    }
+    let size = Extent3d {
+        width: w,
+        height: h,
+        depth_or_array_layers: 1,
+    };
+    let tex = g.device.create_texture(&TextureDescriptor {
+        label: None,
+        size: Extent3d {
+            height: h * 2,
+            ..size
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba8Uint,
+        usage: TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    for y in [0, h] {
+        let mut dest = tex.as_image_copy();
+        dest.origin.y = y;
+        g.encoder.copy_buffer_to_texture(
+            TexelCopyBufferInfo {
+                buffer: src,
+                layout: TexelCopyBufferLayout {
+                    bytes_per_row: Some(4 * stride),
+                    ..Default::default()
+                },
+            },
+            dest,
+            size,
+        );
+    }
+    let params = controls.params(
+        w,
+        h,
+        stride,
+        x,
+        i.frame.time.seconds() as f32,
+        if i.project
+            .item(id)
+            .is_ok_and(|item| item.link("layer").is_some())
+        {
+            3
+        } else {
+            1
+        },
+    );
+    dispatch(g.device, g.encoder, &layout, &pipe, &tex, dst, &params);
+    Ok(())
+}
+pub(super) fn material(
+    i: &Input,
+    g: &mut Gpu,
+    id: Id,
+    strength: f32,
+    base: Option<&image::RgbaImage>,
+) -> Result<image::RgbaImage> {
+    let (renderer, pipe, controls, x) = program(i, g, id, strength)?;
+    let (w, h) = i.project.size();
+    let blank;
+    let resized;
+    let image = if let Some(tex) = base {
+        resized = image::imageops::resize(tex, w, h, image::imageops::FilterType::Triangle);
+        resized.as_raw()
+    } else {
+        blank = vec![255; w as usize * h as usize * 4];
+        &blank
+    };
+    let out = renderer.paint_image(
+        &pipe,
+        Picture {
+            size: (w, h),
+            image,
+            background: image,
+            depth: &vec![0.5; image.len() / 4],
+            input: x,
+            seconds: i.frame.time.seconds() as f32,
+        },
+        &controls,
+        1,
+    )?;
+    image::RgbaImage::from_raw(w, h, out).ok_or_else(|| Error::other("材質を描けません。"))
 }
 
 #[cfg(test)]
