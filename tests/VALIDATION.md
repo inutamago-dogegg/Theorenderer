@@ -357,3 +357,13 @@ DXCのある環境で設定と作品を target 下に分ける。白紙に式を
 ### 画面表示（85）
 
 320×180の白紙。1280×800と860×600で値と分解の操作が収まり、開き直した案の絵とPNGの画素が一致すること。写真の出力先は `target/panels`。組み立て、試験、写真の点検は未実施。
+
+## 筆の強弱と日本語変換（Windows、未実行）
+
+線の強弱を描き分け、変換中も描いている絵や入力欄を保てるかを見る。
+`node tests/replay.mjs input` は release・replay の試験窓を使う。結果は `target/replay/run-*/input/input-results.txt` に残す。
+起動と試験窓が初めて前面になるまでの待ち時間はそれぞれ最大180秒。前面になってから最初の操作の60秒を計る。
+
+- WM_POINTER → winit の GetPointerPenInfo → Touch.force → egui の Touch と主ボタン → Doc::canvas → begin_pressure / pen_sample → Media::weight。層の不透明度が半分以上の画素で弱・強・弱の幅、連続性、マウスの径を調べる。浮かせた位置、速い線の送信・受信・筆の点数、横ボタンと反対側の挙動も記録する。
+- WM_IME_COMPOSITION → winit の Preedit / Commit → egui の Ime → Studio::shortcut と TextEdit。作品名、層名、絵の文字、依頼、操作検索、資料の言葉で確定後の文字とフォーカス、欄とカーソルの矩形を調べる。egui-winit はカーソル矩形を物理画素に換算して set_ime_cursor_area に渡す。
+- 日本語入力が既に有効なら試験窓にキーを送る。設定は変更しない。キーの結果と、raw_input_hook で合成する変換中の操作は区別する。候補窓そのものの表示、実機のペンは対象外。

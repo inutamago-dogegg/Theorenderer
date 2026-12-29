@@ -1174,6 +1174,8 @@ impl Doc {
                 output.response.request_focus();
                 state.focus = state.pending.is_some() && down;
             }
+            #[cfg(feature = "replay")]
+            crate::ui::replay::field("絵の文字", &output.response, &draft);
             let changed = draft != settings.text();
             if changed {
                 let old_chars: Vec<_> = characters(settings.text()).collect();

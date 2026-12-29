@@ -891,6 +891,8 @@ fn notes(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
                         .desired_width(f32::INFINITY)
                         .hint_text("言葉（任意）"),
                 );
+                #[cfg(feature = "replay")]
+                crate::ui::replay::field("資料の言葉", &field, &s.draft.memo);
                 if field.has_focus() || field.lost_focus() {
                     let ime = ui.input(|input| {
                         input.events.iter().rev().find_map(|e| match e {

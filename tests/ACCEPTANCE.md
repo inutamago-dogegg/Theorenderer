@@ -246,3 +246,7 @@ one_stroke_does_not_rewrite_the_whole_work は、一筆の控えと変えない�
 ### 文書の写真
 
 画面の試験は写真を target/screens に書く。`node tests/doc-images.mjs` は、文書が示す写真だけを docs/images に写し、どの文書にも出ない写真を知らせる。
+
+### ペンと日本語入力
+
+- ペンの強弱と日本語変換中の操作は `ui/replay/input.rs` で確認する。描画間の折れ点は `pen_keeps_a_corner_between_two_redraws` で確認する。いずれも未実行。

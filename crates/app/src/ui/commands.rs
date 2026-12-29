@@ -154,6 +154,8 @@ impl Studio {
                 .hint_text(hint)
                 .desired_width((ui.available_width() - 10.).max(1.)),
         );
+        #[cfg(feature = "replay")]
+        crate::ui::replay::field("操作検索", &r, &self.command);
         ctx.accesskit_node_builder(r.id, |n| n.set_label(hint));
         if self.focus || r.changed() {
             self.choice = 0;

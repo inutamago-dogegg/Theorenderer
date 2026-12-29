@@ -17,9 +17,10 @@ if(brush&&args[1]==='list'){console.log(names.join('\n'));process.exit(0)}
 const mode=args.slice(1).filter(a=>!names.includes(a)).join(' ');
 const short=mode.startsWith('short');
 const plain=mode.endsWith('plain');
-if((brush?!['','build','plain','short','short plain','short poll'].includes(mode):args.length>1) || (args.length && !brush && !features.includes(selected))){
- throw Error('機能を一つ指定してください。'+features.join(', ')+', brush または F1〜F6');
+if((brush?!['','build','plain','short','short plain','short poll'].includes(mode):args.length>1) || (args.length && !brush && selected!=='input' && !features.includes(selected))){
+ throw Error('機能を一つ指定してください。'+features.join(', ')+', input, brush または F1〜F6');
 }
+if(selected==='input' && process.platform!=='win32') throw Error('入力試験には Windows が必要です');
 fs.mkdirSync('target/replay',{recursive:true});
 const root=fs.mkdtempSync(path.resolve('target/replay/run-'));
 console.log(brush?path.relative(process.cwd(),root):root);
@@ -87,28 +88,46 @@ async function run(root,env,feature){
  for(const phase of p0?['edit','saved','pending','final']:[feature]){
   const file=s=>path.join(root,phase+'-'+s);
   const kill=['saved','pending'].includes(phase);
+  if(phase==='input') console.log(Date.now(),'ms UTC 起動');
   const child=spawn(exe,[],{cwd:root,env:{...env,THEORENDERER_REPLAY:root,REPLAY_PHASE:phase,
   ...(phase==='pending'?{THEORENDERER_REPLAY_PENDING:path.join(root,'publishing')}:{})},stdio:['ignore','inherit','inherit']});
   const exit=new Promise(resolve=>{child.once('error',()=>resolve(-1));child.once('exit',resolve)});
-  // 初期化は60秒。ドラッグ中は入力を送り終えるまで操作記録が変わらない。
-  // Run::tick の60秒の判定とエラー記録を待ち、応答がない場合だけ外から止める。
-  let step='',deadline=performance.now()+60000,killed=false;
-  while(child.pid&&child.exitCode===null&&child.signalCode===null){
-   if((!brush||!step.includes(' / '))&&fs.existsSync(file('step'))){
-    const next=fs.readFileSync(file('step'),'utf8');
-    if(next&&step!==next){step=next;deadline=performance.now()+(brush?60000:stepTimeoutMs);console.log(phase,step)}
+  try {
+   const startupTimeoutMs=phase==='input'?180_000:60_000;
+   // ドラッグ中は入力を送り終えるまで操作記録が変わらない。
+   // Run::tick の60秒の判定とエラー記録を待ち、応答がない場合だけ外から止める。
+   let step='',deadline=performance.now()+startupTimeoutMs,killed=false;
+   while(child.pid&&child.exitCode===null&&child.signalCode===null){
+    if((!brush||!step.includes(' / '))&&fs.existsSync(file('step'))){
+     const next=fs.readFileSync(file('step'),'utf8');
+     if(next&&step!==next){
+      step=next;
+      const waiting=phase==='input' && step==='試験窓が前面になるのを待機中';
+      deadline=performance.now()+(waiting?startupTimeoutMs:brush?60000:stepTimeoutMs);
+      console.log(phase,step);
+     }
+    }
+    if(kill&&fs.existsSync(file('kill'))){killed=child.kill();break}
+    if(brush&&performance.now()>deadline){
+     child.kill();await exit;
+     throw Object.assign(Error('timeout'),{code:'TIMEOUT'});
+    }
+    if(!brush&&performance.now()>deadline){child.kill();await exit;throw Error(phase+' timeout '+(step||'最初の操作記録を待機中'))}
+    await sleep(20);
    }
-   if(kill&&fs.existsSync(file('kill'))){killed=child.kill();break}
-   if(brush&&performance.now()>deadline){
-    child.kill();await exit;
-    throw Object.assign(Error('timeout'),{code:'TIMEOUT'});
+   const code=await exit;
+   if(kill?!killed:code!==0||!fs.existsSync(file('close')))throw Error(phase+' '+step+' exit '+code);
+   console.log(phase,fs.readFileSync(file('gpu'),'utf8'),Date.now()-start,'ms');
+  } finally {
+   if(child.pid && child.exitCode===null && child.signalCode===null){
+    child.kill();
+    await exit;
    }
-   if(!brush&&performance.now()>deadline){child.kill();await exit;throw Error(phase+' timeout '+(step||'最初の操作記録を待機中'))}
-   await sleep(20);
   }
-  const code=await exit;
-  if(kill?!killed:code!==0||!fs.existsSync(file('close')))throw Error(phase+' '+step+' exit '+code);
-  console.log(phase,fs.readFileSync(file('gpu'),'utf8'),Date.now()-start,'ms');
+ }
+ if(feature==='input'){
+  console.log(fs.readFileSync(path.join(root,'input-results.txt'),'utf8'));
+  return;
  }
  if(brush) return;
  const required=p0?['edit-brush','edit-erase','edit-settings','edit-create','edit-work-100','edit-work-150','final-list','saved-opened']:[feature+'-start'];
