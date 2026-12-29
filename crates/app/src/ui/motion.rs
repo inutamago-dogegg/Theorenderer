@@ -7,6 +7,7 @@ mod beats;
 mod tracks;
 pub(super) use tracks::picture_end;
 use tracks::*;
+pub(super) use tracks::{add_motion, additions};
 #[derive(Default)]
 pub struct State {
     pub open: bool,
@@ -181,6 +182,16 @@ pub(super) fn tick(d: &mut Doc, ui: &Ui) {
     ui.ctx()
         .request_repaint_after(Duration::from_secs_f64((1. / f).min(1.)));
 }
+fn record_button(m: &mut State, ui: &mut Ui, color: Color32) {
+    let record = ui.allocate_response(vec2(24., 23.), Sense::click());
+    record.widget_info(|| WidgetInfo::labeled(Role::Button, true, "自動記録"));
+    ui.painter()
+        .circle_filled(record.rect.center(), 5.5, if m.auto { RED } else { color });
+    if record.on_hover_text("自動記録").clicked() {
+        m.auto = !m.auto;
+        m.open = true;
+    }
+}
 pub(super) fn toggle(d: &mut Doc, ui: &mut Ui) {
     let m = &mut d.state.motion;
     if ui
@@ -199,8 +210,11 @@ pub(super) fn toggle(d: &mut Doc, ui: &mut Ui) {
     {
         m.open = !m.open;
     }
+    if !m.open {
+        record_button(m, ui, WHITE);
+    }
     if m.auto {
-        ui.colored_label(Color32::LIGHT_RED, "● 自動記録中");
+        ui.colored_label(Color32::LIGHT_RED, "自動記録中");
     }
     if !m.open
         && d.state.playing
@@ -452,13 +466,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
                 }
                 ui.label(format!("{} コマ", (t * f).round() as i64));
                 ui.separator();
-                let record = ui.allocate_response(vec2(24., 23.), Sense::click());
-                record.widget_info(|| WidgetInfo::labeled(Role::Button, true, "自動記録"));
-                let color = if d.state.motion.auto { RED } else { DARK };
-                ui.painter().circle_filled(record.rect.center(), 5.5, color);
-                if record.on_hover_text("自動記録").clicked() {
-                    d.state.motion.auto = !d.state.motion.auto;
-                }
+                record_button(&mut d.state.motion, ui, DARK);
                 if motion_toggle(ui, &mut d.state.motion.options, "長さと繰り返し") {
                     d.state.motion.view.open = false;
                     d.state.motion.beats = false;
@@ -470,21 +478,24 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
                     d.state.motion.graph = 0;
                 }
                 ui.separator();
-                for (i, name) in ["キー", "値", "速さ"].iter().enumerate() {
-                    let text = RichText::new(*name).color(if d.state.motion.graph == i {
-                        WHITE
-                    } else {
-                        DARK
-                    });
-                    if ui
-                        .selectable_value(&mut d.state.motion.graph, i, text)
-                        .clicked()
-                    {
-                        d.state.motion.options = false;
-                        d.state.motion.beats = false;
-                        d.state.motion.view.open = false;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.;
+                    let m = &mut d.state.motion;
+                    for (i, name) in ["キー", "値", "速さ"].into_iter().enumerate() {
+                        let active = m.graph == i;
+                        let text = RichText::new(name).color(if active { WHITE } else { DARK });
+                        let button = Button::new(text)
+                            .corner_radius(0)
+                            .stroke(Stroke::NONE)
+                            .fill(if active { DARK } else { PANEL });
+                        if ui.add_sized(vec2(42., 23.), button).clicked() {
+                            m.graph = i;
+                            m.options = false;
+                            m.beats = false;
+                            m.view.open = false;
+                        }
                     }
-                }
+                });
             });
             if d.state.motion.beats {
                 beats::tools(d, ui)
