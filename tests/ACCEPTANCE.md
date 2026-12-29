@@ -136,6 +136,8 @@ near_yellows で青だけが1違う2色を交互に描き、Altで取った色�
 
 ## F6　送る物を選び、返事の一部を残す
 
+116　資料から一つの手順を選び、複数の変更を一案で比べる。compare/ask/steps.rs の試験で範囲外の混入、追加位置、比較後の手直しを、reference_steps_skip_to_shadow_compare_undo_reopen_and_export_png で動画の一コマから採用、取り消し、再開、PNGまでを確認する。実行待ち。
+
 - 116　reference_steps_skip_to_shadow_compare_undo_reopen_and_export_png は白紙に描き、偽の返事の中段を案で比較し、採用、取り消し、やり直し、再開、頼み直す文の確認、書き出しまでを調べる。broken_steps_keep_only_the_requested_change_available は壊れた返事、外した項目と範囲外の変更を調べる。いずれも未実行。
 
 - 45・118　送らない名前や絵が残らないかを filtered_data、hidden_name_and_picture、hidden_material_does_not_leak_through_assignment、許可の上限を narrowed_grant_and_omitted_field で調べる。

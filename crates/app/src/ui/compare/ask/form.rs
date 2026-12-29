@@ -138,7 +138,12 @@ impl Preview {
 
     pub(super) fn request_words(&self, words: &str) -> String {
         if self.steps {
-            return join_words(steps::INSTRUCTIONS, words);
+            let instructions = format!(
+                "{} 効果名は{}。",
+                steps::INSTRUCTIONS,
+                render::effects::NAMES[1..].join("、")
+            );
+            return join_words(&instructions, words);
         }
         if self.attach
             && let Some((_, _, frames)) = &self.ready

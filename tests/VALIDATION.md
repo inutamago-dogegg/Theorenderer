@@ -377,3 +377,7 @@ DXCのある環境で設定と作品を target 下に分ける。白紙に式を
 - WM_POINTER → winit の GetPointerPenInfo → Touch.force → egui の Touch と主ボタン → Doc::canvas → begin_pressure / pen_sample → Media::weight。層の不透明度が半分以上の画素で弱・強・弱の幅、連続性、マウスの径を調べる。浮かせた位置、速い線の送信・受信・筆の点数、横ボタンと反対側の挙動も記録する。
 - WM_IME_COMPOSITION → winit の Preedit / Commit → egui の Ime → Studio::shortcut と TextEdit。作品名、層名、絵の文字、依頼、操作検索、資料の言葉で確定後の文字とフォーカス、欄とカーソルの矩形を調べる。egui-winit はカーソル矩形を物理画素に換算して set_ime_cursor_area に渡す。
 - 日本語入力が既に有効なら試験窓にキーを送る。設定は変更しない。キーの結果と、raw_input_hook で合成する変換中の操作は区別する。候補窓そのものの表示、実機のペンは対象外。
+
+## 資料から一つの手順を試す（116）
+
+白紙に線を描き、自作動画の0.1秒の一枚を添える。試験用の返事から二つ目を選び、不透明度と名前、効果、文字レイヤーをまとめて比較する。採用前は本編が変わらず、取り消し一回で元に戻り、やり直して保存し、開き直した絵と書き出したPNGが一致すること。1280×800と860×600の写真は target/reference-steps に出す。実行と写真の点検は未実施。

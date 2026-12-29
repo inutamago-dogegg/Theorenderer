@@ -793,13 +793,12 @@ impl Ask {
         }
         self.reviewed = d.revision;
         self.report = Default::default();
-        let text = self
-            .steps
-            .as_ref()
-            .and_then(steps::Steps::selected)
-            .unwrap_or(&self.answer);
-        let result = ai::parse(text)
-            .and_then(|reply| p.request.propose(&mut d.editor, &reply, &self.choices));
+        let result = if let Some(list) = &self.steps {
+            list.propose(&mut d.editor)
+        } else {
+            ai::parse(&self.answer)
+                .and_then(|reply| p.request.propose(&mut d.editor, &reply, &self.choices))
+        };
         match result {
             Err(e) => {
                 self.message = e.split(['。', '\n']).next().unwrap_or_default().to_owned();
