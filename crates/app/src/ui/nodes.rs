@@ -284,10 +284,20 @@ const SPECS: &[Spec] = &[
     Spec("time", "時間", "今の秒数", &[]),
     Spec("constant", "数", "一つの値を何か所にも", &["input"]),
     Spec("color", "色", "一色を共有", &["color"]),
-    Spec("add", "足す", "左右の和", &["input", "other"]),
-    Spec("subtract", "引く", "左から右を引く", &["input", "other"]),
+    Spec("add", "足す", "二つの数の和", &["input", "other"]),
+    Spec(
+        "subtract",
+        "引く",
+        "値から引く数を引く",
+        &["input", "other"],
+    ),
     Spec("multiply", "掛ける", "大きさを変える", &["input", "other"]),
-    Spec("divide", "割る", "右がゼロならゼロ", &["input", "other"]),
+    Spec(
+        "divide",
+        "割る",
+        "割る数がゼロならゼロ",
+        &["input", "other"],
+    ),
     Spec(
         "range",
         "範囲を変える",
@@ -303,13 +313,13 @@ const SPECS: &[Spec] = &[
     Spec(
         "if",
         "条件",
-        "正なら左、それ以外は右",
+        "条件の値で二つの数を切り替える",
         &["ratio", "input", "other"],
     ),
     Spec(
         "mix",
         "混ぜる",
-        "割合で左から右へ",
+        "二つの数の間を割合で選ぶ",
         &["ratio", "input", "other"],
     ),
     Spec(
