@@ -48,14 +48,14 @@ fn restore_with_one_right_click_and_undo() {
     ctrl(&mut h, Key::Z);
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 100);
     idle(&mut h);
-    search(&mut h, "保存した時点に戻す");
+    search(&mut h, "作品を保存時の状態に戻す");
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 255);
 }
 
 #[test]
 fn disconnect_from_status_in_two_clicks() {
     let mut h = ready();
-    search(&mut h, "いつものAIソフトをつなぐ");
+    search(&mut h, "外部AIの接続設定");
     click(&mut h, "この作品をつなぐ");
     assert!(doc(&h).outside.connected());
     key(&mut h, Key::Escape);

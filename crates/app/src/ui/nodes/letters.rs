@@ -114,7 +114,7 @@ fn guide(d: &mut Doc, ui: &mut Ui, f: &Stage, node: Obj) {
                 |x| x.2.as_str(),
             );
         ui.add_enabled_ui(!lines.is_empty(), |ui| {
-            ComboBox::from_id_salt("text_path")
+            let combo = ComboBox::from_id_salt("text_path")
                 .selected_text(label)
                 .width(108.)
                 .show_ui(ui, |ui| {
@@ -130,6 +130,8 @@ fn guide(d: &mut Doc, ui: &mut Ui, f: &Stage, node: Obj) {
                         }
                     }
                 });
+            ui.ctx()
+                .accesskit_node_builder(combo.response.id, |n| n.set_label("沿わせる線"));
         });
     });
     if path.is_none() {
@@ -208,7 +210,7 @@ fn individual(d: &mut Doc, ui: &mut Ui, f: &Stage, id: Obj, poses: &[CopyPose], 
         .map(|x| x as f32);
     ui.horizontal(|ui| {
         ui.label("色");
-        if ui.color_edit_button_rgba_unmultiplied(&mut rgb).changed() {
+        if crate::ui::widgets::swatch(ui, "一字の色", &mut rgb).changed() {
             fix.color = Some(rgb.map(f64::from));
         }
         if s.fixes.contains_key(&key) && ui.button("直しを外す").clicked() {
@@ -251,7 +253,7 @@ pub(super) fn controls(
         ],
     );
     guide(d, ui, f, node);
-    field(d, ui, f, id, "size", "文字サイズ");
+    controls::text_size(d, ui, f, id);
     ui.separator();
     ui.label("始まる順");
     choices(
@@ -286,7 +288,7 @@ pub(super) fn controls(
             }
             if tint && let Some(Value::Color(c)) = value(f, node, "textColor") {
                 let mut rgb = c.map(|x| x as f32);
-                if ui.color_edit_button_rgba_unmultiplied(&mut rgb).changed() {
+                if crate::ui::widgets::swatch(ui, "動き始めの色", &mut rgb).changed() {
                     d.apply_ops(vec![Op::Set(
                         node.at("textColor"),
                         Value::Color(rgb.map(f64::from)),

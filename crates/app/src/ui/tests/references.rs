@@ -156,8 +156,8 @@ fn reference_attachment_requires_confirmation_and_can_be_removed() {
     pasted(&mut h);
     key(&mut h, Key::Num2);
     click(&mut h, "AIに頼む");
-    // 入力中の「2」は文章に入る。送るものを選んでから資料へ移る。
-    click(&mut h, "送るものを選ぶ");
+    // 入力中の「2」は文章に入る。送る物を選んでから資料へ移る。
+    click(&mut h, "送る物を選ぶ");
     key(&mut h, Key::Num2);
     assert_eq!(doc(&h).screen_id(), "references");
     h.run_steps(5);
@@ -290,7 +290,7 @@ fn pasted_picture_names_follow_visible_pixels() {
 #[test]
 fn gallery_keys_leave_hidden_motion_and_layers_alone() {
     let mut h = ready();
-    click(&mut h, "時間");
+    click(&mut h, "タイムライン");
     click(&mut h, "不透明度をここから記録");
     ctrl(&mut h, Key::C);
     assert!(doc(&h).state.motion.can_paste());
@@ -469,7 +469,7 @@ fn references_roundtrip() {
     h.step();
     h.drop_at(pos);
     h.run_steps(3);
-    click(&mut h, "描画色に");
+    click(&mut h, "この色で描く");
     assert_ne!(doc(&h).editor.project().workspace.brush.color, [0, 0, 0]);
     key(&mut h, Key::Escape);
     assert_eq!(doc(&h).screen_id(), "canvas");
@@ -713,8 +713,8 @@ fn references_attachment_png() {
     h.run_steps(5);
     key(&mut h, Key::Num2);
     click(&mut h, "AIに頼む");
-    // 入力中の「2」は文章に入る。送るものを選んでから資料へ移る。
-    click(&mut h, "送るものを選ぶ");
+    // 入力中の「2」は文章に入る。送る物を選んでから資料へ移る。
+    click(&mut h, "送る物を選ぶ");
     key(&mut h, Key::Num2);
     assert_eq!(doc(&h).screen_id(), "references");
     h.run_steps(5);
@@ -1326,6 +1326,42 @@ fn references_missing_ffmpeg() {
     assert_eq!(doc(&h).editor.project().items(Kind::Reference).count(), 1);
 }
 #[test]
+fn movie_import_and_placement_undo_together_after_changing_layers() {
+    let path = root().join("動き.mp4");
+    fs::write(&path, include_bytes!("../../../../media/fixtures/gap.mp4")).unwrap();
+    let mut h = ready();
+    key(&mut h, Key::Num2);
+    let d = h.state_mut().doc.as_mut().unwrap();
+    assert!(REG.route(
+        d,
+        &incoming::Target::Screen("references"),
+        incoming::Input::File(path.clone()),
+        Pos2::ZERO,
+    ));
+    d.add_layer();
+    d.editor.workspace().time = 0.5;
+    let layers = d.editor.project().layers().to_vec();
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().state.references.loaded()
+    });
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let reference = d.editor.project().items(Kind::Reference).next().unwrap();
+    let asset = reference.link("asset").unwrap();
+    let id = reference.id;
+    assert_eq!(d.editor.project().layers(), layers.as_slice());
+    d.editor.undo();
+    assert!(d.editor.project().item(id).is_err());
+    assert!(d.editor.project().asset_file(asset).is_err());
+    d.editor.redo();
+    assert_eq!(
+        d.editor.project().item(id).unwrap().link("asset"),
+        Some(asset)
+    );
+    assert!(d.editor.project().asset_file(asset).is_ok());
+    d.changed();
+}
+
+#[test]
 fn references_movie() {
     let path = root().join("動き.mp4");
     fs::write(&path, include_bytes!("../../../../media/fixtures/gap.mp4")).unwrap();
@@ -1391,6 +1427,37 @@ fn references_movie() {
     at(&mut h, 0.2);
     assert_eq!(doc(&h).editor.project().items(Kind::Note).count(), 1);
 }
+#[test]
+fn dropping_many_references_keeps_the_last_picture_after_an_edit() {
+    let mut h = ready();
+    key(&mut h, Key::Num2);
+    let dir = root();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    for n in 0..100 {
+        let path = dir.join(format!("空{n}.png"));
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([n, 90, 180, 255]))
+            .save(&path)
+            .unwrap();
+        assert!(REG.route(
+            d,
+            &incoming::Target::Screen("references"),
+            incoming::Input::File(path),
+            Pos2::ZERO,
+        ));
+    }
+    d.add_layer();
+    wait(&mut h, |s| !s.doc.as_ref().unwrap().state.references.busy());
+    let p = doc(&h).editor.project();
+    assert_eq!(p.layers().len(), 2);
+    assert_eq!(p.items(Kind::Reference).count(), 100);
+    let last = p
+        .items(Kind::Reference)
+        .find(|i| i.values["name"] == Value::Text("空99.png".into()))
+        .unwrap();
+    let file = p.asset_file(last.link("asset").unwrap()).unwrap();
+    assert!(file.matches_original(&dir.join("空99.png")).unwrap());
+}
+
 #[test]
 fn references_folder() {
     let mut h = ready();
@@ -1700,7 +1767,7 @@ fn references_follow_interest_png() {
         if size == "wide" {
             // 資料の色だけを採り、案で隠した層は本編に残す。
             click(&mut h, "表示");
-            h.get_by_label("3D　隠す");
+            h.get_by_label("3D　非表示にする");
             h.get_by_label_contains("夕方　天頂の色").click();
             let start = std::time::Instant::now();
             while h.query_by_label("選択した変更を採用").is_none() {
@@ -3099,12 +3166,12 @@ fn references_three_cels_sampling_and_export_png() {
             click(&mut h, "次のコマ");
             visible(&h);
         }
-        click(&mut h, "新しい層の種類");
+        click(&mut h, "追加する層を選ぶ");
         visible(&h);
         click(&mut h, "このコマだけ描く");
         assert_eq!(doc(&h).editor.project().layers().len(), n + 2);
         let r = visible(&h);
-        assert!(r.bottom() < h.get_by_label("新しい層の種類").rect().top());
+        assert!(r.bottom() < h.get_by_label("追加する層を選ぶ").rect().top());
     }
     click(&mut h, "色を選ぶ");
     visible(&h);
@@ -3140,7 +3207,7 @@ fn references_three_cels_sampling_and_export_png() {
         d.export.label() == "書き出し完了"
     });
     visible(&h);
-    let png = image::open(doc(&h).path.join("書き出し/作品-001/000000.png"))
+    let png = image::open(exported_still(&doc(&h).path))
         .unwrap()
         .into_rgba8();
     assert!(png.into_raw() == expected);
@@ -3161,7 +3228,7 @@ fn references_short_window_keeps_layers_reachable_png() {
     let r = picture(&h);
     assert_eq!(canvas, doc(&h).rect);
     assert!(canvas.contains_rect(r) && !r.contains(canvas.center()));
-    assert!(h.get_by_label("新しい層の種類").rect().left() >= canvas.right());
+    assert!(h.get_by_label("追加する層を選ぶ").rect().left() >= canvas.right());
     h.hover_at(pos2(10., 10.));
     h.step();
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/reference-beside");
@@ -3179,6 +3246,6 @@ fn references_short_window_keeps_layers_reachable_png() {
     let color = doc(&h).editor.project().workspace.brush.color;
     drawing::drag(&mut h, Vec2::ZERO, vec2(24., 0.));
     assert_eq!(doc(&h).editor.project().workspace.brush.color, color);
-    click(&mut h, "新しい層の種類");
+    click(&mut h, "追加する層を選ぶ");
     h.get_by_label("このコマだけ描く");
 }

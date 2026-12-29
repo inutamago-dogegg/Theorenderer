@@ -89,20 +89,22 @@ pub(in crate::ui) fn icon(ui: &mut Ui, kind: Icon, label: &str, enabled: bool) -
                 line(&[(-8., 7.), (8., -7.)]);
             }
         }
-        Icon::Fit | Icon::Full => {
+        Icon::Full => {
             for x in [-1., 1.] {
                 for y in [-1., 1.] {
                     line(&[(4. * x, 8. * y), (9. * x, 8. * y), (9. * x, 3. * y)]);
                 }
             }
-            if matches!(kind, Icon::Fit) {
-                painter.rect_stroke(
-                    Rect::from_center_size(c, vec2(11., 8.)),
-                    0,
-                    pen,
-                    StrokeKind::Inside,
-                );
-            }
+        }
+        Icon::Fit => {
+            painter.rect_stroke(
+                Rect::from_center_size(c, vec2(19., 15.)),
+                1,
+                pen,
+                StrokeKind::Inside,
+            );
+            line(&[(-8., 4.), (-3., -2.), (1., 2.), (4., -1.), (8., 4.)]);
+            painter.circle_filled(c + vec2(4., -4.), 1.5, color);
         }
         Icon::New => {
             line(&[
@@ -171,6 +173,15 @@ impl Doc {
         p.layers()
             .iter()
             .position(|l| l.id == p.workspace.selected)
+            .unwrap_or(0)
+    }
+    /// 打っている途中の文字などの下書きは、作品より層が少ないことがある。
+    pub(in crate::ui) fn displayed_index(&self) -> usize {
+        let selected = self.editor.project().workspace.selected;
+        self.displayed()
+            .layers()
+            .iter()
+            .position(|l| l.id == selected)
             .unwrap_or(0)
     }
     pub(in crate::ui) fn layers(&mut self, ui: &mut Ui) {
@@ -261,7 +272,15 @@ impl Doc {
             for i in (0..n).rev() {
                 let p = self.editor.project();
                 let l = &p.layers()[i];
-                if drawing::face::backing(p, l) {
+                if drawing::face::backing(p, l)
+                    || (l.stage == p.selected_stage()
+                        && l.values
+                            .get("follow")
+                            .and_then(theo_core::Value::id)
+                            .is_some_and(|target| p.item(target).is_ok())
+                        && p.layers_in(l.stage)
+                            .any(|v| v.content == theo_core::Content::Scene3D))
+                {
                     boundaries.push(ui.cursor().top());
                     continue;
                 }
@@ -450,7 +469,9 @@ impl Doc {
                     {
                         select = Some(l.id);
                         rename = Some(l.name.clone());
-                    } else if hit.clicked() || hit.secondary_clicked() {
+                    } else if hit.clicked()
+                        || (hit.secondary_clicked() && !self.selection().contains(&l.uid()))
+                    {
                         select = Some(l.id);
                     }
                     if hit.drag_started() {
@@ -551,7 +572,17 @@ impl Doc {
                 ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
                 if ui.input(|i| i.pointer.primary_released()) {
                     self.drag_layer = None;
-                    if clip.expand(4.).contains(pos) && src != dest {
+                    if self.rect.contains(pos)
+                        && self.follow_image.contains(pos)
+                        && matches!(self.screen_id(), "canvas" | "scene")
+                    {
+                        let id = self.editor.project().layers()[src].id;
+                        if let Err(e) =
+                            self.follow_at(id, self.follow_xy(self.follow_image, pos), None)
+                        {
+                            self.error = e;
+                        }
+                    } else if clip.expand(4.).contains(pos) && src != dest {
                         select = Some(self.editor.project().layers()[src].id);
                         edit = Some(Edit::Move(dest));
                     }
@@ -597,7 +628,7 @@ impl Doc {
                 self.reveal = true;
                 if matches!(self.screen_id(), "canvas" | "scene") {
                     self.state.screen = matches!(
-                        self.displayed().layers()[self.selected_index()].content,
+                        self.displayed().layers()[self.displayed_index()].content,
                         theo_core::Content::Scene3D
                     )
                     .then_some("scene");
@@ -607,7 +638,9 @@ impl Doc {
                 calculations::drop_on(self, ui, &hit, theo_core::Id(theo_core::Kind::Layer, id));
             }
             if let Some(hit) = context {
-                hit.context_menu(|ui| self.layer_actions(ui));
+                Popup::context_menu(&hit)
+                    .id(Id::unique("layer-actions"))
+                    .show(|ui| self.layer_actions(ui));
             }
             if let Some(name) = rename {
                 self.rename_target = self.editor.project().workspace.selected;
@@ -628,8 +661,8 @@ impl Doc {
             }
             let add = ui
                 .small_button("▼")
-                .accessible_name("新しい層の種類")
-                .on_hover_text("新しい層の種類");
+                .accessible_name("追加する層を選ぶ")
+                .on_hover_text("追加する層を選ぶ");
             #[cfg(feature = "replay")]
             replay::mark("layer-add-menu", &add);
             Popup::menu(&add)
@@ -646,7 +679,10 @@ impl Doc {
                 }
             }
             self.layer_shortcuts(ui);
-            let more = ui.button("…").on_hover_text("選んだレイヤーの操作");
+            let more = ui
+                .button("…")
+                .accessible_name("選択した層を編集")
+                .on_hover_text("選択した層を編集");
             Popup::menu(&more)
                 .id(Id::unique("layer-more"))
                 .show(|ui| self.layer_actions(ui));

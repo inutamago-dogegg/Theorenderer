@@ -1,8 +1,7 @@
 use super::*;
 pub type XY = [f64; 2];
 impl Layer {
-    pub const OUTSIDE_CEL: &str =
-        "このコマには描けません。「描いたコマへ」で戻れます。元の絵は残っています。";
+    pub const OUTSIDE_CEL: &str = "このコマには描けません。";
 
     pub fn shown_at(&self, seconds: f64) -> bool {
         !matches!(self.values.get("start"), Some(Value::Time(t)) if seconds < t.seconds())
@@ -816,9 +815,7 @@ impl crate::Editor {
                     || (k >> 32) >= u64::from(next.height.div_ceil(crate::SIDE))
             })
         }) {
-            return Err(
-                "手描きの部分が画面からはみ出すため、縦横を替えられません。絵はそのままです。端の線を内側に移してください。",
-            );
+            return Err("縦横を交換できません。端の線を内側に移してください。");
         }
         next.validate()?;
         next.touch(None);

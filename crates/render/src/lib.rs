@@ -263,6 +263,8 @@ impl Renderer {
     }
     fn read_pixels(&self, result: &Buffer) -> Result<Vec<u8>> {
         let size = result.size();
+        #[cfg(feature = "replay")]
+        let _read = brush::read_pixels(size);
         let read = self.device.create_buffer(&BufferDescriptor {
             label: None,
             size,
@@ -542,9 +544,27 @@ impl Renderer {
         } else {
             self.merged
                 .borrow_mut()
-                .update_separate(project, stage, frame, |l| {
-                    effects::window(project, frame, l.uid())
-                })
+                .update_with(
+                    project,
+                    stage,
+                    frame,
+                    |l| {
+                        if scene::surface::follow::owner(project, l).is_none() {
+                            return Ok(None);
+                        }
+                        let input = Input {
+                            draft,
+                            project,
+                            frame,
+                            layer: Some(l),
+                        };
+                        let pixels =
+                            drawing::compose(&input, l).map_err(|_| "絵を読み込めません。")?;
+                        scene::surface::follow::warp(&input, &pixels)
+                            .map_err(|_| "立体を読み込めません。")
+                    },
+                    |l| effects::window(project, frame, l.uid()),
+                )
                 .map_err(Error::other)?
         };
         #[cfg(feature = "replay")]
@@ -556,6 +576,8 @@ impl Renderer {
                 .zip(theo_core::priority::cpu_ms())
                 .map(|(start, end)| end - start);
             metrics.rebuilt = theo_core::region::trace_tiles(false);
+            metrics.send_cpu = theo_core::priority::cpu_ms();
+            metrics.timestamp = brush::Stamp::begin(d, &mut enc);
         }
         // 効果のある組だけを透明な面にまとめる。子の不透明度には親の分も入っている。
         let folders: Vec<_> = project
@@ -669,6 +691,7 @@ impl Renderer {
                     if let (Some(metrics), Some(at)) = (&mut work, writing) {
                         metrics.write += at.elapsed();
                         metrics.uploads += 1;
+                        metrics.upload_bytes += bytes.len();
                     }
                 };
                 c.tiles.retain(|k, _| {
@@ -780,7 +803,8 @@ impl Renderer {
                     windows += 1;
                     step.key.extend(b"window");
                     for (id, k, a) in effects::settings(project, frame, l.uid()) {
-                        if k < 26 {
+                        if !(26..=28).contains(&k) {
+                            step.key.extend(frame.render_stamp().to_le_bytes());
                             local_change = false;
                         }
                         step.key.extend(id.1.to_le_bytes());
@@ -1019,6 +1043,10 @@ impl Renderer {
         } else {
             result
         };
+        #[cfg(feature = "replay")]
+        if let Some(stamp) = work.as_ref().and_then(|w| w.timestamp.as_ref()) {
+            stamp.end(d, &mut enc);
+        }
         let commands = enc.finish();
         #[cfg(feature = "replay")]
         let submitted = start.map(|_| std::time::Instant::now());
@@ -1028,6 +1056,13 @@ impl Renderer {
             (start, region, submitted, work)
         {
             work.submit = submitted.elapsed();
+            work.send_cpu = work
+                .send_cpu
+                .zip(theo_core::priority::cpu_ms())
+                .map(|(a, b)| b - a);
+            if let Some(stamp) = &work.timestamp {
+                stamp.collect(q);
+            }
             work.dispatches = dispatches.get();
             brush::record(
                 q,

@@ -52,7 +52,7 @@ fn missing_menu() {
     h.state_mut().register(base.join("別"), "夏".into(), None);
     h.run_steps(4);
     click(&mut h, "夏のメニュー");
-    assert!(h.query_by_label("複製").is_none());
+    assert!(h.query_by_label("同じ場所に作品を複製").is_none());
     click(&mut h, "一覧から外す");
     assert_eq!(h.state().recent.len(), 1);
     h.state_mut().picker.answers.push_back(Some(path.clone()));
@@ -108,7 +108,7 @@ fn gallery_before_and_after() {
         // キーで開いた時も、開くだけで止まる。
         h.get_by_label("春のメニュー").focus();
         key(&mut h, Key::Enter);
-        assert!(h.query_by_label("複製").is_some());
+        assert!(h.query_by_label("同じ場所に作品を複製").is_some());
         assert!(h.state().title.editing.is_none());
         key(&mut h, Key::Escape);
         for right in [false, true] {
@@ -118,8 +118,12 @@ fn gallery_before_and_after() {
             } else {
                 click(&mut h, "春のメニュー")
             }
-            for item in ["名前を変える", "複製", "フォルダを表示", "ごみ箱に移動"]
-            {
+            for item in [
+                "名前を変える",
+                "同じ場所に作品を複製",
+                "作品の場所を表示",
+                "ごみ箱に移動",
+            ] {
                 let row = h.get_by_label(item).rect();
                 assert!(bounds.contains_rect(row) && row.width() > 160.);
             }
@@ -136,7 +140,7 @@ fn gallery_before_and_after() {
             } else {
                 key(&mut h, Key::ArrowUp);
                 key(&mut h, Key::Escape);
-                assert!(h.query_by_label("複製").is_none());
+                assert!(h.query_by_label("同じ場所に作品を複製").is_none());
                 assert!(h.ctx.memory(|m| m.focused().is_some()));
             }
         }
@@ -213,7 +217,7 @@ fn right_click_menu_stays_inside() {
         assert!(window.contains_rect(top) && window.contains_rect(bottom));
         assert_eq!(!moved, top.left_top().distance(at) < 24.);
         key(&mut h, Key::Escape);
-        assert!(h.query_by_label("複製").is_none());
+        assert!(h.query_by_label("同じ場所に作品を複製").is_none());
     }
 }
 

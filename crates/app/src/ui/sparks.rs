@@ -195,17 +195,15 @@ impl Doc {
                 "spark_gravity",
             ],
         );
-        ui.horizontal_wrapped(|ui| {
-            ui.label("消え方");
+        widgets::setting(ui, "消え方", |ui, _| {
             for (v, name) in [(false, "薄くなる"), (true, "縮む")] {
                 if ui.choice(shrink == v, name).clicked() && shrink != v {
                     self.apply_ops(vec![Op::Set(id.at("spark_shrink"), Value::Bool(v))]);
                 }
             }
         });
-        ui.horizontal_wrapped(|ui| {
-            ui.label("出る所");
-            for (v, name) in [(1, "点"), (2, "線"), (3, "囲み")] {
+        widgets::setting(ui, "粒の発生位置", |ui, _| {
+            for (v, name) in [(1, "一点"), (2, "線上"), (3, "範囲内")] {
                 if ui.choice(shape == v, name).clicked() {
                     self.state.sparks.shape = Some((id, v));
                 }
@@ -215,8 +213,7 @@ impl Doc {
         ui.collapsing("粒の詳細", |ui| {
             fields(self, ui, &["spark_drag", "spark_burst", "spark_variation"]);
             let mut next = (line, stamp);
-            ui.horizontal_wrapped(|ui| {
-                ui.label("粒の形");
+            widgets::setting(ui, "粒の形", |ui, _| {
                 ui.choose(&mut next, (false, None), "丸");
                 ui.choose(&mut next, (true, None), "筋");
                 let layers = self.editor.project().layers();

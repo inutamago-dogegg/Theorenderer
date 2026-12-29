@@ -143,7 +143,7 @@ impl Walk<'_> {
         }
         self.color("F49A50");
         self.disc("岸に灯りを置く", (184, 68), (214, 98));
-        self.press("揺れる光を分ける", "新しい層の種類");
+        self.press("揺れる光を分ける", "追加する層を選ぶ");
         self.press("光だけを描く", "レイヤーを追加");
         self.color("FFEBAC");
         self.disc("灯りに芯を入れる", (190, 74), (208, 92));
@@ -190,7 +190,7 @@ impl Walk<'_> {
         self.animate(true);
     }
     fn animate(&mut self, camera: bool) {
-        self.press("動きを付ける", "時間");
+        self.press("動きを付ける", "タイムライン");
         self.press(
             "始点を決める",
             if camera {
@@ -263,7 +263,7 @@ impl Walk<'_> {
         ] {
             self.stroke("波を重ねる", &[(x, y), (x + w / 2, y - 2), (x + w, y)]);
         }
-        self.press("夕日を分ける", "新しい層の種類");
+        self.press("夕日を分ける", "追加する層を選ぶ");
         self.press("光を描く", "レイヤーを追加");
         self.color("F49754");
         self.disc("夕日を置く", (192, 36), (232, 76));

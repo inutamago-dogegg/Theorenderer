@@ -141,6 +141,14 @@ fn signature(p: &Project, id: Id, plan: &Plan) -> Checked<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
+/// 計算中に揺れや流れの入力が変わった場合は、前の結果を採らない。
+pub fn matches_source(p: &Project, id: Id, ops: &[Op]) -> Checked<bool> {
+    let source = signature(p, id, &Plan::new(p)?)?;
+    Ok(ops.iter().any(
+        |op| matches!(op, Op::Set(a, Value::Text(s)) if *a == id.at("fixedSource") && s == &source),
+    ))
+}
+
 pub fn status(p: &Project, id: Id) -> Checked<Option<Status>> {
     let i = p.item(id)?;
     let data = saved(i, "fixedRange");

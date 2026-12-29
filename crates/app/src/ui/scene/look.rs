@@ -58,11 +58,10 @@ pub(super) fn fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj], keys: &[&str]) {
         };
         ui.push_id((ids, key), |ui| match &row.value {
             Color(c) => {
-                ui.horizontal_wrapped(|ui| {
-                    ui.add(Label::new(row.field.label).sense(Sense::click()))
-                        .context_menu(|ui| crate::ui::nodes::drive(d, ui, row));
+                crate::ui::widgets::setting(ui, row.field.label, |ui, label| {
+                    label.context_menu(|ui| crate::ui::nodes::drive(d, ui, row));
                     let mut rgb = [c[0] as f32, c[1] as f32, c[2] as f32];
-                    if ui.color_edit_button_rgb(&mut rgb).changed() {
+                    if crate::ui::widgets::swatch(ui, row.field.label, &mut rgb).changed() {
                         let ops: Vec<Op> = ids
                             .iter()
                             .zip(&row.values)
@@ -74,16 +73,7 @@ pub(super) fn fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj], keys: &[&str]) {
                                 ))
                             })
                             .collect();
-                        if crate::ui::nodes::correct(
-                            d,
-                            &ops,
-                            ui.input(|i| i.pointer.primary_down()),
-                        ) {
-                            return;
-                        }
-                        if ui.input(|i| i.pointer.primary_down()) {
-                            d.preview_ops(ops)
-                        } else {
+                        if !crate::ui::nodes::correct(d, &ops, false) {
                             d.apply_ops(ops)
                         }
                     }
@@ -96,8 +86,7 @@ pub(super) fn fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj], keys: &[&str]) {
                 });
                 if matches!(ids[0].0, Kind::Material | Kind::Binding) {
                     let mut a = 1. - c[3];
-                    ui.horizontal_wrapped(|ui| {
-                        let label = ui.label("透明度");
+                    crate::ui::widgets::setting(ui, "透明度", |ui, label| {
                         let r = ui
                             .add(crate::ui::widgets::number(
                                 "透明度",
@@ -130,8 +119,7 @@ pub(super) fn fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj], keys: &[&str]) {
                 }
             }
             Ref(img) => {
-                ui.label(row.field.label);
-                ui.horizontal_wrapped(|ui| {
+                crate::ui::widgets::setting(ui, row.field.label, |ui, _| {
                     let title = if row.mixed {
                         "混在"
                     } else {
@@ -152,7 +140,7 @@ pub(super) fn fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj], keys: &[&str]) {
             }
             Choice(current) => {
                 let options = options(key);
-                ui.horizontal_wrapped(|ui| {
+                crate::ui::widgets::setting(ui, row.field.label, |ui, _| {
                     if row.mixed {
                         ui.weak("混在");
                     }
@@ -451,6 +439,22 @@ fn transparency(out: &mut commands::Choices, targets: Vec<Obj>, group: &str) {
     );
 }
 pub(super) fn materials(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
+    super::super::calculations::paint_menu(d, ui, ids);
+    for &owner in ids {
+        let p = d.editor.project();
+        let paints: Vec<_> = render::effects::stack(p, owner)
+            .into_iter()
+            .filter_map(|i| {
+                let def = p.item(i.link("effect")?).ok()?;
+                (render::effects::kind(p, i)? >= render::effects::PAINT)
+                    .then(|| (i.id, name(def).to_owned()))
+            })
+            .collect();
+        for (id, title) in paints {
+            ui.label(title);
+            super::effects::paint_fields(d, ui, &[id]);
+        }
+    }
     if ids.is_empty() || ids.iter().any(|id| id.0 != Kind::Object) {
         ui.label("色を変える物を選ぶ");
         return;
@@ -796,7 +800,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, ids: Vec<Obj>) {
                     add_sky(d);
                 }
                 let mut clear = s.values.get("clearSky") == Some(&Value::Bool(true));
-                if ui.checkbox(&mut clear, "空を透明にする").changed() {
+                if crate::ui::widgets::toggle(ui, "空を透明にする", &mut clear).changed() {
                     set(d, &[stage], "clearSky", Value::Bool(clear))
                 }
             }

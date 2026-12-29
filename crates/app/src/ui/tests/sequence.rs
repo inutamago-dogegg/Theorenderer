@@ -49,6 +49,212 @@ fn drop_files(h: &mut H, paths: Vec<PathBuf>) {
     assert!(doc(h).error.is_empty(), "{}", doc(h).error);
 }
 #[test]
+fn cancelling_pending_photos_before_opening_another_work_keeps_the_edit() {
+    let path = root();
+    let mut h = studio(&path);
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let dir = d.path.clone();
+    d.add_layer();
+    let before = d.editor.project().layers().to_vec();
+    let file = path.join("空.png");
+    image::RgbaImage::from_pixel(2, 2, image::Rgba([40, 90, 180, 255]))
+        .save(&file)
+        .unwrap();
+    assert!(REG.route(
+        d,
+        &incoming::Target::Screen("canvas"),
+        incoming::Input::File(file),
+        Pos2::ZERO
+    ));
+    // 一覧からごみ箱へ移す直前と同じ確認。開いている作品は動かせない。
+    assert!(storage::check_move(&dir).is_err());
+    h.state_mut().leave(Exit::Home);
+    assert_eq!(h.state().dialog, Some(Dialog::Jobs));
+    // 確認中に結果が届く前に「処理を取りやめて閉じる」を選ぶ。
+    h.state_mut().doc.as_mut().unwrap().jobs.clear();
+    h.state_mut().leave(Exit::Home);
+    wait(&mut h, |s| s.doc.is_none());
+    let saved = storage::recover(&dir).unwrap();
+    assert_eq!(saved.layers(), before.as_slice());
+    assert_eq!(saved.items(Kind::Asset).count(), 0);
+    let other = path.join("別の絵");
+    storage::Writer::new(other.clone())
+        .submit(
+            &Project::new("別の絵".into(), 64, 48).unwrap(),
+            Mode::Create,
+        )
+        .recv()
+        .unwrap()
+        .unwrap();
+    h.state_mut().open(other);
+    wait(&mut h, |s| s.doc.is_some());
+    assert_eq!(doc(&h).editor.project().items(Kind::Asset).count(), 0);
+    assert_eq!(doc(&h).editor.project().layers().len(), 1);
+}
+
+#[test]
+fn photo_stays_by_the_original_layer_and_undo_removes_its_file() {
+    let path = root();
+    let file = path.join("海.png");
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([20, 90, 180, 255]))
+        .save(&file)
+        .unwrap();
+    let mut h = studio(&path);
+    let d = h.state_mut().doc.as_mut().unwrap();
+    assert!(REG.route(
+        d,
+        &incoming::Target::Screen("canvas"),
+        incoming::Input::File(file),
+        Pos2::ZERO,
+    ));
+    d.add_layer();
+    let before = d.editor.project().layers().to_vec();
+    d.editor.workspace().time = 0.5;
+    wait(&mut h, |s| s.doc.as_ref().unwrap().jobs.is_empty());
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let p = d.editor.project();
+    assert_eq!(p.layers().last().unwrap().uid(), before[1].uid());
+    let id = p.items(Kind::Asset).next().unwrap().id;
+    let placed = p.layers().to_vec();
+    assert!(
+        placed
+            .iter()
+            .any(|l| l.values.get("image") == Some(&Value::Ref(Some(id))))
+    );
+    d.editor.undo();
+    assert_eq!(d.editor.project().layers(), before.as_slice());
+    assert!(d.editor.project().asset_file(id).is_err());
+    d.editor.redo();
+    assert_eq!(d.editor.project().layers(), placed.as_slice());
+    assert!(d.editor.project().asset_file(id).is_ok());
+}
+
+#[test]
+fn a_hundred_independent_photos_leave_room_for_edits_between_completions() {
+    let path = root();
+    let file = path.join("海.png");
+    image::RgbaImage::from_pixel(2, 2, image::Rgba([20, 90, 180, 255]))
+        .save(&file)
+        .unwrap();
+    let mut h = studio(&path);
+    let d = h.state_mut().doc.as_mut().unwrap();
+    for _ in 0..100 {
+        assert!(REG.route(
+            d,
+            &incoming::Target::Screen("canvas"),
+            incoming::Input::File(file.clone()),
+            Pos2::ZERO,
+        ));
+    }
+    let ctx = Context::default();
+    let started = Instant::now();
+    let mut edited = false;
+    while !d.jobs.is_empty() {
+        assert!(started.elapsed() < Duration::from_secs(20));
+        d.poll_jobs(&ctx);
+        if !edited && d.editor.project().items(Kind::Asset).next().is_some() {
+            assert!(!d.jobs.is_empty());
+            d.add_layer();
+            edited = true;
+        }
+        std::thread::yield_now();
+    }
+    let p = d.editor.project();
+    assert!(edited);
+    assert_eq!(p.items(Kind::Asset).count(), 100, "{}", d.error);
+    assert_eq!(
+        p.layers()
+            .iter()
+            .filter(|l| l.values.contains_key("image"))
+            .count(),
+        100
+    );
+}
+
+#[test]
+fn adopted_picture_keeps_its_pixels_after_reopen_and_png_export() {
+    use theo_core::{Content, Grant, Item, Layer, Origin};
+    let path = root();
+    let mut h = studio(&path);
+    let file = path.join("空.png");
+    let pixels = image::RgbaImage::from_pixel(64, 48, image::Rgba([40, 90, 180, 255]));
+    pixels.save(&file).unwrap();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let p = d.editor.project();
+    let asset = p.next_id(Kind::Asset);
+    let item = Item::new(asset, None)
+        .with("type", Value::Choice("image".into()))
+        .with("name", Value::Text("空.png".into()));
+    let imported = storage::import_asset(&d.path, &file, item)
+        .unwrap()
+        .finish()
+        .unwrap();
+    let stage = p.selected_stage();
+    let mut layer = Layer::screen(p.next_id(Kind::Layer).1, stage, "空".into(), Content::Image);
+    layer.values.insert("image".into(), Value::Ref(Some(asset)));
+    layer.values.insert("width".into(), Value::Number(64.));
+    layer.values.insert("height".into(), Value::Number(48.));
+    let id = p.next_id(Kind::Variant);
+    let batch = p.batch(
+        Origin::Screen,
+        vec![imported, Op::Layer(Box::new(layer), 1)],
+    );
+    d.editor
+        .propose(Item::new(id, Some(stage)), batch, &Grant::manual())
+        .unwrap();
+    let variant = d.editor.project().variant(id).unwrap();
+    let mut selected = [2].into();
+    let needed = variant.required(&selected).unwrap();
+    assert_eq!(needed.iter().copied().collect::<Vec<_>>(), vec![1]);
+    selected.extend(needed);
+    let renderer = render::Renderer::new().unwrap();
+    let expected = renderer.frame(&variant.overlay().unwrap(), 0.).unwrap();
+    assert_eq!(expected, pixels.into_raw());
+    d.adopt(&[(id, selected)].into()).unwrap();
+    d.changed();
+    fs::remove_file(file).unwrap();
+    assert_eq!(renderer.frame(d.editor.project(), 0.).unwrap(), expected);
+    let dir = d.path.clone();
+    drawing::save_for_reopen(&mut h);
+    let reopened = storage::open(&dir).unwrap();
+    assert_eq!(renderer.frame(&reopened, 0.).unwrap(), expected);
+    click(&mut h, "書き出す");
+    click(&mut h, "書き出す");
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().export.label() == "書き出し完了"
+    });
+    let png = image::open(exported_still(&dir)).unwrap();
+    assert_eq!(png.into_rgba8().into_raw(), expected);
+}
+
+#[test]
+fn sequence_starts_at_the_drop_time_next_to_the_original_layer() {
+    let path = root();
+    let mut h = studio(&path);
+    let paths = ["波1.png", "波2.png"].map(|name| {
+        let file = path.join(name);
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([40, 90, 180, 255]))
+            .save(&file)
+            .unwrap();
+        file
+    });
+    let d = h.state_mut().doc.as_mut().unwrap();
+    assert!(d.drop_sequence(paths.into()));
+    d.add_layer();
+    let other = d.editor.project().layers()[1].uid();
+    d.editor.workspace().time = 0.5;
+    wait(&mut h, |s| s.doc.as_ref().unwrap().jobs.is_empty());
+    let p = doc(&h).editor.project();
+    assert_eq!(p.layers().last().unwrap().uid(), other);
+    let reel = p
+        .layers()
+        .iter()
+        .find(|l| l.values.contains_key("frames"))
+        .unwrap();
+    assert_eq!(reel.values["start"], Value::Time(0.0.into()));
+}
+
+#[test]
 fn transparent_sequence_gap_retime_repaint_save_and_export() {
     let path = root();
     let mut h = studio(&path);
@@ -72,6 +278,7 @@ fn transparent_sequence_gap_retime_repaint_save_and_export() {
         .find(|l| l.values.contains_key("frames"))
         .unwrap();
     let uid = layer.uid();
+    let assets: Vec<_> = p.items(Kind::Asset).map(|i| i.id).collect();
     let render = render::Renderer::new().unwrap();
     let first = render.frame(p, 0.).unwrap();
     assert_eq!(first, img.into_raw());
@@ -84,9 +291,19 @@ fn transparent_sequence_gap_retime_repaint_save_and_export() {
     let d = h.state_mut().doc.as_mut().unwrap();
     d.editor.undo();
     assert!(d.editor.project().layer(uid).is_err());
+    assert!(
+        assets
+            .iter()
+            .all(|&id| d.editor.project().asset_file(id).is_err())
+    );
     d.editor.redo();
+    assert!(
+        assets
+            .iter()
+            .all(|&id| d.editor.project().asset_file(id).is_ok())
+    );
     d.changed();
-    click(&mut h, "時間");
+    click(&mut h, "タイムライン");
     let band = doc(&h).state.motion.exposure.unwrap();
     let edge = band.right_center();
     let end = edge + vec2(band.width(), 0.);
@@ -104,7 +321,7 @@ fn transparent_sequence_gap_retime_repaint_save_and_export() {
         modifiers: alt,
     });
     h.step();
-    h.hover_at(end);
+    h.hover_at(edge + (end - edge) * 0.5);
     h.step();
     h.event(Event::PointerButton {
         pos: end,
@@ -171,6 +388,7 @@ fn transparent_sequence_gap_retime_repaint_save_and_export() {
             render.frame(&saved, i as f64 / fps).unwrap()
         );
     }
+    check_motion_variant(&mut h, 4. / fps);
 }
 
 #[test]

@@ -9,13 +9,17 @@ fn xy(r: Rect, p: Pos2) -> [f64; 2] {
     let v = (r.clamp(p) - r.min) / r.size();
     [v.x as f64, v.y as f64]
 }
+pub(super) fn drawing_color(d: &mut Doc, c: [f64; 4]) {
+    let [r, g, b, _] = c.map(|x| (x * 255.).round() as u8);
+    d.editor.workspace().brush.color = [r, g, b];
+}
 pub(super) fn swatch(d: &mut Doc, ui: &mut Ui, c: [f64; 4]) {
     let [r, g, b, _] = c.map(|x| (x * 255.).round() as u8);
     let (rect, _) = ui.allocate_exact_size(vec2(30., 20.), Sense::hover());
     ui.painter()
         .rect_filled(rect, 3., Color32::from_rgb(r, g, b));
-    if ui.button("描画色に").clicked() {
-        d.editor.workspace().brush.color = [r, g, b]
+    if ui.button("この色で描く").clicked() {
+        drawing_color(d, c)
     }
     let mats: Vec<_> = d.editor.project().items(K::Material).cloned().collect();
     if !mats.is_empty() {
@@ -120,6 +124,43 @@ pub(super) fn search_choices(s: &State, i: &Item, out: &mut commands::Choices) {
         });
     }
 }
+pub(super) fn record_label(d: &Doc, s: &State) -> Option<&'static str> {
+    let changed = s
+        .draft
+        .source
+        .and_then(|id| d.editor.project().item(id).ok())
+        .is_some_and(|n| {
+            let original = Draft::from_note(n);
+            original.points != s.draft.points
+                || original.start != s.draft.start
+                || original.end != s.draft.end
+        });
+    if s.retry_note {
+        Some("記録を再試行")
+    } else if changed && s.drag.is_none() {
+        Some("範囲を更新")
+    } else if s.study.showing_results() {
+        Some("測った値を残す")
+    } else if s.draft.source.is_none() {
+        Some(if s.draft.color.is_some() {
+            "色を残す"
+        } else if s.draft.start.is_some() {
+            "時間を残す"
+        } else {
+            "全体を残す"
+        })
+    } else {
+        None
+    }
+}
+pub(super) fn record_note(d: &mut Doc, s: &mut State, i: &Item) {
+    let whole = s.draft == Draft::default() && !s.study.showing_results();
+    let measured = s.study.showing_results();
+    save(d, s, i, measured);
+    if whole && !s.retry_note {
+        s.draft = Draft::default();
+    }
+}
 pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui, below: bool) {
     media::update(d, s, i, ui);
     let mut record = false;
@@ -145,33 +186,7 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui, below: boo
         if !s.writing {
             s.cancel_composition();
         }
-        let changed = s
-            .draft
-            .source
-            .and_then(|id| d.editor.project().item(id).ok())
-            .is_some_and(|n| {
-                let original = Draft::from_note(n);
-                original.points != s.draft.points
-                    || original.start != s.draft.start
-                    || original.end != s.draft.end
-            });
-        let label = if s.retry_note {
-            Some("記録を再試行")
-        } else if changed && s.drag.is_none() {
-            Some("範囲を更新")
-        } else if s.study.showing_results() {
-            Some("測った値を残す")
-        } else if s.draft.source.is_none() {
-            Some(if s.draft.color.is_some() {
-                "色を残す"
-            } else if s.draft.start.is_some() {
-                "時間を残す"
-            } else {
-                "全体を残す"
-            })
-        } else {
-            None
-        };
+        let label = record_label(d, s);
         if let Some(label) = label {
             let button = ui.button(label);
             #[cfg(feature = "replay")]
@@ -199,12 +214,7 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui, below: boo
     study::controls(d, s, i, ui);
     // コマや範囲の変更で古くなった測定値を除いてから記録する。
     if record && s.composing.is_none() {
-        let whole = s.draft == Draft::default() && !s.study.showing_results();
-        let measured = s.study.showing_results();
-        save(d, s, i, measured);
-        if whole && !s.retry_note {
-            s.draft = Draft::default();
-        }
+        record_note(d, s, i);
     }
     let Some(f) = &s.frame else {
         if s.request.is_some() {

@@ -160,9 +160,75 @@ fn ready() -> H {
     h.run_steps(5);
     h
 }
+// 静止画は作品の名前で一枚だけ残る。
+pub(super) fn exported_still(work: &std::path::Path) -> PathBuf {
+    let name = storage::open(work).unwrap().name;
+    work.join("書き出し/作品-001").join(format!("{name}.png"))
+}
+pub(super) fn aligned_numbers<S>(h: &Harness<'_, S>, names: &[&str]) {
+    let fields = names.iter().map(|name| {
+        h.query_all_by_label(name)
+            .filter(|n| n.accesskit_node().role() == accesskit::Role::SpinButton)
+            .map(|n| n.rect())
+            .max_by(|a, b| a.left().total_cmp(&b.left()))
+            .unwrap_or_else(|| panic!("{name} の数値欄がありません"))
+    });
+    aligned_rects(fields);
+}
+
+pub(super) fn aligned_rects(rects: impl IntoIterator<Item = Rect>) {
+    let mut rects = rects.into_iter();
+    let first = rects.next().unwrap();
+    let mut compared = false;
+    for r in rects {
+        assert!(
+            (r.left() - first.left()).abs() < 1.,
+            "数値欄の左端 {first:?} {r:?}"
+        );
+        compared = true;
+    }
+    assert!(compared);
+}
+
 fn doc(h: &H) -> &Doc {
     h.state().doc.as_ref().unwrap()
 }
+// 動きのある絵を案で薄くし、採用・保存・再読込・PNG出力で同じコマを比べる。
+pub(super) fn check_motion_variant(h: &mut H, time: f64) {
+    use theo_core::{Grant, Item, Kind, Op, Origin, Value};
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let p = d.editor.project();
+    let id = p.next_id(Kind::Variant);
+    let stage = p.selected_stage();
+    let layer = p.layers().last().unwrap().uid();
+    let batch = p.batch(
+        Origin::Screen,
+        vec![Op::Set(layer.at("opacity"), Value::Number(170.))],
+    );
+    d.editor
+        .propose(Item::new(id, Some(stage)), batch, &Grant::manual())
+        .unwrap();
+    let trial = d.editor.project().variant(id).unwrap().overlay().unwrap();
+    let renderer = render::Renderer::new().unwrap();
+    let expected = renderer.frame(&trial, time).unwrap();
+    d.editor
+        .accept_together(&[(id, [1].into())].into())
+        .unwrap();
+    assert!(renderer.frame(d.editor.project(), time).unwrap() == expected);
+    d.changed();
+    drawing::save_for_reopen(h);
+    let saved = storage::open(&doc(h).path).unwrap();
+    assert!(renderer.frame(&saved, time).unwrap() == expected);
+    let png = render::png(&saved, time).unwrap();
+    assert!(
+        image::load_from_memory(&png)
+            .unwrap()
+            .into_rgba8()
+            .into_raw()
+            == expected
+    );
+}
+
 fn rename_first(h: &mut H) {
     let p = h.get_by_label("レイヤー1").rect().center();
     for _ in 0..2 {

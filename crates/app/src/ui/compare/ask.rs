@@ -16,14 +16,54 @@ enum Event {
     Progress(ai::Progress),
     Done(Result<ai::Answer, ai::Failure>),
 }
-const SCOPES: [(bool, &str); 2] = [(false, "選んだ所"), (true, "舞台全体")];
+const SCOPES: [(bool, &str); 2] = [(false, "選んだ物"), (true, "舞台全体")];
 const ADOPTION: [(bool, &str); 2] = [(false, "確かめてから採用"), (true, "自動で本編に採用")];
-const THREADS: [&str; 3] = ["今回だけ", "新しい会話", "前の続き"];
-const OPTIONS: &str = "送るものを選ぶ";
+const THREADS: [&str; 3] = ["一回限り", "新しく始める", "前の続き"];
+const OPTIONS: &str = "送る物を選ぶ";
 pub(super) fn choices_for(d: &Doc, out: &mut commands::Choices) {
     let ask = &d.state.compare.ask;
-    if ask.job.is_some() || ask.pending.is_some() {
+    if ask.job.is_some() {
         return;
+    }
+    if ask.pending.is_some() {
+        if !ask.report.conflicts.is_empty() {
+            out.selected("変更を見送る", "AI 返事", |d| {
+                d.state.compare.ask.leave_reply(true)
+            });
+        } else {
+            out.edit("AIからの返事", "貼り付ける", |d, ui, focus| {
+                let r =
+                    ui.add(TextEdit::multiline(&mut d.state.compare.ask.answer).desired_rows(4));
+                if focus {
+                    r.request_focus();
+                }
+            });
+            if !ask.answer.trim().is_empty() {
+                out.selected("返事を案にする", "AI", |d| {
+                    run_reply(d, Ask::use_reply)
+                });
+            }
+            out.selected("依頼に戻る", "AI 返事", |d| {
+                d.state.compare.ask.leave_reply(false)
+            });
+        }
+        return;
+    }
+    if !ask.follow_up
+        && ask.report.conflicts.is_empty()
+        && ask
+            .report
+            .variant
+            .is_some_and(|id| d.editor.project().variant(id).is_ok())
+    {
+        out.selected("次の案を頼む", "AI 返事", |d| {
+            d.state.compare.ask.next_request()
+        });
+    }
+    if ask.saved.is_some() && ask.report.conflicts.is_empty() {
+        out.selected("保存した返事を案にする", "AI", |d| {
+            run_reply(d, Ask::saved_reply)
+        });
     }
     out.run(OPTIONS, "AI 送る内容を確認", |d| {
         let a = &mut d.state.compare.ask;
@@ -58,12 +98,16 @@ pub(super) fn choices_for(d: &Doc, out: &mut commands::Choices) {
         });
     }
 }
+fn run_reply(d: &mut Doc, run: fn(&mut Ask, &mut Doc)) {
+    let mut ask = std::mem::take(&mut d.state.compare.ask);
+    ask.open = true;
+    run(&mut ask, d);
+    d.state.compare.ask = ask;
+}
 struct Job {
     sent: String,
     events: Receiver<Event>,
     cancel: Arc<AtomicBool>,
-    start: Instant,
-    activity: &'static str,
     /// 書き終わった変更の数。
     arrived: usize,
 }
@@ -207,6 +251,7 @@ pub(in crate::ui) struct Ask {
     thumbnails: BTreeMap<PathBuf, TextureHandle>,
     pending_image: Option<Receiver<()>>,
     options: bool,
+    manual_fallback: bool,
     follow_up: bool,
     pub(in crate::ui) whole: bool,
     include_material: bool,
@@ -285,6 +330,9 @@ fn copy_has_its_own_answers() {
 }
 /// 失敗した訳。上限は、分かる時だけ戻る時刻を添える。
 fn trouble(e: &ai::Failure) -> String {
+    if matches!(e, ai::Failure::Missing) {
+        return "Codex が見つかりません。「依頼文をコピー」を押してください。".into();
+    }
     if let ai::Failure::Quota(Some(at)) = e
         && let Some(t) = UNIX_EPOCH.checked_add(Duration::from_secs(*at))
     {
@@ -368,7 +416,9 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
             .frame(Frame::new().fill(PANEL))
             .show(ui.ctx(), |ui| {
                 ui.set_min_height(area.height());
-                crate::ui::widgets::overlay_pane(ui, "別の案を頼む", |ui| a.form(d, ui))
+                crate::ui::widgets::overlay_content(ui, "別の案を頼む", false, |ui| {
+                    a.form(d, ui)
+                })
             });
         a.open &= open;
         if !a.open {
@@ -388,6 +438,10 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
     d.state.compare.ask = a;
 }
 impl Ask {
+    fn next_request(&mut self) {
+        self.open = true;
+        self.follow_up = true;
+    }
     #[cfg(test)]
     pub(in crate::ui) fn stopped_with(&self, message: &str) -> bool {
         self.job.is_none() && self.pending.is_none() && self.message == message
@@ -499,6 +553,7 @@ impl Ask {
         self.follow_up = false;
         self.notes.clear();
         self.options = false;
+        self.manual_fallback = false;
         self.latest = None;
         self.message.clear();
         self.report = Default::default();
@@ -556,8 +611,6 @@ impl Ask {
             sent: self.take_sent(),
             events,
             cancel: cancel.clone(),
-            start: Instant::now(),
-            activity: "Codex に頼んでいます",
             arrived: 0,
         });
         std::thread::spawn(move || {
@@ -575,21 +628,18 @@ impl Ask {
         if let Some(j) = &self.job {
             ui.spinner();
             let stopping = j.cancel.load(Ordering::Acquire);
-            let mut words = format!(
-                "{}　{}秒",
-                if stopping {
-                    "やめています"
-                } else {
-                    j.activity
-                },
-                j.start.elapsed().as_secs()
-            );
             if j.arrived > 0 {
-                words.push_str(&format!("　変更{}つ", j.arrived));
+                ui.label(format!("変更{}つ", j.arrived));
             }
-            ui.label(words);
             if ui
-                .add_enabled(!stopping, Button::new("依頼をやめる"))
+                .add_enabled(
+                    !stopping,
+                    Button::new(if stopping {
+                        "中止中"
+                    } else {
+                        "依頼をやめる"
+                    }),
+                )
                 .clicked()
             {
                 j.cancel.store(true, Ordering::Release);
@@ -609,7 +659,6 @@ impl Ask {
         loop {
             match j.events.try_recv() {
                 Ok(Event::Progress(p)) => {
-                    j.activity = p.activity;
                     if let Some(t) = p.received.or(p.part)
                         && t != self.answer
                     {
@@ -643,6 +692,7 @@ impl Ask {
                                 Ok(Event::Done(Err(e))) => e,
                                 _ => ai::Failure::Cancelled,
                             };
+                            self.manual_fallback = true;
                             self.message = trouble(&e);
                             if let Some((n, whole)) = ai::arrived(&self.answer)
                                 && e != ai::Failure::Malformed
@@ -656,7 +706,8 @@ impl Ask {
                                     self.message =
                                         format!("{why}　届いた変更{n}つを「案を比べる」に保存");
                                 }
-                            } else if self.answer.is_empty() || e == ai::Failure::Cancelled {
+                            } else if self.answer.is_empty() || e != ai::Failure::Malformed {
+                                // 書き終わった変更がない途中の文は、控えにだけ残す。
                                 self.answer.clear();
                                 self.pending = None;
                             } else {
@@ -681,10 +732,7 @@ impl Ask {
             .and_then(|reply| p.request.propose(&mut d.editor, &reply, &self.choices));
         match result {
             Err(e) => {
-                self.message = format!(
-                    "返事を読めません\n{}",
-                    e.split(['。', '\n']).next().unwrap_or_default()
-                );
+                self.message = e.split(['。', '\n']).next().unwrap_or_default().to_owned();
                 return;
             }
             Ok(r) => self.report = r,
@@ -712,7 +760,7 @@ impl Ask {
                 match d.adopt(&BTreeMap::from([(id, selected)])) {
                     Ok(()) => {
                         d.changed();
-                        self.message = "自動で本編に採用".into();
+                        self.message = "自動で本編に反映".into();
                     }
                     Err(e) => self.message = e.to_string(),
                 }

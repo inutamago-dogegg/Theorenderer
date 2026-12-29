@@ -1,4 +1,5 @@
 use super::*;
+use std::time::Instant;
 use theo_assist::{Answer, Failure, Progress, Provider, Request};
 pub(super) struct Fake(pub(super) std::sync::mpsc::Receiver<()>, pub(super) bool);
 impl Provider for Fake {
@@ -96,6 +97,18 @@ fn ask_landscape(hide_layer: bool) {
             h.set_size(vec2(width, height));
             h.run_steps(8);
             assert!(doc(h).state.compare.ask.open);
+            if name == "ask" {
+                let header = h.get_by_label("送る物を選ぶ").rect();
+                let input = h.get_by_label("どう変えてみたい？").rect();
+                let send = h.get_by_label("Codex に頼む").rect();
+                let window = Rect::from_min_size(Pos2::ZERO, vec2(width, height));
+                assert!(
+                    [header, input, send]
+                        .iter()
+                        .all(|r| window.contains_rect(*r))
+                );
+                assert!(header.bottom() <= input.top() && input.bottom() <= send.top());
+            }
             let name = format!("{name}{}", if hide_layer { "-two-edits" } else { "" });
             let file = shots.join(format!("{name}{suffix}.png"));
             drain(h);
@@ -126,7 +139,7 @@ fn ask_landscape(hide_layer: bool) {
     h.run_steps(5);
     click(&mut h, "「別の案を頼む」を閉じる");
     assert!(!doc(&h).state.compare.ask.open);
-    click(&mut h, "新しい層の種類");
+    click(&mut h, "追加する層を選ぶ");
     click(&mut h, "レイヤーを追加");
     click(&mut h, "依頼を見る");
     assert_eq!(doc(&h).editor.project().layers().len(), before + 1);
@@ -171,7 +184,7 @@ fn ask_landscape(hide_layer: bool) {
     click(&mut h, "本編と並べる");
     let extra = if hide_layer { "-two-edits" } else { "" };
     if hide_layer {
-        let hide = h.get_by_label("レイヤー1　隠す").rect();
+        let hide = h.get_by_label("レイヤー1　非表示にする").rect();
         let opacity = h.get_by_label("レイヤー1　不透明度 60%").rect();
         assert!(hide.y_range().intersects(opacity.y_range()) && !hide.intersects(opacity));
         h.get_by_label("（元は100%）");
@@ -226,15 +239,15 @@ fn ask_landscape(hide_layer: bool) {
     h.state_mut().doc.as_mut().unwrap().state.compare.ask.words = "夕方の光を残して".into();
     h.run_steps(4);
     scroll_click(&mut h, "Codex に頼む");
-    h.get_by_label(Failure::Missing.message());
+    h.get_by_label("Codex が見つかりません。「依頼文をコピー」を押してください。");
     capture(&mut h, "ask-missing");
-    scroll_click(&mut h, "普段の会話に渡す文をコピー");
-    h.get_by_label("返事を貼り付ける");
+    scroll_click(&mut h, "依頼文をコピー");
+    h.get_by_label("AIの返事を貼り付ける");
     capture(&mut h, "ask-paste");
-    click(&mut h, "依頼に戻る");
-    scroll_click(&mut h, "送るものを選ぶ");
+    click(&mut h, "依頼文を編集");
+    scroll_click(&mut h, "送る物を選ぶ");
     capture(&mut h, "ask-options");
-    scroll_click(&mut h, "今の絵を確認する");
+    scroll_click(&mut h, "送る絵を確認");
     let start = Instant::now();
     while h
         .query_by_label("選んだ物の周りも含め、この絵を送る")
@@ -244,7 +257,7 @@ fn ask_landscape(hide_layer: bool) {
         std::thread::sleep(Duration::from_millis(10));
         h.step();
     }
-    scroll_click(&mut h, "送るものを閉じる");
+    scroll_click(&mut h, "送る物を閉じる");
     capture(&mut h, "ask-picture");
     scroll_click(&mut h, "絵を外す");
     h.run_steps(3);
@@ -328,8 +341,8 @@ fn motion_sheet_after_reopen() {
     d.state.compare.ask.words = "消える間を見て".into();
     d.state.compare.ask.fake = Some(Box::new(SheetReply));
     click(&mut h, "AIに頼む");
-    scroll_click(&mut h, "送るものを選ぶ");
-    scroll_click(&mut h, "動きの節目を並べる");
+    scroll_click(&mut h, "送る物を選ぶ");
+    scroll_click(&mut h, "キーの絵を確認する");
     let start = Instant::now();
     let label = "選んだ物の周りも含め、この絵を送る";
     while h.query_by_label(label).is_none() {
@@ -337,9 +350,12 @@ fn motion_sheet_after_reopen() {
         std::thread::sleep(Duration::from_millis(10));
         h.step();
     }
+    let first = h.get_by_label("0.000秒").rect();
+    let last = h.get_by_label("1.000秒").rect();
+    assert!(first.right() <= last.left());
     assert_eq!(doc(&h).editor.project().workspace.time, 0.4);
     scroll_click(&mut h, label);
-    scroll_click(&mut h, "送るものを閉じる");
+    scroll_click(&mut h, "送る物を閉じる");
     let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/compare");
     fs::create_dir_all(&shots).unwrap();
     for (w, height, suffix) in [(860., 600., "-narrow"), (1280., 800., "")] {
@@ -372,11 +388,17 @@ impl Provider for Unavailable {
         _: &Request,
         _: &std::path::Path,
         _: &std::sync::atomic::AtomicBool,
-        _: &mut dyn FnMut(Progress),
+        notify: &mut dyn FnMut(Progress),
     ) -> Result<Answer, Failure> {
         Err(if self.0 {
             Failure::SignIn
         } else {
+            notify(Progress {
+                elapsed: Duration::ZERO,
+                activity: "返事を書いています",
+                part: Some(r#"{"edits":[{"op":"set","#.into()),
+                received: None,
+            });
             Failure::Quota(None)
         })
     }
@@ -417,19 +439,59 @@ fn retry_and_paste_after_service_failure() {
         let ask = &doc(&h).state.compare.ask;
         assert_eq!(ask.words, words);
         assert!(ask.answer.is_empty());
+        h.run_steps(2);
+        assert!(h.query_by_label("返事を貼り付ける").is_none());
     }
-    scroll_click(&mut h, "普段の会話に渡す文をコピー");
+    scroll_click(&mut h, "依頼文をコピー");
     h.state_mut().doc.as_mut().unwrap().state.compare.ask.answer = "途中".into();
     h.run_steps(4);
-    scroll_click(&mut h, "返事を案にする");
-    h.get_by_label("返事を貼り付ける");
+    scroll_click(&mut h, "返事から案を作る");
+    h.get_by_label("AIの返事を貼り付ける");
     h.state_mut().doc.as_mut().unwrap().state.compare.ask.answer =
         r#"{"edits":[{"op":"set","target":"m1","field":"opacity","value":153,"seconds":null}]}"#
             .into();
     h.run_steps(4);
-    scroll_click(&mut h, "返事を案にする");
+    scroll_click(&mut h, "返事から案を作る");
     h.get_by_label("本編と並べる");
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 255);
+}
+
+#[test]
+fn narrow_request_can_remove_one_of_many_layers_from_the_count() {
+    use theo_core::{Content, FIRST, Id, Kind, Layer, Op};
+    let mut h = ready();
+    h.set_size(vec2(860., 600.));
+    h.run_steps(5);
+    let d = h.state_mut().doc.as_mut().unwrap();
+    for (index, title) in ["遠くの海に映る光", "手前の波に映る光", "砂浜に落ちる影"]
+        .into_iter()
+        .enumerate()
+    {
+        let layer = Layer::screen(
+            index as u64 + 2,
+            FIRST,
+            title.into(),
+            Content::Vector(Vec::new()),
+        );
+        d.apply_ops(vec![Op::Layer(Box::new(layer), index + 1)]);
+    }
+    d.select((1..=4).map(|n| Id(Kind::Layer, n)));
+    h.run_steps(3);
+    click(&mut h, "AIに頼む");
+    let title = h.get_by_label("送る物を選ぶ").rect();
+    let count = h.get_by_label("ほか3つ").rect();
+    assert!(title.right() <= count.left() && count.right() <= 860.);
+    assert!(title.y_range().contains(count.center().y));
+    click(&mut h, "ほか3つ");
+    h.get_by_role_and_label(accesskit::Role::CheckBox, "砂浜に落ちる影")
+        .scroll_to_me();
+    h.run_steps(15);
+    h.get_by_role_and_label(accesskit::Role::CheckBox, "砂浜に落ちる影")
+        .click();
+    h.run_steps(4);
+    scroll_click(&mut h, "送る物を閉じる");
+    h.get_by_label("ほか2つ");
+    assert_eq!(doc(&h).selection().len(), 4);
 }
 
 #[test]
@@ -440,7 +502,7 @@ fn automatic_reply_can_be_undone() {
     ask.words = "夕方の光に合わせて".into();
     ask.fake = Some(Box::new(Fake(rx, true)));
     click(&mut h, "AIに頼む");
-    scroll_click(&mut h, "送るものを選ぶ");
+    scroll_click(&mut h, "送る物を選ぶ");
     click(&mut h, "自動で本編に採用");
     scroll_click(&mut h, "Codex に頼む");
     wait(&mut h, |s| {
@@ -538,8 +600,8 @@ fn connection_choices_are_reachable_from_the_request_without_connecting() {
     wait(&mut h, |s| s.doc.is_some());
     h.step();
     click(&mut h, "AIに頼む");
-    click(&mut h, "送るものを選ぶ");
-    click(&mut h, "いつものAIソフトをつなぐ");
+    click(&mut h, "送る物を選ぶ");
+    click(&mut h, "外部AIの接続設定");
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/look");
     fs::create_dir_all(&dir).unwrap();
     for (w, height) in [(1280., 800.), (860., 600.)] {
@@ -547,15 +609,15 @@ fn connection_choices_are_reachable_from_the_request_without_connecting() {
         h.step();
         settle(
             &mut h,
-            "接続設定をコピー",
+            "MCP設定をコピー",
             Rect::from_min_size(Pos2::ZERO, vec2(w, height)),
-            |h| h.get_by_label("接続設定をコピー").rect(),
+            |h| h.get_by_label("MCP設定をコピー").rect(),
         );
         for label in [
             "選んだ物だけ",
             "作品全体",
             "この作品をつなぐ",
-            "接続設定をコピー",
+            "MCP設定をコピー",
         ] {
             let rect = h.get_by_label(label).rect();
             assert!(

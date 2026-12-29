@@ -79,7 +79,7 @@ impl Doc {
         };
         ui.horizontal(|ui| {
             ui.label("線の色");
-            ui.color_edit_button_srgba_unmultiplied(&mut style.color);
+            crate::ui::widgets::swatch(ui, "線の色", &mut style.color);
         });
         ui.add(
             Slider::new(&mut style.width, 1.0..=500.)

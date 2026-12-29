@@ -8,7 +8,7 @@ const REATTACH: &str = "付け直す";
 impl Doc {
     pub(in crate::ui) fn part_choices(&self, out: &mut commands::Choices) {
         let p = self.displayed();
-        let layer = &p.layers()[self.selected_index()];
+        let layer = &p.layers()[self.displayed_index()];
         let base = geo::base(p, layer);
         if self.can_reattach() {
             out.selected(REATTACH, "立体に描いた絵 reattach", |d| {
@@ -84,7 +84,7 @@ impl Doc {
     }
     pub(super) fn part_add(&mut self, ui: &mut Ui) {
         let p = self.displayed();
-        let layer = &p.layers()[self.selected_index()];
+        let layer = &p.layers()[self.displayed_index()];
         let base = geo::base(p, layer);
         let scene = p
             .layers_in(layer.stage)
@@ -109,7 +109,7 @@ impl Doc {
     }
     fn can_reattach(&self) -> bool {
         let p = self.displayed();
-        let l = &p.layers()[self.selected_index()];
+        let l = &p.layers()[self.displayed_index()];
         let attached = p
             .items(Kind::Paint)
             .any(|i| i.link("layer") == Some(l.uid()) && i.values.contains_key("view"));
@@ -124,7 +124,7 @@ impl Doc {
     }
     pub(in crate::ui) fn part_settings(&mut self, ui: &mut Ui) {
         let p = self.displayed();
-        let l = &p.layers()[self.selected_index()];
+        let l = &p.layers()[self.displayed_index()];
         let base = geo::base(p, l);
         let id = l.uid();
         let target = base.uid();
@@ -184,7 +184,7 @@ impl Doc {
                 if let Some(name) = detail {
                     ui.horizontal_wrapped(|ui| {
                         ui.strong(name);
-                        if ui.checkbox(&mut spill, "はみ出し可").changed() {
+                        if ui.checkbox(&mut spill, "部品の外にも描く").changed() {
                             self.apply_ops(vec![Op::Set(id.at("spill"), Value::Bool(spill))])
                         }
                     });

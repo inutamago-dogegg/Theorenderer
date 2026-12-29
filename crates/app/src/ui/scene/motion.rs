@@ -160,8 +160,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, id: Obj) {
             }
         };
         if info.clips.len() <= 3 {
-            ui.horizontal_wrapped(|ui| {
-                ui.label("動き");
+            crate::ui::widgets::setting(ui, "動き", |ui, _| {
                 rows(ui);
             });
         } else {
@@ -219,6 +218,7 @@ fn controls(
     let end = current.map_or(0., |c| f64::from(c.1));
     let elapsed = if hold >= 0. { hold } else { now - start }.clamp(0., end);
     ui.spacing_mut().item_spacing.y = 3.;
+
     if current.is_none() || end <= 0. {
         return ops;
     }

@@ -152,11 +152,11 @@ fn compare_flow() {
             .layers()[0]
             .visible
     );
-    click(&mut h, "レイヤー1　隠す");
+    click(&mut h, "レイヤー1　非表示にする");
     assert!(doc(&h).state.compare.highlighted());
     click(&mut h, "表示");
     assert!(!doc(&h).state.compare.highlighted());
-    assert!(h.query_by_label("レイヤー1　隠す").is_none());
+    assert!(h.query_by_label("レイヤー1　非表示にする").is_none());
     assert!(h.get_by_label("すべて採用").accesskit_node().is_disabled());
     assert!(
         doc(&h)
@@ -232,6 +232,10 @@ fn compare_flow() {
     h.hover_at(pos2(4., 4.));
     h.run_steps(3);
     drain(&h);
+    let accept = h.get_by_label("すべて採用").rect();
+    let heading = h.get_by_label("変えた所").rect();
+    assert!(Rect::from_min_size(Pos2::ZERO, vec2(1280., 800.)).contains_rect(accept));
+    assert!(!heading.intersects(accept));
     h.render().unwrap().save(shots.join("side.png")).unwrap();
     let start = doc(&h).state.compare.center() - vec2(200., 0.);
     h.hover_at(start);
@@ -279,6 +283,10 @@ fn compare_flow() {
     h.run_steps(4);
     assert!(doc(&h).state.compare.split() > 0.55);
     drain(&h);
+    let accept = h.get_by_label("すべて採用").rect();
+    let heading = h.get_by_label("変えた所").rect();
+    assert!(Rect::from_min_size(Pos2::ZERO, vec2(860., 600.)).contains_rect(accept));
+    assert!(!heading.intersects(accept));
     h.render().unwrap().save(shots.join("wipe.png")).unwrap();
     click(&mut h, "表示");
     click(&mut h, "レイヤー1　不透明度 60%");
@@ -403,7 +411,7 @@ fn view_flow() {
     let before = doc(&h).editor.project().workspace.clone();
     let rev = doc(&h).revision;
     let export = render::png(doc(&h).editor.project(), 0.).unwrap();
-    click(&mut h, "眺める");
+    click(&mut h, "絵を見直す");
     drain(&h);
     h.render()
         .unwrap()

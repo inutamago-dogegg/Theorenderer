@@ -76,13 +76,8 @@ impl Registry {
                 (r.run)(d, item, pos);
                 return true;
             }
-            let asset = match r.kind {
-                Kind::Video => Some("video"),
-                Kind::Image => Some("image"),
-                _ => None,
-            };
-            match (item, asset) {
-                (Input::File(path), Some(ty)) => d.import_file(path, ty, r.run, pos),
+            match (item, r.kind) {
+                (Input::File(path), Kind::Video) => d.import_file(path, "video", r.run, pos),
                 (input, _) => (r.run)(d, input, pos),
             }
             true

@@ -23,7 +23,13 @@ export function brushBuild(root) {
             f(if matches!(&output_frame, wgpu::CurrentSurfaceTexture::Occluded) { 2 } else { 3 }, std::time::Instant::now(), 0);
         }
     }`);
- inject('render_state.queue.present(output_frame);',`
+ const present='render_state.queue.present(output_frame);';
+ code=code.replace(present,`
+    if let Some(f) = self.context.data_mut(|d| d.get_temp::<fn(u8, std::time::Instant, u32)>(egui::Id::unique("brush-present"))) {
+        f(5, std::time::Instant::now(), 0);
+    }
+    `+present);
+ inject(present,`
     let presented = std::time::Instant::now();
     if let Some(f) = self.context.data_mut(|d| d.get_temp::<fn(u8, std::time::Instant, u32)>(egui::Id::unique("brush-present"))) {
         f(0, presented, 0);

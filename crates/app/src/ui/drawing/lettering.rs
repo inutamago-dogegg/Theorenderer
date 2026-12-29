@@ -60,9 +60,18 @@ pub(super) fn picture(mut layer: Layer, id: Id, size: (u32, u32), (w, h): (u32, 
     layer.values.insert("height".into(), Value::Number(height));
     layer
 }
-pub(super) fn place(d: &mut Doc, input: incoming::Input, _: Pos2) {
-    let index = d.selected_index();
+pub(in crate::ui) fn place_photo_asset(
+    d: &mut Doc,
+    anchor: Id,
+    mut ops: Vec<Op>,
+    id: Id,
+    dim: (u32, u32),
+) {
     let p = d.editor.project();
+    let Some(index) = p.layers().iter().position(|l| l.uid() == anchor) else {
+        d.error = "置き先の層を選び直してください。".into();
+        return;
+    };
     let size = p.size();
     let layer = Layer::screen(
         p.next_id(Kind::Layer).1,
@@ -70,23 +79,38 @@ pub(super) fn place(d: &mut Doc, input: incoming::Input, _: Pos2) {
         "写真".into(),
         Content::Image,
     );
+    let placed = layer.uid();
+    ops.extend(p.drawing_ops(picture(layer, id, size, dim), index + 1));
+    d.apply_ops(ops);
+    let p = d.editor.project();
+    if p.layer(placed).is_ok() {
+        if p.layer(anchor).is_err() {
+            d.replace_photo_anchor(anchor, placed);
+        }
+        d.draw_tool("選択");
+    }
+}
+
+pub(super) fn place(d: &mut Doc, input: incoming::Input, _: Pos2) {
+    let p = d.editor.project();
+    let anchor = p.layers()[d.selected_index()].uid();
+    let (tx, dimensions) = std::sync::mpsc::channel();
+    let action = jobs::Import::Photo(anchor, dimensions);
     match input {
-        incoming::Input::Asset(id) => {
-            let Some(dim) = p.asset_file(id).ok().and_then(art::dimensions) else {
-                d.error = "写真を開けません。PNGかJPEGを選んでください。".into();
-                return;
-            };
-            d.apply_ops(p.drawing_ops(picture(layer, id, size, dim), index + 1));
-            d.draw_tool("選択");
+        incoming::Input::File(path) if incoming::is_psd(&path) => d.import_psd(path, None),
+        incoming::Input::File(path) => {
+            d.import_checked(path, "image", action, move |file| {
+                tx.send(art::dimensions(file))
+                    .map_err(|_| "中止".to_owned())
+            });
         }
         incoming::Input::Image(img) => {
             let root = d.path.clone();
             let id = p.next_id(Kind::Asset);
             let [width, height] = img.resolution();
             let dim = (width as u32, height as u32);
-            let placement = p.drawing_ops(picture(layer, id, size, dim), index + 1);
             d.draw_tool("選択");
-            d.start_job("写真の貼り付け", move |_| {
+            d.enqueue("写真の貼り付け", Some(action), move |_| {
                 static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
                 let path = root.join(format!(
                     ".paste-{}-{}.png",
@@ -105,9 +129,8 @@ pub(super) fn place(d: &mut Doc, input: incoming::Input, _: Pos2) {
                     .with("name", Value::Text("貼り付けた写真.png".into()));
                 let op = storage::import_asset(&root, &path, item).and_then(|task| task.finish());
                 let _ = std::fs::remove_file(path);
-                let mut ops = vec![op.map_err(|_| error.to_owned())?];
-                ops.extend(placement);
-                Ok(ops)
+                tx.send(Some(dim)).map_err(|_| error.to_owned())?;
+                Ok(vec![op.map_err(|_| error.to_owned())?])
             });
         }
         _ => {}
@@ -135,8 +158,7 @@ const NUMBERS: [NumberField; 11] = [
 ];
 fn number(ui: &mut Ui, v: &mut Values, (k, label, default, range): NumberField) {
     let mut n = num(v, k, default);
-    ui.horizontal(|ui| {
-        ui.label(label);
+    crate::ui::widgets::setting(ui, label, |ui, _| {
         let r = ui.add(crate::ui::widgets::number(
             label,
             DragValue::new(&mut n)
@@ -151,7 +173,7 @@ fn number(ui: &mut Ui, v: &mut Values, (k, label, default, range): NumberField) 
 }
 fn check(ui: &mut Ui, v: &mut Values, k: &str, label: &str) {
     let mut b = matches!(v.get(k), Some(Value::Bool(true)));
-    if ui.checkbox(&mut b, label).changed() {
+    if crate::ui::widgets::toggle(ui, label, &mut b).changed() {
         v.insert(k.into(), Value::Bool(b));
     }
 }
@@ -160,14 +182,9 @@ fn fill(ui: &mut Ui, v: &mut Values, k: &str, label: &str) {
         Some(Value::Color([r, g, b, _])) => [*r, *g, *b].map(|x| (x * 255.).round() as u8),
         _ => [0; 3],
     };
-    ui.horizontal(|ui| {
-        ui.label(label);
-        let button = ui.color_edit_button_srgb(&mut rgb);
-        if k == "color" {
-            ui.ctx()
-                .accesskit_node_builder(button.id, |n| n.set_label("塗りの色"));
-        }
-        if button.changed() {
+    crate::ui::widgets::setting(ui, label, |ui, _| {
+        let name = if k == "color" { "塗りの色" } else { label };
+        if crate::ui::widgets::swatch(ui, name, &mut rgb).changed() {
             let [r, g, b] = rgb.map(|n| n as f64 / 255.);
             v.insert(k.into(), Value::Color([r, g, b, 1.]));
         }
@@ -381,27 +398,28 @@ fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
             face_label(art::fallback())
         ));
     }
-    ui.label("書体");
-    let face = ComboBox::from_id_salt("face")
-        .width(ui.available_width())
-        .selected_text(if mixed.contains("font") {
-            "—"
-        } else {
-            face_label(&font)
-        })
-        .show_ui(ui, |ui| {
-            for name in art::fonts() {
-                if ui
-                    .choice(!mixed.contains("font") && name == font, face_label(name))
-                    .clicked()
-                {
-                    part.insert("font".into(), Value::Text(name.into()));
-                    original.remove("font");
+    crate::ui::widgets::setting(ui, "書体", |ui, _| {
+        let face = ComboBox::from_id_salt("face")
+            .width(ui.available_width())
+            .selected_text(if mixed.contains("font") {
+                "—"
+            } else {
+                face_label(&font)
+            })
+            .show_ui(ui, |ui| {
+                for name in art::fonts() {
+                    if ui
+                        .choice(!mixed.contains("font") && name == font, face_label(name))
+                        .clicked()
+                    {
+                        part.insert("font".into(), Value::Text(name.into()));
+                        original.remove("font");
+                    }
                 }
-            }
-        });
-    ui.ctx()
-        .accesskit_node_builder(face.response.id, |n| n.set_label("文字の書体"));
+            });
+        ui.ctx()
+            .accesskit_node_builder(face.response.id, |n| n.set_label("文字の書体"));
+    });
     ui.horizontal_wrapped(|ui| {
         if mixed.contains("bold") {
             if ui.button("太字　—").clicked() {
@@ -419,8 +437,7 @@ fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
         ("shift", "上下のずらし", -2048.0..=2048.),
     ] {
         let mut n = num(&part, k, 0.);
-        ui.horizontal(|ui| {
-            ui.label(label);
+        crate::ui::widgets::setting(ui, label, |ui, _| {
             let mut drag = DragValue::new(&mut n).speed(0.5).range(limits);
             if mixed.contains(k) {
                 drag = drag.custom_formatter(|_, _| "—".into());
@@ -503,7 +520,7 @@ fn format_photo(ui: &mut Ui, v: &mut Values) {
         let (side, axis) = (i / 2, i % 2);
         let mut n = 100. * (rect[side][axis] - side as f64).abs();
         let max = (100. * (rect[1 - side][axis] - side as f64).abs() - 0.1).max(0.);
-        if ui.add(Slider::new(&mut n, 0.0..=max).text(label)).changed() {
+        if crate::ui::widgets::slider(ui, label, &mut n, 0.0..=max, "").changed() {
             rect[side][axis] = (side as f64 - n / 100.).abs();
             v.insert("crop".into(), Value::Points(rect.clone()));
         }
@@ -568,7 +585,6 @@ fn paint_range(ui: &Ui, image: Rect, rects: &[Rect], r: Range<usize>) {
     }
 }
 impl Doc {
-    #[cfg(test)]
     pub(in crate::ui) fn selected_letters(&self) -> Option<[f64; 2]> {
         let id = self.editor.project().layers()[self.selected_index()].id;
         self.state
@@ -682,7 +698,7 @@ impl Doc {
             .add_filter("画像", &["png", "jpg", "jpeg", "psd", "psb"])
             .pick_file()
         {
-            self.import_file(path, "image", place, Pos2::ZERO);
+            place(self, incoming::Input::File(path), Pos2::ZERO);
         }
     }
     pub(in crate::ui) fn letter_choices(&self, out: &mut commands::Choices) {
@@ -693,7 +709,59 @@ impl Doc {
         let id = l.uid();
         let text = l.content == Content::Text;
         let group = if text { "文字" } else { "画像" };
+        let (w, h) = self.editor.project().size();
+        if w != h {
+            out.selected(
+                if w > h {
+                    "作品を縦長にする"
+                } else {
+                    "作品を横長にする"
+                },
+                "縦横",
+                Doc::swap_axes,
+            );
+        }
+        out.edit(
+            "画面の基準位置",
+            "留める 左右 上下 中央",
+            |d, ui, _| d.letter_settings(ui),
+        );
+        let range = self
+            .state
+            .drawing
+            .lettering
+            .range
+            .filter(|(n, _)| *n == l.id);
+        if text && range.is_some() {
+            out.edit(
+                "選んだ文字だけ変える",
+                "文字の大きさ 書体 色 太字 字間 上下のずらし ふりがな ルビ",
+                |d, ui, _| d.letter_settings(ui),
+            );
+        }
+        if text
+            && let Ok(mut settings) = Settings::read(&l.values)
+            && !settings.spans.is_empty()
+        {
+            let len = characters(settings.text()).count();
+            let span = range.map_or(0..len, |(_, [a, b])| a as usize..(b as usize).min(len));
+            if settings
+                .spans
+                .iter()
+                .any(|s| s.range.start < span.end && s.range.end > span.start)
+            {
+                change_span(&mut settings, span, "", None);
+                if let Ok(value) = settings.value() {
+                    out.selected("全体と同じに戻す", "文字 書式", move |d| {
+                        d.apply_ops(vec![Op::Set(id.at("typesetting"), value)])
+                    });
+                }
+            }
+        }
         for field in NUMBERS {
+            if range.is_some() && matches!(field.0, "size" | "tracking") {
+                continue;
+            }
             let (key, label, _, _) = field;
             if !key.starts_with("position.")
                 && text != matches!(key, "size" | "tracking" | "leading" | "stroke")
@@ -719,13 +787,15 @@ impl Doc {
             });
         }
         if text {
-            for font in art::fonts() {
-                let name = font.to_owned();
-                out.selected(
-                    &format!("書体　{}", face_label(font)),
-                    "font",
-                    move |d| d.apply_ops(vec![Op::Set(id.at("font"), Value::Text(name))]),
-                );
+            if range.is_none() {
+                for font in art::fonts() {
+                    let name = font.to_owned();
+                    out.selected(
+                        &format!("書体　{}", face_label(font)),
+                        "font",
+                        move |d| d.apply_ops(vec![Op::Set(id.at("font"), Value::Text(name))]),
+                    );
+                }
             }
             for (key, label) in ["先頭", "中央", "末尾"]
                 .into_iter()
@@ -736,25 +806,30 @@ impl Doc {
                 });
             }
             for (key, label) in SWITCHES {
+                if range.is_some() && key == "bold" {
+                    continue;
+                }
                 let enabled = l.values.get(key) == Some(&Value::Bool(true));
                 out.selected(label, key, move |d| {
                     d.apply_ops(vec![Op::Set(id.at(key), Value::Bool(!enabled))])
                 });
             }
-            out.edit("ふりがな", "ruby ルビ", move |d, ui, focus| {
-                let Ok(l) = d.editor.project().layer(id) else {
-                    return;
-                };
-                let mut ruby = string(&l.values, "ruby");
-                ui.label("ふりがな");
-                let r = ui.text_edit_singleline(&mut ruby);
-                if focus {
-                    creation::select(&r, ruby.chars().count());
-                }
-                if r.changed() {
-                    d.apply_ops(vec![Op::Set(id.at("ruby"), Value::Text(ruby))]);
-                }
-            });
+            if range.is_none() {
+                out.edit("ふりがな", "ruby ルビ", move |d, ui, focus| {
+                    let Ok(l) = d.editor.project().layer(id) else {
+                        return;
+                    };
+                    let mut ruby = string(&l.values, "ruby");
+                    ui.label("ふりがな");
+                    let r = ui.text_edit_singleline(&mut ruby);
+                    if focus {
+                        creation::select(&r, ruby.chars().count());
+                    }
+                    if r.changed() {
+                        d.apply_ops(vec![Op::Set(id.at("ruby"), Value::Text(ruby))]);
+                    }
+                });
+            }
             out.selected("文字を打ち替える", "text", move |d| {
                 let Ok(l) = d.editor.project().layer(id) else {
                     return;
@@ -765,6 +840,9 @@ impl Doc {
                 d.state.drawing.lettering.focus = true;
             });
         } else {
+            out.edit("切り抜き", "画像 左 上 右 下", |d, ui, _| {
+                d.letter_settings(ui)
+            });
             out.selected("切り抜きを戻す", "crop reset", move |d| {
                 d.apply_ops(vec![Op::Set(
                     id.at("crop"),
@@ -796,7 +874,6 @@ impl Doc {
         }
         let mut v = old.clone();
         let mut edit = false;
-        let mut swap = false;
         let selection = self
             .state
             .drawing
@@ -831,7 +908,7 @@ impl Doc {
                 if layer.parent.is_some() {
                     return;
                 }
-                ui.label("画面のどこに留める？");
+                ui.label("画面の基準位置");
                 let mut pin = pair(&v, "pin");
                 let before = pin;
                 for (i, names) in [["左", "中央", "右"], ["上", "中央", "下"]]
@@ -843,15 +920,6 @@ impl Doc {
                             ui.choose(&mut pin[i], j as f64 / 2., label);
                         }
                     });
-                }
-                if size.0 != size.1 {
-                    swap = ui
-                        .button(if size.0 > size.1 {
-                            "作品を縦長にする"
-                        } else {
-                            "作品を横長にする"
-                        })
-                        .clicked();
                 }
                 if before != pin {
                     let point = art::origin(&v, size);
@@ -871,22 +939,15 @@ impl Doc {
                 if let Some((l, _)) = &mut state.pending {
                     l.values = v;
                 }
-                state.focus = !self.composing && state.range.is_none();
+                state.focus = !self.composing
+                    && state.range.is_none()
+                    && !crate::ui::widgets::color_open(ui.ctx());
                 self.refresh_letters();
             }
             return;
         }
         if v != old && self.editing_letters() {
             self.finish_letters();
-        }
-        if swap {
-            match self.editor.swap_canvas_axes() {
-                Ok(()) => {
-                    self.fit();
-                    self.changed();
-                }
-                Err(e) => self.error = e.into(),
-            }
         }
         if edit {
             self.draw_tool("文字");
@@ -1175,7 +1236,9 @@ impl Doc {
             if !cancel
                 && (mode == "文字" || arranging)
                 && (state.pending.is_some() || layer.id == id)
-                && (output.response.has_focus() || (state.pending.is_some() && draft.is_empty()))
+                && (output.response.has_focus()
+                    || (state.pending.is_some()
+                        && (draft.is_empty() || crate::ui::widgets::color_open(ui.ctx()))))
                 && !finish
                 && !save
             {
@@ -1391,4 +1454,32 @@ fn repeated_letters_show_render_defaults_without_changing_the_layer() {
     values.insert("font".into(), Value::Text("指定書体".into()));
     values.insert("align".into(), Value::Text("末尾".into()));
     assert_eq!(text_choices(&values), ("指定書体".into(), "末尾".into()));
+}
+
+#[cfg(test)]
+#[test]
+fn text_and_photo_numbers_share_a_column() {
+    let h = egui_kittest::Harness::builder()
+        .with_size(vec2(242., 1400.))
+        .with_context_setup(crate::ui::style)
+        .build_ui(|ui| {
+            format_text(ui, &mut Values::new(), None);
+            format_photo(ui, &mut Values::new());
+        });
+    crate::ui::tests::aligned_numbers(
+        &h,
+        &[
+            "大きさ",
+            "行間",
+            "字間",
+            "縁取り",
+            "幅",
+            "高さ",
+            "回転（度）",
+            "明るさ",
+            "鮮やかさ",
+            "上",
+            "下",
+        ],
+    );
 }

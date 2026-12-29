@@ -1,6 +1,143 @@
 use super::*;
 use theo_core::{FIRST, Grant, Item, Kind, Op, Origin, Value};
 
+#[test]
+fn failed_save_after_adoption_or_discard_keeps_both_versions_recoverable() {
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let p = d.editor.project();
+    let id = p.next_id(Kind::Variant);
+    let op = Op::Set(p.layers()[0].uid().at("opacity"), Value::Number(80.));
+    d.editor
+        .propose(
+            Item::new(id, Some(FIRST)),
+            p.batch(Origin::Screen, vec![op]),
+            &Grant::manual(),
+        )
+        .unwrap();
+    d.changed();
+    d.write(Mode::Save);
+    let path = d.path.clone();
+    idle(&mut h);
+    let before = doc(&h).editor.project().clone();
+    for discard in [false, true] {
+        let d = h.state_mut().doc.as_mut().unwrap();
+        if discard {
+            d.apply_ops(vec![Op::Remove(id)]);
+        } else {
+            d.adopt(&[(id, [1].into())].into()).unwrap();
+            d.changed();
+        }
+        let lock = fs::File::options()
+            .write(true)
+            .open(path.join(".write.lock"))
+            .unwrap();
+        lock.lock().unwrap();
+        d.write(Mode::Save);
+        wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
+        let d = h.state_mut().doc.as_mut().unwrap();
+        assert!(d.failed && d.dirty);
+        assert_eq!(d.editor.project().variant(id).is_err(), discard);
+        assert_eq!(
+            d.editor.project().layers()[0].opacity,
+            if discard {
+                before.layers()[0].opacity
+            } else {
+                80
+            }
+        );
+        lock.unlock().unwrap();
+        let saved = storage::resume(&path).unwrap().project;
+        assert!(saved.same_art(&before));
+        assert_eq!(
+            saved.variant(id).unwrap().overlay().unwrap().layers()[0].opacity,
+            80
+        );
+        d.history(true);
+        assert!(d.editor.project().same_art(&before));
+        d.write(Mode::Save);
+        idle(&mut h);
+        assert!(!doc(&h).failed);
+    }
+    drop(h);
+    let opened = storage::Writer::open(path).unwrap().1.project;
+    assert!(opened.same_art(&before));
+    assert_eq!(
+        opened.variant(id).unwrap().overlay().unwrap().layers()[0].opacity,
+        80
+    );
+}
+
+#[test]
+fn adopted_vertical_style_survives_redo_and_reopen_across_emoji_and_break() {
+    use theo_core::{
+        Content, Layer,
+        typography::{Settings, Span, Style},
+    };
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let path = d.path.clone();
+    let mut layer = Layer::screen(2, FIRST, "文字".into(), Content::Text);
+    layer
+        .values
+        .insert("text".into(), Value::Text("空👩‍👧雨\n雲海".into()));
+    let uid = layer.uid();
+    let mut s = Settings::read(&layer.values).unwrap();
+    s.spans.push(Span {
+        range: 1..5,
+        style: Style {
+            color: Some([210, 20, 30, 255]),
+            ..Default::default()
+        },
+    });
+    s.spans.push(Span {
+        range: 2..5,
+        style: Style {
+            ruby: Some("あまぐも".into()),
+            ..Default::default()
+        },
+    });
+    d.apply_ops(vec![Op::Layer(Box::new(layer), 1)]);
+    let p = d.editor.project();
+    let id = p.next_id(Kind::Variant);
+    let batch = p.batch(
+        Origin::Screen,
+        vec![
+            s.op(uid).unwrap(),
+            Op::Set(uid.at("vertical"), Value::Bool(true)),
+        ],
+    );
+    d.editor
+        .propose(Item::new(id, Some(FIRST)), batch, &Grant::manual())
+        .unwrap();
+    let check = |p: &Project| {
+        let v = &p.layers()[1].values;
+        assert_eq!(v["vertical"], Value::Bool(true));
+        assert_eq!(
+            Settings::read(v).unwrap().value().unwrap(),
+            s.value().unwrap()
+        );
+        assert_eq!(v["text"], Value::Text(s.text().into()));
+    };
+    check(&d.editor.project().variant(id).unwrap().overlay().unwrap());
+    d.adopt(&[(id, [1, 2].into())].into()).unwrap();
+    d.changed();
+    check(d.editor.project());
+    d.history(true);
+    assert!(
+        Settings::read(&d.editor.project().layers()[1].values)
+            .unwrap()
+            .spans
+            .is_empty()
+    );
+    d.history(false);
+    check(d.editor.project());
+    d.write(Mode::Save);
+    idle(&mut h);
+    drop(h);
+    check(&storage::Writer::open(path).unwrap().1.project);
+}
+
 fn select_saved() -> H {
     let mut h = ready();
     h.set_size(vec2(860., 600.));
@@ -27,11 +164,14 @@ fn select_saved() -> H {
 #[test]
 fn compare_restore_and_undo() {
     let mut h = select_saved();
+    h.get_by_label("比較を閉じる");
+    h.get_by_label("現在の作品");
+    h.get_by_label("選んだ版");
     // 自動保存の途中で押しても、保存が終われば戻る。
     let (saved, receipt) = std::sync::mpsc::channel();
     let d = h.state_mut().doc.as_mut().unwrap();
     d.wait_for_reference_save(receipt);
-    click(&mut h, "この形に戻す");
+    click(&mut h, "作品をこの版に戻す");
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 100);
     saved.send(Ok(())).unwrap();
     wait(&mut h, |s| {
@@ -46,7 +186,7 @@ fn compare_restore_and_undo() {
     ctrl(&mut h, Key::Z);
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 100);
     click(&mut h, "案を比べる");
-    assert!(h.query_by_label("この形に戻す").is_none());
+    assert!(h.query_by_label("作品をこの版に戻す").is_none());
     assert!(h.query_by_label("今日 12時00分 保存した時").is_none());
 }
 
@@ -57,7 +197,7 @@ fn undo_while_restoring_only_stops_the_restore() {
     let (saved, receipt) = std::sync::mpsc::channel();
     let d = h.state_mut().doc.as_mut().unwrap();
     d.wait_for_reference_save(receipt);
-    click(&mut h, "この形に戻す");
+    click(&mut h, "作品をこの版に戻す");
     assert!(doc(&h).past.waiting());
     ctrl(&mut h, Key::Z);
     assert!(!doc(&h).past.waiting());
@@ -75,7 +215,7 @@ fn failed_keep_preserves_picture() {
     let mut h = select_saved();
     let d = h.state_mut().doc.as_mut().unwrap();
     d.writer = storage::Writer::new(root().join("未作成"));
-    click(&mut h, "この形に戻す");
+    click(&mut h, "作品をこの版に戻す");
     wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
     assert!(!doc(&h).error.is_empty());
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 100);

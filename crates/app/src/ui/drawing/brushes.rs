@@ -142,7 +142,7 @@ struct Setting {
 }
 const SETTINGS: [Setting; 13] = [
     Setting {
-        name: "筆圧の強弱",
+        name: "太さの筆圧感度",
         words: "pressure ひつあつ",
         range: -1.0..=1.,
         value: |b| &mut b.media.curve,
@@ -222,14 +222,12 @@ const SETTINGS: [Setting; 13] = [
 ];
 type Switch = (&'static str, &'static str, fn(&mut Brush) -> &mut bool);
 const SWITCHES: [Switch; 2] = [
-    ("筆圧を使わない", "ひつあつ pressure", |b| {
+    ("筆圧を有効にする", "ひつあつ pressure", |b| {
         &mut b.media.ignore_pressure
     }),
-    (
-        "力に合わせて濃さも変える",
-        "density 筆圧",
-        |b| &mut b.media.density,
-    ),
+    ("筆圧で濃さも変える", "density 筆圧", |b| {
+        &mut b.media.density
+    }),
 ];
 impl Doc {
     pub(in crate::ui) fn brush_choices(&self, out: &mut commands::Choices, ctx: &Context) {
@@ -496,13 +494,17 @@ impl Shelf {
         }
     }
     fn preview(&mut self, ui: &mut Ui, key: &str, b: &Brush) {
+        let (r, _) = ui.allocate_exact_size(vec2(128., 40.), Sense::hover());
+        if !ui.is_rect_visible(r) {
+            return;
+        }
         if self.samples.get(key).is_none_or(|(old, _)| old != b) {
             let tex = ui
                 .ctx()
                 .load_texture("試し描き", sample(b), TextureOptions::LINEAR);
             self.samples.insert(key.into(), (b.clone(), tex));
         }
-        let (r, _) = ui.allocate_exact_size(vec2(128., 40.), Sense::hover());
+
         let bg = if b.color.iter().map(|v| u16::from(*v)).sum::<u16>() > 540 {
             50
         } else {
@@ -550,17 +552,35 @@ impl Shelf {
     fn panel(&mut self, ui: &mut Ui, b: &mut Brush) -> bool {
         let mut picked = false;
         ui.collapsing("筆を調整", |ui| {
-            for (name, _, value) in SWITCHES {
-                ui.checkbox(value(b), name);
+            let mut pressure = !b.media.ignore_pressure;
+            if crate::ui::widgets::toggle(ui, SWITCHES[0].0, &mut pressure).changed() {
+                b.media.ignore_pressure = !pressure;
             }
+            ui.add_enabled_ui(pressure, |ui| {
+                crate::ui::widgets::toggle(ui, SWITCHES[1].0, &mut b.media.density)
+            });
             for setting in SETTINGS {
-                let slider =
-                    Slider::new((setting.value)(b), setting.range.clone()).text(setting.name);
-                ui.add(if setting.range.end() == &120. {
-                    slider.suffix(" px")
+                let value = (setting.value)(b);
+                if setting.range == (0.0..=1.) {
+                    let mut percent = *value * 100.;
+                    if crate::ui::widgets::slider(ui, setting.name, &mut percent, 0.0..=100., "%")
+                        .changed()
+                    {
+                        *value = percent / 100.;
+                    }
                 } else {
-                    slider
-                });
+                    let length = setting.range.end() == &120.;
+                    ui.add_enabled_ui(length || pressure, |ui| {
+                        let suffix = if length { " px" } else { "" };
+                        crate::ui::widgets::slider(
+                            ui,
+                            setting.name,
+                            value,
+                            setting.range.clone(),
+                            suffix,
+                        );
+                    });
+                }
             }
             let m = &mut b.media;
             ui.horizontal(|ui| {
@@ -690,8 +710,12 @@ impl Doc {
 }
 
 pub(in crate::ui) fn wheel(ui: &mut Ui, ws: &mut theo_core::Workspace, hue: &mut f32) {
-    use eframe::egui::ecolor::{hsv_from_rgb, rgb_from_hsv};
     let rgb = &mut ws.brush.color;
+    wheel_rgb(ui, rgb, hue);
+    palette(ui, ws);
+}
+pub(in crate::ui) fn wheel_rgb(ui: &mut Ui, rgb: &mut [u8; 3], hue: &mut f32) {
+    use eframe::egui::ecolor::{hsv_from_rgb, rgb_from_hsv};
     let (h, mut sat, mut value) = hsv_from_rgb(rgb.map(|v| v as f32 / 255.));
     if sat > 0. && value > 0. {
         *hue = h;
@@ -768,6 +792,9 @@ pub(in crate::ui) fn wheel(ui: &mut Ui, ws: &mut theo_core::Workspace, hue: &mut
             );
         }
     });
+}
+fn palette(ui: &mut Ui, ws: &mut theo_core::Workspace) {
+    let rgb = &mut ws.brush.color;
     if ui
         .add_enabled(!ws.palette.contains(rgb), Button::new("作品の色に追加"))
         .clicked()
@@ -798,6 +825,32 @@ pub(in crate::ui) fn setting_names() -> impl Iterator<Item = &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn brush_numbers_line_up_beside_wrapped_names() {
+        use egui_kittest::kittest::Queryable as _;
+        let mut shelf = Shelf::default();
+        let mut brush = Brush::default();
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(vec2(246., 1200.))
+            .with_context_setup(crate::ui::style)
+            .build_ui(|ui| {
+                shelf.panel(ui, &mut brush);
+            });
+        h.get_by_label("筆を調整").click();
+        h.run();
+        crate::ui::tests::aligned_numbers(
+            &h,
+            &[
+                "太さの筆圧感度",
+                "入り",
+                "抜き",
+                "手ぶれ補正",
+                "下の色と混ぜる",
+                "ぼかし",
+            ],
+        );
+    }
 
     #[test]
     fn stale_or_broken_shelf_keeps_the_file() {

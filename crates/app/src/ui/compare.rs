@@ -171,6 +171,21 @@ pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
     if p.variant(id).is_err() {
         return;
     }
+    let state = &d.state.compare;
+    if state.drag.is_none()
+        && state
+            .rows
+            .as_ref()
+            .is_some_and(|(key, rev, _)| *key == id && *rev == d.revision + state.previews)
+        && (!state.picks.is_empty() || !state.operations.is_empty())
+    {
+        let (label, picks) = state.adoption(id);
+        out.selected(label, "案 採る 本編", move |d| {
+            let mut state = std::mem::take(&mut d.state.compare);
+            state.accept_changes(d, picks);
+            d.state.compare = state;
+        });
+    }
     let pin = pinned(p, id);
     out.selected(
         if pin { "印を外す" } else { PIN },
@@ -346,10 +361,7 @@ impl State {
             ScrollArea::horizontal().id_salt("variants").show(ui, |ui| {
                 ui.horizontal(|ui| {
                     for &id in &ids {
-                        let mut title = name(&p, id);
-                        if let Some(set) = self.picks.get(&id) {
-                            title += &format!("  ({})", set.len())
-                        }
+                        let title = name(&p, id);
                         let selected = self.active == Some(id);
                         let is_pinned = pinned(&p, id);
                         let tab = if is_pinned {
@@ -357,6 +369,14 @@ impl State {
                         } else {
                             ui.choice(selected, title)
                         };
+                        if selected {
+                            ui.painter().rect_stroke(
+                                tab.rect,
+                                3,
+                                Stroke::new(1.5, ui.visuals().text_color()),
+                                StrokeKind::Inside,
+                            );
+                        }
                         let menu_id = Popup::default_response_id(&tab);
                         let rename = selected && std::mem::take(&mut self.menu_requested);
                         if rename {
@@ -397,7 +417,7 @@ impl State {
                                 self.copy_variant(d, &p, id);
                                 ui.close();
                             }
-                            let discard = ui.button("捨てる");
+                            let discard = ui.add(Button::new("捨てる").frame(false));
                             #[cfg(feature = "replay")]
                             replay::mark("捨てる", &discard);
                             if discard.clicked() {
@@ -560,7 +580,8 @@ impl State {
             ui.label("固定中");
             return;
         }
-        let dragging = ui.input(|i| i.pointer.primary_down());
+        let dragging =
+            !crate::ui::widgets::color_open(ui.ctx()) && ui.input(|i| i.pointer.primary_down());
         let mut apply = |op: Op| {
             if dragging {
                 let mut trial = Editor::new(d.editor.project().clone());
@@ -656,7 +677,7 @@ fn control(ui: &mut Ui, f: &fields::Field, v: &mut Value, title: &str) -> bool {
         Value::Color(x) => {
             ui.label(title);
             let mut rgba = x.map(|n| n as f32);
-            if ui.color_edit_button_rgba_unmultiplied(&mut rgba).changed() {
+            if crate::ui::widgets::swatch(ui, title, &mut rgba).changed() {
                 *x = rgba.map(f64::from);
                 true
             } else {
@@ -744,7 +765,7 @@ fn change_text(a: &Addr, title: &str, after: &str, removed: bool) -> String {
             let action = if after == "オン" {
                 "表示する"
             } else {
-                "隠す"
+                "非表示にする"
             };
             if title == "表示" {
                 action.into()
@@ -812,6 +833,24 @@ fn describe(x: Option<&serde_json::Value>, a: &Addr) -> String {
     }
 }
 impl State {
+    fn accept_changes(&mut self, d: &mut Doc, choices: Picks) {
+        match d.adopt(&choices) {
+            Ok(()) => {
+                d.changed();
+                self.picks.clear();
+                self.focus = None;
+                d.status.clear();
+            }
+            Err(e) => d.error = e.to_string(),
+        }
+    }
+    fn adoption(&self, id: Object) -> (&'static str, Picks) {
+        if self.picks.is_empty() {
+            ("すべて採用", Picks::from([(id, self.operations.clone())]))
+        } else {
+            ("選択した変更を採用", self.picks.clone())
+        }
+    }
     fn changes(&mut self, d: &mut Doc, ui: &mut Ui, p: &Project, right: &Project, id: Object) {
         let Some((_, _, rows)) = &self.rows else {
             ui.label("差を読み取れません。別の案を選んでください。");
@@ -838,16 +877,12 @@ impl State {
             };
             let accept = ui.add_enabled(
                 selected || !all.is_empty(),
-                crate::ui::widgets::primary_button(label),
+                crate::ui::widgets::primary_button(label).min_size(vec2(96., 28.)),
             );
             #[cfg(feature = "replay")]
             crate::ui::replay::mark(label, &accept);
             if accept.clicked() {
-                take = Some(if selected {
-                    self.picks.clone()
-                } else {
-                    Picks::from([(id, all.clone())])
-                })
+                take = Some(self.adoption(id).1);
             }
         });
         for (&other, set) in &self.picks {
@@ -995,15 +1030,7 @@ impl State {
             },
         );
         if let Some(choices) = take {
-            match d.adopt(&choices) {
-                Ok(()) => {
-                    d.changed();
-                    self.picks.clear();
-                    self.focus = None;
-                    d.status.clear();
-                }
-                Err(e) => d.error = e.to_string(),
-            }
+            self.accept_changes(d, choices);
         }
     }
 }

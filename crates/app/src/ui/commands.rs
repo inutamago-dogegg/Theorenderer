@@ -253,7 +253,7 @@ impl Studio {
                         Card(i, item),
                         &format!("{}　「{}」", item, r.name),
                         "",
-                        if item == "複製" {
+                        if item == "同じ場所に作品を複製" {
                             "写す コピー"
                         } else {
                             ""
@@ -282,37 +282,41 @@ impl Studio {
             add(Title, "作品名を変更", "", "名前を変える 改名 rename");
             add(
                 Outside,
-                "いつものAIソフトをつなぐ",
+                "外部AIの接続設定",
                 "",
                 "外部からの操作 接続 CLI MCP",
             );
             if d.outside.connected() {
                 add(Disconnect, "外のAIとの接続を切る", "", "切断 接続を切る");
             }
-            add(Folder, "フォルダを表示", "", "場所");
-            add(CopyProject, "別の場所にコピーを保存", "", "別名");
+            add(Folder, "作品の場所を表示", "", "場所");
+            add(
+                CopyProject,
+                "別の場所に素材ごとコピー",
+                "",
+                "別名 素材ごと別の場所にコピー",
+            );
             if !d.waiting() {
-                add(DuplicateProject, "作品を複製", "", "コピー");
+                add(DuplicateProject, "同じ場所に作品を複製", "", "コピー");
                 if !d.saving() && d.jobs.is_empty() {
                     add(
-                        CopyProject,
-                        "素材ごとコピー",
+                        Cleanup,
+                        "未使用の素材を「退避した素材」に移す",
                         "",
-                        "素材ごと別の場所にコピー",
+                        "退避 素材の整理",
                     );
-                    add(Cleanup, "使っていない素材を片付ける", "", "退避 素材の整理");
                 }
             }
             if matches!(d.screen_id(), "canvas" | "scene") {
                 add(
                     Menu("layer-types"),
-                    "新しい層の種類",
+                    "追加する層を選ぶ",
                     "",
                     "追加 ドット絵 文字を重ねる このコマだけ描く 立体に描く 目印を置く 錆を描く 番号を描く",
                 );
                 add(
                     Menu("layer-more"),
-                    "選んだレイヤーの操作",
+                    "選択した層を編集",
                     "",
                     "一緒に直す複製 切り離す このレイヤーの案を頼む",
                 );
@@ -322,7 +326,7 @@ impl Studio {
                     "",
                     "3D 球 箱 平面 円柱 円錐 輪 光 カメラ GLB",
                 );
-                add(Light, "光を重ねる（加算）", "", "新しい層 光だけ");
+                add(Light, "加算の層を追加", "", "新しい層 光だけ");
                 add(Vector, "線や形を描く層を追加", "", "ベクター");
                 add(Color, "色を選ぶ", "", "色相環 色番号 パレット");
                 if d.screen_id() == "scene" {
@@ -361,7 +365,12 @@ impl Studio {
                         | theo_core::Content::Vector(_)
                         | theo_core::Content::Folder
                 ) {
-                    add(Menu("layer-mix"), "重ね方・組", "", "合成方法");
+                    add(
+                        Menu("layer-mix"),
+                        "重ね方・組",
+                        "",
+                        "合成方法 通常 乗算 スクリーン オーバーレイ 加算 フォルダ",
+                    );
                 }
                 add(
                     Drive(layer.uid(), "opacity"),
@@ -410,7 +419,9 @@ impl Studio {
             }
             for (index, row) in self.bindings.rows().iter().enumerate() {
                 let id = row.id.as_str();
-                if id == "compare.discard" && d.state.compare.current(d.editor.project()).is_none()
+                if !references::available(d, id)
+                    || id == "compare.discard"
+                        && d.state.compare.current(d.editor.project()).is_none()
                     || matches!(id, "compare.menu" | "compare.overlay")
                         && !d.state.compare.has_variant()
                     || id == "references.rename"
@@ -442,7 +453,8 @@ impl Studio {
                         "compare.discard" => "案を削除",
                         "compare.menu" => "捨てる 先頭に固定 写しを作る 案の名前を変更",
                         "references.add" => "画像・動画・曲を選ぶ",
-                        "undo" => "取消 戻る もとにもどす undo",
+                        "undo" => "取消 戻す 戻る もとにもどす undo",
+                        "eraser" => "消す",
                         "redo" => "やり直し",
                         _ => "",
                     }
@@ -557,7 +569,22 @@ impl Studio {
         for (i, item) in local.0.iter().enumerate() {
             add(Local(i), &item.name, "", &item.words);
         }
-        list.sort_by_key(|(act, name, _, _, _)| {
+        #[cfg(test)]
+        if query.is_empty() {
+            for (i, item) in local.0.iter().enumerate() {
+                assert!(
+                    !item.name.trim().is_empty()
+                        && list.iter().any(
+                            |(action, name, _, _, enabled)| matches!(action,Local(j) if *j==i)
+                                && *enabled
+                                && *name == item.name
+                        ),
+                    "検索にない操作: {}",
+                    item.name
+                );
+            }
+        }
+        list.sort_by_cached_key(|(act, name, _, _, _)| {
             let selected = match act {
                 Local(i) => local.0[*i].selection,
                 Layer(_) | Lock | RenameLayer | Drive(..) | Wave(..) | Delete | Toggle
@@ -568,10 +595,30 @@ impl Studio {
                 ),
                 _ => false,
             };
+            let normalized = normalize(name);
+            // 「線」で「直線」のように、名前の半分以上が一致する道具も近い物として扱う。
+            // ほかの操作は含めない。「捨てる」で案をすぐ捨てず、案のメニューを開く。
+            let rank = if query.is_empty() || normalized == query {
+                0
+            } else if normalized.starts_with(&query) {
+                1
+            } else if query.chars().count() * 2 >= normalized.chars().count()
+                && normalized.contains(&query)
+                && REG.tools.iter().any(|t| t.name == name)
+            {
+                2
+            } else {
+                3
+            };
             (
                 recent.iter().position(|n| n == name).unwrap_or(usize::MAX),
+                rank,
                 !selected,
             )
+        });
+        #[cfg(test)]
+        SEARCH_ROWS.with(|rows| {
+            *rows.borrow_mut() = list.iter().map(|(_, name, _, _, _)| name.clone()).collect()
         });
         if list.is_empty() {
             ui.label(format!("「{}」に一致する操作はありません", self.command));
@@ -842,6 +889,10 @@ pub(super) fn focus_field(response: &Response) {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static SEARCH_ROWS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 fn normalize(s: &str) -> String {
     s.to_lowercase()
         .chars()

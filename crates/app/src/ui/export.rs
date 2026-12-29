@@ -253,10 +253,11 @@ impl PanelState {
                 ui.horizontal(|ui| {
                     ui.add(
                         ProgressBar::new(fraction)
-                            .desired_width((ui.available_width() - 128.).max(32.))
+                            .desired_width((ui.available_width() - 188.).max(32.))
                             .fill(DARK),
                     );
-                    ui.label(format!("{completed} / {total}"));
+                    let step = if encoding { "変換" } else { "描画" };
+                    ui.label(format!("{step} {n} / {} 枚", job.total));
                     if ui.button("中止").clicked() {
                         job.cancel()
                     }
@@ -264,7 +265,13 @@ impl PanelState {
                 return;
             }
             Some(Ok(saved)) => {
-                let file = if job.movie {
+                let file = if let Some(name) = saved
+                    .as_ref()
+                    .and_then(|path| path.file_name())
+                    .and_then(|name| name.to_str())
+                {
+                    name
+                } else if job.movie {
                     "作品.mp4"
                 } else {
                     "000000.png"
@@ -326,16 +333,13 @@ impl PanelState {
 }
 
 fn row(ui: &mut Ui, label: &str, values: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.label(label);
-        ui.with_layout(Layout::right_to_left(Align::Center), values);
-    });
+    widgets::setting(ui, label, |ui, _| values(ui));
 }
 
 pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
     if d.export.cleanup {
         let mut open = true;
-        Window::new("使っていない素材を片付ける")
+        Window::new("未使用の素材を「退避した素材」に移す")
             .open(&mut open)
             .vscroll(true)
             .show(ctx, |ui| {
@@ -501,19 +505,12 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                 }
                 ui.vertical(|ui| {
                     let opt = state.options.get_or_insert_with(|| Options::new(p));
-                    ui.horizontal(|ui| {
-                        ui.label("種類");
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            for (kind, label, _) in FORMATS {
-                                ui.choose(&mut opt.kind, kind, label);
-                            }
-                        });
+                    row(ui, "種類", |ui| {
+                        for (kind, label, _) in FORMATS.into_iter().rev() {
+                            ui.choose(&mut opt.kind, kind, label);
+                        }
                     });
-                    if opt.kind == Kind::Still {
-                        row(ui, "時刻", |ui| {
-                            ui.label(format!("{:.3} 秒", p.workspace.time));
-                        });
-                    } else {
+                    if opt.kind != Kind::Still {
                         let saved = match p.read_value(&addr) {
                             Ok(Value::Vec2(range)) => Some(range),
                             _ => None,
@@ -557,9 +554,6 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                             dragging |= response.dragged();
                         });
                         row(ui, "範囲", |ui| {
-                            if let Ok(n) = opt.count() {
-                                ui.label(format!("{n} 枚"));
-                            }
                             let response = ui.add(widgets::number(
                                 "1秒あたりの枚数",
                                 DragValue::new(&mut opt.fps).range(1..=120).suffix(" 枚/秒"),
@@ -567,6 +561,9 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                             if state.requested == Some("fps") {
                                 response.request_focus();
                                 state.requested = None;
+                            }
+                            if let Ok(n) = opt.count() {
+                                ui.label(format!("{n} 枚"));
                             }
                         });
                         if missing {
@@ -591,9 +588,15 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                         }
                     }
                     row(ui, "大きさ", |ui| {
-                        if ui.button("原寸").clicked() {
-                            opt.size = p.size();
+                        let response = ui.add(widgets::number(
+                            "書き出しの幅",
+                            DragValue::new(&mut opt.size.0).range(1..=8192),
+                        ));
+                        if state.requested == Some("size.0") {
+                            response.request_focus();
+                            state.requested = None;
                         }
+                        ui.label("×");
                         let response = ui.add(widgets::number(
                             "書き出しの高さ",
                             DragValue::new(&mut opt.size.1).range(1..=8192),
@@ -602,14 +605,8 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                             response.request_focus();
                             state.requested = None;
                         }
-                        ui.label("×");
-                        let response = ui.add(widgets::number(
-                            "書き出しの幅",
-                            DragValue::new(&mut opt.size.0).range(1..=8192),
-                        ));
-                        if state.requested == Some("size.0") {
-                            response.request_focus();
-                            state.requested = None;
+                        if ui.button("原寸").clicked() {
+                            opt.size = p.size();
                         }
                     });
                     row(ui, "背景", |ui| {
@@ -624,33 +621,30 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                         }
                     });
                     ui.separator();
-                    let field = ui
-                        .horizontal(|ui| {
-                            ui.label("保存先");
-                            let location = display_location(&state.location);
-                            let r = ui
-                                .add_sized(
-                                    [(ui.available_width() - 42.).max(32.), 28.],
-                                    Button::new(RichText::new(&location).color(DARK))
-                                        .truncate()
-                                        .fill(PAPER)
-                                        .stroke(Stroke::new(
-                                            1.,
-                                            if state.output_error.is_empty() {
-                                                Color32::GRAY
-                                            } else {
-                                                RED
-                                            },
-                                        )),
-                                )
-                                .on_hover_text(location);
-                            let folder = creation::folder_button(ui, "保存先を変更");
-                            if r.clicked() || folder.clicked() {
-                                state.picker.start(Purpose::Open, state.location.clone());
-                            }
-                            r
-                        })
-                        .inner;
+                    let field = widgets::setting(ui, "保存先", |ui, _| {
+                        let location = display_location(&state.location);
+                        let r = ui
+                            .add_sized(
+                                [(ui.available_width() - 42.).max(32.), 28.],
+                                Button::new(RichText::new(&location).color(DARK))
+                                    .truncate()
+                                    .fill(PAPER)
+                                    .stroke(Stroke::new(
+                                        1.,
+                                        if state.output_error.is_empty() {
+                                            Color32::GRAY
+                                        } else {
+                                            RED
+                                        },
+                                    )),
+                            )
+                            .on_hover_text(location);
+                        let folder = creation::folder_button(ui, "保存先を変更");
+                        if r.clicked() || folder.clicked() {
+                            state.picker.start(Purpose::Open, state.location.clone());
+                        }
+                        r
+                    });
                     if std::mem::take(&mut state.focus_location) {
                         field.request_focus();
                     }

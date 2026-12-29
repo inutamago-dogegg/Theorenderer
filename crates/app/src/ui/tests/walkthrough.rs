@@ -289,12 +289,12 @@ fn run_picture(work: Option<(&str, &str)>) {
                 let screen = h.render().unwrap();
                 screen.save(out.join(format!("{value}-ui.png"))).unwrap();
                 if matches!(value, "pearl-34-start" | "pearl-35-moving" | "pearl-36-end") {
-                    click(&mut h, "新しい層の種類");
+                    click(&mut h, "追加する層を選ぶ");
                     let text = h.get_by_label("文字を重ねる").rect();
                     let cel = h.get_by_label("このコマだけ描く").rect();
                     assert!(text.y_range().contains(cel.center().y), "{text:?} {cel:?}");
                     assert!(text.right() <= cel.left());
-                    click(&mut h, "新しい層の種類");
+                    click(&mut h, "追加する層を選ぶ");
                 }
                 if matches!(
                     value,
@@ -636,7 +636,7 @@ fn mixed_selection_cancel_and_order() {
 
 #[test]
 fn add_above_scene_and_return_to_object() {
-    for button in ["レイヤーを追加", "＋ 線や形を描く"] {
+    for button in ["レイヤーを追加", "＋ 線と形の層"] {
         let mut h = ready();
         click(&mut h, "追加");
         click(&mut h, "球");
@@ -647,7 +647,7 @@ fn add_above_scene_and_return_to_object() {
         key(&mut h, Key::W);
         assert_eq!(doc(&h).selection(), object);
         assert_eq!(doc(&h).selected_index(), 0);
-        click(&mut h, "新しい層の種類");
+        click(&mut h, "追加する層を選ぶ");
         click(&mut h, button);
         assert_eq!(doc(&h).screen_id(), "canvas");
         assert_eq!(doc(&h).selected_index(), 2);
@@ -761,7 +761,7 @@ fn one_picture_roundtrip() {
     assert_eq!(ball.0, Kind::Object);
     assert!(doc(&h).error.is_empty(), "{}", doc(&h).error);
     let height = ball.at("position.y");
-    click(&mut h, "時間");
+    click(&mut h, "タイムライン");
     click(&mut h, "高さをここから記録");
     for dx in [14., -10.] {
         for _ in 0..15 {
@@ -804,7 +804,7 @@ fn one_picture_roundtrip() {
         h.get_by_label("保持").rect().bottom() + 36.,
     );
     motion::drag(&mut h, middle, middle);
-    click(&mut h, "節目と姿勢");
+    click(&mut h, "キーとポーズ");
     click(&mut h, "節目にする");
     h.set_size(vec2(860., 600.));
     h.step();
@@ -834,7 +834,7 @@ fn one_picture_roundtrip() {
     h.get_by_label("キーの編集に戻る");
     assert_eq!(heights(&h), original);
     assert!(doc(&h).editor.project().keys(&height)[1].accent.is_some());
-    click(&mut h, "時間を閉じる");
+    click(&mut h, "タイムラインを閉じる");
     key(&mut h, Key::B);
     let drawn = doc(&h).editor.project().clone();
     let line_index = doc(&h).selected_index();
