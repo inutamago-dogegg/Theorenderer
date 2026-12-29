@@ -267,7 +267,7 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) -> bool
     }
     if !state.settings_open() {
         state.picture = Default::default();
-        Area::new(Id::new("export-progress"))
+        Area::new(Id::unique("export-progress"))
             .anchor(Align2::RIGHT_TOP, vec2(-12., 54.))
             .show(ctx, |ui| {
                 Frame::window(ui.style()).show(ui, |ui| {

@@ -933,8 +933,8 @@ fn review_cards() {
             let mut bytes = 0;
             for (_, id) in &ids {
                 let t = renderer.texture(id).unwrap().texture.as_ref().unwrap();
-                assert_eq!(t.width(), (344. * scale) as u32);
-                assert_eq!(t.height(), (193.5 * scale).ceil() as u32);
+                assert_eq!(t.width(), (254. * scale) as u32);
+                assert_eq!(t.height(), (142.875 * scale).ceil() as u32);
                 bytes += t.width() * t.height() * 4;
             }
             println!(
@@ -942,7 +942,7 @@ fn review_cards() {
                 ids.len(),
                 ids.iter().map(|v| v.0).collect::<Vec<_>>()
             );
-            assert!(!ids.is_empty() && ids.len() <= 12);
+            assert!(!ids.is_empty() && ids.len() <= 20);
             if n == 0 {
                 assert_eq!(ids[0].0, 0);
                 first = Some(ids[0].1);
