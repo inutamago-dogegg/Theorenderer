@@ -1288,6 +1288,6 @@ fn end_matches_the_last_exported_frame() {
     click(&mut h, "書き出す");
     for format in ["動画", "連番"] {
         click(&mut h, format);
-        h.get_by_label("31");
+        h.get_by_label("31 枚");
     }
 }

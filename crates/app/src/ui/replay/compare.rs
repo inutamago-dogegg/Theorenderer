@@ -51,7 +51,7 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
         AskSize(960, 600),
         Shot("ask-pair-narrow"),
         AskSize(1280, 800),
-        Click("この案を全部採る"),
+        Click("すべて採用"),
         Check("採用", |d| d.editor.project().layers()[0].opacity == 153),
         Press(Key::Z),
         Check("一度で戻す", |d| {
