@@ -160,3 +160,7 @@ D35の軽量化では構図、位相、シミュレーションの時間刻み�
 14. [MCP｜通信方式の仕様草案](https://modelcontextprotocol.io/specification/draft/basic/transports)
 15. [Microsoft｜DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler)
 16. [Wasmtime｜アプリへの組み込み](https://docs.wasmtime.dev/lang.html)
+
+### D40　区間を固定した動きを別の環境で開く
+
+計算点の fixedRange に、両端、間隔とキー使用フラグ、時刻と位置の組を作品内に保存する。最大36003組（数値本体576048バイト、JSONの容量は別）。fixedSource は上流の値・接続・キーなどを照合するためのSHA-256。fixedValue は編集用キーの対象。従来の bake と previousBake はそのまま読む。追加項目は計算に必要な項目として扱い、未対応の版では項目検査で開くのを止める。固定、解除、キー化はそれぞれ一つの編集列で適用する。計算中は作品に書かない。

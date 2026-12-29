@@ -189,3 +189,5 @@ scene.rs で新しい3Dの層を線の後ろに入れる。draw_over_new_ball_an
 制作中に選んだ光の変化、カメラの動き、別案から採った波の濃さが出力に残るかを、画面試験 walk_three_pictures で調べる。操作と判定は[検証記録](VALIDATION.md#白紙から書き出した絵を見直す)を参照。未実行。
 
 立体の構図を変えずに夕方の光を試し、離して戻し、押して残す操作は scene_evening_light で確認する。光と効果の共通表示は scene/look.rs、確定と取り消しは scene/effects.rs にある。実行は未確認。
+
+100　揺れの一部を保存し、元を変えて途中に戻り、固定を外して取り消す。crates/core/src/eval/dynamics/range.rs と range/tests.rs。画面未接続、未実行。
