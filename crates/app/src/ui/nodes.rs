@@ -1,7 +1,10 @@
 use super::*;
 use crate::ui::widgets::Choices as _;
 use std::collections::{BTreeMap as Map, BTreeSet as Set};
-use theo_core::{Addr, Id as KeyId, Item, Kind as K, Op, Value as V, fields::lookup};
+use theo_core::{
+    Addr, Id as KeyId, Item, Kind as K, Op, Value as V,
+    fields::{lookup, wire_scale},
+};
 mod controls;
 mod letters;
 #[cfg(test)]
@@ -126,7 +129,8 @@ pub(super) fn button(d: &mut Doc, ui: &mut Ui, a: Addr) {
             let mut enabled = p.read_value(&id.at("enabled")) == Ok(V::Bool(true));
             if let Ok(delta) = p.read_value(&id.at("delta")) {
                 let text = match delta {
-                    V::Number(x) => format!("{x:+.3}"),
+                    V::Number(x) => canvas::percent(&a, x)
+                        .map_or_else(|| format!("{x:+.3}"), |x| format!("{x:+.0}%")),
                     V::Color(c) => c
                         .iter()
                         .map(|v| format!("{v:+.2}"))

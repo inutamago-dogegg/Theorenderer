@@ -110,7 +110,11 @@ fn picture(p: &Project, f: &Frame, a: &Addr) -> Option<Project> {
                     ops.push(Op::Set(wire.at("from"), V::Address(a.clone())));
                 } else {
                     ops.push(Op::Remove(wire));
-                    ops.push(Op::Set(to.clone(), value.clone()));
+                    let mut value = value.clone();
+                    if let V::Number(x) = &mut value {
+                        *x *= wire_scale(to);
+                    }
+                    ops.push(Op::Set(to.clone(), value));
                 }
             }
         }
@@ -428,17 +432,20 @@ mod tests {
         let mut ch = Changes::new(p, p.selected_stage());
         let time = ch.add("time", Pos2::ZERO, 0.);
         let scale = ch.add("multiply", pos2(200., 0.), 0.);
-        ch.ops.push(Op::Set(scale.at("other"), V::Number(60.)));
+        ch.ops.push(Op::Set(scale.at("other"), V::Number(0.25)));
         ch.link(time.at("out"), scale.at("input"));
         ch.link(scale.at("out"), opacity.clone());
         let ops = ch.ops;
         e.manual(ops).unwrap();
         let p = e.project();
-        for t in [1., 2.] {
+        for t in [0.5, 1.] {
             let f = frame(p, t);
             let preview = picture(p, &f, &time.at("out")).unwrap();
-            assert_eq!(frame(&preview, t).values[&opacity].value, V::Number(t));
-            assert_eq!(frame(p, t).values[&opacity].value, V::Number(60. * t));
+            assert_eq!(
+                frame(&preview, t).values[&opacity].value,
+                V::Number(255. * t)
+            );
+            assert_eq!(frame(p, t).values[&opacity].value, V::Number(63.75 * t));
         }
     }
 
