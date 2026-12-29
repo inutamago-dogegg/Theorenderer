@@ -1,4 +1,5 @@
 use super::*;
+mod beside;
 mod controls;
 pub(super) mod layers;
 mod panes;
@@ -135,6 +136,7 @@ pub(super) struct Doc {
     hue: f32,
     pub(super) color_open: bool,
     auto_height: f32,
+    beside: beside::Beside,
     last_scale: Option<f32>,
     other: (f32, u8),
     places: Vec<panes::Place>,
@@ -205,6 +207,7 @@ impl Doc {
             hue: 0.,
             color_open: false,
             auto_height: layout["autoHeight"].as_f64().unwrap_or(0.49) as f32,
+            beside: serde_json::from_value(layout["beside"].clone()).unwrap_or_default(),
             last_scale: None,
             places: serde_json::from_value(layout["places"].clone()).unwrap_or_default(),
             pending_panes: None,
@@ -287,6 +290,7 @@ impl Doc {
     pub fn reset(&mut self) {
         self.dock = initial();
         self.auto_height = 0.49;
+        self.beside = Default::default();
         self.places.clear();
         self.solo = false;
     }
@@ -427,6 +431,9 @@ impl Doc {
         layout["brushObject"] = serde_json::json!(self.state.drawing.surface.object);
         layout["onObject"] = self.state.drawing.surface.enabled.into();
         layout["autoHeight"] = self.auto_height.into();
+        if self.beside.used() {
+            layout["beside"] = serde_json::to_value(&self.beside).unwrap_or_default();
+        }
         motion::save(self, &mut layout);
         self.state.drawing.save_captions(&mut layout);
         self.state.references.save_drafts(&mut layout);
@@ -741,6 +748,7 @@ impl Doc {
         self.refresh = true;
     }
     pub fn body(&mut self, ui: &mut Ui) {
+        self.state.references.side_rect = None;
         references::poll(self, ui);
         if matches!(self.screen_id(), "compare" | "past") {
             self.screen(ui);
@@ -831,6 +839,7 @@ impl Doc {
             split.fraction = self.auto_height;
         }
         self.remember_panes(&dock);
+        let split = self.prepare_beside(&mut dock, ui);
         style.separator.extra = 68.;
         style.separator.extra_interact_width = 8.;
         style.separator.width = 6.;
@@ -862,6 +871,7 @@ impl Doc {
             .show_leaf_collapse_buttons(false)
             .show_inside(ui, self);
         name_splitters(ui, &dock);
+        self.finish_beside(&mut dock, ui, split);
         self.dock = dock;
         for tab in self.pending_panes.take().unwrap_or_default() {
             self.show_pane(tab);
@@ -993,7 +1003,7 @@ impl Doc {
         if let Some(v) = pressure {
             self.pressure = v
         }
-        let inside = response.hovered();
+        let inside = response.hovered() && !self.beside.covers(pointer);
         if inside && (pressed || middle) {
             self.state.compare.view.lock_stroke(true);
         }
@@ -1561,6 +1571,9 @@ impl TabViewer for Doc {
         tab.name().into()
     }
     fn on_tab_button(&mut self, _t: &mut Tab, r: &Response) {
+        if *_t == Tab::Settings && r.clicked() {
+            self.beside.request(_t);
+        }
         #[cfg(feature = "replay")]
         if *_t == Tab::Tools {
             replay::mark("tools-tab", r);
@@ -1575,6 +1588,9 @@ impl TabViewer for Doc {
         if *_t == Tab::Tools {
             self.tools_rect = r.rect
         }
+    }
+    fn on_close(&mut self, t: &mut Tab) -> egui_dock::tab_viewer::OnCloseResponse {
+        self.beside.close(t)
     }
     fn is_closeable(&self, t: &Tab) -> bool {
         *t != Tab::Canvas
