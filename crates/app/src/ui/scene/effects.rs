@@ -1,14 +1,14 @@
 use super::*;
 use Value::{Bool, Number, Ref, Text};
-use eframe::egui::{Button, Checkbox, Slider};
+use eframe::egui::{Button, DragValue};
 use render::effects::{NAMES, kind, stack};
 
 const GROUPS: [(&str, &[usize]); 5] = [
-    ("光をどう見せる？", &[21, 13, 2, 18]),
-    ("色を絞るなら？", &[4, 15, 14, 1, 3, 19]),
-    ("どんな空気にする？", &[22, 23, 24, 25, 17]),
-    ("動きをどう残す？", &[8, 6, 7, 16, 5, 20]),
-    ("映り込みや陰を足す？", &[9, 11, 12, 10]),
+    ("光", &[21, 13, 2, 18]),
+    ("色", &[4, 15, 14, 1, 3, 19]),
+    ("空気", &[22, 23, 24, 25, 17]),
+    ("動き", &[8, 6, 7, 16, 5, 20]),
+    ("映り込みと陰", &[9, 11, 12, 10]),
 ];
 pub(super) fn add(p: &Project, owners: &[Obj], k: usize) -> Vec<Op> {
     let mut ops = vec![];
@@ -128,6 +128,8 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
     let mut hover = None;
     let mut drag = None;
     ui.spacing_mut().item_spacing.y = 3.;
+    let mut rows = vec![];
+    let mut dropped = None;
     for k in keys {
         let uses = owners
             .iter()
@@ -137,21 +139,70 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
         let ids = uses.iter().map(|i| i.id).collect::<Vec<_>>();
         ui.push_id(k, |ui| {
             let enabled = |i: &&Item| i.values.get("enabled") != Some(&Bool(false));
-            let mut on = uses.iter().all(enabled);
+            let on = uses.iter().all(enabled);
             let partial = !on && uses.iter().any(enabled);
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 3.;
-                if ui
-                    .add(Checkbox::new(&mut on, NAMES[k]).indeterminate(partial))
-                    .changed()
+                ui.spacing_mut().item_spacing.x = 2.;
+                ui.spacing_mut().button_padding.x = 1.;
+                let eye = doc::layers::icon(ui, doc::layers::Icon::Eye(on), NAMES[k], true);
+                let toggle = if partial {
+                    "一部だけ表示"
+                } else if on {
+                    "隠す"
+                } else {
+                    "表示"
+                };
+                let width = (ui.available_width() - 119.).clamp(35., 106.);
+                let text = fitted(ui, NAMES[k], width, 13.);
+                let (rect, name) =
+                    ui.allocate_exact_size(vec2(width, 23.), Sense::click_and_drag());
+                ui.painter().text(
+                    rect.left_center(),
+                    Align2::LEFT_CENTER,
+                    text,
+                    FontId::proportional(13.),
+                    DARK,
+                );
+                let name = name.on_hover_text(NAMES[k]);
+                rows.push((k, name.rect.center().y));
+                if name.drag_stopped()
+                    && let Some(at) = ui.input(|i| i.pointer.latest_pos())
+                    && ui.clip_rect().contains(at)
                 {
+                    dropped = Some((k, at.y));
+                }
+                if eye.on_hover_text(toggle).clicked() || name.clicked() {
                     action = ids
                         .iter()
-                        .map(|i| Op::Set(i.at("enabled"), Bool(on)))
+                        .map(|i| Op::Set(i.at("enabled"), Bool(!on)))
                         .collect();
                 }
-                if ids.len() != owners.len() {
-                    ui.label(format!("{} / {} 個", ids.len(), owners.len()));
+                let strength = |i: &Item| {
+                    i.values
+                        .get("strength")
+                        .and_then(|v| v.number().ok())
+                        .unwrap_or(1.)
+                };
+                let mut v = strength(d.displayed().item(ids[0]).unwrap_or(uses[0])) * 100.;
+                let mixed = uses.iter().any(|i| strength(i) != strength(uses[0]));
+                let mut field = DragValue::new(&mut v)
+                    .range(0.0..=100.)
+                    .speed(1.)
+                    .suffix("%");
+                if mixed {
+                    field = field.custom_formatter(|_, _| "—".into());
+                }
+                let r = ui.add(field).accessible_name("強さ");
+                if r.changed() {
+                    let ops = ids
+                        .iter()
+                        .map(|i| Op::Set(i.at("strength"), Number(v / 100.)))
+                        .collect();
+                    if r.dragged() {
+                        drag = Some(ops);
+                    } else {
+                        action = ops;
+                    }
                 }
                 for (delta, label) in [(-1, "↑"), (1, "↓")] {
                     let ops = reorder(p, &owners, k, delta);
@@ -167,7 +218,12 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
                         action = ops
                     }
                 }
-                if ui.button("外す").clicked() {
+                if ui
+                    .small_button("×")
+                    .accessible_name("外す")
+                    .on_hover_text("外す")
+                    .clicked()
+                {
                     for &id in &ids {
                         for field in theo_core::fields::fields_for(id.0) {
                             action.extend(
@@ -178,37 +234,34 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
                     }
                 }
             });
-            let strength = |i: &Item| {
-                i.values
-                    .get("strength")
-                    .and_then(|v| v.number().ok())
-                    .unwrap_or(1.)
-            };
-            let mut v = strength(d.displayed().item(ids[0]).unwrap_or(uses[0])) * 100.;
-            let mixed = uses.iter().any(|i| strength(i) != strength(uses[0]));
-            if mixed {
-                ui.label("強さはそれぞれ違います");
-            }
-            ui.spacing_mut().slider_width = (ui.available_width() - 108.).clamp(40., 140.);
-            let r = ui.add(
-                Slider::new(&mut v, 0.0..=100.)
-                    .suffix("%")
-                    .text("強さ")
-                    .show_value(!mixed),
-            );
-            if r.changed() {
-                let ops = ids
-                    .iter()
-                    .map(|i| Op::Set(i.at("strength"), Number(v / 100.)))
-                    .collect();
-                if r.dragged() {
-                    drag = Some(ops)
-                } else {
-                    action = ops
-                }
+            if ids.len() != owners.len() {
+                ui.weak(format!("{} / {} 個", ids.len(), owners.len()));
             }
         });
         ui.separator();
+    }
+    if let Some((source, y)) = dropped
+        && let Some(&(target, _)) = rows
+            .iter()
+            .min_by(|a, b| (a.1 - y).abs().total_cmp(&(b.1 - y).abs()))
+        && source != target
+    {
+        for &owner in &owners {
+            let mut list = stack(p, owner);
+            if let (Some(from), Some(to)) = (
+                list.iter().position(|i| kind(p, i) == Some(source)),
+                list.iter().position(|i| kind(p, i) == Some(target)),
+            ) {
+                let item = list.remove(from);
+                list.insert(to, item);
+                action.extend(
+                    list.iter()
+                        .enumerate()
+                        .filter(|(j, i)| i.order != *j as i64)
+                        .map(|(j, i)| Op::Move(i.id, None, j as i64)),
+                );
+            }
+        }
     }
     if d.state.scene.side {
         if ui.button("完成画面で効果を見る").clicked() {
@@ -228,18 +281,27 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, mut objects: Vec<Obj>) {
         ui.strong(title);
         ui.horizontal_wrapped(|ui| {
             for (k, ops) in choices {
-                let r = ui.button(NAMES[k]);
+                let r = look::tile(d, ui, Obj(Kind::Effect, k as u64), &ops, NAMES[k]);
                 if r.clicked() {
                     action = ops
                 } else if !d.state.scene.side
                     && r.hovered()
                     && ui.input(|i| i.focused && !i.key_down(Key::Escape))
                 {
-                    hover = Some((k, ops))
+                    hover = Some((Audition::Effect(k), ops))
                 }
             }
         });
     }
+    finish(d, action, drag, hover);
+}
+
+pub(super) fn finish(
+    d: &mut Doc,
+    action: Vec<Op>,
+    drag: Option<Vec<Op>>,
+    hover: Option<(Audition, Vec<Op>)>,
+) {
     if !action.is_empty() {
         d.cancel_preview();
         d.state.scene.audition = None;

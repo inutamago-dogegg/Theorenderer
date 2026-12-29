@@ -183,3 +183,5 @@ scene.rs で新しい3Dの層を線の後ろに入れる。draw_over_new_ball_an
 ### D88　鳴らしたまま描く
 
 資料の曲の一行（app の references/song/bar.rs）を無音の Player::silent で調べる。references_song_draw_and_listen_png は途中から鳴らして線を描き、先頭への移動、停止、再開、Space、閉じるを操作し、出力位置、線、選択、倍率、位置、取り消しを確認する。references_song_bar_narrow_png は曲名と各ボタンの収まりと波形への戻りを、references_song_stops_when_switching_projects は前の作品の出力停止を確認する。実行、画像、実機での聴取と筆の遅れは未検証。
+
+立体の構図を変えずに夕方の光を試し、離して戻し、押して残す操作は scene_evening_light で確認する。光と効果の共通表示は scene/look.rs、確定と取り消しは scene/effects.rs にある。実行は未確認。

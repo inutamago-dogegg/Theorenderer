@@ -241,3 +241,7 @@ Theorenone の「中心となる作曲手順」に合わせ、何を試すかと
 他のTheoツールで変えた共通キーは利用者ごとの設定フォルダの `Theo/keys.json` から読み、窓に戻ったときに更新する。Theorenderer固有の項目は `tools.theorenderer`。設定が壊れていれば既定で使える。キーを変更する画面はない。
 
 既存作品の保存は[Krita](https://docs.krita.org/en/reference_manual/main_menu/file_menu.html)と[Blender](https://docs.blender.org/manual/en/latest/interface/keymap/blender_default.html)と同じくCtrl+Sの一操作。新規作成画面を開く操作と全体表示は、従来のボタン一回に加え、キー一組でも行える。実画面での手順と表示は未検証。
+
+### 立体の絵で光と色を比べる
+
+構図を保って光や効果を選べるよう、今の場面を小さく描く。ポインターを離す、Escを押す、欄を切り替えると試し表示を終える。押した変更だけを作品に残す。材質を共有する物は選択を保ったまま青で示す。計算の欄は周囲と同じ地色にし、縮小して入力欄が収まらないときは値を文字で示す。
