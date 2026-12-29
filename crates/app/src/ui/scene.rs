@@ -2260,6 +2260,39 @@ mod tests {
     }
 
     #[test]
+    fn numeric_rotation_of_two_objects_uses_the_displayed_pivot() {
+        let mut d = doc(Project::new("両翼".into(), 64, 64).unwrap());
+        let mut ids = vec![];
+        for x in [-1., 1.] {
+            primitive(&mut d, "球", "sphere", None);
+            let id = selected(&d)[0];
+            ids.push(id);
+            d.apply_ops(vec![
+                Op::Set(id.at("position.x"), Value::Number(x)),
+                Op::Set(id.at("position.y"), Value::Number(0.)),
+                pivot::set_mode(id, "placed"),
+                Op::Set(id.at("pivot.x"), Value::Number(0.)),
+                Op::Set(id.at("pivot.y"), Value::Number(0.)),
+                Op::Set(id.at("pivot.z"), Value::Number(0.)),
+            ]);
+        }
+        d.select(ids.iter().copied());
+        let ops: Vec<_> = ids
+            .iter()
+            .map(|id| Op::Set(id.at("rotation.z"), Value::Number(90.)))
+            .collect();
+        let change = pivot::numeric(&d, &ids, &ops).unwrap();
+        d.apply_ops(change);
+        let p = d.displayed();
+        let mut cache = Default::default();
+        let f = theo_core::evaluate(p, p.selected_stage(), 0.0.into(), &mut cache).unwrap();
+        for (id, y) in ids.into_iter().zip([-1., 1.]) {
+            let pos = world(f, id).w_axis;
+            assert!(pos.x.abs() < 0.001 && (pos.y - y).abs() < 0.001);
+        }
+    }
+
+    #[test]
     fn sphere_rim_and_shading_on_light_and_dark_backgrounds() {
         let _guard = scene_gpu_guard();
         let mut d = doc(Project::new("球の明暗".into(), 128, 128).unwrap());
