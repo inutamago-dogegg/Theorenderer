@@ -3239,7 +3239,7 @@ mod tests {
         wait(&mut h, |s| {
             s.doc.as_ref().unwrap().export.label() == "書き出し完了"
         });
-        let image = image::open(project_path.join("書き出し/作品-001/000000.png"))
+        let image = image::open(crate::ui::tests::exported_still(&project_path))
             .unwrap()
             .into_rgba8();
         assert!(image.into_raw() == expected);
@@ -4192,7 +4192,7 @@ mod tests {
     fn scene_layer_order() {
         let _guard = scene_gpu_guard();
         let mut h = sphere(1280.);
-        h.get_by_label("新しい層の種類").click();
+        h.get_by_label("追加する層を選ぶ").click();
         h.step();
         show(&mut h, "レイヤーを追加", 1280.);
         h.get_by_label("レイヤーを追加").click();

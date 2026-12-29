@@ -253,7 +253,7 @@ impl Studio {
                         Card(i, item),
                         &format!("{}　「{}」", item, r.name),
                         "",
-                        if item == "複製" {
+                        if item == "同じ場所に作品を複製" {
                             "写す コピー"
                         } else {
                             ""
@@ -289,30 +289,34 @@ impl Studio {
             if d.outside.connected() {
                 add(Disconnect, "外のAIとの接続を切る", "", "切断 接続を切る");
             }
-            add(Folder, "フォルダを表示", "", "場所");
-            add(CopyProject, "別の場所にコピーを保存", "", "別名");
+            add(Folder, "作品の場所を表示", "", "場所");
+            add(
+                CopyProject,
+                "別の場所に素材ごとコピー",
+                "",
+                "別名 素材ごと別の場所にコピー",
+            );
             if !d.waiting() {
-                add(DuplicateProject, "作品を複製", "", "コピー");
+                add(DuplicateProject, "同じ場所に作品を複製", "", "コピー");
                 if !d.saving() && d.jobs.is_empty() {
                     add(
-                        CopyProject,
-                        "素材ごとコピー",
+                        Cleanup,
+                        "未使用の素材を「退避した素材」に移す",
                         "",
-                        "素材ごと別の場所にコピー",
+                        "退避 素材の整理",
                     );
-                    add(Cleanup, "使っていない素材を片付ける", "", "退避 素材の整理");
                 }
             }
             if matches!(d.screen_id(), "canvas" | "scene") {
                 add(
                     Menu("layer-types"),
-                    "新しい層の種類",
+                    "追加する層を選ぶ",
                     "",
                     "追加 ドット絵 文字を重ねる このコマだけ描く 立体に描く 目印を置く 錆を描く 番号を描く",
                 );
                 add(
                     Menu("layer-more"),
-                    "選んだレイヤーの操作",
+                    "選択した層を編集",
                     "",
                     "一緒に直す複製 切り離す このレイヤーの案を頼む",
                 );
@@ -322,7 +326,7 @@ impl Studio {
                     "",
                     "3D 球 箱 平面 円柱 円錐 輪 光 カメラ GLB",
                 );
-                add(Light, "光を重ねる（加算）", "", "新しい層 光だけ");
+                add(Light, "加算の層を追加", "", "新しい層 光だけ");
                 add(Vector, "線や形を描く層を追加", "", "ベクター");
                 add(Color, "色を選ぶ", "", "色相環 色番号 パレット");
                 if d.screen_id() == "scene" {
@@ -361,7 +365,12 @@ impl Studio {
                         | theo_core::Content::Vector(_)
                         | theo_core::Content::Folder
                 ) {
-                    add(Menu("layer-mix"), "重ね方・組", "", "合成方法");
+                    add(
+                        Menu("layer-mix"),
+                        "重ね方・組",
+                        "",
+                        "合成方法 通常 乗算 スクリーン オーバーレイ 加算 フォルダ",
+                    );
                 }
                 add(
                     Drive(layer.uid(), "opacity"),

@@ -164,11 +164,14 @@ fn select_saved() -> H {
 #[test]
 fn compare_restore_and_undo() {
     let mut h = select_saved();
+    h.get_by_label("比較を閉じる");
+    h.get_by_label("現在の作品");
+    h.get_by_label("選んだ版");
     // 自動保存の途中で押しても、保存が終われば戻る。
     let (saved, receipt) = std::sync::mpsc::channel();
     let d = h.state_mut().doc.as_mut().unwrap();
     d.wait_for_reference_save(receipt);
-    click(&mut h, "この形に戻す");
+    click(&mut h, "作品をこの版に戻す");
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 100);
     saved.send(Ok(())).unwrap();
     wait(&mut h, |s| {
@@ -183,7 +186,7 @@ fn compare_restore_and_undo() {
     ctrl(&mut h, Key::Z);
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 100);
     click(&mut h, "案を比べる");
-    assert!(h.query_by_label("この形に戻す").is_none());
+    assert!(h.query_by_label("作品をこの版に戻す").is_none());
     assert!(h.query_by_label("今日 12時00分 保存した時").is_none());
 }
 
@@ -194,7 +197,7 @@ fn undo_while_restoring_only_stops_the_restore() {
     let (saved, receipt) = std::sync::mpsc::channel();
     let d = h.state_mut().doc.as_mut().unwrap();
     d.wait_for_reference_save(receipt);
-    click(&mut h, "この形に戻す");
+    click(&mut h, "作品をこの版に戻す");
     assert!(doc(&h).past.waiting());
     ctrl(&mut h, Key::Z);
     assert!(!doc(&h).past.waiting());
@@ -212,7 +215,7 @@ fn failed_keep_preserves_picture() {
     let mut h = select_saved();
     let d = h.state_mut().doc.as_mut().unwrap();
     d.writer = storage::Writer::new(root().join("未作成"));
-    click(&mut h, "この形に戻す");
+    click(&mut h, "作品をこの版に戻す");
     wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
     assert!(!doc(&h).error.is_empty());
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 100);

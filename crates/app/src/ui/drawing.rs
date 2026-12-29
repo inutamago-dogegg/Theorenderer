@@ -435,7 +435,7 @@ impl Doc {
             self.new_paint_layer(false);
             ui.close();
         }
-        if ui.button("光を重ねる（加算）").clicked() {
+        if ui.button("加算の層を追加").clicked() {
             self.new_paint_layer(true);
             ui.close();
         }
@@ -444,7 +444,7 @@ impl Doc {
             .button(if is_vec {
                 "＋ 筆で描く"
             } else {
-                "＋ 線や形を描く"
+                "＋ 線と形の層"
             })
             .clicked()
         {

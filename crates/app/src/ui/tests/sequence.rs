@@ -223,7 +223,7 @@ fn adopted_picture_keeps_its_pixels_after_reopen_and_png_export() {
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().export.label() == "書き出し完了"
     });
-    let png = image::open(dir.join("書き出し/作品-001/000000.png")).unwrap();
+    let png = image::open(exported_still(&dir)).unwrap();
     assert_eq!(png.into_rgba8().into_raw(), expected);
 }
 

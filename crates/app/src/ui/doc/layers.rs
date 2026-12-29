@@ -89,20 +89,22 @@ pub(in crate::ui) fn icon(ui: &mut Ui, kind: Icon, label: &str, enabled: bool) -
                 line(&[(-8., 7.), (8., -7.)]);
             }
         }
-        Icon::Fit | Icon::Full => {
+        Icon::Full => {
             for x in [-1., 1.] {
                 for y in [-1., 1.] {
                     line(&[(4. * x, 8. * y), (9. * x, 8. * y), (9. * x, 3. * y)]);
                 }
             }
-            if matches!(kind, Icon::Fit) {
-                painter.rect_stroke(
-                    Rect::from_center_size(c, vec2(11., 8.)),
-                    0,
-                    pen,
-                    StrokeKind::Inside,
-                );
-            }
+        }
+        Icon::Fit => {
+            painter.rect_stroke(
+                Rect::from_center_size(c, vec2(19., 15.)),
+                1,
+                pen,
+                StrokeKind::Inside,
+            );
+            line(&[(-8., 4.), (-3., -2.), (1., 2.), (4., -1.), (8., 4.)]);
+            painter.circle_filled(c + vec2(4., -4.), 1.5, color);
         }
         Icon::New => {
             line(&[
@@ -659,8 +661,8 @@ impl Doc {
             }
             let add = ui
                 .small_button("▼")
-                .accessible_name("新しい層の種類")
-                .on_hover_text("新しい層の種類");
+                .accessible_name("追加する層を選ぶ")
+                .on_hover_text("追加する層を選ぶ");
             #[cfg(feature = "replay")]
             replay::mark("layer-add-menu", &add);
             Popup::menu(&add)
@@ -677,7 +679,10 @@ impl Doc {
                 }
             }
             self.layer_shortcuts(ui);
-            let more = ui.button("…").on_hover_text("選んだレイヤーの操作");
+            let more = ui
+                .button("…")
+                .accessible_name("選択した層を編集")
+                .on_hover_text("選択した層を編集");
             Popup::menu(&more)
                 .id(Id::unique("layer-more"))
                 .show(|ui| self.layer_actions(ui));

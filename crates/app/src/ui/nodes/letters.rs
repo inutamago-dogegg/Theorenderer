@@ -114,7 +114,7 @@ fn guide(d: &mut Doc, ui: &mut Ui, f: &Stage, node: Obj) {
                 |x| x.2.as_str(),
             );
         ui.add_enabled_ui(!lines.is_empty(), |ui| {
-            ComboBox::from_id_salt("text_path")
+            let combo = ComboBox::from_id_salt("text_path")
                 .selected_text(label)
                 .width(108.)
                 .show_ui(ui, |ui| {
@@ -130,6 +130,8 @@ fn guide(d: &mut Doc, ui: &mut Ui, f: &Stage, node: Obj) {
                         }
                     }
                 });
+            ui.ctx()
+                .accesskit_node_builder(combo.response.id, |n| n.set_label("沿わせる線"));
         });
     });
     if path.is_none() {

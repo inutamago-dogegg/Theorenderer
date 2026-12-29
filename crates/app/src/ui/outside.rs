@@ -278,7 +278,7 @@ pub(super) fn show(d: &mut Doc, ctx: &egui::Context, dir: &Path) {
                     ui.label("許可範囲");
                     ui.radio_value(&mut panel.whole, false, "選んだ物だけ");
                     ui.radio_value(&mut panel.whole, true, "作品全体");
-                    ui.checkbox(&mut panel.allow, "案を置くことも許す");
+                    ui.checkbox(&mut panel.allow, "AIによる案の追加を許可");
                     if super::primary(ui, "この作品をつなぐ").clicked() {
                         match Session::connect(dir, p, ctx.clone()) {
                             Ok(s) => {
@@ -291,7 +291,7 @@ pub(super) fn show(d: &mut Doc, ctx: &egui::Context, dir: &Path) {
                 }
                 ui.separator();
                 if ui
-                    .button("接続設定をコピー")
+                    .button("MCP設定をコピー")
                     .on_hover_text(
                         "初回だけ、AIソフトのMCPサーバー設定で、このアプリの欄に貼り付けます。",
                     )

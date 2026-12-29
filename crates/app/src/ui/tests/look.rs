@@ -59,7 +59,7 @@ fn capture(h: &mut H, name: &str) {
     let _ = h.run_ok();
     if matches!(name, "still" | "done" | "export-error") {
         assert!(!doc(h).export.picture_ready());
-        h.get_by_label("時刻");
+        assert!(h.query_by_label("時刻").is_none());
     }
     drain(h);
     let image = h.render().unwrap();
@@ -210,7 +210,11 @@ fn look_export_a_picture() {
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().export.label() == "書き出し完了"
     });
-    assert!(dest.join("作品-001/000000.png").is_file());
+    assert!(
+        dest.join("作品-001")
+            .join(format!("{}.png", doc(&h).editor.project().name))
+            .is_file()
+    );
     h.get_by_label("見る");
     h.get_by_label("フォルダを開く");
     both(&mut h, "done");
@@ -331,7 +335,7 @@ fn look_compare_with_saved_picture() {
     h.state_mut().doc.as_mut().unwrap().edit(Edit::Opacity(145));
     idle(&mut h);
     wait(&mut h, |s| s.doc.as_ref().unwrap().past.paired());
-    h.get_by_label("この形に戻す");
+    h.get_by_label("作品をこの版に戻す");
     both(&mut h, "past-view");
 }
 
@@ -379,9 +383,9 @@ fn look_repair_unusable_reply() {
     scroll_click(&mut h, "依頼文をコピー");
     h.state_mut().doc.as_mut().unwrap().state.compare.ask.answer = "{".into();
     h.step();
-    scroll_click(&mut h, "返事を案にする");
+    scroll_click(&mut h, "返事から案を作る");
     h.get_by_label("AIからの返事");
-    h.get_by_label("返事を貼り付ける").scroll_to_me();
+    h.get_by_label("AIの返事を貼り付ける").scroll_to_me();
     both(&mut h, "reply-error");
 }
 
@@ -419,7 +423,7 @@ fn look_sparks_from_blank_to_png() {
     crate::ui::motion::seek(h.state_mut().doc.as_mut().unwrap(), 0.2);
     wait(&mut h, |s| s.doc.as_ref().is_some_and(|d| !d.refresh));
     assert!(h.query_by_label("作品").is_none());
-    aligned_numbers(&h, &["毎秒の数", "速さ", "寿命", "大きさ", "重さ"]);
+    aligned_numbers(&h, &["毎秒の数", "速さ", "寿命", "大きさ", "落下の加速度"]);
     both(&mut h, "sparks");
     let p = doc(&h).editor.project();
     let bytes = render::png(p, p.workspace.time).unwrap();

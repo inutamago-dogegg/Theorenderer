@@ -252,15 +252,15 @@ fn paste_stack(p: &Project, owners: &[Obj], copied: &[Copied]) -> Vec<Op> {
             let mut item = c.usage.clone();
             if let Some(old) = existing.iter().find(|e| kind(p, e) == Some(k)) {
                 ops.extend(remove_effect(p, &[old.id]));
-                item.id = old.id;
                 item.order = old.order;
             } else {
-                item.id = usage;
-                usage.1 += 1;
                 item.order = order;
                 order = order.saturating_add(1);
             }
-            let id = item.id;
+            // 消した番号は使い直せないので、置き換える時も新しい番号を付ける。
+            let id = usage;
+            item.id = id;
+            usage.1 += 1;
             item.values.remove("layer");
             item.values.remove("object");
             let field = if owner.0 == Kind::Layer {

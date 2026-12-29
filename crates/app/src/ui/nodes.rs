@@ -22,7 +22,7 @@ pub(super) fn tab() -> doc::Tab {
     doc::Tab::Extra("nodes.graph".into())
 }
 pub(super) fn register(r: &mut Registry) {
-    r.screen("nodes", "並べる", arrangement);
+    r.screen("nodes", "並べて複製", arrangement);
     r.sample(registry::Sample {
         name: "水門",
         build: gate::build,
@@ -744,7 +744,7 @@ fn sources(d: &mut Doc, ui: &mut Ui) {
                 .iter()
                 .find(|(i, _)| Some(*i) == selected)
                 .map_or("並べるものを選ぶ", |(_, name)| name.as_str());
-            ComboBox::from_id_salt("sources")
+            let combo = ComboBox::from_id_salt("sources")
                 .selected_text(label)
                 .width(148.)
                 .show_ui(ui, |ui| {
@@ -754,6 +754,8 @@ fn sources(d: &mut Doc, ui: &mut Ui) {
                         }
                     }
                 });
+            ui.ctx()
+                .accesskit_node_builder(combo.response.id, |n| n.set_label("並べる物"));
         }
         for name in SOURCES {
             let add = ui.button(format!("{name}を追加"));

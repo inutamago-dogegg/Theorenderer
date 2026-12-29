@@ -489,14 +489,14 @@ fn zoom(d: &mut Doc, ui: &mut Ui) {
     ui.painter().circle_stroke(center, 5., pen);
     ui.painter()
         .line_segment([center + vec2(3.5, 3.5), center + vec2(8., 8.)], pen);
-    lens.on_hover_text("時間軸を拡大");
+    lens.on_hover_text("タイムラインを拡大");
     ui.add(
         Slider::new(&mut m.zoom, 1.0..=64.)
             .logarithmic(true)
             .show_value(false),
     )
-    .accessible_name("時間軸を拡大")
-    .on_hover_text("時間軸を拡大");
+    .accessible_name("タイムラインを拡大")
+    .on_hover_text("タイムラインを拡大");
     if ui.button("全体").clicked() {
         m.zoom = 1.;
         m.offset = 0.;
@@ -1168,7 +1168,7 @@ fn interpolates(value: &Value) -> bool {
 fn graph(d: &mut Doc, ui: &mut Ui) {
     let p = timeline(d);
     let Some(k) = points(p).find(|k| d.state.motion.selected.contains(&k.id)) else {
-        if ui.button("時間軸でキーを選ぶ").clicked() {
+        if ui.button("タイムラインでキーを選ぶ").clicked() {
             d.state.motion.graph = 0;
         }
         return;

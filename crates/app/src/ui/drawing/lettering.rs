@@ -701,15 +701,6 @@ impl Doc {
             place(self, incoming::Input::File(path), Pos2::ZERO);
         }
     }
-    fn swap_letter_axes(&mut self) {
-        match self.editor.swap_canvas_axes() {
-            Ok(()) => {
-                self.fit();
-                self.changed();
-            }
-            Err(e) => self.error = e.into(),
-        }
-    }
     pub(in crate::ui) fn letter_choices(&self, out: &mut commands::Choices) {
         let l = &self.editor.project().layers()[self.selected_index()];
         if l.fixed || !matches!(l.content, Content::Text | Content::Image) {
@@ -727,12 +718,14 @@ impl Doc {
                     "作品を横長にする"
                 },
                 "縦横",
-                Doc::swap_letter_axes,
+                Doc::swap_axes,
             );
         }
-        out.edit("留める位置", "左右 上下 中央", |d, ui, _| {
-            d.letter_settings(ui)
-        });
+        out.edit(
+            "画面の基準位置",
+            "留める 左右 上下 中央",
+            |d, ui, _| d.letter_settings(ui),
+        );
         let range = self
             .state
             .drawing
@@ -881,7 +874,6 @@ impl Doc {
         }
         let mut v = old.clone();
         let mut edit = false;
-        let mut swap = false;
         let selection = self
             .state
             .drawing
@@ -916,7 +908,7 @@ impl Doc {
                 if layer.parent.is_some() {
                     return;
                 }
-                ui.label("画面のどこに留める？");
+                ui.label("画面の基準位置");
                 let mut pin = pair(&v, "pin");
                 let before = pin;
                 for (i, names) in [["左", "中央", "右"], ["上", "中央", "下"]]
@@ -928,15 +920,6 @@ impl Doc {
                             ui.choose(&mut pin[i], j as f64 / 2., label);
                         }
                     });
-                }
-                if size.0 != size.1 {
-                    swap = ui
-                        .button(if size.0 > size.1 {
-                            "作品を縦長にする"
-                        } else {
-                            "作品を横長にする"
-                        })
-                        .clicked();
                 }
                 if before != pin {
                     let point = art::origin(&v, size);
@@ -965,9 +948,6 @@ impl Doc {
         }
         if v != old && self.editing_letters() {
             self.finish_letters();
-        }
-        if swap {
-            self.swap_letter_axes();
         }
         if edit {
             self.draw_tool("文字");

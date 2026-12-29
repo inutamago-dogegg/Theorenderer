@@ -1,8 +1,5 @@
 use super::*;
-use egui_kittest::{
-    Harness,
-    kittest::{NodeT as _, Queryable},
-};
+use egui_kittest::{Harness, kittest::Queryable};
 
 fn document() -> Doc {
     let mut d = Doc::new(
