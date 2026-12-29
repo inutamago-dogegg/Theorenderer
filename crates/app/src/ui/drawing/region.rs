@@ -182,6 +182,19 @@ impl Doc {
             self.set_area(Some(region));
         }
     }
+    pub(in crate::ui) fn reflect_region(&mut self, axis: usize) {
+        self.decide_warp();
+        self.state.drawing.area.previous = None;
+        self.start_warp("移す");
+        let Some(t) = self.state.drawing.area.trial.as_mut() else {
+            return;
+        };
+        t.warp.reflected[axis] = true;
+        let (op, moved) = t.warp.apply(&t.source, &t.source, &t.area);
+        t.moved = Some(moved);
+        self.preview_ops(vec![op]);
+        self.decide_warp();
+    }
     fn start_warp(&mut self, action: &'static str) {
         let p = self.editor.project();
         let l = &p.layers()[self.selected_index()];

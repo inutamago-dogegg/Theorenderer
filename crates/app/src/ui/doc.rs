@@ -227,6 +227,8 @@ impl Doc {
                 let mut view = registry::View::for_project(&p);
                 view.motion = motion::State::load(layout);
                 view.scene.load_view(layout);
+                view.compare.view.guides =
+                    serde_json::from_value(layout["guides"].clone()).unwrap_or_default();
                 view.drawing.surface.enabled = layout["onObject"].as_bool().unwrap_or(false);
                 view.drawing.surface.object =
                     serde_json::from_value(layout["brushObject"].clone()).unwrap_or_default();
@@ -499,6 +501,7 @@ impl Doc {
     }
     fn layout(&self) -> serde_json::Value {
         let mut layout = serde_json::json!({"dock":self.dock,"hand":self.hand,"places":self.places,"other":self.other});
+        layout["guides"] = serde_json::json!(self.state.compare.view.guides);
         layout["brushObject"] = serde_json::json!(self.state.drawing.surface.object);
         layout["onObject"] = self.state.drawing.surface.enabled.into();
         layout["autoHeight"] = self.auto_height.into();
@@ -808,6 +811,7 @@ impl Doc {
         self.cancel_region();
         self.state.drawing.surface.cancel();
         self.state.drawing.drag = None;
+        self.state.drawing.moving = None;
         self.cancel_preview();
         self.cancel_mark();
         if let Some((size, alpha)) = self.brush_drag.take() {
@@ -1190,6 +1194,12 @@ impl Doc {
         {
             painter.image(id, image, mode.uv(), Color32::WHITE);
         }
+        self.state.compare.view.guides.paint(
+            &painter.with_clip_rect(image.intersect(rect)),
+            image,
+            (w, h),
+            mode.uv().min.x > 0.,
+        );
         if asking
             && (self.state.compare.ask.whole
                 || (self.editor.selection.is_none()

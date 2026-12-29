@@ -77,6 +77,36 @@ fn select_frame(v: &mut Values, time: f64) {
     }
 }
 
+pub fn ink_bounds(image: &image::RgbaImage) -> Option<[u32; 4]> {
+    let (mut left, mut top) = image.dimensions();
+    let (mut right, mut bottom) = (0, 0);
+    for (x, y, c) in image.enumerate_pixels() {
+        if c[3] != 0 {
+            left = left.min(x);
+            top = top.min(y);
+            right = right.max(x + 1);
+            bottom = bottom.max(y + 1);
+        }
+    }
+    (left < right).then_some([left, top, right, bottom])
+}
+
+fn reflect(out: &mut image::RgbaImage, v: &Values) {
+    let horizontal = flag(v, "mirror_x");
+    let vertical = flag(v, "mirror_y");
+    if (horizontal || vertical)
+        && let Some([x, y, u, b]) = ink_bounds(out)
+    {
+        let mut area = image::imageops::crop(out, x, y, u - x, b - y);
+        if horizontal {
+            image::imageops::flip_horizontal_in_place(&mut *area)
+        }
+        if vertical {
+            image::imageops::flip_vertical_in_place(&mut *area)
+        }
+    }
+}
+
 pub fn frame_pixels(
     layer: &theo_core::Layer,
     project: &theo_core::Project,
@@ -90,10 +120,18 @@ pub fn frame_pixels(
         frame,
         layer: Some(layer),
     });
+    if layer.content == Content::Text {
+        let (w, h) = project.size();
+        let mut out = image::RgbaImage::new(w, h);
+        letters(&mut out, &v);
+        reflect(&mut out, &v);
+        return Some(out);
+    }
     if panels::enabled(&v) {
         let (w, h) = project.size();
         let mut out = image::RgbaImage::new(w, h);
         panels::paint(&mut out, project, &v);
+        reflect(&mut out, &v);
         return Some(out);
     }
     let file = project.asset_file(v.get("image")?.id()?).ok()?;
@@ -101,6 +139,7 @@ pub fn frame_pixels(
     let (w, h) = project.size();
     let mut out = image::RgbaImage::new(w, h);
     photo(&mut out, &src, &v);
+    reflect(&mut out, &v);
     Some(out)
 }
 pub(crate) fn register(input: &Input, steps: &mut Vec<Step>) {
@@ -199,6 +238,7 @@ pub(crate) fn paint(input: &Input, g: &mut Gpu, texture: &wgpu::Texture) -> crat
         }
         photo(&mut out, &cache.1, &v);
     }
+    reflect(&mut out, &v);
     let warped = crate::scene::surface::follow::warp(input, out.as_raw().as_chunks::<4>().0)?;
     g.queue.write_texture(
         texture.as_image_copy(),

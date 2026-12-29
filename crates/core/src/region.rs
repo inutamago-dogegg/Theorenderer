@@ -174,6 +174,7 @@ fn put(out: &mut Tiles, base: Option<&Layer>, x: u32, y: u32, c: Pixel) {
 pub struct Warp {
     pub shift: XY,
     pub scale: XY,
+    pub reflected: [bool; 2],
     pub angle: f64,
     pub skew: f64,
     pub perspective: f64,
@@ -189,6 +190,11 @@ impl Warp {
             ((c * x + s * y) / (1. + self.scale[0]).max(0.02) - self.skew * y0) / k,
             y0 / k,
         ];
+        for (i, reflected) in self.reflected.iter().enumerate() {
+            if *reflected {
+                q[i] = -q[i];
+            }
+        }
         let [u, v] = [0, 1].map(|i| (q[i] / r[i] + 1.).clamp(0., 2.));
         for (i, b) in self.bends.iter().enumerate() {
             let weight = (1. - (u - (i % 3) as f64).abs()).max(0.)

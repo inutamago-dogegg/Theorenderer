@@ -34,6 +34,7 @@ mod compare;
 mod creation;
 mod gallery;
 use theocore::works;
+mod arrange;
 mod doc;
 mod drawing;
 mod fitting;

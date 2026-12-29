@@ -18,6 +18,7 @@ pub(super) struct State {
     focus: bool,
     range: Option<(u64, [f64; 2])>,
     moving: Option<(u64, [f64; 2])>,
+    snap: Option<arrange::Snap>,
 }
 fn num(v: &Values, k: &str, d: f64) -> f64 {
     v.get(k).and_then(|v| v.number().ok()).unwrap_or(d)
@@ -1454,12 +1455,40 @@ impl Doc {
                         return true;
                     }
                 }
+                state.snap = if map.attached() {
+                    None
+                } else {
+                    arrange::Snap::new(p, layer, self.state.compare.view.guides, None)
+                };
                 state.moving = Some((id.1, pointer));
             }
             if let Some((n, start)) = state.moving
                 && n == id.1
             {
                 let delta = [pointer[0] - start[0], pointer[1] - start[1]];
+                if let Some(snap) = &state.snap {
+                    let offset = snap.offset(
+                        ui.painter(),
+                        image,
+                        zoom,
+                        Vec2::from(delta.map(|v| v as f32)),
+                    );
+                    if !down {
+                        state.moving = None;
+                        state.snap = None;
+                        let ops = arrange::changes(p, layer, offset, None);
+                        arrange::apply(self, ops);
+                        return true;
+                    }
+                    let r = snap.rect.translate(offset);
+                    ui.painter().rect_stroke(
+                        Rect::from_min_size(image.min + r.min.to_vec2() * zoom, r.size() * zoom),
+                        0,
+                        (1., RED),
+                        StrokeKind::Inside,
+                    );
+                    return true;
+                }
                 if down {
                     let [x, y] = art::origin(&layer.values, size);
                     let at = image.min + vec2((x + delta[0]) as f32, (y + delta[1]) as f32) * zoom;

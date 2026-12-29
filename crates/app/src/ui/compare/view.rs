@@ -14,6 +14,7 @@ const MODES: [(&str, u8, &str); 4] = [
 #[derive(Default)]
 pub(in crate::ui) struct View {
     pub(in crate::ui) camera: Option<(f32, Vec2)>,
+    pub(in crate::ui) guides: arrange::Guides,
     fixed: u8,
     pub(in crate::ui) panels: bool,
     held: [Option<(f64, Key)>; 4],
@@ -120,6 +121,7 @@ impl View {
                         self.toggle(bit);
                     }
                 }
+                self.guides.menu(ui);
                 ui.separator();
                 if ui.button("元の表示に戻す　Esc").clicked() {
                     self.reset();
