@@ -437,6 +437,11 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
     let mut s = std::mem::take(&mut d.state.nodes);
     s.drawn = true;
     let mut playing = d.state.playing;
+    let show_play = !d.state.motion.open
+        && !d.state.compare.view.mode().active()
+        && d.screen_id() != "compare"
+        && !(d.screen_id() == "scene" && d.state.scene.has_motion())
+        && !playing;
     let p = d.displayed();
     let stage = p.selected_stage();
     if ui.input(|i| i.key_pressed(Key::Escape) || !i.focused) {
@@ -476,7 +481,14 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
         purpose::bar(ui, &mut s, &mut changes, frame);
         changes.purpose = s.purpose;
         if !purpose::editor(ui, &mut s, &mut changes, frame) {
-            seek = dynamics::bar(ui, &mut s, &mut changes, frame.render_stamp(), &mut playing);
+            seek = dynamics::bar(
+                ui,
+                &mut s,
+                &mut changes,
+                frame.render_stamp(),
+                &mut playing,
+                show_play,
+            );
             canvas::show(ui, &mut s, &mut changes, frame);
         }
     } else {
@@ -673,11 +685,11 @@ fn sources(d: &mut Doc, ui: &mut Ui) {
 }
 
 fn arrangement(d: &mut Doc, ui: &mut Ui) {
-    let height = ui.available_height();
+    let width = ui.available_width();
     let mut focus = None;
-    let panel = Panel::bottom("placement")
-        .default_size(height * 0.36)
-        .size_range((height * 0.36).min(210.)..=(height * 0.7).max(90.))
+    let panel = Panel::right("placement-settings")
+        .default_size(248.)
+        .size_range(180. ..=(width * 0.45).max(180.))
         .resizable(true);
     panel.show(ui, |ui| {
         ScrollArea::vertical().show(ui, |ui| {

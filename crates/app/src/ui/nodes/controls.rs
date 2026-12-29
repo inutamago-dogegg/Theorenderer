@@ -24,15 +24,13 @@ fn field(d: &mut Doc, ui: &mut Ui, f: &Stage, id: Obj, k: &str, label: &str) {
     let spec = theo_core::fields::lookup(&a).unwrap();
     let mut x = number(f, id, k);
     let integer = matches!(k, "copies" | "columns" | "sides" | "branches");
-    let mut drag = DragValue::new(&mut x)
-        .speed(
-            if integer || id.0 == Kind::Layer || matches!(k, "turn" | "bend") {
-                1.
-            } else {
-                0.02
-            },
-        )
-        .prefix(format!("{label} "));
+    let mut drag = DragValue::new(&mut x).speed(
+        if integer || id.0 == Kind::Layer || matches!(k, "turn" | "bend") {
+            1.
+        } else {
+            0.02
+        },
+    );
     if let Some((min, max)) = spec.range {
         drag = drag.range(min..=max)
     }
@@ -45,7 +43,12 @@ fn field(d: &mut Doc, ui: &mut Ui, f: &Stage, id: Obj, k: &str, label: &str) {
     if integer {
         drag = drag.fixed_decimals(0)
     }
-    let r = ui.add(crate::ui::widgets::number(label, drag));
+    let r = ui
+        .horizontal(|ui| {
+            ui.add_sized([84., 21.], eframe::egui::Label::new(label));
+            ui.add(crate::ui::widgets::number(label, drag))
+        })
+        .inner;
     if r.changed() && !ui.input(|i| i.key_pressed(Key::Escape)) {
         let op = Op::Set(a, Value::Number(if integer { x.round() } else { x }));
         change(d, vec![op], r.dragged())
@@ -69,26 +72,31 @@ pub(super) fn edit(
     let layout = choice(f, node, "layout");
     let count = poses.len();
     let start = poses[0].slot;
-    ui.horizontal_wrapped(|ui| {
-        for (label, kind) in LAYOUTS {
-            if ui.choice(layout == kind, label).clicked() {
-                set(d, node, "layout", Value::Choice(kind.into()))
+    ui.strong("並べ方");
+    ui.vertical(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            for (label, kind) in LAYOUTS {
+                if ui.choice(layout == kind, label).clicked() {
+                    set(d, node, "layout", Value::Choice(kind.into()))
+                }
             }
-        }
+        });
         field(d, ui, f, node, "copies", "数");
-        if count < 10000 && ui.button("先頭に追加").clicked() {
-            change(
-                d,
-                vec![
-                    Op::Set(node.at("first"), Value::Int(start - 1)),
-                    Op::Set(node.at("copies"), Value::Number((count + 1) as f64)),
-                ],
-                false,
-            )
-        }
-        if count > 1 && ui.button("末尾を減らす").clicked() {
-            set(d, node, "copies", Value::Number((count - 1) as f64))
-        }
+        ui.horizontal_wrapped(|ui| {
+            if count < 10000 && ui.button("先頭に追加").clicked() {
+                change(
+                    d,
+                    vec![
+                        Op::Set(node.at("first"), Value::Int(start - 1)),
+                        Op::Set(node.at("copies"), Value::Number((count + 1) as f64)),
+                    ],
+                    false,
+                )
+            }
+            if count > 1 && ui.button("末尾を減らす").clicked() {
+                set(d, node, "copies", Value::Number((count - 1) as f64))
+            }
+        });
         field(
             d,
             ui,
@@ -117,14 +125,16 @@ pub(super) fn edit(
         }
     });
     if id.0 == Kind::Layer {
-        ui.horizontal_wrapped(|ui| {
+        ui.vertical(|ui| {
             ui.label("列の起点");
             if let Some(Value::Color(c)) = value(f, id, "color") {
                 let mut rgb = c.map(|x| x as f32);
-                ui.label("全体の色");
-                if ui.color_edit_button_rgba_unmultiplied(&mut rgb).changed() {
-                    set(d, id, "color", Value::Color(rgb.map(f64::from)))
-                }
+                ui.horizontal(|ui| {
+                    ui.add_sized([84., 21.], eframe::egui::Label::new("全体の色"));
+                    if ui.color_edit_button_rgba_unmultiplied(&mut rgb).changed() {
+                        set(d, id, "color", Value::Color(rgb.map(f64::from)))
+                    }
+                });
             }
             field(d, ui, f, id, "position.x", "左右");
             field(d, ui, f, id, "position.y", "上下");
@@ -132,20 +142,23 @@ pub(super) fn edit(
     }
     let fixes = placement::fixes(f, node);
     ui.separator();
-    ui.horizontal_wrapped(|ui| {
+    ui.vertical(|ui| {
         ui.strong("一つだけ直す");
         let mut index = *slot - start + 1;
-        if ui
-            .add(crate::ui::widgets::number(
-                "順番",
-                DragValue::new(&mut index)
-                    .range(1..=count as i64)
-                    .suffix(" 番目"),
-            ))
-            .changed()
-        {
-            *slot = start + index - 1
-        }
+        ui.horizontal(|ui| {
+            ui.add_sized([84., 21.], eframe::egui::Label::new("何番目"));
+            if ui
+                .add(crate::ui::widgets::number(
+                    "何番目",
+                    DragValue::new(&mut index)
+                        .range(1..=count as i64)
+                        .suffix(" 番目"),
+                ))
+                .changed()
+            {
+                *slot = start + index - 1
+            }
+        });
         if ui.button("最後を選ぶ").clicked() {
             *slot = start + count as i64 - 1
         }
@@ -178,12 +191,15 @@ pub(super) fn edit(
                 continue;
             }
             let mut x = old.map_or(0., |i| number(f, i, key));
-            let r = ui.add(crate::ui::widgets::number(
-                label,
-                DragValue::new(&mut x)
-                    .speed(if id.0 == Kind::Layer { 1. } else { 0.01 })
-                    .prefix(format!("{label} ")),
-            ));
+            let r = ui
+                .horizontal(|ui| {
+                    ui.add_sized([84., 21.], eframe::egui::Label::new(label));
+                    ui.add(crate::ui::widgets::number(
+                        label,
+                        DragValue::new(&mut x).speed(if id.0 == Kind::Layer { 1. } else { 0.01 }),
+                    ))
+                })
+                .inner;
             if r.changed() && !ui.input(|i| i.key_pressed(Key::Escape)) {
                 change(key, Value::Number(x), r.dragged())
             }
@@ -197,10 +213,12 @@ pub(super) fn edit(
                 _ => [1.; 4],
             })
             .map(|v| v as f32);
-        ui.label("色");
-        if ui.color_edit_button_rgba_unmultiplied(&mut rgb).changed() {
-            change("color", Value::Color(rgb.map(f64::from)), false)
-        }
+        ui.horizontal(|ui| {
+            ui.add_sized([84., 21.], eframe::egui::Label::new("色"));
+            if ui.color_edit_button_rgba_unmultiplied(&mut rgb).changed() {
+                change("color", Value::Color(rgb.map(f64::from)), false)
+            }
+        });
         if ui.button("朱色").clicked() {
             change("color", Value::Color([0.92, 0.07, 0.018, 1.]), false)
         }
@@ -228,6 +246,8 @@ pub(super) fn edit(
             });
         }
     }
+    ui.separator();
+    ui.strong("形");
     if id.0 == Kind::Object {
         forms(d, ui, f, node)
     } else if d
@@ -235,7 +255,7 @@ pub(super) fn edit(
         .layer(id)
         .is_ok_and(|l| l.content == Content::Text)
     {
-        ui.horizontal_wrapped(|ui| {
+        ui.vertical(|ui| {
             if let Some(Value::Text(t)) = value(f, id, "text") {
                 let mut text = t.clone();
                 if ui
@@ -260,15 +280,14 @@ pub(super) fn edit(
                     set(d, id, "shape", Value::Text(s.into()))
                 }
             }
-            field(d, ui, f, id, "width", "幅");
-            field(d, ui, f, id, "height", "高さ");
         });
+        field(d, ui, f, id, "width", "幅");
+        field(d, ui, f, id, "height", "高さ");
     }
 }
 fn forms(d: &mut Doc, ui: &mut Ui, f: &Stage, node: Obj) {
     let form = choice(f, node, "form");
     ui.horizontal_wrapped(|ui| {
-        ui.label("形");
         for (label, k) in [
             ("元の形", "original"),
             ("街灯", "lamp"),
@@ -284,16 +303,14 @@ fn forms(d: &mut Doc, ui: &mut Ui, f: &Stage, node: Obj) {
                 set(d, node, "form", Value::Choice(k.into()))
             }
         }
-        if !matches!(form, "" | "original") {
-            field(d, ui, f, node, "length", "長さ");
-            field(d, ui, f, node, "thickness", "半径");
-            field(d, ui, f, node, "sides", "断面の辺");
-            if form == "branch" {
-                field(d, ui, f, node, "branches", "枝の数")
-            }
-        }
     });
     if !matches!(form, "" | "original") {
+        field(d, ui, f, node, "length", "長さ");
+        field(d, ui, f, node, "thickness", "半径");
+        field(d, ui, f, node, "sides", "断面の辺");
+        if form == "branch" {
+            field(d, ui, f, node, "branches", "枝の数")
+        }
         ui.collapsing("点と面を確かめる", |ui| {
             if let Some(g) = render::scene::procedural::geometry(f, node) {
                 let key = ui.make_persistent_id("faces");
