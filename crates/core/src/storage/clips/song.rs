@@ -267,26 +267,37 @@ pub fn take(editor: &mut Editor, id: &str) -> Result<Id> {
 pub fn import(
     editor: &mut Editor,
     path: &Path,
-    mut progress: impl FnMut(u64, u64) -> bool,
+    progress: impl FnMut(u64, u64) -> bool,
 ) -> Result<Id> {
+    import_with_status(editor, path, None, progress).map(|v| v.0)
+}
+
+/// 原本を選び直すときは別の曲を新規追加しない。戻した場合だけ true。
+pub fn import_with_status(
+    editor: &mut Editor,
+    path: &Path,
+    missing: Option<Id>,
+    mut progress: impl FnMut(u64, u64) -> bool,
+) -> Result<(Id, bool)> {
     require(editor.active.is_none())?;
     let mut file = File::open(path)?;
     let ext = format(&mut file)?;
     let (digest, size) = scan(&mut file, &mut progress)?;
     let shelf = open_shelf()?;
-    if let Some(r) = existing(editor.project(), &digest) {
+    if let Some(r) = missing.or_else(|| existing(editor.project(), &digest)) {
         let item = editor.project().item(r).map_err(Error::other)?;
-        let mut saved = original(&shelf, clip(item).ok_or_else(invalid)?)?;
-        if scan(&mut saved, &mut progress)?.0 != digest {
-            return Err(Error::other("棚の曲が入れ替わっています"));
+        if hash(item) != Some(digest.as_str()) {
+            return Err(mismatch());
         }
-        return Ok(r);
+        let id = clip(item).ok_or_else(invalid)?;
+        let restored = verify_or_restore(&shelf, id, ext, &digest, size, &mut file, &mut progress)?;
+        return Ok((r, restored));
     }
     let id = key(&digest);
     if shelf.info(&id).is_ok() {
-        let mut original = original(&shelf, &id)?;
-        require(scan(&mut original, &mut progress)?.0 == digest)?;
-        return take(editor, &id);
+        let restored =
+            verify_or_restore(&shelf, &id, ext, &digest, size, &mut file, &mut progress)?;
+        return Ok((take(editor, &id)?, restored));
     }
     for row in shelf.list().map_err(problem)?.items {
         if row.removed {
@@ -299,11 +310,26 @@ pub fn import(
             continue;
         };
         if info["size"] == size
+            && info["ext"] == ext
+            && recorded_hash(&info) == Some(digest.as_str())
+        {
+            let restored = verify_or_restore(
+                &shelf,
+                &row.id,
+                ext,
+                &digest,
+                size,
+                &mut file,
+                &mut progress,
+            )?;
+            return Ok((take(editor, &row.id)?, restored));
+        }
+        if info["size"] == size
             && info.get("frames").is_none()
             && let Ok(mut other) = original(&shelf, &row.id)
             && scan(&mut other, &mut progress)?.0 == digest
         {
-            return take(editor, &row.id);
+            return Ok((take(editor, &row.id)?, false));
         }
     }
     require(size <= stream::MAX)?;
@@ -311,7 +337,7 @@ pub fn import(
     let mut req = json!({"id":id,"offset":0,"info":{"version":1,"id":id,"title":title,"size":size,"ext":ext,"theorenderer":{"hash":digest}}});
     if matches!(ext, "flac" | "m4a") {
         publish_audio(&mut file, &id, ext, &mut req["info"], &mut progress)?;
-        return take(editor, &id);
+        return Ok((take(editor, &id)?, false));
     }
     let tmp = scratch()?;
     let mut buf = vec![0; stream::PART];
@@ -341,12 +367,69 @@ pub fn import(
         }
         Err(e) => return Err(problem(e)),
     }
-    take(editor, &id)
+    Ok((take(editor, &id)?, false))
+}
+
+fn recorded_hash(info: &Json) -> Option<&str> {
+    let meta = &info["theorenderer"];
+    meta["hash"].as_str().or_else(|| {
+        meta["items"].as_array()?.iter().find_map(|row| {
+            let song = &row[0][SONG];
+            if song["clip"] != info["id"] {
+                return None;
+            }
+            song["hash"].as_str()
+        })
+    })
+}
+
+fn mismatch() -> Error {
+    Error::new(
+        ErrorKind::InvalidInput,
+        "同じ曲か確認できません。記録は残っています。同じ原本を選んでください",
+    )
+}
+
+fn verify_or_restore(
+    shelf: &Shelf,
+    id: &str,
+    ext: &str,
+    digest: &str,
+    size: u64,
+    input: &mut File,
+    progress: &mut dyn FnMut(u64, u64) -> bool,
+) -> Result<bool> {
+    require(size <= stream::MAX)?;
+    let info = shelf.info(id).map_err(problem)?;
+    let dest = location()?.join(id).join(format!("original.{ext}"));
+    if dest.try_exists()? {
+        if scan(&mut original(shelf, id)?, progress)?.0 != digest {
+            return Err(mismatch());
+        }
+        return Ok(false);
+    }
+    let recorded = recorded_hash(&info);
+    if info["ext"] != ext
+        || info["size"] != size
+        || info.get("frames").is_some()
+        || recorded != Some(digest)
+    {
+        return Err(mismatch());
+    }
+    let root = location()?;
+    let _lock = copy_lock(&root, id)?;
+    let tmp = copy_audio(&root, input, id, ext, size, digest, progress)?;
+    require(shelf.info(id).map_err(problem)? == info)?;
+    // 完成したファイルだけを公開する。別の窓が先に戻した原本は上書きしない。
+    fs::hard_link(tmp.0.join(format!("original.{ext}")), dest)?;
+    #[cfg(unix)]
+    File::open(root.join(id))?.sync_all()?;
+    Ok(true)
 }
 
 // 共通棚の単一ファイルの一覧・更新はこの二形式も扱えるが、
 // stream の原本名の検査にはまだない。固定名以外は組み立てない。
-fn original(s: &Shelf, id: &str) -> Result<File> {
+pub fn original(s: &Shelf, id: &str) -> Result<File> {
     let info = s
         .info(id)
         .map_err(|_| Error::other("棚に曲の記録が見つかりません"))?;
@@ -382,11 +465,69 @@ fn publish_audio(
     let root = location()?;
     fs::create_dir_all(&root)?;
     shelf::safe(&root).map_err(problem)?;
-    let path = root.join(format!(".{id}.part"));
+    let _lock = copy_lock(&root, id)?;
+    let mut tmp = copy_audio(
+        &root,
+        input,
+        id,
+        ext,
+        info["size"].as_u64().ok_or_else(invalid)?,
+        info["theorenderer"]["hash"].as_str().ok_or_else(invalid)?,
+        progress,
+    )?;
+    info["tool"] = json!(TOOL);
+    write(&tmp.0.join("clip.json"), &bounded(info)?)?;
+    if let Ok(mut ignore) = File::create_new(root.join(".gitignore")) {
+        ignore.write_all(b"*\n")?;
+    }
+    require(!root.join(id).try_exists()?)?;
+    fs::rename(&tmp.0, root.join(id))?;
+    tmp.0.clear();
+    #[cfg(unix)]
+    File::open(root)?.sync_all()?;
+    Ok(())
+}
+
+// 鍵のファイルは残し、同じ番号の全員が同じファイルをロックする。
+fn copy_lock(root: &Path, id: &str) -> Result<File> {
+    let path = root.join(format!(".song-{id}.lock"));
+    if path.try_exists()? {
+        shelf::safe(&path).map_err(problem)?;
+    }
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .read(true)
+        .open(path)?;
+    lock.try_lock().map_err(|e| match e {
+        std::fs::TryLockError::WouldBlock => {
+            Error::new(ErrorKind::WouldBlock, "ほかの窓がこの曲を追加しています")
+        }
+        std::fs::TryLockError::Error(e) => e,
+    })?;
+    Ok(lock)
+}
+
+fn copy_audio(
+    root: &Path,
+    input: &mut File,
+    id: &str,
+    ext: &str,
+    size: u64,
+    digest: &str,
+    progress: &mut dyn FnMut(u64, u64) -> bool,
+) -> Result<Scratch> {
+    // この版の専用作業場所だけを鍵の下で再利用する。旧版の .番号.part は触らない。
+    let path = root.join(format!(".song-{id}.copy"));
+    if path.try_exists()? {
+        shelf::safe(&path).map_err(problem)?;
+        fs::remove_dir_all(&path)?;
+    }
     fs::create_dir(&path)?;
-    let mut tmp = Scratch(path);
+    let tmp = Scratch(path);
     let mut out = File::create_new(tmp.0.join(format!("original.{ext}")))?;
-    let size = info["size"].as_u64().ok_or_else(invalid)?;
+    input.rewind()?;
     let mut buf = vec![0; 256 * 1024];
     let mut sha = Sha256::new();
     let mut done = 0;
@@ -403,21 +544,9 @@ fn publish_audio(
         sha.update(&buf[..n]);
         out.write_all(&buf[..n])?;
     }
-    require(done == size && info["theorenderer"]["hash"] == format!("{:x}", sha.finalize()))?;
+    require(done == size && digest == format!("{:x}", sha.finalize()))?;
     out.sync_all()?;
-    drop(out);
-    info["tool"] = json!(TOOL);
-    write(&tmp.0.join("clip.json"), &bounded(info)?)?;
-    if let Ok(mut ignore) = File::create_new(root.join(".gitignore")) {
-        ignore.write_all(b"*\n")?;
-    }
-    require(!root.join(id).try_exists()?)?;
-    fs::rename(&tmp.0, root.join(id))?;
-    // 同じ番号の次の転送を Drop で消さない。
-    tmp.0.clear();
-    #[cfg(unix)]
-    File::open(root)?.sync_all()?;
-    Ok(())
+    Ok(tmp)
 }
 
 pub fn hidden(item: &Item) -> bool {

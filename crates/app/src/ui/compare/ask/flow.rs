@@ -361,11 +361,10 @@ fn retry_and_paste_after_service_failure() {
         scroll_click(&mut h, "Codex に頼む");
         wait(&mut h, |s| {
             let ask = &s.doc.as_ref().unwrap().state.compare.ask;
-            ask.job.is_none() && ask.message == error.message()
+            ask.stopped_with(error.message())
         });
         let ask = &doc(&h).state.compare.ask;
         assert_eq!(ask.words, words);
-        assert!(ask.pending.is_none());
         assert!(ask.answer.is_empty());
     }
     scroll_click(&mut h, "普段の会話に渡す文をコピー");

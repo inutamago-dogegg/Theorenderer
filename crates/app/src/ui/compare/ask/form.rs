@@ -387,11 +387,13 @@ impl Ask {
         }
         if self.pending.is_some() {
             ui.label("返事を貼り付ける");
-            ui.add(
+            let answer = ui.add(
                 TextEdit::multiline(&mut self.answer)
                     .desired_width(f32::INFINITY)
                     .desired_rows(4),
             );
+            ui.ctx()
+                .accesskit_node_builder(answer.id, |n| n.set_label("AIからの返事"));
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .add_enabled(
@@ -538,6 +540,63 @@ impl Ask {
         crate::ui::replay::mark("依頼文", &input);
         #[cfg(not(feature = "replay"))]
         let _ = input;
+        let mut notes = p
+            .items(Kind::Note)
+            .filter_map(|note| {
+                let Value::Text(memo) = note.values.get("memo")? else {
+                    return None;
+                };
+                (!memo.trim().is_empty()).then_some((note.id, memo))
+            })
+            .peekable();
+        if notes.peek().is_some() {
+            ui.group(|ui| {
+                ui.strong("資料");
+                ScrollArea::vertical()
+                    .id_salt("reference_words")
+                    .max_height(ui.available_height().clamp(100., 180.))
+                    .show(ui, |ui| {
+                        for (id, memo) in notes {
+                            let mut selected =
+                                self.notes.iter().any(|(i, s)| *i == id && s == memo);
+                            if ui
+                                .push_id(id, |ui| ui.checkbox(&mut selected, memo.as_str()))
+                                .inner
+                                .changed()
+                            {
+                                self.notes.retain(|(i, _)| *i != id);
+                                if selected {
+                                    self.notes.push((id, memo.clone()));
+                                }
+                            }
+                        }
+                    });
+            });
+        }
+        if !self.notes.is_empty() {
+            ui.strong("送る言葉");
+            self.notes.retain(|(_, memo)| {
+                ui.horizontal_top(|ui| {
+                    let (rect, remove) = ui.allocate_exact_size(vec2(24., 24.), Sense::click());
+                    remove
+                        .widget_info(|| WidgetInfo::labeled(Role::Button, true, "この言葉を外す"));
+                    let v = ui.style().interact(&remove);
+                    ui.painter().rect_filled(rect, 4., v.bg_fill);
+                    for dy in [-5., 5.] {
+                        ui.painter().line_segment(
+                            [rect.center() - vec2(5., dy), rect.center() + vec2(5., dy)],
+                            v.fg_stroke,
+                        );
+                    }
+                    ui.add(Label::new(memo.as_str()).wrap());
+                    !remove
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text("この言葉を外す")
+                        .clicked()
+                })
+                .inner
+            });
+        }
         if self.options {
             if ui.button("いつものAIソフトをつなぐ").clicked() {
                 d.outside.open = true;
@@ -720,11 +779,11 @@ impl Ask {
                     depicts: draft.included.clone(),
                 });
             }
-            draft.prepare()
+            draft.prepare_with_notes(&self.notes)
         };
         let mut prepared = None;
         let mut prepare = Some(request);
-        if self.options {
+        if self.options || !self.notes.is_empty() {
             ui.collapsing("送る文を読む", |ui| {
                 let result = prepare.take().unwrap()();
                 if let Ok(r) = &result {

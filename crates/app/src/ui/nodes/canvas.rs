@@ -783,18 +783,17 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
             z,
         );
         label(&p, at + vec2(12., 41.) * z, value(&f.values[a].value), z);
-        if let Some((w, _)) = wires.get(a) {
-            if z >= 0.95
-                && toolbar_wire != Some(*w)
-                && ui
-                    .place(
-                        Rect::from_min_size(at + vec2(98., 32.) * z, vec2(76., 24.) * z),
-                        Button::new("線を外す"),
-                    )
-                    .clicked()
-            {
-                ch.ops.push(Op::Remove(*w))
-            }
+        if let Some((w, _)) = wires.get(a)
+            && z >= 0.95
+            && toolbar_wire != Some(*w)
+            && ui
+                .place(
+                    Rect::from_min_size(at + vec2(98., 32.) * z, vec2(76., 24.) * z),
+                    Button::new("線を外す"),
+                )
+                .clicked()
+        {
+            ch.ops.push(Op::Remove(*w))
         }
     }
     let mut near = None;

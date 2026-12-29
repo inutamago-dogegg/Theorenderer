@@ -286,7 +286,11 @@ pub(super) fn show(d: &mut Doc, ctx: &egui::Context, dir: &Path) {
                     }
                 }
                 ui.separator();
-                if ui.button("接続設定をコピー").clicked() {
+                if ui
+                    .button("接続設定をコピー")
+                    .on_hover_text("初回だけ、AIソフトのMCPサーバー設定で、このアプリの欄に貼り付けます。")
+                    .clicked()
+                {
                     if let Some(exe) = env::current_exe()
                         .ok()
                         .and_then(|p| p.into_os_string().into_string().ok())

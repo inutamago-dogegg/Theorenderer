@@ -326,7 +326,14 @@ impl Doc {
             self.reveal = true;
         }
     }
+    /// 前の形へ戻している間の「元に戻す」は、戻すのをやめる。
+    pub fn can_undo(&self) -> bool {
+        self.past.waiting() || self.editor.can_undo()
+    }
     pub fn history(&mut self, undo: bool) {
+        if undo && self.past.cancel() {
+            return;
+        }
         if undo && self.editor.can_undo() {
             self.editor.undo()
         } else if !undo && self.editor.can_redo() {
@@ -523,7 +530,10 @@ impl Doc {
                         e.to_string()
                     } else if *mode == Mode::Recovery && self.error.contains("を保存できません")
                     {
-                        format!("「{title}」の保存と自動保存に失敗しました。{}", reason(&e))
+                        format!(
+                            "「{title}」を保存できません。自動保存も失敗しています。{}",
+                            reason(&e)
+                        )
                     } else {
                         format!(
                             "{what}。{}",
@@ -773,7 +783,7 @@ impl Doc {
                     true,
                     Icon::Undo,
                     bindings::hint(ui.ctx(), "元に戻す ", "undo"),
-                    self.editor.can_undo(),
+                    self.can_undo(),
                 ),
                 (
                     false,
@@ -1120,6 +1130,9 @@ impl Doc {
     fn settings(&mut self, ui: &mut Ui) {
         self.part_settings(ui);
         self.cel_settings(ui);
+        if ui.button("外部からの操作").clicked() {
+            self.outside.open = true;
+        }
         if self.screen_id() == "scene" {
             scene::settings(self, ui);
             return;

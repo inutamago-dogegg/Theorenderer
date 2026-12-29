@@ -160,6 +160,7 @@ pub fn preview(source: &str, pic: Picture<'_>) -> Result<Vec<u8>> {
 }
 impl Renderer {
     fn hand(&self, bytes: &[u8], pic: Picture<'_>) -> Result<Vec<u8>> {
+        let _turn = crate::order::background(self.cpu);
         let (w, h) = pic.size;
         let d = &self.device;
         let q = &self.queue;

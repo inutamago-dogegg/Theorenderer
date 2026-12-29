@@ -6,6 +6,7 @@ pub enum Kind {
     Glb,
     Image,
     Video,
+    Song,
     Folder,
     Text,
 }
@@ -28,6 +29,7 @@ impl Input {
                 "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "exr" | "tiff" | "tif"
                 | "avif" => Kind::Image,
                 "mp4" | "webm" | "mov" | "avi" | "mkv" | "m4v" => Kind::Video,
+                "wav" | "mp3" | "flac" | "ogg" | "opus" | "m4a" => Kind::Song,
                 "txt" => Kind::Text,
                 _ => return None,
             },
@@ -48,6 +50,11 @@ pub struct Receiver {
 impl Registry {
     pub fn route(&self, d: &mut Doc, target: &Target, item: Input, pos: Pos2) -> bool {
         let kind = item.kind();
+        if kind == Some(Kind::Song) {
+            d.visit("references");
+            references::receive_song(d, item, pos);
+            return true;
+        }
         if let Some(r) = self
             .receivers
             .iter()
