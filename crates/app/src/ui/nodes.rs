@@ -466,7 +466,14 @@ impl<'a> Changes<'a> {
         for w in clip.iter().filter(|i| i.id.0 == K::Wire) {
             let mut a = w.address("from").unwrap().clone();
             let mut b = w.address("to").unwrap().clone();
-            a.0 = ids[&a.0];
+            if let Some(&id) = ids.get(&a.0) {
+                a.0 = id;
+            } else if !self.p.item(a.0).is_ok_and(|item| {
+                item.stage == Some(self.stage)
+                    && matches!(item.values.get("op"),Some(V::Choice(op)) if op=="adjust")
+            }) {
+                continue;
+            }
             b.0 = ids[&b.0];
             self.link(a, b)
         }
@@ -741,7 +748,12 @@ fn sources(d: &mut Doc, ui: &mut Ui) {
         }
         list.extend(
             p.layers_in(stage)
-                .filter(|l| matches!(l.content, Content::Text | Content::Shape))
+                .filter(|l| {
+                    matches!(
+                        l.content,
+                        Content::Text | Content::Shape | Content::Vector(_)
+                    )
+                })
                 .map(|l| (l.uid(), l.name.clone())),
         );
         if !list.is_empty() {
@@ -875,7 +887,7 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
                 if !matches!(p.item(id).ok().and_then(|i| i.values.get("shape")), Some(Value::Choice(s)) if s != "group") {
                     return;
                 }
-            } else if !p.layer(id).is_ok_and(|l| matches!(l.content, Content::Text | Content::Shape)) {
+            } else if !p.layer(id).is_ok_and(|l| matches!(l.content, Content::Text | Content::Shape | Content::Vector(_))) {
                 return;
             }
             if p.fixed().contains(&id) {
@@ -891,7 +903,20 @@ fn arrangement(d: &mut Doc, ui: &mut Ui) {
                 );
                 return;
             };
-            let generator = placement::generator(f, id);
+            if let Ok(layer)=p.layer(id) && matches!(layer.content,Content::Vector(_)){
+let mut poses=placement::point_poses(f,layer);
+if poses.is_empty(){return;}
+let pose=theo_core::drawing::pose(p,layer,Some(f));
+for point in &mut poses{
+let [x,y]=pose.screen([point.offset[0],point.offset[1]]);
+point.offset=[x,y,0.];
+}
+let key=Id::unique(("placement-slot",&p.project_id,id));
+let slot=edit_placement(d,ui,f,id,id,&poses,(key,Some("一つだけ直す")));
+focus=Some(direct::Selection{key,id,slot,poses,cache});
+return;
+}
+let generator = placement::generator(f, id);
             let is_text = p.layer(id).is_ok_and(|l| l.content == Content::Text);
             let move_y = if is_text {
                 "文字全体を上下に動かす"

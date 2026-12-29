@@ -89,6 +89,7 @@ pub struct Frame {
     pub outlines: Map<Id, crate::placement::Outline>,
     pub broken_outlines: Set<Id>,
     pub copy_transforms: Map<(Id, i64), Matrix>,
+    pub point_values: Map<Addr, Value>,
     pub copy_layers: Map<(Id, i64), [f64; 5]>,
     pub layers: Vec<Id>,
     pub assets: Vec<Id>,
@@ -220,6 +221,7 @@ pub fn evaluate<'a>(p: &Project, stage: Id, t: Time, cache: &'a mut Cache) -> Ch
         outlines: Map::new(),
         broken_outlines: Set::new(),
         copy_transforms: Map::new(),
+        point_values: Map::new(),
         copy_layers: Map::new(),
         layers: vec![],
         assets: vec![],
@@ -357,6 +359,7 @@ pub fn evaluate<'a>(p: &Project, stage: Id, t: Time, cache: &'a mut Cache) -> Ch
     frame.outlines.clear();
     frame.copy_transforms.clear();
     frame.copy_layers.clear();
+    frame.point_values.clear();
     let mut delays = Map::<Id, Vec<(i64, f64)>>::new();
     for item in p.items(Kind::Node).filter(|i| i.stage == Some(stage)) {
         if matches!(item.values.get("form"), Some(Value::Choice(form)) if matches!(form.as_str(), "face" | "solid"))
@@ -379,7 +382,30 @@ pub fn evaluate<'a>(p: &Project, stage: Id, t: Time, cache: &'a mut Cache) -> Ch
         {
             let delay = crate::placement::number(frame, item.id, "copyDelay");
             if delay != 0. {
-                delays.entry(*owner).or_default().push((slot, delay));
+                if owner.0 == Kind::Layer {
+                    let all = frame.values.keys().cloned().collect();
+                    let mut delayed = Work {
+                        history: &mut cache.history,
+                        p,
+                        plan: &cache.plan,
+                        time: (t.seconds() - delay).max(0.).into(),
+                        prior: frame,
+                        todo: &all,
+                        values: Map::new(),
+                        visiting: Set::new(),
+                        counts: &mut cache.counts,
+                    };
+                    let mut samples = vec![];
+                    for field in ["shiftX", "shiftY", "copyScale", "copyAlpha", "color"] {
+                        let addr = item.id.at(field);
+                        if frame.values.contains_key(&addr) {
+                            samples.push((addr.clone(), delayed.get(&addr)?));
+                        }
+                    }
+                    frame.point_values.extend(samples);
+                } else {
+                    delays.entry(*owner).or_default().push((slot, delay));
+                }
             }
         }
     }

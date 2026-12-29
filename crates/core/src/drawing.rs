@@ -333,17 +333,25 @@ pub fn bounds(points: &[Point]) -> [XY; 2] {
     [lo, hi]
 }
 pub fn flatten(line: &Line) -> Vec<Point> {
+    flatten_with(line, |_, _| {})
+}
+fn flatten_with(line: &Line, mut visit: impl FnMut(usize, f64)) -> Vec<Point> {
     let mut out = vec![];
     let Some(first) = line.points.first() else {
         return out;
     };
     out.push(first.clone());
-    for (a, b) in line.points.iter().zip(
-        line.points
-            .iter()
-            .skip(1)
-            .chain(line.closed.then_some(first)),
-    ) {
+    for (j, (a, b)) in line
+        .points
+        .iter()
+        .zip(
+            line.points
+                .iter()
+                .skip(1)
+                .chain(line.closed.then_some(first)),
+        )
+        .enumerate()
+    {
         let c = add(a.xy, a.handles[1]);
         let d = add(b.xy, b.handles[0]);
         let n = if c == a.xy && d == b.xy {
@@ -355,6 +363,7 @@ pub fn flatten(line: &Line) -> Vec<Point> {
         };
         for i in 1..=n {
             let t = i as f64 / n as f64;
+            visit(j, t);
             let e = mix(c, d, t);
             let mut p = point(
                 mix(mix(mix(a.xy, c, t), e, t), mix(e, mix(d, b.xy, t), t), t),
@@ -465,11 +474,51 @@ pub fn pixel(lines: &[Line], p: XY) -> Pixel {
 }
 
 pub fn raster(lines: &[Line], w: u32, h: u32) -> Vec<Pixel> {
+    raster_colors(lines, w, h, &[])
+}
+pub fn raster_layer(layer: &Layer, f: &Frame, w: u32, h: u32) -> Vec<Pixel> {
+    let Content::Vector(lines) = &layer.content else {
+        return vec![];
+    };
+    let poses = crate::placement::point_poses(f, layer);
+    let mut lines = lines.clone();
+    for (p, pose) in lines.iter_mut().flat_map(|l| &mut l.points).zip(&poses) {
+        p.xy = [pose.offset[0], pose.offset[1]];
+        p.width *= pose.scale;
+        p.density *= pose.alpha;
+    }
+    raster_colors(&lines, w, h, &poses)
+}
+fn raster_colors(
+    lines: &[Line],
+    w: u32,
+    h: u32,
+    mut poses: &[crate::placement::CopyPose],
+) -> Vec<Pixel> {
     let mut out = vec![[0; 4]; w as usize * h as usize];
+    let mut colors = if poses.is_empty() {
+        vec![]
+    } else {
+        vec![[0; 4]; out.len()]
+    };
     let mut mask = vec![0f32; out.len()];
     let mut touched = Vec::new();
     for l in silhouettes(lines).iter() {
-        let path = flatten(l);
+        let mut shades = vec![];
+        let path = if poses.is_empty() || l.points.is_empty() {
+            flatten(l)
+        } else {
+            let (group, rest) = poses.split_at(l.points.len());
+            poses = rest;
+            let color = |i: usize| group[i % group.len()].color.unwrap();
+            shades.push(color(0));
+            let path = flatten_with(l, |j, t| {
+                let (a, b) = (color(j), color(j + 1));
+                shades.push(std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t));
+            });
+            shades.resize(path.len(), color(0));
+            path
+        };
         if path.is_empty() {
             continue;
         }
@@ -512,7 +561,7 @@ pub fn raster(lines: &[Line], w: u32, h: u32) -> Vec<Pixel> {
         if l.style.cut || l.ink.color[3] == 0 {
             continue;
         }
-        for s in path.windows(2) {
+        for (j, s) in path.windows(2).enumerate() {
             let [a, b] = s[0].xy;
             let [c, d] = s[1].xy;
             let r = s[0].width.max(s[1].width) * 0.75 + 1.;
@@ -535,13 +584,29 @@ pub fn raster(lines: &[Line], w: u32, h: u32) -> Vec<Pixel> {
                         if mask[i] == 0. {
                             touched.push(i)
                         }
+                        if !shades.is_empty() {
+                            let t = projection([x as f64 + 0.5, y as f64 + 0.5], s[0].xy, s[1].xy)
+                                .clamp(0., 1.);
+                            colors[i] = std::array::from_fn(|k| {
+                                ((shades[j][k] * (1. - t) + shades[j + 1][k] * t) * 255.).round()
+                                    as u8
+                            });
+                        }
                         mask[i] = k;
                     }
                 }
             }
         }
         for i in touched.drain(..) {
-            over(&mut out[i], l.ink.color, mask[i] as f64);
+            over(
+                &mut out[i],
+                if shades.is_empty() {
+                    l.ink.color
+                } else {
+                    colors[i]
+                },
+                mask[i] as f64,
+            );
             mask[i] = 0.;
         }
     }

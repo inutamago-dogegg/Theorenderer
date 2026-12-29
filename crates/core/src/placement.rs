@@ -40,6 +40,65 @@ pub fn fixes(f: &Frame, node: Id) -> BTreeMap<i64, Id> {
         })
         .collect()
 }
+pub fn point_poses(f: &Frame, layer: &crate::Layer) -> Vec<CopyPose> {
+    let crate::Content::Vector(lines) = &layer.content else {
+        return vec![];
+    };
+    let changes = fixes(f, layer.uid());
+    lines
+        .iter()
+        .flat_map(|line| line.points.iter().map(move |p| (p, line.ink.color)))
+        .enumerate()
+        .map(|(i, (p, c))| {
+            let slot = i as i64;
+            let mut pose = adjusted(
+                f,
+                changes.get(&slot).copied(),
+                slot,
+                [p.xy[0], p.xy[1], 0.],
+                0.,
+            );
+            pose.color.get_or_insert(c.map(|v| f64::from(v) / 255.));
+            pose
+        })
+        .collect()
+}
+fn adjusted(
+    f: &Frame,
+    fix: Option<Id>,
+    slot: i64,
+    mut offset: [f64; 3],
+    mut angle: f64,
+) -> CopyPose {
+    let mut color = None;
+
+    let (mut scale, mut alpha, mut delay) = (1., 1., 0.);
+    if let Some(id) = fix {
+        let sample = |k: &str| f.point_values.get(&id.at(k)).or_else(|| value(f, id, k));
+        let n = |k: &str| sample(k).and_then(|v| v.number().ok()).unwrap_or_default();
+        angle += n("copyTurn").to_radians();
+        scale = (n("copyScale") / 100.).clamp(0., 10.);
+        alpha = (n("copyAlpha") / 100.).clamp(0., 1.);
+        delay = number(f, id, "copyDelay");
+        for (v, k) in offset.iter_mut().zip(["shiftX", "shiftY", "lift"]) {
+            *v += n(k)
+        }
+        if value(f, id, "tinted") == Some(&Value::Bool(true))
+            && let Some(Value::Color(c)) = sample("color")
+        {
+            color = Some(*c)
+        }
+    }
+    CopyPose {
+        slot,
+        offset,
+        angle,
+        scale,
+        alpha,
+        delay,
+        color,
+    }
+}
 pub fn poses(f: &Frame, node: Id) -> Vec<CopyPose> {
     let count = number(f, node, "copies").round().clamp(1., 10000.) as i64;
     layout_poses(f, node, count, None)
@@ -132,7 +191,7 @@ fn layout_poses(f: &Frame, node: Id, count: i64, min_step: Option<f64>) -> Vec<C
                 z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
                 (z ^ (z >> 31)) as f64 / u64::MAX as f64
             };
-            let mut offset = if let Some((shape, areas, total, height, radius)) = &surface {
+            let offset = if let Some((shape, areas, total, height, radius)) = &surface {
                 let pick = random() * total;
                 let i = areas
                     .partition_point(|area| *area < pick)
@@ -147,32 +206,13 @@ fn layout_poses(f: &Frame, node: Id, count: i64, min_step: Option<f64>) -> Vec<C
                 let mut jitter = || (random() - 0.5) * 2. * spread;
                 [x + jitter(), y + jitter(), 0.]
             };
-            let mut color = None;
-            let mut angle = turn + if follow { a } else { 0. };
-            let (mut scale, mut alpha, mut delay) = (1., 1., 0.);
-            if let Some(&id) = changes.get(&slot) {
-                angle += number(f, id, "copyTurn").to_radians();
-                scale = (number(f, id, "copyScale") / 100.).clamp(0., 10.);
-                alpha = (number(f, id, "copyAlpha") / 100.).clamp(0., 1.);
-                delay = number(f, id, "copyDelay");
-                for (v, k) in offset.iter_mut().zip(["shiftX", "shiftY", "lift"]) {
-                    *v += number(f, id, k)
-                }
-                if value(f, id, "tinted") == Some(&Value::Bool(true))
-                    && let Some(Value::Color(c)) = value(f, id, "color")
-                {
-                    color = Some(*c)
-                }
-            }
-            CopyPose {
+            adjusted(
+                f,
+                changes.get(&slot).copied(),
                 slot,
                 offset,
-                angle,
-                scale,
-                alpha,
-                delay,
-                color,
-            }
+                turn + if follow { a } else { 0. },
+            )
         })
         .collect()
 }
