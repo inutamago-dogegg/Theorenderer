@@ -2187,7 +2187,7 @@ fn references_shelf_text() {
     let dir = root();
     let first = "朝の空は白い。雲が漂う\n".repeat(60);
     let later = "昼の空は青い。風が吹く\n".repeat(60);
-    let long = first.clone() + &later + &"夜の空。\n".repeat(100_000);
+    let long = first.clone() + &later + &"夜の空。\n".repeat(80_000) + "鐘が鳴る。";
     let (sjis, _, _) = encoding_rs::SHIFT_JIS.encode("砂浜に足跡が残る。");
     for (i, (name, ext, bytes)) in [
         ("走り書き", "md", "# 水面に月が映る。".as_bytes()),
@@ -2251,6 +2251,21 @@ fn references_shelf_text() {
         h.run_steps(5);
     }
     h.get_by_label(later.trim_end());
+    // 終わりへ一度に送る。
+    for _ in 0..4000 {
+        if h.query_by_label_contains("鐘が鳴る。").is_some() {
+            break;
+        }
+        h.event(Event::MouseWheel {
+            unit: MouseWheelUnit::Point,
+            phase: TouchPhase::Move,
+            source: MouseWheelSource::Wheel,
+            delta: vec2(0., -1e7),
+            modifiers: Modifiers::NONE,
+        });
+        h.step();
+    }
+    h.get_by_label_contains("鐘が鳴る。");
     open(&mut h, "結末");
     assert!(h.query_by_label("最後の羽音").is_none());
     assert!(h.query_by_label("鳥が戻ってくる。").is_none());

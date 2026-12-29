@@ -85,8 +85,10 @@ impl Text {
         ui.skip_ahead_auto_ids(start);
         let mut i = start;
         let limit = self.ends.len() + 2;
+        let began = Instant::now();
         while i < self.chunks.len() && ui.next_widget_position().y < clip.bottom() {
-            if i == limit {
+            // 終わりへ一度に送っても、一コマを長く止めずに追い付く。
+            if i >= limit && began.elapsed() > Duration::from_millis(8) {
                 ui.ctx().request_repaint();
                 break;
             }
@@ -96,11 +98,13 @@ impl Text {
             }
             i += 1;
         }
-        if i < self.ends.len() {
-            ui.add_space(self.ends.last().unwrap() - (ui.next_widget_position().y - top));
-        } else if i < self.chunks.len() {
-            // 下端まで送ったときに、次の塊が表示域に入れるだけの余地を残す。
-            ui.add_space(24.);
+        // まだ組んでいない分は、組んだ所の文字の詰まり方から高さを見積もる。
+        let done = self.ends.len();
+        if let Some(&height) = self.ends.last() {
+            let bytes = |list: &[String]| list.iter().map(|s| s.len() + 1).sum::<usize>() as f32;
+            let (read, rest) = self.chunks.split_at(done);
+            let total = height * (1. + bytes(rest) / bytes(read));
+            ui.add_space((total - (ui.next_widget_position().y - top)).max(0.));
         }
         #[cfg(test)]
         self.first.get_or_insert(self.ends.len());
