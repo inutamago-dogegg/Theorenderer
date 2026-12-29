@@ -201,7 +201,7 @@ impl Doc {
         let pointer = ui.input(|i| i.pointer.hover_pos());
         let hit = ui.interact(
             r,
-            ui.id().with("floating-reference"),
+            ui.scope_id().with("floating-reference"),
             Sense::click_and_drag(),
         );
         if hit.drag_started()

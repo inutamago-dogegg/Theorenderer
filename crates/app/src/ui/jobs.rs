@@ -35,6 +35,7 @@ pub(super) enum Import {
         group: Option<u64>,
         ready: mpsc::Receiver<theo_core::psd::Prepared>,
     },
+    Motion(theo_core::Id, f64, bool),
     Place(ImportAction, Pos2),
     Assign(Vec<theo_core::Addr>),
 }
@@ -112,6 +113,7 @@ impl Doc {
             .with("type", Value::Choice(kind.into()))
             .with("source", Value::Text(path.to_string_lossy().into_owned()))
             .with("name", Value::Text(name.clone()));
+        let motion = matches!(&action, Import::Motion(..));
         self.enqueue(
             &format!("「{name}」の取り込み"),
             Some(action),
@@ -126,6 +128,7 @@ impl Doc {
                 }
                 let op = task.finish().map_err(|e| e.to_string())?;
                 if kind == "glb"
+                    && !motion
                     && let Op::Imported(_, file) = &op
                 {
                     scene::validate_glb(file)?;
@@ -227,6 +230,10 @@ impl Doc {
                         match action {
                             Import::Sequence(_) => unreachable!(),
                             Import::Psd { .. } => unreachable!(),
+                            Import::Motion(target, time, above) => {
+                                motion::bands::imported(self, target, time, above, ops.remove(0));
+                                continue;
+                            }
                             Import::Model => {
                                 scene::place_model(self, ops);
                                 continue;

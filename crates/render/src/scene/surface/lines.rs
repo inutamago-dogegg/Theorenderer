@@ -596,7 +596,13 @@ impl Pose {
         }
         let left = knots(last).take_while(|&i| i < k).last().unwrap_or(k);
         let right = knots(last).find(|&i| i > k).unwrap_or(k);
-        for i in left..=right {
+        for (i, p) in line
+            .points
+            .iter_mut()
+            .enumerate()
+            .take(right + 1)
+            .skip(left)
+        {
             let span = if i < k { k - left } else { right - k };
             let t = i.abs_diff(k) as f32 / span.max(1) as f32;
             let u = 1. - t;
@@ -607,7 +613,6 @@ impl Pose {
                 _ => continue,
             };
             if factor > 0. {
-                let p = &mut line.points[i];
                 *p = self.slide(*p, Vec2::from(delta) * factor).ok_or_else(bad)?;
             }
         }

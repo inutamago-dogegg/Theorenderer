@@ -493,7 +493,7 @@ fn drawing_images() {
     }
 }
 
-fn save_for_reopen(h: &mut H) {
+pub(super) fn save_for_reopen(h: &mut H) {
     h.state_mut().doc.as_mut().unwrap().write(Mode::Save);
     idle(h);
     let d = doc(h);

@@ -2,6 +2,7 @@ use super::*;
 use crate::ui::widgets::Choices as _;
 use registry::Row;
 use theo_core::{Addr, Curve, Key as Point, Kind, Op, Time, Value, fields::lookup};
+pub(super) mod bands;
 mod path;
 pub(super) use path::layer_point;
 mod beats;
@@ -13,6 +14,7 @@ pub(super) use tracks::{add_motion, additions};
 #[derive(Default)]
 pub struct State {
     fixed: fixed::State,
+    bands: bands::State,
     pub open: bool,
     auto: bool,
     #[cfg(test)]
@@ -45,6 +47,9 @@ struct PosePreview {
 
 pub(super) fn pose(d: &Doc) -> Option<&Project> {
     if let Some(p) = fixed::preview(d) {
+        return Some(p);
+    }
+    if let Some(p) = bands::preview(d) {
         return Some(p);
     }
     let m = &d.state.motion;
@@ -159,6 +164,7 @@ pub(super) fn keyboard(d: &mut Doc, id: &str) {
 pub(super) fn tick(d: &mut Doc, ui: &Ui) {
     fixed::sync_time(d);
     fixed::poll(d, ui);
+    bands::tick(d, ui);
     if d.state.motion.pose.is_some() && pose(d).is_none() {
         d.state.motion.pose = None;
         d.refresh = true;
@@ -393,6 +399,11 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
         220.
     } else {
         168.
+    };
+    let height = if d.state.motion.graph == 0 && bands::prepare(d).is_some() {
+        height + 48.
+    } else {
+        height
     };
     Panel::bottom("motion")
         .resizable(false)

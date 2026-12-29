@@ -139,7 +139,7 @@ fn transparent_sequence_gap_retime_repaint_save_and_export() {
     assert_eq!(edited[(24 * 64 + 32) * 4 + 3], 0);
     assert_eq!(last, render.frame(d.editor.project(), 5. / fps).unwrap());
     assert_eq!(image::open(b).unwrap().into_rgba8().get_pixel(4, 4)[3], 255);
-    idle(&mut h);
+    drawing::save_for_reopen(&mut h);
     let dir = path.join("動く絵");
     let saved = storage::open(&dir).unwrap();
     assert_eq!(edited, render.frame(&saved, 4. / fps).unwrap());

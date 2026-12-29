@@ -31,10 +31,10 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, id: Obj) {
             header.header_response.scroll_to_me(None);
         }
     }
-    if info.clips.is_empty() {
+    if crate::ui::motion::bands::list(d, ui, id) || info.clips.is_empty() {
         return;
     }
-    let p = d.displayed();
+    let p = d.editor.project();
     let Ok(item) = p.item(id) else { return };
     let read = |k: &str, fallback: f64| {
         item.values
@@ -46,6 +46,43 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui, id: Obj) {
     let hold = read("motionHold", -1.);
     let now = p.workspace.time;
     let start = read("motionStart", 0.);
+    // 合成の上限を越えるモデルでも、元の単独再生を選べるようにする。
+    if crate::ui::motion::bands::prepare(d).is_none() {
+        let mut chosen = None;
+        let mut rows = |ui: &mut Ui| {
+            for (i, (name, _)) in info.clips.iter().enumerate() {
+                if ui
+                    .add(Button::selectable(i == clip, name.as_str()).wrap())
+                    .clicked()
+                {
+                    chosen = Some(i);
+                }
+            }
+        };
+        if info.clips.len() <= 3 {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("動き");
+                rows(ui);
+            });
+        } else {
+            ComboBox::from_id_salt(("motion", id))
+                .width(ui.available_width())
+                .wrap()
+                .selected_text(info.clips.get(clip).map_or("動きを選ぶ", |c| c.0.as_str()))
+                .show_ui(ui, rows);
+        }
+        if let Some(i) = chosen {
+            d.apply_ops(vec![
+                Op::Set(id.at("motionClip"), Value::Number(i as f64)),
+                Op::Set(id.at("motionStart"), Value::Number(now)),
+                Op::Set(id.at("motionHold"), Value::Number(-1.)),
+            ]);
+            if !d.state.playing {
+                crate::ui::motion::play(d)
+            }
+            return;
+        }
+    }
     let ops = controls(ui, &info.clips, id, clip, hold, now, start);
     if let Some((_, end)) = info.clips.get(clip)
         && *end > 0.
@@ -88,35 +125,6 @@ fn controls(
     let end = current.map_or(0., |c| f64::from(c.1));
     let elapsed = if hold >= 0. { hold } else { now - start }.clamp(0., end);
     ui.spacing_mut().item_spacing.y = 3.;
-    let mut choose = |ui: &mut Ui| {
-        for (i, (title, _)) in clips.iter().enumerate() {
-            ui.push_id(i, |ui| {
-                if ui
-                    .add(Button::selectable(i == clip, title.as_str()).wrap())
-                    .clicked()
-                    && i != clip
-                {
-                    ops = vec![
-                        set("motionClip", i as f64),
-                        set("motionStart", now),
-                        set("motionHold", -1.),
-                    ];
-                }
-            });
-        }
-    };
-    if clips.len() <= 3 {
-        ui.horizontal_wrapped(|ui| {
-            ui.label("動き");
-            choose(ui);
-        });
-    } else {
-        ComboBox::from_id_salt(("motion", id))
-            .width(ui.available_width())
-            .wrap()
-            .selected_text(current.map_or("動きを選ぶ", |c| c.0.as_str()))
-            .show_ui(ui, choose);
-    }
     if current.is_none() || end <= 0. {
         return ops;
     }
