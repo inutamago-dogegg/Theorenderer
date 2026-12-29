@@ -390,8 +390,10 @@ impl State {
 pub(super) struct State {
     song: song::Listening,
     background: Option<song::Background>,
-    /// 右の欄で曲を開いている最後のコマ。
     opening: Option<std::time::Instant>,
+    /// 落とした物を読めるか、まだ調べている。
+    checking: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// 右の欄で曲を開いている最後のコマ。
     beside: Option<u64>,
     song_lengths: std::collections::BTreeMap<String, f64>,
     shelf_drafts: std::collections::BTreeMap<String, Draft>,

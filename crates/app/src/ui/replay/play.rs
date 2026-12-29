@@ -231,7 +231,8 @@ impl Bench {
                 || d.refresh
                 || d.texture.is_none()
                 || !d.rect.is_positive()
-                || !d.thumbs.settled(d.revision)
+                // 縮小図は、レイヤーの欄が見えている時だけ作られる。
+                || !(d.thumbs.settled(d.revision) || self.setup.elapsed().as_secs() > 5)
             {
                 return false;
             }

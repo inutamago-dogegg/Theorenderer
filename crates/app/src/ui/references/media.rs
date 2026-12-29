@@ -78,9 +78,13 @@ fn import(d: &mut Doc, path: PathBuf) {
                 "image"
             };
             let kind = input.kind();
+            let checking = d.state.references.checking.clone();
+            checking.store(true, Relaxed);
             d.state.references.pending.push_back(thread::spawn(move || {
                 // 読めない物を一覧に残さず、どのファイルかと次にできることを返す。
-                if let Err(e) = readable(&path, kind.as_ref()) {
+                let result = readable(&path, kind.as_ref());
+                checking.store(false, Relaxed);
+                if let Err(e) = result {
                     return Ok(Loaded::Refused(incoming::refused(&path, kind, Some(&e))));
                 }
                 let name = incoming::file_name(&path);
@@ -434,8 +438,10 @@ pub(super) fn poll(d: &mut Doc, ui: &Ui) {
         ui.ctx().request_repaint_after(Duration::from_millis(50))
     }
     if !s.pending.front().is_some_and(|j| j.is_finished()) {
-        if s.opening
-            .is_some_and(|at| at.elapsed() > Duration::from_millis(600))
+        // 読めないと分かる前に欄を開くと、失敗しただけで作業の欄が変わってしまう。
+        if !s.checking.load(Relaxed)
+            && s.opening
+                .is_some_and(|at| at.elapsed() > Duration::from_millis(600))
         {
             s.opening = None;
             d.show_pane(tab());
