@@ -70,15 +70,15 @@ pub(super) fn place(d: &mut Doc, input: incoming::Input, _: Pos2) {
                 d.error = "写真を開けません。PNGかJPEGを選んでください。".into();
                 return;
             };
-            d.apply_ops(vec![Op::Layer(
-                Box::new(picture(layer, id, size, dim)),
-                index + 1,
-            )]);
+            d.apply_ops(p.drawing_ops(picture(layer, id, size, dim), index + 1));
             d.draw_tool("選択");
         }
         incoming::Input::Image(img) => {
             let root = d.path.clone();
             let id = p.next_id(Kind::Asset);
+            let [width, height] = img.resolution();
+            let dim = (width as u32, height as u32);
+            let placement = p.drawing_ops(picture(layer, id, size, dim), index + 1);
             d.draw_tool("選択");
             d.start_job("写真の貼り付け", move |_| {
                 static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -87,8 +87,6 @@ pub(super) fn place(d: &mut Doc, input: incoming::Input, _: Pos2) {
                     std::process::id(),
                     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
                 ));
-                let [width, height] = img.resolution();
-                let dim = (width as u32, height as u32);
                 let rgba: Vec<_> = img
                     .pixels()
                     .iter()
@@ -101,10 +99,9 @@ pub(super) fn place(d: &mut Doc, input: incoming::Input, _: Pos2) {
                     .with("name", Value::Text("貼り付けた写真.png".into()));
                 let op = storage::import_asset(&root, &path, item).and_then(|task| task.finish());
                 let _ = std::fs::remove_file(path);
-                Ok(vec![
-                    op.map_err(|_| error.to_owned())?,
-                    Op::Layer(Box::new(picture(layer, id, size, dim)), index + 1),
-                ])
+                let mut ops = vec![op.map_err(|_| error.to_owned())?];
+                ops.extend(placement);
+                Ok(ops)
             });
         }
         _ => {}
@@ -318,7 +315,7 @@ impl Doc {
             }
             layer.values.insert("text".into(), Value::Text(draft));
             let index = index.min(p.layers().len());
-            self.apply_ops(vec![Op::Layer(Box::new(layer), index)]);
+            self.apply_ops(p.drawing_ops(layer, index));
         } else if let Some(target) = p.layers().iter().find(|l| l.id == id)
             && draft != string(&target.values, "text")
         {

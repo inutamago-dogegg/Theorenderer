@@ -89,8 +89,10 @@ impl Editor {
         if !self.project.layers[layer].visible {
             return Err("非表示のレイヤーです。表示してから描いてください。");
         }
-        if self.project.layers[layer].fixed || self.project.layers[layer].content != Content::Raster
-        {
+        let from_vector = matches!(&selected.content, Content::Vector(v) if v.is_empty())
+            && !self.project.workspace.brush.erase
+            && self.project.reusable_drawing(layer);
+        if selected.fixed || (selected.content != Content::Raster && !from_vector) {
             return Err(LOCKED);
         }
         let mut brush = self.project.workspace.brush.clone();
@@ -102,7 +104,11 @@ impl Editor {
         {
             return Err("ブラシの太さか描画位置を確認してください。");
         }
+        if from_vector {
+            self.project.layers[layer].content = Content::Raster;
+        }
         self.active = Some(Stroke {
+            from_vector,
             grid,
             layer,
             brush,
@@ -493,6 +499,31 @@ impl Editor {
             return 0;
         };
         let count = s.before.len();
+        if s.from_vector {
+            let layer = &mut self.project.layers[s.layer];
+            let tiles = std::mem::take(&mut layer.tiles);
+            layer.content = Content::Vector(vec![]);
+            if cancel || !tiles.values().any(|t| t.iter().any(|p| p[3] != 0)) {
+                return 0;
+            }
+            let id = self.project.next_id(Kind::Layer);
+            let raster = Layer::screen(
+                id.1,
+                self.project.layers[s.layer].stage,
+                String::new(),
+                Content::Raster,
+            );
+            let mut ops = self.project.drawing_ops(raster, s.layer + 1);
+            ops.push(Op::PatchTiles(id, tiles));
+            if self.manual(ops).is_err() {
+                return 0;
+            }
+            let colors = &mut self.project.workspace.colors;
+            colors.retain(|c| *c != s.brush.color);
+            colors.insert(0, s.brush.color);
+            colors.truncate(6);
+            return count;
+        }
         if count > 0 {
             let id = self.project.layers[s.layer].uid();
             let mut change = Change::Paint(id, s.before, self.project.revision);
