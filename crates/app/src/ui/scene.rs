@@ -248,7 +248,7 @@ fn insert_with(d: &mut Doc, mut item: Item, replace: Option<Obj>, mut ops: Vec<O
         ops.push(Op::Set(s.at("camera"), Value::Ref(Some(cam))));
     }
     if id.0 == Kind::Object {
-        let at = d.state.scene.picture.as_ref().map_or(Vec3::ZERO, |pic| {
+        let mut at = d.state.scene.picture.as_ref().map_or(Vec3::ZERO, |pic| {
             if d.state.scene.side {
                 d.state
                     .scene
@@ -258,6 +258,15 @@ fn insert_with(d: &mut Doc, mut item: Item, replace: Option<Obj>, mut ops: Vec<O
                 pic.cam.transform_point3(Vec3::NEG_Z * 6.)
             }
         });
+        if let Some(up) = selected(d).last().and_then(|&child| parent(p, child))
+            && !item.values.contains_key("parent")
+        {
+            let mut cache = Default::default();
+            if let Ok(f) = theo_core::evaluate(p, s, p.workspace.time.into(), &mut cache) {
+                at = world(f, up).inverse().transform_point3(at);
+            }
+            item.values.insert("parent".into(), Value::Ref(Some(up)));
+        }
         for (k, x) in POS.into_iter().zip(at.to_array()) {
             item.values
                 .entry(k.into())
@@ -560,6 +569,9 @@ pub(super) enum Audition {
 }
 #[derive(Default)]
 pub struct State {
+    pub(super) open_add: bool,
+    pub(super) reveal: Option<&'static str>,
+    pub(super) sections: std::collections::BTreeSet<String>,
     panel: usize,
     pub(super) previous: Vec<Obj>,
     // 新しい3Dの層と、筆に戻る先。切り抜きの土台とは限らない。
@@ -589,6 +601,11 @@ pub struct State {
     picture: Option<Picture>,
 }
 impl State {
+    pub(super) fn reveal_section(&mut self, title: &'static str) {
+        self.panel = 0;
+        self.sections.insert(title.to_owned());
+        self.reveal = Some(title);
+    }
     #[cfg(test)]
     pub(super) fn coast_ball(&self, rect: Rect) -> Pos2 {
         project(
@@ -599,6 +616,7 @@ impl State {
     }
     pub(super) fn save_view(&self, layout: &mut serde_json::Value) {
         layout["sceneView"] = serde_json::json!({
+            "sections":self.sections,
             "side":self.side,
             "orbit":self.orbit.map(|m|m.to_cols_array()),
             "focus":self.focus.map(|v|v.to_array()),
@@ -608,6 +626,7 @@ impl State {
     }
     pub(super) fn load_view(&mut self, layout: &serde_json::Value) {
         let view = &layout["sceneView"];
+        self.sections = serde_json::from_value(view["sections"].clone()).unwrap_or_default();
         self.side = view["side"].as_bool().unwrap_or(false);
         self.previous = serde_json::from_value(view["previous"].clone()).unwrap_or_default();
         self.resume_drawing =
@@ -755,62 +774,80 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                         d.apply_ops(vec![Op::Set(stage.at("camera"), Value::Ref(Some(*id)))])
                     }
                 }
-                if id.0 == Kind::Object {
-                    ui.scope(|ui| motion::panel(d, ui, *id));
-                }
             }
             ui.spacing_mut().item_spacing.y = 2.;
             ui.spacing_mut().item_spacing.x = 4.;
             ui.spacing_mut().button_padding.x = 3.;
             let mut rows = d.rows();
-            rows.sort_by_key(|row| match row.field.name {
-                "name" => 0,
-                key => [POS, ROT, SCALE]
-                    .iter()
-                    .flatten()
-                    .position(|&k| k == key)
-                    .map_or(10, |i| i + 1),
-            });
-            let mut section = "";
-            for row in rows {
-                if row.field.name == "name" && ids.len() == 1 {
-                    continue;
+            if ids.iter().all(|id| id.0 == Kind::Object) {
+                rows.retain(|r| {
+                    !matches!(
+                        r.field.name,
+                        "shape"
+                            | "part"
+                            | "model"
+                            | "motionClip"
+                            | "motionStart"
+                            | "motionHold"
+                            | "parent"
+                            | "fixed"
+                            | "visible"
+                    ) && (r.field.name != "name" || ids.len() != 1)
+                });
+                d.object_fields(ui, &rows, &REG);
+                if let [id] = ids.as_slice() {
+                    ui.scope(|ui| motion::panel(d, ui, *id));
                 }
-                if !matches!(
-                    row.field.name,
-                    "shape"
-                        | "part"
-                        | "model"
-                        | "motionClip"
-                        | "motionStart"
-                        | "motionHold"
-                        | "parent"
-                        | "fixed"
-                        | "visible"
-                        | "dark"
-                        | "bright"
-                        | "duotone"
-                ) {
-                    let heading = if POS.contains(&row.field.name) {
-                        "位置"
-                    } else if ROT.contains(&row.field.name) {
-                        "向き"
-                    } else if SCALE.contains(&row.field.name) {
-                        "大きさ"
-                    } else {
-                        "その他"
-                    };
-                    if heading != section {
-                        if !section.is_empty() {
-                            ui.separator();
-                        }
-                        ui.strong(heading);
-                        section = heading;
+            } else {
+                rows.sort_by_key(|row| match row.field.name {
+                    "name" => 0,
+                    key => [POS, ROT, SCALE]
+                        .iter()
+                        .flatten()
+                        .position(|&k| k == key)
+                        .map_or(10, |i| i + 1),
+                });
+                let mut section = "";
+                for row in rows {
+                    if row.field.name == "name" && ids.len() == 1 {
+                        continue;
                     }
-                    if matches!(row.field.name, "projection" | "type" | "color") {
-                        look::fields(d, ui, &ids, &[row.field.name])
-                    } else {
-                        d.show_row(ui, &row, &REG)
+                    if !matches!(
+                        row.field.name,
+                        "shape"
+                            | "part"
+                            | "model"
+                            | "motionClip"
+                            | "motionStart"
+                            | "motionHold"
+                            | "parent"
+                            | "fixed"
+                            | "visible"
+                            | "dark"
+                            | "bright"
+                            | "duotone"
+                    ) {
+                        let heading = if POS.contains(&row.field.name) {
+                            "位置"
+                        } else if ROT.contains(&row.field.name) {
+                            "向き"
+                        } else if SCALE.contains(&row.field.name) {
+                            "大きさ"
+                        } else {
+                            "その他"
+                        };
+                        if heading != section {
+                            if !section.is_empty() {
+                                ui.separator();
+                            }
+                            ui.strong(heading);
+                            section = heading;
+                        }
+                        if matches!(row.field.name, "projection" | "type" | "color") {
+                            look::fields(d, ui, &ids, &[row.field.name])
+                        } else {
+                            d.show_row(ui, &row, &REG)
+                        }
                     }
                 }
             }
@@ -1053,76 +1090,74 @@ pub(super) fn tree(d: &mut Doc, ui: &mut Ui, row_h: f32, layer_id: u64) {
         });
         r.on_hover_text(title);
     }
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.;
-        ui.menu_button("＋", |ui| menu(d, ui, None))
-            .response
-            .accessible_name("物を追加")
-            .on_hover_text("物を追加");
-        for (title, key, enabled) in [
-            ("組にする", "group", can_group && ids.len() >= 2),
-            ("複製", "duplicate", !ids.is_empty()),
-            ("削除", "delete", !ids.is_empty()),
-        ] {
-            let (rect, button) = ui.allocate_exact_size(
-                vec2(27., 26.),
-                if enabled {
-                    Sense::click()
-                } else {
-                    Sense::hover()
-                },
-            );
-            button
-                .widget_info(|| WidgetInfo::labeled(Role::Button, enabled, format!("物を{title}")));
-            let c = rect.center();
-            let pen = Stroke::new(
-                1.5,
-                if enabled {
-                    DARK
-                } else {
-                    Color32::from_gray(157)
-                },
-            );
-            let painter = ui.painter();
-            if button.hovered() {
-                painter.rect_filled(rect, 3., PAPER);
-            }
-            let outline = |offset: Vec2, size: Vec2| {
-                painter.rect_stroke(
-                    Rect::from_center_size(c + offset, size),
-                    1.,
-                    pen,
-                    StrokeKind::Inside,
-                );
+}
+
+pub(super) fn object_menu(d: &mut Doc, ui: &mut Ui) {
+    ui.menu_button("物を追加", |ui| menu(d, ui, None));
+}
+pub(super) fn object_actions(d: &mut Doc, ui: &mut Ui) {
+    let ids = roots(d);
+    let can_group = ids.iter().all(|x| x.0 == Kind::Object);
+    for (title, key, enabled) in [
+        ("組にする", "group", can_group && ids.len() >= 2),
+        ("複製", "duplicate", !ids.is_empty()),
+        ("削除", "delete", !ids.is_empty()),
+    ] {
+        if key != "group" {
+            let icon = if key == "duplicate" {
+                doc::layers::Icon::Duplicate
+            } else {
+                doc::layers::Icon::Trash
             };
-            match key {
-                "delete" => {
-                    outline(vec2(0., 2.), vec2(11., 12.));
-                    painter.line_segment([c + vec2(-7., -5.), c + vec2(7., -5.)], pen);
-                    painter.line_segment([c + vec2(-2., -7.), c + vec2(2., -7.)], pen);
-                }
-                "duplicate" => {
-                    outline(vec2(-2., -2.), Vec2::splat(11.));
-                    outline(vec2(2., 2.), Vec2::splat(11.));
-                }
-                _ => {
-                    outline(Vec2::ZERO, Vec2::splat(17.));
-                    outline(vec2(-3., -3.), Vec2::splat(5.));
-                    outline(vec2(3., 3.), Vec2::splat(5.));
-                }
-            }
-            if button
+            if doc::layers::icon(ui, icon, &format!("物を{title}"), enabled)
                 .on_hover_text(bindings::hint(ui.ctx(), title, key))
                 .clicked()
+                && enabled
             {
-                if key == "group" {
-                    group(d, false);
-                } else {
-                    copies(d, key == "delete");
-                }
+                copies(d, key == "delete");
             }
+            continue;
         }
-    });
+        let (rect, button) = ui.allocate_exact_size(
+            vec2(27., 26.),
+            if enabled {
+                Sense::click()
+            } else {
+                Sense::hover()
+            },
+        );
+        button.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, format!("物を{title}")));
+        let c = rect.center();
+        let pen = Stroke::new(
+            1.5,
+            if enabled {
+                DARK
+            } else {
+                Color32::from_gray(157)
+            },
+        );
+        let painter = ui.painter();
+        if button.hovered() {
+            painter.rect_filled(rect, 3., PAPER);
+        }
+        let outline = |offset: Vec2, size: Vec2| {
+            painter.rect_stroke(
+                Rect::from_center_size(c + offset, size),
+                1.,
+                pen,
+                StrokeKind::Inside,
+            );
+        };
+        outline(Vec2::ZERO, Vec2::splat(17.));
+        outline(vec2(-3., -3.), Vec2::splat(5.));
+        outline(vec2(3., 3.), Vec2::splat(5.));
+        if button
+            .on_hover_text(bindings::hint(ui.ctx(), title, key))
+            .clicked()
+        {
+            group(d, false);
+        }
+    }
 }
 fn menu(d: &mut Doc, ui: &mut Ui, old: Option<Obj>) {
     ui.set_width(268.);
@@ -1591,14 +1626,10 @@ pub(super) fn view_switch(d: &mut Doc, ui: &mut Ui) {
     }
 }
 pub(super) fn toolbar(d: &mut Doc, ui: &mut Ui) {
-    if d.state.scene.has_motion()
+    if (d.state.scene.has_motion() || d.state.compare.view.mode().active())
         && !d.state.motion.open
         && ui
-            .button(if d.state.playing {
-                "作品を止める"
-            } else {
-                "作品を再生"
-            })
+            .button(if d.state.playing { "停止" } else { "再生" })
             .clicked()
     {
         super::motion::play(d);
@@ -2245,6 +2276,9 @@ mod tests {
         assert_eq!(selected(&d), [inner]);
         choose(&mut d, child, false, true);
         assert_eq!(selected(&d), [child]);
+        let added = d.displayed().next_id(Kind::Object);
+        insert(&mut d, coast::catalog()[0].object(added, stage), None);
+        assert_eq!(parent(d.displayed(), added), Some(inner));
         escape(&mut d);
         assert_eq!(selected(&d), [inner]);
         escape(&mut d);
@@ -3125,7 +3159,25 @@ mod tests {
             wait(&mut h, |s| !s.doc.as_ref().unwrap().previewing());
         }
         assert_eq!(effect_order(h.state()), ["輪郭光", "モノクロ"]);
-        show(&mut h, "モノクロ", 1280.);
+        fn monochrome_eye(h: &Screen) -> egui_kittest::Node<'_> {
+            h.query_all_by_label("モノクロ")
+                .find(|n| {
+                    n.parent()
+                        .is_some_and(|row| row.query_by_label("外す").is_some())
+                })
+                .expect("重ねたモノクロの表示を切り替える")
+        }
+        fn show_eye(h: &mut Screen) {
+            monochrome_eye(h).scroll_to_me();
+            h.step();
+            settle(
+                h,
+                "モノクロ",
+                Rect::from_min_size(Pos2::ZERO, vec2(1280., 720.)),
+                |h| monochrome_eye(h).rect(),
+            );
+        }
+        show_eye(&mut h);
         let layered = output(h.state());
         assert!(layered != clean);
         // 押す矢印そのものを見える所へ送り、止まってから押す。
@@ -3148,8 +3200,8 @@ mod tests {
         assert_eq!(effect_order(h.state()), ["モノクロ", "輪郭光"]);
         let reordered = output(h.state());
         assert!(layered != reordered);
-        show(&mut h, "モノクロ", 1280.);
-        h.get_by_label("モノクロ").click();
+        show_eye(&mut h);
+        monochrome_eye(&h).click();
         h.step();
         let paused = output(h.state());
         assert!(paused != clean && paused != layered && paused != reordered);

@@ -282,7 +282,7 @@ impl Doc {
                 };
                 painter.rect_filled(thumb, 1, Color32::WHITE);
                 if matches!(l.content, theo_core::Content::Scene3D) {
-                    let c = thumb.center();
+                    let c = thumb.center() + vec2(6., 0.);
                     let top = c - vec2(0., 9.);
                     let left = c - vec2(8., 4.);
                     let right = c + vec2(8., -4.);
@@ -399,7 +399,7 @@ impl Doc {
                         }
                     }
                     ui.data_mut(|m| m.insert_temp(key, folded));
-                    let c = thumb.center() - vec2(13., 0.);
+                    let c = thumb.center() - vec2(11., 0.);
                     let points = if folded {
                         [vec2(-2., -4.), vec2(2., 0.), vec2(-2., 4.)]
                     } else {
@@ -509,16 +509,39 @@ impl Doc {
         });
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.;
-            let add = ui.menu_button("＋ 追加", |ui| self.layer_add_menu(ui));
+            let object = self.screen_id() == "scene" && !scene::selected(self).is_empty();
+            let add = ui.menu_button("＋ 追加", |ui| {
+                if object {
+                    scene::object_menu(self, ui);
+                }
+                self.layer_add_menu(ui);
+            });
+            if std::mem::take(&mut self.state.scene.open_add) {
+                Popup::open_id(ui.ctx(), Popup::default_response_id(&add.response));
+            }
             #[cfg(feature = "replay")]
             replay::mark("layer-add-menu", &add.response);
-            add.response.on_hover_text("レイヤーを追加");
-            ui.menu_button("…", |ui| self.layer_actions(ui))
-                .response
-                .on_hover_text("選んだレイヤーの操作");
-            self.reattach_button(ui);
-            if ui.available_width() >= 58. {
-                self.layer_shortcuts(ui);
+            add.response.on_hover_text(if object {
+                "物やレイヤーを追加"
+            } else {
+                "レイヤーを追加"
+            });
+            ui.menu_button("…", |ui| {
+                if object {
+                    self.reattach_button(ui);
+                    self.layer_shortcuts(ui);
+                }
+                self.layer_actions(ui)
+            })
+            .response
+            .on_hover_text("選んだレイヤーの操作");
+            if object {
+                scene::object_actions(self, ui);
+            } else {
+                self.reattach_button(ui);
+                if ui.available_width() >= 58. {
+                    self.layer_shortcuts(ui);
+                }
             }
         });
         #[cfg(test)]

@@ -22,6 +22,9 @@ enum Action {
     Reset,
     Pane(&'static Tab),
     Add,
+    Arrange,
+    ObjectMenu,
+    ObjectSection(&'static str),
     Delete,
     Toggle,
     Move(bool),
@@ -172,6 +175,36 @@ impl Studio {
                 add(CopyLayer, "選んだレイヤーを複製", "", "層 コピー");
             }
             add(Add, "レイヤーを追加", "", "新規 layer add");
+            add(
+                Arrange,
+                "並べる",
+                "",
+                "並べ方 一つだけ直す 形 列 間隔 曲線 格子 円",
+            );
+            if d.screen_id() == "scene" && !scene::selected(d).is_empty() {
+                add(
+                    ObjectMenu,
+                    "物を追加",
+                    "",
+                    "立体 3D 球 箱 平面 円柱 円錐 輪",
+                );
+            }
+            if !d.state.selection.is_empty()
+                && d.state
+                    .selection
+                    .iter()
+                    .all(|id| id.0 == theo_core::Kind::Object)
+                && matches!(d.screen_id(), "canvas" | "scene")
+            {
+                for (title, words) in [
+                    ("色", "明るい色 暗い色 枠の中を二色にする RGBA"),
+                    ("形の細部", "細部の量"),
+                    ("姿勢", "姿勢の控え"),
+                    ("その他", "物の設定"),
+                ] {
+                    add(ObjectSection(title), title, "", words);
+                }
+            }
             if layers.len() > 1 {
                 add(
                     Delete,
@@ -299,6 +332,16 @@ impl Studio {
                     Fit => d.fit_view(),
                     Reset => d.reset(),
                     Pane(tab) => d.show_pane(tab.clone()),
+                    Arrange => d.visit("nodes"),
+                    ObjectMenu => {
+                        d.show_pane(Tab::Layers);
+                        d.state.scene.open_add = true;
+                    }
+                    ObjectSection(title) => {
+                        d.show_pane(Tab::Settings);
+                        d.state.scene.reveal_section(title);
+                    }
+                    Add if d.screen_id() == "scene" => d.add_drawing_layer(false),
                     Add => d.add_layer(),
                     Delete => d.edit(Edit::Delete),
                     Toggle => d.toggle(d.editor.project().workspace.selected),

@@ -167,6 +167,64 @@ fn look_export_a_picture() {
     both(&mut h, "progress");
 }
 
+#[test]
+fn look_coast_object_and_light() {
+    let base = root();
+    let path = base.join("海辺と天窓");
+    let project = render::scene::coast::coast("海辺と天窓".into()).unwrap();
+    let sun = project.items(theo_core::Kind::Object)
+        .find(|i| matches!(i.values.get("name"), Some(theo_core::Value::Text(name)) if name == "朱色の太陽"))
+        .unwrap().id;
+    storage::Writer::new(path.clone())
+        .submit(&project, Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let state = p0::screen_state();
+    let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state.clone());
+    let mut app = Studio::new(base.join("config"), base, Some(state));
+    app.capture_location = true;
+    app.open(path);
+    let d = app.doc.as_mut().unwrap();
+    d.state.screen = Some("scene");
+    d.select([sun]);
+    let mut h = Harness::builder()
+        .renderer(gpu)
+        .with_theme(Theme::Light)
+        .with_context_setup(style)
+        .with_size(vec2(1280., 800.))
+        .build_ui_state(studio_ui, app);
+    h.step();
+    idle(&mut h);
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/scene");
+    fs::create_dir_all(&out).unwrap();
+    for (tab, stem) in [("配置", "coast"), ("光と空", "light"), ("材質", "surface")] {
+        h.get_by_label(tab).click();
+        h.step();
+        for (size, suffix) in [(vec2(1280., 800.), "1280"), (vec2(860., 600.), "820")] {
+            h.set_size(size);
+            h.hover_at(pos2(4., 4.));
+            h.step();
+            wait(&mut h, |s| {
+                s.doc
+                    .as_ref()
+                    .is_some_and(|d| d.rect.is_positive() && !d.previewing())
+            });
+            assert!(doc(&h).error.is_empty(), "{}", doc(&h).error);
+            let _ = h.run_ok();
+            assert!(
+                Rect::from_min_size(Pos2::ZERO, size).contains_rect(h.get_by_label(tab).rect())
+            );
+            assert_eq!(doc(&h).selection(), [sun]);
+            drain(&h);
+            h.render()
+                .unwrap()
+                .save(out.join(format!("{stem}-{suffix}.png")))
+                .unwrap();
+        }
+    }
+}
+
 fn picture() -> H {
     let base = root();
     let path = base.join("赤い帆");

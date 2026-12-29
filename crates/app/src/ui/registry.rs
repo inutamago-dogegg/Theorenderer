@@ -413,6 +413,13 @@ impl Doc {
         if self.state.motion.open {
             motion::prepare(&mut rows);
         }
+        if reg.sections.is_empty()
+            && !rows.is_empty()
+            && rows.iter().all(|r| r.field.kind == Kind::Object)
+        {
+            self.object_fields(ui, &rows, reg);
+            return;
+        }
         for &(kind, title, names) in &reg.sections {
             let mut section = rows
                 .iter()
@@ -438,6 +445,63 @@ impl Doc {
             }
         }
     }
+    pub(super) fn object_fields(&mut self, ui: &mut Ui, rows: &[Row], reg: &Registry) {
+        for (title, prefix) in [
+            ("位置", "position."),
+            ("回転", "rotation."),
+            ("大きさ", "scale."),
+        ] {
+            let mut axes = rows
+                .iter()
+                .filter(|r| r.field.name.starts_with(prefix))
+                .peekable();
+            if axes.peek().is_some() {
+                ui.strong(title);
+                for row in axes {
+                    self.show_row(ui, row, reg);
+                }
+            }
+        }
+        for title in ["色", "形の細部", "姿勢", "その他"] {
+            let mut section = rows
+                .iter()
+                .filter(|r| {
+                    let name = r.field.name;
+                    if scene::axis(name).is_some() {
+                        return false;
+                    }
+                    let group = match name {
+                        "bright" | "dark" | "duotone" | "color" => "色",
+                        "detail" => "形の細部",
+                        "motion.poses" => "姿勢",
+                        _ => "その他",
+                    };
+                    group == title
+                })
+                .peekable();
+            if section.peek().is_some() {
+                let open = self.state.scene.sections.contains(title);
+                let header = CollapsingHeader::new(title)
+                    .open(Some(open))
+                    .show(ui, |ui| {
+                        for row in section {
+                            self.show_row(ui, row, reg);
+                        }
+                    });
+                if self.state.scene.reveal == Some(title) {
+                    header.header_response.scroll_to_me(Some(Align::Min));
+                    self.state.scene.reveal = None;
+                }
+                if header.header_response.clicked() {
+                    if open {
+                        self.state.scene.sections.remove(title);
+                    } else {
+                        self.state.scene.sections.insert(title.to_owned());
+                    }
+                }
+            }
+        }
+    }
     pub(super) fn show_row(&mut self, ui: &mut Ui, row: &Row, reg: &Registry) {
         ui.push_id((&row.ids, row.field.name), |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -448,7 +512,16 @@ impl Doc {
                 };
                 let label = if let Some((letter, color)) = axis {
                     ui.add_sized([14., 21.], Label::new(RichText::new(letter).color(color)));
-                    ui.add_sized([62., 21.], Label::new(row.field.label)).id
+                    // 軸名は数値欄が読み上げる。表示用の文字を別の項目にしない。
+                    let (rect, response) = ui.allocate_exact_size(vec2(62., 21.), Sense::hover());
+                    ui.painter().text(
+                        rect.left_center(),
+                        Align2::LEFT_CENTER,
+                        row.field.label,
+                        TextStyle::Body.resolve(ui.style()),
+                        ui.visuals().text_color(),
+                    );
+                    response.id
                 } else {
                     ui.label(row.field.label).id
                 };
@@ -502,12 +575,27 @@ impl Doc {
                         }
                         chosen
                     }
+                    Value::Color(c) => {
+                        let mut rgba = c.map(|x| x as f32);
+                        let before = rgba;
+                        let response = ui
+                            .color_edit_button_rgba_unmultiplied(&mut rgba)
+                            .labelled_by(label);
+                        if row.mixed {
+                            ui.weak("混在");
+                        }
+                        if response.changed() {
+                            dragging = ui.input(|i| i.pointer.primary_down());
+                            for i in 0..4 {
+                                if rgba[i] != before[i] {
+                                    c[i] = f64::from(rgba[i]);
+                                }
+                            }
+                        }
+                        response.changed()
+                    }
                     _ => {
-                        let labels = if matches!(value, Value::Color(_)) {
-                            ["R", "G", "B", "A"]
-                        } else {
-                            ["X", "Y", "Z", ""]
-                        };
+                        let labels = ["X", "Y", "Z", ""];
                         for (i, x) in parts(&mut value).iter_mut().enumerate() {
                             let axis = ui.label(labels[i]).id;
                             if ui
@@ -523,11 +611,28 @@ impl Doc {
                     }
                 };
                 if changed && !ui.input(|i| i.key_pressed(Key::Escape)) {
-                    let ops = if let Some(i) = part {
-                        row.component_ops(i, parts(&mut value)[i])
-                    } else {
-                        row.ops(value)
-                    };
+                    let ops =
+                        if let (Value::Color(before), Value::Color(after)) = (&row.value, &value) {
+                            row.ids
+                                .iter()
+                                .zip(&row.values)
+                                .filter_map(|(id, old)| {
+                                    let Value::Color(mut color) = *old else {
+                                        return None;
+                                    };
+                                    for i in 0..4 {
+                                        if before[i] != after[i] {
+                                            color[i] = after[i];
+                                        }
+                                    }
+                                    Some(Op::Set(id.at(row.field.name), Value::Color(color)))
+                                })
+                                .collect()
+                        } else if let Some(i) = part {
+                            row.component_ops(i, parts(&mut value)[i])
+                        } else {
+                            row.ops(value)
+                        };
                     if nodes::correct(self, &ops, dragging) {
                         return;
                     }
@@ -658,7 +763,11 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     if parsed.get() {
         response.mark_changed()
     }
-    let r = response.labelled_by(label);
+    let r = if scene::axis(row.field.name).is_some() {
+        response.accessible_name(row.field.label)
+    } else {
+        response.labelled_by(label)
+    };
     *dragging |= r.dragged();
     let active = r.dragged() || r.has_focus();
     ui.data_mut(|d| {
