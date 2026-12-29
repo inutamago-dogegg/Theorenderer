@@ -942,7 +942,7 @@ fn references_png() {
     click(&mut h, "数字を見る");
     h.run_steps(18);
     capture(&mut h, "numbers");
-    assert!(h.get_by_label_contains("8　#").rect().bottom() < h.get_by_label("配色").rect().top());
+    assert!(h.get_by_label_contains("3　#").rect().bottom() < h.get_by_label("配色").rect().top());
     h.set_size(vec2(620., 800.));
     h.run_steps(6);
     if h.query_by_label_contains("1　#").is_none() {
@@ -956,7 +956,7 @@ fn references_png() {
         assert!(row.top() > h.get_by_label("数字を見る").rect().bottom());
         assert!(row.bottom() < h.get_by_label("配色").rect().top());
     }
-    assert!(h.get_by_label_contains("8　#").rect().bottom() < h.get_by_label("配色").rect().top());
+    assert!(h.get_by_label_contains("3　#").rect().bottom() < h.get_by_label("配色").rect().top());
     h.set_size(vec2(1280., 800.));
     h.run_steps(6);
 

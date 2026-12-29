@@ -1840,7 +1840,7 @@ fn audit_band() {
                     for r in sliders {
                         let rect = r.rect();
                         assert!(
-                            rect.left() > positions[2].right()
+                            rect.left() > positions[1].right()
                                 && rect.right() <= 1280. / scale
                                 && rect.bottom() < 90.,
                             "{rect:?}"

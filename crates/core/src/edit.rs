@@ -177,6 +177,10 @@ impl Project {
             .find(|l| l.uid() == a.0)
             .ok_or(MISSING)?;
         match (a.1.as_str(), v) {
+            ("text", Value::Text(x)) => {
+                typography::update(&mut l.values, &x)?;
+                l.values.insert("text".into(), Value::Text(x));
+            }
             ("name", Value::Text(x)) => l.name = x,
             ("opacity", Value::Number(x)) => {
                 l.opacity = x.round() as u8;

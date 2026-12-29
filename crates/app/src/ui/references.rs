@@ -1187,13 +1187,6 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                     ui.label(reason.as_str());
                 }
 
-                if let Some(values) = measurements.get(&n.id) {
-                    ui.collapsing("測った値を見る", |ui| {
-                        for value in values {
-                            ui.label(value.as_str());
-                        }
-                    });
-                }
                 ui.horizontal_wrapped(|ui| {
                     if ui
                         .small_button(if s.link == Some(n.id) {

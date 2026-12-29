@@ -890,7 +890,7 @@ fn one_picture_roundtrip() {
     assert_eq!(doc(&h).editor.project().motion_keys(), drawn.motion_keys());
     click(&mut h, "書き出す");
     click(&mut h, "動画");
-    h.get_by_label("186");
+    h.get_by_label("186 枚");
     click(&mut h, "書き出す");
     let start = Instant::now();
     while doc(&h).export.label() == "書き出し中" {
@@ -1016,7 +1016,7 @@ fn one_picture_roundtrip() {
         Value::Vec2([start, 186. / 30.])
     );
     let count = ((6.2 - start) * 30. - 1e-9).ceil() as u32;
-    h.get_by_label(&count.to_string());
+    h.get_by_label(&format!("{count} 枚"));
 }
 
 pub(super) fn rgb_error(decoded: &image::RgbaImage, picture: &[u8]) -> u64 {
