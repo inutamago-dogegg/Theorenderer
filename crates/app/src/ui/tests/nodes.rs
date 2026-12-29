@@ -500,7 +500,7 @@ mod arrangement {
                 .unwrap();
             h.state_mut().open(dir.clone());
             wait(&mut h, |s| s.doc.is_some());
-            press(&mut h, "並べる");
+            press(&mut h, "並べて複製");
             press(&mut h, "街灯を追加");
             assert_eq!(doc(&h).screen_id(), "nodes");
             let id = doc(&h).selection()[0];
@@ -818,7 +818,7 @@ fn join_picture() {
     click(&mut h, "全体を表示");
     h.run_steps(6);
     assert!(doc(&h).editor.project().workspace.zoom > 1.);
-    click(&mut h, "新しい層の種類");
+    click(&mut h, "追加する層を選ぶ");
     click(&mut h, "立体に描く");
     assert_eq!(doc(&h).screen_id(), "canvas");
     assert_eq!(doc(&h).state.drawing.mode, "surface");
@@ -900,7 +900,7 @@ fn join_picture() {
         )),
     ]);
     timeline::seek(d, 0.5);
-    click(&mut h, "時間");
+    click(&mut h, "時間軸");
     // 時間を見ながら、配置の三つの値を送らずに選べる。
     let clip = doc(&h).height_record_clip;
     for title in ["位置", "回転", "大きさ"] {
@@ -921,7 +921,7 @@ fn join_picture() {
     timeline::seek(h.state_mut().doc.as_mut().unwrap(), 0.5);
     click(&mut h, "全体を表示");
     assert!(doc(&h).editor.project().workspace.zoom > 1.);
-    click(&mut h, "時間を閉じる");
+    click(&mut h, "時間軸を閉じる");
     height_menu(&mut h);
     click(&mut h, "高さを波で動かす");
     let d = h.state_mut().doc.as_mut().unwrap();
@@ -964,9 +964,9 @@ fn join_picture() {
     click(&mut h, "全体を表示");
     let row = h.get_by_label("浮標を隠す").rect();
     assert!(row.top() >= doc(&h).layer_rows_rect.top());
-    assert!(row.bottom() <= h.get_by_label("時間").rect().top());
+    assert!(row.bottom() <= h.get_by_label("時間軸").rect().top());
     assert!(h.get_by_label("ずれ（度）").rect().bottom() < boundary(&h));
-    click(&mut h, "…");
+    click(&mut h, "選択した層を編集");
     h.get_by_label("付け直す");
     let action = "このレイヤーの案を頼む";
     assert!(h.query_by_label(action).is_some());
@@ -974,7 +974,7 @@ fn join_picture() {
     h.run_steps(5);
     assert!(h.query_by_label(action).is_none());
     assert!(h.get_by_label("振れ幅").rect().bottom() < boundary(&h));
-    assert!(h.get_by_label("新しい層の種類").rect().top() > boundary(&h));
+    assert!(h.get_by_label("追加する層を選ぶ").rect().top() > boundary(&h));
     h.set_size(vec2(1280., 800.));
     h.run_steps(5);
     key(&mut h, Key::Num2);
@@ -1140,7 +1140,7 @@ fn join_picture() {
         reveal(h, label, Rect::from_min_size(Pos2::ZERO, vec2(1280., 800.)));
         click(h, label);
     };
-    scroll_click(&mut h, "並べる");
+    scroll_click(&mut h, "並べて複製");
     scroll_click(&mut h, "図形を追加");
     scroll_click(&mut h, "格子");
     let layer = doc(&h).selection()[0];
@@ -1277,7 +1277,7 @@ fn nodes_layer_opacity_preview_and_return() {
     d.history(true);
     assert_eq!(read(d), Value::Number(100.));
     h.run_steps(6);
-    click(&mut h, "…");
+    click(&mut h, "選択した層を編集");
     click(&mut h, "計算を見る");
     h.run_steps(6);
     click(&mut h, "線を外す");
@@ -1474,7 +1474,7 @@ fn join_layer_list() {
         let rows = doc(&h).layer_rows_rect;
         let top = rows.top();
         let bottom = rows.bottom();
-        assert!(top >= opacity_bottom && bottom <= h.get_by_label("時間").rect().top());
+        assert!(top >= opacity_bottom && bottom <= h.get_by_label("時間軸").rect().top());
         let row = object_row(&h).rect();
         assert!(row.top() >= top && row.bottom() <= bottom);
         let row_rect = |name: &str| {

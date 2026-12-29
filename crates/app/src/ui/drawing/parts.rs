@@ -110,7 +110,7 @@ impl Doc {
                 if let Some(name) = detail {
                     ui.horizontal_wrapped(|ui| {
                         ui.strong(name);
-                        if ui.checkbox(&mut spill, "はみ出し可").changed() {
+                        if ui.checkbox(&mut spill, "部品の外にも描く").changed() {
                             self.apply_ops(vec![Op::Set(id.at("spill"), Value::Bool(spill))])
                         }
                     });

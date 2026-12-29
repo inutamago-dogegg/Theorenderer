@@ -687,7 +687,6 @@ impl Doc {
         }
         let mut v = old.clone();
         let mut edit = false;
-        let mut swap = false;
         let selection = self
             .state
             .drawing
@@ -706,7 +705,7 @@ impl Doc {
                 }
                 if is_text {
                     if pending.is_none() {
-                        edit = ui.button("文字を打ち替える").clicked();
+                        edit = ui.button("文字を編集").clicked();
                     }
                     format_text(ui, &mut v, selection);
                 } else {
@@ -715,12 +714,12 @@ impl Doc {
                 if pending.is_some() {
                     return;
                 }
-                number(ui, &mut v, "position.x", "左右", 0., -65536.0..=65536.);
-                number(ui, &mut v, "position.y", "上下", 0., -65536.0..=65536.);
+                number(ui, &mut v, "position.x", "位置 X", 0., -65536.0..=65536.);
+                number(ui, &mut v, "position.y", "位置 Y", 0., -65536.0..=65536.);
                 if layer.parent.is_some() {
                     return;
                 }
-                ui.label("画面のどこに留める？");
+                ui.label("画面の基準位置");
                 let mut pin = pair(&v, "pin");
                 let before = pin;
                 for (i, names) in [["左", "中央", "右"], ["上", "中央", "下"]]
@@ -732,15 +731,6 @@ impl Doc {
                             ui.choose(&mut pin[i], j as f64 / 2., label);
                         }
                     });
-                }
-                if size.0 != size.1 {
-                    swap = ui
-                        .button(if size.0 > size.1 {
-                            "作品を縦長にする"
-                        } else {
-                            "作品を横長にする"
-                        })
-                        .clicked();
                 }
                 if before != pin {
                     let point = art::origin(&v, size);
@@ -766,15 +756,6 @@ impl Doc {
         }
         if v != old && self.editing_letters() {
             self.finish_letters();
-        }
-        if swap {
-            match self.editor.swap_canvas_axes() {
-                Ok(()) => {
-                    self.fit();
-                    self.changed();
-                }
-                Err(e) => self.error = e.into(),
-            }
         }
         if edit {
             self.draw_tool("文字");

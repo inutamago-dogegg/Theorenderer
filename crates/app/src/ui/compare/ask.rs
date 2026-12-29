@@ -475,10 +475,7 @@ impl Ask {
             .and_then(|reply| p.request.propose(&mut d.editor, &reply, &self.choices));
         match result {
             Err(e) => {
-                self.message = format!(
-                    "返事を読めません\n{}",
-                    e.split(['。', '\n']).next().unwrap_or_default()
-                );
+                self.message = e.split(['。', '\n']).next().unwrap_or_default().to_owned();
                 return;
             }
             Ok(r) => self.report = r,
@@ -506,7 +503,7 @@ impl Ask {
                 match d.adopt(&BTreeMap::from([(id, selected)])) {
                     Ok(()) => {
                         d.changed();
-                        self.message = "自動で本編に採用".into();
+                        self.message = "自動で本編に反映".into();
                     }
                     Err(e) => self.message = e.to_string(),
                 }

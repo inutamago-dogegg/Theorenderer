@@ -176,10 +176,11 @@ impl PanelState {
                 ui.horizontal(|ui| {
                     ui.add(
                         ProgressBar::new(fraction)
-                            .desired_width((ui.available_width() - 128.).max(32.))
+                            .desired_width((ui.available_width() - 188.).max(32.))
                             .fill(DARK),
                     );
-                    ui.label(format!("{completed} / {total}"));
+                    let step = if encoding { "変換" } else { "描画" };
+                    ui.label(format!("{step} {n} / {} 枚", job.total));
                     if ui.button("中止").clicked() {
                         job.cancel()
                     }
@@ -187,7 +188,13 @@ impl PanelState {
                 return;
             }
             Some(Ok(saved)) => {
-                let file = if job.movie {
+                let file = if let Some(name) = saved
+                    .as_ref()
+                    .and_then(|path| path.file_name())
+                    .and_then(|name| name.to_str())
+                {
+                    name
+                } else if job.movie {
                     "作品.mp4"
                 } else {
                     "000000.png"
@@ -258,7 +265,7 @@ fn row(ui: &mut Ui, label: &str, values: impl FnOnce(&mut Ui)) {
 pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
     if d.export.cleanup {
         let mut open = true;
-        Window::new("使っていない素材を片付ける")
+        Window::new("未使用の素材を「退避した素材」に移す")
             .open(&mut open)
             .vscroll(true)
             .show(ctx, |ui| {
@@ -434,11 +441,7 @@ pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
                             ui.choose(&mut opt.kind, Kind::Still, "一枚");
                         });
                     });
-                    if opt.kind == Kind::Still {
-                        row(ui, "時刻", |ui| {
-                            ui.label(format!("{:.3} 秒", p.workspace.time));
-                        });
-                    } else {
+                    if opt.kind != Kind::Still {
                         let saved = match p.read_value(&addr) {
                             Ok(Value::Vec2(range)) => Some(range),
                             _ => None,

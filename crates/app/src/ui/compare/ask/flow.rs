@@ -126,7 +126,7 @@ fn ask_landscape(hide_layer: bool) {
     h.run_steps(5);
     click(&mut h, "「別の案を頼む」を閉じる");
     assert!(!doc(&h).state.compare.ask.open);
-    click(&mut h, "新しい層の種類");
+    click(&mut h, "追加する層を選ぶ");
     click(&mut h, "レイヤーを追加");
     click(&mut h, "依頼を見る");
     assert_eq!(doc(&h).editor.project().layers().len(), before + 1);
@@ -228,13 +228,13 @@ fn ask_landscape(hide_layer: bool) {
     scroll_click(&mut h, "Codex に頼む");
     h.get_by_label(Failure::Missing.message());
     capture(&mut h, "ask-missing");
-    scroll_click(&mut h, "普段の会話に渡す文をコピー");
-    h.get_by_label("返事を貼り付ける");
+    scroll_click(&mut h, "AIへの依頼文をコピー");
+    h.get_by_label("AIの返事を貼り付ける");
     capture(&mut h, "ask-paste");
-    click(&mut h, "依頼に戻る");
+    click(&mut h, "依頼文を編集");
     scroll_click(&mut h, "送るものを選ぶ");
     capture(&mut h, "ask-options");
-    scroll_click(&mut h, "今の絵を確認する");
+    scroll_click(&mut h, "送る絵を確認");
     let start = Instant::now();
     while h
         .query_by_label("選んだ物の周りも含め、この絵を送る")
@@ -329,7 +329,7 @@ fn motion_sheet_after_reopen() {
     d.state.compare.ask.fake = Some(Box::new(SheetReply));
     click(&mut h, "AIに頼む");
     scroll_click(&mut h, "送るものを選ぶ");
-    scroll_click(&mut h, "動きの節目を並べる");
+    scroll_click(&mut h, "キーの絵を一覧にする");
     let start = Instant::now();
     let label = "選んだ物の周りも含め、この絵を送る";
     while h.query_by_label(label).is_none() {
@@ -401,16 +401,16 @@ fn retry_and_paste_after_service_failure() {
         assert_eq!(ask.words, words);
         assert!(ask.answer.is_empty());
     }
-    scroll_click(&mut h, "普段の会話に渡す文をコピー");
+    scroll_click(&mut h, "AIへの依頼文をコピー");
     h.state_mut().doc.as_mut().unwrap().state.compare.ask.answer = "途中".into();
     h.run_steps(4);
-    scroll_click(&mut h, "返事を案にする");
-    h.get_by_label("返事を貼り付ける");
+    scroll_click(&mut h, "返事から案を作る");
+    h.get_by_label("AIの返事を貼り付ける");
     h.state_mut().doc.as_mut().unwrap().state.compare.ask.answer =
         r#"{"edits":[{"op":"set","target":"m1","field":"opacity","value":153,"seconds":null}]}"#
             .into();
     h.run_steps(4);
-    scroll_click(&mut h, "返事を案にする");
+    scroll_click(&mut h, "返事から案を作る");
     h.get_by_label("本編と並べる");
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 255);
 }
@@ -424,7 +424,7 @@ fn automatic_reply_can_be_undone() {
     ask.fake = Some(Box::new(Fake(rx, true)));
     click(&mut h, "AIに頼む");
     scroll_click(&mut h, "送るものを選ぶ");
-    click(&mut h, "自動で本編に採用");
+    click(&mut h, "自動で本編に反映");
     scroll_click(&mut h, "Codex に頼む");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().state.compare.ask.answer == "途中"
@@ -522,7 +522,7 @@ fn connection_choices_are_reachable_from_the_request_without_connecting() {
     h.step();
     click(&mut h, "AIに頼む");
     click(&mut h, "送るものを選ぶ");
-    click(&mut h, "いつものAIソフトをつなぐ");
+    click(&mut h, "外部AIと接続");
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/look");
     fs::create_dir_all(&dir).unwrap();
     for (w, height) in [(1280., 800.), (860., 600.)] {
@@ -530,15 +530,15 @@ fn connection_choices_are_reachable_from_the_request_without_connecting() {
         h.step();
         settle(
             &mut h,
-            "接続設定をコピー",
+            "MCP設定をコピー",
             Rect::from_min_size(Pos2::ZERO, vec2(w, height)),
-            |h| h.get_by_label("接続設定をコピー").rect(),
+            |h| h.get_by_label("MCP設定をコピー").rect(),
         );
         for label in [
-            "選んだ物だけ",
-            "作品全体",
-            "この作品をつなぐ",
-            "接続設定をコピー",
+            "選択した物だけ見せる",
+            "作品全体を見せる",
+            "この作品への接続を開始",
+            "MCP設定をコピー",
         ] {
             let rect = h.get_by_label(label).rect();
             assert!(

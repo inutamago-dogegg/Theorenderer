@@ -234,9 +234,9 @@ impl Preview {
                 ui.add_enabled(pixels.is_some(), Button::new("今の資料を確認する"))
                     .clicked()
             } else {
-                ui.button("今の絵を確認する").clicked()
+                ui.button("送る絵を確認").clicked()
             };
-            let motion = ui.button("動きの節目を並べる").clicked();
+            let motion = ui.button("キーの絵を一覧にする").clicked();
             if single || motion {
                 self.motion = motion;
                 let objects = motion.then(|| included.clone());
@@ -380,7 +380,7 @@ impl Ask {
             return;
         }
         if self.pending.is_some() {
-            ui.label("返事を貼り付ける");
+            ui.label("AIの返事を貼り付ける");
             let answer = ui.add(
                 TextEdit::multiline(&mut self.answer)
                     .desired_width(f32::INFINITY)
@@ -392,14 +392,14 @@ impl Ask {
                 if ui
                     .add_enabled(
                         !self.answer.trim().is_empty(),
-                        Button::new("返事を案にする"),
+                        Button::new("返事から案を作る"),
                     )
                     .clicked()
                     && self.save_paste()
                 {
                     self.review(d);
                 }
-                if ui.button("依頼に戻る").clicked() {
+                if ui.button("依頼文を編集").clicked() {
                     self.pending = None;
                     self.message.clear();
                 }
@@ -621,16 +621,16 @@ impl Ask {
             });
         }
         if self.options {
-            if ui.button("いつものAIソフトをつなぐ").clicked() {
+            if ui.button("外部AIと接続").clicked() {
                 d.outside.open = true;
             }
             ui.horizontal_wrapped(|ui| {
-                ui.radio_value(&mut self.whole, false, "選んだ所");
-                ui.radio_value(&mut self.whole, true, "舞台全体");
+                ui.radio_value(&mut self.whole, false, "選択した物を送る");
+                ui.radio_value(&mut self.whole, true, "舞台全体を送る");
             });
             ui.horizontal_wrapped(|ui| {
-                ui.radio_value(&mut self.automatic, false, "確かめてから採用");
-                ui.radio_value(&mut self.automatic, true, "自動で本編に採用");
+                ui.radio_value(&mut self.automatic, false, "確認して本編に反映");
+                ui.radio_value(&mut self.automatic, true, "自動で本編に反映");
             });
         } else if self.automatic {
             ui.strong("採用先　本編（自動）");
@@ -764,8 +764,8 @@ impl Ask {
         );
         if self.options {
             ui.horizontal_wrapped(|ui| {
-                ui.radio_value(&mut self.mode, 0, "今回だけ");
-                ui.radio_value(&mut self.mode, 1, "新しい会話");
+                ui.radio_value(&mut self.mode, 0, "会話を引き継がない");
+                ui.radio_value(&mut self.mode, 1, "新しい会話を始める");
                 if self.thread.is_some() {
                     ui.radio_value(&mut self.mode, 2, "前の続き");
                 }
@@ -776,7 +776,7 @@ impl Ask {
         }
         if self.words.trim().is_empty() || draft.included.is_subset(&self.omitted) {
             if self.options {
-                ui.add_enabled(false, Button::new("普段の会話に渡す文をコピー"));
+                ui.add_enabled(false, Button::new("AIへの依頼文をコピー"));
             }
             return;
         }
@@ -814,7 +814,7 @@ impl Ask {
         }
 
         let copy = (self.options || !self.message.is_empty())
-            && ui.button("普段の会話に渡す文をコピー").clicked();
+            && ui.button("AIへの依頼文をコピー").clicked();
         if !send && !copy && prepared.is_none() {
             return;
         }

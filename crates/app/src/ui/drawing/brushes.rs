@@ -203,7 +203,7 @@ impl Shelf {
         ui.horizontal_wrapped(|ui| {
             self.preview(ui, "", b);
             if let Some((name, base)) = &self.base {
-                ui.label(format!("選択中　{name}"));
+                ui.label(name.as_str());
                 if b != base && ui.button("元に戻す").clicked() {
                     *b = base.clone();
                 }
@@ -217,9 +217,14 @@ impl Shelf {
         let mut picked = false;
         ui.collapsing("筆を調整", |ui| {
             let m = &mut b.media;
-            ui.checkbox(&mut m.ignore_pressure, "筆圧を使わない");
-            ui.checkbox(&mut m.density, "力に合わせて濃さも変える");
-            ui.add(Slider::new(&mut m.curve, -1.0..=1.0).text("筆圧の強弱"));
+            let mut pressure = !m.ignore_pressure;
+            if ui.checkbox(&mut pressure, "筆圧を有効にする").changed() {
+                m.ignore_pressure = !pressure;
+            }
+            ui.add_enabled_ui(pressure, |ui| {
+                ui.checkbox(&mut m.density, "筆圧で濃さも変える");
+                ui.add(Slider::new(&mut m.curve, -1.0..=1.0).text("太さの筆圧感度"));
+            });
             ui.add(
                 Slider::new(&mut m.start, 0.0..=120.)
                     .text("入り")
@@ -232,17 +237,27 @@ impl Shelf {
             );
             for (value, label) in [
                 (&mut m.smooth, "手ぶれ補正"),
-                (&mut m.speed, "速いほど細く"),
+                (&mut m.speed, "速い線を細く"),
                 (&mut m.softness, "縁の柔らかさ"),
                 (&mut m.spacing, "間隔"),
                 (&mut m.scatter, "散布"),
-                (&mut m.grain, "紙目"),
+                (&mut m.grain, "紙目の強さ"),
                 (&mut m.mix, "下の色と混ぜる"),
                 (&mut m.rim, "水彩の縁"),
                 (&mut m.bleed, "にじみ"),
                 (&mut m.blur, "ぼかし"),
             ] {
-                ui.add(Slider::new(value, 0.0..=1.).text(label));
+                let mut percent = *value * 100.;
+                if ui
+                    .add(
+                        Slider::new(&mut percent, 0.0..=100.)
+                            .suffix("%")
+                            .text(label),
+                    )
+                    .changed()
+                {
+                    *value = percent / 100.;
+                }
             }
             ui.horizontal(|ui| {
                 for (square, label) in [(false, "丸"), (true, "角")] {

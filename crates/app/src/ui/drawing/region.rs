@@ -45,8 +45,8 @@ impl Trial {
                 };
                 w.angle += angle(b) - angle(a);
             }
-            "斜め" => w.skew += dx / ry,
-            "遠近" => w.perspective = (w.perspective + dx / rx).clamp(-0.85, 0.85),
+            "傾ける" => w.skew += dx / ry,
+            "遠近変形" => w.perspective = (w.perspective + dx / rx).clamp(-0.85, 0.85),
             "曲げる" => {
                 let p = geo::sub(a, geo::add(self.center, w.shift));
                 let [u, v] = [0, 1].map(|i| (p[i] / self.r[i] + 1.).round().clamp(0., 2.) as usize);
@@ -411,10 +411,77 @@ impl Doc {
                 if a.shape == "近い色" {
                     ui.add(Slider::new(&mut a.tolerance, 0..=255).text("色の差"));
                 }
-                ui.horizontal_wrapped(|ui| {
-                    for op in ["新しく", "足す", "引く", "重なり"] {
-                        if selected || !matches!(op, "引く" | "重なり") {
-                            ui.choose(&mut a.combine, op, op);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.;
+                    for (index, (op, label)) in [
+                        ("新しく", "新しく選択"),
+                        ("足す", "選択に追加"),
+                        ("引く", "選択から除く"),
+                        ("重なり", "重なりだけ選択"),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        let r = ui
+                            .add_enabled(
+                                selected || index < 2,
+                                Button::new("")
+                                    .min_size(vec2(32., 28.))
+                                    .corner_radius(0)
+                                    .selected(a.combine == op),
+                            )
+                            .accessible_name(label)
+                            .on_hover_text(label)
+                            .on_disabled_hover_text(label);
+                        if r.clicked() {
+                            a.combine = op;
+                        }
+                        let ink = ui.visuals().text_color();
+                        let ink = if r.enabled() {
+                            ink
+                        } else {
+                            ink.gamma_multiply(0.4)
+                        };
+                        let center = r.rect.center();
+                        let first = Rect::from_center_size(center - vec2(3., 3.), Vec2::splat(12.));
+                        let second = first.translate(vec2(6., 6.));
+                        let painter = ui.painter();
+                        if index == 0 {
+                            painter.rect_filled(
+                                Rect::from_center_size(center, Vec2::splat(14.)),
+                                0.,
+                                ink,
+                            );
+                        } else {
+                            for rect in [first, second] {
+                                painter.rect_stroke(
+                                    rect,
+                                    0.,
+                                    Stroke::new(1., ink),
+                                    StrokeKind::Inside,
+                                );
+                            }
+                            match index {
+                                1 => {
+                                    painter.rect_filled(first, 0., ink);
+                                    painter.rect_filled(second, 0., ink);
+                                }
+                                2 => {
+                                    painter.rect_filled(
+                                        Rect::from_min_max(first.min, first.max - vec2(0., 6.)),
+                                        0.,
+                                        ink,
+                                    );
+                                    painter.rect_filled(
+                                        Rect::from_min_max(first.min, first.max - vec2(6., 0.)),
+                                        0.,
+                                        ink,
+                                    );
+                                }
+                                _ => {
+                                    painter.rect_filled(first.intersect(second), 0., ink);
+                                }
+                            }
                         }
                     }
                 });
@@ -424,7 +491,7 @@ impl Doc {
                         ui.label("選択範囲を囲み直してください。");
                     } else {
                         ui.horizontal_wrapped(|ui| {
-                            if raster && ui.button("中に描く").clicked() {
+                            if raster && ui.button("選択内に描く").clicked() {
                                 self.tool(Key::B)
                             }
                             if !can_mask {
@@ -438,7 +505,7 @@ impl Doc {
                                     .button(if restore {
                                         "隠した所を戻す"
                                     } else {
-                                        "中を隠す"
+                                        "選択内を隠す"
                                     })
                                     .clicked()
                                 {
@@ -477,7 +544,7 @@ impl Doc {
                         .button(if off {
                             "マスクを使う"
                         } else {
-                            "マスクを切る"
+                            "マスクを無効にする"
                         })
                         .clicked()
                 {
@@ -487,7 +554,7 @@ impl Doc {
             if raster && (self.warping() || !self.state.drawing.area.outline.is_empty()) {
                 ui.separator();
                 ui.horizontal_wrapped(|ui| {
-                    for action in ["移す", "大きさ", "回す", "斜め", "遠近", "曲げる"]
+                    for action in ["移す", "大きさ", "回す", "傾ける", "遠近変形", "曲げる"]
                     {
                         if ui
                             .choice(
@@ -633,7 +700,7 @@ impl Doc {
                 let below =
                     below.filter(|b| matches!(b.content, Content::Raster | Content::Vector(_)));
                 if let Some(b) = below
-                    && ui.button("下の層と組にする").clicked()
+                    && ui.button("下の層とまとめる").clicked()
                 {
                     let folder = p.next_id(Kind::Layer);
                     let mut f = Layer::screen(folder.1, l.stage, "組".into(), Content::Folder);

@@ -182,9 +182,12 @@ fn drop_move_reload_and_export_psd() {
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().export.label() == "書き出し完了"
     });
-    let actual = image::open(dir.join("書き出し/作品-001/000000.png"))
-        .unwrap()
-        .into_rgba8();
+    let actual = image::open(
+        dir.join("書き出し/作品-001")
+            .join(format!("{}.png", doc(&h).editor.project().name)),
+    )
+    .unwrap()
+    .into_rgba8();
     assert_eq!(actual.dimensions(), (160, 100));
     assert!(actual.as_raw() == &expected);
 }

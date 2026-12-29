@@ -17,7 +17,7 @@ pub(super) fn fields(m: &mut Fields) {
             ),
             link(Layer, "parent", "フォルダ", Layer),
             link(Layer, "mask", "マスク", Layer),
-            flag(Layer, "mask_off", "マスクを切る", false),
+            flag(Layer, "mask_off", "マスクを無効にする", false),
             flag(Layer, "clip", "下の層で切る", false),
             flag(Layer, "protect_alpha", "透明部分を保護", false),
             link(Layer, "follow", "追従先", Object),
@@ -26,7 +26,7 @@ pub(super) fn fields(m: &mut Fields) {
             num(Layer, "opening", "開度", "%", 0.)
                 .range(0., 100.)
                 .animated(),
-            flag(Layer, "spill", "はみ出し可", false),
+            flag(Layer, "spill", "部品の外にも描く", false),
             field(Paint, "view", "描いた向き", Type::Points),
             field(Paint, "faceLines", "面に描いた線", Type::Points),
             field(Paint, "origin", "描き始め", Type::Vec2),

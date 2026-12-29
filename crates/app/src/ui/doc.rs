@@ -678,7 +678,7 @@ impl Doc {
         }
     }
     pub fn restore_label(&self) -> String {
-        "保存した時点に戻す".to_string()
+        "作品を保存時の状態に戻す".to_string()
     }
     pub fn saving(&self) -> bool {
         self.pending.iter().any(|p| p.0 == Mode::Save)
@@ -1558,9 +1558,16 @@ impl TabViewer for Doc {
         ]
     }
     fn title(&mut self, tab: &mut Tab) -> WidgetText {
+        if *tab == Tab::Tools {
+            return "　".into();
+        }
         tab.name().into()
     }
     fn on_tab_button(&mut self, _t: &mut Tab, r: &Response) {
+        if *_t == Tab::Tools {
+            r.ctx.accesskit_node_builder(r.id, |n| n.set_label("道具"));
+            r.clone().on_hover_text("道具");
+        }
         #[cfg(feature = "replay")]
         if *_t == Tab::Tools {
             replay::mark("tools-tab", r);
@@ -1605,6 +1612,30 @@ pub(super) fn register(r: &mut Registry) {
     });
 }
 impl Doc {
+    fn canvas_size_button(&mut self, ui: &mut Ui) {
+        let (w, h) = self.editor.project().size();
+        if w == h || self.fitting.trial() {
+            return;
+        }
+        let label = if w > h {
+            "作品を縦長にする"
+        } else {
+            "作品を横長にする"
+        };
+        let button = ui
+            .button("縦横を交換")
+            .accessible_name(label)
+            .on_hover_text(label);
+        if button.clicked() {
+            match self.editor.swap_canvas_axes() {
+                Ok(()) => {
+                    self.fit();
+                    self.changed();
+                }
+                Err(e) => self.error = e.into(),
+            }
+        }
+    }
     fn view_actions(&mut self, ui: &mut Ui) {
         let full = bindings::hint(ui.ctx(), "全画面 ", "solo");
         if icon(ui, Icon::Full, "全画面", true)
@@ -1631,12 +1662,10 @@ impl Doc {
                 ui.spacing_mut().item_spacing.x = 3.;
                 ui.spacing_mut().button_padding.x = TAB_PAD;
                 ui.add_space(TAB_PAD);
-                if ui.available_width() > 360. {
-                    ui.label("作品");
-                }
                 let scene = self.screen_id() == "scene";
                 if !scene && !self.state.compare.view.mode().active() {
                     self.fit_menu(ui);
+                    self.canvas_size_button(ui);
                 }
                 if scene {
                     scene::view_switch(self, ui);
@@ -1647,7 +1676,10 @@ impl Doc {
                     {
                         scene::add_menu(self, ui);
                     } else if ui.available_width() < 290. {
-                        ui.menu_button("…", |ui| self.view_actions(ui));
+                        ui.menu_button("…", |ui| self.view_actions(ui))
+                            .response
+                            .accessible_name("表示と追加")
+                            .on_hover_text("表示と追加");
                     } else {
                         self.view_actions(ui);
                     }

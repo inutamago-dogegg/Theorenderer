@@ -17,7 +17,7 @@ pub(super) fn tab() -> doc::Tab {
     doc::Tab::Extra("nodes.graph".into())
 }
 pub(super) fn register(r: &mut Registry) {
-    r.screen("nodes", "並べる", arrangement);
+    r.screen("nodes", "並べて複製", arrangement);
     r.sample(registry::Sample {
         name: "水門",
         build: gate::build,

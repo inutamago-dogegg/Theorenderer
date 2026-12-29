@@ -204,8 +204,8 @@ impl Doc {
             }
         });
         ui.horizontal_wrapped(|ui| {
-            ui.label("出る所");
-            for (v, name) in [(1, "点"), (2, "線"), (3, "囲み")] {
+            ui.label("粒の発生位置");
+            for (v, name) in [(1, "一点"), (2, "線上"), (3, "範囲内")] {
                 if ui.choice(shape == v, name).clicked() {
                     self.state.sparks.shape = Some((id, v));
                 }

@@ -218,9 +218,9 @@ pub(super) fn toggle(d: &mut Doc, ui: &mut Ui) {
         .add(
             Button::new(
                 RichText::new(if m.open {
-                    "時間を閉じる"
+                    "時間軸を閉じる"
                 } else {
-                    "時間"
+                    "時間軸"
                 })
                 .color(WHITE),
             )

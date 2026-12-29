@@ -166,10 +166,51 @@ fn save_png(path: &Path, size: (u32, u32), bytes: &[u8]) -> io::Result<()> {
     result
 }
 
+fn still_name(name: &str) -> String {
+    let stem: String = name
+        .trim()
+        .chars()
+        .take(64)
+        .map(|c| {
+            if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let stem = stem.trim_end_matches([' ', '.']);
+    let base = stem
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    if stem.is_empty() {
+        return "作品.png".into();
+    }
+    if matches!(
+        base.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || ["COM", "LPT"].iter().any(|prefix| {
+        base.strip_prefix(*prefix)
+            .is_some_and(|n| n.chars().count() == 1 && "0123456789¹²³".contains(n))
+    }) {
+        return format!("_{stem}.png");
+    }
+    format!("{stem}.png")
+}
+
 impl Plan {
     fn run(&self, progress: &Progress) -> io::Result<Option<PathBuf>> {
         let opt = &self.opt;
-        let path = |i| self.dir.join(format!("{i:06}.png"));
+        let path = |i| {
+            self.dir.join(if opt.kind == Kind::Still {
+                still_name(&self.p.name)
+            } else {
+                format!("{i:06}.png")
+            })
+        };
         let size = opt.size;
         let first = progress.done.load(Relaxed);
         let mut renderer = None;
@@ -368,7 +409,14 @@ mod tests {
             for i in 0..job.total {
                 let time = f64::from(i) / f64::from(opt.fps);
                 let expected = renderer.frame_at(&clean, clean.selected_stage(), time.into())?;
-                let actual = read_frame(&job.dir.join(format!("{i:06}.png")), opt.size)?;
+                let actual = read_frame(
+                    &job.dir.join(if kind == Kind::Still {
+                        still_name(&clean.name)
+                    } else {
+                        format!("{i:06}.png")
+                    }),
+                    opt.size,
+                )?;
                 assert_eq!(actual, expected);
                 if kind == Kind::Movie {
                     let frame =
@@ -426,6 +474,13 @@ mod tests {
         assert_eq!(image::open(path).unwrap().into_rgba8().as_raw(), &rgba);
         Ok(())
     }
+    #[test]
+    fn still_uses_the_work_title_without_leaving_the_output_folder() {
+        assert_eq!(still_name("朝の空"), "朝の空.png");
+        assert_eq!(still_name("../空"), ".._空.png");
+        assert_eq!(still_name("NUL"), "_NUL.png");
+    }
+
     #[test]
     fn resume_keeps_first_png_and_frozen_time() -> io::Result<()> {
         let mut editor = Editor::new(Project::new("加筆".into(), 128, 64).unwrap());

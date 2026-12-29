@@ -99,7 +99,7 @@ fn leaving_mid_rectangle_keeps_the_shape_and_one_undo_removes_it() {
 fn reopening_a_caption_draft_does_not_place_it_until_requested() {
     let mut h = ready();
     let path = doc(&h).path.clone();
-    click(&mut h, "新しい層の種類");
+    click(&mut h, "追加する層を選ぶ");
     click(&mut h, "文字を重ねる");
     h.event(Event::Text("夕空".into()));
     h.step();
@@ -110,7 +110,7 @@ fn reopening_a_caption_draft_does_not_place_it_until_requested() {
     h.state_mut().open(path);
     h.step();
     assert_eq!(doc(&h).editor.project().layers().len(), 1);
-    click(&mut h, "新しい層の種類");
+    click(&mut h, "追加する層を選ぶ");
     click(&mut h, "文字を重ねる");
     click(&mut h, "文字を置く");
     assert_eq!(
@@ -146,8 +146,8 @@ fn a_finished_job_does_not_replace_a_line_being_drawn() {
 #[test]
 fn brush_on_an_empty_vector_row_undoes_in_one_step() {
     let mut h = ready();
-    click(&mut h, "新しい層の種類");
-    click(&mut h, "＋ 線や形を描く");
+    click(&mut h, "追加する層を選ぶ");
+    click(&mut h, "＋ 線と形の層");
     let blank = doc(&h).editor.project().layers().to_vec();
     assert_eq!(count(&h), 0);
     stroke(&mut h);
@@ -213,8 +213,8 @@ fn drawing_sample_and_release_with_alt() {
 #[test]
 fn add_light_from_layer_types_and_undo_once() {
     let mut h = ready();
-    click(&mut h, "新しい層の種類");
-    click(&mut h, "光を重ねる（加算）");
+    click(&mut h, "追加する層を選ぶ");
+    click(&mut h, "加算の層を追加");
     let p = doc(&h).editor.project();
     assert_eq!(p.layers().len(), 2);
     assert_eq!(p.layers()[1].blend, theo_core::Blend::Add);
@@ -246,22 +246,22 @@ fn narrow_layer_actions_fit_one_row() {
     h.set_size(vec2(1280., 800.) / 1.5);
     h.run_steps(5);
     assert!(h.get_by_label("重ね方・組　通常").rect().is_positive());
-    click(&mut h, "新しい層の種類");
+    click(&mut h, "追加する層を選ぶ");
     assert!(h.get_by_label("画像を配置").rect().is_positive());
     h.key_press(Key::Escape);
     h.run_steps(2);
-    let add = h.get_by_label("新しい層の種類").rect();
-    let more = h.get_by_label("…").rect();
+    let add = h.get_by_label("追加する層を選ぶ").rect();
+    let more = h.get_by_label("選択した層を編集").rect();
     let mut right = 0.;
     for name in [
         "新しい層",
-        "新しい層の種類",
+        "追加する層を選ぶ",
         "新しいフォルダ",
         "下の層で切り抜く",
         "マスク",
         "選んだレイヤーを複製",
         "選んだレイヤーを削除",
-        "…",
+        "選択した層を編集",
     ] {
         let r = h.get_by_label(name).rect();
         assert!(
@@ -274,7 +274,7 @@ fn narrow_layer_actions_fit_one_row() {
     }
     assert!(add.y_range().contains(more.center().y));
     assert!(add.right() <= more.left());
-    click(&mut h, "…");
+    click(&mut h, "選択した層を編集");
     for name in ["複製", "一緒に直す複製"] {
         assert!(h.get_by_label(name).rect().is_positive());
     }
@@ -284,7 +284,7 @@ fn narrow_layer_actions_fit_one_row() {
 #[test]
 fn drawing_linked_grid_undo() {
     let mut h = ready();
-    click(&mut h, "…");
+    click(&mut h, "選択した層を編集");
     click(&mut h, "一緒に直す複製");
     key(&mut h, Key::P);
     stroke(&mut h);
@@ -321,7 +321,7 @@ fn drawing_workflow() {
     assert_eq!(count(&h), 2);
     ctrl(&mut h, Key::Z);
     assert_eq!(count(&h), 3);
-    click(&mut h, "…");
+    click(&mut h, "選択した層を編集");
     click(&mut h, "一緒に直す複製");
     key(&mut h, Key::C);
     stroke(&mut h);
@@ -330,7 +330,7 @@ fn drawing_workflow() {
         doc(&h).editor.project().layers()[1].content,
         doc(&h).editor.project().layers()[2].content
     );
-    click(&mut h, "…");
+    click(&mut h, "選択した層を編集");
     click(&mut h, "切り離す");
     key(&mut h, Key::B);
     stroke(&mut h);
@@ -440,7 +440,7 @@ fn drawing_images() {
             .brush
             .media
             .ignore_pressure;
-        click(&mut h, "筆圧を使わない");
+        click(&mut h, "筆圧を有効にする");
         assert_ne!(
             doc(&h)
                 .editor
@@ -451,7 +451,7 @@ fn drawing_images() {
                 .ignore_pressure,
             pressure
         );
-        click(&mut h, "筆圧を使わない");
+        click(&mut h, "筆圧を有効にする");
         assert_eq!(
             doc(&h)
                 .editor
@@ -589,7 +589,7 @@ fn drawing_dot_caption_flash_images() {
                 .unwrap();
         };
         click(&mut h, "全体を表示");
-        click(&mut h, "新しい層の種類");
+        click(&mut h, "追加する層を選ぶ");
         click(&mut h, "ドット絵");
         capture(&mut h, "resolution");
         click(&mut h, "80 × 45 px");
@@ -604,13 +604,13 @@ fn drawing_dot_caption_flash_images() {
         assert!(!p.layers()[1].tiles().is_empty());
         assert_eq!(p.layers()[1].pixel(40, 22), [24, 51, 78, 255]);
         harbor(&mut h);
-        click(&mut h, "なめらか");
+        click(&mut h, "色を補間");
         capture(&mut h, "smooth");
         assert_eq!(
             doc(&h).editor.project().layers()[1].values["filter"],
             Value::Text("linear".into())
         );
-        click(&mut h, "くっきり");
+        click(&mut h, "ピクセルを保持");
         capture(&mut h, "sharp");
         h.state_mut()
             .doc
@@ -620,7 +620,7 @@ fn drawing_dot_caption_flash_images() {
             .workspace()
             .brush
             .color = [255, 218, 145];
-        click(&mut h, "新しい層の種類");
+        click(&mut h, "追加する層を選ぶ");
         click(&mut h, "文字を重ねる");
         h.event(Event::Text("夜の港".into()));
         h.run_steps(3);
@@ -643,9 +643,9 @@ fn drawing_dot_caption_flash_images() {
             .workspace()
             .selected = dots.id;
         h.run_steps(2);
-        h.get_by_label("変更する");
+        h.get_by_label("文字を更新");
         capture(&mut h, "edit");
-        click(&mut h, "変更する");
+        click(&mut h, "文字を更新");
         let p = doc(&h).editor.project();
         assert_ne!(p.layers()[2].tiles(), caption.tiles());
         assert_eq!(p.layers()[1], dots);
@@ -659,7 +659,7 @@ fn drawing_dot_caption_flash_images() {
             .workspace()
             .selected = caption.id;
         h.run_steps(2);
-        click(&mut h, "新しい層の種類");
+        click(&mut h, "追加する層を選ぶ");
         click(&mut h, "このコマだけ描く");
         let lamp = vec2(147., -48.);
         for ray in [
@@ -684,7 +684,7 @@ fn drawing_dot_caption_flash_images() {
         click(&mut h, "前のコマ");
         assert!(!visible(&h));
         capture(&mut h, "before");
-        click(&mut h, "描いたコマへ");
+        click(&mut h, "絵の先頭コマに戻る");
         assert!(visible(&h));
         click(&mut h, "次のコマ");
         assert!(!visible(&h));
@@ -694,7 +694,7 @@ fn drawing_dot_caption_flash_images() {
         assert_eq!(doc(&h).editor.project().layers(), before.as_slice());
         assert_eq!(doc(&h).error, theo_core::Layer::OUTSIDE_CEL);
         capture(&mut h, "outside");
-        click(&mut h, "描いたコマへ");
+        click(&mut h, "絵の先頭コマに戻る");
         save_for_reopen(&mut h);
         h.render()
             .unwrap()
@@ -735,7 +735,7 @@ fn drawing_canal_images() {
         click(&mut h, "潮見の水路");
         wait(&mut h, |s| s.doc.is_some());
         h.run_steps(5);
-        click(&mut h, "新しい層の種類");
+        click(&mut h, "追加する層を選ぶ");
         click(&mut h, "錆を描く");
         let scale = doc(&h).rect.width() / 1280.;
         let at = |x: f32, y: f32| vec2(x - 640., y - 360.) * scale;
@@ -754,7 +754,7 @@ fn drawing_canal_images() {
         assert!(!rust.tiles().is_empty());
         let gate = geo::base(p, rust).uid();
         let rust = rust.uid();
-        click(&mut h, "新しい層の種類");
+        click(&mut h, "追加する層を選ぶ");
         click(&mut h, "番号を描く");
         h.state_mut()
             .doc
@@ -767,7 +767,7 @@ fn drawing_canal_images() {
         drag(&mut h, at(588., 350.), at(633., 350.));
         drag(&mut h, at(633., 350.), at(602., 399.));
         assert_eq!(count(&h), 2);
-        scroll_click(&mut h, "はみ出し可");
+        scroll_click(&mut h, "部品の外にも描く");
         let p = doc(&h).editor.project();
         let number = p.layers()[doc(&h).selected_index()].uid();
         assert_eq!(
@@ -900,7 +900,7 @@ fn drawing_turn_replace_and_pin() {
     h.state_mut().open(folder.clone());
     h.run_steps(6);
     assert_eq!(doc(&h).screen_id(), "scene");
-    click(&mut h, "新しい層の種類");
+    click(&mut h, "追加する層を選ぶ");
     click(&mut h, "立体に描く");
     assert_eq!(doc(&h).screen_id(), "canvas");
     drag(&mut h, Vec2::ZERO, Vec2::ZERO);
@@ -911,7 +911,7 @@ fn drawing_turn_replace_and_pin() {
     let paint = paint.id;
     assert!(!p.layer(ink).unwrap().tiles().is_empty());
     capture(&mut h, "surface");
-    click(&mut h, "…");
+    click(&mut h, "選択した層を編集");
     click(&mut h, "複製");
     let d = h.state_mut().doc.as_mut().unwrap();
     let p = d.editor.project();
@@ -952,11 +952,11 @@ fn drawing_turn_replace_and_pin() {
         Value::Bool(true)
     );
     capture(&mut h, "detached");
-    click(&mut h, "…");
+    click(&mut h, "選択した層を編集");
     click(&mut h, "付け直す");
     capture(&mut h, "reattach");
     drag(&mut h, Vec2::ZERO, Vec2::ZERO);
-    click(&mut h, "新しい層の種類");
+    click(&mut h, "追加する層を選ぶ");
     click(&mut h, "目印を置く");
     drag(&mut h, Vec2::ZERO, Vec2::ZERO);
     assert_eq!(count(&h), 1);
@@ -1322,7 +1322,7 @@ fn vertical_title_keeps_the_selected_word_through_insertion_move_and_export() {
             .unwrap()
             .style_selected_title(72., [0.85, 0.12, 0.08, 1.]);
         h.step();
-        scroll_click(&mut h, "文字を打ち替える");
+        scroll_click(&mut h, "文字を編集");
         key(&mut h, Key::Home);
         h.event(Event::Text("夏".into()));
         h.step();
@@ -1350,9 +1350,12 @@ fn vertical_title_keeps_the_selected_word_through_insertion_move_and_export() {
         wait(&mut h, |s| {
             s.doc.as_ref().unwrap().export.label() == "書き出し完了"
         });
-        let png = image::open(root.join("書き出し/作品-001/000000.png"))
-            .unwrap()
-            .into_rgba8();
+        let png = image::open(
+            root.join("書き出し/作品-001")
+                .join(format!("{}.png", doc(&h).editor.project().name)),
+        )
+        .unwrap()
+        .into_rgba8();
         for (i, [x, y, w, h]) in cells.into_iter().enumerate() {
             let red = png.enumerate_pixels().any(|(a, b, c)| {
                 (x..x + w).contains(&(a as f32))
@@ -1486,7 +1489,7 @@ fn drawing_photo_and_title() {
         assert_eq!(doc(&h).editor.project().layers().len(), 2);
         let title = doc(&h).editor.project().layers()[1].clone();
         assert_eq!(title.values["text"], Value::Text("海辺".into()));
-        scroll_click(&mut h, "文字を打ち替える");
+        scroll_click(&mut h, "文字を編集");
         // egui の全選択は Windows の Ctrl+A でも command フラグを見る。
         h.key_press_modifiers(Modifiers::COMMAND, Key::A);
         h.run_steps(4);
@@ -1523,7 +1526,7 @@ fn drawing_photo_and_title() {
         scroll_click(&mut h, "右");
         let point =
             render::lettering::origin(&doc(&h).editor.project().layers()[1].values, (480, 320));
-        scroll_click(&mut h, "作品を縦長にする");
+        click(&mut h, "作品を縦長にする");
         let p = doc(&h).editor.project();
         assert_eq!(p.size(), (320, 480));
         assert_eq!(
@@ -1561,7 +1564,7 @@ fn drawing_region_reference_compare_and_export() {
     let mut h = ready();
     key(&mut h, Key::Q);
     drag(&mut h, vec2(-55., -30.), vec2(55., 30.));
-    click(&mut h, "中に描く");
+    click(&mut h, "選択内に描く");
     stroke(&mut h);
     let original = doc(&h).editor.project().layers()[0].clone();
     assert_ne!(original.pixel(160, 100)[3], 0);
@@ -1629,9 +1632,12 @@ fn drawing_region_reference_compare_and_export() {
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().export.label() == "書き出し完了"
     });
-    let png = image::open(dir.join("書き出し/作品-001/000000.png"))
-        .unwrap()
-        .into_rgba8();
+    let png = image::open(
+        dir.join("書き出し/作品-001")
+            .join(format!("{}.png", doc(&h).editor.project().name)),
+    )
+    .unwrap()
+    .into_rgba8();
     assert_eq!(png.dimensions(), (320, 200));
     assert!(png.into_raw() == expected);
 }
@@ -1641,11 +1647,11 @@ fn drawing_region_workflow() {
     let mut h = ready();
     key(&mut h, Key::Q);
     drag(&mut h, vec2(-65., -30.), vec2(-10., 30.));
-    click(&mut h, "足す");
+    click(&mut h, "選択に追加");
     drag(&mut h, vec2(10., -30.), vec2(65., 30.));
-    click(&mut h, "引く");
+    click(&mut h, "選択から除く");
     drag(&mut h, vec2(28., -30.), vec2(40., 30.));
-    click(&mut h, "中に描く");
+    click(&mut h, "選択内に描く");
     drag(&mut h, vec2(-75., 0.), vec2(75., 0.));
     let original = doc(&h).editor.project().layers()[0].clone();
     assert!(!original.tiles().is_empty());
@@ -1674,7 +1680,7 @@ fn drawing_region_workflow() {
     assert_eq!(p.layer(m).unwrap().pixel(x, y)[3], 0);
     assert_eq!(p.layers()[0].pixel(x, y), painted);
     assert_eq!(p.sample(x, y), Some([255; 3]));
-    click(&mut h, "マスクを切る");
+    click(&mut h, "マスクを無効にする");
     assert_ne!(doc(&h).editor.project().sample(x, y), Some([255; 3]));
     assert_eq!(
         doc(&h).editor.project().layers()[0].values.get("mask_off"),
@@ -1726,7 +1732,7 @@ fn drawing_feather_and_bend_images() {
         key(&mut h, Key::Q);
         drag(&mut h, vec2(-90., -50.), vec2(90., 50.));
         scroll_click(&mut h, "ぼかす");
-        scroll_click(&mut h, "中に描く");
+        scroll_click(&mut h, "選択内に描く");
         assert!(doc(&h).editor.selection.is_some());
         assert_eq!(doc(&h).state.drawing.mode, "");
         for y in [-25., 0., 25.] {
@@ -1790,9 +1796,9 @@ fn drawing_feather_and_bend_images() {
             .unwrap()
             .write_image_data(&pair)
             .unwrap();
-        scroll_click(&mut h, "中を隠す");
+        scroll_click(&mut h, "選択内を隠す");
         assert!(doc(&h).editor.project().layers()[0].mask.is_some());
-        scroll_click(&mut h, "マスクを切る");
+        scroll_click(&mut h, "マスクを無効にする");
         h.hover_at(pos2(12., 10.));
         h.run_steps(4);
         h.render()
@@ -1806,8 +1812,8 @@ fn drawing_feather_and_bend_images() {
             .unwrap()
             .save(dir.join(format!("mask-{name}.png")))
             .unwrap();
-        scroll_click(&mut h, "マスクを切る");
-        click(&mut h, "…");
+        scroll_click(&mut h, "マスクを無効にする");
+        click(&mut h, "選択した層を編集");
         click(&mut h, "複製");
         scroll_click(&mut h, "重ね方・組　通常");
         h.run_steps(8);
@@ -1823,7 +1829,7 @@ fn drawing_feather_and_bend_images() {
 fn drawing_clip_blend_group_reopen() {
     let mut h = ready();
     stroke(&mut h);
-    click(&mut h, "…");
+    click(&mut h, "選択した層を編集");
     click(&mut h, "複製");
     assert_eq!(doc(&h).editor.project().layers().len(), 2);
     click(&mut h, "下の層で切り抜く");
@@ -1835,7 +1841,7 @@ fn drawing_clip_blend_group_reopen() {
         theo_core::Blend::Multiply
     );
     scroll_click(&mut h, "重ね方・組　乗算");
-    click(&mut h, "下の層と組にする");
+    click(&mut h, "下の層とまとめる");
     let p = doc(&h).editor.project();
     let folder = p
         .layers()

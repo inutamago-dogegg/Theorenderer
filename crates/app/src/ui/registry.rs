@@ -991,7 +991,9 @@ impl Doc {
             {
                 continue;
             }
-            let name = if id == "canvas" {
+            let name = if id == "canvas" && self.screen_id() == "past" {
+                "比較を閉じる"
+            } else if id == "canvas" {
                 "作品に戻る"
             } else {
                 name

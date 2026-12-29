@@ -14,7 +14,7 @@ pub(super) fn swatch(d: &mut Doc, ui: &mut Ui, c: [f64; 4]) {
     let (rect, _) = ui.allocate_exact_size(vec2(30., 20.), Sense::hover());
     ui.painter()
         .rect_filled(rect, 3., Color32::from_rgb(r, g, b));
-    if ui.button("描画色に").clicked() {
+    if ui.button("この色で描く").clicked() {
         d.editor.workspace().brush.color = [r, g, b]
     }
     let mats: Vec<_> = d.editor.project().items(K::Material).cloned().collect();

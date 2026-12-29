@@ -374,7 +374,7 @@ pub(super) fn steps(phase: &str, mut steps: Vec<Step>) -> Vec<Step> {
             Press(Key::Z),
             Check("undo restore", |d| ink(d, 0)),
             Shot("undo-restore"),
-            Click("作品に戻る"),
+            Click("比較を閉じる"),
             Scale(150),
             Shot("work-150"),
             Scale(100),

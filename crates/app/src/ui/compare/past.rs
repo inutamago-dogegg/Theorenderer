@@ -95,7 +95,6 @@ pub(in crate::ui) struct History {
     entries: Option<Vec<Entry>>,
     pub(in crate::ui) size: Option<u64>,
     selected: Option<String>,
-    selected_date: String,
     generation: u64,
     project: Option<Project>,
     broken: bool,
@@ -385,7 +384,7 @@ impl History {
         if let Some(entries) = &self.entries {
             if let Some(latest) = entries.first() {
                 if self.selected.is_none() {
-                    chosen = Some((latest.id.clone(), when(latest)));
+                    chosen = Some(latest.id.clone());
                 }
                 ScrollArea::horizontal().show_viewport(ui, |ui, rect| {
                     let stride = 190.;
@@ -409,7 +408,7 @@ impl History {
                             )
                         });
                         if !busy && response.clicked() {
-                            chosen = Some((e.id.clone(), label.clone()));
+                            chosen = Some(e.id.clone());
                         }
                         let paint = ui.painter();
                         let marked = self.selected.as_ref() == Some(&e.id) || response.hovered();
@@ -452,9 +451,8 @@ impl History {
         } else {
             ui.label("前の形の一覧を読み込めません。");
         }
-        if let Some((id, label)) = chosen {
+        if let Some(id) = chosen {
             self.selected = Some(id);
-            self.selected_date = label;
             self.project = None;
             self.generation += 1;
             self.broken = false;
@@ -484,7 +482,6 @@ impl History {
             ui.label(BROKEN);
         } else if let Some(p) = &self.project {
             let now = d.editor.project();
-            let label = &self.selected_date;
             // 保存の途中でも押せる。戻すのは、保存が終わってから。
             let enabled = !busy
                 && d.hands_free()
@@ -492,14 +489,14 @@ impl History {
                 && ui.ctx().dragged_id().is_none();
             let clicked = ui
                 .horizontal(|ui| {
-                    ui.add_sized([ui.available_width() / 2., 24.], Label::new("今の絵"));
-                    ui.label(format!("前の形　{label}"));
+                    ui.add_sized([ui.available_width() / 2., 24.], Label::new("現在の作品"));
+                    ui.label("選んだ版");
                     ui.add_enabled(
                         enabled,
                         Button::new(if busy {
                             "戻しています…"
                         } else {
-                            "この形に戻す"
+                            "作品をこの版に戻す"
                         }),
                     )
                     .clicked()
