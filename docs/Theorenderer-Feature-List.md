@@ -101,7 +101,7 @@
 | 89 | 動く道筋を絵の上で直す | 出来る | 時間の帯 | [動き](../crates/app/src/ui/tests/motion.rs) |
 | 90 | 光や色、表示にも動きを付ける | 出来る | 時間の帯 | [動き](../crates/app/src/ui/tests/motion.rs) |
 | 91 | 止まる瞬間をまとめてずらす | 出来る | 時間の帯 | [動き](../crates/app/src/ui/tests/motion.rs) |
-| 92 | 揺れと追従を残して手直しする | 一部。絵の上で位置を直し、丸を引いて時点や前後の長さを変える。保存と書き出しを含む実操作は未確認。 | 移動経路・時間の帯 | [retouch_ball_on_path_then_reopen_and_export](../crates/app/src/ui/tests/motion.rs) |
+| 92 | 揺れと追従を残して手直しする | 出来る。絵の上で位置を直し、丸を引いて時点や前後の長さを変える。直した所は保存と書き出しに残る。 | 移動経路・時間の帯 | [retouch_ball_on_path_then_reopen_and_export](../crates/app/src/ui/tests/motion.rs) |
 | 93 | 歩きながら腕を振る | 出来る。GLBの動きをつなぎ、選んだ部位に重ねて強さを変えられる。骨格差の補正はない | 立体の動き一覧・時間欄の上下段 | [walk_crossfade_and_wave_export](../crates/app/src/ui/scene.rs) |
 | 94 | 飛沫や火花を散らす | 出来る。点・線・囲み・立体の投影面から散らす。停止時と出力時は再生用の間引きをしない | レイヤー追加・粒の詳細 | [sparks_seek_and_export](../crates/render/src/sparks.rs) |
 | 95 | 用途を変えて同じ操作で組む | 出来る | 計算と配線 | [配線](../crates/app/src/ui/tests/nodes.rs) |
@@ -133,7 +133,7 @@
 | 121 | 手で付けた動きもまとめて直してもらう | 出来る | AIに頼む・比較 | [依頼と採用](../tests/ACCEPTANCE.md#f6送る物を選び返事の一部を残す) |
 | 122 | 外で直した内容と衝突しないようにする | 出来る | AIに頼む・比較 | [依頼と採用](../tests/ACCEPTANCE.md#f6送る物を選び返事の一部を残す) |
 | 123 | 気になる案を後で開く | 出来る | 案を比べる | [比較](../crates/app/src/ui/tests/compare.rs) |
-| 124 | どの入口でも同じ値を直す | 一部。キー、配線、画面の部品、レイヤーの追加と重なり順を案で比べる。実行確認待ち | 外部接続・AIに頼む | [案の採用と書き出し](../crates/app/src/ui/tests/panels.rs) |
+| 124 | どの入口でも同じ値を直す | 出来る。キー、配線、画面の部品、レイヤーの追加と重なり順を、どの入口からも案で受け取り、比べて採る | 外部接続・AIに頼む | [案の採用と書き出し](../crates/app/src/ui/tests/panels.rs) |
 | 125 | 古い作品を残して形式を移す | 出来る。版1を残して移行し、未知の版は上書きしない | 作品を開く・保存 | [基本操作](../crates/app/src/ui/tests/p0.rs) |
 | 126 | 保存が止まっても絵を取り戻す | 出来る | 作品の保存と再開 | [基本操作](../crates/app/src/ui/tests/p0.rs) |
 | 127 | 作品と一緒に素材を移す | 出来る | 作品の保存と再開 | [基本操作](../crates/app/src/ui/tests/p0.rs) |

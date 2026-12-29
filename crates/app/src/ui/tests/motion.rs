@@ -1613,7 +1613,8 @@ fn retouch_ball_on_path_then_reopen_and_export() {
         if w > 1000. {
             let initial = value(&h);
             let rect = doc(&h).rect;
-            let unit = rect.height() / 8.;
+            // 8 m離れたカメラの画角は45度。
+            let unit = rect.height() / (16. * 22.5_f32.to_radians().tan());
             let at = rect.center() - vec2(0., initial as f32 * unit);
             drag(&mut h, at, at - vec2(0., unit));
             assert!((value(&h) - initial - 1.).abs() < 0.01, "{}", doc(&h).error);
