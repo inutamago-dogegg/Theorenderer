@@ -933,8 +933,8 @@ fn review_cards() {
             let mut bytes = 0;
             for (_, id) in &ids {
                 let t = renderer.texture(id).unwrap().texture.as_ref().unwrap();
-                assert_eq!(t.width(), (344. * scale) as u32);
-                assert_eq!(t.height(), (193.5 * scale).ceil() as u32);
+                assert_eq!(t.width(), (254. * scale) as u32);
+                assert_eq!(t.height(), (142.875 * scale).ceil() as u32);
                 bytes += t.width() * t.height() * 4;
             }
             println!(
@@ -942,7 +942,7 @@ fn review_cards() {
                 ids.len(),
                 ids.iter().map(|v| v.0).collect::<Vec<_>>()
             );
-            assert!(!ids.is_empty() && ids.len() <= 12);
+            assert!(!ids.is_empty() && ids.len() <= 20);
             if n == 0 {
                 assert_eq!(ids[0].0, 0);
                 first = Some(ids[0].1);
@@ -1612,7 +1612,7 @@ fn new_title_roundtrip() {
     wait(&mut h, |s| s.doc.is_none());
     let before = fs::read(dir.join("project.json")).unwrap();
     let cont = fs::read(dir.join("recovery.json")).unwrap();
-    double_title(&mut h, "冬");
+    click(&mut h, "冬");
     enter_text(&mut h, "春");
     h.drag_at(pos2(30., 100.));
     h.step();
@@ -1626,7 +1626,7 @@ fn new_title_roundtrip() {
     let mut h = harness(base);
     assert_eq!(h.state().recent[0].name, "春");
     let lock = storage::Writer::open(dir.clone()).unwrap();
-    double_title(&mut h, "春");
+    click(&mut h, "春");
     enter_text(&mut h, "夏");
     key(&mut h, Key::Enter);
     wait(&mut h, |s| !s.title.busy());
@@ -1668,6 +1668,11 @@ fn new_tab_order() {
     form(&mut h);
     for label in [
         "保存先を変更",
+        "横",
+        "縦",
+        "正方形",
+        "ドット絵",
+        "動画",
         "大きさ",
         "幅（px）",
         "高さ（px）",
@@ -2083,4 +2088,26 @@ fn layer_context_and_manual_settings_height() {
     key(&mut h, Key::W);
     assert_eq!(doc(&h).screen_id(), "scene");
     assert!((boundary(&h).y - manual.y).abs() < 2.);
+}
+
+#[test]
+fn draw_immediately_after_double_clicking_pixel_canvas() {
+    let base = root();
+    let mut h = harness(&base);
+    form(&mut h);
+    let at = h.get_by_label("ドット絵").rect().center();
+    h.hover_at(at);
+    h.step();
+    for _ in 0..2 {
+        h.drag_at(at);
+        h.step();
+        h.drop_at(at);
+        h.step();
+    }
+    wait(&mut h, |s| {
+        s.doc.as_ref().is_some_and(|d| d.rect.is_positive())
+    });
+    assert_eq!(doc(&h).editor.project().size(), (320, 240));
+    stroke(&mut h);
+    assert_eq!(doc(&h).editor.project().layers()[0].pixel(160, 120)[3], 255);
 }

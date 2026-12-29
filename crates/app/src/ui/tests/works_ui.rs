@@ -92,6 +92,7 @@ fn gallery_before_and_after() {
             .with_size(size)
             .build_ui_state(studio_ui, app);
         wait(&mut h, |s| s.recent.iter().all(|r| r.preview.is_some()));
+        drain(&h);
         h.render()
             .unwrap()
             .save(out.join(format!("{label}.png")))
@@ -123,6 +124,7 @@ fn gallery_before_and_after() {
                 assert!(bounds.contains_rect(row) && row.width() > 160.);
             }
             if !right {
+                drain(&h);
                 h.render()
                     .unwrap()
                     .save(out.join(format!("{label}-menu.png")))
@@ -144,12 +146,14 @@ fn gallery_before_and_after() {
         assert!(h.state().doc.is_none());
         assert_eq!(h.state().recent[0].name, "春 のコピー");
         assert!(bounds.contains_rect(h.get_by_label("春 のコピーのメニュー").rect()));
+        drain(&h);
         h.render()
             .unwrap()
             .save(out.join(format!("{label}-copied.png")))
             .unwrap();
         gallery::tests::show_moved(h.state_mut(), 0);
         h.run_steps(4);
+        drain(&h);
         h.render()
             .unwrap()
             .save(out.join(format!("{label}-moved.png")))
@@ -264,6 +268,7 @@ fn notices_leave_cards_in_place() {
     };
     gallery::tests::show_moved(h.state_mut(), 0);
     check(&mut h, "ごみ箱　「");
+    drain(&h);
     h.render()
         .unwrap()
         .save(out.join("long-moved.png"))
@@ -272,6 +277,7 @@ fn notices_leave_cards_in_place() {
     check(&mut h, "ごみ箱　「春」");
     h.state_mut().error = "失敗の知らせ。".repeat(30);
     check(&mut h, "失敗の知らせ");
+    drain(&h);
     h.render().unwrap().save(out.join("error.png")).unwrap();
     h.state_mut().error.clear();
     h.run_steps(4);

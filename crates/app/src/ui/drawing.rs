@@ -246,7 +246,7 @@ impl Doc {
         };
         self.apply_ops(ops);
     }
-    fn duplicate_drawing(&mut self, linked: bool) {
+    pub(super) fn duplicate_drawing(&mut self, linked: bool) {
         let i = self.selected_index();
         let p = self.editor.project();
         let source = &p.layers()[i];
@@ -365,33 +365,6 @@ impl Doc {
         self.state.selection.clear();
         self.tool(Key::B);
     }
-    pub(super) fn drawing_settings(&mut self, ui: &mut Ui) {
-        // 物を選んだときは不透明度の見出しとスライダーが同じ行に並ぶ。
-        let line = ui
-            .text_style_height(&TextStyle::Body)
-            .max(ui.text_style_height(&TextStyle::Button))
-            .ceil();
-        let (controls, rows) = if scene::selected(self).is_empty() {
-            (4., 31.)
-        } else {
-            (3., 5. * 28.)
-        };
-        let reserved = controls * (line + 2.).max(22.) + 4. + rows;
-        let height = (ui.available_height() - ui.spacing().item_spacing.y - reserved).max(24.);
-        ScrollArea::vertical()
-            .id_salt(("layer-details", self.editor.project().workspace.selected))
-            .max_height(height)
-            .min_scrolled_height(0.)
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.;
-                ui.horizontal_wrapped(|ui| {
-                    self.layer_mix(ui);
-                    self.place_photo_button(ui);
-                });
-                self.part_settings(ui);
-                self.cel_settings(ui);
-            });
-    }
     pub(super) fn layer_add_menu(&mut self, ui: &mut Ui) {
         ui.set_width(188.);
         let add = ui.button("レイヤーを追加");
@@ -417,8 +390,23 @@ impl Doc {
             self.add_drawing_layer(!is_vec);
             ui.close();
         }
+        self.place_photo_button(ui);
         self.part_add(ui);
         self.cel_add(ui);
+    }
+    pub(super) fn layer_shortcuts(&mut self, ui: &mut Ui) {
+        use super::doc::layers::{Icon, icon};
+        let layer = &self.editor.project().layers()[self.selected_index()];
+        let can_copy = layer.content == Content::Raster || vector(layer).is_some();
+        let can_delete = self.editor.project().layers().len() > 1;
+        if icon(ui, Icon::Duplicate, "選んだレイヤーを複製", can_copy).clicked() && can_copy
+        {
+            self.duplicate_drawing(false);
+        }
+        if icon(ui, Icon::Trash, "選んだレイヤーを削除", can_delete).clicked() && can_delete
+        {
+            self.edit(Edit::Delete);
+        }
     }
     pub(super) fn layer_actions(&mut self, ui: &mut Ui) {
         let i = self.selected_index();

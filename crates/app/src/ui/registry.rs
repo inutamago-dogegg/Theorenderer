@@ -441,7 +441,17 @@ impl Doc {
     pub(super) fn show_row(&mut self, ui: &mut Ui, row: &Row, reg: &Registry) {
         ui.push_id((&row.ids, row.field.name), |ui| {
             ui.horizontal_wrapped(|ui| {
-                let label = ui.label(row.field.label).id;
+                let axis = if matches!(row.field.kind, Kind::Object | Kind::Light | Kind::Camera) {
+                    scene::axis(row.field.name)
+                } else {
+                    None
+                };
+                let label = if let Some((letter, color)) = axis {
+                    ui.add_sized([14., 21.], Label::new(RichText::new(letter).color(color)));
+                    ui.add_sized([62., 21.], Label::new(row.field.label)).id
+                } else {
+                    ui.label(row.field.label).id
+                };
                 let mut value = row.value.clone();
                 let mut part = None;
                 let mut dragging = false;
@@ -530,7 +540,9 @@ impl Doc {
                         self.apply_ops(ops)
                     }
                 }
-                if row.source != "置いた値" && !(self.state.motion.open && row.source == "キー")
+                if axis.is_none()
+                    && row.source != "置いた値"
+                    && !(self.state.motion.open && row.source == "キー")
                 {
                     let source = if row.field.kind == Kind::Object && row.field.name == "position.y"
                     {
@@ -635,7 +647,13 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
             })
         }))
     } else {
-        ui.add(drag)
+        if matches!(row.field.kind, Kind::Object | Kind::Light | Kind::Camera)
+            && scene::axis(row.field.name).is_some()
+        {
+            ui.add_sized([70., 21.], drag)
+        } else {
+            ui.add(drag)
+        }
     };
     if parsed.get() {
         response.mark_changed()
@@ -731,8 +749,10 @@ impl Doc {
         if reg.screens.len() < 2 {
             return;
         }
-        for &(id, _, name) in &reg.screens {
-            if id == "scene" || (id == "canvas" && matches!(self.screen_id(), "canvas" | "scene")) {
+        for &(id, _, name) in reg.screens.iter().rev() {
+            if matches!(id, "scene" | "past")
+                || (id == "canvas" && matches!(self.screen_id(), "canvas" | "scene"))
+            {
                 continue;
             }
             let name = if id == "canvas" {

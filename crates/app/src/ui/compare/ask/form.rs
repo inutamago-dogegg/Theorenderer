@@ -492,22 +492,50 @@ impl Ask {
         } else {
             &names
         };
-        ui.strong(target);
-        let label = ui.label(if self.thread.is_some() && self.mode == 2 {
+        let options_name = if self.options {
+            "送るものを閉じる"
+        } else {
+            "送るものを選ぶ"
+        };
+        ui.horizontal(|ui| {
+            let more = ui.button("…").accessible_name(options_name);
+            if more.on_hover_text(options_name).clicked() {
+                self.options = !self.options;
+            }
+            ui.add(Label::new(RichText::new(target).strong()).truncate())
+                .on_hover_text(target);
+        });
+        // 資料や確認済みの添付画像と、作品の表示用テクスチャを混ぜない。
+        if d.screen_id() == "canvas"
+            && self.picture.ready.is_none()
+            && let Some(texture) = d.texture
+        {
+            let (w, h) = p.size();
+            let scale = (ui.available_width() / w as f32).min(92. / h as f32);
+            let thumb = ui
+                .add(Image::new((texture, vec2(w as f32, h as f32) * scale)).sense(Sense::click()))
+                .accessible_name("送る内容を確認");
+            if thumb.on_hover_text("送る内容を確認").clicked() {
+                self.options = true;
+            }
+        }
+        let question = if self.thread.is_some() && self.mode == 2 {
             "もう少しどうしたい？"
         } else {
             "どう変えてみたい？"
-        });
-        let input = ui.add(
-            TextEdit::multiline(&mut self.words)
-                .hint_text(format!("例　{target}を夕方の光に合わせて"))
-                .desired_rows(2)
-                .desired_width(f32::INFINITY),
-        );
-
+        };
+        let input = ui
+            .add(
+                TextEdit::multiline(&mut self.words)
+                    .hint_text(question)
+                    .desired_rows(3)
+                    .desired_width(f32::INFINITY),
+            )
+            .accessible_name(question);
         #[cfg(feature = "replay")]
         crate::ui::replay::mark("依頼文", &input);
-        input.labelled_by(label.id);
+        #[cfg(not(feature = "replay"))]
+        let _ = input;
         let mut notes = p
             .items(Kind::Note)
             .filter_map(|note| {
@@ -565,17 +593,10 @@ impl Ask {
                 .inner
             });
         }
-        if ui
-            .button(if self.options {
-                "送るものを閉じる"
-            } else {
-                "送るものを選ぶ"
-            })
-            .clicked()
-        {
-            self.options = !self.options;
-        }
         if self.options {
+            if ui.button("いつものAIソフトをつなぐ").clicked() {
+                d.outside.open = true;
+            }
             ui.horizontal_wrapped(|ui| {
                 ui.radio_value(&mut self.whole, false, "選んだ所");
                 ui.radio_value(&mut self.whole, true, "舞台全体");

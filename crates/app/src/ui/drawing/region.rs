@@ -506,7 +506,7 @@ impl Doc {
         });
         true
     }
-    pub(super) fn layer_mix(&mut self, ui: &mut Ui) {
+    pub(in crate::ui) fn layer_mix(&mut self, ui: &mut Ui) {
         let p = self.editor.project();
         let i = self.selected_index();
         let l = &p.layers()[i];
@@ -526,7 +526,7 @@ impl Doc {
         let label = modes.iter().find(|m| m.0 == l.blend).unwrap().1;
         let id = l.uid();
         let mut ops = vec![];
-        ui.menu_button(format!("重ね方・組　{label}"), |ui| {
+        let mix = ui.menu_button(label, |ui| {
             if l.content != Content::Folder {
                 for (mode, name) in modes {
                     if ui.selectable_label(mode == l.blend, name).clicked() {
@@ -592,6 +592,9 @@ impl Doc {
                 ui.close()
             }
         });
+        mix.response
+            .accessible_name(format!("重ね方・組　{label}"))
+            .on_hover_text("重ね方・組");
         if !ops.is_empty() {
             self.apply_ops(ops)
         }

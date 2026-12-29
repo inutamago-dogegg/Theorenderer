@@ -327,10 +327,15 @@ impl Doc {
     }
 
     pub(super) fn place_photo_button(&mut self, ui: &mut Ui) {
-        if ui.button("画像を配置").clicked()
-            && let Some(path) = rfd::FileDialog::new()
-                .add_filter("写真", &["png", "jpg", "jpeg"])
-                .pick_file()
+        if ui.button("画像を配置").clicked() {
+            self.place_photo();
+            ui.close();
+        }
+    }
+    pub(in crate::ui) fn place_photo(&mut self) {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("写真", &["png", "jpg", "jpeg"])
+            .pick_file()
         {
             self.import_file(path, "image", place, Pos2::ZERO);
         }

@@ -47,7 +47,7 @@ impl Doc {
             self.start_part_drawing("reattach");
         }
     }
-    pub(super) fn part_settings(&mut self, ui: &mut Ui) {
+    pub(in crate::ui) fn part_settings(&mut self, ui: &mut Ui) {
         let p = self.displayed();
         let l = &p.layers()[self.selected_index()];
         let base = geo::base(p, l);
