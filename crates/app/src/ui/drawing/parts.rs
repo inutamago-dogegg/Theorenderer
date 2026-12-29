@@ -1,5 +1,4 @@
 use super::*;
-use crate::ui::widgets::Choices as _;
 use render::scene::surface;
 use theo_core::{Id as Obj, Item};
 

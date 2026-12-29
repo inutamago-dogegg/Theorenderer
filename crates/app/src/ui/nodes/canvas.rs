@@ -1,5 +1,4 @@
 use super::*;
-use crate::ui::widgets::Choices as _;
 use theo_core::Frame;
 const W: f32 = 184.;
 const BLUE: Color32 = Color32::from_rgb(32, 104, 154);

@@ -1,5 +1,4 @@
 use super::*;
-use crate::ui::widgets::Choices as _;
 use theo_core::{Frame as Stage, placement::CopyPose};
 
 pub(super) const LAYOUTS: [(&str, &str); 3] =

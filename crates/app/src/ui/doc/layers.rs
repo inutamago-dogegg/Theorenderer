@@ -22,7 +22,7 @@ pub(in crate::ui) fn icon(ui: &mut Ui, kind: Icon, label: &str, enabled: bool) -
                 kind,
                 Icon::New | Icon::Folder | Icon::Clip | Icon::Mask | Icon::Duplicate | Icon::Trash
             ) {
-                (ui.max_rect().width() / 8. - 1.).clamp(15., 27.)
+                ((ui.max_rect().width() - 58.) / 6.).clamp(15., 27.)
             } else {
                 27.
             },

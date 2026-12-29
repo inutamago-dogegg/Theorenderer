@@ -1,5 +1,4 @@
 use super::*;
-use crate::ui::widgets::Choices as _;
 
 #[derive(Default)]
 pub(super) struct Search {

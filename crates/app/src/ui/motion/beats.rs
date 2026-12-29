@@ -1,5 +1,4 @@
 use super::*;
-use crate::ui::widgets::Choices as _;
 pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
     let keys = selected(d);
     ui.horizontal_wrapped(|ui| {

@@ -1,5 +1,4 @@
 use super::*;
-use crate::ui::widgets::Choices as _;
 use render::hand;
 type Trial = std::thread::JoinHandle<std::io::Result<ColorImage>>;
 #[derive(Default)]

@@ -1,5 +1,4 @@
 use super::*;
-use crate::ui::widgets::Choices as _;
 use Value::{Choice, Color, Number, Ref, Text};
 
 pub(super) fn set(d: &mut Doc, ids: &[Obj], key: &str, v: Value) {

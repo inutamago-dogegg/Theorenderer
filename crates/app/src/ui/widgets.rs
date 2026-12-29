@@ -176,6 +176,7 @@ fn distinguish_values_actions_and_choices_on_both_surfaces() {
             state.clone(),
         ))
         .with_size(vec2(480., 148.))
+        .with_theme(Theme::Light)
         .with_context_setup(style)
         .build_ui(|ui| {
             for night in [false, true] {

@@ -1,5 +1,4 @@
 use super::*;
-use crate::ui::widgets::Choices as _;
 use Value::{Bool, Number, Ref, Text};
 use eframe::egui::{Button, DragValue};
 use render::effects::{NAMES, kind, stack};
