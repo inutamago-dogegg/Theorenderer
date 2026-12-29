@@ -148,11 +148,12 @@ impl Doc {
             });
             ui.separator();
             if ui
-                .add(
+                .add(crate::ui::widgets::number(
+                    "コマ番号",
                     DragValue::new(&mut number)
                         .range(1..=u32::MAX as u64)
                         .suffix("コマ"),
-                )
+                ))
                 .changed()
             {
                 jump = Some((number - 1) as f64 / fps);
@@ -211,7 +212,7 @@ impl Doc {
             });
             ui.horizontal_wrapped(|ui| {
                 for (smooth, label) in [(false, "くっきり"), (true, "なめらか")] {
-                    if ui.selectable_label(linear == smooth, label).clicked() && linear != smooth {
+                    if ui.choice(linear == smooth, label).clicked() && linear != smooth {
                         self.apply_ops(vec![Op::Set(
                             uid.at("filter"),
                             Value::Text(if smooth { "linear" } else { "nearest" }.into()),
@@ -261,11 +262,12 @@ impl Doc {
                 if let Some(end) = end {
                     let mut length = ((end - t) * fps).round().max(1.) as u32;
                     if ui
-                        .add(
+                        .add(crate::ui::widgets::number(
+                            "表示するコマ数",
                             DragValue::new(&mut length)
                                 .range(1..=u32::MAX)
                                 .suffix("コマ表示"),
-                        )
+                        ))
                         .changed()
                     {
                         self.apply_ops(vec![Op::Set(
@@ -378,19 +380,24 @@ impl Doc {
                 ui.horizontal(|ui| {
                     ui.color_edit_button_srgb(&mut c.color);
                     ui.label("文字の大きさ");
-                    ui.add(DragValue::new(&mut c.size).range(1.0..=512.).suffix(" px"));
+                    ui.add(crate::ui::widgets::number(
+                        "文字の大きさ",
+                        DragValue::new(&mut c.size).range(1.0..=512.).suffix(" px"),
+                    ));
                 });
                 ui.horizontal(|ui| {
-                    ui.add(
+                    ui.add(crate::ui::widgets::number(
+                        "左右",
                         DragValue::new(&mut c.center[0])
                             .range(0..=w)
                             .prefix("左右 "),
-                    );
-                    ui.add(
+                    ));
+                    ui.add(crate::ui::widgets::number(
+                        "上下",
                         DragValue::new(&mut c.center[1])
                             .range(0..=h)
                             .prefix("上下 "),
-                    );
+                    ));
                 });
                 apply = ui
                     .add_enabled(

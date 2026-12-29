@@ -15,6 +15,7 @@ mod shape;
 pub mod surface;
 #[cfg(test)]
 mod tests;
+pub use glb::mix::{BoneMatch, inspect_motion};
 pub use glb::{Model, ModelInfo};
 pub fn valid_image(bytes: &[u8]) -> bool {
     glb::decode(bytes).is_some()
@@ -320,17 +321,26 @@ impl Scene {
                     } else {
                         (f.time.seconds() as f32 - num(id, "motionStart", 0.)).max(0.)
                     };
-                    let model = models
-                        .entry((asset, clip, time.to_bits()))
-                        .or_insert_with(|| {
-                            let model = Model::cached(
-                                assets.get(&asset).map_or(&[][..], Vec::as_slice),
-                                clip,
-                                time,
-                            );
-                            s.warnings.extend(model.warnings.clone());
-                            model
-                        });
+                    let morph = get(id, "useMorph") == Some(&Value::Bool(true));
+                    let bytes = assets.get(&asset).map_or(&[][..], Vec::as_slice);
+                    let mixed;
+                    let model = if let Some(mix) = f.motion_mixes.get(&id) {
+                        mixed = Model::mixed(bytes, mix, f, clip, time, morph)?;
+                        s.warnings.extend(mixed.warnings.clone());
+                        &mixed
+                    } else {
+                        models
+                            .entry((asset, clip, time.to_bits(), morph))
+                            .or_insert_with(|| {
+                                let model = if morph {
+                                    Model::morphed(bytes, clip, time)
+                                } else {
+                                    Model::cached(bytes, clip, time)
+                                };
+                                s.warnings.extend(model.warnings.clone());
+                                model
+                            })
+                    };
                     s.motions.insert(
                         id,
                         ModelInfo {

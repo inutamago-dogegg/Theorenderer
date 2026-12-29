@@ -110,7 +110,7 @@ fn run_picture(work: Option<(&str, &str)>) {
                 wait(&mut h, |s| s.doc.is_some());
                 println!("PATH {}", doc(&h).path.display());
             }
-            "click" if value == "案を捨てる" => {
+            "click" if value == "捨てる" => {
                 let id = doc(&h)
                     .editor
                     .project()
@@ -572,9 +572,19 @@ fn mixed_selection_cancel_and_order() {
     let ws = doc(&h).displayed().workspace.clone();
     click(&mut h, "案を比べる");
     click(&mut h, "別の案を作る");
-    h.get_by_label("案 1").click_secondary();
+    let variant = doc(&h)
+        .editor
+        .project()
+        .items(theo_core::Kind::Variant)
+        .next()
+        .unwrap()
+        .id;
     h.run_steps(3);
+    h.get_by_label(&format!("案 {}", variant.1))
+        .click_secondary();
+    h.run_steps(2);
     click(&mut h, "捨てる");
+    assert!(doc(&h).editor.project().variant(variant).is_err());
     click(&mut h, "作品に戻る");
     assert_eq!(doc(&h).selection(), initial);
     assert_eq!(doc(&h).screen_id(), "scene");

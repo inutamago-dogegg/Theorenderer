@@ -336,7 +336,10 @@ fn nodes_function_and_fade() {
         h.run_steps(4);
         let first = h.state().editor.project().layers()[0].name.clone();
         for label in ["値", "効果", "見出し", &format!("層　{first}")] {
-            h.get_by_label(label).click();
+            h.query_all_by_label(label)
+                .find(|n| n.accesskit_node().role() != eframe::egui::accesskit::Role::SpinButton)
+                .unwrap()
+                .click();
             h.run_steps(5);
         }
         assert_eq!(
@@ -919,7 +922,6 @@ fn join_picture() {
     click(&mut h, "全体を表示");
     assert!(doc(&h).editor.project().workspace.zoom > 1.);
     click(&mut h, "時間を閉じる");
-    h.render().unwrap().save("/tmp/jp.png").unwrap();
     height_menu(&mut h);
     click(&mut h, "高さを波で動かす");
     let d = h.state_mut().doc.as_mut().unwrap();
