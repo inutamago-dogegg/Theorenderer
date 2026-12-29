@@ -187,10 +187,7 @@ impl Selection {
                 };
                 if let Some((_, tris)) = &hover {
                     for &tri in tris {
-                        paint_triangle(
-                            tri.map(project),
-                            Color32::from_rgba_unmultiplied(40, 170, 255, 100),
-                        );
+                        paint_triangle(tri.map(project), RED.gamma_multiply(0.18));
                     }
                 }
                 let missing = scene.missing_face(node);
@@ -200,7 +197,7 @@ impl Selection {
                 for tri in scene.face_triangles(f, id, node) {
                     let points = tri.map(project);
                     let center = project((tri[0] + tri[1] + tri[2]) / 3.);
-                    paint_triangle(points, Color32::from_rgba_unmultiplied(255, 120, 40, 88));
+                    paint_triangle(points, RED.gamma_multiply(0.36));
                     if image.contains(center) && knob.is_none() {
                         knob = Some(center);
                     }
