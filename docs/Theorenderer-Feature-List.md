@@ -146,6 +146,7 @@
 | 134 | 動きの節目に名前を付けて戻る | 出来る。キャンバスごとの印にキーと帯を合わせる | タイムラインの「印を付ける」 | [保存と書き出し](../crates/app/src/ui/tests/sequence.rs) |
 | 135 | 一枚に並べたコマを順に動かす | 出来る。元画像を残し、等分した絵を連番と同じ速さの設定で動かす | 画像レイヤーを右クリックして「コマに分ける」 | [コマの順と拡大](../crates/app/src/ui/tests/sequence.rs) |
 | 136 | 空や光を滑らかに塗って動かす | 出来る。直線と円、囲み、2〜8色、両端と各色のキー | グラデーション | [保存と書き出し](../tests/ACCEPTANCE.md) |
+| 137 | 立体の一部だけを光らせ、つやや凹凸を描く | 出来る。筆跡を面に付け、レイヤーごとに隠して比べる | [立体に描く](Theorenderer-Guide.md#立体の一部に光やつやを描く) | [painted_materials_follow_the_ball_and_survive_png_export](../crates/app/src/ui/tests/drawing.rs) |
 
 ## 層の形から後ろの絵を変える
 

@@ -2,6 +2,22 @@ use super::*;
 use render::scene::surface;
 use theo_core::{Id as Obj, Item};
 
+fn channel(p: &Project) -> Option<&'static str> {
+    let layer = Obj(Kind::Layer, p.workspace.selected);
+    let item = p.items(Kind::Paint).find(|i| {
+        i.link("layer") == Some(layer)
+            && i.values.contains_key("view")
+            && !i.values.contains_key("faceLines")
+            && !i.values.contains_key("pin")
+    })?;
+    Some(match item.values.get("channel") {
+        Some(Value::Choice(c)) if c == "roughness" => "roughness",
+        Some(Value::Choice(c)) if c == "normal" => "normal",
+        Some(Value::Choice(c)) if c == "emission" => "emission",
+        _ => "base",
+    })
+}
+
 const DETAILS: [(&str, bool); 2] = [("錆を描く", false), ("番号を描く", true)];
 const TOOLS: [(&str, &str); 2] = [("surface", "立体に描く"), ("pin", "目印を置く")];
 const REATTACH: &str = "付け直す";
@@ -81,7 +97,77 @@ impl Doc {
         self.finish_field_change();
         self.state.screen = Some("canvas");
         self.draw_tool(mode);
+        if mode == "surface" {
+            self.state.drawing.surface.enabled = false;
+            self.state.drawing.channel = "base";
+            self.show_pane(doc::Tab::Settings);
+        }
     }
+    pub(in crate::ui) fn material_settings(&mut self, ui: &mut Ui) {
+        if self.screen_id() != "canvas" {
+            return;
+        }
+        let pen = &mut self.state.drawing;
+        let current = if pen.mode == "surface" {
+            pen.channel
+        } else if pen.mode.is_empty()
+            && !self.editor.project().workspace.brush.erase
+            && let Some(c) = channel(self.editor.project())
+        {
+            c
+        } else {
+            return;
+        };
+        let mut next = current;
+        crate::ui::widgets::setting(ui, "描く先", |ui, _| {
+            ui.spacing_mut().item_spacing.x = 0.;
+            for (value, name) in [
+                ("base", "色"),
+                ("roughness", "つや"),
+                ("emission", "光"),
+                ("normal", "へこみ"),
+            ] {
+                ui.choose(&mut next, value, name);
+            }
+        });
+        if matches!(next, "roughness" | "normal") {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.;
+                if next == "roughness" {
+                    ui.choose(&mut pen.matte, false, "つやを出す");
+                    ui.choose(&mut pen.matte, true, "つやを消す");
+                } else {
+                    ui.choose(&mut pen.raised, false, "へこませる");
+                    ui.choose(&mut pen.raised, true, "盛り上げる");
+                }
+            });
+        }
+        if next != current {
+            pen.channel = next;
+            pen.surface.enabled = false;
+            self.draw_tool("surface");
+        }
+    }
+
+    pub(in crate::ui) fn begin_surface_brush(
+        &mut self,
+        point: [f32; 2],
+        pressure: Option<f32>,
+    ) -> Result<(), &'static str> {
+        let p = self.editor.project();
+        let pen = &mut self.state.drawing;
+        let first = pen.new_surface.take() == Some(p.workspace.selected);
+        if !first && p.items(Kind::Paint).next().is_none() {
+            return self.editor.begin_pressure(point, pressure);
+        }
+        let gray = match channel(p) {
+            Some("roughness") => Some(pen.matte),
+            Some("normal") => Some(pen.raised),
+            _ => None,
+        };
+        self.editor.begin_surface(point, pressure, gray, first)
+    }
+
     pub(super) fn part_add(&mut self, ui: &mut Ui) {
         let p = self.displayed();
         let layer = &p.layers()[self.displayed_index()];
@@ -298,7 +384,19 @@ impl Doc {
                 };
                 ("目印", Content::Vector(vec![line]))
             } else {
-                ("立体への加筆", Content::Raster)
+                let target = if mode == "surface" {
+                    self.state.drawing.channel
+                } else {
+                    channel(p).unwrap_or("base")
+                };
+                let name = match target {
+                    "roughness" => "立体のつや",
+                    "emission" => "立体の光",
+                    "normal" => "立体のへこみ",
+                    _ => "立体への加筆",
+                };
+                item = item.with("channel", Value::Choice(target.into()));
+                (name, Content::Raster)
             };
             ops.push(Op::Layer(
                 Box::new(Layer::screen(layer.1, stage, name.into(), content)),
@@ -306,7 +404,11 @@ impl Doc {
             ));
             ops.push(Op::Create(item));
         }
+        let created = !mark && old.is_none();
         self.editor.manual(ops)?;
+        if created {
+            self.state.drawing.new_surface = Some(self.editor.project().workspace.selected);
+        }
         self.error.clear();
         self.changed();
         self.tool(Key::B);

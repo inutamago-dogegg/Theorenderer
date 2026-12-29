@@ -304,3 +304,7 @@ one_stroke_does_not_rewrite_the_whole_work は、一筆の控えと変えない�
 - transparent_edge_keeps_ink_and_fades_smoothly_inside_selection で透明側の色にじみ、隣接画素の差、円の半径、囲みの外を調べる。
 - clipped_gradient_multiplies_only_the_unmasked_ink で下の絵の外、マスクの内側、乗算した部分を照合する。
 - 実装は core の gradient と region、app の drawing/gradient、render の placement。試験と画面確認は未実施。
+
+## 133　立体の一部だけを光らせ、つやや凹凸を描く
+
+[立体に描く](../crates/app/src/ui/drawing/parts.rs)で描く先を選び、[面への投影と陰影](../crates/render/src/scene/surface/material.rs)を通した絵を比べる。[painted_materials_follow_the_ball_and_survive_png_export](../crates/app/src/ui/tests/drawing.rs) は白紙に球を置き、つやの追加と取り消し、つや消し、溝と隆起、発光の表示と非表示を画素で比べる。球を右へ移して光の位置を確かめ、保存して開き直した作品のPNGを移動後の絵と照合する。試験、実画面の収まり、描画速度は未確認。

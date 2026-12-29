@@ -50,6 +50,8 @@ impl Editor {
             at,
             None,
             Some(self.project.workspace.brush.diameter.round().max(1.)),
+            None,
+            false,
         )
     }
     pub fn begin(&mut self, at: [f32; 2]) -> Result<(), &'static str> {
@@ -60,13 +62,25 @@ impl Editor {
         at: [f32; 2],
         pressure: Option<f32>,
     ) -> Result<(), &'static str> {
-        self.start_stroke(at, pressure, None)
+        self.start_stroke(at, pressure, None, None, false)
+    }
+    /// 粗さと高さは筆の色を変えず、白黒で同じ面に描き足す。
+    pub fn begin_surface(
+        &mut self,
+        at: [f32; 2],
+        pressure: Option<f32>,
+        gray: Option<bool>,
+        first: bool,
+    ) -> Result<(), &'static str> {
+        self.start_stroke(at, pressure, None, gray, first)
     }
     fn start_stroke(
         &mut self,
         at: [f32; 2],
         pressure: Option<f32>,
         grid: Option<f32>,
+        gray: Option<bool>,
+        first: bool,
     ) -> Result<(), &'static str> {
         let layer = self.selected()?;
         let selected = &self.project.layers[layer];
@@ -96,6 +110,9 @@ impl Editor {
             return Err(LOCKED);
         }
         let mut brush = self.project.workspace.brush.clone();
+        if let Some(white) = gray {
+            brush.color = [if white { 255 } else { 0 }; 3];
+        }
         if grid.is_some() || brush.erase {
             brush.media = Media::default();
         }
@@ -107,7 +124,13 @@ impl Editor {
         if from_vector {
             self.project.layers[layer].content = Content::Raster;
         }
+        let selected = &self.project.layers[layer];
+        let surface_start = first
+            && matches!(self.undo.last(), Some(Change::Batch(old))
+            if old.layer(selected.uid()).is_err() && selected.tiles.is_empty());
         self.active = Some(Stroke {
+            surface_start,
+            scalar: gray.is_some(),
             from_vector,
             grid,
             layer,
@@ -569,6 +592,12 @@ impl Editor {
             colors.truncate(6);
             return count;
         }
+        if s.surface_start && (cancel || count == 0) {
+            if let Some(mut change) = self.undo.pop() {
+                self.swap(&mut change);
+            }
+            return 0;
+        }
         if count > 0 {
             let id = self.project.layers[s.layer].uid();
             let mut change = Change::Paint(id, s.before, self.project.revision);
@@ -617,13 +646,16 @@ impl Editor {
                 }
                 let change = Change::Paint(id, before, self.project.revision);
                 self.project = next;
-                if !s.brush.erase {
+                if !s.brush.erase && !s.scalar {
                     let colors = &mut self.project.workspace.colors;
                     colors.retain(|c| *c != s.brush.color);
                     colors.insert(0, s.brush.color);
                     colors.truncate(6);
                 }
-                self.undo.push(change);
+                // 最初の筆跡は描く先のレイヤーと一緒に戻す。
+                if !s.surface_start {
+                    self.undo.push(change);
+                }
                 self.redo.clear()
             }
         }

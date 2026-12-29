@@ -2,6 +2,7 @@
 use super::*;
 pub mod follow;
 pub mod lines;
+pub(crate) mod material;
 use theo_core::{Item, Pixel, Project};
 pub fn scene(p: &Project, f: &Frame) -> Result<Scene> {
     use std::io::Read;
@@ -140,6 +141,14 @@ pub fn pin(scene: &Scene, f: &Frame, id: Id, size: (u32, u32), xy: [u32; 2]) -> 
     Some(Value::Vec3(p.to_array().map(f64::from)))
 }
 pub fn project(input: &crate::Input, item: &Item, src: &[Pixel]) -> Result<Vec<Pixel>> {
+    project_in(input, item, src, None)
+}
+fn project_in(
+    input: &crate::Input,
+    item: &Item,
+    src: &[Pixel],
+    prepared: Option<&Scene>,
+) -> Result<Vec<Pixel>> {
     let (width, height) = input.project.size();
     if src.len() != width as usize * height as usize {
         return Err(Error::other("加筆と作品の大きさが違います。"));
@@ -159,8 +168,15 @@ pub fn project(input: &crate::Input, item: &Item, src: &[Pixel]) -> Result<Vec<P
     };
     let size = input.project.size();
     let (w, h) = size;
-    let scene = scene(input.project, input.frame)?;
-    let Some(now) = transform(&scene, input.frame, id) else {
+    let loaded;
+    let scene = match prepared {
+        Some(s) => s,
+        None => {
+            loaded = scene(input.project, input.frame)?;
+            &loaded
+        }
+    };
+    let Some(now) = transform(scene, input.frame, id) else {
         return Ok(out);
     };
     if !scene.parts.iter().any(|(obj, _)| *obj == id) {
@@ -185,7 +201,7 @@ pub fn project(input: &crate::Input, item: &Item, src: &[Pixel]) -> Result<Vec<P
         for ((dst, px), (_, hit)) in out
             .iter_mut()
             .zip(src)
-            .zip(depth(&scene, id, now, size, true))
+            .zip(depth(scene, id, now, size, true))
         {
             if hit.is_some() {
                 *dst = *px
@@ -193,8 +209,8 @@ pub fn project(input: &crate::Input, item: &Item, src: &[Pixel]) -> Result<Vec<P
         }
         return Ok(out);
     }
-    let original = depth(&scene, id, old, size, false);
-    for (dst, (_, point)) in out.iter_mut().zip(depth(&scene, id, now, size, true)) {
+    let original = depth(scene, id, old, size, false);
+    for (dst, (_, point)) in out.iter_mut().zip(depth(scene, id, now, size, true)) {
         let Some(point) = point else { continue };
         let q = old * point.extend(1.);
         if q.w <= 0. {

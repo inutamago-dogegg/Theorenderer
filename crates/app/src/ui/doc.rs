@@ -1474,7 +1474,7 @@ impl Doc {
             match if self.state.drawing.mode == "grid" {
                 self.editor.begin_grid(point)
             } else {
-                self.editor.begin_pressure(point, initial_pressure)
+                self.begin_surface_brush(point, initial_pressure)
             } {
                 Ok(()) => {
                     #[cfg(feature = "replay")]
@@ -1606,6 +1606,7 @@ impl Doc {
             self.color_settings(ui);
             return;
         }
+        self.material_settings(ui);
         let arranging = self.screen_id() == "nodes";
         if arranging
             && self
