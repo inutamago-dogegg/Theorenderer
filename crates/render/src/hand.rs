@@ -137,6 +137,9 @@ fn build(dxc: &Path, root: &Path, source: &str) -> Result<Vec<u8>> {
 pub fn preview(source: &str, pic: Picture<'_>) -> Result<Vec<u8>> {
     Renderer::new()?.hand(&compiled(source)?, pic)
 }
+pub fn check(source: &str) -> Result<()> {
+    compiled(source).map(drop)
+}
 fn compiled(source: &str) -> Result<Vec<u8>> {
     let exe = std::env::current_exe()?;
     let folder = exe

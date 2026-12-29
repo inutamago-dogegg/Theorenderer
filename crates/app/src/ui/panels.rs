@@ -1,6 +1,6 @@
 use super::widgets::Choices as _;
 use super::*;
-use theo_core::{Content, Id as LayerId, Item, Kind, Layer, Op, Value};
+use theo_core::{Content, Id as LayerId, Kind, Layer, Op, Value};
 
 const PARTS: [(&str, &str); 5] = [
     ("bar", "棒ゲージ"),
@@ -151,10 +151,11 @@ fn make(p: &Project, kind: &str, name: &str) -> Vec<Layer> {
     vec![l]
 }
 
-pub(super) struct Copy {
+struct Copy {
     layers: Vec<Layer>,
     keys: Vec<theo_core::Key>,
-    links: Vec<Item>,
+    inputs: transfer::Inputs,
+    project: String,
     parts: Vec<theo_core::layout::Part>,
 }
 impl Copy {
@@ -170,19 +171,20 @@ impl Copy {
         }
         let includes = |id| layers.iter().any(|l| l.uid() == id);
 
-        let links: Vec<_> = p
-            .items(Kind::Wire)
-            .chain(p.items(Kind::Correction))
-            .filter(|i| {
-                i.address(if i.id.0 == Kind::Wire { "to" } else { "target" })
-                    .is_ok_and(|a| includes(a.0))
-            })
-            .cloned()
-            .collect();
+        let mut inputs = transfer::Inputs::capture(p, std::iter::empty(), &layers);
+        inputs.portable &= layers.iter().all(|layer| {
+            layer.mask.is_none_or(includes)
+                && layer.parent.is_none_or(includes)
+                && layer.values.values().all(|v| match v {
+                    Value::Ref(Some(id)) => id.0 == Kind::Node || includes(*id),
+                    Value::Frames(_) | Value::List(_) => false,
+                    _ => true,
+                })
+        });
         let keys = p
             .motion_keys()
             .iter()
-            .filter(|k| includes(k.target) || links.iter().any(|i| i.id == k.target))
+            .filter(|k| includes(k.target))
             .cloned()
             .collect();
         let parts = p
@@ -196,28 +198,25 @@ impl Copy {
         Self {
             layers,
             keys,
-            links,
+            inputs,
+            project: p.project_id.clone(),
             parts,
         }
     }
     fn paste(&self, p: &Project, at: usize) -> Vec<Op> {
         let first = p.next_id(Kind::Layer).1;
-        let map = |id: LayerId| {
-            if id.0 == Kind::Layer {
-                self.layers
-                    .iter()
-                    .position(|l| l.uid() == id)
-                    .map_or(id, |i| LayerId(Kind::Layer, first + i as u64))
-            } else {
-                self.links
-                    .iter()
-                    .filter(|l| l.id.0 == id.0)
-                    .position(|l| l.id == id)
-                    .map_or(id, |i| LayerId(id.0, p.next_id(id.0).1 + i as u64))
-            }
-        };
+        let mut ids = self
+            .layers
+            .iter()
+            .enumerate()
+            .map(|(i, l)| (l.uid(), LayerId(Kind::Layer, first + i as u64)))
+            .collect();
+        let mut inputs = vec![];
+        self.inputs.place(p, &mut ids, &mut inputs);
+        let map = |id: LayerId| ids.get(&id).copied().unwrap_or(id);
         let mut ops = vec![];
         for (i, mut l) in self.layers.iter().cloned().enumerate() {
+            l.stage = p.selected_stage();
             l.id = first + i as u64;
             l.parent = l.parent.map(map);
             l.mask = l.mask.map(map);
@@ -234,24 +233,7 @@ impl Copy {
                 ops.push(Op::PatchTiles(id, tiles));
             }
         }
-        for kind in [Kind::Wire, Kind::Correction] {
-            for (i, mut link) in self
-                .links
-                .iter()
-                .filter(|l| l.id.0 == kind)
-                .cloned()
-                .enumerate()
-            {
-                link.id = p.next_id(kind);
-                link.id.1 += i as u64;
-                for v in link.values.values_mut() {
-                    if let Value::Address(a) = v {
-                        a.0 = map(a.0);
-                    }
-                }
-                ops.push(Op::Create(link));
-            }
-        }
+        ops.extend(inputs);
         for mut k in self.keys.iter().cloned() {
             k.id = 0;
             k.target = map(k.target);
@@ -298,10 +280,18 @@ impl Doc {
                     ui.close();
                 }
             }
-            if let Some(copy) = &self.state.panel_copy
+            if let Some(copy) = ui
+                .ctx()
+                .data(|data| data.get_temp::<std::sync::Arc<Copy>>(Id::unique("panel-copy")))
+                && (copy.project == self.editor.project().project_id
+                    || copy.inputs.fits(self.editor.project(), &[]))
                 && ui.button("部品を貼り付け").clicked()
             {
                 let p = self.editor.project();
+                if let Err(e) = copy.inputs.check_paint() {
+                    self.error = e;
+                    return;
+                }
                 self.place_panel(copy.paste(p, p.layers().len()), copy.pasted_parts(p));
                 ui.close();
             }
@@ -347,7 +337,12 @@ impl Doc {
             })
             .inner;
         if copy {
-            self.state.panel_copy = Some(Copy::take(p, l));
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(
+                    Id::unique("panel-copy"),
+                    std::sync::Arc::new(Copy::take(p, l)),
+                )
+            });
         }
         if separate {
             self.split_panel();
@@ -434,7 +429,114 @@ impl Doc {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use theo_core::{FIRST, Key as MotionKey};
+    use theo_core::{FIRST, Item, Key as MotionKey};
+
+    // 点と並べた物の一つだけを動かし、別の作品に写して採用しても同じ位置に描く。
+    #[test]
+    fn named_offset_survives_copy_and_adoption() {
+        use theo_core::{Grant, Ink, Line, Origin, drawing::point};
+        let renderer = render::Renderer::new().unwrap();
+        let pixels = |p: &Project| renderer.frame(p, 0.).unwrap();
+        let blank = || Editor::new(Project::new("線と四角".into(), 128, 80).unwrap());
+        let mut source = blank();
+        let folder = make(source.project(), "row", "枠").remove(0);
+        let root = folder.uid();
+        let mut line = Layer::screen(
+            3,
+            FIRST,
+            "線".into(),
+            Content::Vector(vec![Line {
+                id: 1,
+                points: vec![point([8., 12.], 6.), point([32., 26.], 6.)],
+                closed: false,
+                style: Default::default(),
+                fill: None,
+                ink: Ink {
+                    version: 1,
+                    tip: "round".into(),
+                    color: [40, 90, 180, 255],
+                    image: None,
+                    spacing: 1.,
+                    pressure: vec![],
+                    mix: 0.,
+                    scatter: 0.,
+                    seed: 0,
+                },
+            }]),
+        );
+        line.parent = Some(root);
+        let rule = LayerId(Kind::Node, 1);
+        let mut shape = Layer::screen(4, FIRST, "四角".into(), Content::Shape);
+        shape.parent = Some(root);
+        shape.values.extend([
+            ("pattern".into(), Value::Ref(Some(rule))),
+            ("position.x".into(), Value::Number(24.)),
+            ("position.y".into(), Value::Number(55.)),
+            ("width".into(), Value::Number(12.)),
+            ("height".into(), Value::Number(12.)),
+            ("color".into(), Value::Color([0., 0., 1., 1.])),
+        ]);
+        let mut ops = vec![
+            Op::Layer(Box::new(folder), 1),
+            Op::Layer(Box::new(line), 2),
+            Op::Layer(Box::new(shape), 3),
+            Op::Create(
+                Item::new(rule, Some(FIRST))
+                    .with("op", Value::Choice("array".into()))
+                    .with("layout", Value::Choice("grid".into()))
+                    .with("copies", Value::Number(2.))
+                    .with("spacing", Value::Number(48.)),
+            ),
+        ];
+        for (n, owner) in [(2, LayerId(Kind::Layer, 3)), (3, rule)] {
+            let id = LayerId(Kind::Node, n);
+            ops.push(Op::Create(
+                Item::new(id, Some(FIRST))
+                    .with("op", Value::Choice("adjust".into()))
+                    .with("element", Value::Element(owner, "1".into()))
+                    .with("copyName", Value::Text("ずれ".into()))
+                    .with("copyValue", Value::Number(18.)),
+            ));
+            ops.push(Op::Create(
+                Item::new(LayerId(Kind::Wire, n), Some(FIRST))
+                    .with("from", Value::Address(id.at("copyValue")))
+                    .with("to", Value::Address(id.at("shiftX"))),
+            ));
+        }
+        source.manual(ops).unwrap();
+        let expected = pixels(source.project());
+        let copy = Copy::take(source.project(), source.project().layer(root).unwrap());
+        for n in [2, 3] {
+            source
+                .manual(vec![Op::Set(
+                    LayerId(Kind::Node, n).at("copyValue"),
+                    Value::Number(0.),
+                )])
+                .unwrap();
+            assert_ne!(pixels(source.project()), expected);
+            source.undo();
+        }
+        let mut dest = blank();
+        dest.manual(vec![Op::Create(
+            Item::new(rule, Some(FIRST)).with("op", Value::Choice("constant".into())),
+        )])
+        .unwrap();
+        let ops = copy.paste(dest.project(), 1);
+        let id = dest.project().next_id(Kind::Variant);
+        let selected = (1..=ops.len() as u64).collect();
+        let batch = dest.project().batch(Origin::Screen, ops);
+        dest.propose(Item::new(id, Some(FIRST)), batch, &Grant::manual())
+            .unwrap();
+        assert_eq!(
+            pixels(&dest.project().variant(id).unwrap().overlay().unwrap()),
+            expected
+        );
+        dest.accept(id, selected, String::new(), &Grant::manual())
+            .unwrap();
+        assert_eq!(pixels(dest.project()), expected);
+        dest.undo();
+        assert_eq!(pixels(dest.project()), pixels(blank().project()));
+    }
 
     #[test]
     fn pasted_counter_keeps_padding_unit_and_calculation() {

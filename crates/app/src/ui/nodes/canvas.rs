@@ -749,6 +749,17 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
         .unwrap_or(rect.center());
     let over = rect.contains(pointer) && s.search.is_none() && ui.rect_contains_pointer(rect);
     let mods = ui.input(|i| i.modifiers);
+    type Clip = std::sync::Arc<(String, Vec<Item>, crate::ui::transfer::Inputs)>;
+    let clip_id = Id::unique("calculation-copy");
+    let clip = ui.ctx().data(|data| data.get_temp::<Clip>(clip_id));
+    let stage = ch.stage;
+    let target = Obj(K::Layer, project.workspace.selected);
+    let local = |project_id: &str, items: &[Item]| {
+        project_id == project.project_id && items.first().is_some_and(|i| i.stage == Some(stage))
+    };
+    s.can_paste = clip.as_deref().is_some_and(|(id, items, inputs)| {
+        !items.is_empty() && (local(id, items) || inputs.fits(project, &[target]))
+    });
     let action = s.action.take();
     let at = action.as_ref().map_or(pointer, |(_, at)| *at);
     let key = |id: &str| action.as_ref().is_some_and(|(name, _)| name == id);
@@ -764,14 +775,48 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
             }
         }
         if key("copy") && s.available("copy") {
-            s.clip = copy(s, project)
+            let items = copy(s, project);
+            let inputs = crate::ui::transfer::Inputs::capture(
+                project,
+                items.iter().filter(|i| i.id.0 == K::Node),
+                &[],
+            );
+            let snapshot = std::sync::Arc::new((project.project_id.clone(), items, inputs));
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(clip_id, snapshot));
+            s.can_paste = true;
         }
         if key("duplicate") {
             s.selected = ch.paste(&copy(s, project), vec2(26., 48.))
         }
-        if key("paste") && !s.clip.is_empty() {
-            let delta = (at - rect.center() - s.pan) / s.zoom - pos(&s.clip[0]).to_vec2();
-            s.selected = ch.paste(&s.clip, delta)
+        if key("paste")
+            && s.can_paste
+            && let Some((id, items, inputs)) = clip.as_deref()
+        {
+            let delta = (at - rect.center() - s.pan) / s.zoom - pos(&items[0]).to_vec2();
+            if local(id, items) {
+                s.selected = ch.paste(items, delta);
+            } else {
+                let mut ids = std::collections::HashMap::new();
+                let mut ops = vec![];
+                inputs.bind_points(&mut ids, target);
+                inputs.place(project, &mut ids, &mut ops);
+                s.selected = items
+                    .iter()
+                    .filter(|i| i.id.0 == K::Node)
+                    .map(|i| ids[&i.id])
+                    .collect();
+                for op in &mut ops {
+                    if let Op::Create(i) = op
+                        && i.id.0 == K::Node
+                        && !matches!(i.values.get("op"), Some(V::Choice(op)) if op == "array" || op == "adjust")
+                    {
+                        *i = located(i.clone(), pos(i) + delta)
+                            .with("purpose", V::Choice(purpose::KEYS[ch.purpose].into()));
+                    }
+                }
+                ch.ops.extend(ops);
+            }
         }
     }
     if add

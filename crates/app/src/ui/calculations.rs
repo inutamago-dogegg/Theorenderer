@@ -296,7 +296,7 @@ pub(super) fn finish(d: &mut Doc, ui: &Ui) {
     if commit {
         s.active = None;
         s.trial = None;
-        match entry.group.place(&mut d.editor, &targets, &[]) {
+        match place_checked(&entry.group, &mut d.editor, &targets) {
             Ok(_) => {
                 d.select(targets);
                 d.changed();
@@ -383,8 +383,31 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
     }
 }
 
+pub(super) fn check_paint(source: &str) -> Result<(), String> {
+    render::hand::check(source)
+        .map_err(|_| "式を描けません。式を開いて試し描きを確認してください。".into())
+}
+
+fn place_checked(group: &Group, editor: &mut Editor, owners: &[Obj]) -> Result<(), String> {
+    if let Some((source, _)) = group.function() {
+        check_paint(source)?;
+    }
+    group.place(editor, owners, &[]).map(drop)
+}
+
 pub(super) fn paint_menu(d: &mut Doc, ui: &mut Ui, owners: &[Obj]) {
-    if owners.is_empty() {
+    let p = d.editor.project();
+    let fixed = p.fixed();
+    if owners.is_empty()
+        || !owners.iter().all(|&id| {
+            !fixed.contains(&id)
+                && match id.0 {
+                    K::Layer | K::Object => p.stage_of(id) == Ok(Some(p.selected_stage())),
+                    K::Stage => id == p.selected_stage(),
+                    _ => false,
+                }
+        })
+    {
         return;
     }
     ui.menu_button("棚の式", |ui| {
@@ -402,10 +425,19 @@ pub(super) fn paint_menu(d: &mut Doc, ui: &mut Ui, owners: &[Obj]) {
             }
         }
         if let Some(group) = choice {
-            match group.place(&mut d.editor, owners, &[]) {
+            match place_checked(&group, &mut d.editor, owners) {
                 Ok(_) => d.changed(),
                 Err(e) => d.error = e,
             }
         }
     });
+}
+
+#[test]
+fn broken_shelf_function_keeps_the_last_picture() {
+    let mut editor = Editor::new(Project::new("線".into(), 64, 48).unwrap());
+    let before = render::png(editor.project(), 0.).unwrap();
+    let group = Group::paint("光".into(), "#".into(), 0.).unwrap();
+    assert!(place_checked(&group, &mut editor, &[theo_core::FIRST]).is_err());
+    assert_eq!(render::png(editor.project(), 0.).unwrap(), before);
 }

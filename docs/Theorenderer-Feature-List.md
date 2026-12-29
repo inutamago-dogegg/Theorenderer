@@ -107,13 +107,13 @@
 | 95 | 用途を変えて同じ操作で組む | 出来る | 計算と配線 | [配線](../crates/app/src/ui/tests/nodes.rs) |
 | 96 | 同じ規則で形や文字を並べる | 出来る。文字は一字・語・行ごとに、線・円・描いた線に沿わせて順に動かせる。 | 計算・文字の設定 | [配線](../crates/app/src/ui/tests/nodes.rs) |
 | 97 | 形状を計算で作る | 一部。閉じた線を面にし、輪郭を押し出せる。寸法は計算で動かせる。作った面や押し出した上面に物をばらまける。形どうしの演算は残る。 | 計算 | [配線](../crates/app/src/ui/tests/nodes.rs) |
-| 98 | 要素ごとに属性を変える | 一部。描いた線や閉じた形の点、並べた物の位置、色、大きさ、濃さ、時間のずれを変え、名前を付けた複数の数を計算に使う。囲み選択とShiftでまとめて直す。写し貼りと案の確認が残る。 | 計算 | [配線](../crates/app/src/ui/tests/nodes.rs) |
+| 98 | 要素ごとに属性を変える | 一部。描いた線や閉じた形の点、並べた物の位置、色、大きさ、濃さ、時間のずれを変え、名前を付けた複数の数を計算に使う。囲み選択とShiftでまとめて直す。別作品への写し貼りと案の採用は画素の照合待ち。 | 計算 | [配線](../crates/app/src/ui/tests/nodes.rs) |
 | 99 | 生成した一本だけ直す | 出来る | 配置の計算 | [配線](../crates/app/src/ui/tests/nodes.rs) |
 | 100 | 揺れの一部を固定して直す | 出来る。元の値を変えても区間内を保ち、キーに変えて直せる | 時間欄・帯の右クリック | [freeze_spring_edit_one_key_and_export](../crates/app/src/ui/tests/motion.rs) |
 | 101 | 処理の途中を調べる | 出来る。配線と口で今の値を読み、複数を留められる。同じ型の出力先があるときは途中の絵を拡大できる。 | 計算 | [nodes_inspect_from_blank_to_export](../crates/app/src/ui/tests/nodes.rs) |
 | 102 | 別の作品に同じ動きを付ける | 出来る。計算とキーを棚に残し、別の物で試して速さを直せる | 棚に入れる・資料の棚 | [change_swing_speed_in_another_picture_and_export](../crates/app/src/ui/tests/calculation_shelf.rs) |
 | 103 | 自分の関数を組み込む | 一部。手書きの関数の反映と誤りの表示は動作確認待ち | 数式ノード → 今の絵で HLSL を試す | [式の編集](../crates/app/src/ui/nodes/hand.rs) |
-| 104 | 自作の式を材質や効果として保存する | 一部。棚への保存と材質・効果への適用は動作確認待ち | [棚の式](Theorenderer-Hand-HLSL.md) | [保存と書き出し](../crates/app/src/ui/tests/calculation_shelf.rs) |
+| 104 | 自作の式を材質や効果として保存する | 一部。材質・レイヤー・組・絵全体への適用と写し貼りは画素の照合待ち | [棚の式](Theorenderer-Hand-HLSL.md) | [写し貼りと書き出し](../crates/app/src/ui/scene/effects/transfer_tests.rs) |
 | 105 | 文字にも画面にも同じ効果を掛ける | 出来る。文字や線の形を窓にして後ろの絵を変え、同じ効果を別の層へ貼れる。[操作](#層の形から後ろの絵を変える) | 効果 | [効果](../crates/app/src/ui/scene.rs) |
 | 106 | 資料の出所と原本を保つ | 出来る | 資料 | [資料](../crates/app/src/ui/tests/references.rs) |
 | 107 | 動画の気になる瞬間を残す | 出来る | 資料 | [資料](../crates/app/src/ui/tests/references.rs) |
