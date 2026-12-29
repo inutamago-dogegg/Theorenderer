@@ -3,6 +3,41 @@ use super::*;
 pub(super) use render::fonts::system;
 #[cfg(test)]
 use {read_fonts::TableProvider, render::fonts::load};
+// 色の小窓にある写しの印は日本語の書体に無いので、重なった二枚の紙を描く。
+pub(super) fn copy_mark() -> eframe::egui::GlyphRasterizer {
+    use eframe::egui::{Color32, ColorImage, GlyphBitmap, GlyphRasterizer, RasterizedGlyph, vec2};
+    GlyphRasterizer::new("theorenderer::copy_mark", |ask| {
+        if ask.cluster != "📋" {
+            return None;
+        }
+        let n = ask.font_size_px.round().clamp(8., 256.) as usize;
+        let line = (n / 14).max(1);
+        let side = n * 2 / 3;
+        let shift = n - side;
+        let mut image = ColorImage::filled([n, n], Color32::TRANSPARENT);
+        let mut sheet = |at: [usize; 2], hidden: bool| {
+            for y in 0..side {
+                for x in 0..side {
+                    let edge = x.min(y).min(side - 1 - x).min(side - 1 - y) < line;
+                    let (px, py) = (at[0] + x, at[1] + y);
+                    if edge && !(hidden && px >= shift && py >= shift) {
+                        image[(px, py)] = Color32::WHITE;
+                    }
+                }
+            }
+        };
+        sheet([0, 0], true);
+        sheet([shift, shift], false);
+        Some(RasterizedGlyph {
+            bitmap: GlyphBitmap {
+                image,
+                offset_px: vec2(0., -(n as f32) * 0.85),
+                is_color: false,
+            },
+            advance_px: n as f32,
+        })
+    })
+}
 pub(super) fn missing() {
     const MESSAGE: &str =
         "Japanese font not found. Install Noto Sans CJK JP and restart Theorenderer.";

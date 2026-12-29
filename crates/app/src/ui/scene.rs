@@ -3,6 +3,7 @@ use crate::ui::widgets::Choices as _;
 mod effects;
 mod look;
 mod motion;
+pub(super) mod pivot;
 use glam::{EulerRot, Mat4, Quat, Vec3};
 use render::scene::{Scene, coast};
 use std::{collections::HashMap, io::Read};
@@ -687,7 +688,8 @@ pub struct State {
     replacing: Option<Obj>,
     file: Option<std::sync::mpsc::Receiver<Option<PathBuf>>>,
     pub(super) mode: usize,
-    individual: bool,
+    pub(super) layer_mode: Option<usize>,
+    pub(super) layer_drag: Option<pivot::LayerDrag>,
     pub(super) focus_selection: bool,
     pub(super) side: bool,
     orbit: Option<Mat4>,
@@ -759,6 +761,8 @@ pub(super) fn end_drag(d: &mut Doc) {
 }
 pub(super) fn activate(d: &mut Doc, mode: usize) {
     d.finish_field_change();
+    d.state.scene.layer_mode = None;
+    d.cancel_mark();
     d.state.drawing.drag = None;
     d.state.scene.mode = mode;
     if d.displayed()
@@ -841,8 +845,8 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                 ui.label("物を選ぶ");
                 return;
             }
-            if ids.len() > 1 {
-                ui.checkbox(&mut d.state.scene.individual, "それぞれの軸で変える");
+            if ids.iter().all(|id| id.0 == Kind::Object) {
+                pivot::switch(d, ui, &roots(d));
             }
             if let [id] = ids.as_slice() {
                 ui.horizontal_wrapped(|ui| {
@@ -1988,6 +1992,13 @@ fn interact(
             RED,
         );
     }
+    let mode = pivot::mode(d.displayed(), &ids);
+    let placed = if mode == "placed" {
+        pivot::placed(d.displayed(), f, &ids).unwrap_or(c)
+    } else {
+        c
+    };
+    let handle = if d.state.scene.mode == 0 { c } else { placed };
     let eye = cam.w_axis.truncate();
     let focus = d
         .state
@@ -2094,14 +2105,21 @@ fn interact(
     }
     let mask = if show_handles
         && !ids.is_empty()
-        && m.project_point3(c).is_finite()
-        && r.contains(project(m, r, c))
+        && m.project_point3(handle).is_finite()
+        && r.contains(project(m, r, handle))
     {
-        handles(ui, r, m, c, d.state.scene.mode, start)
+        handles(ui, r, m, handle, d.state.scene.mode, start)
     } else {
         0
     };
-    if (resp.clicked() || resp.drag_started_by(PointerButton::Primary)) && !mods.alt {
+    let placing = mask == 7 && d.state.scene.mode != 0 && ids.iter().all(|id| id.0 == Kind::Object);
+    if show_handles && !ids.is_empty() && d.state.scene.mode != 0 {
+        pivot::mark(&ui.painter_at(r), project(m, r, handle));
+    }
+    if (resp.clicked() || resp.drag_started_by(PointerButton::Primary))
+        && !mods.alt
+        && !(placing && resp.clicked())
+    {
         let uv = (start - r.min) / r.size();
         let mut skip = vec![];
         if resp.clicked()
@@ -2156,8 +2174,14 @@ fn interact(
                 start,
                 mask: if mask == 0 { 7 } else { mask },
                 base,
-                pivot: center(f, &ids),
-                mode: if mask == 0 { 0 } else { d.state.scene.mode },
+                pivot: if mask == 0 { center(f, &ids) } else { handle },
+                mode: if placing {
+                    3
+                } else if mask == 0 {
+                    0
+                } else {
+                    d.state.scene.mode
+                },
             });
             d.state.scene.last = None;
         }
@@ -2178,9 +2202,24 @@ fn interact(
                 }
                 d.select(picked)
             }
+        } else if drag.mode == 3 {
+            let uv = (q - r.min) / r.size();
+            let v = scene
+                .pivot_at(uv.x, uv.y, glam::Vec2::new(r.width(), r.height()))
+                .unwrap_or_else(|| point(m, r, q, m.project_point3(drag.pivot).z));
+            let mut ops = vec![];
+            for &(id, base, _) in &drag.base {
+                let local = base.inverse().transform_point3(v);
+                if !local.is_finite() {
+                    return;
+                }
+                ops.extend(vector(id, ["pivot.x", "pivot.y", "pivot.z"], local));
+                ops.push(pivot::set_mode(id, "placed"));
+            }
+            d.preview_ops(ops);
         } else if resp.dragged() || resp.drag_stopped() {
             let v = constrained(m, r, drag.pivot, drag.start, q, drag.mask);
-            let ops = movement(drag, q - drag.start, v, mods.ctrl, d.state.scene.individual);
+            let ops = movement(drag, q - drag.start, v, mods.ctrl, mode == "each");
             if ops.is_empty() {
                 d.cancel_preview()
             } else if let Some(ops) = super::motion::transform(d, ops) {
@@ -2833,7 +2872,123 @@ mod tests {
         assert!(fresh == reopened, "保存した絵と再描画が違う");
         assert!(after == reopened, "編集直後と再読込が違う");
     }
+    #[test]
+    fn walk_crossfade_and_wave_export() {
+        use super::super::tests::drain;
+        use theo_core::motion_mix::read;
+        let _guard = scene_gpu_guard();
+        let mut h = sphere_at(vec2(1280., 800.));
+        let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/motion-mix");
+        fs::create_dir_all(&out).unwrap();
+        let file = root().join("人形.glb");
+        fs::write(&file, rig_glb(false, true)).unwrap();
+        let d = h.state_mut().doc.as_mut().unwrap();
+        d.state.scene.panel = 0;
+        d.apply_ops(vec![Op::Set(
+            Obj(Kind::Object, 1).at("position.x"),
+            Value::Number(-5.),
+        )]);
+        imported(d, incoming::Input::File(file), Pos2::ZERO);
+        wait(&mut h, |s| s.doc.as_ref().unwrap().jobs.is_empty());
+        show(&mut h, "歩く", 1280.);
+        h.get_by_label("歩く").click();
+        h.step();
+        let d = h.state_mut().doc.as_mut().unwrap();
+        d.state.playing = false;
+        let id = selected(d)[0];
+        let project_path = d.path.clone();
+        crate::ui::motion::seek(d, 2.);
+        show(&mut h, "手を振る", 1280.);
+        let band =
+            |h: &Screen, title: &str| h.get_by_label(format!("動きの帯　{title}").as_str()).rect();
+        let drag = |h: &mut Screen, a: Pos2, b: Pos2| {
+            h.hover_at(a);
+            h.step();
+            h.drag_at(a);
+            h.step();
+            h.hover_at(a + (b - a) * 0.5);
+            h.step();
+            h.hover_at(b);
+            h.step();
+            h.drop_at(b);
+            h.step();
+        };
+        let walk = band(&h, "歩く");
+        let hand = h.get_by_label("手を振る").rect().center();
+        drag(&mut h, hand, walk.center());
+        let mix = |s: &Studio| {
+            read(s.doc.as_ref().unwrap().editor.project().item(id).unwrap())
+                .unwrap()
+                .unwrap()
+        };
+        wait(&mut h, |s| {
+            read(s.doc.as_ref().unwrap().editor.project().item(id).unwrap())
+                .unwrap()
+                .is_some()
+        });
+        let joined = mix(h.state());
+        assert!(joined.0[1].blend && (joined.0[1].start - 2.).abs() < 0.05);
+        crate::ui::motion::seek(h.state_mut().doc.as_mut().unwrap(), 3.);
+        h.step();
+        let transition = output(h.state());
+        let hand = band(&h, "手を振る").center();
+        drag(&mut h, hand, hand - vec2(0., 24.));
+        wait(&mut h, |s| mix(s).0[1].overlay.is_some());
+        assert_eq!(mix(h.state()).0[1].overlay.unwrap().1, 1.);
+        let full = output(h.state());
+        assert!(transition != full);
+        let r = band(&h, "手を振る");
+        let line = pos2(r.center().x, r.top() + 3.);
+        drag(&mut h, line, line + vec2(0., 8.));
+        wait(&mut h, |s| mix(s).0[1].overlay.unwrap().1 < 1.);
+        assert!((mix(h.state()).0[1].overlay.unwrap().1 - 0.5).abs() < 0.01);
+        let half = output(h.state());
+        assert!(half != full);
+        h.state_mut().doc.as_mut().unwrap().history(true);
+        assert_eq!(mix(h.state()).0[1].overlay.unwrap().1, 1.);
+        h.state_mut().doc.as_mut().unwrap().history(false);
+        assert!(output(h.state()) == half);
+        // 同じ時刻のつなぎと上段を一枚に収める。
+        show(&mut h, "歩く", 1280.);
+        let from = h.get_by_label("歩く").rect().center();
+        drag(&mut h, from, walk.center());
+        wait(&mut h, |s| mix(s).0.len() == 3);
+        h.hover_at(Pos2::ZERO);
+        h.step();
+        let expected = output(h.state());
+        for size in [vec2(1280., 800.), vec2(860., 600.)] {
+            h.set_size(size);
+            h.step();
+            let label = "動きの帯　手を振る";
+            settle(&mut h, label, Rect::from_min_size(Pos2::ZERO, size), |h| {
+                h.get_by_label(label).rect()
+            });
+            assert!(!h.get_by_label(label).accesskit_node().is_disabled());
+            drain(&h);
+            h.render()
+                .unwrap()
+                .save(out.join(format!("bands-{}.png", size.x)))
+                .unwrap();
+        }
+        h.set_size(vec2(1280., 800.));
+        h.step();
+        h.get_by_label("書き出す").click();
+        h.step();
+        wait(&mut h, |s| s.doc.as_ref().unwrap().export.picture_ready());
+        h.get_by_label("書き出す").click();
+        h.step();
+        wait(&mut h, |s| {
+            s.doc.as_ref().unwrap().export.label() == "書き出し完了"
+        });
+        let image = image::open(project_path.join("書き出し/作品-001/000000.png"))
+            .unwrap()
+            .into_rgba8();
+        assert!(image.into_raw() == expected);
+    }
     fn moving_glb(with_extension: bool) -> Vec<u8> {
+        rig_glb(with_extension, false)
+    }
+    fn rig_glb(with_extension: bool, walk: bool) -> Vec<u8> {
         let mut data: Vec<u8> = [0., 0., 0., 1., 0., 0., 0., 1., 0.]
             .into_iter()
             .flat_map(f32::to_le_bytes)
@@ -2874,8 +3029,23 @@ mod tests {
             json["materials"] = serde_json::json!([{"extensions":{"KHR_materials_unlit":{}}}]);
             json["meshes"][0]["primitives"][0]["material"] = serde_json::json!(0);
         }
-        for (i, title) in ["横へ", "上へ"].into_iter().enumerate() {
+        let titles = if walk {
+            ["歩く", "手を振る"]
+        } else {
+            ["横へ", "上へ"]
+        };
+        for (i, title) in titles.into_iter().enumerate() {
             json["animations"].as_array_mut().unwrap().push(serde_json::json!({"name":title,"samplers":[{"input":3,"output":4+i}],"channels":[{"sampler":0,"target":{"node":1,"path":"translation"}}]}));
+        }
+        if walk {
+            json["nodes"][1] = serde_json::json!({"name":"腰","children":[2]});
+            json["nodes"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({"name":"手"}));
+            json["skins"][0]["joints"] = serde_json::json!([1, 2]);
+            data[44] = 1;
+            json["animations"][1]["channels"][0]["target"]["node"] = serde_json::json!(2);
         }
         let mut json = serde_json::to_vec(&json).unwrap();
         json.resize(json.len().next_multiple_of(4), 32);
@@ -3036,6 +3206,190 @@ mod tests {
     }
     use super::super::tests::{buoy, reveal, root, settle, wait};
     type Screen = Harness<'static, Studio>;
+
+    fn pull<T: 'static>(h: &mut Harness<'static, T>, start: Pos2, end: Pos2) {
+        h.hover_at(start);
+        h.step();
+        h.drag_at(start);
+        h.step();
+        h.hover_at(end);
+        h.step();
+        h.drop_at(end);
+        h.step();
+    }
+
+    #[test]
+    fn keyed_door_turns_ninety_degrees_about_the_dragged_corner_and_undo_restores_it() {
+        let _guard = scene_gpu_guard();
+        let mut e = buoy();
+        let id = Obj(Kind::Object, 1);
+        e.manual(vec![
+            Op::Set(id.at("shape"), Value::Choice("box".into())),
+            Op::Set(id.at("size"), Value::Vec3([1., 1.6, 0.1])),
+            Op::PutKey(theo_core::Key::new(
+                0,
+                id.at("rotation.z"),
+                0.0.into(),
+                Value::Number(0.),
+            )),
+            Op::PutKey(theo_core::Key::new(
+                0,
+                id.at("scale.x"),
+                0.0.into(),
+                Value::Number(1.),
+            )),
+        ])
+        .unwrap();
+        let (mut h, _gpu) = screen(vec2(1000., 660.));
+        let path = root().join("扉");
+        storage::Writer::new(path.clone())
+            .submit(e.project(), Mode::Create)
+            .recv()
+            .unwrap()
+            .unwrap();
+        h.state_mut().open(path);
+        let d = h.state_mut().doc.as_mut().unwrap();
+        d.select([id]);
+        activate(d, 1);
+        wait(&mut h, |s| {
+            s.doc.as_ref().unwrap().state.scene.picture.is_some()
+        });
+        let d = h.state().doc.as_ref().unwrap();
+        let scene = &d.state.scene.picture.as_ref().unwrap().scene;
+        let (lo, hi) = scene.bounds(id).unwrap();
+        let hinge = Vec3::new(lo.x, hi.y, hi.z);
+        let r = d.rect;
+        let edge = project(scene.view_projection(), r, hinge);
+        pull(&mut h, r.center(), edge);
+        let d = h.state().doc.as_ref().unwrap();
+        assert_eq!(pivot::mode(d.displayed(), &[id]), "placed", "{}", d.error);
+        for k in ["rotation.z", "scale.x"] {
+            assert_eq!(d.displayed().keys(&id.at(k)), e.project().keys(&id.at(k)));
+        }
+        let ring = edge + vec2(54., 0.);
+        pull(&mut h, ring, ring + vec2(90., 0.));
+        let d = h.state_mut().doc.as_mut().unwrap();
+        let matrix = |p: &Project| {
+            let mut cache = Default::default();
+            world(
+                theo_core::evaluate(p, p.selected_stage(), 0.0.into(), &mut cache).unwrap(),
+                id,
+            )
+        };
+        let m = matrix(d.displayed());
+        assert!(m.transform_point3(hinge).distance(hinge) < 0.001);
+        assert!(m.transform_vector3(Vec3::X).distance(Vec3::Y) < 0.001);
+        let saved = root().join("扉の回転");
+        storage::Writer::new(saved.clone())
+            .submit(d.displayed(), Mode::Create)
+            .recv()
+            .unwrap()
+            .unwrap();
+        let mut again = doc(storage::open(&saved).unwrap());
+        assert_eq!(
+            again.displayed().read_value(&id.at("pivot.mode")),
+            Ok(Value::Choice("placed".into()))
+        );
+        copies(&mut again, false);
+        let copy = selected(&again)[0];
+        assert_ne!(copy, id);
+        again.select([id, copy]);
+        group(&mut again, false);
+        assert!(parent(again.displayed(), copy).is_some());
+        assert!(
+            matrix(again.displayed())
+                .transform_point3(hinge)
+                .distance(hinge)
+                < 0.001
+        );
+        for k in ["pivot.x", "pivot.y", "pivot.z", "pivot.mode"] {
+            assert_eq!(
+                again.displayed().read_value(&copy.at(k)).unwrap(),
+                d.displayed().read_value(&id.at(k)).unwrap()
+            );
+        }
+        d.history(true);
+        assert!(matrix(d.displayed()).transform_point3(Vec3::ZERO).length() < 0.001);
+        assert_eq!(pivot::mode(d.displayed(), &[id]), "placed");
+        d.history(true);
+        assert_eq!(pivot::mode(d.displayed(), &[id]), "center");
+    }
+
+    #[test]
+    fn painted_door_keeps_its_hinge_when_rotated_and_scaled() {
+        let mut d = doc(Project::new("扉".into(), 160, 160).unwrap());
+        let id = d.editor.project().layers()[0].uid();
+        d.editor.begin([60., 80.]).unwrap();
+        for point in [
+            [60., 50.],
+            [100., 50.],
+            [100., 110.],
+            [60., 110.],
+            [60., 80.],
+        ] {
+            d.editor.line(point).unwrap();
+        }
+        d.editor.finish(false);
+        d.apply_ops(vec![
+            Op::PutKey(theo_core::Key::new(
+                0,
+                id.at("rotation"),
+                0.0.into(),
+                Value::Number(12.),
+            )),
+            Op::PutKey(theo_core::Key::new(
+                0,
+                id.at("scale.x"),
+                0.0.into(),
+                Value::Number(1.),
+            )),
+        ]);
+        d.state.scene.layer_mode = Some(1);
+        let mut h = Harness::builder()
+            .with_size(vec2(360., 320.))
+            .build_ui_state(
+                |ui, d: &mut Doc| {
+                    let (rect, response) =
+                        ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+                    let image = Rect::from_center_size(rect.center(), Vec2::splat(320.));
+                    d.rect = image;
+                    pivot::canvas(d, ui, &response, image);
+                },
+                d,
+            );
+        let center = h.state().rect.center();
+        let edge = center - vec2(40., 0.);
+        pull(&mut h, center, edge);
+        assert_eq!(
+            h.state().displayed().keys(&id.at("rotation"))[0].value,
+            Value::Number(12.)
+        );
+        pull(&mut h, edge + vec2(54., 0.), edge + vec2(144., 0.));
+        let pose = |p: &Project| {
+            let mut cache = Default::default();
+            let f = theo_core::evaluate(p, p.selected_stage(), 0.0.into(), &mut cache).unwrap();
+            theo_core::drawing::pose(p, p.layer(id).unwrap(), Some(f))
+        };
+        let turn = pose(h.state().displayed());
+        assert!(
+            theo_core::drawing::len(theo_core::drawing::sub(turn.screen([60., 80.]), [60., 80.]))
+                < 0.001
+        );
+        assert!((turn.screen([100., 80.])[1] - 120.).abs() < 0.001);
+        h.state_mut().state.scene.layer_mode = Some(2);
+        h.step();
+        pull(&mut h, edge + vec2(54., 0.), edge + vec2(104., 0.));
+        let enlarged = pose(h.state().displayed());
+        assert!((enlarged.screen([100., 80.])[1] - 140.).abs() < 0.001);
+        assert!((enlarged.screen([60., 80.])[1] - 80.).abs() < 0.001);
+        let d = h.state_mut();
+        d.history(true);
+        d.history(true);
+        assert_eq!(pose(d.displayed()).screen([100., 80.]), [100., 80.]);
+        assert_eq!(pivot::mode(d.displayed(), &[id]), "placed");
+        d.history(true);
+        assert_eq!(pivot::mode(d.displayed(), &[id]), "center");
+    }
 
     fn screen(size: Vec2) -> (Screen, egui_wgpu::RenderState) {
         let root = root();
@@ -3601,8 +3955,32 @@ mod tests {
                 .and_then(|v| v.number().ok())
                 .is_some_and(|start| p.workspace.time > start)
         });
-        h.get_by_label("この姿勢で止める").click();
-        h.step();
+        // 描画が遅い機械では、欄を送る間に再生が終わることがある。
+        let stopped = |h: &Screen| {
+            let d = h.state().doc.as_ref().unwrap();
+            d.displayed()
+                .item(selected(d)[0])
+                .unwrap()
+                .values
+                .get("motionHold")
+                .and_then(|v| v.number().ok())
+                .is_some_and(|held| held > 0.)
+        };
+        for _ in 0..20 {
+            let name = ["この姿勢で止める", "最初から動かす"]
+                .into_iter()
+                .find(|name| h.query_by_label(name).is_some())
+                .unwrap();
+            h.get_by_label(name).scroll_to_me();
+            h.run_steps(3);
+            if let Some(button) = h.query_by_label(name) {
+                button.click();
+            }
+            h.run_steps(2);
+            if stopped(&h) {
+                break;
+            }
+        }
         wait(&mut h, |s| {
             let d = s.doc.as_ref().unwrap();
             let p = d.displayed();

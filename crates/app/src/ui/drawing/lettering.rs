@@ -10,6 +10,7 @@ pub(super) struct State {
     settings: Option<Settings>,
     preview: Option<Project>,
     selecting: bool,
+    settings_rect: Option<Rect>,
     wrap: Option<(u64, u32)>,
     finish: bool,
     save: bool,
@@ -44,7 +45,7 @@ fn setup(l: &mut Layer, (w, h): (u32, u32), point: [f64; 2]) {
         .insert("pin_base".into(), Value::Vec2([w as f64, h as f64]));
     l.values.insert("pin".into(), Value::Vec2([0.; 2]));
 }
-fn picture(mut layer: Layer, id: Id, size: (u32, u32), (w, h): (u32, u32)) -> Layer {
+pub(super) fn picture(mut layer: Layer, id: Id, size: (u32, u32), (w, h): (u32, u32)) -> Layer {
     let ratio = (size.0 as f64 / w as f64)
         .min(size.1 as f64 / h as f64)
         .min(1.);
@@ -149,7 +150,12 @@ fn fill(ui: &mut Ui, v: &mut Values, k: &str, label: &str) {
     };
     ui.horizontal(|ui| {
         ui.label(label);
-        if ui.color_edit_button_srgb(&mut rgb).changed() {
+        let button = ui.color_edit_button_srgb(&mut rgb);
+        if k == "color" {
+            ui.ctx()
+                .accesskit_node_builder(button.id, |n| n.set_label("塗りの色"));
+        }
+        if button.changed() {
             let [r, g, b] = rgb.map(|n| n as f64 / 255.);
             v.insert(k.into(), Value::Color([r, g, b, 1.]));
         }
@@ -357,7 +363,7 @@ fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
         ));
     }
     ui.label("書体");
-    ComboBox::from_id_salt("face")
+    let face = ComboBox::from_id_salt("face")
         .width(ui.available_width())
         .selected_text(if mixed.contains("font") {
             "—"
@@ -375,6 +381,8 @@ fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
                 }
             }
         });
+    ui.ctx()
+        .accesskit_node_builder(face.response.id, |n| n.set_label("文字の書体"));
     ui.horizontal_wrapped(|ui| {
         if mixed.contains("bold") {
             if ui.button("太字　—").clicked() {
@@ -398,7 +406,7 @@ fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
             if mixed.contains(k) {
                 drag = drag.custom_formatter(|_, _| "—".into());
             }
-            if ui.add(drag).changed() {
+            if ui.add(crate::ui::widgets::number(label, drag)).changed() {
                 part.insert(k.into(), Value::Number(n));
                 original.remove(k);
             }
@@ -420,16 +428,12 @@ fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
     } else {
         string(&part, "ruby")
     };
-    if ui
-        .add(
-            TextEdit::singleline(&mut ruby).hint_text(if mixed.contains("ruby") {
-                "—"
-            } else {
-                ""
-            }),
-        )
-        .changed()
-    {
+    let reading = ui.add(
+        TextEdit::singleline(&mut ruby).hint_text(if mixed.contains("ruby") { "—" } else { "" }),
+    );
+    ui.ctx()
+        .accesskit_node_builder(reading.id, |n| n.set_label("ふりがなの入力"));
+    if reading.changed() {
         part.insert("ruby".into(), Value::Text(ruby));
         original.remove("ruby");
     }
@@ -550,23 +554,14 @@ fn paint_range(ui: &Ui, image: Rect, rects: &[Rect], r: Range<usize>) {
 }
 impl Doc {
     #[cfg(test)]
-    pub(in crate::ui) fn style_selected_title(&mut self, size: f64, color: [f64; 4]) {
-        let (id, [a, b]) = self
-            .state
+    pub(in crate::ui) fn selected_letters(&self) -> Option<[f64; 2]> {
+        let id = self.editor.project().layers()[self.selected_index()].id;
+        self.state
             .drawing
             .lettering
             .range
-            .expect("絵の上で語を選ぶ");
-        let layer = &self.editor.project().layers()[self.selected_index()];
-        assert_eq!(layer.id, id);
-        let mut settings = Settings::read(&layer.values).unwrap();
-        for (key, value) in [
-            ("size", Value::Number(size)),
-            ("color", Value::Color(color)),
-        ] {
-            change_span(&mut settings, a as usize..b as usize, key, Some(&value));
-        }
-        self.apply_ops(vec![settings.op(layer.uid()).unwrap()]);
+            .filter(|(n, _)| *n == id)
+            .map(|(_, r)| r)
     }
     pub(in crate::ui) fn letter_preview(&self) -> Option<&Project> {
         self.state.drawing.lettering.preview.as_ref()
@@ -696,7 +691,7 @@ impl Doc {
             .filter(|(n, _)| *n == layer.id)
             .map(|(_, r)| r);
         let max = ui.available_height();
-        ScrollArea::vertical()
+        let panel = ScrollArea::vertical()
             .id_salt(("letter", id.1))
             .max_height(max)
             .auto_shrink([false, true])
@@ -717,6 +712,9 @@ impl Doc {
                 }
                 number(ui, &mut v, "position.x", "左右", 0., -65536.0..=65536.);
                 number(ui, &mut v, "position.y", "上下", 0., -65536.0..=65536.);
+                if layer.parent.is_some() {
+                    return;
+                }
                 ui.label("画面のどこに留める？");
                 let mut pin = pair(&v, "pin");
                 let before = pin;
@@ -749,6 +747,7 @@ impl Doc {
                     );
                 }
             });
+        self.state.drawing.lettering.settings_rect = Some(panel.inner_rect);
         if pending.is_some() {
             if v != old {
                 let state = &mut self.state.drawing.lettering;
@@ -756,7 +755,7 @@ impl Doc {
                 if let Some((l, _)) = &mut state.pending {
                     l.values = v;
                 }
-                state.focus = true;
+                state.focus = !self.composing && state.range.is_none();
                 self.refresh_letters();
             }
             return;
@@ -833,6 +832,15 @@ impl Doc {
             let at = image.min + vec2(origin[0] as f32, origin[1] as f32) * zoom;
             let widget = eframe::egui::Id::unique(("type_on_art", id));
             let mut input = TextEdit::load_state(ui.ctx(), widget).unwrap_or_default();
+            // 変換中に書式を押しても、未確定の文字と変換範囲を保つ。
+            let formatting = self.composing
+                && state.settings_rect.is_some_and(|rect| {
+                    ui.input(|i| {
+                        i.focused
+                            && (i.pointer.primary_down() || i.pointer.primary_released())
+                            && i.pointer.interact_pos().is_some_and(|p| rect.contains(p))
+                    })
+                });
             if state.focus {
                 state.range = None;
                 input.clear_undoer();
@@ -926,6 +934,13 @@ impl Doc {
             let finish = std::mem::take(&mut state.finish);
             let save = std::mem::take(&mut state.save);
             let rect = Rect::from_min_size(at, vec2(96., 28.));
+            // 入力欄の外を押すと変換が終わるので、書式を押す間だけ入力先を手放さない。
+            let release = ui.options(|o| o.input_options.surrender_focus_on);
+            if formatting {
+                ui.options_mut(|o| {
+                    o.input_options.surrender_focus_on = eframe::egui::SurrenderFocusOn::Never
+                });
+            }
             let output = ui
                 .scope_builder(UiBuilder::new().max_rect(rect), |ui| {
                     ui.set_clip_rect(Rect::NOTHING);
@@ -936,6 +951,7 @@ impl Doc {
                         .show(ui)
                 })
                 .inner;
+            ui.options_mut(|o| o.input_options.surrender_focus_on = release);
             if state.focus
                 || selecting
                 || (state.pending.is_some()

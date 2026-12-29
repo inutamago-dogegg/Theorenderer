@@ -38,6 +38,8 @@ const BAD: &str = "動きの番号、骨、GLBの大きさと内容を確認し�
 
 #[derive(Debug, Default)]
 pub struct BoneMatch {
+    /// 動きごとの、対象に対応する部位と対応しない名前。
+    pub animated: Vec<(Vec<usize>, Vec<String>)>,
     pub matched: Vec<(usize, usize)>,
     pub source_only: Vec<(usize, String)>,
     pub target_only: Vec<(usize, String)>,
@@ -155,6 +157,21 @@ pub fn inspect_motion(target: &[u8], source: Option<&[u8]>) -> Result<BoneMatch>
         let src = external.as_ref().unwrap_or(&target);
         let mut report = mapping(&target, src);
         for a in src.animations() {
+            let mut parts = Vec::new();
+            let mut missing = Vec::new();
+            for channel in a.channels() {
+                let node = channel.target().node();
+                if let Some((_, dest)) = report.matched.iter().find(|(n, _)| *n == node.index()) {
+                    parts.push(*dest);
+                } else if let Some(name) = node.name() {
+                    missing.push(name.to_owned());
+                }
+            }
+            parts.sort_unstable();
+            parts.dedup();
+            missing.sort();
+            missing.dedup();
+            report.animated.push((parts, missing));
             let title = a
                 .name()
                 .filter(|s| !s.is_empty())
@@ -306,7 +323,7 @@ pub(super) fn apply(
     local: &mut [Mat4],
     warnings: &mut Vec<String>,
 ) -> Option<()> {
-    let now = frame.time.seconds();
+    let now = frame.motion_time(mix);
     let rest = local.to_vec();
     let mut active: Vec<_> = mix
         .0
@@ -364,7 +381,12 @@ pub(super) fn apply(
             elapsed.min(end)
         };
         let (mut pose, mask, weight) = if let Some((root, strength)) = c.overlay {
-            (local.to_vec(), Some(subtree(&target.file, root)?), strength)
+            let mask = if root == theo_core::motion_mix::ALL_BONES {
+                None
+            } else {
+                Some(subtree(&target.file, root)?)
+            };
+            (local.to_vec(), mask, strength)
         } else {
             let mut weight = 1.;
             if c.blend

@@ -38,7 +38,58 @@ fn resolved(input: &Input) -> Values {
             v.insert(addr.1.clone(), x.value.clone());
         }
     }
+    if v.contains_key("frame_size") {
+        select_frame(&mut v, input.frame.time.seconds());
+    }
     v
+}
+fn select_frame(v: &mut Values, time: f64) {
+    let Some(Value::Frames(frames)) = v.remove("frames") else {
+        return;
+    };
+    let start = match v.get("start") {
+        Some(Value::Time(t)) => t.seconds(),
+        _ => 0.,
+    };
+    let total = frames.iter().map(|(_, t)| t.seconds()).sum::<f64>();
+    let at = (time - start) * num(v, "frame_rate", 1.) + num(v, "frame_offset", 0.);
+    v.remove("image");
+    if total <= 0.
+        || time + 1e-9 < start
+        || matches!(v.get("end"), Some(Value::Time(t)) if time + 1e-9 >= t.seconds())
+        || matches!(v.get("frame_cuts"), Some(Value::Points(cuts)) if cuts.iter().any(|[a,b]| time + 1e-9 >= *a && time + 1e-9 < *b))
+    {
+        return;
+    }
+    let mut local = (at + 1e-9).rem_euclid(total);
+    for (id, duration) in frames {
+        if local < duration.seconds() {
+            v.insert("image".into(), Value::Ref(Some(id)));
+            break;
+        }
+        local -= duration.seconds();
+    }
+}
+
+pub fn frame_pixels(
+    layer: &theo_core::Layer,
+    project: &theo_core::Project,
+    time: f64,
+) -> Option<image::RgbaImage> {
+    let mut cache = Default::default();
+    let frame = theo_core::eval::evaluate(project, layer.stage, time.into(), &mut cache).ok()?;
+    let v = resolved(&Input {
+        draft: false,
+        project,
+        frame,
+        layer: Some(layer),
+    });
+    let file = project.asset_file(v.get("image")?.id()?).ok()?;
+    let src = reader(file)?.decode().ok()?.into_rgba8();
+    let (w, h) = project.size();
+    let mut out = image::RgbaImage::new(w, h);
+    photo(&mut out, &src, &v);
+    Some(out)
 }
 pub(crate) fn register(input: &Input, steps: &mut Vec<Step>) {
     if let Some(l) = input.layer
@@ -120,6 +171,13 @@ fn photo(out: &mut image::RgbaImage, src: &image::RgbaImage, v: &Values) {
     let h = num(v, "height", src.height() as f64).clamp(1., 65536.);
     let (s, c) = num(v, "rotation", 0.).to_radians().sin_cos();
     let (cx, cy) = (x + w / 2., y + h / 2.);
+    let (w, h) = match v.get("frame_size") {
+        Some(Value::Vec2([mw, mh])) => (
+            w * src.width() as f64 / mw.max(1.),
+            h * src.height() as f64 / mh.max(1.),
+        ),
+        _ => (w, h),
+    };
     let (rx, ry) = (
         (w * c.abs() + h * s.abs()) / 2.,
         (w * s.abs() + h * c.abs()) / 2.,
