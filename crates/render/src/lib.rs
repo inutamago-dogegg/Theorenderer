@@ -529,7 +529,10 @@ impl Renderer {
         #[cfg(feature = "replay")]
         let mut work = measuring.map(|_| {
             theo_core::region::trace_tiles(true);
-            brush::Work::default()
+            brush::Work {
+                region_cpu: theo_core::priority::cpu_ms(),
+                ..Default::default()
+            }
         });
         #[cfg(feature = "replay")]
         let start = measuring.map(|_| std::time::Instant::now());
@@ -548,6 +551,10 @@ impl Renderer {
         let region = start.map(|t| t.elapsed());
         #[cfg(feature = "replay")]
         if let Some(metrics) = &mut work {
+            metrics.region_cpu = metrics
+                .region_cpu
+                .zip(theo_core::priority::cpu_ms())
+                .map(|(start, end)| end - start);
             metrics.rebuilt = theo_core::region::trace_tiles(false);
         }
         // 効果のある組だけを透明な面にまとめる。子の不透明度には親の分も入っている。
