@@ -53,10 +53,14 @@ fn harbor(name: &str, i: usize) -> Project {
 fn capture(h: &mut H, name: &str) {
     h.hover_at(pos2(4., 4.));
     h.step();
-    if matches!(name, "still" | "movie" | "done" | "export-error") {
+    if name == "movie" {
         wait(h, |s| s.doc.as_ref().unwrap().export.picture_ready());
     }
     let _ = h.run_ok();
+    if matches!(name, "still" | "done" | "export-error") {
+        assert!(!doc(h).export.picture_ready());
+        h.get_by_label("時刻");
+    }
     drain(h);
     let image = h.render().unwrap();
     let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/look");
@@ -122,6 +126,28 @@ fn look_find_and_resume_a_picture() {
         }
         wait(&mut h, |s| s.recent.iter().all(|r| r.preview.is_some()));
         capture(&mut h, "six");
+        // どの段でも同じ列をたどって作品を探せる。
+        let first = h.get_by_label("新しい作品").rect();
+        let mut columns = vec![first];
+        for (i, row) in h.state().recent.iter().enumerate() {
+            let card = h
+                .ctx
+                .data(|data| data.get_temp::<Rect>(Id::unique(("recent-card", &row.name))))
+                .unwrap();
+            assert!(
+                (first.height() - card.height()).abs() < 1.,
+                "{first:?} {card:?}"
+            );
+            assert!((first.width() - card.width()).abs() < 1.);
+            if i < 3 {
+                assert!(columns[i].right() <= card.left());
+                columns.push(card);
+            } else {
+                let above = columns[i - 3];
+                assert_eq!(above.left(), card.left());
+                assert!(above.bottom() <= card.top());
+            }
+        }
         click(&mut h, "赤い帆のメニュー");
         click(&mut h, "名前を変える");
         assert!(h.state().title.editing.is_some());
@@ -156,6 +182,10 @@ fn look_export_a_picture() {
             let window = d.export.bounds.unwrap();
             assert!(window.left() >= d.rect.right(), "{window:?} {:?}", d.rect);
             assert!(window.right() <= size.x && window.bottom() <= size.y);
+            assert!((window.right() - size.x).abs() < 1.);
+            let close = h.get_by_label("「書き出し」を閉じる").rect();
+            assert!(close.width() >= 24. && close.height() >= 24.);
+            assert!(close.bottom() <= h.get_by_label("種類").rect().top());
             for name in ["保存先を変更", "書き出す"] {
                 assert!(window.contains_rect(h.get_by_label(name).rect()));
             }
@@ -184,11 +214,73 @@ fn look_export_a_picture() {
     both(&mut h, "progress");
 }
 
-fn picture() -> H {
+#[test]
+fn look_coast_object_and_light() {
     let base = root();
-    let path = base.join("赤い帆");
+    let path = base.join("海辺と天窓");
+    let project = render::scene::coast::coast("海辺と天窓".into()).unwrap();
+    let sun = project.items(theo_core::Kind::Object)
+        .find(|i| matches!(i.values.get("name"), Some(theo_core::Value::Text(name)) if name == "朱色の太陽"))
+        .unwrap().id;
     storage::Writer::new(path.clone())
-        .submit(&harbor("赤い帆", 0), Mode::Create)
+        .submit(&project, Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let state = p0::screen_state();
+    let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state.clone());
+    let mut app = Studio::new(base.join("config"), base, Some(state));
+    app.capture_location = true;
+    app.open(path);
+    let d = app.doc.as_mut().unwrap();
+    d.state.screen = Some("scene");
+    d.select([sun]);
+    let mut h = Harness::builder()
+        .renderer(gpu)
+        .with_theme(Theme::Light)
+        .with_context_setup(style)
+        .with_size(vec2(1280., 800.))
+        .build_ui_state(studio_ui, app);
+    h.step();
+    idle(&mut h);
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/scene");
+    fs::create_dir_all(&out).unwrap();
+    for (tab, stem) in [("配置", "coast"), ("光と空", "light"), ("材質", "surface")] {
+        h.get_by_label(tab).click();
+        h.step();
+        for (size, suffix) in [(vec2(1280., 800.), "1280"), (vec2(860., 600.), "820")] {
+            h.set_size(size);
+            h.hover_at(pos2(4., 4.));
+            h.step();
+            wait(&mut h, |s| {
+                s.doc
+                    .as_ref()
+                    .is_some_and(|d| d.rect.is_positive() && !d.previewing())
+            });
+            assert!(doc(&h).error.is_empty(), "{}", doc(&h).error);
+            let _ = h.run_ok();
+            assert!(
+                Rect::from_min_size(Pos2::ZERO, size).contains_rect(h.get_by_label(tab).rect())
+            );
+            assert_eq!(doc(&h).selection(), [sun]);
+            drain(&h);
+            h.render()
+                .unwrap()
+                .save(out.join(format!("{stem}-{suffix}.png")))
+                .unwrap();
+        }
+    }
+}
+
+fn picture() -> H {
+    picture_for(harbor("赤い帆", 0))
+}
+
+fn picture_for(project: Project) -> H {
+    let base = root();
+    let path = base.join(&project.name);
+    storage::Writer::new(path.clone())
+        .submit(&project, Mode::Create)
         .recv()
         .unwrap()
         .unwrap();
@@ -212,7 +304,7 @@ fn both(h: &mut H, name: &str) {
         capture(h, name);
     }
     h.set_size(vec2(1280., 800.));
-    h.step();
+    h.run_steps(5);
 }
 
 #[test]
@@ -282,4 +374,48 @@ fn look_repair_unusable_reply() {
     h.get_by_label("AIからの返事");
     h.get_by_label("返事を貼り付ける").scroll_to_me();
     both(&mut h, "reply-error");
+}
+
+#[test]
+fn look_sparks_from_blank_to_png() {
+    let mut h = picture_for(Project::new("飛沫".into(), 320, 200).unwrap());
+    command(&mut h, "火の粉");
+    wait(&mut h, |s| {
+        s.doc
+            .as_ref()
+            .is_some_and(|d| d.spark_selected() && !d.refresh)
+    });
+    let value = |h: &H, key: &str| {
+        let d = doc(h);
+        d.editor.project().layers()[d.selected_index()].values[key]
+            .number()
+            .unwrap()
+    };
+    let center = doc(&h).rect.center();
+    p0::drag(&mut h, center - vec2(0., 55.), center + vec2(46., -45.));
+    assert!((value(&h, "spark_angle") + 45.).abs() < 3.);
+    ctrl(&mut h, Key::Z);
+    assert_eq!(value(&h, "spark_angle"), -90.);
+    assert_eq!(value(&h, "spark_speed"), 160.);
+    p0::drag(&mut h, center - vec2(0., 55.), center + vec2(46., -45.));
+    let at = h
+        .query_all_by_label("毎秒の数")
+        .map(|n| n.rect())
+        .max_by(|a, b| a.left().total_cmp(&b.left()))
+        .unwrap()
+        .center();
+    p0::drag(&mut h, at, at + vec2(28., 0.));
+    assert!(value(&h, "spark_rate") > 80.);
+    let first = render::png(doc(&h).editor.project(), 0.).unwrap();
+    crate::ui::motion::seek(h.state_mut().doc.as_mut().unwrap(), 0.2);
+    wait(&mut h, |s| s.doc.as_ref().is_some_and(|d| !d.refresh));
+    both(&mut h, "sparks");
+    let p = doc(&h).editor.project();
+    let bytes = render::png(p, p.workspace.time).unwrap();
+    assert_ne!(first, bytes);
+    fs::write(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/look/sparks.png"),
+        bytes,
+    )
+    .unwrap();
 }

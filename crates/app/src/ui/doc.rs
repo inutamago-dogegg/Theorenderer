@@ -126,13 +126,13 @@ pub(super) struct Doc {
     layout_ready: bool,
     pub saved: bool,
 
-    pressure: Option<f32>,
+    pub(super) pressure: Option<f32>,
     panning: bool,
     pub(super) fit: bool,
     pub(super) thumbs: preview::LayerImages,
     hex: String,
     hue: f32,
-    color_open: bool,
+    pub(super) color_open: bool,
     auto_height: f32,
     last_scale: Option<f32>,
     other: (f32, u8),
@@ -142,6 +142,8 @@ pub(super) struct Doc {
     pub restored: bool,
     #[cfg(test)]
     pub(super) clock: Option<std::time::Instant>,
+    stroke_saved: bool,
+    stroke_write: Option<std::time::Instant>,
     restore_until: Option<std::time::Instant>,
     pub hidden: Option<u64>,
     pub attempted: Pos2,
@@ -177,7 +179,12 @@ impl Doc {
                 let mut view = registry::View::for_project(&p);
                 view.motion = motion::State::load(layout);
                 view.scene.load_view(layout);
+                view.drawing.surface.enabled = layout["onObject"].as_bool().unwrap_or(false);
+                view.drawing.surface.object =
+                    serde_json::from_value(layout["brushObject"].clone()).unwrap_or_default();
                 view.drawing.load_captions(layout);
+                view.references.load_drafts(layout);
+                view.compare.ask.load_drafts(layout);
                 view
             },
             dormant: serde_json::from_value(layout["dormant"].clone()).unwrap_or_default(),
@@ -189,6 +196,8 @@ impl Doc {
             restored: false,
             #[cfg(test)]
             clock: None,
+            stroke_saved: false,
+            stroke_write: None,
             restore_until: None,
             hidden: None,
             attempted: Pos2::ZERO,
@@ -336,14 +345,21 @@ impl Doc {
     }
     /// 前の形へ戻している間の「元に戻す」は、戻すのをやめる。
     pub fn can_undo(&self) -> bool {
-        self.past.waiting() || self.editor.can_undo()
+        self.past.waiting() || self.editor.can_undo() || calculations::can_restore(self)
     }
     pub fn history(&mut self, undo: bool) {
         if undo && self.past.cancel() {
             return;
         }
+        if undo && calculations::restore(self) {
+            return;
+        }
         if undo && self.editor.can_undo() {
-            self.editor.undo()
+            let area = self.moved_from();
+            self.editor.undo();
+            if let Some(area) = area {
+                self.return_area(area);
+            }
         } else if !undo && self.editor.can_redo() {
             self.editor.redo()
         } else {
@@ -380,6 +396,7 @@ impl Doc {
         self.editor.workspace().layout = self.layout();
     }
     pub(super) fn finish_stroke(&mut self) {
+        self.finish_face();
         self.finish_vector();
         if self.painting {
             self.painting = false;
@@ -388,11 +405,30 @@ impl Doc {
             }
         }
     }
+    // 描きかけの画素を既存の書き手に渡す。筆の履歴と入力は切らない。
+    pub(super) fn recover_stroke(&mut self, ctx: &Context) {
+        let now = self.now();
+        let interval = Duration::from_secs(2);
+        let elapsed = now.duration_since(*self.stroke_write.get_or_insert(now));
+        if elapsed < interval {
+            ctx.request_repaint_after(interval - elapsed);
+        } else if !self.waiting() && !self.failed {
+            self.stroke_write = Some(now);
+            self.stroke_saved = true;
+            self.editor.workspace().layout = self.layout();
+            self.queue(Mode::Recovery, None);
+            ctx.request_repaint_after(interval);
+        }
+    }
     fn layout(&self) -> serde_json::Value {
         let mut layout = serde_json::json!({"dock":self.dock,"hand":self.hand,"places":self.places,"other":self.other});
+        layout["brushObject"] = serde_json::json!(self.state.drawing.surface.object);
+        layout["onObject"] = self.state.drawing.surface.enabled.into();
         layout["autoHeight"] = self.auto_height.into();
         motion::save(self, &mut layout);
         self.state.drawing.save_captions(&mut layout);
+        self.state.references.save_drafts(&mut layout);
+        self.state.compare.ask.save_drafts(&mut layout);
         if !self.dormant.is_empty() {
             layout["dormant"] = serde_json::json!(self.dormant);
         }
@@ -409,7 +445,11 @@ impl Doc {
             self.finish_stroke();
             self.finish_letters();
         }
-        if mode == Mode::Recovery && (self.renaming || self.state.drawing.drag.is_some()) {
+        if mode == Mode::Recovery
+            && (self.renaming
+                || self.state.drawing.drag.is_some()
+                || self.state.drawing.surface.drawing())
+        {
             // 直前の編集の自動保存で、入力中の名前や線を途中で確定しない。
             self.editor.workspace().layout = self.layout();
         } else {
@@ -424,13 +464,18 @@ impl Doc {
         self.finish_input();
         if self.revision == 0
             && !self.failed
+            && !self.needs_write
             && !self.waiting()
             && copy.is_none()
             && self.opened == self.editor.project().workspace
         {
             return;
         }
-        let mode = if (self.continued && self.revision != 0) || self.waiting() || copy.is_some() {
+        let mode = if self.needs_write
+            || (self.continued && self.revision != 0)
+            || self.waiting()
+            || copy.is_some()
+        {
             Mode::Recovery
         } else {
             Mode::WorkspaceOnly
@@ -514,13 +559,18 @@ impl Doc {
             self.failed = self.conflict
                 || result.is_err()
                     && (*mode != Mode::WorkspaceOnly
-                        || self
-                            .editor
-                            .project()
-                            .workspace
-                            .layout
-                            .get("captionDrafts")
-                            .is_some());
+                        || [
+                            "captionDrafts",
+                            "askWords",
+                            "askPaste",
+                            "referenceDrafts",
+                            "motionNames",
+                        ]
+                        .iter()
+                        .any(|&key| {
+                            self.editor.project().workspace.layout.get(key).is_some()
+                                || self.opened.layout.get(key).is_some()
+                        }));
             match result {
                 Ok(()) => {
                     if *mode != Mode::Recovery
@@ -632,6 +682,7 @@ impl Doc {
         self.pending.iter().any(|p| p.0 == Mode::Save)
     }
     pub fn tool(&mut self, key: Key) {
+        self.finish_field_change();
         self.cancel_region();
         self.finish_stroke();
         self.state.drawing.mode = "";
@@ -647,6 +698,7 @@ impl Doc {
         }
     }
     pub fn cancel(&mut self) {
+        self.state.sparks.drag = None;
         if self.screen_id() == "references" {
             references::escape(self);
             return;
@@ -658,6 +710,7 @@ impl Doc {
             scene::escape(self);
         }
         self.cancel_region();
+        self.state.drawing.surface.cancel();
         self.state.drawing.drag = None;
         self.cancel_preview();
         self.cancel_mark();
@@ -673,6 +726,9 @@ impl Doc {
         self.opacity = None;
         self.rename.clear();
         self.editor.finish(true);
+        if self.painting && self.stroke_saved {
+            self.needs_write = true;
+        }
         self.painting = false;
         self.refresh = true;
     }
@@ -687,7 +743,7 @@ impl Doc {
             self.brush_cancelled = false;
         }
         if self.state.owner.is_some() && !ui.input(|i| i.focused) {
-            self.cancel_mark()
+            self.finish_field_change()
         }
 
         if self.screen_id() == "references" {
@@ -804,6 +860,7 @@ impl Doc {
             ui.ctx().request_repaint();
         }
         nodes::open_pending(self);
+        calculations::finish(self, ui);
         // 最初の配置で決まる幅や高さを、本人による変更と数えない。
         if self.revision == 0 && self.last_scale.is_some() && !self.layout_ready {
             self.opened.layout = self.layout();
@@ -1035,6 +1092,18 @@ impl Doc {
             compare::ask_frame(&painter, image.intersect(rect));
         }
         let source = mode.point(image, pos);
+        if self.spark_selected() {
+            if !mode.active() && !self.hand && !asking {
+                self.spark_canvas(
+                    &painter,
+                    image,
+                    pos,
+                    inside && pressed && !self.panning && image.contains(pos),
+                    down,
+                );
+            }
+            return;
+        }
         if !self.hand
             && self.letter_input(
                 ui,
@@ -1074,6 +1143,19 @@ impl Doc {
             return;
         }
         if self.screen_id() == "scene" && mode.active() {
+            return;
+        }
+        if !self.hand
+            && !mode.active()
+            && self.face_input(
+                &painter,
+                image,
+                pos,
+                inside && !self.panning,
+                inside && pressed && !self.panning && image.contains(pos),
+                down,
+            )
+        {
             return;
         }
         if !self.hand
@@ -1129,6 +1211,8 @@ impl Doc {
             } {
                 Ok(()) => {
                     self.painting = true;
+                    self.stroke_write = Some(self.now());
+                    self.stroke_saved = false;
                     self.refresh = true;
                     self.error.clear()
                 }
@@ -1218,12 +1302,21 @@ impl Doc {
             ui.spacing_mut().item_spacing.y = 2.;
             ui.horizontal(|ui| {
                 ui.strong("色");
-                if ui.small_button("×").on_hover_text("色を閉じる").clicked() {
+                if ui.button("×").on_hover_text("色を閉じる").clicked() {
                     self.color_open = false;
                 }
             });
             self.color_settings(ui);
             return;
+        }
+        if self.spark_selected() {
+            ScrollArea::vertical()
+                .min_scrolled_height(0.)
+                .show(ui, |ui| self.spark_settings(ui));
+            return;
+        }
+        if self.screen_id() != "scene" {
+            calculations::settings(self, ui);
         }
         self.part_settings(ui);
         self.cel_settings(ui);
@@ -1256,7 +1349,7 @@ impl Doc {
         let compact = ui.available_height() < 230.;
         if compact {
             ui.spacing_mut().item_spacing.y = 2.;
-            ui.spacing_mut().interact_size.y = 22.;
+            ui.spacing_mut().interact_size.y = 24.;
             ui.spacing_mut().button_padding.y = 1.;
         }
         {
@@ -1483,6 +1576,7 @@ impl Doc {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.;
                 ui.spacing_mut().button_padding.x = TAB_PAD;
+                ui.add_space(TAB_PAD);
                 if ui.available_width() > 360. {
                     ui.label("作品");
                 }
@@ -1519,12 +1613,15 @@ impl Doc {
     }
     fn tools(&mut self, ui: &mut Ui) {
         Frame::new().fill(DARK).inner_margin(5).show(ui, |ui| {
-            ui.spacing_mut().interact_size.x = 0.;
+            crate::ui::widgets::dark(ui);
+            ui.spacing_mut().interact_size.x = 24.;
             ui.spacing_mut().button_padding.x = 0.;
             ui.set_min_width(ui.available_width().floor());
             ui.spacing_mut().item_spacing.y = 4.;
             ui.set_min_height(ui.available_height().floor());
-            let count = (REG.tools.len() + 3) as f32;
+            let total = REG.tools.len() + 3;
+            let columns = (((ui.available_width() + 4.) / 44.).floor() as usize).clamp(1, total);
+            let count = total.div_ceil(columns) as f32;
             let gap = ui.spacing().item_spacing.y;
             let row = ((ui.available_height() + gap) / count - gap)
                 .floor()
@@ -1541,230 +1638,246 @@ impl Doc {
                         (Key::E, "回転", None, 1),
                         (Key::R, "倍率", None, 2),
                     ]);
-                for (key, name, tool, mode) in tools {
-                    let scene = self.screen_id() == "scene";
-                    let id = tool.map_or(["move", "rotate", "scale"][mode], |t| t.id);
-                    let binding = bindings::label(ui.ctx(), id);
-                    let label = if binding.is_empty() {
-                        name.into()
-                    } else if matches!(key, Key::E | Key::R) && scene != tool.is_none() {
-                        format!(
-                            "{}（{}で{}）",
-                            name,
-                            if scene { "描画中" } else { "3D操作中" },
-                            binding
-                        )
-                    } else {
-                        format!("{}（{}）", name, binding)
-                    };
-                    let active = if scene {
-                        tool.is_none() && self.state.scene.mode == mode
-                    } else if let Some(tool) = tool {
-                        if !self.state.drawing.mode.is_empty() {
-                            self.state.drawing.mode == tool.id
-                        } else if let Some(id) = self.state.tool {
-                            id == tool.id
-                        } else if self.hand {
-                            key == Key::H
-                        } else if self.editor.project().workspace.brush.erase {
-                            key == Key::E
+                ui.spacing_mut().item_spacing.x = 4.;
+                let cell = ((ui.available_width() + 4.) / columns as f32 - 4.)
+                    .floor()
+                    .max(24.);
+                ui.horizontal_wrapped(|ui| {
+                    for (key, name, tool, mode) in tools {
+                        let scene = self.screen_id() == "scene";
+                        let id = tool.map_or(["move", "rotate", "scale"][mode], |t| t.id);
+                        let binding = bindings::label(ui.ctx(), id);
+                        let label = if binding.is_empty() {
+                            name.into()
+                        } else if matches!(key, Key::E | Key::R) && scene != tool.is_none() {
+                            format!(
+                                "{}（{}で{}）",
+                                name,
+                                if scene { "描画中" } else { "3D操作中" },
+                                binding
+                            )
                         } else {
-                            key == Key::B
+                            format!("{}（{}）", name, binding)
+                        };
+                        let active = if scene {
+                            tool.is_none() && self.state.scene.mode == mode
+                        } else if let Some(tool) = tool {
+                            if !self.state.drawing.mode.is_empty() {
+                                self.state.drawing.mode == tool.id
+                            } else if let Some(id) = self.state.tool {
+                                id == tool.id
+                            } else if self.hand {
+                                key == Key::H
+                            } else if self.editor.project().workspace.brush.erase {
+                                key == Key::E
+                            } else {
+                                key == Key::B
+                            }
+                        } else {
+                            false
+                        };
+                        let response = ui
+                            .add_sized([cell, row], Button::new(""))
+                            .on_hover_text(&label);
+                        if active {
+                            ui.painter().vline(
+                                response.rect.left() + 1.,
+                                response.rect.y_range(),
+                                Stroke::new(2., RED),
+                            );
                         }
-                    } else {
-                        false
-                    };
-                    let response = ui
-                        .add_sized([ui.available_width().min(55.), row], Button::new(""))
-                        .on_hover_text(&label);
-                    if active {
-                        ui.painter().vline(
-                            response.rect.left() + 1.,
-                            response.rect.y_range(),
-                            Stroke::new(2., RED),
-                        );
-                    }
-                    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
-                    let c = response.rect.center();
-                    let painter = ui.painter();
-                    let scale = ((response.rect.height() - 6.) / 22.).clamp(0., 1.);
-                    let line = |points: &[(f32, f32)]| {
-                        painter.add(Shape::line(
-                            points
-                                .iter()
-                                .map(|&(x, y)| c + vec2(x, y) * scale)
-                                .collect(),
-                            Stroke::new(1.4, WHITE),
-                        ));
-                    };
-                    if tool.is_none() {
-                        match mode {
-                            0 => {
-                                line(&[(-10., 0.), (10., 0.)]);
-                                line(&[(0., -10.), (0., 10.)]);
-                                for k in [-1., 1.] {
-                                    line(&[(-3., 7. * k), (0., 10. * k), (3., 7. * k)]);
-                                    line(&[(7. * k, -3.), (10. * k, 0.), (7. * k, 3.)]);
-                                }
-                            }
-                            1 => {
-                                line(&[
-                                    (-8., 2.),
-                                    (-7., -4.),
-                                    (-3., -8.),
-                                    (3., -8.),
-                                    (8., -4.),
-                                    (8., 3.),
-                                    (4., 8.),
-                                    (-2., 8.),
-                                    (-6., 6.),
-                                ]);
-                                line(&[(-11., -3.), (-8., 2.), (-3., -1.)]);
-                            }
-                            _ => {
-                                line(&[(-9., 0.), (-9., 9.), (0., 9.), (0., 0.), (-9., 0.)]);
-                                line(&[(-3., 3.), (9., -9.)]);
-                                line(&[(1., -9.), (9., -9.), (9., -1.)]);
-                            }
-                        }
-                    } else {
-                        match key {
-                            Key::T => {
-                                line(&[(-8., -6.), (-8., -9.), (8., -9.), (8., -6.)]);
-                                line(&[(0., -9.), (0., 9.)]);
-                                line(&[(-4., 9.), (4., 9.)]);
-                            }
-                            Key::I => {
-                                line(&[
-                                    (-9., 9.),
-                                    (-7., 4.),
-                                    (5., -8.),
-                                    (8., -5.),
-                                    (-4., 7.),
-                                    (-9., 9.),
-                                ]);
-                                line(&[(0., -7.), (7., 0.)]);
-                            }
-                            Key::Q => {
-                                for x in [-1., 1.] {
-                                    for y in [-1., 1.] {
-                                        line(&[
-                                            (4. * x, 8. * y),
-                                            (10. * x, 8. * y),
-                                            (10. * x, 3. * y),
-                                        ]);
-                                        line(&[(x, 8. * y), (2. * x, 8. * y)]);
+                        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+                        let c = response.rect.center();
+                        let painter = ui.painter();
+                        let scale = ((response.rect.height() - 6.) / 22.).clamp(0., 1.);
+                        let line = |points: &[(f32, f32)]| {
+                            painter.add(Shape::line(
+                                points
+                                    .iter()
+                                    .map(|&(x, y)| c + vec2(x, y) * scale)
+                                    .collect(),
+                                Stroke::new(1.4, WHITE),
+                            ));
+                        };
+                        if tool.is_none() {
+                            match mode {
+                                0 => {
+                                    line(&[(-10., 0.), (10., 0.)]);
+                                    line(&[(0., -10.), (0., 10.)]);
+                                    for k in [-1., 1.] {
+                                        line(&[(-3., 7. * k), (0., 10. * k), (3., 7. * k)]);
+                                        line(&[(7. * k, -3.), (10. * k, 0.), (7. * k, 3.)]);
                                     }
                                 }
+                                1 => {
+                                    line(&[
+                                        (-8., 2.),
+                                        (-7., -4.),
+                                        (-3., -8.),
+                                        (3., -8.),
+                                        (8., -4.),
+                                        (8., 3.),
+                                        (4., 8.),
+                                        (-2., 8.),
+                                        (-6., 6.),
+                                    ]);
+                                    line(&[(-11., -3.), (-8., 2.), (-3., -1.)]);
+                                }
+                                _ => {
+                                    line(&[(-9., 0.), (-9., 9.), (0., 9.), (0., 0.), (-9., 0.)]);
+                                    line(&[(-3., 3.), (9., -9.)]);
+                                    line(&[(1., -9.), (9., -9.), (9., -1.)]);
+                                }
                             }
-                            Key::P => {
-                                for x in [-5., 4.] {
-                                    for y in [-5., 4.] {
-                                        painter.rect_filled(
-                                            Rect::from_center_size(
-                                                c + vec2(x, y) * scale,
-                                                Vec2::splat(6. * scale),
-                                            ),
-                                            0,
-                                            WHITE,
-                                        );
+                        } else {
+                            match key {
+                                Key::T => {
+                                    line(&[(-8., -6.), (-8., -9.), (8., -9.), (8., -6.)]);
+                                    line(&[(0., -9.), (0., 9.)]);
+                                    line(&[(-4., 9.), (4., 9.)]);
+                                }
+                                Key::I => {
+                                    line(&[
+                                        (-9., 9.),
+                                        (-7., 4.),
+                                        (5., -8.),
+                                        (8., -5.),
+                                        (-4., 7.),
+                                        (-9., 9.),
+                                    ]);
+                                    line(&[(0., -7.), (7., 0.)]);
+                                }
+                                Key::Q => {
+                                    for x in [-1., 1.] {
+                                        for y in [-1., 1.] {
+                                            line(&[
+                                                (4. * x, 8. * y),
+                                                (10. * x, 8. * y),
+                                                (10. * x, 3. * y),
+                                            ]);
+                                            line(&[(x, 8. * y), (2. * x, 8. * y)]);
+                                        }
                                     }
                                 }
-                            }
-                            Key::R => {
-                                line(&[(-10., -7.), (10., -7.), (10., 7.), (-10., 7.), (-10., -7.)])
-                            }
-                            Key::O => {
-                                painter.circle_stroke(c, 9. * scale, (1.4, WHITE));
-                            }
-                            Key::U => line(&[
-                                (0., -10.),
-                                (10., -2.),
-                                (6., 9.),
-                                (-6., 9.),
-                                (-10., -2.),
-                                (0., -10.),
-                            ]),
-                            Key::L => line(&[(-9., 9.), (9., -9.)]),
-                            Key::C => {
-                                line(&[
-                                    (-10., 8.),
-                                    (-6., 7.),
-                                    (-3., 4.),
-                                    (2., -5.),
-                                    (6., -8.),
-                                    (10., -8.),
-                                ]);
-                                for p in [vec2(-10., 8.), vec2(10., -8.)] {
-                                    painter.circle_filled(c + p * scale, 2., WHITE);
+                                Key::P => {
+                                    for x in [-5., 4.] {
+                                        for y in [-5., 4.] {
+                                            painter.rect_filled(
+                                                Rect::from_center_size(
+                                                    c + vec2(x, y) * scale,
+                                                    Vec2::splat(6. * scale),
+                                                ),
+                                                0,
+                                                WHITE,
+                                            );
+                                        }
+                                    }
                                 }
-                            }
-                            Key::V => line(&[
-                                (-7., -10.),
-                                (8., 1.),
-                                (2., 2.),
-                                (6., 9.),
-                                (2., 11.),
-                                (-2., 4.),
-                                (-7., 9.),
-                                (-7., -10.),
-                            ]),
-                            Key::B => {
-                                line(&[
-                                    (-5., 3.),
-                                    (6., -10.),
-                                    (9., -9.),
-                                    (9., -7.),
-                                    (-2., 5.),
-                                    (-5., 3.),
-                                ]);
-                                line(&[(-5., 3.), (-8., 5.), (-10., 10.), (-4., 9.), (-2., 5.)]);
-                            }
-                            Key::E => {
-                                line(&[
-                                    (-10., 4.),
-                                    (2., -9.),
+                                Key::R => line(&[
+                                    (-10., -7.),
+                                    (10., -7.),
+                                    (10., 7.),
+                                    (-10., 7.),
+                                    (-10., -7.),
+                                ]),
+                                Key::O => {
+                                    painter.circle_stroke(c, 9. * scale, (1.4, WHITE));
+                                }
+                                Key::U => line(&[
+                                    (0., -10.),
                                     (10., -2.),
-                                    (0., 9.),
-                                    (-5., 9.),
-                                    (-10., 4.),
-                                ]);
-                                line(&[(-5., -1.), (3., 6.)]);
+                                    (6., 9.),
+                                    (-6., 9.),
+                                    (-10., -2.),
+                                    (0., -10.),
+                                ]),
+                                Key::L => line(&[(-9., 9.), (9., -9.)]),
+                                Key::C => {
+                                    line(&[
+                                        (-10., 8.),
+                                        (-6., 7.),
+                                        (-3., 4.),
+                                        (2., -5.),
+                                        (6., -8.),
+                                        (10., -8.),
+                                    ]);
+                                    for p in [vec2(-10., 8.), vec2(10., -8.)] {
+                                        painter.circle_filled(c + p * scale, 2., WHITE);
+                                    }
+                                }
+                                Key::V => line(&[
+                                    (-7., -10.),
+                                    (8., 1.),
+                                    (2., 2.),
+                                    (6., 9.),
+                                    (2., 11.),
+                                    (-2., 4.),
+                                    (-7., 9.),
+                                    (-7., -10.),
+                                ]),
+                                Key::B => {
+                                    line(&[
+                                        (-5., 3.),
+                                        (6., -10.),
+                                        (9., -9.),
+                                        (9., -7.),
+                                        (-2., 5.),
+                                        (-5., 3.),
+                                    ]);
+                                    line(&[
+                                        (-5., 3.),
+                                        (-8., 5.),
+                                        (-10., 10.),
+                                        (-4., 9.),
+                                        (-2., 5.),
+                                    ]);
+                                }
+                                Key::E => {
+                                    line(&[
+                                        (-10., 4.),
+                                        (2., -9.),
+                                        (10., -2.),
+                                        (0., 9.),
+                                        (-5., 9.),
+                                        (-10., 4.),
+                                    ]);
+                                    line(&[(-5., -1.), (3., 6.)]);
+                                }
+                                Key::H => line(&[
+                                    (-7., 1.),
+                                    (-7., -6.),
+                                    (-5., -6.),
+                                    (-4., -2.),
+                                    (-4., -9.),
+                                    (-2., -9.),
+                                    (-1., -3.),
+                                    (-1., -11.),
+                                    (1., -11.),
+                                    (2., -3.),
+                                    (2., -8.),
+                                    (4., -8.),
+                                    (5., -2.),
+                                    (6., -5.),
+                                    (8., -4.),
+                                    (7., 5.),
+                                    (4., 9.),
+                                    (-3., 9.),
+                                    (-10., 2.),
+                                    (-10., 0.),
+                                    (-7., 1.),
+                                ]),
+                                _ => {}
                             }
-                            Key::H => line(&[
-                                (-7., 1.),
-                                (-7., -6.),
-                                (-5., -6.),
-                                (-4., -2.),
-                                (-4., -9.),
-                                (-2., -9.),
-                                (-1., -3.),
-                                (-1., -11.),
-                                (1., -11.),
-                                (2., -3.),
-                                (2., -8.),
-                                (4., -8.),
-                                (5., -2.),
-                                (6., -5.),
-                                (8., -4.),
-                                (7., 5.),
-                                (4., 9.),
-                                (-3., 9.),
-                                (-10., 2.),
-                                (-10., 0.),
-                                (-7., 1.),
-                            ]),
-                            _ => {}
+                        }
+                        if response.clicked() {
+                            if let Some(tool) = tool {
+                                self.activate(tool)
+                            } else {
+                                scene::activate(self, mode)
+                            }
                         }
                     }
-                    if response.clicked() {
-                        if let Some(tool) = tool {
-                            self.activate(tool)
-                        } else {
-                            scene::activate(self, mode)
-                        }
-                    }
-                }
+                });
             });
         });
     }

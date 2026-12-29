@@ -19,6 +19,7 @@ pub(super) fn bar(
     ch: &mut Changes<'_>,
     stamp: u64,
     playing: &mut bool,
+    show_play: bool,
 ) -> Option<f64> {
     if let Some(mut job) = s.baking.take() {
         if job.stamp != stamp {
@@ -54,19 +55,20 @@ pub(super) fn bar(
         let mut t = ch.p.workspace.time;
         let mut seek = None;
         ui.horizontal_wrapped(|ui| {
-            if action(ui, if *playing { "停止" } else { "再生" }) {
-                *playing = !*playing
+            if show_play && action(ui, "再生") {
+                *playing = true
             }
             if action(ui, "先頭へ") {
                 seek = Some(0.)
             }
             if ui
-                .add(
+                .add(crate::ui::widgets::number(
+                    "時刻",
                     DragValue::new(&mut t)
                         .speed(0.01)
                         .range(0.0..=86400.)
                         .suffix(" 秒"),
-                )
+                ))
                 .changed()
             {
                 seek = Some(t)
@@ -87,8 +89,8 @@ pub(super) fn bar(
         .max(past.len().saturating_sub(1));
     let mut seek = None;
     ui.horizontal_wrapped(|ui| {
-        if action(ui, if *playing { "停止" } else { "再生" }) {
-            *playing = !*playing
+        if show_play && action(ui, "再生") {
+            *playing = true
         }
         if action(ui, "中ほどへ") {
             seek = Some((end / 2) as f64 / HZ)
@@ -97,12 +99,13 @@ pub(super) fn bar(
             seek = Some(0.)
         }
         if ui
-            .add(
+            .add(crate::ui::widgets::number(
+                "今のコマ",
                 DragValue::new(&mut at)
                     .range(0..=LIMIT)
                     .prefix("今 ")
                     .suffix(" コマ"),
-            )
+            ))
             .changed()
         {
             seek = Some(at as f64 / HZ)
@@ -131,12 +134,13 @@ pub(super) fn bar(
                 ch.ops.extend(ops)
             }
         }
-        ui.add(
+        ui.add(crate::ui::widgets::number(
+            "終わりのコマ",
             DragValue::new(&mut end)
                 .range(past.len().saturating_sub(1).clamp(1, LIMIT)..=LIMIT)
                 .prefix("終わり ")
                 .suffix(" コマ"),
-        );
+        ));
         ui.data_mut(|d| d.insert_temp(key, end));
         if end >= past.len() && action(ui, "動きを固定") {
             let p = ch.p.clone();

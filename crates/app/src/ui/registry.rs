@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::widgets::Choices as _;
 use doc::Tab;
 use theo_core::{
     Id as Item, Kind, Op, Source, Time, Value,
@@ -127,9 +128,11 @@ pub struct View {
     pub return_scene: bool,
     pub references: references::State,
     pub scene: scene::State,
+    pub sparks: sparks::State,
     pub drawing: drawing::State,
     pub compare: compare::State,
     pub nodes: nodes::State,
+    pub(super) calculations: calculations::State,
     // 各機能はここに pub scene: scene::State, のように一行追加する。State は機能内で Default を実装する。
     pub screen: Option<&'static str>,
     pub tool: Option<&'static str>,
@@ -138,6 +141,7 @@ pub struct View {
     pub playing: bool,
     pub motion: motion::State,
     pub owner: Option<(MarkInput, Rect)>,
+    typing_number: Option<Id>,
     preview: Option<Preview>,
     cache: theo_core::Cache,
 }
@@ -196,11 +200,16 @@ impl Doc {
         self.state.screen.unwrap_or("canvas")
     }
     pub fn activate(&mut self, t: &Tool) {
+        self.finish_field_change();
         if self.screen_id() == "scene" {
-            self.finish_field_change();
             self.cancel_preview();
             self.state.screen = None;
             self.state.scene.previous = std::mem::take(&mut self.state.selection);
+            let target = match self.state.scene.previous.as_slice() {
+                [id] => Some(*id),
+                _ => None,
+            };
+            self.face_target(target);
             if let Some(i) = self.displayed().layers().iter().position(|l| {
                 l.content == theo_core::Content::Scene3D
                     && l.stage == self.displayed().selected_stage()
@@ -219,6 +228,7 @@ impl Doc {
                             ) && l.stage == p.selected_stage()
                                 && l.visible
                                 && !l.fixed
+                                && !drawing::face::backing(p, l)
                         })
                         .min_by_key(|l| resume != Some((scene, l.id)))
                         .map(|l| l.id);
@@ -238,6 +248,7 @@ impl Doc {
         }
         self.cancel_preview();
         let mut seen = std::collections::BTreeSet::new();
+        self.face_target(None);
         self.state.selection = ids.into_iter().filter(|id| seen.insert(*id)).collect();
         if let Some(Item(Kind::Layer, id)) = self.state.selection.first().copied()
             && self.editor.project().layers().iter().any(|l| l.id == id)
@@ -427,6 +438,13 @@ impl Doc {
         if self.state.motion.open {
             motion::prepare(&mut rows);
         }
+        if reg.sections.is_empty()
+            && !rows.is_empty()
+            && rows.iter().all(|r| r.field.kind == Kind::Object)
+        {
+            self.object_fields(ui, &rows, reg);
+            return;
+        }
         for &(kind, title, names) in &reg.sections {
             let mut section = rows
                 .iter()
@@ -452,13 +470,70 @@ impl Doc {
             }
         }
     }
+    pub(super) fn object_fields(&mut self, ui: &mut Ui, rows: &[Row], reg: &Registry) {
+        for (title, prefix) in [
+            ("位置", "position."),
+            ("回転", "rotation."),
+            ("大きさ", "scale."),
+        ] {
+            let mut axes = rows
+                .iter()
+                .filter(|r| r.field.name.starts_with(prefix))
+                .peekable();
+            if axes.peek().is_some() {
+                ui.strong(title);
+                for row in axes {
+                    self.show_row(ui, row, reg);
+                }
+            }
+        }
+        for title in ["色", "形の細部", "姿勢", "その他"] {
+            let mut section = rows
+                .iter()
+                .filter(|r| {
+                    let name = r.field.name;
+                    if scene::axis(name).is_some() {
+                        return false;
+                    }
+                    let group = match name {
+                        "bright" | "dark" | "duotone" | "color" => "色",
+                        "detail" => "形の細部",
+                        "motion.poses" => "姿勢",
+                        _ => "その他",
+                    };
+                    group == title
+                })
+                .peekable();
+            if section.peek().is_some() {
+                let open = self.state.scene.sections.contains(title);
+                let header = CollapsingHeader::new(title)
+                    .open(Some(open))
+                    .show(ui, |ui| {
+                        for row in section {
+                            self.show_row(ui, row, reg);
+                        }
+                    });
+                if self.state.scene.reveal == Some(title) {
+                    header.header_response.scroll_to_me(Some(Align::Min));
+                    self.state.scene.reveal = None;
+                }
+                if header.header_response.clicked() {
+                    if open {
+                        self.state.scene.sections.remove(title);
+                    } else {
+                        self.state.scene.sections.insert(title.to_owned());
+                    }
+                }
+            }
+        }
+    }
     pub(super) fn transform_row(&mut self, ui: &mut Ui, title: &str, rows: [&Row; 3]) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.;
             ui.spacing_mut().button_padding.x = 1.;
             // 狭い欄でも三つの向きが切れずに並ぶ幅を分ける。
             ui.add_sized([40., 21.], Label::new(title));
-            let cell = (ui.available_width() / 3. - 32.).clamp(30., 70.);
+            let cell = (ui.available_width() / 3. - 44.).clamp(28., 70.);
             for (axis, row) in ["X", "Y", "Z"].into_iter().zip(rows) {
                 ui.push_id((&row.ids, row.field.name), |ui| {
                     let Value::Number(mut value) = row.value else {
@@ -542,6 +617,7 @@ impl Doc {
                     Value::Number(x) => {
                         let speed = match (row.field.kind, row.field.name) {
                             _ if self.state.motion.open && row.field.unit == "m" => 0.1,
+                            (Kind::Layer, "spark_life" | "spark_drag") => 0.01,
                             (Kind::Sky, "fog") => 0.001,
                             (Kind::Material | Kind::Binding | Kind::Sky | Kind::Light, _) => 0.01,
                             _ => 1.,
@@ -584,7 +660,7 @@ impl Doc {
                                 .selected_text(if row.mixed { "—" } else { s.as_str() })
                                 .show_ui(ui, |ui| {
                                     for &o in options {
-                                        if ui.selectable_label(!row.mixed && s == o, o).clicked() {
+                                        if ui.choice(!row.mixed && s == o, o).clicked() {
                                             *s = o.into();
                                             chosen = true;
                                         }
@@ -595,12 +671,27 @@ impl Doc {
                         }
                         chosen
                     }
+                    Value::Color(c) => {
+                        let mut rgba = c.map(|x| x as f32);
+                        let before = rgba;
+                        let response = ui
+                            .color_edit_button_rgba_unmultiplied(&mut rgba)
+                            .labelled_by(label);
+                        if row.mixed {
+                            ui.weak("混在");
+                        }
+                        if response.changed() {
+                            dragging = ui.input(|i| i.pointer.primary_down());
+                            for i in 0..4 {
+                                if rgba[i] != before[i] {
+                                    c[i] = f64::from(rgba[i]);
+                                }
+                            }
+                        }
+                        response.changed()
+                    }
                     _ => {
-                        let labels = if matches!(value, Value::Color(_)) {
-                            ["R", "G", "B", "A"]
-                        } else {
-                            ["X", "Y", "Z", ""]
-                        };
+                        let labels = ["X", "Y", "Z", ""];
                         for (i, x) in parts(&mut value).iter_mut().enumerate() {
                             let axis = ui.label(labels[i]).id;
                             if ui
@@ -624,11 +715,28 @@ impl Doc {
                     }
                 };
                 if changed && !ui.input(|i| i.key_pressed(Key::Escape)) {
-                    let ops = if let Some(i) = part {
-                        row.component_ops(i, parts(&mut value)[i])
-                    } else {
-                        row.ops(value)
-                    };
+                    let ops =
+                        if let (Value::Color(before), Value::Color(after)) = (&row.value, &value) {
+                            row.ids
+                                .iter()
+                                .zip(&row.values)
+                                .filter_map(|(id, old)| {
+                                    let Value::Color(mut color) = *old else {
+                                        return None;
+                                    };
+                                    for i in 0..4 {
+                                        if before[i] != after[i] {
+                                            color[i] = after[i];
+                                        }
+                                    }
+                                    Some(Op::Set(id.at(row.field.name), Value::Color(color)))
+                                })
+                                .collect()
+                        } else if let Some(i) = part {
+                            row.component_ops(i, parts(&mut value)[i])
+                        } else {
+                            row.ops(value)
+                        };
                     self.change_field(row, ops, dragging);
                 }
                 if axis.is_none()
@@ -699,7 +807,7 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     let mut drag = DragValue::new(x)
         .speed(speed)
         .suffix(if opacity { "%" } else { row.field.unit })
-        .update_while_editing(false);
+        .update_while_editing(true);
     if opacity {
         drag = drag.custom_formatter(|v, _| format!("{:.0}", v * 100. / 255.));
     }
@@ -721,31 +829,34 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     // 先頭と同じ値を明示的に入力した場合も、残りの選択に反映する。
     let parsed = std::cell::Cell::new(false);
     let mut response = if mixed || opacity {
-        ui.add(drag.custom_parser(|s| {
-            let n = s
-                .trim()
-                .trim_end_matches('%')
-                .trim()
-                .replace('−', "-")
-                .parse::<f64>()
-                .ok()
-                .filter(|n| n.is_finite())?;
-            parsed.set(mixed);
-            Some(if !opacity {
-                n
-            } else if !mixed && n == (original * 100. / 255.).round() {
-                original
-            } else {
-                n * 255. / 100.
-            })
-        }))
+        ui.add(crate::ui::widgets::number(
+            row.field.label,
+            drag.custom_parser(|s| {
+                let n = s
+                    .trim()
+                    .trim_end_matches('%')
+                    .trim()
+                    .replace('−', "-")
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|n| n.is_finite())?;
+                parsed.set(mixed);
+                Some(if !opacity {
+                    n
+                } else if !mixed && n == (original * 100. / 255.).round() {
+                    original
+                } else {
+                    n * 255. / 100.
+                })
+            }),
+        ))
     } else {
         if matches!(row.field.kind, Kind::Object | Kind::Light | Kind::Camera)
             && scene::axis(row.field.name).is_some()
         {
-            ui.add_sized([width, 21.], drag)
+            ui.add_sized([width, 21.], widgets::number(row.field.label, drag))
         } else {
-            ui.add(drag)
+            ui.add(widgets::number(row.field.label, drag))
         }
     };
     if parsed.get() {
@@ -758,7 +869,10 @@ fn number<T: emath::Numeric + Send + Sync + Default>(
     {
         r.context_menu(|ui| nodes::drive(doc, ui, row));
     }
-    *dragging |= r.dragged();
+    *dragging |= r.dragged() || r.has_focus();
+    if r.has_focus() && r.changed() {
+        doc.state.typing_number = Some(r.id);
+    }
     let active = r.dragged() || r.has_focus();
     ui.data_mut(|d| {
         d.insert_temp(ui.unique_id().with("active"), active);
@@ -861,7 +975,7 @@ impl Doc {
             };
             let active = self.screen_id() == id;
             let screen = if active {
-                ui.selectable_label(true, name)
+                ui.choice(true, name)
             } else {
                 dark_button(ui, name)
             };
@@ -880,6 +994,12 @@ struct Preview {
 }
 impl Doc {
     pub fn displayed(&self) -> &Project {
+        if let Some(p) = &self.state.calculations.trial {
+            return p;
+        }
+        if let Some(p) = self.letter_preview() {
+            return p;
+        }
         self.state.preview.as_ref().map_or_else(
             || super::motion::pose(self).unwrap_or_else(|| self.editor.project()),
             |p| &p.project,
@@ -902,24 +1022,38 @@ impl Doc {
         }
     }
     pub fn cancel_preview(&mut self) {
+        self.state.typing_number = None;
         if self.state.preview.take().is_some() {
             self.refresh = true;
         }
     }
     pub fn commit_preview(&mut self) {
+        self.state.typing_number = None;
         if let Some(p) = self.state.preview.take() {
             self.refresh = true;
             self.apply_ops(p.ops);
         }
     }
+    pub(super) fn previewing_range(&self) -> bool {
+        self.state.preview.as_ref().is_some_and(|p| {
+            matches!(p.ops.as_slice(),
+            [Op::Set(addr, _)] if addr.1 == "exportRange")
+        })
+    }
     pub fn previewing(&self) -> bool {
         self.state.preview.is_some()
     }
-    // 直接操作と範囲変形には専用の確定操作がある。試し表示も作品に入れない。
     pub(super) fn finish_field_change(&mut self) {
-        if self.state.scene.audition.is_none() && self.state.owner.is_none() && !self.warping() {
+        if self.state.scene.audition.is_some() {
+            return;
+        }
+        if self.warping() {
+            self.decide_warp();
+        } else {
             self.commit_preview();
         }
+        self.cancel_mark();
+        scene::end_drag(self);
     }
     pub(super) fn finish_field_drag(&mut self, ctx: &Context) {
         if self.state.scene.audition.is_some() {
@@ -931,14 +1065,22 @@ impl Doc {
             }
             return;
         }
+        if self.state.sparks.drag.is_some() {
+            // 面の判定を含めてキャンバス側で一度だけ確定する。
+            return;
+        }
         if self.previewing() && self.state.owner.is_none() && !self.warping() {
             if ctx.input(|i| i.key_pressed(Key::Escape)) {
                 self.cancel_preview();
                 ctx.stop_dragging();
             } else if ctx.input(|i| !i.focused) {
-                self.commit_preview();
+                self.finish_field_change();
                 ctx.stop_dragging();
-            } else if ctx.input(|i| !i.pointer.primary_down()) {
+            } else if ctx.input(|i| !i.pointer.primary_down())
+                && !self.state.typing_number.is_some_and(|id| {
+                    ctx.memory(|m| m.has_focus(id)) && ctx.read_response(id).is_some()
+                })
+            {
                 self.commit_preview()
             }
         }

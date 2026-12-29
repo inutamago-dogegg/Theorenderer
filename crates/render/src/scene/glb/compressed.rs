@@ -186,7 +186,7 @@ fn compressed_positions() {
 }
 
 #[cfg(test)]
-fn fixture(root: &Value, src: &[u8]) -> Vec<u8> {
+pub(super) fn fixture(root: &Value, src: &[u8]) -> Vec<u8> {
     let mut json = serde_json::to_vec(root).unwrap();
     json.resize(json.len().next_multiple_of(4), 32);
     let mut data = src.to_vec();

@@ -18,6 +18,7 @@ pub(super) struct History {
     pub(super) stamp: u64,
     pub(super) frames: Map<Id, Vec<[f64; 2]>>,
     active: Set<Id>,
+    progress: Option<(Id, std::sync::Arc<std::sync::atomic::AtomicUsize>)>,
     cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 impl History {
@@ -126,6 +127,8 @@ fn advance(
         transforms: Map::new(),
         layers: vec![],
         assets: vec![],
+        motion_mixes: Map::new(),
+        motion_files: Map::new(),
     };
     let mut counts = Counts::default();
     let todo = Set::new();
@@ -164,7 +167,12 @@ fn advance(
             x += v / HZ;
         }
         ensure(x.is_finite() && v.is_finite())?;
-        frames.push([x, v])
+        frames.push([x, v]);
+        if let Some((target, done)) = &w.history.progress
+            && *target == id
+        {
+            done.store(k + 1, Ordering::Relaxed);
+        }
     }
     Ok(())
 }

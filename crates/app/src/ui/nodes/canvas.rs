@@ -104,6 +104,18 @@ fn search(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame, origin: P
                     q.index = 0
                 }
                 let query = q.text.to_lowercase();
+                if q.start.is_none()
+                    && !query.is_empty()
+                    && "棚に入れる".contains(&query)
+                    && let Some(&id) = s.selected.first()
+                {
+                    if ui.choice(true, "棚に入れる").clicked()
+                        || ui.input(|i| i.key_pressed(Key::Enter))
+                    {
+                        s.save = Some(id);
+                    }
+                    return;
+                }
                 let list: Vec<_> = SPECS
                     .iter()
                     .filter(|sp| {
@@ -143,8 +155,7 @@ fn search(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame, origin: P
                         ui.horizontal(|ui| {
                             let (r, _) = ui.allocate_exact_size(vec2(34., 17.), Sense::hover());
                             sample(ui.painter(), r, sp);
-                            let r = ui
-                                .selectable_label(index == q.index, format!("{}　{}", sp.1, sp.2));
+                            let r = ui.choice(index == q.index, format!("{}　{}", sp.1, sp.2));
                             if r.clicked() {
                                 picked = Some(sp)
                             }
@@ -160,6 +171,10 @@ fn search(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame, origin: P
                 });
             });
         });
+    if s.save.is_some() {
+        s.search = None;
+        return;
+    }
     if let Some(sp) = picked {
         let mut at = (q.at - origin) / s.zoom;
         let mut base = if sp.0 == "constant" { 1. } else { 0. };
@@ -415,7 +430,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
                                 ("position.z", "奥行き"),
                             ] {
                                 let a = i.id.at(axis);
-                                if ui.selectable_label(from == Some(&a), label).clicked() {
+                                if ui.choice(from == Some(&a), label).clicked() {
                                     ch.link(a, input.clone());
                                     ui.close();
                                 }
@@ -739,9 +754,12 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
                         if k == "period" {
                             drag = drag.range(0.001..=1e6).suffix(" 秒")
                         }
-                        ui.place(slot, drag).changed()
+                        ui.place(slot, crate::ui::widgets::number(name, drag))
+                            .changed()
                     }
-                    V::Int(n) => ui.place(slot, DragValue::new(n)).changed(),
+                    V::Int(n) => ui
+                        .place(slot, crate::ui::widgets::number(name, DragValue::new(n)))
+                        .changed(),
                     V::Color(c) => {
                         let mut rgba = c.map(|n| n as f32);
                         let changed = ui
@@ -813,6 +831,20 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
                 color,
             })
         }
+    }
+    if bg.secondary_clicked()
+        && let Some(id) = hit
+        && !s.selected.contains(&id)
+    {
+        s.selected = Set::from([id]);
+    }
+    if let Some(&id) = s.selected.first() {
+        bg.context_menu(|ui| {
+            if ui.button("棚に入れる").clicked() {
+                s.save = Some(id);
+                ui.close();
+            }
+        });
     }
     let (pressed, down, pan, space) = ui.input(|i| {
         (

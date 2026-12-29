@@ -3,8 +3,8 @@ use render::scene::surface;
 use theo_core::{Id as Obj, Item};
 
 impl Doc {
-    fn start_part_drawing(&mut self, mode: &'static str) {
-        self.cancel_mark();
+    pub(in crate::ui) fn start_part_drawing(&mut self, mode: &'static str) {
+        self.finish_field_change();
         self.state.screen = Some("canvas");
         self.draw_tool(mode);
     }
@@ -26,24 +26,24 @@ impl Doc {
         }
         if scene {
             for (mode, label) in [("surface", "立体に描く"), ("pin", "目印を置く")] {
-                if ui
-                    .selectable_label(self.state.drawing.mode == mode, label)
-                    .clicked()
-                {
+                if ui.choice(self.state.drawing.mode == mode, label).clicked() {
                     self.start_part_drawing(mode);
                     ui.close();
                 }
             }
         }
     }
-    pub(in crate::ui) fn reattach_button(&mut self, ui: &mut Ui) {
+    pub(in crate::ui) fn can_reattach(&self) -> bool {
         let p = self.displayed();
         let l = &p.layers()[self.selected_index()];
         let attached = p
             .items(Kind::Paint)
             .any(|i| i.link("layer") == Some(l.uid()) && i.values.contains_key("view"));
         let scene = p.layers_in(l.stage).any(|l| l.content == Content::Scene3D);
-        if attached && scene && ui.button("付け直す").clicked() {
+        attached && scene
+    }
+    pub(in crate::ui) fn reattach_button(&mut self, ui: &mut Ui) {
+        if self.can_reattach() && ui.button("付け直す").clicked() {
             self.start_part_drawing("reattach");
             ui.close();
         }
@@ -76,7 +76,7 @@ impl Doc {
                     } else {
                         RichText::new(name.as_str())
                     };
-                    if ui.selectable_label(*obj == target, label).clicked() {
+                    if ui.choice(*obj == target, label).clicked() {
                         self.editor.workspace().selected = obj.1;
                         self.reveal = true
                     }

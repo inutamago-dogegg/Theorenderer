@@ -77,18 +77,19 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
                 "m"
             };
             ui.label(label);
-            let r = ui.add(
+            let r = ui.add(crate::ui::widgets::number(
+                label,
                 DragValue::new(&mut v)
                     .speed(if unit == "px" { 1. } else { 0.02 })
                     .suffix(unit)
                     .range(if base == 1. { 0.01..=100. } else { -1e6..=1e6 }),
-            );
+            ));
             ui.ctx()
                 .accesskit_node_builder(r.id, |n| n.set_label(format!("動き全体の{label}")));
             if r.changed() {
                 d.preview_ops(vec![Op::Set(id.at(key), Value::Number(v))]);
             }
-            if v != base && ui.small_button(format!("{label}を戻す")).clicked() {
+            if v != base && ui.button(format!("{label}を戻す")).clicked() {
                 d.apply_ops(vec![Op::Set(id.at(key), Value::Number(base))]);
             }
         }
@@ -98,9 +99,15 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
         ui.checkbox(&mut m.ghosts, "前後の残像");
         if m.ghosts {
             ui.label("片側");
-            ui.add(DragValue::new(&mut m.count).range(1..=16).suffix("枚"));
+            ui.add(crate::ui::widgets::number(
+                "枚数",
+                DragValue::new(&mut m.count).range(1..=16).suffix("枚"),
+            ));
             ui.label("間隔");
-            ui.add(DragValue::new(&mut m.step).range(1..=120).suffix("コマ"));
+            ui.add(crate::ui::widgets::number(
+                "間隔",
+                DragValue::new(&mut m.step).range(1..=120).suffix("コマ"),
+            ));
             ui.label("薄れ方");
             ui.add(Slider::new(&mut m.fade, 0.0..=1.0).show_value(false));
             ui.colored_label(BLUE, "前");
@@ -436,4 +443,29 @@ fn loop_positions() {
     assert!((wrap(1., -1, 30., [1., 3.]) - 89. / 30.).abs() < 1e-9);
     assert!((wrap(89. / 30., 1, 30., [1., 3.]) - 1.).abs() < 1e-9);
     assert!((wrap(1., -13, 30., [1., 1.2]) - 35. / 30.).abs() < 1e-9);
+}
+
+#[test]
+fn leaving_during_a_path_drag_keeps_the_point_on_the_original_layer() {
+    let p = Project::new("光".into(), 320, 200).unwrap();
+    let id = p.layers()[0].uid();
+    let addr = id.at("position.x");
+    let mut d = Doc::new(crate::ui::tests::root().join("光"), p, false);
+    d.apply_ops(vec![Op::PutKey(Point::new(
+        0,
+        addr.clone(),
+        0.0.into(),
+        Value::Number(0.),
+    ))]);
+    d.state.motion.open = true;
+    d.state.motion.view.open = true;
+    let r = Rect::from_min_size(Pos2::ZERO, vec2(320., 200.));
+    let at = grips(d.editor.project(), id, r, &[0.0.into()], axes(&d, id))[0].pos;
+    d.state.owner = Some((input, r));
+    input(&mut d, r, Gesture::Start(at));
+    input(&mut d, r, Gesture::Move(at + vec2(20., 0.)));
+    d.visit("compare");
+    assert_eq!(d.editor.project().keys(&addr)[0].value, Value::Number(20.));
+    d.history(true);
+    assert_eq!(d.editor.project().keys(&addr)[0].value, Value::Number(0.));
 }

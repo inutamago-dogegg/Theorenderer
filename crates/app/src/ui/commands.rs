@@ -13,6 +13,9 @@ enum Action {
     Past,
     Ask,
     Outside,
+    Disconnect,
+    Reattach,
+    Pin,
     Folder,
     CopyProject,
     DuplicateProject,
@@ -37,10 +40,14 @@ enum Action {
     Reset,
     Pane(&'static Tab),
     Add,
+    ObjectMenu,
+    ObjectSection(&'static str),
+    Spark(usize),
     Delete,
     Toggle,
     Move(bool),
     AddMotion(theo_core::Id, &'static str),
+    Freeze(theo_core::Id),
 }
 impl Studio {
     fn key_button(&mut self, ui: &mut Ui, id: &str, idx: usize, f2: bool) {
@@ -204,6 +211,13 @@ impl Studio {
                 "動きを追加",
             );
         }
+        if !query.is_empty()
+            && let Some(d) = &self.doc
+        {
+            for (id, label) in motion::fixed::targets(d.editor.project()) {
+                add(Freeze(id), &format!("固定　{label}"), "", "動きを固定");
+            }
+        }
         if let Some(d) = &self.doc {
             add(
                 Export,
@@ -216,8 +230,11 @@ impl Studio {
                 Outside,
                 "いつものAIソフトをつなぐ",
                 "",
-                "外部からの操作 接続 切断 CLI MCP",
+                "外部からの操作 接続 CLI MCP",
             );
+            if d.outside.connected() {
+                add(Disconnect, "外のAIとの接続を切る", "", "切断 接続を切る");
+            }
             add(Folder, "フォルダを表示", "", "場所");
             add(CopyProject, "別の場所にコピーを保存", "", "別名");
             if !d.waiting() {
@@ -239,11 +256,14 @@ impl Studio {
                     "",
                     "追加 ドット絵 文字を重ねる このコマだけ描く 立体に描く 目印を置く 錆を描く 番号を描く",
                 );
+                if d.can_reattach() {
+                    add(Reattach, "付け直す", "", "立体に描いた絵");
+                }
                 add(
                     Menu("layer-more"),
                     "選んだレイヤーの操作",
                     "",
-                    "一緒に直す複製 切り離す 付け直す このレイヤーの案を頼む",
+                    "一緒に直す複製 切り離す このレイヤーの案を頼む",
                 );
                 add(
                     Menu("scene-add"),
@@ -324,11 +344,30 @@ impl Studio {
                     && d.screen_id() != id
                     && !self.bindings.rows().iter().any(|r| r.id == id)
                 {
-                    add(Screen(id), name, "", "画面");
+                    let words = if id == "nodes" {
+                        "画面 並べ方 一つだけ直す 形 列 間隔 曲線 格子 円"
+                    } else {
+                        "画面"
+                    };
+                    add(Screen(id), name, "", words);
                 }
             }
-            add(PlacePhoto, "画像を配置", "", "写真");
+            add(PlacePhoto, "画像を配置", "", "写真 PSD PSB");
             add(Past, "前の形", "", "履歴 戻す");
+            if d.screen_id() == "compare"
+                && let Some(id) = d.state.compare.current(d.editor.project())
+            {
+                add(
+                    Pin,
+                    if compare::pinned(d.editor.project(), id) {
+                        "印を外す"
+                    } else {
+                        "印を付ける"
+                    },
+                    "",
+                    "案の印",
+                );
+            }
             add(Compare, "案を比べる", "", "見比べ 変えた所");
             let mut scopes = d.scopes(&ctx);
             // 検索結果にマウスを移しても、開いた場所の操作を選ぶ。
@@ -339,11 +378,12 @@ impl Studio {
             }
             for (index, row) in self.bindings.rows().iter().enumerate() {
                 let id = row.id.as_str();
-                if matches!(id, "compare.menu" | "compare.overlay")
-                    && !d.state.compare.has_variant()
+                if id == "compare.discard" && d.state.compare.current(d.editor.project()).is_none()
+                    || matches!(id, "compare.menu" | "compare.overlay")
+                        && !d.state.compare.has_variant()
                     || matches!(id, "new" | "commands" | "solo" | "fit")
                     || id == "paste" && !graph && !scopes.contains(&"clipboard")
-                    || graph && !d.state.nodes.available(id)
+                    || graph && !id.starts_with("compare.") && !d.state.nodes.available(id)
                     || !graph
                         && (id == "duplicate" || id == "delete" && !scopes.contains(&"points"))
                         && scene::selected(d).is_empty()
@@ -365,7 +405,8 @@ impl Studio {
                     "{id} {} {}",
                     row.words.join(" "),
                     match id {
-                        "compare.menu" => "捨てる 印を付ける 写しを作る 案の名前を変更",
+                        "compare.discard" => "案を削除",
+                        "compare.menu" => "捨てる 先頭に固定 写しを作る 案の名前を変更",
                         "references.add" => "画像・動画・曲を選ぶ",
                         "undo" => "取消 戻る",
                         "redo" => "やり直し",
@@ -401,6 +442,38 @@ impl Studio {
                 "",
                 "新規 新しい層 筆で描く layer add",
             );
+            if d.screen_id() == "scene" && !scene::selected(d).is_empty() {
+                add(
+                    ObjectMenu,
+                    "物を追加",
+                    "",
+                    "立体 3D 球 箱 平面 円柱 円錐 輪",
+                );
+            }
+            if !d.state.selection.is_empty()
+                && d.state
+                    .selection
+                    .iter()
+                    .all(|id| id.0 == theo_core::Kind::Object)
+                && matches!(d.screen_id(), "canvas" | "scene")
+            {
+                for (title, words) in [
+                    ("色", "明るい色 暗い色 枠の中を二色にする RGBA"),
+                    ("形の細部", "細部の量"),
+                    ("姿勢", "姿勢の控え"),
+                    ("その他", "物の設定"),
+                ] {
+                    add(ObjectSection(title), title, "", words);
+                }
+            }
+            for (index, name) in sparks::NAMES.iter().enumerate() {
+                add(
+                    Spark(index),
+                    name,
+                    "",
+                    "飛沫 火花 粒 パーティクル レイヤーを追加",
+                );
+            }
             if layers.len() > 1 {
                 add(
                     Delete,
@@ -491,6 +564,9 @@ impl Studio {
                         let hit = ui
                             .add_enabled(enabled, row)
                             .on_hover_text(format!("{name}  {key}").trim_end());
+                        if let Spark(index) = act {
+                            sparks::sample(ui, &hit, index);
+                        }
                         // 左右に分けた操作名とキーを、読み上げでは一つの名前にする。
                         ctx.accesskit_node_builder(hit.id, |node| {
                             node.set_label(if key.is_empty() {
@@ -530,6 +606,17 @@ impl Studio {
                     Restore => d.restore(),
                     PlacePhoto => d.place_photo(),
                     CopyLayer => d.duplicate_drawing(false),
+                    Pin => {
+                        if let Some(id) = d.state.compare.current(d.editor.project()) {
+                            let pin = !compare::pinned(d.editor.project(), id);
+                            d.apply_ops(vec![theo_core::Op::Set(
+                                id.at("pinned"),
+                                theo_core::Value::Bool(pin),
+                            )]);
+                        }
+                    }
+                    Disconnect => d.outside.disconnect(),
+                    Reattach => d.start_part_drawing("reattach"),
                     Outside => d.outside.open = true,
                     Ask => d.state.compare.ask.open = true,
                     CopyProject => self.picker.start(Purpose::Copy, self.projects.clone()),
@@ -544,7 +631,16 @@ impl Studio {
                     Fit => d.fit_view(),
                     Reset => d.reset(),
                     Pane(tab) => d.show_pane(tab.clone()),
+                    ObjectMenu => {
+                        d.show_pane(Tab::Layers);
+                        d.state.scene.open_add = true;
+                    }
+                    ObjectSection(title) => {
+                        d.show_pane(Tab::Settings);
+                        d.state.scene.reveal_section(title);
+                    }
                     Add => d.new_paint_layer(false),
+                    Spark(index) => d.add_spark(index),
                     Layer(action) => d.run_layer_action(action),
                     Vector => d.add_drawing_layer(true),
                     Light => d.new_paint_layer(true),
@@ -573,6 +669,7 @@ impl Studio {
                     Toggle => d.toggle(d.editor.project().workspace.selected),
                     Move(up) => d.move_selected(up),
                     AddMotion(id, field) => motion::add_motion(d, id.at(field)),
+                    Freeze(id) => motion::fixed::start(d, id),
                     _ => unreachable!(),
                 }
             }

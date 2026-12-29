@@ -232,6 +232,8 @@ fn ctrl(h: &mut H, key: Key) {
 }
 
 mod base;
+mod calculation_shelf;
+mod clicks;
 mod compare;
 #[path = "compare/ask/flow.rs"]
 mod compare_ask_flow;
@@ -243,6 +245,7 @@ mod motion;
 mod nodes;
 mod p0;
 mod past;
+mod psd;
 mod references;
 mod scene;
 mod works_ui;
