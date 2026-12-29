@@ -1,6 +1,31 @@
 //! Real eframe input replay. Brush also prepares its own large test documents.
 use super::*;
 use std::{collections::VecDeque, time::Instant};
+thread_local! {
+    static CHECKING_IME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(super) fn reject_ime_action(action: &str) {
+    assert!(!CHECKING_IME.get(), "変換中に{action}が実行されました");
+}
+
+pub(super) fn count_sample(ctx: &Context) {
+    ctx.data_mut(|data| {
+        let id = Id::unique("pen-samples");
+        if let Some(n) = data.get_temp::<usize>(id) {
+            data.insert_temp(id, n + 1);
+        }
+    });
+}
+
+pub(super) fn field(name: &'static str, r: &Response, value: &str) {
+    mark(name, r);
+    if r.has_focus() {
+        r.ctx
+            .data_mut(|d| d.insert_temp(Id::unique("input-field"), (name, value.to_owned())));
+    }
+}
+
 pub(super) fn mark(name: &str, r: &Response) {
     let hovered = r.hovered();
     r.ctx.data_mut(|d| {
@@ -29,6 +54,8 @@ pub(super) fn click_position(c: &Context, name: &str, doc: Option<&Doc>) -> Opti
 }
 #[derive(Debug, Clone, Copy)]
 enum Step {
+    #[cfg(windows)]
+    Input(input::Action),
     Double(&'static str),
     PasteReference,
     Reorder,
@@ -86,11 +113,17 @@ pub(super) struct Run {
     initial: f32,
     width: f32,
     done: bool,
+    #[cfg(windows)]
+    probe: input::Probe,
+    #[cfg(windows)]
+    gate: input::Gate,
 }
 // Every mark in the landscape goes through the same controls and pointer events.
 pub(super) mod brush;
 pub(super) mod compare;
 mod drawing;
+#[cfg(windows)]
+mod input;
 mod motion;
 mod nodes;
 mod p0;
@@ -120,6 +153,8 @@ impl Run {
         let mut steps = vec![Scale(100), Home];
         match phase.as_str() {
             "brush" => steps.push(Close),
+            #[cfg(windows)]
+            "input" => input::steps(&mut steps),
             "scene" => scene::steps(&mut steps),
             "drawing" => drawing::steps(&mut steps),
             "motion" => motion::steps(&mut steps),
@@ -142,9 +177,33 @@ impl Run {
             initial: 0.,
             width: 0.,
             done: false,
+            #[cfg(windows)]
+            probe: Default::default(),
+            #[cfg(windows)]
+            gate: Default::default(),
         })
     }
+    #[cfg(windows)]
+    pub(super) fn is_input_probe(&self) -> bool {
+        self.phase == "input"
+    }
     pub(super) fn input(&mut self, i: &mut RawInput) {
+        #[cfg(windows)]
+        if self.phase == "input" {
+            if self.probe.native {
+                self.probe.receive(i);
+                return;
+            }
+            // 前面になるまで操作を取り出さず、実際の入力も混ぜない。
+            if !self.gate.ready || input::active_test_window().is_none() {
+                i.events.clear();
+                return;
+            }
+            if !self.gate.started && !self.queue.is_empty() {
+                self.input_time("最初の操作");
+                self.gate.started = true;
+            }
+        }
         i.events = self.queue.pop_front().unwrap_or_default();
         if let Some(b) = &mut self.brush {
             b.input(i);
@@ -283,6 +342,10 @@ impl Run {
             self.brush = None;
             self.start = Instant::now();
         }
+        #[cfg(windows)]
+        if self.is_input_probe() && !self.ensure_front() {
+            return;
+        }
         if self.start.elapsed() > Duration::from_secs(60) {
             panic!(
                 "timeout {step:?} {} {:?}",
@@ -291,6 +354,36 @@ impl Run {
                     .as_ref()
                     .map(|d| (&d.error, d.renaming, &d.editor.project().workspace.brush))
             );
+        }
+        #[cfg(windows)]
+        if let Some(expected) = self.probe.tool {
+            let d = s.doc.as_ref().unwrap();
+            assert_eq!(
+                expected,
+                (
+                    d.state.drawing.mode,
+                    d.editor.project().workspace.brush.erase,
+                    d.state.playing,
+                    d.revision
+                )
+            );
+            if let Input(input::Action::Verify(label)) = step {
+                let active = c.data_mut(|data| {
+                    data.get_temp::<(&'static str, String)>(Id::unique("input-field"))
+                });
+                assert_eq!(active.as_ref().map(|f| f.0), Some(label));
+                if s.ime {
+                    let (rect, cursor) = c.output(|o| {
+                        let ime = o.ime.as_ref().unwrap();
+                        (ime.rect, ime.cursor_rect)
+                    });
+                    assert!(rect.expand(2.).contains(cursor.center()));
+                    if !self.probe.recorded {
+                        self.log_input(format!("{label} 変換中 欄={rect:?} 候補位置={cursor:?}"));
+                        self.probe.recorded = true;
+                    }
+                }
+            }
         }
         if !self.queue.is_empty() {
             return;
@@ -308,6 +401,12 @@ impl Run {
             .unwrap();
         }
         match step {
+            #[cfg(windows)]
+            Input(action) => {
+                if !self.input_step(action, s, c) {
+                    return;
+                }
+            }
             PasteReference => {
                 self.queue.push_back(vec![
                     Event::PointerMoved(pos2(350., 240.)),

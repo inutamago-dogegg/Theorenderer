@@ -342,7 +342,7 @@ fn coast_png() {
     save(&s, "coast-maps");
 }
 #[test]
-#[ignore = "舞台の評価からGPU完了まで"]
+#[ignore = "キャンバスの評価からGPU完了まで"]
 fn coast_speed() {
     let r = crate::Renderer::new().unwrap();
     let painter = Painter::new(&r);

@@ -154,6 +154,8 @@ impl Studio {
                 .hint_text(hint)
                 .desired_width((ui.available_width() - 10.).max(1.)),
         );
+        #[cfg(feature = "replay")]
+        crate::ui::replay::field("操作検索", &r, &self.command);
         ctx.accesskit_node_builder(r.id, |n| n.set_label(hint));
         if self.focus || r.changed() {
             self.choice = 0;
@@ -194,7 +196,7 @@ impl Studio {
                     "レイヤー",
                 );
             }
-            nodes::choices(d, &mut local);
+            nodes::choices(d, &mut local, &ctx);
             export::choices(d, &mut local);
             references::choices(d, &mut local);
             compare::choices(d, &mut local);
@@ -400,7 +402,7 @@ impl Studio {
                     && !self.bindings.rows().iter().any(|r| r.id == id)
                 {
                     let words = if id == "nodes" {
-                        "画面 並べ方 一つだけ直す 形 列 間隔 曲線 格子 円"
+                        "画面 並べ方 一つだけ直す 列 間隔 曲線 格子 円"
                     } else {
                         "画面"
                     };
@@ -499,7 +501,6 @@ impl Studio {
             {
                 for (title, words) in [
                     ("色", "明るい色 暗い色 枠の中を二色にする RGBA"),
-                    ("形の細部", "細部の量"),
                     ("ポーズ", "ポーズの控え"),
                     ("その他", "物の設定"),
                 ] {

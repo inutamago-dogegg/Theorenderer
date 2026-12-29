@@ -90,6 +90,7 @@ fn initial() -> DockState<Tab> {
 }
 pub(super) struct Doc {
     stage_form: Option<stages::Form>,
+    stage_start: usize,
     stage_motion: std::collections::BTreeMap<theo_core::Id, motion::State>,
     pub(super) outside: outside::Panel,
     pub path: PathBuf,
@@ -134,6 +135,7 @@ pub(super) struct Doc {
     pub saved: bool,
 
     pub(super) pressure: Option<f32>,
+    pen: Option<(TouchDeviceId, TouchId)>,
     panning: bool,
     pub(super) fit: bool,
     pub(super) thumbs: preview::LayerImages,
@@ -185,6 +187,7 @@ impl Doc {
                 .unwrap_or_else(initial);
         let mut doc = Self {
             stage_form: None,
+            stage_start: 0,
             stage_motion: Default::default(),
             export: Default::default(),
             jobs: vec![],
@@ -258,6 +261,7 @@ impl Doc {
             saved: false,
 
             pressure: None,
+            pen: None,
             panning: false,
             fit: false,
             thumbs: Default::default(),
@@ -378,6 +382,8 @@ impl Doc {
     }
     pub fn history(&mut self, undo: bool) {
         let before = self.editor.project().selected_stage();
+        let old_size = self.editor.project().size();
+        let old_duration = self.editor.project().stage_duration(before);
         if undo && self.past.cancel() {
             return;
         }
@@ -397,6 +403,10 @@ impl Doc {
         }
         if before != self.editor.project().selected_stage() {
             self.stage_changed(before);
+        } else if old_size != self.editor.project().size()
+            || old_duration != self.editor.project().stage_duration(before)
+        {
+            self.export.stage_changed();
         }
         self.stage_form = None;
         let p = self.editor.project();
@@ -480,6 +490,8 @@ impl Doc {
     }
     pub fn write(&mut self, mode: Mode) {
         if mode == Mode::Save {
+            #[cfg(feature = "replay")]
+            replay::reject_ime_action("保存");
             self.finish_stroke();
             self.finish_letters();
         }
@@ -750,6 +762,11 @@ impl Doc {
         if matches!(self.state.drawing.mode, "surface" | "pin" | "reattach") {
             self.state.drawing.mode = "";
         }
+        if self.screen_id() == "scene" && self.state.nodes.faces.is_some() {
+            nodes::end_faces(self);
+            self.cancel_preview();
+            return;
+        }
         if self.screen_id() == "scene" {
             scene::escape(self);
         }
@@ -782,7 +799,6 @@ impl Doc {
         self.refresh = true;
     }
     pub fn body(&mut self, ui: &mut Ui) {
-        self.stage_window(ui.ctx());
         self.state.references.side_rect = None;
         references::poll(self, ui);
         if matches!(self.screen_id(), "compare" | "past") {
@@ -1330,8 +1346,39 @@ impl Doc {
         let was_painting = self.painting;
         let mut first = pos;
         let mut moves = Vec::new();
+        let mut initial_pressure = self.pressure;
+        if !self.painting {
+            self.pen = None;
+        }
         if pressed || self.painting {
             ui.input(|i| {
+                // ペンは同時に届くポインター移動と重ねず、各点の筆圧を使う。
+                for event in &i.events {
+                    if let Event::Touch {
+                        device_id,
+                        id,
+                        phase,
+                        pos,
+                        force: Some(force),
+                    } = event
+                    {
+                        let key = (*device_id, *id);
+                        match phase {
+                            TouchPhase::Start if pressed && self.pen.is_none() => {
+                                self.pen = Some(key);
+                                first = *pos;
+                                initial_pressure = Some(*force);
+                            }
+                            TouchPhase::Move if self.pen == Some(key) => {
+                                moves.push((*pos, Some(*force)));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                if self.pen.is_some() {
+                    return;
+                }
                 let mut active = self.painting;
                 for event in &i.events {
                     match event {
@@ -1350,10 +1397,10 @@ impl Doc {
                             pressed: false,
                             ..
                         } if active => {
-                            moves.push(*at);
+                            moves.push((*at, self.pressure));
                             break;
                         }
-                        Event::PointerMoved(at) if active => moves.push(*at),
+                        Event::PointerMoved(at) if active => moves.push((*at, self.pressure)),
                         _ => {}
                     }
                 }
@@ -1378,9 +1425,11 @@ impl Doc {
             match if self.state.drawing.mode == "grid" {
                 self.editor.begin_grid(point)
             } else {
-                self.editor.begin_pressure(point, self.pressure)
+                self.editor.begin_pressure(point, initial_pressure)
             } {
                 Ok(()) => {
+                    #[cfg(feature = "replay")]
+                    replay::count_sample(ui.ctx());
                     self.priority = Some(priority);
                     self.painting = true;
                     self.stroke_write = Some(self.now());
@@ -1395,28 +1444,33 @@ impl Doc {
         let moved = !moves.is_empty() || delta != Vec2::ZERO;
         let mut previous = if pressed { first } else { pos - delta };
         if self.painting {
-            if moves.is_empty() && !pressed && pointer.is_some() && delta != Vec2::ZERO {
-                moves.push(pos);
+            if self.pen.is_none()
+                && moves.is_empty()
+                && !pressed
+                && pointer.is_some()
+                && delta != Vec2::ZERO
+            {
+                moves.push((pos, self.pressure));
             }
             moves.dedup();
-            if moves.first() == Some(&previous) {
+            if moves.first() == Some(&(previous, initial_pressure)) {
                 moves.remove(0);
             }
             let dt = ui.input(|i| i.stable_dt).max(0.001) * 1000. / moves.len().max(1) as f32;
-            for at in moves {
+            for (at, pressure) in moves {
                 if !map.visible(canvas_xy(at)) {
                     continue;
                 }
                 let sample = point(self, at);
-                if let Err(e) = self.editor.pen_sample(
-                    sample,
-                    self.pressure,
-                    0.,
-                    at.distance(previous) / zoom / dt,
-                ) {
+                if let Err(e) =
+                    self.editor
+                        .pen_sample(sample, pressure, 0., at.distance(previous) / zoom / dt)
+                {
                     self.error = e.into();
                     break;
                 }
+                #[cfg(feature = "replay")]
+                replay::count_sample(ui.ctx());
                 previous = at;
                 self.refresh = true;
             }
@@ -1848,7 +1902,6 @@ impl Doc {
         {
             self.fit();
         }
-        self.stage_menu(ui);
         self.pane_menu(ui);
         self.state.compare.view.menu(ui, self.state.motion.open);
         scene::add_menu(self, ui);
@@ -1861,6 +1914,12 @@ impl Doc {
             return;
         }
         if !self.solo && matches!(self.screen_id(), "canvas" | "scene") {
+            // 一枚だけなら、絵の場所を減らさないよう一行に収める。
+            let one_row =
+                self.editor.project().stage_ids().len() == 1 && ui.available_width() >= 620.;
+            if !one_row {
+                self.stage_menu(ui);
+            }
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.;
                 ui.spacing_mut().button_padding.x = TAB_PAD;
@@ -1872,6 +1931,9 @@ impl Doc {
                 }
                 if scene {
                     scene::view_switch(self, ui);
+                }
+                if one_row {
+                    ui.allocate_ui(vec2(230., 23.), |ui| self.stage_menu(ui));
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.available_width() < 290.

@@ -17,7 +17,7 @@ pub(super) fn operations() -> Vec<Operation> {
     schema["required"] = json!(["name", "edits"]);
     let mut create = op(
         "create_variant",
-        "先に inspect_selection と read_fields を呼び、base と新しい request を添えます。name は案名。edits の target は種類付きID。value は型名を外した数値、真偽、文字列、色などの配列、参照はID、端子は[ID,項目]。key だけ seconds に秒、ほかは null。選択時の材質は Binding を指定。削除、ファイル、式は禁止。本編には反映せず確認待ちにします。",
+        "先に inspect_selection と read_fields を呼び、base と新しい request を添えます。name は案名。edits の target は種類付きID。value は型名を外した数値、真偽、文字列、色などの配列、参照はID、端子は[ID,項目]。キーだけ seconds に秒、ほかは null。追加と新しい配線はキャンバス全体を許可したときだけ。選択時の材質は Binding を指定。削除、ファイル、式は禁止。本編には反映せず確認待ちにします。",
         schema,
     );
     create.kind = bridge::Kind::Change;
@@ -36,7 +36,7 @@ pub(super) fn operations() -> Vec<Operation> {
         ),
         op(
             "inspect_selection",
-            "今の舞台、時刻、選んだ物と直接参照する物を確認します。",
+            "今のキャンバス、時刻、選んだ物と直接参照する物を確認します。",
             json!({"type":"object","properties":{"offset":{"type":"integer","minimum":0}},"additionalProperties":false}),
         ),
         op(
@@ -229,7 +229,7 @@ impl Reader<'_> {
                         if rows.len() < PAGE {
                             names.insert(compare::name(p, a.0));
                         }
-                        json!({"address":a,"value":v,"type":format!("{:?}",f.ty),"unit":f.unit,"range":f.range,"key":f.key,"label":f.label})
+                        json!({"address":a,"value":v,"type":format!("{:?}",f.ty),"unit":f.unit,"range":f.range,"key":f.key,"wire":f.wire,"label":f.label})
                     } else {
                         json!("範囲外")
                     };

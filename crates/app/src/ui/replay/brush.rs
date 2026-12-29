@@ -205,6 +205,7 @@ enum Stage {
 pub(super) struct Bench {
     selected: usize,
     legacy: bool,
+    stroke_seconds: f32,
     initialized: bool,
     last_cpu: Option<[u64; 2]>,
     stage: Stage,
@@ -224,6 +225,11 @@ impl Bench {
     pub(super) fn new() -> Self {
         Self {
             selected: std::env::var("BRUSH_CONDITION").unwrap().parse().unwrap(),
+            stroke_seconds: if std::env::var_os("BRUSH_SHORT").is_some() {
+                1.
+            } else {
+                2.
+            },
             legacy: !PLAIN && std::env::var_os("BRUSH_POLL").is_some(),
             ..Self::default()
         }
@@ -305,7 +311,7 @@ impl Bench {
             Stage::Move => {
                 let start = self.frames[0].input;
                 let t = now.duration_since(start).as_secs_f32();
-                if t >= 2. && self.frames.len() > 1 {
+                if t >= self.stroke_seconds && self.frames.len() > 1 {
                     events.push(button(self.last, false));
                     self.stage = Stage::After;
                     "release"
@@ -512,7 +518,7 @@ impl Bench {
                 && self.frames.last().is_some_and(|f| f.phase == "after")
                 && !d.refresh
             {
-                {
+                if !surface {
                     assert_ne!(
                         self.before,
                         d.editor.project().layers()[d.selected_index()].pixel(w / 2, h / 2),

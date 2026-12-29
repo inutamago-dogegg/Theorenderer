@@ -1,15 +1,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import {createHash} from 'node:crypto';
 
-// 表示を指示した直後はアプリに制御が戻らない。計測用のビルドだけで
+// 表示を指示した直後はアプリに制御が戻らない。測定と入力試験で
 // Cargo の paths を使い、同じ版の描画部品の作業用コピーに通知を足す。
 export function brushBuild(root) {
+ const version=createHash('sha256').update(fs.readFileSync(new URL(import.meta.url))).digest('hex').slice(0,12);
+ const config=path.join(root,'brush-'+version+'.toml');
+ const copy=path.join(root,'egui-wgpu-'+version);
+ if(fs.existsSync(config)&&fs.existsSync(path.join(copy,'src','winit.rs'))) return ['--config',config];
  const registry=path.join(process.env.CARGO_HOME || path.join(os.homedir(),'.cargo'),'registry','src');
+ if(!fs.existsSync(registry)) throw Error('Cargo のソースキャッシュに egui-wgpu 0.38.1 が必要です');
  const source=fs.readdirSync(registry).map(dir=>path.join(registry,dir,'egui-wgpu-0.38.1'))
   .find(dir=>fs.existsSync(path.join(dir,'src','winit.rs')));
  if(!source) throw Error('egui-wgpu 0.38.1 のソースが見つかりません');
- const copy=path.join(root,'egui-wgpu');
  fs.cpSync(source,copy,{recursive:true});
  const file=path.join(copy,'src','winit.rs');
  let code=fs.readFileSync(file,'utf8');
@@ -42,7 +47,6 @@ export function brushBuild(root) {
         render_state.queue.on_submitted_work_done(move || { let _ = done.set(std::time::Instant::now()); });
     }`);
  fs.writeFileSync(file,code);
- const config=path.join(root,'brush.toml');
  fs.writeFileSync(config,'paths = ['+JSON.stringify(copy)+']\n');
  return ['--config',config];
 }

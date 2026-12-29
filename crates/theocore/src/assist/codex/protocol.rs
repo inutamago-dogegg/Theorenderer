@@ -236,6 +236,27 @@ pub(super) fn web_search(research: bool, exec: bool, k: &str, kind: &Value) -> b
         )
 }
 
+/// 開いたページ。0.170.0 は、検索結果から番号で開くと action に url を入れず、
+/// まとめて開くと最初の一つしか入れない。終わった時の results の「turn0view1」が開いた物で、
+/// 「turn0search1」は検索に出ただけの物、url の無い行は開けなかった物。
+pub(super) fn opened<'a>(k: &str, item: &'a Value) -> Vec<&'a str> {
+    let done = matches!(k, "item/completed" | "item.completed");
+    match item["results"].as_array().filter(|_| done) {
+        Some(rows) => rows
+            .iter()
+            .filter(|row| row["ref_id"].as_str().is_some_and(view))
+            .filter_map(|row| row["url"].as_str())
+            .collect(),
+        None => item["action"]["url"].as_str().into_iter().collect(),
+    }
+}
+fn view(id: &str) -> bool {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    id.strip_prefix("turn")
+        .and_then(|rest| rest.split_once("view"))
+        .is_some_and(|(turn, n)| digits(turn) && digits(n))
+}
+
 pub(super) fn tool(k: &str, kind: &Value) -> bool {
     matches!(k, "item/started" | "item.started")
         && !matches!(
@@ -547,11 +568,13 @@ impl<'a> Session<'a> {
             let item = &p["item"];
             let kind = &item["type"];
             if web_search(r.research, exec, k, kind) {
-                self.state(
-                    item["action"]["url"]
-                        .as_str()
-                        .map_or(State::Searching, |u| State::Opening(u.into())),
-                );
+                let pages = opened(k, item);
+                if pages.is_empty() {
+                    self.state(State::Searching)
+                }
+                for page in pages {
+                    self.state(State::Opening(page.into()))
+                }
                 continue;
             }
             match k {

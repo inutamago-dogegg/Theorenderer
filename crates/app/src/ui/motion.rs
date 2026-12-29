@@ -28,8 +28,10 @@ pub struct State {
     anchor: Option<(f64, f64)>,
     pub(super) range: Option<[f64; 2]>,
     selected: Vec<u64>,
+    retouch: Option<(u64, f64)>,
     reveal: Option<Addr>,
     copy: Vec<Point>,
+    copied_fix: Option<(u64, f64, f64)>,
     zoom: f32,
     offset: f32,
     graph: usize,
@@ -135,10 +137,10 @@ pub(super) fn play(d: &mut Doc) {
 }
 impl State {
     pub(super) fn selected_keys(&self) -> bool {
-        self.open && !self.selected.is_empty()
+        self.open && (!self.selected.is_empty() || self.retouch.is_some())
     }
     pub(super) fn can_paste(&self) -> bool {
-        self.open && !self.copy.is_empty()
+        self.open && (!self.copy.is_empty() || self.copied_fix.is_some())
     }
 }
 pub(super) fn keyboard(d: &mut Doc, id: &str) {
@@ -160,6 +162,13 @@ pub(super) fn keyboard(d: &mut Doc, id: &str) {
     }
 }
 pub(super) fn tick(d: &mut Doc, ui: &Ui) {
+    if let Some((id, dt)) = d.state.motion.retouch
+        && (!d.state.motion.selected.is_empty()
+            || !points(d.editor.project())
+                .any(|k| k.id == id && k.accent.as_ref().is_some_and(|ac| ac.span(dt).is_some())))
+    {
+        d.state.motion.retouch = None;
+    }
     fixed::sync_time(d);
     fixed::poll(d, ui);
     bands::tick(d, ui);
@@ -382,6 +391,16 @@ fn put(p: &Project, a: Addr, mut v: Value) -> Op {
             _ => {}
         }
     }
+    if let Value::Number(x) = &v
+        && let Some(k) = p.retouch(
+            &a,
+            t.into(),
+            *x,
+            6. * p.motion_factor(a.0, "motion.speed") / fps(p),
+        )
+    {
+        return Op::PutKey(k);
+    }
     let mut k = p
         .keys(&a)
         .iter()
@@ -470,6 +489,7 @@ fn diamond(d: &mut Doc, ui: &mut Ui, row: &Row) {
         d.state.motion.open = true;
         if !on {
             let m = &mut d.state.motion;
+            m.retouch = None;
             m.selected = started
                 .iter()
                 .flat_map(|a| p.keys(a))

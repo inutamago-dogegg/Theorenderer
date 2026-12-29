@@ -413,6 +413,14 @@ fn stdio() {
                         json!({"method":"item/started","params":{"threadId":id,"item":{"type":"webSearch","action":{"type":"openPage","url":"https://example.org/secret"}}}})
                     )
                 }
+                if input == "research" {
+                    println!(
+                        "{}",
+                        json!({"method":"item/completed","params":{"threadId":id,"item":{"type":"webSearch","action":{"type":"other"},"results":[
+                            {"ref_id":"turn1view0","url":"https://museum.example/private"},
+                            {"ref_id":"turn0search0","url":"https://listed.example/"}]}}})
+                    )
+                }
                 if input == "hook" {
                     println!("{}", json!({"method":"hook/started"}));
                     continue;
@@ -621,11 +629,48 @@ fn search_events_are_specific_to_the_transport() {
 }
 
 #[test]
+fn only_pages_that_opened_count() {
+    let other = json!({"action":{"type":"other"},"results":[
+        {"ref_id":"turn0search0","url":"https://listed.example/"},
+        {"ref_id":"turn12view3","url":"https://opened.example/"},
+        {"ref_id":"turn1view1"},
+        {"ref_id":"turnview1","url":"https://broken.example/"},
+        {"ref_id":"xturn1view1","url":"https://broken.example/"},
+        {"url":"https://unnamed.example/"}]});
+    for k in ["item/completed", "item.completed"] {
+        assert_eq!(opened(k, &other), ["https://opened.example/"]);
+    }
+    assert!(opened("item/started", &other).is_empty());
+    // まとめて開くと、action には最初の一つしか入らない。
+    let both = json!({"action":{"type":"openPage","url":"https://a.example/"},"results":[
+        {"ref_id":"turn1view0","url":"https://a.example/"},
+        {"ref_id":"turn1view1","url":"https://b.example/"}]});
+    assert_eq!(
+        opened("item/completed", &both),
+        ["https://a.example/", "https://b.example/"]
+    );
+    // 開けなかったページ。
+    let failed = json!({"action":{"type":"openPage","url":"https://a.example/"},"results":[{"ref_id":"turn1view0"}]});
+    assert!(opened("item/completed", &failed).is_empty());
+    // results を返さない版。
+    let old = json!({"action":{"type":"openPage","url":"https://a.example/"},"results":null});
+    assert_eq!(opened("item/completed", &old), ["https://a.example/"]);
+}
+
+#[test]
 fn only_research_can_open_pages() {
     CASE.set("normal");
     let c = Codex::new(settings());
     let events = play(&c, "research");
-    assert!(events.contains(&Event::State(State::Opening("example.org".into()))));
+    let opened: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::State(State::Opening(host)) => Some(host.as_str()),
+            _ => None,
+        })
+        .collect();
+    // 番号で開いたページも届き、検索に出ただけのページは届かない。
+    assert_eq!(opened, ["example.org", "museum.example"]);
     assert_eq!(events.last(), Some(&Event::Finished));
     assert_eq!(
         play(&c, "web").last(),

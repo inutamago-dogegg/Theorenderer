@@ -73,7 +73,7 @@ impl Reader<'_> {
         if !whole && (ids.is_empty() || ids.iter().any(|&id| p.stage_of(id) != Ok(Some(stage)))) {
             return Err(problem(
                 "selection",
-                "舞台で見せる物を選んでください。作品全体で許すこともできます。",
+                "キャンバスで見せる物を選んでください。作品全体で許すこともできます。",
             ));
         }
         let ticket = random().map_err(|_| Error::Busy)?;

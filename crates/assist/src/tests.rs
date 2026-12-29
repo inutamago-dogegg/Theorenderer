@@ -654,6 +654,7 @@ fn preview_and_adopt_only_the_requested_pixels_and_frames() {
         let request = d.prepare().unwrap();
         let change = if enclosed {
             assert!(!request.prompt().contains("key のみ。"));
+            assert!(!request.prompt().contains("キーのみ（"));
             edit(
                 "set",
                 "m1",
@@ -731,4 +732,117 @@ fn selected_time_keeps_only_keys_from_start_until_end() {
         [1., 1.5]
     );
     assert_eq!(report.usable, [2, 3]);
+}
+
+#[test]
+fn ask_for_a_meter_then_change_its_value_without_changing_the_original() {
+    let mut e = editor();
+    let r = draft(&e, &[FIRST]).prepare().unwrap();
+    let changes = reply(vec![edit(
+        "add",
+        "m1",
+        "bar",
+        json!(r#"{"panel_value":24}"#),
+    )]);
+    let id = r
+        .propose(&mut e, &changes, &Map::new())
+        .unwrap()
+        .variant
+        .unwrap();
+    e.accept(id, Set::from([1]), String::new(), &Grant::manual())
+        .unwrap();
+    let meter = e.project().layers().last().unwrap().uid();
+    let a = meter.at("panel_value");
+    let r = draft(&e, &[meter]).prepare().unwrap();
+    let changes = reply(vec![edit("panel", "m1", "panel_value", json!(75))]);
+    let id = r
+        .propose(&mut e, &changes, &Map::new())
+        .unwrap()
+        .variant
+        .unwrap();
+    assert_eq!(e.project().read_value(&a), Ok(Value::Number(24.)));
+    assert_eq!(
+        e.project()
+            .variant(id)
+            .unwrap()
+            .overlay()
+            .unwrap()
+            .read_value(&a),
+        Ok(Value::Number(75.))
+    );
+}
+
+#[test]
+fn keep_the_three_frames_together_when_adopting_a_row() {
+    let mut e = editor();
+    let r = draft(&e, &[L]).prepare().unwrap();
+    let changes = reply(vec![edit("add", "m1", "row", json!("{}"))]);
+    let id = r
+        .propose(&mut e, &changes, &Map::new())
+        .unwrap()
+        .variant
+        .unwrap();
+    let mut take = Set::from([1]);
+    take.extend(e.project().variant(id).unwrap().required(&take).unwrap());
+    e.accept(id, take, String::new(), &Grant::manual()).unwrap();
+    let layers = e.project().layers();
+    assert_eq!(layers.len(), 5);
+    assert!(
+        layers[2..]
+            .iter()
+            .all(|l| l.parent == Some(layers[1].uid()))
+    );
+    e.undo();
+    assert_eq!(e.project().layers().len(), 1);
+}
+
+#[test]
+fn a_key_for_a_layer_removed_while_waiting_cannot_land_on_its_replacement() {
+    let mut e = editor();
+    e.edit(theo_core::Edit::Add("手前".into())).unwrap();
+    let layer = e.project().layers().last().unwrap().uid();
+    let request = draft(&e, &[layer]).prepare().unwrap();
+    e.edit(theo_core::Edit::Delete).unwrap();
+    e.edit(theo_core::Edit::Add("手前".into())).unwrap();
+    let before = e.project().revision;
+    let changes = reply(vec![
+        json!({"op":"key_hold","target":"m1","field":"opacity","value":100,"seconds":1}),
+    ]);
+    let report = request.propose(&mut e, &changes, &Map::new()).unwrap();
+    assert_eq!(report.rejected, [(0, MISSING)]);
+    assert_eq!(e.project().revision, before);
+}
+
+#[test]
+fn both_entry_points_propose_the_same_hold_and_meter() {
+    let mut e = editor();
+    let inside = draft(&e, &[L]).prepare().unwrap();
+    let outside = Request::external(e.project(), FIRST, |_| true).unwrap();
+    let edits = |target: &str| {
+        reply(vec![
+            json!({"op":"key_hold","target":target,"field":"opacity","value":115,"seconds":0}),
+            edit("add", target, "ring", json!(r#"{"panel_value":42}"#)),
+        ])
+    };
+    let (report, plan) = outside
+        .plan_external(e.project(), &edits("Layer:1"), "残量", true)
+        .unwrap();
+    assert!(report.rejected.is_empty());
+    let (meta, batch, grant) = plan.unwrap();
+    let mut other = Editor::new(e.project().clone());
+    let external = meta.id;
+    other.propose(meta, batch, &grant).unwrap();
+    let local = inside
+        .propose(&mut e, &edits("m1"), &Map::new())
+        .unwrap()
+        .variant
+        .unwrap();
+    let a = e.project().variant(local).unwrap().overlay().unwrap();
+    let b = other
+        .project()
+        .variant(external)
+        .unwrap()
+        .overlay()
+        .unwrap();
+    assert!(a.same_art(&b));
 }

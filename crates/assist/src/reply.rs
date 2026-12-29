@@ -1,7 +1,7 @@
 use super::*;
 pub const OUTSIDE: &str = "範囲外を除外";
 const LIMIT: usize = 128;
-const BAD: &str = "返事から案を作れません。";
+const BAD: &str = "変更の種類、項目、値、秒の指定を確認してください。";
 const ACTIONS: &[&str] = &[
     "set",
     "add",
@@ -10,15 +10,20 @@ const ACTIONS: &[&str] = &[
     "light",
     "effect",
     "key",
+    "key_hold",
+    "key_linear",
     "wire",
+    "connect",
     "text",
     "shape",
+    "panel",
+    "move",
     "hlsl",
     "expression",
 ];
 pub fn schema() -> Json {
     json!({"type":"object","additionalProperties":false,"required":["edits"],"properties":{"edits":{"type":"array","maxItems":LIMIT,"items":{"type":"object","additionalProperties":false,"required":["op","target","field","value","seconds"],"properties":{
- "op":{"type":"string","enum":ACTIONS},"target":{"type":"string"},"field":{"type":"string"},
+ "op":{"description":"key はキーの値、key_hold は保持、key_linear は直線。いずれも秒と値を指定。connect は配線の追加。target と field が入力先、value は[出力元の印,項目]。panel は画面の部品の panel_ 項目。add の field は bar 棒ゲージ、ring 円ゲージ、number 数字、frame 枠、row 横に並ぶ枠、Raster 空のレイヤー、Vector ベクター、Folder フォルダ。move は重なり順。field は above（上）か below（下）、value は同じフォルダのレイヤーの印。","type":"string","enum":ACTIONS},"target":{"type":"string"},"field":{"type":"string"},
  "value":{"description":"追加時は項目辞書をJSON文字列にする。それ以外は値そのもの。","anyOf":[{"type":"string"},{"type":"number"},{"type":"boolean"},{"type":"null"},{"type":"array","items":{"anyOf":[{"type":"string"},{"type":"number"},{"type":"array","items":{"type":"number"}}]}}]},
  "seconds":{"type":["number","null"]}}}}}})
 }
@@ -164,7 +169,12 @@ impl Request {
     }
     fn value(&self, a: &Addr, j: &Json) -> Checked<Value> {
         let f = lookup(a)?;
-        if self.excluded_fields.contains(a) || matches!(f.name, "fixed" | "source" | "out") {
+        if self.excluded_fields.contains(a)
+            || matches!(
+                f.name,
+                "fixed" | "source" | "out" | "panel_kind" | "panel_part"
+            )
+        {
             return Err(LOCKED);
         }
         let v = match f.ty {
@@ -189,8 +199,10 @@ impl Request {
         f.check(&v)?;
         Ok(v)
     }
-    fn add(&self, p: &Project, e: &Edit) -> Checked<(Id, Op)> {
+    fn add(&self, p: &Project, e: &Edit, children: &mut Vec<Layer>) -> Checked<(Id, Op)> {
+        let panel = layout::PARTS.into_iter().find(|(kind, _)| *kind == e.field);
         let k = match e.field.as_str() {
+            _ if panel.is_some() => Kind::Layer,
             "Object" => Kind::Object,
             "Light" => Kind::Light,
             "Material" => Kind::Material,
@@ -198,7 +210,7 @@ impl Request {
             "Effect" => Kind::Effect,
             "EffectUse" => Kind::EffectUse,
             "Wire" => Kind::Wire,
-            "Text" | "Shape" => Kind::Layer,
+            "Text" | "Shape" | "Raster" | "Vector" | "Folder" => Kind::Layer,
             _ => return Err(BAD),
         };
         let id = p.next_id(k);
@@ -206,29 +218,38 @@ impl Request {
             serde_json::from_str(e.value.as_str().ok_or(BAD)?).map_err(|_| BAD)?;
         let mut item = Item::new(id, Some(self.stage));
         for (name, j) in fields {
+            if j.as_str().is_some_and(contains_local_path) {
+                return Err(BAD);
+            }
             let v = self.value(&id.at(&name), &j)?;
             item.values.insert(name, v);
         }
         if k == Kind::Layer {
-            let content = if e.field == "Text" {
-                Content::Text
-            } else {
-                Content::Shape
+            let (content, label) = match e.field.as_str() {
+                "Text" => (Content::Text, "文字"),
+                "Raster" => (Content::Raster, "レイヤー"),
+                "Vector" => (Content::Vector(Vec::new()), "ベクター"),
+                "Folder" => (Content::Folder, "フォルダ"),
+                _ => (Content::Shape, "図形"),
             };
-            let l = Layer::screen(
-                id.1,
-                self.stage,
-                if e.field == "Text" {
-                    "文字"
-                } else {
-                    "図形"
+            let l = if let Some((kind, name)) = panel {
+                if kind == "row" && id.1 > u64::MAX - 5 {
+                    return Err(INVALID);
                 }
-                .into(),
-                content,
-            );
+                *children = layout::panel_layers(p, self.stage, kind, name, || "");
+                children.remove(0)
+            } else {
+                Layer::screen(id.1, self.stage, label.into(), content)
+            };
             if item
                 .values
-                .contains_key(if e.field == "Text" { "shape" } else { "text" })
+                .keys()
+                .any(|name| name.starts_with("panel_") && !l.values.contains_key(name))
+            {
+                return Err(BAD);
+            }
+            if (e.field != "Text" && item.values.contains_key("text"))
+                || (e.field != "Shape" && item.values.contains_key("shape"))
             {
                 return Err(BAD);
             }
@@ -296,7 +317,13 @@ impl Request {
                 if j.get("seconds").is_none() || j.get("value").is_none() {
                     return Err(BAD);
                 }
-                let e: Edit = decode(j)?;
+                let mut e: Edit = decode(j)?;
+                if e.op == "connect" {
+                    e.value =
+                        Json::String(json!({"from":e.value,"to":[e.target,e.field]}).to_string());
+                    e.op = "add".into();
+                    e.field = "Wire".into();
+                }
                 if let Some((_, whole)) = external {
                     if matches!(e.op.as_str(), "delete" | "remove" | "clear" | "drop_key") {
                         return Err("外部の案では削除できません。");
@@ -331,7 +358,8 @@ impl Request {
                 if current.stage_of(id)? != self.base.stage_of(id)? {
                     return Err(MISSING);
                 }
-                if !ACTIONS.contains(&e.op.as_str()) || (e.op != "key" && !e.seconds.is_null()) {
+                let is_key = matches!(e.op.as_str(), "key" | "key_hold" | "key_linear");
+                if !ACTIONS.contains(&e.op.as_str()) || (!is_key && !e.seconds.is_null()) {
                     return Err(BAD);
                 }
                 let area = self.limits.as_ref().and_then(|l| l.area.as_ref());
@@ -340,8 +368,7 @@ impl Request {
                         || area.is_some() && (e.op != "set" || e.field != "pixels")
                         || area.is_none()
                             && limits.times.is_some_and(|[a, b]| {
-                                e.op != "key"
-                                    || !e.seconds.as_f64().is_some_and(|t| t >= a && t < b)
+                                !is_key || !e.seconds.as_f64().is_some_and(|t| t >= a && t < b)
                             }))
                 {
                     return Err(OUTSIDE);
@@ -357,6 +384,7 @@ impl Request {
                 }
                 let mut candidate = grant.clone();
                 let mut clipped = false;
+                let mut children = Vec::new();
                 let op = if let Some(area) = area {
                     let layer = preview.layer(id)?;
                     let times = self.limits.as_ref().and_then(|l| l.times);
@@ -405,13 +433,57 @@ impl Request {
                         }
                         Op::PatchTiles(id, tiles)
                     }
+                } else if e.op == "move" {
+                    let anchor = self.mark(&e.value)?;
+                    if anchor == id || !matches!(e.field.as_str(), "above" | "below") {
+                        return Err(BAD);
+                    }
+                    let parent = current.layer(id)?.parent;
+                    let layers = preview.layers();
+                    let index = |uid| layers.iter().position(|l| l.uid() == uid).ok_or(MISSING);
+                    let from = index(id)?;
+                    let at = index(anchor)?;
+                    let scope = grant.scope.as_ref().ok_or(LOCKED)?;
+                    let last = from.max(at);
+                    let clipped_above = layers[last + 1..]
+                        .iter()
+                        .find(|l| l.stage == self.stage && l.parent == parent)
+                        .filter(|l| l.clip);
+                    for l in layers[from.min(at)..=last].iter().chain(clipped_above) {
+                        if l.stage != self.stage
+                            || l.parent != parent
+                            || !scope.contains(&l.uid())
+                            || grant.fixed.contains(&l.uid())
+                        {
+                            return Err(LOCKED);
+                        }
+                    }
+                    if current.layers().iter().map(Layer::uid).ne(self
+                        .base
+                        .layers()
+                        .iter()
+                        .map(Layer::uid))
+                    {
+                        return Err("待つ間にレイヤーの重なり順が変わりました。");
+                    }
+                    let to = at - usize::from(from < at) + usize::from(e.field == "above");
+                    if to == from {
+                        return Err("すでにこの重なり順です。");
+                    }
+                    Op::Move(id, parent, to as i64)
                 } else if e.op == "add" {
-                    let (new, op) = self.add(&preview, &e)?;
+                    let (new, op) = self.add(&preview, &e, &mut children)?;
                     candidate.scope.as_mut().ok_or(LOCKED)?.insert(new);
                     op
                 } else {
                     let a = id.at(&e.field);
+                    if (e.op == "panel" || e.field.starts_with("panel_"))
+                        && !current.layer(id)?.values.contains_key(&e.field)
+                    {
+                        return Err("この画面の部品にはその項目がありません。");
+                    }
                     let valid = match e.op.as_str() {
+                        "panel" => e.field.starts_with("panel_"),
                         "replace" => id.0 == Kind::Object && e.field == "shape",
                         "material" => matches!(id.0, Kind::Binding | Kind::Material),
                         "light" => id.0 == Kind::Light,
@@ -419,7 +491,8 @@ impl Request {
                         "wire" => id.0 == Kind::Wire,
                         "text" => matches!(current.layer(id)?.content, Content::Text),
                         "shape" => matches!(current.layer(id)?.content, Content::Shape),
-                        "set" | "key" => true,
+                        "set" => true,
+                        _ if is_key => lookup(&a)?.key,
                         _ => false,
                     };
                     if !valid {
@@ -435,7 +508,7 @@ impl Request {
                     {
                         return Err(BAD);
                     }
-                    let time = if e.op == "key" {
+                    let time = if is_key {
                         Some(Time::from(
                             e.seconds.as_f64().filter(|s| *s >= 0.).ok_or(BAD)?,
                         ))
@@ -486,6 +559,11 @@ impl Request {
                                 (times, key(current, &a, t).map(|old| Box::new(old.value)))
                             });
                         }
+                        k.curve = match e.op.as_str() {
+                            "key_hold" => Curve::Hold,
+                            "key_linear" => Curve::Linear,
+                            _ => k.curve,
+                        };
                         k.value = v;
                         k.manual = false;
                         Op::PutKey(k)
@@ -495,6 +573,17 @@ impl Request {
                 };
                 let mut trial = batch.clone();
                 trial.ops.push((index as u64 + 1, op));
+                // 一つの依頼から生じた子の番号は、ほかの依頼の番号と重ねない。
+                let mut extra = Vec::new();
+                for (n, child) in children.into_iter().enumerate() {
+                    let number = LIMIT + trial.ops.len();
+                    candidate.scope.as_mut().ok_or(LOCKED)?.insert(child.uid());
+                    trial.ops.push((
+                        number as u64 + 1,
+                        Op::Layer(Box::new(child), preview.layers().len() + 1 + n),
+                    ));
+                    extra.push(number);
+                }
                 let mut test = Editor::new(current.clone());
                 test.propose(meta.clone(), trial.clone(), &candidate)?;
                 let variant = test.project().variant(meta.id)?;
@@ -513,6 +602,7 @@ impl Request {
                     report.rejected.push((index, OUTSIDE));
                 }
                 report.usable.push(index);
+                report.usable.extend(extra);
                 Ok(())
             })();
             if let Err(reason) = result {

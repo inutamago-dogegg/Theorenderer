@@ -150,7 +150,7 @@ fn escape_closes_references_before_cancelling_drawing() {
 }
 
 #[test]
-fn reference_attachment_requires_confirmation_and_can_be_removed() {
+fn reference_picture_is_shown_before_sending_and_can_be_removed() {
     let mut h = ready();
     key(&mut h, Key::Num2);
     pasted(&mut h);
@@ -161,7 +161,7 @@ fn reference_attachment_requires_confirmation_and_can_be_removed() {
     key(&mut h, Key::Num2);
     assert_eq!(doc(&h).screen_id(), "references");
     h.run_steps(5);
-    scroll_click(&mut h, "今の資料を確認する");
+    scroll_click(&mut h, "今の資料の絵を添える");
     wait(&mut h, |app| {
         app.doc
             .as_ref()
@@ -170,11 +170,9 @@ fn reference_attachment_requires_confirmation_and_can_be_removed() {
             .compare
             .ask
             .confirmed_picture()
-            == Some(false)
+            == Some(true)
     });
     h.run_steps(15);
-    click(&mut h, "この資料の一コマを送る");
-    assert_eq!(doc(&h).state.compare.ask.confirmed_picture(), Some(true));
     click(&mut h, "絵を外す");
     assert_eq!(doc(&h).state.compare.ask.confirmed_picture(), None);
     key(&mut h, Key::Num2);
@@ -718,7 +716,7 @@ fn references_attachment_png() {
     key(&mut h, Key::Num2);
     assert_eq!(doc(&h).screen_id(), "references");
     h.run_steps(5);
-    scroll_click(&mut h, "今の資料を確認する");
+    scroll_click(&mut h, "今の資料の絵を添える");
     wait(&mut h, |app| {
         app.doc
             .as_ref()
@@ -727,11 +725,9 @@ fn references_attachment_png() {
             .compare
             .ask
             .confirmed_picture()
-            == Some(false)
+            == Some(true)
     });
     h.run_steps(15);
-    click(&mut h, "この資料の一コマを送る");
-    assert_eq!(doc(&h).state.compare.ask.confirmed_picture(), Some(true));
     h.hover_at(pos2(2., 2.));
     h.run_steps(8);
     drain(&h);
@@ -3215,7 +3211,7 @@ impl theo_assist::Provider for ProcessReply {
                 {"op":"set","target":"m1","field":"visible","seconds":null,
                     "value":["輪郭を隠す","境目が淡い","線を隠した","","false"]},
                 {"op":"set","target":"m1","field":"opacity","seconds":null,
-                    "value":["影を薄くする","影が淡い","光を重ねた","不透明度を下げる","153"]},
+                    "value":["影を薄くする","影が淡い","光を重ねたらしい","不透明度を下げる","153"]},
                 {"op":"set","target":"m1","field":"","seconds":null,
                     "value":["波を散らす","波が不規則","粒を散らした","",""]}
             ]})
@@ -3242,7 +3238,7 @@ fn reference_steps_skip_to_shadow_compare_undo_reopen_and_export_png() {
     });
     h.state_mut().doc.as_mut().unwrap().state.compare.ask.fake = Some(Box::new(ProcessReply));
     click(&mut h, "AIに頼む");
-    scroll_click(&mut h, "今の資料を確認する");
+    scroll_click(&mut h, "今の資料の絵を添える");
     wait(&mut h, |s| {
         s.doc
             .as_ref()
@@ -3251,9 +3247,8 @@ fn reference_steps_skip_to_shadow_compare_undo_reopen_and_export_png() {
             .compare
             .ask
             .confirmed_picture()
-            == Some(false)
+            == Some(true)
     });
-    scroll_click(&mut h, "この資料の一コマを送る");
     scroll_click(&mut h, "作り方を手順ごとに聞く");
     assert!(include_str!("../../../../../docs/Screen-Words.md").contains("作り方を手順ごとに聞く"));
     scroll_click(&mut h, "Codex に頼む");
@@ -3269,15 +3264,16 @@ fn reference_steps_skip_to_shadow_compare_undo_reopen_and_export_png() {
     });
     assert_eq!(doc(&h).editor.project().items(Kind::Variant).count(), 0);
     click(&mut h, "3　波を散らす");
-    assert!(h.query_by_label("この手順を試す").is_none());
-    h.get_by_label("このままでは試せません");
+    assert!(h.query_by_label("この手順で案を作る").is_none());
+    h.get_by_label("このアプリでは作れません");
     click(&mut h, "2　影を薄くする");
+    h.get_by_label("影が淡い");
+    h.get_by_label("光を重ねたらしい");
+    assert!(h.query_by_label("Codex に頼む").is_none());
     for label in [
-        "見えること　影が淡い",
-        "推測　光を重ねた",
-        "近い作り方　不透明度を下げる",
-        "この手順を試す",
-        "この手順だけ頼み直す",
+        "このアプリでは　不透明度を下げる",
+        "この手順で案を作る",
+        "別のやり方を聞く",
     ] {
         h.get_by_label(label);
         assert!(
@@ -3293,17 +3289,17 @@ fn reference_steps_skip_to_shadow_compare_undo_reopen_and_export_png() {
         h.hover_at(pos2(2., 2.));
         h.step();
         let bounds = Rect::from_min_size(Pos2::ZERO, vec2(w, height));
-        settle(&mut h, "この手順を試す", bounds, |h| {
-            h.get_by_label("この手順を試す").rect()
+        settle(&mut h, "この手順で案を作る", bounds, |h| {
+            h.get_by_label("この手順で案を作る").rect()
         });
-        assert!(bounds.contains_rect(h.get_by_label("この手順だけ頼み直す").rect()));
+        assert!(bounds.contains_rect(h.get_by_label("別のやり方を聞く").rect()));
         drain(&h);
         h.render()
             .unwrap()
             .save(dir.join(format!("{w}x{height}.png")))
             .unwrap();
     }
-    click(&mut h, "この手順を試す");
+    click(&mut h, "この手順で案を作る");
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 255);
     click(&mut h, "本編と並べる");
     wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
@@ -3330,9 +3326,9 @@ fn reference_steps_skip_to_shadow_compare_undo_reopen_and_export_png() {
     assert_eq!(doc(&h).editor.project().layers()[0].opacity, 153);
     click(&mut h, "AIに頼む");
     click(&mut h, "1　輪郭を隠す");
-    h.get_by_label("この手順を試す");
+    h.get_by_label("この手順で案を作る");
     click(&mut h, "2　影を薄くする");
-    click(&mut h, "この手順だけ頼み直す");
+    click(&mut h, "別のやり方を聞く");
     let words = &doc(&h).state.compare.ask.words;
     assert!(words.contains("影を薄くする") && !words.contains("輪郭を隠す"));
     click(&mut h, "「別の案を頼む」を閉じる");

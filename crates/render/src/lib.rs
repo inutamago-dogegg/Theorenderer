@@ -373,7 +373,7 @@ impl Renderer {
         {
             return self.compose_flat(project, stage, time, screen, draft, selection);
         }
-        // 同じ舞台でも、途中の舞台が止まった時刻ごとに別の絵になる。
+        // 同じキャンバスでも、途中のキャンバスが止まった時刻ごとに別の絵になる。
         let mut pictures = std::collections::BTreeMap::new();
         let mut stack = vec![(stage, time, false)];
         let fps = project.fps.map_or(30., Time::seconds);
@@ -404,7 +404,7 @@ impl Renderer {
             for (layer, source, t) in sources {
                 let image = pictures
                     .get(&(source, t.seconds().to_bits()))
-                    .ok_or_else(|| Error::other("元の舞台を確認してください。"))?;
+                    .ok_or_else(|| Error::other("元のキャンバスを確認してください。"))?;
                 p.set_stage_pixels(layer, std::sync::Arc::clone(image));
             }
             if id == stage {
@@ -413,7 +413,7 @@ impl Renderer {
             let result = self.compose_flat(&p, id, at, false, draft, None)?;
             pictures.insert(key, std::sync::Arc::new(self.read_pixels(&result)?));
         }
-        Err(Error::other("舞台を確認してください。"))
+        Err(Error::other("キャンバスを確認してください。"))
     }
 
     fn compose_flat(
