@@ -101,7 +101,7 @@
 | 89 | 動く道筋を絵の上で直す | 出来る | 時間の帯 | [動き](../crates/app/src/ui/tests/motion.rs) |
 | 90 | 光や色、表示にも動きを付ける | 出来る | 時間の帯 | [動き](../crates/app/src/ui/tests/motion.rs) |
 | 91 | 止まる瞬間をまとめてずらす | 出来る | 時間の帯 | [動き](../crates/app/src/ui/tests/motion.rs) |
-| 92 | 揺れと追従を残して手直しする | 一部。波による変化とキーを使える。追従を保ったまま補正する全手順は未確認。 | 時間の帯 | [動き](../crates/app/src/ui/tests/motion.rs) |
+| 92 | 揺れと追従を残して手直しする | 一部。絵の上で位置を直し、丸を引いて時点や前後の長さを変える。保存と書き出しを含む実操作は未確認。 | 移動経路・時間の帯 | [retouch_ball_on_path_then_reopen_and_export](../crates/app/src/ui/tests/motion.rs) |
 | 93 | 歩きながら腕を振る | 出来る。GLBの動きをつなぎ、選んだ部位に重ねて強さを変えられる。骨格差の補正はない | 立体の動き一覧・時間欄の上下段 | [walk_crossfade_and_wave_export](../crates/app/src/ui/scene.rs) |
 | 94 | 飛沫や火花を散らす | 出来る。点・線・囲み・立体の投影面から散らす。停止時と出力時は再生用の間引きをしない | レイヤー追加・粒の詳細 | [sparks_seek_and_export](../crates/render/src/sparks.rs) |
 | 95 | 用途を変えて同じ操作で組む | 出来る | 計算と配線 | [配線](../crates/app/src/ui/tests/nodes.rs) |
