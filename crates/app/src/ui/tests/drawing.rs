@@ -2281,3 +2281,216 @@ fn moving_cloth_draw_erase_undo_reopen_and_export() {
                 .unwrap()
     );
 }
+
+#[test]
+fn interrupted_brush_keeps_one_undoable_line_without_a_tail() {
+    let mut h = ready();
+    for action in ["undo", "tool", "outside", "save"] {
+        let c = doc(&h).rect.center();
+        let d = h.state_mut().doc.as_mut().unwrap();
+        d.tool(Key::B);
+        h.hover_at(c);
+        h.step();
+        h.drag_at(c);
+        h.step();
+        h.hover_at(c + vec2(28., 0.));
+        h.step();
+        let d = h.state_mut().doc.as_mut().unwrap();
+        assert!(d.painting);
+        match action {
+            "undo" => d.history(true),
+            "tool" => d.tool(Key::E),
+            "save" => d.write(Mode::Save),
+            _ => {
+                h.event(Event::PointerGone);
+                h.step();
+            }
+        }
+        h.drop_at(if action == "outside" {
+            pos2(-5., c.y)
+        } else {
+            c + vec2(28., 0.)
+        });
+        h.step();
+        h.hover_at(c + vec2(0., 50.));
+        h.step();
+        let d = h.state_mut().doc.as_mut().unwrap();
+        assert!(!d.painting);
+        assert_ne!(d.editor.project().layers()[0].pixel(160, 100)[3], 0);
+        assert_eq!(d.editor.project().layers()[0].pixel(160, 140)[3], 0);
+        d.history(true);
+        assert_eq!(d.editor.project().layers()[0].pixel(160, 100)[3], 0);
+        d.write(Mode::Save);
+        idle(&mut h);
+        assert_eq!(
+            storage::resume(&doc(&h).path).unwrap().project.layers()[0].pixel(160, 100)[3],
+            0
+        );
+    }
+}
+
+fn composing_title() -> H {
+    let mut h = ready();
+    key(&mut h, Key::T);
+    let point = doc(&h).rect.center();
+    h.hover_at(point);
+    h.step();
+    h.drag_at(point);
+    h.step();
+    h.drop_at(point);
+    wait(&mut h, |s| s.doc.as_ref().unwrap().editing_letters());
+    h.event(Event::Ime(ImeEvent::Preedit {
+        text: "あめ".into(),
+        active_range_chars: Some(0..2),
+    }));
+    wait(&mut h, |s| has_rain(s.doc.as_ref().unwrap().displayed()));
+    h
+}
+
+fn has_rain(p: &Project) -> bool {
+    p.layers()
+        .iter()
+        .filter(|l| l.values.get("text") == Some(&Value::Text("あめ".into())))
+        .count()
+        == 1
+}
+
+#[test]
+fn opening_another_work_during_conversion_keeps_the_title_only_in_the_first() {
+    let mut h = composing_title();
+    let first = doc(&h).path.clone();
+    let second = first.with_file_name("晴れ");
+    storage::Writer::new(second.clone())
+        .submit(
+            &Project::new("晴れ".into(), 320, 200).unwrap(),
+            Mode::Create,
+        )
+        .recv()
+        .unwrap()
+        .unwrap();
+    h.state_mut().open(second.clone());
+    wait(&mut h, |s| s.doc.as_ref().unwrap().path == second);
+    h.event(Event::Ime(ImeEvent::Commit("雨".into())));
+    h.step();
+    assert!(
+        doc(&h)
+            .displayed()
+            .layers()
+            .iter()
+            .all(|l| l.content != Content::Text)
+    );
+    h.state_mut().open(first.clone());
+    wait(&mut h, |s| s.doc.as_ref().unwrap().path == first);
+    assert!(has_rain(doc(&h).editor.project()));
+}
+
+#[test]
+fn switching_target_during_conversion_saves_one_title_without_overwriting_another_layer() {
+    use theo_core::{FIRST, Grant, Item, Kind, Layer, Op, Origin};
+    for action in ["layer", "tool", "save", "adopt"] {
+        let mut h = composing_title();
+        let d = h.state_mut().doc.as_mut().unwrap();
+        let mut other = Layer::screen(2, FIRST, "空".into(), Content::Text);
+        other.values.insert("text".into(), Value::Text("空".into()));
+        let uid = other.uid();
+        d.apply_ops(vec![Op::Layer(Box::new(other), 1)]);
+        match action {
+            "layer" => d.select([uid]),
+            "tool" => d.tool(Key::B),
+            "adopt" => {
+                let p = d.editor.project();
+                let id = p.next_id(Kind::Variant);
+                let batch = p.batch(
+                    Origin::Screen,
+                    vec![Op::Set(uid.at("opacity"), Value::Number(80.))],
+                );
+                d.editor
+                    .propose(Item::new(id, Some(FIRST)), batch, &Grant::manual())
+                    .unwrap();
+                d.visit("compare");
+                d.adopt(&[(id, [1].into())].into()).unwrap();
+                d.changed();
+            }
+            _ => {}
+        }
+        h.step();
+        let d = h.state_mut().doc.as_mut().unwrap();
+        d.write(Mode::Save);
+        idle(&mut h);
+        let p = storage::resume(&doc(&h).path).unwrap().project;
+        assert!(has_rain(&p), "{action}");
+        let other = p.layers().iter().find(|l| l.uid() == uid).unwrap();
+        assert_eq!(other.values["text"], Value::Text("空".into()));
+        if action == "adopt" {
+            assert_eq!(other.opacity, 80);
+        }
+    }
+}
+
+#[test]
+fn large_lists_allow_picking_a_brush_drawing_and_opening_ideas() {
+    use theo_core::{FIRST, Grant, Item, Kind, Layer, Op, Origin};
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let config = root();
+    let brushes: std::collections::BTreeMap<_, _> = (1..=100)
+        .map(|i| {
+            let mut b = d.editor.project().workspace.brush.clone();
+            b.diameter = i as f32;
+            (format!("細筆{i:03}"), b)
+        })
+        .collect();
+    fs::write(
+        config.join("brushes.json"),
+        serde_json::to_vec(&brushes).unwrap(),
+    )
+    .unwrap();
+    d.load_brushes(&config);
+    let ops = (2..=500)
+        .map(|id| {
+            let l = Layer::screen(id, FIRST, format!("層{id}"), Content::Folder);
+            Op::Layer(Box::new(l), (id - 1) as usize)
+        })
+        .collect();
+    d.editor.manual(ops).unwrap();
+    d.editor.workspace().selected = 1;
+    for _ in 0..100 {
+        let p = d.editor.project();
+        let id = p.next_id(Kind::Variant);
+        d.editor
+            .propose(
+                Item::new(id, Some(FIRST)),
+                p.batch(Origin::Screen, vec![]),
+                &Grant::manual(),
+            )
+            .unwrap();
+    }
+    d.refresh = true;
+    let start = Instant::now();
+    h.step();
+    h.get_by_label("筆を選ぶ").click();
+    h.step();
+    h.get_by_label("細筆100").scroll_to_me();
+    let _ = h.run_ok();
+    h.get_by_label("細筆100").click();
+    wait(&mut h, |s| {
+        s.doc
+            .as_ref()
+            .unwrap()
+            .editor
+            .project()
+            .workspace
+            .brush
+            .diameter
+            == 100.
+    });
+    stroke(&mut h);
+    assert_ne!(doc(&h).editor.project().layers()[0].pixel(160, 100)[3], 0);
+    h.state_mut().doc.as_mut().unwrap().visit("compare");
+    h.step();
+    h.get_by_label("AIに頼む");
+    let p = doc(&h).editor.project();
+    assert_eq!(p.items(Kind::Variant).count(), 100);
+    assert_eq!(p.layers().len(), 500);
+    eprintln!("一覧を開いて描き、案に移るまで {:?}", start.elapsed());
+}
