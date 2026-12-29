@@ -56,6 +56,75 @@ impl Grant {
     }
 }
 impl Project {
+    /// 空の描画先でも、別の操作の対象になっている層は残す。
+    pub fn reusable_drawing(&self, i: usize) -> bool {
+        let Some(l) = self.layers.get(i) else {
+            return false;
+        };
+        if l.id != self.workspace.selected
+            || !l.visible
+            || l.fixed
+            || l.protect_alpha
+            || l.clip
+            || l.mask.is_some()
+            || !l.values.is_empty()
+            || !l.extra.is_empty()
+            || !(l.content == Content::Raster
+                || matches!(&l.content, Content::Vector(v) if v.is_empty()))
+            || l.tiles.values().any(|t| t.iter().any(|p| p[3] != 0))
+        {
+            return false;
+        }
+        let id = l.uid();
+        let uses = |v: &Value| v.refs().contains(&id);
+        !self.layers[i + 1..]
+            .iter()
+            .find(|x| x.stage == l.stage && x.parent == l.parent)
+            .is_some_and(|x| x.clip)
+            && !self
+                .layers
+                .iter()
+                .any(|x| x.mask == Some(id) || x.parent == Some(id) || x.values.values().any(uses))
+            && !self
+                .motion
+                .keys
+                .iter()
+                .any(|k| k.target == id || uses(&k.value))
+            && !self
+                .world
+                .items
+                .values()
+                .any(|x| x.values.values().any(uses))
+    }
+
+    /// 追加と空の層の取り外しを同じ履歴に収める。
+    pub fn drawing_ops(&self, mut layer: Layer, mut at: usize) -> Vec<Op> {
+        if let Some(i) = at.checked_sub(1)
+            && let Some(old) = self.layers.get(i)
+            && old.stage == layer.stage
+        {
+            if self.reusable_drawing(i) {
+                layer.name.clone_from(&old.name);
+                layer.parent = old.parent;
+                layer.blend = old.blend;
+                layer.opacity = old.opacity;
+                return vec![Op::Layer(Box::new(layer), at), Op::Remove(old.uid())];
+            }
+            // 切り抜きの元と先の間に新しい層を挟まない。
+            if old.parent.is_none() {
+                for (j, upper) in self.layers.iter().enumerate().skip(at) {
+                    if upper.stage == old.stage && upper.parent.is_none() {
+                        if !upper.clip {
+                            break;
+                        }
+                        at = j + 1;
+                    }
+                }
+            }
+        }
+        vec![Op::Layer(Box::new(layer), at)]
+    }
+
     pub fn batch(&self, origin: Origin, ops: Vec<Op>) -> Batch {
         Batch {
             op_version: 1,
@@ -108,6 +177,10 @@ impl Project {
             .find(|l| l.uid() == a.0)
             .ok_or(MISSING)?;
         match (a.1.as_str(), v) {
+            ("text", Value::Text(x)) => {
+                typography::update(&mut l.values, &x)?;
+                l.values.insert("text".into(), Value::Text(x));
+            }
             ("name", Value::Text(x)) => l.name = x,
             ("opacity", Value::Number(x)) => {
                 l.opacity = x.round() as u8;
@@ -234,8 +307,10 @@ impl Project {
             }
             Op::Clear(a) => {
                 ensure(
-                    matches!(a.0.0, Kind::Binding | Kind::EffectUse)
-                        && fields::inherit(self.item(a.0)?, &a.1).is_some(),
+                    (matches!(a.0.0, Kind::Binding | Kind::EffectUse)
+                        && fields::inherit(self.item(a.0)?, &a.1).is_some())
+                        || (a.0.0 == Kind::Node
+                            && matches!(a.1.as_str(), "fixedRange" | "fixedSource")),
                 )?;
                 self.item_mut(a.0)?.values.remove(&a.1);
             }
@@ -340,7 +415,7 @@ impl Project {
                     && p.read_value(a)
                         .is_ok_and(|old| std::mem::discriminant(v) != std::mem::discriminant(&old)))
                 && a.1 != "fixed"
-                && !(id.0 == Kind::Node && a.1 == "source")
+                && !(id.0 == Kind::Node && matches!(a.1.as_str(), "source" | "fixedSource"))
             {
                 dirty.push(a.clone());
             } else {
@@ -506,6 +581,16 @@ impl Editor {
         let a = Id(Kind::Layer, id).at("visible");
         let visible = self.project.layer(a.0)?.visible;
         self.manual(vec![Op::Set(a, Value::Bool(!visible))])
+    }
+    /// 同じ記録に続けて書いた言葉は、入力前まで一度で戻す。
+    pub fn write_note(&mut self, id: Id, memo: String, continuing: bool) -> Checked<()> {
+        ensure(id.0 == Kind::Note)?;
+        let depth = self.undo.len();
+        self.manual(vec![Op::Set(id.at("memo"), Value::Text(memo))])?;
+        if continuing && depth > 0 && self.undo.len() > depth {
+            self.undo.pop();
+        }
+        Ok(())
     }
     pub fn manual(&mut self, ops: Vec<Op>) -> Checked<()> {
         self.apply(&self.project.batch(Origin::Screen, ops), &Grant::manual())

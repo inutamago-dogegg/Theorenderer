@@ -1,10 +1,10 @@
 # Theorenderer ｜ 技術選定とアーキテクチャ
 
-2026-12-24　設計稿 v0.2　｜　D01〜D33を前提とする。D34〜D41は第6節で確定。ライブラリ名は試作候補で、採用版や性能を保証するものではない。
+対象OSと技術の決定は第6節を参照。以下の候補比較は選定時の記録。
 
 ## 1　推奨構成と選定理由
 
-Windows専用の独立アプリをRustで試作する。作品の保存、編集、時間評価は描画エンジンから独立させる。描画はHLSLを前提にwgpuとDirect3D 12直接利用を比較する。操作画面はeguiが第一候補。Bevyの採否にもHLSL対応を条件とする。最初に比較するのは美しい3D画面を仕上げるまでの工数と、個別のレイヤーを自在に加工できる範囲。
+作品を別のOSでも開いて続きを描けるよう、保存、編集、時間評価を描画から分ける。開発版はRust、egui、wgpuを使う。HLSLの変換と画素の照合は[OS別の確認範囲](../tests/ACCEPTANCE.md#os-別の確認範囲)を参照。
 
 前稿R1ではUnity URPを最初の候補とした。D04で表現の自由度を優先し、D07でUnityシーン出力が対象外になり、D15でUnity入力も後順位となった。そこで独立した描画基盤を先に試す。Unityで再現可能な表現を制約にしない。Rustが他言語より常に高速という前提は置かない。
 
@@ -160,3 +160,7 @@ D35の軽量化では構図、位相、シミュレーションの時間刻み�
 14. [MCP｜通信方式の仕様草案](https://modelcontextprotocol.io/specification/draft/basic/transports)
 15. [Microsoft｜DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler)
 16. [Wasmtime｜アプリへの組み込み](https://docs.wasmtime.dev/lang.html)
+
+### D40　区間を固定した動きを別の環境で開く
+
+計算点の fixedRange に、両端、間隔とキー使用フラグ、時刻と位置の組を作品内に保存する。最大36003組（数値本体576048バイト、JSONの容量は別）。fixedSource は上流の値・接続・キーなどを照合するためのSHA-256。fixedValue は編集用キーの対象。従来の bake と previousBake はそのまま読む。追加項目は計算に必要な項目として扱い、未対応の版では項目検査で開くのを止める。固定、解除、キー化はそれぞれ一つの編集列で適用する。計算中は作品に書かない。

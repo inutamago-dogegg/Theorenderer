@@ -101,6 +101,28 @@ fn feature_registration() {
 }
 
 #[test]
+fn reopen_layers_after_loading_an_empty_layout_in_a_narrow_window() {
+    let mut h = ready();
+    h.set_size(vec2(860., 600.));
+    let mut project = doc(&h).editor.project().clone();
+    let empty = egui_dock::DockState::<doc::Tab>::new(Vec::new());
+    project.workspace.layout = serde_json::json!({"dock": empty});
+    h.state_mut().doc = Some(Doc::new(root(), project, false));
+    h.step();
+    let tab = doc::Tab::Layers;
+    let path = doc(&h).dock.find_tab(&tab).unwrap();
+    h.state_mut().doc.as_mut().unwrap().dock.remove_tab(path);
+    h.step();
+    command(&mut h, "レイヤーを表示");
+    assert!(doc(&h).layer_rows_rect.is_positive());
+    assert!(
+        doc(&h)
+            .layer_rows_rect
+            .contains(h.get_by_label("レイヤー1").rect().center())
+    );
+}
+
+#[test]
 fn unavailable_pane_keeps_its_place() {
     let mut h = ready();
     let d = h.state_mut().doc.as_mut().unwrap();
@@ -438,6 +460,35 @@ fn registered_live_field_drag() {
         assert_eq!(storage::open(&d.path).unwrap().layers()[0].opacity, 255);
     }
 }
+#[test]
+fn leaving_a_field_keeps_the_last_opacity_and_allows_undo() {
+    use theo_core::{Op, Value};
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let id = d.editor.project().layers()[0].uid();
+    d.preview_ops(vec![Op::Set(id.at("opacity"), Value::Number(90.))]);
+    d.visit("compare");
+    assert_eq!(d.editor.project().layers()[0].opacity, 90);
+    d.history(true);
+    assert_eq!(d.editor.project().layers()[0].opacity, 255);
+}
+
+#[test]
+fn closing_during_a_field_drag_resumes_with_the_visible_opacity() {
+    use theo_core::{Op, Value};
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let path = d.path.clone();
+    let id = d.editor.project().layers()[0].uid();
+    d.preview_ops(vec![Op::Set(id.at("opacity"), Value::Number(82.))]);
+    d.flush(None);
+    wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
+    assert_eq!(
+        storage::resume(&path).unwrap().project.layers()[0].opacity,
+        82
+    );
+}
+
 #[test]
 fn registered_preview_components() {
     use theo_core::{Op, Value};

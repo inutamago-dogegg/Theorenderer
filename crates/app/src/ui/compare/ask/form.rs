@@ -167,7 +167,6 @@ impl Preview {
             *self = Self::default();
         }
         if !allowed {
-            ui.weak("送る内容　文のみ");
             return;
         }
         let mut just_loaded = false;
@@ -337,12 +336,7 @@ impl Ask {
         }
         if self.job.is_some() {
             ui.horizontal_wrapped(|ui| self.progress(ui));
-            ui.strong("頼んだこと");
             ui.label(&self.words);
-            if !self.answer.is_empty() {
-                ui.strong("届いた返事");
-                ui.label(&self.answer);
-            }
             return;
         }
         if !self.message.is_empty() {
@@ -496,22 +490,79 @@ impl Ask {
         } else {
             &names
         };
-        ui.strong(target);
-        let label = ui.label(if self.thread.is_some() && self.mode == 2 {
+        let options_name = if self.options {
+            "送るものを閉じる"
+        } else {
+            "送るものを選ぶ"
+        };
+        ui.horizontal(|ui| {
+            let more = ui.button("…").accessible_name(options_name);
+            if more.on_hover_text(options_name).clicked() {
+                self.options = !self.options;
+            }
+            ui.add(Label::new(RichText::new(target).strong()).truncate())
+                .on_hover_text(target);
+        });
+        // 資料や確認済みの添付画像と、作品の表示用テクスチャを混ぜない。
+        if d.screen_id() == "canvas"
+            && self.picture.ready.is_none()
+            && let Some(texture) = d.texture
+        {
+            let (w, h) = p.size();
+            let scale = (ui.available_width() / w as f32).min(92. / h as f32);
+            let thumb = ui
+                .add(Image::new((texture, vec2(w as f32, h as f32) * scale)).sense(Sense::click()))
+                .accessible_name("送る内容を確認");
+            if thumb.on_hover_text("送る内容を確認").clicked() {
+                self.options = true;
+            }
+        }
+        let question = if self.thread.is_some() && self.mode == 2 {
             "もう少しどうしたい？"
         } else {
             "どう変えてみたい？"
-        });
-        let input = ui.add(
-            TextEdit::multiline(&mut self.words)
-                .hint_text(format!("例　{target}を夕方の光に合わせて"))
-                .desired_rows(2)
-                .desired_width(f32::INFINITY),
-        );
-
+        };
+        let input = ui
+            .add(
+                TextEdit::multiline(&mut self.words)
+                    .id(Id::unique("ask-words"))
+                    .background_color(Color32::WHITE)
+                    .frame(
+                        Frame::new()
+                            .fill(Color32::WHITE)
+                            .stroke(Stroke::new(1., Color32::GRAY))
+                            .inner_margin(6),
+                    )
+                    .hint_text(question)
+                    .desired_rows(3)
+                    .desired_width(f32::INFINITY),
+            )
+            .accessible_name(question);
         #[cfg(feature = "replay")]
         crate::ui::replay::mark("依頼文", &input);
-        input.labelled_by(label.id);
+        if !self.input_focused {
+            self.input_focused = true;
+            input.request_focus();
+        }
+        let missing =
+            selection.is_empty() || (d.screen_id() == "scene" && d.state.selection.is_empty());
+        let enabled = (self.whole || !missing)
+            && !self.words.trim().is_empty()
+            && !d.composing
+            && self
+                .draft
+                .as_ref()
+                .is_none_or(|c| !c.draft.included.is_subset(&self.omitted));
+        let send = ui
+            .horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add_enabled_ui(enabled, |ui| primary(ui, "Codex に頼む"))
+                        .inner
+                        .clicked()
+                })
+                .inner
+            })
+            .inner;
         let mut notes = p
             .items(Kind::Note)
             .filter_map(|note| {
@@ -569,31 +620,22 @@ impl Ask {
                 .inner
             });
         }
-        if ui
-            .button(if self.options {
-                "送るものを閉じる"
-            } else {
-                "送るものを選ぶ"
-            })
-            .clicked()
-        {
-            self.options = !self.options;
-        }
         if self.options {
+            if ui.button("いつものAIソフトをつなぐ").clicked() {
+                d.outside.open = true;
+            }
             ui.horizontal_wrapped(|ui| {
                 ui.radio_value(&mut self.whole, false, "選んだ所");
                 ui.radio_value(&mut self.whole, true, "舞台全体");
             });
             ui.horizontal_wrapped(|ui| {
-                ui.radio_value(&mut self.automatic, false, "確かめてから採る");
-                ui.radio_value(&mut self.automatic, true, "自動で本編に採る");
+                ui.radio_value(&mut self.automatic, false, "確かめてから採用");
+                ui.radio_value(&mut self.automatic, true, "自動で本編に採用");
             });
         } else if self.automatic {
             ui.strong("採用先　本編（自動）");
         }
-        if !self.whole
-            && (selection.is_empty() || (d.screen_id() == "scene" && d.state.selection.is_empty()))
-        {
+        if !self.whole && missing {
             self.picture = Default::default();
             ui.label("変えたい物を選ぶ");
             return;
@@ -733,7 +775,6 @@ impl Ask {
             ui.weak("送る内容　前の会話を含む");
         }
         if self.words.trim().is_empty() || draft.included.is_subset(&self.omitted) {
-            ui.add_enabled(false, Button::new("Codex に頼む"));
             if self.options {
                 ui.add_enabled(false, Button::new("普段の会話に渡す文をコピー"));
             }
@@ -771,7 +812,7 @@ impl Ask {
                 prepared = Some(result);
             });
         }
-        let send = primary(ui, "Codex に頼む").clicked();
+
         let copy = (self.options || !self.message.is_empty())
             && ui.button("普段の会話に渡す文をコピー").clicked();
         if !send && !copy && prepared.is_none() {
@@ -806,7 +847,7 @@ impl Ask {
             self.target = target;
             ui.ctx().copy_text(prompt);
             self.pending.as_mut().unwrap().automatic = false;
-            self.message = "文だけをコピーしました。".into();
+            self.message = "コピーしました。".into();
         }
     }
     fn conflicts(&mut self, d: &mut Doc, ui: &mut Ui) {
@@ -816,13 +857,9 @@ impl Ask {
         }
         for c in &self.report.conflicts {
             let a = &c.address;
-            let value = |v: &Value| describe(serde_json::to_value(v).ok().as_ref(), a);
+            let value = |v: &Value| proposed_text(a, v);
             ui.group(|ui| {
-                ui.strong(format!(
-                    "{}　{}",
-                    name(d.editor.project(), a.0),
-                    fields::lookup(a).map_or("変更", |f| f.label)
-                ));
+                ui.strong(name(d.editor.project(), a.0));
                 if let Some(t) = c.time {
                     ui.label(format!("{:.2} 秒", t.seconds()));
                 }

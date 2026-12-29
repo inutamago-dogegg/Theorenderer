@@ -45,9 +45,10 @@ impl Doc {
         let scene = p.layers_in(l.stage).any(|l| l.content == Content::Scene3D);
         if attached && scene && ui.button("付け直す").clicked() {
             self.start_part_drawing("reattach");
+            ui.close();
         }
     }
-    pub(super) fn part_settings(&mut self, ui: &mut Ui) {
+    pub(in crate::ui) fn part_settings(&mut self, ui: &mut Ui) {
         let p = self.displayed();
         let l = &p.layers()[self.selected_index()];
         let base = geo::base(p, l);
@@ -66,12 +67,8 @@ impl Doc {
             .and_then(|x| x.number().ok())
             .unwrap_or(0.);
         let mut spill = l.values.get("spill") == Some(&Value::Bool(true));
-        let detached = p
-            .items(Kind::Paint)
-            .find(|i| i.link("layer") == Some(id) && i.values.contains_key("view"))
-            .is_some_and(|i| i.values.get("detached") == Some(&Value::Bool(true)));
-        let scene = p.layers_in(stage).any(|l| l.content == Content::Scene3D);
         if !parts.is_empty() {
+            ui.strong("部品");
             ui.horizontal_wrapped(|ui| {
                 for (obj, name) in &parts {
                     let label = if *obj == target {
@@ -86,7 +83,18 @@ impl Doc {
                 }
             });
             if parts.iter().any(|(obj, _)| *obj == target) {
-                let response = ui.add(Slider::new(&mut open, 0.0..=100.).text("開度").suffix("%"));
+                let response = ui
+                    .horizontal(|ui| {
+                        let label = ui.label("開度");
+                        ui.spacing_mut().slider_width =
+                            (ui.available_width() - 60.).clamp(32., 155.);
+                        crate::ui::doc::tool_slider(
+                            ui,
+                            Slider::new(&mut open, 0.0..=100.).suffix("%"),
+                        )
+                        .labelled_by(label.id)
+                    })
+                    .inner;
                 if response.changed() && !ui.input(|i| i.key_pressed(Key::Escape)) {
                     let ops = parts
                         .iter()
@@ -108,9 +116,6 @@ impl Doc {
                     });
                 }
             }
-        }
-        if scene && detached {
-            ui.label("描いた絵が立体から外れています。");
         }
     }
     fn add_detail(&mut self, target: Obj, vector: bool) {

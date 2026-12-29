@@ -28,7 +28,41 @@ pub(super) fn drive(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
     if row.ids.len() != 1 || !row.field.wire || !matches!(row.value, V::Number(_) | V::Color(_)) {
         return;
     }
-    button(d, ui, row.ids[0].at(row.field.name));
+    let object = row.ids[0];
+    button(d, ui, object.at(row.field.name));
+    if object.0 == Kind::Object && row.field.name == "position.y" {
+        let (label, wire) = wave_action(d, object);
+        if ui.button(label).clicked() {
+            toggle_wave(d, object, wire);
+            ui.close();
+        }
+    }
+}
+pub(super) fn wave_action(d: &Doc, object: Obj) -> (&'static str, Option<Obj>) {
+    let p = d.displayed();
+    let a = object.at("position.y");
+    if let Some(w) = p.items(Kind::Wire).find(|w| w.address("to") == Ok(&a)) {
+        let wave = w
+            .address("from")
+            .is_ok_and(|addr| p.read_value(&addr.0.at("op")) == Ok(Value::Choice("wave".into())));
+        (
+            if wave {
+                "波で動かすのをやめる"
+            } else {
+                "高さの連動をやめる"
+            },
+            Some(w.id),
+        )
+    } else {
+        ("高さを波で動かす", None)
+    }
+}
+pub(super) fn toggle_wave(d: &mut Doc, object: Obj, wire: Option<Obj>) {
+    let ops = match wire {
+        Some(id) => vec![Op::Remove(id)],
+        None => connect(d.displayed(), object, None),
+    };
+    d.apply_ops(ops);
 }
 pub(super) fn button(d: &mut Doc, ui: &mut Ui, a: Addr) {
     let linked = d
@@ -36,21 +70,65 @@ pub(super) fn button(d: &mut Doc, ui: &mut Ui, a: Addr) {
         .project()
         .items(K::Wire)
         .any(|w| w.address("to") == Ok(&a));
-    if ui
-        .small_button(if linked {
-            "計算を見る"
-        } else {
-            "計算で動かす"
-        })
-        .clicked()
-    {
-        let p = d.editor.project();
-        let purpose = purpose::of_target(p, &a);
-        d.state.nodes.switch(purpose);
-        d.state.nodes.editing = None;
-        d.state.nodes.target = Some(a);
-        d.state.nodes.pending = true;
+    let open = if linked {
+        ui.button("計算を見る")
+    } else {
+        ui.button("計算で動かす")
+    };
+    if linked {
+        let mut edits = vec![];
+        let p = d.displayed();
+        for correction in p
+            .items(K::Correction)
+            .filter(|i| i.address("target") == Ok(&a))
+        {
+            let id = correction.id;
+            let mut enabled = p.read_value(&id.at("enabled")) == Ok(V::Bool(true));
+            if let Ok(delta) = p.read_value(&id.at("delta")) {
+                let text = match delta {
+                    V::Number(x) => format!("{x:+.3}"),
+                    V::Color(c) => c
+                        .iter()
+                        .map(|v| format!("{v:+.2}"))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    _ => continue,
+                };
+                if ui
+                    .checkbox(&mut enabled, text)
+                    .on_hover_text("手直しを加える")
+                    .changed()
+                {
+                    edits.push(Op::Set(id.at("enabled"), V::Bool(enabled)));
+                }
+            }
+        }
+        if !edits.is_empty() {
+            d.apply_ops(edits);
+        }
     }
+    if open.clicked() {
+        open_target(d, a);
+        ui.close();
+    }
+}
+pub(super) fn open_target(d: &mut Doc, a: Addr) {
+    let p = d.editor.project();
+    let purpose = purpose::of_target(p, &a);
+    d.state.nodes.switch(purpose);
+    d.state.nodes.editing = None;
+    if let Some(node) = p
+        .items(K::Wire)
+        .find(|w| w.address("to") == Ok(&a))
+        .and_then(|w| w.address("from").ok())
+        .map(|from| from.0)
+    {
+        d.state.nodes.selected.clear();
+        d.state.nodes.selected.insert(node);
+        d.state.nodes.fit = true;
+    }
+    d.state.nodes.target = Some(a);
+    d.state.nodes.pending = true;
 }
 pub(super) fn open_pending(d: &mut Doc) {
     if !std::mem::take(&mut d.state.nodes.drawn) {
@@ -746,114 +824,116 @@ pub(super) fn height(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
         .filter(|i| i.address("target").ok() == Some(&target))
         .map(|i| i.id)
         .collect();
-    if let Some(ops) = CollapsingHeader::new("高さを波で動かす")
-        .default_open(wire.is_some() || !corrections.is_empty())
-        .show(ui, |ui| {
-            let mut edits = vec![];
-            let adjusted = corrections
-                .iter()
-                .any(|id| p.read_value(&id.at("enabled")) == Ok(Value::Bool(true)));
-            if let Some((_, node)) = wire
-                && p.read_value(&node.at("op")) == Ok(Value::Choice("wave".into()))
-            {
-                for (key, label) in [
-                    ("input", "振れ幅"),
-                    ("period", "周期（秒）"),
-                    ("phase", "ずれ（度）"),
-                ] {
-                    if let Ok(Value::Number(mut v)) = p.read_value(&node.at(key)) {
-                        ui.horizontal(|ui| {
-                            ui.label(label);
-                            let mut control = DragValue::new(&mut v).speed(0.05);
-                            if key == "period" {
-                                control = control.range(0.01..=86400.);
+    if let Some(ops) = CollapsingHeader::new(if wire.is_some() {
+        "高さの動き"
+    } else {
+        "高さの波を選ぶ"
+    })
+    .default_open(wire.is_some() || !corrections.is_empty())
+    .show(ui, |ui| {
+        let mut edits = vec![];
+        let adjusted = corrections
+            .iter()
+            .any(|id| p.read_value(&id.at("enabled")) == Ok(Value::Bool(true)));
+        if let Some((_, node)) = wire
+            && p.read_value(&node.at("op")) == Ok(Value::Choice("wave".into()))
+        {
+            for (key, label) in [
+                ("input", "振れ幅"),
+                ("period", "周期（秒）"),
+                ("phase", "ずれ（度）"),
+            ] {
+                if let Ok(Value::Number(mut v)) = p.read_value(&node.at(key)) {
+                    ui.horizontal(|ui| {
+                        let label = ui.label(label);
+                        let mut control = DragValue::new(&mut v).speed(0.05);
+                        if key == "period" {
+                            control = control.range(0.01..=86400.);
+                        }
+                        let response = ui.add(control).labelled_by(label.id);
+                        if key == "phase" {
+                            let key = response.id.with("height");
+                            let height = ui.clip_rect().height().round();
+                            let previous = ui.data_mut(|m| {
+                                let old = m.get_temp::<(f32, bool)>(key);
+                                m.insert_temp(
+                                    key,
+                                    (height, ui.clip_rect().contains(response.rect.center())),
+                                );
+                                old
+                            });
+                            if previous.is_some_and(|(old, visible)| visible && height < old)
+                                && response.rect.bottom() > ui.clip_rect().bottom()
+                            {
+                                response
+                                    .scroll_to_me_animation(None, style::ScrollAnimation::none());
                             }
-                            let response = ui.add(control);
-                            if key == "phase" {
-                                let key = response.id.with("height");
-                                let height = ui.clip_rect().height().round();
-                                let previous = ui.data_mut(|m| {
-                                    let old = m.get_temp::<(f32, bool)>(key);
-                                    m.insert_temp(
-                                        key,
-                                        (height, ui.clip_rect().contains(response.rect.center())),
-                                    );
-                                    old
-                                });
-                                if previous.is_some_and(|(old, visible)| visible && height < old)
-                                    && response.rect.bottom() > ui.clip_rect().bottom()
-                                {
-                                    response.scroll_to_me_animation(
-                                        None,
-                                        style::ScrollAnimation::none(),
-                                    );
-                                }
-                            }
-                            if response.changed() && !ui.input(|i| i.key_pressed(Key::Escape)) {
-                                edits.push(Op::Set(node.at(key), Value::Number(v)));
-                            }
-                        });
-                    }
-                }
-            }
-            for id in corrections {
-                let mut on = p.read_value(&id.at("enabled")) == Ok(Value::Bool(true));
-                if ui
-                    .push_id(id, |ui| ui.checkbox(&mut on, "手直しを加える"))
-                    .inner
-                    .changed()
-                {
-                    edits.push(Op::Set(id.at("enabled"), Value::Bool(on)));
-                }
-            }
-            if let Some((id, node)) = wire {
-                let wave = p.read_value(&node.at("op")) == Ok(Value::Choice("wave".into()));
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(if adjusted && !p.keys(&target).is_empty() {
-                        "解除後　キーの動き＋手直し"
-                    } else if adjusted {
-                        "解除後　元の高さ＋手直し"
-                    } else if p.keys(&target).is_empty() {
-                        "解除後　元の高さ"
-                    } else {
-                        "解除後　キーの動き"
+                        }
+                        if response.changed() && !ui.input(|i| i.key_pressed(Key::Escape)) {
+                            edits.push(Op::Set(node.at(key), Value::Number(v)));
+                        }
                     });
-                    if ui
-                        .button(if wave {
-                            "波で動かすのをやめる"
-                        } else {
-                            "高さの連動をやめる"
-                        })
-                        .clicked()
-                    {
-                        edits.push(Op::Remove(id));
-                    }
-                });
-            }
-            for (i, n) in p
-                .items(Kind::Node)
-                .filter(|n| {
-                    n.stage == Some(p.selected_stage())
-                        && n.values.get("op") == Some(&Value::Choice("wave".into()))
-                })
-                .enumerate()
-            {
-                let active = wire.is_some_and(|(_, id)| id == n.id);
-                if ui
-                    .selectable_label(active, format!("波 {} で上下させる", i + 1))
-                    .clicked()
-                    && !active
-                {
-                    edits = connect(p, *object, Some(n.id));
                 }
             }
-            if ui.button("新しい波をつなぐ").clicked() {
-                edits = connect(p, *object, None);
+        }
+        for id in corrections {
+            let mut on = p.read_value(&id.at("enabled")) == Ok(Value::Bool(true));
+            if ui
+                .push_id(id, |ui| ui.checkbox(&mut on, "手直しを加える"))
+                .inner
+                .changed()
+            {
+                edits.push(Op::Set(id.at("enabled"), Value::Bool(on)));
             }
-            edits
-        })
-        .body_returned
-        .filter(|ops| !ops.is_empty())
+        }
+        if let Some((id, node)) = wire {
+            let wave = p.read_value(&node.at("op")) == Ok(Value::Choice("wave".into()));
+            ui.horizontal_wrapped(|ui| {
+                ui.label(if adjusted && !p.keys(&target).is_empty() {
+                    "解除後　キーの動き＋手直し"
+                } else if adjusted {
+                    "解除後　元の高さ＋手直し"
+                } else if p.keys(&target).is_empty() {
+                    "解除後　元の高さ"
+                } else {
+                    "解除後　キーの動き"
+                });
+                if ui
+                    .button(if wave {
+                        "波を外す"
+                    } else {
+                        "連動を外す"
+                    })
+                    .clicked()
+                {
+                    edits.push(Op::Remove(id));
+                }
+            });
+        }
+        for (i, n) in p
+            .items(Kind::Node)
+            .filter(|n| {
+                n.stage == Some(p.selected_stage())
+                    && n.values.get("op") == Some(&Value::Choice("wave".into()))
+            })
+            .enumerate()
+        {
+            let active = wire.is_some_and(|(_, id)| id == n.id);
+            if ui
+                .selectable_label(active, format!("波 {} で上下させる", i + 1))
+                .clicked()
+                && !active
+            {
+                edits = connect(p, *object, Some(n.id));
+            }
+        }
+        if ui.button("新しい波をつなぐ").clicked() {
+            edits = connect(p, *object, None);
+        }
+        edits
+    })
+    .body_returned
+    .filter(|ops| !ops.is_empty())
     {
         if ui.input(|i| i.pointer.primary_down()) {
             d.preview_ops(ops)

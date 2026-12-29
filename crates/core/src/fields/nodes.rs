@@ -109,6 +109,13 @@ pub(super) fn fields(m: &mut Fields) {
             num(Node, "x", "横位置", "", 0.),
             num(Node, "y", "縦位置", "", 0.),
             field(Node, "bake", "固定した動き", Type::Points),
+            field(Node, "fixedRange", "固定した区間", Type::Points),
+            text(Node, "fixedSource", "固定したときの計算"),
+            Field {
+                wire: false,
+                correction: false,
+                ..num(Node, "fixedValue", "固定した位置", "", 0.)
+            },
             field(Node, "previousBake", "前の動き", Type::Points),
             text(Node, "note", "注釈"),
             num(Node, "clock", "時間", "秒", 0.),

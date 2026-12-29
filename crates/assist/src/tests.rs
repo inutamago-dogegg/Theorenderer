@@ -167,13 +167,18 @@ fn only_confirmed_picture_reaches_work_folder() {
         "場所は /home/example/art.png",
         "D:/art/sky.png",
         "ここを見て FILE:///art.png",
-        "青印の絵を見て",
-        "観察した箇所外した絵",
     ] {
         let mut d = draft(&e, &[]);
         d.words = words.into();
         assert!(d.prepare().is_err());
     }
+    // 資料に残した言葉を自分で依頼に書いた時は、止めずに書いたまま渡す。
+    let mut d = draft(&e, &[]);
+    d.words = "観察した箇所のように、外した絵の色で".into();
+    let request = d.prepare().unwrap();
+    let sent = request.prompt();
+    assert!(sent.contains("観察した箇所のように、外した絵の色で"));
+    assert!(!sent.contains("個別の評価"));
 }
 
 #[test]
@@ -556,3 +561,23 @@ fn fake_process() {
 mod boundaries;
 #[path = "real.rs"]
 mod real;
+
+#[test]
+fn unfinished_reply_gives_only_finished_changes() {
+    let one = r#"{"op":"set","target":"m1","field":"名前","value":"],{","seconds":null}"#;
+    for (text, count) in [
+        (String::new(), 0),
+        ("途中".into(), 0),
+        (r#"{"edits":["#.into(), 0),
+        (format!(r#"{{"edits":[{}"#, &one[..one.len() - 1]), 0),
+        (format!(r#"{{"edits":[{one}"#), 1),
+        (format!(r#"{{"edits": [{one}, {one},{{"op""#), 2),
+        (format!(r#"{{"edits":[{one}]}}"#), 1),
+    ] {
+        let found = arrived(&text);
+        assert_eq!(found.as_ref().map_or(0, |f| f.0), count, "{text}");
+        if let Some((_, whole)) = found {
+            assert!(parse(&whole).is_ok());
+        }
+    }
+}

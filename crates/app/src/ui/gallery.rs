@@ -167,9 +167,17 @@ pub(super) struct Menu {
 pub(super) struct Gallery {
     pub(super) menu: Option<Menu>,
     pub(super) focus: Option<PathBuf>,
+    pub(super) failure: Option<(PathBuf, String)>,
     jobs: Vec<Pending>,
     serial: u64,
     removed: Option<Removed>,
+}
+pub(super) fn actions(missing: bool) -> &'static [&'static str] {
+    if missing {
+        &["場所を選び直す", "一覧から外す"]
+    } else {
+        &["名前を変える", "複製", "フォルダを表示", "ごみ箱に移動"]
+    }
 }
 impl Gallery {
     pub(super) fn reset(&mut self) {
@@ -216,7 +224,7 @@ impl Gallery {
         }
     }
 }
-fn reveal(path: &Path) -> io::Result<()> {
+pub(super) fn reveal(path: &Path) -> io::Result<()> {
     use std::process::Command;
     #[cfg(windows)]
     let child = Command::new("explorer").arg("/select,").arg(path).spawn()?;
@@ -323,11 +331,7 @@ impl Studio {
         let Some(m) = &mut self.gallery.menu else {
             return;
         };
-        let items: &[&str] = if m.missing {
-            &["場所を選び直す", "一覧から外す"]
-        } else {
-            &["名前を変える", "複製", "フォルダを表示", "ごみ箱に移動"]
-        };
+        let items = actions(m.missing);
         let ctx = ui.ctx();
         let mut action = None;
         let mut close = false;
@@ -381,14 +385,16 @@ impl Studio {
             }
         }
     }
-    fn card_action(&mut self, entry: Entry, action: &str) {
+    pub(super) fn card_action(&mut self, entry: Entry, action: &str) {
         self.error.clear();
+        self.gallery.failure = None;
         let path = entry.path.clone();
         match action {
             "名前を変える" => self.title.begin(path, entry.name),
             "フォルダを表示" => {
                 if let Err(e) = reveal(&path) {
-                    self.error = reason(&e)
+                    self.error = format!("フォルダを表示できません。{}", reason(&e));
+                    self.gallery.failure = Some((path, self.error.clone()));
                 }
             }
             "場所を選び直す" => {
@@ -440,14 +446,16 @@ impl Studio {
                             self.register(path, name, None);
                         }
                         Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                            self.error = locked(&entry.name, "複製")
+                            self.error = locked(&entry.name, "複製");
+                            self.gallery.failure = Some((entry.path, self.error.clone()));
                         }
                         Err(e) => {
                             self.error = format!(
                                 "「{}」を複製できません。{}",
                                 short(&entry.name),
                                 reason(&e)
-                            )
+                            );
+                            self.gallery.failure = Some((entry.path, self.error.clone()));
                         }
                     }
                 }
@@ -462,7 +470,10 @@ impl Studio {
                             entry,
                             job: Job::Move(job, serial),
                         }),
-                        Some(Err(e)) => self.error = move_error(&entry.name, e),
+                        Some(Err(e)) => {
+                            self.error = move_error(&entry.name, e);
+                            self.gallery.failure = Some((entry.path, self.error.clone()));
+                        }
                         Some(Ok(ticket)) => {
                             if let Some((index, card)) = self.remove_card(&entry.path)
                                 && serial == self.gallery.serial
@@ -487,12 +498,20 @@ impl Studio {
     }
     /// 見出しと一覧の間のすき間に、知らせと「元に戻す」を出す。出ても消えても絵は動かない。
     pub(super) fn notice_row(&mut self, ui: &mut Ui, margin: f32) {
+        // 知らせが出ても消えても、下の絵の位置を変えない。
         const HEIGHT: f32 = 31.;
         let mut area = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), HEIGHT));
-        area = area.shrink2(vec2(margin, 0.));
         ui.add_space(HEIGHT);
+        area = area.shrink2(vec2(margin, 0.));
         let removed = self.gallery.removed.as_ref();
-        let (color, text) = if !self.error.is_empty() && self.dialog.is_none() {
+        let (color, text) = if !self.error.is_empty()
+            && self.dialog.is_none()
+            && !self
+                .gallery
+                .failure
+                .as_ref()
+                .is_some_and(|(_, msg)| msg == &self.error)
+        {
             (RED, self.error.clone())
         } else if self.list_error {
             let text = "最近開いた作品の一覧を読み込めません。";

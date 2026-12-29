@@ -11,7 +11,7 @@ impl Provider for Fake {
     ) -> Result<Answer, Failure> {
         assert!(r.prompt().contains("夕方の光"));
         notify(Progress {
-            activity: "返事を作っています",
+            activity: "返事を書いています",
             elapsed: Duration::ZERO,
             part: None,
             received: Some("途中".into()),
@@ -66,8 +66,29 @@ fn ask_landscape(hide_layer: bool) {
     let (tx, rx) = std::sync::mpsc::channel();
     let a = &mut h.state_mut().doc.as_mut().unwrap().state.compare.ask;
     a.fake = Some(Box::new(Fake(rx, hide_layer)));
-    a.words = "夕方の光に合わせて、少し淡くして".into();
+    let canvas = doc(&h).rect;
     click(&mut h, "AIに頼む");
+    assert_eq!(doc(&h).rect, canvas);
+    let words = "夕方の光に合わせて、少し淡くして";
+    h.event(eframe::egui::Event::Text(words.into()));
+    h.step();
+    assert_eq!(doc(&h).state.compare.ask.words, words);
+    h.event(eframe::egui::Event::Ime(ImeEvent::Preedit {
+        text: "そら".into(),
+        active_range_chars: None,
+    }));
+    h.step();
+    assert!(doc(&h).state.compare.ask.words.contains("そら"));
+    // 変換を取り消すと、窓からは空の変換中だけが届く。
+    h.event(eframe::egui::Event::Ime(ImeEvent::Preedit {
+        text: String::new(),
+        active_range_chars: None,
+    }));
+    h.step();
+    assert!(doc(&h).state.compare.ask.open);
+    assert_eq!(doc(&h).state.compare.ask.words, words);
+    let send = h.get_by_label("Codex に頼む").rect();
+    assert!(send.top() >= 0. && send.bottom() <= 800. && send.right() <= 1280.);
     let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/compare");
     fs::create_dir_all(&shots).unwrap();
     let capture = |h: &mut H, name: &str| {
@@ -77,6 +98,7 @@ fn ask_landscape(hide_layer: bool) {
             assert!(doc(h).state.compare.ask.open);
             let name = format!("{name}{}", if hide_layer { "-two-edits" } else { "" });
             let file = shots.join(format!("{name}{suffix}.png"));
+            drain(h);
             let image = h.render().unwrap();
             if !hide_layer || !matches!(name.as_str(), "ask-two-edits" | "ask-wait-two-edits") {
                 image.save(file).unwrap();
@@ -101,8 +123,11 @@ fn ask_landscape(hide_layer: bool) {
     });
     let previous = doc(&h).selection();
     let before = doc(&h).editor.project().layers().len();
-    click(&mut h, "＋ 追加");
+    click(&mut h, "Close window");
+    assert!(!doc(&h).state.compare.ask.open);
+    click(&mut h, "新しい層の種類");
     click(&mut h, "レイヤーを追加");
+    click(&mut h, "依頼を見る");
     assert_eq!(doc(&h).editor.project().layers().len(), before + 1);
     let added = doc(&h).selection();
     assert_ne!(added, previous);
@@ -144,17 +169,24 @@ fn ask_landscape(hide_layer: bool) {
     }
     click(&mut h, "本編と並べる");
     let extra = if hide_layer { "-two-edits" } else { "" };
-    click(&mut h, "レイヤー1　不透明度　100% → 60%");
+    if hide_layer {
+        let hide = h.get_by_label("レイヤー1　隠す").rect();
+        let opacity = h.get_by_label("レイヤー1　不透明度 60%").rect();
+        assert!(hide.y_range().intersects(opacity.y_range()) && !hide.intersects(opacity));
+        h.get_by_label("（元は100%）");
+    }
+    click(&mut h, "レイヤー1　不透明度 60%");
     wait(&mut h, |s| s.doc.as_ref().unwrap().state.compare.ready());
     for (width, height, suffix) in [(860., 600., "-narrow"), (1280., 800., "")] {
         h.set_size(vec2(width, height));
         h.run_steps(8);
+        drain(&h);
         h.render()
             .unwrap()
             .save(shots.join(format!("ask-selected{extra}{suffix}.png")))
             .unwrap();
     }
-    click(&mut h, "選んだ所を採る");
+    click(&mut h, "選択した変更を採用");
     let layer = doc(&h).editor.project().layer(p.layers()[0].uid()).unwrap();
     assert_eq!(layer.opacity, 153);
     assert!(layer.visible);
@@ -162,6 +194,7 @@ fn ask_landscape(hide_layer: bool) {
         for (width, height, suffix) in [(860., 600., "-narrow"), (1280., 800., "")] {
             h.set_size(vec2(width, height));
             h.run_steps(8);
+            drain(&h);
             h.render()
                 .unwrap()
                 .save(shots.join(format!("ask-applied{suffix}.png")))
@@ -311,6 +344,7 @@ fn motion_sheet_after_reopen() {
     for (w, height, suffix) in [(860., 600., "-narrow"), (1280., 800., "")] {
         h.set_size(vec2(w, height));
         h.run_steps(8);
+        drain(&h);
         h.render()
             .unwrap()
             .save(shots.join(format!("ask-motion{suffix}.png")))
@@ -389,7 +423,7 @@ fn automatic_reply_can_be_undone() {
     ask.fake = Some(Box::new(Fake(rx, true)));
     click(&mut h, "AIに頼む");
     scroll_click(&mut h, "送るものを選ぶ");
-    click(&mut h, "自動で本編に採る");
+    click(&mut h, "自動で本編に採用");
     scroll_click(&mut h, "Codex に頼む");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().state.compare.ask.answer == "途中"
@@ -403,4 +437,119 @@ fn automatic_reply_can_be_undone() {
     let layer = &doc(&h).editor.project().layers()[0];
     assert!(layer.visible);
     assert_eq!(layer.opacity, 255);
+}
+
+/// 書いている途中でやめても、書き終わった変更は案として残る。
+struct Halfway;
+impl Provider for Halfway {
+    fn run(
+        &self,
+        _: &Request,
+        _: &std::path::Path,
+        cancel: &std::sync::atomic::AtomicBool,
+        notify: &mut dyn FnMut(Progress),
+    ) -> Result<Answer, Failure> {
+        notify(Progress {
+            activity: "返事を書いています",
+            elapsed: Duration::ZERO,
+            part: Some(
+                r#"{"edits":[{"op":"set","target":"m1","field":"opacity","value":153,"seconds":null},{"op":"set","target":"m1","fie"#
+                    .into(),
+            ),
+            received: None,
+        });
+        while !cancel.load(std::sync::atomic::Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Err(Failure::Cancelled)
+    }
+}
+
+#[test]
+fn stopping_keeps_finished_changes_as_an_idea() {
+    let mut h = ready();
+    let ask = &mut h.state_mut().doc.as_mut().unwrap().state.compare.ask;
+    ask.words = "夕方の光に合わせて".into();
+    ask.fake = Some(Box::new(Halfway));
+    click(&mut h, "AIに頼む");
+    scroll_click(&mut h, "Codex に頼む");
+    wait(&mut h, |s| {
+        !s.doc.as_ref().unwrap().state.compare.ask.answer.is_empty()
+    });
+    h.run_steps(2);
+    assert!(h.query_by_label_contains("変更1つ").is_some());
+    click(&mut h, "依頼をやめる");
+    wait(&mut h, |s| {
+        s.doc
+            .as_ref()
+            .unwrap()
+            .editor
+            .project()
+            .items(theo_core::Kind::Variant)
+            .count()
+            == 1
+    });
+    h.run_steps(3);
+    h.get_by_label("本編と並べる");
+    // 作品には触らず、案として選べる。
+    assert_eq!(doc(&h).editor.project().layers()[0].opacity, 255);
+}
+
+#[test]
+fn connection_choices_are_reachable_from_the_request_without_connecting() {
+    let root = root();
+    let path = root.join("空");
+    let p = Project::new("空".into(), 240, 150).unwrap();
+    storage::Writer::new(path.clone())
+        .submit(&p, Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let state = p0::screen_state();
+    let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state.clone());
+    let mut h = Harness::builder()
+        .renderer(gpu)
+        .with_size(vec2(1280., 800.))
+        .with_theme(Theme::Light)
+        .with_context_setup(style)
+        .build_ui_state(
+            studio_ui,
+            Studio::new(root.join("config"), root.clone(), Some(state)),
+        );
+    h.state_mut().open(path);
+    wait(&mut h, |s| s.doc.is_some());
+    h.step();
+    click(&mut h, "AIに頼む");
+    click(&mut h, "送るものを選ぶ");
+    click(&mut h, "いつものAIソフトをつなぐ");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/look");
+    fs::create_dir_all(&dir).unwrap();
+    for (w, height) in [(1280., 800.), (860., 600.)] {
+        h.set_size(vec2(w, height));
+        h.step();
+        settle(
+            &mut h,
+            "接続設定をコピー",
+            Rect::from_min_size(Pos2::ZERO, vec2(w, height)),
+            |h| h.get_by_label("接続設定をコピー").rect(),
+        );
+        for label in [
+            "選んだ物だけ",
+            "作品全体",
+            "この作品をつなぐ",
+            "接続設定をコピー",
+        ] {
+            let rect = h.get_by_label(label).rect();
+            assert!(
+                Rect::from_min_size(Pos2::ZERO, vec2(w, height)).contains_rect(rect),
+                "{label}"
+            );
+        }
+        assert!(!doc(&h).outside.connected());
+        drain(&h);
+        h.render()
+            .unwrap()
+            .save(dir.join(format!("connect-{w}.png")))
+            .unwrap();
+    }
 }

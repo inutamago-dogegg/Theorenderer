@@ -20,6 +20,7 @@ use theo_core::{
     Edit, Editor, Project,
     storage::{self, Mode},
 };
+mod elsewhere;
 mod export;
 mod incoming;
 mod jobs;
@@ -44,6 +45,8 @@ mod scene;
 mod title;
 use doc::Doc;
 use folder::{Picker, Purpose};
+const SURROUND: Color32 = Color32::from_gray(103);
+const TAB_PAD: f32 = 4.;
 const DARK: Color32 = Color32::from_rgb(57, 57, 54);
 const WHITE: Color32 = Color32::from_rgb(238, 237, 232);
 const RED: Color32 = Color32::from_rgb(206, 49, 29);
@@ -135,6 +138,9 @@ pub fn run() -> eframe::Result {
         }),
     )
 }
+fn flat_controls(ui: &mut Ui) {
+    ui.visuals_mut().button_frame = false;
+}
 fn style(ctx: &Context) {
     ctx.set_fonts(fonts::system());
     ctx.set_theme(Theme::Light);
@@ -143,10 +149,11 @@ fn style(ctx: &Context) {
     v.window_fill = PAPER;
     v.extreme_bg_color = PAPER;
     v.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(39, 39, 37);
-    v.selection.bg_fill = RED;
+    v.selection.bg_fill = Color32::from_gray(92);
+    v.slider_trailing_fill = true;
     v.selection.stroke = Stroke::new(1., Color32::WHITE);
-    v.widgets.inactive.weak_bg_fill = PAPER;
-    v.widgets.inactive.bg_stroke = Stroke::new(1., Color32::from_rgb(147, 144, 136));
+    v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    v.widgets.inactive.bg_stroke = Stroke::NONE;
     ctx.set_visuals(v);
     ctx.global_style_mut(|s| {
         s.spacing.window_margin = Margin::same(8);
@@ -160,11 +167,11 @@ fn style(ctx: &Context) {
             w.corner_radius = CornerRadius::same(2);
         }
         for ty in [TextStyle::Body, TextStyle::Button] {
-            s.text_styles.insert(ty, FontId::proportional(12.5));
+            s.text_styles.insert(ty, FontId::proportional(12.));
         }
-        s.spacing.interact_size = vec2(36., 27.);
-        s.spacing.button_padding = vec2(8., 4.);
-        s.spacing.item_spacing = vec2(7., 6.);
+        s.spacing.interact_size = vec2(32., 24.);
+        s.spacing.button_padding = vec2(6., 3.);
+        s.spacing.item_spacing = vec2(5., 4.);
     });
 }
 #[derive(Serialize, Deserialize, Clone)]
@@ -299,6 +306,7 @@ enum Dialog {
     Commands,
 }
 enum Exit {
+    Duplicate(works::Entry),
     Open(Box<Doc>),
     New,
     Home,
@@ -327,6 +335,7 @@ struct Studio {
     quit: bool,
     ime: bool,
     ime_commit: Option<f64>,
+    close_after_focus: bool,
     search: String,
     command: String,
     choice: usize,
@@ -342,6 +351,7 @@ struct Studio {
     height: u32,
     white: bool,
     error: String,
+    elsewhere: Option<elsewhere::Pending>,
     creating: Option<Doc>,
     focus: bool,
 }
@@ -352,6 +362,7 @@ impl eframe::App for Studio {
             self.capture_location = true;
         }
         self.show(ui);
+        self.poll_elsewhere(ui.ctx());
         #[cfg(feature = "replay")]
         if let Some(mut r) = self.replay.take() {
             r.tick(self, ui.ctx());
@@ -365,7 +376,9 @@ impl eframe::App for Studio {
             && !self.front_window(ctx)
             && !self.ime
             && !input.events.iter().any(|e| matches!(e, Event::Ime(_)));
-        incoming::clipboard(ctx, input, work, &self.bindings, self.doc.as_ref());
+        if self.dialog != Some(Dialog::Commands) || !self.bindings.waiting() {
+            incoming::clipboard(ctx, input, work, &self.bindings, self.doc.as_ref());
+        }
         #[cfg(feature = "replay")]
         if let Some(r) = &mut self.replay {
             r.input(input)
@@ -413,6 +426,7 @@ impl Studio {
             quit: false,
             ime: false,
             ime_commit: None,
+            close_after_focus: false,
             search: String::new(),
             command: String::new(),
             choice: 0,
@@ -428,11 +442,13 @@ impl Studio {
             height: 1080,
             white: true,
             error,
+            elsewhere: None,
             creating: None,
             focus: false,
         }
     }
     fn enter(&mut self, mut doc: Doc) {
+        self.elsewhere = None;
         doc.load_brushes(&self.config);
         self.dialog = None;
         self.error.clear();
@@ -448,6 +464,7 @@ impl Studio {
         self.doc = Some(doc);
     }
     fn open(&mut self, path: PathBuf) {
+        self.elsewhere = None;
         let path = if path.ends_with("project.json") {
             path.parent().unwrap().to_owned()
         } else {
@@ -458,7 +475,6 @@ impl Studio {
         }
         match storage::Writer::open(path.clone()) {
             Err(e) => {
-                self.dialog = Some(Dialog::Open);
                 let name = self
                     .recent
                     .iter()
@@ -470,9 +486,11 @@ impl Studio {
                             .to_string_lossy()
                             .into_owned()
                     });
-                self.error = if e.kind() == std::io::ErrorKind::WouldBlock {
-                    format!("「{name}」は別のウィンドウで開いています。閉じてから開いてください。")
-                } else if e.kind() == std::io::ErrorKind::NotFound
+                if e.kind() == std::io::ErrorKind::WouldBlock {
+                    return self.open_elsewhere(path, name);
+                }
+                self.dialog = Some(Dialog::Open);
+                self.error = if e.kind() == std::io::ErrorKind::NotFound
                     && !path.join("project.json").exists()
                 {
                     self.missing = Some((path, name.clone()));
@@ -511,6 +529,7 @@ impl Studio {
         }
     }
     fn create(&mut self) -> Result<(), String> {
+        self.elsewhere = None;
         let name = &self.name;
         let path = self.location.join(creation::folder_name(name));
         let mut p = Project::new(name.into(), self.width, self.height)?;
@@ -547,6 +566,16 @@ impl Studio {
             self.finish_leave()
         }
     }
+    fn duplicate_project(&mut self) {
+        let Some(d) = &self.doc else { return };
+        let entry = works::Entry {
+            path: d.path.clone(),
+            name: d.editor.project().name.clone(),
+            last: 0,
+        };
+        // 既存の複製処理が元の作品を開けるよう、続きを保存してから編集を終える。
+        self.leave(Exit::Duplicate(entry));
+    }
     fn finish_leave(&mut self) {
         if let Some(mut d) = self.doc.take() {
             creation::Last::keep_brush(&self.config, &d.editor.project().workspace.brush);
@@ -555,6 +584,9 @@ impl Studio {
                 g.state.renderer.write().free_texture(&id)
             }
             if let Some(path) = self.alternate.take() {
+                if matches!(self.leaving, Some(Exit::Duplicate(_))) {
+                    self.leaving = None;
+                }
                 d.path = path;
                 self.enter(d);
                 self.doc = None;
@@ -566,6 +598,7 @@ impl Studio {
             Some(Exit::Quit) => self.quit = true,
             Some(Exit::Open(doc)) => self.enter(*doc),
             Some(Exit::New) => self.new_dialog(),
+            Some(Exit::Duplicate(entry)) => self.card_action(entry, "複製"),
             _ => (),
         }
     }
@@ -592,6 +625,10 @@ impl Studio {
         }
         if let Some(d) = &mut self.doc {
             d.composing = blocked;
+        }
+        if self.dialog == Some(Dialog::Commands) && self.bindings.waiting() {
+            self.bindings.capture(ctx, blocked);
+            return;
         }
         if blocked {
             ctx.input_mut(|i| {
@@ -753,7 +790,22 @@ impl Studio {
         if self.picker.busy() {
             ctx.request_repaint_after(Duration::from_millis(20));
         }
-        if ctx.input(|i| i.viewport().close_requested())
+        // 終了と同時に届いた文字は、欄が受け取ってから保存する。
+        let finishing = std::mem::take(&mut self.close_after_focus);
+        let close_after_input = (finishing || ctx.input(|i| i.viewport().close_requested()))
+            && (self.title.editing.is_some() || self.doc.is_some())
+            && !self.after_save
+            && !self.picker.busy()
+            && !self.title.busy();
+        if close_after_input {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            if finishing {
+                // 数の欄はフォーカスを失った回に文字列を数値に変える。
+                ctx.memory_mut(|m| m.stop_text_input());
+            }
+        }
+        if !close_after_input
+            && ctx.input(|i| i.viewport().close_requested())
             && (self.title.editing.is_some() || self.title.busy())
         {
             self.title.commit = self.title.editing.is_some();
@@ -766,7 +818,8 @@ impl Studio {
             self.title.closing = false;
             self.leave(Exit::Quit);
         }
-        if ctx.input(|i| i.viewport().close_requested())
+        if !close_after_input
+            && ctx.input(|i| i.viewport().close_requested())
             && !self.title.busy()
             && !self.quit
             && (self.doc.is_some() || self.creating.is_some())
@@ -865,6 +918,19 @@ impl Studio {
         if let Some(dialog) = self.dialog {
             self.modal(&ctx, dialog)
         }
+        if close_after_input {
+            if self.title.editing.is_some() || self.title.busy() {
+                self.title.commit = self.title.editing.is_some();
+                self.title.closing = true;
+                ctx.request_repaint();
+            } else if !finishing && ctx.memory(|m| m.focused().is_some()) {
+                self.close_after_focus = true;
+                ctx.request_repaint();
+            } else {
+                self.leave(Exit::Quit);
+                ctx.request_repaint();
+            }
+        }
         if let Some(d) = &mut self.doc
             && d.needs_write
             && !d.painting
@@ -882,6 +948,9 @@ impl Studio {
             ctx.request_repaint_after(Duration::from_millis(20))
         }
     }
+    const GRID_WIDTH: f32 = 1072.;
+    const CARD_GAP: f32 = 16.;
+    const GRID_INSET: f32 = 8.;
     fn home(&mut self, ui: &mut Ui) {
         preview::Load::poll(&mut self.load, &mut self.recent, ui.ctx());
         header(ui, |ui| {
@@ -893,28 +962,23 @@ impl Studio {
             .frame(
                 Frame::new()
                     .fill(Color32::from_rgb(189, 186, 178))
-                    .inner_margin(30),
+                    .inner_margin(Margin::symmetric(30, 4)),
             )
             .show(ui, |ui| {
-                ui.add_space(68.);
-                let margin = ((ui.available_width() - 1072.) * 0.5).max(0.);
-                let width = (ui.available_width().min(1072.) - 40.) / 3.;
+                flat_controls(ui);
+                let margin = ((ui.available_width() - Self::GRID_WIDTH) * 0.5).max(0.);
+                let columns = if self.recent.len() >= 6 { 4 } else { 3 };
+                let grid = ui.available_width().min(Self::GRID_WIDTH);
+                let width = (grid - Self::CARD_GAP * (columns - 1) as f32 - Self::GRID_INSET)
+                    / columns as f32;
                 ui.horizontal(|ui| {
                     ui.add_space(margin);
                     ui.allocate_ui_with_layout(
-                        vec2(width * 3. + 40., 32.),
+                        vec2(grid, 32.),
                         Layout::right_to_left(Align::Center),
                         |ui| {
                             if ui.button("作品フォルダを開く").clicked() {
                                 self.pick_open()
-                            }
-                            let new = ui
-                                .button("新しい作品")
-                                .on_hover_text(bindings::label(ui.ctx(), "new"));
-                            #[cfg(feature = "replay")]
-                            replay::mark("新しい作品", &new);
-                            if new.clicked() {
-                                self.new_dialog()
                             }
                             let search = ui.add_sized(
                                 [158., 32.],
@@ -938,32 +1002,30 @@ impl Studio {
                         .any(|r| r.name.to_lowercase().contains(&self.search.to_lowercase()))
                 {
                     ui.label(format!("「{}」に一致する作品はありません", self.search));
-                } else if self.recent.is_empty() && !self.list_error {
-                    ui.horizontal(|ui| {
-                        ui.add_space(margin);
-                        ui.label("最近開いた作品はありません");
-                    });
                 }
                 let mut open = None;
                 let query = self.search.to_lowercase();
-                let mut cards = Vec::new();
+
+                let mut cards = vec![None];
+                let mut create = false;
                 for r in &mut self.recent {
                     if r.name.to_lowercase().contains(&query) {
-                        cards.push(r)
+                        cards.push(Some(r))
                     } else {
                         r.preview = None;
                     }
                 }
-                ui.spacing_mut().item_spacing = vec2(16., 20.);
-                let row_height = width * 9. / 16. + 90.;
+                ui.spacing_mut().item_spacing = vec2(Self::CARD_GAP, 6.);
+                let row_height = (width * 9. / 16. + 64.)
+                    .max((ui.available_height() / 3. - ui.spacing().item_spacing.y).min(240.));
                 let mut scroll = ScrollArea::vertical();
                 if self.gallery.focus.is_some() {
                     scroll = scroll.vertical_scroll_offset(0.);
                 }
-                scroll.show_rows(ui, row_height, cards.len().div_ceil(3), |ui, rows| {
-                    for (i, row) in cards.chunks_mut(3).enumerate() {
+                scroll.show_rows(ui, row_height, cards.len().div_ceil(columns), |ui, rows| {
+                    for (i, row) in cards.chunks_mut(columns).enumerate() {
                         if !rows.contains(&i) {
-                            for r in row {
+                            for r in row.iter_mut().flatten() {
                                 r.preview = None;
                             }
                             continue;
@@ -974,6 +1036,21 @@ impl Studio {
                             |ui| {
                                 ui.add_space(margin);
                                 for r in row {
+                                    let Some(r) = r else {
+                                        let w = width;
+                                        let new = ui
+                                            .add_sized(
+                                                [w, row_height - 6.],
+                                                Button::new(RichText::new("新しい作品").size(19.))
+                                                    .fill(PAPER)
+                                                    .stroke(Stroke::NONE),
+                                            )
+                                            .on_hover_text(bindings::label(ui.ctx(), "new"));
+                                        #[cfg(feature = "replay")]
+                                        replay::mark("新しい作品", &new);
+                                        create = new.clicked();
+                                        continue;
+                                    };
                                     let busy = self.gallery.busy(&r.path);
                                     let mut button = None;
                                     let card = Frame::new()
@@ -987,7 +1064,7 @@ impl Studio {
                                                 if busy.is_some() {
                                                     ui.disable();
                                                 }
-                                                ui.spacing_mut().item_spacing = vec2(7., 9.);
+                                                ui.spacing_mut().item_spacing = vec2(7., 2.);
                                                 let (rect, image) = ui.allocate_exact_size(
                                                     vec2(width, width * 9. / 16.),
                                                     Sense::click(),
@@ -1035,23 +1112,68 @@ impl Studio {
                                                 });
                                                 ui.horizontal(|ui| {
                                                     ui.add_space(12.);
-                                                    let text = busy.unwrap_or(&r.opened);
+                                                    let failure =
+                                                        self.gallery.failure.as_ref().filter(
+                                                            |(path, msg)| {
+                                                                *path == r.path
+                                                                    && !msg.is_empty()
+                                                                    && msg == &self.error
+                                                            },
+                                                        );
+                                                    let text = if let Some((_, msg)) = failure {
+                                                        RichText::new(msg).color(RED)
+                                                    } else {
+                                                        RichText::new(busy.unwrap_or(&r.opened))
+                                                    };
                                                     ui.allocate_ui_with_layout(
                                                         vec2(width - 76., 26.),
                                                         Layout::left_to_right(Align::Center),
                                                         |ui| ui.add(Label::new(text).truncate()),
                                                     )
                                                     .inner
-                                                    .on_hover_text(format!(
-                                                        "{}\n{}",
-                                                        r.name,
-                                                        r.path.display()
+                                                    .on_hover_text(failure.map_or_else(
+                                                        || {
+                                                            format!(
+                                                                "{}\n{}",
+                                                                r.name,
+                                                                r.path.display()
+                                                            )
+                                                        },
+                                                        |(_, msg)| msg.clone(),
                                                     ));
                                                     ui.with_layout(
                                                         Layout::right_to_left(Align::Center),
                                                         |ui| {
                                                             ui.add_space(6.);
-                                                            let b = ui.button("…");
+                                                            let visible = ui.rect_contains_pointer(
+                                                                Rect::from_min_size(
+                                                                    rect.min,
+                                                                    vec2(width, row_height),
+                                                                ),
+                                                            );
+                                                            let b = ui.add(
+                                                                Button::new(
+                                                                    RichText::new("…").color(
+                                                                        if visible {
+                                                                            DARK
+                                                                        } else {
+                                                                            Color32::TRANSPARENT
+                                                                        },
+                                                                    ),
+                                                                )
+                                                                .frame(false),
+                                                            );
+                                                            if b.has_focus() {
+                                                                ui.painter().text(
+                                                                    b.rect.center(),
+                                                                    Align2::CENTER_CENTER,
+                                                                    "…",
+                                                                    FontId::proportional(16.),
+                                                                    DARK,
+                                                                );
+                                                            }
+                                                            let b =
+                                                                b.on_hover_text("作品のメニュー");
                                                             ui.ctx().accesskit_node_builder(
                                                                 b.id,
                                                                 |n| {
@@ -1065,7 +1187,7 @@ impl Studio {
                                                         },
                                                     );
                                                 });
-                                                ui.add_space(6.);
+                                                ui.add_space(4.);
                                             });
                                         });
                                     if let Some(b) = button
@@ -1086,6 +1208,9 @@ impl Studio {
                 // 絞り込みで出ていなくても、並びを上に留め続けない。
                 self.gallery.focus = None;
                 self.gallery_menu(ui);
+                if create {
+                    self.new_dialog();
+                }
                 if let Some(path) = open {
                     self.open(path)
                 }
@@ -1112,6 +1237,8 @@ impl Studio {
         }
         d.view_refresh(ui);
         if d.refresh {
+            #[cfg(all(feature = "replay", not(feature = "brush-plain")))]
+            let _composition = replay::brush::timer(1);
             let mut texture = d.texture;
             let p = d.displayed();
             let preview = d.opacity.map(|v| p.preview_opacity(v));
@@ -1136,10 +1263,9 @@ impl Studio {
         let mut home = false;
         let mut new = false;
         outside::show(d, ui.ctx(), &self.config);
-        if export::show(d, ui.ctx()) {
-            self.picker.start(Purpose::Copy, self.projects.clone());
-        }
+        export::show(d, ui.ctx(), &self.config);
         let mut open = false;
+        let mut duplicate = false;
         if !d.solo {
             header(ui, |ui| {
                 if ui.available_width() < 700. && d.screen_id() == "references" {
@@ -1153,57 +1279,99 @@ impl Studio {
                 if dark_button(ui, "‹ 作品一覧").clicked() {
                     home = true
                 }
-                if ui.available_width() > 970. {
-                    brand(ui);
-                }
-                ui.separator();
-                d.switch_screen(ui, &REG);
-                let save_label = bindings::hint(ui.ctx(), "保存   ", "save");
-                let search_label = bindings::hint(ui.ctx(), "操作を検索   ", "commands");
-                let compact = ui.available_width() < 640.;
-                let w = (ui.available_width() - if compact { 320. } else { 590. }).clamp(50., 320.);
+                let w = (ui.available_width() - 510.).clamp(64., 270.);
                 self.title
                     .field(ui, &d.path, &d.editor.project().name, w, false);
+                if let Some(title) = self.title.header.take() {
+                    Popup::menu(&title).show(|ui| {
+                        if ui.button("名前を変える").clicked() {
+                            self.title
+                                .begin(d.path.clone(), d.editor.project().name.clone());
+                        }
+                        ui.separator();
+                        if ui
+                            .button("新しい作品")
+                            .on_hover_text(bindings::label(ui.ctx(), "new"))
+                            .clicked()
+                        {
+                            new = true;
+                        }
+                        if ui.button("作品フォルダを開く").clicked() {
+                            open = true;
+                        }
+                        ui.separator();
+                        if ui
+                            .button(bindings::hint(ui.ctx(), "保存   ", "save"))
+                            .clicked()
+                        {
+                            d.write(Mode::Save);
+                        }
+                        if ui.button("別の場所にコピーを保存").clicked() {
+                            self.picker.start(Purpose::Copy, self.projects.clone());
+                        }
+                        if ui.add_enabled(!d.waiting(), Button::new("複製")).clicked() {
+                            duplicate = true;
+                        }
+                        if ui.button("フォルダを表示").clicked()
+                            && let Err(e) = gallery::reveal(&d.path)
+                        {
+                            d.error = reason(&e);
+                        }
+                        ui.separator();
+                        if ui.button("前の形").clicked() {
+                            d.visit("past");
+                        }
+                        ui.separator();
+                        ui.add_enabled_ui(!d.saving() && !d.waiting() && d.jobs.is_empty(), |ui| {
+                            if ui.button("素材ごとコピー").clicked() {
+                                self.picker.start(Purpose::Copy, self.projects.clone());
+                            }
+                            if ui.button("使っていない素材を片付ける").clicked() {
+                                d.export.cleanup();
+                            }
+                        });
+                    });
+                }
+                if d.dirty {
+                    ui.label(RichText::new("●").color(WHITE).size(9.))
+                        .on_hover_text("未保存");
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if primary(ui, if compact { "保存" } else { &save_label }).clicked() {
-                        d.write(Mode::Save)
-                    }
-                    if dark_button(ui, d.export.label()).clicked() {
-                        d.export.open = true;
-                    }
-                    if dark_button(
-                        ui,
-                        if compact {
-                            "開く"
-                        } else {
-                            "作品フォルダを開く"
-                        },
-                    )
-                    .clicked()
-                    {
-                        open = true
-                    }
-                    if dark_button(ui, if compact { "新規" } else { "新しい作品" })
-                        .on_hover_text(bindings::label(ui.ctx(), "new"))
-                        .clicked()
-                    {
-                        new = true
-                    }
-                    if dark_button(
-                        ui,
-                        if compact {
-                            "操作を検索"
-                        } else {
-                            &search_label
-                        },
-                    )
-                    .clicked()
-                    {
+                    let search = ui.allocate_response(vec2(28., 26.), Sense::click());
+                    let c = search.rect.center();
+                    let stroke = Stroke::new(1.6, WHITE);
+                    ui.painter().circle_stroke(c - vec2(2., 2.), 6., stroke);
+                    ui.painter()
+                        .line_segment([c + vec2(2., 2.), c + vec2(8., 8.)], stroke);
+                    let hint = bindings::hint(ui.ctx(), "操作を検索   ", "commands");
+                    ui.ctx()
+                        .accesskit_node_builder(search.id, |n| n.set_label(hint.clone()));
+                    #[cfg(feature = "replay")]
+                    replay::mark(&hint, &search);
+                    if search.on_hover_text(hint).clicked() {
                         self.graph_commands = None;
                         self.dialog = Some(Dialog::Commands);
                         self.command.clear();
                         self.focus = true;
                     }
+                    if !d.export.settings_open() && dark_button(ui, d.export.label()).clicked() {
+                        d.export.open = true;
+                    }
+                    if !matches!(d.screen_id(), "compare" | "past" | "references") {
+                        let open = d.state.compare.ask.open;
+                        let (ink, fill) = if open { (DARK, WHITE) } else { (WHITE, DARK) };
+                        let ask = ui.add(
+                            Button::new(RichText::new("AIに頼む").color(ink))
+                                .fill(fill)
+                                .stroke(Stroke::NONE),
+                        );
+                        #[cfg(feature = "replay")]
+                        replay::mark("AIに頼む", &ask);
+                        if ask.clicked() {
+                            d.state.compare.ask.open = true;
+                        }
+                    }
+                    d.switch_screen(ui, &REG);
                 });
             });
             if d.screen_id() != "references" {
@@ -1213,6 +1381,43 @@ impl Studio {
                     .frame(Frame::new().fill(Color32::from_rgb(228, 225, 218)))
                     .show(ui, |ui| d.toolbar(ui));
             }
+        }
+        let failed_mode = d
+            .save_failure
+            .as_ref()
+            .filter(|(_, message)| message == &d.error)
+            .map(|(mode, _)| *mode);
+        let save_error = failed_mode.is_some()
+            && !d.error.is_empty()
+            && self.dialog != Some(Dialog::Blocked)
+            && d.screen_id() != "references";
+        if save_error {
+            Panel::top("save-failure").resizable(false).show(ui, |ui| {
+                flat_controls(ui);
+                ui.horizontal_wrapped(|ui| {
+                    let reason = d
+                        .error
+                        .split('。')
+                        .find(|part| {
+                            !part.is_empty()
+                                && !part.contains("保存できません")
+                                && !part.contains("自動保存も失敗")
+                        })
+                        .unwrap_or(&d.error);
+                    let reason = if reason.contains("使用中") {
+                        "ほかの窓が使用中"
+                    } else {
+                        reason
+                    };
+                    ui.colored_label(RED, format!("保存できません　{reason}"));
+                    if ui
+                        .add_enabled(!d.waiting(), Button::new("もう一度"))
+                        .clicked()
+                    {
+                        d.write(failed_mode.unwrap_or(Mode::Save));
+                    }
+                });
+            });
         }
         if d.screen_id() != "references" {
             motion::panel(d, ui);
@@ -1225,8 +1430,10 @@ impl Studio {
             || !d.solo
             || !d.error.is_empty() && d.hidden.is_none()
         {
-            let show_error =
-                !d.error.is_empty() && d.hidden.is_none() && self.dialog != Some(Dialog::Blocked);
+            let show_error = !save_error
+                && !d.error.is_empty()
+                && d.hidden.is_none()
+                && self.dialog != Some(Dialog::Blocked);
             let shelf_error = show_error && d.screen_id() == "references";
             let warning = Color32::from_rgb(255, 155, 123);
             if shelf_error {
@@ -1256,29 +1463,15 @@ impl Studio {
                         ui.add_space(10.);
                         ui.visuals_mut().override_text_color = Some(WHITE);
                         outside::arrival(d, ui);
-                        if d.outside.connected()
-                            && ui.add(outside::status("外部とつながっています")).clicked()
-                        {
-                            d.outside.open = true;
+                        if d.outside.connected() {
+                            ui.label("接続中");
                         }
                         if d.screen_id() != "references" {
                             motion::toggle(d, ui);
+                            d.cel_time(ui);
                         }
                         ui.label(d.view_scale());
                         ui.separator();
-                        if d.dirty && d.screen_id() != "past" {
-                            let label = d.restore_label();
-                            let response = ui.add_enabled(
-                                !d.waiting(),
-                                Button::new(RichText::new(label).color(WHITE))
-                                    .fill(Color32::from_gray(66)),
-                            );
-                            #[cfg(feature = "replay")]
-                            replay::mark("restore", &response);
-                            if response.clicked() {
-                                d.restore()
-                            }
-                        }
                         if shelf_error {
                             return;
                         }
@@ -1292,12 +1485,6 @@ impl Studio {
                             } else {
                                 format!("{undo}で続きに戻れます")
                             });
-                        } else if d.saving() {
-                            ui.label("保存中…");
-                        } else if d.waiting() {
-                            ui.label(
-                                RichText::new("続きを自動保存中…").color(Color32::from_gray(184)),
-                            );
                         } else if !d.status.is_empty() {
                             ui.label(&d.status);
                         } else {
@@ -1329,7 +1516,9 @@ impl Studio {
                     });
                 });
         }
-        if new {
+        if duplicate {
+            self.duplicate_project();
+        } else if new {
             self.leave(Exit::New)
         } else if open {
             self.pick_open()
@@ -1342,7 +1531,11 @@ impl Studio {
             if self.picker.busy() {
                 ui.disable()
             }
-            ui.set_width(410.);
+            ui.set_width(if kind == Dialog::Commands {
+                (ctx.content_rect().width() - 40.).clamp(1., 410.)
+            } else {
+                410.
+            });
             ui.add_space(6.);
             match kind {
                 Dialog::New => {
@@ -1350,15 +1543,14 @@ impl Studio {
                     return;
                 }
                 Dialog::Open => {
-                    ui.heading("作品フォルダを開く");
-                    let label = self
-                        .missing
-                        .as_ref()
-                        .map(|(_, name)| {
-                            format!("「{}」の場所を指定し直す", fitted(ui, name, 220., 13.))
-                        })
-                        .unwrap_or_else(|| "作品フォルダを選ぶ".into());
-                    if primary(ui, &label).clicked() {
+                    let label = if let Some((_, name)) = &self.missing {
+                        ui.heading(format!("「{name}」が見つかりません"));
+                        "場所を選ぶ"
+                    } else {
+                        ui.heading("作品フォルダを開く");
+                        "作品フォルダを選ぶ"
+                    };
+                    if primary(ui, label).clicked() {
                         self.pick_open()
                     }
                 }
@@ -1412,7 +1604,11 @@ impl Studio {
                 }
                 Dialog::Commands => self.commands(ui),
             }
-            if !self.error.is_empty() {
+            if !self.error.is_empty()
+                && !(kind == Dialog::Open
+                    && self.missing.is_some()
+                    && self.error.contains("が見つかりません"))
+            {
                 ui.colored_label(RED, &self.error);
             }
             if self.dialog == Some(kind)
@@ -1433,17 +1629,17 @@ impl Studio {
     }
 }
 fn primary(ui: &mut Ui, name: &str) -> Response {
-    let r = ui.add(Button::new(RichText::new(name).color(Color32::WHITE)).fill(RED));
+    let r = ui.add(
+        Button::new(RichText::new(name).color(Color32::WHITE))
+            .fill(Color32::from_gray(76))
+            .stroke(Stroke::new(1., DARK)),
+    );
     #[cfg(feature = "replay")]
     replay::mark(name, &r);
     r
 }
 fn dark_button(ui: &mut Ui, name: &str) -> Response {
-    let r = ui.add(
-        Button::new(RichText::new(name).color(WHITE))
-            .fill(Color32::from_rgb(66, 66, 63))
-            .stroke(Stroke::new(1., Color32::from_rgb(35, 35, 34))),
-    );
+    let r = ui.add(Button::new(RichText::new(name).color(WHITE)).stroke(Stroke::NONE));
     #[cfg(feature = "replay")]
     replay::mark(name, &r);
     r

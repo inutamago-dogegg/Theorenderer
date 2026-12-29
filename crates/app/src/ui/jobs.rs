@@ -133,7 +133,11 @@ impl Doc {
             return;
         }
         ctx.request_repaint_after(Duration::from_millis(100));
-        if self.previewing() || self.painting || self.state.owner.is_some() {
+        if self.previewing()
+            || self.painting
+            || self.state.drawing.drag.is_some()
+            || self.state.owner.is_some()
+        {
             return;
         }
         for i in (0..self.jobs.len()).rev() {

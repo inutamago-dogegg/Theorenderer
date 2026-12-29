@@ -1,6 +1,13 @@
 mod brushes;
 mod lettering;
 mod region;
+#[derive(Clone, Copy)]
+pub(super) enum LayerAction {
+    Folder,
+    Clip,
+    Mask,
+}
+
 use super::*;
 pub(super) use brushes::wheel;
 mod canal;
@@ -85,6 +92,7 @@ use theo_core::{
 #[derive(Default)]
 pub(super) struct State {
     caption: Option<cels::Caption>,
+    caption_drafts: Vec<cels::Caption>,
     area: region::Area,
     sample_at: Option<(u32, u32)>,
     lettering: lettering::State,
@@ -239,9 +247,14 @@ impl Doc {
             "線と形".into(),
             Content::Vector(lines),
         );
-        self.apply_ops(vec![Op::Layer(Box::new(l), i + 1)]);
+        let ops = if matches!(&l.content, Content::Vector(v) if v.is_empty()) {
+            vec![Op::Layer(Box::new(l), i + 1)]
+        } else {
+            p.drawing_ops(l, i + 1)
+        };
+        self.apply_ops(ops);
     }
-    fn duplicate_drawing(&mut self, linked: bool) {
+    pub(super) fn duplicate_drawing(&mut self, linked: bool) {
         let i = self.selected_index();
         let p = self.editor.project();
         let source = &p.layers()[i];
@@ -331,6 +344,16 @@ impl Doc {
         }
     }
     pub(super) fn add_drawing_layer(&mut self, vector: bool) {
+        self.insert_drawing_layer(vector, false);
+    }
+    pub(super) fn new_paint_layer(&mut self, light: bool) {
+        if light || self.screen_id() == "scene" {
+            self.insert_drawing_layer(false, light);
+        } else {
+            self.add_layer();
+        }
+    }
+    fn insert_drawing_layer(&mut self, vector: bool, light: bool) {
         let p = self.editor.project();
         let old = p.workspace.selected;
         let count = p.layers().len();
@@ -346,6 +369,18 @@ impl Doc {
         }
         if vector {
             self.new_vector(vec![]);
+        } else if light {
+            let p = self.editor.project();
+            let i = self.selected_index();
+            let mut layer = Layer::screen(
+                p.next_id(Kind::Layer).1,
+                p.layers()[i].stage,
+                "光".into(),
+                Content::Raster,
+            );
+            layer.blend = theo_core::Blend::Add;
+            self.apply_ops(vec![Op::Layer(Box::new(layer), i + 1)]);
+            self.reveal = true;
         } else {
             self.add_layer();
         }
@@ -360,44 +395,17 @@ impl Doc {
         self.state.selection.clear();
         self.tool(Key::B);
     }
-    pub(super) fn drawing_settings(&mut self, ui: &mut Ui) {
-        // 物を選んだときは不透明度の見出しとスライダーが同じ行に並ぶ。
-        let line = ui
-            .text_style_height(&TextStyle::Body)
-            .max(ui.text_style_height(&TextStyle::Button))
-            .ceil();
-        let (controls, rows) = if scene::selected(self).is_empty() {
-            (4., 31.)
-        } else {
-            (3., 5. * 28.)
-        };
-        let reserved = controls * (line + 2.).max(22.) + 4. + rows;
-        let height = (ui.available_height() - ui.spacing().item_spacing.y - reserved).max(24.);
-        ScrollArea::vertical()
-            .id_salt(("layer-details", self.editor.project().workspace.selected))
-            .max_height(height)
-            .min_scrolled_height(0.)
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.;
-                ui.horizontal_wrapped(|ui| {
-                    self.layer_mix(ui);
-                    self.place_photo_button(ui);
-                });
-                self.part_settings(ui);
-                self.cel_settings(ui);
-            });
-    }
     pub(super) fn layer_add_menu(&mut self, ui: &mut Ui) {
         ui.set_width(188.);
         let add = ui.button("レイヤーを追加");
         #[cfg(feature = "replay")]
         replay::mark("add", &add);
         if add.clicked() {
-            if self.screen_id() == "scene" {
-                self.add_drawing_layer(false);
-            } else {
-                self.add_layer();
-            }
+            self.new_paint_layer(false);
+            ui.close();
+        }
+        if ui.button("光を重ねる（加算）").clicked() {
+            self.new_paint_layer(true);
             ui.close();
         }
         let is_vec = vector(&self.editor.project().layers()[self.selected_index()]).is_some();
@@ -412,8 +420,23 @@ impl Doc {
             self.add_drawing_layer(!is_vec);
             ui.close();
         }
+        self.place_photo_button(ui);
         self.part_add(ui);
         self.cel_add(ui);
+    }
+    pub(super) fn layer_shortcuts(&mut self, ui: &mut Ui) {
+        use super::doc::layers::{Icon, icon};
+        let layer = &self.editor.project().layers()[self.selected_index()];
+        let can_copy = layer.content == Content::Raster || vector(layer).is_some();
+        let can_delete = self.editor.project().layers().len() > 1;
+        if icon(ui, Icon::Duplicate, "選んだレイヤーを複製", can_copy).clicked() && can_copy
+        {
+            self.duplicate_drawing(false);
+        }
+        if icon(ui, Icon::Trash, "選んだレイヤーを削除", can_delete).clicked() && can_delete
+        {
+            self.edit(Edit::Delete);
+        }
     }
     pub(super) fn layer_actions(&mut self, ui: &mut Ui) {
         let i = self.selected_index();
@@ -444,6 +467,8 @@ impl Doc {
                 ui.close();
             }
         }
+        super::nodes::button(self, ui, theo_core::Id(Kind::Layer, id).at("opacity"));
+        self.reattach_button(ui);
         if ui.button("このレイヤーの案を頼む").clicked() {
             self.state.compare.ask.open = true;
             ui.close();
@@ -730,7 +755,8 @@ impl Doc {
             return true;
         }
         let project = self.editor.project();
-        let layer = &project.layers()[self.selected_index()];
+        let index = self.selected_index();
+        let layer = &project.layers()[index];
         if pressed
             && matches!(layer.content, Content::Image | Content::Text)
             && matches!(self.state.drawing.mode, "" | "grid")
@@ -758,6 +784,14 @@ impl Doc {
         let lines = vector(layer);
         let state = &mut self.state.drawing;
         let mode = state.mode;
+        if pressed
+            && matches!(mode, "" | "grid")
+            && !brush.erase
+            && lines.is_some_and(|v| v.is_empty())
+            && project.reusable_drawing(index)
+        {
+            return false;
+        }
         if mode == "grid" {
             if (lines.is_some() || layer.content == Content::Scene3D) && pressed {
                 self.add_layer()
@@ -779,6 +813,16 @@ impl Doc {
         let selected = state
             .selected
             .and_then(|(id, n)| lines?.iter().find(|l| id == layer.id && l.id == n));
+        let ask = &self.state.compare.ask;
+        if ask.open
+            && !ask.whole
+            && self.editor.selection.is_none()
+            && let Some(line) = selected
+        {
+            let points: Vec<_> = geo::flatten(line).iter().map(|p| screen(p.xy)).collect();
+            painter.add(Shape::line(points.clone(), Stroke::new(3., Color32::BLACK)));
+            painter.add(Shape::line(points, Stroke::new(1., WHITE)));
+        }
         let mut handle = None;
         if mode == "選択"
             && let Some(l) = selected
@@ -868,7 +912,7 @@ impl Doc {
             return true;
         };
         if layer.id != d.layer {
-            state.drag = None;
+            self.finish_vector();
             return true;
         }
         let delta = geo::sub(xy, d.last);
@@ -942,21 +986,45 @@ impl Doc {
             ));
         }
         if !down {
-            let d = state.drag.take().unwrap();
-            if matches!(d.action, Action::Draw) && !mode.is_empty() && d.start == xy {
-                return true;
-            }
-            let selected = matches!(d.action, Action::Draw).then(|| d.lines.last().unwrap().id);
-            if lines.is_some() {
-                self.save_lines(d.lines)
-            } else {
-                self.new_vector(d.lines)
-            }
-            if let Some(id) = selected {
-                self.state.drawing.selected = Some((self.editor.project().workspace.selected, id))
-            }
+            self.finish_vector();
         }
         true
+    }
+
+    pub(super) fn finish_vector(&mut self) {
+        let Some(d) = self.state.drawing.drag.take() else {
+            return;
+        };
+        if matches!(d.action, Action::Draw)
+            && !self.state.drawing.mode.is_empty()
+            && d.start == d.last
+        {
+            return;
+        }
+        let Some(layer) = self
+            .editor
+            .project()
+            .layers()
+            .iter()
+            .find(|l| l.id == d.layer)
+        else {
+            return;
+        };
+        let existing = vector(layer).is_some();
+        let previous = self.editor.project().workspace.selected;
+        self.editor.workspace().selected = d.layer;
+        let selected = matches!(d.action, Action::Draw).then(|| d.lines.last().unwrap().id);
+        if existing {
+            self.save_lines(d.lines)
+        } else {
+            self.new_vector(d.lines)
+        }
+        if let Some(id) = selected {
+            self.state.drawing.selected = Some((self.editor.project().workspace.selected, id))
+        }
+        if previous != d.layer {
+            self.editor.workspace().selected = previous;
+        }
     }
 }
 

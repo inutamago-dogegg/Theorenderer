@@ -322,11 +322,93 @@ pub(super) fn transform(
         d.apply_ops(ops)
     }
 }
+fn curve_button(ui: &mut Ui, label: &str, curve: &Curve) -> bool {
+    let hit = ui.allocate_response(vec2(26., 23.), Sense::click());
+    hit.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), label));
+    if hit.hovered() {
+        ui.painter().rect_filled(hit.rect, 3, PANEL);
+    }
+    let at = |x: f32, y: f32| hit.rect.center() + vec2(16. * x - 8., 7. - 14. * y);
+    let path = match curve {
+        Curve::Hold => vec![at(0., 0.), at(1., 0.), at(1., 1.)],
+        Curve::Bezier([a, b]) => (0..=16)
+            .map(|i| {
+                let t = i as f32 / 16.;
+                let u = 1. - t;
+                let axis = |j: usize| 3. * u * t * (u * a[j] as f32 + t * b[j] as f32) + t * t * t;
+                at(axis(0), axis(1))
+            })
+            .collect(),
+        Curve::Linear => vec![at(0., 0.), at(1., 1.)],
+    };
+    ui.painter().add(Shape::line(path, Stroke::new(1.6, DARK)));
+    hit.on_hover_text(label).clicked()
+}
+
+const BASIC_FIELDS: &[&str] = &[
+    "position.x",
+    "position.y",
+    "position.z",
+    "rotation",
+    "rotation.x",
+    "rotation.y",
+    "rotation.z",
+    "scale.x",
+    "scale.y",
+    "scale.z",
+    "opacity",
+];
+
+pub(in crate::ui) fn additions(d: &mut Doc) -> Vec<(theo_core::Id, &'static str, String)> {
+    let available = d.rows();
+    let p = d.editor.project();
+    let mut items = Vec::new();
+    for row in available.iter().filter(|row| row.field.key) {
+        for &id in &row.ids {
+            let a = id.at(row.field.name);
+            if p.keys(&a).is_empty() {
+                items.push((id, row.field.name, name(p, &a)));
+            }
+        }
+    }
+    items.sort_by_key(|(_, field, _)| {
+        BASIC_FIELDS
+            .iter()
+            .position(|f| f == field)
+            .unwrap_or(usize::MAX)
+    });
+    items
+}
+
+pub(in crate::ui) fn add_motion(d: &mut Doc, a: Addr) {
+    let available = d.rows();
+    start(d, &available, a);
+}
+
 pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
     ui.horizontal(|ui| {
-        if ui.button("節目と姿勢").clicked() {
+        ui.menu_button("＋", |ui| {
+            ScrollArea::vertical().max_height(300.).show(ui, |ui| {
+                for (id, field, label) in additions(d) {
+                    if ui.button(label).clicked() {
+                        add_motion(d, id.at(field));
+                        ui.close();
+                        break;
+                    }
+                }
+            });
+        })
+        .response
+        .accessible_name("動きを追加")
+        .on_hover_text("動きを追加");
+        ui.separator();
+        if ui.add(Button::new("節目と姿勢").frame(false)).clicked() {
             d.state.motion.beats = true;
             d.state.motion.graph = 0;
+        }
+        if points(d.editor.project()).next().is_none() && d.state.motion.copy.is_empty() {
+            zoom(d, ui);
+            return;
         }
         let selection = selected(d);
         let continuous = selection
@@ -341,7 +423,7 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
                 ("ゆっくり出る", Curve::Bezier([[0.42, 0.], [1., 1.]])),
                 ("ゆっくり止まる", Curve::Bezier([[0., 0.], [0.58, 1.]])),
             ] {
-                if ui.button(label).clicked() {
+                if curve_button(ui, label, &c) {
                     curve(d, c)
                 }
             }
@@ -371,19 +453,30 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
             paste(d)
         }
         ui.separator();
-        let m = &mut d.state.motion;
-        m.zoom = m.zoom.max(1.);
-        ui.label("時間軸");
-        ui.add(
-            Slider::new(&mut m.zoom, 1.0..=64.)
-                .logarithmic(true)
-                .show_value(false),
-        );
-        if ui.button("全体").clicked() {
-            m.zoom = 1.;
-            m.offset = 0.;
-        }
+        zoom(d, ui);
     });
+}
+fn zoom(d: &mut Doc, ui: &mut Ui) {
+    let m = &mut d.state.motion;
+    m.zoom = m.zoom.max(1.);
+    let lens = ui.allocate_response(vec2(18., 23.), Sense::hover());
+    let center = lens.rect.center() - vec2(2., 2.);
+    let pen = Stroke::new(1.5, DARK);
+    ui.painter().circle_stroke(center, 5., pen);
+    ui.painter()
+        .line_segment([center + vec2(3.5, 3.5), center + vec2(8., 8.)], pen);
+    lens.on_hover_text("時間軸を拡大");
+    ui.add(
+        Slider::new(&mut m.zoom, 1.0..=64.)
+            .logarithmic(true)
+            .show_value(false),
+    )
+    .accessible_name("時間軸を拡大")
+    .on_hover_text("時間軸を拡大");
+    if ui.button("全体").clicked() {
+        m.zoom = 1.;
+        m.offset = 0.;
+    }
 }
 fn name(p: &Project, a: &Addr) -> String {
     let title = match p.read_value(&a.0.at("name")) {
@@ -403,16 +496,51 @@ fn name(p: &Project, a: &Addr) -> String {
     };
     format!("{}　{}", title, lookup(a).map_or("値", |f| f.label))
 }
+fn start(d: &mut Doc, available: &[Row], a: Addr) {
+    if let Some(value) = available.iter().find_map(|row| {
+        row.ids
+            .iter()
+            .zip(&row.values)
+            .find(|(id, _)| id.at(row.field.name) == a)
+            .map(|(_, value)| value.clone())
+    }) {
+        let op = put(d.editor.project(), a.clone(), value);
+        d.apply_ops(vec![op]);
+        let keys = d.editor.project().keys(&a);
+        if !keys.is_empty() {
+            d.state.motion.open = true;
+            d.state.motion.selected = keys.iter().map(|k| k.id).collect();
+            d.state.motion.reveal = Some(a);
+        }
+    }
+}
 pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
+    let available = if points(d.editor.project()).next().is_none() {
+        d.rows()
+    } else {
+        Vec::new()
+    };
     let p = d.editor.project();
     let mut rows: Vec<_> = points(p).map(Point::addr).collect();
     rows.dedup();
-    if rows.is_empty() {
-        return;
-    }
-    if d.state.motion.graph > 0 {
+    if !rows.is_empty()
+        && d.state.motion.graph > 0
+        && !points(p)
+            .any(|k| d.state.motion.selected.contains(&k.id) && p.keys(&k.addr()).len() == 1)
+    {
         graph(d, ui);
         return;
+    }
+    let keyed = rows.len();
+    for &field in BASIC_FIELDS {
+        if let Some(row) = available
+            .iter()
+            .find(|row| row.field.key && row.field.name == field)
+        {
+            for id in &row.ids {
+                rows.push(id.at(field));
+            }
+        }
     }
     let original = duration(p).max(points(p).map(|k| key_time(p, k)).fold(0., f64::max));
     let total = original.max(duration(timeline(d)));
@@ -484,27 +612,52 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
     let labels = painter.with_clip_rect(clip);
     let tracks = g.with_clip_rect(clip.intersect(body));
     let cursor = x(p.workspace.time);
-    g.vline(cursor, y..=r.bottom(), Stroke::new(1.5, RED));
+    g.vline(cursor, y..=r.bottom(), Stroke::new(1.5, DARK));
     let moving_beat = match &d.state.motion.drag {
         Some(Drag::Beat(_, id)) => Some(*id),
         _ => None,
     };
     let mut select = None;
+    let mut start_key = None;
     for (i, a) in rows.iter().enumerate() {
         let cy = y + i as f32 * 25. + 12. - scroll;
         if cy < y - 12. || cy > r.bottom() + 12. {
             continue;
         }
         labels.hline(r.x_range(), cy - 12., Stroke::new(1., PANEL));
+        if i >= keyed && cy >= y && cy <= r.bottom() {
+            let rect = Rect::from_center_size(pos2(r.left() + 12., cy), vec2(23., 23.));
+            let hit = ui.interact(
+                rect.intersect(clip),
+                res.id.with(("record", i)),
+                Sense::click(),
+            );
+            let title = format!("{}にキーを追加", lookup(a).map_or("値", |f| f.label));
+            hit.widget_info(|| WidgetInfo::labeled(Role::Button, true, &title));
+            labels.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                "◇",
+                font.clone(),
+                DARK,
+            );
+            if hit.on_hover_text(title).clicked() {
+                start_key = Some(a.clone());
+            }
+        }
         let label = name(p, a);
         labels
             .with_clip_rect(clip.intersect(Rect::from_min_max(r.min, pos2(left - 10., r.bottom()))))
             .text(
-                pos2(r.left() + 5., cy),
+                pos2(r.left() + 25., cy),
                 Align2::LEFT_CENTER,
                 &label,
                 font.clone(),
-                DARK,
+                if i < keyed {
+                    DARK
+                } else {
+                    DARK.linear_multiply(0.62)
+                },
             );
         if res.clicked()
             && res
@@ -596,7 +749,7 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
     let (lo, hi) = bounds(p, &selected(d));
     // 秒数にかからない位置に置き、伸縮の取っ手と重なるときは取っ手を優先する。
     if lo >= hi || [lo, hi].iter().all(|&t| (x(t) - cursor).abs() >= 8.) {
-        g.circle_filled(pos2(cursor, y - 3.), 3., RED);
+        g.circle_filled(pos2(cursor, y - 3.), 3., DARK);
     }
     if lo < hi {
         for t in [lo, hi] {
@@ -606,6 +759,48 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
                 RED,
             );
         }
+    }
+    let menu_key = res.id.with("curve-key");
+    if res.secondary_clicked() {
+        let id = res.interact_pointer_pos().and_then(|q| {
+            hits.iter()
+                .find(|(_, c)| clip.contains(q) && c.distance(q) < 9.)
+                .map(|v| v.0)
+        });
+        ui.data_mut(|data| data.insert_temp(menu_key, id));
+    }
+    if let Some(id) = ui
+        .data(|data| data.get_temp::<Option<u64>>(menu_key))
+        .flatten()
+        && points(p).any(|k| k.id == id)
+    {
+        let mut choice = None;
+        res.context_menu(|ui| {
+            let ease = bindings::hint(ui.ctx(), "緩急  ", "ease");
+            for (name, shape) in [
+                ("保持", Curve::Hold),
+                ("直線", Curve::Linear),
+                (ease.as_str(), EASE),
+                ("ゆっくり出る", Curve::Bezier([[0.42, 0.], [1., 1.]])),
+                ("ゆっくり止まる", Curve::Bezier([[0., 0.], [0.58, 1.]])),
+            ] {
+                if ui.button(name).clicked() {
+                    choice = Some(shape);
+                    ui.close();
+                }
+            }
+        });
+        if let Some(shape) = choice {
+            if !d.state.motion.selected.contains(&id) {
+                d.state.motion.selected = vec![id];
+            }
+            curve(d, shape);
+            return;
+        }
+    }
+    if let Some(a) = start_key {
+        start(d, &available, a);
+        return;
     }
     if let Some(id) = select {
         d.select([id]);
@@ -786,16 +981,16 @@ fn graph(d: &mut Doc, ui: &mut Ui) {
         rect.left_top() + vec2(6., 2.),
         Align2::LEFT_TOP,
         format!(
-            "{}　{:.2} → {:.2} 秒　{}",
+            "{}　{:.2} → {:.2} 秒{}",
             name(p, &k.addr()),
             key_time(p, &start),
             key_time(p, end),
             if discrete {
-                "切り替え"
+                "　切り替え"
             } else if speed {
-                "平均の速さを1とした倍率（上端は3倍）"
+                "　平均の速さを1とした倍率（上端は3倍）"
             } else {
-                "始めから終わりまでの変化"
+                ""
             }
         ),
         FontId::proportional(12.),

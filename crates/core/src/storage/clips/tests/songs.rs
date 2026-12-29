@@ -322,7 +322,7 @@ fn earlier_picture_comes_back_and_the_song_stays() -> Result<()> {
     let save = |e: &Editor, mode| writer.submit(e.project(), mode).recv().unwrap();
     save(&e, Mode::Create)?;
     let input = dir.0.join("input.wav");
-    fs::write(&input, wav(37))?;
+    fs::write(&input, wav(41))?;
     let r = song::import(&mut e, &input, |_, _| true)?;
     save(&e, Mode::Save)?;
     // 前の形を残した後に、区間と言葉を足し、絵を変える。

@@ -7,6 +7,7 @@ mod beats;
 mod tracks;
 pub(super) use tracks::picture_end;
 use tracks::*;
+pub(super) use tracks::{add_motion, additions};
 #[derive(Default)]
 pub struct State {
     pub open: bool,
@@ -181,6 +182,16 @@ pub(super) fn tick(d: &mut Doc, ui: &Ui) {
     ui.ctx()
         .request_repaint_after(Duration::from_secs_f64((1. / f).min(1.)));
 }
+fn record_button(m: &mut State, ui: &mut Ui, color: Color32) {
+    let record = ui.allocate_response(vec2(24., 23.), Sense::click());
+    record.widget_info(|| WidgetInfo::labeled(Role::Button, true, "自動記録"));
+    ui.painter()
+        .circle_filled(record.rect.center(), 5.5, if m.auto { RED } else { color });
+    if record.on_hover_text("自動記録").clicked() {
+        m.auto = !m.auto;
+        m.open = true;
+    }
+}
 pub(super) fn toggle(d: &mut Doc, ui: &mut Ui) {
     let m = &mut d.state.motion;
     if ui
@@ -199,8 +210,11 @@ pub(super) fn toggle(d: &mut Doc, ui: &mut Ui) {
     {
         m.open = !m.open;
     }
+    if !m.open {
+        record_button(m, ui, WHITE);
+    }
     if m.auto {
-        ui.colored_label(Color32::LIGHT_RED, "● 自動記録中");
+        ui.colored_label(Color32::LIGHT_RED, "自動記録中");
     }
     if !m.open
         && d.state.playing
@@ -325,6 +339,12 @@ fn diamond(d: &mut Doc, ui: &mut Ui, row: &Row) {
             m.graph = 0;
         }
     }
+    b.context_menu(|ui| {
+        nodes::drive(d, ui, row);
+        if row.field.kind == Kind::Object && row.field.name == "position.y" {
+            nodes::height(d, ui, row);
+        }
+    });
 }
 pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
     if d.state.motion.auto && d.solo {
@@ -357,29 +377,75 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
             ui.spacing_mut().interact_size.y = 23.;
             ui.spacing_mut().button_padding = vec2(6., 2.);
             ui.horizontal(|ui| {
-                for (name, k) in [
-                    ("初め", Key::Home),
-                    ("前のキー", Key::J),
-                    ("←", Key::ArrowLeft),
+                for (name, binding, key) in [
+                    ("初め", "start", Some(Key::Home)),
+                    ("前のキー", "previous-key", Some(Key::J)),
+                    ("←", "previous-frame", Some(Key::ArrowLeft)),
+                    (if d.state.playing { "停止" } else { "再生" }, "play", None),
+                    ("→", "next-frame", Some(Key::ArrowRight)),
+                    ("次のキー", "next-key", Some(Key::K)),
+                    ("終わり", "end", Some(Key::End)),
                 ] {
-                    if ui.button(name).clicked() {
-                        jump(d, k)
+                    let hit = ui.allocate_response(vec2(24., 23.), Sense::click());
+                    let c = hit.rect.center();
+                    let painter = ui.painter();
+                    if hit.hovered() {
+                        painter.rect_filled(hit.rect, 2, PANEL);
                     }
-                }
-                if ui
-                    .button(if d.state.playing { "停止" } else { "再生" })
-                    .on_hover_text(bindings::label(ui.ctx(), "play"))
-                    .clicked()
-                {
-                    play(d)
-                }
-                for (name, k) in [
-                    ("→", Key::ArrowRight),
-                    ("次のキー", Key::K),
-                    ("終わり", Key::End),
-                ] {
-                    if ui.button(name).clicked() {
-                        jump(d, k)
+                    let pen = Stroke::new(1.6, DARK);
+                    let dir = if matches!(key, Some(Key::Home | Key::J | Key::ArrowLeft)) {
+                        -1.
+                    } else {
+                        1.
+                    };
+                    let at = |x: f32, y: f32| c + vec2(dir * x, y);
+                    let line = |a, b| {
+                        painter.line_segment([a, b], pen);
+                    };
+                    match key {
+                        None if d.state.playing => {
+                            for x in [-3., 3.] {
+                                line(at(x, -6.), at(x, 6.));
+                            }
+                        }
+                        None => {
+                            painter.add(Shape::convex_polygon(
+                                vec![at(-4., -7.), at(7., 0.), at(-4., 7.)],
+                                DARK,
+                                Stroke::NONE,
+                            ));
+                        }
+                        Some(Key::J | Key::K) => {
+                            for y in [-5., 5.] {
+                                line(at(-8., 0.), at(-3., y));
+                                line(at(-3., y), at(2., 0.));
+                                line(at(4., y), at(8., 0.));
+                            }
+                        }
+                        _ => {
+                            for y in [-6., 6.] {
+                                line(at(-4., y), at(3., 0.));
+                            }
+                            if matches!(key, Some(Key::Home | Key::End)) {
+                                line(at(6., -6.), at(6., 6.));
+                            }
+                        }
+                    }
+                    let title = match key {
+                        Some(Key::ArrowLeft) => "再生位置を前のコマへ",
+                        Some(Key::ArrowRight) => "再生位置を次のコマへ",
+                        _ => name,
+                    };
+                    hit.widget_info(|| WidgetInfo::labeled(Role::Button, true, title));
+                    if hit
+                        .on_hover_text(bindings::hint(ui.ctx(), &format!("{title} "), binding))
+                        .clicked()
+                    {
+                        if let Some(k) = key {
+                            jump(d, k);
+                        } else {
+                            play(d);
+                        }
                     }
                 }
                 let p = d.editor.project();
@@ -400,7 +466,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
                 }
                 ui.label(format!("{} コマ", (t * f).round() as i64));
                 ui.separator();
-                motion_toggle(ui, &mut d.state.motion.auto, "自動記録");
+                record_button(&mut d.state.motion, ui, DARK);
                 if motion_toggle(ui, &mut d.state.motion.options, "長さと繰り返し") {
                     d.state.motion.view.open = false;
                     d.state.motion.beats = false;
@@ -412,21 +478,24 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
                     d.state.motion.graph = 0;
                 }
                 ui.separator();
-                for (i, name) in ["キー", "値", "速さ"].iter().enumerate() {
-                    let text = RichText::new(*name).color(if d.state.motion.graph == i {
-                        WHITE
-                    } else {
-                        DARK
-                    });
-                    if ui
-                        .selectable_value(&mut d.state.motion.graph, i, text)
-                        .clicked()
-                    {
-                        d.state.motion.options = false;
-                        d.state.motion.beats = false;
-                        d.state.motion.view.open = false;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.;
+                    let m = &mut d.state.motion;
+                    for (i, name) in ["キー", "値", "速さ"].into_iter().enumerate() {
+                        let active = m.graph == i;
+                        let text = RichText::new(name).color(if active { WHITE } else { DARK });
+                        let button = Button::new(text)
+                            .corner_radius(0)
+                            .stroke(Stroke::NONE)
+                            .fill(if active { DARK } else { PANEL });
+                        if ui.add_sized(vec2(42., 23.), button).clicked() {
+                            m.graph = i;
+                            m.options = false;
+                            m.beats = false;
+                            m.view.open = false;
+                        }
                     }
-                }
+                });
             });
             if d.state.motion.beats {
                 beats::tools(d, ui)

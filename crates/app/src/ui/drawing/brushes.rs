@@ -396,9 +396,14 @@ pub(in crate::ui) fn wheel(ui: &mut Ui, ws: &mut theo_core::Workspace, hue: &mut
     if sat > 0. && value > 0. {
         *hue = h;
     }
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(212.), Sense::click_and_drag());
+    let size = ui
+        .available_width()
+        .min((ui.available_height() - 92.).clamp(88., 212.));
+    let scale = size / 212.;
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click_and_drag());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, "色相環"));
     let center = rect.center();
-    let square = Rect::from_center_size(center, Vec2::splat(120.));
+    let square = Rect::from_center_size(center, Vec2::splat(120. * scale));
     let ring = response.id.with("ring");
     if let Some(pos) = response.interact_pointer_pos() {
         let delta = pos - center;
@@ -412,12 +417,12 @@ pub(in crate::ui) fn wheel(ui: &mut Ui, ws: &mut theo_core::Workspace, hue: &mut
                 value = 1.;
             }
         } else {
-            sat = ((pos.x - square.left()) / 120.).clamp(0., 1.);
-            value = ((square.bottom() - pos.y) / 120.).clamp(0., 1.);
+            sat = ((pos.x - square.left()) / square.width()).clamp(0., 1.);
+            value = ((square.bottom() - pos.y) / square.height()).clamp(0., 1.);
         }
         *rgb = rgb_from_hsv((*hue, sat, value)).map(|v| (255. * v).round() as u8);
     }
-    let at = |h: f32| center + Vec2::angled(h * std::f32::consts::TAU) * 96.;
+    let at = |h: f32| center + Vec2::angled(h * std::f32::consts::TAU) * 96. * scale;
     let color = |h, s, v| {
         let [r, g, b] = rgb_from_hsv((h, s, v)).map(|c| (255. * c).round() as u8);
         Color32::from_rgb(r, g, b)
@@ -426,7 +431,7 @@ pub(in crate::ui) fn wheel(ui: &mut Ui, ws: &mut theo_core::Workspace, hue: &mut
         let h = i as f32 / 240.;
         ui.painter().line_segment(
             [at(h), at(h + 1. / 240.)],
-            Stroke::new(16., color(h, 1., 1.)),
+            Stroke::new(16. * scale, color(h, 1., 1.)),
         );
     }
     let mut mesh = Mesh::default();
@@ -447,14 +452,20 @@ pub(in crate::ui) fn wheel(ui: &mut Ui, ws: &mut theo_core::Workspace, hue: &mut
         mesh.add_triangle(i + 1, i + 2, i + 3);
     }
     ui.painter().add(mesh);
-    for p in [at(*hue), square.min + vec2(sat, 1. - value) * 120.] {
+    for p in [
+        at(*hue),
+        square.min + vec2(sat, 1. - value) * square.width(),
+    ] {
         for (w, c) in [(3., Color32::BLACK), (1.5, Color32::WHITE)] {
             ui.painter().circle_stroke(p, 5., Stroke::new(w, c));
         }
     }
     ui.horizontal(|ui| {
         for (label, v) in ["R", "G", "B"].into_iter().zip(rgb.iter_mut()) {
-            ui.add_sized([62., 26.], DragValue::new(v).prefix(format!("{label} ")));
+            ui.add_sized(
+                [((ui.max_rect().width() - 16.) / 3.).clamp(32., 62.), 24.],
+                DragValue::new(v).prefix(format!("{label} ")),
+            );
         }
     });
     if ui

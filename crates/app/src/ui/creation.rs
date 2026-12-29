@@ -287,6 +287,7 @@ impl Studio {
         }
         ui.spacing_mut().interact_size.y = 28.;
         ui.spacing_mut().item_spacing = vec2(8., 6.);
+        flat_controls(ui);
         ui.heading("新しい作品");
         ui.separator();
         let submit = ctx.input(|i| i.key_pressed(Key::Enter))
@@ -304,7 +305,7 @@ impl Studio {
             ui.painter()
                 .rect_stroke(r.rect, 2, Stroke::new(2., RED), StrokeKind::Inside);
         }
-        let submit = submit
+        let mut submit = submit
             && (r.has_focus()
                 || r.lost_focus()
                 || self.focus
@@ -353,23 +354,7 @@ impl Studio {
                     ui.set_height(18.);
                     path_line(ui, location, false);
                 });
-            let b = ui.add_sized([38., 30.], Button::new(""));
-            ui.ctx()
-                .accesskit_node_builder(b.id, |n| n.set_label("保存先を変更"));
-            let p = ui.painter();
-            let a = b.rect.center() - vec2(9., 6.);
-            p.rect_stroke(
-                Rect::from_min_size(a, vec2(18., 13.)),
-                2,
-                Stroke::new(1.5, DARK),
-                StrokeKind::Inside,
-            );
-            p.rect_filled(Rect::from_min_size(a - vec2(0., 2.), vec2(8., 3.)), 1, DARK);
-            p.line_segment(
-                [a + vec2(0., 4.), a + vec2(18., 4.)],
-                Stroke::new(1.5, DARK),
-            );
-            if b.on_hover_text("保存先を変更").clicked() {
+            if folder_button(ui, "保存先を変更").clicked() {
                 self.picker.start(Purpose::Create, self.location.clone())
             }
         });
@@ -393,6 +378,43 @@ impl Studio {
             (1080, 1080),
         ];
         let current = (self.width, self.height);
+        ui.horizontal(|ui| {
+            for (name, w, h) in [
+                ("横", 1920, 1080),
+                ("縦", 1080, 1920),
+                ("正方形", 1080, 1080),
+                ("ドット絵", 320, 240),
+                ("動画", 1280, 720),
+            ] {
+                let (rect, hit) = ui.allocate_exact_size(vec2(74., 64.), Sense::click());
+                hit.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+                let selected = current == (w, h);
+                if hit.hovered() || hit.has_focus() {
+                    ui.painter().rect_filled(rect, 3, PANEL);
+                }
+                let shape = vec2(w as f32, h as f32) * (32. / w.max(h) as f32);
+                ui.painter().rect_stroke(
+                    Rect::from_center_size(rect.center() - vec2(0., 10.), shape),
+                    1,
+                    Stroke::new(1.5, if selected { RED } else { DARK }),
+                    StrokeKind::Inside,
+                );
+                ui.painter().text(
+                    rect.center_bottom() - vec2(0., 3.),
+                    Align2::CENTER_BOTTOM,
+                    name,
+                    FontId::proportional(13.),
+                    DARK,
+                );
+                if hit.clicked() {
+                    (self.width, self.height) = (w, h);
+                    if hit.double_clicked() && !self.picker.busy() && !self.ime {
+                        self.form.submit = true;
+                    }
+                }
+                hit.on_hover_text(format!("{w} × {h} px"));
+            }
+        });
         let size = |(w, h)| format!("{w} × {h} px");
         ui.horizontal(|ui| {
             let combo = ComboBox::from_id_salt("preset")
@@ -419,6 +441,9 @@ impl Studio {
                 let number = ui
                     .add_sized([61., 28.], DragValue::new(v).range(1..=99999))
                     .labelled_by(l.id);
+                if number.has_focus() || number.lost_focus() {
+                    submit = false;
+                }
                 if number.has_focus() {
                     ui.painter().rect_stroke(
                         number.rect,
@@ -457,17 +482,10 @@ impl Studio {
                 + 30.)
                 .max(110.);
             ui.add_space((w - button - 96.).max(0.));
-            let b = ui
-                .add_enabled_ui(!self.name.trim().is_empty(), |ui| {
-                    ui.add_sized(
-                        [button, 30.],
-                        Button::new(RichText::new(&action).color(Color32::WHITE)).fill(RED),
-                    )
-                })
-                .inner;
+            let b = ui.add_sized([button, 30.], Button::new(&action).frame(true));
             #[cfg(feature = "replay")]
             replay::mark(&action, &b);
-            if b.clicked() || (submit && !self.name.trim().is_empty()) {
+            if b.clicked() || submit {
                 self.form.submit = true;
             }
             if ui
@@ -485,6 +503,11 @@ impl Studio {
                 fitted(ui, &self.name, 280., 13.)
             ));
         }
+        if self.form.submit && self.name.trim().is_empty() {
+            self.name = "作品1".into();
+            self.form.manual = false;
+            self.inspect(true);
+        }
         if self.form.submit && self.form.pending.is_none() {
             self.form.submit = false;
             if !self.form.size
@@ -499,4 +522,23 @@ impl Studio {
             }
         }
     }
+}
+
+pub(super) fn folder_button(ui: &mut Ui, name: &str) -> Response {
+    let b = ui.add_sized([38., 30.], Button::new("").frame(false));
+    ui.ctx().accesskit_node_builder(b.id, |n| n.set_label(name));
+    let p = ui.painter();
+    let a = b.rect.center() - vec2(9., 6.);
+    p.rect_stroke(
+        Rect::from_min_size(a, vec2(18., 13.)),
+        2,
+        Stroke::new(1.5, DARK),
+        StrokeKind::Inside,
+    );
+    p.rect_filled(Rect::from_min_size(a - vec2(0., 2.), vec2(8., 3.)), 1, DARK);
+    p.line_segment(
+        [a + vec2(0., 4.), a + vec2(18., 4.)],
+        Stroke::new(1.5, DARK),
+    );
+    b.on_hover_text(name)
 }

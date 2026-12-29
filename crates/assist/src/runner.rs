@@ -36,13 +36,13 @@ impl Failure {
         match self {
             Self::Missing => "Codex が見つかりません。実行ファイルの場所を確認してください。",
             Self::SignIn => "Codex にサインインしてから、もう一度頼んでください。",
-            Self::Quota(_) => "利用枠を使い切りました。枠が戻ってからもう一度頼んでください。",
+            Self::Quota(_) => "利用上限に達しました。",
             Self::Offline => "接続できません。通信を確認してもう一度頼んでください。",
             Self::Malformed => "返事の形が合いません。保存した返事を直して貼り付けてください。",
             Self::Interrupted => {
                 "返事が途中で切れました。届いた部分を確認してもう一度頼んでください。"
             }
-            Self::Cancelled => "依頼を取りやめました。作品はそのままです。",
+            Self::Cancelled => "依頼をやめました。",
             Self::Timeout => {
                 "3分以内に返事が終わりませんでした。範囲を絞ってもう一度頼んでください。"
             }
@@ -55,7 +55,7 @@ impl Failure {
                 "Codex に道具を使わせない設定にできなかったため、何も送っていません。Codex を更新してからもう一度頼んでください。"
             }
             Self::ToolStarted => {
-                "Codex が道具を使おうとしたので止めました。作品はそのままです。もう一度頼んでください。"
+                "Codex が道具を使おうとしたので止めました。もう一度頼んでください。"
             }
             Self::Newer => {
                 "この返事は新しい版で保存されています。Theorenderer を更新してから開いてください。"
@@ -179,7 +179,7 @@ pub fn reopen(path: &Path) -> Result<Answer, Failure> {
                     .filter(|s| !s.is_empty())
                     .ok_or(Failure::Interrupted)?
             } else {
-                kept.part
+                arrived(&kept.part).map_or(kept.part, |(_, whole)| whole)
             };
             Ok(Answer {
                 thread: kept.conversation.or(kept.note),
@@ -309,7 +309,7 @@ impl Provider for Codex {
                 Some(Event::State(State::Accepted | State::Thinking)) => {
                     activity = "案を考えています"
                 }
-                Some(Event::State(State::Writing)) => activity = "返事を作っています",
+                Some(Event::State(State::Writing)) => activity = "返事を書いています",
                 Some(Event::Conversation(id)) if self.conversation == Conversation::New => {
                     thread = Some(id)
                 }

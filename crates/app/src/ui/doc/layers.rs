@@ -4,12 +4,30 @@ use super::*;
 pub(in crate::ui) enum Icon {
     Eye(bool),
     Lock(bool),
+    Fit,
+    Full,
+    New,
+    Folder,
+    Clip,
+    Mask,
+    Duplicate,
+    Trash,
     Undo,
     Redo,
 }
 pub(in crate::ui) fn icon(ui: &mut Ui, kind: Icon, label: &str, enabled: bool) -> Response {
     let (r, res) = ui.allocate_exact_size(
-        vec2(27., 26.),
+        vec2(
+            if matches!(
+                kind,
+                Icon::New | Icon::Folder | Icon::Clip | Icon::Mask | Icon::Duplicate | Icon::Trash
+            ) {
+                (ui.max_rect().width() / 8. - 1.).clamp(15., 27.)
+            } else {
+                27.
+            },
+            26.,
+        ),
         if enabled {
             Sense::click()
         } else {
@@ -71,6 +89,68 @@ pub(in crate::ui) fn icon(ui: &mut Ui, kind: Icon, label: &str, enabled: bool) -
                 line(&[(-8., 7.), (8., -7.)]);
             }
         }
+        Icon::Fit | Icon::Full => {
+            for x in [-1., 1.] {
+                for y in [-1., 1.] {
+                    line(&[(4. * x, 8. * y), (9. * x, 8. * y), (9. * x, 3. * y)]);
+                }
+            }
+            if matches!(kind, Icon::Fit) {
+                painter.rect_stroke(
+                    Rect::from_center_size(c, vec2(11., 8.)),
+                    0,
+                    pen,
+                    StrokeKind::Inside,
+                );
+            }
+        }
+        Icon::New => {
+            line(&[
+                (-7., -8.),
+                (3., -8.),
+                (7., -4.),
+                (7., 8.),
+                (-7., 8.),
+                (-7., -8.),
+            ]);
+            line(&[(-4., 1.), (4., 1.)]);
+            line(&[(0., -3.), (0., 5.)]);
+        }
+        Icon::Folder => line(&[
+            (-8., -6.),
+            (-2., -6.),
+            (0., -3.),
+            (8., -3.),
+            (8., 7.),
+            (-8., 7.),
+            (-8., -6.),
+        ]),
+        Icon::Clip => {
+            line(&[(6., -7.), (6., 1.), (-4., 1.), (0., -3.)]);
+            line(&[(-4., 1.), (0., 5.)]);
+            line(&[(-8., 8.), (8., 8.)]);
+        }
+        Icon::Mask => {
+            painter.rect_stroke(
+                Rect::from_center_size(c, vec2(17., 14.)),
+                1,
+                pen,
+                StrokeKind::Inside,
+            );
+            painter.circle_filled(c, 4., color);
+        }
+        Icon::Duplicate => {
+            line(&[(-4., 4.), (-8., 4.), (-8., -8.), (4., -8.), (4., -4.)]);
+            line(&[(-3., -3.), (8., -3.), (8., 9.), (-3., 9.), (-3., -3.)]);
+        }
+        Icon::Trash => {
+            line(&[(-8., -5.), (8., -5.)]);
+            line(&[(-3., -5.), (-3., -8.), (3., -8.), (3., -5.)]);
+            line(&[(-6., -5.), (-5., 8.), (5., 8.), (6., -5.)]);
+            for x in [-2., 2.] {
+                line(&[(x, -2.), (x, 5.)]);
+            }
+        }
         Icon::Undo | Icon::Redo => {
             let k = if matches!(kind, Icon::Undo) { 1. } else { -1. };
             line(&[
@@ -105,17 +185,6 @@ impl Doc {
             ui.spacing_mut().button_padding.y = 1.;
         }
         ui.spacing_mut().item_spacing.y = if compact { 1. } else { 3. };
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.;
-            let add = ui.menu_button("＋ 追加", |ui| self.layer_add_menu(ui));
-            #[cfg(feature = "replay")]
-            replay::mark("layer-add-menu", &add.response);
-            add.response.on_hover_text("レイヤーを追加");
-            ui.menu_button("…", |ui| self.layer_actions(ui))
-                .response
-                .on_hover_text("選んだレイヤーの操作");
-            self.reattach_button(ui);
-        });
         let i = self.selected_index();
         let l = &self.editor.project().layers()[i];
         let opacity = l.uid().at("opacity");
@@ -134,17 +203,13 @@ impl Doc {
         {
             alpha = value.round() as u8;
         }
-        let name = &self.editor.project().layers()[i].name;
-        if objects.is_empty() {
-            ui.label("レイヤーの不透明度").on_hover_text(name);
-        }
         let changed = ui
             .horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.;
-                if !objects.is_empty() {
-                    ui.label("層の不透明度").on_hover_text(name);
-                }
-                ui.spacing_mut().slider_width = (ui.available_width() - 55.).clamp(32., 160.);
+                self.layer_mix(ui);
+                ui.label(RichText::new("不透明度").size(11.))
+                    .accessible_name("レイヤーの不透明度");
+                ui.spacing_mut().slider_width = (ui.available_width() - 45.).clamp(16., 160.);
                 percent_slider(ui, &mut alpha, None, "レイヤーの不透明度")
             })
             .inner;
@@ -162,15 +227,18 @@ impl Doc {
             self.cancelled = false;
             self.commit_opacity();
         }
-        nodes::button(self, ui, opacity);
         ui.spacing_mut().item_spacing.y = 0.;
         ui.spacing_mut().scroll.dormant_handle_opacity = 0.85;
         ui.spacing_mut().scroll.floating_width = 4.;
-        let row_h = if compact { 28. } else { 37. };
-        let mut rows = ScrollArea::vertical().id_salt("rows").animated(false);
-        if !objects.is_empty() && ui.available_height() >= row_h {
-            rows = rows.max_height((ui.available_height() / row_h).floor() * row_h);
-        }
+        let row_h = 28.;
+        let height = (ui.available_height() - 28.).max(1.);
+        let rows = ScrollArea::vertical()
+            .id_salt("rows")
+            .animated(false)
+            .auto_shrink([false, false])
+            .min_scrolled_height(0.)
+            .max_height(height);
+        let viewport = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height));
         let _rows = rows.show(ui, |ui| {
             let n = self.editor.project().layers().len();
             let top = ui.cursor().top();
@@ -279,8 +347,19 @@ impl Doc {
                         painter.line_segment([c, corner], edge);
                     }
                 } else if let Some(image) = self.thumbs.images.get(&l.id) {
-                    // 透明な所に中間色を敷き、白い光も黒い線も見分けられるようにする。
-                    painter.rect_filled(thumb, 1, Color32::from_gray(112));
+                    for y in 0..(thumb.height() / 4.).ceil() as i32 {
+                        for x in 0..(thumb.width() / 4.).ceil() as i32 {
+                            let cell = Rect::from_min_size(
+                                thumb.min + vec2(x as f32, y as f32) * 4.,
+                                Vec2::splat(4.),
+                            );
+                            painter.rect_filled(
+                                cell.intersect(thumb),
+                                0,
+                                Color32::from_gray(if (x + y) % 2 == 0 { 154 } else { 213 }),
+                            );
+                        }
+                    }
                     painter.image(
                         image.id(),
                         thumb,
@@ -334,7 +413,7 @@ impl Doc {
                             replay::mark("row", &hit);
                         }
                     }
-                    if selected {
+                    if hit.secondary_clicked() || (selected && context.is_none()) {
                         context = Some(hit.clone());
                     }
                     if (hit.double_clicked() || hit.triple_clicked())
@@ -344,7 +423,7 @@ impl Doc {
                     {
                         select = Some(l.id);
                         rename = Some(l.name.clone());
-                    } else if hit.clicked() {
+                    } else if hit.clicked() || hit.secondary_clicked() {
                         select = Some(l.id);
                     }
                     if hit.drag_started() {
@@ -406,7 +485,7 @@ impl Doc {
                 && src < n
                 && let Some(pos) = ui.input(|i| i.pointer.interact_pos())
             {
-                let clip = ui.clip_rect();
+                let clip = ui.clip_rect().intersect(viewport);
                 if clip.height() < 3. {
                     self.drag_layer = None;
                     return;
@@ -426,16 +505,17 @@ impl Doc {
                 ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
                 if ui.input(|i| i.pointer.primary_released()) {
                     self.drag_layer = None;
-                    if clip.expand(4.).contains(pos) && pos.y <= boundaries[n] + 4. && src != dest {
+                    if clip.expand(4.).contains(pos) && src != dest {
                         select = Some(self.editor.project().layers()[src].id);
                         edit = Some(Edit::Move(dest));
                     }
                 } else if !ui.input(|i| i.pointer.primary_down()) {
                     self.drag_layer = None;
                 } else {
-                    let dy = if pos.y < clip.top() + 19. {
+                    let edge = row_h.min(clip.height() * 0.5);
+                    let dy = if pos.y < clip.top() + edge {
                         10.
-                    } else if pos.y > clip.bottom() - 19. {
+                    } else if pos.y > clip.bottom() - edge {
                         -10.
                     } else {
                         0.
@@ -450,9 +530,6 @@ impl Doc {
                 }
             }
 
-            if let Some(hit) = context {
-                hit.context_menu(|ui| self.layer_actions(ui));
-            }
             if let Some((id, fixed)) = lock {
                 self.apply_ops(vec![theo_core::Op::Set(
                     id.at("fixed"),
@@ -480,7 +557,11 @@ impl Doc {
                     .then_some("scene");
                 }
             }
+            if let Some(hit) = context {
+                hit.context_menu(|ui| self.layer_actions(ui));
+            }
             if let Some(name) = rename {
+                self.rename_target = self.editor.project().workspace.selected;
                 self.rename = name;
                 self.renaming = true;
                 self.focus_name = true;
@@ -489,6 +570,37 @@ impl Doc {
             if let Some(action) = edit {
                 self.edit(action);
             }
+        });
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 1.;
+            ui.spacing_mut().button_padding.x = 1.;
+            if icon(ui, Icon::New, "新しい層", true).clicked() {
+                self.new_paint_layer(false);
+            }
+            let add = ui
+                .small_button("▼")
+                .accessible_name("新しい層の種類")
+                .on_hover_text("新しい層の種類");
+            #[cfg(feature = "replay")]
+            replay::mark("layer-add-menu", &add);
+            Popup::menu(&add)
+                .id(Id::unique("layer-types"))
+                .show(|ui| self.layer_add_menu(ui));
+            for (kind, action) in [
+                (Icon::Folder, drawing::LayerAction::Folder),
+                (Icon::Clip, drawing::LayerAction::Clip),
+                (Icon::Mask, drawing::LayerAction::Mask),
+            ] {
+                let enabled = self.layer_enabled(action);
+                if icon(ui, kind, self.layer_action_name(action), enabled).clicked() && enabled {
+                    self.run_layer_action(action);
+                }
+            }
+            self.layer_shortcuts(ui);
+            let more = ui.small_button("…").on_hover_text("選んだレイヤーの操作");
+            Popup::menu(&more)
+                .id(Id::unique("layer-more"))
+                .show(|ui| self.layer_actions(ui));
         });
         #[cfg(test)]
         {

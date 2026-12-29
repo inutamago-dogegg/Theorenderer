@@ -1,6 +1,7 @@
 use super::*;
 use std::io;
 mod job;
+mod picture;
 use job::Job;
 use theo_core::{Op, Value};
 
@@ -93,13 +94,13 @@ fn display_location(path: &std::path::Path) -> String {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 enum Kind {
     Still,
     Sequence,
     Movie,
 }
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 struct Options {
     kind: Kind,
     start: f64,
@@ -133,288 +134,136 @@ impl Options {
 #[derive(Default)]
 pub(super) struct PanelState {
     pub open: bool,
+    #[cfg(test)]
+    pub(super) bounds: Option<Rect>,
     options: Option<Options>,
     media: MediaLengths,
     location: PathBuf,
     picker: Picker,
     job: Option<Job>,
     notice: String,
+    output_error: String,
     loose: Option<(bool, Vec<(String, u64)>)>,
     preview: AssetPreview,
+    picture: picture::Picture,
+    cleanup: bool,
+    focus_location: bool,
 }
 impl PanelState {
+    pub(super) fn cleanup(&mut self) {
+        self.cleanup = true;
+    }
     pub fn label(&self) -> &'static str {
         match self.job.as_ref().map(|j| &j.result) {
             Some(None) => "書き出し中",
             Some(Some(Err(_))) => "書き出し中断",
-            Some(Some(Ok(()))) => "書き出し完了",
+            Some(Some(Ok(_))) => "書き出し完了",
             None => "書き出す",
         }
+    }
+    pub(super) fn settings_open(&self) -> bool {
+        self.open && !self.job.as_ref().is_some_and(|j| j.result.is_none())
     }
     fn progress(&mut self, ui: &mut Ui) {
         let Some(job) = &mut self.job else { return };
         match &job.result {
             None => {
                 let (n, encoding) = job.status();
-                let verb = if encoding {
-                    "動画に変換中"
-                } else {
-                    "書き出し中"
-                };
-                ui.strong(format!(
-                    "{verb}　{n} / {} 枚　残り {} 枚",
-                    job.total,
-                    job.total - n
-                ));
-                ui.add(ProgressBar::new(n as f32 / job.total as f32));
-                if ui.button("取りやめる").clicked() {
-                    job.cancel()
-                }
-            }
-            Some(Ok(())) => {}
-            Some(Err(e)) => {
-                ui.label(if e.kind() == io::ErrorKind::Interrupted {
-                    e.to_string()
-                } else {
-                    format!(
-                        "書き出しが止まりました。{}",
-                        match e.kind() {
-                            io::ErrorKind::AlreadyExists =>
-                                "同名のファイルを別の場所に移してください。".into(),
-                            io::ErrorKind::InvalidData => e.to_string(),
-                            _ => reason(e),
-                        }
-                    )
+                let completed = u64::from(n) + if encoding { u64::from(job.total) } else { 0 };
+                let total = u64::from(job.total) * if job.movie { 2 } else { 1 };
+                let fraction = completed as f32 / total as f32;
+                ui.horizontal(|ui| {
+                    ui.add(
+                        ProgressBar::new(fraction)
+                            .desired_width((ui.available_width() - 128.).max(32.))
+                            .fill(DARK),
+                    );
+                    ui.label(format!("{completed} / {total}"));
+                    if ui.button("中止").clicked() {
+                        job.cancel()
+                    }
                 });
-                ui.label("開始時の絵と設定で再開　作品を閉じるか、次の書き出しを始めるまで");
+                return;
+            }
+            Some(Ok(saved)) => {
+                let file = if job.movie {
+                    "作品.mp4"
+                } else {
+                    "000000.png"
+                };
+                ui.horizontal(|ui| {
+                    ui.add_sized(
+                        [(ui.available_width() - 135.).max(24.), 24.],
+                        Label::new(file).truncate(),
+                    )
+                    .on_hover_text(file);
+                    if ui.button("見る").clicked() {
+                        let path = saved.clone().unwrap_or_else(|| job.dir.join(file));
+                        const FAILURE: &str =
+                            "ファイルを開けません。既定のアプリを確認してください。";
+                        self.output_error = if !path.is_file() {
+                            "書き出したファイルが見つかりません。".into()
+                        } else if crate::launch::launch(&path, FAILURE).is_err() {
+                            FAILURE.into()
+                        } else {
+                            String::new()
+                        };
+                    }
+                    if ui.button("フォルダを開く").clicked() {
+                        let cmd = if cfg!(windows) {
+                            "explorer.exe"
+                        } else if cfg!(target_os = "macos") {
+                            "open"
+                        } else {
+                            "xdg-open"
+                        };
+                        if let Err(e) = std::process::Command::new(cmd).arg(&job.dir).spawn() {
+                            self.output_error = format!("保存先を開けません。{}", reason(&e));
+                        }
+                    }
+                });
+            }
+            Some(Err(e)) => {
+                if e.kind() == io::ErrorKind::Interrupted {
+                    ui.label("書き出しを中断しました");
+                } else {
+                    ui.colored_label(
+                        RED,
+                        match e.kind() {
+                            io::ErrorKind::AlreadyExists => {
+                                "同名のファイルを別の場所に移してください。".into()
+                            }
+                            io::ErrorKind::InvalidData => e.to_string(),
+                            _ => format!("書き出せません。{}", reason(e)),
+                        },
+                    );
+                }
                 if ui.button("続きから書き出す").clicked() {
                     job.resume()
                 }
-            }
-        }
-        ui.add(Label::new(display_location(&job.dir)).wrap());
-        if ui.button("保存先を開く").clicked() {
-            let cmd = if cfg!(windows) {
-                "explorer.exe"
-            } else if cfg!(target_os = "macos") {
-                "open"
-            } else {
-                "xdg-open"
-            };
-            if let Err(e) = std::process::Command::new(cmd).arg(&job.dir).spawn() {
-                self.notice = reason(&e)
             }
         }
         ui.separator();
     }
 }
 
-pub(super) fn show(d: &mut Doc, ctx: &Context) -> bool {
-    let state = &mut d.export;
-    if let Some(job) = &mut state.job {
-        job.poll();
-        if job.result.is_none() {
-            ctx.request_repaint_after(Duration::from_millis(120))
-        }
-    }
-    if let Some((_, answer)) = state.picker.poll() {
-        match answer {
-            Ok(Some(path)) => state.location = path,
-            Err(e) => state.notice = e,
-            Ok(None) => (),
-        }
-    }
-    if state.picker.busy() {
-        ctx.request_repaint_after(Duration::from_millis(120))
-    }
-    if !state.open {
-        state.media.known.retain(|_, len| len.is_some());
-        return false;
-    }
-    let mut open = true;
-    let mut copy = false;
-    let mut state = std::mem::take(&mut d.export);
-    let p = d.displayed();
-    let addr = p.selected_stage().at("exportRange");
-    let mut change = None;
-    if state.location.as_os_str().is_empty() {
-        state.location = d.path.join("書き出し")
-    }
-    Window::new("書き出し")
-        .open(&mut open)
-        .default_pos(pos2((ctx.content_rect().right() - 400.).max(0.), 54.))
-        .default_width(380.)
-        .default_height((ctx.content_rect().height() - 64.).clamp(200., 560.))
-        .vscroll(true)
-        .show(ctx, |ui| {
-            state.progress(ui);
-            let busy = state.job.as_ref().is_some_and(|j| j.result.is_none());
-            if busy {
-                if !state.notice.is_empty() {
-                    ui.label(&state.notice);
-                }
-                return;
-            }
-            ui.scope(|ui| {
-                let opt = state.options.get_or_insert_with(|| Options {
-                    kind: Kind::Still,
-                    start: 0.,
-                    end: motion::duration(p),
-                    fps: p
-                        .fps
-                        .map_or(30, |v| v.seconds().round() as u32)
-                        .clamp(1, 120),
-                    size: p.size(),
-                    white: p.white,
-                });
-                ui.horizontal_wrapped(|ui| {
-                    ui.selectable_value(&mut opt.kind, Kind::Still, "今の一枚（PNG）");
-                    ui.selectable_value(&mut opt.kind, Kind::Sequence, "連番（PNG）");
-                    ui.selectable_value(&mut opt.kind, Kind::Movie, "動画（MP4）");
-                });
-                if opt.kind == Kind::Still {
-                    ui.label(format!("今の位置　{:.3} 秒", p.workspace.time));
-                } else {
-                    let saved = match p.read_value(&addr) {
-                        Ok(Value::Vec2(range)) => Some(range),
-                        _ => None,
-                    };
-                    let Some((media, missing)) = state.media.end(p, ctx) else {
-                        ui.label("動画の長さを調べています。");
-                        return;
-                    };
-                    let end = motion::picture_end(p).max(media);
-                    [opt.start, opt.end] = saved.unwrap_or([0., end]);
-                    let before = [opt.start, opt.end];
-                    let mut dragging = false;
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("始まり");
-                        let response = ui.add(
-                            DragValue::new(&mut opt.start)
-                                .speed(0.01)
-                                .clamp_existing_to_range(false)
-                                .range(0.0..=86400.)
-                                .suffix(" 秒"),
-                        );
-                        dragging |= response.dragged();
-                        ui.ctx().accesskit_node_builder(response.id, |n| {
-                            n.set_label("書き出しの始まり")
-                        });
-                        ui.label("終わり");
-                        let response = ui.add(
-                            DragValue::new(&mut opt.end)
-                                .speed(0.01)
-                                .clamp_existing_to_range(false)
-                                .range(0.0..=86400.)
-                                .suffix(" 秒"),
-                        );
-                        dragging |= response.dragged();
-                        ui.ctx().accesskit_node_builder(response.id, |n| {
-                            n.set_label("書き出しの終わり")
-                        });
-                        let fps =
-                            ui.add(DragValue::new(&mut opt.fps).range(1..=120).suffix(" 枚/秒"));
-                        ui.ctx()
-                            .accesskit_node_builder(fps.id, |n| n.set_label("1秒あたりの枚数"));
-                    });
-                    if missing {
-                        ui.label("資料の長さを読み取れません。");
-                    }
-                    if saved.is_some() && opt.end + 1e-9 < end {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.strong(format!(
-                                "作品は{}秒まであります",
-                                (end * 1000.).round() / 1000.
-                            ));
-                            if ui.button("作品の終わりに合わせる").clicked() {
-                                opt.end = end;
-                            }
-                        });
-                    }
-                    if before != [opt.start, opt.end] {
-                        change = Some((
-                            Op::Set(addr.clone(), Value::Vec2([opt.start, opt.end])),
-                            dragging,
-                        ));
-                    }
-                    if let Ok(n) = opt.count() {
-                        ui.label(format!("終わりの時刻を含めず {n} 枚"));
-                    }
-                }
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("大きさ");
-                    let width = ui.add(DragValue::new(&mut opt.size.0).range(1..=8192));
-                    ui.ctx()
-                        .accesskit_node_builder(width.id, |n| n.set_label("書き出しの幅"));
-                    ui.label("×");
-                    let height = ui.add(DragValue::new(&mut opt.size.1).range(1..=8192));
-                    ui.ctx()
-                        .accesskit_node_builder(height.id, |n| n.set_label("書き出しの高さ"));
-                    if ui.button("原寸").clicked() {
-                        opt.size = p.size()
-                    }
-                });
-                if opt.kind == Kind::Movie {
-                    ui.label("動画の背景　白");
-                    if ui.button("透過連番に切り替える").clicked() {
-                        opt.kind = Kind::Sequence;
-                        opt.white = false;
-                    }
-                } else {
-                    ui.horizontal(|ui| {
-                        ui.label("背景");
-                        ui.selectable_value(&mut opt.white, false, "透明");
-                        ui.selectable_value(&mut opt.white, true, "白");
-                    });
-                }
-                ui.separator();
-                ui.strong(if state.job.is_some() {
-                    "次の保存先"
-                } else {
-                    "保存先"
-                });
-                ui.add(Label::new(display_location(&state.location)).wrap());
-                if ui.button("保存先を変える…").clicked() {
-                    state.picker.start(Purpose::Open, state.location.clone())
-                }
-                match opt.count() {
-                    Err(e) => {
-                        ui.label(e.to_string());
-                    }
-                    Ok(_) => {
-                        if ui
-                            .button(match opt.kind {
-                                Kind::Still => "一枚を書き出す",
-                                Kind::Sequence => "連番を書き出す",
-                                Kind::Movie => "動画を書き出す",
-                            })
-                            .clicked()
-                        {
-                            let mut settings = *opt;
-                            if settings.kind == Kind::Still {
-                                settings.start = p.workspace.time
-                            }
-                            if settings.kind == Kind::Movie {
-                                settings.white = true
-                            }
-                            match Job::start(p.clone(), settings, &state.location) {
-                                Ok(j) => {
-                                    state.job = Some(j);
-                                    state.notice.clear();
-                                    ctx.request_repaint();
-                                }
-                                Err(e) => state.notice = reason(&e),
-                            }
-                        }
-                    }
-                }
-            });
-            ui.separator();
-            ui.add_enabled_ui(!d.saving() && !d.waiting() && d.jobs.is_empty(), |ui| {
-                if ui.button("素材ごと別の場所にコピー…").clicked() {
-                    copy = true
-                }
-                ui.collapsing("使っていない素材を片付ける", |ui| {
+fn row(ui: &mut Ui, label: &str, values: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        ui.label(label);
+        ui.with_layout(Layout::right_to_left(Align::Center), values);
+    });
+}
+
+pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
+    if d.export.cleanup {
+        let mut open = true;
+        Window::new("使っていない素材を片付ける")
+            .open(&mut open)
+            .vscroll(true)
+            .show(ctx, |ui| {
+                let enabled = !d.saving() && !d.waiting() && d.jobs.is_empty();
+                let state = &mut d.export;
+                ui.add_enabled_ui(enabled, |ui| {
                     for (restore, label) in [
                         (false, "使っていない素材を見る"),
                         (true, "退避した素材を見る"),
@@ -478,11 +327,294 @@ pub(super) fn show(d: &mut Doc, ctx: &Context) -> bool {
                         }
                     }
                 });
+                if !state.notice.is_empty() {
+                    ui.label(&state.notice);
+                }
             });
-            if !state.notice.is_empty() {
-                ui.label(&state.notice);
+        d.export.cleanup = open;
+    }
+    let state = &mut d.export;
+    if let Some(job) = &mut state.job {
+        job.poll();
+        if job.result.is_none() {
+            ctx.request_repaint_after(Duration::from_millis(120))
+        }
+    }
+    if let Some((_, answer)) = state.picker.poll() {
+        match answer {
+            Ok(Some(path)) => {
+                state.location = path;
+                state.output_error.clear();
+            }
+            Err(e) => {
+                state.output_error = e;
+                state.focus_location = true;
+            }
+            Ok(None) => (),
+        }
+    }
+    if state.picker.busy() {
+        ctx.request_repaint_after(Duration::from_millis(120))
+    }
+    if !state.open {
+        state.picture = Default::default();
+        state.media.known.retain(|_, len| len.is_some());
+        return;
+    }
+    let panel_width = (ctx.content_rect().right() - d.rect.right() - 26.).clamp(140., 298.);
+    if !state.settings_open() {
+        state.picture = Default::default();
+        Area::new(Id::unique("export-progress"))
+            .anchor(Align2::RIGHT_TOP, vec2(-2., 48.))
+            .show(ctx, |ui| {
+                Frame::window(ui.style()).show(ui, |ui| {
+                    flat_controls(ui);
+                    ui.set_width(panel_width);
+                    state.progress(ui);
+                });
+            });
+        return;
+    }
+    let mut open = true;
+
+    let mut state = std::mem::take(&mut d.export);
+    let p = d.displayed();
+    let addr = p.selected_stage().at("exportRange");
+    let mut change = None;
+    let settings_file = config.join(format!("export-{:016x}.json", Id::unique(&d.path).value()));
+    if state.location.as_os_str().is_empty() {
+        state.location = d.path.join("書き出し");
+        if let Some((path, options, folder)) = fs::read(&settings_file)
+            .or_else(|_| fs::read(config.join("export.json")))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<(PathBuf, Options, PathBuf)>(&bytes).ok())
+            && path == d.path
+            && options.count().is_ok()
+        {
+            state.options = Some(options);
+            state.location = folder;
+        }
+    }
+    let _window = Window::new("書き出し")
+        .open(&mut open)
+        .anchor(Align2::RIGHT_TOP, vec2(-2., 48.))
+        .resizable(false)
+        .collapsible(false)
+        .fixed_size(vec2(
+            panel_width,
+            (ctx.content_rect().height() - 100.).min(580.),
+        ))
+        .vscroll(true)
+        .show(ctx, |ui| {
+            flat_controls(ui);
+            ui.set_width(panel_width);
+            ui.spacing_mut().item_spacing.x = 3.;
+            ui.spacing_mut().interact_size.x = 30.;
+            ui.spacing_mut().button_padding.x = 2.;
+            if state.job.is_some() {
+                state.progress(ui);
+            }
+            ui.vertical(|ui| {
+                let opt = state.options.get_or_insert_with(|| Options {
+                    kind: Kind::Still,
+                    start: 0.,
+                    end: motion::duration(p),
+                    fps: p
+                        .fps
+                        .map_or(30, |v| v.seconds().round() as u32)
+                        .clamp(1, 120),
+                    size: p.size(),
+                    white: p.white,
+                });
+                ui.horizontal(|ui| {
+                    ui.label("種類");
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.selectable_value(&mut opt.kind, Kind::Movie, "動画");
+                        ui.selectable_value(&mut opt.kind, Kind::Sequence, "連番");
+                        ui.selectable_value(&mut opt.kind, Kind::Still, "一枚");
+                    });
+                });
+                if opt.kind == Kind::Still {
+                    row(ui, "範囲", |ui| {
+                        ui.label(format!("{:.3} 秒", p.workspace.time));
+                    });
+                } else {
+                    let saved = match p.read_value(&addr) {
+                        Ok(Value::Vec2(range)) => Some(range),
+                        _ => None,
+                    };
+                    let Some((media, missing)) = state.media.end(p, ctx) else {
+                        ui.label("動画の長さを調べています。");
+                        return;
+                    };
+                    let end = motion::picture_end(p).max(media);
+                    [opt.start, opt.end] = saved.unwrap_or([0., end]);
+                    let before = [opt.start, opt.end];
+                    let mut dragging = false;
+                    row(ui, "始まり", |ui| {
+                        let response = ui.add(
+                            DragValue::new(&mut opt.start)
+                                .speed(0.01)
+                                .clamp_existing_to_range(false)
+                                .range(0.0..=86400.)
+                                .suffix(" 秒"),
+                        );
+                        dragging |= response.dragged();
+                        ui.ctx().accesskit_node_builder(response.id, |n| {
+                            n.set_label("書き出しの始まり")
+                        });
+                    });
+                    row(ui, "終わり", |ui| {
+                        let response = ui.add(
+                            DragValue::new(&mut opt.end)
+                                .speed(0.01)
+                                .clamp_existing_to_range(false)
+                                .range(0.0..=86400.)
+                                .suffix(" 秒"),
+                        );
+                        dragging |= response.dragged();
+                        ui.ctx().accesskit_node_builder(response.id, |n| {
+                            n.set_label("書き出しの終わり")
+                        });
+                    });
+                    row(ui, "範囲", |ui| {
+                        if let Ok(n) = opt.count() {
+                            ui.label(format!("{n} 枚"));
+                        }
+                        let fps =
+                            ui.add(DragValue::new(&mut opt.fps).range(1..=120).suffix(" 枚/秒"));
+                        ui.ctx()
+                            .accesskit_node_builder(fps.id, |n| n.set_label("1秒あたりの枚数"));
+                    });
+                    if missing {
+                        ui.label("資料の長さを読み取れません。");
+                    }
+                    if saved.is_some() && opt.end + 1e-9 < end {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.strong(format!(
+                                "作品は{}秒まであります",
+                                (end * 1000.).round() / 1000.
+                            ));
+                            if ui.button("作品の終わりに合わせる").clicked() {
+                                opt.end = end;
+                            }
+                        });
+                    }
+                    if before != [opt.start, opt.end] {
+                        change = Some((
+                            Op::Set(addr.clone(), Value::Vec2([opt.start, opt.end])),
+                            dragging,
+                        ));
+                    }
+                }
+                row(ui, "大きさ", |ui| {
+                    if ui.button("原寸").clicked() {
+                        opt.size = p.size();
+                    }
+                    let height = ui.add(DragValue::new(&mut opt.size.1).range(1..=8192));
+                    ui.ctx()
+                        .accesskit_node_builder(height.id, |n| n.set_label("書き出しの高さ"));
+                    ui.label("×");
+                    let width = ui.add(DragValue::new(&mut opt.size.0).range(1..=8192));
+                    ui.ctx()
+                        .accesskit_node_builder(width.id, |n| n.set_label("書き出しの幅"));
+                });
+                row(ui, "背景", |ui| {
+                    let movie = opt.kind == Kind::Movie;
+                    let mut white = movie || opt.white;
+                    ui.selectable_value(&mut white, true, "白");
+                    ui.add_enabled_ui(!movie, |ui| {
+                        ui.selectable_value(&mut white, false, "透明");
+                    });
+                    if !movie {
+                        opt.white = white;
+                    }
+                });
+                ui.separator();
+                let field = ui
+                    .horizontal(|ui| {
+                        ui.label("保存先");
+                        let location = display_location(&state.location);
+                        let r = ui
+                            .add_sized(
+                                [(ui.available_width() - 42.).max(32.), 28.],
+                                Button::new(RichText::new(&location).color(DARK))
+                                    .truncate()
+                                    .fill(PAPER)
+                                    .stroke(Stroke::new(
+                                        1.,
+                                        if state.output_error.is_empty() {
+                                            Color32::GRAY
+                                        } else {
+                                            RED
+                                        },
+                                    )),
+                            )
+                            .on_hover_text(location);
+                        let folder = creation::folder_button(ui, "保存先を変更");
+                        if r.clicked() || folder.clicked() {
+                            state.picker.start(Purpose::Open, state.location.clone());
+                        }
+                        r
+                    })
+                    .inner;
+                if std::mem::take(&mut state.focus_location) {
+                    field.request_focus();
+                }
+                if !state.output_error.is_empty() {
+                    ui.colored_label(RED, &state.output_error);
+                }
+                match opt.count() {
+                    Err(e) => {
+                        ui.colored_label(RED, e.to_string());
+                    }
+                    Ok(_) => {
+                        if ui
+                            .horizontal(|ui| {
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    primary(ui, "書き出す").clicked()
+                                })
+                                .inner
+                            })
+                            .inner
+                        {
+                            let mut settings = *opt;
+                            if settings.kind == Kind::Still {
+                                settings.start = p.workspace.time
+                            }
+                            if settings.kind == Kind::Movie {
+                                settings.white = true
+                            }
+                            match Job::start(p.clone(), settings, &state.location) {
+                                Ok(j) => {
+                                    state.job = Some(j);
+                                    if let Ok(bytes) =
+                                        serde_json::to_vec(&(&d.path, *opt, &state.location))
+                                    {
+                                        let _ = fs::create_dir_all(config)
+                                            .and_then(|_| fs::write(&settings_file, bytes));
+                                    }
+                                    state.output_error.clear();
+                                    ctx.request_repaint();
+                                }
+                                Err(e) => {
+                                    field.request_focus();
+                                    ctx.request_repaint();
+                                    state.output_error = format!("書き出せません。{}", reason(&e))
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+            if let Some(opt) = state.options {
+                state.picture.show(ui, p, d.revision, opt);
             }
         });
+    #[cfg(test)]
+    {
+        state.bounds = _window.map(|w| w.response.rect);
+    }
     if let Some((op, dragging)) = change {
         if dragging {
             d.preview_ops(vec![op])
@@ -492,7 +624,6 @@ pub(super) fn show(d: &mut Doc, ctx: &Context) -> bool {
     }
     state.open = open;
     d.export = state;
-    copy
 }
 
 #[derive(Default)]
@@ -544,6 +675,9 @@ impl AssetPreview {
 
 #[cfg(test)]
 impl PanelState {
+    pub(super) fn picture_ready(&self) -> bool {
+        self.picture.texture.is_some()
+    }
     // 完了済みのジョブで進行中と中断時の表示だけを撮る。
     pub(super) fn pose_for_capture(&mut self, interrupted: bool) {
         let job = self.job.as_mut().unwrap();

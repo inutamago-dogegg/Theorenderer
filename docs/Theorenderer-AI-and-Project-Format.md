@@ -181,7 +181,7 @@ D17とD18を一つの切替メニューにまとめる。確認の省略と編�
 
 1. JSONには生成グラフ、入出力、関数参照、公開値、乱数種、個別補正を保存。生成結果は再計算できるキャッシュとして扱う。
 2. 補正は生成元IDと要素の安定キーに結び付ける。本数変更で対応が失われた場合は未解決として残し、別の街灯へ勝手に移さない。
-3. 試作は配置、属性計算、関数ノード、個別補正を一つの例で通し、その後に形状編集や階層生成を拡張する。関数の言語と実行方式は未決定。
+3. 試作は配置、属性計算、関数ノード、個別補正を一つの例で通し、その後に形状編集や階層生成を拡張する。手書きの関数は[HLSLの試し描き](Theorenderer-Hand-HLSL.md)を参照。
 
 ## 5　試作で検証すること
 
@@ -212,3 +212,9 @@ D17とD18を一つの切替メニューにまとめる。確認の省略と編�
 12. [Qt｜QML Property Binding](https://doc.qt.io/qt-6/qtqml-syntax-propertybinding.html)
 13. [Blender｜Drivers](https://docs.blender.org/manual/en/4.2/animation/drivers/drivers_panel.html)
 14. [After Effects｜Expression Controls](https://helpx.adobe.com/after-effects/desktop/work-with-expressions/expression-controls/expression-controls.html)
+
+### 動く面への加筆（26）
+
+面に描いた線（Paint の faceLines）またはGLBの形の変化の指定（Object の useMorph）を持つ作品は、作品目録を第3版で保存する。第2版までを読むアプリは更新を案内し、開かない。指定のない作品は従来どおり第2版で保存する。既存の投影と目印を自動変換しない。
+
+faceLines はひと筆ごとに点数と幅、色と保留状態を持つ。各点は三角形の番号、面からの距離、三角形内の二つの重み、付け直し用の物体座標を持つ。描き足しと付け直しは通常の編集履歴から取り消せる。
