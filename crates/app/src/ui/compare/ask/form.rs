@@ -167,7 +167,6 @@ impl Preview {
             *self = Self::default();
         }
         if !allowed {
-            ui.weak("送る内容　文のみ");
             return;
         }
         let mut just_loaded = false;
@@ -337,7 +336,6 @@ impl Ask {
         }
         if self.job.is_some() {
             ui.horizontal_wrapped(|ui| self.progress(ui));
-            ui.strong("頼んだこと");
             ui.label(&self.words);
             return;
         }
@@ -527,6 +525,14 @@ impl Ask {
         let input = ui
             .add(
                 TextEdit::multiline(&mut self.words)
+                    .id(Id::unique("ask-words"))
+                    .background_color(Color32::WHITE)
+                    .frame(
+                        Frame::new()
+                            .fill(Color32::WHITE)
+                            .stroke(Stroke::new(1., Color32::GRAY))
+                            .inner_margin(6),
+                    )
                     .hint_text(question)
                     .desired_rows(3)
                     .desired_width(f32::INFINITY),
@@ -534,8 +540,29 @@ impl Ask {
             .accessible_name(question);
         #[cfg(feature = "replay")]
         crate::ui::replay::mark("依頼文", &input);
-        #[cfg(not(feature = "replay"))]
-        let _ = input;
+        if !self.input_focused {
+            self.input_focused = true;
+            input.request_focus();
+        }
+        let missing =
+            selection.is_empty() || (d.screen_id() == "scene" && d.state.selection.is_empty());
+        let enabled = (self.whole || !missing)
+            && !self.words.trim().is_empty()
+            && !d.composing
+            && self
+                .draft
+                .as_ref()
+                .is_none_or(|c| !c.draft.included.is_subset(&self.omitted));
+        let send = ui
+            .horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add_enabled_ui(enabled, |ui| primary(ui, "Codex に頼む"))
+                        .inner
+                        .clicked()
+                })
+                .inner
+            })
+            .inner;
         let mut notes = p
             .items(Kind::Note)
             .filter_map(|note| {
@@ -608,9 +635,7 @@ impl Ask {
         } else if self.automatic {
             ui.strong("採用先　本編（自動）");
         }
-        if !self.whole
-            && (selection.is_empty() || (d.screen_id() == "scene" && d.state.selection.is_empty()))
-        {
+        if !self.whole && missing {
             self.picture = Default::default();
             ui.label("変えたい物を選ぶ");
             return;
@@ -750,7 +775,6 @@ impl Ask {
             ui.weak("送る内容　前の会話を含む");
         }
         if self.words.trim().is_empty() || draft.included.is_subset(&self.omitted) {
-            ui.add_enabled(false, Button::new("Codex に頼む"));
             if self.options {
                 ui.add_enabled(false, Button::new("普段の会話に渡す文をコピー"));
             }
@@ -788,7 +812,7 @@ impl Ask {
                 prepared = Some(result);
             });
         }
-        let send = primary(ui, "Codex に頼む").clicked();
+
         let copy = (self.options || !self.message.is_empty())
             && ui.button("普段の会話に渡す文をコピー").clicked();
         if !send && !copy && prepared.is_none() {
@@ -823,7 +847,7 @@ impl Ask {
             self.target = target;
             ui.ctx().copy_text(prompt);
             self.pending.as_mut().unwrap().automatic = false;
-            self.message = "文だけをコピーしました。".into();
+            self.message = "コピーしました。".into();
         }
     }
     fn conflicts(&mut self, d: &mut Doc, ui: &mut Ui) {
@@ -833,13 +857,9 @@ impl Ask {
         }
         for c in &self.report.conflicts {
             let a = &c.address;
-            let value = |v: &Value| describe(serde_json::to_value(v).ok().as_ref(), a);
+            let value = |v: &Value| proposed_text(a, v);
             ui.group(|ui| {
-                ui.strong(format!(
-                    "{}　{}",
-                    name(d.editor.project(), a.0),
-                    fields::lookup(a).map_or("変更", |f| f.label)
-                ));
+                ui.strong(name(d.editor.project(), a.0));
                 if let Some(t) = c.time {
                     ui.label(format!("{:.2} 秒", t.seconds()));
                 }

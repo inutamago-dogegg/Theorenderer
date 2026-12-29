@@ -124,6 +124,8 @@ fn reference_attachment_requires_confirmation_and_can_be_removed() {
     pasted(&mut h);
     key(&mut h, Key::Num2);
     click(&mut h, "AIに頼む");
+    // 入力中の「2」は文章に入る。送るものを選んでから資料へ移る。
+    click(&mut h, "送るものを選ぶ");
     key(&mut h, Key::Num2);
     assert_eq!(doc(&h).screen_id(), "references");
     h.run_steps(5);
@@ -662,6 +664,8 @@ fn references_attachment_png() {
     h.run_steps(5);
     key(&mut h, Key::Num2);
     click(&mut h, "AIに頼む");
+    // 入力中の「2」は文章に入る。送るものを選んでから資料へ移る。
+    click(&mut h, "送るものを選ぶ");
     key(&mut h, Key::Num2);
     assert_eq!(doc(&h).screen_id(), "references");
     h.run_steps(5);
@@ -1612,7 +1616,9 @@ fn references_record_button_is_distinct_from_writing() {
                 })
             })
         };
-        assert_eq!(red(words), writing);
+        assert!(!red(words));
+        let selected = frame.get_pixel((words.left() + 4.) as u32, words.center().y as u32);
+        assert_eq!(selected.0[..3].iter().all(|&v| v < 110), writing);
         assert!(!red(record));
         if writing {
             let fill = frame.get_pixel((record.left() + 4.) as u32, record.center().y as u32);
@@ -2485,7 +2491,7 @@ fn references_song_replay_range_png() {
             .history_thumbnail_ready()
     });
     click(&mut h, "本編と並べる");
-    click(&mut h, "レイヤー1　不透明度　100% → 60%");
+    click(&mut h, "レイヤー1　不透明度 60%");
     wait(&mut h, |a| a.doc.as_ref().unwrap().state.compare.ready());
     click(&mut h, "選んだ所を採る");
     let layer = &doc(&h).editor.project().layers()[0];
@@ -2532,8 +2538,12 @@ fn references_song_replay_range_png() {
         h.hover_at(pos2(2., 2.));
         h.step();
         if size == "narrow" {
+            let title = h.get_by_label("夕暮れ").rect();
+            assert!(title.right() <= h.get_by_label("操作を検索").rect().left());
+            click(&mut h, "夕暮れ");
             let past = h.get_by_label("前の形").rect();
-            assert!(past.right() <= h.get_by_label("操作を検索").rect().left());
+            assert!(past.left() >= 0. && past.right() <= width && past.bottom() <= 690.);
+            key(&mut h, Key::Escape);
         }
         for label in ["曲の波形", "曲を止める", "残す", "浮かんだ画"] {
             let rect = h.get_by_label(label).rect();
@@ -2555,6 +2565,9 @@ fn references_song_replay_range_png() {
     wait(&mut h, |a| {
         !a.doc.as_ref().unwrap().state.references.song_playing()
     });
+    click(&mut h, "夕暮れ");
+    click(&mut h, "前の形");
+    assert_eq!(doc(&h).screen_id(), "past");
 }
 
 #[test]

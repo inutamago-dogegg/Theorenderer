@@ -3,6 +3,9 @@ name = "render"
 version = "0.0.0"
 edition = "2024"
 
+[features]
+replay = ["theo-core/replay"]
+
 [dependencies]
 read-fonts = "0.46"
 egui = { version = "=0.38.1", default-features = false }

@@ -1,4 +1,4 @@
-//! Real eframe event replay. Only observations, input events and viewport commands.
+//! Real eframe input replay. Brush also prepares its own large test documents.
 use super::*;
 use std::{collections::VecDeque, time::Instant};
 pub(super) fn mark(name: &str, r: &Response) {
@@ -73,6 +73,7 @@ fn ready(d: &Doc) -> bool {
     !d.waiting() && !d.needs_write && !d.painting && !d.failed
 }
 pub(super) struct Run {
+    brush: Option<brush::Bench>,
     root: PathBuf,
     phase: String,
     steps: VecDeque<Step>,
@@ -87,6 +88,7 @@ pub(super) struct Run {
     done: bool,
 }
 // Every mark in the landscape goes through the same controls and pointer events.
+pub(super) mod brush;
 pub(super) mod compare;
 mod drawing;
 mod motion;
@@ -117,6 +119,7 @@ impl Run {
         let phase = env::var("REPLAY_PHASE").unwrap();
         let mut steps = vec![Scale(100), Home];
         match phase.as_str() {
+            "brush" => steps.push(Close),
             "scene" => scene::steps(&mut steps),
             "drawing" => drawing::steps(&mut steps),
             "motion" => motion::steps(&mut steps),
@@ -126,6 +129,7 @@ impl Run {
             _ => steps = p0::steps(&phase, steps),
         }
         Some(Self {
+            brush: (phase == "brush").then(brush::Bench::new),
             root,
             phase,
             steps: steps.into(),
@@ -142,6 +146,9 @@ impl Run {
     }
     pub(super) fn input(&mut self, i: &mut RawInput) {
         i.events = self.queue.pop_front().unwrap_or_default();
+        if let Some(b) = &mut self.brush {
+            b.input(i);
+        }
         if let Some(previous) = self.double_time {
             let time = click_time(previous, i.time);
             i.time = Some(time);
@@ -249,7 +256,7 @@ impl Run {
         fs::write(self.path("matched"), frame.len().to_string()).unwrap();
         Some(())
     }
-    pub(super) fn tick(&mut self, s: &Studio, c: &Context) {
+    pub(super) fn tick(&mut self, s: &mut Studio, c: &Context) {
         c.request_repaint_after(Duration::from_millis(15));
         if s.quit && self.steps.is_empty() {
             fs::write(self.path("close"), "").unwrap();
@@ -266,6 +273,16 @@ impl Run {
         let Some(&step) = self.steps.front() else {
             return;
         };
+        if matches!(step, Close)
+            && let Some(b) = &mut self.brush
+        {
+            c.request_repaint();
+            if !b.tick(s, c, &self.root) {
+                return;
+            }
+            self.brush = None;
+            self.start = Instant::now();
+        }
         if self.start.elapsed() > Duration::from_secs(60) {
             panic!(
                 "timeout {step:?} {} {:?}",

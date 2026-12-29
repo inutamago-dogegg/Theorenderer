@@ -136,10 +136,52 @@ fn camera(id: Obj, s: Obj) -> Item {
         .with("position.z", Value::Number(6.))
 }
 fn insert(d: &mut Doc, item: Item, replace: Option<Obj>) {
-    insert_with(d, item, replace, vec![])
+    insert_with(d, item, replace, vec![], false)
 }
 pub(super) fn insert_generated(d: &mut Doc, item: Item, ops: Vec<Op>) {
-    insert_with(d, item, None, ops)
+    insert_with(d, item, None, ops, false)
+}
+fn primitive(d: &mut Doc, label: &str, shape: &str, replace: Option<Obj>) {
+    let p = d.editor.project();
+    let item = Item::new(p.next_id(Kind::Object), Some(p.selected_stage()))
+        .with("name", Value::Text(label.into()))
+        .with("shape", Value::Choice(shape.into()));
+    insert_with(d, item, replace, vec![], true);
+}
+
+fn initial_surface(p: &Project, id: Obj, ops: &mut Vec<Op>) {
+    let stage = p.selected_stage();
+    let mat = p.next_id(Kind::Material);
+    ops.extend(look::assign(p, &[id], None));
+    ops.push(Op::Set(
+        mat.at("color"),
+        Value::Color([0.32, 0.32, 0.32, 1.]),
+    ));
+    ops.push(Op::Set(mat.at("roughness"), Value::Number(0.78)));
+
+    // 光は舞台全体に届くので、置いてある物や設定済みの光を変えない。
+    if p.item(stage).ok().and_then(|s| s.link("sky")).is_some()
+        || [Kind::Object, Kind::Light, Kind::Sky]
+            .into_iter()
+            .any(|kind| p.items(kind).any(|i| i.stage == Some(stage)))
+    {
+        return;
+    }
+    let sky = p.next_id(Kind::Sky);
+    ops.push(Op::Create(
+        Item::new(sky, Some(stage))
+            .with("name", Value::Text("空".into()))
+            .with("ambient", Value::Color([0.24, 0.24, 0.24, 1.])),
+    ));
+    ops.push(Op::Set(stage.at("sky"), Value::Ref(Some(sky))));
+    ops.push(Op::Create(
+        Item::new(p.next_id(Kind::Light), Some(stage))
+            .with("name", Value::Text("日差し".into()))
+            .with("type", Value::Choice("directional".into()))
+            .with("rotation.x", Value::Number(-38.))
+            .with("rotation.y", Value::Number(-35.))
+            .with("intensity", Value::Number(3.2)),
+    ));
 }
 fn covers_paper(p: &Project, layer: &Layer) -> bool {
     if !layer.visible || layer.opacity != 255 || layer.mask.is_some() {
@@ -193,7 +235,13 @@ fn behind_drawing(p: &Project, mut index: usize) -> Option<usize> {
     }
 }
 
-fn insert_with(d: &mut Doc, mut item: Item, replace: Option<Obj>, mut ops: Vec<Op>) {
+fn insert_with(
+    d: &mut Doc,
+    mut item: Item,
+    replace: Option<Obj>,
+    mut ops: Vec<Op>,
+    basic_shape: bool,
+) {
     let p = d.editor.project();
     let s = p.selected_stage();
     let id = item.id;
@@ -274,6 +322,9 @@ fn insert_with(d: &mut Doc, mut item: Item, replace: Option<Obj>, mut ops: Vec<O
     } else {
         ops.push(Op::Create(item));
     }
+    if basic_shape {
+        initial_surface(p, id, &mut ops);
+    }
     if id.0 == Kind::Camera {
         ops.push(Op::Set(s.at("camera"), Value::Ref(Some(id))))
     }
@@ -337,7 +388,7 @@ pub(super) fn place_model(d: &mut Doc, ops: Vec<Op>) {
         return;
     };
     let obj = model_object(d.editor.project(), item.id, name(item));
-    insert_with(d, obj, None, ops);
+    insert_with(d, obj, None, ops, false);
 }
 fn model_object(p: &Project, asset: Obj, title: &str) -> Item {
     Item::new(p.next_id(Kind::Object), Some(p.selected_stage()))
@@ -663,9 +714,12 @@ pub(super) fn activate(d: &mut Doc, mode: usize) {
     }
 }
 pub(super) fn add_menu(d: &mut Doc, ui: &mut Ui) {
-    let _button = ui.menu_button("追加", |ui| menu(d, ui, None));
+    let button = ui.button("追加").on_hover_text("立体を追加");
+    Popup::menu(&button)
+        .id(Id::unique("scene-add"))
+        .show(|ui| menu(d, ui, None));
     #[cfg(feature = "replay")]
-    super::replay::mark("追加", &_button.response);
+    super::replay::mark("追加", &button);
 }
 pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
     ui.spacing_mut().interact_size.y = 21.;
@@ -673,7 +727,7 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
     ui.spacing_mut().item_spacing.y = 2.;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 1.;
-        ui.spacing_mut().button_padding.x = 3.;
+        ui.spacing_mut().button_padding.x = TAB_PAD;
         for (i, title) in ["配置", "材質", "光と空", "撮影", "効果"]
             .iter()
             .enumerate()
@@ -755,14 +809,35 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                         d.apply_ops(vec![Op::Set(stage.at("camera"), Value::Ref(Some(*id)))])
                     }
                 }
-                if id.0 == Kind::Object {
-                    ui.scope(|ui| motion::panel(d, ui, *id));
-                }
             }
             ui.spacing_mut().item_spacing.y = 2.;
             ui.spacing_mut().item_spacing.x = 4.;
             ui.spacing_mut().button_padding.x = 3.;
             let mut rows = d.rows();
+            if d.state.motion.open && ui.available_width() >= 216. {
+                let mut shown = Vec::new();
+                for (title, names) in [("位置", POS), ("回転", ROT), ("大きさ", SCALE)] {
+                    let axes = names.map(|name| {
+                        rows.iter()
+                            .find(|r| r.field.name == name && matches!(r.value, Value::Number(_)))
+                    });
+                    if let [Some(x), Some(y), Some(z)] = axes {
+                        d.transform_row(ui, title, [x, y, z]);
+                        shown.extend(names);
+                    }
+                }
+                if shown.contains(&"position.y")
+                    && let Some(y) = rows.iter().find(|r| r.field.name == "position.y")
+                {
+                    nodes::height(d, ui, y);
+                }
+                rows.retain(|r| !shown.contains(&r.field.name));
+            }
+            if let [id] = ids.as_slice()
+                && id.0 == Kind::Object
+            {
+                ui.scope(|ui| motion::panel(d, ui, *id));
+            }
             rows.sort_by_key(|row| match row.field.name {
                 "name" => 0,
                 key => [POS, ROT, SCALE]
@@ -1137,13 +1212,7 @@ fn menu(d: &mut Doc, ui: &mut Ui, old: Option<Obj>) {
             #[cfg(feature = "replay")]
             super::replay::mark(label, &button);
             if button.clicked() {
-                insert(
-                    d,
-                    Item::new(id, Some(s))
-                        .with("name", Value::Text(label.into()))
-                        .with("shape", Value::Choice(shape.into())),
-                    old,
-                );
+                primitive(d, label, shape, old);
                 ui.close()
             }
         }
@@ -1583,10 +1652,14 @@ fn draw(d: &mut Doc, ui: &mut Ui) {
     draw_image(d, ui, keys);
 }
 pub(super) fn view_switch(d: &mut Doc, ui: &mut Ui) {
-    let old_side = d.state.scene.side;
-    ui.selectable_value(&mut d.state.scene.side, false, "完成画面");
-    ui.selectable_value(&mut d.state.scene.side, true, "シーン");
-    if old_side != d.state.scene.side {
+    let mut side = d.state.scene.side;
+    ui.selectable_value(&mut side, false, "完成画面");
+    ui.selectable_value(&mut side, true, "シーン");
+    set_view(d, side);
+}
+pub(super) fn set_view(d: &mut Doc, side: bool) {
+    if side != d.state.scene.side {
+        d.state.scene.side = side;
         d.state.scene.last = None;
     }
 }
@@ -1615,7 +1688,7 @@ pub(super) fn toolbar(d: &mut Doc, ui: &mut Ui) {
 }
 fn draw_image(d: &mut Doc, ui: &mut Ui, keys: bool) {
     let (area, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
-    ui.painter().rect_filled(area, 0., DARK);
+    ui.painter().rect_filled(area, 0., SURROUND);
     let p = d.displayed().clone();
     let (w, h) = p.size();
     let size = vec2(w as f32, h as f32);
@@ -1654,7 +1727,9 @@ fn draw_image(d: &mut Doc, ui: &mut Ui, keys: bool) {
     let side = d.state.scene.side;
     let thumb = size * (area.width() * 0.24 / size.x).min(area.height() * 0.25 / size.y);
     let small = Rect::from_min_size(area.max - thumb - Vec2::splat(9.), thumb);
-    let show_small = side || d.state.scene.panel != 4;
+    let show_small = side
+        || d.state.scene.panel == 3
+        || (d.state.scene.panel == 0 && selected(d).iter().any(|id| id.0 == Kind::Camera));
     if let Err(e) = d.state.scene.refresh(
         &p,
         f,
@@ -1849,7 +1924,11 @@ fn interact(
         d.apply_ops(ops)
     }
     let show_handles = side || d.state.scene.panel != 4 || resp.hovered() || resp.dragged();
-    if show_handles {
+    let ask = &d.state.compare.ask;
+    if ask.open && ask.whole {
+        compare::ask_frame(ui.painter(), r);
+    }
+    if (show_handles || ask.open) && !(ask.open && ask.whole) {
         let clip = ui.clip_rect().intersect(r);
         if pic.region != Some((clip, r)) {
             pic.region = Some((clip, r));
@@ -2008,6 +2087,94 @@ mod tests {
             .join(format!("{}-{n}", p.project_id));
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         Doc::new(path, p, false)
+    }
+
+    #[test]
+    fn sphere_rim_and_shading_on_light_and_dark_backgrounds() {
+        let _guard = scene_gpu_guard();
+        let mut d = doc(Project::new("球の明暗".into(), 128, 128).unwrap());
+        primitive(&mut d, "球", "sphere", None);
+        let p = d.displayed();
+        let sky = p.item(p.selected_stage()).unwrap().link("sky").unwrap();
+        let first = selected(&d)[0];
+        let r = render::Renderer::new().unwrap();
+        let white = r.frame(p, 0.).unwrap();
+        primitive(&mut d, "球", "sphere", None);
+        assert_ne!(selected(&d)[0], first);
+        look::set(&mut d, &[first], "visible", Value::Bool(false));
+        assert_eq!(r.frame(d.displayed(), 0.).unwrap(), white);
+
+        for (bg, range) in [
+            ([1., 1., 1., 1.], 230..=255),
+            ([0., 0., 0., 1.], 0..=2),
+            ([0.006, 0.012, 0.04, 1.], 3..=48),
+        ] {
+            d.apply_ops(vec![
+                Op::Set(sky.at("top"), Value::Color(bg)),
+                Op::Set(sky.at("horizon"), Value::Color(bg)),
+            ]);
+            let frame = r.frame(d.displayed(), 0.).unwrap();
+            let luma = |x: usize, y: usize| {
+                let i = (y * 128 + x) * 4;
+                (54 * i32::from(frame[i])
+                    + 183 * i32::from(frame[i + 1])
+                    + 19 * i32::from(frame[i + 2]))
+                    / 256
+            };
+            let paper = luma(0, 0);
+            assert!(range.contains(&paper), "{bg:?}: {paper}");
+            // 中心を通る横一列から半径を測り、上下左右の縁の少し内側を調べる。
+            let radius = (1..64)
+                .rev()
+                .find(|&x| (luma(64 + x, 64) - paper).abs() > 8)
+                .unwrap();
+            assert!((8..62).contains(&radius));
+            let edge = radius - 1;
+            for value in [
+                luma(64 - edge, 64),
+                luma(64 + edge, 64),
+                luma(64, 64 - edge),
+                luma(64, 64 + edge),
+            ] {
+                assert!((value - paper).abs() >= 20, "{bg:?}: {value} / {paper}");
+            }
+            let offset = radius / 2;
+            let lit = luma(64 - offset, 64 - offset);
+            let shaded = luma(64 + offset, 64 + offset);
+            assert!(lit - shaded >= 50, "{bg:?}: {lit} / {shaded}");
+        }
+    }
+
+    #[test]
+    fn reopening_unlit_work_and_adding_a_hidden_shape_preserves_pixels() {
+        let _guard = scene_gpu_guard();
+        let mut d = doc(Project::new("以前の球".into(), 96, 96).unwrap());
+        let p = d.displayed();
+        let ball = Item::new(p.next_id(Kind::Object), Some(p.selected_stage()))
+            .with("shape", Value::Choice("sphere".into()));
+        // 以前の追加操作と同じく、材質も光も持たない球を保存する。
+        insert(&mut d, ball, None);
+        let r = render::Renderer::new().unwrap();
+        let before = r.frame(d.displayed(), 0.).unwrap();
+        assert!(
+            before
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|px| px != &before[..4])
+        );
+        storage::Writer::new(d.path.clone())
+            .submit(d.editor.project(), Mode::Create)
+            .recv()
+            .unwrap()
+            .unwrap();
+        let mut reopened = doc(storage::open(&d.path).unwrap());
+        assert_eq!(r.frame(reopened.displayed(), 0.).unwrap(), before);
+        primitive(&mut reopened, "箱", "box", None);
+        let added = selected(&reopened);
+        assert_eq!(reopened.displayed().items(Kind::Object).count(), 2);
+        look::set(&mut reopened, &added, "visible", Value::Bool(false));
+        assert_eq!(r.frame(reopened.displayed(), 0.).unwrap(), before);
     }
 
     #[test]

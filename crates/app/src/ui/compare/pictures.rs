@@ -222,7 +222,7 @@ impl Pictures {
             self.rect = Some(area);
         }
         let painter = ui.painter_at(area);
-        painter.rect_filled(area, 3., DARK);
+        painter.rect_filled(area, 3., SURROUND);
         let half = area.width() / 2.;
         let flip = !past && self.flip;
         let width = if self.wipe || flip {
@@ -371,6 +371,9 @@ impl Pictures {
                     );
                 }
             }
+            if past {
+                continue;
+            }
             let band = Rect::from_min_size(clip.min, vec2(clip.width(), 26.));
             paint.rect_filled(band, 0., DARK);
             if i == 1
@@ -384,11 +387,7 @@ impl Pictures {
                 band.center(),
                 Align2::CENTER_CENTER,
                 &labels[i],
-                FontId::proportional(if !past {
-                    15.
-                } else {
-                    (clip.width() / labels[i].chars().count() as f32).min(15.)
-                }),
+                FontId::proportional(15.),
                 WHITE,
             );
         }

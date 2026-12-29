@@ -38,7 +38,7 @@ fn current_picture_and_transparent_sequence() {
     click(&mut h, "書き出す");
     wait(&mut h, |s| s.doc.as_ref().unwrap().export.picture_ready());
     capture(&mut h, "書き出し画面.png");
-    click(&mut h, "一枚を書き出す");
+    click(&mut h, "書き出す");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().export.label() == "書き出し完了"
     });
@@ -54,10 +54,11 @@ fn current_picture_and_transparent_sequence() {
         .unwrap();
     assert!(rgba == expected);
     capture(&mut h, "完了.png");
-    click(&mut h, "動画（MP4）");
+    click(&mut h, "動画");
     capture(&mut h, "動画.png");
-    click(&mut h, "透過連番に切り替える");
-    h.get_by_label("終わりの時刻を含めず 180 枚");
+    click(&mut h, "連番");
+    click(&mut h, "透明");
+    h.get_by_label("180");
     capture(&mut h, "透過連番.png");
     let at = h.get_by_label("書き出しの終わり").rect().center();
     motion::drag(&mut h, at, at - vec2(100., 0.));
@@ -67,7 +68,7 @@ fn current_picture_and_transparent_sequence() {
     h.set_size(vec2(860., 600.));
     capture(&mut h, "範囲-狭い幅.png");
     click(&mut h, "作品の終わりに合わせる");
-    h.get_by_label("終わりの時刻を含めず 180 枚");
+    h.get_by_label("180");
     assert!(h.query_by_label(warning).is_none());
     ctrl(&mut h, Key::Z);
     h.get_by_label(warning);
@@ -78,7 +79,7 @@ fn current_picture_and_transparent_sequence() {
             .read_value(&project.selected_stage().at("exportRange"))
             .is_err()
     );
-    h.get_by_label("終わりの時刻を含めず 180 枚");
+    h.get_by_label("180");
     ctrl(&mut h, Key::Y);
     h.get_by_label(warning);
     h.set_size(vec2(1280., 800.));
@@ -112,12 +113,12 @@ fn current_picture_and_transparent_sequence() {
             .as_ref()
             .is_some_and(|d| d.path == coast && !d.waiting() && d.jobs.is_empty())
     });
-    click(&mut h, "書き出す");
+    ctrl(&mut h, Key::K);
     scroll_click(&mut h, "使っていない素材を片付ける");
-    h.run_steps(15);
     scroll_click(&mut h, "使っていない素材を見る");
     capture(&mut h, "素材の片付け.png");
-    scroll_click(&mut h, "動画（MP4）");
+    click(&mut h, "書き出す");
+    scroll_click(&mut h, "動画");
     h.set_size(vec2(820., 600.));
     capture(&mut h, "動画-820.png");
 }

@@ -51,10 +51,17 @@ fn first_height_key_from_empty_value_timeline() {
     click(&mut h, "時間");
     click(&mut h, "値");
     click(&mut h, "高さにキーを追加");
+    assert!(h.query_by_label("左右にキーを追加").is_none());
     let p = doc(&h).editor.project();
     let keys = p.keys(&id.at("position.y"));
     assert_eq!(keys.len(), 1);
     assert_eq!(keys[0].time.seconds(), p.workspace.time);
+    // 高さを残したまま、別の項目にも今の値で動きを付ける。
+    click(&mut h, "動きを追加");
+    click(&mut h, "球　左右");
+    let p = doc(&h).editor.project();
+    assert_eq!(p.keys(&id.at("position.y")).len(), 1);
+    assert_eq!(p.keys(&id.at("position.x")).len(), 1);
 }
 
 #[test]
@@ -413,7 +420,9 @@ fn motion_recording() {
     drag(&mut h, at, at - vec2(30., 0.));
     assert!(doc(&h).editor.project().keys(&a).is_empty());
     assert!(doc(&h).editor.project().layers()[0].opacity < 255);
+    click(&mut h, "時間を閉じる");
     click(&mut h, "自動記録");
+    assert!(h.query_by_label("時間を閉じる").is_some());
     key(&mut h, Key::ArrowLeft);
     assert_eq!(doc(&h).editor.project().workspace.time, 179. / 30.);
     drag(&mut h, at, at - vec2(30., 0.));
@@ -1113,8 +1122,8 @@ fn end_matches_the_last_exported_frame() {
     key(&mut h, Key::ArrowLeft);
     assert_eq!(doc(&h).displayed().workspace.time, 1.);
     click(&mut h, "書き出す");
-    for format in ["動画（MP4）", "連番（PNG）"] {
+    for format in ["動画", "連番"] {
         click(&mut h, format);
-        h.get_by_label("終わりの時刻を含めず 31 枚");
+        h.get_by_label("31");
     }
 }
