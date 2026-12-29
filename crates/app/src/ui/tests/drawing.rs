@@ -1211,6 +1211,135 @@ fn drawing_brush_edges() {
 }
 
 #[test]
+fn vertical_title_keeps_the_selected_word_through_insertion_move_and_export() {
+    use theo_core::typography::Settings;
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/typography");
+    fs::create_dir_all(&dir).unwrap();
+
+    for (name, size) in [("normal", vec2(1280., 800.)), ("narrow", vec2(860., 600.))] {
+        let path = root();
+        let state = p0::screen_state();
+        let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state.clone());
+        let mut app = Studio::new(path.join("config"), path.clone(), Some(state));
+        let mut project = Project::new("海辺の朝".into(), 480, 480).unwrap();
+        project.workspace.brush.color = [28, 44, 62];
+        project.white = true;
+        let folder = path.join("海辺の朝");
+        storage::Writer::new(folder.clone())
+            .submit(&project, Mode::Create)
+            .recv()
+            .unwrap()
+            .unwrap();
+        app.open(folder.clone());
+        let mut h = Harness::builder()
+            .renderer(gpu)
+            .with_theme(Theme::Light)
+            .with_context_setup(style)
+            .with_size(size)
+            .build_ui_state(drawing_screen, app);
+        wait(&mut h, |s| {
+            s.doc.as_ref().is_some_and(|d| d.rect.is_positive())
+        });
+        key(&mut h, Key::T);
+        let point = doc(&h).rect.center() - vec2(20., 82.);
+        h.hover_at(point);
+        h.step();
+        h.drag_at(point);
+        h.step();
+        h.drop_at(point);
+        wait(&mut h, |s| s.doc.as_ref().unwrap().editing_letters());
+        click(&mut h, "縦書き");
+        h.event(Event::Ime(ImeEvent::Preedit {
+            text: "のうみべ".into(),
+            active_range_chars: Some(1..4),
+        }));
+        wait(&mut h, |s| {
+            s.doc
+                .as_ref()
+                .unwrap()
+                .displayed()
+                .layers()
+                .iter()
+                .any(|l| l.values.get("text") == Some(&Value::Text("のうみべ".into())))
+        });
+        let p = doc(&h).displayed();
+        let cells = render::lettering::letter_boxes(&p.layers()[0].values, p.size());
+        assert!(cells[1][1] > cells[0][1] && cells[1][0] == cells[0][0]);
+        assert_ne!(doc(&h).editor.project().layers()[0].content, Content::Text);
+        h.hover_at(pos2(12., 10.));
+        h.step();
+        drain(&h);
+        h.render()
+            .unwrap()
+            .save(dir.join(format!("ime-{name}.png")))
+            .unwrap();
+        if name == "narrow" {
+            assert!(h.get_by_label("縦中横").rect().is_positive());
+            continue;
+        }
+        h.event(Event::Ime(ImeEvent::Commit("の海辺".into())));
+        wait(&mut h, |s| {
+            s.doc.as_ref().unwrap().displayed().layers()[0]
+                .values
+                .get("text")
+                == Some(&Value::Text("の海辺".into()))
+        });
+        for _ in 0..2 {
+            h.key_press_modifiers(Modifiers::SHIFT, Key::ArrowUp);
+            h.step();
+        }
+        ctrl(&mut h, Key::Enter);
+        h.state_mut()
+            .doc
+            .as_mut()
+            .unwrap()
+            .style_selected_title(72., [0.85, 0.12, 0.08, 1.]);
+        h.step();
+        scroll_click(&mut h, "文字を打ち替える");
+        key(&mut h, Key::Home);
+        h.event(Event::Text("夏".into()));
+        h.step();
+        ctrl(&mut h, Key::Enter);
+        let l = &doc(&h).editor.project().layers()[0];
+        let settings = Settings::read(&l.values).unwrap();
+        assert_eq!(settings.text(), "夏の海辺");
+        assert!(
+            settings
+                .spans
+                .iter()
+                .any(|s| s.range == (2..4) && s.style.size == Some(72.))
+        );
+        let before = render::lettering::origin(&l.values, (480, 480));
+        key(&mut h, Key::V);
+        drag(&mut h, Vec2::ZERO, vec2(18., 0.));
+        let d = doc(&h);
+        let layer = &d.editor.project().layers()[0];
+        let after = render::lettering::origin(&layer.values, (480, 480));
+        assert!(after[0] > before[0]);
+        let cells = render::lettering::letter_boxes(&layer.values, (480, 480));
+        let root = d.path.clone();
+        click(&mut h, "書き出す");
+        click(&mut h, "書き出す");
+        wait(&mut h, |s| {
+            s.doc.as_ref().unwrap().export.label() == "書き出し完了"
+        });
+        let png = image::open(root.join("書き出し/作品-001/000000.png"))
+            .unwrap()
+            .into_rgba8();
+        for (i, [x, y, w, h]) in cells.into_iter().enumerate() {
+            let red = png.enumerate_pixels().any(|(a, b, c)| {
+                (x..x + w).contains(&(a as f32))
+                    && (y..y + h).contains(&(b as f32))
+                    && c[0] > 150
+                    && c[1] < 80
+                    && c[3] > 100
+            });
+            assert_eq!(red, i >= 2);
+        }
+    }
+}
+
+#[test]
 fn drawing_photo_and_title() {
     let dir = env::var_os("THEO_DRAW_IMAGES")
         .map(PathBuf::from)

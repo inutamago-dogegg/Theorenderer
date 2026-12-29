@@ -353,6 +353,7 @@ fn glyph(out: &mut image::RgbaImage, path: &Path, g: Glyph, radius: f32) {
     }
 }
 mod typeset;
+pub use typeset::letter_boxes;
 fn letters(out: &mut image::RgbaImage, v: &Values) {
     if !text(v, "typesetting").is_empty()
         && let Ok(settings) = theo_core::typography::Settings::read(v)

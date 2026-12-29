@@ -49,6 +49,7 @@ pub(super) fn fields(m: &mut Fields) {
             field(Layer, "pin_base", "配置時の画面", Type::Vec2),
             field(Layer, "pin", "留める位置", Type::Vec2),
             num(Layer, "leading", "行間", "px", 6.),
+            num(Layer, "shift", "上下のずらし", "px", 0.),
             num(Layer, "tracking", "字間", "px", 0.),
             num(Layer, "lightness", "明るさ", "", 0.),
             num(Layer, "saturation", "鮮やかさ", "倍", 1.),
