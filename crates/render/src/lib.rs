@@ -261,6 +261,8 @@ impl Renderer {
     }
     fn read_pixels(&self, result: &Buffer) -> Result<Vec<u8>> {
         let size = result.size();
+        #[cfg(feature = "replay")]
+        let _read = brush::read_pixels(size);
         let read = self.device.create_buffer(&BufferDescriptor {
             label: None,
             size,
@@ -545,6 +547,8 @@ impl Renderer {
                 .zip(theo_core::priority::cpu_ms())
                 .map(|(start, end)| end - start);
             metrics.rebuilt = theo_core::region::trace_tiles(false);
+            metrics.send_cpu = theo_core::priority::cpu_ms();
+            metrics.timestamp = brush::Stamp::begin(d, &mut enc);
         }
         for layer in project.layers_in(stage).map(Some).chain([None]) {
             if let Some((_, ids)) = selection
@@ -604,6 +608,7 @@ impl Renderer {
                     if let (Some(metrics), Some(at)) = (&mut work, writing) {
                         metrics.write += at.elapsed();
                         metrics.uploads += 1;
+                        metrics.upload_bytes += bytes.len();
                     }
                 };
                 c.tiles.retain(|k, _| {
@@ -878,6 +883,10 @@ impl Renderer {
         } else {
             result
         };
+        #[cfg(feature = "replay")]
+        if let Some(stamp) = work.as_ref().and_then(|w| w.timestamp.as_ref()) {
+            stamp.end(d, &mut enc);
+        }
         let commands = enc.finish();
         #[cfg(feature = "replay")]
         let submitted = start.map(|_| std::time::Instant::now());
@@ -887,6 +896,13 @@ impl Renderer {
             (start, region, submitted, work)
         {
             work.submit = submitted.elapsed();
+            work.send_cpu = work
+                .send_cpu
+                .zip(theo_core::priority::cpu_ms())
+                .map(|(a, b)| b - a);
+            if let Some(stamp) = &work.timestamp {
+                stamp.collect(q);
+            }
             work.dispatches = dispatches.get();
             brush::record(
                 q,

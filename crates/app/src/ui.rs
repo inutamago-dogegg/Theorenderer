@@ -69,6 +69,18 @@ fn setup() -> egui_wgpu::WgpuSetup {
         }));
     }
     setup.device_descriptor = Arc::new(|_| render::device_descriptor());
+    #[cfg(all(feature = "replay", not(feature = "brush-plain")))]
+    if std::env::var("REPLAY_PHASE").as_deref() == Ok("brush") {
+        setup.device_descriptor = Arc::new(|adapter| {
+            let mut desc = render::device_descriptor();
+            let flags =
+                wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
+            if adapter.features().contains(flags) {
+                desc.required_features |= flags;
+            }
+            desc
+        });
+    }
     egui_wgpu::WgpuSetup::CreateNew(setup)
 }
 pub fn run() -> eframe::Result {
@@ -1214,7 +1226,10 @@ impl Studio {
                         retry = true;
                         ui.ctx().request_repaint();
                     }
-                    Ok(true) => {}
+                    Ok(true) => {
+                        #[cfg(all(feature = "replay", not(feature = "brush-plain")))]
+                        replay::brush::composed();
+                    }
                     Err(e) => d.error = format!("作品を表示できません。{}", reason(&e)),
                 }
             }

@@ -3,7 +3,6 @@ use serde_json::json;
 use std::{cell::Cell, sync::OnceLock};
 
 const CONDITIONS: usize = 20;
-const SHORT: [usize; 5] = [1, 4, 3, 2, 19];
 const PLAIN: bool = cfg!(feature = "brush-plain");
 
 #[cfg(windows)]
@@ -41,7 +40,15 @@ fn cpu() -> Option<[u64; 2]> {
 
 type Hook = fn(u8, Instant, u32);
 type Completion = Arc<OnceLock<Instant>>;
+#[derive(Clone, Copy, Default)]
+struct Timing {
+    pen_start: Option<(Instant, Option<f64>)>,
+    calls: [usize; 3],
+    present_start: Option<(Instant, Option<f64>)>,
+    present_cpu: Option<f64>,
+}
 thread_local! {
+    static TIMING: Cell<Timing> = Cell::new(Timing::default());
     static PEN_CPU: Cell<Option<f64>> = const { Cell::new(None) };
     static COST: Cell<[f64; 3]> = const { Cell::new([0.; 3]) };
     static PRESENT: Cell<Option<Instant>> = const { Cell::new(None) };
@@ -53,14 +60,29 @@ thread_local! {
     static INDEX: Cell<usize> = const { Cell::new(0) };
 }
 fn notify(status: u8, at: Instant, rate: u32) {
-    if status == 1 {
+    if status == 5 {
+        let mut t = TIMING.get();
+        t.present_start = Some((at, theo_core::priority::cpu_ms()));
+        TIMING.set(t);
+    } else if status == 1 {
         RATE.set(rate);
     } else {
         STATUS.set(status);
         if status == 0 {
             PRESENT.set(Some(at));
+            let mut t = TIMING.get();
+            t.present_cpu = t
+                .present_start
+                .and_then(|(_, a)| a)
+                .zip(theo_core::priority::cpu_ms())
+                .map(|(a, b)| b - a);
+            TIMING.set(t);
         }
     }
+}
+#[cfg(not(feature = "brush-plain"))]
+pub(in crate::ui) fn composed() {
+    SHOWN.set(ACCEPTED.get());
 }
 #[cfg(not(feature = "brush-plain"))]
 pub(in crate::ui) fn accepted() {
@@ -70,11 +92,15 @@ pub(in crate::ui) fn accepted() {
 pub(in crate::ui) struct Timer(usize, Instant, Option<f64>);
 #[cfg(not(feature = "brush-plain"))]
 pub(in crate::ui) fn timer(part: usize) -> Timer {
-    Timer(
-        part,
-        Instant::now(),
-        (part == 0).then(theo_core::priority::cpu_ms).flatten(),
-    )
+    let at = Instant::now();
+    let cpu = (part == 0).then(theo_core::priority::cpu_ms).flatten();
+    let mut t = TIMING.get();
+    t.calls[part] += 1;
+    if part == 0 {
+        t.pen_start.get_or_insert((at, cpu));
+    }
+    TIMING.set(t);
+    Timer(part, at, cpu)
 }
 #[cfg(not(feature = "brush-plain"))]
 impl Drop for Timer {
@@ -87,13 +113,13 @@ impl Drop for Timer {
         let mut cost = COST.get();
         cost[self.0] += self.1.elapsed().as_secs_f64() * 1000.;
         COST.set(cost);
-        if self.0 == 1 {
-            SHOWN.set(ACCEPTED.get());
-        }
     }
 }
 
 struct Sample {
+    read: render::brush::Readback,
+    timing: Timing,
+    input_cpu: Option<f64>,
     elapsed: f64,
     cpu: Option<[f64; 2]>,
     point: [f32; 2],
@@ -134,22 +160,31 @@ impl Sample {
                 uploads += w.uploads;
                 dispatches += w.dispatches;
                 json!({
+                    "sendCpu":w.send_cpu,"uploadBytes":w.upload_bytes,
+                    "gpuDraw":w.timestamp.as_ref().and_then(|t| t.result.get().copied().flatten()),
                     "regionCpu":w.region_cpu,"region":c.region.as_secs_f64()*1000.,
                     "send":c.send.as_secs_f64()*1000.,
                     "write":w.write.as_secs_f64()*1000.,
                     "commands":(c.send-w.write-w.submit).as_secs_f64()*1000.,
                     "submit":w.submit.as_secs_f64()*1000.,
-                    "gpu":c.gpu.get().map(|d| d.as_secs_f64()*1000.),
+                    "completionMs":c.gpu.get().map(|d| d.as_secs_f64()*1000.),
                     "tiles":c.tiles,"branch":c.branch
                 })
             })
             .collect();
         json!({
+            "read":f.read.wall.as_secs_f64()*1000.,"readBytes":f.read.bytes,
+            "readCpu":f.read.cpu,"readCalls":f.read.calls,
+            "wake":f.timing.pen_start.map(|(at,_)|ms(at)-ms(f.input)),
+            "wakeCpu":f.input_cpu.zip(f.timing.pen_start.and_then(|(_,v)|v)).map(|(a,b)|b-a),
+            "penCalls":f.timing.calls[0],"composeCalls":f.compositions.len(),
+            "presentMs":f.present.zip(f.timing.present_start).map(|(end,(begin,_))|ms(end)-ms(begin)),
+            "presentCpu":f.timing.present_cpu,
             "interval":f.elapsed,"point":f.point,"processCpu":f.cpu.map(|v|v[0]),"threadCpu":f.cpu.map(|v|v[1]),
             "changed":changed.len(),"uploads":uploads,"rebuilt":rebuilt.len()+repeats,"repeats":repeats,"dispatches":dispatches,
             "compositions":compositions,
             "input":ms(f.input),"phase":f.phase,"present":f.present.map(ms),"hidden":f.hidden,"accepted":f.accepted,
-            "gpu":f.done.get().copied().map(ms),"status":f.status,"shown":f.shown,
+            "completionAt":f.done.get().copied().map(ms),"status":f.status,"shown":f.shown,
             "penCpu":f.pen_cpu,"pen":f.cost[0],"compose":f.cost[1],"panes":f.cost[2]
         })
     }
@@ -168,12 +203,10 @@ enum Stage {
 }
 #[derive(Default)]
 pub(super) struct Bench {
-    trial: usize,
-    short: bool,
+    selected: usize,
     legacy: bool,
     initialized: bool,
     last_cpu: Option<[u64; 2]>,
-    journal: Option<std::sync::mpsc::Sender<(usize, Instant, Arc<Sample>)>>,
     stage: Stage,
     frames: Vec<Arc<Sample>>,
     center: Pos2,
@@ -184,24 +217,19 @@ pub(super) struct Bench {
     saved: Option<Instant>,
     thumbnail: Option<Instant>,
     previous: Option<Instant>,
-    hidden: bool,
     poller: Option<std::sync::mpsc::Sender<()>>,
 }
 
 impl Bench {
     pub(super) fn new() -> Self {
         Self {
-            short: std::env::var_os("BRUSH_SHORT").is_some(),
+            selected: std::env::var("BRUSH_CONDITION").unwrap().parse().unwrap(),
             legacy: !PLAIN && std::env::var_os("BRUSH_POLL").is_some(),
             ..Self::default()
         }
     }
     fn index(&self) -> usize {
-        if self.short {
-            SHORT[self.trial]
-        } else {
-            self.trial % CONDITIONS
-        }
+        self.selected
     }
     fn condition(&self) -> (u32, u32, usize, u32, bool, usize) {
         let n = self.index();
@@ -220,11 +248,12 @@ impl Bench {
         let events = &mut raw.events;
         let now = Instant::now();
         let current = if PLAIN { None } else { cpu() };
-        let start = self.frames.first().map(|f| f.input).unwrap_or(now);
         let present = PRESENT.take();
         let status = STATUS.replace(4);
         let cost = COST.take();
         let pen_cpu = PEN_CPU.take();
+        let timing = TIMING.take();
+        let read = render::brush::take_readback();
         let compositions = render::brush::next_frame(
             !PLAIN && matches!(self.stage, Stage::Press | Stage::Move | Stage::After),
         );
@@ -241,12 +270,10 @@ impl Bench {
             f.status = status;
             f.cost = cost;
             f.pen_cpu = pen_cpu;
+            f.timing = timing;
+            f.read = read;
             f.compositions = compositions;
             f.shown = SHOWN.get();
-            if let Some(tx) = &self.journal {
-                tx.send((self.trial, start, self.frames.last().unwrap().clone()))
-                    .unwrap();
-            }
         }
         self.last_cpu = current;
         let button = |pos, pressed| Event::PointerButton {
@@ -302,6 +329,9 @@ impl Bench {
             Stage::After => "after",
         };
         self.frames.push(Arc::new(Sample {
+            timing: Timing::default(),
+            read: Default::default(),
+            input_cpu: current.map(|v| v[1] as f64 / 10000.),
             elapsed: 0.,
             cpu: None,
             point: [
@@ -324,34 +354,8 @@ impl Bench {
     }
 
     pub(super) fn tick(&mut self, s: &mut Studio, c: &Context, root: &std::path::Path) -> bool {
-        let hidden = c.input(|i| {
-            let view = i.viewport();
-            view.minimized == Some(true) || view.occluded == Some(true)
-        });
-        if self.hidden != hidden {
-            self.hidden = hidden;
-            fs::write(
-                root.join("brush-window"),
-                if hidden {
-                    "最小化または遮蔽"
-                } else {
-                    "再表示"
-                },
-            )
-            .unwrap();
-        }
         if !self.initialized {
             self.initialized = true;
-            let file = root.join("frames.jsonl");
-            let (sender, receiver) = std::sync::mpsc::channel();
-            self.journal = Some(sender);
-            std::thread::spawn(move || {
-                use std::io::Write;
-                let mut file = fs::File::create(file).unwrap();
-                for (trial, start, frame) in receiver {
-                    writeln!(file, "{}", json!([trial, frame.json(start)])).unwrap();
-                }
-            });
             let state = &s.gpu.as_ref().unwrap().state;
             fs::write(root.join("brush-gpu"), state.adapter.get_info().name).unwrap();
             fs::write(
@@ -382,14 +386,9 @@ impl Bench {
                 .device
                 .poll(wgpu::PollType::Poll);
         }
-        let total = if self.short {
-            SHORT.len()
-        } else {
-            CONDITIONS * 3
-        };
+        assert!(self.selected < CONDITIONS);
         let (w, h, layers, diameter, actual, batch) = self.condition();
         let masked = self.index() == 19;
-        let repeat = self.trial / CONDITIONS;
         if self.stage == Stage::Setup {
             if s.creating.is_some() || s.after_save {
                 return false;
@@ -401,7 +400,7 @@ impl Bench {
                 } else {
                     Project::brush_scene(w, h, layers)
                 };
-                let mut d = Doc::new(s.projects.join(format!("waves-{}", self.trial)), p, false);
+                let mut d = Doc::new(s.projects.join("waves-0"), p, false);
                 d.fit();
                 d.write(Mode::Create);
                 s.creating = Some(d);
@@ -417,7 +416,7 @@ impl Bench {
             }
             let ws = d.editor.workspace();
             ws.brush.diameter = diameter as f32;
-            ws.brush.color = [[231, 38, 62], [12, 42, 87], [255, 207, 45]][self.trial % 3];
+            ws.brush.color = [231, 38, 62];
             ws.pan = [0.; 2];
             if actual {
                 ws.zoom = 1.;
@@ -436,11 +435,7 @@ impl Bench {
                     data.insert_temp(Id::unique("brush-monitor"), Some(notify as Hook));
                 });
             }
-            fs::write(
-                root.join("brush-step"),
-                format!("{} / {total}", self.trial + 1),
-            )
-            .unwrap();
+            fs::write(root.join("brush-step"), "1 / 1").unwrap();
             return false;
         }
         let d = s.doc.as_ref().unwrap();
@@ -454,7 +449,7 @@ impl Bench {
                 assert_eq!(d.selected_index(), 4);
                 assert!(p.layers()[5].clip && p.layers()[2].mask.is_some());
             }
-            if self.trial == 0 || masked {
+            {
                 self.before = p.layers()[d.selected_index()].pixel(w / 2, h / 2);
             }
             return false;
@@ -462,7 +457,13 @@ impl Bench {
         if self.stage == Stage::Drain {
             if self.frames.iter().any(|f| {
                 (f.present.is_some() && f.done.get().is_none())
-                    || f.compositions.iter().any(|c| c.gpu.get().is_none())
+                    || f.compositions.iter().any(|c| {
+                        c.gpu.get().is_none()
+                            || c.work
+                                .timestamp
+                                .as_ref()
+                                .is_some_and(|t| t.result.get().is_none())
+                    })
             }) {
                 return false;
             }
@@ -471,7 +472,7 @@ impl Bench {
             let frames: Vec<_> = self.frames.iter().map(|f| f.json(start)).collect();
             let mut output = json!({
                 "width":w,"height":h,"layers":layers,"diameter":diameter,"actual":actual,
-                "zoom":self.zoom,"batch":batch,"repeat":repeat+1,"masked":masked,"condition":self.index(),"frames":frames
+                "zoom":self.zoom,"batch":batch,"repeat":1,"masked":masked,"condition":self.index(),"frames":frames
             });
             if !PLAIN {
                 output["refreshMilliHz"] = json!(RATE.get());
@@ -488,20 +489,8 @@ impl Bench {
             }
             let pending = root.join("trial.tmp");
             fs::write(&pending, output.to_string()).unwrap();
-            fs::rename(pending, root.join(format!("trial-{}.json", self.trial))).unwrap();
-            self.trial += 1;
-            self.frames.clear();
-            self.saved = None;
-            self.thumbnail = None;
-            self.stage = Stage::Setup;
-            if self.trial == total {
-                return true;
-            }
-            let next = self.condition();
-            if masked || self.index() == 19 || (next.0, next.1, next.2) != (w, h, layers) {
-                s.leave(Exit::Home);
-            }
-            return false;
+            fs::rename(pending, root.join("trial-0.json")).unwrap();
+            return true;
         }
         if self.stage == Stage::After {
             if ready(d) {
@@ -515,7 +504,7 @@ impl Bench {
                 && self.frames.last().is_some_and(|f| f.phase == "after")
                 && !d.refresh
             {
-                if self.trial == 0 || masked {
+                {
                     assert_ne!(
                         self.before,
                         d.editor.project().layers()[d.selected_index()].pixel(w / 2, h / 2),
