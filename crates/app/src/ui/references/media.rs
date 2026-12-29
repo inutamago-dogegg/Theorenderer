@@ -145,10 +145,9 @@ pub(super) fn receive(d: &mut Doc, input: Input, _: Pos2) {
         Input::File(path) if !path.is_dir() => import(d, path),
         Input::File(path) => {
             let progress = Progress::start(&mut d.state.references.imports);
-            let root = d.path.clone();
             d.state.references.pending.push_back(thread::spawn(move || {
                 if path.join("project.json").is_file() {
-                    return Ok(work_snapshot(&root, &path).unwrap_or(Loaded::WorkError));
+                    return Ok(work_snapshot(&path).unwrap_or(Loaded::WorkError));
                 }
                 let mut paths = vec![];
                 for e in fs::read_dir(&path)? {
@@ -178,7 +177,6 @@ pub(super) fn receive(d: &mut Doc, input: Input, _: Pos2) {
             }))
         }
         Input::Image(img) => {
-            let root = d.path.clone();
             d.state.references.pending.push_back(thread::spawn(move || {
                 let data: Vec<_> = img
                     .pixels()
@@ -191,7 +189,7 @@ pub(super) fn receive(d: &mut Doc, input: Input, _: Pos2) {
                     std::cmp::Ordering::Less => "縦長",
                     _ => "正方形",
                 };
-                match snapshot(&root, &data, img.width() as u32, img.height() as u32)? {
+                match snapshot(&data, img.width() as u32, img.height() as u32)? {
                     Loaded::Assets(ops, _, _) => Ok(Loaded::Pasted(
                         ops,
                         color.map_or_else(|| shape.to_owned(), |c| format!("{c}・{shape}")),
@@ -229,7 +227,7 @@ fn pasted_color(data: &[u8]) -> Option<&'static str> {
         .into_iter()
         .find_map(|(color, n)| (n * 3 >= total * 2).then_some(color))
 }
-fn work_snapshot(root: &Path, path: &Path) -> Option<Loaded> {
+fn work_snapshot(path: &Path) -> Option<Loaded> {
     let p = storage::open(path).ok()?;
     let time = p.workspace.time;
     let frame = render::Renderer::new()
@@ -237,12 +235,22 @@ fn work_snapshot(root: &Path, path: &Path) -> Option<Loaded> {
         .frame_at(&p, p.selected_stage(), time.into())
         .ok()?;
     let (w, h) = p.size();
-    let Loaded::Assets(ops, _, _) = snapshot(root, &frame, w, h).ok()? else {
+    let Loaded::Assets(ops, _, _) = snapshot(&frame, w, h).ok()? else {
         return None;
     };
     Some(Loaded::Work(ops, format!("{}　{time:.3} 秒", p.name)))
 }
-fn snapshot(_root: &Path, data: &[u8], width: u32, height: u32) -> io::Result<Loaded> {
+pub(super) fn preview_asset(id: KeyId, pixels: &image::RgbaImage) -> io::Result<Op> {
+    let Loaded::Assets(mut ops, _, _) = snapshot(pixels, pixels.width(), pixels.height())? else {
+        return Err(io::Error::other("画像を保存できません"));
+    };
+    let Some(Op::Imported(mut item, file)) = ops.pop() else {
+        return Err(io::Error::other("画像を保存できません"));
+    };
+    item.id = id;
+    Ok(Op::Imported(item, file))
+}
+fn snapshot(data: &[u8], width: u32, height: u32) -> io::Result<Loaded> {
     let cache = storage::clips::staging()?;
     let path = cache.join(format!(
         ".paste-{}-{}.png",

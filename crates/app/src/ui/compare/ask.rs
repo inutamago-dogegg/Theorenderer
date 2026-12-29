@@ -455,6 +455,7 @@ pub(in crate::ui) fn consult(d: &mut Doc, ui: &mut Ui, config: &Path) {
         }
     }
     if !a.open {
+        a.research.release_images();
         a.camera = None;
         a.input_focused = false;
     }
