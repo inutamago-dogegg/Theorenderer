@@ -323,10 +323,13 @@ impl Run {
                 }
                 let info = s.gpu.as_ref().unwrap().state.adapter.get_info();
                 fs::write(self.path("gpu"), &info.name).unwrap();
-                assert!(matches!(
-                    info.device_type,
-                    wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu
-                ));
+                assert!(
+                    env::var_os("BRUSH_SOFT").is_some()
+                        || matches!(
+                            info.device_type,
+                            wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu
+                        )
+                );
             }
             New => {
                 if s.dialog != Some(Dialog::New) || s.form.pending.is_some() {

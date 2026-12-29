@@ -62,9 +62,20 @@ pub(super) fn dark(ui: &mut Ui) {
 
 // 設定やレイヤーと同じ地、文字、左右の余白。中身だけをスクロールする。
 pub(super) fn overlay_pane(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
+    overlay_content(ui, title, true, body);
+}
+
+pub(super) fn overlay_content(
+    ui: &mut Ui,
+    title: &str,
+    show_title: bool,
+    body: impl FnOnce(&mut Ui),
+) {
     ui.horizontal(|ui| {
         ui.add_space(TAB_PAD);
-        ui.label(title);
+        if show_title {
+            ui.label(title);
+        }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let name = format!("「{title}」を閉じる");
             let close = ui.add_sized([24., 24.], Button::new("×"));
