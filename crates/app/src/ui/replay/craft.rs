@@ -8,9 +8,34 @@ pub(super) fn material(name: &str) -> Vec<u8> {
         "夕景.psd" => samples::evening(false),
         "歩く.glb" => samples::rig_glb(false, true),
         "花.png" => samples::sheet(),
+        "夕方の空.png" => evening_sky(),
         "波.wav" => samples::tone(),
         _ => motion::material(name),
     }
+}
+/// 作り方を聞く資料。暗い上から明るい下への空と、にじむ太陽と、山の影。
+fn evening_sky() -> Vec<u8> {
+    let picture = image::RgbImage::from_fn(640, 360, |x, y| {
+        let (x, y) = (x as f32, y as f32);
+        let ridge = 270. + 24. * (x / 70.).sin() + 14. * (x / 31.).cos();
+        if y > ridge {
+            return image::Rgb([24, 22, 44]);
+        }
+        let t = y / 360.;
+        let glow = (-((x - 430.).hypot(y - 210.) / 60.).powi(2)).exp();
+        let mix = |top: f32, low: f32, sun: f32| {
+            let sky = top + (low - top) * t;
+            (sky + (sun - sky) * glow).clamp(0., 255.) as u8
+        };
+        image::Rgb([
+            mix(28., 246., 255.),
+            mix(30., 140., 236.),
+            mix(84., 96., 190.),
+        ])
+    });
+    let mut out = std::io::Cursor::new(vec![]);
+    picture.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
 }
 /// 作品から書き出した物を、名前の終わりで探す。
 pub(super) fn exported(work: &std::path::Path, end: &str) -> Option<PathBuf> {
@@ -136,6 +161,16 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
             d.state.references.has_changes()
         }),
         Shot("pace"),
+        // 今の作品と並べ、二つの動きの速さを重ねて見る。
+        Tap("表示を変える"),
+        Tap("左右に並べる"),
+        Tap("両方の動きを測る"),
+        Check("二つの動きを測り終える", |d| {
+            d.state.references.has_both_changes()
+        }),
+        Shot("pace-pair"),
+        Tap("表示を変える"),
+        Tap("資料だけ"),
         // 絵の画面へ曲を落とし、一か所を繰り返し聴きながら言葉を残して描く。
         Press(Key::Num2),
         Bring("波.wav"),

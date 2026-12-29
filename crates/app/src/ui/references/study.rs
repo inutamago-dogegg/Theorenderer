@@ -514,6 +514,12 @@ pub(super) fn results(d: &mut Doc, s: &mut State, ui: &mut Ui) {
 }
 #[cfg(any(test, feature = "replay"))]
 impl State {
+    #[cfg(feature = "replay")]
+    pub(in crate::ui) fn has_both_changes(&self) -> bool {
+        self.study.output.as_ref().is_some_and(|o| {
+            !o.left.changes.is_empty() && o.right.as_ref().is_some_and(|r| !r.changes.is_empty())
+        })
+    }
     pub(in crate::ui) fn has_changes(&self) -> bool {
         self.study
             .output

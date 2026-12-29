@@ -154,13 +154,17 @@ pub(in crate::scene) fn apply(
         // 描いた所だけをGPUから読み、直して戻す。
         let spot = Spot { area, width: w };
         let ink = spot.cut(&ink);
-        let mut pixels = painter.read_area(output, area)?;
-        let pixels = &mut pixels[..];
         let amount = f32::from(opacity) / 255.;
+        let mut pixels = if channel == "roughness" {
+            vec![]
+        } else {
+            painter.read_area(output, area)?
+        };
         match channel {
             "roughness" => {
                 // 光源、反射、影と霧は元の立体と同じ描画を使う。
                 let mut variant = scene.clone();
+                let mut passes = vec![];
                 for matte in [false, true] {
                     if !ink
                         .iter()
@@ -178,8 +182,15 @@ pub(in crate::scene) fn apply(
                             }
                         }
                     }
-                    let pass = painter.draw(&variant, w, h)?;
-                    let lit = painter.read_area(&pass, area)?;
+                    passes.push((matte, painter.draw(&variant, w, h)?));
+                }
+                let list: Vec<_> = std::iter::once(output)
+                    .chain(passes.iter().map(|(_, t)| t))
+                    .collect();
+                let mut images = painter.read_areas(&list, area)?.into_iter();
+                pixels = images.next().unwrap();
+                for ((matte, _), lit) in passes.iter().zip(images) {
+                    let matte = *matte;
                     for ((dst, other), p) in pixels
                         .as_chunks_mut::<4>()
                         .0
@@ -217,9 +228,9 @@ pub(in crate::scene) fn apply(
                     }
                 }
             }
-            _ => relief(scene, id, &ink, pixels, spot.size(), amount),
+            _ => relief(scene, id, &ink, &mut pixels, spot.size(), amount),
         }
-        spot.put(queue, output, pixels);
+        spot.put(queue, output, &pixels);
     }
     Ok(())
 }

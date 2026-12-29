@@ -1960,12 +1960,42 @@ fn audit_color_and_panes() {
     assert_eq!(doc(&h).editor.project().workspace.colors, [rgb]);
     assert_eq!(doc(&h).editor.project().sample(160, 100), Some(rgb));
     close_pane(&mut h, Tab::Layers);
-    click(&mut h, "パネル");
-    click(&mut h, "レイヤーを表示");
+    let pick = |h: &mut H, name: &str| {
+        click(h, "画面の並び");
+        h.get_by_role_and_label(accesskit::Role::CheckBox, name)
+            .click();
+        h.run_steps(5);
+    };
+    pick(&mut h, "レイヤー");
     assert_eq!(doc(&h).rect, orig);
+    pick(&mut h, "レイヤー");
+    assert!(doc(&h).dock.find_tab(&Tab::Layers).is_none());
+    click(&mut h, "画面の並び");
+    click(&mut h, "最初の並びに戻す");
+    h.run_steps(5);
+    for tab in [Tab::Tools, Tab::Settings, Tab::Layers] {
+        assert!(doc(&h).dock.find_tab(&tab).is_some());
+    }
+    let orig = doc(&h).rect;
     close_pane(&mut h, Tab::Tools);
     command(&mut h, "道具を表示");
     assert_eq!(doc(&h).rect, orig);
+}
+#[test]
+fn failure_shows_over_the_picture_without_moving_it() {
+    let mut h = ready();
+    let before = doc(&h).rect;
+    h.state_mut().doc.as_mut().unwrap().error =
+        "取り込めませんでした。画像や動画の場所と内容を確認してください。".into();
+    h.run_steps(3);
+    let message = h.get_by_label_contains("取り込めませんでした").rect();
+    assert_eq!(doc(&h).rect, before);
+    assert!(before.contains_rect(message) && message.top() < before.top() + 40.);
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screens");
+    fs::create_dir_all(&out).unwrap();
+    h.render().unwrap().save(out.join("failure.png")).unwrap();
+    click(&mut h, "知らせを閉じる");
+    assert!(doc(&h).error.is_empty());
 }
 #[test]
 fn audit_commands() {

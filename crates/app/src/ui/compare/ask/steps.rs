@@ -49,6 +49,8 @@ pub(super) struct Steps {
     sent: Option<Sent>,
     expanded: Option<usize>,
     checked: Option<(u64, bool)>,
+    /// 届いた直後。すぐ試せる最初の手順を開いて見せる。
+    fresh: bool,
 }
 
 impl Steps {
@@ -162,6 +164,7 @@ impl Ask {
             sent,
             expanded: None,
             checked: None,
+            fresh: true,
         });
     }
 
@@ -176,6 +179,15 @@ impl Ask {
                 self.message =
                     "キャンバスか内容が変わりました。今の絵でもう一度頼んでください。".into();
                 list.sent = None;
+            }
+        }
+        if std::mem::take(&mut list.fresh) {
+            for i in 0..list.rows.len() {
+                list.expanded = Some(i);
+                if list.can_try(d.editor.project()) {
+                    break;
+                }
+                list.expanded = None;
             }
         }
         let mut trial = false;

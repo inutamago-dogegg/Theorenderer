@@ -3042,6 +3042,33 @@ fn references_song_unknown_length_keeps_words_without_inventing_times() {
     assert!(!n.values.contains_key("start") && !n.values.contains_key("end"));
 }
 #[test]
+fn song_dropped_on_the_picture_plays_beside_it() {
+    let mut h = ready();
+    let before = doc(&h).rect;
+    let path = root().join("絵の横の波.wav");
+    let mut tone = shelf_tone();
+    tone[44] = 104;
+    fs::write(&path, tone).unwrap();
+    h.hover_at(before.center());
+    h.step();
+    h.input_mut()
+        .dropped_files
+        .push(Arc::new(incoming::Pasted(path)));
+    h.step();
+    wait(&mut h, |a| {
+        a.doc.as_ref().unwrap().state.references.song_ready()
+    });
+    assert_eq!(doc(&h).screen_id(), "canvas");
+    assert_eq!(doc(&h).rect, before);
+    click(&mut h, "曲の波形");
+    let player = doc(&h).state.references.song_output();
+    wait(&mut h, |_| player.status().playing);
+    // 聴いたまま描ける。
+    stroke(&mut h);
+    assert!(player.status().playing);
+    assert!(doc(&h).editor.project().sample(160, 100).is_some());
+}
+#[test]
 fn references_song_keys_save_adjusted_range_without_words() {
     let mut h = ready();
     key(&mut h, Key::Num2);
@@ -3372,7 +3399,7 @@ fn reference_steps_skip_to_shadow_compare_undo_reopen_and_export_png() {
     click(&mut h, "AIに頼む");
     assert_eq!(doc(&h).editor.project().layers().len(), 2);
     assert_eq!(doc(&h).editor.project().items(Kind::EffectUse).count(), 1);
-    click(&mut h, "1　輪郭を隠す");
+    // 今の絵で試せる最初の手順が、開いて待っている。
     h.get_by_label("この手順で案を作る");
     click(&mut h, "2　影を薄くする");
     assert!(h.query_by_label("この手順で案を作る").is_none());

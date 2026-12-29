@@ -171,7 +171,7 @@ async function run(root,env,feature){
   return;
  }
  if(brush||play) return;
- const required=p0?['edit-brush','edit-erase','edit-settings','edit-create','edit-work-100','edit-work-150','final-list','saved-opened']:feature==='ask'?['ask-contour','ask-line','ask-ball','ask-done']:[feature+'-start'];
+ const required=p0?['edit-brush','edit-erase','edit-settings','edit-create','edit-work-100','edit-work-150','final-list','saved-opened']:feature==='ask'?['ask-contour','ask-line','ask-ball','ask-steps','ask-steps-pair','ask-done']:[feature+'-start'];
  if(feature==='motion') required.push(...['svg','grade','hdr','gloss','mark','reopened'].map(n=>'motion-'+n));
  if(feature==='compare'){
   for(const name of ['ask-before','ask','ask-narrow','ask-wait','ask-wait-narrow','ask-reply','ask-reply-narrow','ask-pair-narrow']) required.push('compare-'+name);
