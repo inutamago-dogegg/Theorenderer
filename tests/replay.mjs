@@ -152,7 +152,8 @@ async function run(root,env,feature){
    if(measured&&fs.existsSync(path.join(root,'panic.txt'))){
     throw Error(phase+' '+fs.readFileSync(path.join(root,'panic.txt'),'utf8'));
    }
-   if(kill?!killed:code!==0||!fs.existsSync(file('close')))throw Error(phase+' '+step+' exit '+code);
+   // 再生の測定は作品を閉じてから終わるので、結果の有無で確かめる。
+   if(kill?!killed:code!==0||!fs.existsSync(play?path.join(root,'play.json'):file('close')))throw Error(phase+' '+step+' exit '+code);
    console.log(phase,fs.readFileSync(file('gpu'),'utf8'),Date.now()-start,'ms');
   } finally {
    if(child.pid && child.exitCode===null && child.signalCode===null){
