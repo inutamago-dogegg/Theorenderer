@@ -218,6 +218,7 @@ fn drawing_images() {
         key(&mut h, Key::Q);
         drag(&mut h, vec2(-100., -65.), vec2(115., 65.));
         idle(&mut h);
+        drain(&h);
         h.render()
             .unwrap()
             .save(dir.join(format!("region-{name}.png")))
@@ -225,12 +226,14 @@ fn drawing_images() {
         click(&mut h, "選択解除");
         key(&mut h, Key::V);
         idle(&mut h);
+        drain(&h);
         h.render()
             .unwrap()
             .save(dir.join(format!("{name}.png")))
             .unwrap();
         key(&mut h, Key::B);
         click(&mut h, "筆を選ぶ");
+        drain(&h);
         h.render()
             .unwrap()
             .save(dir.join(format!("brush-{name}.png")))
@@ -266,6 +269,7 @@ fn drawing_images() {
                 .ignore_pressure,
             pressure
         );
+        drain(&h);
         h.render()
             .unwrap()
             .save(dir.join(format!("brush-detail-{name}.png")))
@@ -279,6 +283,7 @@ fn drawing_images() {
         h.event(Event::Text("夕暮れの水彩".into()));
         h.run_steps(3);
         click(&mut h, "別の名前で残す");
+        drain(&h);
         h.render()
             .unwrap()
             .save(dir.join(format!("brush-saved-{name}.png")))
@@ -287,6 +292,7 @@ fn drawing_images() {
         h.run_steps(12);
         assert!(h.query_by_label("筆の名前").is_none());
         assert!(h.query_by_label("作品の色に追加").is_some());
+        drain(&h);
         h.render()
             .unwrap()
             .save(dir.join(format!("color-{name}.png")))
@@ -383,6 +389,7 @@ fn drawing_dot_caption_flash_images() {
             .build_ui_state(drawing_screen, app);
         h.run_steps(6);
         let capture = |h: &mut H, step: &str| {
+            drain(h);
             h.render()
                 .unwrap()
                 .save(dir.join(format!("{name}-{step}.png")))
@@ -495,6 +502,7 @@ fn drawing_dot_caption_flash_images() {
         capture(&mut h, "outside");
         click(&mut h, "描いたコマへ");
         save_for_reopen(&mut h);
+        drain(&h);
         h.render()
             .unwrap()
             .save(dir.join(format!("{name}.png")))
@@ -582,6 +590,7 @@ fn drawing_canal_images() {
         h.state_mut().doc.as_mut().unwrap().apply_ops(ops);
         h.run_steps(5);
         save_for_reopen(&mut h);
+        drain(&h);
         h.render()
             .unwrap()
             .save(dir.join(format!("{name}.png")))
