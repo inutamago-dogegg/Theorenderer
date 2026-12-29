@@ -132,6 +132,7 @@ pub struct View {
     pub drawing: drawing::State,
     pub compare: compare::State,
     pub nodes: nodes::State,
+    pub(super) calculations: calculations::State,
     // 各機能はここに pub scene: scene::State, のように一行追加する。State は機能内で Default を実装する。
     pub screen: Option<&'static str>,
     pub tool: Option<&'static str>,
@@ -993,6 +994,9 @@ struct Preview {
 }
 impl Doc {
     pub fn displayed(&self) -> &Project {
+        if let Some(p) = &self.state.calculations.trial {
+            return p;
+        }
         self.state.preview.as_ref().map_or_else(
             || super::motion::pose(self).unwrap_or_else(|| self.editor.project()),
             |p| &p.project,

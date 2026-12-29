@@ -951,6 +951,7 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
 }
 
 fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: &[Item]) {
+    super::calculations::rows(d, ui, |name| s.search.shelf_match(name, false));
     let p = d.editor.project();
     let notes: Vec<_> = p
         .items(K::Note)

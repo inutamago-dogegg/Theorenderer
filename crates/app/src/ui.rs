@@ -28,6 +28,7 @@ mod registry;
 mod widgets;
 use registry::{REG, Registry};
 mod bindings;
+mod calculations;
 mod commands;
 mod compare;
 mod creation;
