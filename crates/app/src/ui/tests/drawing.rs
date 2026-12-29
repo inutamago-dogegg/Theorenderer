@@ -1270,7 +1270,7 @@ fn drawing_region_reference_compare_and_export() {
     assert_eq!(saved.layers()[0], original);
     assert_eq!(saved.items(theo_core::Kind::Reference).count(), 1);
     click(&mut h, "書き出す");
-    click(&mut h, "一枚を書き出す");
+    click(&mut h, "書き出す");
     wait(&mut h, |s| {
         s.doc.as_ref().unwrap().export.label() == "書き出し完了"
     });

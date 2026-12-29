@@ -7,6 +7,7 @@ enum Action {
     Home,
     Title,
     Export,
+    Assets(bool),
     Card(usize, &'static str),
     Outside,
     Bound(usize, Option<Pos2>),
@@ -87,8 +88,12 @@ impl Studio {
                 Export,
                 "書き出す",
                 "",
-                "書き出し 保存先 PNG MP4 動画 連番 静止画 素材ごと別の場所にコピー 使っていない素材を片付ける",
+                "書き出し 保存先 PNG MP4 動画 連番 静止画",
             );
+            if !d.saving() && !d.waiting() && d.jobs.is_empty() {
+                add(Assets(true), "素材ごと別の場所にコピー…", "", "");
+                add(Assets(false), "使っていない素材を片付ける", "", "");
+            }
             add(Title, "作品名を変更", "", "改名 rename");
             add(Outside, "外部からの操作", "", "接続 切断 AI CLI MCP");
             add(Past, "前の形", "", "履歴 戻す");
@@ -255,6 +260,9 @@ impl Studio {
                 let d = self.doc.as_mut().unwrap();
                 match action {
                     Export => d.export.open = true,
+                    Assets(copy) => d
+                        .export
+                        .assets(copy, &mut self.picker, self.projects.clone()),
                     Title => {
                         d.solo = false;
                         self.title

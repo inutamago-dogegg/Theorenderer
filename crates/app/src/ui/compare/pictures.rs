@@ -351,17 +351,16 @@ impl Pictures {
                     );
                 }
             }
+            if past {
+                continue;
+            }
             let band = Rect::from_min_size(clip.min, vec2(clip.width(), 26.));
             paint.rect_filled(band, 0., DARK);
             paint.text(
                 band.center(),
                 Align2::CENTER_CENTER,
                 &labels[i],
-                FontId::proportional(if !past {
-                    15.
-                } else {
-                    (clip.width() / labels[i].chars().count() as f32).min(15.)
-                }),
+                FontId::proportional(15.),
                 WHITE,
             );
         }

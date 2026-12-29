@@ -1149,6 +1149,13 @@ impl Doc {
         }
     }
     fn settings(&mut self, ui: &mut Ui) {
+        if self.screen_id() == "past"
+            && let Some(size) = self.past.size
+        {
+            ui.label(
+                RichText::new(format!("前の形　{:.1} MB", size as f64 / 1_000_000.)).size(12.),
+            );
+        }
         if ui.button("外部からの操作").clicked() {
             self.outside.open = true;
         }

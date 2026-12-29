@@ -331,7 +331,14 @@ impl Ask {
                                 Ok(Event::Done(Err(e))) => e,
                                 _ => ai::Failure::Cancelled,
                             };
-                            self.message = e.message().into();
+                            self.message = if matches!(e, ai::Failure::Malformed) {
+                                format!(
+                                    "返事を読めません\n{}",
+                                    e.message().split('。').next().unwrap_or_default()
+                                )
+                            } else {
+                                e.message().into()
+                            };
                             if self.answer.is_empty() {
                                 self.pending = None;
                             } else {
@@ -356,7 +363,10 @@ impl Ask {
             .and_then(|reply| p.request.propose(&mut d.editor, &reply, &self.choices));
         match result {
             Err(e) => {
-                self.message = e.to_string();
+                self.message = format!(
+                    "返事を読めません\n{}",
+                    e.to_string().split(['。', '\n']).next().unwrap_or_default()
+                );
                 return;
             }
             Ok(r) => self.report = r,
@@ -390,6 +400,12 @@ impl Ask {
                     Err(e) => self.message = format!("{e} 「案を比べる」に保存"),
                 }
             }
+        } else if let Some((_, why)) = self.report.rejected.first() {
+            self.message = format!(
+                "返事を読めません\n{}",
+                why.split(['。', '\n']).next().unwrap_or_default()
+            );
+            self.report.rejected.clear();
         } else {
             self.message = "案にできる変更が見つかりません。".into();
         }
