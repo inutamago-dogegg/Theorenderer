@@ -12,6 +12,8 @@ pub(in crate::ui) struct Surface {
     preview: Vec<Vec<[f32; 2]>>,
     weights: Vec<f32>,
     selected: Option<usize>,
+    drag: Option<(lines::Control, [f32; 2])>,
+    whole: bool,
 }
 
 fn row(p: &Project, id: Obj) -> Option<&Item> {
@@ -36,7 +38,7 @@ fn weight(b: &theo_core::Brush, pressure: Option<f32>) -> f32 {
 fn pen(b: &theo_core::Brush, lift: f32) -> Pen {
     let [r, g, blue] = b.color;
     Pen {
-        width: b.diameter.clamp(1., 256.),
+        width: b.diameter.clamp(1., 500.),
         color: [r, g, blue, b.opacity],
         lift,
     }
@@ -46,11 +48,23 @@ impl Doc {
         let state = &mut self.state.drawing.surface;
         state.object = id.filter(|x| x.0 == Kind::Object);
         state.selected = None;
+        state.drag = None;
         state.path.clear();
         state.pose = None;
     }
     pub(super) fn face_properties(&mut self, ui: &mut Ui) -> bool {
-        let s = &self.state.drawing.surface;
+        let s = &mut self.state.drawing.surface;
+        if s.enabled
+            && s.object.is_some()
+            && self.state.drawing.mode.is_empty()
+            && self.editor.project().workspace.brush.erase
+        {
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut s.whole, true, "一本");
+                ui.selectable_value(&mut s.whole, false, "なぞった所");
+            });
+            return true;
+        }
         let (Some(id), Some(index)) = (s.object, s.selected) else {
             return false;
         };
@@ -68,7 +82,7 @@ impl Doc {
             ui.color_edit_button_srgba_unmultiplied(&mut style.color);
         });
         ui.add(
-            Slider::new(&mut style.width, 1.0..=256.)
+            Slider::new(&mut style.width, 1.0..=500.)
                 .text("線の太さ")
                 .suffix(" px"),
         );
@@ -196,7 +210,7 @@ impl Doc {
             };
             if brush.erase {
                 if let Some(op) = pose
-                    .erase(item, &path, brush.diameter * 0.5)
+                    .erase(item, &path, brush.diameter * 0.5, s.whole)
                     .map_err(|e| e.to_string())?
                 {
                     ops.push(op)
@@ -255,6 +269,7 @@ impl Doc {
         if s.path.is_empty()
             && !matches!(&s.pose,Some((r,t,i,_)) if (*r,*t,*i)==(self.revision,time,id))
         {
+            s.drag = None;
             let mut cache = theo_core::Cache::default();
             let pose =
                 theo_core::evaluate(p, p.selected_stage(), p.workspace.time.into(), &mut cache)
@@ -274,18 +289,88 @@ impl Doc {
         let to_screen = |q: [f32; 2]| image.min + Vec2::from(q) * zoom;
         let b = &p.workspace.brush;
         let select = state.mode == "選択";
+        if !select {
+            s.drag = None;
+        }
+        if select && let Some(item) = row(p, id) {
+            if item
+                .link("layer")
+                .and_then(|l| p.layer(l).ok())
+                .is_some_and(|l| !l.visible || l.fixed)
+            {
+                s.cancel();
+                return true;
+            }
+            if pressed {
+                let hit = s
+                    .selected
+                    .and_then(|i| pose.controls(item, i).ok())
+                    .into_iter()
+                    .flatten()
+                    .map(|c| (c, to_screen(c.xy).distance(pos)))
+                    .filter(|(_, distance)| *distance < 7.)
+                    .min_by(|a, b| a.1.total_cmp(&b.1));
+                s.drag = hit.map(|(c, _)| (c, xy));
+                if s.drag.is_none() {
+                    s.selected = pose.pick(item, xy).ok().flatten();
+                }
+            }
+            if let Some(i) = s.selected {
+                let mut preview = None;
+                if let Some((control, start)) = s.drag {
+                    if !down {
+                        s.drag = None;
+                    }
+                    if xy != start {
+                        let delta = (Vec2::from(xy) - Vec2::from(start)).into();
+                        match pose.reshape(item, i, control, delta) {
+                            Ok(op @ Op::Set(..)) if !down => {
+                                self.apply_ops(vec![op]);
+                                g.ctx().request_repaint();
+                                return true;
+                            }
+                            Ok(Op::Set(_, value)) => {
+                                preview = Some(item.clone().with("faceLines", value));
+                            }
+                            Err(e) => self.error = e.to_string(),
+                            _ => {}
+                        }
+                    }
+                }
+                let shown = preview.as_ref().unwrap_or(item);
+                if preview.is_some()
+                    && let Ok(path) = pose.outline(shown, i)
+                {
+                    g.add(Shape::line(
+                        path.into_iter().map(to_screen).collect(),
+                        Stroke::new(1.5, RED),
+                    ));
+                }
+                if let Ok(controls) = pose.controls(shown, i) {
+                    for c in &controls {
+                        let a = to_screen(c.xy);
+                        if c.handle == 0 {
+                            g.circle_filled(a, 4., WHITE);
+                            g.circle_stroke(a, 4., Stroke::new(1.5, RED));
+                        } else {
+                            g.line_segment([to_screen(c.anchor), a], Stroke::new(1., RED));
+                            g.circle_filled(a, 3., RED);
+                        }
+                    }
+                }
+            }
+        }
+        if select {
+            return true;
+        }
         if pressed {
             s.selected = None;
-            if select {
-                s.selected = row(p, id).and_then(|item| pose.pick(item, xy).ok().flatten());
-            } else {
-                s.path = vec![xy];
-                s.preview.clear();
-                if pose.touches(xy) {
-                    s.preview.push(vec![xy]);
-                }
-                s.weights = vec![weight(b, self.pressure)];
+            s.path = vec![xy];
+            s.preview.clear();
+            if pose.touches(xy) {
+                s.preview.push(vec![xy]);
             }
+            s.weights = vec![weight(b, self.pressure)];
         }
         if let Some(i) = s.selected
             && let Some(item) = row(p, id)
@@ -294,9 +379,6 @@ impl Doc {
             for q in path {
                 g.circle_filled(to_screen(q), 2., RED);
             }
-        }
-        if select {
-            return true;
         }
         let mut pen = pen(b, s.lift);
         if !s.path.is_empty() && !b.erase {
@@ -363,6 +445,7 @@ impl Surface {
         !self.path.is_empty()
     }
     pub(in crate::ui) fn cancel(&mut self) {
+        self.drag = None;
         self.path.clear();
         self.selected = None;
     }

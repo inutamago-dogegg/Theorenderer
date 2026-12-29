@@ -151,7 +151,7 @@ fn read(item: &Item) -> Result<Vec<Stroke>> {
         if count.fract() != 0.
             || count < 1.
             || count > remaining as f64
-            || !(1.0..=256.).contains(&width)
+            || !(1.0..=500.).contains(&width)
             || color.fract() != 0.
             || !(0.0..=u32::MAX as f64).contains(&color)
             || (missing != 0. && missing != 1.)
@@ -320,7 +320,7 @@ fn append_hits(
 ) -> Result<Op> {
     if path.is_empty()
         || path.len() > LIMIT
-        || !(1.0..=256.).contains(&pen.width)
+        || !(1.0..=500.).contains(&pen.width)
         || !(-1.0..=1.).contains(&pen.lift)
         || !item.values.contains_key(KEY)
         || !item.values.contains_key("view")
@@ -381,6 +381,22 @@ fn append_hits(
         return Err(Error::other("物の上に描いてください。"));
     }
     Ok(Op::Set(item.id.at(KEY), encode(&lines)))
+}
+
+#[derive(Clone, Copy)]
+pub struct Control {
+    point: usize,
+    pub anchor: [f32; 2],
+    pub handle: i8,
+    pub xy: [f32; 2],
+}
+
+// 保存済みの細かい筆跡を保ち、隣の節までの区間だけを曲げる。
+fn knots(last: usize) -> impl Iterator<Item = usize> {
+    let n = last.div_ceil(48).max(1);
+    (0..=n)
+        .map(move |i| last * i / n)
+        .take(if last == 0 { 1 } else { n + 1 })
 }
 
 /// 同じ姿勢の間は面と変換を使い回す。
@@ -480,32 +496,166 @@ impl Pose {
             })
             .collect())
     }
+    pub fn controls(&self, item: &Item, index: usize) -> Result<Vec<Control>> {
+        let lines = read(item)?;
+        let line = lines.get(index).ok_or_else(bad)?;
+        let path = line
+            .points
+            .iter()
+            .map(|&p| {
+                self.position(p, line.missing || p.index >= self.mesh.len())
+                    .map(|v| v.truncate().to_array())
+                    .ok_or_else(bad)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let mut out = Vec::new();
+        let last = path.len() - 1;
+        let mut prev = 0;
+        for i in knots(last) {
+            if i - prev >= 3 {
+                // 区間の三分点を通る三次曲線から、両端の取っ手を求める。
+                let sample = |t: f32| {
+                    let x = (i - prev) as f32 * t;
+                    let j = prev + x as usize;
+                    Vec2::from(path[j]).lerp(path[j + 1].into(), x.fract())
+                };
+                let a = Vec2::from(path[prev]);
+                let b = Vec2::from(path[i]);
+                let u = (sample(1. / 3.) * 27. - a * 8. - b) / 6.;
+                let v = (sample(2. / 3.) * 27. - b * 8. - a) / 6.;
+                out.push(Control {
+                    point: prev,
+                    anchor: path[prev],
+                    handle: 1,
+                    xy: ((u * 2. - v) / 3.).to_array(),
+                });
+                out.push(Control {
+                    point: i,
+                    anchor: path[i],
+                    handle: -1,
+                    xy: ((v * 2. - u) / 3.).to_array(),
+                });
+            }
+            out.push(Control {
+                point: i,
+                anchor: path[i],
+                handle: 0,
+                xy: path[i],
+            });
+            prev = i;
+        }
+        Ok(out)
+    }
+
+    fn slide(&self, p: Point, delta: Vec2) -> Option<Point> {
+        let start = self.position(Point { lift: 0., ..p }, false)?.truncate();
+        let size = Vec2::new(self.size.0 as f32, self.size.1 as f32);
+        let hit = |t: f32| {
+            self.picker
+                .hit((start + delta * t) / size, p.lift, &self.mesh)
+        };
+        let steps = delta.length().ceil().clamp(1., size.length().ceil()) as usize;
+        let mut result = p;
+        for i in 1..=steps {
+            let mut high = i as f32 / steps as f32;
+            if let Some(q) = hit(high) {
+                result = q;
+                continue;
+            }
+            let mut low = (i - 1) as f32 / steps as f32;
+            for _ in 0..10 {
+                let mid = (low + high) * 0.5;
+                if let Some(q) = hit(mid) {
+                    low = mid;
+                    result = q;
+                } else {
+                    high = mid;
+                }
+            }
+            break;
+        }
+        Some(Point {
+            weight: p.weight,
+            ..result
+        })
+    }
+
+    pub fn reshape(
+        &self,
+        item: &Item,
+        index: usize,
+        control: Control,
+        delta: [f32; 2],
+    ) -> Result<Op> {
+        let mut lines = read(item)?;
+        let line = lines.get_mut(index).ok_or_else(bad)?;
+        let last = line.points.len() - 1;
+        let k = control.point;
+        if line.missing || k > last || !Vec2::from(delta).is_finite() {
+            return Err(bad());
+        }
+        let left = knots(last).take_while(|&i| i < k).last().unwrap_or(k);
+        let right = knots(last).find(|&i| i > k).unwrap_or(k);
+        for i in left..=right {
+            let span = if i < k { k - left } else { right - k };
+            let t = i.abs_diff(k) as f32 / span.max(1) as f32;
+            let u = 1. - t;
+            let factor = match control.handle {
+                0 => u * u * (1. + 2. * t),
+                -1 if i < k => 3. * t * u * u,
+                1 if i > k => 3. * t * u * u,
+                _ => continue,
+            };
+            if factor > 0. {
+                let p = &mut line.points[i];
+                *p = self.slide(*p, Vec2::from(delta) * factor).ok_or_else(bad)?;
+            }
+        }
+        Ok(Op::Set(item.id.at(KEY), encode(&lines)))
+    }
+
     pub fn pick(&self, item: &Item, xy: [f32; 2]) -> Result<Option<usize>> {
         let lines = read(item)?;
         Ok(lines.iter().rposition(|line| {
             line.points.iter().any(|&p| {
-                self.position(p, line.missing)
-                    .is_some_and(|v| v.truncate().distance(Vec2::from(xy)) <= line.width * 0.5 + 3.)
+                self.position(p, line.missing).is_some_and(|v| {
+                    v.truncate().distance(Vec2::from(xy))
+                        <= (line.width * p.weight).max(1.) * 0.5 + 3.
+                })
             })
         }))
     }
-    pub fn erase(&self, item: &Item, path: &[[f32; 2]], radius: f32) -> Result<Option<Op>> {
+    pub fn erase(
+        &self,
+        item: &Item,
+        path: &[[f32; 2]],
+        radius: f32,
+        whole: bool,
+    ) -> Result<Option<Op>> {
         let lines = read(item)?;
         let (w, h) = self.size;
-        let mut mask = std::collections::HashMap::<(i32, i32), Vec<Vec2>>::new();
-        let cell = radius.max(1.);
+        if !radius.is_finite() || radius <= 0. {
+            return Err(bad());
+        }
+        let mut mask = std::collections::HashMap::<(i32, i32), Vec<(Vec2, Vec2)>>::new();
+        let cell = 2. * (radius + lines.iter().map(|l| l.width * 0.5).fold(0.5, f32::max));
         let mut last = Vec2::from(*path.first().ok_or_else(bad)?);
         for &xy in path {
             let next = Vec2::from(xy);
+            if !next.is_finite() {
+                return Err(bad());
+            }
             let count = (last.distance(next) / cell * 2.).ceil().max(1.) as usize;
             if count > LIMIT {
                 return Err(bad());
             }
             for i in 1..=count {
-                let q = last.lerp(next, i as f32 / count as f32);
+                let a = last.lerp(next, (i - 1) as f32 / count as f32);
+                let b = last.lerp(next, i as f32 / count as f32);
+                let q = (a + b) * 0.5;
                 mask.entry(((q.x / cell).floor() as i32, (q.y / cell).floor() as i32))
                     .or_default()
-                    .push(q);
+                    .push((a, b));
             }
             last = next;
         }
@@ -515,6 +665,7 @@ impl Pose {
         for line in lines {
             let mut run = vec![];
             for &p in &line.points {
+                let reach = radius + (line.width * p.weight).max(1.) * 0.5;
                 let remove = !line.missing
                     && self.position(p, false).is_some_and(|q| {
                         if q.x < 0. || q.y < 0. || q.x >= w as f32 || q.y >= h as f32 {
@@ -527,8 +678,13 @@ impl Pose {
                             (y - 1..=y + 1).any(|j| {
                                 (x - 1..=x + 1).any(|i| {
                                     mask.get(&(i, j)).is_some_and(|points| {
-                                        points.iter().any(|&p| {
-                                            q.truncate().distance_squared(p) <= radius * radius
+                                        points.iter().any(|&(a, b)| {
+                                            let ab = b - a;
+                                            let d = q.truncate() - a;
+                                            let t = (d.dot(ab)
+                                                / ab.length_squared().max(f32::EPSILON))
+                                            .clamp(0., 1.);
+                                            (d - ab * t).length_squared() <= reach * reach
                                         })
                                     })
                                 })
@@ -537,6 +693,10 @@ impl Pose {
                     });
                 if remove {
                     changed = true;
+                    if whole {
+                        run.clear();
+                        break;
+                    }
                     if !run.is_empty() {
                         out.push(Stroke {
                             points: std::mem::take(&mut run),
@@ -592,7 +752,7 @@ pub fn restyle(item: &Item, index: usize, pen: Pen) -> Result<Op> {
     let mut lines = read(item)?;
     let line = lines.get_mut(index).ok_or_else(bad)?;
     line.color = pen.color;
-    line.width = pen.width.clamp(1., 256.);
+    line.width = pen.width.clamp(1., 500.);
     for point in &mut line.points {
         point.lift = pen.lift;
     }
