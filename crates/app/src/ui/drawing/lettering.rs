@@ -72,16 +72,23 @@ pub(in crate::ui) fn place_photo_asset(
         d.error = "置き先のレイヤーを選び直してください。".into();
         return;
     };
-    let size = p.size();
+    let stage = p.layers()[index].stage;
+    let background = stage != p.selected_stage();
+    let selected = p.workspace.selected;
+    let size = p.stage_size(stage);
     let layer = Layer::screen(
         p.next_id(Kind::Layer).1,
-        p.layers()[index].stage,
+        stage,
         "写真".into(),
         Content::Image,
     );
     let placed = layer.uid();
     ops.extend(p.drawing_ops(picture(layer, id, size, dim), index + 1));
     d.apply_ops(ops);
+    if background {
+        d.editor.workspace().selected = selected;
+        return;
+    }
     let p = d.editor.project();
     if p.layer(placed).is_ok() {
         if p.layer(anchor).is_err() {

@@ -215,3 +215,74 @@ fn painted_window_from_blank_to_png() {
         );
     }
 }
+
+#[test]
+fn draw_on_blank_stage_place_it_on_another_and_export_the_visible_picture() {
+    let path = root();
+    let dir = path.join("二枚の絵");
+    let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/stages");
+    fs::create_dir_all(&shots).unwrap();
+    let p = Project::new("二枚の絵".into(), 160, 100).unwrap();
+    storage::Writer::new(dir.clone())
+        .submit(&p, Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let state =
+        egui_kittest::wgpu::create_render_state(setup(), egui_wgpu::RendererOptions::PREDICTABLE);
+    let gpu = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state.clone());
+    let wide = vec2(1280., 800.);
+    let mut h = Harness::builder()
+        .renderer(gpu)
+        .with_size(wide)
+        .with_theme(Theme::Light)
+        .with_context_setup(style)
+        .build_ui_state(
+            studio_ui,
+            Studio::new(path.join("config"), path.join("projects"), Some(state)),
+        );
+    h.state_mut().open(dir.clone());
+    wait(&mut h, |s| {
+        s.doc.as_ref().is_some_and(|d| d.rect.width() > 0.)
+    });
+    stroke(&mut h);
+    let source = doc(&h).editor.project().clone();
+    let expected = render::Renderer::new().unwrap().frame(&source, 0.).unwrap();
+    assert!(expected.as_chunks::<4>().0.iter().any(|px| px[3] > 0));
+    click(&mut h, "パネル");
+    click(&mut h, "舞台の管理");
+    click(&mut h, "舞台を追加");
+    assert_ne!(doc(&h).editor.project().selected_stage(), theo_core::FIRST);
+    let place = "舞台 1をレイヤーとして置く";
+    for size in [wide, vec2(860., 600.)] {
+        h.set_size(size);
+        h.hover_at(pos2(4., 4.));
+        h.step();
+        let bounds = Rect::from_min_size(Pos2::ZERO, size);
+        settle(&mut h, place, bounds, |h| h.get_by_label(place).rect());
+        drain(&h);
+        h.render()
+            .unwrap()
+            .save(shots.join(format!("stages-{}.png", size.x)))
+            .unwrap();
+    }
+    h.set_size(wide);
+    h.step();
+    click(&mut h, place);
+    click(&mut h, "最後の絵で止める");
+    let p = doc(&h).editor.project();
+    assert!(
+        p.layers_in(p.selected_stage())
+            .any(|l| l.stage_source() == Some(theo_core::FIRST))
+    );
+    click(&mut h, "書き出す");
+    wait(&mut h, |s| s.doc.as_ref().unwrap().export.picture_ready());
+    assert!(h.query_all_by_label("舞台 2").next().is_some());
+    click(&mut h, "書き出す");
+    wait(&mut h, |s| {
+        s.doc.as_ref().unwrap().export.label() == "書き出し完了"
+    });
+    let pixels = image::open(exported_still(&dir)).unwrap().into_rgba8();
+    assert_eq!(pixels.dimensions(), source.size());
+    assert!(pixels.as_raw() == &expected);
+}

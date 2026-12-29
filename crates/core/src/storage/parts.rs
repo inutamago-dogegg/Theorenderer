@@ -235,6 +235,9 @@ pub(super) fn split_into(
     };
     s.assets(p)?;
     let mut header = p.clone();
+    if p.item(FIRST).is_err() {
+        header.extra.insert("firstStageRemoved".into(), true.into());
+    }
     if p.layers
         .iter()
         .any(|l| l.content != Content::Raster || !l.values.is_empty())
@@ -300,6 +303,13 @@ pub(super) fn load_from(
     let mut assets = BTreeMap::new();
     let mut blobs = Blobs::new();
     let mut world = World::default();
+    if p.extra
+        .remove("firstStageRemoved")
+        .and_then(|v| v.as_bool())
+        == Some(true)
+    {
+        world.items.remove(&FIRST);
+    }
     let mut seen = HashSet::new();
     for f in parts
         .iter()

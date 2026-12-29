@@ -49,6 +49,12 @@ impl Project {
             let id = l.uid();
             ensure(l.id > 0 && l.id < self.next && ids.insert(id) && l.stage.0 == K::Stage)?;
             self.item(l.stage)?;
+            if l.extra.contains_key("sourceStage") {
+                let source = l.stage_source().ok_or(INVALID)?;
+                self.item(source)?;
+                ensure(l.content == Content::Image)?;
+                edges.entry(l.stage).or_default().insert(source);
+            }
             if let Some(parent) = l.parent {
                 let folder = self.layer(parent)?;
                 ensure(folder.content == Content::Folder && folder.stage == l.stage)?;
@@ -135,6 +141,8 @@ impl Project {
             let required = |k: &str| i.link(k).ok_or(MISSING);
             match id.0 {
                 K::Stage => {
+                    let (w, h) = self.stage_size(id);
+                    ensure(w > 0 && h > 0 && w.checked_mul(h).is_some())?;
                     ensure(i.stage.is_none())?;
                     let has = self.items(K::Camera).any(|c| c.stage == Some(id));
                     ensure(

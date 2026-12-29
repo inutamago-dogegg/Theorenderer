@@ -272,7 +272,8 @@ impl Doc {
             for i in (0..n).rev() {
                 let p = self.editor.project();
                 let l = &p.layers()[i];
-                if drawing::face::backing(p, l)
+                if l.stage != p.selected_stage()
+                    || drawing::face::backing(p, l)
                     || (l.stage == p.selected_stage()
                         && l.values
                             .get("follow")

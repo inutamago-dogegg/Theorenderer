@@ -3,6 +3,7 @@ mod beside;
 mod controls;
 pub(super) mod layers;
 mod panes;
+mod stages;
 use egui_dock::{DockArea, DockState, NodeIndex, TabViewer};
 use layers::{Icon, icon};
 use std::collections::VecDeque;
@@ -88,6 +89,8 @@ fn initial() -> DockState<Tab> {
     dock
 }
 pub(super) struct Doc {
+    stage_form: Option<stages::Form>,
+    stage_motion: std::collections::BTreeMap<theo_core::Id, motion::State>,
     pub(super) outside: outside::Panel,
     pub path: PathBuf,
     pub state: registry::View,
@@ -181,6 +184,8 @@ impl Doc {
                 .filter(|d| d.main_surface().find_tab(&Tab::Canvas).is_some())
                 .unwrap_or_else(initial);
         let mut doc = Self {
+            stage_form: None,
+            stage_motion: Default::default(),
             export: Default::default(),
             jobs: vec![],
             state: {
@@ -353,7 +358,15 @@ impl Doc {
     }
     pub fn move_selected(&mut self, up: bool) {
         let i = self.selected_index();
-        let next = if up { i + 1 } else { i.saturating_sub(1) };
+        let p = self.editor.project();
+        let same = |&n: &usize| p.layers()[n].stage == p.selected_stage();
+        let Some(next) = (if up {
+            (i + 1..p.layers().len()).find(same)
+        } else {
+            (0..i).rev().find(same)
+        }) else {
+            return;
+        };
         if next != i && next < self.editor.project().layers().len() {
             self.edit(Edit::Move(next));
             self.reveal = true;
@@ -364,6 +377,7 @@ impl Doc {
         self.past.waiting() || self.editor.can_undo() || calculations::can_restore(self)
     }
     pub fn history(&mut self, undo: bool) {
+        let before = self.editor.project().selected_stage();
         if undo && self.past.cancel() {
             return;
         }
@@ -381,6 +395,10 @@ impl Doc {
         } else {
             return;
         }
+        if before != self.editor.project().selected_stage() {
+            self.stage_changed(before);
+        }
+        self.stage_form = None;
         let p = self.editor.project();
         self.state.references.after_history(p);
         self.state
@@ -764,6 +782,7 @@ impl Doc {
         self.refresh = true;
     }
     pub fn body(&mut self, ui: &mut Ui) {
+        self.stage_window(ui.ctx());
         self.state.references.side_rect = None;
         references::poll(self, ui);
         if matches!(self.screen_id(), "compare" | "past") {
@@ -1457,6 +1476,7 @@ impl Doc {
             );
     }
     fn settings(&mut self, ui: &mut Ui) {
+        self.stage_end(ui);
         if self.color_open {
             ui.spacing_mut().item_spacing.y = 2.;
             ui.horizontal(|ui| {
@@ -1807,6 +1827,7 @@ impl Doc {
         {
             self.fit();
         }
+        self.stage_menu(ui);
         self.pane_menu(ui);
         self.state.compare.view.menu(ui, self.state.motion.open);
         scene::add_menu(self, ui);

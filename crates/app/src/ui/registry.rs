@@ -151,7 +151,10 @@ impl View {
             selection: serde_json::from_value::<Vec<Item>>(p.workspace.layout["selection"].clone())
                 .unwrap_or_default()
                 .into_iter()
-                .filter(|id| p.item(*id).is_ok() || p.layer(*id).is_ok())
+                .filter(|id| {
+                    p.stage_of(*id)
+                        .is_ok_and(|s| s.is_none_or(|s| s == p.selected_stage()))
+                })
                 .collect(),
             screen: p.workspace.layout["scene"]
                 .as_bool()
@@ -167,7 +170,7 @@ impl View {
     }
 }
 // 選んだ層の絵が変わる項目だけを出す。名前や重ね方は層の一覧で直す。
-fn applies(p: &Project, id: Item, name: &str) -> bool {
+pub(super) fn applies(p: &Project, id: Item, name: &str) -> bool {
     use theo_core::Content;
     if id.0 != Kind::Layer {
         return true;
@@ -186,6 +189,7 @@ fn applies(p: &Project, id: Item, name: &str) -> bool {
         "image" | "lightness" | "saturation" | "frame_rate" | "frame_offset" => {
             l.content == Content::Image
         }
+        "holdLast" => l.stage_source().is_some(),
         "opening" => l.values.contains_key("mechanism"),
         _ if name.starts_with("spark_") => l.values.contains_key("spark_origin"),
         _ if name.starts_with("follow") => l.values.contains_key("follow"),
@@ -469,7 +473,8 @@ impl Doc {
         let mut rows = self.rows();
         let p = self.displayed();
         rows.retain(|r| {
-            r.source != "置いた値" || r.ids.iter().all(|&id| applies(p, id, r.field.name))
+            r.field.name != "holdLast"
+                && (r.source != "置いた値" || r.ids.iter().all(|&id| applies(p, id, r.field.name)))
         });
         if self.state.motion.open {
             motion::prepare(&mut rows);

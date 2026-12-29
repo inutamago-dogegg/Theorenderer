@@ -6,6 +6,10 @@ fn swatch(rgb: [u8; 3]) -> Color32 {
 impl Doc {
     pub(super) fn pane_menu(&mut self, ui: &mut Ui) {
         ui.menu_button("パネル", |ui| {
+            if ui.button("舞台の管理").clicked() {
+                self.open_stages();
+                ui.close();
+            }
             for t in Tab::panes() {
                 let label = t.show_label();
                 if ui.button(label).clicked() {

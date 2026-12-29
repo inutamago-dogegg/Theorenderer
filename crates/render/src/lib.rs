@@ -326,7 +326,7 @@ impl Renderer {
     }
     fn texture(&self, project: &Project, stage: Id, time: Time, draft: bool) -> Result<Texture> {
         let result = self.compose(project, stage, time, true, draft, None)?;
-        let (width, height) = project.size();
+        let (width, height) = project.stage_size(stage);
         let tex = self.device.create_texture(&TextureDescriptor {
             label: None,
             size: Extent3d {
@@ -367,10 +367,75 @@ impl Renderer {
         draft: bool,
         selection: Option<(&theo_core::Frame, &[Id])>,
     ) -> Result<Buffer> {
+        if !project
+            .layers_in(stage)
+            .any(|l| l.visible && l.stage_source().is_some())
+        {
+            return self.compose_flat(project, stage, time, screen, draft, selection);
+        }
+        // 同じ舞台でも、途中の舞台が止まった時刻ごとに別の絵になる。
+        let mut pictures = std::collections::BTreeMap::new();
+        let mut stack = vec![(stage, time, false)];
+        let fps = project.fps.map_or(30., Time::seconds);
+        while let Some((id, at, ready)) = stack.pop() {
+            let key = (id, at.seconds().to_bits());
+            if pictures.contains_key(&key) {
+                continue;
+            }
+            let sources = project.layers_in(id).filter(|l| l.visible).filter_map(|l| {
+                let source = l.stage_source()?;
+                let end = project.stage_duration(source);
+                let t = if at.seconds() >= end {
+                    if !l.hold_last() {
+                        return None;
+                    }
+                    Time::from(((end * fps).ceil() - 1.).max(0.) / fps)
+                } else {
+                    at
+                };
+                Some((l.id, source, t))
+            });
+            if !ready {
+                stack.push((id, at, true));
+                stack.extend(sources.map(|(_, source, t)| (source, t, false)));
+                continue;
+            }
+            let mut p = project.for_stage(id).map_err(Error::other)?;
+            for (layer, source, t) in sources {
+                let image = pictures
+                    .get(&(source, t.seconds().to_bits()))
+                    .ok_or_else(|| Error::other("元の舞台を確認してください。"))?;
+                p.set_stage_pixels(layer, std::sync::Arc::clone(image));
+            }
+            if id == stage {
+                return self.compose_flat(&p, id, at, screen, draft, selection);
+            }
+            let result = self.compose_flat(&p, id, at, false, draft, None)?;
+            pictures.insert(key, std::sync::Arc::new(self.read_pixels(&result)?));
+        }
+        Err(Error::other("舞台を確認してください。"))
+    }
+
+    fn compose_flat(
+        &self,
+        project: &Project,
+        stage: Id,
+        time: Time,
+        screen: bool,
+        draft: bool,
+        selection: Option<(&theo_core::Frame, &[Id])>,
+    ) -> Result<Buffer> {
         if !time.valid() {
             return Err(Error::other("時刻を秒数で指定してください。"));
         }
-        let (width, height) = project.size();
+        let selected =
+            if project.selected_stage() != stage && project.layers_in(stage).next().is_some() {
+                Some(project.for_stage(stage).map_err(Error::other)?)
+            } else {
+                None
+            };
+        let project = selected.as_ref().unwrap_or(project);
+        let (width, height) = project.stage_size(stage);
         let d = &self.device;
         let q = &self.queue;
         let stride = if screen {
