@@ -42,6 +42,7 @@ mod fonts;
 mod motion;
 mod nodes;
 pub(crate) mod outside;
+mod panels;
 mod preview;
 mod references;
 mod scene;

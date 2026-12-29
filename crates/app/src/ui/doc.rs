@@ -1186,6 +1186,12 @@ impl Doc {
                 return;
             }
         }
+        if self.screen_id() == "canvas" && !self.state.motion.open && self.panel_selected() {
+            ScrollArea::vertical()
+                .min_scrolled_height(0.)
+                .show(ui, |ui| self.panel_settings(ui));
+            return;
+        }
         if self.spark_selected() {
             if !mode.active() && !self.hand && !asking {
                 self.spark_canvas(

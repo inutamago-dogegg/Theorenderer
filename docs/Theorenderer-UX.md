@@ -278,3 +278,11 @@ Theorenone の「中心となる作曲手順」に合わせ、何を試すかと
 ## 設定を見比べる
 
 数値、色、選択肢、入り切りは名前の右で左端をそろえる。長い名前は名前の列で折り返す。立体の位置、回転、大きさは時間を開いても閉じてもそれぞれ一行に X、Y、Z を並べる。絵の上の「作品」は完成画面とシーンを切り替えるときだけ表示する。
+
+### 残量や点数を絵に重ねる
+
+絵を見ながら残量が読み取れるかを試すとき、先に線を描いたり画像を探したりせず、無地の形を置いて量を変えられるようにする。
+
+- [Godot のノード追加](https://docs.godotengine.org/en/stable/getting_started/step_by_step/nodes_and_scenes.html)は種類の一覧と検索欄を出す。追加を開く、種類を選ぶ、作成の3回と検索語の入力。[TextureProgressBar](https://docs.godotengine.org/en/stable/classes/class_textureprogressbar.html)では下地、満ちる絵、上に重ねる絵を分け、値で絵を切る。
+- [Unity の画像追加](https://docs.unity3d.com/Packages/com.unity.ugui@1.0/manual/UIBasicLayout.html)は GameObject、UI、Image の3段で矩形を置く。[Slider](https://docs.unity3d.com/Packages/com.unity.ugui@1.0/manual/script-Slider.html)は塗りとつまみを分けて選べる。
+- いずれも編集画面から一つ置くまでの説明書上の手順。子メニューをポイントで開けば押す回数は減る。画像の用意や調整は含まない。従来は既成の目盛りを置く入口がなかった。今回は「新しい層の種類」または「追加」から「画面表示」、種類の3段。設定に値と色、描いた層の選択欄を置く。実測、両幅の写真、文言の第三者点検は未実施。

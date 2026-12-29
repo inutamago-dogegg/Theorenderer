@@ -15,6 +15,7 @@ enum Handle {
     Edge(usize),
     Pad(Object, usize),
     Gap(Object, usize),
+    Group(Object),
     Move(Object, Object, usize),
 }
 struct Drag {
@@ -57,7 +58,9 @@ fn bounds(l: &Layer, canvas: [f64; 2]) -> Box2 {
         Content::Text => {
             let font = n("size", 58.).clamp(2., 2048.);
             size = [font, font];
-            if let Some(Value::Text(s)) = l.values.get("text") {
+            let word =
+                super::panels::active(l).then(|| Value::Text(layout::panel_number(&l.values)));
+            if let Some(Value::Text(s)) = word.as_ref().or_else(|| l.values.get("text")) {
                 for (i, line) in s.split('\n').enumerate() {
                     size[0] = size[0].max(
                         font + line.chars().count().saturating_sub(1) as f64
@@ -189,7 +192,14 @@ fn rules(p: &Project) -> Rules {
         }
         let mut part = Part::new(l.uid(), l.parent, b);
         if l.content == Content::Folder {
-            part.group = Some(Default::default());
+            part.group = Some(if l.values.contains_key("panel_kind") {
+                layout::Group {
+                    flow: Flow::Row,
+                    ..Default::default()
+                }
+            } else {
+                Default::default()
+            });
         }
         r.parts.push(part);
     }
@@ -488,6 +498,13 @@ impl Doc {
                 if show {
                     painter.rect_stroke(outer, 0, Stroke::new(1., DARK), StrokeKind::Inside);
                 }
+                let move_group = show
+                    && !trial
+                    && p.layer(parent.id)
+                        .is_ok_and(|l| !l.fixed && super::panels::active(l));
+                if move_group && outer.contains(pos) {
+                    hit = Some(Handle::Group(parent.id));
+                }
                 if g.flow == Flow::Free {
                     continue;
                 }
@@ -501,7 +518,11 @@ impl Doc {
                         && !self.editing_letters()
                         && p.layer(part.id).is_ok_and(|l| l.visible && !l.fixed)
                     {
-                        hit = Some(Handle::Move(part.id, parent.id, a));
+                        hit = Some(if move_group {
+                            Handle::Group(parent.id)
+                        } else {
+                            Handle::Move(part.id, parent.id, a)
+                        });
                     }
                     if part.detached {
                         continue;
@@ -552,7 +573,7 @@ impl Doc {
                 && painter.clip_rect().contains(pos)
             {
                 ui.ctx().set_cursor_icon(match handle {
-                    Handle::Move(..) => CursorIcon::Grab,
+                    Handle::Move(..) | Handle::Group(_) => CursorIcon::Grab,
                     Handle::Gap(_, a) | Handle::Pad(_, a) | Handle::Edge(a) if a % 2 == 0 => {
                         CursorIcon::ResizeHorizontal
                     }
@@ -581,6 +602,13 @@ impl Drag {
         self.current.clone_from(&self.original);
         let r = &mut self.current;
         match self.handle {
+            Handle::Group(id) => {
+                if let Some(part) = r.parts.iter_mut().find(|v| v.id == id) {
+                    for (axis, offset) in part.offset.iter_mut().enumerate() {
+                        *offset = (*offset + f64::from(delta[axis])).clamp(-65536., 65536.);
+                    }
+                }
+            }
             Handle::Edge(i) => {
                 let a = i % 2;
                 let mut size = dimensions(self.initial);
@@ -661,6 +689,38 @@ impl Drag {
 mod tests {
     use super::*;
     use theo_core::{FIRST, Kind, Op};
+
+    #[test]
+    fn separating_a_vertical_group_keeps_the_positions_and_undo_restores_the_group() {
+        let (mut e, mut drag) = row();
+        let group = Object(Kind::Layer, 2);
+        let r = &mut drag.current;
+        let g = r
+            .parts
+            .iter_mut()
+            .find(|v| v.id == group)
+            .unwrap()
+            .group
+            .as_mut()
+            .unwrap();
+        g.flow = Flow::Column;
+        g.gap = 4.;
+        e.set_screen_layout(Some(r)).unwrap();
+        let before = plan(e.project(), r, (160, 90)).unwrap();
+        e.separate_screen_group(group).unwrap();
+        let after = plan(e.project(), &rules(e.project()), (160, 90)).unwrap();
+        for n in 3..=5 {
+            let child = Object(Kind::Layer, n);
+            assert_eq!(before.rects[&child], after.rects[&child]);
+            assert_eq!(before.original[&child], after.original[&child]);
+            assert!(e.project().layer(child).unwrap().parent.is_none());
+        }
+        e.undo();
+        assert_eq!(
+            e.project().layer(Object(Kind::Layer, 3)).unwrap().parent,
+            Some(group)
+        );
+    }
 
     fn row() -> (Editor, Drag) {
         let mut e = Editor::new(Project::new("配置".into(), 160, 90).unwrap());
