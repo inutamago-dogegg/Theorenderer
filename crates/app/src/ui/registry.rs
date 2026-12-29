@@ -173,6 +173,15 @@ impl View {
 // 選んだ層の絵が変わる項目だけを出す。名前や重ね方は層の一覧で直す。
 pub(super) fn applies(p: &Project, id: Item, name: &str) -> bool {
     use theo_core::Content;
+    if name == "size" && id.0 == Kind::Object {
+        return p
+            .item(id)
+            .is_ok_and(|i| matches!(i.values.get("shape"),Some(Value::Choice(s)) if s!="group"));
+    }
+    if matches!(name, "cornerRadius" | "detail") {
+        return id.0 == Kind::Object && p.item(id).is_ok_and(|i|
+            matches!(i.values.get("shape"), Some(Value::Choice(shape)) if shape == if name == "cornerRadius" { "box" } else { "coast" }));
+    }
     if id.0 != Kind::Layer {
         return true;
     }
@@ -224,6 +233,7 @@ impl Doc {
         }
         self.cancel_mark();
         self.cancel_region();
+        nodes::end_faces(self);
         self.cancel_preview();
         if id == "references" && self.state.playing {
             motion::play(self);
@@ -540,7 +550,7 @@ impl Doc {
                 }
             }
         }
-        for title in ["色", "形の細部", "ポーズ", "その他"] {
+        for title in ["色", "ポーズ", "その他"] {
             let mut section = rows
                 .iter()
                 .filter(|r| {
@@ -550,7 +560,7 @@ impl Doc {
                     }
                     let group = match name {
                         "bright" | "dark" | "duotone" | "color" => "色",
-                        "detail" => "形の細部",
+                        "detail" | "size" | "cornerRadius" => return false,
                         "motion.poses" => "ポーズ",
                         _ => "その他",
                     };

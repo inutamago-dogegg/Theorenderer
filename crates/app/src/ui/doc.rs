@@ -750,6 +750,11 @@ impl Doc {
         if matches!(self.state.drawing.mode, "surface" | "pin" | "reattach") {
             self.state.drawing.mode = "";
         }
+        if self.screen_id() == "scene" && self.state.nodes.faces.is_some() {
+            nodes::end_faces(self);
+            self.cancel_preview();
+            return;
+        }
         if self.screen_id() == "scene" {
             scene::escape(self);
         }

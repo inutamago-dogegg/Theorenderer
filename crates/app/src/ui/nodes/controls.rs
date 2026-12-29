@@ -92,7 +92,7 @@ pub(super) fn edit(
     let count = poses.len();
     let start = poses[0].slot;
 
-    if section.is_none() || section == Some("並べ方") {
+    if section == Some("並べ方") {
         ui.strong("並べ方");
         ui.vertical(|ui| {
             ui.horizontal_wrapped(|ui| {
@@ -269,11 +269,11 @@ pub(super) fn edit(
             });
         }
     }
-    if section.is_none() || section == Some("一つだけ直す") {
+    if section == Some("一つだけ直す") {
         let fixes = placement::fixes(f, node);
         ui.separator();
         ui.vertical(|ui| {
-            individual(d, ui, f, id, node, poses, slot);
+            individual(d, ui, f, id, node, poses, (slot, false));
         });
         for (&missing, &fix) in &fixes {
             if !(start..start + count as i64).contains(&missing) {
@@ -294,73 +294,10 @@ pub(super) fn edit(
             }
         }
     }
-    if section.is_some_and(|name| name != "並べた物の形") {
+    if id.0 == Kind::Object || section != Some("並べた物の形") {
         return;
     }
-    ui.separator();
-    ui.strong("形");
-    if id.0 == Kind::Object {
-        forms(d, ui, f, node);
-        let active = d.state.nodes.faces == Some(node);
-        if ui.choice(active, "面を押し出す").clicked() {
-            d.state.nodes.faces = (!active).then_some(node);
-        }
-        if active || matches!(value(f,node,"pickedFaces"),Some(Value::Text(s)) if !s.is_empty()) {
-            field(d, ui, f, node, "faceDepth", "押し出す長さ m");
-        }
-        let other = value(f, node, "operand").and_then(Value::id);
-        let candidates: Vec<_> = d
-            .displayed()
-            .items(Kind::Object)
-            .filter(|o| {
-                o.stage == Some(f.stage)
-                    && o.id != id
-                    && choice(f, o.id, "shape") != "group"
-                    && placement::generator(f, o.id) != Some(node)
-            })
-            .map(|o| {
-                (
-                    o.id,
-                    match value(f, o.id, "name") {
-                        Some(Value::Text(s)) if !s.is_empty() => s.clone(),
-                        _ => "物体".into(),
-                    },
-                )
-            })
-            .collect();
-        if !candidates.is_empty() || other.is_some() {
-            ComboBox::from_id_salt(("operand", node))
-                .selected_text(
-                    candidates
-                        .iter()
-                        .find(|(i, _)| Some(*i) == other)
-                        .map_or("相手の形", |(_, s)| s.as_str()),
-                )
-                .show_ui(ui, |ui| {
-                    for (i, name) in &candidates {
-                        if ui.choice(Some(*i) == other, name.as_str()).clicked() {
-                            set(d, node, "operand", Value::Ref(Some(*i)));
-                            ui.close();
-                        }
-                    }
-                });
-            if other.is_some() {
-                ui.horizontal_wrapped(|ui| {
-                    for (k, name) in [
-                        ("none", "別々に戻す"),
-                        ("union", "合わせる"),
-                        ("cut", "抜く"),
-                        ("common", "重なりだけ残す"),
-                    ] {
-                        if ui.choice(choice(f, node, "combine") == k, name).clicked() {
-                            set(d, node, "combine", Value::Choice(k.into()));
-                        }
-                    }
-                });
-            }
-        }
-    } else if d
-        .displayed()
+    if d.displayed()
         .layer(id)
         .is_ok_and(|l| l.content == Content::Text)
     {
@@ -391,7 +328,124 @@ pub(super) fn edit(
         field(d, ui, f, id, "height", "高さ");
     }
 }
-fn forms(d: &mut Doc, ui: &mut Ui, f: &Stage, node: Obj) {
+pub(in crate::ui) fn shape_settings(d: &mut Doc, ui: &mut Ui, id: Obj) {
+    let mut cache = theo_core::Cache::default();
+    let p = d.displayed();
+    let Ok(f) = theo_core::evaluate(p, p.selected_stage(), p.workspace.time.into(), &mut cache)
+    else {
+        return;
+    };
+    let generator = placement::generator(f, id);
+    let node = generator.unwrap_or_else(|| d.editor.project().next_id(Kind::Node));
+
+    let active = d.state.nodes.faces == Some(id);
+    if ui.choice(active, "面を押し出す").clicked() {
+        if active {
+            end_faces(d)
+        } else {
+            d.state.nodes.faces = Some(id)
+        }
+    }
+    if matches!(value(f,node,"pickedFaces"),Some(Value::Text(s)) if !s.is_empty()) {
+        field(d, ui, f, node, "faceDepth", "押し出す長さ m");
+    }
+    let other = value(f, node, "operand").and_then(Value::id);
+    let candidates: Vec<_> = d
+        .displayed()
+        .items(Kind::Object)
+        .filter(|o| {
+            o.stage == Some(f.stage)
+                && o.id != id
+                && choice(f, o.id, "shape") != "group"
+                && placement::generator(f, o.id) != Some(node)
+        })
+        .map(|o| {
+            (
+                o.id,
+                match value(f, o.id, "name") {
+                    Some(Value::Text(s)) if !s.is_empty() => s.clone(),
+                    _ => "物体".into(),
+                },
+            )
+        })
+        .collect();
+    if !candidates.is_empty() || other.is_some() {
+        ui.strong("形の足し引き");
+        let combo = ComboBox::from_id_salt(("operand", node))
+            .selected_text(
+                candidates
+                    .iter()
+                    .find(|(i, _)| Some(*i) == other)
+                    .map_or("相手の形", |(_, s)| s.as_str()),
+            )
+            .show_ui(ui, |ui| {
+                for (i, name) in &candidates {
+                    if ui.choice(Some(*i) == other, name.as_str()).clicked() {
+                        shape_change(d, f, id, "operand", Value::Ref(Some(*i)));
+                        ui.close();
+                    }
+                }
+            });
+        ui.ctx()
+            .accesskit_node_builder(combo.response.id, |n| n.set_label("相手の形"));
+        if other.is_some() {
+            ui.horizontal_wrapped(|ui| {
+                for (k, name) in [
+                    ("none", "別々に戻す"),
+                    ("union", "合わせる"),
+                    ("cut", "抜く"),
+                    ("common", "重なりだけ残す"),
+                ] {
+                    if ui.choice(choice(f, node, "combine") == k, name).clicked() {
+                        set(d, node, "combine", Value::Choice(k.into()));
+                    }
+                }
+            });
+        }
+    }
+
+    let original = matches!(choice(f, node, "form"), "" | "original");
+    let size = match value(f, id, "size") {
+        Some(Value::Vec3(v)) => Some(*v),
+        _ if original && choice(f, id, "shape") == "box" => Some([1.; 3]),
+        _ => None,
+    };
+    if let Some(mut dims) = size
+        && registry::applies(d.displayed(), id, "size")
+    {
+        for (i, name) in ["幅", "高さ", "奥行き"].into_iter().enumerate() {
+            let response = widgets::setting(ui, name, |ui, _| {
+                ui.add(widgets::number(
+                    name,
+                    DragValue::new(&mut dims[i])
+                        .speed(0.01)
+                        .suffix(" m")
+                        .update_while_editing(false),
+                ))
+            });
+            if response.changed() && !ui.input(|i| i.key_pressed(Key::Escape)) {
+                change(
+                    d,
+                    vec![Op::Set(id.at("size"), Value::Vec3(dims))],
+                    response.dragged(),
+                );
+            }
+        }
+    }
+    for row in d.rows_for(vec![id]) {
+        if original
+            && matches!(row.field.name, "cornerRadius" | "detail")
+            && registry::applies(d.displayed(), id, row.field.name)
+        {
+            d.show_row(ui, &row, &REG);
+        }
+    }
+    if choice(f, id, "shape") != "glb" || !original {
+        forms(d, ui, f, id, node);
+    }
+}
+
+fn forms(d: &mut Doc, ui: &mut Ui, f: &Stage, id: Obj, node: Obj) {
     let form = choice(f, node, "form");
     ui.horizontal_wrapped(|ui| {
         for (label, k) in [
@@ -405,8 +459,10 @@ fn forms(d: &mut Doc, ui: &mut Ui, f: &Stage, node: Obj) {
             if ui
                 .choice(form == k || (form.is_empty() && k == "original"), label)
                 .clicked()
+                && k != form
+                && !(k == "original" && form.is_empty())
             {
-                set(d, node, "form", Value::Choice(k.into()))
+                shape_change(d, f, id, "form", Value::Choice(k.into()))
             }
         }
     });
@@ -467,15 +523,20 @@ fn forms(d: &mut Doc, ui: &mut Ui, f: &Stage, node: Obj) {
         d.error = "線から面を作れません。交差のない閉じた線を選んでください".into();
     }
     if let Some((layer, key, points)) = picked {
-        d.apply_ops(vec![
-            Op::Set(node.at("outlineLayer"), Value::Ref(Some(layer))),
-            Op::Set(node.at("outlineLine"), key),
-            Op::Set(node.at("outlinePoints"), Value::Points(points)),
-            Op::Set(
-                node.at("form"),
-                Value::Choice(if form == "solid" { "solid" } else { "face" }.into()),
-            ),
-        ]);
+        d.apply_ops(shape_ops(
+            f,
+            id,
+            node,
+            vec![
+                Op::Set(node.at("outlineLayer"), Value::Ref(Some(layer))),
+                Op::Set(node.at("outlineLine"), key),
+                Op::Set(node.at("outlinePoints"), Value::Points(points)),
+                Op::Set(
+                    node.at("form"),
+                    Value::Choice(if form == "solid" { "solid" } else { "face" }.into()),
+                ),
+            ],
+        ));
     }
     if outline {
         if f.broken_outlines.contains(&node) {
@@ -491,7 +552,7 @@ fn forms(d: &mut Doc, ui: &mut Ui, f: &Stage, node: Obj) {
     }
     if !matches!(form, "" | "original") {
         if form != "face" {
-            field(d, ui, f, node, "length", "長さ");
+            field(d, ui, f, node, "length", "長さ m");
         }
         field(
             d,
@@ -502,7 +563,7 @@ fn forms(d: &mut Doc, ui: &mut Ui, f: &Stage, node: Obj) {
             if outline {
                 "輪郭の半径 m"
             } else {
-                "半径"
+                "半径 m"
             },
         );
         if !outline {
@@ -547,14 +608,14 @@ fn forms(d: &mut Doc, ui: &mut Ui, f: &Stage, node: Obj) {
     }
 }
 
-fn individual(
+pub(super) fn individual(
     d: &mut Doc,
     ui: &mut Ui,
     f: &Stage,
     id: Obj,
     node: Obj,
     poses: &[CopyPose],
-    slot: &mut i64,
+    (slot, values): (&mut i64, bool),
 ) {
     let fixes = placement::fixes(f, node);
     let start = poses[0].slot;
@@ -565,13 +626,15 @@ fn individual(
         .unwrap_or_default();
     selected.retain(|i| (start..start + count as i64).contains(i));
     let previous = *slot;
-    ui.strong(if selected.len() > 1 {
-        format!("{}個を選択", selected.len())
-    } else if node == id {
-        "点".into()
-    } else {
-        "一つだけ直す".into()
-    });
+    if !values {
+        ui.strong(if selected.len() > 1 {
+            format!("{}個を選択", selected.len())
+        } else if node == id {
+            "点".into()
+        } else {
+            "一つだけ直す".into()
+        });
+    }
     let mut index = *slot - start + 1;
     crate::ui::widgets::setting(ui, "何番目", |ui, _| {
         if ui
@@ -645,8 +708,11 @@ fn individual(
         ("copyScale", "大きさ %"),
         ("copyAlpha", "濃さ %"),
         ("copyDelay", "時間のずれ 秒"),
-        ("copyValue", "名前を付けた数"),
+        ("copyValue", "値"),
     ] {
+        if values != (key == "copyValue") {
+            continue;
+        }
         if (key == "lift" && id.0 == Kind::Layer) || (key == "copyTurn" && node == id) {
             continue;
         }
@@ -655,7 +721,7 @@ fn individual(
         }
         if key == "copyValue" {
             ui.push_id((node, *slot), |ui| {
-                let r = crate::ui::widgets::setting(ui, "数の名前", |ui, label| {
+                let r = crate::ui::widgets::setting(ui, "値の名前", |ui, label| {
                     ui.add(eframe::egui::TextEdit::singleline(&mut name).desired_width(90.))
                         .labelled_by(label.id)
                 });
@@ -731,24 +797,26 @@ fn individual(
             _ => [1.; 4],
         })
         .map(|v| v as f32);
-    crate::ui::widgets::setting(ui, "色", |ui, _| {
-        if slots
-            .iter()
-            .any(|&s| poses[(s - start) as usize].color != pose.color)
-        {
-            ui.label("異なる値");
-        }
-        let swatch = crate::ui::widgets::swatch(ui, "色", &mut rgb);
-        swatch.context_menu(|ui| {
-            if ui.button("計算で動かす").clicked() {
-                calculate = Some("color");
-                ui.close();
+    if !values {
+        crate::ui::widgets::setting(ui, "色", |ui, _| {
+            if slots
+                .iter()
+                .any(|&s| poses[(s - start) as usize].color != pose.color)
+            {
+                ui.label("異なる値");
+            }
+            let swatch = crate::ui::widgets::swatch(ui, "色", &mut rgb);
+            swatch.context_menu(|ui| {
+                if ui.button("計算で動かす").clicked() {
+                    calculate = Some("color");
+                    ui.close();
+                }
+            });
+            if swatch.changed() {
+                change("color", Value::Color(rgb.map(f64::from)), false)
             }
         });
-        if swatch.changed() {
-            change("color", Value::Color(rgb.map(f64::from)), false)
-        }
-    });
+    }
     if let Some(key) = calculate {
         let fix = candidate;
         if key == "color" && old.is_none_or(|i| value(f, i, "tinted") != Some(&Value::Bool(true))) {
@@ -766,7 +834,7 @@ fn individual(
         ops.extend(ids.iter().copied().map(Op::Remove));
         d.apply_ops(ops);
     };
-    if slots.len() > 1 {
+    if values && slots.len() > 1 {
         let mut common = Map::new();
         for &s in &slots {
             for i in fixes.get(&s).copied().into_iter().chain(
@@ -822,7 +890,7 @@ fn individual(
             }
         }
     }
-    if slots.len() == 1 {
+    if values && slots.len() == 1 {
         if let Some(i) = old
             && !name.is_empty()
             && ui.button("この数を削除").clicked()
@@ -841,7 +909,7 @@ fn individual(
         for &i in &named {
             ui.push_id(i, |ui| {
                 let mut n = read_name(i);
-                let r = crate::ui::widgets::setting(ui, "数の名前", |ui, label| {
+                let r = crate::ui::widgets::setting(ui, "値の名前", |ui, label| {
                     ui.add(eframe::egui::TextEdit::singleline(&mut n).desired_width(90.))
                         .labelled_by(label.id)
                 });
@@ -903,7 +971,8 @@ fn individual(
             )]);
         }
     }
-    if let Some(i) = old
+    if !values
+        && let Some(i) = old
         && slots.len() == 1
         && ui.button("この一つの変更を戻す").clicked()
     {
