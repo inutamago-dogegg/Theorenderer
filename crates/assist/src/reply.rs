@@ -379,6 +379,9 @@ impl Request {
                         continue;
                     }
                     let id = self.mark(&edit["target"])?;
+                    if id == self.stage {
+                        continue;
+                    }
                     let layer = current.layer(id)?;
                     let at = current
                         .layers()

@@ -274,6 +274,8 @@ pub(in crate::ui) struct Ask {
     manual_fallback: bool,
     follow_up: bool,
     pub(in crate::ui) whole: bool,
+    /// 作り方を聞くために、送る範囲を選んだ物から広げた。
+    widened: bool,
     include_material: bool,
     automatic: bool,
     omitted: BTreeSet<Object>,
@@ -496,6 +498,9 @@ impl Ask {
         self.open = true;
         self.input_focused = false;
         self.follow_up = true;
+        if std::mem::take(&mut self.widened) {
+            self.whole = false;
+        }
     }
     #[cfg(all(feature = "replay", not(test)))]
     pub(in crate::ui) fn replay_state(&self) -> (bool, &str) {
