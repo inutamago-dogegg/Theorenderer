@@ -749,8 +749,8 @@ fn recording_during_playback_keeps_the_frame_being_edited() {
     h.drop_at(at - vec2(35., 0.));
     h.step();
     let keys = doc(&h).editor.project().keys(&a);
-    assert_eq!(keys.len(), 1);
-    assert_eq!(keys[0].time.seconds(), time);
+    assert_eq!(keys.len(), 2);
+    assert_eq!(keys[1].time.seconds(), time);
 }
 
 #[test]
@@ -797,10 +797,19 @@ fn motion_recording() {
     assert!(h.query_by_label("タイムラインを閉じる").is_some());
     key(&mut h, Key::ArrowLeft);
     assert_eq!(doc(&h).editor.project().workspace.time, 179. / 30.);
+    let before = doc(&h).editor.project().read_value(&a).unwrap();
     drag(&mut h, at, at - vec2(30., 0.));
-    assert_eq!(doc(&h).editor.project().keys(&a).len(), 1);
+    // 変える前の値が先頭に残り、そこから今のコマまで動く。一度で取り消せる。
+    let keys = doc(&h).editor.project().keys(&a).to_vec();
+    assert_eq!(keys.len(), 2);
+    assert_eq!((keys[0].time.seconds(), &keys[0].value), (0., &before));
+    assert_ne!(keys[1].value, before);
+    ctrl(&mut h, Key::Z);
+    assert!(doc(&h).editor.project().keys(&a).is_empty());
+    ctrl(&mut h, Key::Y);
     key(&mut h, Key::ArrowRight);
     assert_eq!(doc(&h).editor.project().workspace.time, 0.);
+    click(&mut h, "不透明度のキーを消す");
     click(&mut h, "値");
     click(&mut h, "タイムラインでキーを選ぶ");
     // 菱形は、今のコマのキーだけを足し引きする。

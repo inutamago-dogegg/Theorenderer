@@ -291,6 +291,10 @@ AIに頼んで絵が変わるかは、`node tests/replay.mjs ask` で確かめ�
 
 [Blender](https://docs.blender.org/manual/en/3.6/editors/3dview/navigate/camera_view.html) は塗った三角で使用中のカメラを示す。[After Effects](https://helpx.adobe.com/se/after-effects/desktop/work-with-layers/camera-layer/cameras-lights-points-interest.html) はアクティブカメラの構図を表示する。ここでは切り替える場所で見分けられるようにした。確認だけの押し直しは1手から0手、最短は変更前後とも0手。画面での判別は未検証。
 
+撮る構図は、見ながら決める。「シーン」で回り込み、「カメラをこの視点に合わせる」を押すと、その視点を撮影用のカメラに写す。[Blender の Align Active Camera to View](https://docs.blender.org/manual/en/3.6/editors/3dview/navigate/camera_view.html) と同じ役割。前は左右、高さ、奥行き、三つの回転の数字を直すしかなかった。視点を動かしていない時は、このボタンも「視点を戻す」も出さない。
+
+初めて置く立体は、左右35度、上から15度の位置から撮る。箱の三面と床の広がりが見え、地平も画面に入る。
+
 ## 資料の範囲と案の違いを見る
 
 資料は左から一覧、絵、記録と測定結果の順。絵と記録に使える幅が610未満なら記録を絵の下に置く。記録も入力欄も測定結果もないときは絵に幅を使う。囲みを離すと配色を測り、選択中の囲みの縁か中から引いた場合は同じ記録を更新し、それ以外は新しい記録を作る。確定した言葉はその都度反映し、続けて入力した分を一度で取り消せる。選んだ色の外側は暗くしない。構図の線と枠は個別に表示する。資料動画の変化量は再生位置と同じ秒数の目盛りで示す。

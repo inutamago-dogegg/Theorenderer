@@ -689,6 +689,20 @@ fn header_press_survives_the_end_of_a_save() {
     assert!(doc(&h).export.open);
 }
 
+// 書き出しとAIの欄を続けて開いても、後の欄だけが出て、前の欄へ戻る釦が残る。
+#[test]
+fn the_right_column_shows_only_the_panel_opened_last() {
+    let mut h = ready();
+    stroke(&mut h);
+    for (label, export) in [("書き出す", true), ("AIに頼む", false), ("書き出す", true)]
+    {
+        h.get_by_label(label).click();
+        h.run_steps(3);
+        assert_eq!(doc(&h).export.settings_open(), export, "{label}");
+        assert_eq!(doc(&h).state.compare.ask.open, !export, "{label}");
+    }
+}
+
 // 全体が見えていた絵は、タイムラインを開いても切れず、閉じると元の大きさに戻る。
 #[test]
 fn whole_picture_stays_visible_when_the_timeline_opens() {

@@ -155,6 +155,7 @@ impl Options {
 #[derive(Default)]
 pub(super) struct PanelState {
     pub open: bool,
+    shown: bool,
     #[cfg(test)]
     pub(super) bounds: Option<Rect>,
     options: Option<Options>,
@@ -356,6 +357,15 @@ fn row(ui: &mut Ui, label: &str, values: impl FnOnce(&mut Ui)) {
 }
 
 pub(super) fn show(d: &mut Doc, ctx: &Context, config: &std::path::Path) {
+    // 右の欄は、後から開いた方だけを出す。
+    if d.export.settings_open() && d.state.compare.ask.open {
+        if d.export.shown {
+            d.export.open = false;
+        } else {
+            d.state.compare.ask.open = false;
+        }
+    }
+    d.export.shown = d.export.settings_open();
     if d.export.cleanup {
         let mut open = true;
         Window::new("未使用の素材を「退避した素材」に移す")

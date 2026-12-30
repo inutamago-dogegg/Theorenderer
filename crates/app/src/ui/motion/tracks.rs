@@ -784,6 +784,9 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
         graph(d, ui);
         return;
     }
+    // 下の行は見切れるので、選んだ物のキーを上に並べる。
+    let picked = d.selection();
+    rows.sort_by_key(|a| !picked.contains(&a.0));
     let keyed = rows.len();
     for &field in BASIC_FIELDS {
         if let Some(row) = available

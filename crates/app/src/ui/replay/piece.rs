@@ -33,12 +33,21 @@ pub(super) fn read(steps: &mut Vec<Step>, text: &'static str) {
                 };
                 steps.push(Line((a, b), (c, d)));
             }
-            // 窓の中の位置で押して引く。
-            "点" => {
+            // 窓の中の位置で押して引く。「回る」は右ボタンで引く。
+            "点" | "回る" => {
                 let [a, b, c, d] = numbers()[..] else {
                     panic!("{line}")
                 };
-                steps.push(Point(pos2(a as f32, b as f32), pos2(c as f32, d as f32)));
+                let button = if verb == "点" {
+                    PointerButton::Primary
+                } else {
+                    PointerButton::Secondary
+                };
+                steps.push(Point(
+                    pos2(a as f32, b as f32),
+                    pos2(c as f32, d as f32),
+                    button,
+                ));
             }
             "なぞる" => steps.push(Ink(rest)),
             // 今の色を消して打ち直す。
