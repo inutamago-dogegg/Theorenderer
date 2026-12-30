@@ -1063,10 +1063,17 @@ pub(super) fn prepare(rows: &mut Vec<Row>, tool: Option<usize>) {
     rows.sort_by_key(|r| match r.field.name {
         "rotation" if tool == Some(1) => 0,
         name if tool == Some(2) && name.starts_with("scale.") => 0,
-        "position.y" | "opacity" => 1,
-        "position.x" | "position.z" => 2,
-        "rotation" => 3,
-        _ => 4,
+        // 題字の大きさと色は、置いた直後に変える。
+        "size" => 1,
+        "color" => 2,
+        "position.x" => 3,
+        "position.y" => 4,
+        "position.z" => 5,
+        "rotation" => 6,
+        "scale.x" | "scale.y" | "scale.z" => 7,
+        "opacity" => 8,
+        "accent_color" => 10,
+        _ => 9,
     });
 }
 pub(super) fn image(d: &Doc, ui: &mut Ui, current: &mut Option<theo_core::Id>) -> bool {

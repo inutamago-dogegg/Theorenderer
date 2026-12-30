@@ -2353,9 +2353,10 @@ fn references_mixed_shelf_png() {
     ready(&mut h);
     // 開いた資料の題は、棚から読み終えた次の描画で出る。
     let start = Instant::now();
-    while !h
-        .query_all_by_label(title)
-        .any(|n| n.accesskit_node().role() != accesskit::Role::Button)
+    while h.query_by_label("いつものアプリで聴く").is_none()
+        || !h
+            .query_all_by_label(title)
+            .any(|n| n.accesskit_node().role() != accesskit::Role::Button)
     {
         assert!(start.elapsed() < Duration::from_secs(30));
         std::thread::sleep(Duration::from_millis(10));

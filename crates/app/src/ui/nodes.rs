@@ -1223,6 +1223,16 @@ pub(super) fn height(d: &mut Doc, ui: &mut Ui, row: &registry::Row) {
         .filter(|i| i.address("target").ok() == Some(&target))
         .map(|i| i.id)
         .collect();
+    // つなぐ波がまだない時は、「動き」から付ける方が早い。
+    if wire.is_none()
+        && corrections.is_empty()
+        && !p.items(Kind::Node).any(|n| {
+            n.stage == Some(p.selected_stage())
+                && n.values.get("op") == Some(&Value::Choice("wave".into()))
+        })
+    {
+        return;
+    }
     if let Some(ops) = CollapsingHeader::new(if wire.is_some() {
         "高さの動き"
     } else {

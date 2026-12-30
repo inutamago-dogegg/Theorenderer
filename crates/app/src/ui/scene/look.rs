@@ -464,6 +464,56 @@ fn transparency(out: &mut commands::Choices, targets: Vec<Obj>, group: &str) {
         },
     );
 }
+fn split(ids: &[Obj]) -> &'static str {
+    if ids.len() == 1 {
+        "この物だけ色を分ける"
+    } else {
+        "選んだ物の色を個別に設定"
+    }
+}
+/// 選んだ物に見えている色。個別の色があればそれを、なければ材質の色を変える。
+pub(super) fn color(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
+    let p = d.displayed();
+    let mut own = vec![];
+    let mut mats = vec![];
+    for &id in ids {
+        let Some(b) = binding(p, id) else { return };
+        if b.values.contains_key("color") {
+            own.push(b.id)
+        } else if let Some(m) = b.link("material") {
+            mats.push(m)
+        } else {
+            return;
+        }
+    }
+    mats.sort();
+    mats.dedup();
+    match (own.is_empty(), mats.is_empty()) {
+        (false, true) => fields(d, ui, &own, &["color"]),
+        (true, false) => {
+            let shared: Vec<_> = p
+                .items(Kind::Binding)
+                .filter(|b| {
+                    b.link("material").is_some_and(|m| mats.contains(&m))
+                        && !b.values.contains_key("color")
+                        && b.values.get("detached") != Some(&Value::Bool(true))
+                })
+                .filter_map(|b| b.link("object").map(|o| (b.id, o)))
+                .collect();
+            let own: Vec<_> = shared
+                .iter()
+                .filter(|(_, o)| ids.contains(o))
+                .map(|&(b, _)| b)
+                .collect();
+            fields(d, ui, &mats, &["color"]);
+            // 複製した物は色を共有している。ここで分けられるようにする。
+            if shared.len() > own.len() && ui.button(split(ids)).clicked() {
+                individual_color(d, own);
+            }
+        }
+        _ => {}
+    }
+}
 pub(super) fn materials(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
     super::super::calculations::paint_menu(d, ui, ids);
     for &owner in ids {
@@ -569,14 +619,7 @@ pub(super) fn materials(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
             .filter(|b| !b.values.contains_key("color"))
             .map(|b| b.id)
             .collect();
-        if ui
-            .button(if ids.len() == 1 {
-                "この物だけ色を分ける"
-            } else {
-                "選んだ物の色を個別に設定"
-            })
-            .clicked()
-        {
+        if ui.button(split(ids)).clicked() {
             individual_color(d, links);
         }
     }

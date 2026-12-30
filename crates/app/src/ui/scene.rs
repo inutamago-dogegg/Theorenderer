@@ -992,6 +992,9 @@ pub(super) fn transform_rows(d: &mut Doc, ui: &mut Ui, rows: &mut Vec<registry::
     if shown.contains(&"position.y")
         && let Some(y) = rows.iter().find(|r| r.field.name == "position.y")
     {
+        if y.field.kind == Kind::Object {
+            ui.push_id("placement-color", |ui| look::color(d, ui, &y.ids));
+        }
         nodes::height(d, ui, y);
     }
     rows.retain(|r| !shown.contains(&r.field.name));
@@ -1155,6 +1158,11 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                             | "visible"
                     ) && (r.field.name != "name" || ids.len() != 1)
                 });
+                rows.retain(|r| {
+                    r.ids
+                        .iter()
+                        .all(|&id| registry::applies(d.displayed(), id, r.field.name))
+                });
                 d.object_fields(ui, &rows, &REG);
                 if let [id] = ids.as_slice() {
                     ui.scope(|ui| motion::panel(d, ui, *id));
@@ -1197,11 +1205,6 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                         }
                     }
                 }
-            }
-            if ids.iter().all(|id| id.0 == Kind::Object) {
-                ui.separator();
-                ui.strong("表面");
-                ui.push_id("placement-material", |ui| look::materials(d, ui, &ids));
             }
             ui.horizontal_wrapped(|ui| {
                 if ui.button("選んだ物の案を頼む").clicked() {
@@ -1632,6 +1635,9 @@ pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
         for field in theo_core::fields::fields_for(first.0) {
             use theo_core::fields::Type;
             if placement_field(field.name)
+                && ids
+                    .iter()
+                    .all(|&id| registry::applies(d.displayed(), id, field.name))
                 && matches!(
                     field.ty,
                     Type::Number
@@ -3568,6 +3574,7 @@ mod tests {
         show(&mut h, "手を振る", 1280.);
         h.state_mut().doc.as_mut().unwrap().state.motion.open = true;
         h.step();
+        show(&mut h, "手を振る", 1280.);
         let band =
             |h: &Screen, title: &str| h.get_by_label(format!("動きの帯　{title}").as_str()).rect();
         let drag = |h: &mut Screen, a: Pos2, b: Pos2| {
