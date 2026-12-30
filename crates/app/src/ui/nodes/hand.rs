@@ -195,15 +195,15 @@ impl Example {
         }
         ui.horizontal_wrapped(|ui| {
             use theo_core::storage::clips::calculations::{Group, Library};
-            if ui
-                .add(
-                    TextEdit::singleline(&mut self.name)
-                        .hint_text("式の名前")
-                        .char_limit(80)
-                        .desired_width(120.),
-                )
-                .changed()
-            {
+            let name = ui.add(
+                TextEdit::singleline(&mut self.name)
+                    .hint_text("式の名前")
+                    .char_limit(80)
+                    .desired_width(120.),
+            );
+            ui.ctx()
+                .accesskit_node_builder(name.id, |n| n.set_label("式の名前"));
+            if name.changed() {
                 self.saved = None;
             }
             let ready = self.picture.is_some()

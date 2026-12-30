@@ -47,6 +47,9 @@
 押す 移動経路
 待つ
 撮る solid-path
+引く -109 0 -109 -120
+待つ
+撮る solid-bent
 押す 前後の残像
 待つ
 撮る solid-ghosts
