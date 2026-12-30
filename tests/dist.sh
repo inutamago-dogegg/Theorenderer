@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/app/Cargo.toml | head -1)
 target=$(rustc -vV | sed -n 's/^host: //p')
 exe=target/release/theorenderer
-if grep -q THEORENDERER_REPLAY "$exe"; then
+if grep -q REPLAY_FOLLOW "$exe"; then
     echo "試験用の機能が入っています" >&2
     exit 1
 fi

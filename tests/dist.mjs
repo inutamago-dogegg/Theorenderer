@@ -8,12 +8,13 @@ const out=process.argv[2];
 assert(process.argv.length===3 && /^[a-zA-Z0-9_-]+$/.test(out) && !fs.existsSync(out),'未使用の出力先を指定してください。例 node tests/dist.mjs dist-next');
 const tmp=path.resolve('target/tmp');
 fs.mkdirSync(tmp,{recursive:true});
-const env={...process.env,TEMP:tmp,TMP:tmp};
-const messages=execFileSync('cargo',['rustc','-p','theorenderer','--release','--locked','--offline','--message-format=json-render-diagnostics','--','-Ctarget-feature=+crt-static'],
+// C++の部品(meshopt)も実行部品を内蔵するよう、全体に同じ指定を渡す。
+const env={...process.env,TEMP:tmp,TMP:tmp,RUSTFLAGS:'-Ctarget-feature=+crt-static'};
+const messages=execFileSync('cargo',['build','-p','theorenderer','--release','--locked','--offline','--message-format=json-render-diagnostics'],
  {env,windowsHide:true,encoding:'utf8',maxBuffer:32<<20,stdio:['ignore','pipe','inherit']});
 const exe='target/release/theorenderer.exe';
 const b=fs.readFileSync(exe);
-assert(!b.includes('THEORENDERER_REPLAY'),'replay feature present');
+assert(!b.includes('REPLAY_FOLLOW'),'replay feature present');
 // PE32+ optional header and import / delay-import descriptors.
 const u=i=>b.readUInt32LE(i),h=i=>b.readUInt16LE(i);
 const pe=u(60),opt=pe+24;
