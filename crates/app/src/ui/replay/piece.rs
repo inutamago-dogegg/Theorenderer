@@ -66,6 +66,9 @@ pub(super) fn read(steps: &mut Vec<Step>, text: &'static str) {
             "待つ" => steps.push(Check("描き終わり", |d| {
                 ready(d) && d.jobs.is_empty() && !d.state.references.busy()
             })),
+            // 本物のCodexの返事を待つ。台本はREPLAY_CODEX=1で動かす。
+            #[cfg(not(test))]
+            "返事を待つ" => steps.push(Check("返事", ask::replied)),
             "書き出しを待つ" => steps.push(Check("動画を書き出す", |d| {
                 d.export.label() == "書き出し完了"
                     && craft::exported(&d.path, "mp4").is_some()

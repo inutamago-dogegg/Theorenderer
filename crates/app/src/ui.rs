@@ -1134,6 +1134,7 @@ impl Studio {
         preview::Load::poll(&mut self.load, &mut self.recent, ui.ctx());
         header(ui, |ui| {
             brand(ui);
+            ui.label(RichText::new(env!("CARGO_PKG_VERSION")).color(Color32::from_gray(175)));
             ui.label("作品一覧");
             self.samples(ui, &REG);
         });
