@@ -584,10 +584,13 @@ fn revise(d: &mut Doc, id: Object, op: Op) {
 impl State {
     fn edit(&mut self, d: &mut Doc, ui: &mut Ui, id: Object, p: &Project, stage: Object) {
         let mut target = d.selection()[0];
+        // 案を作った後に足した物は、案の側に名前がない。
+        let missing = p.item(target).is_err() && p.layer(target).is_err();
+        let title = name(if missing { d.editor.project() } else { p }, target);
         ui.horizontal_wrapped(|ui| {
             ui.strong("案の対象");
             ComboBox::from_id_salt("target")
-                .selected_text(name(p, target))
+                .selected_text(title)
                 .show_ui(ui, |ui| {
                     for x in p.layers_in(stage).map(|l| l.uid()).chain(
                         [
@@ -609,6 +612,10 @@ impl State {
                     }
                 });
         });
+        if missing {
+            ui.label("この案にはない");
+            return;
+        }
         if p.fixed().contains(&target) || d.editor.project().fixed().contains(&target) {
             ui.label("固定中");
             return;
