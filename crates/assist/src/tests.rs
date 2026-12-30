@@ -856,3 +856,43 @@ fn both_entry_points_propose_the_same_hold_and_meter() {
         .unwrap();
     assert!(a.same_art(&b));
 }
+#[test]
+fn added_square_keeps_the_seen_colour_and_is_measured_from_the_top_left() {
+    let mut e = editor();
+    let stage = e.project().selected_stage();
+    let r = draft(&e, &[stage]).prepare().unwrap();
+    let (w, h) = e.project().size();
+    assert!(r.prompt().contains(&format!("右下が[{w},{h}]")));
+    let mark = r.marks().iter().find(|(_, id)| **id == stage).unwrap().0;
+    let report = r
+        .propose(
+            &mut e,
+            &reply(vec![
+                edit(
+                    "add",
+                    mark,
+                    "Shape",
+                    json!(r##"{"color":"#DD6E2D","position.x":40,"position.y":30,"width":20}"##),
+                ),
+                edit("add", mark, "Shape", json!(r##"{"color":"#ZZ6E2D"}"##)),
+            ]),
+            &Map::new(),
+        )
+        .unwrap();
+    assert_eq!(report.usable, [0]);
+    let v = e
+        .project()
+        .variant(report.variant.unwrap())
+        .unwrap()
+        .overlay()
+        .unwrap();
+    let shape = v
+        .layers()
+        .iter()
+        .find(|l| matches!(l.content, Content::Shape))
+        .unwrap()
+        .uid();
+    // 次に頼む時は、同じ色が同じ書き方で渡る。
+    let again = draft(&Editor::new(v), &[shape]).prepare().unwrap();
+    assert!(again.prompt().contains("#DD6E2D"));
+}

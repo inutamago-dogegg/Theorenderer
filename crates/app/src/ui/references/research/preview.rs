@@ -114,6 +114,71 @@ fn picture(html: &str) -> Option<String> {
     }
     None
 }
+/// 紹介用の指定がないページでは、本文の絵を上から順に試す。印や飾りの絵は名前で外す。
+fn body_pictures(html: &str) -> Vec<String> {
+    let mut found: Vec<String> = vec![];
+    let lower = html.to_ascii_lowercase();
+    let mut at = lower.find("<body").unwrap_or(0);
+    while let Some(i) = lower[at..].find('<') {
+        at += i;
+        if let Some(kind) = ["script", "style", "template", "header", "nav", "footer"]
+            .into_iter()
+            .find(|k| {
+                lower[at + 1..].starts_with(k)
+                    && lower[at + 1 + k.len()..].starts_with([' ', '>', '\n', '\t', '\r'])
+            })
+        {
+            let Some(end) = lower[at..].find(&format!("</{kind}")) else {
+                break;
+            };
+            at += end + 2;
+            continue;
+        }
+        let Some(len) = lower[at..].find('>') else {
+            break;
+        };
+        let tag = &html[at..at + len];
+        at += len;
+        if !lower[at - len..].starts_with("<img") {
+            continue;
+        }
+        let value = |key: &str| {
+            let tag_lower = tag.to_ascii_lowercase();
+            let start = [' ', '\n', '\t', '\r']
+                .into_iter()
+                .find_map(|c| tag_lower.find(&format!("{c}{key}=")))?
+                + key.len()
+                + 2;
+            let rest = &tag[start..];
+            let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''));
+            Some(match quote {
+                Some(q) => rest[1..].split(q).next()?,
+                None => rest.split_whitespace().next()?,
+            })
+        };
+        let Some(src) = value("data-src")
+            .or_else(|| value("src"))
+            .map(|v| v.trim().replace("&amp;", "&"))
+        else {
+            continue;
+        };
+        let name = src.to_ascii_lowercase();
+        if name.is_empty()
+            || name.starts_with("data:")
+            || ["logo", "icon", "sprite", "avatar", "blank", ".svg", ".gif"]
+                .iter()
+                .any(|w| name.contains(w))
+            || found.contains(&src)
+        {
+            continue;
+        }
+        found.push(src);
+        if found.len() == 3 {
+            break;
+        }
+    }
+    found
+}
 trait Transport {
     fn lookup(&self, site: &str, until: Instant) -> Option<Vec<IpAddr>>;
     fn request(&self, url: &str, ip: IpAddr, max: usize, until: Instant) -> Option<Vec<u8>>;
@@ -327,8 +392,16 @@ fn load(t: &impl Transport, url: &str, until: Instant) -> Option<RgbaImage> {
     if mime != "text/html" {
         return missing("ページ形式");
     }
-    let Some(target) = picture(&String::from_utf8_lossy(&html)) else {
-        return missing("画像指定なし");
+    let html = String::from_utf8_lossy(&html);
+    let Some(target) = picture(&html) else {
+        // 小さな飾りを作品の絵として見せない。
+        return body_pictures(&html)
+            .iter()
+            .find_map(|target| {
+                let (_, mime, bytes) = fetch(t, absolute(&page, target)?, IMAGE, until)?;
+                decode(&mime, &bytes).filter(|im| im.width() >= 300 && im.height() >= 150)
+            })
+            .or_else(|| missing("画像指定なし"));
     };
     let Some(url) = absolute(&page, &target) else {
         return missing("画像URL");
@@ -433,6 +506,9 @@ impl Transport for Fake {
                 );
                 response.resize(response.len() + HTML + 1, b' ');
             }
+            "https://studio.example/museum" => response.extend_from_slice(
+                b"text/html\r\n\r\n<head></head><body><img src='https://cdn.example/art.png'>",
+            ),
             _ => response.extend_from_slice(b"text/html\r\n\r\n<head></head>"),
         }
         Some(response)
@@ -560,6 +636,19 @@ mod tests {
     #[test]
     fn body_and_script_examples_do_not_trigger_image_downloads() {
         assert!(picture("<script>let t=\"<meta property='og:image' content='/art.png'>\"</script><body><meta property='og:image' content='/other.png'>").is_none());
+    }
+    #[test]
+    fn page_without_a_named_picture_offers_the_ones_in_its_body() {
+        assert_eq!(
+            body_pictures(
+                r#"<head></head><body><header><img src="/top.png"></header><img src="/logo.png">
+                <script>"<img src='/code.png'>"</script><IMG class=a data-src='/work.jpg?a=1&amp;b=2' src="data:x">
+                <img
+                src=/second.jpg alt="夜"><img src="/work.jpg?a=1&amp;b=2"></body>"#
+            ),
+            ["/work.jpg?a=1&b=2", "/second.jpg"]
+        );
+        assert!(load(&Fake, "https://studio.example/museum", deadline()).is_some());
     }
     #[test]
     fn oversized_image_is_rejected() {

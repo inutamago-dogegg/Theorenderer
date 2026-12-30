@@ -204,6 +204,7 @@ impl Request {
             Type::Time => Value::Time(Time::from(j.as_f64().ok_or(BAD)?)),
             Type::Choice(_) => Value::Choice(decode(j)?),
             Type::Address => return Err(BAD),
+            Type::Color if j.is_string() => Value::Color(color(j.as_str().ok_or(BAD)?).ok_or(BAD)?),
             _ if supported(&f.ty) => decode(&json!({(format!("{:?}",f.ty)):j}))?,
             _ => return Err(BAD),
         };
