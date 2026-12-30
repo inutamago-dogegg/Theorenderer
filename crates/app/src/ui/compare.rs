@@ -836,6 +836,9 @@ fn plain(row: &theo_assist::Difference) -> bool {
         // 付いている物の名前は、見出しに出ている。
         || matches!(a.0.0, Kind::Binding | Kind::EffectUse)
             && matches!(a.1.as_str(), "object" | "layer" | "effect")
+        // 色が並べば、使う色も分かる。
+        || a.1.starts_with("gradient_on")
+        || a.1 == "gradient_circle" && after == "オフ"
         || after == "通常"
         // 内部の種類の名前は、画面では使わない。
         || after.starts_with(|c: char| c.is_ascii_lowercase())

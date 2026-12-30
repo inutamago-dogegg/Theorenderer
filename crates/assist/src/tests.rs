@@ -941,3 +941,60 @@ fn an_added_background_goes_under_the_picture_already_there() {
     let layers = made(&e, id);
     assert_eq!(layers.layers_in(stage).nth(1).unwrap().uid(), first);
 }
+#[test]
+fn a_mountain_a_glow_and_an_ellipse_land_where_the_reply_says() {
+    let mut e = editor();
+    let stage = e.project().selected_stage();
+    let r = draft(&e, &[stage]).prepare().unwrap();
+    let mark = r.marks().iter().find(|(_, id)| **id == stage).unwrap().0;
+    let add = |v: Json| edit("add", mark, "Shape", json!(v.to_string()));
+    let report = r
+        .propose(
+            &mut e,
+            &reply(vec![
+                add(
+                    json!({"name":"山","shape":"polygon","points":[[2,14],[8,4],[14,14]],
+                    "color":"#203040","position.x":8,"width":12}),
+                ),
+                add(
+                    json!({"gradient_start":[8,8],"gradient_end":[8,12],"gradient_circle":true,
+                    "gradient_on0":true,"gradient_color0":"#FFCC66","gradient_pos0":0,
+                    "gradient_on1":true,"gradient_color1":"#FFCC6600","gradient_pos1":100,
+                    "position.x":8,"position.y":8}),
+                ),
+                add(json!({"shape":"ellipse","width":8,"height":4})),
+                add(json!({"shape":"star"})),
+                add(json!({"points":[[0,0],[1,1]]})),
+            ]),
+            &Map::new(),
+        )
+        .unwrap();
+    assert_eq!(report.usable, [0, 1, 2], "{:?}", report.rejected);
+    let v = e
+        .project()
+        .variant(report.variant.unwrap())
+        .unwrap()
+        .overlay()
+        .unwrap();
+    let all: Vec<_> = v.layers_in(stage).collect();
+    let made = &all[all.len() - 3..];
+    let Content::Vector(lines) = &made[0].content else {
+        panic!("頂点のある面にならない")
+    };
+    assert_eq!(made[0].name, "山");
+    assert_eq!(lines[0].fill, Some([0x20, 0x30, 0x40, 255]));
+    assert_eq!(lines[0].points[1].xy, [8., 4.]);
+    assert!(made[1].is_gradient());
+    assert_eq!(
+        made[1]
+            .values
+            .get("position.x")
+            .and_then(|v| v.number().ok())
+            .unwrap_or(0.),
+        0.
+    );
+    assert_eq!(
+        v.read_value(&made[2].uid().at("shape")),
+        Ok(Value::Text("circle".into()))
+    );
+}
