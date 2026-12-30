@@ -108,6 +108,31 @@ fn reflect(out: &mut image::RgbaImage, v: &Values) {
     }
 }
 
+fn scale(v: &Values) -> [f64; 2] {
+    ["scale.x", "scale.y"].map(|k| num(v, k, 1.).abs().min(64.))
+}
+// 組み終えた文字を、形の中心で回し、伸び縮みさせる。
+fn pose(out: &mut image::RgbaImage, v: &Values) {
+    if num(v, "rotation", 0.) == 0. && scale(v) == [1.; 2] {
+        return;
+    }
+    let Some([x, y, u, b]) = ink_bounds(out) else {
+        return;
+    };
+    let area = image::imageops::crop_imm(out, x, y, u - x, b - y).to_image();
+    out.fill(0);
+    let mut values = Values::from([
+        ("position.x".into(), Value::Number(x.into())),
+        ("position.y".into(), Value::Number(y.into())),
+    ]);
+    for key in ["rotation", "scale.x", "scale.y"] {
+        if let Some(value) = v.get(key) {
+            values.insert(key.into(), value.clone());
+        }
+    }
+    photo(out, &area, &values);
+}
+
 pub fn frame_pixels(
     layer: &theo_core::Layer,
     project: &theo_core::Project,
@@ -126,6 +151,7 @@ pub fn frame_pixels(
         let mut out = image::RgbaImage::new(w, h);
         letters(&mut out, &v);
         reflect(&mut out, &v);
+        pose(&mut out, &v);
         return Some(out);
     }
     if panels::enabled(&v) {
@@ -233,10 +259,12 @@ pub(crate) fn paint(input: &Input, g: &mut Gpu, texture: &wgpu::Texture) -> crat
             })?;
             let shapes = typeset::arranged(input.project, input.frame, node, unit, &v, &settings);
             finish(&mut out, &v, shapes, num(&v, "size", 58.) as f32);
+            reflect(&mut out, &v);
         } else {
             letters(&mut out, &v);
+            reflect(&mut out, &v);
+            pose(&mut out, &v);
         }
-        reflect(&mut out, &v);
     } else if let Some(layer) = input.layer
         && let Some(pixels) = &layer.stage_pixels
         && let Some(s) = layer.stage_source()
@@ -436,6 +464,11 @@ fn place(out: &mut image::RgbaImage, src: &Reduced, size: [u32; 2], v: &Values) 
         y + num(v, "height", size[1] as f64).clamp(1., 65536.) / 2.,
     );
     let [w, h] = placed(v, size);
+    let [sx, sy] = scale(v);
+    let (w, h) = (w * sx, h * sy);
+    if w <= 0. || h <= 0. {
+        return;
+    }
     let (s, c) = num(v, "rotation", 0.).to_radians().sin_cos();
     let (rx, ry) = (
         (w * c.abs() + h * s.abs()) / 2.,
@@ -911,6 +944,30 @@ mod tests {
         {
             assert!(image.pixels().any(|p| p[3] > 0));
         }
+    }
+    #[test]
+    fn photos_and_letters_turn_and_stretch_about_their_center() {
+        let src = image::RgbaImage::from_pixel(8, 4, image::Rgba([200, 20, 10, 255]));
+        let shape = |v: &[(&str, f64)]| {
+            let mut values = Values::from([
+                ("position.x".into(), Value::Number(12.)),
+                ("position.y".into(), Value::Number(14.)),
+            ]);
+            values.extend(v.iter().map(|&(k, x)| (k.into(), Value::Number(x))));
+            let mut photo_out = image::RgbaImage::new(32, 32);
+            photo(&mut photo_out, &src, &values);
+            // 文字は、組み終えた絵から同じ形になる。
+            let mut text_out = image::RgbaImage::new(32, 32);
+            image::imageops::overlay(&mut text_out, &src, 12, 14);
+            pose(&mut text_out, &values);
+            assert_eq!(ink_bounds(&photo_out), ink_bounds(&text_out));
+            ink_bounds(&photo_out)
+        };
+        assert_eq!(shape(&[]), Some([12, 14, 20, 18]));
+        assert_eq!(shape(&[("scale.x", 2.)]), Some([8, 14, 24, 18]));
+        assert_eq!(shape(&[("scale.y", 0.5)]), Some([12, 15, 20, 17]));
+        assert_eq!(shape(&[("rotation", 90.)]), Some([14, 12, 18, 20]));
+        assert_eq!(shape(&[("scale.x", 0.)]), None);
     }
     #[test]
     fn drawing_portrait() {

@@ -1794,3 +1794,56 @@ fn retouch_ball_on_path_then_reopen_and_export() {
         );
     }
 }
+
+// 見本から付けた動きは普通のキーになり、続けて試しても元の値を見失わず、一度で取り消せる。
+#[test]
+fn a_sample_motion_becomes_keys_and_can_be_tried_again() {
+    let mut h = ready();
+    stroke(&mut h);
+    let id = doc(&h).editor.project().layers()[0].uid();
+    let keys = |h: &H, field: &str| doc(h).editor.project().keys(&id.at(field)).to_vec();
+    let number = |k: &theo_core::Key| k.value.number().unwrap();
+    let rest = doc(&h)
+        .editor
+        .project()
+        .read_value(&id.at("opacity"))
+        .unwrap()
+        .number()
+        .unwrap();
+    for _ in 0..2 {
+        click(&mut h, "動き");
+        click(&mut h, "現れる");
+        assert!(doc(&h).state.playing);
+        key(&mut h, Key::Space);
+        key(&mut h, Key::Home);
+        let made = keys(&h, "opacity");
+        assert_eq!(made.len(), 2);
+        assert_eq!([number(&made[0]), number(&made[1])], [0., rest]);
+    }
+    click(&mut h, "動き");
+    click(&mut h, "落ちて弾む");
+    key(&mut h, Key::Space);
+    let fall = keys(&h, "position.y");
+    assert!(number(&fall[0]) < 0. && number(fall.last().unwrap()) == 0.);
+    ctrl(&mut h, Key::Z);
+    assert!(keys(&h, "position.y").is_empty());
+    assert_eq!(keys(&h, "opacity").len(), 2);
+}
+
+// 時間の欄は上端を引いて広げられ、開き直しても残る。
+#[test]
+fn dragging_the_top_edge_makes_room_for_more_rows() {
+    let mut h = ready();
+    click(&mut h, "タイムライン");
+    let edge = |h: &H| h.get_by_label("タイムラインの高さを変える").rect();
+    let before = edge(&h);
+    let start = before.center();
+    drag(&mut h, start, start - vec2(0., 60.));
+    h.run_steps(2);
+    let after = edge(&h);
+    assert!(before.center().y - after.center().y > 40.);
+    click(&mut h, "タイムラインを閉じる");
+    click(&mut h, "タイムライン");
+    h.run_steps(2);
+    assert_eq!(edge(&h), after);
+}

@@ -827,7 +827,8 @@ pub struct State {
     pub(super) audition: Option<Audition>,
     image: Option<(Vec<Obj>, &'static str)>,
     painter: Option<render::scene::Painter>,
-    thumbs: HashMap<usize, TextureHandle>,
+    thumbs: HashMap<&'static str, TextureHandle>,
+    pub(super) browsing: bool,
     scroll: bool,
     listed_object: Option<Obj>,
     list_height: f32,
@@ -1698,16 +1699,22 @@ fn menu(d: &mut Doc, ui: &mut Ui, old: Option<Obj>) {
         }
     }
 
-    ui.horizontal_wrapped(|ui| {
+    if !std::mem::replace(&mut d.state.scene.browsing, true) {
+        ui.ctx().request_repaint();
+    }
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.;
         for (label, shape) in SHAPES {
-            let button = ui.button(label);
-            #[cfg(feature = "replay")]
-            super::replay::mark(label, &button);
+            let button = d.state.scene.tile(ui, label, 43., |g| {
+                render::scene::coast::shape_thumbnail(shape, g)
+            });
             if button.clicked() {
                 primitive(d, label, shape, old);
                 ui.close()
             }
         }
+    });
+    ui.horizontal_wrapped(|ui| {
         if old.is_none() {
             if ui.button(LIGHT).clicked() {
                 add_light(d);
@@ -1729,42 +1736,26 @@ fn menu(d: &mut Doc, ui: &mut Ui, old: Option<Obj>) {
     }
     ui.add(TextEdit::singleline(&mut d.state.scene.search).hint_text("名前・分類で検索"));
     ScrollArea::vertical().max_height(320.).show(ui, |ui| {
-        let mut cat = "";
-        for (n, v) in coast::catalog().iter().enumerate() {
-            if !format!("{}{}", v.category, v.name).contains(&d.state.scene.search) {
-                continue;
+        let found: Vec<_> = coast::catalog()
+            .iter()
+            .filter(|v| format!("{}{}", v.category, v.name).contains(&d.state.scene.search))
+            .collect();
+        for group in found.chunk_by(|a, b| a.category == b.category) {
+            ui.strong(group[0].category);
+            for line in group.chunks(3) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.;
+                    for v in line {
+                        let button = d.state.scene.tile(ui, v.name, 84., |g| v.thumbnail(g));
+                        if button.clicked() {
+                            insert(d, v.object(id, s), old);
+                            ui.close()
+                        }
+                    }
+                });
             }
-            if v.category != cat {
-                cat = v.category;
-                ui.strong(cat);
-            }
-            ui.horizontal(|ui| {
-                let state = &mut d.state.scene;
-                let (rect, _) = ui.allocate_exact_size(Vec2::splat(44.), Sense::hover());
-                if ui.is_rect_visible(rect)
-                    && let Some(g) = &state.painter
-                {
-                    let texture = state.thumbs.entry(n).or_insert_with(|| {
-                        let pix = v.thumbnail(g).unwrap_or_else(|_| vec![0; 128 * 128 * 4]);
-                        ui.ctx().load_texture(
-                            v.name,
-                            ColorImage::from_rgba_unmultiplied([128, 128], &pix),
-                            Default::default(),
-                        )
-                    });
-                    paint_image(ui, texture, rect);
-                }
-                if ui.button(v.name).clicked()
-                    || ui
-                        .interact(rect, ui.scope_id().with(n), Sense::click())
-                        .clicked()
-                {
-                    insert(d, v.object(id, s), old);
-                    ui.close()
-                }
-            });
         }
-        if cat.is_empty() {
+        if found.is_empty() {
             ui.label("一致する物がありません");
         }
     });
@@ -1789,6 +1780,49 @@ struct Picture {
     work: Mat4,
 }
 impl State {
+    /// 絵の下に名前を添えた、置ける物の一つ。
+    fn tile(
+        &mut self,
+        ui: &mut Ui,
+        name: &'static str,
+        width: f32,
+        make: impl FnOnce(&render::scene::Painter) -> std::io::Result<Vec<u8>>,
+    ) -> Response {
+        let picture = width.min(64.);
+        let (rect, hit) = ui.allocate_exact_size(vec2(width, picture + 20.), Sense::click());
+        hit.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+        #[cfg(feature = "replay")]
+        super::replay::mark(name, &hit);
+        if !ui.is_rect_visible(rect) {
+            return hit;
+        }
+        if hit.hovered() || hit.has_focus() {
+            ui.painter().rect_filled(rect, 3, PANEL);
+        }
+        if let Some(g) = &self.painter {
+            let texture = self.thumbs.entry(name).or_insert_with(|| {
+                let pix = make(g).unwrap_or_else(|_| vec![0; 128 * 128 * 4]);
+                ui.ctx().load_texture(
+                    name,
+                    ColorImage::from_rgba_unmultiplied([128, 128], &pix),
+                    Default::default(),
+                )
+            });
+            let at = Rect::from_center_size(
+                rect.center_top() + vec2(0., picture / 2. + 1.),
+                Vec2::splat(picture - 4.),
+            );
+            paint_image(ui, texture, at);
+        }
+        ui.painter().text(
+            rect.center_bottom() - vec2(0., 2.),
+            Align2::CENTER_BOTTOM,
+            name,
+            FontId::proportional(12.),
+            DARK,
+        );
+        hit
+    }
     pub(super) fn prepare(&mut self, r: &render::Renderer) {
         self.painter
             .get_or_insert_with(|| render::scene::Painter::new(r));

@@ -11,6 +11,8 @@ pub(super) struct View {
     pub(super) count: u32,
     pub(super) step: u32,
     pub(super) fade: f32,
+    /// 上端を引いて広げた分。
+    pub(super) tall: f32,
     #[serde(skip)]
     drag: Option<(Pos2, Grip)>,
     /// 立体の道筋でつまんだ点と、その置き場所。
@@ -26,6 +28,7 @@ impl Default for View {
             count: 4,
             step: 4,
             fade: 0.65,
+            tall: 0.,
             drag: None,
             space: None,
         }

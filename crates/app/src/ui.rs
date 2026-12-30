@@ -1427,7 +1427,8 @@ impl Studio {
         if let Some(g) = &self.gpu {
             d.state.nodes.update_probes(g, ui.ctx());
         }
-        if d.screen_id() == "scene"
+        // 白紙で「追加」を開いた時も、置ける物の絵を出す。
+        if (d.screen_id() == "scene" || d.state.scene.browsing)
             && let Some(g) = &self.gpu
         {
             d.state.scene.prepare(&g.renderer);
