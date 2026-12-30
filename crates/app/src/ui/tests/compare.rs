@@ -81,6 +81,29 @@ fn check_idea_menu_search(term: &str) {
     assert_eq!(doc(&h).editor.project().items(Kind::Variant).count(), 1);
 }
 #[test]
+fn a_layer_added_after_the_idea_is_called_by_its_name() {
+    let mut h = ready();
+    for query in ["案を比べる", "別の案を作る"] {
+        ctrl(&mut h, Key::K);
+        h.event(Event::Text(query.into()));
+        wait(&mut h, |s| s.command == query);
+        key(&mut h, Key::Enter);
+    }
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.add_drawing_layer(true);
+    let layer = &d.editor.project().layers()[d.selected_index()];
+    let (id, title) = (layer.uid(), layer.name.clone());
+    h.run_steps(3);
+    assert_eq!(doc(&h).selection(), [id]);
+    click(&mut h, "案を比べる");
+    h.run_steps(3);
+    h.get_by_label("この案にはない");
+    assert!(
+        h.query_all_by_role(accesskit::Role::ComboBox)
+            .any(|n| n.value().as_deref() == Some(title.as_str()))
+    );
+}
+#[test]
 fn compare_flow() {
     let path = root();
     let dir = path.join("夕暮れの岬");

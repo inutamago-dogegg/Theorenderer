@@ -2,6 +2,7 @@
 mod compat;
 mod protocol;
 mod settle;
+mod talks;
 #[cfg(test)]
 mod tests;
 mod tree;
@@ -30,6 +31,8 @@ pub struct Settings {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub limits: [Duration; 2],
+    /// 続きを頼むために残した会話の番号を控える場所。None なら控えず、会話は消えずに残る。
+    pub talks: Option<PathBuf>,
 }
 impl Settings {
     /// 実行場所を探し、通常は3分、調査は20分を上限にする。
@@ -42,6 +45,7 @@ impl Settings {
             model: None,
             effort: None,
             limits: [Duration::from_secs(180), Duration::from_secs(1200)],
+            talks: talks::place(),
         }
     }
     fn validate(&self, r: &Request) -> Result<&Path> {
@@ -281,6 +285,9 @@ pub struct Codex {
     connections: Arc<Mutex<Connections>>,
     cache: Arc<Mutex<Option<compat::Cached>>>,
     settings: Arc<Settings>,
+    priority: bool,
+    talks: Arc<Mutex<talks::Talks>>,
+    latest_only: bool,
     #[cfg(test)]
     case: &'static str,
     #[cfg(test)]
@@ -294,13 +301,23 @@ impl Codex {
             connections: Default::default(),
             cache: Default::default(),
             settings: Arc::new(settings),
+            priority: false,
+            talks: Default::default(),
+            latest_only: false,
             #[cfg(test)]
             case: tests::CASE.get(),
             #[cfg(test)]
             trace: Default::default(),
         }
     }
+    /// 利用枠を多く使う代わりに速く答えさせる。使う人の設定は変えない。
+    /// 指定できない版には送らず、モデルや契約に無い速さは Codex が普通の速さで動かす。
+    pub fn priority(mut self) -> Self {
+        self.priority = true;
+        self
+    }
     /// 待機中と取り消し後の片付け中のプロセスを終了する。
+    /// 消していない会話は、次の起動でつないだ時に消す。
     pub fn shutdown(&self) {
         let (idle, jobs) = {
             let mut state = self.connections.lock().unwrap();
@@ -311,7 +328,10 @@ impl Codex {
                 std::mem::take(&mut state.settling),
             )
         };
-        drop(idle);
+        self.talks_closed();
+        if let Some(mut server) = idle {
+            server.finish_deleting();
+        }
         for (_, job) in jobs {
             let _ = job.join();
         }
@@ -344,6 +364,12 @@ impl Codex {
             limit: self.settings.limits[index],
         };
         let bin = self.settings.validate(r)?;
+        if self.latest_only
+            && let Conversation::Resume(id) = &r.conversation
+            && !self.continues(id)
+        {
+            return Err(Failure::Settings);
+        }
         w.tick()?;
         if let Action::Request(l) = action {
             l.send(Event::State(State::Connecting))
@@ -478,6 +504,8 @@ impl Codex {
                         research: r.research,
                         initialized: false,
                         cancelled_turns: Default::default(),
+                        deletions: 0,
+                        deleting: Default::default(),
                     }
                 }
             };
@@ -488,6 +516,9 @@ impl Codex {
             } else {
                 session.run(self, r, prepare)
             };
+            if let Some(id) = session.talk.take() {
+                self.talk_ended(&id)
+            }
             if let Some(cleanup) = session.cleanup.take() {
                 self.settle(server, generation, cleanup);
                 return result;
@@ -506,6 +537,7 @@ impl Codex {
                 if prepare {
                     w.tick()?;
                 }
+                self.sweep(&mut server);
                 if !(w.cancelled)() {
                     let state = self.connections.lock().unwrap();
                     if state.generation == generation {
@@ -531,4 +563,6 @@ struct Server {
     research: bool,
     initialized: bool,
     cancelled_turns: std::collections::HashSet<String>,
+    deletions: u64,
+    deleting: std::collections::HashMap<u64, PathBuf>,
 }

@@ -29,6 +29,7 @@ theocore = { path = "crates/theocore", features = ["store", "works"] }
 **守ること**
 
 - 保存が中断しても、復旧が済むと全体が確定前か確定後のどちらかにそろいます。控えは `previous` で確認し、`restore` で壊れた側を `damaged-<番号>` に退避して戻せます。
+- 控えも壊れて開けない作品は、`History::reader` で読んだ一時点へ `Store::restore_from` で戻せます。控え、状態、確定の記録（`commit.json`）のどれが壊れていても進み、壊れた物は元のバイトのまま、本体と一緒に `damaged-<番号>` へ残します。履歴、資料、知らない名前のファイルには触れません。途中で落ちても、次に開くか、もう一度呼べば続けられます。`ephemeral` のファイルは時点に入っていないので、読めない時は `check` の戻り値に名前を足して外してください。
 - 中断している間に同期などで外から変わったファイルは、復旧で上書きも削除もしません。後から来た本文を作品に残し、書いていた本文は `damaged-<番号>` に置きます。`take_set_aside` でその場所を一度だけ受け取れるので、作る人に見せてください。
 - 作品のフォルダの複製には `Store::duplicate` を使います（`works` も選びます）。写し終えるまで、ほかの窓の保存を待たせるので、違う時点のファイルが混ざりません。`works::duplicate` は書き手を止めないため、ツールが別の方法で止めている時だけ使ってください。
 - 一回の保存で書く量は、作品の大きさではなく、変わったファイルの大きさで決まります。直前の控えは、全体の写し `previous.json` と、その後の変更だけを足す `previous.log` に分けて持ちます。控えをファイルのまま写す時は両方を写してください。`restore` は戻す前に `previous.json` 一つへまとめます。
@@ -96,6 +97,7 @@ theocore = { path = "crates/theocore", features = ["store", "works"] }
 **守ること**
 
 - Codexは新しい接続ごとに専用の作業フォルダを作り、破棄時に削除を試みます。依頼のデバッグ表示と失敗情報には依頼文や設定の中身を含めません。
+- 続きを頼むための会話(`New`)は、Codexの一覧にも残ります。既定では最後に使ってから24時間後の接続で消します。前の会話へ戻らない使い方なら `Codex::latest_only` を付けると、次の会話を始めた時に前の会話を消します。閉じた時の会話は、次の起動でつないだ時に消します。消すのには数秒かかることがあるので、返事を待たず、次の依頼も止めません。続きを頼めるかは `Codex::continues` で確かめ、false なら新しい会話で頼んでください。消すのは `New` で始めて番号を控えた会話だけです。控えは利用者ごとのフォルダ(Windowsでは `%LOCALAPPDATA%\Theo\codex`)に置き、会話の中身は書きません。
 - app-serverでは利用者のスキル、覚え書き、外部接続を外しますが、設定フォルダの `AGENTS.md` は依頼に載ります。古い版のexecで実際に送られる内容は未検証です。
 
 ### 資料の棚（shelf）
@@ -110,6 +112,26 @@ theocore = { path = "crates/theocore", features = ["store", "works"] }
 
 - 非公開の資料やカードを含む構造は棚に入れないでください。別々の番号で同時に追加しても一覧に書きかけは出ず、同じ番号なら作業中は `Unfinished`、登録済みなら `Exists` を返します。
 - Windowsでは追加時の改名を、行き先が空いている間だけ最長2秒再試行します。別のパソコンや一時フォルダが異なる環境の間では同時更新を防げません。
+
+### ネットの参考資料（references）
+
+**使い方の要点**
+
+- `ask::Seeker`(`assist` も選んだ時)、`web::web`(曲、漫画、アニメ)、`wide::wide`(絵、動画)を並べて始め、`poll` で届いた物から `ref_key` で重なりを除いて並べます。`Past` を次の依頼へ渡すと、前の話を受けて絞れます。AIを使わない時は、`words::Terms::read` が頼みの文を手元の表で語に分けます。
+- AIの言葉(`ask::Event::Words`)が届いたら `many::many` で候補を集め、`Seeker::choose` に番号順の題と、同じ番号を書いた小さな絵の一覧を渡すと、頼みに合う物が合う順の番号で返ります。一件に似た物は `Seeker::seek_like` で探します。
+- 混んでいて断られた言葉は、`many` の後に `many::again` で間をあけて尋ね直せます。最後まで読めない言葉が残ると `None` が届くので、画面で知らせてください。
+- 起動の時に `introduce("ツール名/版 (公開のURL)")` を一度呼ぶと、Wikimediaにだけ名乗ります。
+- `many` はOpenverseも使います。使っていることと、Openverseによる推奨や保証ではないことを、画面に出してください。
+- ニコニコ動画の検索は営利の利用ができません。売る形にする時は、`wide.rs` の `SOURCES` から外してください。
+- 語の表 `words.tsv` はCC BY-SA 4.0です。配布版に `words.LICENSE.md` を入れてください。
+- 残すのは `keep`、件数が多い棚では `Own::keep`、うろ覚えの言葉で探すのは `Own::search` です。5,000件の最初の読み込みは数秒かかるので、画面の裏で行います。
+- ブラウザーから残すには、本体の起動の最初に `browser::called` を確かめ、真なら `browser::serve` に渡して終わります。登録は `browser::install` と `remove`、様子は `browser::state` で分かります。
+
+**守ること**
+
+- 家庭内の番地へはつなぎません。`page::look` と `picture` を通し、受け取ったURLを自分で開かないでください。
+- 残すのは題やURLなどの情報と、頼まれた絵だけです。サイトの曲や動画の中身は取り込みません。
+- 試験では `browser::Place` の根を差し替え、本物の登録先に触れないでください。
 
 ### 操作とキー（keys）
 
@@ -137,6 +159,7 @@ cargo clippy -p theocore --all-features --all-targets -- -D warnings
 - [履歴と状態の保存形式](https://github.com/inutamago-dogegg/theoreate/blob/main/docs/tasks/theocore-2-format.md)
 - [接続条件と通信形式](https://github.com/inutamago-dogegg/theoreate/blob/main/docs/tasks/theocore-3-bridge.md)・[期限、結果の照会と検証記録](https://github.com/inutamago-dogegg/theoreate/blob/main/docs/tasks/theocore-3-bridge-validation.md)
 - [AIへの依頼と返事の控え](https://github.com/inutamago-dogegg/theoreate/blob/main/docs/tasks/theocore-4-assist-format.md)
+- [ネットの参考資料の設計](https://github.com/inutamago-dogegg/theoreate/blob/main/docs/tasks/theocore-8-references.md)
 - [棚と作品の資料の形式](https://github.com/inutamago-dogegg/theoreate/blob/main/docs/tasks/theocore-5-shelf-format.md)
 - [キー設定の形式と競合規則](https://github.com/inutamago-dogegg/theoreate/blob/main/docs/tasks/theocore-6-keys.md)・[JavaScriptの型](js/keys.d.ts)
 

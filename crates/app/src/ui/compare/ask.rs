@@ -282,6 +282,10 @@ pub(in crate::ui) struct Ask {
     hidden: BTreeSet<Addr>,
     mode: u8,
     thread: Option<String>,
+    /// 続きを頼めるかを、最後に確かめた時。
+    checked: Option<std::time::Instant>,
+    #[cfg(test)]
+    gone: Option<String>,
     #[cfg(not(test))]
     connection: Option<ai::Connection>,
     job: Option<Job>,
@@ -573,6 +577,7 @@ impl Ask {
                 self.latest = Some(path.to_owned());
                 self.target.clear();
                 self.thread = answer.thread;
+                self.checked = None;
                 self.choices.clear();
                 self.mode = 0;
                 self.answer = answer.text;
@@ -810,6 +815,7 @@ impl Ask {
                             self.picture = Default::default();
                             if self.mode != 0 && a.thread.is_some() {
                                 self.thread = a.thread;
+                                self.checked = None;
                                 self.mode = 2;
                             }
                             self.answer = a.text;

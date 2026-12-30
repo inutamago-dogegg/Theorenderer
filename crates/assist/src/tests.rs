@@ -396,6 +396,11 @@ fn fake_process() {
     assert!(received);
     assert_eq!(answer.thread.as_deref(), Some(THREAD));
     assert_eq!(reopen(&path("one")).unwrap(), answer);
+    assert!(c.connection.continues(THREAD));
+    assert!(
+        !c.connection
+            .continues("00000000-0000-0000-0000-000000000000")
+    );
     let sent: Json = serde_json::from_slice(&fs::read(dir.join("sent")).unwrap()).unwrap();
     assert_eq!(
         sent["params"]["input"],
@@ -514,6 +519,14 @@ fn fake_process() {
     assert!(!beat());
     run(&c, "rest-4").unwrap();
     assert_eq!(count("app-server"), before + 2);
+    // 動作確認の接続は、手放した時に会話を使い終わりにする。
+    c.connection = Connection::for_trial(exe.clone());
+    c.conversation = Conversation::New;
+    mode("ok");
+    run(&c, "trial").unwrap();
+    assert!(c.connection.continues(THREAD));
+    c.connection = Connection::new(exe.clone());
+    assert!(!c.connection.continues(THREAD));
     mode("timeout");
     c.connection = Connection::with_limit(exe.clone(), Duration::from_secs(2));
     assert_eq!(run(&c, "timeout"), Err(Failure::Timeout));

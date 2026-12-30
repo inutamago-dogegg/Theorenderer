@@ -105,3 +105,30 @@ fn cancelled_contour_never_replaces_the_hand_selection_even_after_reopening() {
     reopened.restore(&path);
     assert!(!reopened.contours_ready());
 }
+
+#[test]
+fn an_ended_conversation_is_not_offered_but_its_reply_stays_readable() {
+    let root = crate::ui::tests::root();
+    let path = root.join("1.reply");
+    let answer = ai::Answer {
+        thread: Some("前の会話".into()),
+        text: "返事".into(),
+    };
+    fs::write(&path, serde_json::to_vec(&answer).unwrap()).unwrap();
+    let mut ask = Ask::default();
+    ask.restore(&path);
+    ask.mode = 2;
+    ask.forget_ended();
+    assert_eq!(
+        ask.conversation(),
+        Some(ai::Conversation::Resume("前の会話".into()))
+    );
+    // 一日たって Codex から消えた後に、同じ返事を開き直す。
+    ask.gone = Some("前の会話".into());
+    ask.restore(&path);
+    ask.mode = 2;
+    ask.forget_ended();
+    assert!(ask.thread.is_none());
+    assert_eq!(ask.conversation(), Some(ai::Conversation::New));
+    assert_eq!(ask.answer, "返事");
+}

@@ -19,6 +19,8 @@ pub(super) struct Plan {
     pub(super) output: bool,
     pub(super) model: bool,
     pub(super) resume_model: bool,
+    pub(super) tier: bool,
+    pub(super) delete: bool,
 }
 
 #[derive(PartialEq)]
@@ -198,6 +200,7 @@ fn schema(cwd: &Path, version: &str, plan: &mut Plan) -> Option<bool> {
     let has =
         |s: &Value, fields: &[&str]| fields.iter().all(|field| !s["properties"][field].is_null());
     plan.account = rpc(&client, "account/read");
+    plan.delete = rpc(&client, "thread/delete");
     plan.exclude = has(&resume, &["excludeTurns"]);
     plan.environments = has(&turn, &["environments"]);
     plan.resume = has(
@@ -213,6 +216,7 @@ fn schema(cwd: &Path, version: &str, plan: &mut Plan) -> Option<bool> {
     );
     plan.output = has(&turn, &["outputSchema"]);
     plan.model = has(&start, &["model"]);
+    plan.tier = has(&turn, &["serviceTier"]);
     plan.resume_model = has(&resume, &["model"]);
     Some(
         compatible(version, &client, &events)
