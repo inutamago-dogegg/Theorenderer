@@ -72,6 +72,7 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-rust-${{ hashFiles('Cargo.lock', '**/Cargo.toml', 'crates/render/shaders/*') }}
       - name: Linux の描画装置と書体、動画
         if: runner.os == 'Linux'
+        timeout-minutes: 10
         run: |
           sudo apt-get update
           sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libwayland-dev libxkbcommon-dev fonts-noto-cjk ffmpeg libasound2-dev pkg-config
@@ -199,6 +200,7 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-rust-${{ hashFiles('Cargo.lock', '**/Cargo.toml', 'crates/render/shaders/*') }}
       - name: Linux の描画装置と書体、動画
         if: runner.os == 'Linux'
+        timeout-minutes: 10
         run: |
           sudo apt-get update
           sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libwayland-dev libxkbcommon-dev fonts-noto-cjk ffmpeg libasound2-dev pkg-config

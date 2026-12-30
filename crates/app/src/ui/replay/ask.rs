@@ -63,6 +63,22 @@ fn answered(d: &Doc) -> bool {
     true
 }
 
+/// 案か手順になるまで待つ。前に作った案は数えず、画面に出た文を記録する。
+pub(super) fn replied(d: &Doc) -> bool {
+    static SENT: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+    let mut sent = SENT.lock().unwrap();
+    let (waiting, message) = d.state.compare.ask.replay_state();
+    if waiting {
+        sent.get_or_insert_with(Instant::now);
+        return false;
+    }
+    let Some(start) = *sent else { return false };
+    record("返事までのミリ秒", start.elapsed().as_millis());
+    record("画面の文", message);
+    *sent = None;
+    true
+}
+
 pub(super) fn steps(steps: &mut Vec<Step>) {
     new_work(steps);
     steps.extend([

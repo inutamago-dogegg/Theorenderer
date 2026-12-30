@@ -460,3 +460,9 @@
 | 「(名前)」は描く画面に落とすと開けます。 | PSDやSVGを資料一覧に落とした時に、使える場所へ移る |
 
 [After Effects](https://helpx.adobe.com/after-effects/using/setting-selecting-deleting-keyframes.html)の菱形は、今の時刻のキーだけを足し、消す。
+
+## 版の番号
+
+| 表示 | 必要な場面 |
+|---|---|
+| (版の番号)(作品一覧の左上、アプリの名前の横) | 新しい版に替わったかを確かめる。困った時に、どの版の話かを伝える |

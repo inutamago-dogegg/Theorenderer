@@ -73,6 +73,19 @@ impl theo_assist::Provider for Reply {
         _: &std::sync::atomic::AtomicBool,
         notify: &mut dyn FnMut(theo_assist::Progress),
     ) -> Result<theo_assist::Answer, theo_assist::Failure> {
+        // 台本の通り道だけを確かめる時は、用意した返事を順に返す。
+        if let Some(dir) = env::var_os("REPLAY_ANSWERS").map(PathBuf::from) {
+            static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            fs::write(dir.join(format!("{n}.txt")), request.prompt())?;
+            std::thread::sleep(Duration::from_millis(300));
+            let answer = theo_assist::Answer {
+                thread: Some("replay".into()),
+                text: fs::read_to_string(dir.join(format!("{n}.json")))?,
+            };
+            fs::write(archive, serde_json::to_vec(&answer).unwrap())?;
+            return Ok(answer);
+        }
         assert!(request.prompt().contains("線を薄くして"));
         notify(theo_assist::Progress {
             activity: "返事を書いています",

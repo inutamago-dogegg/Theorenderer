@@ -142,6 +142,7 @@ pub(super) fn name(p: &Project, id: Object) -> String {
             "{} {}",
             match id.0 {
                 Kind::Variant => "案",
+                Kind::Stage => "キャンバス",
                 Kind::Light => "光",
                 Kind::Camera => "カメラ",
                 Kind::Sky => "空",

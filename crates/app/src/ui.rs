@@ -200,7 +200,25 @@ fn style(ctx: &Context) {
         s.spacing.interact_size = vec2(32., 24.);
         s.spacing.button_padding = vec2(6., 3.);
         s.spacing.item_spacing = vec2(5., 4.);
+        s.number_formatter = eframe::egui::style::NumberFormatter::new(|x, decimals| {
+            plain_zero(eframe::egui::emath::format_with_decimals_in_range(
+                x, decimals,
+            ))
+        });
     });
+}
+/// 波が中心を通る時などの、ごく小さな負の値を「-0.0」と出さない。
+fn plain_zero(text: String) -> String {
+    match text.strip_prefix(['-', '\u{2212}']) {
+        Some(rest) if rest.chars().all(|c| matches!(c, '0' | '.')) => rest.into(),
+        _ => text,
+    }
+}
+#[test]
+fn a_rounded_zero_has_no_sign() {
+    for (text, shown) in [("-0.0", "0.0"), ("-0.001", "-0.001"), ("0", "0")] {
+        assert_eq!(plain_zero(text.into()), shown);
+    }
 }
 #[derive(Serialize, Deserialize, Clone)]
 struct Recent {
@@ -1134,6 +1152,7 @@ impl Studio {
         preview::Load::poll(&mut self.load, &mut self.recent, ui.ctx());
         header(ui, |ui| {
             brand(ui);
+            ui.label(RichText::new(env!("CARGO_PKG_VERSION")).color(Color32::from_gray(175)));
             ui.label("作品一覧");
             self.samples(ui, &REG);
         });

@@ -419,6 +419,7 @@ impl Ask {
         #[cfg(all(feature = "replay", not(test)))]
         if std::env::var_os("THEORENDERER_REPLAY").is_some()
             && std::env::var("REPLAY_PHASE").as_deref() != Ok("ask")
+            && std::env::var_os("REPLAY_CODEX").is_none()
         {
             return Some(Box::new(crate::ui::replay::compare::Reply));
         }

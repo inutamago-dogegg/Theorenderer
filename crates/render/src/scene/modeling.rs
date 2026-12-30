@@ -91,6 +91,56 @@ fn planar(tris: &[[Vertex; 3]], seed: usize) -> Vec<usize> {
     group
 }
 
+/// 丸めた角や縁を選んだ時は、なめらかに続く平らな面のうち、向きが最も近い面を選ぶ。
+/// 球のように平らな面がない形では、選んだ所をそのまま使う。
+fn flat(tris: &[[Vertex; 3]], seed: usize) -> usize {
+    let even = |t: [Vertex; 3]| {
+        let n = normal(t);
+        t.iter()
+            .all(|v| (Vec3::from_slice(&v[3..]) - n).length_squared() < 1e-6)
+    };
+    if even(tris[seed]) || tris.len() > 100_000 {
+        return seed;
+    }
+    let n = normal(tris[seed]);
+    let side = |t: [Vertex; 3], j: usize| {
+        let turn = |v: Vertex| {
+            let n = [v[3], v[4], v[5]].map(|x| (x * 1000.).round() as i32);
+            (point_key(v), n)
+        };
+        let (a, b) = (turn(t[j]), turn(t[(j + 1) % 3]));
+        if a < b { (a, b) } else { (b, a) }
+    };
+    let mut edges = HashMap::new();
+    for (i, &t) in tris.iter().enumerate() {
+        if normal(t).dot(n) > 0.5 {
+            for j in 0..3 {
+                edges.entry(side(t, j)).or_insert_with(Vec::new).push(i);
+            }
+        }
+    }
+    let mut seen = vec![false; tris.len()];
+    let mut pending = vec![seed];
+    let mut best = None;
+    while let Some(i) = pending.pop() {
+        if std::mem::replace(&mut seen[i], true) {
+            continue;
+        }
+        let t = tris[i];
+        if even(t) {
+            let near = normal(t).dot(n);
+            if best.is_none_or(|(b, _)| near > b) {
+                best = Some((near, i));
+            }
+            continue;
+        }
+        for j in 0..3 {
+            pending.extend(edges.remove(&side(t, j)).unwrap_or_default());
+        }
+    }
+    best.map_or(seed, |(_, i)| i)
+}
+
 fn selected(f: &Frame, node: Id, piece: usize) -> Vec<usize> {
     let Some(Value::Text(keys)) = value(f, node, "pickedFaces") else {
         return vec![];
@@ -121,7 +171,7 @@ impl Scene {
             return None;
         }
         let tris = part.mesh.as_chunks::<3>().0.get(..count)?;
-        let group = planar(tris, index);
+        let group = planar(tris, flat(tris, index));
         if group.is_empty() {
             return None;
         }
@@ -759,6 +809,26 @@ mod tests {
         assert!(part.mesh.iter().all(|v| pos(*v).length() < 0.73));
         e.undo();
         assert_eq!(picture(&e).pick_face(A, 0.5, 0.5).unwrap().1, original);
+    }
+
+    #[test]
+    fn a_rounded_edge_picks_the_flat_side_next_to_it() {
+        let mut e = pair();
+        e.manual(vec![Op::Set(A.at("cornerRadius"), Value::Number(20.))])
+            .unwrap();
+        let scene = picture(&e);
+        let part = &scene.parts.iter().find(|(i, _)| *i == A).unwrap().1;
+        let tris = part.mesh.as_chunks::<3>().0;
+        for (i, &t) in tris.iter().enumerate() {
+            let side = normal(tris[flat(tris, i)]);
+            assert!(side.abs().max_element() > 0.9999, "{i} {side}");
+            assert!(side.dot(normal(t)) > 0.55, "{i}");
+        }
+        e.manual(vec![Op::Set(A.at("shape"), Value::Choice("sphere".into()))])
+            .unwrap();
+        let scene = picture(&e);
+        let part = &scene.parts.iter().find(|(i, _)| *i == A).unwrap().1;
+        assert_eq!(flat(part.mesh.as_chunks::<3>().0, 7), 7);
     }
 
     #[test]
