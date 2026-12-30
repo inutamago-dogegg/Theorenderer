@@ -102,7 +102,7 @@ pub struct Connection {
     rest: Duration,
     trial: Option<Arc<Trial>>,
 }
-/// 確認用の接続を手放す時に、始めた会話を Codex から消す。
+/// 確認用の接続を手放す時に、始めた会話を使い終わりにする。次につないだ時に Codex から消える。
 struct Trial(Arc<assist::Codex>);
 impl Drop for Trial {
     fn drop(&mut self) {
@@ -113,7 +113,7 @@ impl Connection {
     pub fn new(executable: PathBuf) -> Self {
         Self::configured(executable, |_| {})
     }
-    /// 動作確認で使う接続。始めた会話を、使い終わりに残さない。
+    /// 動作確認で使う接続。続きを頼めるのは最後の会話だけで、手放した後は残さない。
     pub fn for_trial(executable: PathBuf) -> Self {
         let mut c = Self::new(executable);
         let codex = Arc::try_unwrap(c.codex).unwrap_or_else(|_| unreachable!());
