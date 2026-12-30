@@ -36,6 +36,9 @@ fn absolute(base: &str, target: &str) -> Option<String> {
     let path = base.split(['?', '#']).next()?;
     let url = if target.starts_with("https://") {
         target.into()
+    } else if let Some(rest) = target.strip_prefix("http://") {
+        // 絵の場所だけ古い書き方のページが多い。通信は常にhttpsで行う。
+        format!("https://{rest}")
     } else if target.starts_with("//") {
         format!("https:{target}")
     } else if target.starts_with('/') {
@@ -72,9 +75,13 @@ fn picture(html: &str) -> Option<String> {
             }
             _ => {}
         }
-        if !name.eq_ignore_ascii_case("meta") {
+        let key_name = if name.eq_ignore_ascii_case("meta") {
+            "content"
+        } else if name.eq_ignore_ascii_case("link") {
+            "href"
+        } else {
             continue;
-        }
+        };
         let mut image = false;
         let mut value = None;
         while let Some((key, after)) = attrs.trim_start().split_once('=') {
@@ -88,10 +95,16 @@ fn picture(html: &str) -> Option<String> {
                 "property" | "name" => {
                     image = matches!(
                         v.to_ascii_lowercase().as_str(),
-                        "og:image" | "og:image:url" | "og:image:secure_url" | "twitter:image"
+                        "og:image"
+                            | "og:image:url"
+                            | "og:image:secure_url"
+                            | "twitter:image"
+                            | "twitter:image:src"
                     )
                 }
-                "content" => value = Some(v),
+                "itemprop" => image |= v.eq_ignore_ascii_case("image"),
+                "rel" => image = v.eq_ignore_ascii_case("image_src"),
+                k if k == key_name => value = Some(v),
                 _ => {}
             }
         }
@@ -138,7 +151,9 @@ impl Transport for Curl {
             let _ = child.kill();
         }
         let ok = child.wait().ok()?.success();
-        (ok && read.is_ok() && bytes.len() <= max + HEADER).then_some(bytes)
+        // ページは先頭だけで足りる。長くても、読めた所までを渡す。
+        let cut = max == HTML && bytes.len() > max;
+        (read.is_ok() && (cut || ok && bytes.len() <= max + HEADER)).then_some(bytes)
     }
 }
 fn curl_command(
@@ -178,6 +193,8 @@ fn curl_command(
     }
     cmd.args([
         "-q",
+        "--user-agent",
+        "Mozilla/5.0 (compatible; Theorenderer)",
         "--silent",
         "--globoff",
         "--proto",
@@ -188,8 +205,6 @@ fn curl_command(
         "--include",
         "--max-time",
         &seconds.to_string(),
-        "--max-filesize",
-        &max.to_string(),
         "--resolve",
         &format!("{site}:443:{addr}"),
         "--url",
@@ -198,6 +213,9 @@ fn curl_command(
     .stdin(Stdio::null())
     .stderr(Stdio::null())
     .stdout(Stdio::piped());
+    if max != HTML {
+        cmd.args(["--max-filesize", &max.to_string()]);
+    }
     Some(cmd)
 }
 
@@ -223,9 +241,15 @@ fn fetch(
         if !ips.iter().copied().all(public) {
             return None;
         }
-        let raw = t.request(&url, *ips.first()?, max, until)?;
+        // IPv6の道がない回線でも届くように、IPv4から試す。
+        let raw = ips
+            .iter()
+            .filter(|ip| ip.is_ipv4())
+            .chain(ips.iter().filter(|ip| ip.is_ipv6()))
+            .take(2)
+            .find_map(|&ip| t.request(&url, ip, max, until))?;
         let end = raw.windows(4).position(|s| s == b"\r\n\r\n")?;
-        if end > HEADER || raw.len() - end - 4 > max {
+        if end > HEADER || (max != HTML && raw.len() - end - 4 > max) {
             return None;
         }
         let mut lines = std::str::from_utf8(&raw[..end]).ok()?.lines();
@@ -252,7 +276,8 @@ fn fetch(
             .next()?
             .trim()
             .to_ascii_lowercase();
-        return Some((url, mime, raw[end + 4..].to_vec()));
+        let body = &raw[end + 4..];
+        return Some((url, mime, body[..body.len().min(max)].to_vec()));
     }
     None
 }
@@ -403,7 +428,10 @@ impl Transport for Fake {
             }
             "https://studio.example/large" => {
                 response.extend_from_slice(b"text/html\r\n\r\n");
-                response.resize(response.len() + HTML + 1, 0);
+                response.extend_from_slice(
+                    br#"<link rel="image_src" href="http://cdn.example/art.png">"#,
+                );
+                response.resize(response.len() + HTML + 1, b' ');
             }
             _ => response.extend_from_slice(b"text/html\r\n\r\n<head></head>"),
         }
@@ -546,16 +574,11 @@ mod tests {
         );
     }
     #[test]
-    fn oversized_page_is_rejected() {
-        assert!(
-            fetch(
-                &Fake,
-                "https://studio.example/large".into(),
-                HTML,
-                deadline()
-            )
-            .is_none()
-        );
+    fn long_page_shows_the_picture_named_at_its_head() {
+        let url = "https://studio.example/large";
+        let (_, _, page) = fetch(&Fake, url.into(), HTML, deadline()).unwrap();
+        assert_eq!(page.len(), HTML);
+        assert!(load(&Fake, url, deadline()).is_some());
     }
     #[test]
     fn only_images_with_matching_type_are_shown() {
