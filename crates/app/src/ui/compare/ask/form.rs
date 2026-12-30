@@ -416,6 +416,61 @@ impl Ask {
         })
     }
 
+    #[cfg(not(test))]
+    fn connect(&mut self) -> Option<&ai::Connection> {
+        let path = executable()?;
+        if self
+            .connection
+            .as_ref()
+            .is_none_or(|c| c.executable() != path)
+        {
+            #[cfg(feature = "replay")]
+            let trial = std::env::var_os("THEORENDERER_REPLAY").is_some();
+            #[cfg(not(feature = "replay"))]
+            let trial = false;
+            self.connection = Some(if trial {
+                ai::Connection::for_trial(path)
+            } else {
+                ai::Connection::new(path)
+            });
+        }
+        self.connection.as_ref()
+    }
+    fn continues(&mut self, conversation: &str) -> bool {
+        #[cfg(test)]
+        {
+            self.gone.as_deref() != Some(conversation)
+        }
+        #[cfg(not(test))]
+        {
+            #[cfg(feature = "replay")]
+            if conversation == "replay" {
+                return true;
+            }
+            self.connect().is_some_and(|c| c.continues(conversation))
+        }
+    }
+    /// Codex から消えた会話は、続きとして選べないようにする。返事はそのまま読める。
+    pub(super) fn forget_ended(&mut self) {
+        if self
+            .checked
+            .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(1))
+        {
+            return;
+        }
+        let Some(id) = self.thread.clone() else {
+            return;
+        };
+        self.checked = Some(std::time::Instant::now());
+        if !self.continues(&id) {
+            self.thread = None;
+            self.checked = None;
+            if self.mode == 2 {
+                self.mode = 1;
+            }
+        }
+    }
+
     fn provider(&mut self) -> Option<Box<dyn Provider + Send>> {
         let conversation = self.conversation()?;
         #[cfg(all(feature = "replay", not(test)))]
@@ -432,16 +487,8 @@ impl Ask {
         }
         #[cfg(not(test))]
         {
-            let path = executable()?;
-            if self
-                .connection
-                .as_ref()
-                .is_none_or(|c| c.executable() != path)
-            {
-                self.connection = Some(ai::Connection::new(path));
-            }
             Some(Box::new(ai::Codex {
-                connection: self.connection.clone()?,
+                connection: self.connect()?.clone(),
                 conversation,
             }))
         }
@@ -544,6 +591,9 @@ impl Ask {
         }
     }
     pub(super) fn form(&mut self, d: &mut Doc, ui: &mut Ui) {
+        if self.job.is_none() {
+            self.forget_ended();
+        }
         ui.set_width(ui.available_width().max(220.));
         if self.contour.active && self.job.is_none() {
             if !self.message.is_empty() {
