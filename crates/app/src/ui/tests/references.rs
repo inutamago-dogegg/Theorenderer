@@ -3257,20 +3257,27 @@ impl theo_assist::Provider for ProcessReply {
             .into_rgba8();
         assert_eq!(frame.dimensions(), (64, 48));
         assert_eq!(&frame, self.0.as_ref());
-        assert_eq!(request.marks().len(), 1);
+        // 背景や光も試せるよう、選んだ物だけでなくキャンバス全体を渡す。
+        assert!(request.marks().values().any(|id| id.0 == Kind::Stage));
+        let layer = request
+            .marks()
+            .iter()
+            .find(|(_, id)| id.0 == Kind::Layer)
+            .unwrap()
+            .0;
         let answer = theo_assist::Answer {
             thread: None,
             text: serde_json::json!({"edits":[
-                {"op":"set","target":"m1","field":"visible","seconds":null,
+                {"op":"set","target":layer,"field":"visible","seconds":null,
                     "value":["輪郭を隠す","境目が淡い","線を隠した","","false"]},
-                {"op":"set","target":"m1","field":"edits","seconds":null,
+                {"op":"set","target":layer,"field":"edits","seconds":null,
                     "value":["影を薄くする","影が淡い","光を重ねたらしい","不透明度を下げる",serde_json::json!([
-                        {"op":"set","target":"m1","field":"opacity","value":153,"seconds":null},
-                        {"op":"set","target":"m1","field":"name","value":"影","seconds":null},
-                        {"op":"add","target":"m1","field":"Effect","value":"モノクロ","seconds":null},
-                        {"op":"add","target":"m1","field":"Text","value":"{\"text\":\"光\"}","seconds":null}
+                        {"op":"set","target":layer,"field":"opacity","value":153,"seconds":null},
+                        {"op":"set","target":layer,"field":"name","value":"影","seconds":null},
+                        {"op":"add","target":layer,"field":"Effect","value":"モノクロ","seconds":null},
+                        {"op":"add","target":layer,"field":"Text","value":"{\"text\":\"光\"}","seconds":null}
                     ]).to_string()]},
-                {"op":"set","target":"m1","field":"","seconds":null,
+                {"op":"set","target":layer,"field":"","seconds":null,
                     "value":["波を散らす","波が不規則","粒を散らした","",""]}
             ]})
             .to_string(),
@@ -3339,6 +3346,8 @@ fn reference_steps_skip_to_shadow_compare_undo_reopen_and_export_png() {
             .contains("波を散らす")
     });
     assert_eq!(doc(&h).editor.project().items(Kind::Variant).count(), 0);
+    // 送る範囲は、送る物の欄にも「キャンバス全体」と出る。
+    assert!(doc(&h).state.compare.ask.whole);
     click(&mut h, "3　波を散らす");
     assert!(h.query_by_label("この手順で案を作る").is_none());
     h.get_by_label("このアプリでは作れません");

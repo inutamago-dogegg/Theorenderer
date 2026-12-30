@@ -192,7 +192,9 @@ impl Preview {
                 .as_ref()
                 .is_some_and(|old| pixels.is_none_or(|now| !std::sync::Arc::ptr_eq(old, now)))
             || self.key.as_ref().is_some_and(|(r, s, t, ids)| {
-                *r != rev || *s != stage || (!self.motion && *t != p.workspace.time) || ids != scope
+                *r != rev || *s != stage || (!self.motion && *t != p.workspace.time)
+                    // 資料の絵は、作品の何を送るかで変わらない。
+                    || (self.reference.is_none() && ids != scope)
             })
         {
             *self = Self {
@@ -1117,6 +1119,12 @@ impl Ask {
             self.omitted.is_empty() && self.hidden.is_empty(),
             (&scope, &draft.included),
         );
+        // 資料は一枚の絵なので、背景や光も試せるよう、初めはキャンバス全体を渡す。
+        if self.picture.steps && !steps && !self.whole {
+            (self.whole, self.widened) = (true, true);
+        } else if steps && !self.picture.steps && std::mem::take(&mut self.widened) {
+            self.whole = false;
+        }
         // 確認した一枚が切り替わったコマで、別の依頼として送らない。
         if send
             && (steps != self.picture.steps

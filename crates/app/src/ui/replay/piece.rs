@@ -64,7 +64,16 @@ pub(super) fn read(steps: &mut Vec<Step>, text: &'static str) {
             "撮る" => steps.push(Shot(rest)),
             "落とす" => steps.push(Bring(rest)),
             "待つ" => steps.push(Check("描き終わり", |d| {
-                ready(d) && d.jobs.is_empty() && !d.state.references.busy()
+                // 案と並べた時は、左右の絵が出そろうまで待つ。
+                let pair = d.state.screen != Some("compare")
+                    || d.state.playing
+                    || d.editor
+                        .project()
+                        .items(theo_core::Kind::Variant)
+                        .next()
+                        .is_none()
+                    || d.state.compare.ready();
+                ready(d) && d.jobs.is_empty() && !d.state.references.busy() && pair
             })),
             // 本物のCodexの返事を待つ。台本はREPLAY_CODEX=1で動かす。
             #[cfg(not(test))]
