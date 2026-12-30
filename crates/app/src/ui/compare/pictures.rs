@@ -125,6 +125,8 @@ impl Frames {
 #[derive(Default)]
 pub(super) struct Pictures {
     frames: Frames,
+    /// 下に並べる変更点の行数。
+    pub(super) lines: usize,
     pub(super) zoom: f32,
     pub(super) pan: Vec2,
     wipe: bool,
@@ -223,7 +225,13 @@ impl Pictures {
                     let editable = matches!(id, Source::Item(key) if p.variant(key)
                         .is_ok_and(|v| v.history.is_empty() && v.batch.origin == Origin::Screen));
                     let row = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
-                    (ui.available_height() - row * if editable { 4.5 } else { 3.5 } - 10.).max(96.)
+                    let lines = if editable {
+                        4.5
+                    } else {
+                        // 四つまでは送らずに見せ、残りは次の行をのぞかせる。
+                        1.6 + self.lines.clamp(2, 4) as f32 + if self.lines > 4 { 0.4 } else { 0. }
+                    };
+                    (ui.available_height() - row * lines - 10.).max(96.)
                 },
             ),
             Sense::drag(),
