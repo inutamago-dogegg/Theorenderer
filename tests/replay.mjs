@@ -61,6 +61,8 @@ function compile(bare){
   .find(m=>m.reason==='compiler-artifact' && m.target.name==='theorenderer' && m.executable);
  if(!artifact) throw Error('実行ファイルが見つかりません');
  fs.copyFileSync(artifact.executable,exe);
+ // 手書きの式は、配布版と同じく実行ファイルの隣のDXCで変換する。
+ if(fs.existsSync('target/dxc')) copy('target/dxc',path.join(root,'dxc'));
  return artifact.profile.opt_level;
 }
 
