@@ -1379,11 +1379,14 @@ impl Studio {
                                             card.response.rect,
                                         )
                                     });
-                                    card.response.on_hover_text(format!(
-                                        "{}\n{}",
-                                        r.name,
-                                        r.path.display()
-                                    ));
+                                    // 前に出た画面の上に、下のカードの名前を残さない。
+                                    if self.dialog.is_none() {
+                                        card.response.on_hover_text(format!(
+                                            "{}\n{}",
+                                            r.name,
+                                            r.path.display()
+                                        ));
+                                    }
                                 }
                             },
                         );
