@@ -36,6 +36,9 @@ fn absolute(base: &str, target: &str) -> Option<String> {
     let path = base.split(['?', '#']).next()?;
     let url = if target.starts_with("https://") {
         target.into()
+    } else if let Some(rest) = target.strip_prefix("http://") {
+        // 絵の場所だけ古い書き方のページが多い。通信は常にhttpsで行う。
+        format!("https://{rest}")
     } else if target.starts_with("//") {
         format!("https:{target}")
     } else if target.starts_with('/') {
@@ -72,9 +75,13 @@ fn picture(html: &str) -> Option<String> {
             }
             _ => {}
         }
-        if !name.eq_ignore_ascii_case("meta") {
+        let key_name = if name.eq_ignore_ascii_case("meta") {
+            "content"
+        } else if name.eq_ignore_ascii_case("link") {
+            "href"
+        } else {
             continue;
-        }
+        };
         let mut image = false;
         let mut value = None;
         while let Some((key, after)) = attrs.trim_start().split_once('=') {
@@ -88,10 +95,16 @@ fn picture(html: &str) -> Option<String> {
                 "property" | "name" => {
                     image = matches!(
                         v.to_ascii_lowercase().as_str(),
-                        "og:image" | "og:image:url" | "og:image:secure_url" | "twitter:image"
+                        "og:image"
+                            | "og:image:url"
+                            | "og:image:secure_url"
+                            | "twitter:image"
+                            | "twitter:image:src"
                     )
                 }
-                "content" => value = Some(v),
+                "itemprop" => image |= v.eq_ignore_ascii_case("image"),
+                "rel" => image = v.eq_ignore_ascii_case("image_src"),
+                k if k == key_name => value = Some(v),
                 _ => {}
             }
         }
@@ -100,6 +113,71 @@ fn picture(html: &str) -> Option<String> {
         }
     }
     None
+}
+/// 紹介用の指定がないページでは、本文の絵を上から順に試す。印や飾りの絵は名前で外す。
+fn body_pictures(html: &str) -> Vec<String> {
+    let mut found: Vec<String> = vec![];
+    let lower = html.to_ascii_lowercase();
+    let mut at = lower.find("<body").unwrap_or(0);
+    while let Some(i) = lower[at..].find('<') {
+        at += i;
+        if let Some(kind) = ["script", "style", "template", "header", "nav", "footer"]
+            .into_iter()
+            .find(|k| {
+                lower[at + 1..].starts_with(k)
+                    && lower[at + 1 + k.len()..].starts_with([' ', '>', '\n', '\t', '\r'])
+            })
+        {
+            let Some(end) = lower[at..].find(&format!("</{kind}")) else {
+                break;
+            };
+            at += end + 2;
+            continue;
+        }
+        let Some(len) = lower[at..].find('>') else {
+            break;
+        };
+        let tag = &html[at..at + len];
+        at += len;
+        if !lower[at - len..].starts_with("<img") {
+            continue;
+        }
+        let value = |key: &str| {
+            let tag_lower = tag.to_ascii_lowercase();
+            let start = [' ', '\n', '\t', '\r']
+                .into_iter()
+                .find_map(|c| tag_lower.find(&format!("{c}{key}=")))?
+                + key.len()
+                + 2;
+            let rest = &tag[start..];
+            let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''));
+            Some(match quote {
+                Some(q) => rest[1..].split(q).next()?,
+                None => rest.split_whitespace().next()?,
+            })
+        };
+        let Some(src) = value("data-src")
+            .or_else(|| value("src"))
+            .map(|v| v.trim().replace("&amp;", "&"))
+        else {
+            continue;
+        };
+        let name = src.to_ascii_lowercase();
+        if name.is_empty()
+            || name.starts_with("data:")
+            || ["logo", "icon", "sprite", "avatar", "blank", ".svg", ".gif"]
+                .iter()
+                .any(|w| name.contains(w))
+            || found.contains(&src)
+        {
+            continue;
+        }
+        found.push(src);
+        if found.len() == 3 {
+            break;
+        }
+    }
+    found
 }
 trait Transport {
     fn lookup(&self, site: &str, until: Instant) -> Option<Vec<IpAddr>>;
@@ -138,7 +216,9 @@ impl Transport for Curl {
             let _ = child.kill();
         }
         let ok = child.wait().ok()?.success();
-        (ok && read.is_ok() && bytes.len() <= max + HEADER).then_some(bytes)
+        // ページは先頭だけで足りる。長くても、読めた所までを渡す。
+        let cut = max == HTML && bytes.len() > max;
+        (read.is_ok() && (cut || ok && bytes.len() <= max + HEADER)).then_some(bytes)
     }
 }
 fn curl_command(
@@ -178,6 +258,8 @@ fn curl_command(
     }
     cmd.args([
         "-q",
+        "--user-agent",
+        "Mozilla/5.0 (compatible; Theorenderer)",
         "--silent",
         "--globoff",
         "--proto",
@@ -188,8 +270,6 @@ fn curl_command(
         "--include",
         "--max-time",
         &seconds.to_string(),
-        "--max-filesize",
-        &max.to_string(),
         "--resolve",
         &format!("{site}:443:{addr}"),
         "--url",
@@ -198,6 +278,9 @@ fn curl_command(
     .stdin(Stdio::null())
     .stderr(Stdio::null())
     .stdout(Stdio::piped());
+    if max != HTML {
+        cmd.args(["--max-filesize", &max.to_string()]);
+    }
     Some(cmd)
 }
 
@@ -223,9 +306,15 @@ fn fetch(
         if !ips.iter().copied().all(public) {
             return None;
         }
-        let raw = t.request(&url, *ips.first()?, max, until)?;
+        // IPv6の道がない回線でも届くように、IPv4から試す。
+        let raw = ips
+            .iter()
+            .filter(|ip| ip.is_ipv4())
+            .chain(ips.iter().filter(|ip| ip.is_ipv6()))
+            .take(2)
+            .find_map(|&ip| t.request(&url, ip, max, until))?;
         let end = raw.windows(4).position(|s| s == b"\r\n\r\n")?;
-        if end > HEADER || raw.len() - end - 4 > max {
+        if end > HEADER || (max != HTML && raw.len() - end - 4 > max) {
             return None;
         }
         let mut lines = std::str::from_utf8(&raw[..end]).ok()?.lines();
@@ -252,7 +341,8 @@ fn fetch(
             .next()?
             .trim()
             .to_ascii_lowercase();
-        return Some((url, mime, raw[end + 4..].to_vec()));
+        let body = &raw[end + 4..];
+        return Some((url, mime, body[..body.len().min(max)].to_vec()));
     }
     None
 }
@@ -302,8 +392,16 @@ fn load(t: &impl Transport, url: &str, until: Instant) -> Option<RgbaImage> {
     if mime != "text/html" {
         return missing("ページ形式");
     }
-    let Some(target) = picture(&String::from_utf8_lossy(&html)) else {
-        return missing("画像指定なし");
+    let html = String::from_utf8_lossy(&html);
+    let Some(target) = picture(&html) else {
+        // 小さな飾りを作品の絵として見せない。
+        return body_pictures(&html)
+            .iter()
+            .find_map(|target| {
+                let (_, mime, bytes) = fetch(t, absolute(&page, target)?, IMAGE, until)?;
+                decode(&mime, &bytes).filter(|im| im.width() >= 300 && im.height() >= 150)
+            })
+            .or_else(|| missing("画像指定なし"));
     };
     let Some(url) = absolute(&page, &target) else {
         return missing("画像URL");
@@ -403,8 +501,14 @@ impl Transport for Fake {
             }
             "https://studio.example/large" => {
                 response.extend_from_slice(b"text/html\r\n\r\n");
-                response.resize(response.len() + HTML + 1, 0);
+                response.extend_from_slice(
+                    br#"<link rel="image_src" href="http://cdn.example/art.png">"#,
+                );
+                response.resize(response.len() + HTML + 1, b' ');
             }
+            "https://studio.example/museum" => response.extend_from_slice(
+                b"text/html\r\n\r\n<head></head><body><img src='https://cdn.example/art.png'>",
+            ),
             _ => response.extend_from_slice(b"text/html\r\n\r\n<head></head>"),
         }
         Some(response)
@@ -534,6 +638,19 @@ mod tests {
         assert!(picture("<script>let t=\"<meta property='og:image' content='/art.png'>\"</script><body><meta property='og:image' content='/other.png'>").is_none());
     }
     #[test]
+    fn page_without_a_named_picture_offers_the_ones_in_its_body() {
+        assert_eq!(
+            body_pictures(
+                r#"<head></head><body><header><img src="/top.png"></header><img src="/logo.png">
+                <script>"<img src='/code.png'>"</script><IMG class=a data-src='/work.jpg?a=1&amp;b=2' src="data:x">
+                <img
+                src=/second.jpg alt="夜"><img src="/work.jpg?a=1&amp;b=2"></body>"#
+            ),
+            ["/work.jpg?a=1&b=2", "/second.jpg"]
+        );
+        assert!(load(&Fake, "https://studio.example/museum", deadline()).is_some());
+    }
+    #[test]
     fn oversized_image_is_rejected() {
         assert!(
             fetch(
@@ -546,16 +663,11 @@ mod tests {
         );
     }
     #[test]
-    fn oversized_page_is_rejected() {
-        assert!(
-            fetch(
-                &Fake,
-                "https://studio.example/large".into(),
-                HTML,
-                deadline()
-            )
-            .is_none()
-        );
+    fn long_page_shows_the_picture_named_at_its_head() {
+        let url = "https://studio.example/large";
+        let (_, _, page) = fetch(&Fake, url.into(), HTML, deadline()).unwrap();
+        assert_eq!(page.len(), HTML);
+        assert!(load(&Fake, url, deadline()).is_some());
     }
     #[test]
     fn only_images_with_matching_type_are_shown() {

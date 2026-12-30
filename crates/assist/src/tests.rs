@@ -856,3 +856,88 @@ fn both_entry_points_propose_the_same_hold_and_meter() {
         .unwrap();
     assert!(a.same_art(&b));
 }
+#[test]
+fn added_square_keeps_the_seen_colour_and_is_measured_from_the_top_left() {
+    let mut e = editor();
+    let stage = e.project().selected_stage();
+    let r = draft(&e, &[stage]).prepare().unwrap();
+    let (w, h) = e.project().size();
+    assert!(r.prompt().contains(&format!("右下が[{w},{h}]")));
+    let mark = r.marks().iter().find(|(_, id)| **id == stage).unwrap().0;
+    let report = r
+        .propose(
+            &mut e,
+            &reply(vec![
+                edit(
+                    "add",
+                    mark,
+                    "Shape",
+                    json!(r##"{"color":"#DD6E2D","position.x":40,"position.y":30,"width":20}"##),
+                ),
+                edit("add", mark, "Shape", json!(r##"{"color":"#ZZ6E2D"}"##)),
+            ]),
+            &Map::new(),
+        )
+        .unwrap();
+    assert_eq!(report.usable, [0]);
+    let v = e
+        .project()
+        .variant(report.variant.unwrap())
+        .unwrap()
+        .overlay()
+        .unwrap();
+    let shape = v
+        .layers()
+        .iter()
+        .find(|l| matches!(l.content, Content::Shape))
+        .unwrap()
+        .uid();
+    // 次に頼む時は、同じ色が同じ書き方で渡る。
+    let again = draft(&Editor::new(v), &[shape]).prepare().unwrap();
+    assert!(again.prompt().contains("#DD6E2D"));
+}
+#[test]
+fn an_added_background_goes_under_the_picture_already_there() {
+    let mut e = editor();
+    let stage = e.project().selected_stage();
+    let first = e.project().layers_in(stage).next().unwrap().uid();
+    let r = draft(&e, &[stage, first]).prepare().unwrap();
+    let mark = |id| {
+        r.marks()
+            .iter()
+            .find(|(_, found)| **found == id)
+            .unwrap()
+            .0
+            .clone()
+    };
+    let under = |field: &str| {
+        edit(
+            "add",
+            &mark(stage),
+            "Shape",
+            json!(json!({ field: mark(first) }).to_string()),
+        )
+    };
+    let report = r
+        .propose(&mut e, &reply(vec![under("below")]), &Map::new())
+        .unwrap();
+    assert_eq!(report.usable, [0], "{:?}", report.rejected);
+    let made = |e: &Editor, id| e.project().variant(id).unwrap().overlay().unwrap();
+    let layers = made(&e, report.variant.unwrap());
+    let order: Vec<_> = layers.layers_in(stage).map(Layer::uid).collect();
+    assert_eq!(order[1], first);
+    assert!(
+        compare(e.project(), stage, None, report.variant)
+            .unwrap()
+            .iter()
+            .all(|row| row.address.0 != first)
+    );
+    // 手順の案でも、選んだ物の真上ではなく、書いた所へ入る。
+    let mut step = under("below");
+    step["target"] = json!(mark(first));
+    let (meta, batch, grant) = r.plan_step(e.project(), vec![step], None).unwrap();
+    let id = meta.id;
+    e.propose(meta, batch, &grant).unwrap();
+    let layers = made(&e, id);
+    assert_eq!(layers.layers_in(stage).nth(1).unwrap().uid(), first);
+}

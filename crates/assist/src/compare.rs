@@ -99,9 +99,26 @@ pub fn compare(
     let a = view(left)?;
     let b = view(right)?;
     let variant = right.map(|id| p.variant(id)).transpose()?;
+    // 間に物が増減して番号だけがずれたレイヤーは、重なり順の変更として数えない。
+    let order = |x: &Map<Addr, Json>, y: &Map<Addr, Json>| {
+        let mut found: Vec<_> = x
+            .iter()
+            .filter(|(k, _)| k.0.0 == Kind::Layer && k.1 == "$order" && y.contains_key(*k))
+            .map(|(k, v)| (v.as_u64(), k.0))
+            .collect();
+        found.sort();
+        found.into_iter().map(|(_, id)| id).collect::<Vec<_>>()
+    };
+    let shifted = order(&a, &b) == order(&b, &a);
     let mut rows = vec![];
     for addr in a.keys().chain(b.keys()).collect::<Set<_>>() {
-        if a.get(addr) == b.get(addr) {
+        if a.get(addr) == b.get(addr)
+            || shifted
+                && addr.0.0 == Kind::Layer
+                && addr.1 == "$order"
+                && a.contains_key(addr)
+                && b.contains_key(addr)
+        {
             continue;
         }
         let mut operations = Set::new();

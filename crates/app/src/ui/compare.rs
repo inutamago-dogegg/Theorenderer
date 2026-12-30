@@ -825,6 +825,23 @@ fn tracks(group: &[theo_assist::Difference]) -> Vec<Track> {
     out.retain(|x| x.keys > 2);
     out
 }
+/// 足した物に初めから付く値か。並べても、何が増えたかは分からない。
+fn plain(row: &theo_assist::Difference) -> bool {
+    let a = &row.address;
+    let after = describe(row.after.as_ref(), a);
+    matches!(a.1.as_str(), "$order" | "$content" | "name" | "fixed")
+        // 付いている物の名前は、見出しに出ている。
+        || matches!(a.0.0, Kind::Binding | Kind::EffectUse)
+            && matches!(a.1.as_str(), "object" | "layer" | "effect")
+        || after == "通常"
+        // 内部の種類の名前は、画面では使わない。
+        || after.starts_with(|c: char| c.is_ascii_lowercase())
+        || fields::lookup(a).is_ok_and(|f| {
+            f.initial.as_ref().is_some_and(|v| {
+                describe(serde_json::to_value(v).ok().as_ref(), a) == after
+            })
+        })
+}
 fn change_text(a: &Addr, title: &str, after: &str, removed: bool) -> String {
     match a.1.as_str() {
         "$exists" => if removed { "削除" } else { "追加" }.into(),
@@ -985,14 +1002,9 @@ impl State {
                 ui.style_mut().wrap_mode = Some(TextWrapMode::Extend);
                 for group in &groups[range] {
                     let target = group[0].address.0;
-                    let object = name(
-                        if right.read_value(&target.at("name")).is_ok() {
-                            right
-                        } else {
-                            p
-                        },
-                        target,
-                    );
+                    let title_of =
+                        |id| name(if right.stage_of(id).is_ok() { right } else { p }, id);
+                    let object = title_of(target);
                     ui.horizontal(|ui| {
                         ui.strong(&object);
                         let moves = tracks(group);
@@ -1038,7 +1050,20 @@ impl State {
                                 }
                             }
                         }
-                        for row in *group {
+                        let whole = group.iter().find(|r| r.address.1 == "$exists");
+                        for row in whole
+                            .into_iter()
+                            .chain(group.iter().filter(|r| r.address.1 != "$exists"))
+                        {
+                            // 足す物と消す物は一つの変更で、中の項目は別々に選べない。
+                            // 足す時だけ、初めの値から変えてある項目を添える。
+                            if let Some(whole) = whole
+                                && row.address != whole.address
+                                && row.operations.is_subset(&whole.operations)
+                                && (whole.after.is_none() || plain(row))
+                            {
+                                continue;
+                            }
                             if point(row.after.as_ref().or(row.before.as_ref())).is_some_and(|k| {
                                 moves
                                     .iter()
@@ -1084,8 +1109,14 @@ impl State {
                             }
                             let value_addr =
                                 key.as_ref().map(|k| k.addr()).unwrap_or_else(|| a.clone());
-                            let before = describe(row.before.as_ref(), &value_addr);
-                            let after = describe(row.after.as_ref(), &value_addr);
+                            let shown = |x: Option<&serde_json::Value>| match x
+                                .and_then(|x| serde_json::from_value(x.clone()).ok())
+                            {
+                                Some(Value::Ref(Some(id))) => title_of(id),
+                                _ => describe(x, &value_addr),
+                            };
+                            let before = shown(row.before.as_ref());
+                            let after = shown(row.after.as_ref());
                             let text =
                                 change_text(&value_addr, &title, &after, row.after.is_none());
                             let chip = fields::lookup(&value_addr)
@@ -1105,6 +1136,17 @@ impl State {
                                 && number(&after)
                                 && before != after)
                                 .then_some(before);
+                            if whole.is_some_and(|w| {
+                                row.address != w.address && row.operations.is_subset(&w.operations)
+                            }) {
+                                ui.weak(caption);
+                                if let Some(color) = chip {
+                                    let (r, _) =
+                                        ui.allocate_exact_size(vec2(24., 14.), Sense::hover());
+                                    ui.painter().rect_filled(r, 2., color);
+                                }
+                                continue;
+                            }
                             let mut checked = self
                                 .picks
                                 .get(&id)

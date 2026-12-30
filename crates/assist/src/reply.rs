@@ -204,6 +204,7 @@ impl Request {
             Type::Time => Value::Time(Time::from(j.as_f64().ok_or(BAD)?)),
             Type::Choice(_) => Value::Choice(decode(j)?),
             Type::Address => return Err(BAD),
+            Type::Color if j.is_string() => Value::Color(color(j.as_str().ok_or(BAD)?).ok_or(BAD)?),
             _ if supported(&f.ty) => decode(&json!({(format!("{:?}",f.ty)):j}))?,
             _ => return Err(BAD),
         };
@@ -225,8 +226,9 @@ impl Request {
             _ => return Err(BAD),
         };
         let id = p.next_id(k);
-        let fields: Map<String, Json> =
+        let mut fields: Map<String, Json> =
             serde_json::from_str(e.value.as_str().ok_or(BAD)?).map_err(|_| BAD)?;
+        let place = self.place(p, k, &mut fields)?;
         let mut item = Item::new(id, Some(self.stage));
         for (name, j) in fields {
             if j.as_str().is_some_and(contains_local_path) {
@@ -274,10 +276,50 @@ impl Request {
                     .map(|(name, v)| Op::Set(id.at(&name), v)),
             );
             scratch.manual(ops)?;
-            let l = scratch.project().layer(id)?.clone();
-            return Ok((id, Op::Layer(Box::new(l), p.layers().len())));
+            let mut l = scratch.project().layer(id)?.clone();
+            let (at, parent) = place.unwrap_or((p.layers().len(), l.parent));
+            l.parent = parent;
+            return Ok((id, Op::Layer(Box::new(l), at)));
         }
         Ok((id, Op::Create(item)))
+    }
+    /// 足すレイヤーを入れる所。背景のような物は、前からある絵の下へ入れる。
+    fn place(
+        &self,
+        p: &Project,
+        kind: Kind,
+        fields: &mut Map<String, Json>,
+    ) -> Checked<Option<(usize, Option<Id>)>> {
+        let (below, above) = (fields.remove("below"), fields.remove("above"));
+        let (mark, up) = match (&below, &above) {
+            (None, None) => return Ok(None),
+            (Some(mark), None) => (mark, 0),
+            (None, Some(mark)) => (mark, 1),
+            _ => return Err(BAD),
+        };
+        let id = self.mark(mark)?;
+        if kind != Kind::Layer || id.0 != Kind::Layer {
+            return Err(BAD);
+        }
+        let next = p.layer(id)?;
+        if next.stage != self.stage {
+            return Err(MISSING);
+        }
+        let at = p
+            .layers()
+            .iter()
+            .position(|l| l.uid() == id)
+            .ok_or(MISSING)?
+            + up;
+        // 既存の切り抜きの元を、追加したレイヤーに変えない。
+        if p.layers()[at..]
+            .iter()
+            .find(|l| l.stage == next.stage && l.parent == next.parent)
+            .is_some_and(|l| l.clip)
+        {
+            return Err(OUTSIDE);
+        }
+        Ok(Some((at, next.parent)))
     }
     pub fn propose(
         &self,
@@ -323,10 +365,19 @@ impl Request {
             return Err(OUTSIDE);
         }
         let mut anchor = None;
+        let mut added = false;
         for edit in &edits {
             match (edit["op"].as_str(), edit["field"].as_str()) {
                 (Some("set"), _) => {}
-                (Some("add"), Some("Text" | "Shape")) if anchor.is_none() => {
+                (Some("add"), Some("Text" | "Shape")) if !added => {
+                    added = true;
+                    let chosen = edit["value"]
+                        .as_str()
+                        .and_then(|v| serde_json::from_str::<Json>(v).ok())
+                        .is_some_and(|v| v.get("below").or(v.get("above")).is_some());
+                    if chosen {
+                        continue;
+                    }
                     let id = self.mark(&edit["target"])?;
                     let layer = current.layer(id)?;
                     let at = current
