@@ -132,6 +132,26 @@ pub fn pivot(l: &Layer) -> Option<XY> {
     let n = |k: &str| l.values.get(k)?.number().ok();
     Some([n("pivot.x")?, n("pivot.y")?])
 }
+/// 描いてある範囲の中央。何も描いていなければない。
+pub(crate) fn middle(l: &Layer) -> Option<XY> {
+    let mut r = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    let mut add = |[x, y]: XY| {
+        r = [r[0].min(x), r[1].min(y), r[2].max(x), r[3].max(y)];
+    };
+    if let Content::Vector(lines) = &l.content {
+        lines.iter().flat_map(|l| &l.points).for_each(|p| add(p.xy));
+    } else {
+        for (&k, tile) in l.tiles() {
+            let (x0, y0) = (k as u32 * SIDE, (k >> 32) as u32 * SIDE);
+            for (n, _) in tile.iter().enumerate().filter(|(_, p)| p[3] > 0) {
+                let (x, y) = (x0 + n as u32 % SIDE, y0 + n as u32 / SIDE);
+                add([x.into(), y.into()]);
+                add([f64::from(x) + 1., f64::from(y) + 1.]);
+            }
+        }
+    }
+    (r[0] <= r[2]).then(|| [(r[0] + r[2]) / 2., (r[1] + r[3]) / 2.])
+}
 /// 支点の位置から、作品の中央だった点の位置までのずれ。
 pub fn swing([x, y]: XY, scale: XY, sin: f64, cos: f64) -> XY {
     let (u, v) = (x * scale[0], y * scale[1]);
@@ -1122,6 +1142,26 @@ mod tests {
                 seed: 0,
             },
         }
+    }
+    #[test]
+    fn a_value_alone_turns_a_drawing_about_its_middle() {
+        let mut e = Editor::new(Project::new("箱".into(), 400, 300).unwrap());
+        let line = segment(1, [40., 60.], [100., 80.]);
+        let l = Layer::screen(50, crate::FIRST, "箱".into(), Content::Vector(vec![line]));
+        let id = l.uid();
+        e.manual(vec![Op::Layer(Box::new(l), 1)]).unwrap();
+        let at = |e: &Editor, xy| {
+            let p = e.project();
+            pose(p, p.layer(id).unwrap(), None).screen(xy)
+        };
+        let set = |k: &str, n| Op::Set(id.at(k), Value::Number(n));
+        e.manual(vec![set("position.x", 30.)]).unwrap();
+        e.manual(vec![set("rotation", 180.)]).unwrap();
+        let [x, y] = at(&e, [40., 60.]);
+        assert!((x - 130.).abs() < 1e-6 && (y - 80.).abs() < 1e-6);
+        e.manual(vec![set("scale.x", 2.)]).unwrap();
+        let [x, y] = at(&e, [70., 70.]);
+        assert!((x - 100.).abs() < 1e-6 && (y - 70.).abs() < 1e-6);
     }
     #[test]
     fn editable_corners_and_partial_erase() {

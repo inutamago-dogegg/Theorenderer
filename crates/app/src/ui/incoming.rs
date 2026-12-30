@@ -183,13 +183,16 @@ impl Registry {
             && (is_psd(path) || is_svg(path))
             && *target != Target::Screen("canvas")
         {
-            return false;
+            d.error = format!("「{}」は描く画面に落とすと開けます。", file_name(path));
+            return true;
         }
         let kind = item.kind();
         let drawn = matches!(target, Target::Screen("canvas" | "scene"));
         if let Input::File(path) = &item
             && kind.is_none()
-            && (drawn || *target == Target::Pane(references::tab()))
+            && (drawn
+                || *target == Target::Screen("references")
+                || *target == Target::Pane(references::tab()))
         {
             d.error = refused(path, None, None);
             return true;
@@ -228,8 +231,6 @@ impl Doc {
             || !ui.is_enabled()
             || self.composing
             || Popup::is_any_open(ui.ctx())
-            || self.export.open
-            || self.state.compare.ask.open
             || self.state.drawing.window_open()
             || self.state.nodes.searching()
         {
@@ -262,15 +263,19 @@ impl Doc {
             }
         }
         if !handled.is_empty() {
+            // 加えた物が、書き出しの欄の後ろに隠れないようにする。
+            self.export.open = false;
             ui.input_mut(|i| {
                 i.raw
                     .dropped_files
                     .retain(|f| !handled.iter().any(|p| p == f.path()))
             })
         }
-        if ui
-            .memory(|m| m.focused())
-            .is_some_and(|id| egui_text_focused(ui.ctx(), id))
+        if self.export.open
+            || self.state.compare.ask.open
+            || ui
+                .memory(|m| m.focused())
+                .is_some_and(|id| egui_text_focused(ui.ctx(), id))
         {
             return;
         }

@@ -63,6 +63,8 @@ enum Step {
     /// 画面の言葉で押す所を探す。
     Tap(&'static str),
     Slide(&'static str, f32),
+    /// 名前の無い所を、窓の中の位置で押して引く。
+    Point(Pos2, Pos2),
     /// 右クリックで一覧を開く。
     Right(&'static str),
     Bring(&'static str),
@@ -128,6 +130,7 @@ pub(super) struct Run {
     played: Vec<Instant>,
     width: f32,
     done: bool,
+    followed: usize,
     #[cfg(windows)]
     probe: input::Probe,
     #[cfg(windows)]
@@ -217,6 +220,7 @@ impl Run {
             played: vec![],
             width: 0.,
             done: false,
+            followed: 0,
             #[cfg(windows)]
             probe: Default::default(),
             #[cfg(windows)]
@@ -389,6 +393,23 @@ impl Run {
             }
             self.last = None;
         }
+        if self.phase == "piece"
+            && self.queue.is_empty()
+            && matches!(self.steps.front(), Some(Close))
+            && let Some(more) = piece::follow(&mut self.followed)
+        {
+            if more.is_empty() {
+                motion::listen(c);
+                let _ = fs::write(self.path("step"), "続きを待つ");
+                let _ = fs::write(self.path("words.txt"), motion::places(c));
+                self.start = Instant::now();
+                return;
+            }
+            self.steps.pop_front();
+            self.steps.extend(more);
+            self.steps.push_back(Close);
+            self.start = Instant::now();
+        }
         let Some(&step) = self.steps.front() else {
             return;
         };
@@ -437,6 +458,17 @@ impl Run {
         } else {
             60
         };
+        if env::var_os("REPLAY_FOLLOW").is_some()
+            && self.start.elapsed() > Duration::from_secs(limit)
+        {
+            // 押せなかった所を記録し、次の行へ進む。
+            let error = s.doc.as_ref().map(|d| d.error.clone());
+            let _ = fs::write(self.path("missed"), format!("{step:?} {error:?}"));
+            self.shot = false;
+            self.steps.pop_front();
+            self.start = Instant::now();
+            return;
+        }
         if self.phase != "research" && self.start.elapsed() > Duration::from_secs(limit) {
             panic!(
                 "timeout {step:?} {} {:?} {:?}",
@@ -592,6 +624,10 @@ impl Run {
                 };
                 self.drag(a, b, button);
                 // 押した後の並びが落ち着くまで待つ。
+                self.queue.extend([vec![], vec![], vec![]]);
+            }
+            Point(a, b) => {
+                self.drag(a, b, PointerButton::Primary);
                 self.queue.extend([vec![], vec![], vec![]]);
             }
             Bring(name) => {
@@ -853,7 +889,10 @@ impl Run {
                 // 比べる画面にはレイヤーの縮小図がなく、待っても増えない。
                 if let Some(d) = doc
                     && d.state.screen != Some("compare")
-                    && d.thumbs.images.len() != d.editor.project().layers().len()
+                    && d.thumbs.images.len() < {
+                        let p = d.editor.project();
+                        p.layers_in(p.selected_stage()).count()
+                    }
                 {
                     return;
                 }

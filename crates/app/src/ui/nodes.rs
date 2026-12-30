@@ -267,6 +267,7 @@ pub(super) struct State {
     drag: Option<Drag>,
     before_drag: Option<(Set<KeyId>, Vec2)>,
     search: Option<Search>,
+    ends: usize,
     quick_add: Option<&'static Spec>,
     pub(super) cache: theo_core::Cache,
     message: String,

@@ -473,6 +473,39 @@ mod compare_tests {
         assert_eq!(e.project(), &before);
     }
     #[test]
+    fn a_part_of_a_proposal_and_a_key_move_a_drawn_layer() {
+        let mut e = Editor::new(Project::new("箱".into(), 64, 64).unwrap());
+        let id = e.project().layers()[0].uid();
+        let at = |e: &Editor, t: f64| {
+            let p = e.project();
+            let mut cache = Cache::default();
+            let f = evaluate(p, FIRST, t.into(), &mut cache).unwrap();
+            drawing::pose(p, p.layer(id).unwrap(), Some(f)).screen([32., 32.])
+        };
+        let still = at(&e, 0.);
+        let p = e.project();
+        let variant = p.next_id(Kind::Variant);
+        let set = |k: &str, n| Op::Set(id.at(k), Value::Number(n));
+        let ops = vec![set("opacity", 80.), set("position.y", 12.)];
+        e.propose(
+            Item::new(variant, Some(FIRST)),
+            p.batch(Origin::Screen, ops),
+            &Grant::manual(),
+        )
+        .unwrap();
+        e.accept(variant, Set::from([2]), String::new(), &Grant::manual())
+            .unwrap();
+        assert_eq!(at(&e, 0.), [still[0], still[1] + 12.]);
+        e.undo();
+        assert_eq!(at(&e, 0.), still);
+        let key = |t: f64, n: f64| {
+            Op::PutKey(Key::new(0, id.at("position.x"), t.into(), Value::Number(n)))
+        };
+        e.manual(vec![key(0., 0.), key(1., 20.)]).unwrap();
+        assert_eq!(at(&e, 0.), still);
+        assert_eq!(at(&e, 1.), [still[0] + 20., still[1]]);
+    }
+    #[test]
     fn compare_merge_keys_and_undo() {
         let mut editor = Editor::new(Project::new("灯台".into(), 100, 100).unwrap());
         let a = editor.project().layers()[0].uid().at("opacity");

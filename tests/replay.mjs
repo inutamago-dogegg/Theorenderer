@@ -64,6 +64,15 @@ function compile(bare){
  return artifact.profile.opt_level;
 }
 
+// WindowsのNode.jsのcpSyncは、日本語を含む作品の場所で落ちる。
+function copy(from,to){
+ fs.mkdirSync(to,{recursive:true});
+ for(const e of fs.readdirSync(from,{withFileTypes:true})){
+  const a=path.join(from,e.name),b=path.join(to,e.name);
+  if(e.isDirectory()) copy(a,b); else fs.copyFileSync(a,b);
+ }
+}
+
 async function replay(optLevel){
  const buildEnv={...process.env,TEMP:root,TMP:root,APPDATA:root,LOCALAPPDATA:root};
  delete buildEnv.THEORENDERER_WARP;
@@ -83,7 +92,7 @@ async function replay(optLevel){
   const failed=await playSeries(async id=>{
    const dir=path.join(root,id);
    fs.mkdirSync(path.join(dir,'projects'),{recursive:true});
-   if(work) fs.cpSync(work,path.join(dir,'projects','grid'),{recursive:true});
+   if(work) copy(work,path.join(dir,'projects','grid'));
    await run(dir,{...environment(dir),PLAY_CONDITION:id},'play');
    return JSON.parse(fs.readFileSync(path.join(dir,'play.json'),'utf8'));
   },work);
@@ -115,7 +124,7 @@ async function replay(optLevel){
 
 async function run(root,env,feature){
  // 入力キューの処理中は step が変わらない。Run::tick の60秒判定と終了処理を待つ。
- const stepTimeoutMs=(['ask','craft','piece'].includes(feature)?300_000:60_000)+5_000;
+ const stepTimeoutMs=process.env.REPLAY_FOLLOW?86_400_000:Math.max(['ask','craft','piece'].includes(feature)?300_000:60_000,(Number(process.env.REPLAY_LIMIT)||0)*1000)+5_000;
  const p0=feature==='p0';
  for(const phase of p0?['edit','saved','pending','final']:[feature]){
   const file=s=>path.join(root,phase+'-'+s);

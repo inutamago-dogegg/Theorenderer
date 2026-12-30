@@ -173,9 +173,13 @@ fn primitive(d: &mut Doc, label: &str, shape: &str, replace: Option<Obj>) {
         })
         .find(|label| !taken(label))
         .unwrap();
-    let item = Item::new(p.next_id(Kind::Object), Some(p.selected_stage()))
+    let mut item = Item::new(p.next_id(Kind::Object), Some(p.selected_stage()))
         .with("name", Value::Text(label))
         .with("shape", Value::Choice(shape.into()));
+    // カメラと同じ高さの平面は、真横から見えて消える。ほかの形の底へ敷く。
+    if shape == "plane" && replace.is_none() {
+        item = item.with("position.y", Value::Number(-0.5));
+    }
     insert_with(d, item, replace, vec![], true);
 }
 
@@ -2454,6 +2458,23 @@ fn interact(
             }
         }
     }
+    let traced = if let [id] = ids[..]
+        && id.0 == Kind::Object
+        && d.state.scene.drag.is_none()
+    {
+        let lens = super::motion::space::Lens {
+            view: m,
+            parent: parent(d.displayed(), id).map_or(Mat4::IDENTITY, |a| world(f, a)),
+            rect: r,
+        };
+        let edge = pic.outlines.get(&id).map_or(&[][..], |v| v);
+        super::motion::space::edit(d, ui, &resp, id, lens, edge)
+    } else {
+        false
+    };
+    if traced {
+        return;
+    }
     let mask = if show_handles
         && !ids.is_empty()
         && m.project_point3(handle).is_finite()
@@ -3480,6 +3501,9 @@ mod tests {
         h.get_by_label("書き出す").click();
         h.step();
         wait(&mut h, |s| s.doc.as_ref().unwrap().export.picture_ready());
+        h.get_by_label("一枚").click();
+        h.step();
+        wait(&mut h, |s| s.doc.as_ref().unwrap().export.picture_ready());
         h.get_by_label("書き出す").click();
         h.step();
         wait(&mut h, |s| {
@@ -3761,6 +3785,7 @@ mod tests {
         }
         d.editor.finish(false);
         d.apply_ops(vec![
+            Op::Set(id.at("pivot.rotation"), Value::Number(12.)),
             Op::PutKey(theo_core::Key::new(
                 0,
                 id.at("rotation"),
@@ -4485,7 +4510,7 @@ mod tests {
                     ["倍率 X", "倍率 Y", "倍率 Z"],
                 ] {
                     let row = names.map(|name| {
-                        let button = h.get_by_label(&format!("{name}をここから記録")).rect();
+                        let button = h.get_by_label(&format!("{name}のキーを足す")).rect();
                         assert!(
                             button.left() >= clip.left() && button.right() <= clip.right(),
                             "{name} {button:?} {clip:?}"

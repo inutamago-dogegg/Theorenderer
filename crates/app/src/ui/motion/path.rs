@@ -8,11 +8,14 @@ pub(super) struct View {
     pub open: bool,
     pub side: bool,
     pub(super) ghosts: bool,
-    count: u32,
-    step: u32,
-    fade: f32,
+    pub(super) count: u32,
+    pub(super) step: u32,
+    pub(super) fade: f32,
     #[serde(skip)]
     drag: Option<(Pos2, Grip)>,
+    /// 立体の道筋でつまんだ点と、その置き場所。
+    #[serde(skip)]
+    pub(super) space: Option<(Pos2, Grip, glam::Vec3)>,
 }
 impl Default for View {
     fn default() -> Self {
@@ -24,6 +27,7 @@ impl Default for View {
             step: 4,
             fade: 0.65,
             drag: None,
+            space: None,
         }
     }
 }
@@ -120,7 +124,7 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
         return;
     };
     ui.horizontal_wrapped(|ui| {
-        if id.0 == Kind::Object {
+        if id.0 == Kind::Object && d.screen_id() != "scene" {
             ui.checkbox(&mut d.state.motion.view.side, "横から見る");
             ui.separator();
         }
@@ -176,7 +180,7 @@ pub(super) fn tools(d: &mut Doc, ui: &mut Ui) {
         }
     });
 }
-fn times(p: &Project, id: Target, xy: Axes) -> Vec<Time> {
+pub(super) fn times(p: &Project, id: Target, xy: &[&str]) -> Vec<Time> {
     let mut v: Vec<_> = xy
         .iter()
         .flat_map(|a| p.keys(&id.at(a)))
@@ -193,7 +197,7 @@ fn units(p: &Project, id: Target, r: Rect) -> Vec2 {
         r.size() / vec2(p.size().0 as f32, p.size().1 as f32)
     }
 }
-fn number(p: &Project, a: &Addr, t: Time) -> f64 {
+pub(super) fn number(p: &Project, a: &Addr, t: Time) -> f64 {
     match p.animated_at(a, t) {
         Ok(Value::Number(v)) => v,
         _ => 0.,
@@ -237,12 +241,12 @@ pub(in crate::ui) fn layer_point(p: &Project, layer: &theo_core::Layer, point: V
         .map(|x| x as f32)
 }
 #[derive(Clone, Copy)]
-struct Grip {
-    pos: Pos2,
-    time: Time,
-    handle: Option<(Time, usize)>,
+pub(super) struct Grip {
+    pub pos: Pos2,
+    pub time: Time,
+    pub handle: Option<(Time, usize)>,
 }
-fn segment(
+pub(super) fn segment(
     p: &Project,
     id: Target,
     a: Time,
@@ -320,7 +324,7 @@ fn nearest(d: &Doc, r: Rect, pos: Pos2) -> Option<Grip> {
     let id = target_id(d)?;
     let p = d.editor.project();
     let xy = axes(d, id);
-    let ts = times(p, id, xy);
+    let ts = times(p, id, &xy);
     grips(p, id, r, &ts, xy)
         .into_iter()
         .filter(|g| g.pos.distance(pos) < 9.)
@@ -329,31 +333,12 @@ fn nearest(d: &Doc, r: Rect, pos: Pos2) -> Option<Grip> {
 pub(super) fn hit(d: &Doc, r: Rect, pos: Pos2) -> bool {
     nearest(d, r, pos).is_some()
 }
-pub(super) fn input(d: &mut Doc, r: Rect, event: Gesture) {
-    let pos = match event {
-        Gesture::Start(pos) => {
-            d.state.motion.view.drag = nearest(d, r, pos).map(|g| (pos, g));
-            d.state.playing = false;
-            return;
-        }
-        Gesture::Cancel => {
-            d.state.motion.view.drag = None;
-            d.cancel_preview();
-            return;
-        }
-        Gesture::Move(pos) | Gesture::End(pos) => pos,
-    };
-    let Some((start, g)) = d.state.motion.view.drag else {
-        return;
-    };
-    let Some(id) = target_id(d) else { return };
-    let p = d.editor.project();
-    let delta = (pos - start) / units(p, id, r);
+/// つまんだ点を動かした分だけ、キーか曲がり方を直す。
+pub(super) fn change(p: &Project, id: Target, g: Grip, xy: &[&str], delta: &[f64]) -> Vec<Op> {
     let mut ops = vec![];
-    let xy = axes(d, id);
     for (axis, k) in xy.iter().enumerate() {
         let addr = id.at(k);
-        let diff = delta[axis] as f64;
+        let diff = delta[axis];
         if diff == 0. {
             continue;
         }
@@ -393,6 +378,30 @@ pub(super) fn input(d: &mut Doc, r: Rect, event: Gesture) {
             }
         }
     }
+    ops
+}
+pub(super) fn input(d: &mut Doc, r: Rect, event: Gesture) {
+    let pos = match event {
+        Gesture::Start(pos) => {
+            d.state.motion.view.drag = nearest(d, r, pos).map(|g| (pos, g));
+            d.state.playing = false;
+            return;
+        }
+        Gesture::Cancel => {
+            d.state.motion.view.drag = None;
+            d.cancel_preview();
+            return;
+        }
+        Gesture::Move(pos) | Gesture::End(pos) => pos,
+    };
+    let Some((start, g)) = d.state.motion.view.drag else {
+        return;
+    };
+    let Some(id) = target_id(d) else { return };
+    let p = d.editor.project();
+    let delta = (pos - start) / units(p, id, r);
+    let xy = axes(d, id);
+    let ops = change(p, id, g, &xy, &[delta.x.into(), delta.y.into()]);
     if ops.is_empty() {
         d.cancel_preview()
     } else {
@@ -417,7 +426,7 @@ pub(super) fn paint(d: &Doc, g: &Painter, r: Rect, ghosts: bool) {
     let Some(id) = target_id(d) else { return };
     let p = timeline(d);
     let xy = axes(d, id);
-    let ts = times(p, id, xy);
+    let ts = times(p, id, &xy);
     if ts.is_empty()
         && (!ghosts
             || ["scale.x", "scale.y", "size", "opacity", "visible"]

@@ -51,7 +51,7 @@
 | --- | --- | --- |
 | 選択中、種類、メモを書く | 書いている間、一覧は縮小図と種類で見分け、本文は編集欄だけで読む。欄を閉じたら一覧で読む | [PureRef](https://www.pureref.com/handbook/) の画像とメモ、[Milanote](https://help.milanote.com/en/articles/359381-images) の画像に添える文 |
 | 囲みを外す | 範囲があるときだけ、種類の切り替えとは別の行で外せる | Milanote の画像の編集操作 |
-| 似た資料、好みが逆の資料 | 記録を起点に探す。別の記録から探すときはその行を選ぶ | [Eagle](https://en.eagle.cool/blog/post/eagle4) の画像から探す操作 |
+| 似た資料、対照的な資料 | 今の絵か記録を起点に、手持ちから近い物と離れた物を探す | [Eagle](https://en.eagle.cool/blog/post/eagle4) の画像から探す操作 |
 | 現在の作品、案の名前、案の対象 | どちらを直すか見失わないよう、直せる案を名前ごと囲む | [Lightroom Classic](https://helpx.adobe.com/lightroom-classic/desktop/viewing-photos/browse-compare-photos.html) の左右の写真 |
 | 先頭に固定、写しを作る、捨てる | 案を整理するときに名前を右クリックする。固定は並び順に効く | [Photoshop](https://helpx.adobe.com/photoshop/desktop/create-manage-layers/create-layer-compositions/create-and-manage-layer-comps.html) のレイヤーカンプ一覧 |
 | 変えた所、すべて採用、選択した変更を採用 | 現在の作品に入れる範囲を決める。チェックがあれば別の案の選択も含めて採る | Lightroom の比較と Photoshop の案の一覧。変更単位の採用はこのアプリの操作 |
@@ -448,3 +448,15 @@
 | 「(名前)」を開く許可がありません。ファイルの権限を確認してください。 | 中身を直しても読めない理由を知る |
 | 空き容量が足りず、「(名前)」を取り込めません。空きを増やしてください。 | 空きを作ってから落とし直す |
 | 決定、取り消し(変形中。乗せるとキーが出る) | 傾けたり曲げたりした形を採るか、元の形に戻す |
+
+## 今のコマのキーと、手持ちの資料探し
+
+| 表示 | 必要な場面 |
+|---|---|
+| (項目)のキーを足す、(項目)のキーを消す(菱形の読み上げ) | 今のコマにだけ、その値のキーを付ける、外す |
+| この項目のキーをすべて消す | 付けた動きをやめ、今見えている値で止める |
+| 元の資料を見る | 似た絵を見比べた後、探し始めた絵に戻る |
+| 色が近い、明るさが近い、色が遠い、ずっと明るい、ずっと暗い | 並んだ絵のどこが似ているか、違うかを知って選ぶ |
+| 「(名前)」は描く画面に落とすと開けます。 | PSDやSVGを資料一覧に落とした時に、使える場所へ移る |
+
+[After Effects](https://helpx.adobe.com/after-effects/using/setting-selecting-deleting-keyframes.html)の菱形は、今の時刻のキーだけを足し、消す。

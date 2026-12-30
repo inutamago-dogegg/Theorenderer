@@ -64,16 +64,24 @@ impl Load {
                 theo_core::priority::background();
                 let image = storage::resume(&path).ok().map(|p| {
                     let p = &p.project;
-                    if p.layers_in(p.selected_stage()).any(|l| {
-                        matches!(
-                            l.content,
-                            theo_core::Content::Scene3D
-                                | theo_core::Content::Image
-                                | theo_core::Content::Text
-                                | theo_core::Content::Shape
-                        ) || l.is_gradient()
-                            || l.stage_source().is_some()
-                    }) && let Some((device, queue)) = handles
+                    // 置き直した絵、動き、効果は、描画と同じ道で写す。
+                    let plain = p.motion_keys().is_empty()
+                        && p.items(theo_core::Kind::EffectUse).next().is_none();
+                    if (!plain
+                        || p.layers_in(p.selected_stage()).any(|l| {
+                            !l.values.is_empty()
+                                || l.blend != theo_core::Blend::Normal
+                                || matches!(
+                                    l.content,
+                                    theo_core::Content::Scene3D
+                                        | theo_core::Content::Image
+                                        | theo_core::Content::Text
+                                        | theo_core::Content::Shape
+                                )
+                                || l.is_gradient()
+                                || l.stage_source().is_some()
+                        }))
+                        && let Some((device, queue)) = handles
                         && let Some(card) =
                             scene_card(&render::Renderer::init(device, queue), p, size)
                     {

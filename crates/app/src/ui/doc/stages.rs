@@ -296,6 +296,8 @@ impl Doc {
         }
         if before != self.editor.project().selected_stage() {
             self.stage_changed(before);
+            // 足したキャンバスは、新しい作品と同じように全体を見せる。
+            self.fit = matches!(action, Action::Add(None));
         } else if matches!(action, Action::Place(..)) {
             self.state.selection.clear();
             self.reveal = true;

@@ -7,8 +7,12 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
         |_| include_str!("../../../../../tests/piece.txt").to_owned(),
         |file| fs::read_to_string(file).unwrap(),
     );
-    // 台本は終わりまで使うので、言葉を片付けない。
-    for line in String::leak(text).lines() {
+    read(steps, String::leak(text));
+    steps.push(Close);
+}
+/// 台本は終わりまで使うので、言葉を片付けない。
+pub(super) fn read(steps: &mut Vec<Step>, text: &'static str) {
+    for line in text.lines() {
         let (verb, rest) = line.split_once(' ').unwrap_or((line, ""));
         let numbers = || {
             rest.split_whitespace()
@@ -28,6 +32,13 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
                     panic!("{line}")
                 };
                 steps.push(Line((a, b), (c, d)));
+            }
+            // 窓の中の位置で押して引く。
+            "点" => {
+                let [a, b, c, d] = numbers()[..] else {
+                    panic!("{line}")
+                };
+                steps.push(Point(pos2(a as f32, b as f32), pos2(c as f32, d as f32)));
             }
             "なぞる" => steps.push(Ink(rest)),
             // 今の色を消して打ち直す。
@@ -63,5 +74,18 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
             _ => panic!("{line}"),
         }
     }
-    steps.push(Close);
+}
+/// 手元で台本を書く時、書き足した行を窓を開いたまま続ける。「終わり」で閉じる。
+pub(super) fn follow(from: &mut usize) -> Option<Vec<Step>> {
+    let file = env::var("REPLAY_FOLLOW").ok()?;
+    let text = fs::read_to_string(file).unwrap_or_default();
+    let whole = &text[..text.rfind('\n').map_or(0, |n| n + 1)];
+    let more = whole.get(*from..).unwrap_or_default();
+    *from = whole.len();
+    let mut steps = vec![];
+    if more.lines().any(|l| l == "終わり") {
+        return None;
+    }
+    read(&mut steps, String::leak(more.to_owned()));
+    Some(steps)
 }

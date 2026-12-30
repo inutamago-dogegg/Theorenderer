@@ -35,6 +35,8 @@ pub fn layer(p: &Project, stage: Id, at: XY, preset: Preset) -> Layer {
             false,
         ),
     };
+    let (w, h) = p.stage_size(stage);
+    let scale = (f64::from(w.min(h)) / 360.).max(1.);
     let mut l = Layer::screen(
         p.next_id(Kind::Layer).1,
         stage,
@@ -56,10 +58,19 @@ pub fn layer(p: &Project, stage: Id, at: XY, preset: Preset) -> Layer {
     .into_iter()
     .zip(numbers)
     {
+        // 粒の大きさと飛ぶ距離を、作品の大きさに合わせる。
+        let n = if matches!(k, "speed" | "gravity" | "size") {
+            (n * scale).round()
+        } else {
+            n
+        };
         l.values.insert(format!("spark_{k}"), Value::Number(n));
     }
     l.values
         .insert("spark_origin".into(), Value::Points(vec![at]));
+    if matches!(preset, Preset::Sparks) {
+        l.blend = crate::Blend::Add;
+    }
     l.values.insert("spark_line".into(), Value::Bool(line));
     l.values.insert("spark_shrink".into(), Value::Bool(shrink));
     l.values.insert("spark_color".into(), Value::Color(rgb));

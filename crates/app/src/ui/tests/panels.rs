@@ -31,7 +31,7 @@ fn blank_to_export_with_a_keyed_meter() {
         h.step();
         wait(&mut h, |s| !s.doc.as_ref().unwrap().refresh);
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(w as f32, hgt as f32));
-        for label in ["部品をコピー", "ばらす", "値をここから記録"] {
+        for label in ["部品をコピー", "ばらす", "値のキーを足す"] {
             let button = h.get_by_label(label).rect();
             assert!(button.is_positive() && screen.contains_rect(button));
         }
@@ -55,7 +55,7 @@ fn blank_to_export_with_a_keyed_meter() {
     assert_eq!(doc(&h).editor.project().layers().len(), 3);
     ctrl(&mut h, Key::Z);
     assert_eq!(doc(&h).editor.project().layers().len(), 2);
-    click(&mut h, "値をここから記録");
+    click(&mut h, "値のキーを足す");
     assert_eq!(
         doc(&h).editor.project().keys(&meter.at("panel_value"))[0].value,
         value
