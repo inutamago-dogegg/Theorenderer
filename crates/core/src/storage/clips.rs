@@ -303,7 +303,7 @@ pub fn caption<'a>(kind: &str, notes: impl Iterator<Item = &'a Item>) -> String 
         "sequence" => "連番",
         "video" => "動画",
         "gif" => "GIF",
-        "web" => "公式ページ",
+        "web" => "ページ",
         _ => "画像",
     }
     .to_owned();
@@ -1450,6 +1450,120 @@ impl Binding {
         p.world.clips.0.lock().unwrap().insert(self.0, self.1);
     }
 }
+/// ネットから残した物の、元のページ。
+fn page_of(info: &Json) -> Option<&str> {
+    info["url"].as_str().filter(|u| u.starts_with("https://"))
+}
+/// 棚の情報から、作品に置く新しい資料を作る。
+fn fresh(id: Id, kind: &str, info: &Json) -> Item {
+    let field = |v: &Json| Value::Text(v.as_str().unwrap_or_default().into());
+    let name = info["title"].as_str().filter(|s| !s.is_empty());
+    let mut r = Item::new(id, None)
+        .with("name", Value::Text(name.unwrap_or("名前のない資料").into()))
+        .with("type", Value::Choice(kind.into()));
+    if let Some(url) = page_of(info) {
+        r = r
+            .with("source", Value::Text(url.into()))
+            .with("author", field(&info["author"]))
+            .with("insight", field(&info["found"]["near"]));
+    }
+    r
+}
+/// 棚に書いてある資料と記録を、この作品の空いた番号へ移す。戻り値の組は、新しい番号から元の番号。
+fn renumber(
+    p: &Project,
+    meta: &Json,
+    id: Id,
+    asset: Option<Id>,
+) -> Result<(Vec<Item>, BTreeMap<Id, Id>)> {
+    let records: Vec<(Item, Vec<String>)> = serde_json::from_value(meta["items"].clone())?;
+    let mut ids = BTreeMap::new();
+    let mut mapping = BTreeMap::new();
+    let mut next = p.next_id(Kind::Note);
+    let mut measure = p.next_id(Kind::Measurement);
+    for (i, _) in &records {
+        let new = match (i.id.0, asset) {
+            (Kind::Asset, Some(asset)) if json!(i.id) == meta["asset"] => asset,
+            (Kind::Asset, _) => continue,
+            (Kind::Reference, _) => id,
+            (Kind::Note, _) => {
+                next.1 += 1;
+                Id(Kind::Note, next.1 - 1)
+            }
+            (Kind::Measurement, _) => {
+                measure.1 += 1;
+                Id(Kind::Measurement, measure.1 - 1)
+            }
+            _ => return Err(Error::other(BAD)),
+        };
+        ids.insert(i.id, new);
+        mapping.insert(new, i.id);
+    }
+    let mut items = vec![];
+    for (mut i, _) in records {
+        let Some(&new) = ids.get(&i.id) else { continue };
+        i.id = new;
+        if Some(new) == asset {
+            items.push(i);
+            continue;
+        }
+        let frames = new == id && i.values.contains_key("frames");
+        for (k, v) in &mut i.values {
+            match v {
+                // 連番の写しは、下で新しく作り直す。
+                _ if frames && k == "frames" => (),
+                Value::Ref(Some(_)) if frames => (),
+                Value::Ref(Some(key)) => *key = *ids.get(key).ok_or_else(|| Error::other(BAD))?,
+                Value::List(list) => {
+                    *list = list.iter().filter_map(|k| ids.get(k).copied()).collect()
+                }
+                _ => {}
+            }
+        }
+        items.push(i);
+    }
+    Ok((items, mapping))
+}
+/// リンクだけの資料を、ページを指す資料として作品に置く。
+fn take_page(
+    p: &Project,
+    clip: &str,
+    shelf: &Shelf,
+    info: &Json,
+    mark: String,
+) -> Result<(Id, Vec<Op>, Binding)> {
+    let id = p.next_id(Kind::Reference);
+    let meta = &info["theorenderer"];
+    let (items, ids) = if meta["items"].is_array() {
+        renumber(p, meta, id, None)?
+    } else {
+        (vec![fresh(id, "web", info)], BTreeMap::new())
+    };
+    let ops: Vec<_> = items.into_iter().map(Op::Create).collect();
+    let mut preview = Editor::new(p.clone());
+    preview.manual(ops.clone()).map_err(Error::other)?;
+    let p = preview.project();
+    let r = p.item(id).map_err(Error::other)?;
+    let (record, _) = contents(p, r, &members(p, r, &asset_ids(r)))?;
+    bounded(&record)?;
+    let check = prefs(&record)?;
+    if shelf.inspect(clip).map_err(problem)?.1 != mark {
+        return Err(problem(shelf::Error::Changed(PathBuf::new())));
+    }
+    let seen = Seen {
+        clip: clip.into(),
+        mark,
+        check,
+        ids,
+        frames: BTreeMap::new(),
+        missing: vec![],
+        title: label(r, "name"),
+        order: vec![],
+        fps: None,
+    };
+    let key = web_identity(r).ok_or_else(|| Error::other(BAD))?;
+    Ok((id, ops, Binding((id, key), seen)))
+}
 pub fn take_with(
     p: &Project,
     clip: &str,
@@ -1461,7 +1575,7 @@ pub fn take_with(
     let kind = match ext {
         "png" | "jpg" | "jpeg" | "webp" | "gif" => "image",
         "mp4" | "webm" | "mov" => "video",
-
+        _ if page_of(&info).is_some() => return take_page(p, clip, &shelf, &info, mark),
         _ => return Err(Error::other("この資料は画像や動画として開けません")),
     };
     if let Some(rows) = info["frames"].as_array()
@@ -1489,68 +1603,29 @@ pub fn take_with(
     let mut mapping = BTreeMap::new();
     let meta = &info["theorenderer"];
     if meta["hash"].as_str() == Some(file.sha256()) && meta["items"].is_array() {
-        let records: Vec<(Item, Vec<String>)> = serde_json::from_value(meta["items"].clone())?;
-        let mut ids = BTreeMap::new();
-        let mut next = p.next_id(Kind::Note);
-        let mut measure = p.next_id(Kind::Measurement);
-        for (i, _) in &records {
-            let new = match i.id.0 {
-                Kind::Asset if json!(i.id) == meta["asset"] => asset,
-                Kind::Asset => continue,
-                Kind::Reference => id,
-                Kind::Note => {
-                    next.1 += 1;
-                    Id(Kind::Note, next.1 - 1)
-                }
-                Kind::Measurement => {
-                    measure.1 += 1;
-                    Id(Kind::Measurement, measure.1 - 1)
-                }
-                _ => return Err(Error::other(BAD)),
-            };
-            ids.insert(i.id, new);
-            mapping.insert(new, i.id);
-        }
-        for (mut i, _) in records {
-            let Some(&new) = ids.get(&i.id) else { continue };
-            i.id = new;
-            if new == asset {
+        let (items, ids) = renumber(p, meta, id, Some(asset))?;
+        mapping = ids;
+        for mut i in items {
+            if i.id == asset {
                 ops[0] = Op::Imported(i, file.clone());
                 continue;
             }
-            if new == id && i.values.contains_key("frames") {
+            if i.id == id && i.values.contains_key("frames") {
                 i.values.remove("frames");
                 i.values.remove("fps");
                 i.values
                     .insert("type".into(), Value::Choice("image".into()));
                 i.values.insert("asset".into(), Value::Ref(Some(asset)));
-            } else {
-                for v in i.values.values_mut() {
-                    match v {
-                        Value::Ref(Some(key)) => {
-                            *key = *ids.get(key).ok_or_else(|| Error::other(BAD))?
-                        }
-                        Value::List(list) => {
-                            *list = list.iter().filter_map(|k| ids.get(k).copied()).collect()
-                        }
-                        _ => {}
-                    }
-                }
             }
             ops.push(Op::Create(i));
         }
     } else {
-        let name = info["title"].as_str().unwrap_or("名前のない資料");
-        ops.push(Op::Create(
-            Item::new(id, None)
-                .with("name", Value::Text(name.into()))
-                .with("type", Value::Choice(kind.into()))
-                .with("asset", Value::Ref(Some(asset)))
-                .with(
-                    "source",
-                    Value::Text(info["tool"].as_str().unwrap_or_default().into()),
-                ),
-        ));
+        let mut r = fresh(id, kind, &info).with("asset", Value::Ref(Some(asset)));
+        if page_of(&info).is_none() {
+            let tool = info["tool"].as_str().unwrap_or_default();
+            r = r.with("source", Value::Text(tool.into()));
+        }
+        ops.push(Op::Create(r));
     }
     let mut frames = BTreeMap::new();
     let mut gaps = vec![];

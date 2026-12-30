@@ -591,7 +591,7 @@ fn picture_harness_with(image: ColorImage) -> H {
     h
 }
 
-fn picture_window(p: &Project) -> H {
+pub(super) fn picture_window(p: &Project) -> H {
     let path = root();
     let dir = path.join("夕暮れ");
     storage::Writer::new(dir.clone())

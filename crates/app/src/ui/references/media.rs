@@ -17,6 +17,11 @@ pub(super) enum Loaded {
     Visibility(io::Result<()>),
     None,
 }
+pub(super) fn take(p: &Project, clip: &str, progress: Progress) -> io::Result<Loaded> {
+    let (id, ops, binding) =
+        storage::clips::take_with(p, clip, |n, total| progress.step(n, total))?;
+    Ok(Loaded::Shared(id, ops, Box::new(binding), progress))
+}
 pub(super) fn visibility(id: String, show: bool) -> Job {
     thread::spawn(move || Ok(Loaded::Visibility(storage::clips::visibility(&id, show))))
 }
@@ -501,13 +506,22 @@ pub(super) fn poll(d: &mut Doc, ui: &Ui) {
             register(d,vec![id],path,vec![op],name,&kind);
         }
         Some(Loaded::Shared(id,ops,binding,_))=>{
+            let kept = d.state.references.net.putting.take();
             if id==d.editor.project().next_id(K::Reference){
                 d.apply_ops(ops);
                 if d.editor.project().item(id).is_ok(){
                     binding.attach(d.editor.project());
+                    // ネットの物を残しただけでは、見ている所も画面も変えない。
+                    if kept.is_some() { return; }
                     d.state.references.select(id);
                     d.visit("references");
                 }
+            }else if let Some(kept)=kept{
+                // 待つ間に別の資料が入った。今の作品へ足し直す。
+                let mut s=std::mem::take(&mut d.state.references);
+                use_shelf(d,&mut s,kept.1.clone());
+                s.net.putting=Some(kept);
+                d.state.references=s;
             }else{d.state.references.message="もう一度資料を選んでください".into();}
         }
         Some(Loaded::Paths(paths)) if !paths.is_empty() => {

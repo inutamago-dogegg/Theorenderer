@@ -376,6 +376,7 @@ mod export_flow;
 mod fitting;
 mod look;
 mod motion;
+mod net;
 mod nodes;
 mod p0;
 mod panels;
