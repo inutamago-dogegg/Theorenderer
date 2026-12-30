@@ -17,7 +17,7 @@ fn label(p: &Painter, at: Pos2, text: impl ToString, z: f32) {
 }
 fn value(v: &V) -> String {
     match v {
-        V::Number(x) => format!("{x:.3}"),
+        V::Number(x) => crate::ui::plain_zero(format!("{x:.3}")),
         V::Color(c) => format!(
             "#{:02X}{:02X}{:02X}",
             (c[0] * 255.) as u8,
