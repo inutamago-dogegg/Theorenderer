@@ -1046,6 +1046,10 @@ impl State {
                                 continue;
                             }
                             let a = &row.address;
+                            // 移動や回転に伴って付く内部の値で、選ぶ物ではない。
+                            if row.operations.is_empty() && a.1.starts_with("pivot.") {
+                                continue;
+                            }
                             let label =
                                 fields::lookup(a)
                                     .map(|f| f.label)

@@ -212,3 +212,210 @@ pub(super) fn tone() -> Vec<u8> {
     }));
     data
 }
+
+/// 箱を組んだ人物。歩く動きと、右手を上げて振る動きを持つ。
+#[cfg(feature = "replay")]
+pub(super) fn figure_glb() -> Vec<u8> {
+    // 親、関節の位置、箱の中心、箱の大きさ。
+    type Bone = (Option<usize>, [f32; 3], [f32; 3], [f32; 3]);
+    const BONES: [Bone; 11] = [
+        (None, [0., 0.95, 0.], [0., 1., 0.], [0.34, 0.2, 0.2]),
+        (Some(0), [0., 1.08, 0.], [0., 1.33, 0.], [0.42, 0.5, 0.24]),
+        (Some(1), [0., 1.6, 0.], [0., 1.78, 0.], [0.26, 0.3, 0.26]),
+        (
+            Some(1),
+            [0.28, 1.52, 0.],
+            [0.28, 1.36, 0.],
+            [0.12, 0.34, 0.13],
+        ),
+        (
+            Some(3),
+            [0.28, 1.2, 0.],
+            [0.28, 1.04, 0.],
+            [0.1, 0.32, 0.11],
+        ),
+        (
+            Some(1),
+            [-0.28, 1.52, 0.],
+            [-0.28, 1.36, 0.],
+            [0.12, 0.34, 0.13],
+        ),
+        (
+            Some(5),
+            [-0.28, 1.2, 0.],
+            [-0.28, 1.04, 0.],
+            [0.1, 0.32, 0.11],
+        ),
+        (Some(0), [0.1, 0.92, 0.], [0.1, 0.7, 0.], [0.15, 0.44, 0.17]),
+        (
+            Some(7),
+            [0.1, 0.48, 0.],
+            [0.1, 0.24, 0.02],
+            [0.13, 0.48, 0.2],
+        ),
+        (
+            Some(0),
+            [-0.1, 0.92, 0.],
+            [-0.1, 0.7, 0.],
+            [0.15, 0.44, 0.17],
+        ),
+        (
+            Some(9),
+            [-0.1, 0.48, 0.],
+            [-0.1, 0.24, 0.02],
+            [0.13, 0.48, 0.2],
+        ),
+    ];
+    const FACES: [([f32; 3], [f32; 3], [f32; 3]); 6] = [
+        ([1., 0., 0.], [0., 1., 0.], [0., 0., 1.]),
+        ([-1., 0., 0.], [0., 0., 1.], [0., 1., 0.]),
+        ([0., 1., 0.], [0., 0., 1.], [1., 0., 0.]),
+        ([0., -1., 0.], [1., 0., 0.], [0., 0., 1.]),
+        ([0., 0., 1.], [1., 0., 0.], [0., 1., 0.]),
+        ([0., 0., -1.], [0., 1., 0.], [1., 0., 0.]),
+    ];
+    const FRAMES: usize = 25;
+    let (mut points, mut normals, mut joints, mut weights) = (vec![], vec![], vec![], vec![]);
+    for (i, (_, _, center, size)) in BONES.iter().enumerate() {
+        for (n, u, v) in FACES {
+            for (a, b) in [
+                (-1., -1.),
+                (1., -1.),
+                (1., 1.),
+                (-1., -1.),
+                (1., 1.),
+                (-1., 1.),
+            ] {
+                for k in 0..3 {
+                    points.push(center[k] + (n[k] + u[k] * a + v[k] * b) * size[k] * 0.5);
+                    normals.push(n[k]);
+                }
+                joints.extend([i as u8, 0, 0, 0]);
+                weights.extend([1f32, 0., 0., 0.]);
+            }
+        }
+    }
+    let count = points.len() / 3;
+    let floats = |v: &[f32]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+    let mut data = vec![];
+    let (mut views, mut accessors) = (vec![], vec![]);
+    let mut put = |bytes: Vec<u8>, kind: &str, component: u32, count: usize| {
+        views
+            .push(serde_json::json!({"buffer":0,"byteOffset":data.len(),"byteLength":bytes.len()}));
+        accessors.push(serde_json::json!({
+            "bufferView":views.len()-1,"componentType":component,"count":count,"type":kind}));
+        data.extend(bytes);
+        accessors.len() - 1
+    };
+    let position = put(floats(&points), "VEC3", 5126, count);
+    let normal = put(floats(&normals), "VEC3", 5126, count);
+    let joint = put(joints, "VEC4", 5121, count);
+    let weight = put(floats(&weights), "VEC4", 5126, count);
+    let inverse: Vec<f32> = BONES
+        .iter()
+        .flat_map(|(_, [x, y, z], ..)| {
+            [
+                1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., -x, -y, -z, 1.,
+            ]
+        })
+        .collect();
+    let inverse = put(floats(&inverse), "MAT4", 5126, BONES.len());
+    let times: Vec<f32> = (0..FRAMES).map(|i| i as f32 / 24.).collect();
+    let time = put(floats(&times), "SCALAR", 5126, FRAMES);
+    let wave = |shift: f32| {
+        times
+            .iter()
+            .map(|t| ((t + shift) * std::f32::consts::TAU).sin())
+            .collect::<Vec<_>>()
+    };
+    // 軸は、前後に振る時がX、横へ上げる時がZ。
+    let turn = |axis: usize, angles: Vec<f32>| {
+        let v: Vec<f32> = angles
+            .into_iter()
+            .flat_map(|a| {
+                let mut q = [0., 0., 0., (a / 2.).cos()];
+                q[axis] = (a / 2.).sin();
+                q
+            })
+            .collect();
+        floats(&v)
+    };
+    let swing =
+        |shift, size: f32, base: f32| wave(shift).into_iter().map(|s| base + s * size).collect();
+    let bend = |shift, size: f32| {
+        wave(shift)
+            .into_iter()
+            .map(|s: f32| 0.08 + s.max(0.) * size)
+            .collect()
+    };
+    let walk = [
+        (3, turn(0, swing(0.5, 0.5, 0.))),
+        (4, turn(0, swing(0.5, 0.1, -0.25))),
+        (5, turn(0, swing(0., 0.5, 0.))),
+        (6, turn(0, swing(0., 0.1, -0.25))),
+        (7, turn(0, swing(0., 0.5, 0.))),
+        (8, turn(0, bend(0.25, 0.8))),
+        (9, turn(0, swing(0.5, 0.5, 0.))),
+        (10, turn(0, bend(0.75, 0.8))),
+    ];
+    let greet = [
+        (5, turn(2, swing(0., 0.08, -2.5))),
+        (6, turn(2, swing(0., 0.5, -0.2))),
+    ];
+    let mut animations = vec![];
+    for (name, parts) in [("歩く", walk.to_vec()), ("手を振る", greet.to_vec())] {
+        let (mut samplers, mut channels) = (vec![], vec![]);
+        for (bone, bytes) in parts {
+            let output = put(bytes, "VEC4", 5126, FRAMES);
+            channels.push(serde_json::json!({
+                "sampler":samplers.len(),"target":{"node":bone + 1,"path":"rotation"}}));
+            samplers.push(serde_json::json!({"input":time,"output":output}));
+        }
+        animations.push(serde_json::json!({"name":name,"samplers":samplers,"channels":channels}));
+    }
+    let names = [
+        "腰", "胸", "頭", "左腕", "左手", "右腕", "右手", "左腿", "左足", "右腿", "右足",
+    ];
+    let mut nodes = vec![serde_json::json!({"mesh":0,"skin":0})];
+    for (i, (parent, at, ..)) in BONES.iter().enumerate() {
+        let from = parent.map_or([0.; 3], |p| BONES[p].1);
+        let shift: Vec<f32> = (0..3).map(|k| at[k] - from[k]).collect();
+        let children: Vec<_> = (0..BONES.len())
+            .filter(|&c| BONES[c].0 == Some(i))
+            .map(|c| c + 1)
+            .collect();
+        let mut node = serde_json::json!({"name":names[i],"translation":shift});
+        if !children.is_empty() {
+            node["children"] = serde_json::json!(children);
+        }
+        nodes.push(node);
+    }
+    accessors[position]["min"] = serde_json::json!([-0.34, 0., -0.13]);
+    accessors[position]["max"] = serde_json::json!([0.34, 1.93, 0.13]);
+    let json = serde_json::json!({
+        "asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,1]}],"nodes":nodes,
+        "skins":[{"joints":(1..=BONES.len()).collect::<Vec<_>>(),"inverseBindMatrices":inverse}],
+        "meshes":[{"primitives":[{"attributes":{
+            "POSITION":position,"NORMAL":normal,"JOINTS_0":joint,"WEIGHTS_0":weight},"material":0}]}],
+        "materials":[{"pbrMetallicRoughness":{"baseColorFactor":[0.16,0.36,0.6,1.],"metallicFactor":0.,"roughnessFactor":0.7}}],
+        "buffers":[{"byteLength":data.len()}],"bufferViews":views,"accessors":accessors,"animations":animations
+    });
+    let mut json = serde_json::to_vec(&json).unwrap();
+    json.resize(json.len().next_multiple_of(4), 32);
+    let mut out = vec![];
+    for n in [
+        0x46546c67,
+        2,
+        (28 + json.len() + data.len()) as u32,
+        json.len() as u32,
+        0x4e4f534a,
+    ] {
+        out.extend(n.to_le_bytes());
+    }
+    out.extend(json);
+    for n in [data.len() as u32, 0x004e4942] {
+        out.extend(n.to_le_bytes());
+    }
+    out.extend(data);
+    out
+}

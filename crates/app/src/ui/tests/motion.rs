@@ -33,7 +33,7 @@ fn play_then_export_the_stopped_frame_from_a_blank_picture() {
     click(&mut h, "球");
     let height = doc(&h).selection()[0].at("position.y");
     click(&mut h, "タイムライン");
-    click(&mut h, "高さをここから記録");
+    click(&mut h, "高さのキーを足す");
     for _ in 0..15 {
         h.key_press(Key::ArrowRight);
         h.step();
@@ -433,7 +433,7 @@ fn motion_screen() {
         save(&mut h, "settings");
         click(&mut h, "値");
         save(&mut h, "curve-empty");
-        let record = "高さをここから記録";
+        let record = "高さのキーを足す";
         h.get_by_label(record).scroll_to_me();
         h.run_steps(15);
         h.get_by_label(record).hover();
@@ -579,7 +579,7 @@ fn motion_screen() {
         h.run_steps(4);
         let original = doc(&h).editor.project().keys(&a).to_vec();
         assert_eq!(original[0].time.seconds(), 0.);
-        scroll_click(&mut h, "高さをここから記録");
+        scroll_click(&mut h, "高さのキーを足す");
         let other_height = other.at("position.y");
         assert_eq!(doc(&h).editor.project().keys(&other_height).len(), 1);
         delete_selected_keys(&mut h);
@@ -695,7 +695,7 @@ fn timeline_shortcuts_only_edit_motion_keys() {
         click(&mut h, "タイムライン");
         let layer = doc(&h).editor.project().layers()[0].uid();
         let opacity = layer.at("opacity");
-        click(&mut h, "不透明度をここから記録");
+        click(&mut h, "不透明度のキーを足す");
         let center = doc(&h).rect.center();
         h.hover_at(center);
         h.step();
@@ -735,11 +735,7 @@ fn recording_during_playback_keeps_the_frame_being_edited() {
     let a = doc(&h).editor.project().layers()[0].uid().at("opacity");
     key(&mut h, Key::Space);
     assert!(doc(&h).state.playing);
-    let at = h
-        .get_by_label("不透明度をここから記録")
-        .rect()
-        .left_center()
-        - vec2(24., 0.);
+    let at = h.get_by_label("不透明度のキーを足す").rect().left_center() - vec2(24., 0.);
     h.hover_at(at);
     h.step();
     h.drag_at(at);
@@ -790,11 +786,7 @@ fn motion_recording() {
     click(&mut h, "タイムライン");
     let id = doc(&h).editor.project().layers()[0].uid();
     let a = id.at("opacity");
-    let at = h
-        .get_by_label("不透明度をここから記録")
-        .rect()
-        .left_center()
-        - vec2(24., 0.);
+    let at = h.get_by_label("不透明度のキーを足す").rect().left_center() - vec2(24., 0.);
     drag(&mut h, at, at - vec2(30., 0.));
     assert!(doc(&h).editor.project().keys(&a).is_empty());
     assert!(doc(&h).editor.project().layers()[0].opacity < 255);
@@ -811,8 +803,18 @@ fn motion_recording() {
     assert_eq!(doc(&h).editor.project().workspace.time, 0.);
     click(&mut h, "値");
     click(&mut h, "タイムラインでキーを選ぶ");
-    click(&mut h, "不透明度を今の値で固定して全キーを削除");
+    // 菱形は、今のコマのキーだけを足し引きする。
+    let last = doc(&h).editor.project().keys(&a).to_vec();
+    click(&mut h, "不透明度のキーを足す");
+    assert_eq!(doc(&h).editor.project().keys(&a).len(), 2);
+    click(&mut h, "不透明度のキーを消す");
+    assert_eq!(doc(&h).editor.project().keys(&a), last);
+    // 最後の一つを消すと、見えている値で止まる。
+    let seen = last[0].value.clone();
+    key(&mut h, Key::ArrowLeft);
+    click(&mut h, "不透明度のキーを消す");
     assert!(doc(&h).editor.project().keys(&a).is_empty());
+    assert_eq!(doc(&h).editor.project().read_value(&a), Ok(seen));
     ctrl(&mut h, Key::Z);
     assert_eq!(doc(&h).editor.project().keys(&a).len(), 1);
 }

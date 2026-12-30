@@ -289,7 +289,7 @@ fn pasted_picture_names_follow_visible_pixels() {
 fn gallery_keys_leave_hidden_motion_and_layers_alone() {
     let mut h = ready();
     click(&mut h, "タイムライン");
-    click(&mut h, "不透明度をここから記録");
+    click(&mut h, "不透明度のキーを足す");
     ctrl(&mut h, Key::C);
     assert!(doc(&h).state.motion.can_paste());
     key(&mut h, Key::ArrowRight);

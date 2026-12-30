@@ -58,6 +58,16 @@ pub(super) fn find(c: &Context, name: &str) -> Option<Rect> {
         .find(|(label, r)| label == name && r.is_positive() && screen.contains(r.center()))
         .map(|(_, r)| *r)
 }
+/// 言葉と、その場所。
+pub(super) fn places(c: &Context) -> String {
+    c.data_mut(|d| d.get_temp::<std::sync::Arc<Seen>>(Id::unique("replay-labels")))
+        .map(|seen| {
+            seen.iter()
+                .map(|(label, r)| format!("{label}@{:.0},{:.0}\n", r.center().x, r.center().y))
+                .collect()
+        })
+        .unwrap_or_default()
+}
 /// 止まった時に、画面に出ていた言葉を残す。
 pub(super) fn words(c: &Context) -> Vec<String> {
     c.data_mut(|d| d.get_temp::<std::sync::Arc<Seen>>(Id::unique("replay-labels")))
@@ -191,7 +201,7 @@ pub(super) fn steps(steps: &mut Vec<Step>) {
         Tap("印を付ける"),
         Press(Key::Enter),
         Shot("mark"),
-        Tap("高さをここから記録"),
+        Tap("高さのキーを足す"),
         Check("最初のキー", |d| keys(d) == 1),
     ]);
     steps.extend([Press(Key::ArrowRight); 20]);

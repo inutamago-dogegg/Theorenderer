@@ -91,13 +91,13 @@ pub(super) fn register(r: &mut Registry) {
         .search =
         Default::default());
     action!("similar", "似た資料", |s: &mut State| {
-        if let Some(id) = s.draft.source {
-            s.search.start(id, false);
+        if let Some(id) = s.draft.source.or(s.current) {
+            s.find_like(id, false);
         }
     });
     action!("opposite", "対照的な資料", |s: &mut State| {
-        if let Some(id) = s.draft.source {
-            s.search.start(id, true);
+        if let Some(id) = s.draft.source.or(s.current) {
+            s.find_like(id, true);
         }
     });
     action!("solo", "資料だけ", |s: &mut State| s.compare = 0);
@@ -180,7 +180,9 @@ const RESTORE: &str = "棚に戻す";
 pub(super) fn available(d: &Doc, id: &str) -> bool {
     let s = &d.state.references;
     match id {
-        "references.similar" | "references.opposite" => s.draft.source.is_some(),
+        "references.similar" | "references.opposite" => {
+            s.draft.source.is_some() || s.current.is_some() && s.frame.is_some()
+        }
         "references.words"
         | "references.box"
         | "references.free"
@@ -604,6 +606,31 @@ impl State {
         self.at = self.draft.start.unwrap_or_default();
         self.free = text(n, "shape") == "freehand";
     }
+    /// 開いている絵は、残した瞬間と囲みの中を見て探す。
+    fn find_like(&mut self, id: KeyId, opposite: bool) {
+        let look = self.frame.as_ref().and_then(|f| {
+            let (w, h) = f.pixels.dimensions();
+            let mut area = Rect::NOTHING;
+            for &[x, y] in &self.draft.points {
+                area.extend_with(pos2(x as f32 * w as f32, y as f32 * h as f32));
+            }
+            let all = Rect::from_min_size(Pos2::ZERO, vec2(w as f32, h as f32));
+            let area = if area.is_positive() {
+                area.intersect(all)
+            } else {
+                all
+            };
+            let step = (area.area() / 20000.).sqrt().max(1.);
+            let pixels = (0..(area.height() / step) as u32)
+                .flat_map(|y| (0..(area.width() / step) as u32).map(move |x| (x as f32, y as f32)));
+            find::Look::read(pixels.map(|(x, y)| {
+                let x = (area.left() + x * step) as u32;
+                let y = (area.top() + y * step) as u32;
+                f.pixels.get_pixel(x.min(w - 1), y.min(h - 1)).0
+            }))
+        });
+        self.search.start(id, opposite, look);
+    }
     fn keep_draft(&mut self, p: &Project, id: KeyId) {
         if self.draft == Draft::default() {
             return;
@@ -1017,15 +1044,7 @@ fn notes(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
         }
         study::results(d, s, ui);
     });
-    if let Some(id) = s.draft.source.or_else(|| {
-        d.editor
-            .project()
-            .items(K::Note)
-            .find(|n| n.link("reference") == Some(i.id))
-            .map(|n| n.id)
-    }) {
-        related(ui, s, id);
-    }
+    related(ui, s, s.draft.source.unwrap_or(i.id));
 }
 fn related(ui: &mut Ui, s: &mut State, id: KeyId) {
     ui.horizontal_wrapped(|ui| {
@@ -1034,7 +1053,7 @@ fn related(ui: &mut Ui, s: &mut State, id: KeyId) {
             #[cfg(feature = "replay")]
             replay::mark(label, &button);
             if button.clicked() {
-                s.search.start(id, opposite);
+                s.find_like(id, opposite);
             }
         }
     });
@@ -1207,7 +1226,11 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
     if let Some(id) = filters.inner
         && let Ok(n) = p.item(id)
     {
-        s.recall(p, n);
+        if n.id.0 == K::Reference {
+            s.select(n.id);
+        } else {
+            s.recall(p, n);
+        }
         d.visit("references");
     }
     let mut list = ScrollArea::vertical()
@@ -1268,7 +1291,32 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
     let mut found = false;
     let mut rows = Vec::new();
     let mut name_visible = false;
-    for (idx, i) in items.iter().enumerate() {
+    let mut ranked: Vec<_> = items
+        .iter()
+        .enumerate()
+        .map(|(idx, i)| {
+            let file = i.link("asset").and_then(|k| p.asset_file(k).ok());
+            let look = file.and_then(|f| s.thumbs.looks.get(f.sha256()));
+            let near = look.and_then(|look| s.search.look(p, i, look));
+            let bare = look.is_some() && s.search.matches(i, None, look);
+            if s.search.needs_looks()
+                && look.is_none()
+                && let Some(f) = file.filter(|f| !f.path().as_os_str().is_empty())
+            {
+                s.thumbs
+                    .request(f.sha256(), thumbnails::Source::File(f.path()), ui);
+            }
+            (idx, i, near, bare)
+        })
+        .collect();
+    if s.search.comparing() {
+        // 記録どうしの一致を先に、その後を絵の近い順にする。
+        let score = |i: &Item, near: &Option<(f32, String)>| {
+            f32::from(groups.contains_key(&i.id)) * 10. + near.as_ref().map_or(0., |n| n.0)
+        };
+        ranked.sort_by(|a, b| score(b.1, &b.2).total_cmp(&score(a.1, &a.2)));
+    }
+    for (idx, i, near, bare) in ranked {
         let clip = storage::clips::clip_id(d.editor.project(), i);
         let origin = clip
             .as_deref()
@@ -1278,7 +1326,7 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
             continue;
         }
         let group = groups.remove(&i.id).unwrap_or_default();
-        if group.is_empty() && !s.search.matches(i, None) {
+        if group.is_empty() && near.is_none() && !bare && !s.search.matches(i, None, None) {
             continue;
         }
         found = true;
@@ -1297,6 +1345,10 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
             text(i, "type"),
             by_reference.remove(&i.id).unwrap_or_default().into_iter(),
         );
+        let caption = match near {
+            Some((_, why)) if group.is_empty() && !why.is_empty() => why,
+            _ => caption,
+        };
         let project = d.editor.project();
         let source = i
             .link("asset")
@@ -1306,6 +1358,7 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
         let thumbnail = source
             .as_ref()
             .and_then(|(key, _)| s.thumbs.ready.get(*key)?.clone());
+        let source_key = source.as_ref().map(|(key, _)| (*key).to_owned());
         let song = storage::clips::song::clip(i);
         let source = song
             .map(|id| (id, thumbnails::Source::Other(true)))
@@ -1348,12 +1401,23 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                 d.visit("references")
             }
         }
-        if let Some(id) = clip
-            && visible_clips.contains_key(id.as_str())
-        {
-            shown.insert(id.clone());
+        let clip = clip.filter(|id| visible_clips.contains_key(id.as_str()));
+        shown.extend(clip.clone());
+        let look = source_key.and_then(|key| s.thumbs.looks.get(&key).cloned());
+        if clip.is_some() || look.is_some() {
             hit.context_menu(|ui| {
-                if ui.button(HIDE).clicked() {
+                if let Some(look) = look {
+                    for (label, opposite) in [("似た資料", false), ("対照的な資料", true)]
+                    {
+                        if ui.button(label).clicked() {
+                            s.search.start(i.id, opposite, Some(look.clone()));
+                            ui.close();
+                        }
+                    }
+                }
+                if let Some(id) = clip
+                    && ui.button(HIDE).clicked()
+                {
                     s.pending.push_back(media::visibility(id, false));
                     ui.close();
                 }
@@ -1617,7 +1681,7 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
             .as_ref()
             .is_some_and(|l| l.as_ref().is_ok_and(|l| !l.items.is_empty()))
     {
-        ui.label(if notes.is_empty() {
+        ui.label(if notes.is_empty() && !s.search.needs_looks() {
             "記録はまだありません"
         } else {
             "一致する資料や記録はありません"
@@ -1727,7 +1791,7 @@ pub(super) fn check_opposite(p: &Project, notes: &[Item]) {
             .iter()
             .all(|(_, why)| why.is_empty())
     );
-    search.start(notes[0].id, true);
+    search.start(notes[0].id, true, None);
     let results = search.results(p, notes);
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].0.id, notes[1].id);

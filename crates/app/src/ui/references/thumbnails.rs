@@ -1,11 +1,12 @@
-use super::*;
+use super::{find::Look, *};
 
-type Preview = (ColorImage, Option<String>);
+type Preview = (ColorImage, Option<String>, Option<Look>);
 
 #[derive(Default)]
 pub(super) struct Thumbnails {
     pub(super) compact: bool,
     pub(super) ready: std::collections::BTreeMap<String, Option<TextureHandle>>,
+    pub(super) looks: std::collections::BTreeMap<String, Look>,
     captions: std::collections::BTreeMap<String, String>,
     pub(super) loading: Option<(String, thread::JoinHandle<Option<Preview>>)>,
 }
@@ -43,7 +44,10 @@ impl Thumbnails {
             .is_some_and(|(_, job)| job.is_finished())
         {
             let (key, job) = self.loading.take().unwrap();
-            let texture = job.join().ok().flatten().map(|(image, caption)| {
+            let texture = job.join().ok().flatten().map(|(image, caption, look)| {
+                if let Some(look) = look {
+                    self.looks.insert(key.clone(), look);
+                }
                 if let Some(caption) = caption {
                     self.captions.insert(key.clone(), caption);
                 }
@@ -58,7 +62,7 @@ impl Thumbnails {
         }
     }
 
-    fn request(&mut self, key: &str, source: Source<'_>, ui: &Ui) {
+    pub(super) fn request(&mut self, key: &str, source: Source<'_>, ui: &Ui) {
         if theo_core::priority::drawing_here()
             || self.loading.is_some()
             || self.ready.contains_key(key)
@@ -79,16 +83,32 @@ impl Thumbnails {
                     (file, Some(caption))
                 }
             };
-            let frame = theo_media::frame_at(&file, 0., &theo_media::Cancel::default()).ok()?;
-            let small = image::DynamicImage::ImageRgba8(frame.pixels)
-                .thumbnail(176, 112)
-                .into_rgba8();
+            let stop = theo_media::Cancel::default();
+            let shrink = |seconds| {
+                let frame = theo_media::frame_at(&file, seconds, &stop).ok()?;
+                Some(
+                    image::DynamicImage::ImageRgba8(frame.pixels)
+                        .thumbnail(176, 112)
+                        .into_rgba8(),
+                )
+            };
+            let small = shrink(0.)?;
+            let mut look = Look::read(small.pixels().map(|p| p.0));
+            if let Some(look) = &mut look
+                && image::ImageFormat::from_path(&file).is_err()
+                && let Ok(video) = theo_media::Video::open(&file, stop.clone())
+                && let Some(middle) = shrink(video.info.duration / 2.)
+                && let Some(other) = Look::read(middle.pixels().map(|p| p.0))
+            {
+                look.join(&other);
+            }
             Some((
                 ColorImage::from_rgba_unmultiplied(
                     [small.width() as usize, small.height() as usize],
                     &small,
                 ),
                 caption,
+                look,
             ))
         });
         self.loading = Some((key.into(), job));

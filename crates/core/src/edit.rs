@@ -462,6 +462,64 @@ impl Project {
                 ensure(s == owner)?
             }
         }
+        // 描いた絵は回転の基準を持つと置き場所の値で動く。どの入口で値やキーを付けても動かす。
+        const PLACE: [&str; 5] = ["position.x", "position.y", "rotation", "scale.x", "scale.y"];
+        let mut placed = Set::new();
+        for (_, o) in &b.ops {
+            let id = match o {
+                Op::Set(a, _) if PLACE.contains(&a.1.as_str()) => a.0,
+                Op::PutKey(k) if PLACE.contains(&k.property.as_str()) => k.target,
+                Op::Create(i) if i.id.0 == Kind::Wire => match i.address("to") {
+                    Ok(a) if PLACE.contains(&a.1.as_str()) => a.0,
+                    _ => continue,
+                },
+                Op::Layer(l, _) if PLACE.iter().any(|k| l.values.contains_key(*k)) => l.uid(),
+                _ => continue,
+            };
+            let Ok(layer) = p.layer(id) else { continue };
+            // 一度動かした絵を、位置はそのままに初めて回す、または大きさを変える時も中央を軸にする。
+            let rest = self.layer(id).is_ok_and(|l| {
+                let n = |k: &str, or: f64| l.values.get(k).map_or(Ok(or), Value::number);
+                n("rotation", 0.) == n("pivot.rotation", 0.)
+                    && n("scale.x", 1.) == Ok(1.)
+                    && n("scale.y", 1.) == Ok(1.)
+                    && PLACE[2..].iter().all(|k| self.keys(&id.at(k)).is_empty())
+            }) && !b.ops.iter().any(
+                |(_, o)| matches!(o, Op::Set(a, _) if a.0 == id && a.1.starts_with("position.")),
+            );
+            if !matches!(layer.content, Content::Raster | Content::Vector(_))
+                || layer.is_gradient()
+                || !placed.insert(id)
+                || drawing::moving(layer)
+                    && !(layer.values.contains_key("pivot.rotation")
+                        && drawing::pivot(layer).is_none()
+                        && rest)
+                || p.items(Kind::Paint).any(|i| i.link("layer") == Some(id))
+            {
+                continue;
+            }
+            let start = self
+                .layer(id)
+                .ok()
+                .and_then(|l| l.values.get("rotation")?.number().ok())
+                .unwrap_or(0.);
+            let mut set = vec![];
+            if !layer.values.contains_key("pivot.rotation") {
+                set.push((id.at("pivot.rotation"), start));
+            }
+            // 軸を選んでいなければ、作品の中央ではなく描いた物の中央で回し、大きさを変える。
+            if drawing::pivot(layer).is_none()
+                && let Some([x, y]) = drawing::middle(layer)
+            {
+                let (w, h) = p.size();
+                set.push((id.at("pivot.x"), x - f64::from(w) / 2.));
+                set.push((id.at("pivot.y"), y - f64::from(h) / 2.));
+            }
+            for (a, v) in set {
+                p.perform(&Op::Set(a.clone(), Value::Number(v)))?;
+                dirty.push(a);
+            }
+        }
         // 線を開いたり交差させたりした後も、最後に面が作れた輪郭を作品に残す。
         if !simple && touched.iter().any(|id| id.0 == Kind::Layer) {
             let saved: Vec<_> = p.items(Kind::Node).filter(|item| {

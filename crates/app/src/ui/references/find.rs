@@ -9,7 +9,123 @@ pub(super) struct Search {
     hue: &'static str,
     light: &'static str,
     preference: &'static str,
-    anchor: Option<(KeyId, bool)>,
+    anchor: Option<(KeyId, bool, Option<Look>)>,
+}
+
+/// 絵を入れただけで似た物を探せるように、縮小した絵から読む色と明るさ。
+#[derive(Clone, Default)]
+pub(super) struct Look {
+    /// 色相12と無彩色を、それぞれ明るさ3段に分けた広さ。色のある所を重く数える。
+    bins: [[f32; 3]; 13],
+    /// 絞り込みの色名ごとの広さ。
+    names: std::collections::BTreeMap<&'static str, f32>,
+    light: f32,
+}
+
+impl Look {
+    pub(super) fn read(pixels: impl IntoIterator<Item = [u8; 4]>) -> Option<Self> {
+        let mut look = Self::default();
+        let mut count = 0f32;
+        for [r, g, b, a] in pixels {
+            if a < 8 {
+                continue;
+            }
+            count += 1.;
+            let c = [r, g, b].map(|v| f64::from(v) / 255.);
+            *look.names.entry(Sample::hue(c)).or_default() += 1.;
+            look.light += Sample {
+                rgb: Some(c),
+                ..Default::default()
+            }
+            .light()
+            .unwrap_or_default() as f32;
+            let [r, g, b] = c.map(|v| v as f32);
+            let max = r.max(g).max(b);
+            let chroma = max - r.min(g).min(b);
+            // 段の境目をまたぐ近い色が別の色にならないよう、隣の段にも分ける。
+            let level = (max * 3. - 0.5).clamp(0., 2.);
+            let (low, up) = (level as usize, level.fract());
+            let mut add = |bin: usize, amount: f32| {
+                look.bins[bin][low] += amount * (1. - up);
+                look.bins[bin][(low + 1).min(2)] += amount * up;
+            };
+            if chroma < 0.08 {
+                add(12, 0.25);
+                continue;
+            }
+            let hue = if max == r {
+                (g - b) / chroma
+            } else if max == g {
+                2. + (b - r) / chroma
+            } else {
+                4. + (r - g) / chroma
+            };
+            let hue = (hue * 2.).rem_euclid(12.);
+            let weight = 0.25 + chroma;
+            add(hue as usize % 12, weight * (1. - hue.fract()));
+            add((hue as usize + 1) % 12, weight * hue.fract());
+        }
+        let total = look.bins.iter().flatten().sum::<f32>();
+        if count == 0. {
+            return None;
+        }
+        look.light /= count;
+        look.names.values_mut().for_each(|v| *v /= count);
+        look.bins.iter_mut().flatten().for_each(|v| *v /= total);
+        Some(look)
+    }
+
+    /// 動画の別の時刻を足す。暗い始まりだけで決めない。
+    pub(super) fn join(&mut self, other: &Self) {
+        for (a, b) in self
+            .bins
+            .iter_mut()
+            .flatten()
+            .zip(other.bins.iter().flatten())
+        {
+            *a = (*a + b) / 2.;
+        }
+        self.names.values_mut().for_each(|v| *v /= 2.);
+        for (name, v) in &other.names {
+            *self.names.entry(name).or_default() += v / 2.;
+        }
+        self.light = (self.light + other.light) / 2.;
+    }
+
+    fn near(&self, other: &Self) -> f32 {
+        self.bins
+            .iter()
+            .flatten()
+            .zip(other.bins.iter().flatten())
+            .map(|(a, b)| a.min(*b))
+            .sum()
+    }
+
+    fn compare(&self, other: &Self, opposite: bool) -> (f32, String) {
+        let near = self.near(other);
+        // 目で感じる明るさの差に合わせる。
+        let light = (self.light.cbrt() - other.light.cbrt()).abs();
+        let mut why = vec![];
+        if opposite {
+            if near < 0.12 {
+                why.push("色が遠い");
+            }
+            if light > 0.35 {
+                why.push(if self.light < other.light {
+                    "ずっと明るい"
+                } else {
+                    "ずっと暗い"
+                });
+            }
+        } else if near > 0.25 {
+            why.push("色が近い");
+            if light < 0.1 {
+                why.push("明るさが近い");
+            }
+        }
+        let score = if opposite { 1. - near + light } else { near };
+        (score, why.join("・"))
+    }
 }
 
 #[derive(Default, Clone, Copy)]
@@ -223,10 +339,22 @@ impl Search {
     pub(super) fn comparing(&self) -> bool {
         self.anchor.is_some()
     }
+    /// 見えていない行の絵も読んで探す。
+    pub(super) fn needs_looks(&self) -> bool {
+        self.comparing() || !self.hue.is_empty() || !self.light.is_empty()
+    }
+    pub(super) fn look(&self, p: &Project, i: &Item, look: &Look) -> Option<(f32, String)> {
+        let (id, opposite, anchor) = self.anchor.as_ref()?;
+        let source = p.item(*id).ok()?.link("reference").unwrap_or(*id);
+        if source == i.id {
+            return None;
+        }
+        Some(anchor.as_ref()?.compare(look, *opposite))
+    }
 
-    pub(super) fn start(&mut self, id: KeyId, opposite: bool) {
+    pub(super) fn start(&mut self, id: KeyId, opposite: bool, look: Option<Look>) {
         *self = Self {
-            anchor: Some((id, opposite)),
+            anchor: Some((id, opposite, look)),
             ..Self::default()
         };
     }
@@ -258,30 +386,30 @@ impl Search {
         });
     }
     pub(super) fn controls(&mut self, ui: &mut Ui, p: &Project) -> Option<KeyId> {
-        if let Some((id, opposite)) = self.anchor {
+        if let Some((id, opposite)) = self.anchor.as_ref().map(|a| (a.0, a.1)) {
             if let Ok(n) = p.item(id) {
-                let name = n
-                    .link("reference")
-                    .and_then(|k| p.item(k).ok())
+                let source = n.link("reference").unwrap_or(id);
+                let name = Some(source)
+                    .into_iter()
+                    .find_map(|k| p.item(k).ok())
                     .map_or("", |i| text(i, "name"));
                 let kind = if opposite {
                     "対照的な資料"
                 } else {
                     "似た資料"
                 };
-                ui.strong(format!(
-                    "{kind}　{name}・{}　{}",
-                    text(n, "category"),
-                    text(n, "memo")
-                ));
-                if ui.button("元の記録を見る").clicked() {
+                let words = [text(n, "category"), text(n, "memo")].join("　");
+                ui.strong(match words.trim() {
+                    "" => format!("{kind}　{name}"),
+                    words => format!("{kind}　{name}・{words}"),
+                });
+                let back = if id.0 == K::Note {
+                    "元の記録を見る"
+                } else {
+                    "元の資料を見る"
+                };
+                if ui.button(back).clicked() {
                     return Some(id);
-                }
-                if opposite
-                    && let Some(source) = n.link("reference").and_then(|k| p.item(k).ok())
-                    && !matches!(preference(source), "好き" | "苦手")
-                {
-                    ui.weak("元の資料の「好み」に「好き」か「苦手」を記入すると比べられます。");
                 }
             } else {
                 self.anchor = None;
@@ -306,7 +434,12 @@ impl Search {
         None
     }
 
-    pub(super) fn matches(&self, i: &Item, note: Option<(&Item, Sample)>) -> bool {
+    pub(super) fn matches(
+        &self,
+        i: &Item,
+        note: Option<(&Item, Sample)>,
+        look: Option<&Look>,
+    ) -> bool {
         if note.is_none() && self.anchor.is_some() {
             return false;
         }
@@ -314,11 +447,18 @@ impl Search {
             return false;
         }
         let sample = note.map(|(_, s)| s).unwrap_or_default();
-        if !self.hue.is_empty() && !sample.colors().any(|c| self.hue == Sample::hue(c)) {
+        let named = |look: &Look| {
+            let share = look.names.get(self.hue).copied().unwrap_or_default();
+            share >= if self.hue == "無彩色" { 0.6 } else { 0.12 }
+        };
+        if !self.hue.is_empty()
+            && !sample.colors().any(|c| self.hue == Sample::hue(c))
+            && !look.is_some_and(named)
+        {
             return false;
         }
         if !self.light.is_empty() {
-            let Some(l) = sample.light() else {
+            let Some(l) = sample.light().or(look.map(|v| f64::from(v.light))) else {
                 return false;
             };
             if self.light
@@ -371,10 +511,10 @@ impl Search {
             .iter()
             .filter_map(|n| {
                 let i = p.item(n.link("reference")?).ok()?;
-                if !self.matches(i, Some((n, sample(n.id)))) {
+                if !self.matches(i, Some((n, sample(n.id))), None) {
                     return None;
                 }
-                let Some((id, opposite)) = self.anchor else {
+                let Some((id, opposite)) = self.anchor.as_ref().map(|a| (a.0, a.1)) else {
                     return Some((n, String::new()));
                 };
                 if id == n.id {
@@ -452,16 +592,16 @@ mod tests {
             ..Search::default()
         };
         let mut sample = Sample::new(&n);
-        assert!(Search::default().matches(&i, None));
-        assert!(!search.matches(&i, Some((&n, sample))));
+        assert!(Search::default().matches(&i, None, None));
+        assert!(!search.matches(&i, Some((&n, sample)), None));
         let m = Item::new(KeyId(K::Measurement, 1), None);
         sample.measure(&m.clone().with("method", V::Text("#0000FF の面積".into())));
-        assert!(search.matches(&i, Some((&n, sample))));
+        assert!(search.matches(&i, Some((&n, sample)), None));
         sample.measure(
             &m.with("method", V::Text("平均の明るさ".into()))
                 .with("result", V::Number(85.)),
         );
-        assert!(!search.matches(&i, Some((&n, sample))));
+        assert!(!search.matches(&i, Some((&n, sample)), None));
         assert_eq!(sample.light(), Some(0.85));
         sample.rgb = Some([1., 0., 0.]);
         for hue in ["青", "赤"] {
@@ -469,7 +609,7 @@ mod tests {
                 hue,
                 ..Search::default()
             };
-            assert!(by_color.matches(&i, Some((&n, sample))));
+            assert!(by_color.matches(&i, Some((&n, sample)), None));
         }
         let blue = Sample {
             rgb: Some([0., 0., 1.]),

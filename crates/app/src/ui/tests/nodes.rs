@@ -1550,7 +1550,7 @@ fn join_delete_only_the_key() {
     click(&mut h, "球");
     let ball = doc(&h).selection()[0];
     let height = ball.at("position.y");
-    click(&mut h, "高さをここから記録");
+    click(&mut h, "高さのキーを足す");
     assert_eq!(doc(&h).editor.project().keys(&height).len(), 1);
     key(&mut h, Key::Delete);
     let p = doc(&h).editor.project();

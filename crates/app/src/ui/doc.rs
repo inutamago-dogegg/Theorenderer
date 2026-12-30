@@ -1110,7 +1110,11 @@ impl Doc {
             }
             ui.separator();
             if matches!(self.screen_id(), "compare" | "past") {
-                self.state.compare.view.menu(ui, self.state.motion.open);
+                let size = self.editor.project().size();
+                self.state
+                    .compare
+                    .view
+                    .menu(ui, self.state.motion.open, size);
             }
             if self.screen_id() == "past" {
                 if ui
@@ -2098,7 +2102,11 @@ impl Doc {
             self.fit();
         }
         self.pane_menu(ui);
-        self.state.compare.view.menu(ui, self.state.motion.open);
+        let size = self.editor.project().size();
+        self.state
+            .compare
+            .view
+            .menu(ui, self.state.motion.open, size);
         scene::add_menu(self, ui);
     }
     fn screen(&mut self, ui: &mut Ui) {

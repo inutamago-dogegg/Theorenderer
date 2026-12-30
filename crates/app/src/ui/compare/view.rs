@@ -96,39 +96,42 @@ impl View {
             ui.ctx().request_repaint();
         }
     }
-    pub(in crate::ui) fn menu(&mut self, ui: &mut Ui, motion_open: bool) {
-        ui.menu_button(
-            if self.mode().active() {
-                "表示を変える ●"
-            } else {
-                "表示を変える"
-            },
-            |ui| {
-                ui.set_min_width(196.);
-                for (key, bit, label) in MODES {
-                    if ui
-                        .add(
-                            Button::new(label)
-                                .selected(self.mode().0 & bit != 0)
-                                .shortcut_text(if key == "blur" && motion_open {
-                                    String::new()
-                                } else {
-                                    bindings::label(ui.ctx(), key)
-                                }),
-                        )
-                        .clicked()
-                    {
-                        self.toggle(bit);
-                    }
+    pub(in crate::ui) fn menu(&mut self, ui: &mut Ui, motion_open: bool, size: (u32, u32)) {
+        // 線を重ねて選べるように、選んでも一覧を閉じない。
+        eframe::egui::containers::menu::MenuButton::new(if self.mode().active() {
+            "表示を変える ●"
+        } else {
+            "表示を変える"
+        })
+        .config(
+            eframe::egui::containers::menu::MenuConfig::find(ui)
+                .close_behavior(eframe::egui::PopupCloseBehavior::CloseOnClickOutside),
+        )
+        .ui(ui, |ui| {
+            ui.set_min_width(196.);
+            for (key, bit, label) in MODES {
+                if ui
+                    .add(
+                        Button::new(label)
+                            .selected(self.mode().0 & bit != 0)
+                            .shortcut_text(if key == "blur" && motion_open {
+                                String::new()
+                            } else {
+                                bindings::label(ui.ctx(), key)
+                            }),
+                    )
+                    .clicked()
+                {
+                    self.toggle(bit);
                 }
-                self.guides.menu(ui);
-                ui.separator();
-                if ui.button("元の表示に戻す　Esc").clicked() {
-                    self.reset();
-                    ui.close();
-                }
-            },
-        );
+            }
+            self.guides.menu(ui, size);
+            ui.separator();
+            if ui.button("元の表示に戻す　Esc").clicked() {
+                self.reset();
+                ui.close();
+            }
+        });
         if self.mode().active() {
             crate::ui::widgets::switch(ui, &mut self.panels, "編集欄");
         } else if !self.reviewing() {

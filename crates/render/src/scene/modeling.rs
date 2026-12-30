@@ -436,6 +436,20 @@ fn scatter(scene: &mut Scene, f: &Frame, id: Id, node: Id, source: Id) {
     };
     let variation = number(f, node, "sizeVariation") as f32 / 100.;
     let world = matrix(f.transforms[&id]);
+    // 物の底が面に付くように、中心から底までの分だけ持ち上げる。
+    let up = world.transform_vector3(Vec3::Y).normalize_or_zero();
+    let origin = world.w_axis.truncate();
+    let copies = || scene.parts.iter().filter(|(i, _)| *i == id).map(|v| &v.1);
+    let first = copies().next().map(|p| p.slot);
+    let foot = copies()
+        .filter(|p| Some(p.slot) == first)
+        .flat_map(|p| {
+            p.mesh
+                .iter()
+                .map(|v| (p.world.transform_point3(pos(*v)) - origin).dot(up))
+        })
+        .fold(f32::INFINITY, f32::min);
+    let foot = if foot.is_finite() { foot } else { 0. };
     let mut requests = vec![];
     for (index, (_, part)) in scene
         .parts
@@ -472,15 +486,14 @@ fn scatter(scene: &mut Scene, f: &Frame, id: Id, node: Id, source: Id) {
                 let part = &mut scene.parts[index].1;
                 let n = normals.transform_vector3(normal(tri)).normalize_or_zero();
                 let point = a + r * ((1. - s) * u + s * v);
-                let up = world.transform_vector3(Vec3::Y).normalize_or_zero();
                 if n == Vec3::ZERO || up == Vec3::ZERO {
                     continue;
                 }
                 part.world = Mat4::from_scale_rotation_translation(
                     Vec3::splat(size),
                     Quat::from_rotation_arc(up, n),
-                    point,
-                ) * Mat4::from_translation(-world.w_axis.truncate())
+                    point - n * foot * size,
+                ) * Mat4::from_translation(-origin)
                     * part.world;
                 part.local = world.inverse() * part.world;
             }
@@ -900,7 +913,8 @@ mod tests {
         assert!(centers.values().any(|p| p.x < 0.));
         assert!(centers.values().any(|p| p.x > 0.));
         for p in centers.values() {
-            assert!((1.5..=2.5).contains(&p.x.abs()) && p.y.abs() <= 0.00051);
+            // 箱の底が面に付き、中心は半分の高さだけ離れる。
+            assert!((1.5..=2.5).contains(&p.x.abs()) && (p.y.abs() - 0.5).abs() <= 0.00051);
         }
     }
     #[test]
@@ -921,7 +935,7 @@ mod tests {
         assert_eq!(next.len(), 128);
         for (slot, p) in first {
             assert_eq!(p, next[&slot]);
-            assert!((0.49..=0.50001).contains(&p.distance(Vec3::X * 2.)));
+            assert!((0.99..=1.00001).contains(&p.distance(Vec3::X * 2.)));
         }
     }
 
@@ -1027,7 +1041,7 @@ mod tests {
             let n = m.y_axis.truncate().normalize();
             let end = n.x.abs() > 0.99;
             ends += usize::from(end);
-            assert!((center.dot(n) - if end { 2. } else { 0.5 }).abs() < 1e-4);
+            assert!((center.dot(n) - if end { 2.5 } else { 1. }).abs() < 1e-4);
         }
         assert!((8..55).contains(&ends));
         e.manual(vec![Op::Set(B.at("position.y"), Value::Number(1.))])

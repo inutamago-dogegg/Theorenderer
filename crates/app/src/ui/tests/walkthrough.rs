@@ -146,14 +146,15 @@ fn run_picture(work: Option<(&str, &str)>) {
                 if revising {
                     assert_eq!(p.keys(&target).len(), 2);
                 } else {
-                    click(&mut h, &format!("{value}をここから記録"));
+                    click(&mut h, &format!("{value}のキーを足す"));
                     assert_eq!(doc(&h).editor.project().keys(&target).len(), 1);
                 }
                 key(&mut h, Key::End);
                 let at = if object {
                     h.get_by_label("高さ").rect().center()
                 } else {
-                    h.get_by_label("不透明度を今の値で固定して全キーを削除")
+                    h.query_by_label("不透明度のキーを消す")
+                        .unwrap_or_else(|| h.get_by_label("不透明度のキーを足す"))
                         .rect()
                         .left_center()
                         - vec2(24., 0.)
@@ -762,7 +763,7 @@ fn one_picture_roundtrip() {
     assert!(doc(&h).error.is_empty(), "{}", doc(&h).error);
     let height = ball.at("position.y");
     click(&mut h, "タイムライン");
-    click(&mut h, "高さをここから記録");
+    click(&mut h, "高さのキーを足す");
     for dx in [14., -10.] {
         for _ in 0..15 {
             h.key_press(Key::ArrowRight);

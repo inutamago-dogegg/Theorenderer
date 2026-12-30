@@ -92,7 +92,7 @@ pub(super) fn steps(v: &mut Vec<Step>) {
         Click("配置"),
         Walk(Stage("高さに二つのキー")),
         Click("タイムライン"),
-        Click("高さをここから記録"),
+        Click("高さのキーを足す"),
         Check("最初のキー", |d| {
             d.editor
                 .project()

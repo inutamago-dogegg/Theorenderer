@@ -194,9 +194,9 @@ impl Walk<'_> {
         self.press(
             "始点を決める",
             if camera {
-                "高さをここから記録"
+                "高さのキーを足す"
             } else {
-                "不透明度をここから記録"
+                "不透明度のキーを足す"
             },
         );
         self.key("終点へ移る", Key::End);
@@ -205,7 +205,7 @@ impl Walk<'_> {
         } else {
             (
                 self.h
-                    .get_by_label("不透明度を今の値で固定して全キーを削除")
+                    .get_by_label("不透明度のキーを足す")
                     .rect()
                     .left_center()
                     - vec2(24., 0.),

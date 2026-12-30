@@ -109,7 +109,7 @@ fn insert_spec(s: &mut State, ch: &mut Changes<'_>, f: &Frame, origin: Pos2, q: 
             base = *v / wire_scale(&start.addr)
         }
     }
-    // すでに置いた計算は動かさず、空いている左側に新しい式を置く。
+    // すでに置いた計算と右端の出力先に重ねず、空いている左側に新しい式を置く。
     let size = vec2(W, 57. + sp.3.len() as f32 * 30.);
     let mut occupied: Vec<_> = ch
         .p
@@ -119,6 +119,7 @@ fn insert_spec(s: &mut State, ch: &mut Changes<'_>, f: &Frame, origin: Pos2, q: 
             |i| !matches!(i.values.get("op"), Some(V::Choice(k)) if k == "array" || k == "adjust"),
         )
         .map(|i| Rect::from_min_size(pos(i), vec2(W, 57. + spec(i).3.len() as f32 * 30.)))
+        .chain((0..s.ends).map(|j| Rect::from_min_size(end(j), vec2(W, 76.))))
         .collect();
     occupied.sort_by(|a, b| b.min.x.total_cmp(&a.min.x));
     for r in occupied {
@@ -191,6 +192,9 @@ pub(super) fn available(sp: &Spec, p: &Project, s: &State) -> bool {
             || s.target
                 .as_ref()
                 .is_some_and(|a| matches!(a.0.0, K::Object | K::Camera | K::Light)))
+}
+fn end(j: usize) -> Pos2 {
+    pos2(295., j as f32 * 96.)
 }
 fn arrange(s: &State, ch: &mut Changes<'_>) {
     for (j, id) in s.selected.iter().enumerate() {
@@ -378,6 +382,8 @@ fn search(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame, origin: P
     }
     let Some(q) = &mut s.search else { return };
     let mut picked = None;
+    // 開いたのと同じ押下を「外側を押した」と数えない。
+    let opened = q.focus;
     let area = Area::new(Id::unique("nodes.find"))
         .order(Order::Foreground)
         .fixed_pos(q.at)
@@ -470,7 +476,7 @@ fn search(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame, origin: P
         insert_spec(s, ch, f, origin, q, sp);
         s.search = None;
         s.fit = true;
-    } else if area.response.clicked_elsewhere() {
+    } else if !opened && area.response.clicked_elsewhere() {
         s.search = None
     }
 }
@@ -832,7 +838,7 @@ pub(super) fn show(ui: &mut Ui, s: &mut State, ch: &mut Changes<'_>, f: &Frame) 
         })
     }
     let size = |i: &Item| vec2(W, 57. + spec(i).3.len() as f32 * 30.);
-    let end = |j: usize| pos2(295., j as f32 * 96.);
+    s.ends = targets.len();
     if s.fit {
         let mut bounds = Rect::NOTHING;
         for i in &nodes {

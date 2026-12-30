@@ -581,22 +581,21 @@ mod tests {
         assert_ne!(bg[..4], bg[64..68]);
         let blur = draw("blur", BLUR, &bg, &bg);
         assert_ne!(blur, bg);
-        // 作例は x=5 の間隔で縦横5点ずつ読む。端の画素も含めて照合する。
-        for (x, y) in [(0i32, 0i32), (64, 72), (255, 127)] {
-            let mut sum = [0u32; 4];
-            for j in -2..=2 {
-                for i in -2..=2 {
-                    let px = (x + i * 5).clamp(0, 255);
-                    let py = (y + j * 5).clamp(0, 127);
-                    let start = ((py * 256 + px) * 4) as usize;
-                    for (channel, total) in sum.iter_mut().enumerate() {
-                        *total += u32::from(bg[start + channel]);
-                    }
-                }
+        // 透明な所の黒を混ぜず、縁まで元の色のまま薄くなる。
+        let mut square = vec![0u8; 256 * 128 * 4];
+        for y in 40..88 {
+            for x in 80..176 {
+                square[(y * 256 + x) * 4..][..4].copy_from_slice(&[224, 112, 48, 255]);
             }
-            let start = ((y * 256 + x) * 4) as usize;
-            assert_eq!(blur[start..start + 4], sum.map(|v| ((v + 12) / 25) as u8));
         }
+        let soft = draw("soft", BLUR, &square, &square);
+        assert_eq!(soft[(64 * 256 + 128) * 4..][..4], [224, 112, 48, 255]);
+        let edge = &soft[(64 * 256 + 77) * 4..][..4];
+        assert!((20..200).contains(&edge[3]), "{edge:?}");
+        assert!(
+            edge[0].abs_diff(224) < 3 && edge[2].abs_diff(48) < 3,
+            "{edge:?}"
+        );
         let glass = draw("glass", GLASS, &mask, &bg);
         assert_eq!(glass[..4], bg[..4]);
         assert_ne!(glass, bg);

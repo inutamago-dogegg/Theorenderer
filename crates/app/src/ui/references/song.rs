@@ -898,7 +898,7 @@ pub(super) fn show(d: &mut Doc, s: &mut State, current: Option<&Item>, ui: &mut 
     }
     s.link = link;
     if let Some((id, opposite)) = search {
-        s.search.start(id, opposite);
+        s.search.start(id, opposite, None);
     }
     if restore {
         media::restore_song(d.editor.project().clone(), s, item.id);

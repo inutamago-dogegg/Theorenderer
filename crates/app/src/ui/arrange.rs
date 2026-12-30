@@ -1,25 +1,15 @@
 use super::*;
 use theo_core::{Content, Layer, Op, Project, Value, drawing as geo};
 
-#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[derive(Default, Clone, Copy, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub(super) struct Guides {
     thirds: bool,
     middle: bool,
     margin: bool,
     grid: bool,
+    /// 初めて升目を出す時に、作品の大きさから決める。
     step: u32,
-}
-impl Default for Guides {
-    fn default() -> Self {
-        Self {
-            thirds: false,
-            middle: false,
-            margin: false,
-            grid: false,
-            step: 16,
-        }
-    }
 }
 
 impl Guides {
@@ -30,6 +20,10 @@ impl Guides {
         } else {
             0
         };
+        self.rules(extent)
+            .chain((1..end).map(move |i| i as f32 * step))
+    }
+    fn rules(self, extent: f32) -> impl Iterator<Item = f32> {
         [
             (self.thirds, 1. / 3.),
             (self.thirds, 2. / 3.),
@@ -39,19 +33,30 @@ impl Guides {
         ]
         .into_iter()
         .filter_map(move |(on, t)| on.then_some(extent * t))
-        .chain((1..end).map(move |i| i as f32 * step))
     }
 
     pub(super) fn paint(self, painter: &Painter, image: Rect, size: (u32, u32), mirror: bool) {
         let zoom = image.width() / size.0 as f32;
         for (axis, n) in [size.0, size.1].into_iter().enumerate() {
-            for t in self.lines(n as f32) {
-                let t = if mirror && axis == 0 { n as f32 - t } else { t };
-                rule(painter, image, axis, t * zoom, false);
+            let n = n as f32;
+            let at = |t: f32| if mirror && axis == 0 { n - t } else { t } * zoom;
+            // 升目は数が多いので、下の絵が見える薄さにする。
+            if self.grid {
+                for i in 1..(n / self.step.max(1) as f32).ceil() as u32 {
+                    let t = at((i * self.step.max(1)) as f32);
+                    let mut ends = [image.min, image.max];
+                    ends[0][axis] += t;
+                    ends[1][axis] = ends[0][axis];
+                    painter.line_segment(ends, (2., Color32::from_white_alpha(45)));
+                    painter.line_segment(ends, (1., Color32::from_black_alpha(70)));
+                }
+            }
+            for t in self.rules(n) {
+                rule(painter, image, axis, at(t), false);
             }
         }
     }
-    pub(super) fn menu(&mut self, ui: &mut Ui) {
+    pub(super) fn menu(&mut self, ui: &mut Ui, size: (u32, u32)) {
         ui.separator();
         for (label, on) in [
             ("三分割", &mut self.thirds),
@@ -62,6 +67,9 @@ impl Guides {
             widgets::switch(ui, on, label);
         }
         if self.grid {
+            if self.step == 0 {
+                self.step = (size.0.min(size.1) / 18).max(16);
+            }
             widgets::setting(ui, "升目の大きさ", |ui, _| {
                 ui.add(widgets::number(
                     "升目の大きさ",

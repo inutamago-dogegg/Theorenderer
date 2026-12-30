@@ -60,6 +60,8 @@ fn clip_actions(playing: bool) -> [(&'static str, Clip); 6] {
 }
 fn clip_action(s: &mut State, action: Clip, sequence: bool) {
     let Some(f) = &s.frame else { return };
+    // 選んだ時刻の絵を読んでいる間に押しても、前の絵の時刻にしない。
+    let now = if s.play { f.time } else { s.at };
     match action {
         Clip::Play => {
             s.play = !s.play;
@@ -77,17 +79,17 @@ fn clip_action(s: &mut State, action: Clip, sequence: bool) {
             };
         }
         Clip::Start => {
-            s.draft.start = Some(f.time);
+            s.draft.start = Some(now);
             s.draft.end = None;
         }
         Clip::End => {
             s.play = false;
-            s.draft.end = Some(f.time);
+            s.draft.end = Some(now);
         }
         Clip::Still => {
             s.play = false;
-            s.draft.start = Some(f.time);
-            s.draft.end = Some(f.time);
+            s.draft.start = Some(now);
+            s.draft.end = Some(now);
         }
     }
 }

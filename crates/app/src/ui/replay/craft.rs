@@ -7,6 +7,7 @@ pub(super) fn material(name: &str) -> Vec<u8> {
     match name {
         "夕景.psd" => samples::evening(false),
         "歩く.glb" => samples::rig_glb(false, true),
+        "人.glb" => samples::figure_glb(),
         "花.png" => samples::sheet(),
         "夕方の空.png" => evening_sky(),
         "壊れた夜.mov" => b"broken".to_vec(),

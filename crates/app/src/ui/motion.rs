@@ -4,6 +4,7 @@ use registry::Row;
 use theo_core::{Addr, Curve, Key as Point, Kind, Op, Time, Value, fields::lookup};
 pub(super) mod bands;
 mod path;
+pub(super) mod space;
 pub(super) use path::layer_point;
 mod beats;
 pub(super) mod fixed;
@@ -99,6 +100,35 @@ pub(super) fn fps(p: &Project) -> f64 {
 }
 pub(super) fn duration(p: &Project) -> f64 {
     p.stage_duration(p.selected_stage())
+}
+/// キー、コマ、火花、モデルの動き、時刻で変わる計算のどれかがある。
+pub(super) fn moves(p: &Project) -> bool {
+    if !p.motion_keys().is_empty()
+        || p.layers()
+            .iter()
+            .any(|l| drawing::animated_layer(l) || theo_core::sparks::enabled(l))
+        || p.items(Kind::Object)
+            .any(|i| matches!(theo_core::motion_mix::read(i), Ok(Some(_))))
+    {
+        return true;
+    }
+    if p.items(Kind::Wire).next().is_none() {
+        return false;
+    }
+    let end = duration(p);
+    let at = |t: f64| {
+        let mut cache = theo_core::Cache::default();
+        let f = theo_core::evaluate(p, p.selected_stage(), t.into(), &mut cache).ok()?;
+        Some(
+            f.values
+                .iter()
+                .filter(|(a, _)| a.0.0 != Kind::Node)
+                .map(|(a, r)| (a.clone(), r.value.clone()))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let first = at(0.);
+    [0.13, 0.37, 0.71].iter().any(|t| at(end * t) != first)
 }
 pub(super) fn seek(d: &mut Doc, time: f64) {
     d.editor.workspace().time = time.max(0.);
@@ -442,6 +472,14 @@ pub(super) fn record(d: &mut Doc, row: &Row, ops: Vec<Op>) -> Option<Vec<Op>> {
             .collect(),
     )
 }
+/// 今のコマに打ってあるキー。
+fn key_here(p: &Project, a: &Addr) -> Option<u64> {
+    let t = p.workspace.time;
+    p.keys(a)
+        .iter()
+        .find(|k| (key_time(p, k) - t).abs() < 0.5 / fps(p))
+        .map(|k| k.id)
+}
 fn diamond(d: &mut Doc, ui: &mut Ui, row: &Row) {
     if !row.field.key {
         return;
@@ -453,14 +491,16 @@ fn diamond(d: &mut Doc, ui: &mut Ui, row: &Row) {
     }
     let addresses = || row.ids.iter().map(|id| id.at(row.field.name));
     let on = addresses().all(|a| !p.keys(&a).is_empty());
-    let label = if on {
-        "今の値で固定して全キーを削除"
+    let here: Vec<_> = addresses().map(|a| key_here(p, &a)).collect();
+    let drop = here.iter().all(Option::is_some);
+    let label = if drop {
+        "キーを消す"
     } else {
-        "ここから記録"
+        "キーを足す"
     };
     let b = ui
         .add(
-            Button::new(RichText::new(if on { "◆" } else { "◇" }).color(if on {
+            Button::new(RichText::new(if drop { "◆" } else { "◇" }).color(if on {
                 RED
             } else {
                 DARK
@@ -472,24 +512,27 @@ fn diamond(d: &mut Doc, ui: &mut Ui, row: &Row) {
         WidgetInfo::labeled(
             Role::Button,
             true,
-            format!("{}を{}", row.field.label, label),
+            format!("{}の{}", row.field.label, label),
         )
     });
     #[cfg(feature = "replay")]
-    crate::ui::replay::mark(&format!("{}を{}", row.field.label, label), &b);
+    crate::ui::replay::mark(&format!("{}の{}", row.field.label, label), &b);
     if b.clicked() {
         let revision = p.revision;
         let mut started = Vec::new();
         let ops = addresses()
             .zip(&row.values)
-            .filter_map(|(a, v)| {
-                if on {
+            .zip(&here)
+            .filter_map(|((a, v), key)| match key {
+                // 最後の一つを消すと、見えている値のまま止まる。
+                Some(_) if drop && p.keys(&a).len() == 1 => {
                     Some(Op::Stop(a, p.workspace.time.into()))
-                } else if p.keys(&a).is_empty() {
+                }
+                Some(id) if drop => Some(Op::DropKey(*id)),
+                Some(_) => None,
+                None => {
                     started.push(a.clone());
                     Some(put(p, a, v.clone()))
-                } else {
-                    None
                 }
             })
             .collect();
@@ -499,19 +542,25 @@ fn diamond(d: &mut Doc, ui: &mut Ui, row: &Row) {
             return;
         }
         d.state.motion.open = true;
-        if !on {
+        if !drop {
             let m = &mut d.state.motion;
             m.retouch = None;
-            m.selected = started
-                .iter()
-                .flat_map(|a| p.keys(a))
-                .map(|k| k.id)
-                .collect();
+            m.selected = started.iter().filter_map(|a| key_here(p, a)).collect();
             m.reveal = started.into_iter().next();
             m.graph = 0;
         }
     }
     b.context_menu(|ui| {
+        if on && ui.button("この項目のキーをすべて消す").clicked() {
+            let t = d.editor.project().workspace.time;
+            d.apply_ops(
+                row.ids
+                    .iter()
+                    .map(|id| Op::Stop(id.at(row.field.name), t.into()))
+                    .collect(),
+            );
+            ui.close();
+        }
         nodes::drive(d, ui, row);
         if row.field.kind == Kind::Object && row.field.name == "position.y" {
             nodes::height(d, ui, row);

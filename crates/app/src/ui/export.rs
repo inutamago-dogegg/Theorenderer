@@ -115,10 +115,10 @@ impl Options {
     fn new(p: &Project) -> Self {
         Options {
             // 動きを付けた作品は、動画から始める。
-            kind: if p.motion_keys().is_empty() && !p.layers().iter().any(drawing::animated_layer) {
-                Kind::Still
-            } else {
+            kind: if motion::moves(p) {
                 Kind::Movie
+            } else {
+                Kind::Still
             },
             start: 0.,
             end: motion::duration(p),
