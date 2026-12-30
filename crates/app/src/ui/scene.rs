@@ -1100,9 +1100,6 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                 ui.label("物を選ぶ");
                 return;
             }
-            if ids.iter().all(|id| id.0 == Kind::Object) {
-                pivot::switch(d, ui, &roots(d));
-            }
             if let [id] = ids.as_slice() {
                 ui.horizontal_wrapped(|ui| {
                     let mut title = name(d.displayed().item(*id).unwrap()).to_owned();
@@ -1164,6 +1161,7 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                         .all(|&id| registry::applies(d.displayed(), id, r.field.name))
                 });
                 d.object_fields(ui, &rows, &REG);
+                pivot::switch(d, ui, &roots(d));
                 if let [id] = ids.as_slice() {
                     ui.scope(|ui| motion::panel(d, ui, *id));
                 }
@@ -4454,6 +4452,56 @@ mod tests {
 
     fn show(h: &mut Screen, label: &str, width: f32) {
         reveal(h, label, Rect::from_min_size(Pos2::ZERO, vec2(width, 720.)));
+    }
+
+    #[test]
+    fn a_see_through_color_from_an_older_work_keeps_its_look_and_reads_as_percent() {
+        let _guard = scene_gpu_guard();
+        let mut h = sphere(1280.);
+        let ball = Obj(Kind::Object, 1);
+        let color = |s: &Studio| {
+            let p = s.doc.as_ref().unwrap().editor.project();
+            let material = p
+                .items(Kind::Binding)
+                .find(|b| b.link("object") == Some(ball))
+                .and_then(|b| b.link("material"))
+                .unwrap();
+            match p.read_value(&material.at("color")) {
+                Ok(Value::Color(c)) => (material, c),
+                v => panic!("{v:?}"),
+            }
+        };
+        let (material, solid) = color(h.state());
+        let old = [solid[0], solid[1], solid[2], 0.255];
+        h.state_mut()
+            .doc
+            .as_mut()
+            .unwrap()
+            .apply_ops(vec![Op::Set(material.at("color"), Value::Color(old))]);
+        let before = output(h.state());
+        h.step();
+        h.get_by_label("配置").click();
+        h.step();
+        show(&mut h, "共通の中心", 1280.);
+        assert_eq!(color(h.state()).1, old);
+        assert!(before == output(h.state()));
+        // 名前と位置が先に並び、回す中心の選び方は後に来る。
+        assert!(
+            h.get_by_label("物の名前").rect().bottom() < h.get_by_label("共通の中心").rect().top()
+        );
+        let field = h.get_by_role_and_label(accesskit::Role::SpinButton, "色の不透明度");
+        assert_eq!(field.value().as_deref(), Some("26%"));
+        field.click();
+        h.step();
+        h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        h.step();
+        h.event(Event::Text("50".into()));
+        h.step();
+        h.key_press(Key::Enter);
+        h.step();
+        assert_eq!(color(h.state()).1, [solid[0], solid[1], solid[2], 0.5]);
+        assert!(before != output(h.state()));
+        super::super::tests::drain(&h);
     }
 
     #[test]
