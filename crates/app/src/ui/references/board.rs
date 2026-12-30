@@ -184,9 +184,12 @@ pub(super) fn show(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui, below: boo
         .response
         .on_hover_text("ドラッグで囲む　クリックで色を拾う　ホイールで拡大　右ドラッグで移動");
         ui.separator();
-        let _words = crate::ui::widgets::switch(ui, &mut s.writing, "メモを書く");
+        let words = crate::ui::widgets::switch(ui, &mut s.writing, "メモを書く");
+        if words.clicked() {
+            s.begin_words = s.writing;
+        }
         #[cfg(feature = "replay")]
-        replay::mark("メモを書く", &_words);
+        replay::mark("メモを書く", &words);
         if !s.writing {
             s.cancel_composition();
         }

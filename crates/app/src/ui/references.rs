@@ -74,8 +74,10 @@ pub(super) fn register(r: &mut Registry) {
             });
         };
     }
-    action!("words", "メモを書く", |s: &mut State| s.writing =
-        !s.writing);
+    action!("words", "メモを書く", |s: &mut State| {
+        s.writing = !s.writing;
+        s.begin_words = s.writing;
+    });
     action!("box", "四角で囲む", |s: &mut State| s.free = false);
     action!("free", "自由に囲む", |s: &mut State| s.free = true);
     action!("original", "元の絵", |s: &mut State| s.study.view(0));
@@ -430,6 +432,8 @@ pub(super) struct State {
     link: Option<KeyId>,
     free: bool,
     writing: bool,
+    /// メモの欄を開いた時、そのまま書き始められるようにする。
+    begin_words: bool,
     zoom: f32,
     pan: Vec2,
     compare: usize,
@@ -971,6 +975,9 @@ fn notes(d: &mut Doc, s: &mut State, i: &Item, ui: &mut Ui) {
                         .desired_width(f32::INFINITY)
                         .hint_text("言葉（任意）"),
                 );
+                if std::mem::take(&mut s.begin_words) {
+                    field.request_focus();
+                }
                 #[cfg(feature = "replay")]
                 crate::ui::replay::field("資料の言葉", &field, &s.draft.memo);
                 if field.has_focus() || field.lost_focus() {
