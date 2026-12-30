@@ -64,7 +64,7 @@ enum Step {
     Tap(&'static str),
     Slide(&'static str, f32),
     /// 名前の無い所を、窓の中の位置で押して引く。
-    Point(Pos2, Pos2),
+    Point(Pos2, Pos2, PointerButton),
     /// 右クリックで一覧を開く。
     Right(&'static str),
     Bring(&'static str),
@@ -626,8 +626,8 @@ impl Run {
                 // 押した後の並びが落ち着くまで待つ。
                 self.queue.extend([vec![], vec![], vec![]]);
             }
-            Point(a, b) => {
-                self.drag(a, b, PointerButton::Primary);
+            Point(a, b, button) => {
+                self.drag(a, b, button);
                 self.queue.extend([vec![], vec![], vec![]]);
             }
             Bring(name) => {

@@ -141,7 +141,12 @@ fn vector(id: Obj, keys: [&str; 3], v: Vec3) -> Vec<Op> {
 fn camera(id: Obj, s: Obj) -> Item {
     Item::new(id, Some(s))
         .with("name", Value::Text("カメラ".into()))
-        .with("position.z", Value::Number(6.))
+        // 真正面では箱も床も厚みが見えない。斜め上から置いた物を見る。
+        .with("position.x", Value::Number(3.32))
+        .with("position.y", Value::Number(1.55))
+        .with("position.z", Value::Number(4.75))
+        .with("rotation.x", Value::Number(-15.))
+        .with("rotation.y", Value::Number(35.))
 }
 fn insert(d: &mut Doc, item: Item, replace: Option<Obj>) {
     insert_with(d, item, replace, vec![], false)
@@ -178,7 +183,10 @@ fn primitive(d: &mut Doc, label: &str, shape: &str, replace: Option<Obj>) {
         .with("shape", Value::Choice(shape.into()));
     // カメラと同じ高さの平面は、真横から見えて消える。ほかの形の底へ敷く。
     if shape == "plane" && replace.is_none() {
-        item = item.with("position.y", Value::Number(-0.5));
+        item = item
+            .with("position.y", Value::Number(-0.5))
+            .with("scale.x", Value::Number(8.))
+            .with("scale.z", Value::Number(8.));
     }
     insert_with(d, item, replace, vec![], true);
 }
@@ -405,6 +413,23 @@ fn insert_with(
                 pic.cam.transform_point3(Vec3::NEG_Z * 6.)
             }
         });
+        // 前に置いた物の中へ埋もれないよう、空いた所まで横へずらす。
+        if basic_shape && !item.values.contains_key("position.y") {
+            let mut cache = Default::default();
+            if let Ok(f) = theo_core::evaluate(p, s, p.workspace.time.into(), &mut cache) {
+                let taken: Vec<_> = p
+                    .items(Kind::Object)
+                    .filter(|i| {
+                        i.stage == Some(s)
+                            && i.values.get("shape") != Some(&Value::Choice("plane".into()))
+                    })
+                    .map(|i| world(f, i.id).w_axis.truncate())
+                    .collect();
+                while taken.iter().any(|x| x.distance(at) < 1.) {
+                    at.x += 1.3;
+                }
+            }
+        }
         if let Some(up) = selected(d).last().and_then(|&child| parent(p, child))
             && !item.values.contains_key("parent")
         {
@@ -417,7 +442,7 @@ fn insert_with(
         for (k, x) in POS.into_iter().zip(at.to_array()) {
             item.values
                 .entry(k.into())
-                .or_insert(Value::Number(x as f64));
+                .or_insert(Value::Number((x as f64 * 100.).round() / 100.));
         }
     }
     if matches!(item.values.get("part"),Some(Value::Text(part)) if part=="空へ続く階段") {
@@ -789,6 +814,8 @@ pub struct State {
     pub(super) reveal: Option<&'static str>,
     pub(super) sections: std::collections::BTreeSet<String>,
     panel: usize,
+    /// 設定の欄を最後に出した時に選んでいた物。
+    shown: Vec<Obj>,
     pub(super) previous: Vec<Obj>,
     // 新しい3Dの層と、筆に戻る先。切り抜きの土台とは限らない。
     pub(super) resume_drawing: Option<(u64, u64)>,
@@ -1017,6 +1044,22 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
         d.cancel_preview();
     }
     let ids = selected(d);
+    // カメラと光は、選んだ時にそれぞれの欄を出す。
+    if d.state.scene.shown != ids {
+        match ids[..] {
+            [Obj(Kind::Camera, _)] => d.state.scene.panel = 3,
+            [Obj(Kind::Light, _)] => d.state.scene.panel = 2,
+            _ if matches!(
+                d.state.scene.shown[..],
+                [Obj(Kind::Camera | Kind::Light, _)]
+            ) && !ids.is_empty() =>
+            {
+                d.state.scene.panel = 0
+            }
+            _ => {}
+        }
+        d.state.scene.shown.clone_from(&ids);
+    }
     if d.state.scene.panel > 1 || !ids.iter().any(|id| d.state.scene.highlight.contains(id)) {
         d.state.scene.highlight.clear();
     }
@@ -1550,7 +1593,9 @@ pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
         return;
     }
     if d.state.scene.side {
-        out.run("視点を戻す", "reset view", reset_view);
+        for (label, run) in VIEW {
+            out.run(label, "reset view align camera 構図", run);
+        }
         out.run("完成画面で効果を見る", "effects", |d| {
             set_view(d, false)
         });
@@ -2111,6 +2156,35 @@ pub(super) fn set_view(d: &mut Doc, side: bool) {
         d.state.scene.last = None;
     }
 }
+type Run = fn(&mut Doc);
+const VIEW: [(&str, Run); 2] = [
+    ("視点を戻す", reset_view),
+    ("カメラをこの視点に合わせる", frame_view),
+];
+fn frame_view(d: &mut Doc) {
+    let p = d.displayed();
+    let stage = p.selected_stage();
+    let (Some(view), Some(cam)) = (
+        d.state.scene.orbit,
+        p.item(stage).ok().and_then(|s| s.link("camera")),
+    ) else {
+        return;
+    };
+    let mut cache = Default::default();
+    let Ok(f) = theo_core::evaluate(p, stage, p.workspace.time.into(), &mut cache) else {
+        return;
+    };
+    let up = parent(p, cam).map_or(Mat4::IDENTITY, |id| world(f, id).inverse());
+    let Some(ops) = super::motion::transform(d, local_ops(cam, up * view)) else {
+        return;
+    };
+    let revision = d.editor.project().revision;
+    d.apply_ops(ops);
+    if d.editor.project().revision != revision {
+        d.state.scene.orbit = None;
+        d.state.scene.last = None;
+    }
+}
 fn reset_view(d: &mut Doc) {
     d.state.scene.orbit = None;
     d.state.scene.last = None;
@@ -2126,8 +2200,15 @@ pub(super) fn toolbar(d: &mut Doc, ui: &mut Ui) {
         super::motion::play(d);
     }
 
-    if d.state.scene.side && ui.button("視点を戻す").clicked() {
-        reset_view(d);
+    if d.state.scene.side && d.state.scene.orbit.is_some() {
+        for (label, run) in VIEW {
+            let button = ui.button(label);
+            #[cfg(feature = "replay")]
+            super::replay::mark(label, &button);
+            if button.clicked() {
+                run(d);
+            }
+        }
     }
     if !d.state.groups.is_empty() && ui.button("グループの外へ").clicked() {
         escape(d)
@@ -2178,8 +2259,10 @@ fn draw_image(d: &mut Doc, ui: &mut Ui, keys: bool) {
     let thumb = size * (area.width() * 0.24 / size.x).min(area.height() * 0.25 / size.y);
     let small = Rect::from_min_size(area.max - thumb - Vec2::splat(9.), thumb);
     let show_small = side
-        || d.state.scene.panel == 3
-        || (d.state.scene.panel == 0 && selected(d).iter().any(|id| id.0 == Kind::Camera));
+        || (d.state.scene.orbit.is_some()
+            && (d.state.scene.panel == 3
+                || (d.state.scene.panel == 0
+                    && selected(d).iter().any(|id| id.0 == Kind::Camera))));
     if let Err(e) = d.state.scene.refresh(
         &p,
         f,
@@ -2389,7 +2472,7 @@ fn interact(
                 / r.height();
             target += shift;
             work.w_axis += shift.extend(0.)
-        } else if mods.alt && resp.dragged() {
+        } else if (mods.alt && resp.dragged()) || resp.dragged_by(PointerButton::Secondary) {
             let rot = Mat4::from_rotation_y(-delta.x * 0.01)
                 * Mat4::from_axis_angle(cam.x_axis.truncate(), -delta.y * 0.01);
             work = Mat4::from_translation(focus) * rot * Mat4::from_translation(-focus) * cam;
@@ -2420,7 +2503,17 @@ fn interact(
         }
         d.apply_ops(ops)
     }
-    let show_handles = side || d.state.scene.panel != 4 || resp.hovered() || resp.dragged();
+    // 撮っているカメラの取っ手は、そのカメラの目の前に重なるので出さない。
+    let filming = d
+        .displayed()
+        .item(f.stage)
+        .ok()
+        .and_then(|s| s.link("camera"));
+    let through = ids.len() == 1
+        && ids.first().copied() == filming
+        && (!side || d.state.scene.orbit.is_none());
+    let show_handles =
+        !through && (side || d.state.scene.panel != 4 || resp.hovered() || resp.dragged());
     let ask = &d.state.compare.ask;
     if ask.open && ask.whole {
         compare::ask_frame(ui.painter(), r);
@@ -2510,6 +2603,15 @@ fn interact(
         if hit.is_none() && !skip.is_empty() {
             skip.clear();
             hit = scene.pick(uv.x, uv.y)
+        }
+        // 広い床は、選んでから動かす。手前の物をつかみ損ねても一緒に動かない。
+        if resp.drag_started() && mask == 0 {
+            hit = hit.filter(|&id| {
+                ids.contains(&resolve(d, id))
+                    || d.displayed().item(id).is_ok_and(|i| {
+                        i.values.get("shape") != Some(&Value::Choice("plane".into()))
+                    })
+            });
         }
         if let Some(id) = hit {
             let root = resolve(d, id);
@@ -2677,6 +2779,13 @@ mod tests {
         primitive(&mut d, "球", "sphere", None);
         assert_ne!(selected(&d)[0], first);
         look::set(&mut d, &[first], "visible", Value::Bool(false));
+        // 続けて置いた球は横に並ぶ。同じ所へ戻して見比べる。
+        let next = selected(&d)[0];
+        assert_eq!(
+            d.displayed().read_value(&next.at("position.x")),
+            Ok(Value::Number(1.3))
+        );
+        d.apply_ops(vec![Op::Set(next.at("position.x"), Value::Number(0.))]);
         assert_eq!(r.frame(d.displayed(), 0.).unwrap(), white);
 
         for (bg, range) in [
@@ -4073,6 +4182,53 @@ mod tests {
             before == output(h.state()),
             "作業視点または移動の取り消しで出力が変わった"
         );
+        // 右ドラッグで回り込み、決めた構図をそのまま撮影用のカメラへ写す。
+        let turned = |h: &Harness<Studio>| {
+            let d = h.state().doc.as_ref().unwrap();
+            d.state.scene.orbit
+        };
+        let near = turned(&h);
+        let at = h.state().doc.as_ref().unwrap().rect.center() - vec2(180., 90.);
+        for (to, pressed) in [
+            (at, true),
+            (at + vec2(70., 30.), true),
+            (at + vec2(70., 30.), false),
+        ] {
+            h.hover_at(to);
+            h.event(Event::PointerButton {
+                pos: to,
+                button: PointerButton::Secondary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+            h.step();
+        }
+        let view = turned(&h).unwrap();
+        assert_ne!(Some(view), near);
+        let revision = h.state().doc.as_ref().unwrap().displayed().revision;
+        h.get_by_label("カメラをこの視点に合わせる").click();
+        h.step();
+        assert_eq!(turned(&h), None);
+        wait(&mut h, |s| {
+            let d = s.doc.as_ref().unwrap();
+            d.displayed().revision != revision
+                && d.state
+                    .scene
+                    .picture
+                    .as_ref()
+                    .is_some_and(|pic| pic.cam.abs_diff_eq(view, 1e-3) && pic.work == pic.cam)
+        });
+        assert!(h.query_by_label("視点を戻す").is_none());
+        // 自動記録中に決めた構図は、撮影用のカメラの動きになる。
+        let d = h.state_mut().doc.as_mut().unwrap();
+        d.editor.workspace().time = 1.;
+        d.state.motion.auto = true;
+        d.state.scene.orbit = Some(Mat4::from_translation(Vec3::X) * view);
+        frame_view(d);
+        let p = d.displayed();
+        let cam = p.item(p.selected_stage()).unwrap().link("camera").unwrap();
+        assert_eq!(p.keys(&cam.at("position.x")).len(), 2);
+        d.state.motion.auto = false;
         h.get_by_label("完成画面").click();
         h.step();
         wait(&mut h, |s| !s.doc.as_ref().unwrap().state.scene.side);

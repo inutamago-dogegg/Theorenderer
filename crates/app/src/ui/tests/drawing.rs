@@ -1146,7 +1146,17 @@ fn drawing_title_cancel_undo_and_leave() {
     };
     stroke(&mut h);
     type_title(&mut h);
+    // 打ったばかりの題字は、Escで抜けても作品に残り、一度で取り消せる。
     key(&mut h, Key::Escape);
+    assert!(
+        doc(&h)
+            .editor
+            .project()
+            .layers()
+            .iter()
+            .any(|l| l.values.get("text") == Some(&Value::Text("夕凪".into())))
+    );
+    ctrl(&mut h, Key::Z);
     assert_eq!(doc(&h).editor.project().layers().len(), 1);
     ctrl(&mut h, Key::Z);
     assert_eq!(doc(&h).editor.project().layers()[0].pixel(160, 100)[3], 0);
@@ -2168,7 +2178,17 @@ fn moving_cloth_draw_erase_undo_reopen_and_export() {
     assert_eq!(obj.values.get("useMorph"), Some(&Value::Bool(true)));
     let id = obj.id;
     let camera = p.item(p.selected_stage()).unwrap().link("camera").unwrap();
-    d.apply_ops(vec![Op::Set(camera.at("position.z"), Value::Number(3.))]);
+    d.apply_ops(
+        [
+            ("position.x", 0.),
+            ("position.y", 0.),
+            ("position.z", 3.),
+            ("rotation.x", 0.),
+            ("rotation.y", 0.),
+        ]
+        .map(|(key, x)| Op::Set(camera.at(key), Value::Number(x)))
+        .to_vec(),
+    );
     d.editor.workspace().brush.color = [220, 42, 24];
     d.editor.workspace().brush.diameter = 4.;
     d.select([id]);

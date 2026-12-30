@@ -19,7 +19,7 @@ pub struct State {
     fixed: fixed::State,
     bands: bands::State,
     pub open: bool,
-    auto: bool,
+    pub(super) auto: bool,
     #[cfg(test)]
     pub(super) beat_label: Option<Pos2>,
     #[cfg(test)]
@@ -443,11 +443,24 @@ fn put(p: &Project, a: Addr, mut v: Value) -> Op {
     k.value = v;
     Op::PutKey(k)
 }
+/// 途中のコマで変えた値を記録する。初めての記録なら、変える前の値も先頭に残す。
+/// 今のコマだけに置くと、全体が新しい値のまま動かない。
+fn puts(p: &Project, a: Addr, v: Value) -> Vec<Op> {
+    let mut ops = vec![];
+    if p.keys(&a).is_empty()
+        && p.workspace.time >= 0.5 / fps(p)
+        && let Ok(old) = p.read_value(&a)
+    {
+        ops.push(Op::PutKey(Point::new(0, a.clone(), Time::from(0.), old)));
+    }
+    ops.push(put(p, a, v));
+    ops
+}
 pub(super) fn opacity(d: &mut Doc, v: u8) {
     let p = d.editor.project();
     let a = p.layers()[d.selected_index()].uid().at("opacity");
     if d.state.motion.auto || !p.keys(&a).is_empty() {
-        d.apply_ops(vec![put(p, a, Value::Number(v.into()))])
+        d.apply_ops(puts(p, a, Value::Number(v.into())))
     } else {
         d.edit(Edit::Opacity(v))
     }
@@ -460,14 +473,18 @@ pub(super) fn record(d: &mut Doc, row: &Row, ops: Vec<Op>) -> Option<Vec<Op>> {
     Some(
         ops.into_iter()
             .zip(&row.values)
-            .filter_map(|(op, old)| {
+            .flat_map(|(op, old)| {
                 if let Op::Set(a, v) = &op
                     && row.field.key
                     && (d.state.motion.auto || !p.keys(a).is_empty())
                 {
-                    return (v != old).then(|| put(p, a.clone(), v.clone()));
+                    return if v == old {
+                        vec![]
+                    } else {
+                        puts(p, a.clone(), v.clone())
+                    };
                 }
-                Some(op)
+                vec![op]
             })
             .collect(),
     )
@@ -1075,7 +1092,7 @@ pub(super) fn toggle_visibility(d: &mut Doc, id: u64) -> bool {
     }
     let Ok(l) = p.layer(a.0) else { return false };
     let v = !visible(p, id, l.visible);
-    d.apply_ops(vec![put(p, a, Value::Bool(v))]);
+    d.apply_ops(puts(p, a, Value::Bool(v)));
     true
 }
 
@@ -1117,7 +1134,7 @@ pub(super) fn edit_values(d: &mut Doc, ops: Vec<Op>, auto: bool) -> Option<Vec<O
                 }
             }
         } else if (auto || !p.keys(&a).is_empty()) && lookup(&a).is_ok_and(|f| f.key) {
-            result.push(put(p, a, value));
+            result.extend(puts(p, a, value));
         } else {
             result.push(Op::Set(a, value));
         }

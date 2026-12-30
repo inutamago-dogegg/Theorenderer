@@ -1322,8 +1322,10 @@ impl Doc {
                 }
             }
             state.settings = Some(settings);
-            let cancel = ui.input(|i| i.key_pressed(Key::Escape));
-            if !cancel
+            let leave = ui.input(|i| i.key_pressed(Key::Escape));
+            // 新しく打った字は、Escで抜けても残す。要らなければ一度で取り消せる。
+            let cancel = leave && (state.pending.is_none() || draft.is_empty());
+            if !leave
                 && (mode == "文字" || arranging)
                 && (state.pending.is_some() || layer.id == id)
                 && (output.response.has_focus()
