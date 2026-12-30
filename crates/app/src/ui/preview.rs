@@ -234,6 +234,22 @@ fn reduce<'a>(
     ColorImage::new([dw, dh], pixels)
 }
 
+/// 小さな絵を、作品の中で置いた位置、角度、大きさに写す。
+fn place(from: &ColorImage, dims: (u32, u32), pose: theo_core::drawing::Pose) -> ColorImage {
+    let [w, h] = from.resolution();
+    let unit = [dims.0 as f64 / w as f64, dims.1 as f64 / h as f64];
+    let mut out = ColorImage::filled(from.resolution(), Color32::TRANSPARENT);
+    for y in 0..h {
+        for x in 0..w {
+            let [u, v] = pose.local([(x as f64 + 0.5) * unit[0], (y as f64 + 0.5) * unit[1]]);
+            let (u, v) = ((u / unit[0]).floor(), (v / unit[1]).floor());
+            if u >= 0. && v >= 0. && u < w as f64 && v < h as f64 {
+                out[(x, y)] = from[(u as usize, v as usize)];
+            }
+        }
+    }
+    out
+}
 // Only compare tile identities after an edit. The worker shares immutable tile data.
 #[derive(Default)]
 pub(super) struct LayerImages {
@@ -282,12 +298,17 @@ impl LayerImages {
                 layer.content,
                 theo_core::Content::Image | theo_core::Content::Text
             );
+            // 動かした絵は、置いた所に描く。
+            let pose = (!placed && !layer.is_gradient() && theo_core::drawing::moving(layer))
+                .then(|| theo_core::drawing::pose(p, layer, None));
             let unchanged = if layer.is_gradient()
                 || placed
+                || pose.is_some()
+                || self.vectors.contains_key(&layer.id)
                 || matches!(&layer.content, theo_core::Content::Vector(_))
                 || layer.dot_size(p.size()).is_some()
             {
-                let stamp = if layer.is_gradient() || placed {
+                let mut stamp = if layer.is_gradient() || placed {
                     format!("{:?}", layer.values).into_bytes()
                 } else if let theo_core::Content::Vector(lines) = &layer.content {
                     theo_core::drawing::stamp(lines)
@@ -299,6 +320,10 @@ impl LayerImages {
                     )
                     .into_bytes()
                 };
+                if let Some(pose) = pose {
+                    let at = [[0., 0.], [1000., 0.], [0., 1000.]].map(|v| pose.screen(v));
+                    stamp.extend(format!("{at:?}").bytes());
+                }
                 let same = self.vectors.get(&layer.id) == Some(&stamp);
                 if !same {
                     self.vectors.insert(layer.id, stamp);
@@ -333,6 +358,10 @@ impl LayerImages {
                             .map(|pixels| shrink(&pixels, size))
                     })
                     .unwrap_or_else(|| reduce(dims, false, 0, size, [(&layer, 255)]));
+                let image = match pose {
+                    Some(pose) => place(&image, dims, pose),
+                    None => image,
+                };
                 let _ = tx.send((layer.id, image));
                 ctx.request_repaint();
             });

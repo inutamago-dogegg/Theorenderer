@@ -191,6 +191,9 @@ async function run(root,env,feature){
    ['drawing-23-sunset','drawing-24-reeds','drawing-28-leaves','drawing-31-bank','drawing-34-birds','drawing-36-ripples']));
  }
  if(feature==='motion') console.log(fs.readFileSync(path.join(root,'motion-pace'),'utf8'));
+ // 台本を渡した時は、その台本が撮る写真を確かめる。
+ const steps=feature==='piece'&&process.env.REPLAY_STEPS;
+ if(steps) required.splice(0,required.length,...[...fs.readFileSync(steps,'utf8').matchAll(/^撮る (.+?)\r?$/gm)].map(m=>'piece-'+m[1]));
  for(const shot of required){
   if(!fs.existsSync(path.join(root,shot+'.png'))) throw Error('missing '+shot);
  }
