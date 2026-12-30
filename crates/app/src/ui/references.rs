@@ -915,7 +915,7 @@ fn detail(d: &mut Doc, s: &mut State, ui: &mut Ui) {
         return;
     }
     if net::showing(s) {
-        net::grid(d, s, ui);
+        net::grid(s, ui);
         return;
     }
     if s.reading.as_mut().is_some_and(|r| !r.visible(ui)) {
@@ -1771,7 +1771,7 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
     }
     found |= shared(d, s, ui, &shown, &mut above);
     // 広い所に並べている間は、左にも同じ物を並べない。
-    found |= expanded && net::showing(s) || net::rows(d, s, ui, &above);
+    found |= expanded && net::showing(s) || net::rows(s, ui, &above);
     if !found
         && s.shelf
             .as_ref()

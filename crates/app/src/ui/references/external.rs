@@ -319,7 +319,7 @@ impl Reading {
     pub(super) fn link(&self) -> Option<&Link> {
         self.entry.link.as_ref()
     }
-    /// 「資料に残す」を押した時はtrue。
+    /// 「この作品でも使う」を押した時はtrue。
     pub(super) fn show(&mut self, ui: &mut Ui, cover: Option<TextureHandle>) -> bool {
         let mut used = false;
         if self.opening.as_ref().is_some_and(|j| j.is_finished()) {
@@ -355,7 +355,7 @@ impl Reading {
                     }
                     ui.label(&link.caption);
                     ui.horizontal_wrapped(|ui| {
-                        used = ui.button("資料に残す").clicked();
+                        used = ui.button(net::USE).clicked();
                         research::open(ui, &link.url, "ページを開く");
                     });
                 }

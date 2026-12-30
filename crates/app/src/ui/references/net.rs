@@ -19,6 +19,8 @@ use theocore::{
 /// 絵の番地、元のページ、大きさの上限から、拡張子と中身を返す。
 pub(in crate::ui) type Fetch =
     Arc<dyn Fn(&str, Option<&str>, usize) -> Option<(String, Vec<u8>)> + Send + Sync>;
+/// 読んだ絵か、読めなかった時刻。
+type Read = Result<TextureHandle, Instant>;
 type Picture = thread::JoinHandle<Option<ColorImage>>;
 
 const SMALL: u32 = 176;
@@ -29,15 +31,27 @@ const LARGE: u32 = 1600;
 const AT_ONCE: usize = 4;
 /// 読めなかった絵を、もう一度読むまで。
 const AGAIN: Duration = Duration::from_secs(60);
+/// 読んだ絵を持っておく量。超えたら、長く見ていない絵から手放す。
+const ROOM: usize = 256 * 1024 * 1024;
 /// 使わない間も、AIとの接続を残しておく長さ。
 const IDLE: Duration = Duration::from_secs(600);
 /// Openverseの利用規約(第4条)で求められている表示。
 const CREDIT: &str = "絵の検索にOpenverseを使用。Openverseによる推奨や保証はない";
+/// 棚にはあり、この作品の資料にはまだ無い物を足すボタン。
+pub(super) const USE: &str = "この作品でも使う";
 /// 前に探した物を残しておく数。
 const PAST: usize = 30;
 
+/// 試験は外へつながない。本物の窓での確かめだけ、REPLAY_NET=1でつなぐ。
+fn outside() -> bool {
+    #[cfg(any(test, feature = "replay"))]
+    let on = !cfg!(test) && std::env::var_os("REPLAY_NET").is_some();
+    #[cfg(not(any(test, feature = "replay")))]
+    let on = true;
+    on
+}
 fn fetch(url: &str, page: Option<&str>, limit: usize) -> Option<(String, Vec<u8>)> {
-    if cfg!(any(test, feature = "replay")) {
+    if !outside() {
         return None;
     }
     let (ext, bytes) = references::picture(url, page, limit, &|| false).ok()?;
@@ -239,7 +253,8 @@ pub(super) struct Net {
     history: Option<Vec<Value>>,
     /// 押して見ている一件。
     view: Option<Candidate>,
-    pictures: BTreeMap<(String, u32), Result<TextureHandle, Instant>>,
+    /// 絵と、最後に使った時刻。
+    pictures: BTreeMap<(String, u32), (Read, Instant)>,
     loading: Vec<((String, u32), Picture)>,
     keeping: Option<(String, thread::JoinHandle<std::io::Result<String>>)>,
     /// 棚に入れた後、作品へ足している一件の、番地と棚での番号。
@@ -266,20 +281,15 @@ impl Drop for Net {
 impl Net {
     fn connect(&mut self) -> Seeker {
         self.used = Some(Instant::now());
-        #[cfg(any(test, feature = "replay"))]
         let new = || {
             #[cfg(test)]
-            let provider = self.fake.clone();
-            #[cfg(not(test))]
-            let provider: Option<Arc<dyn assist::Provider>> = None;
-            Seeker::new(
-                provider.unwrap_or_else(|| Arc::new(assist::Script::default())),
-                vec![],
-            )
-        };
-        // 作画の依頼が残す会話と混ざらない名前にする。ここで消すのは探した会話だけ。
-        #[cfg(not(any(test, feature = "replay")))]
-        let new = || {
+            if let Some(provider) = self.fake.clone() {
+                return Seeker::new(provider, vec![]);
+            }
+            if !outside() {
+                return Seeker::new(Arc::new(assist::Script::default()), vec![]);
+            }
+            // 作画の依頼が残す会話と混ざらない名前にする。ここで消すのは探した会話だけ。
             Seeker::codex(assist::Settings::new(
                 "theorenderer-references".into(),
                 std::env::temp_dir(),
@@ -331,7 +341,7 @@ impl Net {
         let seeker = self.connect();
         self.stop();
         let past = self.results.past.clone();
-        let net = !cfg!(any(test, feature = "replay"));
+        let net = outside();
         self.begin(Find::start(&seeker, text, past, net));
     }
     fn like(&mut self, c: &Candidate) -> String {
@@ -356,7 +366,7 @@ impl Net {
             }),
         };
         let seeker = self.connect();
-        let net = !cfg!(any(test, feature = "replay"));
+        let net = outside();
         self.begin(Find::like(&seeker, &text, &url, like, net));
         text
     }
@@ -400,7 +410,8 @@ impl Net {
                     || Err(Instant::now()),
                     |p| Ok(ctx.load_texture("ネットの絵", p, TextureOptions::LINEAR)),
                 );
-                self.pictures.insert(key, picture);
+                self.pictures.insert(key, (picture, Instant::now()));
+                self.release(ROOM);
                 ctx.request_repaint();
             } else {
                 self.loading.push((key, job));
@@ -426,12 +437,32 @@ impl Net {
         }
         kept
     }
+    /// 今出している絵は残す。手放した絵は、また見る時に読み直す。
+    fn release(&mut self, room: usize) {
+        let mut list: Vec<_> = self
+            .pictures
+            .iter()
+            .filter_map(|(key, (p, used))| Some((*used, p.as_ref().ok()?.byte_size(), key.clone())))
+            .collect();
+        let mut total: usize = list.iter().map(|p| p.1).sum();
+        list.sort();
+        for (used, size, key) in list {
+            if total <= room || used.elapsed() < Duration::from_secs(2) {
+                break;
+            }
+            self.pictures.remove(&key);
+            total -= size;
+        }
+    }
     /// 読めた絵を返す。まだなら読み始める。
     fn picture(&mut self, url: &str, page: &str, side: u32) -> Option<TextureHandle> {
         let key = (url.to_owned(), side);
-        match self.pictures.get(&key) {
-            Some(Ok(texture)) => return Some(texture.clone()),
-            Some(Err(at)) if at.elapsed() < AGAIN => return None,
+        match self.pictures.get_mut(&key) {
+            Some((Ok(texture), used)) => {
+                *used = Instant::now();
+                return Some(texture.clone());
+            }
+            Some((Err(at), _)) if at.elapsed() < AGAIN => return None,
             _ => (),
         }
         if self.loading.iter().any(|(k, _)| *k == key)
@@ -456,7 +487,10 @@ impl Net {
     fn sized(&mut self, url: Option<&str>, page: &str, side: u32) -> Option<thumbnails::Cover> {
         let url = url.filter(|u| u.starts_with("https://"))?;
         let ready = self.picture(url, page, side);
-        let failed = matches!(self.pictures.get(&(url.to_owned(), side)), Some(Err(_)));
+        let failed = matches!(
+            self.pictures.get(&(url.to_owned(), side)),
+            Some((Err(_), _))
+        );
         (!failed).then_some(ready)
     }
     /// 見ている一件の絵。大きい絵が届くまでは、一覧の絵を出す。
@@ -469,7 +503,7 @@ impl Net {
         self.picture(url, page, LARGE)
             .or_else(|| {
                 let middle = self.pictures.get(&(url.to_owned(), MIDDLE))?;
-                middle.as_ref().ok().cloned()
+                middle.0.as_ref().ok().cloned()
             })
             .or_else(|| self.picture(url, page, SMALL))
     }
@@ -638,11 +672,11 @@ fn in_work(p: &Project) -> BTreeSet<String> {
         .filter_map(|i| storage::clips::clip_id(p, i))
         .collect()
 }
-fn about(s: &State, c: &Candidate, here: &BTreeSet<String>) -> String {
-    match s.net.kept.get(&c.link.url) {
-        Some(id) if here.contains(id) => format!("資料にあります・{}", describe(c)),
-        Some(_) => format!("棚にあります・{}", describe(c)),
-        None => describe(c),
+fn about(s: &State, c: &Candidate) -> String {
+    if s.net.kept.contains_key(&c.link.url) {
+        format!("資料にあります・{}", describe(c))
+    } else {
+        describe(c)
     }
 }
 fn tip(hit: Response, c: &Candidate) -> Response {
@@ -654,7 +688,7 @@ fn tip(hit: Response, c: &Candidate) -> Response {
 }
 
 /// 手元の資料の下に続ける一覧。上に出ている物は、二つ目として出さない。
-pub(super) fn rows(d: &Doc, s: &mut State, ui: &mut Ui, above: &BTreeSet<String>) -> bool {
+pub(super) fn rows(s: &mut State, ui: &mut Ui, above: &BTreeSet<String>) -> bool {
     if !has_results(s) {
         return false;
     }
@@ -667,12 +701,11 @@ pub(super) fn rows(d: &Doc, s: &mut State, ui: &mut Ui, above: &BTreeSet<String>
         return true;
     }
     ui.strong("ネット");
-    let here = in_work(d.editor.project());
     for c in list {
         let url = c.link.url.as_str();
         let selected = s.net.view.as_ref().is_some_and(|v| v.link.url == url);
         let title = external::short(find::title(&c));
-        let about = about(s, &c, &here);
+        let about = about(s, &c);
         let width = ui.available_width();
         let next = Rect::from_min_size(
             ui.cursor().min,
@@ -700,10 +733,9 @@ pub(super) fn rows(d: &Doc, s: &mut State, ui: &mut Ui, above: &BTreeSet<String>
 }
 
 /// 見つかった物を、絵を見比べられる大きさで並べる。
-pub(super) fn grid(d: &Doc, s: &mut State, ui: &mut Ui) {
+pub(super) fn grid(s: &mut State, ui: &mut Ui) {
     const GAP: f32 = 8.;
     let list: Vec<Candidate> = s.net.results.order().into_iter().cloned().collect();
-    let here = in_work(d.editor.project());
     let output = ScrollArea::vertical()
         .id_salt(("net-grid", &s.net.results.id))
         .auto_shrink(false)
@@ -714,6 +746,8 @@ pub(super) fn grid(d: &Doc, s: &mut State, ui: &mut Ui) {
             let wide = ((room - GAP * (columns - 1.)) / columns).floor();
             let size = vec2(wide, (wide * 0.72).round() + 46.);
             let mut chosen = None;
+            #[cfg(feature = "replay")]
+            let mut number = 0;
             for line in list.chunks(columns as usize) {
                 ui.horizontal(|ui| {
                     for c in line {
@@ -722,8 +756,15 @@ pub(super) fn grid(d: &Doc, s: &mut State, ui: &mut Ui) {
                         let hit = ui.interact(rect, id, Sense::click());
                         let title = external::short(find::title(c));
                         hit.widget_info(|| WidgetInfo::labeled(Role::Button, true, &title));
+                        // 何が届くか分からない台本でも、何番目かで押せるようにする。
+                        #[cfg(feature = "replay")]
+                        {
+                            number += 1;
+                            let name = format!("見つかった物{number}");
+                            hit.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+                        }
                         if ui.is_rect_visible(rect) {
-                            let about = about(s, c, &here);
+                            let about = about(s, c);
                             cell(s, ui, rect, &hit, c, &title, &about);
                         }
                         if tip(hit, c).clicked() {
@@ -829,7 +870,11 @@ pub(super) fn card(d: &Doc, s: &mut State, ui: &mut Ui, wide: bool) {
         } else if ui
             .add_enabled(
                 !s.busy() && s.net.keeping.is_none(),
-                Button::new("資料に残す"),
+                Button::new(if kept.is_some() {
+                    USE
+                } else {
+                    "資料に残す"
+                }),
             )
             .clicked()
         {
@@ -888,6 +933,28 @@ pub(super) fn detail(d: &Doc, s: &mut State, ui: &mut Ui) {
     });
 }
 
+#[cfg(all(feature = "replay", not(test)))]
+impl State {
+    /// 探し終わるまではNone。終わったら、数と時間と画面の文を返す。
+    pub(in crate::ui) fn net_report(&self) -> Option<String> {
+        let net = &self.net;
+        if net.find.is_some() || !net.loading.is_empty() || net.results.text.is_empty() {
+            return None;
+        }
+        let problem = match &net.results.problem {
+            None => String::new(),
+            Some(Problem::Busy) => "混雑".into(),
+            Some(Problem::Ai(e)) => e.words(None).what,
+        };
+        let pictures = net.pictures.values().filter(|p| p.0.is_ok()).count();
+        Some(format!(
+            "{}件、合う物{}件、読めた絵{pictures}枚　{problem}",
+            net.results.order().len(),
+            net.results.fit.len(),
+        ))
+    }
+}
+
 #[cfg(test)]
 impl State {
     pub(in crate::ui) fn pose_net(&mut self, provider: Arc<dyn assist::Provider>, fetch: Fetch) {
@@ -914,5 +981,33 @@ impl State {
     pub(in crate::ui) fn net_titles(&self) -> Vec<String> {
         let order = self.net.results.order().into_iter();
         order.map(|c| find::title(c).to_owned()).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pictures_seen_long_ago_are_released_first() {
+        let ctx = eframe::egui::Context::default();
+        let mut net = Net::default();
+        let now = Instant::now();
+        for (name, ago) in [("古い", 30), ("前の", 20), ("今の", 0)] {
+            let image = ColorImage::filled([10, 10], Color32::WHITE);
+            let texture = ctx.load_texture(name, image, TextureOptions::LINEAR);
+            let used = now.checked_sub(Duration::from_secs(ago)).unwrap();
+            net.pictures
+                .insert((name.into(), SMALL), (Ok(texture), used));
+        }
+        let left = |net: &Net| net.pictures.keys().map(|k| k.0.clone()).collect::<Vec<_>>();
+        net.release(1200);
+        assert_eq!(left(&net).len(), 3);
+        net.release(800);
+        assert!(!left(&net).contains(&"古い".into()));
+        assert_eq!(left(&net).len(), 2);
+        // 見ている絵は、足りなくても残す。
+        net.release(0);
+        assert_eq!(left(&net), ["今の"]);
     }
 }

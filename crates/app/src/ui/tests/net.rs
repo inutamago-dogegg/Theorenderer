@@ -246,7 +246,7 @@ fn links_kept_elsewhere_are_found_by_their_author_and_open_as_pages() {
     h.get_by_label("水面の反射が細かい");
     h.get_by_label("ページを開く");
     shot(&mut h, "kept-link");
-    click(&mut h, "資料に残す");
+    click(&mut h, "この作品でも使う");
     wait(&mut h, |a| {
         let p = a.doc.as_ref().unwrap().editor.project();
         p.items(Kind::Reference).count() == old + 1
@@ -312,6 +312,56 @@ fn results_beside_the_canvas_and_in_a_narrow_window() {
         h.run_steps(15);
     }
     shot(&mut h, "narrow");
+}
+
+#[test]
+fn a_reference_already_on_the_shelf_is_listed_once() {
+    use theocore::references::{Body, Medium, Reference, keep};
+    let (mut h, _) = window();
+    key(&mut h, Key::Num2);
+    h.state_mut()
+        .doc
+        .as_mut()
+        .unwrap()
+        .show_pane(crate::ui::references::tab());
+    h.run_steps(4);
+    let old = &rows()[0];
+    let text = |k: &str| old[k].as_str().map(str::to_owned);
+    let r = Reference {
+        url: text("url"),
+        medium: Some(Medium::Picture),
+        title: text("title"),
+        author: text("author"),
+        site: text("site"),
+        cover: text("cover"),
+        ..Default::default()
+    };
+    let bytes = scenery(old["cover"].as_str().unwrap());
+    let body = Body::Bytes {
+        ext: "png",
+        bytes: &bytes,
+    };
+    keep(&storage::clips::open_shelf().unwrap(), &r, body).unwrap();
+    state(&mut h).read_shelf();
+    type_words(&mut h, "夕方の丘");
+    let start = Instant::now();
+    while h.query_by_label("架空の丘の夕方").is_none() {
+        assert!(start.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(20));
+        h.step();
+    }
+    click(&mut h, "ネットで探す");
+    wait(&mut h, |a| {
+        a.doc.as_ref().unwrap().state.references.net_idle()
+    });
+    found(&mut h);
+    shot(&mut h, "side-kept");
+    assert_eq!(h.query_all_by_label("架空の丘の夕方").count(), 1);
+    // 広く並べた方では、絵の位置を動かさず、持っている物だと分かるようにする。
+    key(&mut h, Key::Num2);
+    h.run_steps(4);
+    assert_eq!(h.query_all_by_label("架空の丘の夕方").count(), 2);
+    shot(&mut h, "wide-kept");
 }
 
 #[test]
