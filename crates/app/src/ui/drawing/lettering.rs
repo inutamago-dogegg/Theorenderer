@@ -15,6 +15,8 @@ pub(super) struct State {
     finish: bool,
     save: bool,
     pending: Option<(Layer, usize)>,
+    /// 置いた所の絵を見て、埋もれる色なら替える。
+    backdrop: Option<[f64; 2]>,
     focus: bool,
     range: Option<(u64, [f64; 2])>,
     moving: Option<(u64, [f64; 2])>,
@@ -45,6 +47,52 @@ fn setup(l: &mut Layer, (w, h): (u32, u32), point: [f64; 2]) {
     l.values
         .insert("pin_base".into(), Value::Vec2([w as f64, h as f64]));
     l.values.insert("pin".into(), Value::Vec2([0.; 2]));
+}
+/// 前に置いた文字と同じ書き方から始める。初めてなら作品の大きさに合わせる。
+fn beginning(p: &Project) -> Values {
+    let mut out = Values::from([
+        ("font".into(), Value::Text(art::fallback().into())),
+        ("align".into(), Value::Text("先頭".into())),
+    ]);
+    let (w, h) = p.size();
+    let size = (f64::from(w.min(h)) / 12.).round().clamp(12., 2048.);
+    out.insert("size".into(), Value::Number(size));
+    let last = p
+        .layers()
+        .iter()
+        .filter(|l| l.content == Content::Text && !super::super::panels::active(l))
+        .max_by_key(|l| l.id);
+    if let Some(last) = last {
+        for key in [
+            "font", "size", "align", "tracking", "leading", "bold", "vertical",
+        ] {
+            if let Some(v) = last.values.get(key) {
+                out.insert(key.into(), v.clone());
+            }
+        }
+    }
+    out
+}
+fn luminance(rgb: [f64; 3]) -> f64 {
+    let [r, g, b] = rgb.map(|x| {
+        if x <= 0.04045 {
+            x / 12.92
+        } else {
+            ((x + 0.055) / 1.055).powf(2.4)
+        }
+    });
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+/// 後ろの絵に埋もれる色の時だけ、白か黒を返す。3はWCAGが大きい文字に求める差。
+fn readable(ink: [f64; 3], behind: f64) -> Option<[f64; 3]> {
+    let contrast = |a: f64| (a.max(behind) + 0.05) / (a.min(behind) + 0.05);
+    (contrast(luminance(ink)) < 3.).then(|| {
+        if contrast(1.) > contrast(0.) {
+            [1.; 3]
+        } else {
+            [0.; 3]
+        }
+    })
 }
 pub(super) fn picture(mut layer: Layer, id: Id, size: (u32, u32), (w, h): (u32, u32)) -> Layer {
     let ratio = (size.0 as f64 / w as f64)
@@ -683,6 +731,57 @@ impl Doc {
                 self.refresh = true;
             }
             Err(e) => self.error = e.into(),
+        }
+    }
+
+    pub(in crate::ui) fn finish_backdrop(&mut self, gpu: Option<&Gpu>, ctx: &Context) {
+        let Some([x, y]) = self.state.drawing.lettering.backdrop.take() else {
+            return;
+        };
+        let (Some(gpu), Some((l, _))) = (gpu, &self.state.drawing.lettering.pending) else {
+            return;
+        };
+        let p = self.editor.project();
+        let [r, g, b] = p.workspace.brush.color.map(|n| f64::from(n) / 255.);
+        if l.values.get("color") != Some(&Value::Color([r, g, b, 1.])) {
+            return;
+        }
+        let Some(frame) = gpu.renderer.try_frame(p, p.workspace.time) else {
+            self.state.drawing.lettering.backdrop = Some([x, y]);
+            ctx.request_repaint();
+            return;
+        };
+        // 絵を読めない時は、選んでいる色のまま打てる。
+        let Ok(frame) = frame else { return };
+        let (w, h) = p.size();
+        let size = num(&l.values, "size", 58.);
+        let (long, short) = (size * 4., size);
+        let (wide, high) = if l.values.get("vertical") == Some(&Value::Bool(true)) {
+            (short, long)
+        } else {
+            (long, short)
+        };
+        let (mut sum, mut seen) = (0., 0.);
+        for i in 0..16 {
+            for j in 0..16 {
+                let x = x + wide * f64::from(i) / 15.;
+                let y = y + high * f64::from(j) / 15.;
+                if x < 0. || y < 0. || x >= f64::from(w) || y >= f64::from(h) {
+                    continue;
+                }
+                let at = 4 * (y as usize * w as usize + x as usize);
+                let alpha = f64::from(frame[at + 3]) / 255.;
+                sum += alpha * luminance([0, 1, 2].map(|k| f64::from(frame[at + k]) / 255.));
+                seen += alpha;
+            }
+        }
+        if seen > 0.
+            && let Some([r, g, b]) = readable([r, g, b], sum / seen)
+            && let Some((l, _)) = &mut self.state.drawing.lettering.pending
+        {
+            l.values.insert("color".into(), Value::Color([r, g, b, 1.]));
+            self.refresh_letters();
+            ctx.request_repaint();
         }
     }
 
@@ -1470,11 +1569,9 @@ impl Doc {
                 );
                 setup(&mut l, size, press_at);
                 let [r, g, b] = p.workspace.brush.color.map(|x| x as f64 / 255.);
+                l.values.extend(beginning(p));
                 for (k, v) in [
-                    ("font", Value::Text(art::fallback().into())),
-                    ("size", Value::Number(58.)),
                     ("stroke", Value::Number(0.)),
-                    ("align", Value::Text("先頭".into())),
                     ("color", Value::Color([r, g, b, 1.])),
                     ("outline", Value::Color([1.; 4])),
                 ] {
@@ -1484,6 +1581,7 @@ impl Doc {
                 state.edit = Some((l.id, String::new()));
                 state.focus = true;
                 state.pending = Some((l, index + 1));
+                state.backdrop = Some(press_at);
             }
             return true;
         }

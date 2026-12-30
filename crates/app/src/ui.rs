@@ -1099,6 +1099,7 @@ impl Studio {
             }
             if let Some(d) = &mut self.doc {
                 d.finish_sample(self.gpu.as_ref(), &ctx);
+                d.finish_backdrop(self.gpu.as_ref(), &ctx);
                 d.finish_fill(self.gpu.as_ref(), &ctx);
                 d.finish_field_drag(&ctx)
             }

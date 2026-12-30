@@ -4217,6 +4217,7 @@ dependencies = [
  "base64",
  "encoding_rs",
  "flate2",
+ "image",
  "objc2-foundation 0.3.2",
  "rustls",
  "serde",
