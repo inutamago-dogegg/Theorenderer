@@ -11,7 +11,12 @@ pub(super) struct Thumbnails {
     pub(super) loading: Option<(String, thread::JoinHandle<Option<Preview>>)>,
 }
 
+/// 読めた絵。まだ届いていない時は中がNone。
+pub(super) type Cover = Option<TextureHandle>;
+
 pub(super) enum Source<'a> {
+    /// 絵が無い時は、種類の名前を出す。
+    Net(Option<Cover>, &'static str),
     Other(bool),
     File(&'a Path),
     Shelf(&'a str),
@@ -70,7 +75,7 @@ impl Thumbnails {
             return;
         }
         let path = match source {
-            Source::Other(_) => return,
+            Source::Other(_) | Source::Net(..) => return,
             Source::File(path) => Ok(path.to_owned()),
             Source::Shelf(id) => Err(id.to_owned()),
         };
@@ -124,7 +129,7 @@ impl Thumbnails {
         source: Option<(&str, Source<'_>)>,
     ) -> Response {
         let thumb = size(ui.available_width(), self.compact);
-        let sense = if matches!(&source, Some((_, Source::Shelf(_)))) {
+        let sense = if matches!(&source, Some((_, Source::Shelf(_) | Source::Net(..)))) {
             Sense::click()
         } else {
             Sense::click_and_drag()
@@ -174,8 +179,18 @@ impl Thumbnails {
                     );
                 }
             } else if let Some((key, source)) = source {
-                self.request(key, source, ui);
-                if let Some(Some(texture)) = self.ready.get(key) {
+                let (texture, waiting) = match source {
+                    Source::Net(None, kind) => (None, kind),
+                    Source::Net(Some(cover), _) => (cover, "…"),
+                    source => {
+                        self.request(key, source, ui);
+                        match self.ready.get(key) {
+                            Some(texture) => (texture.clone(), "縮小図なし"),
+                            None => (None, "…"),
+                        }
+                    }
+                };
+                if let Some(texture) = texture {
                     let size = texture.resolution_vec2();
                     let scale = (area.width() / size.x).min(area.height() / size.y);
                     painter.image(
@@ -188,11 +203,7 @@ impl Thumbnails {
                     painter.text(
                         area.center(),
                         Align2::CENTER_CENTER,
-                        if self.ready.contains_key(key) {
-                            "縮小図なし"
-                        } else {
-                            "…"
-                        },
+                        waiting,
                         FontId::proportional(12.),
                         Color32::WHITE,
                     );

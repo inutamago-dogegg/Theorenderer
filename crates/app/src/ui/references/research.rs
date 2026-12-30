@@ -60,16 +60,20 @@ pub(super) fn page(ui: &mut Ui, url: &str) {
         ui.label(UNKNOWN);
         return;
     };
-    page_link(ui, url, site, false);
+    open(ui, url, &format!("ページを開く　{site}"));
 }
-fn page_link(ui: &mut Ui, url: &str, site: &str, image_clicked: bool) {
-    let link = ui.button(format!("公式ページ　{site}")).on_hover_text(url);
+/// 普段のブラウザーで開くボタン。
+pub(super) fn open(ui: &mut Ui, url: &str, label: &str) {
+    page_link(ui, url, label, false);
+}
+fn page_link(ui: &mut Ui, url: &str, label: &str, image_clicked: bool) {
+    let link = ui.button(label).on_hover_text(url);
     #[cfg(any(test, feature = "replay"))]
     let _ = image_clicked;
     let failure = link.id.with(url);
     #[cfg(not(any(test, feature = "replay")))]
     if (image_clicked || link.clicked())
-        && crate::launch::launch(Path::new(url), "公式ページを開けません").is_err()
+        && crate::launch::launch(Path::new(url), "ページを開けません").is_err()
     {
         ui.data_mut(|data| data.insert_temp(failure, true));
     }
@@ -82,7 +86,9 @@ fn page_link(ui: &mut Ui, url: &str, site: &str, image_clicked: bool) {
 pub(super) fn detail(ui: &mut Ui, i: &Item) {
     ui.heading(text(i, "name"));
     ui.label(text(i, "author"));
-    ui.add(Label::new(text(i, "insight")).wrap());
+    if !text(i, "insight").is_empty() {
+        ui.add(Label::new(text(i, "insight")).wrap());
+    }
     page(ui, text(i, "source"));
 }
 
@@ -579,7 +585,7 @@ impl Search {
                 ui.add(Label::new(RichText::new(&e.title).strong()).wrap());
                 ui.add(Label::new(&e.author).wrap());
                 ui.add(Label::new(&e.why).wrap());
-                page_link(ui, &e.url, site, clicked);
+                page_link(ui, &e.url, &format!("公式ページ　{site}"), clicked);
                 let p = d.editor.project();
                 if p.items(K::Reference)
                     .any(|i| text(i, "source") == e.url && text(i, "name") == e.title)
