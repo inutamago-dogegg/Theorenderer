@@ -529,6 +529,9 @@ impl State {
         }
         self.play_changes(d);
         let hovered = self.hovered.take();
+        self.pictures.lines = self.rows.as_ref().map_or(0, |(_, _, rows)| {
+            rows.chunk_by(|a, b| a.address.0 == b.address.0).count()
+        });
         self.pictures.show(
             ui,
             (
@@ -994,6 +997,8 @@ impl State {
             .y
             .max(ui.text_style_height(&TextStyle::Button));
         let groups: Vec<_> = rows.chunk_by(|a, b| a.address.0 == b.address.0).collect();
+        // 続きがある時は、触る前から送れることが分かるようにする。
+        ui.spacing_mut().scroll = eframe::egui::style::ScrollStyle::solid();
         ScrollArea::both().id_salt(("changes", id)).show_rows(
             ui,
             height,

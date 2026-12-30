@@ -1153,6 +1153,7 @@ impl Studio {
         header(ui, |ui| {
             brand(ui);
             ui.label(RichText::new(env!("CARGO_PKG_VERSION")).color(Color32::from_gray(175)));
+            ui.add_space(24.);
             ui.label("作品一覧");
             self.samples(ui, &REG);
         });
@@ -1961,7 +1962,6 @@ fn brand(ui: &mut Ui) {
             )
             .color(WHITE),
     );
-    ui.add_space(12.);
 }
 #[cfg(test)]
 mod tests;
