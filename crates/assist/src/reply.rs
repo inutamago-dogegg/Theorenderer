@@ -135,6 +135,79 @@ fn key(p: &Project, a: &Addr, t: Time) -> Option<Key> {
 fn decode<T: serde::de::DeserializeOwned>(j: &Json) -> Checked<T> {
     serde_json::from_value(j.clone()).map_err(|_| BAD)
 }
+/// 足す図形の書き方をそろえる。頂点があれば、アプリの多角形と同じ、点を直せる面にする。
+fn shape((w, h): (u32, u32), fields: &mut Map<String, Json>) -> Checked<Option<Line>> {
+    if fields.contains_key("gradient_start") {
+        // 始点と終点がキャンバスの位置を決めている。重ねてずらさない。
+        fields.retain(|k, _| !k.starts_with("position."));
+        return Ok(None);
+    }
+    let Some(points) = fields.remove("points") else {
+        match fields.get("shape").and_then(Json::as_str) {
+            None | Some("rectangle" | "circle") => {}
+            Some("ellipse") => {
+                fields.insert("shape".into(), json!("circle"));
+            }
+            _ => return Err(BAD),
+        }
+        return Ok(None);
+    };
+    let points: Vec<[f64; 2]> = decode(&points)?;
+    let (w, h) = (f64::from(w), f64::from(h));
+    if !(3..=256).contains(&points.len())
+        || points
+            .iter()
+            .any(|[x, y]| !(-w..=2. * w).contains(x) || !(-h..=2. * h).contains(y))
+    {
+        return Err(BAD);
+    }
+    let color = match fields.remove("color") {
+        Some(c) => c
+            .as_str()
+            .and_then(color)
+            .and_then(|c| hex(&c))
+            .and_then(|text| {
+                u32::from_str_radix(text.get(1..7)?, 16)
+                    .ok()
+                    .zip(color(&text))
+            })
+            .map(|(rgb, c)| {
+                let [_, r, g, b] = rgb.to_be_bytes();
+                [r, g, b, (c[3] * 255.).round() as u8]
+            })
+            .ok_or(BAD)?,
+        None => [255; 4],
+    };
+    // 頂点が場所と大きさを決めている。
+    fields.retain(|k, _| {
+        !k.starts_with("position.")
+            && !matches!(
+                k.as_str(),
+                "shape" | "width" | "height" | "radius" | "stroke" | "outline"
+            )
+    });
+    Ok(Some(Line {
+        style: Default::default(),
+        id: 1,
+        points: points
+            .into_iter()
+            .map(|xy| theo_core::drawing::point(xy, 0.5))
+            .collect(),
+        closed: true,
+        fill: Some(color),
+        ink: Ink {
+            version: 1,
+            tip: "round".into(),
+            image: None,
+            color,
+            spacing: 1.,
+            pressure: vec![],
+            scatter: 0.,
+            mix: 0.,
+            seed: 0,
+        },
+    }))
+}
 impl Request {
     /// 接続先には依頼文や画像を作らず、画面で許した ID だけを印にする。
     pub fn external(p: &Project, stage: Id, allowed: impl Fn(Id) -> bool) -> Checked<Self> {
@@ -229,6 +302,11 @@ impl Request {
         let mut fields: Map<String, Json> =
             serde_json::from_str(e.value.as_str().ok_or(BAD)?).map_err(|_| BAD)?;
         let place = self.place(p, k, &mut fields)?;
+        let area = if e.field == "Shape" {
+            shape(p.stage_size(self.stage), &mut fields)?
+        } else {
+            None
+        };
         let mut item = Item::new(id, Some(self.stage));
         for (name, j) in fields {
             if j.as_str().is_some_and(contains_local_path) {
@@ -243,7 +321,10 @@ impl Request {
                 "Raster" => (Content::Raster, "レイヤー"),
                 "Vector" => (Content::Vector(Vec::new()), "ベクター"),
                 "Folder" => (Content::Folder, "フォルダ"),
-                _ => (Content::Shape, "図形"),
+                _ => (
+                    area.map_or(Content::Shape, |line| Content::Vector(vec![line])),
+                    "図形",
+                ),
             };
             let l = if let Some((kind, name)) = panel {
                 if kind == "row" && id.1 > u64::MAX - 5 {
@@ -262,7 +343,7 @@ impl Request {
                 return Err(BAD);
             }
             if (e.field != "Text" && item.values.contains_key("text"))
-                || (e.field != "Shape" && item.values.contains_key("shape"))
+                || (l.content != Content::Shape && item.values.contains_key("shape"))
             {
                 return Err(BAD);
             }
