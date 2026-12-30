@@ -1186,6 +1186,81 @@ fn drawing_title_cancel_undo_and_leave() {
 }
 
 #[test]
+fn a_title_on_a_dark_picture_can_be_read_and_the_next_one_matches() {
+    let path = root();
+    let mut e = Editor::new(Project::new("夜".into(), 320, 200).unwrap());
+    e.workspace().brush.color = [12, 14, 20];
+    e.workspace().brush.diameter = 600.;
+    e.begin([160., 100.]).unwrap();
+    e.finish(false);
+    e.workspace().brush.color = [0; 3];
+    let mut app = Studio::new(path.join("config"), path.clone(), Some(p0::screen_state()));
+    let folder = path.join("夜");
+    storage::Writer::new(folder.clone())
+        .submit(e.project(), Mode::Create)
+        .recv()
+        .unwrap()
+        .unwrap();
+    app.open(folder);
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 800.))
+        .with_theme(Theme::Light)
+        .with_context_setup(style)
+        .build_ui_state(studio_ui, app);
+    h.run_steps(6);
+    let point = doc(&h).rect.center();
+    let click = |h: &mut H, at: Pos2| {
+        h.hover_at(at);
+        h.step();
+        h.drag_at(at);
+        h.step();
+        h.drop_at(at);
+        h.run_steps(4);
+    };
+    let brush = |h: &mut H, c| {
+        h.state_mut()
+            .doc
+            .as_mut()
+            .unwrap()
+            .editor
+            .workspace()
+            .brush
+            .color = c
+    };
+    let title = |h: &mut H, at: Pos2, text: &str| {
+        key(h, Key::T);
+        click(h, at);
+        h.event(Event::Text(text.into()));
+        h.run_steps(3);
+        key(h, Key::Escape);
+        h.run_steps(3);
+        let p = doc(h).editor.project();
+        p.layers()
+            .iter()
+            .find(|l| l.values.get("text") == Some(&Value::Text(text.into())))
+            .unwrap()
+            .clone()
+    };
+    let first = title(&mut h, point - vec2(60., 40.), "夕凪");
+    assert_eq!(first.values["color"], Value::Color([1.; 4]));
+
+    // 大きさを変えた後の文字は、同じ大きさから始まる。読める色はそのまま使う。
+    h.state_mut()
+        .doc
+        .as_mut()
+        .unwrap()
+        .apply_ops(vec![theo_core::Op::Set(
+            first.uid().at("size"),
+            Value::Number(31.),
+        )]);
+    brush(&mut h, [230, 60, 40]);
+    let next = title(&mut h, point + vec2(-60., 40.), "朝凪");
+    assert_eq!(next.values["size"], Value::Number(31.));
+    let [r, g, b] = [230., 60., 40.].map(|n| n / 255.);
+    assert_eq!(next.values["color"], Value::Color([r, g, b, 1.]));
+}
+
+#[test]
 fn drawing_pick_color_and_keep_palette() {
     let mut h = ready();
     stroke(&mut h);
