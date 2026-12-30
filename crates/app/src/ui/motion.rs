@@ -9,6 +9,7 @@ pub(super) use path::layer_point;
 mod beats;
 pub(super) mod fixed;
 mod markers;
+pub(super) mod preset;
 mod tracks;
 pub(super) use tracks::picture_end;
 use tracks::*;
@@ -622,7 +623,10 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
     } else {
         height
     };
-    Panel::bottom("motion")
+    // 絵が見えなくなるほどは広げない。
+    let most = (ui.available_height() * 0.6 - height).max(0.);
+    let height = height + d.state.motion.view.tall.clamp(0., most);
+    let panel = Panel::bottom("motion")
         .resizable(false)
         .exact_size(height)
         .frame(Frame::new().fill(PAPER).inner_margin(6))
@@ -778,6 +782,18 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
             }
             draw(d, ui)
         });
+    let edge = panel.response.rect;
+    let grip = Rect::from_center_size(edge.center_top(), vec2(edge.width(), 8.));
+    let drag = ui
+        .interact(grip, Id::unique("timeline-height"), Sense::drag())
+        .on_hover_and_drag_cursor(CursorIcon::ResizeVertical);
+    drag.widget_info(|| WidgetInfo::labeled(Role::Splitter, true, "タイムラインの高さを変える"));
+    #[cfg(feature = "replay")]
+    crate::ui::replay::mark("タイムラインの高さを変える", &drag);
+    if drag.dragged() {
+        let view = &mut d.state.motion.view;
+        view.tall = (view.tall.clamp(0., most) - drag.drag_delta().y).clamp(0., most);
+    }
 }
 fn motion_toggle(ui: &mut Ui, active: &mut bool, label: &str) -> bool {
     crate::ui::widgets::switch(ui, active, label).clicked()
@@ -1047,10 +1063,17 @@ pub(super) fn prepare(rows: &mut Vec<Row>, tool: Option<usize>) {
     rows.sort_by_key(|r| match r.field.name {
         "rotation" if tool == Some(1) => 0,
         name if tool == Some(2) && name.starts_with("scale.") => 0,
-        "position.y" | "opacity" => 1,
-        "position.x" | "position.z" => 2,
-        "rotation" => 3,
-        _ => 4,
+        // 題字の大きさと色は、置いた直後に変える。
+        "size" => 1,
+        "color" => 2,
+        "position.x" => 3,
+        "position.y" => 4,
+        "position.z" => 5,
+        "rotation" => 6,
+        "scale.x" | "scale.y" | "scale.z" => 7,
+        "opacity" => 8,
+        "accent_color" => 10,
+        _ => 9,
     });
 }
 pub(super) fn image(d: &Doc, ui: &mut Ui, current: &mut Option<theo_core::Id>) -> bool {

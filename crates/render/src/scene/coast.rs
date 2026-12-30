@@ -431,51 +431,62 @@ impl Preset {
     }
     /// 一覧用の128×128画素、sRGBのRGBA。
     pub fn thumbnail(&self, painter: &Painter) -> Result<Vec<u8>> {
-        let mut parts = self.make(1.);
-        let mut lo = Vec3::splat(f32::INFINITY);
-        let mut hi = -lo;
-        for p in &mut parts {
-            p.bounds = extent(&p.mesh);
-            lo = lo.min(p.bounds.0);
-            hi = hi.max(p.bounds.1);
-        }
-        let center = (lo + hi) * 0.5;
-        let radius = (hi - lo).length() * 0.53;
-        let view = Mat4::look_at_rh(center + vec3(0.5, 0.6, 1.) * radius * 2., center, Vec3::Y);
-        let s = Scene {
-            motions: Default::default(),
-            environment: None,
-            clear_sky: false,
-            parts: parts
-                .into_iter()
-                .map(|p| (Id(Kind::Object, 1), p))
-                .collect(),
-            parents: HashMap::new(),
-            view,
-            projection: Mat4::orthographic_rh(-radius, radius, -radius, radius, 0.01, radius * 5.),
-            lights: vec![Lamp {
-                dir: vec3(-0.5, 1., 0.6).normalize(),
-                power: Vec3::splat(2.5),
-                kind: 0,
-                pos: Vec3::ZERO,
-                range: 1.,
-                cone: 0.,
-                soft: 0.,
-                shadow: false,
-            }],
-            ambient: Vec3::splat(0.42),
-            fog: 0.,
-            top: Vec3::splat(0.22),
-            horizon: Vec3::splat(0.15),
-            shadow: false,
-            tone: false,
-            illustrated: false,
-            missing_faces: HashMap::new(),
-            warnings: vec![],
-            window: None,
-        };
-        painter.rgba(&s, 128, 128)
+        picture(self.make(1.), painter)
     }
+}
+/// 球や箱など、基本の形の一覧用の絵。
+pub fn shape_thumbnail(name: &str, painter: &Painter) -> Result<Vec<u8>> {
+    let part = Part {
+        mesh: Arc::new(shape::primitive(name)),
+        color: linear(0xb9b4aa),
+        ..Part::default()
+    };
+    picture(vec![part], painter)
+}
+fn picture(mut parts: Vec<Part>, painter: &Painter) -> Result<Vec<u8>> {
+    let mut lo = Vec3::splat(f32::INFINITY);
+    let mut hi = -lo;
+    for p in &mut parts {
+        p.bounds = extent(&p.mesh);
+        lo = lo.min(p.bounds.0);
+        hi = hi.max(p.bounds.1);
+    }
+    let center = (lo + hi) * 0.5;
+    let radius = (hi - lo).length() * 0.53;
+    let view = Mat4::look_at_rh(center + vec3(0.5, 0.6, 1.) * radius * 2., center, Vec3::Y);
+    let s = Scene {
+        motions: Default::default(),
+        environment: None,
+        clear_sky: false,
+        parts: parts
+            .into_iter()
+            .map(|p| (Id(Kind::Object, 1), p))
+            .collect(),
+        parents: HashMap::new(),
+        view,
+        projection: Mat4::orthographic_rh(-radius, radius, -radius, radius, 0.01, radius * 5.),
+        lights: vec![Lamp {
+            dir: vec3(-0.5, 1., 0.6).normalize(),
+            power: Vec3::splat(2.5),
+            kind: 0,
+            pos: Vec3::ZERO,
+            range: 1.,
+            cone: 0.,
+            soft: 0.,
+            shadow: false,
+        }],
+        ambient: Vec3::splat(0.42),
+        fog: 0.,
+        top: Vec3::splat(0.22),
+        horizon: Vec3::splat(0.15),
+        shadow: false,
+        tone: false,
+        illustrated: false,
+        missing_faces: HashMap::new(),
+        warnings: vec![],
+        window: None,
+    };
+    painter.rgba(&s, 128, 128)
 }
 
 pub(super) fn parts(name: &str, detail: f32) -> Vec<Part> {

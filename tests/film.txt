@@ -34,7 +34,11 @@
 押す 選択
 待つ
 撮る film-title
-押す 再生
+押す 動き
+待つ
+撮る film-samples
+押す 飛び出す
+待つ
 撮る film-play
 押す 停止
 押す 書き出す

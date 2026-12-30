@@ -169,6 +169,11 @@ impl View {
         }
     }
 }
+pub(super) fn moves(p: &Project, id: Item) -> bool {
+    p.motion_keys().iter().any(|k| k.target == id)
+        || p.items(Kind::Wire)
+            .any(|w| w.address("to").is_ok_and(|to| to.0 == id))
+}
 // 選んだ層の絵が変わる項目だけを出す。名前や重ね方は層の一覧で直す。
 pub(super) fn applies(p: &Project, id: Item, name: &str) -> bool {
     use theo_core::Content;
@@ -198,6 +203,25 @@ pub(super) fn applies(p: &Project, id: Item, name: &str) -> bool {
     if matches!(name, "cornerRadius" | "detail") {
         return id.0 == Kind::Object && p.item(id).is_ok_and(|i|
             matches!(i.values.get("shape"), Some(Value::Choice(shape)) if shape == if name == "cornerRadius" { "box" } else { "coast" }));
+    }
+    // 二色は写真枠の中の景色だけに効く。
+    if id.0 == Kind::Object && matches!(name, "duotone" | "dark" | "bright") {
+        return p.item(id).is_ok_and(
+            |i| matches!(i.values.get("part"), Some(Value::Text(part)) if part == "写真枠"),
+        );
+    }
+    // 並べ方は「並べて複製」で直す。ここには直す所がない。
+    if id.0 == Kind::Object && name == "pattern" {
+        return false;
+    }
+    if id.0 == Kind::Object && name == "useMorph" {
+        return p
+            .item(id)
+            .is_ok_and(|i| matches!(i.values.get("shape"), Some(Value::Choice(s)) if s == "glb"));
+    }
+    // 動き全体の調整は、動きが付いてから出す。控えはタイムラインで使う。
+    if id.0 == Kind::Object && name.starts_with("motion.") {
+        return name != "motion.poses" && moves(p, id);
     }
     if id.0 != Kind::Layer {
         return true;
@@ -591,7 +615,7 @@ impl Doc {
                 }
             }
         }
-        for title in ["色", "ポーズ", "その他"] {
+        for title in ["写真枠の色", "動きの調整", "その他"] {
             let mut section = rows
                 .iter()
                 .filter(|r| {
@@ -600,9 +624,9 @@ impl Doc {
                         return false;
                     }
                     let group = match name {
-                        "bright" | "dark" | "duotone" | "color" => "色",
+                        "bright" | "dark" | "duotone" | "color" => "写真枠の色",
+                        name if name.starts_with("motion.") => "動きの調整",
                         "detail" | "size" | "cornerRadius" => return false,
-                        "motion.poses" => "ポーズ",
                         _ => "その他",
                     };
                     group == title

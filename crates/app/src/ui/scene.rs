@@ -827,7 +827,8 @@ pub struct State {
     pub(super) audition: Option<Audition>,
     image: Option<(Vec<Obj>, &'static str)>,
     painter: Option<render::scene::Painter>,
-    thumbs: HashMap<usize, TextureHandle>,
+    thumbs: HashMap<&'static str, TextureHandle>,
+    pub(super) browsing: bool,
     scroll: bool,
     listed_object: Option<Obj>,
     list_height: f32,
@@ -991,6 +992,9 @@ pub(super) fn transform_rows(d: &mut Doc, ui: &mut Ui, rows: &mut Vec<registry::
     if shown.contains(&"position.y")
         && let Some(y) = rows.iter().find(|r| r.field.name == "position.y")
     {
+        if y.field.kind == Kind::Object {
+            ui.push_id("placement-color", |ui| look::color(d, ui, &y.ids));
+        }
         nodes::height(d, ui, y);
     }
     rows.retain(|r| !shown.contains(&r.field.name));
@@ -1096,9 +1100,6 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                 ui.label("物を選ぶ");
                 return;
             }
-            if ids.iter().all(|id| id.0 == Kind::Object) {
-                pivot::switch(d, ui, &roots(d));
-            }
             if let [id] = ids.as_slice() {
                 ui.horizontal_wrapped(|ui| {
                     let mut title = name(d.displayed().item(*id).unwrap()).to_owned();
@@ -1154,7 +1155,13 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                             | "visible"
                     ) && (r.field.name != "name" || ids.len() != 1)
                 });
+                rows.retain(|r| {
+                    r.ids
+                        .iter()
+                        .all(|&id| registry::applies(d.displayed(), id, r.field.name))
+                });
                 d.object_fields(ui, &rows, &REG);
+                pivot::switch(d, ui, &roots(d));
                 if let [id] = ids.as_slice() {
                     ui.scope(|ui| motion::panel(d, ui, *id));
                 }
@@ -1196,11 +1203,6 @@ pub(super) fn settings(d: &mut Doc, ui: &mut Ui) {
                         }
                     }
                 }
-            }
-            if ids.iter().all(|id| id.0 == Kind::Object) {
-                ui.separator();
-                ui.strong("表面");
-                ui.push_id("placement-material", |ui| look::materials(d, ui, &ids));
             }
             ui.horizontal_wrapped(|ui| {
                 if ui.button("選んだ物の案を頼む").clicked() {
@@ -1631,6 +1633,9 @@ pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
         for field in theo_core::fields::fields_for(first.0) {
             use theo_core::fields::Type;
             if placement_field(field.name)
+                && ids
+                    .iter()
+                    .all(|&id| registry::applies(d.displayed(), id, field.name))
                 && matches!(
                     field.ty,
                     Type::Number
@@ -1698,16 +1703,22 @@ fn menu(d: &mut Doc, ui: &mut Ui, old: Option<Obj>) {
         }
     }
 
-    ui.horizontal_wrapped(|ui| {
+    if !std::mem::replace(&mut d.state.scene.browsing, true) {
+        ui.ctx().request_repaint();
+    }
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.;
         for (label, shape) in SHAPES {
-            let button = ui.button(label);
-            #[cfg(feature = "replay")]
-            super::replay::mark(label, &button);
+            let button = d.state.scene.tile(ui, label, 43., |g| {
+                render::scene::coast::shape_thumbnail(shape, g)
+            });
             if button.clicked() {
                 primitive(d, label, shape, old);
                 ui.close()
             }
         }
+    });
+    ui.horizontal_wrapped(|ui| {
         if old.is_none() {
             if ui.button(LIGHT).clicked() {
                 add_light(d);
@@ -1729,42 +1740,26 @@ fn menu(d: &mut Doc, ui: &mut Ui, old: Option<Obj>) {
     }
     ui.add(TextEdit::singleline(&mut d.state.scene.search).hint_text("名前・分類で検索"));
     ScrollArea::vertical().max_height(320.).show(ui, |ui| {
-        let mut cat = "";
-        for (n, v) in coast::catalog().iter().enumerate() {
-            if !format!("{}{}", v.category, v.name).contains(&d.state.scene.search) {
-                continue;
+        let found: Vec<_> = coast::catalog()
+            .iter()
+            .filter(|v| format!("{}{}", v.category, v.name).contains(&d.state.scene.search))
+            .collect();
+        for group in found.chunk_by(|a, b| a.category == b.category) {
+            ui.strong(group[0].category);
+            for line in group.chunks(3) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.;
+                    for v in line {
+                        let button = d.state.scene.tile(ui, v.name, 84., |g| v.thumbnail(g));
+                        if button.clicked() {
+                            insert(d, v.object(id, s), old);
+                            ui.close()
+                        }
+                    }
+                });
             }
-            if v.category != cat {
-                cat = v.category;
-                ui.strong(cat);
-            }
-            ui.horizontal(|ui| {
-                let state = &mut d.state.scene;
-                let (rect, _) = ui.allocate_exact_size(Vec2::splat(44.), Sense::hover());
-                if ui.is_rect_visible(rect)
-                    && let Some(g) = &state.painter
-                {
-                    let texture = state.thumbs.entry(n).or_insert_with(|| {
-                        let pix = v.thumbnail(g).unwrap_or_else(|_| vec![0; 128 * 128 * 4]);
-                        ui.ctx().load_texture(
-                            v.name,
-                            ColorImage::from_rgba_unmultiplied([128, 128], &pix),
-                            Default::default(),
-                        )
-                    });
-                    paint_image(ui, texture, rect);
-                }
-                if ui.button(v.name).clicked()
-                    || ui
-                        .interact(rect, ui.scope_id().with(n), Sense::click())
-                        .clicked()
-                {
-                    insert(d, v.object(id, s), old);
-                    ui.close()
-                }
-            });
         }
-        if cat.is_empty() {
+        if found.is_empty() {
             ui.label("一致する物がありません");
         }
     });
@@ -1789,6 +1784,49 @@ struct Picture {
     work: Mat4,
 }
 impl State {
+    /// 絵の下に名前を添えた、置ける物の一つ。
+    fn tile(
+        &mut self,
+        ui: &mut Ui,
+        name: &'static str,
+        width: f32,
+        make: impl FnOnce(&render::scene::Painter) -> std::io::Result<Vec<u8>>,
+    ) -> Response {
+        let picture = width.min(64.);
+        let (rect, hit) = ui.allocate_exact_size(vec2(width, picture + 20.), Sense::click());
+        hit.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+        #[cfg(feature = "replay")]
+        super::replay::mark(name, &hit);
+        if !ui.is_rect_visible(rect) {
+            return hit;
+        }
+        if hit.hovered() || hit.has_focus() {
+            ui.painter().rect_filled(rect, 3, PANEL);
+        }
+        if let Some(g) = &self.painter {
+            let texture = self.thumbs.entry(name).or_insert_with(|| {
+                let pix = make(g).unwrap_or_else(|_| vec![0; 128 * 128 * 4]);
+                ui.ctx().load_texture(
+                    name,
+                    ColorImage::from_rgba_unmultiplied([128, 128], &pix),
+                    Default::default(),
+                )
+            });
+            let at = Rect::from_center_size(
+                rect.center_top() + vec2(0., picture / 2. + 1.),
+                Vec2::splat(picture - 4.),
+            );
+            paint_image(ui, texture, at);
+        }
+        ui.painter().text(
+            rect.center_bottom() - vec2(0., 2.),
+            Align2::CENTER_BOTTOM,
+            name,
+            FontId::proportional(12.),
+            DARK,
+        );
+        hit
+    }
     pub(super) fn prepare(&mut self, r: &render::Renderer) {
         self.painter
             .get_or_insert_with(|| render::scene::Painter::new(r));
@@ -3534,6 +3572,7 @@ mod tests {
         show(&mut h, "手を振る", 1280.);
         h.state_mut().doc.as_mut().unwrap().state.motion.open = true;
         h.step();
+        show(&mut h, "手を振る", 1280.);
         let band =
             |h: &Screen, title: &str| h.get_by_label(format!("動きの帯　{title}").as_str()).rect();
         let drag = |h: &mut Screen, a: Pos2, b: Pos2| {
@@ -4413,6 +4452,56 @@ mod tests {
 
     fn show(h: &mut Screen, label: &str, width: f32) {
         reveal(h, label, Rect::from_min_size(Pos2::ZERO, vec2(width, 720.)));
+    }
+
+    #[test]
+    fn a_see_through_color_from_an_older_work_keeps_its_look_and_reads_as_percent() {
+        let _guard = scene_gpu_guard();
+        let mut h = sphere(1280.);
+        let ball = Obj(Kind::Object, 1);
+        let color = |s: &Studio| {
+            let p = s.doc.as_ref().unwrap().editor.project();
+            let material = p
+                .items(Kind::Binding)
+                .find(|b| b.link("object") == Some(ball))
+                .and_then(|b| b.link("material"))
+                .unwrap();
+            match p.read_value(&material.at("color")) {
+                Ok(Value::Color(c)) => (material, c),
+                v => panic!("{v:?}"),
+            }
+        };
+        let (material, solid) = color(h.state());
+        let old = [solid[0], solid[1], solid[2], 0.255];
+        h.state_mut()
+            .doc
+            .as_mut()
+            .unwrap()
+            .apply_ops(vec![Op::Set(material.at("color"), Value::Color(old))]);
+        let before = output(h.state());
+        h.step();
+        h.get_by_label("配置").click();
+        h.step();
+        show(&mut h, "共通の中心", 1280.);
+        assert_eq!(color(h.state()).1, old);
+        assert!(before == output(h.state()));
+        // 名前と位置が先に並び、回す中心の選び方は後に来る。
+        assert!(
+            h.get_by_label("物の名前").rect().bottom() < h.get_by_label("共通の中心").rect().top()
+        );
+        let field = h.get_by_role_and_label(accesskit::Role::SpinButton, "色の不透明度");
+        assert_eq!(field.value().as_deref(), Some("26%"));
+        field.click();
+        h.step();
+        h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        h.step();
+        h.event(Event::Text("50".into()));
+        h.step();
+        h.key_press(Key::Enter);
+        h.step();
+        assert_eq!(color(h.state()).1, [solid[0], solid[1], solid[2], 0.5]);
+        assert!(before != output(h.state()));
+        super::super::tests::drain(&h);
     }
 
     #[test]

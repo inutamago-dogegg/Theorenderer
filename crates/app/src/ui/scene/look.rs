@@ -90,12 +90,17 @@ pub(super) fn fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj], keys: &[&str]) {
                     }
                 });
                 if matches!(ids[0].0, Kind::Material | Kind::Binding) {
-                    let mut a = 1. - c[3];
-                    crate::ui::widgets::setting(ui, "透明度", |ui, label| {
+                    // 値の持ち方は前の作品と同じ。見せる時だけ%にする。
+                    let mut a = c[3] * 100.;
+                    crate::ui::widgets::setting(ui, OPACITY, |ui, label| {
                         let r = ui
                             .add(crate::ui::widgets::number(
-                                "透明度",
-                                DragValue::new(&mut a).speed(0.01).range(0.0..=1.),
+                                OPACITY,
+                                DragValue::new(&mut a)
+                                    .speed(1.)
+                                    .range(0.0..=100.)
+                                    .fixed_decimals(0)
+                                    .suffix("%"),
                             ))
                             .labelled_by(label.id);
                         if row.different[3] {
@@ -107,7 +112,7 @@ pub(super) fn fields(d: &mut Doc, ui: &mut Ui, ids: &[Obj], keys: &[&str]) {
                                 .zip(&row.values)
                                 .filter_map(|(id, v)| {
                                     let Color(mut col) = *v else { return None };
-                                    col[3] = 1. - a;
+                                    col[3] = a / 100.;
                                     Some(Op::Set(id.at(key), Color(col)))
                                 })
                                 .collect();
@@ -240,6 +245,8 @@ const MAPS: &[&str] = &[
     "offset.x",
     "offset.y",
 ];
+/// レイヤー全体に掛かる「不透明度」とは別の値。
+const OPACITY: &str = "色の不透明度";
 const NEW_MATERIAL: &str = "新しい材質";
 pub(super) fn choices(d: &Doc, out: &mut commands::Choices, ids: &[Obj]) {
     let p = d.displayed();
@@ -433,8 +440,8 @@ fn individual_color(d: &mut Doc, links: Vec<Obj>) {
 }
 fn transparency(out: &mut commands::Choices, targets: Vec<Obj>, group: &str) {
     out.edit(
-        &format!("{group}の透明度"),
-        "alpha transparency",
+        &format!("{group}の不透明度"),
+        "透明度 alpha transparency opacity",
         move |d, ui, focus| {
             let Some(row) = d
                 .rows_for(targets.clone())
@@ -444,25 +451,77 @@ fn transparency(out: &mut commands::Choices, targets: Vec<Obj>, group: &str) {
                 return;
             };
             let Color(c) = &row.value else { return };
-            let mut amount = 1. - c[3];
-            ui.label("透明度");
+            let mut amount = c[3] * 100.;
+            ui.label(OPACITY);
             let r = ui.add(
                 DragValue::new(&mut amount)
-                    .speed(0.01)
-                    .range(0.0..=1.)
+                    .speed(1.)
+                    .range(0.0..=100.)
+                    .fixed_decimals(0)
+                    .suffix("%")
                     .update_while_editing(false),
             );
             if focus {
                 r.request_focus()
             }
             if r.changed() {
-                let ops = row.component_ops(3, 1. - amount);
+                let ops = row.component_ops(3, amount / 100.);
                 if !nodes::correct(d, &ops, false) {
                     d.apply_ops(ops);
                 }
             }
         },
     );
+}
+fn split(ids: &[Obj]) -> &'static str {
+    if ids.len() == 1 {
+        "この物だけ色を分ける"
+    } else {
+        "選んだ物の色を個別に設定"
+    }
+}
+/// 選んだ物に見えている色。個別の色があればそれを、なければ材質の色を変える。
+pub(super) fn color(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
+    let p = d.displayed();
+    let mut own = vec![];
+    let mut mats = vec![];
+    for &id in ids {
+        let Some(b) = binding(p, id) else { return };
+        if b.values.contains_key("color") {
+            own.push(b.id)
+        } else if let Some(m) = b.link("material") {
+            mats.push(m)
+        } else {
+            return;
+        }
+    }
+    mats.sort();
+    mats.dedup();
+    match (own.is_empty(), mats.is_empty()) {
+        (false, true) => fields(d, ui, &own, &["color"]),
+        (true, false) => {
+            let shared: Vec<_> = p
+                .items(Kind::Binding)
+                .filter(|b| {
+                    b.link("material").is_some_and(|m| mats.contains(&m))
+                        && !b.values.contains_key("color")
+                        && b.values.get("detached") != Some(&Value::Bool(true))
+                })
+                .filter_map(|b| b.link("object").map(|o| (b.id, o)))
+                .collect();
+            let own: Vec<_> = shared
+                .iter()
+                .filter(|(_, o)| ids.contains(o))
+                .map(|&(b, _)| b)
+                .collect();
+            fields(d, ui, &mats, &["color"]);
+            // 複製した物は色を共有している。ここで分けられるようにする。
+            if shared.len() > own.len() && ui.button(split(ids)).clicked() {
+                individual_color(d, own);
+            }
+        }
+        _ => {}
+    }
 }
 pub(super) fn materials(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
     super::super::calculations::paint_menu(d, ui, ids);
@@ -569,14 +628,7 @@ pub(super) fn materials(d: &mut Doc, ui: &mut Ui, ids: &[Obj]) {
             .filter(|b| !b.values.contains_key("color"))
             .map(|b| b.id)
             .collect();
-        if ui
-            .button(if ids.len() == 1 {
-                "この物だけ色を分ける"
-            } else {
-                "選んだ物の色を個別に設定"
-            })
-            .clicked()
-        {
+        if ui.button(split(ids)).clicked() {
             individual_color(d, links);
         }
     }

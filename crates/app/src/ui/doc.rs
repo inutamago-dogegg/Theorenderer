@@ -2107,6 +2107,7 @@ impl Doc {
             .compare
             .view
             .menu(ui, self.state.motion.open, size);
+        motion::preset::menu(self, ui);
         scene::add_menu(self, ui);
     }
     fn screen(&mut self, ui: &mut Ui) {

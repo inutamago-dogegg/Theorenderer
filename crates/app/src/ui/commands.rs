@@ -499,12 +499,29 @@ impl Studio {
                     .all(|id| id.0 == theo_core::Kind::Object)
                 && matches!(d.screen_id(), "canvas" | "scene")
             {
-                for (title, words) in [
-                    ("色", "明るい色 暗い色 枠の中を二色にする RGBA"),
-                    ("ポーズ", "ポーズの控え"),
-                    ("その他", "物の設定"),
-                ] {
-                    add(ObjectSection(title), title, "", words);
+                let p = d.displayed();
+                let all = |name| {
+                    d.state
+                        .selection
+                        .iter()
+                        .all(|&id| registry::applies(p, id, name))
+                };
+                add(ObjectSection("色"), "色", "", "物の色 材質 RGBA");
+                if all("duotone") {
+                    add(
+                        ObjectSection("写真枠の色"),
+                        "写真枠の色",
+                        "",
+                        "明るい色 暗い色 枠の中を二色にする",
+                    );
+                }
+                if all("motion.size") {
+                    add(
+                        ObjectSection("動きの調整"),
+                        "動きの調整",
+                        "",
+                        "動きの大きさ 動きの速さ",
+                    );
                 }
             }
             for (index, name) in sparks::NAMES.iter().enumerate() {
