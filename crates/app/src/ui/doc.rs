@@ -474,8 +474,11 @@ impl Doc {
         if self.renaming && !self.composing {
             self.commit_name();
         }
+        if self.edit_reel(&edit) {
+            return;
+        }
         let previous = self.editor.project().workspace.selected;
-        match self.editor.edit(edit) {
+        match self.whole(|d| d.editor.edit(edit)) {
             Ok(()) => {
                 if previous != self.editor.project().workspace.selected {
                     self.state.selection.clear();

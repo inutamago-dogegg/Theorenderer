@@ -218,6 +218,18 @@ impl Doc {
                 move |d| d.add_grid(x, y),
             );
         }
+        if self.can_draw_next() {
+            for (label, copy) in [(reel::NEXT, false), (reel::COPY, true)] {
+                out.run(
+                    label,
+                    "コマ セル アニメーション 作画 パラパラ cel frame",
+                    move |d| {
+                        d.state.motion.open = true;
+                        d.draw_next(copy)
+                    },
+                );
+            }
+        }
         out.run(CAPTION, "字幕 caption", |d| d.open_caption(false));
         out.run(FRAME, "frame セル", |d| {
             let p = d.editor.project();
@@ -317,6 +329,9 @@ impl Doc {
     }
 
     pub(in crate::ui) fn cel_time(&mut self, ui: &mut Ui) {
+        if self.reel().is_some() {
+            return;
+        }
         let p = self.editor.project();
         let layer = &p.layers()[self.selected_index()];
         let uid = layer.uid();

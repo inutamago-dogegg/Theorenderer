@@ -24,6 +24,7 @@ mod cels;
 pub(super) mod face;
 mod follow;
 mod parts;
+pub(super) mod reel;
 mod sequence;
 pub(super) fn register(r: &mut Registry) {
     svg::register();
@@ -189,6 +190,9 @@ pub(super) fn animated_layer(layer: &Layer) -> bool {
 
 fn over_animation(p: &theo_core::Project, index: usize) -> bool {
     let layer = &p.layers()[index];
+    if p.reel_of(layer).is_some() {
+        return false;
+    }
     (animated_layer(layer)
         || matches!(layer.content, Content::Vector(_))
         || layer.content == Content::Raster
@@ -197,7 +201,7 @@ fn over_animation(p: &theo_core::Project, index: usize) -> bool {
             && !geo::moving(layer))
         && p.layers()[..=index]
             .iter()
-            .any(|l| l.stage == layer.stage && animated_layer(l))
+            .any(|l| l.stage == layer.stage && p.reel_of(l).is_none() && animated_layer(l))
 }
 
 pub(super) fn vector(l: &Layer) -> Option<&Vec<Line>> {
@@ -335,11 +339,19 @@ impl Doc {
         let ops = if matches!(&l.content, Content::Vector(v) if v.is_empty()) {
             vec![Op::Layer(Box::new(l), i + 1)]
         } else {
+            let old = &p.layers()[i];
+            if p.reel_of(old).is_some() && old.content == Content::Raster && !p.reusable_drawing(i)
+            {
+                return self.ink_picture(l);
+            }
             p.drawing_ops(l, i + 1)
         };
         self.apply_ops(ops);
     }
     pub(super) fn duplicate_drawing(&mut self, linked: bool) {
+        if self.duplicate_reel() {
+            return;
+        }
         let i = self.selected_index();
         let p = self.editor.project();
         let source = &p.layers()[i];
@@ -552,7 +564,8 @@ impl Doc {
             return;
         }
         let layer = &self.editor.project().layers()[self.selected_index()];
-        let can_copy = layer.content == Content::Raster || vector(layer).is_some();
+        let can_copy =
+            layer.content == Content::Raster || vector(layer).is_some() || layer.is_reel();
         let can_delete = self.editor.project().layers().len() > 1;
         if icon(ui, Icon::Duplicate, "選んだレイヤーを複製", can_copy).clicked() && can_copy
         {

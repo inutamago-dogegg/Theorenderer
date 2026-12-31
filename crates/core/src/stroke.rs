@@ -84,7 +84,7 @@ impl Editor {
     ) -> Result<(), &'static str> {
         let layer = self.selected()?;
         let selected = &self.project.layers[layer];
-        if !selected.shown_at(self.project.workspace.time) {
+        if !self.project.shown_at(selected, self.project.workspace.time) {
             return Err(Layer::OUTSIDE_CEL);
         }
         let grid = if selected.dot_size(self.project.size()).is_some() {

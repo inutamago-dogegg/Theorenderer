@@ -381,7 +381,11 @@ impl Doc {
     }
     pub fn selection(&self) -> Vec<Item> {
         if self.state.selection.is_empty() {
-            vec![Item(Kind::Layer, self.editor.project().workspace.selected)]
+            // 一枚ずつ描いた絵は、動かす時も効果を足す時も全体で扱う。
+            vec![
+                self.reel()
+                    .unwrap_or(Item(Kind::Layer, self.editor.project().workspace.selected)),
+            ]
         } else {
             self.state.selection.clone()
         }
@@ -533,7 +537,26 @@ impl Doc {
     pub fn set_row(&mut self, row: &Row, value: Value) {
         self.apply_ops(row.ops(value))
     }
-    pub(super) fn apply_ops(&mut self, ops: Vec<Op>) {
+    pub(super) fn apply_ops(&mut self, mut ops: Vec<Op>) {
+        // 新しいレイヤーは、動く絵の中ではなく上に置く。
+        if let Some(reel) = self.reel()
+            && let Some(top) = self
+                .editor
+                .project()
+                .layers()
+                .iter()
+                .position(|l| l.uid() == reel)
+        {
+            for op in &mut ops {
+                if let Op::Layer(l, n) = op
+                    && l.parent != Some(reel)
+                    && *n > 0
+                    && *n <= top
+                {
+                    *n = top + 1;
+                }
+            }
+        }
         let rev = self.editor.project().revision;
         match self.editor.manual(ops) {
             Err(e) => self.error = e.into(),

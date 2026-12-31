@@ -142,7 +142,7 @@ impl Doc {
         if !self.state.motion.auto || apart.is_none() && !alone {
             return false;
         }
-        let id = l.uid();
+        let id = p.reel_of(l).unwrap_or(l).uid();
         let ops: Vec<_> = ["position.x", "position.y"]
             .into_iter()
             .zip(by)

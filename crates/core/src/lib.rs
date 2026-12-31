@@ -27,6 +27,7 @@ pub mod formula;
 pub use eval::{Cache, Frame, Resolved, Source, evaluate};
 mod accent;
 pub mod fields;
+pub mod reel;
 mod time;
 pub use accent::Accent;
 pub use model::*;
@@ -398,7 +399,7 @@ impl Project {
         let mut at = Some(l.uid());
         let mut opacity = 255.;
         while let Some(id) = at {
-            if !self.layer(id)?.shown_at(f.time.seconds()) {
+            if !self.shown_at(self.layer(id)?, f.time.seconds()) {
                 return Ok(0);
             }
             if f.values.get(&id.at("visible")).ok_or(INVALID)?.value != Value::Bool(true) {
