@@ -76,22 +76,27 @@ impl Project {
         {
             return false;
         }
+        !self.referenced(i)
+    }
+    /// 動き、切り抜き、効果など、ほかの物がこの層を指しているか。
+    pub fn referenced(&self, i: usize) -> bool {
+        let l = &self.layers[i];
         let id = l.uid();
         let uses = |v: &Value| v.refs().contains(&id);
-        !self.layers[i + 1..]
+        self.layers[i + 1..]
             .iter()
             .find(|x| x.stage == l.stage && x.parent == l.parent)
             .is_some_and(|x| x.clip)
-            && !self
+            || self
                 .layers
                 .iter()
                 .any(|x| x.mask == Some(id) || x.parent == Some(id) || x.values.values().any(uses))
-            && !self
+            || self
                 .motion
                 .keys
                 .iter()
                 .any(|k| k.target == id || uses(&k.value))
-            && !self
+            || self
                 .world
                 .items
                 .values()

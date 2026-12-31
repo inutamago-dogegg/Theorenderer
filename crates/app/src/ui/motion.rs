@@ -30,6 +30,8 @@ pub struct State {
     pose_name: String,
     pose: Option<PosePreview>,
     anchor: Option<(f64, f64)>,
+    /// 再生を始めた時刻。流しながら動きを足す時は、ここから付ける。
+    from: f64,
     pub(super) range: Option<[f64; 2]>,
     selected: Vec<u64>,
     retouch: Option<(u64, f64)>,
@@ -166,6 +168,9 @@ pub(super) fn play(d: &mut Doc) {
         d.refresh = true;
     }
     d.state.playing = !d.state.playing;
+    if d.state.playing {
+        d.state.motion.from = d.editor.project().workspace.time;
+    }
     d.state.motion.anchor = None;
 }
 impl State {
@@ -409,7 +414,7 @@ pub(super) fn toggle(d: &mut Doc, ui: &mut Ui) {
         play(d)
     }
 }
-fn key_time(p: &Project, k: &Point) -> f64 {
+pub(super) fn key_time(p: &Project, k: &Point) -> f64 {
     k.time.seconds() / p.motion_factor(k.target, "motion.speed")
 }
 fn put(p: &Project, a: Addr, mut v: Value) -> Op {

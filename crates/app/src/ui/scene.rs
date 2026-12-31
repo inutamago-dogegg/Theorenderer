@@ -1734,6 +1734,9 @@ fn menu(d: &mut Doc, ui: &mut Ui, old: Option<Obj>) {
             ui.close()
         }
     });
+    if old.is_none() {
+        d.spark_tiles(ui);
+    }
     ui.separator();
     if old.is_none() {
         d.panel_menu(ui);

@@ -5,8 +5,16 @@ use theo_core::{
     sparks::{self as particles, Preset},
 };
 
-pub(super) const NAMES: [&str; 3] = ["火の粉", "水しぶき", "舞う塵"];
-const PRESETS: [Preset; 3] = [Preset::Sparks, Preset::Splash, Preset::Dust];
+pub(super) const NAMES: [&str; 5] = ["火の粉", "水しぶき", "舞う塵", "雨", "雪"];
+const PRESETS: [Preset; 5] = [
+    Preset::Sparks,
+    Preset::Splash,
+    Preset::Dust,
+    Preset::Rain,
+    Preset::Snow,
+];
+/// 置いたコマで、もう全体に散って見えるだけ前から出し始める。
+const LEAD: [f64; 5] = [0.35, 0.28, 1.8, 1., 14.];
 type Point = [f64; 2];
 
 #[derive(Default)]
@@ -32,18 +40,25 @@ fn hover_id() -> Id {
     Id::unique("spark-hover")
 }
 
-pub(super) fn sample(ui: &Ui, hit: &Response, index: usize) {
+fn hover(ui: &Ui, hit: &Response, index: usize) {
     if hit.hovered() && !hit.clicked() {
         ui.ctx().data_mut(|d| d.insert_temp(hover_id(), index));
     }
-    if !ui.is_rect_visible(hit.rect) {
-        return;
-    }
-    ui.ctx().request_repaint_after(Duration::from_millis(50));
+}
+pub(super) fn sample(ui: &Ui, hit: &Response, index: usize) {
+    hover(ui, hit, index);
     let r = Rect::from_center_size(
         hit.rect.right_center() - vec2(22., 0.),
         vec2(38., hit.rect.height() - 2.),
     );
+    animate(ui, r, index);
+}
+/// 小さな枠の中で、粒を実際に動かして見せる。
+fn animate(ui: &Ui, r: Rect, index: usize) {
+    if !ui.is_rect_visible(r) {
+        return;
+    }
+    ui.ctx().request_repaint_after(Duration::from_millis(50));
     let pen = ui.painter_at(r);
     pen.rect_filled(r, 2., DARK);
     let t = ui.input(|i| i.time) as f32;
@@ -51,10 +66,24 @@ pub(super) fn sample(ui: &Ui, hit: &Response, index: usize) {
         Color32::from_rgb(255, 170, 62),
         Color32::from_rgb(136, 210, 255),
         WHITE,
+        Color32::from_rgb(190, 215, 255),
+        WHITE,
     ][index];
     for i in 0..16 {
         let n = i as f32;
         let a = (n * 3.47).sin();
+        if index > 2 {
+            let speed = if index == 3 { 2.2 } else { 0.3 };
+            let age = (t * speed + n * 0.37).fract();
+            let sway = if index == 3 { -3. * age } else { (t + n).sin() };
+            let p = r.center_top() + vec2(a * r.width() * 0.5 + sway, age * r.height());
+            if index == 3 {
+                pen.line_segment([p, p + vec2(-0.6, 5.)], Stroke::new(1., color));
+            } else {
+                pen.circle_filled(p, 1.2 + 0.4 * a, color);
+            }
+            continue;
+        }
         let age = match index {
             0 => (t * 1.4 + n * 0.19).fract(),
             1 => (t * 0.95 + n * 0.006).fract(),
@@ -83,6 +112,37 @@ pub(super) fn sample(ui: &Ui, hit: &Response, index: usize) {
     }
 }
 impl Doc {
+    /// 「追加」に並べる、動く見本。
+    pub(super) fn spark_tiles(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.;
+            for index in [3, 4, 2, 0, 1] {
+                let name = NAMES[index];
+                let (rect, hit) = ui.allocate_exact_size(vec2(52., 63.), Sense::click());
+                hit.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+                #[cfg(feature = "replay")]
+                super::replay::mark(name, &hit);
+                if hit.hovered() || hit.has_focus() {
+                    ui.painter().rect_filled(rect, 3, PANEL);
+                }
+                let picture =
+                    Rect::from_center_size(rect.center_top() + vec2(0., 22.5), vec2(46., 39.));
+                hover(ui, &hit, index);
+                animate(ui, picture, index);
+                ui.painter().text(
+                    rect.center_bottom() - vec2(0., 2.),
+                    Align2::CENTER_BOTTOM,
+                    name,
+                    FontId::proportional(12.),
+                    DARK,
+                );
+                if hit.clicked() {
+                    self.add_spark(index);
+                    ui.close();
+                }
+            }
+        });
+    }
     pub(super) fn spark_menu(&mut self, ui: &mut Ui) {
         for (index, name) in NAMES.iter().enumerate() {
             let hit = ui.add(
@@ -109,7 +169,7 @@ impl Doc {
         );
         l.values.insert(
             "spark_start".into(),
-            Value::Number(p.workspace.time - [0.35, 0.28, 1.8][index]),
+            Value::Number(p.workspace.time - LEAD[index]),
         );
         Op::Layer(Box::new(l), i + 1)
     }
@@ -122,10 +182,8 @@ impl Doc {
         if self.editor.project().layers().len() > n {
             self.state.selection.clear();
             self.state.screen = None;
-            self.state.tool = None;
             self.state.drawing.drag = None;
-            self.state.drawing.mode = "";
-            self.hand = false;
+            self.draw_tool("選択");
             self.color_open = false;
             self.reveal = true;
         }
@@ -206,6 +264,7 @@ impl Doc {
             for (v, name) in [(1, "一点"), (2, "線上"), (3, "範囲内")] {
                 if ui.choice(shape == v, name).clicked() {
                     self.state.sparks.shape = Some((id, v));
+                    self.draw_tool("選択");
                 }
             }
         });
@@ -251,11 +310,11 @@ impl Doc {
         pos: Pos2,
         pressed: bool,
         down: bool,
-    ) {
+    ) -> bool {
         let p = self.editor.project();
         let l = &p.layers()[self.selected_index()];
         if !l.visible || l.fixed || self.state.playing {
-            return;
+            return false;
         }
         let id = l.uid();
         let zoom = image.width() / p.size().0 as f32;
@@ -272,13 +331,13 @@ impl Doc {
                 .unwrap_or_default() as f32
         };
         let Ok(layer) = self.displayed().layer(id) else {
-            return;
+            return false;
         };
         let Some(Value::Points(points)) = layer.values.get("spark_origin").cloned() else {
-            return;
+            return false;
         };
         if points.is_empty() {
-            return;
+            return false;
         }
         let center = |pts: &[Point]| {
             image.min
@@ -316,20 +375,17 @@ impl Doc {
             pen.circle(q, 4., WHITE, stroke);
         }
         if pressed {
-            let shape = self
-                .state
-                .sparks
-                .shape
-                .filter(|s| s.0 == id)
-                .map_or(points.len().min(3), |s| s.1);
+            let shape = self.state.sparks.shape.filter(|s| s.0 == id);
             let tool = if tip.distance(pos) < 10. {
                 Handle::Velocity
             } else if ends.iter().any(|q| q.distance(pos) < 10.) {
                 Handle::Spread
-            } else if c.distance(pos) < 10. && shape == points.len().min(3) {
+            } else if let Some((_, shape)) = shape {
+                Handle::Draw(shape)
+            } else if c.distance(pos) < 10. {
                 Handle::Move(points)
             } else {
-                Handle::Draw(shape)
+                return false;
             };
             self.state.sparks.drag = Some(Drag {
                 id,
@@ -338,7 +394,7 @@ impl Doc {
             });
         }
         let Some(drag) = self.state.sparks.drag.as_ref() else {
-            return;
+            return false;
         };
         if drag.id != id
             || pen
@@ -347,7 +403,7 @@ impl Doc {
         {
             self.state.sparks.drag = None;
             self.cancel_preview();
-            return;
+            return true;
         }
         let mut ops = vec![];
         let v = pos - c;
@@ -401,7 +457,7 @@ impl Doc {
                             self.error = e.into();
                             self.cancel_preview();
                             self.state.sparks.drag = None;
-                            return;
+                            return true;
                         }
                     }
                 }
@@ -413,8 +469,15 @@ impl Doc {
             self.preview_ops(ops);
         }
         if !down {
-            self.state.sparks.drag = None;
+            if let Some(Drag {
+                tool: Handle::Draw(_),
+                ..
+            }) = self.state.sparks.drag.take()
+            {
+                self.state.sparks.shape = None;
+            }
             self.commit_preview();
         }
+        true
     }
 }

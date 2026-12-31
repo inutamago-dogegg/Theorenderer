@@ -15,6 +15,12 @@ pub(super) type Catalog = (Listing, Entries, Texts);
 pub(super) struct Found {
     pub(super) words: Words,
     pub(super) url: Option<String>,
+    /// 作者とサイト。
+    pub(super) origin: String,
+}
+/// ページの番地から、サイトの名前だけを読む。
+pub(super) fn site_of(url: &str) -> String {
+    link::read(url).map(|l| l.name).unwrap_or_default()
 }
 /// 中身を写さず、リンクだけを残した資料。
 #[derive(Clone)]
@@ -23,6 +29,14 @@ pub(super) struct Link {
     pub(super) cover: Option<String>,
     pub(super) kind: &'static str,
     pub(super) caption: String,
+}
+fn origin_of(v: &serde_json::Value) -> String {
+    let field = |k: &str| v[k].as_str().unwrap_or("");
+    let site = match field("site") {
+        "" => site_of(field("url")),
+        site => site.to_owned(),
+    };
+    net::caption("", field("author"), &site)
 }
 fn link_of(v: &serde_json::Value) -> Option<Link> {
     if v["ext"] != "txt" {
@@ -38,7 +52,7 @@ fn link_of(v: &serde_json::Value) -> Option<Link> {
         cover: field("cover").map(str::to_owned),
         kind: net::medium(medium),
         caption: net::caption(
-            medium,
+            net::medium(medium),
             field("author").unwrap_or(""),
             field("site").unwrap_or(&l.name),
         ),
@@ -96,6 +110,7 @@ fn classify(shelf: Shelf, list: Listing) -> Catalog {
             Found {
                 words: Words::read(&v),
                 url: v["url"].as_str().map(str::to_owned),
+                origin: origin_of(&v),
             },
         );
         let link = link_of(&v).filter(|_| !item.structure_clip);

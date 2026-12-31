@@ -1428,6 +1428,8 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
             text(i, "type"),
             by_reference.remove(&i.id).unwrap_or_default().into_iter(),
         );
+        let site = external::site_of(text(i, "source"));
+        let caption = net::caption(&caption, text(i, "author"), &site);
         let caption = match near {
             Some((_, why)) if group.is_empty() && !why.is_empty() => why,
             _ => caption,
@@ -2017,6 +2019,7 @@ fn shared(
     for (_, item) in rows {
         let raw = item.tool.as_deref().unwrap_or("出所不明");
         let tool = external::display(raw);
+        let about = s.texts.get(&item.id).map_or("", |t| t.origin.as_str());
         let entry = s.other.get(&item.id);
         let selected = s.reading.as_ref().is_some_and(|r| r.id == item.id);
         let title = item
@@ -2053,7 +2056,7 @@ fn shared(
                     s.thumbs.row(
                         ui,
                         title,
-                        &format!("{}・{tool}", s.song.caption(&item.id, &entry.kind)),
+                        &net::caption(&s.song.caption(&item.id, &entry.kind), about, ""),
                         selected,
                         Some((&item.id, thumbnails::Source::Other(entry.audio))),
                     )
@@ -2063,7 +2066,7 @@ fn shared(
                     s.thumbs.row(
                         ui,
                         title,
-                        &tool,
+                        about,
                         false,
                         Some((&item.id, thumbnails::Source::Shelf(&item.id))),
                     )

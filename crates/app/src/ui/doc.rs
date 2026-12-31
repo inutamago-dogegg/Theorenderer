@@ -1334,6 +1334,9 @@ impl Doc {
                 && self.screen_id() == "canvas"
                 && !ui.input(|i| i.modifiers.alt || i.modifiers.shift)
             {
+                if !ui.input(|i| i.modifiers.command) {
+                    self.pick_layer(self.follow_xy(image, pos), zoom);
+                }
                 let p = self.editor.project();
                 let l = &p.layers()[self.selected_index()];
                 let xy = self.follow_xy(image, pos);
@@ -1386,16 +1389,19 @@ impl Doc {
             );
             return;
         }
-        if self.spark_selected() {
-            if !mode.active() && !self.hand && !asking {
-                self.spark_canvas(
-                    &painter,
-                    image,
-                    pos,
-                    inside && pressed && !self.panning && image.contains(pos),
-                    down,
-                );
-            }
+        if self.spark_selected()
+            && self.state.drawing.mode == "選択"
+            && !mode.active()
+            && !self.hand
+            && !asking
+            && self.spark_canvas(
+                &painter,
+                image,
+                pos,
+                inside && pressed && !self.panning,
+                down,
+            )
+        {
             return;
         }
         if !mode.active()
@@ -1414,7 +1420,11 @@ impl Doc {
         }
         // 再生中は絵だけを見せ、触った時に枠を出す。
         if !self.hand
-            && !(self.state.playing && !pressed && !down && !self.editing_letters())
+            && !(self.state.playing
+                && !pressed
+                && !down
+                && !self.editing_letters()
+                && !self.moving_letters())
             && self.letter_input(
                 ui,
                 image,
@@ -1744,7 +1754,7 @@ impl Doc {
                 .show(ui, |ui| self.panel_settings(ui));
             return;
         }
-        if self.spark_selected()
+        if (self.spark_selected() && !self.editing_letters())
             || (arranging
                 && theo_core::sparks::enabled(
                     &self.editor.project().layers()[self.selected_index()],

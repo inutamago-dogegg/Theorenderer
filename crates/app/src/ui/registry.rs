@@ -880,6 +880,10 @@ impl Doc {
                         }
                         if response.changed() {
                             dragging = false;
+                            // 見えない色を選び直した時は、選んだ色がすぐ見えるようにする。
+                            if rgba[3] == 0. && before[3] == 0. {
+                                rgba[3] = 1.;
+                            }
                             for i in 0..4 {
                                 if rgba[i] != before[i] {
                                     c[i] = f64::from(rgba[i]);

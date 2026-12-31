@@ -144,7 +144,7 @@ pub(super) fn middle(p: &Project, l: &Layer) -> Option<Pos2> {
     }
     bounds(p, &l).map(|r| r.center())
 }
-fn bounds(p: &Project, l: &Layer) -> Option<Rect> {
+pub(super) fn bounds(p: &Project, l: &Layer) -> Option<Rect> {
     let mut r = Rect::NOTHING;
     match &l.content {
         _ if l.is_gradient() => {

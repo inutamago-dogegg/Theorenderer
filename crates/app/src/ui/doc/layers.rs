@@ -677,6 +677,9 @@ impl Doc {
                     self.select(ids);
                 } else {
                     self.select([item]);
+                    // 行を選んだ時は、描いた形の一つではなくレイヤー全体を動かす。
+                    self.state.drawing.selected = None;
+                    self.state.drawing.also_selected.clear();
                 }
                 self.state.groups.clear();
                 self.reveal = true;

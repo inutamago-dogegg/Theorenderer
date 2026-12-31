@@ -389,6 +389,67 @@ fn look_repair_unusable_reply() {
     both(&mut h, "reply-error");
 }
 
+/// 選択の道具で押せば、レイヤーの一覧に戻らず下の形をそのまま動かせる。
+#[test]
+fn pressing_a_shape_selects_its_layer() {
+    let mut h = picture_for(Project::new("形".into(), 320, 200).unwrap());
+    let c = doc(&h).rect.center();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.state.drawing.filled = true;
+    d.draw_tool("長方形");
+    p0::drag(&mut h, c - vec2(60., 30.), c + vec2(40., 30.));
+    let id = doc(&h).editor.project().workspace.selected;
+    let points = |h: &H| {
+        let p = doc(h).editor.project();
+        let l = p.layers().iter().find(|l| l.id == id).unwrap();
+        crate::ui::drawing::vector(l).unwrap()[0].points[0].xy
+    };
+    let before = points(&h);
+    h.state_mut().doc.as_mut().unwrap().add_spark(3);
+    wait(&mut h, |s| s.doc.as_ref().is_some_and(|d| !d.refresh));
+    assert_ne!(doc(&h).editor.project().workspace.selected, id);
+    p0::drag(&mut h, c, c + vec2(20., 10.));
+    assert_eq!(doc(&h).editor.project().workspace.selected, id);
+    assert!(points(&h)[0] > before[0]);
+}
+
+/// 雨を足した後も、筆や形はいつも通り描ける。
+#[test]
+fn drawing_goes_on_after_adding_rain() {
+    let mut h = picture_for(Project::new("雨".into(), 320, 200).unwrap());
+    h.state_mut().doc.as_mut().unwrap().add_spark(3);
+    wait(&mut h, |s| {
+        s.doc
+            .as_ref()
+            .is_some_and(|d| d.spark_selected() && !d.refresh)
+    });
+    let rain = |h: &H| {
+        let p = doc(h).editor.project();
+        let l = p.layers().iter().find(|l| l.name == "雨").unwrap();
+        (l.values["spark_origin"].clone(), l.tiles().is_empty())
+    };
+    let before = rain(&h);
+    let id = doc(&h).editor.project().workspace.selected;
+    let c = doc(&h).rect.center();
+    // 発生位置を選び直した時だけ、引いた所から降る。
+    p0::drag(&mut h, c - vec2(60., 30.), c + vec2(40., 30.));
+    assert_eq!(rain(&h), before);
+    click(&mut h, "線上");
+    p0::drag(&mut h, c - vec2(60., 30.), c + vec2(40., 30.));
+    assert_ne!(rain(&h), before);
+    let before = rain(&h);
+    for mode in ["", "長方形"] {
+        let d = h.state_mut().doc.as_mut().unwrap();
+        d.editor.workspace().selected = id;
+        d.draw_tool(mode);
+        let n = d.editor.project().layers().len();
+        p0::drag(&mut h, c - vec2(60., 30.), c + vec2(40., 30.));
+        wait(&mut h, |s| s.doc.as_ref().is_some_and(|d| !d.refresh));
+        assert_eq!(doc(&h).editor.project().layers().len(), n + 1, "{mode}");
+        assert_eq!(rain(&h), before);
+    }
+}
+
 #[test]
 fn look_sparks_from_blank_to_png() {
     let mut h = picture_for(Project::new("飛沫".into(), 320, 200).unwrap());

@@ -141,7 +141,7 @@ impl Thumbnails {
         let details = source
             .as_ref()
             .and_then(|(key, _)| self.captions.get(*key))
-            .map(|kind| format!("{kind}・{caption}"));
+            .map(|kind| super::net::caption(kind, caption, ""));
         let caption = details.as_deref().unwrap_or(caption);
         if ui.is_rect_visible(rect) {
             let style = ui.style().interact_selectable(&hit, selected);

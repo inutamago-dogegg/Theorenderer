@@ -146,20 +146,36 @@ fn ops(d: &Doc, rows: &[Row], name: &str) -> Vec<Op> {
     out
 }
 pub(in crate::ui) fn apply(d: &mut Doc, name: &str) {
+    // 流れている絵のたまたまの時刻ではなく、見始めた所から動かす。
+    if d.state.playing {
+        seek(d, d.state.motion.from);
+    }
     let rows = d.rows();
     let ops = ops(d, &rows, name);
     if ops.is_empty() {
         return;
     }
     let time = d.editor.project().workspace.time;
+    let before: std::collections::HashSet<u64> = d
+        .editor
+        .project()
+        .motion_keys()
+        .iter()
+        .map(|k| k.id)
+        .collect();
     let revision = d.editor.project().revision;
-    d.apply_ops(ops);
+    // 同じレイヤーに描いたほかの形まで動かさない。
+    let apart = d.apart();
+    d.apply_apart(apart, ops);
     if d.editor.project().revision == revision {
         return;
     }
     d.state.motion.open = true;
     d.state.motion.graph = 0;
     d.state.motion.retouch = None;
+    // 続けて引けば、付けた動きがまとめてずれる。
+    let keys = d.editor.project().motion_keys().iter().map(|k| k.id);
+    d.state.motion.selected = keys.filter(|id| !before.contains(id)).collect();
     // 付けた動きを、その場で見せる。
     seek(d, time);
     if !d.state.playing {
