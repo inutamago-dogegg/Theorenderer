@@ -79,7 +79,18 @@ impl Doc {
         let corners = now.corners().map(to);
         let top = corners[0].lerp(corners[1], 0.5);
         let up = Vec2::angled((now.turn as f32 - 90.).to_radians());
-        let knob = top + up * 24.;
+        // 端まで広げた写真でも、回す印は見えている所に置く。
+        let view = painter.clip_rect().shrink(10.);
+        let out = top + up * 24.;
+        let knob = if view.contains(out) {
+            out
+        } else {
+            let middle = to(now.center);
+            (0..=20)
+                .map(|i| top.lerp(middle, i as f32 / 20.))
+                .find(|&q| view.contains(q) && view.contains(q + up * 24.))
+                .unwrap_or(out)
+        };
         let hit = |q: Pos2, r: f32| q.distance(pos) <= r;
         let grip = if hit(knob, 9.) {
             Some(Grip::Turn)
@@ -88,6 +99,14 @@ impl Doc {
         };
         let held = self.state.drawing.hold.as_ref().map(|h| h.grip);
         let color = ui.visuals().selection.stroke.color;
+        // 白い紙の上でも暗い絵の上でも見えるように、暗い縁を敷く。
+        let edge = Color32::from_black_alpha(150);
+        painter.add(Shape::closed_line(corners.to_vec(), Stroke::new(3., edge)));
+        painter.line_segment([top, knob], Stroke::new(3., edge));
+        painter.circle_filled(knob, 7., edge);
+        for q in corners {
+            painter.rect_filled(Rect::from_center_size(q, Vec2::splat(10.)), 0., edge);
+        }
         painter.add(Shape::closed_line(corners.to_vec(), Stroke::new(1., color)));
         painter.line_segment([top, knob], Stroke::new(1., color));
         let active = held.or(grip);
