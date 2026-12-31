@@ -686,6 +686,43 @@ pub(super) fn moved(p: &theo_core::Project, l: &Layer) -> Values {
     }
     v
 }
+/// 字の大きさと、それに合わせる間隔、折り返し、一部だけの書式をまとめて何倍かにする。
+pub(super) fn enlarge(v: &Values, id: Id, k: f64) -> Vec<Op> {
+    let mut ops = vec![Op::Set(
+        id.at("size"),
+        Value::Number((num(v, "size", 58.) * k).clamp(2., 2048.)),
+    )];
+    for (key, range) in [
+        ("leading", -100.0..=500.),
+        ("tracking", -100.0..=500.),
+        ("stroke", 0.0..=32.),
+    ] {
+        let now = num(v, key, 0.);
+        if now != 0. {
+            let next = (now * k).clamp(*range.start(), *range.end());
+            ops.push(Op::Set(id.at(key), Value::Number(next)));
+        }
+    }
+    if let Ok(mut s) = Settings::read(v)
+        && (s.wrap > 0 || !s.spans.is_empty() || !s.fixes.is_empty())
+    {
+        if s.wrap > 0 {
+            s.wrap = (f64::from(s.wrap) * k).round().clamp(1., 65536.) as u32;
+        }
+        let k = k as f32;
+        for span in &mut s.spans {
+            let style = &mut span.style;
+            style.size = style.size.map(|n| (n * k).clamp(2., 2048.));
+            style.tracking = style.tracking.map(|n| (n * k).clamp(-100., 500.));
+            style.shift = style.shift.map(|n| n * k);
+        }
+        for fix in s.fixes.values_mut() {
+            fix.offset = fix.offset.map(|n| n * f64::from(k));
+        }
+        ops.extend(s.op(id));
+    }
+    ops
+}
 fn boxes(v: &Values, size: (u32, u32), image: Rect) -> Vec<Rect> {
     let z = image.width() / size.0 as f32;
     art::letter_boxes(v, size)
@@ -1601,10 +1638,13 @@ impl Doc {
                     },
                 );
                 let painter = ui.painter().with_clip_rect(image.intersect(ui.clip_rect()));
-                painter.add(Shape::closed_line(
-                    corners(bounds, &project),
-                    Stroke::new(1., ui.visuals().selection.stroke.color),
-                ));
+                // 選択の道具では、角と丸の付いた枠が先に出ている。
+                if mode == "文字" || map.attached() {
+                    painter.add(Shape::closed_line(
+                        corners(bounds, &project),
+                        Stroke::new(1., ui.visuals().selection.stroke.color),
+                    ));
+                }
                 painter.add(Shape::convex_polygon(
                     corners(handle, &project),
                     ui.visuals().selection.stroke.color,

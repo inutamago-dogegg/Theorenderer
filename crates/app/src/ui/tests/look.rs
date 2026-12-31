@@ -641,3 +641,72 @@ fn a_shape_and_a_stroke_can_start_outside_the_picture() {
         assert!(line.pixel(x, 100)[3] > 0, "{x}");
     }
 }
+
+/// 題字は角を引いて大きくできる。見本の動きを付けた後に動かすと、動きごと移る。
+#[test]
+fn a_title_grows_from_its_corner_and_moves_with_its_entrance() {
+    use theo_core::{Content, Layer, Op, Value};
+    let p = Project::new("題字".into(), 640, 360).unwrap();
+    let mut title = Layer::screen(2, p.selected_stage(), "題字".into(), Content::Text);
+    title.values.extend([
+        ("text".into(), Value::Text("潮風".into())),
+        ("size".into(), Value::Number(60.)),
+        ("position.x".into(), Value::Number(200.)),
+        ("position.y".into(), Value::Number(120.)),
+    ]);
+    let id = title.uid();
+    let mut e = Editor::new(p);
+    e.manual(vec![Op::Layer(Box::new(title), 1)]).unwrap();
+    let mut h = picture_for(e.project().clone());
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.select([id]);
+    d.draw_tool("選択");
+    idle(&mut h);
+    let ink = |h: &H| {
+        let p = doc(h).editor.project();
+        crate::ui::arrange::bounds(p, p.layer(id).unwrap()).unwrap()
+    };
+    let number = |h: &H, key: &str| {
+        let v = &doc(h).editor.project().layer(id).unwrap().values;
+        v[key].number().unwrap()
+    };
+    let corner = |h: &H| {
+        let d = doc(h);
+        let p = d.editor.project();
+        let all = render::lettering::letter_boxes(&p.layer(id).unwrap().values, p.size());
+        let [x, y, w, h] = *all.last().unwrap();
+        let zoom = p.workspace.zoom;
+        let middle = d.rect.center() - vec2(320., 180.) * zoom;
+        (middle + vec2(x + w, y + h) * zoom, zoom)
+    };
+    let before = ink(&h);
+    let (at, zoom) = corner(&h);
+    p0::drag(&mut h, at, at + vec2(120., 60.) * zoom);
+    idle(&mut h);
+    let after = ink(&h);
+    let size = number(&h, "size");
+    assert!((size - 120.).abs() < 6., "{size}");
+    assert!(before.min.distance(after.min) < 8., "{before:?} {after:?}");
+    assert!((after.width() / before.width() - 2.).abs() < 0.1);
+
+    click(&mut h, "動き");
+    click(&mut h, "横から入る");
+    key(&mut h, Key::Space);
+    let x = id.at("position.x");
+    let keys = |h: &H| -> Vec<f64> {
+        let all = doc(h).editor.project().keys(&x);
+        all.iter().map(|k| k.value.number().unwrap()).collect()
+    };
+    h.state_mut().doc.as_mut().unwrap().editor.workspace().time = 2.;
+    idle(&mut h);
+    let old = keys(&h);
+    let (at, _) = corner(&h);
+    let inside = at - vec2(60., 60.) * zoom;
+    p0::drag(&mut h, inside, inside + vec2(-80., 0.) * zoom);
+    idle(&mut h);
+    let new = keys(&h);
+    assert_eq!(old.len(), new.len());
+    let moved: Vec<_> = old.iter().zip(&new).map(|(a, b)| b - a).collect();
+    assert!((moved[0] + 80.).abs() < 7., "{moved:?}");
+    assert!(moved.iter().all(|m| (m - moved[0]).abs() < 1e-6));
+}

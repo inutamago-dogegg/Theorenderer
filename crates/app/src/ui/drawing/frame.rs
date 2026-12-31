@@ -1,4 +1,4 @@
-//! 置いた画像を囲む枠。角で大きさを、上の丸で向きを変える。
+//! 置いた画像と文字を囲む枠。角で大きさを、上の丸で向きを変える。
 use super::lettering::{Values, moved, num};
 use super::*;
 
@@ -17,17 +17,30 @@ struct Shown {
     center: XY,
     half: XY,
     turn: f64,
+    /// 位置の値が指す点。
+    origin: XY,
 }
 impl Shown {
-    fn read(v: &Values, size: (u32, u32)) -> Self {
-        let [x, y] = render::lettering::origin(v, size);
-        let [w, h] = ["width", "height"].map(|k| num(v, k, 1.).max(1.));
+    /// 文字が一つもない時は枠を出さない。
+    fn read(v: &Values, size: (u32, u32)) -> Option<Self> {
+        let origin = render::lettering::origin(v, size);
+        let [x, y, w, h] = if v.contains_key("text") {
+            let all = render::lettering::letter_boxes(v, size)
+                .into_iter()
+                .map(|[x, y, w, h]| Rect::from_min_size(pos2(x, y), vec2(w, h)))
+                .reduce(Rect::union)?;
+            [all.min.x, all.min.y, all.width(), all.height()].map(f64::from)
+        } else {
+            let [w, h] = ["width", "height"].map(|k| num(v, k, 1.).max(1.));
+            [origin[0], origin[1], w, h]
+        };
         let scale = ["scale.x", "scale.y"].map(|k| num(v, k, 1.).abs());
-        Self {
+        Some(Self {
             center: [x + w / 2., y + h / 2.],
             half: [w * scale[0] / 2., h * scale[1] / 2.],
             turn: num(v, "rotation", 0.),
-        }
+            origin,
+        })
     }
     fn at(&self, [x, y]: XY) -> XY {
         let (s, c) = self.turn.to_radians().sin_cos();
@@ -57,8 +70,11 @@ impl Doc {
         let layer = &p.layers()[self.selected_index()];
         let id = layer.uid();
         if self.state.drawing.mode != "選択"
-            || layer.content != Content::Image
-            || !layer.values.contains_key("width")
+            || !match layer.content {
+                Content::Image => layer.values.contains_key("width"),
+                Content::Text => !self.editing_letters(),
+                _ => false,
+            }
             || !layer.visible
             || layer.fixed
             || super::super::panels::active(layer)
@@ -72,10 +88,14 @@ impl Doc {
         let to = |q: XY| image.min + Vec2::from(q.map(|n| (n * zoom) as f32));
         let from = |q: Pos2| <[f32; 2]>::from(q - image.min).map(|n| f64::from(n) / zoom);
         let shown = self.displayed();
-        let now = shown
-            .layer(id)
-            .map(|l| Shown::read(&moved(shown, l), size))
-            .unwrap_or_else(|_| Shown::read(&moved(p, layer), size));
+        let now = shown.layer(id).map_or_else(
+            |_| Shown::read(&moved(p, layer), size),
+            |l| Shown::read(&moved(shown, l), size),
+        );
+        let Some(now) = now else {
+            self.state.drawing.hold = None;
+            return false;
+        };
         let corners = now.corners().map(to);
         let top = corners[0].lerp(corners[1], 0.5);
         let up = Vec2::angled((now.turn as f32 - 90.).to_radians());
@@ -92,10 +112,18 @@ impl Doc {
                 .unwrap_or(out)
         };
         let hit = |q: Pos2, r: f32| q.distance(pos) <= r;
+        // 小さな題字でも、真ん中を引けば動かせる。
+        let short = corners[0]
+            .distance(corners[1])
+            .min(corners[0].distance(corners[3]));
+        let reach = (short * 0.3).clamp(4., 9.);
         let grip = if hit(knob, 9.) {
             Some(Grip::Turn)
         } else {
-            corners.iter().position(|&q| hit(q, 9.)).map(Grip::Corner)
+            corners
+                .iter()
+                .position(|&q| hit(q, reach))
+                .map(Grip::Corner)
         };
         let held = self.state.drawing.hold.as_ref().map(|h| h.grip);
         let color = ui.visuals().selection.stroke.color;
@@ -153,8 +181,11 @@ impl Doc {
             return true;
         }
         let p = self.editor.project();
-        let values = moved(p, &p.layers()[self.selected_index()]);
-        let base = Shown::read(&values, size);
+        let layer = &p.layers()[self.selected_index()];
+        let values = moved(p, layer);
+        let Some(base) = Shown::read(&values, size) else {
+            return false;
+        };
         let (at, start) = (from(pos), hold.start);
         let set = |k: &str, n: f64| Op::Set(id.at(k), Value::Number(n));
         let ops = match hold.grip {
@@ -179,20 +210,24 @@ impl Doc {
                     c[0] + at[0] - start[0] - o[0],
                     c[1] + at[1] - start[1] - o[1],
                 ];
-                let [w, h] = ["width", "height"].map(|k| num(&values, k, 1.).max(1.));
-                let k = ((q[0] * across[0] + q[1] * across[1])
-                    / across[0].hypot(across[1]).powi(2))
-                .clamp(4. / w.min(h).max(4.), 65536. / w.max(h));
-                // 向かいの角を留めたまま広げる。
-                let shift = |a: usize, side: f64| {
-                    o[a] + across[a] * k / 2. - base.center[a] - side * (k - 1.) / 2.
+                let k = (q[0] * across[0] + q[1] * across[1]) / across[0].hypot(across[1]).powi(2);
+                let (k, mut ops) = if layer.content == Content::Text {
+                    let size = num(&values, "size", 58.);
+                    let k = k.clamp(2. / size, 2048. / size);
+                    (k, super::lettering::enlarge(&values, id, k))
+                } else {
+                    let [w, h] = ["width", "height"].map(|k| num(&values, k, 1.).max(1.));
+                    let k = k.clamp(4. / w.min(h).max(4.), 65536. / w.max(h));
+                    (k, vec![set("width", w * k), set("height", h * k)])
                 };
-                vec![
-                    set("width", w * k),
-                    set("height", h * k),
-                    set("position.x", num(&values, "position.x", 0.) + shift(0, w)),
-                    set("position.y", num(&values, "position.y", 0.) + shift(1, h)),
-                ]
+                // 向かいの角を留めたまま広げる。
+                for (a, place) in ["position.x", "position.y"].into_iter().enumerate() {
+                    let center = o[a] + across[a] * k / 2.;
+                    let origin = center - k * (base.center[a] - base.origin[a]);
+                    let now = num(&values, place, 0.);
+                    ops.push(set(place, now + origin - base.origin[a]));
+                }
+                ops
             }
         };
         if ops.is_empty() {

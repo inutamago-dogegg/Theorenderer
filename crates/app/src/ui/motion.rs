@@ -463,6 +463,9 @@ fn puts(p: &Project, a: Addr, v: Value) -> Vec<Op> {
     ops.push(put(p, a, v));
     ops
 }
+fn whole(p: &Project, auto: bool, a: &Addr, v: &Value) -> Option<Vec<Op>> {
+    (!auto).then(|| preset::shift(p, a, v)).flatten()
+}
 pub(super) fn opacity(d: &mut Doc, v: u8) {
     let p = d.editor.project();
     let a = p.layers()[d.selected_index()].uid().at("opacity");
@@ -487,6 +490,8 @@ pub(super) fn record(d: &mut Doc, row: &Row, ops: Vec<Op>) -> Option<Vec<Op>> {
                 {
                     return if v == old {
                         vec![]
+                    } else if let Some(ops) = whole(p, d.state.motion.auto, a, v) {
+                        ops
                     } else {
                         puts(p, a.clone(), v.clone())
                     };
@@ -1175,7 +1180,10 @@ pub(super) fn edit_values(d: &mut Doc, ops: Vec<Op>, auto: bool) -> Option<Vec<O
                 }
             }
         } else if (auto || !p.keys(&a).is_empty()) && lookup(&a).is_ok_and(|f| f.key) {
-            result.extend(puts(p, a, value));
+            match whole(p, auto, &a, &value) {
+                Some(ops) => result.extend(ops),
+                None => result.extend(puts(p, a, value)),
+            }
         } else {
             result.push(Op::Set(a, value));
         }

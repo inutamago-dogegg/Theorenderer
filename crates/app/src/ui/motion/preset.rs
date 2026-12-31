@@ -95,6 +95,29 @@ fn fields(part: Part, id: theo_core::Id, has: impl Fn(&str) -> bool) -> &'static
         Fade | Size => &["scale.x", "scale.y"],
     }
 }
+/// 見本から付いたままのキーの印。
+const SAMPLE: &str = "sample";
+/// 見本の動きを付けた物を動かした時は、動きの形を残して、置いた所ごと移す。
+/// 自分でキーを足した動きは、そのコマのキーとして残す。
+pub(super) fn shift(p: &theo_core::Project, a: &Addr, v: &Value) -> Option<Vec<Op>> {
+    let keys = p.keys(a);
+    let place = a.1.starts_with("position.") || a.1.starts_with("rotation");
+    if !place || keys.is_empty() || keys.iter().any(|k| !k.extra.contains_key(SAMPLE)) {
+        return None;
+    }
+    let time = p.workspace.time.into();
+    let mut cache = theo_core::Cache::default();
+    let frame = theo_core::evaluate(p, p.selected_stage(), time, &mut cache).ok()?;
+    let now = &frame.values.get(a)?.value;
+    let by = v.number().ok()? - now.number().ok()?;
+    keys.iter()
+        .map(|k| {
+            let mut k = k.clone();
+            k.value = Value::Number(k.value.number().ok()? + by);
+            Some(Op::PutKey(k))
+        })
+        .collect()
+}
 fn ops(d: &Doc, rows: &[Row], name: &str) -> Vec<Op> {
     let p = d.editor.project();
     let start = p.workspace.time;
@@ -165,6 +188,7 @@ fn ops(d: &Doc, rows: &[Row], name: &str) -> Vec<Op> {
                     };
                     let mut key = Point::new(0, a.clone(), (start + t).into(), Value::Number(v));
                     key.curve = curve;
+                    key.extra.insert(SAMPLE.into(), true.into());
                     out.push(Op::PutKey(key));
                 }
             }
