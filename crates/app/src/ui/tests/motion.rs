@@ -1830,6 +1830,79 @@ fn a_sample_motion_becomes_keys_and_can_be_tried_again() {
     assert_eq!(keys(&h, "opacity").len(), 2);
 }
 
+// 家の中に描いた窓だけに動きを付けても、家は動かず、絵も重なりも変わらない。
+#[test]
+fn a_motion_on_one_drawn_shape_leaves_the_others_still() {
+    use super::drawing::drag;
+    let mut h = ready();
+    key(&mut h, Key::R);
+    let shapes = [
+        (vec2(-26., -20.), vec2(20., 22.)),
+        (vec2(-10., -14.), vec2(0., 14.)),
+        (vec2(6., -14.), vec2(14., 14.)),
+    ];
+    for (a, b) in shapes {
+        drag(&mut h, a, b);
+    }
+    let picture = |h: &H, time: f64| {
+        let mut p = doc(h).editor.project().clone();
+        p.workspace.time = time;
+        let mut cache = Default::default();
+        let f = theo_core::evaluate(&p, p.selected_stage(), time.into(), &mut cache);
+        let f = f.unwrap();
+        let mut all = vec![];
+        for l in p.layers() {
+            let n = f.values[&l.uid().at("opacity")].value.number().unwrap();
+            all.push((
+                l.name.clone(),
+                crate::ui::drawing::vector(l).unwrap().len(),
+                n,
+            ));
+        }
+        all
+    };
+    let lines = |h: &H| {
+        let p = doc(h).editor.project();
+        let all = p.layers().iter().filter_map(crate::ui::drawing::vector);
+        all.flatten().cloned().collect::<Vec<_>>()
+    };
+    let before = lines(&h);
+    assert_eq!(before.len(), 3);
+    // 真ん中の窓を選ぶ。
+    key(&mut h, Key::V);
+    drag(&mut h, vec2(-10., 0.), vec2(-10., 0.));
+    click(&mut h, "動き");
+    click(&mut h, "現れる");
+    key(&mut h, Key::Space);
+    key(&mut h, Key::Home);
+    assert_eq!(lines(&h), before);
+    let start = picture(&h, 0.);
+    assert_eq!(start.iter().map(|l| l.1).collect::<Vec<_>>(), [1, 1, 1]);
+    assert_eq!(
+        start.iter().map(|l| l.2).collect::<Vec<_>>(),
+        [255., 0., 255.],
+        "{start:?}"
+    );
+    ctrl(&mut h, Key::Z);
+    assert_eq!(doc(&h).editor.project().layers().len(), 1);
+    assert_eq!(lines(&h), before);
+    // 自動記録中に引くと、その時刻の位置になる。
+    drag(&mut h, vec2(-10., 0.), vec2(-10., 0.));
+    click(&mut h, "自動記録");
+    for _ in 0..12 {
+        key(&mut h, Key::ArrowRight);
+    }
+    drag(&mut h, vec2(-10., 0.), vec2(-10., -12.));
+    let d = doc(&h);
+    let p = d.editor.project();
+    let id = theo_core::Id(Kind::Layer, p.workspace.selected);
+    assert_eq!(lines(&h), before);
+    let keys = p.keys(&id.at("position.y"));
+    assert_eq!(keys.len(), 2, "{}", d.error);
+    assert_eq!(keys[0].value.number().unwrap(), 0.);
+    assert!(keys[1].value.number().unwrap() < -5.);
+}
+
 // 時間の欄は上端を引いて広げられ、開き直しても残る。
 #[test]
 fn dragging_the_top_edge_makes_room_for_more_rows() {

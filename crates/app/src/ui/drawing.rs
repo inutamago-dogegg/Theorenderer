@@ -15,6 +15,7 @@ pub(super) enum LayerAction {
 
 use super::*;
 use crate::ui::widgets::Choices as _;
+mod apart;
 pub(super) use brushes::{wheel, wheel_rgb};
 mod canal;
 mod cels;
@@ -196,7 +197,7 @@ fn over_animation(p: &theo_core::Project, index: usize) -> bool {
             .any(|l| l.stage == layer.stage && animated_layer(l))
 }
 
-fn vector(l: &Layer) -> Option<&Vec<Line>> {
+pub(super) fn vector(l: &Layer) -> Option<&Vec<Line>> {
     if let Content::Vector(v) = &l.content {
         Some(v)
     } else {
@@ -1551,6 +1552,16 @@ impl Doc {
             && d.start == d.last
         {
             return;
+        }
+        if matches!(d.action, Action::Move(None))
+            && d.layer == self.editor.project().workspace.selected
+        {
+            let p = self.editor.project();
+            let pose = geo::pose(p, &p.layers()[self.selected_index()], None);
+            let by = geo::sub(pose.screen(d.last), pose.screen(d.start));
+            if by != [0.; 2] && self.record_shape_move(by) {
+                return;
+            }
         }
         let Some(layer) = self
             .editor

@@ -153,7 +153,9 @@ pub(in crate::ui) fn apply(d: &mut Doc, name: &str) {
     }
     let time = d.editor.project().workspace.time;
     let revision = d.editor.project().revision;
-    d.apply_ops(ops);
+    // 同じレイヤーに描いたほかの形まで動かさない。
+    let apart = d.apart();
+    d.apply_apart(apart, ops);
     if d.editor.project().revision == revision {
         return;
     }
