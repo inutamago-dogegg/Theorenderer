@@ -1,6 +1,7 @@
 //! 描いたキャンバスを順につなぎ、一本の映像として見せる。
 //! つないだ絵(カット)は、start と end の間だけ見え、中の時刻を自分の頭から数える。
 use super::*;
+use std::collections::BTreeMap as Map;
 
 /// 秒への換算の誤差で、境目の一コマを取り違えないための幅。
 const EDGE: f64 = 1e-6;
@@ -29,7 +30,16 @@ impl Project {
         if l.is_cut() {
             let [start, end] = l.exposure()?;
             let seconds = at.seconds();
-            if seconds < start - EDGE || seconds >= end - EDGE {
+            if seconds < start - EDGE {
+                return None;
+            }
+            // 次の絵が現れきるまでは、下に残す。
+            if seconds >= end - EDGE
+                && !self.cuts(l.stage).into_iter().any(|next| {
+                    next.exposure()
+                        .is_some_and(|[a, _]| (a - end).abs() < EDGE && self.entering(next, at))
+                })
+            {
                 return None;
             }
             let frame = ((seconds - start) * fps).max(0.);
@@ -47,6 +57,55 @@ impl Project {
         }
         l.hold_last()
             .then(|| (source, (((end * fps).ceil() - 1.).max(0.) / fps).into()))
+    }
+    /// 頭から付けた動きで、画面に現れる途中か。
+    pub fn entering(&self, l: &Layer, at: Time) -> bool {
+        let Some([start, end]) = l.exposure().filter(|_| l.is_cut()) else {
+            return false;
+        };
+        let now = at.seconds();
+        if now < start - EDGE || now >= end - EDGE {
+            return false;
+        }
+        let near = start + 1.5 / self.fps.map_or(30., Time::seconds);
+        ["opacity", "position.x", "position.y", "scale.x", "scale.y"]
+            .into_iter()
+            .any(|name| {
+                let keys = self.keys(&l.uid().at(name));
+                let value = |k: &Key| k.value.number().unwrap_or(0.);
+                let time = |k: &Key| self.screen_time(l.uid(), k.time);
+                let (Some(first), Some(last)) = (keys.first(), keys.last()) else {
+                    return false;
+                };
+                if time(first) > near {
+                    return false;
+                }
+                let done = match name {
+                    "opacity" if value(first) < 255. => {
+                        keys.iter().find(|k| value(k) >= 255.).unwrap_or(last)
+                    }
+                    "scale.x" | "scale.y" if value(first) < 1. => {
+                        keys.iter().find(|k| value(k) >= 1.).unwrap_or(last)
+                    }
+                    "position.x" | "position.y" if value(first) != value(last) => last,
+                    _ => return false,
+                };
+                now < time(done) - EDGE
+            })
+    }
+    /// 動きの速さを含めた、キーの見える時刻。
+    fn screen_time(&self, id: Id, t: Time) -> f64 {
+        t.seconds() / self.motion_factor(id, "motion.speed")
+    }
+    /// 作品のコマに合う時は、端数を持たない時刻で残す。
+    fn on_frame(&self, seconds: f64) -> Time {
+        let fps = self.fps.map_or(30., Time::seconds);
+        let frame = (seconds * fps).round();
+        if fps.fract() == 0. && (seconds * fps - frame).abs() < EDGE * fps {
+            Time::fraction(frame as i64, fps as u64).unwrap_or_else(|_| seconds.into())
+        } else {
+            seconds.into()
+        }
     }
     /// まだつないでいないキャンバス。つないだ映像と、ほかの絵に重ねた部品は数えない。
     pub fn unjoined(&self) -> Vec<Id> {
@@ -70,12 +129,18 @@ impl Project {
     /// 間を空けずに並べ直す。映像の長さが中身と同じだった時は、長さも合わせる。
     fn arrange(&mut self, stage: Id, cuts: &[(u64, f64)], before: f64) -> Checked<()> {
         let mut at = 0.;
+        let mut shifts = Map::new();
         for &(id, length) in cuts {
+            let (start, end) = (self.on_frame(at), self.on_frame(at + length));
             let l = self.layers.iter_mut().find(|l| l.id == id).ok_or(MISSING)?;
-            l.values.insert("start".into(), Value::Time(at.into()));
+            let old = l.exposure().map_or(0., |[a, _]| a);
+            shifts.insert(l.uid(), start.seconds() - old);
+            l.values.insert("start".into(), Value::Time(start));
+            l.values.insert("end".into(), Value::Time(end));
             at += length;
-            l.values.insert("end".into(), Value::Time(at.into()));
         }
+        self.shift_keys(&shifts)?;
+        self.stack_in_order(stage, cuts);
         let old = self.stage_duration(stage);
         if at > 0. && (at > old || (old - before).abs() < EDGE) {
             self.item_mut(stage)?
@@ -83,6 +148,49 @@ impl Project {
                 .insert("duration".into(), Value::Time(at.into()));
         }
         Ok(())
+    }
+    /// 場面に付けた動きを、場面と一緒に移す。
+    fn shift_keys(&mut self, shifts: &Map<Id, f64>) -> Checked<()> {
+        if !shifts.values().any(|d| d.abs() > EDGE) {
+            return Ok(());
+        }
+        let mut keys = self.motion.keys.to_vec();
+        for k in &mut keys {
+            if let Some(shift) = shifts.get(&k.target).filter(|d| d.abs() > EDGE) {
+                let speed = self.motion_factor(k.target, "motion.speed");
+                k.time = self.on_frame((k.time.seconds() + shift * speed).max(0.));
+            }
+        }
+        self.motion.keys = Arc::new(keys);
+        self.motion.sort();
+        // 作品の頭より前に出たキーが重なった時は、場面に近い方を残す。
+        Arc::make_mut(&mut self.motion.keys).dedup_by(|next, k| {
+            let same = next.addr() == k.addr() && next.time.compare(k.time).is_eq();
+            if same {
+                std::mem::swap(next, k);
+            }
+            same
+        });
+        Ok(())
+    }
+    /// 後の場面ほど上に重ね、前の場面の上に現れるようにする。
+    fn stack_in_order(&mut self, stage: Id, cuts: &[(u64, f64)]) {
+        let slots: Vec<usize> = (0..self.layers.len())
+            .filter(|&i| cuts.iter().any(|c| c.0 == self.layers[i].id))
+            .collect();
+        let parent = slots.first().and_then(|&i| self.layers[i].parent);
+        if self.layers_in(stage).any(|l| l.clip)
+            || slots.iter().any(|&i| self.layers[i].parent != parent)
+        {
+            return;
+        }
+        let sorted: Vec<Layer> = cuts
+            .iter()
+            .filter_map(|c| self.layers.iter().find(|l| l.id == c.0).cloned())
+            .collect();
+        for (i, l) in slots.into_iter().zip(sorted) {
+            self.layers[i] = l;
+        }
     }
     /// カットが消えた後の隙間を詰める。
     pub(crate) fn close_gaps(&mut self) -> Checked<()> {
@@ -275,5 +383,49 @@ mod tests {
         assert_eq!(e.project().stage_duration(film), 2.);
         e.undo();
         assert_eq!(spans(&e, film), joined);
+    }
+
+    #[test]
+    fn a_scene_keeps_its_entrance_and_covers_the_one_before_it_after_moving() {
+        let mut e = Editor::new(Project::new("朝の港".into(), 64, 32).unwrap());
+        e.configure_stage("遠景", (64, 32), 2.).unwrap();
+        e.add_stage(false, vec![]).unwrap();
+        e.configure_stage("船", (64, 32), 3.).unwrap();
+        let film = e.join_stages(vec![]).unwrap();
+        let [far, near] = [0, 1].map(|i| e.project().cuts(film)[i].uid());
+        for (n, (cut, at, v)) in [
+            (far, 0., 0.),
+            (far, 1., 255.),
+            (near, 2., 0.),
+            (near, 2.5, 255.),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let a = cut.at("opacity");
+            let key = Key::new(n as u64 + 1, a, f64::into(at), Value::Number(v));
+            e.manual(vec![Op::PutKey(key)]).unwrap();
+        }
+        let shown = |e: &Editor, at: f64| -> Vec<u64> {
+            let p = e.project();
+            p.layers_in(film)
+                .filter(|l| p.source_time(l, at.into()).is_some())
+                .map(|l| l.id)
+                .collect()
+        };
+        assert_eq!(shown(&e, 1.9), [far.1]);
+        assert_eq!(shown(&e, 2.2), [far.1, near.1]);
+        assert_eq!(shown(&e, 2.5), [near.1]);
+
+        // 順番を変えても、動きは場面に付いていき、後の場面が上に来る。
+        e.move_cut(near, 0).unwrap();
+        let times = |id: Id| -> Vec<f64> {
+            let keys = e.project().keys(&id.at("opacity"));
+            keys.iter().map(|k| k.time.seconds()).collect()
+        };
+        assert_eq!(times(near), [0., 0.5]);
+        assert_eq!(times(far), [3., 4.]);
+        assert_eq!(shown(&e, 3.5), [near.1, far.1]);
+        assert_eq!(shown(&e, 4.), [far.1]);
     }
 }

@@ -134,8 +134,12 @@ impl Project {
             .insert("canvasSize".into(), serde_json::json!(size));
         Ok(())
     }
-    pub fn set_stage_pixels(&mut self, layer: u64, pixels: Arc<Vec<u8>>) {
+    pub fn set_stage_pixels(&mut self, layer: u64, pixels: Arc<Vec<u8>>, at: Time) {
         if let Some(l) = self.layers.iter_mut().find(|l| l.id == layer) {
+            // 次の場面の下に残す間は、終わりの時刻を過ぎても描く。
+            if l.is_cut() && l.exposure().is_some_and(|[_, end]| at.seconds() >= end) {
+                l.values.remove("end");
+            }
             l.stage_pixels = Some(pixels);
         }
     }

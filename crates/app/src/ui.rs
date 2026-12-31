@@ -1098,6 +1098,10 @@ impl Studio {
                 widgets::after_color(&ctx, d);
             }
             if let Some(d) = &mut self.doc {
+                if d.thumbs.device.is_none() {
+                    let state = self.gpu.as_ref().map(|g| &g.state);
+                    d.thumbs.device = state.map(|s| (s.device.clone(), s.queue.clone()));
+                }
                 d.finish_sample(self.gpu.as_ref(), &ctx);
                 d.finish_backdrop(self.gpu.as_ref(), &ctx);
                 d.finish_fill(self.gpu.as_ref(), &ctx);

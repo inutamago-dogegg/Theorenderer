@@ -174,7 +174,9 @@ impl Doc {
                 d.open_caption(true)
             });
         }
-        if let Some(Value::Time(t)) = layer.values.get("start") {
+        if !layer.is_cut()
+            && let Some(Value::Time(t)) = layer.values.get("start")
+        {
             let t = t.seconds();
             out.selected("絵の先頭コマに戻る", "cel", move |d| {
                 d.state.playing = false;
@@ -341,7 +343,7 @@ impl Doc {
             Some(Value::Time(t)) => Some(t.seconds()),
             _ => None,
         };
-        let start = match layer.values.get("start") {
+        let start = match layer.values.get("start").filter(|_| !layer.is_cut()) {
             Some(Value::Time(t)) => Some(t.seconds()),
             _ => None,
         };

@@ -399,7 +399,22 @@ impl Renderer {
                 let image = pictures
                     .get(&(source, t.seconds().to_bits()))
                     .ok_or_else(|| Error::other("元のキャンバスを確認してください。"))?;
-                p.set_stage_pixels(layer, std::sync::Arc::clone(image));
+                let mut image: std::sync::Arc<Vec<u8>> = std::sync::Arc::clone(image);
+                // 現れる途中の場面は、紙ごと前の場面に重ねる。
+                if project.white
+                    && project
+                        .layer(Id(theo_core::Kind::Layer, layer))
+                        .is_ok_and(|l| project.entering(l, at))
+                {
+                    for dot in std::sync::Arc::make_mut(&mut image).as_chunks_mut::<4>().0 {
+                        let a = u32::from(dot[3]);
+                        for c in &mut dot[..3] {
+                            *c = ((u32::from(*c) * a + 255 * (255 - a) + 127) / 255) as u8;
+                        }
+                        dot[3] = 255;
+                    }
+                }
+                p.set_stage_pixels(layer, image, at);
             }
             if id == stage {
                 return self.compose_flat(&p, id, at, screen, draft, selection);

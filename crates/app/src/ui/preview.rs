@@ -64,36 +64,76 @@ impl Load {
                 theo_core::priority::background();
                 let image = storage::resume(&path).ok().map(|p| {
                     let p = &p.project;
-                    // 置き直した絵、動き、効果は、描画と同じ道で写す。
-                    let plain = p.motion_keys().is_empty()
-                        && p.items(theo_core::Kind::EffectUse).next().is_none();
-                    if (!plain
-                        || p.layers_in(p.selected_stage()).any(|l| {
-                            !l.values.is_empty()
-                                || l.blend != theo_core::Blend::Normal
-                                || matches!(
-                                    l.content,
-                                    theo_core::Content::Scene3D
-                                        | theo_core::Content::Image
-                                        | theo_core::Content::Text
-                                        | theo_core::Content::Shape
-                                )
-                                || l.is_gradient()
-                                || l.stage_source().is_some()
-                        }))
-                        && let Some((device, queue)) = handles
-                        && let Some(card) =
-                            scene_card(&render::Renderer::init(device, queue), p, size)
-                    {
-                        return card;
-                    }
-                    thumbnail(p, size)
+                    small(handles, p, size)
                 });
                 let _ = tx.send(image);
                 ctx.request_repaint();
             });
         }
     }
+}
+
+type Device = (eframe::wgpu::Device, eframe::wgpu::Queue);
+/// 今のキャンバスを小さく写す。
+fn small(device: Option<Device>, p: &Project, size: [usize; 2]) -> ColorImage {
+    // 置き直した絵、動き、効果は、描画と同じ道で写す。
+    let plain = p.motion_keys().is_empty() && p.items(theo_core::Kind::EffectUse).next().is_none();
+    if (!plain
+        || p.layers_in(p.selected_stage()).any(|l| {
+            !l.values.is_empty()
+                || l.blend != theo_core::Blend::Normal
+                || matches!(
+                    l.content,
+                    theo_core::Content::Scene3D
+                        | theo_core::Content::Image
+                        | theo_core::Content::Text
+                        | theo_core::Content::Shape
+                )
+                || l.is_gradient()
+                || l.stage_source().is_some()
+        }))
+        && let Some((device, queue)) = device
+        && let Some(card) = scene_card(&render::Renderer::init(device, queue), p, size)
+    {
+        return card;
+    }
+    thumbnail(p, size)
+}
+/// 置いたキャンバスの中身を変えたかを見分ける。
+fn contents(p: &Project, source: theo_core::Id) -> Vec<u8> {
+    use std::io::Write;
+    let mut out = vec![];
+    let mut todo = vec![source];
+    let mut done = vec![];
+    while let Some(s) = todo.pop() {
+        if done.contains(&s) {
+            continue;
+        }
+        done.push(s);
+        let _ = write!(out, "{:?}{:?}", p.stage_size(s), p.stage_duration(s));
+        for l in p.layers_in(s) {
+            let _ = write!(
+                out,
+                "{}{}{:?}{:?}{:?}{:?}",
+                l.id, l.visible, l.blend, l.values, l.parent, l.mask
+            );
+            if let theo_core::Content::Vector(lines) = &l.content {
+                out.extend(theo_core::drawing::stamp(lines));
+            }
+            for (key, tile) in l.tiles() {
+                let _ = write!(out, "{key}{:p}", Arc::as_ptr(tile));
+            }
+            todo.extend(l.stage_source());
+        }
+        let here = |id| p.stage_of(id).is_ok_and(|at| at.is_none_or(|at| at == s));
+        for i in p.every_item().filter(|i| here(i.id)) {
+            let _ = write!(out, "{:?}{:?}", i.id, i.values);
+        }
+        for k in p.motion_keys().iter().filter(|k| here(k.target)) {
+            let _ = write!(out, "{k:?}");
+        }
+    }
+    out
 }
 
 // 平面の層だけでは、くり抜いた所から見える球や空が一覧で消える。
@@ -253,6 +293,7 @@ fn place(from: &ColorImage, dims: (u32, u32), pose: theo_core::drawing::Pose) ->
 // Only compare tile identities after an edit. The worker shares immutable tile data.
 #[derive(Default)]
 pub(super) struct LayerImages {
+    pub device: Option<Device>,
     pub images: std::collections::HashMap<u64, TextureHandle>,
     seen: std::collections::HashMap<u64, theo_core::Tiles>,
     vectors: std::collections::HashMap<u64, Vec<u8>>,
@@ -298,6 +339,7 @@ impl LayerImages {
                 layer.content,
                 theo_core::Content::Image | theo_core::Content::Text
             );
+            let source = layer.stage_source();
             // 動かした絵は、置いた所に描く。
             let pose = (!placed && !layer.is_gradient() && theo_core::drawing::moving(layer))
                 .then(|| theo_core::drawing::pose(p, layer, None));
@@ -308,7 +350,9 @@ impl LayerImages {
                 || matches!(&layer.content, theo_core::Content::Vector(_))
                 || layer.dot_size(p.size()).is_some()
             {
-                let mut stamp = if layer.is_gradient() || placed {
+                let mut stamp = if let Some(source) = source {
+                    contents(p, source)
+                } else if layer.is_gradient() || placed {
                     format!("{:?}", layer.values).into_bytes()
                 } else if let theo_core::Content::Vector(lines) = &layer.content {
                     theo_core::drawing::stamp(lines)
@@ -348,12 +392,19 @@ impl LayerImages {
             let dims = p.size();
             let project = placed.then(|| p.clone());
             let ctx = ctx.clone();
+            let device = self.device.clone();
             let (tx, rx) = mpsc::channel();
             self.worker = Some(rx);
             std::thread::spawn(move || {
                 theo_core::priority::background();
                 let image = project
                     .and_then(|p| {
+                        // 置いたキャンバスは、中ほどの絵で見分ける。
+                        if let Some(source) = source {
+                            let mut p = p.for_stage(source).ok()?;
+                            p.workspace.time = p.stage_duration(source) / 2.;
+                            return Some(small(device, &p, size));
+                        }
                         render::lettering::frame_pixels(&layer, &p, p.workspace.time)
                             .map(|pixels| shrink(&pixels, size))
                     })
@@ -369,4 +420,26 @@ impl LayerImages {
         }
         self.current = Some((rev, size));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_canvas_card_shows_what_is_drawn_and_notices_a_redraw() {
+    use theo_core::{Editor, FIRST, Id, Kind, Op, Tiles};
+    let mut e = Editor::new(Project::new("港".into(), 64, 64).unwrap());
+    let layer = Id(Kind::Layer, e.project().workspace.selected);
+    let paint = |e: &mut Editor, color: [u8; 4]| {
+        let tile = Arc::new(vec![color; 4096]);
+        e.manual(vec![Op::PatchTiles(layer, Tiles::from([(0, tile)]))])
+            .unwrap();
+        let look = small(None, &e.project().for_stage(FIRST).unwrap(), [4, 4]);
+        (contents(e.project(), FIRST), look.pixels()[5])
+    };
+    let red = paint(&mut e, [200, 0, 0, 255]);
+    let blue = paint(&mut e, [0, 0, 200, 255]);
+    assert_eq!(
+        [red.1, blue.1],
+        [Color32::from_rgb(200, 0, 0), Color32::from_rgb(0, 0, 200)]
+    );
+    assert_ne!(red.0, blue.0);
 }
