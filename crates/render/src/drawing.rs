@@ -459,6 +459,49 @@ mod tests {
     }
 
     #[test]
+    fn the_scene_before_shows_until_the_next_one_has_appeared() {
+        let mut p = Project::new("朝の港".into(), 4, 2).unwrap();
+        p.white = true;
+        let mut e = Editor::new(p);
+        let paint = |e: &mut Editor, color, opacity| {
+            let layer = e.project().layers().last().unwrap();
+            let size = layer.uid().at("resolution");
+            e.manual(vec![Op::Set(size, Value::Vec2([1., 1.]))])
+                .unwrap();
+            e.workspace().brush.color = color;
+            e.workspace().brush.opacity = opacity;
+            e.begin_grid([1., 1.]).unwrap();
+            e.finish(false);
+        };
+        paint(&mut e, [200, 50, 20], 255);
+        e.configure_stage("赤い空", (4, 2), 2.).unwrap();
+        e.add_stage(false, vec![]).unwrap();
+        paint(&mut e, [20, 50, 200], 128);
+        e.configure_stage("薄い海", (4, 2), 2.).unwrap();
+        let film = e.join_stages(vec![]).unwrap();
+        let sea = e.project().cuts(film)[1].uid();
+        // 2.5秒で一度着き、3秒に現れ終わる。
+        let keys = [(2., -4.), (2.5, 0.), (2.75, -4.), (3., 0.)];
+        for (n, (at, x)) in keys.into_iter().enumerate() {
+            let key = theo_core::Key::new(
+                n as u64 + 1,
+                sea.at("position.x"),
+                f64::into(at),
+                Value::Number(x),
+            );
+            e.manual(vec![Op::PutKey(key)]).unwrap();
+        }
+        let r = Renderer::new().unwrap();
+        let at = |t| r.frame(e.project(), t).unwrap()[..4].to_vec();
+        let red = [200, 50, 20, 255];
+        assert_eq!(at(1.9), red);
+        assert_eq!(at(2.), red);
+        // 着いた後も現れ終わった後も、同じ色に見える。
+        let near = |a: Vec<u8>, b: Vec<u8>| a.iter().zip(&b).all(|(a, b)| a.abs_diff(*b) <= 1);
+        assert!(near(at(2.5), at(3.)), "{:?} {:?}", at(2.5), at(3.));
+        assert!(at(3.)[2] > 200, "{:?}", at(3.));
+    }
+    #[test]
     fn drawing_part_clip_keeps_original_pixels() {
         use theo_core::{Cache, Editor, FIRST, Op, evaluate};
         let mut e = Editor::new(Project::new("扉".into(), 12, 12).unwrap());

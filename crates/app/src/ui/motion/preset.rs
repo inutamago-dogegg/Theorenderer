@@ -99,7 +99,7 @@ fn ops(d: &Doc, rows: &[Row], name: &str) -> Vec<Op> {
     let p = d.editor.project();
     let start = p.workspace.time;
     // 最後のコマで終える。終わりの時刻に置くと、作品が一コマ延びる。
-    let span = (duration(p) - start - 1. / fps(p)).max(1. / fps(p));
+    let whole = duration(p);
     let unit = f64::from(p.size().1) / 6.;
     let value = |a: &Addr| {
         rows.iter()
@@ -113,6 +113,11 @@ fn ops(d: &Doc, rows: &[Row], name: &str) -> Vec<Op> {
     };
     let mut out = vec![];
     for id in d.selection() {
+        // つないだ場面は、その場面の終わりまでに収める。
+        let end = p.layer(id).ok().filter(|l| l.is_cut());
+        let end = end.and_then(|l| l.exposure()).map_or(whole, |[_, b]| b);
+        let end = if end > start { end } else { whole };
+        let span = (end - start - 1. / fps(p)).max(1. / fps(p));
         for (part, mut keys) in tracks(name, span) {
             let length = keys.last().unwrap().0;
             if length > span && length < span * 3. {
