@@ -156,6 +156,13 @@ pub(in crate::ui) fn apply(d: &mut Doc, name: &str) {
         return;
     }
     let time = d.editor.project().workspace.time;
+    let before: std::collections::HashSet<u64> = d
+        .editor
+        .project()
+        .motion_keys()
+        .iter()
+        .map(|k| k.id)
+        .collect();
     let revision = d.editor.project().revision;
     // 同じレイヤーに描いたほかの形まで動かさない。
     let apart = d.apart();
@@ -166,6 +173,9 @@ pub(in crate::ui) fn apply(d: &mut Doc, name: &str) {
     d.state.motion.open = true;
     d.state.motion.graph = 0;
     d.state.motion.retouch = None;
+    // 続けて引けば、付けた動きがまとめてずれる。
+    let keys = d.editor.project().motion_keys().iter().map(|k| k.id);
+    d.state.motion.selected = keys.filter(|id| !before.contains(id)).collect();
     // 付けた動きを、その場で見せる。
     seek(d, time);
     if !d.state.playing {

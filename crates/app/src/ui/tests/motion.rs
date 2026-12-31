@@ -1879,6 +1879,8 @@ fn a_motion_added_while_playing_starts_where_playback_began() {
         .map(|k| crate::ui::motion::key_time(p, k))
         .fold(9., f64::min);
     assert_eq!(first, 0.);
+    // 付けた直後は、その動きのキーがまとめて選ばれている。
+    assert!(doc(&h).state.motion.selected_keys());
     key(&mut h, Key::Space);
     drag(&mut h, vec2(-20., -20.), vec2(-20., -20.));
     assert_eq!(place(&h), before);

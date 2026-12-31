@@ -626,6 +626,25 @@ fn format_photo(ui: &mut Ui, v: &mut Values) {
     }
 }
 
+/// 動いている字は、今の時刻に見えている位置と大きさで枠を出す。
+fn moved(p: &theo_core::Project, l: &Layer) -> Values {
+    let mut v = l.values.clone();
+    let keys = ["position.x", "position.y", "size", "tracking", "leading"];
+    if keys.iter().any(|k| {
+        let a = l.uid().at(k);
+        !p.keys(&a).is_empty() || crate::ui::motion::driven(p, &a)
+    }) {
+        let mut cache = theo_core::Cache::default();
+        if let Ok(f) = theo_core::evaluate(p, l.stage, p.workspace.time.into(), &mut cache) {
+            for k in keys {
+                if let Some(r) = f.values.get(&l.uid().at(k)) {
+                    v.insert(k.into(), r.value.clone());
+                }
+            }
+        }
+    }
+    v
+}
 fn boxes(v: &Values, size: (u32, u32), image: Rect) -> Vec<Rect> {
     let z = image.width() / size.0 as f32;
     art::letter_boxes(v, size)
@@ -1467,12 +1486,13 @@ impl Doc {
             && !layer.fixed
             && matches!(mode, "文字" | "選択")
         {
-            let rects = boxes(&layer.values, size, image);
+            let values = moved(p, layer);
+            let rects = boxes(&values, size, image);
             if let Some((_, [a, b])) = state.range.filter(|(id, _)| *id == layer.id) {
                 paint_range(ui, image, &rects, a as usize..b as usize, &project);
             }
             let vertical = layer.values.get("vertical") == Some(&Value::Bool(true));
-            let [x, y] = art::origin(&layer.values, size);
+            let [x, y] = art::origin(&values, size);
             let start = image.min + vec2(x as f32, y as f32) * zoom;
             if let Ok(mut settings) = Settings::read(&layer.values)
                 && !rects.is_empty()
@@ -1597,7 +1617,7 @@ impl Doc {
             if pressed {
                 if map.attached() {
                     let inside = if layer.content == Content::Text {
-                        boxes(&layer.values, size, image)
+                        boxes(&moved(p, layer), size, image)
                             .iter()
                             .any(|r| r.contains(pos))
                     } else {
