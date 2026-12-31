@@ -561,17 +561,15 @@ fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
             }
         });
     }
-    ui.horizontal_wrapped(|ui| {
-        if mixed.contains("bold") {
-            if ui.button("太字　—").clicked() {
-                part.insert("bold".into(), Value::Bool(true));
-                original.remove("bold");
-            }
-        } else {
-            check(ui, &mut part, "bold", "太字");
+    if mixed.contains("bold") {
+        if ui.button("太字　—").clicked() {
+            part.insert("bold".into(), Value::Bool(true));
+            original.remove("bold");
         }
-        check(ui, v, "shadow", "影");
-    });
+    } else {
+        check(ui, &mut part, "bold", "太字");
+    }
+    check(ui, v, "shadow", "影");
     ui.label("ふりがな");
     let mut ruby = if mixed.contains("ruby") {
         String::new()
