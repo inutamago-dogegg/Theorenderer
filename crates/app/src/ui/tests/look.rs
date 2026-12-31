@@ -411,6 +411,17 @@ fn pressing_a_shape_selects_its_layer() {
     p0::drag(&mut h, c, c + vec2(20., 10.));
     assert_eq!(doc(&h).editor.project().workspace.selected, id);
     assert!(points(&h)[0] > before[0]);
+    // 後ろに敷いたグラデーションは、何も無い所を押しても動かない。
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.draw_tool("gradient");
+    p0::drag(&mut h, c - vec2(0., 60.), c + vec2(0., 60.));
+    let sky = doc(&h).editor.project().workspace.selected;
+    assert_ne!(sky, id);
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.editor.workspace().selected = id;
+    d.draw_tool("選択");
+    p0::drag(&mut h, c + vec2(70., -55.), c + vec2(60., -50.));
+    assert_eq!(doc(&h).editor.project().workspace.selected, id);
 }
 
 /// 雨を足した後も、筆や形はいつも通り描ける。

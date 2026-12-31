@@ -1830,6 +1830,43 @@ fn a_sample_motion_becomes_keys_and_can_be_tried_again() {
     assert_eq!(keys(&h, "opacity").len(), 2);
 }
 
+// 見本を付けても作品の長さは延びず、寄る動きを二度付けても大きくなり続けない。
+#[test]
+fn sample_motions_end_inside_the_work() {
+    use crate::ui::motion::{duration, key_time, preset};
+    let mut h = ready();
+    stroke(&mut h);
+    let id = doc(&h).editor.project().layers()[0].uid();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let end = duration(d.editor.project());
+    for from in [0., end * 0.4] {
+        for name in preset::NAMES {
+            d.state.playing = false;
+            d.editor.workspace().time = from;
+            preset::apply(d, name);
+            let p = d.editor.project();
+            assert!(!p.motion_keys().is_empty(), "{name}");
+            for k in p.motion_keys() {
+                assert!(key_time(p, k) < end - 1e-6, "{name} {from}");
+            }
+            d.editor.undo();
+        }
+    }
+    for _ in 0..2 {
+        d.state.playing = false;
+        d.editor.workspace().time = 0.;
+        preset::apply(d, "寄る");
+        let sizes: Vec<_> = d
+            .editor
+            .project()
+            .keys(&id.at("scale.x"))
+            .iter()
+            .map(|k| k.value.number().unwrap())
+            .collect();
+        assert_eq!(sizes, [1., 1.15]);
+    }
+}
+
 // 家の中に描いた窓だけに動きを付けても、家は動かず、絵も重なりも変わらない。
 /// 流しながら題字を押して動きを付けても、題字は手を離した所に留まり、動きは見始めた所から付く。
 #[test]

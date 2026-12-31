@@ -466,9 +466,6 @@ fn insert_with(
     if new_scene && d.displayed().item(id).is_ok() {
         d.state.scene.resume_drawing = resume;
     }
-    if d.error == NEED_OBJECT && d.displayed().item(id).is_ok() {
-        d.error.clear();
-    }
 }
 pub(super) fn validate_glb(file: &storage::AssetFile) -> Result<(), String> {
     let mut bytes = vec![];
@@ -907,8 +904,6 @@ pub(super) fn escape(d: &mut Doc) {
         d.select(group)
     }
 }
-const NEED_OBJECT: &str = "動かす物を追加";
-
 pub(super) fn end_drag(d: &mut Doc) {
     d.state.scene.drag = None;
 }
@@ -934,7 +929,8 @@ pub(super) fn activate(d: &mut Doc, mode: usize) {
         }
         d.state.screen = Some("scene");
     } else {
-        d.error = NEED_OBJECT.into();
+        // 立体が無い作品では、絵や文字の枠で動かし、回し、広げる。
+        d.draw_tool("選択");
     }
 }
 pub(super) fn add_menu(d: &mut Doc, ui: &mut Ui) {

@@ -9,16 +9,18 @@ pub(super) fn material(name: &str) -> Vec<u8> {
         "歩く.glb" => samples::rig_glb(false, true),
         "人.glb" => samples::figure_glb(),
         "花.png" => samples::sheet(),
-        "夕方の空.png" => evening_sky(),
+        "夕方の空.png" => evening_sky(640, 360),
+        // カメラの写真と同じくらい大きく、作品とは縦横の比が違う。
+        "夕方の写真.png" => evening_sky(3000, 2000),
         "壊れた夜.mov" => b"broken".to_vec(),
         "波.wav" => samples::tone(),
         _ => motion::material(name),
     }
 }
 /// 作り方を聞く資料。暗い上から明るい下への空と、にじむ太陽と、山の影。
-fn evening_sky() -> Vec<u8> {
-    let picture = image::RgbImage::from_fn(640, 360, |x, y| {
-        let (x, y) = (x as f32, y as f32);
+fn evening_sky(w: u32, h: u32) -> Vec<u8> {
+    let picture = image::RgbImage::from_fn(w, h, |x, y| {
+        let (x, y) = (x as f32 * 640. / w as f32, y as f32 * 360. / h as f32);
         let ridge = 270. + 24. * (x / 70.).sin() + 14. * (x / 31.).cos();
         if y > ridge {
             return image::Rgb([24, 22, 44]);

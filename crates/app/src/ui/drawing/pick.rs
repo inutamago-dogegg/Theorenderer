@@ -39,6 +39,8 @@ impl Doc {
                 || !l.visible
                 || l.fixed
                 || theo_core::sparks::enabled(l)
+                // 背景に敷いた色は、動かそうとした物の後ろにあるだけなので選ばない。
+                || l.is_gradient() && l.id != now
             {
                 return false;
             }
@@ -58,7 +60,7 @@ impl Doc {
                     arrange::bounds(p, l).is_some_and(|r| r.contains(at))
                 }
                 Content::Raster if l.id == now => {
-                    l.is_gradient() || arrange::bounds(p, l).is_some_and(|r| r.contains(at))
+                    arrange::bounds(p, l).is_some_and(|r| r.contains(at))
                 }
                 _ => false,
             }

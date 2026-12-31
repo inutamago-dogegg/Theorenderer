@@ -3,7 +3,7 @@ use crate::ui::widgets::Choices as _;
 use render::lettering as art;
 use std::collections::BTreeMap;
 use theo_core::{Id, Item};
-type Values = BTreeMap<String, Value>;
+pub(super) type Values = BTreeMap<String, Value>;
 #[derive(Default)]
 pub(super) struct State {
     edit: Option<(u64, String)>,
@@ -22,7 +22,7 @@ pub(super) struct State {
     moving: Option<(u64, [f64; 2])>,
     snap: Option<arrange::Snap>,
 }
-fn num(v: &Values, k: &str, d: f64) -> f64 {
+pub(super) fn num(v: &Values, k: &str, d: f64) -> f64 {
     v.get(k).and_then(|v| v.number().ok()).unwrap_or(d)
 }
 fn string(v: &Values, k: &str) -> String {
@@ -228,6 +228,7 @@ type NumberField = (
     f64,
     std::ops::RangeInclusive<f64>,
 );
+pub(super) const COVER: &str = "画面いっぱいに広げる";
 const NUMBERS: [NumberField; 11] = [
     ("size", "大きさ", 58., 2.0..=2048.),
     ("leading", "行間", 6., -100.0..=500.),
@@ -241,7 +242,18 @@ const NUMBERS: [NumberField; 11] = [
     ("position.x", "左右", 0., -65536.0..=65536.),
     ("position.y", "上下", 0., -65536.0..=65536.),
 ];
+/// 時間の項目として上に出ている値は、下の書式に重ねて出さない。
+fn listed(ui: &Ui, k: &str) -> bool {
+    ui.data(|d| d.get_temp::<std::sync::Arc<Vec<&'static str>>>(listed_id()))
+        .is_some_and(|keys| keys.contains(&k))
+}
+fn listed_id() -> eframe::egui::Id {
+    eframe::egui::Id::unique("letter-listed-fields")
+}
 fn number(ui: &mut Ui, v: &mut Values, (k, label, default, range): NumberField) {
+    if listed(ui, k) {
+        return;
+    }
     let mut n = num(v, k, default);
     crate::ui::widgets::setting(ui, label, |ui, _| {
         let r = ui.add(crate::ui::widgets::number(
@@ -264,6 +276,9 @@ fn check(ui: &mut Ui, v: &mut Values, k: &str, label: &str) {
     }
 }
 fn fill(ui: &mut Ui, v: &mut Values, k: &str, label: &str) {
+    if listed(ui, k) {
+        return;
+    }
     let mut rgb = match v.get(k) {
         Some(Value::Color([r, g, b, _])) => [*r, *g, *b].map(|x| (x * 255.).round() as u8),
         _ => [0; 3],
@@ -528,6 +543,9 @@ fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
         ("tracking", "字間", -100.0..=500.),
         ("shift", "上下のずらし", -2048.0..=2048.),
     ] {
+        if listed(ui, k) {
+            continue;
+        }
         let mut n = num(&part, k, 0.);
         crate::ui::widgets::setting(ui, label, |ui, _| {
             let mut drag = DragValue::new(&mut n)
@@ -602,8 +620,20 @@ fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
     fill(ui, v, "outline", "縁の色");
 }
 fn format_photo(ui: &mut Ui, v: &mut Values) {
-    number(ui, v, NUMBERS[4].clone());
-    number(ui, v, NUMBERS[5].clone());
+    let sides = ["width", "height"].map(|k| num(v, k, 1.).max(1.));
+    let lock = eframe::egui::Id::unique("photo-ratio-free");
+    let mut keep = !ui.data(|d| d.get_temp(lock).unwrap_or(false));
+    for (a, k) in ["width", "height"].into_iter().enumerate() {
+        number(ui, v, NUMBERS[4 + a].clone());
+        let n = num(v, k, 1.);
+        if keep && n != sides[a] && v.contains_key(k) {
+            let other = (sides[1 - a] * n / sides[a]).clamp(1., 65536.);
+            v.insert(["height", "width"][a].into(), Value::Number(other));
+        }
+    }
+    if crate::ui::widgets::toggle(ui, "縦横の比を保つ", &mut keep).changed() {
+        ui.data_mut(|d| d.insert_temp(lock, !keep));
+    }
     number(ui, v, NUMBERS[6].clone());
     number(ui, v, NUMBERS[7].clone());
     number(ui, v, NUMBERS[8].clone());
@@ -627,9 +657,20 @@ fn format_photo(ui: &mut Ui, v: &mut Values) {
 }
 
 /// 動いている字は、今の時刻に見えている位置と大きさで枠を出す。
-fn moved(p: &theo_core::Project, l: &Layer) -> Values {
+pub(super) fn moved(p: &theo_core::Project, l: &Layer) -> Values {
     let mut v = l.values.clone();
-    let keys = ["position.x", "position.y", "size", "tracking", "leading"];
+    let keys = [
+        "position.x",
+        "position.y",
+        "size",
+        "tracking",
+        "leading",
+        "width",
+        "height",
+        "rotation",
+        "scale.x",
+        "scale.y",
+    ];
     if keys.iter().any(|k| {
         let a = l.uid().at(k);
         !p.keys(&a).is_empty() || crate::ui::motion::driven(p, &a)
@@ -1033,6 +1074,9 @@ impl Doc {
             out.edit("切り抜き", "画像 左 上 右 下", |d, ui, _| {
                 d.letter_settings(ui)
             });
+            if l.values.contains_key("width") {
+                out.selected(COVER, "画像 全体 覆う 背景 fill cover", Doc::cover_picture);
+            }
             out.selected("切り抜きを戻す", "crop reset", move |d| {
                 d.apply_ops(vec![Op::Set(
                     id.at("crop"),
@@ -1040,6 +1084,26 @@ impl Doc {
                 )])
             });
         }
+    }
+    /// 時間を開いている間、動かせる項目の下に、書体や切り抜きなど残りの設定を出す。
+    pub(in crate::ui) fn still_settings(&mut self, ui: &mut Ui) {
+        let p = self.editor.project();
+        let layer = &p.layers()[self.selected_index()];
+        if self.screen_id() != "canvas"
+            || layer.is_gradient()
+            || self.selection().as_slice() != [layer.uid()]
+            || super::super::panels::active(layer)
+            || !(matches!(layer.content, Content::Image | Content::Text) || self.editing_line())
+        {
+            return;
+        }
+        let mut rows = self.rows();
+        crate::ui::motion::prepare(&mut rows, self.state.scene.layer_mode);
+        let keys: Vec<_> = rows.iter().map(|r| r.field.name).collect();
+        ui.data_mut(|d| d.insert_temp(listed_id(), std::sync::Arc::new(keys)));
+        ui.separator();
+        self.drawing_properties(ui);
+        ui.data_mut(|d| d.remove_temp::<std::sync::Arc<Vec<&'static str>>>(listed_id()));
     }
     pub(super) fn letter_settings(&mut self, ui: &mut Ui) {
         let p = self.editor.project();

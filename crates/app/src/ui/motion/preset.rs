@@ -18,7 +18,7 @@ const SOFT: Curve = Curve::Bezier([[0.42, 0.], [0.58, 1.]]);
 /// 時刻、今の値からの差(大きさと濃さは倍率)、次のキーまでの緩急。
 type Keys = Vec<(f64, f64, Curve)>;
 
-pub(in crate::ui) const NAMES: [&str; 8] = [
+pub(in crate::ui) const NAMES: [&str; 10] = [
     "現れる",
     "消える",
     "横から入る",
@@ -27,12 +27,16 @@ pub(in crate::ui) const NAMES: [&str; 8] = [
     "漂う",
     "回る",
     "揺れる",
+    "寄る",
+    "離れる",
 ];
 /// 見本を一回りさせる秒数。
-const CYCLE: [f64; 8] = [1., 1., 1., 1.2, 0.7, 3., 4., 2.];
+const CYCLE: [f64; 10] = [1., 1., 1., 1.2, 0.7, 3., 4., 2., 3., 3.];
 
 fn cycles(span: f64, period: f64, one: &[(f64, f64)]) -> Keys {
-    let count = (span / period).ceil().max(1.) as usize;
+    // 作品の終わりでちょうど一回りが終わるように、速さをわずかに合わせる。
+    let count = (span / period).round().max(1.) as usize;
+    let period = span / count as f64;
     let mut keys: Keys = (0..count)
         .flat_map(|i| {
             one.iter()
@@ -71,6 +75,9 @@ fn tracks(name: &str, span: f64) -> Vec<(Part, Keys)> {
             vec![(0., 0., Curve::Linear), (span, 90. * span, Curve::Linear)],
         )],
         "揺れる" => vec![(Tilt, cycles(span, 2., &[(0., 0.), (0.25, 8.), (0.75, -8.)]))],
+        // 残りの時間をかけて、ゆっくり大きさを変える。
+        "寄る" => vec![(Size, vec![(0., 1., Curve::Linear), (span, 1.15, SOFT)])],
+        "離れる" => vec![(Size, vec![(0., 1.15, Curve::Linear), (span, 1., SOFT)])],
         _ => vec![],
     }
 }
@@ -91,7 +98,8 @@ fn fields(part: Part, id: theo_core::Id, has: impl Fn(&str) -> bool) -> &'static
 fn ops(d: &Doc, rows: &[Row], name: &str) -> Vec<Op> {
     let p = d.editor.project();
     let start = p.workspace.time;
-    let span = (duration(p) - start).max(1. / fps(p));
+    // 最後のコマで終える。終わりの時刻に置くと、作品が一コマ延びる。
+    let span = (duration(p) - start - 1. / fps(p)).max(1. / fps(p));
     let unit = f64::from(p.size().1) / 6.;
     let value = |a: &Addr| {
         rows.iter()
@@ -105,7 +113,13 @@ fn ops(d: &Doc, rows: &[Row], name: &str) -> Vec<Op> {
     };
     let mut out = vec![];
     for id in d.selection() {
-        for (part, keys) in tracks(name, span) {
+        for (part, mut keys) in tracks(name, span) {
+            let length = keys.last().unwrap().0;
+            if length > span && length < span * 3. {
+                for key in &mut keys {
+                    key.0 *= span / length;
+                }
+            }
             for field in fields(part, id, |f| value(&id.at(f)).is_some()) {
                 let a = id.at(field);
                 let Some(now) = value(&a) else { continue };
@@ -121,7 +135,15 @@ fn ops(d: &Doc, rows: &[Row], name: &str) -> Vec<Op> {
                     .collect();
                 // 見本を続けて試しても、消えた瞬間や跳ねた高さを元の値と取り違えない。
                 let mut values = old.iter().filter_map(|k| k.value.number().ok());
+                let (low, high) = values
+                    .clone()
+                    .fold((f64::MAX, 0f64), |(a, b), n| (a.min(n), b.max(n)));
                 let now = match part {
+                    // 寄る動きは小さい方、飛び出す動きは落ち着いた所が元の大きさ。
+                    Size if !old.is_empty() && low * 2. > high => low,
+                    Size if !old.is_empty() => {
+                        values.next_back().filter(|n| n * 2. > high).unwrap_or(high)
+                    }
                     Size | Fade => values.fold(now, f64::max),
                     Spin => values.next().unwrap_or(now),
                     _ => values.next_back().unwrap_or(now),
@@ -224,7 +246,7 @@ fn tile(ui: &mut Ui, i: usize) -> Response {
     paint.rect_filled(stage, 2, SURROUND);
     let time = ui.input(|i| i.time);
     // 出入りする見本は、終わりで少し止めてから繰り返す。
-    let rest = if i < 5 { 0.7 } else { 0. };
+    let rest = if !(5..=7).contains(&i) { 0.7 } else { 0. };
     let t = time.rem_euclid(CYCLE[i] + rest);
     let (mut move_by, mut turn, mut size, mut fade) = (Vec2::ZERO, 0f32, 1f32, 1f32);
     for (part, keys) in tracks(name, CYCLE[i]) {
@@ -233,6 +255,8 @@ fn tile(ui: &mut Ui, i: usize) -> Response {
             Side => move_by.x = v * 12.,
             Up => move_by.y = -v * 14.,
             Spin | Tilt => turn = v.to_radians(),
+            // 小さな見本でも分かるように、ゆっくりした変化は大きめに見せる。
+            Size if i > 7 => size = 1. + (v - 1.) * 5.,
             Size => size = v,
             Fade => fade = v,
         }
@@ -266,7 +290,7 @@ pub(in crate::ui) fn menu(d: &mut Doc, ui: &mut Ui) {
         .show(|ui| {
             ui.set_width(274.);
             let rows = d.rows();
-            for line in [0..4, 4..8] {
+            for line in [0..4, 4..8, 8..10] {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.;
                     for i in line {

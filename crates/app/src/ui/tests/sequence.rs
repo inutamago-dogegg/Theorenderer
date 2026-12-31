@@ -129,6 +129,67 @@ fn photo_stays_by_the_original_layer_and_undo_removes_its_file() {
     assert!(d.editor.project().asset_file(id).is_ok());
 }
 
+/// 置いた写真は、角を引けば比を保って広がり、上の丸で回り、一押しで画面を覆う。
+#[test]
+fn a_photo_is_resized_turned_and_spread_over_the_canvas() {
+    let path = root();
+    let file = path.join("空.png");
+    image::RgbaImage::from_pixel(30, 20, image::Rgba([20, 90, 180, 255]))
+        .save(&file)
+        .unwrap();
+    let mut h = studio(&path);
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.draw_tool("選択");
+    assert!(REG.route(
+        d,
+        &incoming::Target::Screen("canvas"),
+        incoming::Input::File(file),
+        Pos2::ZERO,
+    ));
+    wait(&mut h, |s| s.doc.as_ref().unwrap().jobs.is_empty());
+    h.run_steps(4);
+    let read = |h: &H| {
+        let d = doc(h);
+        let l = &d.editor.project().layers()[d.selected_index()];
+        ["position.x", "position.y", "width", "height", "rotation"].map(|k| {
+            l.values
+                .get(k)
+                .and_then(|v| v.number().ok())
+                .unwrap_or_default()
+        })
+    };
+    let screen = |h: &H, x: f64, y: f64| {
+        let d = doc(h);
+        let zoom = d.follow_image.width() / d.editor.project().size().0 as f32;
+        d.follow_image.min + vec2(x as f32, y as f32) * zoom
+    };
+    let [x, y, w, height, _] = read(&h);
+    // 右下を外へ引くと、左上は留まる。
+    let a = screen(&h, x + w, y + height);
+    let b = screen(&h, x + w * 1.5, y + height * 1.5);
+    super::motion::drag(&mut h, a, b);
+    let [x2, y2, w2, h2, _] = read(&h);
+    assert!((x2 - x).abs() < 0.5 && (y2 - y).abs() < 0.5);
+    assert!((w2 / w - 1.5).abs() < 0.05, "{w} {w2}");
+    assert!((w2 / h2 - w / height).abs() < 0.001);
+    // 上の丸を右へ回す。
+    let top = screen(&h, x2 + w2 / 2., y2) - vec2(0., 24.);
+    let side = screen(&h, x2 + w2 + 40., y2 + h2 / 2.);
+    super::motion::drag(&mut h, top, side);
+    assert!((read(&h)[4] - 90.).abs() < 3., "{:?}", read(&h));
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.editor.undo();
+    h.run_steps(3);
+    click(&mut h, "画面いっぱいに広げる");
+    let (cw, ch) = doc(&h).editor.project().size();
+    let (cw, ch) = (f64::from(cw), f64::from(ch));
+    let [x, y, w, height, turn] = read(&h);
+    assert!(x <= 0.01 && y <= 0.01 && x + w >= cw - 0.01 && y + height >= ch - 0.01);
+    assert!((w - cw).abs() < 0.01 || (height - ch).abs() < 0.01);
+    assert!((w / height - 1.5).abs() < 0.001);
+    assert_eq!(turn, 0.);
+}
+
 #[test]
 fn a_hundred_independent_photos_leave_room_for_edits_between_completions() {
     let path = root();
