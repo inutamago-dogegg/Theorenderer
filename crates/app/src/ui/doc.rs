@@ -1420,7 +1420,11 @@ impl Doc {
         }
         // 再生中は絵だけを見せ、触った時に枠を出す。
         if !self.hand
-            && !(self.state.playing && !pressed && !down && !self.editing_letters())
+            && !(self.state.playing
+                && !pressed
+                && !down
+                && !self.editing_letters()
+                && !self.moving_letters())
             && self.letter_input(
                 ui,
                 image,

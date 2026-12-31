@@ -1831,6 +1831,59 @@ fn a_sample_motion_becomes_keys_and_can_be_tried_again() {
 }
 
 // 家の中に描いた窓だけに動きを付けても、家は動かず、絵も重なりも変わらない。
+/// 流しながら題字を押して動きを付けても、題字は手を離した所に留まり、動きは見始めた所から付く。
+#[test]
+fn a_motion_added_while_playing_starts_where_playback_began() {
+    use super::drawing::drag;
+    use theo_core::{Content, Layer};
+    let mut h = ready();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let stage = d.editor.project().selected_stage();
+    let mut title = Layer::screen(2, stage, "題字".into(), Content::Text);
+    for (k, v) in [("size", 20.), ("position.x", 60.), ("position.y", 40.)] {
+        title.values.insert(k.into(), Value::Number(v));
+    }
+    title
+        .values
+        .insert("text".into(), Value::Text("灯り".into()));
+    d.apply_ops(vec![Op::Layer(Box::new(title), 1)]);
+    d.editor.workspace().selected = 2;
+    d.draw_tool("選択");
+    let place = |h: &H| {
+        let l = doc(h).editor.project().layers()[1].clone();
+        (
+            l.values["position.x"].clone(),
+            l.values["position.y"].clone(),
+        )
+    };
+    let before = place(&h);
+    let at = {
+        let d = doc(&h);
+        let r = crate::ui::arrange::bounds(d.editor.project(), &d.editor.project().layers()[1]);
+        let (w, height) = d.editor.project().size();
+        r.unwrap().center() - pos2(w as f32 / 2., height as f32 / 2.)
+    };
+    key(&mut h, Key::Space);
+    assert!(doc(&h).state.playing);
+    let zoom = doc(&h).follow_image.width() / doc(&h).editor.project().size().0 as f32;
+    drag(&mut h, at * zoom, at * zoom);
+    for _ in 0..5 {
+        h.step();
+    }
+    click(&mut h, "動き");
+    click(&mut h, "横から入る");
+    let p = doc(&h).editor.project();
+    let first = p
+        .motion_keys()
+        .iter()
+        .map(|k| crate::ui::motion::key_time(p, k))
+        .fold(9., f64::min);
+    assert_eq!(first, 0.);
+    key(&mut h, Key::Space);
+    drag(&mut h, vec2(-20., -20.), vec2(-20., -20.));
+    assert_eq!(place(&h), before);
+}
+
 #[test]
 fn a_motion_on_one_drawn_shape_leaves_the_others_still() {
     use super::drawing::drag;

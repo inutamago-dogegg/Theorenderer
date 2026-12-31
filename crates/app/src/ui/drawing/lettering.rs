@@ -785,6 +785,9 @@ impl Doc {
         }
     }
 
+    pub(in crate::ui) fn moving_letters(&self) -> bool {
+        self.state.drawing.lettering.moving.is_some()
+    }
     pub(in crate::ui) fn editing_letters(&self) -> bool {
         self.state.drawing.lettering.edit.is_some()
     }

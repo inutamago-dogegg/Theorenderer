@@ -146,6 +146,10 @@ fn ops(d: &Doc, rows: &[Row], name: &str) -> Vec<Op> {
     out
 }
 pub(in crate::ui) fn apply(d: &mut Doc, name: &str) {
+    // 流れている絵のたまたまの時刻ではなく、見始めた所から動かす。
+    if d.state.playing {
+        seek(d, d.state.motion.from);
+    }
     let rows = d.rows();
     let ops = ops(d, &rows, name);
     if ops.is_empty() {
