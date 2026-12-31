@@ -125,7 +125,7 @@ struct Results {
 }
 fn pack(c: &Candidate) -> Value {
     let r = &c.reference;
-    json!({"url":c.link.url,"title":r.title,"author":r.author,"site":r.site,"cover":r.cover,
+    json!({"url":c.link.url,"title":r.title,"author":r.author,"site":r.site,"cover":r.cover,"picture":r.picture,
         "length":r.length,"medium":r.medium.map(Medium::as_str),"near":near(c)})
 }
 fn unpack(v: &Value) -> Option<Candidate> {
@@ -139,6 +139,7 @@ fn unpack(v: &Value) -> Option<Candidate> {
             author: field("author"),
             site: field("site"),
             cover: field("cover"),
+            picture: field("picture"),
             length: v["length"].as_f64(),
             found: field("near").map(|near| Found {
                 words: None,
@@ -496,7 +497,11 @@ impl Net {
     /// 見ている一件の絵。大きい絵が届くまでは、一覧の絵を出す。
     pub(super) fn shown(&mut self) -> Option<TextureHandle> {
         let c = self.view.clone()?;
-        self.large(c.reference.cover.as_deref(), &c.link.url)
+        let (r, page) = (&c.reference, &c.link.url);
+        r.picture
+            .as_deref()
+            .and_then(|url| self.picture(url, page, LARGE))
+            .or_else(|| self.large(r.cover.as_deref(), page))
     }
     pub(super) fn large(&mut self, url: Option<&str>, page: &str) -> Option<TextureHandle> {
         let url = url.filter(|u| u.starts_with("https://"))?;
@@ -552,10 +557,12 @@ fn store(c: &Candidate, words: &str, get: &Fetch) -> std::io::Result<String> {
             ..Default::default()
         });
     }
-    // 絵を読ませないサイトでは、題とリンクだけを残す。
-    let picture = (r.medium == Some(Medium::Picture))
-        .then(|| get(r.cover.as_deref()?, r.url.as_deref(), 45 * 1024 * 1024))
-        .flatten();
+    // 絵そのものを残す。読めなければ一覧の絵、それも読ませないサイトでは題とリンクだけにする。
+    let picture = [&r.picture, &r.cover]
+        .into_iter()
+        .flatten()
+        .filter(|_| r.medium == Some(Medium::Picture))
+        .find_map(|url| get(url, r.url.as_deref(), 45 * 1024 * 1024));
     let body = match &picture {
         Some((ext, bytes)) => Body::Bytes { ext, bytes },
         None => Body::Link,
@@ -741,7 +748,8 @@ pub(super) fn grid(s: &mut State, ui: &mut Ui) {
         .auto_shrink(false)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(GAP, GAP);
-            let room = ui.available_width();
+            // 右端の絵に、上下に送る棒を重ねない。
+            let room = ui.available_width() - 12.;
             let columns = ((room + GAP) / (220. + GAP)).floor().max(2.);
             let wide = ((room - GAP * (columns - 1.)) / columns).floor();
             let size = vec2(wide, (wide * 0.72).round() + 46.);
@@ -1009,5 +1017,35 @@ mod tests {
         // 見ている絵は、足りなくても残す。
         net.release(0);
         assert_eq!(left(&net), ["今の"]);
+    }
+
+    #[test]
+    fn the_picture_itself_is_kept_and_the_small_one_only_when_it_cannot_be_read() {
+        storage::clips::staging().unwrap();
+        // 覚えておいた結果を開き直した後でも、同じように残せる。
+        let candidate = |n: u32| {
+            let at = |name| format!("https://gallery.example/{}/{n}{name}", std::process::id());
+            let v = json!({"url":at(""),"medium":"picture","title":"架空の丘",
+                "cover":at("-small.png"),"picture":at("-whole.png")});
+            unpack(&pack(&unpack(&v).unwrap())).unwrap()
+        };
+        let kept = |n, readable: &'static str| {
+            let get: Fetch = Arc::new(move |url, _, _| {
+                let side = if url.contains("whole") { 40 } else { 4 };
+                let mut out = std::io::Cursor::new(vec![]);
+                image::RgbImage::new(side, side)
+                    .write_to(&mut out, image::ImageFormat::Png)
+                    .unwrap();
+                url.contains(readable)
+                    .then(|| ("png".into(), out.into_inner()))
+            });
+            let id = store(&candidate(n), "", &get).unwrap();
+            let shelf = storage::clips::open_shelf().unwrap();
+            let mut bytes = vec![];
+            std::io::Read::read_to_end(&mut shelf.source(&id).unwrap(), &mut bytes).unwrap();
+            image::load_from_memory(&bytes).unwrap().width()
+        };
+        assert_eq!(kept(1, ".png"), 40);
+        assert_eq!(kept(2, "small"), 4);
     }
 }
