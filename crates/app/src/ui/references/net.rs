@@ -36,7 +36,7 @@ const ROOM: usize = 256 * 1024 * 1024;
 /// 使わない間も、AIとの接続を残しておく長さ。
 const IDLE: Duration = Duration::from_secs(600);
 /// Openverseの利用規約(第4条)で求められている表示。
-const CREDIT: &str = "絵の検索にOpenverseを使用。Openverseによる推奨や保証はない";
+const CREDIT: &str = "画像の検索にOpenverseを使用。Openverseによる推奨や保証はない";
 /// 棚にはあり、この作品の資料にはまだ無い物を足すボタン。
 pub(super) const USE: &str = "この作品でも使う";
 /// 前に探した物を残しておく数。
@@ -82,15 +82,15 @@ pub(super) fn medium(m: Medium) -> &'static str {
     match m {
         Medium::Song => "曲",
         Medium::Video => "動画",
-        Medium::Picture => "絵",
+        Medium::Picture => "画像",
         Medium::Comic => "漫画",
         Medium::Page => "ページ",
         Medium::Audio => "音",
     }
 }
 /// 種類、作者、サイトを一行にする。
-pub(super) fn caption(kind: Medium, author: &str, site: &str) -> String {
-    [medium(kind), author.trim(), site.trim()]
+pub(super) fn caption(kind: &str, author: &str, site: &str) -> String {
+    [kind, author.trim(), site.trim()]
         .into_iter()
         .filter(|s| !s.is_empty())
         .map(external::short)
@@ -100,7 +100,7 @@ pub(super) fn caption(kind: Medium, author: &str, site: &str) -> String {
 fn describe(c: &Candidate) -> String {
     let r = &c.reference;
     caption(
-        find::medium(c),
+        medium(find::medium(c)),
         r.author.as_deref().unwrap_or(""),
         r.site.as_deref().unwrap_or(&c.link.name),
     )
@@ -498,18 +498,30 @@ impl Net {
     pub(super) fn shown(&mut self) -> Option<TextureHandle> {
         let c = self.view.clone()?;
         let (r, page) = (&c.reference, &c.link.url);
-        r.picture
-            .as_deref()
-            .and_then(|url| self.picture(url, page, LARGE))
-            .or_else(|| self.large(r.cover.as_deref(), page))
+        let Some(whole) = r.picture.as_deref() else {
+            return self.large(r.cover.as_deref(), page);
+        };
+        if let Some(texture) = self.picture(whole, page, LARGE) {
+            return Some(texture);
+        }
+        let key = (whole.to_owned(), LARGE);
+        // 元の絵が読めない時だけ、一覧の絵を大きく読み直す。
+        if matches!(self.pictures.get(&key), Some((Err(_), _))) {
+            self.large(r.cover.as_deref(), page)
+        } else {
+            self.small(r.cover.as_deref()?, page)
+        }
     }
     pub(super) fn large(&mut self, url: Option<&str>, page: &str) -> Option<TextureHandle> {
         let url = url.filter(|u| u.starts_with("https://"))?;
         self.picture(url, page, LARGE)
-            .or_else(|| {
-                let middle = self.pictures.get(&(url.to_owned(), MIDDLE))?;
-                middle.0.as_ref().ok().cloned()
-            })
+            .or_else(|| self.small(url, page))
+    }
+    /// 一覧に出ている絵。
+    fn small(&mut self, url: &str, page: &str) -> Option<TextureHandle> {
+        let middle = self.pictures.get(&(url.to_owned(), MIDDLE));
+        middle
+            .and_then(|m| m.0.as_ref().ok().cloned())
             .or_else(|| self.picture(url, page, SMALL))
     }
     pub(super) fn title(&self) -> Option<&str> {
