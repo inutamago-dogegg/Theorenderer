@@ -101,7 +101,8 @@ impl Doc {
             below
         };
         if !above.is_empty() {
-            add(above, format!("{} 2", l.name));
+            let name = name(&above).into();
+            add(above, name);
         }
         ops.push(Op::Lines(l.uid(), first));
         Some(Apart { ops, to })

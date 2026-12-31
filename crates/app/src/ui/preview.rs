@@ -147,6 +147,24 @@ pub(super) fn scene_card(
     let frame = image::RgbaImage::from_raw(w, h, rgba)?;
     Some(shrink(&frame, size))
 }
+/// 画面の隅の小さな題字も読めるよう、字のある所だけを一覧の絵の比で切り出す。
+fn close_up(frame: &image::RgbaImage, [w, h]: [usize; 2]) -> Option<image::RgbaImage> {
+    let mut found: Option<[u32; 4]> = None;
+    for (x, y, _) in frame.enumerate_pixels().filter(|(.., p)| p[3] > 0) {
+        let [l, t, r, b] = found.unwrap_or([x, y, x, y]);
+        found = Some([l.min(x), t.min(y), r.max(x), b.max(y)]);
+    }
+    let [l, t, r, b] = found?;
+    let (dx, dy) = (f64::from(r - l + 1), f64::from(b - t + 1));
+    let ratio = w as f64 / h as f64;
+    let width = dx.max(dy * ratio) * 1.15;
+    let height = width / ratio;
+    let left = f64::from(l) + (dx - width) / 2.;
+    let top = f64::from(t) + (dy - height) / 2.;
+    let mut out = image::RgbaImage::new(width.ceil() as u32, height.ceil() as u32);
+    image::imageops::replace(&mut out, frame, -left.round() as i64, -top.round() as i64);
+    Some(out)
+}
 fn shrink(frame: &image::RgbaImage, size: [usize; 2]) -> ColorImage {
     let small = image::imageops::resize(
         frame,
@@ -405,8 +423,13 @@ impl LayerImages {
                             p.workspace.time = p.stage_duration(source) / 2.;
                             return Some(small(device, &p, size));
                         }
-                        render::lettering::frame_pixels(&layer, &p, p.workspace.time)
-                            .map(|pixels| shrink(&pixels, size))
+                        render::lettering::frame_pixels(&layer, &p, p.workspace.time).map(
+                            |pixels| {
+                                let text = layer.content == theo_core::Content::Text;
+                                let near = text.then(|| close_up(&pixels, size)).flatten();
+                                shrink(near.as_ref().unwrap_or(&pixels), size)
+                            },
+                        )
                     })
                     .unwrap_or_else(|| reduce(dims, false, 0, size, [(&layer, 255)]));
                 let image = match pose {
@@ -420,6 +443,21 @@ impl LayerImages {
         }
         self.current = Some((rev, size));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_small_title_fills_its_card() {
+    let mut frame = image::RgbaImage::new(1920, 1080);
+    for (x, y) in (100..190).flat_map(|x| (900..930).map(move |y| (x, y))) {
+        frame.put_pixel(x, y, image::Rgba([20, 90, 160, 255]));
+    }
+    let card = shrink(&close_up(&frame, [48, 28]).unwrap(), [48, 28]);
+    assert_eq!(card[(24, 14)], Color32::from_rgb(20, 90, 160));
+    assert_eq!(card[(0, 0)], Color32::TRANSPARENT);
+    let inked = card.pixels().iter().filter(|c| c.a() > 128).count();
+    assert!(inked > 48 * 28 / 3, "{inked}");
+    assert!(close_up(&image::RgbaImage::new(8, 8), [48, 28]).is_none());
 }
 
 #[cfg(test)]

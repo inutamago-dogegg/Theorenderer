@@ -2,12 +2,10 @@ new 消灯のあと
 color 382C52
 key R
 ink 40 40 1880 1040
-click 塗り
 key B
 color 151829
 key O
 ink 355 264 1545 1018
-click 塗り
 key B
 color EE8476
 ink 465 446 425 165 510 209 622 284 673 330
@@ -23,22 +21,18 @@ ink 1104 743 1265 724 1448 738 1698 799
 color AECB70
 key O
 ink 536 475 811 643
-click 塗り
 key B
 color AECB70
 key O
 ink 1011 453 1286 621
-click 塗り
 key B
 color 151829
 key O
 ink 685 471 744 638
-click 塗り
 key B
 color 151829
 key O
 ink 1160 449 1219 616
-click 塗り
 key B
 stage cat-01-dark
 click ＋ 追加

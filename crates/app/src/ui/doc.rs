@@ -209,6 +209,8 @@ pub(super) struct Doc {
     pub(super) opacity: Option<u8>,
     cancelled: bool,
 }
+/// 絵の外から引き始めても横の欄をつかまないよう、全体を見せる時に周りへ空ける幅の合計。
+const AROUND: f32 = 48.;
 impl Doc {
     pub fn new(path: PathBuf, p: Project, recovered: bool) -> Self {
         let writer = Writer::new(path.clone());
@@ -791,6 +793,16 @@ impl Doc {
     pub fn saving(&self) -> bool {
         self.pending.iter().any(|p| p.0 == Mode::Save)
     }
+    /// 端まで届く線や形は、絵の外から引き始められる。
+    fn starts_at(&self, image: Rect, pos: Pos2) -> bool {
+        image.contains(pos)
+            || self.screen_id() == "canvas"
+                && !self.state.compare.view.mode().active()
+                && matches!(
+                    self.state.drawing.mode,
+                    "" | "長方形" | "楕円" | "多角形" | "直線" | "曲線" | "選択"
+                )
+    }
     pub fn tool(&mut self, key: Key) {
         self.finish_field_change();
         self.state.scene.layer_mode = None;
@@ -1049,8 +1061,8 @@ impl Doc {
         let ws = self.editor.workspace();
         let (zoom, pan) = (ws.zoom, Vec2::from(ws.pan));
         let fit = |area: Vec2| {
-            ((area.x - 16.) / size.x)
-                .min((area.y - 16.) / size.y)
+            ((area.x - AROUND) / size.x)
+                .min((area.y - AROUND) / size.y)
                 .clamp(0.01, 64.)
         };
         let shown = |area: Vec2, zoom: f32, pan: Vec2| {
@@ -1213,8 +1225,8 @@ impl Doc {
             pan = offset;
         }
         if self.fit || self.fitting.trial() {
-            magnification = ((rect.width() - 16.) / size.x)
-                .min((rect.height() - 16.) / size.y)
+            magnification = ((rect.width() - AROUND) / size.x)
+                .min((rect.height() - AROUND) / size.y)
                 .clamp(0.01, 64.);
             pan = Vec2::ZERO;
             self.fit = false
@@ -1503,7 +1515,7 @@ impl Doc {
                 &painter,
                 image,
                 pos,
-                inside && pressed && !self.panning && image.contains(pos),
+                inside && pressed && !self.panning && self.starts_at(image, pos),
                 down,
                 (self.pressure, map.as_ref()),
             )
@@ -1604,7 +1616,7 @@ impl Doc {
         if inside
             && pressed
             && !self.panning
-            && image.contains(first)
+            && self.starts_at(image, first)
             && map.visible(canvas_xy(first))
         {
             let point = point(self, first);

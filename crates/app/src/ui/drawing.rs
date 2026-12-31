@@ -125,8 +125,8 @@ pub(super) struct State {
     hold: Option<frame::Hold>,
     pub(super) drag_stop: Option<usize>,
     one_frame: bool,
-    /// 次に描く閉じた形を塗る。
-    pub(super) filled: bool,
+    /// 次に描く閉じた形を、塗らずに線だけにする。
+    pub(super) hollow: bool,
     edit_cel: Option<u64>,
     pub(super) also_selected: Vec<(u64, u64)>,
     pub surface: face::Surface,
@@ -914,7 +914,11 @@ impl Doc {
                 fill = on.then_some(color);
             }
             if let Some(c) = &mut fill {
-                widgets::swatch(ui, "塗りの色", c);
+                let plain = c[..3] == color[..3];
+                // 線と塗りが同じ色の形は、一つの色として変える。
+                if widgets::swatch(ui, "塗りの色", c).changed() && plain {
+                    color[..3].copy_from_slice(&c[..3]);
+                }
             }
         }
         if resized || color != line.ink.color || fill != line.fill {
@@ -935,7 +939,7 @@ impl Doc {
             }
             self.save_lines(next);
             if toggled {
-                self.state.drawing.filled = fill.is_some();
+                self.state.drawing.hollow = fill.is_none();
             }
             if let Some([r, g, b, _]) = picked {
                 self.editor.workspace().brush.color = [r, g, b];
@@ -1026,7 +1030,7 @@ impl Doc {
         resize_line(&mut l, new_size, rounded);
         if !l.style.cut && !l.style.unite {
             {
-                widgets::toggle(ui, "四角い筆先", &mut l.style.square);
+                widgets::toggle(ui, "角ばった線", &mut l.style.square);
                 if l.closed {
                     let mut fill = l.fill.is_some();
                     let filled = widgets::toggle(ui, "塗り", &mut fill);
@@ -1054,7 +1058,7 @@ impl Doc {
                         .add(
                             TextEdit::singleline(name)
                                 .desired_width(96.)
-                                .hint_text("共有する色名"),
+                                .hint_text("色の名前"),
                         )
                         .changed()
                         && let Some(v) = palette.get(name)
@@ -1065,7 +1069,11 @@ impl Doc {
             };
             color(ui, "線", &mut l.ink.color, &mut l.style.stroke_name);
             if let Some(c) = &mut l.fill {
-                color(ui, "塗り", c, &mut l.style.fill_name)
+                let old = *c;
+                color(ui, "塗り", c, &mut l.style.fill_name);
+                if *c != old && old[..3] == l.ink.color[..3] && l.style.stroke_name.is_empty() {
+                    l.ink.color[..3].copy_from_slice(&c[..3]);
+                }
             }
         }
         if l != lines[n] || order != n {
@@ -1075,7 +1083,7 @@ impl Doc {
             next.swap(n, order);
             self.save_lines(next);
             if filled != had_fill {
-                self.state.drawing.filled = filled;
+                self.state.drawing.hollow = !filled;
             }
         }
     }
@@ -1397,7 +1405,7 @@ impl Doc {
                         brush.diameter as f64 * pressure.unwrap_or(1.) as f64,
                     )],
                     closed: closes(mode),
-                    fill: (state.filled && closes(mode)).then_some([r, g, b, brush.opacity]),
+                    fill: (!state.hollow && closes(mode)).then_some([r, g, b, brush.opacity]),
                     ink: Ink {
                         version: 1,
                         tip: "round".into(),

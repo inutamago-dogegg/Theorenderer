@@ -2,17 +2,14 @@ new 渡り鳥
 color F8E5C1
 key R
 ink 45 45 1875 1035
-click 塗り
 key B
 color E85836
 key O
 ink 1130 160 1620 650
-click 塗り
 key B
 color 477473
 key R
 ink 45 574 1875 1035
-click 塗り
 key B
 color 253746
 ink 328 290 373 296 403 309 427 327 442 350 458 323 480 306 520 291 560 283

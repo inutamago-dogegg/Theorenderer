@@ -395,7 +395,6 @@ fn pressing_a_shape_selects_its_layer() {
     let mut h = picture_for(Project::new("形".into(), 320, 200).unwrap());
     let c = doc(&h).rect.center();
     let d = h.state_mut().doc.as_mut().unwrap();
-    d.state.drawing.filled = true;
     d.draw_tool("長方形");
     p0::drag(&mut h, c - vec2(60., 30.), c + vec2(40., 30.));
     let id = doc(&h).editor.project().workspace.selected;
@@ -612,4 +611,33 @@ fn adjust_layer_color_from_blank_to_png() {
             .into_raw()
             == expected
     );
+}
+
+/// 画面いっぱいの地や、端から端への線は、絵の外から引き始める。
+#[test]
+fn a_shape_and_a_stroke_can_start_outside_the_picture() {
+    let mut h = picture_for(Project::new("海".into(), 320, 200).unwrap());
+    let r = doc(&h).rect;
+    let zoom = doc(&h).editor.project().workspace.zoom;
+    let (w, y) = (160. * zoom + 10., r.center().y);
+    let (from, to) = (r.center().x - w, r.center().x + w);
+    h.state_mut().doc.as_mut().unwrap().draw_tool("長方形");
+    p0::drag(&mut h, pos2(from, y), pos2(to, y + 40.));
+    let d = doc(&h);
+    let i = d.selected_index();
+    let theo_core::Content::Vector(lines) = &d.editor.project().layers()[i].content else {
+        panic!("形がありません");
+    };
+    let [lo, hi] = theo_core::drawing::bounds(&lines[0].points);
+    assert!(lo[0] < 0. && hi[0] > 320., "{lo:?} {hi:?}");
+    assert!(lines[0].fill.is_some());
+
+    // 筆も、外から入った所から描ける。
+    let mut h = picture_for(Project::new("水平線".into(), 320, 200).unwrap());
+    p0::drag(&mut h, pos2(from, y), pos2(to, y));
+    let d = doc(&h);
+    let line = &d.editor.project().layers()[d.selected_index()];
+    for x in [1, 160, 318] {
+        assert!(line.pixel(x, 100)[3] > 0, "{x}");
+    }
 }

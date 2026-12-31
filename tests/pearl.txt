@@ -5,7 +5,6 @@ key B
 color 113344
 key R
 ink 40 40 1880 1040
-click 塗り
 key O
 ink 675 132 1245 755
 click くり抜く
@@ -13,17 +12,14 @@ key B
 color C95655
 key O
 ink 470 606 1450 925
-click 塗り
 key B
 color FFBA91
 key O
 ink 462 570 1458 767
-click 塗り
 key B
 color 76334A
 key O
 ink 511 589 1409 734
-click 塗り
 key B
 color FFC398
 ink 526 733 588 790 702 853 831 898 959 923
@@ -97,7 +93,6 @@ click レイヤーを追加
 color 50283F
 key O
 ink 744 633 1176 702
-click 塗り
 key B
 color D58379
 ink 638 658 702 684 781 699 884 707
