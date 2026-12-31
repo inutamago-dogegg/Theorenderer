@@ -104,14 +104,12 @@ impl Walk<'_> {
     fn disc(&mut self, goal: &str, from: (i32, i32), to: (i32, i32)) {
         self.key("円を描く", Key::O);
         self.stroke(goal, &[from, to]);
-        self.press("内側まで塗る", "塗り");
         self.key("筆に戻る", Key::B);
     }
     fn water(&mut self) {
         self.color("101D36");
         self.key("夜空を囲む", Key::R);
         self.stroke("暗い水辺の地を作る", &[(5, 5), (315, 175)]);
-        self.press("夜色で満たす", "塗り");
         self.key("岸を描く", Key::B);
         self.color("356584");
         self.stroke(

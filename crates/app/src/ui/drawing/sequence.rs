@@ -138,6 +138,23 @@ fn prepare(
     }
     Ok((reel, ops))
 }
+/// 番号を除いたファイルの名前。番号だけの時は、入っていたフォルダの名前。
+fn title(source: &Source) -> String {
+    let name = |p: Option<&Path>| {
+        let name = p?.file_stem()?.to_string_lossy();
+        let name = name
+            .trim_end_matches(|c: char| c.is_ascii_digit())
+            .trim_end_matches([' ', '_', '-', '.']);
+        (!name.is_empty()).then(|| name.to_owned())
+    };
+    let first = match source {
+        Source::Files(paths) => paths.first().map(PathBuf::as_path),
+        Source::Sheet(..) => None,
+    };
+    name(first)
+        .or_else(|| name(first.and_then(Path::parent)))
+        .unwrap_or_else(|| "連番の絵".into())
+}
 impl Doc {
     pub(in crate::ui) fn drop_sequence(&mut self, paths: Vec<PathBuf>) -> bool {
         if !(series(&paths) || paths.len() == 1 && paths[0].is_dir()) {
@@ -153,6 +170,7 @@ impl Doc {
         let start = (p.workspace.time * fps + 1e-8).floor() / fps;
         let root = self.path.clone();
         let replace = matches!(source, Source::Sheet(..));
+        let title = title(&source);
         let (tx, rx) = std::sync::mpsc::channel::<Reel>();
         let place = jobs::Import::Sequence(Box::new(move |d, mut ops| {
             let Ok(reel) = rx.try_recv() else { return };
@@ -178,12 +196,7 @@ impl Doc {
                 length += dt;
             }
             let mut layer = lettering::picture(
-                Layer::screen(
-                    p.next_id(Kind::Layer).1,
-                    old.stage,
-                    "連番".into(),
-                    Content::Image,
-                ),
+                Layer::screen(p.next_id(Kind::Layer).1, old.stage, title, Content::Image),
                 ids[0],
                 p.size(),
                 reel.size,

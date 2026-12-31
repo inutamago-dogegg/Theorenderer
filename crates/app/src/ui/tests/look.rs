@@ -395,7 +395,6 @@ fn pressing_a_shape_selects_its_layer() {
     let mut h = picture_for(Project::new("形".into(), 320, 200).unwrap());
     let c = doc(&h).rect.center();
     let d = h.state_mut().doc.as_mut().unwrap();
-    d.state.drawing.filled = true;
     d.draw_tool("長方形");
     p0::drag(&mut h, c - vec2(60., 30.), c + vec2(40., 30.));
     let id = doc(&h).editor.project().workspace.selected;
@@ -611,5 +610,168 @@ fn adjust_layer_color_from_blank_to_png() {
             .into_rgba8()
             .into_raw()
             == expected
+    );
+}
+
+/// 画面いっぱいの地や、端から端への線は、絵の外から引き始める。
+#[test]
+fn a_shape_and_a_stroke_can_start_outside_the_picture() {
+    let mut h = picture_for(Project::new("海".into(), 320, 200).unwrap());
+    let r = doc(&h).rect;
+    let zoom = doc(&h).editor.project().workspace.zoom;
+    let (w, y) = (160. * zoom + 10., r.center().y);
+    let (from, to) = (r.center().x - w, r.center().x + w);
+    h.state_mut().doc.as_mut().unwrap().draw_tool("長方形");
+    p0::drag(&mut h, pos2(from, y), pos2(to, y + 40.));
+    let d = doc(&h);
+    let i = d.selected_index();
+    let theo_core::Content::Vector(lines) = &d.editor.project().layers()[i].content else {
+        panic!("形がありません");
+    };
+    let [lo, hi] = theo_core::drawing::bounds(&lines[0].points);
+    assert!(lo[0] < 0. && hi[0] > 320., "{lo:?} {hi:?}");
+    assert!(lines[0].fill.is_some());
+
+    // 筆も、外から入った所から描ける。
+    let mut h = picture_for(Project::new("水平線".into(), 320, 200).unwrap());
+    p0::drag(&mut h, pos2(from, y), pos2(to, y));
+    let d = doc(&h);
+    let line = &d.editor.project().layers()[d.selected_index()];
+    for x in [1, 160, 318] {
+        assert!(line.pixel(x, 100)[3] > 0, "{x}");
+    }
+}
+
+/// 題字は角を引いて大きくできる。見本の動きを付けた後に動かすと、動きごと移る。
+#[test]
+fn a_title_grows_from_its_corner_and_moves_with_its_entrance() {
+    use theo_core::{Content, Layer, Op, Value};
+    let p = Project::new("題字".into(), 640, 360).unwrap();
+    let mut title = Layer::screen(2, p.selected_stage(), "題字".into(), Content::Text);
+    title.values.extend([
+        ("text".into(), Value::Text("潮風".into())),
+        ("size".into(), Value::Number(60.)),
+        ("position.x".into(), Value::Number(200.)),
+        ("position.y".into(), Value::Number(120.)),
+    ]);
+    let id = title.uid();
+    let mut e = Editor::new(p);
+    e.manual(vec![Op::Layer(Box::new(title), 1)]).unwrap();
+    let mut h = picture_for(e.project().clone());
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.select([id]);
+    d.draw_tool("選択");
+    idle(&mut h);
+    let ink = |h: &H| {
+        let p = doc(h).editor.project();
+        crate::ui::arrange::bounds(p, p.layer(id).unwrap()).unwrap()
+    };
+    let number = |h: &H, key: &str| {
+        let v = &doc(h).editor.project().layer(id).unwrap().values;
+        v[key].number().unwrap()
+    };
+    let corner = |h: &H| {
+        let d = doc(h);
+        let p = d.editor.project();
+        let all = render::lettering::letter_boxes(&p.layer(id).unwrap().values, p.size());
+        let [x, y, w, h] = *all.last().unwrap();
+        let zoom = p.workspace.zoom;
+        let middle = d.rect.center() - vec2(320., 180.) * zoom;
+        (middle + vec2(x + w, y + h) * zoom, zoom)
+    };
+    let before = ink(&h);
+    let (at, zoom) = corner(&h);
+    p0::drag(&mut h, at, at + vec2(120., 60.) * zoom);
+    idle(&mut h);
+    let after = ink(&h);
+    let size = number(&h, "size");
+    assert!((size - 120.).abs() < 6., "{size}");
+    assert!(before.min.distance(after.min) < 8., "{before:?} {after:?}");
+    assert!((after.width() / before.width() - 2.).abs() < 0.1);
+
+    click(&mut h, "動き");
+    click(&mut h, "横から入る");
+    key(&mut h, Key::Space);
+    let x = id.at("position.x");
+    let keys = |h: &H| -> Vec<f64> {
+        let all = doc(h).editor.project().keys(&x);
+        all.iter().map(|k| k.value.number().unwrap()).collect()
+    };
+    h.state_mut().doc.as_mut().unwrap().editor.workspace().time = 2.;
+    idle(&mut h);
+    let old = keys(&h);
+    let (at, _) = corner(&h);
+    let inside = at - vec2(60., 60.) * zoom;
+    p0::drag(&mut h, inside, inside + vec2(-80., 0.) * zoom);
+    idle(&mut h);
+    let new = keys(&h);
+    assert_eq!(old.len(), new.len());
+    let moved: Vec<_> = old.iter().zip(&new).map(|(a, b)| b - a).collect();
+    assert!((moved[0] + 80.).abs() < 7., "{moved:?}");
+    assert!(moved.iter().all(|m| (m - moved[0]).abs() < 1e-6));
+}
+
+/// 筆の絵も形も、外の角を引けば、向かいの角を留めたまま大きくなる。
+#[test]
+fn a_drawing_and_a_shape_grow_from_their_corners() {
+    let mut h = picture_for(Project::new("帆".into(), 640, 360).unwrap());
+    let c = doc(&h).rect.center();
+    let bounds = |h: &H| {
+        let d = doc(h);
+        let p = d.editor.project();
+        crate::ui::arrange::bounds(p, &p.layers()[d.selected_index()]).unwrap()
+    };
+    let on = |h: &H, at: Pos2| {
+        let zoom = doc(h).editor.project().workspace.zoom;
+        c + (at.to_vec2() - vec2(320., 180.)) * zoom
+    };
+    let zoom = doc(&h).editor.project().workspace.zoom;
+    p0::drag(&mut h, c - vec2(80., 30.) * zoom, c + vec2(20., 30.) * zoom);
+    h.state_mut().doc.as_mut().unwrap().draw_tool("選択");
+    idle(&mut h);
+    let old = bounds(&h);
+    let at = on(&h, old.max);
+    p0::drag(&mut h, at, at + old.size() * 0.5 * zoom);
+    idle(&mut h);
+    let new = bounds(&h);
+    assert!(
+        (new.width() / old.width() - 1.5).abs() < 0.08,
+        "{old:?} {new:?}"
+    );
+    assert!(old.min.distance(new.min) < 2., "{old:?} {new:?}");
+    // もう一度、反対の角から縮める。
+    let at = on(&h, new.min);
+    p0::drag(&mut h, at, at + new.size() * 0.5 * zoom);
+    idle(&mut h);
+    let small = bounds(&h);
+    assert!(
+        (small.width() / new.width() - 0.5).abs() < 0.08,
+        "{small:?}"
+    );
+    assert!(small.max.distance(new.max) < 2., "{new:?} {small:?}");
+
+    let mut h = picture_for(Project::new("月".into(), 640, 360).unwrap());
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.draw_tool("楕円");
+    p0::drag(&mut h, c - vec2(60., 40.) * zoom, c + vec2(60., 40.) * zoom);
+    h.state_mut().doc.as_mut().unwrap().draw_tool("選択");
+    idle(&mut h);
+    let line = |h: &H| {
+        let d = doc(h);
+        let layer = &d.editor.project().layers()[d.selected_index()];
+        let theo_core::Content::Vector(lines) = &layer.content else {
+            panic!("形がありません")
+        };
+        theo_core::drawing::bounds(&lines[0].points)
+    };
+    let [lo, hi] = line(&h);
+    let corner = on(&h, pos2(hi[0] as f32, hi[1] as f32)) + vec2(11., 11.);
+    p0::drag(&mut h, corner, corner + vec2(60., 0.) * zoom);
+    idle(&mut h);
+    let [a, b] = line(&h);
+    assert!((a[0] - lo[0]).hypot(a[1] - lo[1]) < 0.01);
+    assert!(
+        (b[0] - hi[0] - 60.).abs() < 8. && (b[1] - hi[1]).abs() < 1.,
+        "{hi:?} {b:?}"
     );
 }

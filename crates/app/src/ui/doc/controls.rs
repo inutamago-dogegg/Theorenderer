@@ -76,7 +76,9 @@ impl Doc {
                 self.brush_menu(ui);
             }
             if drawing::closes(self.state.drawing.mode) {
-                ui.checkbox(&mut self.state.drawing.filled, "塗り");
+                let mut filled = !self.state.drawing.hollow;
+                ui.checkbox(&mut filled, "塗り");
+                self.state.drawing.hollow = !filled;
             }
             let brush = &self.editor.project().workspace.brush;
             let hit = ui.add_sized(
