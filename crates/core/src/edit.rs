@@ -120,12 +120,12 @@ impl Project {
                 if picture {
                     layer.values.clone_from(&old.values);
                 }
-                // 文字は、番号より中身の方が見分けられる。
+                // 文字と画像は、番号より中身や元の名前の方が見分けられる。
                 let numbered = old
                     .name
                     .strip_prefix("レイヤー")
                     .is_some_and(|n| n.parse::<u32>().is_ok());
-                if layer.content != Content::Text || !numbered {
+                if !matches!(layer.content, Content::Text | Content::Image) || !numbered {
                     layer.name.clone_from(&old.name);
                 }
                 layer.parent = old.parent;

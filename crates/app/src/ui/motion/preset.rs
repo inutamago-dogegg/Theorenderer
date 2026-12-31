@@ -102,18 +102,27 @@ const SAMPLE: &str = "sample";
 pub(super) fn shift(p: &theo_core::Project, a: &Addr, v: &Value) -> Option<Vec<Op>> {
     let keys = p.keys(a);
     let place = a.1.starts_with("position.") || a.1.starts_with("rotation");
-    if !place || keys.is_empty() || keys.iter().any(|k| !k.extra.contains_key(SAMPLE)) {
+    let size = a.1.starts_with("scale.");
+    if !place && !size || keys.is_empty() || keys.iter().any(|k| !k.extra.contains_key(SAMPLE)) {
         return None;
     }
     let time = p.workspace.time.into();
     let mut cache = theo_core::Cache::default();
     let frame = theo_core::evaluate(p, p.selected_stage(), time, &mut cache).ok()?;
     let now = &frame.values.get(a)?.value;
-    let by = v.number().ok()? - now.number().ok()?;
+    let (new, now) = (v.number().ok()?, now.number().ok()?);
+    if size && now.abs() < 1e-3 {
+        return None;
+    }
     keys.iter()
         .map(|k| {
             let mut k = k.clone();
-            k.value = Value::Number(k.value.number().ok()? + by);
+            let old = k.value.number().ok()?;
+            k.value = Value::Number(if size {
+                old * new / now
+            } else {
+                old + new - now
+            });
             Some(Op::PutKey(k))
         })
         .collect()

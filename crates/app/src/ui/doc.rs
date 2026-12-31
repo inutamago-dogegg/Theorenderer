@@ -210,7 +210,10 @@ pub(super) struct Doc {
     cancelled: bool,
 }
 /// 絵の外から引き始めても横の欄をつかまないよう、全体を見せる時に周りへ空ける幅の合計。
-const AROUND: f32 = 48.;
+/// 狭い窓では、絵の大きさを先に取る。
+fn around(area: Vec2) -> f32 {
+    (area.min_elem() * 0.1 - 16.).clamp(16., 48.)
+}
 impl Doc {
     pub fn new(path: PathBuf, p: Project, recovered: bool) -> Self {
         let writer = Writer::new(path.clone());
@@ -1061,8 +1064,8 @@ impl Doc {
         let ws = self.editor.workspace();
         let (zoom, pan) = (ws.zoom, Vec2::from(ws.pan));
         let fit = |area: Vec2| {
-            ((area.x - AROUND) / size.x)
-                .min((area.y - AROUND) / size.y)
+            ((area.x - around(area)) / size.x)
+                .min((area.y - around(area)) / size.y)
                 .clamp(0.01, 64.)
         };
         let shown = |area: Vec2, zoom: f32, pan: Vec2| {
@@ -1225,8 +1228,8 @@ impl Doc {
             pan = offset;
         }
         if self.fit || self.fitting.trial() {
-            magnification = ((rect.width() - AROUND) / size.x)
-                .min((rect.height() - AROUND) / size.y)
+            magnification = ((rect.width() - around(rect.size())) / size.x)
+                .min((rect.height() - around(rect.size())) / size.y)
                 .clamp(0.01, 64.);
             pan = Vec2::ZERO;
             self.fit = false
@@ -1340,19 +1343,11 @@ impl Doc {
             return;
         }
         let source = mode.point(image, pos);
-        if !mode.active()
-            && !self.hand
-            && !asking
-            && self.screen_id() == "canvas"
-            && self.picture_frame(
-                ui,
-                &painter,
-                image,
-                pos,
-                pressed && inside && !self.panning,
-                down,
-            )
-        {
+        if !mode.active() && !self.hand && !asking && self.screen_id() == "canvas" && {
+            let press = pressed && inside && !self.panning;
+            self.picture_frame(ui, &painter, image, pos, press, down)
+                || self.shape_frame(ui, &painter, image, pos, press, down)
+        } {
             return;
         }
         if !mode.active() && !self.hand && !self.panning && !asking {

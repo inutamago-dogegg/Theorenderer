@@ -710,3 +710,68 @@ fn a_title_grows_from_its_corner_and_moves_with_its_entrance() {
     assert!((moved[0] + 80.).abs() < 7., "{moved:?}");
     assert!(moved.iter().all(|m| (m - moved[0]).abs() < 1e-6));
 }
+
+/// 筆の絵も形も、外の角を引けば、向かいの角を留めたまま大きくなる。
+#[test]
+fn a_drawing_and_a_shape_grow_from_their_corners() {
+    let mut h = picture_for(Project::new("帆".into(), 640, 360).unwrap());
+    let c = doc(&h).rect.center();
+    let bounds = |h: &H| {
+        let d = doc(h);
+        let p = d.editor.project();
+        crate::ui::arrange::bounds(p, &p.layers()[d.selected_index()]).unwrap()
+    };
+    let on = |h: &H, at: Pos2| {
+        let zoom = doc(h).editor.project().workspace.zoom;
+        c + (at.to_vec2() - vec2(320., 180.)) * zoom
+    };
+    let zoom = doc(&h).editor.project().workspace.zoom;
+    p0::drag(&mut h, c - vec2(80., 30.) * zoom, c + vec2(20., 30.) * zoom);
+    h.state_mut().doc.as_mut().unwrap().draw_tool("選択");
+    idle(&mut h);
+    let old = bounds(&h);
+    let at = on(&h, old.max);
+    p0::drag(&mut h, at, at + old.size() * 0.5 * zoom);
+    idle(&mut h);
+    let new = bounds(&h);
+    assert!(
+        (new.width() / old.width() - 1.5).abs() < 0.08,
+        "{old:?} {new:?}"
+    );
+    assert!(old.min.distance(new.min) < 2., "{old:?} {new:?}");
+    // もう一度、反対の角から縮める。
+    let at = on(&h, new.min);
+    p0::drag(&mut h, at, at + new.size() * 0.5 * zoom);
+    idle(&mut h);
+    let small = bounds(&h);
+    assert!(
+        (small.width() / new.width() - 0.5).abs() < 0.08,
+        "{small:?}"
+    );
+    assert!(small.max.distance(new.max) < 2., "{new:?} {small:?}");
+
+    let mut h = picture_for(Project::new("月".into(), 640, 360).unwrap());
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.draw_tool("楕円");
+    p0::drag(&mut h, c - vec2(60., 40.) * zoom, c + vec2(60., 40.) * zoom);
+    h.state_mut().doc.as_mut().unwrap().draw_tool("選択");
+    idle(&mut h);
+    let line = |h: &H| {
+        let d = doc(h);
+        let layer = &d.editor.project().layers()[d.selected_index()];
+        let theo_core::Content::Vector(lines) = &layer.content else {
+            panic!("形がありません")
+        };
+        theo_core::drawing::bounds(&lines[0].points)
+    };
+    let [lo, hi] = line(&h);
+    let corner = on(&h, pos2(hi[0] as f32, hi[1] as f32)) + vec2(11., 11.);
+    p0::drag(&mut h, corner, corner + vec2(60., 0.) * zoom);
+    idle(&mut h);
+    let [a, b] = line(&h);
+    assert!((a[0] - lo[0]).hypot(a[1] - lo[1]) < 0.01);
+    assert!(
+        (b[0] - hi[0] - 60.).abs() < 8. && (b[1] - hi[1]).abs() < 1.,
+        "{hi:?} {b:?}"
+    );
+}

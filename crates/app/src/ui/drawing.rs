@@ -123,6 +123,9 @@ pub(super) struct State {
     pub(super) gradient_drag: Option<(XY, Option<usize>)>,
     gradient_stop: usize,
     hold: Option<frame::Hold>,
+    /// 引いている形の角と、押した所。
+    stretch: Option<(usize, XY)>,
+    painted: Option<frame::Painted>,
     pub(super) drag_stop: Option<usize>,
     one_frame: bool,
     /// 次に描く閉じた形を、塗らずに線だけにする。
