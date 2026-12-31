@@ -180,7 +180,7 @@ impl Editor {
         self.selection = None;
         Ok(result)
     }
-    fn commit_stage(&mut self, mut p: Project) -> Checked<()> {
+    pub(crate) fn commit_stage(&mut self, mut p: Project) -> Checked<()> {
         self.selected()?;
         p.validate()?;
         p.touch(None);
@@ -197,7 +197,9 @@ impl Editor {
         if size != p.size() {
             p.set_stage_size(s, size)?;
         }
-        if seconds != p.stage_duration(s) {
+        let old = p.stage_duration(s);
+        if seconds != old {
+            p.follow_length(s, old, seconds)?;
             p.item_mut(s)?
                 .values
                 .insert("duration".into(), Value::Time(seconds.into()));
@@ -413,6 +415,7 @@ impl Editor {
                 p.next = p.next.checked_add(1).ok_or(INVALID)?;
             }
         }
+        p.close_gaps()?;
         p.visit(next)?;
         self.commit_stage(p)?;
         self.selection = None;

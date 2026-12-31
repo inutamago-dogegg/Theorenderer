@@ -380,23 +380,13 @@ impl Renderer {
         // 同じキャンバスでも、途中のキャンバスが止まった時刻ごとに別の絵になる。
         let mut pictures = std::collections::BTreeMap::new();
         let mut stack = vec![(stage, time, false)];
-        let fps = project.fps.map_or(30., Time::seconds);
         while let Some((id, at, ready)) = stack.pop() {
             let key = (id, at.seconds().to_bits());
             if pictures.contains_key(&key) {
                 continue;
             }
             let sources = project.layers_in(id).filter(|l| l.visible).filter_map(|l| {
-                let source = l.stage_source()?;
-                let end = project.stage_duration(source);
-                let t = if at.seconds() >= end {
-                    if !l.hold_last() {
-                        return None;
-                    }
-                    Time::from(((end * fps).ceil() - 1.).max(0.) / fps)
-                } else {
-                    at
-                };
+                let (source, t) = project.source_time(l, at)?;
                 Some((l.id, source, t))
             });
             if !ready {

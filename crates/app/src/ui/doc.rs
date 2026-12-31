@@ -474,7 +474,7 @@ impl Doc {
         if self.renaming && !self.composing {
             self.commit_name();
         }
-        if self.edit_reel(&edit) {
+        if self.edit_reel(&edit) || self.edit_cut(&edit) {
             return;
         }
         let previous = self.editor.project().workspace.selected;
@@ -489,7 +489,7 @@ impl Doc {
             Err(e) => self.error = e.into(),
         }
     }
-    fn finish_input(&mut self) {
+    pub(in crate::ui) fn finish_input(&mut self) {
         self.finish_stroke();
         self.commit_opacity();
         self.commit_name();

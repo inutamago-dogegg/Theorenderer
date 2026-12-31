@@ -578,6 +578,13 @@ impl Doc {
     }
     pub(super) fn layer_choices(&self, out: &mut commands::Choices) {
         arrange::choices(self, out);
+        if self.can_join() {
+            out.run(
+                "キャンバスを順につなぐ",
+                "カット 場面 シーン 編集 一本の映像 結合",
+                |d| d.join(),
+            );
+        }
         let layer = &self.editor.project().layers()[self.selected_index()];
         let id = layer.uid();
         let raster = layer.content == Content::Raster;

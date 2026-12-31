@@ -597,6 +597,9 @@ fn exposure(d: &mut Doc, ui: &mut Ui) {
     }
     let p = d.editor.project();
     let layer = &p.layers()[d.selected_index()];
+    if layer.is_cut() {
+        return;
+    }
     let (Some(Value::Time(a)), Some(Value::Time(b))) =
         (layer.values.get("start"), layer.values.get("end"))
     else {
@@ -776,6 +779,8 @@ pub(super) fn draw(d: &mut Doc, ui: &mut Ui) {
         let origin = rect.left() + 175. - d.state.motion.offset.clamp(0., w * (zoom - 1.));
         markers::row(d, ui, rect, origin, w * zoom / total as f32, total);
     }
+    let total = track_length(d.editor.project());
+    cuts::strip(d, ui, total);
     exposure(d, ui);
     let model = bands::prepare(d);
     let available = if points(d.editor.project()).next().is_none() {

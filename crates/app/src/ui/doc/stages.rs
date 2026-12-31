@@ -74,6 +74,14 @@ enum Action {
     Move(StageId, StageId),
     Delete(StageId),
     Place(StageId, bool),
+    Join,
+}
+
+pub(in crate::ui) const JOIN: &str = "順につなぐ";
+
+/// つなぐ物が二つ以上あるか、つないだ映像に足す物がある。
+fn can_join(p: &Project) -> bool {
+    p.unjoined().len() + usize::from(p.joined().is_some()) > 1
 }
 
 fn menu(ui: &mut Ui, p: &Project, id: StageId, action: &mut Option<Action>) {
@@ -83,6 +91,10 @@ fn menu(ui: &mut Ui, p: &Project, id: StageId, action: &mut Option<Action>) {
     }
     if ui.button("削除").clicked() {
         *action = Some(Action::Delete(id));
+        ui.close();
+    }
+    if can_join(p) && ui.button(JOIN).clicked() {
+        *action = Some(Action::Join);
         ui.close();
     }
     if id != p.selected_stage() && p.can_place_stage(p.selected_stage(), id) {
@@ -228,6 +240,16 @@ impl Doc {
             {
                 action = Some(Action::Add(None));
             }
+            if can_join(p) && ui.available_width() > 300. {
+                let join = ui
+                    .button(JOIN)
+                    .on_hover_text("キャンバスを順につないで一本の映像にする");
+                #[cfg(feature = "replay")]
+                crate::ui::replay::mark(JOIN, &join);
+                if join.clicked() {
+                    action = Some(Action::Join);
+                }
+            }
             ui.allocate_ui_with_layout(
                 vec2(190., 23.),
                 Layout::left_to_right(Align::Center),
@@ -262,6 +284,15 @@ impl Doc {
             self.stage_form = Some(f);
         }
     }
+    pub(in crate::ui) fn open_stage(&mut self, id: StageId) {
+        self.stage_action(Action::Switch(id));
+    }
+    pub(in crate::ui) fn can_join(&self) -> bool {
+        can_join(self.editor.project())
+    }
+    pub(in crate::ui) fn join(&mut self) {
+        self.stage_action(Action::Join);
+    }
     fn stage_action(&mut self, action: Action) {
         self.finish_field_change();
         self.finish_letters();
@@ -289,6 +320,7 @@ impl Doc {
                 self.editor.configure_stage(&f.name, f.size, f.seconds)
             }
             Action::Place(id, hold) => self.editor.place_stage(id, hold),
+            Action::Join => self.editor.join_stages(selected).map(|_| ()),
         };
         if let Err(e) = result {
             self.error = e.into();
@@ -297,7 +329,10 @@ impl Doc {
         if before != self.editor.project().selected_stage() {
             self.stage_changed(before);
             // 足したキャンバスは、新しい作品と同じように全体を見せる。
-            self.fit = matches!(action, Action::Add(None));
+            self.fit = matches!(action, Action::Add(None) | Action::Join);
+            if matches!(action, Action::Join) {
+                self.state.motion.open = true;
+            }
         } else if matches!(action, Action::Place(..)) {
             self.state.selection.clear();
             self.reveal = true;
