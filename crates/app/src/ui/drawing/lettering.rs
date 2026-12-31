@@ -3,7 +3,7 @@ use crate::ui::widgets::Choices as _;
 use render::lettering as art;
 use std::collections::BTreeMap;
 use theo_core::{Id, Item};
-type Values = BTreeMap<String, Value>;
+pub(super) type Values = BTreeMap<String, Value>;
 #[derive(Default)]
 pub(super) struct State {
     edit: Option<(u64, String)>,
@@ -22,7 +22,7 @@ pub(super) struct State {
     moving: Option<(u64, [f64; 2])>,
     snap: Option<arrange::Snap>,
 }
-fn num(v: &Values, k: &str, d: f64) -> f64 {
+pub(super) fn num(v: &Values, k: &str, d: f64) -> f64 {
     v.get(k).and_then(|v| v.number().ok()).unwrap_or(d)
 }
 fn string(v: &Values, k: &str) -> String {
@@ -228,6 +228,7 @@ type NumberField = (
     f64,
     std::ops::RangeInclusive<f64>,
 );
+const COVER: &str = "画面いっぱいに広げる";
 const NUMBERS: [NumberField; 11] = [
     ("size", "大きさ", 58., 2.0..=2048.),
     ("leading", "行間", 6., -100.0..=500.),
@@ -602,8 +603,20 @@ fn format_text(ui: &mut Ui, v: &mut Values, selection: Option<[f64; 2]>) {
     fill(ui, v, "outline", "縁の色");
 }
 fn format_photo(ui: &mut Ui, v: &mut Values) {
-    number(ui, v, NUMBERS[4].clone());
-    number(ui, v, NUMBERS[5].clone());
+    let sides = ["width", "height"].map(|k| num(v, k, 1.).max(1.));
+    let lock = eframe::egui::Id::unique("photo-ratio-free");
+    let mut keep = !ui.data(|d| d.get_temp(lock).unwrap_or(false));
+    for (a, k) in ["width", "height"].into_iter().enumerate() {
+        number(ui, v, NUMBERS[4 + a].clone());
+        let n = num(v, k, 1.);
+        if keep && n != sides[a] && v.contains_key(k) {
+            let other = (sides[1 - a] * n / sides[a]).clamp(1., 65536.);
+            v.insert(["height", "width"][a].into(), Value::Number(other));
+        }
+    }
+    if crate::ui::widgets::toggle(ui, "縦横の比を保つ", &mut keep).changed() {
+        ui.data_mut(|d| d.insert_temp(lock, !keep));
+    }
     number(ui, v, NUMBERS[6].clone());
     number(ui, v, NUMBERS[7].clone());
     number(ui, v, NUMBERS[8].clone());
@@ -627,9 +640,20 @@ fn format_photo(ui: &mut Ui, v: &mut Values) {
 }
 
 /// 動いている字は、今の時刻に見えている位置と大きさで枠を出す。
-fn moved(p: &theo_core::Project, l: &Layer) -> Values {
+pub(super) fn moved(p: &theo_core::Project, l: &Layer) -> Values {
     let mut v = l.values.clone();
-    let keys = ["position.x", "position.y", "size", "tracking", "leading"];
+    let keys = [
+        "position.x",
+        "position.y",
+        "size",
+        "tracking",
+        "leading",
+        "width",
+        "height",
+        "rotation",
+        "scale.x",
+        "scale.y",
+    ];
     if keys.iter().any(|k| {
         let a = l.uid().at(k);
         !p.keys(&a).is_empty() || crate::ui::motion::driven(p, &a)
@@ -1033,6 +1057,9 @@ impl Doc {
             out.edit("切り抜き", "画像 左 上 右 下", |d, ui, _| {
                 d.letter_settings(ui)
             });
+            if l.values.contains_key("width") {
+                out.selected(COVER, "画像 全体 覆う 背景 fill cover", Doc::cover_picture);
+            }
             out.selected("切り抜きを戻す", "crop reset", move |d| {
                 d.apply_ops(vec![Op::Set(
                     id.at("crop"),
@@ -1064,6 +1091,7 @@ impl Doc {
         }
         let mut v = old.clone();
         let mut edit = false;
+        let mut cover = false;
         let selection = self
             .state
             .drawing
@@ -1089,6 +1117,7 @@ impl Doc {
                         edit = ui.button("文字を打ち替える").clicked();
                     }
                 } else {
+                    cover = v.contains_key("width") && ui.button(COVER).clicked();
                     format_photo(ui, &mut v);
                 }
                 if pending.is_some() {
@@ -1139,6 +1168,10 @@ impl Doc {
         }
         if v != old && self.editing_letters() {
             self.finish_letters();
+        }
+        if cover {
+            self.cover_picture();
+            return;
         }
         if edit {
             self.draw_tool("文字");

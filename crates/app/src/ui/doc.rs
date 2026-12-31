@@ -1325,6 +1325,21 @@ impl Doc {
             return;
         }
         let source = mode.point(image, pos);
+        if !mode.active()
+            && !self.hand
+            && !asking
+            && self.screen_id() == "canvas"
+            && self.picture_frame(
+                ui,
+                &painter,
+                image,
+                pos,
+                pressed && inside && !self.panning,
+                down,
+            )
+        {
+            return;
+        }
         if !mode.active() && !self.hand && !self.panning && !asking {
             if pressed
                 && inside

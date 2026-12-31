@@ -16,6 +16,7 @@ pub(super) enum LayerAction {
 use super::*;
 use crate::ui::widgets::Choices as _;
 mod apart;
+mod frame;
 mod pick;
 pub(super) use brushes::{wheel, wheel_rgb};
 mod canal;
@@ -120,6 +121,7 @@ pub(super) struct State {
     pub(super) svg_notice: Option<(std::time::Instant, String)>,
     pub(super) gradient_drag: Option<(XY, Option<usize>)>,
     gradient_stop: usize,
+    hold: Option<frame::Hold>,
     pub(super) drag_stop: Option<usize>,
     one_frame: bool,
     /// 次に描く閉じた形を塗る。
