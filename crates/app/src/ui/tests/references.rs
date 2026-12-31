@@ -2328,6 +2328,13 @@ fn references_mixed_shelf_png() {
         ready(&mut h);
         assert!(h.query_by_label("短く鳴ってすぐに消える").is_none());
         assert!(h.query_by_label("記録 0").is_none());
+        // 音を読み終えると、開くボタンが出る。
+        let start = Instant::now();
+        while h.query_by_label("いつものアプリで聴く").is_none() {
+            assert!(start.elapsed() < Duration::from_secs(30));
+            std::thread::sleep(Duration::from_millis(10));
+            h.step();
+        }
         click(&mut h, "いつものアプリで聴く");
         let start = Instant::now();
         let message =

@@ -135,7 +135,8 @@ impl Doc {
         if !down {
             self.commit_preview();
             if handle.is_none() {
-                self.state.drawing.gradient_stop = 0;
+                // 始点は描画色になっている。次に選ぶのは終点の色。
+                self.state.drawing.gradient_stop = 1;
                 self.state.selection.clear();
                 self.reveal = true;
             }
