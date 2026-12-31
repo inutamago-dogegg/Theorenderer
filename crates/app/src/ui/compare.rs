@@ -663,7 +663,9 @@ impl State {
             }
             ui.push_id(&a, |ui| {
                 if p.keys(&a).is_empty() {
+                    value = p.light_color(&a, value);
                     if control(ui, f, &mut value, f.label)
+                        && let value = p.kept_color(&a, value)
                         && p.read_value(&a).as_ref() != Ok(&value)
                     {
                         apply(Op::Set(a.clone(), value));
@@ -671,13 +673,16 @@ impl State {
                 } else {
                     for k in p.keys(&a) {
                         let mut key = k.clone();
+                        key.value = p.light_color(&a, key.value);
                         if control(
                             ui,
                             f,
                             &mut key.value,
                             &format!("{}  {:.2} 秒", f.label, k.time.seconds()),
-                        ) && key.value != k.value
+                        ) && let value = p.kept_color(&a, key.value.clone())
+                            && value != k.value
                         {
+                            key.value = value;
                             key.manual = true;
                             apply(Op::PutKey(key));
                         }
@@ -1128,6 +1133,10 @@ impl State {
                                 .and_then(|x| serde_json::from_value(x.clone()).ok())
                             {
                                 Some(Value::Ref(Some(id))) => title_of(id),
+                                Some(v @ Value::Color(_)) => {
+                                    let v = right.light_color(&value_addr, v);
+                                    describe(serde_json::to_value(v).ok().as_ref(), &value_addr)
+                                }
                                 _ => describe(x, &value_addr),
                             };
                             let before = shown(row.before.as_ref());

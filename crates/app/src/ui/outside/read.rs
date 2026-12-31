@@ -17,7 +17,7 @@ pub(super) fn operations() -> Vec<Operation> {
     schema["required"] = json!(["name", "edits"]);
     let mut create = op(
         "create_variant",
-        "先に inspect_selection と read_fields を呼び、base と新しい request を添えます。name は案名。edits の target は種類付きID。value は型名を外した数値、真偽、文字列、配列、参照はID、端子は[ID,項目]。色は画面で見える色を #RRGGBB か #RRGGBBAA で書く。read_fields が返す色の配列は、明るさに比例した値。足すレイヤーは一番手前に入り、辞書の below か above に種類付きIDを書くと、そのレイヤーの下か上に入る。足した Text と Shape の position は、キャンバスの左上から右と下へ測った中心の位置で、大きさは inspect_selection の canvas。足す Shape の shape は \"rectangle\" か \"circle\"(width と height で楕円になる)。山や屋根のような形は points に頂点を[[x,y],…]で並べ、color で塗る。空や光のぼかしは gradient_start と gradient_end に[x,y]、gradient_on0、gradient_color0、gradient_pos0(0〜100)、gradient_on1…で二色以上を置く。gradient_circle が true なら始点が中心、終点までが半径。points と gradient はどちらもキャンバスの位置で、キャンバス全体に描くので、position、width、height は付けない。透ける端の色は #RRGGBB00。キーだけ seconds に秒、ほかは null。追加と新しい配線はキャンバス全体を許可したときだけ。選択時の材質は Binding を指定。削除、ファイル、式は禁止。現在の作品には反映せず確認待ちにします。",
+        "先に inspect_selection と read_fields を呼び、base と新しい request を添えます。name は案名。edits の target は種類付きID。value は型名を外した数値、真偽、文字列、配列、参照はID、端子は[ID,項目]。色は画面で見える色を #RRGGBB か #RRGGBBAA で書く。read_fields が返す色の配列は、明るさに比例した値。足すレイヤーは一番手前に入り、辞書の below か above に種類付きIDを書くと、そのレイヤーの下か上に入る。position は、キャンバスの左上から右と下へ測る。Shape は中心の位置。Text は、足すと中央揃えになり、position.x が文字の真ん中、position.y が一行目の上端。align に \"先頭\" か \"末尾\" を書くと、position.x が左端か右端になる。大きさは inspect_selection の canvas。足す Shape の shape は \"rectangle\" か \"circle\"(width と height で楕円になる)。山や屋根のような形は points に頂点を[[x,y],…]で並べ、color で塗る。空や光のぼかしは gradient_start と gradient_end に[x,y]、gradient_on0、gradient_color0、gradient_pos0(0〜100)、gradient_on1…で二色以上を置く。gradient_circle が true なら始点が中心、終点までが半径。points と gradient はどちらもキャンバスの位置で、キャンバス全体に描くので、position、width、height は付けない。透ける端の色は #RRGGBB00。キーだけ seconds に秒、ほかは null。追加と新しい配線はキャンバス全体を許可したときだけ。選択時の材質は Binding を指定。削除、ファイル、式は禁止。現在の作品には反映せず確認待ちにします。",
         schema,
     );
     create.kind = bridge::Kind::Change;
@@ -62,7 +62,8 @@ pub(super) struct View<'a> {
 impl View<'_> {
     pub(super) fn value(&self, a: &Addr) -> Option<Value> {
         let raw = self.p.read_value(a).ok()?;
-        Some(self.frame.values.get(a).map_or(raw, |r| r.value.clone()))
+        let v = self.frame.values.get(a).map_or(raw, |r| r.value.clone());
+        Some(self.p.light_color(a, v))
     }
     pub(super) fn visible(&self, mut id: Id) -> bool {
         match id.0 {

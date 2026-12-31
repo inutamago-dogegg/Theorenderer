@@ -114,6 +114,7 @@ fn picture(p: &Project, f: &Frame, a: &Addr) -> Option<Project> {
                     if let V::Number(x) = &mut value {
                         *x *= wire_scale(to);
                     }
+                    value = p.kept_color(to, p.light_color(a, value));
                     ops.push(Op::Set(to.clone(), value));
                 }
             }

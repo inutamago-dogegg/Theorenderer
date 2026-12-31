@@ -583,6 +583,8 @@ impl Work<'_> {
             r.value = self.get(from)?;
             if let Value::Number(x) = &mut r.value {
                 *x *= wire_scale(a) / wire_scale(from);
+            } else if matches!(r.value, Value::Color(_)) {
+                r.value = self.p.kept_color(a, self.p.light_color(from, r.value));
             }
             r.source = Source::Wire(*id, from.clone());
             for s in &mut r.steps {
@@ -749,7 +751,7 @@ impl Work<'_> {
                 let v = self.lower(a)?.value;
                 match v {
                     Value::Number(x) => x / wire_scale(a),
-                    _ => return Ok(v),
+                    _ => return Ok(self.p.light_color(a, v)),
                 }
             }
             _ => return Err(INVALID),

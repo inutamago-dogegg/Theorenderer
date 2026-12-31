@@ -910,6 +910,41 @@ fn added_square_keeps_the_seen_colour_and_is_measured_from_the_top_left() {
     assert!(again.prompt().contains("#DD6E2D"));
 }
 #[test]
+fn an_added_title_keeps_the_seen_colour_and_stands_in_the_middle() {
+    let mut e = editor();
+    let stage = e.project().selected_stage();
+    let r = draft(&e, &[stage]).prepare().unwrap();
+    let mark = r.marks().iter().find(|(_, id)| **id == stage).unwrap().0;
+    let title = json!(r##"{"text":"潮風","color":"#E07030","position.x":40}"##);
+    let report = r
+        .propose(
+            &mut e,
+            &reply(vec![edit("add", mark, "Text", title)]),
+            &Map::new(),
+        )
+        .unwrap();
+    let v = e
+        .project()
+        .variant(report.variant.unwrap())
+        .unwrap()
+        .overlay()
+        .unwrap();
+    let title = v
+        .layers()
+        .iter()
+        .find(|l| matches!(l.content, Content::Text))
+        .unwrap();
+    let Some(Value::Color(c)) = title.values.get("color") else {
+        panic!("色がない")
+    };
+    assert_eq!(c.map(|x| (x * 255.).round() as u8), [0xE0, 0x70, 0x30, 255]);
+    assert_eq!(title.values["align"], Value::Text("中央".into()));
+    let again = draft(&Editor::new(v.clone()), &[title.uid()])
+        .prepare()
+        .unwrap();
+    assert!(again.prompt().contains("#E07030"));
+}
+#[test]
 fn an_added_background_goes_under_the_picture_already_there() {
     let mut e = editor();
     let stage = e.project().selected_stage();

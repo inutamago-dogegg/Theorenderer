@@ -7,6 +7,7 @@ pub(in crate::ui) mod path;
 pub(super) mod space;
 pub(super) use path::layer_point;
 mod beats;
+mod cuts;
 pub(super) mod fixed;
 mod markers;
 pub(super) mod preset;
@@ -109,7 +110,7 @@ pub(super) fn moves(p: &Project) -> bool {
     if !p.motion_keys().is_empty()
         || p.layers()
             .iter()
-            .any(|l| drawing::animated_layer(l) || theo_core::sparks::enabled(l))
+            .any(|l| drawing::animated_layer(l) || l.is_cut() || theo_core::sparks::enabled(l))
         || p.items(Kind::Object)
             .any(|i| matches!(theo_core::motion_mix::read(i), Ok(Some(_))))
     {
@@ -624,11 +625,8 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
     } else {
         height
     };
-    let height = if d.reel().is_some() {
-        height + 31.
-    } else {
-        height
-    };
+    let strips = usize::from(d.reel().is_some()) + usize::from(d.has_cuts());
+    let height = height + strips as f32 * 31.;
     let height = if d.state.motion.graph == 0 && markers::shown(d) {
         height + 27.
     } else {

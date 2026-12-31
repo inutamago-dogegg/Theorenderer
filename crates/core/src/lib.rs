@@ -1,3 +1,4 @@
+mod cuts;
 pub mod drawing;
 pub mod gradient;
 pub mod layout;

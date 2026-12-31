@@ -828,3 +828,68 @@ fn pictures_drawn_one_by_one_move_and_reorder_as_one_and_survive_reopening() {
         [&a, &b, &c, &a].map(Clone::clone)
     );
 }
+
+#[test]
+fn canvases_join_reorder_trim_and_reopen_as_one_film() {
+    let path = root();
+    let mut h = studio(&path);
+    let stroke = |h: &mut H, y: f32| {
+        let r = doc(h).follow_image;
+        let at = |x: f32, y: f32| r.min + vec2(r.width() * x, r.height() * y);
+        p0::drag(h, at(0.2, y), at(0.6, y));
+    };
+    let renderer = render::Renderer::new().unwrap();
+    stroke(&mut h, 0.2);
+    let first = renderer.frame(doc(&h).editor.project(), 0.).unwrap();
+    assert!(h.query_by_label("順につなぐ").is_none());
+    click(&mut h, "キャンバスを追加");
+    h.run_steps(4);
+    stroke(&mut h, 0.7);
+    // 二つ目の絵は、1秒かけて消える。中の時刻が自分の頭から進むことを見る。
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let id = theo_core::Id(Kind::Layer, d.editor.project().workspace.selected);
+    for (time, value) in [(0., 255.), (1., 0.)] {
+        let n = d.editor.project().motion_keys().len() as u64 + 1;
+        let key = theo_core::Key::new(n, id.at("opacity"), f64::into(time), Value::Number(value));
+        d.apply_ops(vec![Op::PutKey(key)]);
+    }
+    let second = [0., 0.5].map(|t| renderer.frame(d.editor.project(), t).unwrap());
+    assert!(second[0] != second[1] && first != second[0]);
+
+    click(&mut h, "順につなぐ");
+    h.run_steps(4);
+    let film = |h: &H, t: f64| renderer.frame(doc(h).editor.project(), t).unwrap();
+    assert!(film(&h, 5.9) == first);
+    assert!(film(&h, 6.) == second[0]);
+    assert!(film(&h, 6.5) == second[1]);
+
+    // 二つ目を前へ引くと、順番が入れ替わる。
+    let bar = |h: &H, name: &str| h.get_by_label(name).rect();
+    let (a, b) = (bar(&h, "キャンバス 1へ移る"), bar(&h, "キャンバス 2へ移る"));
+    p0::drag(&mut h, b.center(), a.left_center() + vec2(8., 0.));
+    h.run_steps(3);
+    assert!(film(&h, 0.) == second[0] && film(&h, 6.) == first);
+    // 右端を引くと短くなり、後ろも作品の長さも付いてくる。
+    let b = bar(&h, "キャンバス 2へ移る");
+    let edge = b.right_center() - vec2(2., 0.);
+    p0::drag(&mut h, edge, edge - vec2(b.width() / 2., 0.));
+    h.run_steps(3);
+    let p = doc(&h).editor.project();
+    let length = p.stage_duration(p.selected_stage());
+    assert!((8.8..9.2).contains(&length), "{length}");
+    assert!(film(&h, 3.2) == first);
+
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.write(Mode::Save);
+    wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
+    let saved = storage::open(&doc(&h).path).unwrap();
+    assert!(renderer.frame(&saved, 3.2).unwrap() == first);
+
+    // 消すと前へ詰まり、取り消すと戻る。
+    click(&mut h, "キャンバス 2へ移る");
+    h.state_mut().doc.as_mut().unwrap().edit(Edit::Delete);
+    h.run_steps(3);
+    assert!(film(&h, 0.) == first);
+    h.state_mut().doc.as_mut().unwrap().editor.undo();
+    assert!(film(&h, 0.) == second[0] && film(&h, 3.2) == first);
+}
