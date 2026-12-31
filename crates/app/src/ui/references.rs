@@ -7,6 +7,7 @@ mod board;
 mod external;
 mod find;
 mod media;
+mod net;
 pub(super) mod research;
 mod song;
 pub(super) fn receive_song(d: &mut Doc, input: Input, pos: Pos2) {
@@ -19,6 +20,17 @@ pub(super) use media::matching_path;
 
 pub(super) fn poll(d: &mut Doc, ui: &Ui) {
     song::draw_bar(d, ui);
+    let s = &mut d.state.references;
+    if let Some(clip) = s.net.poll(ui.ctx()) {
+        // 入れる前から読んでいた並びは使わず、読み直す。
+        s.listing = None;
+        s.checked = f64::NEG_INFINITY;
+        let mut s = std::mem::take(&mut d.state.references);
+        use_shelf(d, &mut s, clip);
+        d.state.references = s;
+    } else if !s.busy() {
+        s.net.putting = None;
+    }
     if d.state.references.busy() && !d.previewing() && !d.painting && d.state.owner.is_none() {
         media::poll(d, ui)
     }
@@ -167,6 +179,7 @@ pub(super) fn register(r: &mut Registry) {
 impl State {
     pub(super) fn can_rename(&self, p: &Project) -> bool {
         self.reading.is_none()
+            && !self.net.viewing()
             && self.rename.is_none()
             && !self.search.comparing()
             && self
@@ -199,6 +212,7 @@ pub(super) fn available(d: &Doc, id: &str) -> bool {
         | "references.pair"
         | "references.overlay" => {
             s.reading.is_none()
+                && !s.net.viewing()
                 && s.frame.is_some()
                 && s.current.is_some_and(|id| {
                     d.editor
@@ -236,7 +250,7 @@ pub(super) fn choices(d: &Doc, out: &mut commands::Choices) {
             );
         }
     }
-    if s.reading.is_none() && s.current.is_some() && s.frame.is_some() {
+    if s.reading.is_none() && !s.net.viewing() && s.current.is_some() && s.frame.is_some() {
         if let Some(i) = s.current.and_then(|id| d.editor.project().item(id).ok()) {
             if storage::clips::missing(i) {
                 return;
@@ -371,7 +385,7 @@ fn toggle(d: &mut Doc) {
 }
 impl State {
     pub(super) fn preview_pixels(&self, p: &Project) -> Option<&std::sync::Arc<image::RgbaImage>> {
-        self.reading.is_none().then_some(())?;
+        (self.reading.is_none() && !self.net.viewing()).then_some(())?;
         p.item(self.current?).ok()?;
         let frame = self.frame.as_ref()?;
         (self.request.is_none() && frame.time == self.at && !self.play).then_some(&frame.pixels)
@@ -409,7 +423,10 @@ pub(super) struct State {
     choosing: Option<thread::JoinHandle<std::io::Result<bool>>>,
     listing: Option<thread::JoinHandle<std::io::Result<external::Catalog>>>,
     other: external::Entries,
+    /// 棚の物を、作者やメモの言葉でも探すための文。
+    texts: external::Texts,
     reading: Option<external::Reading>,
+    net: net::Net,
     checked: f64,
     study: study::Study,
     opacity: Option<u8>,
@@ -572,6 +589,7 @@ impl State {
             self.put_aside();
         }
         self.reading = None;
+        self.net.close();
         if let Some(key) = self.current {
             self.drafts
                 .insert(key, (std::mem::take(&mut self.draft), self.free, self.at));
@@ -691,6 +709,7 @@ pub(super) fn has_preview(d: &Doc) -> bool {
     let s = &d.state.references;
     // 曲には見せる絵が無い。離れても下の帯で聴ける。
     s.reading.is_some()
+        || s.net.viewing()
         || d.editor
             .project()
             .items(K::Reference)
@@ -707,6 +726,7 @@ impl State {
     /// 右の欄で曲を聴ける状態か。
     pub(super) fn song_beside(&self, p: &Project) -> bool {
         self.reading.is_none()
+            && !self.net.viewing()
             && self
                 .current
                 .and_then(|id| p.item(id).ok())
@@ -725,7 +745,15 @@ fn preview(d: &Doc, s: &mut State, ui: &mut Ui, area: Rect) {
         .project()
         .items(K::Reference)
         .filter(|i| !storage::clips::song::hidden(i));
-    let title = if let Some(reading) = &s.reading {
+    if s.net.viewing()
+        && let Some(texture) = s.net.shown()
+    {
+        draw_preview(s, ui, area, &texture);
+        return;
+    }
+    let title = if let Some(title) = s.net.title() {
+        title
+    } else if let Some(reading) = &s.reading {
         reading.title()
     } else if let Some(i) = items.min_by_key(|i| (Some(i.id) != s.current, order(i))) {
         if Some(i.id) != s.current {
@@ -735,16 +763,8 @@ fn preview(d: &Doc, s: &mut State, ui: &mut Ui, area: Rect) {
         if storage::clips::song::clip(i).is_none() && text(i, "type") != "web" {
             media::update(d, s, i, ui);
             if let Some(pic) = &s.frame {
-                let size = pic.texture.resolution_vec2();
-                let scale = (area.width() / size.x).min(area.height() / size.y);
-                let rect = Rect::from_center_size(area.center(), size * scale);
-                ui.painter().image(
-                    pic.texture.id(),
-                    rect,
-                    Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-                    Color32::WHITE,
-                );
-                s.side_rect = Some(rect.intersect(ui.clip_rect()));
+                let texture = pic.texture.clone();
+                draw_preview(s, ui, area, &texture);
                 return;
             }
         }
@@ -763,13 +783,26 @@ fn preview(d: &Doc, s: &mut State, ui: &mut Ui, area: Rect) {
     );
 }
 
+fn draw_preview(s: &mut State, ui: &Ui, area: Rect, texture: &TextureHandle) {
+    let size = texture.resolution_vec2();
+    let scale = (area.width() / size.x).min(area.height() / size.y);
+    let rect = Rect::from_center_size(area.center(), size * scale);
+    ui.painter().image(
+        texture.id(),
+        rect,
+        Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+        Color32::WHITE,
+    );
+    s.side_rect = Some(rect.intersect(ui.clip_rect()));
+}
+
 fn side(d: &mut Doc, ui: &mut Ui) {
     let has_preview = has_preview(d);
     let mut s = std::mem::take(&mut d.state.references);
     Frame::new().inner_margin(6).show(ui, |ui| {
         let song = s
             .current
-            .filter(|_| s.reading.is_none())
+            .filter(|_| s.reading.is_none() && !s.net.viewing())
             .and_then(|id| d.editor.project().item(id).ok())
             .filter(|i| storage::clips::song::clip(i).is_some())
             .cloned();
@@ -780,9 +813,14 @@ fn side(d: &mut Doc, ui: &mut Ui) {
                 if ui.button("大きく見る").clicked() {
                     d.visit("references")
                 }
-                if let Some(item) = &song {
+                let name = song.as_ref().map(|i| text(i, "name")).or(s.net.title());
+                if let Some(name) = name {
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        ui.add(Label::new(RichText::new(text(item, "name")).strong()).truncate())
+                        ui.add(Label::new(RichText::new(name).strong()).truncate())
+                    });
+                } else {
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        media::add(d, &mut s, ui)
                     });
                 }
             },
@@ -795,11 +833,13 @@ fn side(d: &mut Doc, ui: &mut Ui) {
             });
             s.beside = Some(ui.ctx().cumulative_frame_nr());
             ui.separator();
+            media::add(d, &mut s, ui);
         } else if has_preview {
             let (area, hit) = ui.allocate_exact_size(
                 vec2(
                     ui.available_width(),
-                    (ui.available_height() - 36.).clamp(36., 124.),
+                    (ui.available_height() - 36.)
+                        .clamp(36., if s.net.viewing() { 96. } else { 124. }),
                 ),
                 Sense::click(),
             );
@@ -807,6 +847,7 @@ fn side(d: &mut Doc, ui: &mut Ui) {
             if hit.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                 d.visit("references");
             }
+            net::card(d, &mut s, ui, false);
         }
         ScrollArea::vertical().show(ui, |ui| {
             library(d, &mut s, ui, false, true);
@@ -869,6 +910,14 @@ fn full(d: &mut Doc, ui: &mut Ui) {
     d.state.references = s;
 }
 fn detail(d: &mut Doc, s: &mut State, ui: &mut Ui) {
+    if s.net.viewing() {
+        net::detail(d, s, ui);
+        return;
+    }
+    if net::showing(s) {
+        net::grid(s, ui);
+        return;
+    }
     if s.reading.as_mut().is_some_and(|r| !r.visible(ui)) {
         return;
     }
@@ -876,7 +925,12 @@ fn detail(d: &mut Doc, s: &mut State, ui: &mut Ui) {
         if s.song.previewing() {
             song::show(d, s, None, ui);
         } else if let Some(reading) = &mut s.reading {
-            reading.show(ui);
+            let link = reading.link().cloned();
+            let cover = link.and_then(|l| s.net.large(l.cover.as_deref(), &l.url));
+            if reading.show(ui, cover) {
+                let clip = reading.id.clone();
+                use_shelf(d, s, clip);
+            }
         }
         return;
     }
@@ -904,6 +958,12 @@ fn detail(d: &mut Doc, s: &mut State, ui: &mut Ui) {
     }
     ScrollArea::vertical().id_salt("detail").show(ui, |ui| {
         if text(i, "type") == "web" {
+            let link = storage::clips::clip_id(d.editor.project(), i)
+                .and_then(|id| s.other.get(&id)?.link.clone());
+            let cover = link.and_then(|l| s.net.large(l.cover.as_deref(), &l.url));
+            if let Some(texture) = cover {
+                net::draw(ui, &texture);
+            }
             research::detail(ui, i);
             return;
         }
@@ -1202,7 +1262,8 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
         ui.spacing_mut().item_spacing.y = 8.;
         ui.spacing_mut().button_padding = vec2(7., 5.);
     }
-    if add {
+    // 横の列では、上の段に置いてある。
+    if add && expanded {
         media::add(d, s, ui)
     }
     if add && !s.message.is_empty() {
@@ -1217,6 +1278,7 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
     let shelf = s.shelf.as_ref().and_then(|v| v.as_ref().ok());
     s.search.tools(ui, shelf);
     s.search.words(ui);
+    net::bar(s, ui);
     let gap = ui.spacing().item_spacing.y;
     let three_rows = 3. * thumbnails::row_height(ui.available_width(), !add) + 2. * gap;
     // 狭い窓では一覧の下に道具と絵も並ぶ。長い条件だけを欄内で送る。
@@ -1246,7 +1308,10 @@ fn library(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, add: bool) {
     if !add {
         list = list.max_height(list_height);
     }
-    list.show(ui, |ui| library_rows(d, s, ui, expanded, &items));
+    let list = list.show(ui, |ui| library_rows(d, s, ui, expanded, &items));
+    if !expanded {
+        s.net.touched |= list.state.clamped_offset().y > 1.;
+    }
 }
 
 fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: &[Item]) {
@@ -1295,6 +1360,7 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
         .map(|item| (item.id.clone(), item.tool.as_deref().map(external::short)))
         .collect();
     let mut shown = std::collections::BTreeSet::new();
+    let mut above = std::collections::BTreeSet::new();
     let mut found = false;
     let mut rows = Vec::new();
     let mut name_visible = false;
@@ -1323,21 +1389,31 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
         };
         ranked.sort_by(|a, b| score(b.1, &b.2).total_cmp(&score(a.1, &a.2)));
     }
+    let queries = s.search.queries(&s.net);
     for (idx, i, near, bare) in ranked {
         let clip = storage::clips::clip_id(d.editor.project(), i);
         let origin = clip
             .as_deref()
             .and_then(|id| visible_clips.get(id).and_then(Option::as_deref))
             .unwrap_or(storage::clips::TOOL);
+        let clip = clip.filter(|id| visible_clips.contains_key(id.as_str()));
+        // 作品に入れた物が絞り込みで隠れても、棚の側に二つ目として出さない。
+        shown.extend(clip.clone());
         if !s.search.accepts(origin) {
             continue;
         }
+        let told = clip.as_ref().is_some_and(|id| {
+            let told = s.texts.get(id);
+            told.is_some_and(|t| queries.iter().any(|q| q.rank(&t.words).is_some()))
+        });
         let group = groups.remove(&i.id).unwrap_or_default();
-        if group.is_empty() && near.is_none() && !bare && !s.search.matches(i, None, None) {
+        if group.is_empty() && near.is_none() && !bare && !told && !s.search.matches(i, None, None)
+        {
             continue;
         }
         found = true;
-        let selected = s.reading.is_none() && s.current == Some(i.id);
+        above.extend(clip.clone());
+        let selected = s.reading.is_none() && !s.net.viewing() && s.current == Some(i.id);
         let title = if storage::clips::missing(i) {
             "この資料はこのパソコンにありません"
         } else {
@@ -1367,6 +1443,18 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
             .and_then(|(key, _)| s.thumbs.ready.get(*key)?.clone());
         let source_key = source.as_ref().map(|(key, _)| (*key).to_owned());
         let song = storage::clips::song::clip(i);
+        // リンクだけの資料は、残した時の絵の番地から出す。
+        let link = clip
+            .as_ref()
+            .and_then(|id| s.other.get(id)?.link.clone())
+            .filter(|_| source.is_none() && text(i, "type") == "web");
+        let caption = link.as_ref().map_or(caption, |l| l.caption.clone());
+        let cover = link
+            .as_ref()
+            .map(|l| (l.kind, s.net.cover(l.cover.as_deref(), &l.url)));
+        let source = cover
+            .map(|(kind, cover)| ("", thumbnails::Source::Net(cover, kind)))
+            .or(source);
         let source = song
             .map(|id| (id, thumbnails::Source::Other(true)))
             .or(source);
@@ -1408,8 +1496,6 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                 d.visit("references")
             }
         }
-        let clip = clip.filter(|id| visible_clips.contains_key(id.as_str()));
-        shown.extend(clip.clone());
         let look = source_key.and_then(|key| s.thumbs.looks.get(&key).cloned());
         if clip.is_some() || look.is_some() {
             hit.context_menu(|ui| {
@@ -1463,6 +1549,7 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
                 && selected
                 && !s.search.comparing()
                 && s.reading.is_none()
+                && !s.net.viewing()
                 && d.screen_id() == "references"
             {
                 continue;
@@ -1682,7 +1769,9 @@ fn library_rows(d: &mut Doc, s: &mut State, ui: &mut Ui, expanded: bool, items: 
             s.moving = None;
         }
     }
-    found |= shared(d, s, ui, &shown);
+    found |= shared(d, s, ui, &shown, &mut above);
+    // 広い所に並べている間は、左にも同じ物を並べない。
+    found |= expanded && net::showing(s) || net::rows(s, ui, &above);
     if !found
         && s.shelf
             .as_ref()
@@ -1840,7 +1929,12 @@ fn refresh_shelf(s: &mut State, ui: &Ui) {
         s.shelf = Some(
             job.join()
                 .unwrap_or_else(|_| Err(std::io::Error::other("資料棚を開けません")))
-                .map(|(list, other)| {
+                .map(|(list, other, texts)| {
+                    s.net.kept = texts
+                        .iter()
+                        .filter_map(|(id, t)| Some((t.url.clone()?, id.clone())))
+                        .collect();
+                    s.texts = texts;
                     s.other = other;
                     list
                 }),
@@ -1863,6 +1957,7 @@ fn shared(
     s: &mut State,
     ui: &mut Ui,
     shown: &std::collections::BTreeSet<String>,
+    above: &mut std::collections::BTreeSet<String>,
 ) -> bool {
     let mut found = false;
     if s.shelf.is_none() {
@@ -1888,16 +1983,39 @@ fn shared(
         ui.label(format!("読めない資料が{}件あります", list.unreadable.len()));
     }
 
-    let mut open = None;
+    // 題とツール名に入れた言葉が全部ある物を先に、作者やメモに一部がある物を合う順で後に出す。
+    let queries = s.search.queries(&s.net);
+    let mut rows = vec![];
     for item in &list.items {
         if !item.removed && shown.contains(&item.id) {
             continue;
         }
-
         let raw = item.tool.as_deref().unwrap_or("出所不明");
         if !s.search.accepts(raw) {
             continue;
         }
+        let title = item.title.as_deref().filter(|v| !v.is_empty());
+        let title = external::short(title.unwrap_or("名前のない資料"));
+        if s.search.shelf_match(
+            &format!("{title}　{}", external::display(raw)),
+            item.removed,
+        ) {
+            rows.push((None, item));
+        } else if !item.removed
+            && let Some(rank) = s
+                .texts
+                .get(&item.id)
+                .and_then(|t| queries.iter().filter_map(|q| q.rank(&t.words)).min())
+        {
+            rows.push((Some(rank), item));
+        }
+    }
+    rows.sort_by_key(|r| r.0);
+    above.extend(rows.iter().map(|r| r.1.id.clone()));
+
+    let (mut open, mut chosen) = (None, None);
+    for (_, item) in rows {
+        let raw = item.tool.as_deref().unwrap_or("出所不明");
         let tool = external::display(raw);
         let entry = s.other.get(&item.id);
         let selected = s.reading.as_ref().is_some_and(|r| r.id == item.id);
@@ -1909,10 +2027,11 @@ fn shared(
         let short = external::short(title);
         let title = short.as_str();
         let row = format!("{title}　{tool}");
-        if !s.search.shelf_match(&row, item.removed) {
-            continue;
-        }
         found = true;
+        let link = entry
+            .filter(|_| !item.removed)
+            .and_then(|e| e.link.as_ref());
+        let cover = link.map(|l| s.net.cover(l.cover.as_deref(), &l.url));
         let response = ui
             .push_id(&item.id, |ui| {
                 let label = if item.removed {
@@ -1920,7 +2039,15 @@ fn shared(
                 } else {
                     row
                 };
-                if !item.removed
+                if let (Some(link), Some(cover)) = (link, cover) {
+                    s.thumbs.row(
+                        ui,
+                        title,
+                        &link.caption,
+                        selected,
+                        Some((&item.id, thumbnails::Source::Net(cover, link.kind))),
+                    )
+                } else if !item.removed
                     && let Some(entry) = entry
                 {
                     s.thumbs.row(
@@ -1953,16 +2080,7 @@ fn shared(
                 s.pending
                     .push_back(media::visibility(item.id.clone(), true));
             } else {
-                let clip = item.id.clone();
-                let p = d.editor.project().clone();
-                let progress = media::Progress::start(&mut s.imports);
-                s.pending.push_back(thread::spawn(move || {
-                    storage::clips::take_with(&p, &clip, |n, total| progress.step(n, total)).map(
-                        |(id, ops, binding)| {
-                            media::Loaded::Shared(id, ops, Box::new(binding), progress)
-                        },
-                    )
-                }));
+                chosen = Some(item.id.clone());
             }
         }
         response.context_menu(|ui| {
@@ -1977,6 +2095,9 @@ fn shared(
         });
     }
 
+    if let Some(clip) = chosen {
+        use_shelf(d, s, clip);
+    }
     if let Some((id, entry)) = open {
         s.play = false;
         s.study.cancel();
@@ -1986,11 +2107,20 @@ fn shared(
             if entry.audio {
                 s.song.preview(d.editor.project(), id.clone());
             }
+            s.net.close();
             s.reading = Some(external::Reading::new(&id, entry));
         }
         d.visit("references");
     }
     found
+}
+
+/// 棚の一件を作品へ入れる。
+fn use_shelf(d: &Doc, s: &mut State, clip: String) {
+    let p = d.editor.project().clone();
+    let progress = media::Progress::start(&mut s.imports);
+    s.pending
+        .push_back(thread::spawn(move || media::take(&p, &clip, progress)));
 }
 
 fn link_label(s: &State, id: KeyId) -> &'static str {

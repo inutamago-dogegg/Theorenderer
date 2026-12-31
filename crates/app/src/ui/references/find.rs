@@ -1,10 +1,18 @@
 use super::*;
+use theocore::references::own::Query;
 
 #[derive(Default)]
 pub(super) struct Search {
     pub(super) focus: bool,
     pub(super) filter_requested: bool,
     words: String,
+    /// 言葉を決めた。ネットへ送るのはこの時だけ。
+    pub(super) submit: bool,
+    /// 日本語を変換している途中。
+    composing: bool,
+    decided: Option<u64>,
+    /// 欄に入った。
+    pub(super) began: bool,
     tool: Option<String>,
     hue: &'static str,
     light: &'static str,
@@ -336,6 +344,35 @@ impl Search {
                 .split_whitespace()
                 .all(|w| w == "非表示" || row.to_lowercase().contains(&w.to_lowercase()))
     }
+    /// ネットも探せる時の言葉。絞り込みや見比べの間、隠した物を見ている間はNone。
+    pub(super) fn net_words(&self) -> Option<&str> {
+        (self.anchor.is_none()
+            && self.tool.is_none()
+            && self.hue.is_empty()
+            && self.light.is_empty()
+            && self.preference.is_empty()
+            && !self.words.split_whitespace().any(|w| w == "非表示"))
+        .then_some(&self.words)
+    }
+    /// 作者やメモからも探す時の読み方。入れた言葉と、AIが直した言葉。
+    pub(super) fn queries(&self, net: &net::Net) -> Vec<Query> {
+        let Some(words) = self.net_words().filter(|w| !w.trim().is_empty()) else {
+            return vec![];
+        };
+        let spoken = net.spoken(words).iter().map(String::as_str);
+        [words].into_iter().chain(spoken).map(Query::new).collect()
+    }
+    /// 言葉のほかに、色や好みで絞っている。
+    fn narrowed(&self) -> bool {
+        self.tool.is_some()
+            || self.anchor.is_some()
+            || [self.hue, self.light, self.preference]
+                .iter()
+                .any(|v| !v.is_empty())
+    }
+    pub(super) fn fill(&mut self, words: &str) {
+        self.words = words.into();
+    }
     pub(super) fn comparing(&self) -> bool {
         self.anchor.is_some()
     }
@@ -361,13 +398,73 @@ impl Search {
 
     pub(super) fn words(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
+            let clear = !self.words.is_empty();
+            let pad = ui.spacing().button_padding;
             let field = ui.add(
                 TextEdit::singleline(&mut self.words)
                     .hint_text("資料を探す")
+                    .margin(Margin {
+                        right: pad.x as i8 + if clear { 18 } else { 0 },
+                        ..Margin::symmetric(pad.x as i8, pad.y as i8)
+                    })
                     .desired_width((ui.available_width() - 60.).max(50.)),
             );
+            if !self.words.is_empty() {
+                let spot = Rect::from_min_max(
+                    pos2(field.rect.right() - 22., field.rect.top()),
+                    field.rect.max,
+                );
+                let name = if self.narrowed() {
+                    "言葉を消す"
+                } else {
+                    "すべての資料に戻る"
+                };
+                let hit = ui
+                    .interact(spot, field.id.with("clear"), Sense::click())
+                    .on_hover_cursor(CursorIcon::PointingHand);
+                hit.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+                let ink = ui.style().interact(&hit).text_color();
+                let (c, r) = (spot.center(), 4.);
+                for x in [r, -r] {
+                    ui.painter()
+                        .line_segment([c - vec2(x, r), c + vec2(x, r)], (1.5, ink));
+                }
+                if hit.on_hover_text(name).clicked() {
+                    self.words.clear();
+                    field.request_focus();
+                }
+            }
             ui.ctx()
                 .accesskit_node_builder(field.id, |n| n.set_label("資料を探す"));
+            self.began |= field.gained_focus();
+            // 日本語の変換を決める Enter では探さない。
+            let now = ui.ctx().cumulative_frame_nr();
+            let mut deciding = self.composing;
+            ui.input(|i| {
+                for e in &i.events {
+                    match e {
+                        Event::Ime(ImeEvent::Preedit { text, .. }) => {
+                            self.composing = !text.is_empty();
+                            deciding |= self.composing;
+                        }
+                        Event::Ime(ImeEvent::Commit(_)) => {
+                            self.composing = false;
+                            self.decided = Some(now);
+                        }
+                        _ => (),
+                    }
+                }
+            });
+            if !field.has_focus() && !field.lost_focus() {
+                self.composing = false;
+            }
+            // 決めた文字と Enter が、続く二つの描画に分かれて届くこともある。
+            deciding |= self.decided.is_some_and(|at| now <= at + 1);
+            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            self.submit = enter && !deciding;
+            if enter && deciding {
+                field.request_focus();
+            }
             if std::mem::take(&mut self.focus) {
                 field.request_focus();
             }
@@ -423,12 +520,7 @@ impl Search {
         if !filters.is_empty() {
             ui.label(filters.as_str());
         }
-        if (self.tool.is_some()
-            || !filters.is_empty()
-            || self.anchor.is_some()
-            || !self.words.is_empty())
-            && ui.button("すべての資料に戻る").clicked()
-        {
+        if self.narrowed() && ui.button("すべての資料に戻る").clicked() {
             *self = Self::default();
         }
         None

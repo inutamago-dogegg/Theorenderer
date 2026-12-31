@@ -1,6 +1,6 @@
 [package]
 name = "theorenderer"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2024"
 
 [features]
@@ -8,7 +8,7 @@ brush-plain = ["replay"]
 replay = ["windows/Win32_System_Threading", "theo-core/replay", "render/replay", "windows/Win32_UI_Controls", "windows/Win32_UI_Input_Pointer", "windows/Win32_Graphics_Gdi", "windows/Win32_UI_Input_Ime", "windows/Win32_UI_Input_KeyboardAndMouse"]
 
 [dependencies]
-theocore = { path = "../theocore", features = ["keys", "bridge"] }
+theocore = { path = "../theocore", features = ["keys", "bridge", "find"] }
 getrandom = "=0.3.4"
 theo-analysis = { path = "../analysis" }
 theo-media = { path = "../media" }

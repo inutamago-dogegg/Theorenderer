@@ -87,6 +87,9 @@ pub(super) fn read(steps: &mut Vec<Step>, text: &'static str) {
             // 本物のCodexの返事を待つ。台本はREPLAY_CODEX=1で動かす。
             #[cfg(not(test))]
             "返事を待つ" => steps.push(Check("返事", ask::replied)),
+            // ネットの資料が届き終わるまで待つ。台本はREPLAY_NET=1で動かす。
+            #[cfg(not(test))]
+            "見つかるのを待つ" => steps.push(Check("ネットの資料", ask::found)),
             "書き出しを待つ" => steps.push(Check("動画を書き出す", |d| {
                 d.export.label() == "書き出し完了"
                     && craft::exported(&d.path, "mp4").is_some()

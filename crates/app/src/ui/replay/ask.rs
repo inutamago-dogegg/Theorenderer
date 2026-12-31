@@ -214,3 +214,17 @@ fn request(steps: &mut Vec<Step>, words: &'static str) {
         }),
     ]);
 }
+
+/// ネットの資料が届き終わるまで待ち、数だけを記録する。何が届いたかは書かない。
+pub(super) fn found(d: &Doc) -> bool {
+    static SENT: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+    let mut sent = SENT.lock().unwrap();
+    let start = *sent.get_or_insert_with(Instant::now);
+    let Some(report) = d.state.references.net_report() else {
+        return false;
+    };
+    record("届き終わるまでのミリ秒", start.elapsed().as_millis());
+    record("ネットの資料", report);
+    *sent = None;
+    true
+}

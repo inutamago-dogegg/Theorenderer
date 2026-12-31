@@ -1,11 +1,50 @@
 use super::*;
 use std::{io, sync::Arc};
-use theocore::shelf::{Listing, Shelf};
+use theocore::{
+    references::{Medium, link, own::Text as Words},
+    shelf::{Listing, Shelf},
+};
 pub(super) mod audio;
 mod text;
 
 pub(super) type Entries = std::collections::BTreeMap<String, Arc<Entry>>;
-pub(super) type Catalog = (Listing, Entries);
+pub(super) type Texts = std::collections::BTreeMap<String, Found>;
+pub(super) type Catalog = (Listing, Entries, Texts);
+
+/// 棚の一件を言葉で探し、ネットの物と同じかを確かめる。
+pub(super) struct Found {
+    pub(super) words: Words,
+    pub(super) url: Option<String>,
+}
+/// 中身を写さず、リンクだけを残した資料。
+#[derive(Clone)]
+pub(super) struct Link {
+    pub(super) url: String,
+    pub(super) cover: Option<String>,
+    pub(super) kind: &'static str,
+    pub(super) caption: String,
+}
+fn link_of(v: &serde_json::Value) -> Option<Link> {
+    if v["ext"] != "txt" {
+        return None;
+    }
+    let l = link::read(v["url"].as_str()?).ok()?;
+    let medium: Medium = v["medium"]
+        .as_str()
+        .and_then(|m| m.parse().ok())
+        .unwrap_or(l.medium);
+    let field = |k: &str| v[k].as_str().filter(|s| !s.trim().is_empty());
+    Some(Link {
+        cover: field("cover").map(str::to_owned),
+        kind: net::medium(medium),
+        caption: net::caption(
+            medium,
+            field("author").unwrap_or(""),
+            field("site").unwrap_or(&l.name),
+        ),
+        url: l.url,
+    })
+}
 
 pub(super) fn short(s: &str) -> String {
     let mut chars = s.chars();
@@ -33,6 +72,7 @@ pub(super) struct Entry {
     pub(super) kind: String,
     pub(super) audio: bool,
     text: bool,
+    pub(super) link: Option<Link>,
     ext: String,
     shelf: Arc<Shelf>,
 }
@@ -47,9 +87,18 @@ pub(super) fn catalog() -> io::Result<Catalog> {
 fn classify(shelf: Shelf, list: Listing) -> Catalog {
     let shelf = Arc::new(shelf);
     let mut entries = Entries::new();
+    let mut texts = Texts::new();
     for item in list.items.iter().filter(|i| !i.removed) {
         let v = shelf.info(&item.id).unwrap_or_default();
         let ext = v["ext"].as_str().unwrap_or("");
+        texts.insert(
+            item.id.clone(),
+            Found {
+                words: Words::read(&v),
+                url: v["url"].as_str().map(str::to_owned),
+            },
+        );
+        let link = link_of(&v).filter(|_| !item.structure_clip);
         if !item.structure_clip
             && matches!(
                 ext,
@@ -60,6 +109,7 @@ fn classify(shelf: Shelf, list: Listing) -> Catalog {
         }
         let audio = !item.structure_clip && matches!(ext, "wav" | "mp3" | "ogg" | "flac" | "m4a");
         let text = !item.structure_clip
+            && link.is_none()
             && (ext.eq_ignore_ascii_case("txt") || ext.eq_ignore_ascii_case("md"));
         let kind = if audio {
             v["durationMs"]
@@ -68,6 +118,8 @@ fn classify(shelf: Shelf, list: Listing) -> Catalog {
                 .or_else(|| v["duration"].as_f64())
                 .or_else(|| audio::duration(&shelf, &item.id, ext))
                 .map_or_else(|| "曲".into(), |n| format!("曲 {n:.2} 秒"))
+        } else if let Some(link) = &link {
+            link.kind.into()
         } else {
             item.kind
                 .as_deref()
@@ -77,7 +129,7 @@ fn classify(shelf: Shelf, list: Listing) -> Catalog {
                 .map(short)
                 .unwrap_or_else(|| match ext {
                     _ if text => "文章".into(),
-                    "" if item.structure_clip && web_item(&v).is_some() => "公式ページ".into(),
+                    "" if item.structure_clip && web_item(&v).is_some() => "ページ".into(),
                     "" if item.structure_clip => "構造".into(),
                     "" => "種類不明".into(),
                     _ => short(ext).to_uppercase(),
@@ -89,12 +141,13 @@ fn classify(shelf: Shelf, list: Listing) -> Catalog {
                 kind,
                 audio,
                 text,
+                link,
                 ext: short(ext),
                 shelf: shelf.clone(),
             }),
         );
     }
-    (list, entries)
+    (list, entries, texts)
 }
 
 type Job = thread::JoinHandle<Result<PathBuf, &'static str>>;
@@ -182,6 +235,13 @@ fn pages(entry: &Entry, id: &str) -> Content {
             }
         }
     }
+    for m in v["moments"].as_array().into_iter().flatten() {
+        if let Some(at) = m["at"].as_f64().filter(|at| at.is_finite()) {
+            let at = at as u64;
+            let words = m["words"].as_str().unwrap_or("");
+            append(format!("{}:{:02}　{words}", at / 60, at % 60).trim_end());
+        }
+    }
     // 一度に組版する量を限り、最後の文字まで読めるようにする。
     let mut pages = Vec::new();
     let mut rest = body.as_str();
@@ -256,7 +316,12 @@ impl Reading {
             ui.add(Label::new(page).wrap());
         }
     }
-    pub(super) fn show(&mut self, ui: &mut Ui) {
+    pub(super) fn link(&self) -> Option<&Link> {
+        self.entry.link.as_ref()
+    }
+    /// 「この作品でも使う」を押した時はtrue。
+    pub(super) fn show(&mut self, ui: &mut Ui, cover: Option<TextureHandle>) -> bool {
+        let mut used = false;
         if self.opening.as_ref().is_some_and(|j| j.is_finished()) {
             match self
                 .opening
@@ -283,6 +348,16 @@ impl Reading {
                     ui.label(text(i, "author"));
                     ui.add(Label::new(text(i, "insight")).wrap());
                     research::page(ui, text(i, "source"));
+                }
+                if let Some(link) = &self.entry.link {
+                    if let Some(texture) = cover {
+                        net::draw(ui, &texture);
+                    }
+                    ui.label(&link.caption);
+                    ui.horizontal_wrapped(|ui| {
+                        used = ui.button(net::USE).clicked();
+                        research::open(ui, &link.url, "ページを開く");
+                    });
                 }
                 if let Some(duration) = &self.content.duration {
                     ui.label(duration);
@@ -341,10 +416,11 @@ impl Reading {
                     text.show(ui);
                 } else if self.entry.text {
                     ui.label("読めません");
-                } else if !self.entry.audio {
+                } else if !self.entry.audio && self.entry.link.is_none() {
                     ui.add(Label::new(format!("{}　ここでは開けません", self.entry.kind)).wrap());
                 }
             });
+        used
     }
 }
 
@@ -352,10 +428,11 @@ impl Reading {
 impl State {
     pub(in crate::ui) fn mixed_shelf(&mut self, shelf: Shelf) {
         let list = shelf.list().unwrap();
-        let (mut list, entries) = classify(shelf, list);
+        let (mut list, entries, texts) = classify(shelf, list);
         list.items.sort_by(|a, b| a.id.cmp(&b.id));
         self.pose_shelf(Ok(list));
         self.other = entries;
+        self.texts = texts;
     }
     pub(in crate::ui) fn reading_ready(&self) -> bool {
         self.reading.as_ref().is_some_and(|r| r.loading.is_none())
