@@ -778,7 +778,11 @@ impl Doc {
                     title.context_menu(|ui| nodes::drive(self, ui, row));
                 }
                 let label = title.id;
-                let mut value = row.value.clone();
+                let mut value = self
+                    .editor
+                    .project()
+                    .light_color(&row.ids[0].at(row.field.name), row.value.clone());
+                let first = value.clone();
                 let mut part = None;
                 let mut dragging = false;
                 let changed = match &mut value {
@@ -944,28 +948,31 @@ impl Doc {
                     }
                 };
                 if changed && !ui.input(|i| i.key_pressed(Key::Escape)) {
-                    let ops =
-                        if let (Value::Color(before), Value::Color(after)) = (&row.value, &value) {
-                            row.ids
-                                .iter()
-                                .zip(&row.values)
-                                .filter_map(|(id, old)| {
-                                    let Value::Color(mut color) = *old else {
-                                        return None;
-                                    };
-                                    for i in 0..4 {
-                                        if before[i] != after[i] {
-                                            color[i] = after[i];
-                                        }
+                    let ops = if let (Value::Color(before), Value::Color(after)) = (&first, &value)
+                    {
+                        let p = self.editor.project();
+                        row.ids
+                            .iter()
+                            .zip(&row.values)
+                            .filter_map(|(id, old)| {
+                                let a = id.at(row.field.name);
+                                let Value::Color(mut color) = p.light_color(&a, old.clone()) else {
+                                    return None;
+                                };
+                                for i in 0..4 {
+                                    if before[i] != after[i] {
+                                        color[i] = after[i];
                                     }
-                                    Some(Op::Set(id.at(row.field.name), Value::Color(color)))
-                                })
-                                .collect()
-                        } else if let Some(i) = part {
-                            row.component_ops(i, parts(&mut value)[i])
-                        } else {
-                            row.ops(value)
-                        };
+                                }
+                                let color = p.kept_color(&a, Value::Color(color));
+                                Some(Op::Set(a, color))
+                            })
+                            .collect()
+                    } else if let Some(i) = part {
+                        row.component_ops(i, parts(&mut value)[i])
+                    } else {
+                        row.ops(value)
+                    };
                     self.change_field(row, ops, dragging);
                 }
                 if !axis

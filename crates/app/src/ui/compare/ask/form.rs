@@ -1128,7 +1128,12 @@ impl Ask {
                                         format!(
                                             "{}　{}",
                                             f.label,
-                                            describe(serde_json::to_value(v).ok().as_ref(), &a)
+                                            describe(
+                                                serde_json::to_value(p.light_color(&a, v))
+                                                    .ok()
+                                                    .as_ref(),
+                                                &a
+                                            )
                                         ),
                                     )
                                     .changed()
@@ -1304,7 +1309,8 @@ impl Ask {
         }
         for c in &self.report.conflicts {
             let a = &c.address;
-            let value = |v: &Value| proposed_text(a, v);
+            let p = d.editor.project();
+            let value = |v: &Value| proposed_text(a, &p.light_color(a, v.clone()));
             ui.group(|ui| {
                 ui.strong(name(d.editor.project(), a.0));
                 if let Some(t) = c.time {

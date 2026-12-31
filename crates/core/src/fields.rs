@@ -212,6 +212,55 @@ pub fn wire_scale(a: &Addr) -> f64 {
         1.
     }
 }
+fn each(v: Value, change: impl Fn(f64) -> f64) -> Value {
+    match v {
+        Value::Color([r, g, b, a]) => Value::Color([change(r), change(g), change(b), a]),
+        v => v,
+    }
+}
+impl Project {
+    /// 文字と画面の部品の色は、画面で見える値のまま残している。ほかの色は明るさに比例した値。
+    pub fn keeps_seen_color(&self, a: &Addr) -> bool {
+        match (a.0.0, a.1.as_str()) {
+            (Kind::Node, "textColor") => true,
+            (Kind::Layer, "color" | "outline" | "accent_color") => self.layer(a.0).is_ok_and(|l| {
+                l.content != crate::Content::Shape
+                    || matches!(l.values.get("panel_kind"), Some(Value::Text(t)) if !t.is_empty())
+            }),
+            _ => false,
+        }
+    }
+    /// 残した値を、色見本や計算で使う、明るさに比例した値にする。
+    pub fn light_color(&self, a: &Addr, v: Value) -> Value {
+        if self.keeps_seen_color(a) {
+            light(v)
+        } else {
+            v
+        }
+    }
+    /// 色見本や計算の値を、その項目に残す値にする。
+    pub fn kept_color(&self, a: &Addr, v: Value) -> Value {
+        if self.keeps_seen_color(a) { seen(v) } else { v }
+    }
+}
+pub fn light(v: Value) -> Value {
+    each(v, |x| {
+        if x <= 0.04045 {
+            x / 12.92
+        } else {
+            ((x + 0.055) / 1.055).powf(2.4)
+        }
+    })
+}
+pub fn seen(v: Value) -> Value {
+    each(v, |x| {
+        if x <= 0.0031308 {
+            x * 12.92
+        } else {
+            1.055 * x.powf(1. / 2.4) - 0.055
+        }
+    })
+}
 impl Project {
     pub fn read_value(&self, a: &Addr) -> Checked<Value> {
         let f = lookup(a)?;

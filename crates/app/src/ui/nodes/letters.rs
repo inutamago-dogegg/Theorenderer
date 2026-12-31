@@ -201,17 +201,15 @@ fn individual(d: &mut Doc, ui: &mut Ui, f: &Stage, id: Obj, poses: &[CopyPose], 
             drag |= ui.add(widgets::number(label, field)).dragged();
         });
     }
-    let mut rgb = fix
-        .color
-        .unwrap_or_else(|| match value(f, id, "color") {
-            Some(Value::Color(c)) => *c,
-            _ => [0., 0., 0., 1.],
-        })
-        .map(|x| x as f32);
+    let rgb = fix.color.unwrap_or_else(|| match value(f, id, "color") {
+        Some(Value::Color(c)) => *c,
+        _ => [0., 0., 0., 1.],
+    });
+    let mut rgb = shown(rgb);
     ui.horizontal(|ui| {
         ui.label("色");
         if crate::ui::widgets::swatch(ui, "一字の色", &mut rgb).changed() {
-            fix.color = Some(rgb.map(f64::from));
+            fix.color = Some(kept(rgb));
         }
         if s.fixes.contains_key(&key) && ui.button("この一つの変更を戻す").clicked() {
             fix = Default::default();
@@ -227,6 +225,22 @@ fn individual(d: &mut Doc, ui: &mut Ui, f: &Stage, id: Obj, poses: &[CopyPose], 
     }
 }
 
+/// 文字の色は画面で見える値で残す。色見本には、明るさに比例した値を渡す。
+pub(super) fn shown(c: [f64; 4]) -> [f32; 4] {
+    light(Value::Color(c)).map(|x| x as f32)
+}
+pub(super) fn light(c: Value) -> [f64; 4] {
+    match theo_core::fields::light(c) {
+        Value::Color(c) => c,
+        _ => [0., 0., 0., 1.],
+    }
+}
+pub(super) fn kept(c: [f32; 4]) -> [f64; 4] {
+    match theo_core::fields::seen(Value::Color(c.map(f64::from))) {
+        Value::Color(c) => c,
+        _ => [0., 0., 0., 1.],
+    }
+}
 pub(super) fn controls(
     d: &mut Doc,
     ui: &mut Ui,
@@ -287,12 +301,9 @@ pub(super) fn controls(
                 d.apply_ops(vec![Op::Set(node.at("textTint"), Value::Bool(tint))]);
             }
             if tint && let Some(Value::Color(c)) = value(f, node, "textColor") {
-                let mut rgb = c.map(|x| x as f32);
+                let mut rgb = shown(*c);
                 if crate::ui::widgets::swatch(ui, "動き始めの色", &mut rgb).changed() {
-                    d.apply_ops(vec![Op::Set(
-                        node.at("textColor"),
-                        Value::Color(rgb.map(f64::from)),
-                    )]);
+                    d.apply_ops(vec![Op::Set(node.at("textColor"), Value::Color(kept(rgb)))]);
                 }
             }
         });

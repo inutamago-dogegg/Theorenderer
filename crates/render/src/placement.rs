@@ -144,7 +144,11 @@ fn draw(input: &Input, g: &mut Gpu, target: &Texture) -> Result<()> {
         (m.width as f64, m.height as f64)
     });
     let base = match value(f, id, "color") {
-        Some(Value::Color(c)) => *c,
+        // 文字の色は、一つだけの時と同じ色で並べる。
+        Some(v) => match input.project.light_color(&id.at("color"), v.clone()) {
+            Value::Color(c) => c,
+            _ => [1.; 4],
+        },
         _ => [1.; 4],
     };
     let (ox, oy, rot) = (n("position.x"), n("position.y"), n("rotation").to_radians());

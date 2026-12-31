@@ -256,10 +256,20 @@ pub(super) fn edit(
             ui.vertical(|ui| {
                 ui.label("列の起点");
                 if let Some(Value::Color(c)) = value(f, id, "color") {
-                    let mut rgb = c.map(|x| x as f32);
+                    let text = d.editor.project().keeps_seen_color(&id.at("color"));
+                    let mut rgb = if text {
+                        letters::shown(*c)
+                    } else {
+                        c.map(|x| x as f32)
+                    };
                     crate::ui::widgets::setting(ui, "全体の色", |ui, _| {
                         if crate::ui::widgets::swatch(ui, "全体の色", &mut rgb).changed() {
-                            set(d, id, "color", Value::Color(rgb.map(f64::from)))
+                            let c = if text {
+                                letters::kept(rgb)
+                            } else {
+                                rgb.map(f64::from)
+                            };
+                            set(d, id, "color", Value::Color(c))
                         }
                     });
                 }
@@ -683,6 +693,7 @@ pub(super) fn individual(
         Some(Value::Text(n)) => n.clone(),
         _ => String::new(),
     };
+    let text = d.editor.project().keeps_seen_color(&id.at("color"));
     let mut change = |key: &str, v: Value, drag: bool| {
         let mut changes = vec![(key, v)];
         if key == "color" {
@@ -793,8 +804,9 @@ pub(super) fn individual(
     let pose = &poses[(*slot - start) as usize];
     let mut rgb = pose
         .color
-        .unwrap_or_else(|| match value(f, id, "color") {
-            Some(Value::Color(c)) => *c,
+        .unwrap_or_else(|| match value(f, id, "color").cloned() {
+            Some(c) if text => letters::light(c),
+            Some(Value::Color(c)) => c,
             _ if !matches!(choice(f, node, "form"), "" | "original") => [0.13, 0.24, 0.32, 1.],
             _ => [1.; 4],
         })

@@ -312,8 +312,16 @@ impl Request {
             if j.as_str().is_some_and(contains_local_path) {
                 return Err(BAD);
             }
-            let v = self.value(&id.at(&name), &j)?;
+            let mut v = self.value(&id.at(&name), &j)?;
+            if j.is_string() && (e.field == "Text" || panel.is_some()) {
+                v = theo_core::fields::seen(v);
+            }
             item.values.insert(name, v);
+        }
+        if e.field == "Text" {
+            item.values
+                .entry("align".into())
+                .or_insert_with(|| Value::Text("中央".into()));
         }
         if k == Kind::Layer {
             let (content, label) = match e.field.as_str() {
@@ -725,7 +733,10 @@ impl Request {
                     if !valid {
                         return Err(BAD);
                     }
-                    let v = self.value(&a, &e.value)?;
+                    let mut v = self.value(&a, &e.value)?;
+                    if e.value.is_string() {
+                        v = current.kept_color(&a, v);
+                    }
                     if id.0 == Kind::Layer
                         && matches!(e.field.as_str(), "text" | "shape")
                         && !matches!(

@@ -509,6 +509,52 @@ fn look_sparks_from_blank_to_png() {
 }
 
 #[test]
+fn one_letter_is_painted_in_the_color_picked_for_it() {
+    use theo_core::{Content, Layer, Op, Value};
+    let mut p = Project::new("題字の色".into(), 320, 180).unwrap();
+    p.white = false;
+    let mut title = Layer::screen(2, p.selected_stage(), "題字".into(), Content::Text);
+    title.values.extend([
+        ("text".into(), Value::Text("潮風".into())),
+        ("size".into(), Value::Number(60.)),
+        ("position.x".into(), Value::Number(80.)),
+        ("position.y".into(), Value::Number(60.)),
+        ("color".into(), Value::Color([0., 0., 0., 1.])),
+    ]);
+    let id = title.uid();
+    let mut e = Editor::new(p);
+    e.manual(vec![Op::Layer(Box::new(title), 1)]).unwrap();
+    let mut h = picture_for(e.project().clone());
+    h.state_mut().doc.as_mut().unwrap().select([id]);
+    idle(&mut h);
+    let bounds = Rect::from_min_size(Pos2::ZERO, vec2(1280., 800.));
+    let renderer = render::Renderer::new().unwrap();
+    let painted = |h: &H| {
+        let pixels = renderer.frame(doc(h).editor.project(), 0.).unwrap();
+        let all = pixels.as_chunks::<4>().0.iter();
+        all.filter(|c| **c == [0xE0, 0x70, 0x30, 255]).count()
+    };
+    reveal(&mut h, "並べて複製", bounds);
+    click(&mut h, "並べて複製");
+    click(&mut h, "円");
+    idle(&mut h);
+    reveal(&mut h, "一字の色", bounds);
+    let swatch = h
+        .query_all_by_label("一字の色")
+        .find(|n| n.accesskit_node().role() != eframe::egui::accesskit::Role::Label)
+        .unwrap();
+    swatch.click();
+    h.run_steps(4);
+    click(&mut h, "色番号");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.event(Event::Text("#E07030".into()));
+    h.step();
+    key(&mut h, Key::Enter);
+    idle(&mut h);
+    assert!(painted(&h) > 100, "{}", painted(&h));
+}
+
+#[test]
 fn adjust_layer_color_from_blank_to_png() {
     let mut p = Project::new("朱色の線".into(), 160, 100).unwrap();
     p.white = false;
