@@ -45,8 +45,8 @@ fn axes(d: &Doc, id: Target) -> Axes {
         "position.y",
     ]
 }
-const BLUE: Color32 = Color32::from_rgb(16, 105, 151);
-const GOLD: Color32 = Color32::from_rgb(206, 85, 26);
+pub(in crate::ui) const BLUE: Color32 = Color32::from_rgb(16, 105, 151);
+pub(in crate::ui) const GOLD: Color32 = Color32::from_rgb(206, 85, 26);
 fn target_id(d: &Doc) -> Option<Target> {
     let ids = d.selection();
     match ids.as_slice() {

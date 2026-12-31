@@ -99,6 +99,12 @@ pub(super) fn fields(m: &mut Fields) {
             field(Layer, "grid", "変形", Type::Grid),
             field(Layer, "palette", "配色", Type::Palette),
             field(Layer, "frames", "連番", Type::Frames),
+            field(
+                Layer,
+                "reel",
+                "描いた絵の進み方",
+                Type::Choice(&["repeat", "once"]),
+            ),
             num(Layer, "frame_rate", "速さ", "倍", 1.),
             num(Layer, "frame_offset", "開始位置", "秒", 0.),
             field(Layer, "frame_size", "コマの大きさ", Type::Vec2),

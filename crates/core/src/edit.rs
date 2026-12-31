@@ -68,7 +68,10 @@ impl Project {
             || l.protect_alpha
             || l.clip
             || l.mask.is_some()
-            || !l.values.is_empty()
+            || self.reel_of(l).is_none() && !l.values.is_empty()
+            || l.values
+                .keys()
+                .any(|k| !crate::reel::OWN.contains(&k.as_str()))
             || !l.extra.is_empty()
             || !(l.content == Content::Raster
                 || matches!(&l.content, Content::Vector(v) if v.is_empty()))
@@ -109,7 +112,14 @@ impl Project {
             && let Some(old) = self.layers.get(i)
             && old.stage == layer.stage
         {
-            if self.reusable_drawing(i) {
+            // 動く絵の中の一枚には、筆と形だけを描き入れる。文字や画像は上に置く。
+            let picture = self.reel_of(old).is_some();
+            let ink = matches!(layer.content, Content::Raster | Content::Vector(_))
+                && layer.values.is_empty();
+            if self.reusable_drawing(i) && (!picture || ink) {
+                if picture {
+                    layer.values.clone_from(&old.values);
+                }
                 // 文字は、番号より中身の方が見分けられる。
                 let numbered = old
                     .name

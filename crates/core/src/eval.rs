@@ -387,6 +387,7 @@ fn evaluate_frame<'a>(p: &Project, stage: Id, t: Time, cache: &'a mut Cache) -> 
         frame.values.retain(|addr, _| p.stage_of(addr.0).is_ok());
     }
     frame.values.extend(changes);
+    p.follow_reels(frame);
     frame.transforms.extend(matrices);
     frame.revision = p.revision;
     frame.stamp = p.stamp.clone();

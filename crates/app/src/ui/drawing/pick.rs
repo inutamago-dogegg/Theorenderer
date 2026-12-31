@@ -37,6 +37,7 @@ impl Doc {
         let found = p.layers().iter().rev().find(|l| {
             if l.stage != p.selected_stage()
                 || !l.visible
+                || !p.shown_at(l, p.workspace.time)
                 || l.fixed
                 || theo_core::sparks::enabled(l)
                 // 背景に敷いた色は、動かそうとした物の後ろにあるだけなので選ばない。
@@ -59,7 +60,7 @@ impl Doc {
                 Content::Text | Content::Image | Content::Shape => {
                     arrange::bounds(p, l).is_some_and(|r| r.contains(at))
                 }
-                Content::Raster if l.id == now => {
+                Content::Raster if l.id == now || p.reel_of(l).is_some() => {
                     arrange::bounds(p, l).is_some_and(|r| r.contains(at))
                 }
                 _ => false,

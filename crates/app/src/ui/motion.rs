@@ -3,7 +3,7 @@ use crate::ui::widgets::Choices as _;
 use registry::Row;
 use theo_core::{Addr, Curve, Key as Point, Kind, Op, Time, Value, fields::lookup};
 pub(super) mod bands;
-mod path;
+pub(in crate::ui) mod path;
 pub(super) mod space;
 pub(super) use path::layer_point;
 mod beats;
@@ -600,6 +600,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
             RED,
         );
     }
+    d.follow_reel();
     if !d.state.motion.open || d.solo {
         return;
     }
@@ -620,6 +621,11 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
     let delay = nodes::delay_node(d);
     let height = if delay.is_some() {
         height + 27.
+    } else {
+        height
+    };
+    let height = if d.reel().is_some() {
+        height + 31.
     } else {
         height
     };
@@ -770,6 +776,7 @@ pub(super) fn panel(d: &mut Doc, ui: &mut Ui) {
                         }
                     }
                 });
+                d.reel_tools(ui);
             });
             if let Some(node) = delay {
                 nodes::delay_band(d, ui, node);
@@ -987,6 +994,7 @@ fn guide(d: &Doc, painter: &Painter, image: Rect) {
     }
     let g = painter.with_clip_rect(painter.clip_rect().intersect(image));
     path::paint(d, &g, image, true);
+    d.reel_ghosts(&g, image);
     if d.state.motion.view.open && matches!(d.selection().as_slice(), [id] if id.0 == Kind::Object)
     {
         spheres(d, painter, image);
@@ -1141,10 +1149,17 @@ pub(super) fn edit_values(d: &mut Doc, ops: Vec<Op>, auto: bool) -> Option<Vec<O
     let mut result = Vec::new();
     let mut trial = None;
     for op in ops {
-        let Op::Set(a, value) = op else {
+        let Op::Set(mut a, value) = op else {
             result.push(op);
             continue;
         };
+        // 一枚ずつ描いた絵は、どの一枚を動かしても全部で動く。
+        if theo_core::reel::POSE.contains(&a.1.as_str())
+            && let Ok(l) = p.layer(a.0)
+            && let Some(reel) = p.reel_of(l)
+        {
+            a.0 = reel.uid();
+        }
         if driven(p, &a) {
             let e = trial.get_or_insert_with(|| Editor::new(p.clone()));
             let edits = e.edits_at(p.selected_stage(), a, p.workspace.time.into(), value, auto);

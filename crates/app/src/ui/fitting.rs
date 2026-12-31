@@ -288,7 +288,7 @@ impl Doc {
         };
         let id = *id;
         let l = self.editor.project().layer(id).ok()?;
-        (l.parent.is_some() || l.content == Content::Folder).then_some(id)
+        (!l.is_reel() && (l.parent.is_some() || l.content == Content::Folder)).then_some(id)
     }
     fn save_rules(&mut self, r: &Rules) {
         match self.editor.set_screen_layout(Some(r)) {

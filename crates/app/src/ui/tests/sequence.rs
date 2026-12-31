@@ -706,3 +706,125 @@ fn draw_over_sequence_change_two_lines_together_and_reopen() {
     assert_eq!(picture(&saved, 0), both);
     assert_eq!(picture(&saved, 1), empty);
 }
+
+/// 一枚ずつ描いた鳥は、一つの物として動き、並べ替え、取り消し、開き直しの後も一枚も欠けない。
+#[test]
+fn pictures_drawn_one_by_one_move_and_reorder_as_one_and_survive_reopening() {
+    let path = root();
+    let mut h = studio(&path);
+    let stroke = |h: &mut H, y: f32| {
+        let r = doc(h).follow_image;
+        let at = |x: f32, y: f32| r.min + vec2(r.width() * x, r.height() * y);
+        p0::drag(h, at(0.2, y), at(0.6, y));
+    };
+    // 今の時刻に見えている行を、上から数えた割合で返す。
+    let rows = |p: &Project, frame: u64| -> Vec<u32> {
+        p.screen_layers(frame as f64 / 30.)
+            .unwrap()
+            .iter()
+            .filter_map(|(l, _)| (0..48).find(|&y| l.pixel(24, y)[3] > 0))
+            .collect()
+    };
+    stroke(&mut h, 0.2);
+    click(&mut h, "タイムライン");
+    click(&mut h, "次の絵を描く");
+    stroke(&mut h, 0.5);
+    click(&mut h, "次の絵を描く");
+    stroke(&mut h, 0.8);
+    let p = doc(&h).editor.project();
+    let [a, b, c] = [0, 3, 6].map(|n| rows(p, n));
+    assert!(
+        a.len() == 1 && b.len() == 1 && c.len() == 1,
+        "{a:?} {b:?} {c:?}"
+    );
+    assert!(a < b && b < c);
+    // 一回りすると初めの絵に戻る。
+    assert_eq!(rows(p, 9), a);
+    assert_eq!(p.layers().len(), 4);
+
+    // 途中へ戻って足すと、後ろの絵が順に送られる。
+    let d = h.state_mut().doc.as_mut().unwrap();
+    crate::ui::motion::seek(d, 0.);
+    h.run_steps(3);
+    click(&mut h, "写して次の絵へ");
+    let p = doc(&h).editor.project();
+    assert_eq!(
+        [0, 3, 6, 9].map(|n| rows(p, n)),
+        [&a, &a, &b, &c].map(Clone::clone)
+    );
+    click(&mut h, "この絵を消す");
+    let p = doc(&h).editor.project();
+    assert_eq!(
+        [0, 3, 6, 9].map(|n| rows(p, n)),
+        [&a, &b, &c, &a].map(Clone::clone)
+    );
+    // 消した絵も、取り消せば戻る。
+    h.state_mut().doc.as_mut().unwrap().editor.undo();
+    h.run_steps(3);
+    assert_eq!(rows(doc(&h).editor.project(), 9), c);
+    h.state_mut().doc.as_mut().unwrap().editor.undo();
+    h.run_steps(3);
+
+    // 選択の道具で引くと、全部の絵が同じだけ動く。
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.draw_tool("選択");
+    let r = d.follow_image;
+    let at = |x: f32, y: f32| r.min + vec2(r.width() * x, r.height() * y);
+    let y = (rows(d.editor.project(), 0)[0] as f32 + 0.5) / 48.;
+    p0::drag(&mut h, at(0.4, y), at(0.65, y));
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let p = d.editor.project();
+    let mut cache = Default::default();
+    let f = theo_core::evaluate(p, p.selected_stage(), 0.1.into(), &mut cache).unwrap();
+    let xs: Vec<_> = p
+        .layers()
+        .iter()
+        .map(|l| f.values[&l.uid().at("position.x")].value.number().unwrap())
+        .collect();
+    assert!(xs[0] > 8. && xs.iter().all(|x| *x == xs[0]), "{xs:?}");
+
+    // 新しいレイヤーは鳥の上に入り、鳥を引き上げると全部の絵がその上に来る。
+    d.new_paint_layer(false);
+    h.run_steps(3);
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let p = d.editor.project();
+    let new = p.workspace.selected;
+    assert_eq!(p.layers().last().unwrap().id, new);
+    let reel = p.layers().iter().find(|l| l.is_reel()).unwrap().uid();
+    d.select([reel]);
+    d.edit(Edit::Move(4));
+    let p = d.editor.project();
+    assert_eq!(p.layers()[0].id, new);
+    assert_eq!(p.layers()[4].uid(), reel);
+    assert_eq!(
+        [0, 3, 6].map(|n| rows(p, n)),
+        [&a, &b, &c].map(Clone::clone)
+    );
+    h.run_steps(3);
+    // 一覧では一行にまとまる。
+    assert!(h.query_by_label("『2枚目』を隠す").is_none());
+
+    // 複製して元を消しても、写しに絵が残る。
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.duplicate_drawing(false);
+    assert!(d.error.is_empty(), "{}", d.error);
+    d.select([reel]);
+    d.edit(Edit::Delete);
+    h.run_steps(3);
+    let p = doc(&h).editor.project();
+    assert_eq!(p.layers().len(), 5);
+    assert_eq!(
+        [0, 3, 6].map(|n| rows(p, n)),
+        [&a, &b, &c].map(Clone::clone)
+    );
+
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.write(Mode::Save);
+    wait(&mut h, |s| !s.doc.as_ref().unwrap().waiting());
+    assert!(doc(&h).error.is_empty(), "{}", doc(&h).error);
+    let saved = storage::open(&path.join("動く絵")).unwrap();
+    assert_eq!(
+        [0, 3, 6, 9].map(|n| rows(&saved, n)),
+        [&a, &b, &c, &a].map(Clone::clone)
+    );
+}

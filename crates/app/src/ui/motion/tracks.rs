@@ -585,6 +585,16 @@ fn track_length(p: &Project) -> f64 {
 }
 // 表示期間を持つ手描きの絵と連番を同じ目盛りに合わせる。
 fn exposure(d: &mut Doc, ui: &mut Ui) {
+    if d.reel().is_some() {
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.), Sense::hover());
+        let left = r.left() + 175.;
+        let zoom = d.state.motion.zoom.max(1.);
+        let total = track_length(d.editor.project());
+        let px = (r.right() - left - 12.).max(1.) * zoom / total as f32;
+        let body = Rect::from_min_max(pos2(left - 8., r.top()), r.max);
+        d.reel_strip(ui, r, body, left - d.state.motion.offset, px);
+        return;
+    }
     let p = d.editor.project();
     let layer = &p.layers()[d.selected_index()];
     let (Some(Value::Time(a)), Some(Value::Time(b))) =

@@ -185,6 +185,9 @@ impl Doc {
             .unwrap_or(0)
     }
     pub(in crate::ui) fn layers(&mut self, ui: &mut Ui) {
+        self.whole(|d| d.layer_list(ui))
+    }
+    fn layer_list(&mut self, ui: &mut Ui) {
         if !self.painting {
             self.thumbs
                 .update(ui.ctx(), self.editor.project(), self.revision);
@@ -378,7 +381,14 @@ impl Doc {
                     for corner in [left, right, c + side] {
                         painter.line_segment([c, corner], edge);
                     }
-                } else if let Some(image) = d.thumbs.images.get(&l.id) {
+                } else if let Some(image) = d.thumbs.images.get(&if l.is_reel() {
+                    let now = p.workspace.time;
+                    let all = p.pictures(l.uid());
+                    let shown = all.iter().find(|x| p.shown_at(x, now)).or(all.first());
+                    shown.map_or(l.id, |x| x.id)
+                } else {
+                    l.id
+                }) {
                     for y in 0..(thumb.height() / 4.).ceil() as i32 {
                         for x in 0..(thumb.width() / 4.).ceil() as i32 {
                             let cell = Rect::from_min_size(
@@ -518,6 +528,8 @@ impl Doc {
                 let l = &p.layers()[i];
                 if l.stage != p.selected_stage()
                     || drawing::face::backing(p, l)
+                    // 一枚ずつの絵は、時間の欄の帯に並べる。
+                    || p.reel_of(l).is_some()
                     || (l.stage == p.selected_stage()
                         && l.values
                             .get("follow")
@@ -713,7 +725,10 @@ impl Doc {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 1.;
             ui.spacing_mut().button_padding.x = 1.;
-            if icon(ui, Icon::New, "新しいレイヤー", true).clicked() {
+            let new = icon(ui, Icon::New, "新しいレイヤー", true);
+            #[cfg(feature = "replay")]
+            replay::mark("新しいレイヤー", &new);
+            if new.clicked() {
                 self.new_paint_layer(false);
             }
             let add = ui
