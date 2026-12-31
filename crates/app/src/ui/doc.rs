@@ -1809,6 +1809,7 @@ impl Doc {
             }
             if self.screen_id() == "canvas" {
                 scene::effect_switch(self, ui);
+                self.cover_button(ui);
             }
         });
         if self.screen_id() == "canvas" && scene::drawing_effects(self, ui) {
@@ -1831,7 +1832,8 @@ impl Doc {
                     ui.spacing_mut().interact_size.y = 24.;
                     ui.spacing_mut().button_padding.y = 1.;
                     ui.spacing_mut().item_spacing.y = 2.;
-                    self.field_rows(ui)
+                    self.field_rows(ui);
+                    self.still_settings(ui);
                 });
             return;
         }

@@ -34,7 +34,9 @@ pub(in crate::ui) const NAMES: [&str; 10] = [
 const CYCLE: [f64; 10] = [1., 1., 1., 1.2, 0.7, 3., 4., 2., 3., 3.];
 
 fn cycles(span: f64, period: f64, one: &[(f64, f64)]) -> Keys {
-    let count = (span / period).ceil().max(1.) as usize;
+    // 作品の終わりでちょうど一回りが終わるように、速さをわずかに合わせる。
+    let count = (span / period).round().max(1.) as usize;
+    let period = span / count as f64;
     let mut keys: Keys = (0..count)
         .flat_map(|i| {
             one.iter()
@@ -96,7 +98,8 @@ fn fields(part: Part, id: theo_core::Id, has: impl Fn(&str) -> bool) -> &'static
 fn ops(d: &Doc, rows: &[Row], name: &str) -> Vec<Op> {
     let p = d.editor.project();
     let start = p.workspace.time;
-    let span = (duration(p) - start).max(1. / fps(p));
+    // 最後のコマで終える。終わりの時刻に置くと、作品が一コマ延びる。
+    let span = (duration(p) - start - 1. / fps(p)).max(1. / fps(p));
     let unit = f64::from(p.size().1) / 6.;
     let value = |a: &Addr| {
         rows.iter()
@@ -110,7 +113,13 @@ fn ops(d: &Doc, rows: &[Row], name: &str) -> Vec<Op> {
     };
     let mut out = vec![];
     for id in d.selection() {
-        for (part, keys) in tracks(name, span) {
+        for (part, mut keys) in tracks(name, span) {
+            let length = keys.last().unwrap().0;
+            if length > span && length < span * 3. {
+                for key in &mut keys {
+                    key.0 *= span / length;
+                }
+            }
             for field in fields(part, id, |f| value(&id.at(f)).is_some()) {
                 let a = id.at(field);
                 let Some(now) = value(&a) else { continue };

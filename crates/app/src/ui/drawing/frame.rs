@@ -187,6 +187,19 @@ impl Doc {
         }
         true
     }
+    pub(in crate::ui) fn cover_button(&mut self, ui: &mut Ui) {
+        let layer = &self.editor.project().layers()[self.selected_index()];
+        if layer.content == Content::Image
+            && layer.values.contains_key("width")
+            && !super::super::panels::active(layer)
+            && self.selection().iter().all(|id| *id == layer.uid())
+        {
+            let button = Button::new(super::lettering::COVER);
+            if ui.add_enabled(!layer.fixed, button).clicked() {
+                self.cover_picture();
+            }
+        }
+    }
     /// 比を保ったまま、作品の全体を隙間なく覆う。
     pub(super) fn cover_picture(&mut self) {
         let p = self.editor.project();
