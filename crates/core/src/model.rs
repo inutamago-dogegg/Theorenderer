@@ -210,6 +210,9 @@ impl Project {
     pub fn item(&self, id: Id) -> Checked<&Item> {
         self.world.items.get(&id).map(AsRef::as_ref).ok_or(MISSING)
     }
+    pub fn every_item(&self) -> impl Iterator<Item = &Item> {
+        self.world.items.values().map(AsRef::as_ref)
+    }
     pub fn items(&self, kind: Kind) -> impl Iterator<Item = &Item> {
         self.world
             .items

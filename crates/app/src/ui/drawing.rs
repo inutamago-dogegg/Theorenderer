@@ -185,7 +185,8 @@ fn line_width(ui: &mut Ui, width: &mut f64) -> bool {
 }
 
 pub(super) fn animated_layer(layer: &Layer) -> bool {
-    layer.values.contains_key("start") || layer.values.contains_key("frames")
+    // つないだ場面の長さは、キャンバスの帯で変える。
+    !layer.is_cut() && (layer.values.contains_key("start") || layer.values.contains_key("frames"))
 }
 
 fn over_animation(p: &theo_core::Project, index: usize) -> bool {
