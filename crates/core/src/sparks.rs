@@ -9,6 +9,8 @@ pub enum Preset {
     Sparks,
     Splash,
     Dust,
+    Rain,
+    Snow,
 }
 
 pub fn layer(p: &Project, stage: Id, at: XY, preset: Preset) -> Layer {
@@ -34,9 +36,30 @@ pub fn layer(p: &Project, stage: Id, at: XY, preset: Preset) -> Layer {
             false,
             false,
         ),
+        Preset::Rain => (
+            "雨",
+            [96., 2., 900., 420., 0., 1., 0., 0., 1.5, 20.],
+            [0.75, 0.86, 1., 0.7],
+            true,
+            false,
+        ),
+        Preset::Snow => (
+            "雪",
+            [90., 50., 45., 16., 0., 14., 0., 0., 4., 45.],
+            [1.; 4],
+            false,
+            false,
+        ),
     };
     let (w, h) = p.stage_size(stage);
     let scale = (f64::from(w.min(h)) / 360.).max(1.);
+    // 雨と雪は、画面の外の上から全体に降らせる。
+    let origin = if matches!(preset, Preset::Rain | Preset::Snow) {
+        let (w, y) = (f64::from(w), f64::from(h) * -0.05);
+        vec![[w * -0.1, y], [w * 1.2, y]]
+    } else {
+        vec![at]
+    };
     let mut l = Layer::screen(
         p.next_id(Kind::Layer).1,
         stage,
@@ -67,7 +90,7 @@ pub fn layer(p: &Project, stage: Id, at: XY, preset: Preset) -> Layer {
         l.values.insert(format!("spark_{k}"), Value::Number(n));
     }
     l.values
-        .insert("spark_origin".into(), Value::Points(vec![at]));
+        .insert("spark_origin".into(), Value::Points(origin));
     if matches!(preset, Preset::Sparks) {
         l.blend = crate::Blend::Add;
     }

@@ -85,7 +85,10 @@ impl Doc {
     /// 今の色を領域に置く。inner の外は、もとの絵の下に入れる。
     pub(super) fn pour(&mut self, area: &Region, inner: Option<&Region>) {
         let drawable = |l: &Layer| {
-            l.content == Content::Raster && !l.is_gradient() && !l.values.contains_key("text")
+            l.content == Content::Raster
+                && !l.is_gradient()
+                && !l.values.contains_key("text")
+                && !theo_core::sparks::enabled(l)
         };
         let layer = &self.editor.project().layers()[self.selected_index()];
         if layer.fixed || !layer.visible {

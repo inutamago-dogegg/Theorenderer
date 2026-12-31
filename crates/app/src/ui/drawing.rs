@@ -16,6 +16,7 @@ pub(super) enum LayerAction {
 use super::*;
 use crate::ui::widgets::Choices as _;
 mod apart;
+mod pick;
 pub(super) use brushes::{wheel, wheel_rgb};
 mod canal;
 mod cels;
@@ -1172,7 +1173,8 @@ impl Doc {
             && matches!(layer.content, Content::Image | Content::Raster);
         if pressed
             && !overlay
-            && matches!(layer.content, Content::Image | Content::Text)
+            && (matches!(layer.content, Content::Image | Content::Text)
+                || theo_core::sparks::enabled(layer))
             && matches!(self.state.drawing.mode, "" | "grid")
         {
             if project.workspace.brush.erase {
