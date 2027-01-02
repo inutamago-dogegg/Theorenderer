@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 unicode-segmentation = "=1.14.0"
-theocore = { path = "../theocore", default-features = false, features = ["shelf", "works", "history"] }
+theocore = { workspace = true, features = ["shelf", "works", "history"] }
 serde = { version = "1", features = ["derive","rc"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 crc32fast = "1"
