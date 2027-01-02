@@ -119,7 +119,7 @@ Windows では、3D の場面（ui::scene::）で描画装置を使う試験を�
 
 作品をコマンドで書き出すときは `theorenderer render <作品フォルダ> --time <秒> --out <png>` を使います。試験の環境と、描画のプログラム(HLSL)を直すときの手順は [試験の結果](tests/VALIDATION.md) にあります。
 
-共通部品の全機能は `cargo test --locked -p theocore --all-features` で試験します。作品の編集を扱う `theo-core` は別のパッケージです。
+共通部品のTheocoreは [Theoreate](https://github.com/inutamago-dogegg/theoreate/blob/main/crates/theocore/README.md) にあり、使う版を `Cargo.toml` の印で決めています。部品だけの試験はTheoreateで流します。作品の編集を扱う `theo-core` は別のパッケージです。
 資料の曲（WAV、MP3、FLAC、Ogg Vorbis、M4A の AAC-LC・ALAC）の読み取り、聴き直したときの位置、未対応の形式と破損の区別は `cargo test --locked -p theo-song --lib` で確かめます。
 
 白紙から手描きと3Dの動画、資料を使った一枚絵を書き出す[画面試験](tests/VALIDATION.md#白紙から書き出した表示を変える)では、各操作の画面を記録し、出力を読み直します。

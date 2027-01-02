@@ -1,6 +1,6 @@
 # P0 検証記録
 
-共通部品の確認には `cargo test --locked -p theocore --all-features` を使う。`crates/theocore` の試験が写しの照合を含めて成功することを確認する。ワークスペース追加後の実行結果は未検証。
+共通部品だけの試験は、元のTheoreateがプルリクエストごとにLinux、Windows、Macで流す。ここでは、部品を組み込んだこのアプリの試験を流す。
 
 [F0](base/VALIDATION.md) ・ [F1](scene/VALIDATION.md) ・ [F2](drawing/VALIDATION.md) ・ [F3](motion/VALIDATION.md) ・ [F4](nodes/VALIDATION.md) ・ [F5](references/VALIDATION.md) ・ [F6](compare/VALIDATION.md)
 

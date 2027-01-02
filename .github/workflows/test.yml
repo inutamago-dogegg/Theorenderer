@@ -141,8 +141,8 @@ jobs:
           heavy=(ui::tests::nodes:: ui::tests::walkthrough:: ui::tests::references::)
           scene=(ui::scene:: ui::tests::drawing::)
           skip=(); for t in "${heavy[@]}" "${scene[@]}"; do skip+=(--skip "$t"); done
-          # 共通の部品の写しは、元の Theoreate が三つの OS で試す。ここでは写しが元と同じことだけを見る。
-          all=(--workspace --exclude theocore --locked --no-fail-fast --)
+          # 共通部品だけの試験は、元の Theoreate が三つの OS で流す。
+          all=(--workspace --locked --no-fail-fast --)
           app=(--locked -p theorenderer --bin theorenderer --)
           case '${{ matrix.os }}' in
             windows) cargo test "${all[@]}" "${skip[@]}"; cargo test "${app[@]}" --ignored paint_from_blank transfer_tests whole_picture_shelf ;;
@@ -151,11 +151,8 @@ jobs:
             linux) cargo test "${all[@]}"; cargo test "${app[@]}" --ignored paint_from_blank transfer_tests whole_picture_shelf ;;
             *) cargo test "${all[@]}" ;;
           esac 2>&1 | tee target/test.log
-          case '${{ matrix.os }}' in
-            # 名前が変わって一つも流れないまま合格にしない。
-            windows-*) grep -qE '^test result: ok\. [1-9]' target/test.log ;;
-            *) cargo test --locked -p theocore --test origin 2>&1 | tee -a target/test.log ;;
-          esac
+          # 名前が変わって一つも流れないまま合格にしない。
+          grep -qE '^test result: ok\. [1-9]' target/test.log
       - name: 落ちた試験の要点
         if: failure()
         run: node tests/failures.mjs target/clippy.log target/test.log

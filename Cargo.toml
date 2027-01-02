@@ -1,6 +1,10 @@
 [workspace]
-members = ["crates/render", "crates/core", "crates/app", "crates/analysis", "crates/media", "crates/assist", "crates/theocore", "crates/song"]
+members = ["crates/render", "crates/core", "crates/app", "crates/analysis", "crates/media", "crates/assist", "crates/song"]
 resolver = "3"
+
+# 共通部品。元はTheoreateだけにあり、使う版をここで決める。
+[workspace.dependencies]
+theocore = { git = "https://github.com/inutamago-dogegg/Theoreate", tag = "theocore-v0.2.0", default-features = false }
 
 # 組み立てた物の大半は、使わないデバッグ情報だった。行番号だけ残し、置き場と書き込みを減らす。
 [profile.dev]
